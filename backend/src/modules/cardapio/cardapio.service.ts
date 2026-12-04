@@ -65,6 +65,8 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { precoComPromocao } from '../../common/preco-promocional';
+import { conferirCupomDoGestor, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
@@ -237,10 +239,19 @@ type MapasEstoque = {
   comboMap: Map<string, ComponenteDoCombo[]>;
 };
 
-/** O benefício do pedido (prêmio, cashback) já foi usado por outro pedido: desfaz a transação do consumo (CAR-B-05). */
+/**
+ * O benefício do pedido (prêmio, cashback, o uso do cupom) já foi usado por outro pedido: desfaz a transação do consumo
+ * (CAR-B-05, PROMO-R1-01). `frase` = o que o cliente lê; `motivo` = o motivo gravado no pedido desfeito.
+ */
 class BeneficioJaUsado extends Error {
-  constructor(readonly qual: string) {
+  readonly frase: string;
+  constructor(
+    readonly qual: string,
+    frase?: string,
+    readonly motivo = 'O benefício já tinha sido usado em outro pedido',
+  ) {
     super(`${qual} já foi usado em outro pedido`);
+    this.frase = frase ?? `${qual} já foi usado em outro pedido. Confira o total do carrinho e confirme de novo.`;
   }
 }
 
@@ -1566,22 +1577,21 @@ export class CardapioService {
     const soAniversariantes = dto?.soAniversariantes === true;
     if (soAniversariantes && (dto.somenteNovos || Number(dto.maxPorCliente) || Number(dto.minDiasSemCompra)))
       throw new BadRequestException('"Só aniversariantes" não se combina com outra condição de uso.');
-    const tipo = ['valor', 'fretegratis'].includes(dto.tipo) ? dto.tipo : 'percentual';
-    const num = (v: any) => (v != null && v !== '' ? String(Number(v)) : null);
-    const int = (v: any) => (v ? Number(v) || null : null);
+    // Valor, teto, mínimo, limites e datas pela régua da integração (PROMO-R1-05, V109): o −10% passava e aumentava o pedido.
+    const c = conferirCupomDoGestor(dto);
     const vals = {
-      tipo,
-      valor: String(Number(dto.valor) || 0),
-      tetoDesconto: tipo === 'percentual' ? num(dto.tetoDesconto) : null,
-      minimo: num(dto.minimo),
+      tipo: c.tipo,
+      valor: c.valor,
+      tetoDesconto: c.tetoDesconto,
+      minimo: c.minimo,
       ativo: dto.ativo != null ? !!dto.ativo : true,
-      validade: dto.validade || null, // FIM da validade (data)
-      validoDe: dto.validoDe || null, // INÍCIO da validade (mig 232)
-      maxUsos: int(dto.maxUsos), // limite GLOBAL de usos (mig 232)
+      validade: c.validade, // FIM da validade (data)
+      validoDe: c.validoDe, // INÍCIO da validade (mig 232)
+      maxUsos: c.maxUsos, // limite GLOBAL de usos (mig 232)
       nome: dto.nome?.trim() || null, // nome amigável (mig 232)
       somenteNovos: !!dto.somenteNovos,
-      maxPorCliente: int(dto.maxPorCliente),
-      minDiasSemCompra: int(dto.minDiasSemCompra),
+      maxPorCliente: c.maxPorCliente,
+      minDiasSemCompra: c.minDiasSemCompra,
     };
     const [ja] = await this.db
       .select({ id: cupom.id })
@@ -1681,21 +1691,21 @@ export class CardapioService {
         ),
       );
     if (!c) return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom inválido.' };
-    // Janela de validade por DATA (fuso SP; dia final inclusivo) — mig 232.
-    const hoje = hojeISO();
-    if (c.validoDe && String(c.validoDe).slice(0, 10) > hoje)
-      return { valido: false, desconto: 0, freteGratis: false, motivo: 'Este cupom ainda não está disponível.' };
-    if (c.validade && String(c.validade).slice(0, 10) < hoje)
-      return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom expirado.' };
-    // Limite GLOBAL de usos (todos os clientes somados) — mig 232.
+    // O cupom de valor zero ou negativo gravado antes da conferência do cadastro (PROMO-R1-05) não vale: nem aumenta o pedido
+    // nem gasta um uso sem desconto.
+    if (c.tipo !== 'fretegratis' && !(Number(c.valor) > 0)) return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom inválido.' };
+    // Janela de validade por DATA (fuso SP; dia final inclusivo — mig 232) e limite GLOBAL de usos: a MESMA regra das listas
+    // (`cupomForaDeVigor`, PROMO-R1-06). Aqui é a conferência prévia; o teto vale de verdade na reserva do fechamento
+    // (`reservarUsoDoCupom`, PROMO-R1-01).
+    let usos = 0;
     if (c.maxUsos) {
       const u: any = await this.db.execute(
         sql`select count(*)::int as n from cupom_uso where cupom_id = ${c.id}`,
       );
-      const usos = Number(((u?.rows ?? u)[0] ?? {}).n ?? 0);
-      if (usos >= Number(c.maxUsos))
-        return { valido: false, desconto: 0, freteGratis: false, motivo: 'Este cupom esgotou.' };
+      usos = Number(((u?.rows ?? u)[0] ?? {}).n ?? 0);
     }
+    const fora = cupomForaDeVigor(c, usos, hojeISO());
+    if (fora) return { valido: false, desconto: 0, freteGratis: false, motivo: fora };
     if (c.minimo && subtotal < Number(c.minimo))
       return { valido: false, desconto: 0, freteGratis: false, motivo: `Mínimo de R$ ${Number(c.minimo).toFixed(2)}.` };
     const tel = (ctx.telefone ?? '').replace(/\D/g, '');
@@ -1708,17 +1718,10 @@ export class CardapioService {
       telefoneVerificado: ctx.telefoneVerificado === true,
     });
     if (!regra.ok) return { valido: false, desconto: 0, freteGratis: false, motivo: regra.motivo };
-    let desconto = 0;
-    let freteGratis = false;
-    if (c.tipo === 'fretegratis') {
-      freteGratis = true;
-    } else if (c.tipo === 'valor') {
-      desconto = Math.min(subtotal, Number(c.valor));
-    } else {
-      desconto = (subtotal * Number(c.valor)) / 100;
-      if (c.tetoDesconto) desconto = Math.min(desconto, Number(c.tetoDesconto));
-      desconto = Number(desconto.toFixed(2));
-    }
+    // O desconto em centavos, entre zero e o subtotal (PROMO-R1-05: o −10% gravado aumentava o pedido), e o percentual pelo
+    // arredondamento do projeto (PROMO-R1-22: R$ 10,35 com 50% = R$ 5,18).
+    const freteGratis = c.tipo === 'fretegratis';
+    const desconto = paraReais(descontoDoCupomCent(c, paraCentavos(subtotal)));
     return {
       valido: true,
       desconto,
@@ -1740,18 +1743,13 @@ export class CardapioService {
     const semRegra = (await this.aniversario.existe('cupom_regra'))
       ? sql`not exists (select 1 from cupom_regra r where r.cupom_id = ${cupom.id})`
       : sql`true`;
-    const lista = await this.db
+    const todos = await this.db
       .select()
       .from(cupom)
-      .where(
-        and(
-          eq(cupom.tenantId, cfg.tenantId),
-          eq(cupom.ativo, true),
-          // O dia é o da operação (ERR-460): com o dia do banco, o cupom que vale até hoje sumia da lista às 21h.
-          or(sql`${cupom.validade} is null`, sql`${cupom.validade} >= ${hojeISO()}::date`),
-          semRegra,
-        ),
-      );
+      .where(and(eq(cupom.tenantId, cfg.tenantId), eq(cupom.ativo, true), semRegra));
+    // Só o que o fechamento aceitaria HOJE (PROMO-R1-06, V74): começo, fim e limite total pela MESMA regra da aplicação. O
+    // dia é o da operação (ERR-460).
+    const lista = await this.cuponsEmVigor(todos);
     const sub = Number(subtotal) || 0;
     const out: any[] = [];
     for (const c of lista) {
@@ -1769,6 +1767,82 @@ export class CardapioService {
       });
     }
     return out;
+  }
+
+  /**
+   * RESERVA o uso do cupom para o pedido, na transação do consumo dos benefícios (PROMO-R1-01, V98/V118). Um fechamento de
+   * cada vez por cupom (a trava da linha do cupom — sem mudar nada nela, não dispara o sync) e o teto GLOBAL e o POR CLIENTE
+   * conferidos na própria gravação: o segundo de dois fechamentos que chegaram juntos à conferência prévia (`avaliarCupom`)
+   * vê o uso do primeiro e não cabe. O uso já reservado para ESTE pedido vale (repetição). Devolve `null` (reservado) ou o
+   * motivo. Limite 0/nulo = sem limite; negativo (dado antigo) = nenhum uso — a mesma régua do `cupomForaDeVigor`.
+   * O cliente do uso: o da credencial de Sua conta ou o cadastro do telefone (o pedido ainda não está ligado a ele); o
+   * telefone vai sempre (o limite por cliente conta por ele).
+   */
+  private async reservarUsoDoCupom(
+    tx: any,
+    r: { tenantId: string; cupomId: string; pedidoId: string; telefone?: string; clienteId: string | null },
+  ): Promise<'esgotou' | 'por_cliente' | 'indisponivel' | null> {
+    const linhas = (x: any): any[] => x?.rows ?? x ?? [];
+    const trava = linhas(
+      await tx.execute(sql`select id from cupom where id = ${r.cupomId}::uuid and tenant_id = ${r.tenantId}::uuid for no key update`),
+    );
+    if (!trava.length) return 'indisponivel'; // apagado no meio do fechamento
+    const tel = String(r.telefone ?? '').replace(/\D/g, '');
+    const doCadastro = telefoneCadastro(r.telefone);
+    const formas = doCadastro.length >= 10 ? formasNoCadastro(doCadastro) : [];
+    const cliente = r.clienteId
+      ? sql`${r.clienteId}::uuid`
+      : formas.length
+        ? sql`(select cl.id from cliente cl
+                where cl.tenant_id = ${r.tenantId}::uuid and cl.telefone in (${sql.join(formas.map((f) => sql`${f}`), sql`, `)})
+                order by (cl.telefone = ${doCadastro}) desc, cl.criado_em limit 1)`
+        : sql`null::uuid`;
+    // Já reservado para este pedido: vale (a mesma chamada repetida não gasta dois usos).
+    const ja = linhas(
+      await tx.execute(sql`select 1 from cupom_uso where cupom_id = ${r.cupomId}::uuid and pedido_id = ${r.pedidoId}::uuid limit 1`),
+    );
+    if (ja.length) return null;
+    // Com a trava, esta instrução enxerga o uso que outro fechamento acabou de gravar: o teto é conferido e o uso, gravado juntos.
+    const feito = linhas(
+      await tx.execute(sql`
+        insert into cupom_uso (tenant_id, cupom_id, cliente_id, telefone, pedido_id)
+        select c.tenant_id, c.id, ${cliente}, ${tel || null}::text, ${r.pedidoId}::uuid
+          from cupom c
+         where c.id = ${r.cupomId}::uuid and c.tenant_id = ${r.tenantId}::uuid
+           and (coalesce(c.max_usos, 0) = 0
+                or (select count(*) from cupom_uso u where u.cupom_id = c.id) < c.max_usos)
+           and (coalesce(c.max_por_cliente, 0) = 0
+                or (select count(*) from cupom_uso u where u.cupom_id = c.id and u.telefone = ${tel}) < c.max_por_cliente)
+        returning id`),
+    );
+    if (feito.length) return null;
+    // Não coube: qual dos dois limites (só para a frase ao cliente — nada foi gravado).
+    const [lim] = linhas(
+      await tx.execute(sql`
+        select coalesce(c.max_usos, 0) <> 0
+               and (select count(*) from cupom_uso u where u.cupom_id = c.id) >= c.max_usos as esgotou
+          from cupom c where c.id = ${r.cupomId}::uuid`),
+    );
+    return lim?.esgotou ? 'esgotou' : 'por_cliente';
+  }
+
+  /**
+   * Os cupons que valem HOJE (PROMO-R1-06): a regra da aplicação (`cupomForaDeVigor` — começo, fim e limite total) sobre uma
+   * lista já filtrada por empresa e "ativo". Os usos de todos numa consulta só (agrupada), nunca uma por cupom.
+   */
+  private async cuponsEmVigor<T extends { id: string; validoDe?: unknown; validade?: unknown; maxUsos?: unknown }>(lista: T[]): Promise<T[]> {
+    const comLimite = lista.filter((c) => !!Number(c.maxUsos ?? 0)).map((c) => c.id);
+    const usos = new Map<string, number>();
+    if (comLimite.length) {
+      const r = await this.db
+        .select({ id: cupomUso.cupomId, n: sql<number>`count(*)::int` })
+        .from(cupomUso)
+        .where(inArray(cupomUso.cupomId, comLimite))
+        .groupBy(cupomUso.cupomId);
+      for (const x of r) usos.set(String(x.id), Number(x.n));
+    }
+    const hoje = hojeISO();
+    return lista.filter((c) => cupomForaDeVigor(c, usos.get(String(c.id)) ?? 0, hoje) === null);
   }
 
   // ===== Público (por token) =====
@@ -3100,13 +3174,14 @@ export class CardapioService {
       // Banners ativos e no período (aparecem no topo do cardápio no lugar da busca; B3: o destino de vagas resolvido).
       banners: await this.bannersDoPublico(cfg.tenantId, cfg.unidadeId ?? null),
       produtos: lista.map((p: any) => {
-        const promo = p.precoPromocional != null ? Number(p.precoPromocional) : null;
+        // A promoção que vale (PROMO-R1-03/04): maior que zero e menor que o preço de venda — a mesma régua do checkout.
+        const { preco, precoDe } = precoComPromocao(p.precoVenda, p.precoPromocional);
         return {
           id: p.id,
           nome: p.nome,
           descricao: p.descricao,
-          precoVenda: promo ?? Number(p.precoVenda),
-          precoDe: promo != null ? Number(p.precoVenda) : null,
+          precoVenda: preco,
+          precoDe,
           categoriaId: p.categoriaId,
           imagemRef: p.imagemRef,
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
@@ -4999,8 +5074,8 @@ export class CardapioService {
     const mapProd = (p: any) => ({
       id: p.id,
       nome: p.nome,
-      preco: p.precoPromocional != null ? Number(p.precoPromocional) : Number(p.precoVenda),
-      precoDe: p.precoPromocional != null ? Number(p.precoVenda) : null,
+      // A promoção que vale (PROMO-R1-03/04), a mesma régua do menu e do checkout.
+      ...precoComPromocao(p.precoVenda, p.precoPromocional),
       imagem: p.imagemRef ?? null,
     });
     const out: any[] = [];
@@ -5173,7 +5248,9 @@ export class CardapioService {
     let totalCent = 0; // subtotal dos itens em centavos (exato, sem drift)
     for (const it of itens) {
       const p = porId.get(it.produtoId)!;
-      let base = p.precoPromocional != null ? Number(p.precoPromocional) : Number(p.precoVenda);
+      // A promoção só vale maior que zero e menor que o preço de venda (PROMO-R1-03/04): a gravada negativa virava crédito e
+      // abatia o valor de outro item; a maior que o preço (o regular baixado depois) cobrava mais que o "de".
+      let base = precoComPromocao(p.precoVenda, p.precoPromocional).preco;
       let desc = p.nome;
       const v = await this.vendas.variacaoDoProduto(this.db, cfg.tenantId, p.id, it.variacaoId);
       if (v) {
@@ -5366,8 +5443,9 @@ export class CardapioService {
         ? { saldoUsado: 0, vales: [] as any[], desconto: 0 }
         : await this.cashback.avaliarDescontos(cfg.tenantId, telefoneDoSaldo, Math.max(0, paraReais(somarCentavos(totalCent, -descontoCent))));
     descontoCent = somarCentavos(descontoCent, paraCentavos(cb.desconto || 0));
-    // Trava contábil: o desconto total nunca passa do subtotal dos itens.
+    // Trava contábil: o desconto total fica entre zero e o subtotal dos itens — nunca aumenta o pedido (PROMO-R1-05, V109).
     if (descontoCent > totalCent) descontoCent = totalCent;
+    if (descontoCent < 0) descontoCent = 0;
     return { premio, temResgate, cup, cb, descontoCent, freteGratis, avisos, telefoneDoSaldo };
   }
 
@@ -5835,7 +5913,11 @@ export class CardapioService {
     // aceite e não conferia se tinha consumido. Pedido com benefício entra sem o aceite automático, como o agendado com limite.
     const comPremio = (premio as any).desconto > 0 && !!(premio as any).resgateId;
     const comCashback = cb.desconto > 0 && !!d.telefoneDoSaldo;
-    const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback;
+    // O USO DO CUPOM entra no mesmo consumo (PROMO-R1-01, V98/V118): dois fechamentos juntos no cupom de uso único saíam os dois
+    // com o desconto — a cota era conferida antes de gravar e o uso só era registrado depois do aceite, numa gravação que, se
+    // falhasse, deixava o desconto sem gastar a cota. Agora o uso é RESERVADO antes do aceite, com o teto conferido na gravação.
+    const comCupom = !!(cup.valido && (cup as any).cupomId);
+    const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback || comCupom;
     // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
     const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     // Sinal de 100% (FIN-R2-03): o pedido inteiro é pago no Pix do sinal — a forma do pedido é o Pix, não a escolhida para um
@@ -5913,26 +5995,46 @@ export class CardapioService {
     // O BENEFÍCIO consumido numa transação só, conferido (CAR-B-05): o prêmio só conta se mudou de 'resgatado' para 'usado'; o
     // cashback, com o saldo travado e os vales todos trocados. Faltou algum: nada é consumido e ESTE pedido é desfeito na hora —
     // antes do aceite e do Pix — e a recusa pede para conferir o total (o carrinho volta a ser cotado sem o benefício).
-    if ((comPremio || comCashback) && ped?.id) {
+    // O uso do cupom (PROMO-R1-01) vai na MESMA transação: reservado primeiro (a mesma ordem de travas em todo pedido), com o
+    // teto global e o por cliente conferidos na gravação; não coube = nada é consumido e o pedido é desfeito como o do prêmio.
+    if ((comPremio || comCashback || comCupom) && ped?.id) {
       const pedidoId = String(ped.id);
+      const desfazer = (motivo: string) =>
+        this.db.execute(sql`
+          update pedido_externo set status = 'cancelado', motivo_cancelamento = ${motivo},
+                 cancelado_em = now(), client_ref = null, updated_at = now()
+           where id = ${pedidoId}::uuid and tenant_id = ${cfg.tenantId}::uuid and status = 'novo'`);
       const faltou = await this.db
         .transaction(async (tx: any) => {
+          if (comCupom) {
+            const naoCabe = await this.reservarUsoDoCupom(tx, {
+              tenantId: cfg.tenantId,
+              cupomId: String((cup as any).cupomId),
+              pedidoId,
+              telefone: dto.telefone,
+              clienteId: clienteDoToken && clienteDoToken.tenant === cfg.tenantId ? clienteDoToken.cli : null,
+            });
+            if (naoCabe) throw new BeneficioJaUsado('O cupom', usoDoCupomNaoCabe(naoCabe, cup.codigo), 'O cupom não tinha mais uso no mesmo instante');
+          }
           if (comPremio && !(await this.fidelidade.marcarPremioUsado(cfg.tenantId, (premio as any).resgateId, pedidoId, tx)))
             throw new BeneficioJaUsado('O prêmio de fidelidade');
           if (comCashback && !(await this.cashback.consumir(cfg.tenantId, d.telefoneDoSaldo, pedidoId, cb.saldoUsado, cb.vales.map((v: any) => v.id), tx)))
             throw new BeneficioJaUsado('O cashback');
           return null;
         })
-        .catch((e: any) => {
-          if (e instanceof BeneficioJaUsado) return e.qual;
+        .catch(async (e: any) => {
+          if (e instanceof BeneficioJaUsado) return e;
+          // A GRAVAÇÃO do consumo falhou (não a regra): o pedido não fica com o desconto sem o benefício gasto (V118) — é
+          // desfeito antes do aceite e do Pix, e o erro segue (o cliente tenta de novo; o `client_ref` foi solto).
+          this.logger.error(`consumo dos benefícios do pedido ${pedidoId} falhou — pedido desfeito: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
+          await desfazer('Não foi possível registrar o benefício do pedido').catch((x: any) =>
+            this.logger.error(`pedido ${pedidoId} não desfeito depois da falha do benefício: ${x?.message ?? x}`),
+          );
           throw e;
         });
       if (faltou) {
-        await this.db.execute(sql`
-          update pedido_externo set status = 'cancelado', motivo_cancelamento = 'O benefício já tinha sido usado em outro pedido',
-                 cancelado_em = now(), client_ref = null, updated_at = now()
-           where id = ${pedidoId}::uuid and tenant_id = ${cfg.tenantId}::uuid and status = 'novo'`);
-        throw new BadRequestException(`${faltou} já foi usado em outro pedido. Confira o total do carrinho e confirme de novo.`);
+        await desfazer(faltou.motivo);
+        throw new BadRequestException(faltou.frase);
       }
     }
     // Coube na janela e o benefício foi consumido: agora, sim, o aceite automático do Delivery (o que o `ingest` faria na entrada).
@@ -6076,22 +6178,8 @@ export class CardapioService {
       }
     }
 
-    // Registra o uso do cupom (para max_por_cliente e histórico).
-    if (cup.valido && (cup as any).cupomId && ped?.id) {
-      try {
-        await this.db.insert(cupomUso).values({
-          tenantId: cfg.tenantId,
-          cupomId: (cup as any).cupomId,
-          clienteId: clienteId ?? undefined,
-          telefone: (dto.telefone ?? '').replace(/\D/g, '') || undefined,
-          pedidoId: ped.id,
-        });
-      } catch {
-        /* histórico de uso não bloqueia o pedido */
-      }
-    }
-
-    // Prêmio de fidelidade e cashback: já consumidos logo depois de gravar, antes do aceite e conferidos (CAR-B-05, acima).
+    // Prêmio de fidelidade, cashback e o USO DO CUPOM: já consumidos logo depois de gravar, antes do aceite e conferidos
+    // (CAR-B-05 e PROMO-R1-01, acima). O uso do cupom não é mais gravado aqui, depois do aceite e com a falha engolida.
 
     // Fidelidade (L5): pontua os planos que o pedido atende (dedupe por pedido),
     // respeitando o intervalo mínimo entre pedidos (config da loja, padrão 3h).
@@ -6157,25 +6245,29 @@ export class CardapioService {
   // Produtos em promoção o front deriva do próprio menu (precoDe).
   async promosPublico(token: string) {
     const cfg = await this.resolver(token);
-    const cupons = await this.db
+    const todos = await this.db
       .select({
+        id: cupom.id,
         codigo: cupom.codigo,
         tipo: cupom.tipo,
         valor: cupom.valor,
         minimo: cupom.minimo,
         validade: cupom.validade,
+        validoDe: cupom.validoDe,
+        maxUsos: cupom.maxUsos,
       })
       .from(cupom)
       .where(
         and(
           eq(cupom.tenantId, cfg.tenantId),
           eq(cupom.ativo, true),
-          // O dia é o da operação (ERR-460): com o dia do banco, o cupom que vale até hoje sumia da lista às 21h.
-          or(sql`${cupom.validade} is null`, sql`${cupom.validade} >= ${hojeISO()}::date`),
           // O presente pessoal de um cliente não aparece para os outros (mig 357; o dono vê em "Seus presentes").
           await this.semPessoais(),
         ),
       );
+    // A vitrine só mostra o que o fechamento aceitaria HOJE (PROMO-R1-06, V74): o cupom que começa amanhã e o que esgotou
+    // apareciam e o cliente ouvia "ainda não está disponível" / "esgotou" ao aplicar. O dia é o da operação (ERR-460).
+    const cupons = await this.cuponsEmVigor(todos);
     const planos = cfg.fidelidadeAtiva
       ? await this.fidelidade.planosPublicos(cfg.tenantId)
       : [];

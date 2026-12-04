@@ -38,6 +38,7 @@ import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { ClubeService } from '../clube/clube.service';
 import { ClubeSurpresaService } from '../clube/clube-surpresa.service';
+import { conferirCupomDoGestor } from '../cardapio/regras-do-cupom';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Base pública p/ o link rastreado do clique (redireciona pro link real da campanha).
@@ -657,14 +658,17 @@ export class CampanhaService {
     // A conta era em UTC: às 22h de São Paulo já é o dia seguinte lá, e o cupom de 1 dia ganhava um dia a mais.
     const duracao = lerDuracaoDoCupom(dto.cupomDuracaoDias);
     const validade = duracao ? validadeDoCupom(this.relogio(), duracao) : dto.cupomValidade || null;
+    // O cupom da campanha passa pela MESMA conferência do cadastro de cupons (PROMO-R1-05, V109): percentual de 0 a 100,
+    // valor maior que zero, limite inteiro — o −10% gravado aumentava o pedido.
+    const c = conferirCupomDoGestor({ tipo, valor: dto.cupomValor, validade, maxPorCliente: dto.cupomMaxPorCliente });
     await this.db.insert(cupom).values({
       tenantId,
       unidadeId: unidadeId ?? null,
       codigo,
-      tipo,
-      valor: String(Number(dto.cupomValor) || 0),
-      validade,
-      maxPorCliente: dto.cupomMaxPorCliente ? Number(dto.cupomMaxPorCliente) : null,
+      tipo: c.tipo,
+      valor: c.valor,
+      validade: c.validade,
+      maxPorCliente: c.maxPorCliente,
       ativo: true,
     });
     return codigo;

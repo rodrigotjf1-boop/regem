@@ -419,6 +419,12 @@ export function ConfigPanel({
   async function addCupom() {
     if (!novoCupom.codigo.trim()) return;
     const n = (v: string) => (v ? Number(String(v).replace(',', '.')) : undefined);
+    // A mesma régua do servidor (PROMO-R1-05 — `regras-do-cupom.ts`, que confere de novo): o −10% aumentava o pedido.
+    const valorDigitado = n(novoCupom.valor);
+    if (novoCupom.tipo === 'percentual' && !(valorDigitado != null && valorDigitado > 0 && valorDigitado <= 100))
+      return void toast.error('O percentual do cupom tem de ser maior que 0 e até 100.');
+    if (novoCupom.tipo === 'valor' && !(valorDigitado != null && valorDigitado > 0))
+      return void toast.error('O valor do cupom tem de ser maior que zero.');
     try {
       await api.criarCupom({
         nome: novoCupom.nome.trim() || undefined,
@@ -650,7 +656,7 @@ export function ConfigPanel({
                           <div>
                             <label htmlFor="cupom-percentual" className="mb-1 block text-xs text-muted-foreground">% de desconto</label>
                             <div className="relative w-24">
-                              <Input id="cupom-percentual" type="number" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
+                              <Input id="cupom-percentual" type="number" min={0.01} max={100} step="any" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
                               <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                             </div>
                           </div>
