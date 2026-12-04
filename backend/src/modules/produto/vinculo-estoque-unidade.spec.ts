@@ -300,4 +300,58 @@ descrever('ligação direta ao estoque com a unidade escolhida (Postgres real)',
     expect((await q(`select item_unidade from opcao where id = $1`, [a.op]))[0].item_unidade).toBeNull();
     expect((await a.doProduto()).quantidade).toBe(1);
   });
+
+  // EST-R1-26 (auditoria do Estoque, 04/12/2026): a ligação pela CAIXA de um insumo em "unidade" quando 1 caixa = 1 unidade
+  // gravava "sem unidade" (fator 1 era tratado como "a do estoque") — e a reconversão só olha quem tem unidade gravada. Mudar a
+  // embalagem para 12 deixava a venda baixando 1 unidade por caixa; a sequência 2→1→4 também (o 1 do meio apagava a caixa).
+  it('ligação pela caixa guarda a caixa mesmo com fator 1: 1→12 baixa 12; 2→12 → 12; 2→1→4 → 4; 2→3→4 → 4 (EST-R1-26)', async () => {
+    const l = await loja();
+    const insumo = async (fator: number) => {
+      const id = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio) values ($1,$2,'unidade',1) returning id`,
+        [l.t, `Insumo em caixa de teste ${fator} ${Math.random()}`]))[0].id as string;
+      await q(`insert into movimento_estoque (tenant_id, item_id, tipo, quantidade, custo_unitario) values ($1,$2,'entrada',500,1)`, [l.t, id]);
+      await q(`insert into item_conversao (tenant_id, item_id, unidade_de, fator, unidade_para) values ($1,$2,'caixa',$3,'unidade')`, [l.t, id, fator]);
+      return id;
+    };
+    const embalagem = (item: string, fator: number) =>
+      estoque.updateItem(l.t, item, { conversoes: [{ unidadeDe: 'caixa', fator, unidadePara: 'unidade' }] } as any);
+    const caixas: string[] = [];
+    const sequencia = async (inicio: number, depois: number[]) => {
+      const item = await insumo(inicio);
+      const p = await revenda(l, { nome: `Caixa de teste ${inicio}→${depois.join('→')}`, itemId: item, itemUnidade: 'caixa' });
+      caixas.push(p.id);
+      for (const f of depois) await embalagem(item, f);
+      return (await vender(l, p.id, 1)).get(item)!.quantidade;
+    };
+    const baixas = [await sequencia(1, [12]), await sequencia(2, [12]), await sequencia(2, [1, 4]), await sequencia(2, [3, 4])];
+    expect(baixas).toEqual([12, 12, 4, 4]); // visto pelo auditor: [1, 12, 1, 4]
+    // a identidade da caixa fica gravada, mesmo quando a embalagem passa por 1
+    for (const id of caixas) expect((await gravado(id)).item_unidade).toBe('caixa');
+
+    // o mesmo no adicional ligado ao insumo: 1 caixa = 1 → 12 faz cada escolha baixar 12 unidades
+    const item = await insumo(1);
+    const lanche: any = await produtos.criar(l.t, l.ator, 'presidente', {
+      nome: 'Lanche da caixa de teste', categoriaId: l.categoria, precoVenda: 20, controlaEstoque: false,
+    } as any);
+    const op: any = await produtos.criarOpcaoCatalogo(l.t, {
+      nome: 'Caixa extra de teste', tipo: 'insumo', itemId: item, itemUnidade: 'caixa', codigoPdv: 'CX1', controlaEstoque: true,
+    });
+    expect((await q(`select item_unidade from opcao where id = $1`, [op.id]))[0].item_unidade).toBe('caixa');
+    const etapa: any = await produtos.criarComplemento(l.t, {
+      nome: 'Adicionais da caixa de teste', regra: 'varias_com_repeticao', itens: [{ opcaoId: op.id, preco: 3 }],
+    });
+    await produtos.setProdutoComplementos(l.t, lanche.id, [etapa.id]);
+    await embalagem(item, 12);
+    const co = (await q(
+      `select co.id, co.quantidade::float8 as quantidade from complemento_opcao co join complemento_grupo g on g.id = co.grupo_id
+        where g.produto_id = $1 and co.origem_opcao_id = $2 and co.deleted_at is null`,
+      [lanche.id, op.id],
+    ))[0];
+    expect(co.quantidade).toBeCloseTo(12, 9);
+    expect((await vender(l, lanche.id, 1, [co.id])).get(item)!.quantidade).toBeCloseTo(12, 9);
+
+    // escolher a PRÓPRIA unidade do estoque continua gravando "sem unidade" (o comportamento de sempre)
+    const naDoEstoque = await revenda(l, { nome: 'Unidade solta de teste', itemId: item, itemUnidade: 'unidade' });
+    expect(await gravado(naDoEstoque.id)).toMatchObject({ item_unidade: null, fator: 1 });
+  });
 });

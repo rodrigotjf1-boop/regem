@@ -12,6 +12,7 @@ import { selectCls } from '@/components/produtos/types';
 import { api, podeVerFinanceiro } from '@/lib/api';
 import { chaveUnidade, comoFoiCadastrada, unidadesDoCadastro } from '@/lib/conversao-unidade';
 import { toast } from '@/lib/toast';
+import { avisoDosLotes, emLotesDeOpcoes, type ResultadoEmLotes } from '@/lib/opcoes-em-massa';
 import { destinosParaEscolher, foraDeUso } from '@/components/equipamentos/equipamento';
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { CampoCodigoPdv } from '@/components/produtos/campo-codigo-pdv';
@@ -118,17 +119,28 @@ export function OpcoesCard({ ifoodLigado = false, codigos }: { ifoodLigado?: boo
     catch (e) { toast.error(e instanceof Error ? e.message : 'Erro'); }
   }
   const idsSelecionados = () => opcoes.filter((o) => sel.has(o.id)).map((o) => o.id);
-  // Massa: UMA requisição (o backend faz um único UPDATE + rematerializa 1× cada
-  // complemento afetado). Nada de excluir 1-a-1.
+  // Massa: uma requisição por LOTE de até 5.000 (o backend faz um único UPDATE + rematerializa 1× cada complemento afetado).
+  // Nada de excluir 1-a-1. O servidor recusa a lista acima do teto sem alterar nada (EST-R1-49): antes ele cortava calado em
+  // 5.000, a tela dizia sucesso e limpava a seleção com a 5.001ª intacta. Parou no meio: o aviso diz o que foi feito e o que
+  // faltou, e o que faltou segue selecionado.
+  const depoisDosLotes = (r: ResultadoEmLotes, feito: string) => {
+    const aviso = avisoDosLotes(r, feito);
+    if (aviso.ok) toast.success(aviso.texto);
+    else toast.error(aviso.texto);
+    setSel((s) => { const n = new Set(s); r.enviados.forEach((id) => n.delete(id)); return n; });
+  };
   async function excluirSel() {
     const ids = idsSelecionados();
     if (!ids.length) return;
     if (!confirm(`Excluir ${ids.length} opção(ões) selecionada(s)? Não dá pra desfazer.`)) return;
     setAplicando(true);
     try {
-      const r: any = await api.excluirOpcoesMassa(ids);
-      toast.success(`${r?.excluidas ?? ids.length} opção(ões) excluída(s).`);
-      limparSel(); await carregar();
+      const r = await emLotesDeOpcoes(ids, async (lote) => {
+        const x: any = await api.excluirOpcoesMassa(lote);
+        return Number(x?.excluidas ?? 0);
+      });
+      depoisDosLotes(r, 'excluída(s)');
+      await carregar();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Erro ao excluir'); }
     finally { setAplicando(false); }
   }
@@ -139,9 +151,13 @@ export function OpcoesCard({ ifoodLigado = false, codigos }: { ifoodLigado?: boo
     if (!Number.isFinite(v) || v < 0) { toast.error('Informe um preço de custo válido.'); return; }
     setAplicando(true);
     try {
-      const r: any = await api.precoCustoOpcoesMassa(ids, v);
-      toast.success(`Preço de custo aplicado a ${r?.atualizadas ?? ids.length} opção(ões).`);
-      setBulkValor(''); limparSel(); await carregar();
+      const r = await emLotesDeOpcoes(ids, async (lote) => {
+        const x: any = await api.precoCustoOpcoesMassa(lote, v);
+        return Number(x?.atualizadas ?? 0);
+      });
+      depoisDosLotes(r, 'com o preço de custo aplicado');
+      if (!r.erro) setBulkValor('');
+      await carregar();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Erro ao aplicar'); }
     finally { setAplicando(false); }
   }

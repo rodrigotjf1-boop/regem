@@ -140,6 +140,61 @@ try {
     assert.doesNotMatch(tela, /r\.(novos|parecidos|iguais|repetidos)\b/);
   });
 
+  // EST-R1-30 (auditoria do Estoque, 04/12/2026): a prévia anunciava "Tempero" (do produto que já existe e não entra) e "Frutas";
+  // só "Frutas" era criada. O servidor tira as das linhas iguais; a tela mostra só as das linhas MARCADAS.
+  await caso('EST-R1-30: "Categorias que serão criadas" só das linhas marcadas (a desmarcada e a igual não criam nada)', async () => {
+    const banana = { linha: 3, situacao: 'novo', unidadeArquivo: 'kg', categoria: 'Frutas', chaves: ['banana de teste'] };
+    const salsa = { linha: 4, situacao: 'parecido', unidadeArquivo: 'kg', categoria: 'Ervas Frescas', chaves: ['salsa de teste'] };
+    const alho = { linha: 2, situacao: 'igual', unidadeArquivo: 'kg', categoria: 'Tempero', chaves: ['alho de teste'] };
+    const linhas = [alho, banana, salsa];
+    const criadas = (novas, marcados) => I.categoriasQueSeraoCriadas(novas, I.linhasEscolhidas(linhas, new Set(marcados)));
+    // o servidor antigo mandava "Tempero" também: a linha igual nunca é escolhida, então não aparece
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas', 'Tempero'], [2, 3]), ['Frutas']);
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas'], [3, 4]), ['Ervas frescas', 'Frutas']); // caixa e acento não importam
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas'], []), []);
+    const tela = ler(join('components', 'estoque', 'importar-produtos.tsx'));
+    assert.match(tela, /categoriasQueSeraoCriadas\(previa\?\.categoriasNovas \?\? \[\], escolhidos\)/);
+    assert.doesNotMatch(tela, /previa\.categoriasNovas\.(length|join)/); // a frase não sai mais da lista crua da prévia
+  });
+
+  // EST-R1-49 (auditoria do Estoque, 04/12/2026): 5.001 opções escolhidas — o servidor cortava em 5.000 com "sucesso", a 5.001ª
+  // ficava intacta e a tela limpava a seleção. Agora o servidor recusa acima do teto (400) e a tela manda em lotes de 5.000.
+  await caso('EST-R1-49: 5.001 opções vão em dois lotes (5.000 + 1); 5.000, em um; o lote que falha diz o que fez e o que faltou', async () => {
+    const M = await carregar(join(src, 'lib', 'opcoes-em-massa.ts'), 'opcoes-em-massa.mjs');
+    assert.equal(M.OPCOES_MASSA_MAX, 5000);
+    // o mesmo teto do servidor
+    const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'produto', 'produto.service.ts'), 'utf8');
+    assert.match(servico, new RegExp(`export const OPCOES_MASSA_MAX = ${M.OPCOES_MASSA_MAX};`));
+    const ids = (n) => Array.from({ length: n }, (_, i) => `id-${i + 1}`);
+    const lotes = [];
+    const servidor = async (lote) => {
+      if (lote.length > 5000) throw new Error('acima do teto');
+      lotes.push(lote.length);
+      return lote.length;
+    };
+    const r1 = await M.emLotesDeOpcoes(ids(5001), servidor);
+    assert.deepEqual([lotes, r1.feitas, r1.faltaram, r1.erro], [[5000, 1], 5001, [], undefined]);
+    assert.deepEqual(M.avisoDosLotes(r1, 'excluída(s)'), { ok: true, texto: '5001 opção(ões) excluída(s).' });
+    lotes.length = 0;
+    const r2 = await M.emLotesDeOpcoes([...ids(5000), 'id-1'], servidor); // repetido não abre outro lote
+    assert.deepEqual([lotes, r2.feitas], [[5000], 5000]);
+    // o 2º lote falha: as 5.000 do 1º ficam feitas, a 5.001ª segue selecionada e o aviso diz isso
+    let chamada = 0;
+    const r3 = await M.emLotesDeOpcoes(ids(5001), async (lote) => {
+      if (++chamada === 2) throw new Error('Sem conexão');
+      return lote.length;
+    });
+    assert.deepEqual([r3.feitas, r3.enviados.length, r3.faltaram], [5000, 5000, ['id-5001']]);
+    assert.deepEqual(M.avisoDosLotes(r3, 'excluída(s)'), {
+      ok: false,
+      texto: '5000 opção(ões) excluída(s); 1 não foram alteradas (seguem selecionadas): Sem conexão',
+    });
+    const tela = ler(join('components', 'produtos', 'opcoes-card.tsx'));
+    assert.match(tela, /emLotesDeOpcoes\(ids, async \(lote\) => \{\s*const x: any = await api\.excluirOpcoesMassa\(lote\)/);
+    assert.match(tela, /emLotesDeOpcoes\(ids, async \(lote\) => \{\s*const x: any = await api\.precoCustoOpcoesMassa\(lote, v\)/);
+    assert.doesNotMatch(tela, /api\.(excluirOpcoesMassa|precoCustoOpcoesMassa)\(ids\b/); // a lista inteira numa chamada só, nunca mais
+  });
+
   // EST-R4-10: Manaus às 23h30 de 31/12 (o Rio já em 01/01) — a gaveta da nota e a do desperdício mostravam e MANDAVAM o dia de
   // São Paulo (01/01). Agora o campo mostra o dia da loja que o servidor devolve e só a data ESCOLHIDA vai ao servidor.
   await caso('EST-R4-10: a gaveta mostra o dia da loja (o do servidor) e só manda a data escolhida', async () => {

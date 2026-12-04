@@ -459,6 +459,8 @@ export class EstoqueService {
   // conversão (1 fardo passa a ter 6) → o fator é refeito e a ligação continua valendo "1
   // unidade". A unidade escolhida deixou de existir no produto → a ligação volta para a unidade
   // do estoque (fator 1), como era antes de existir a escolha. Devolve quantas mudaram.
+  // A unidade que passa a valer 1 (1 caixa = 1 unidade) CONTINUA gravada, com fator 1: apagá-la fazia a próxima mudança da
+  // embalagem (1 → 4) não achar mais a ligação, e a venda seguia baixando 1 unidade por caixa (EST-R1-26).
   private async reconverterVinculos(
     tx: any,
     tenantId: string,
@@ -468,7 +470,7 @@ export class EstoqueService {
     let ajustados = 0;
     const novoFator = (unidade: string | null) => {
       const f = fatorParaEstoque(unidade, depois.unidade, depois.conversoes);
-      return f == null || f === 1 ? null : arredondarEstoque(f); // null = volta para a unidade do estoque
+      return f == null ? null : arredondarEstoque(f); // null = a unidade não existe mais: volta para a do estoque
     };
     const revendas = await tx
       .select({ id: produto.id, unidade: produto.itemUnidade, fator: produto.itemFator })
