@@ -126,4 +126,44 @@ descrever('ordem de produção — auditoria do Estoque R1 (36, 37, 38)', () => 
       ]);
     });
   });
+
+  describe('EST-R1-37 — a ordem só inicia do que está a fazer', () => {
+    it('assinada como NÃO concluída: o "Iniciar" da tela aberta é 409, a conclusão total segue recusada e nada se movimenta', async () => {
+      const e = await empresa('nao concluida reabre');
+      const ficha = await fichaDaMassa(e, {});
+      const ordem: any = await e.svc.criar(e.t, null as any, { fichaId: ficha, itemSaidaId: e.massa, quantidadePlanejada: 1, dataProducao: '2026-12-05', unidadeId: e.loja, liberar: true });
+      await e.svc.concluir(e.t, ordem.id, { tipo: 'nao', pin: PIN, motivo: 'faltou farinha' });
+      const iniciar: any = await e.svc.iniciar(e.t, ordem.id).catch((x) => x);
+      expect(iniciar?.status).toBe(409); // antes: reabria em produção
+      expect(iniciar?.response?.code).toBe('ORDEM_MUDOU');
+      expect(iniciar?.response?.ordem?.status).toBe('nao_concluida');
+      const concluir: any = await e.svc.concluir(e.t, ordem.id, { tipo: 'total', pin: PIN }).catch((x) => x);
+      expect(concluir?.status).toBe(400);
+      const [o] = await q(`select status, motivo from ordem_producao where id = $1`, [ordem.id]);
+      expect(o).toEqual({ status: 'nao_concluida', motivo: 'faltou farinha' });
+      expect(await e.movimentos()).toEqual([]); // antes: saída de farinha e entrada de massa
+      // Cancelar por cima do desfecho também não: o motivo e quem assinou ficam.
+      const cancelar: any = await e.svc.cancelar(e.t, null as any, ordem.id, 'outro').catch((x) => x);
+      expect(cancelar?.status).toBe(409);
+      expect((await q(`select status, motivo from ordem_producao where id = $1`, [ordem.id]))[0]).toEqual({ status: 'nao_concluida', motivo: 'faltou farinha' });
+    });
+
+    it('planejada e liberada iniciam; em produção, aguardando lançamento e cancelada são 409', async () => {
+      const e = await empresa('iniciar estados');
+      const ficha = await fichaDaMassa(e, {});
+      const nova = async (liberar: boolean) =>
+        (await e.svc.criar(e.t, null as any, { fichaId: ficha, quantidadePlanejada: 1, dataProducao: '2026-12-05', unidadeId: e.loja, liberar })) as any;
+      const planejada = await nova(false);
+      expect(((await e.svc.iniciar(e.t, planejada.id)) as any).status).toBe('em_producao');
+      expect(((await e.svc.iniciar(e.t, planejada.id).catch((x) => x)) as any)?.status).toBe(409); // já em produção
+      const liberada = await nova(true);
+      expect(((await e.svc.iniciar(e.t, liberada.id)) as any).status).toBe('em_producao');
+      const impressa = await nova(true);
+      await e.svc.concluir(e.t, impressa.id, { tipo: 'total', viaImpressa: true });
+      expect(((await e.svc.iniciar(e.t, impressa.id).catch((x) => x)) as any)?.status).toBe(409);
+      const cancelada = await nova(true);
+      await e.svc.cancelar(e.t, null as any, cancelada.id, 'não vai');
+      expect(((await e.svc.iniciar(e.t, cancelada.id).catch((x) => x)) as any)?.status).toBe(409);
+    });
+  });
 });

@@ -432,11 +432,36 @@ export class OrdemProducaoService {
     });
   }
 
+  /** De onde a produção pode começar: o que ainda está a fazer (`podeIniciar` da tela, `components/ordens/ordem.ts`). */
+  static readonly INICIAM = ['planejada', 'liberada'];
+
+  // INICIAR SÓ DO QUE ESTÁ A FAZER (EST-R1-37 da auditoria do Estoque): a guarda olhava só "cancelada" e "concluída…" — a ordem
+  // assinada como NÃO concluída (falta de insumo) passava, o "Iniciar" de uma tela que ficou aberta a reabria em produção e a
+  // conclusão total seguinte baixava os insumos, dava entrada no produzido e encerrava como concluída com o motivo da não
+  // conclusão. Agora só `planejada` e `liberada` iniciam, conferido com a linha travada e mudado na MESMA transação; qualquer
+  // outra situação (em produção, aguardando lançamento, pendência, encerrada) é 409 com a ordem de agora — a tela relê (V141).
   async iniciar(tenantId: string, id: string, escopoUnidadeId: string | null = null) {
     return this.comTrava(tenantId, id, escopoUnidadeId, async (tx, o) => {
-      if (o.status === 'cancelada' || o.status.startsWith('conclu'))
-        throw new BadRequestException('Ordem já encerrada.');
+      if (!OrdemProducaoService.INICIAM.includes(o.status)) throw this.situacaoMudou(o, 'iniciada');
       return this.mudarStatus(tenantId, id, 'em_producao', { iniciadaEm: new Date() }, tx);
+    });
+  }
+
+  /** 409 de quem agiu sobre uma situação que já não é a que viu: diz a de agora e devolve a ordem (a tela relê). */
+  private situacaoMudou(o: any, acao: string) {
+    const rotulo: Record<string, string> = {
+      em_producao: 'em produção',
+      aguardando_lancamento: 'aguardando lançamento',
+      pendencia_critica: 'com pendência crítica',
+      concluida_total: 'concluída',
+      concluida_parcial: 'concluída (parcial)',
+      nao_concluida: 'não concluída',
+      cancelada: 'cancelada',
+    };
+    return new ConflictException({
+      code: 'ORDEM_MUDOU',
+      message: `Esta ordem não pode ser ${acao}: ela está ${rotulo[o.status] ?? o.status}. Atualize o quadro.`,
+      ordem: o,
     });
   }
 
@@ -584,6 +609,9 @@ export class OrdemProducaoService {
     const row = await this.comTrava(tenantId, id, escopoUnidadeId, async (tx, o) => {
       if (o.status.startsWith('conclu'))
         throw new BadRequestException('Ordem concluída não é cancelada.');
+      // A não concluída (e a já cancelada) também tem desfecho (EST-R1-37): cancelar por cima trocava o motivo e quem assinou —
+      // a tela nem oferece (`podeCancelar`); quem tentar com a tela velha recebe 409 com a ordem de agora.
+      if (this.encerrada(o)) throw this.situacaoMudou(o, 'cancelada');
       return this.mudarStatus(
         tenantId,
         id,
