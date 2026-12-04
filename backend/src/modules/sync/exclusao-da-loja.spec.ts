@@ -55,7 +55,10 @@ descrever('exclusão vinda da loja e linha recusada no envio (push na nuvem)', (
   afterAll(async () => {
     if (!pool) return;
     await q('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
-    for (const t of ['sync_exclusao', 'delivery_config', 'categoria_item', 'modulo_ativacao', 'equipamento'])
+    for (const t of [
+      'sync_exclusao', 'delivery_config', 'categoria_item', 'modulo_ativacao',
+      'setor_destino_producao', 'produto_destino_producao', 'setor', 'produto', 'unidade', 'equipamento',
+    ])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await q('delete from empresa where id = $1', [T]).catch(() => undefined);
     await pool.end();
@@ -95,5 +98,51 @@ descrever('exclusão vinda da loja e linha recusada no envio (push na nuvem)', (
     ]);
     expect(r.resultado.delivery_config).toEqual({ aplicadas: 0, ignoradas: 1 });
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/push delivery_config: .*1× 23505 \(uq_delivery_config_tenant_unidade\)/));
+  });
+
+  // ERR-1316 (03/12/2026, a loja): "MONTAGEM BALCAO" → "MONTAGEM BALCAO + DESPACHO" no setor apagou e reinseriu a MONTAGEM
+  // BALCAO; a linha nova subiu ANTES da exclusão da antiga (as exclusões sobem por último), bateu no índice (setor, destino),
+  // foi ignorada — e a exclusão depois apagou a antiga. A nuvem ficou só com o DESPACHO.
+  it('destino apagado e recriado na loja (mesmo par, id novo) sobe antes da exclusão da antiga e NÃO se perde', async () => {
+    const U = randomUUID();
+    await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja')`, [U, T]);
+    const SETOR = (await q(`insert into setor (tenant_id, unidade_id, nome) values ($1,$2,'Montagem') returning id`, [T, U])).rows[0].id;
+    const PRODUTO = (await q(`insert into produto (tenant_id, nome) values ($1,'X-burger') returning id`, [T])).rows[0].id;
+    const kds = async (nome: string) =>
+      (await q(`insert into equipamento (tenant_id, tipo, nome, token) values ($1,'kds',$2,$3) returning id`, [T, nome, `tok-${randomUUID()}`])).rows[0].id;
+    const MONTAGEM = await kds('KDS MONTAGEM BALCAO');
+    const DESPACHO = await kds('KDS DESPACHO');
+    const log = jest.spyOn((svc as any).logger, 'log').mockImplementation(() => undefined);
+    jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+
+    for (const [tabela, coluna, dono] of [
+      ['setor_destino_producao', 'setor_id', SETOR],
+      ['produto_destino_producao', 'produto_id', PRODUTO],
+    ] as const) {
+      const antiga = randomUUID();
+      await q(`insert into ${tabela} (id, tenant_id, ${coluna}, equipamento_id, created_at) values ($1,$2,$3,$4, now() - interval '1 minute')`, [
+        antiga, T, dono, MONTAGEM,
+      ]);
+      // A loja, na mesma transação: apagou a antiga e criou as duas (o mesmo par + o despacho), com a mesma data.
+      const nova = randomUUID();
+      const outra = randomUUID();
+      const em = new Date().toISOString();
+      const r: any = await enviar(tabela, [
+        { id: nova, [coluna]: dono, equipamento_id: MONTAGEM, created_at: em },
+        { id: outra, [coluna]: dono, equipamento_id: DESPACHO, created_at: em },
+      ]);
+      expect(r.resultado[tabela]).toEqual({ aplicadas: 2, ignoradas: 0 });
+      // Depois, a exclusão da antiga (o último lote do ciclo).
+      await enviar('sync_exclusao', [exclusao(tabela, antiga)]);
+      const ficou = (await q(`select id, equipamento_id from ${tabela} where ${coluna} = $1 order by id`, [dono])).rows;
+      expect(ficou.map((x) => `${x.equipamento_id}:${x.id}`).sort()).toEqual([`${MONTAGEM}:${nova}`, `${DESPACHO}:${outra}`].sort());
+      // O reenvio da mesma linha (a conferência do envio) não muda nada.
+      expect((await enviar(tabela, [{ id: nova, [coluna]: dono, equipamento_id: MONTAGEM, created_at: em }]) as any).resultado[tabela]).toEqual({
+        aplicadas: 0,
+        ignoradas: 1,
+      });
+      expect((await q(`select id from ${tabela} where ${coluna} = $1 and equipamento_id = $2`, [dono, MONTAGEM])).rows).toEqual([{ id: nova }]);
+    }
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/push setor_destino_producao: 1 linha\(s\) com o mesmo par entraram com o id da loja \(ERR-1316\)/));
   });
 });

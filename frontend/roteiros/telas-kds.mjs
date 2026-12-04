@@ -138,7 +138,7 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   ok(/1 de 3 KDS/.test(await page.locator('main').innerText()), 'a busca pelo nome');
   await page.fill('#telas-kds-busca', '');
 
-  // ── a primeira configuração (Fritadeira 2): parte do padrão da tela e manda TUDO ──
+  // ── a primeira configuração (Fritadeira 2): nada marcado; manda SÓ o que a pessoa escolheu (ERR-1301) ──
   await page.click('button[aria-label="Configurar: Fritadeira 2"]');
   await page.waitForSelector('text=Como o KDS Fritadeira 2 abre');
   let g = await gaveta(page).innerText();
@@ -146,23 +146,36 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
   ok(/Ainda não configurado/.test(g) && /Hoje cada aparelho que abre este KDS usa o que foi escolhido nele/.test(g), 'sem configuração: diz que o aparelho escolhe');
   for (const r of ['Canal', 'Filtrar delivery', 'Filtrar balcão / salão', 'Etapa', 'Como mostra', 'Itens iguais', 'Resumo de itens', 'Tamanho da letra', 'Tema', 'Forma de uso', 'Som dos avisos'])
     ok((await gaveta(page).locator(`legend:text-is("${r}")`).count()) === 1, `preparo: a opção "${r}"`);
-  ok(await gaveta(page).locator('input[type="radio"][value="balcao"]').first().isChecked(), 'parte do padrão da tela (canal Balcão / Salão)');
+  ok((await gaveta(page).locator('input[type="radio"]:checked').count()) === 0, 'nenhuma opção marcada: o padrão da tela NÃO entra sozinho');
+  ok((g.match(/Sem escolha aqui: cada aparelho usa o que estiver nele\./g) ?? []).length === 11, 'cada opção sem marca diz que o aparelho escolhe');
+  ok(/Abre assim: como cada aparelho escolher/.test(g), `o resumo sem escolha (${umaLinha(g.match(/Abre assim:[^\n]*/)?.[0])})`);
+  ok(!/Com estes filtros a tela não mostra/.test(g), 'sem canal escolhido, nenhum aviso de filtro');
+  ok(await gaveta(page).locator('button:has-text("Salvar como este KDS abre")').isDisabled(), 'sem escolha, "Salvar" desligado');
+  // escolher "balcão, só totem, por pedido, 150%"
+  await gaveta(page).locator('label:has-text("Balcão / Salão")').first().click();
+  g = await gaveta(page).innerText();
   ok(/Com estes filtros a tela não mostra o delivery/.test(g) && /esconde/.test(g) && /Direcionamento do catálogo/.test(g), 'o aviso: o filtro esconde, não manda para outro KDS');
-  // escolher "só totem, por pedido"
   await gaveta(page).locator('label:has-text("Totens")').click();
   await gaveta(page).locator('label:has-text("Por pedido")').click();
   await gaveta(page).locator('label:has-text("150%")').click();
   g = await gaveta(page).innerText();
   ok(/o balcão e o salão fora de "Totens"/.test(g), 'o aviso diz o que o filtro de Totens esconde');
-  ok(/Abre assim: Balcão \/ Salão · Balcão: Totens · Por pedido · 150% · Claro/.test(g), `o resumo "Abre assim" (${umaLinha(g.match(/Abre assim:[^\n]*/)?.[0])})`);
+  ok(/4 alterações ainda não salvas/.test(g), 'conta só as quatro escolhidas');
+  ok(
+    /Abre assim: Balcão \/ Salão · Balcão: Totens · Por pedido · 150% · o resto, como cada aparelho escolher/.test(g),
+    `o resumo "Abre assim" (${umaLinha(g.match(/Abre assim:[^\n]*/)?.[0])})`,
+  );
   const a1280 = await medir(page);
   ok(a1280.length === 0, `1280 gaveta: ${a1280.slice(0, 4).join(' | ')}`);
   await page.screenshot({ path: foto('1280-gaveta.png') });
   await gaveta(page).locator('button:has-text("Salvar como este KDS abre")').click();
   await page.waitForSelector('text=Como o KDS Fritadeira 2 abre', { state: 'detached' });
   const c1 = S.salvos.at(-1);
-  ok(c1?.id === 'frita2' && Object.keys(c1.corpo.abertura ?? {}).length === 11, `a 1ª vez manda as 11 opções (${JSON.stringify(c1?.corpo)})`);
-  ok(c1?.corpo.abertura?.filtroBalcao === 'totem' && c1?.corpo.abertura?.letra === '150' && c1?.corpo.abertura?.ver === 'pedido', 'com o que foi escolhido');
+  const ordenado = (o) => JSON.stringify(Object.fromEntries(Object.entries(o ?? {}).sort(([x], [y]) => x.localeCompare(y))));
+  ok(
+    c1?.id === 'frita2' && ordenado(c1.corpo.abertura) === ordenado({ canal: 'balcao', filtroBalcao: 'totem', ver: 'pedido', letra: '150' }),
+    `a 1ª vez manda só as quatro escolhidas (${JSON.stringify(c1?.corpo)})`,
+  );
   t = await page.locator('main').innerText();
   ok(/Configuradas\s*2/.test(t) && /Balcão: Totens/.test(t), 'a lista mostra a configuração nova');
 
@@ -185,6 +198,7 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
     ok((await gaveta(page).locator(`legend:text-is("${r}")`).count()) === 0, `despacho: sem "${r}"`);
   ok((await gaveta(page).locator('text=Como mostra os pedidos').count()) === 0, 'despacho: o bloco "Como mostra os pedidos" some');
   // a recusa do servidor fica na gaveta
+  await gaveta(page).locator('label:has-text("Escuro")').click();
   S.recusar = 'A opção "Como mostra" não vale para o KDS de despacho.';
   await gaveta(page).locator('button:has-text("Salvar como este KDS abre")').click();
   await page.waitForSelector('text=não vale para o KDS de despacho');

@@ -12,6 +12,14 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
+  ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
+  que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
+  levava os 11 padrões (canal "Balcão / Salão") e o KDS passava a esconder o delivery. Os destinos do setor e do produto trocam
+  só a diferença (a linha que continua não é regravada), e o par recriado com id novo entra adotando o par nos dois sentidos do
+  sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
+  gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
+  Não pede APK.
 - **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
   bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
   avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.

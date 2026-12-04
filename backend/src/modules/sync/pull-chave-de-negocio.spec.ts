@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { PAR_UNICO_NO_ENVIO } from './sync-config';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -29,6 +30,19 @@ describe('o pull e a chave de negócio (edge/pull-chave-de-negocio.mjs)', () => 
     expect(m.sqlAdotarIdDaNuvem('produto', row)).toBeNull();
     expect(m.sqlAdotarIdDaNuvem('item_fornecedor', { ...row, fornecedor_id: null })).toBeNull();
     expect(m.sqlAdotarIdDaNuvem('item_fornecedor', { ...row, id: undefined })).toBeNull();
+  });
+
+  it('ERR-1316: os destinos do produto e do setor adotam pelo par — o MESMO par da subida (PAR_UNICO_NO_ENVIO)', () => {
+    expect(m.sqlAdotarIdDaNuvem('setor_destino_producao', { id: 'n', setor_id: 's', equipamento_id: 'e' })).toEqual({
+      text: 'delete from setor_destino_producao where setor_id = $2 and equipamento_id = $3 and id <> $1',
+      values: ['n', 's', 'e'],
+    });
+    expect(m.sqlAdotarIdDaNuvem('produto_destino_producao', { id: 'n', produto_id: 'p', equipamento_id: 'e' })).toEqual({
+      text: 'delete from produto_destino_producao where produto_id = $2 and equipamento_id = $3 and id <> $1',
+      values: ['n', 'p', 'e'],
+    });
+    // A subida (nuvem) e a descida (loja) com a mesma chave: um lado sem o outro volta a perder o destino.
+    for (const [tabela, par] of Object.entries(PAR_UNICO_NO_ENVIO)) expect([tabela, m.CHAVES_DE_NEGOCIO[tabela]]).toEqual([tabela, par]);
   });
 
   it('o daemon usa a regra nos dois pontos do pull, rebobina a tabela uma vez e guarda o descartado (não some mais calado)', () => {

@@ -28,6 +28,7 @@ import {
   TABELAS_EXCLUIVEIS,
   TABELAS_EXCLUIVEIS_PELA_LOJA,
   TABELAS_CADASTRO_DA_LOJA,
+  PAR_UNICO_NO_ENVIO,
 } from './sync-config';
 import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
@@ -1434,6 +1435,29 @@ export class SyncService {
             // id diferente em cada lado) e 23503 (o pai não chegou). Eram contadas em silêncio e o servidor da
             // loja anda o cursor sem reenviar — agora ficam no log, com a regra que recusou.
             const recusadas: Record<string, { n: number; regra: string }> = {};
+            // ERR-1316: nas tabelas em que a identidade é o PAR, a linha recusada pelo par entra adotando-o — sai a cópia de
+            // mesmo par e outro id (a exclusão dela vem depois e não acha mais nada), entra a da loja. Num ponto de salvamento
+            // novo (o que falhou já foi desfeito); falhou de novo = segue como recusa, com o erro original.
+            const par = PAR_UNICO_NO_ENVIO[lote.tabela];
+            let adotadas = 0;
+            const entrarPeloPar = async (linha: any): Promise<boolean> => {
+              if (!par || !linha?.id || par.some((c) => linha[c] === undefined || linha[c] === null || !colunas.has(c))) return false;
+              try {
+                const r: any = await tx.transaction(async (sp) => {
+                  await sp.execute(
+                    sql`delete from ${sql.identifier(lote.tabela)} where tenant_id = ${tenantId} and ${sql.join(
+                      par.map((c) => sql`${sql.identifier(c)} = ${coagir(linha[c])}`),
+                      sql` and `,
+                    )} and id <> ${coagir(linha.id)}`,
+                  );
+                  return sp.execute(sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${linhaVals(linha)} ${conflito}${devolve}`);
+                });
+                anotar(r);
+                return (r?.rowCount ?? 0) > 0;
+              } catch {
+                return false;
+              }
+            };
             for (const linha of linhas) {
               try {
                 const r: any = await tx.transaction((sp) =>
@@ -1445,6 +1469,11 @@ export class SyncService {
                 if ((r?.rowCount ?? 0) > 0) aplicadas++;
                 else ignoradas++;
               } catch (e: any) {
+                if (e?.code === '23505' && (await entrarPeloPar(linha))) {
+                  aplicadas++;
+                  adotadas++;
+                  continue;
+                }
                 if (e?.code === '23505' || e?.code === '23503') {
                   ignoradas++;
                   if (e.code === '23503' && linha?.id) pendentes.push(String(linha.id)); // o pai ainda não chegou: volta depois
@@ -1457,6 +1486,7 @@ export class SyncService {
             }
             const resumo = Object.entries(recusadas).map(([cod, c]) => `${c.n}× ${cod}${c.regra ? ` (${c.regra})` : ''}`);
             if (resumo.length) this.logger.warn(`push ${lote.tabela}: linha(s) recusada(s) pelo banco — ${resumo.join(', ')}`);
+            if (adotadas) this.logger.log(`push ${lote.tabela}: ${adotadas} linha(s) com o mesmo par entraram com o id da loja (ERR-1316)`);
           }
           // Exclusões que vieram do edge (mig 262): apaga a mesma linha aqui, na MESMA
           // transação marcada — então não gera outro registro de exclusão (sem eco). Só em
