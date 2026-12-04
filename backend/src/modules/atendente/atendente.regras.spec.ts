@@ -32,6 +32,8 @@ import {
   RECUSA_O_LINK,
   tirarOpcoesSemSentido,
   tirarSobraDoMenu,
+  dicaDoSimDoMenu,
+  horarioComOPeriodoDoCliente,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -243,6 +245,82 @@ describe('o link anunciado sem o endereço (A9 da 9ª rodada, ERR-1252)', () => 
     // O anúncio só nas opções não conta (é o texto do botão).
     const soNasOpcoes = 'Como prefere seguir?\nOPCOES: Ver no cardápio pelo link | Pedir por aqui';
     expect(porOLinkAnunciado(soNasOpcoes, LINK)).toBe(soNasOpcoes);
+  });
+});
+
+// O dono testou na loja real (Mister Burger, 04/12/2026, 01:16): o atendente buscou o link e escreveu "o cardápio … está no botão aqui
+// embaixo" — o link não entrou no texto, então o botão "Ver cardápio" da API oficial não saiu.
+describe('o cardápio "aqui embaixo" (a loja real, 04/12/2026, .f70)', () => {
+  const LINK = 'https://app.dmsregem.com/c/mister-burger?u=AbC123';
+
+  it('"está no botão aqui embaixo" e "deixei o cardápio aqui embaixo": o link entra na linha de baixo, antes das opções', () => {
+    const real = 'Hoje a loja está só com retirada, das 18:00 às 23:30.\nO cardápio com o seu cadastro está no botão aqui embaixo.\nOPCOES: Fazer outro pedido | Falar com alguém';
+    expect(porOLinkAnunciado(real, LINK)).toBe(
+      `Hoje a loja está só com retirada, das 18:00 às 23:30.\nO cardápio com o seu cadastro está no botão aqui embaixo.\n${LINK}\nOPCOES: Fazer outro pedido | Falar com alguém`,
+    );
+    expect(porOLinkAnunciado('Deixei o cardápio aqui embaixo, é só tocar 😉', LINK)).toBe(`Deixei o cardápio aqui embaixo, é só tocar 😉\n${LINK}`);
+    expect(porOLinkAnunciado('Te mando o cardápio já com os seus dados.', LINK)).toBe(`Te mando o cardápio já com os seus dados.\n${LINK}`);
+  });
+
+  it('fica como veio: o menu "abaixo" sem o cardápio antes, a pergunta antes do "abaixo" e o link de antes', () => {
+    for (const t of [
+      'Escolha no botão abaixo como prefere seguir.',
+      'Quer ver o cardápio ou pedir por aqui? Escolha abaixo 👇\nOPCOES: Ver cardápio | Pedir por aqui',
+      'Escolha uma opção abaixo para ver o cardápio.',
+      'O cardápio está no botão que enviei acima.',
+    ])
+      expect([t, porOLinkAnunciado(t, LINK)]).toEqual([t, t]);
+  });
+});
+
+describe('o sim dito de outro jeito num menu de sim ou não (C11 da 14ª rodada, .f70)', () => {
+  const agora = new Date('2026-12-04T03:10:00Z');
+  const ha = (min: number) => new Date(agora.getTime() - min * 60_000);
+  const menu = (min = 1, resposta = 'Posso mudar o horário para as 04:15?\nOPCOES: Sim, pode mudar | Não, deixa como está') => ({
+    pergunta: 'dá pra ser mais tarde?',
+    resposta,
+    consultas: ['mexer_no_pedido'],
+    hora: '00:09',
+    em: ha(min),
+  });
+
+  it('"Pode registrar" e "ok" depois do menu de sim ou não: a dica diz que é o sim, com a opção', () => {
+    expect(dicaDoSimDoMenu('Pode registrar', menu(), agora)).toBe(
+      '[o cliente respondeu "Pode registrar": é o SIM da pergunta da sua última resposta — a opção "Sim, pode mudar". Faça o que ela oferecia, sem perguntar de novo]',
+    );
+    expect(dicaDoSimDoMenu('ok', menu(), agora)).toContain('a opção "Sim, pode mudar"');
+  });
+
+  it('nada: a própria opção escrita, o número, outra fala, o menu sem o "Não", o menu antigo ou sem menu', () => {
+    for (const t of ['Sim, pode mudar', '1', '2', 'quero mudar para 05:00', '']) expect([t, dicaDoSimDoMenu(t, menu(), agora)]).toEqual([t, '']);
+    expect(dicaDoSimDoMenu('Pode registrar', menu(1, 'Quer mais alguma coisa?\nOPCOES: Sim, mais um | Batata — R$ 12,00'), agora)).toBe('');
+    expect(dicaDoSimDoMenu('Pode registrar', menu(1, 'Confere?\nOPCOES: Sim | Sim, com troco | Não'), agora)).toBe('');
+    expect(dicaDoSimDoMenu('Pode registrar', menu(31), agora)).toBe('');
+    expect(dicaDoSimDoMenu('Pode registrar', menu(1, 'Posso mudar o horário para as 04:15?'), agora)).toBe('');
+    expect(dicaDoSimDoMenu('Pode registrar', undefined, agora)).toBe('');
+  });
+});
+
+describe('o período que o cliente disse vai junto do horário (B11 da 14ª rodada, .f70)', () => {
+  const agendar = (observacao: string) => ({ acao: 'agendar', observacao });
+
+  it('"Prefiro às 10:45 da manhã" e a IA mandou "10:45": vai "10:45 da manhã"; "8 da noite" com "08:00" também', () => {
+    expect(horarioComOPeriodoDoCliente(agendar('sábado 10:45'), 'Prefiro às 10:45 da manhã')).toEqual(agendar('sábado 10:45 da manhã'));
+    expect(horarioComOPeriodoDoCliente(agendar('10h45'), 'pode ser 10h45 de manhã?')).toEqual(agendar('10h45 da manhã'));
+    expect(horarioComOPeriodoDoCliente(agendar('08:00'), 'lá pelas 8 da noite')).toEqual(agendar('08:00 da noite'));
+    expect(horarioComOPeriodoDoCliente({ acao: 'pedido_horario', observacao: '10:45' }, '10:45 da manhã')).toEqual({ acao: 'pedido_horario', observacao: '10:45 da manhã' });
+  });
+
+  it('fica como veio: outra hora, a IA já disse o período, hora depois das 11, sem período, outra ação', () => {
+    const casos: [any, string][] = [
+      [agendar('10:45'), 'às 11:00 da manhã'],
+      [agendar('10:45 da manhã'), '10:45 da manhã'],
+      [agendar('22:45'), '10:45 da noite'],
+      [agendar('10:45'), 'às 10:45'],
+      [agendar(''), '10:45 da manhã'],
+      [{ acao: 'por', observacao: '10:45' }, '10:45 da manhã'],
+    ];
+    for (const [e, fala] of casos) expect(horarioComOPeriodoDoCliente(e, fala)).toBe(e);
   });
 });
 

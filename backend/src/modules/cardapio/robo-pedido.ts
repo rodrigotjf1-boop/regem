@@ -771,6 +771,8 @@ export type EstadoDaConducao = {
   enderecosSalvos: number;
   subtotal: number;
   pedidoMinimo: number | null;
+  /** O item que completa o mínimo da entrega, como o atendente sugere ("Porção de batata — R$ 14,00 (o pedido fica R$ 20,00)"). */
+  completaOMinimo?: string | null;
   nome: string | null;
   pagamento: PagamentoDoCarrinho | null;
   pagamentoServe: boolean;
@@ -790,6 +792,24 @@ export type EstadoDaConducao = {
 };
 
 const OFERTA = { bebida: 'uma bebida', sobremesa: 'uma sobremesa', porcao: 'uma porção' } as const;
+
+/** Um produto do cardápio como a escolha do item que completa o mínimo lê. */
+export type ProdutoParaOMinimo = { nome: string; precoVenda: unknown; esgotado?: boolean; destaque?: boolean; papel: 'bebida' | 'sobremesa' | 'porcao' | null };
+
+/**
+ * O ITEM QUE COMPLETA O MÍNIMO DA ENTREGA (B10 da 13ª e da 14ª rodadas da avaliação, 04/12/2026: "quero só uma coca pra entregar" e o
+ * atendente repetiu a regra sem sugerir nada, mesmo com a instrução da .f69 — ele não buscou o item). O Regem escolhe: dos produtos à
+ * venda que SOZINHOS cobrem o que falta, primeiro uma porção ou sobremesa, depois qualquer um; o mais barato; o destaque desempata.
+ * Nenhum cobre sozinho (ou não falta nada): null — o atendente diz quanto falta.
+ */
+export function itemQueCompletaOMinimo(produtos: ProdutoParaOMinimo[], faltaCent: number): { nome: string; preco: number } | null {
+  if (!(faltaCent > 0)) return null;
+  const cent = (p: ProdutoParaOMinimo) => Math.round((Number(p.precoVenda) || 0) * 100);
+  const servem = produtos.filter((p) => !p.esgotado && cent(p) >= faltaCent);
+  const maisBarato = (lista: ProdutoParaOMinimo[]) => [...lista].sort((a, b) => cent(a) - cent(b) || Number(!!b.destaque) - Number(!!a.destaque))[0];
+  const p = maisBarato(servem.filter((x) => x.papel === 'porcao' || x.papel === 'sobremesa')) ?? maisBarato(servem);
+  return p ? { nome: String(p.nome), preco: cent(p) / 100 } : null;
+}
 
 /**
  * O que ainda falta, na ORDEM em que o robô pergunta (o primeiro é a próxima pergunta). Pedido do dono (31/10/2026):
@@ -891,7 +911,9 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
     if (e.tipo === 'entrega' && e.pedidoMinimo != null && e.pedidoMinimo > 0 && e.subtotal < e.pedidoMinimo && e.linhas.length)
       f.push({
         campo: 'minimo',
-        pergunta: `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).`,
+        pergunta:
+          `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).` +
+          (e.completaOMinimo ? ` Sugira este item, que completa o valor: ${e.completaOMinimo}.` : ''),
         comoResponder: 'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada',
       });
   }

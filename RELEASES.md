@@ -20,6 +20,11 @@
   sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
   gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
   Não pede APK.
+- **Atendente — a 14ª rodada e o link da loja real (04/12; sem migration; instruções .f70; ERR-1321).** Abaixo do mínimo da
+  entrega, o `mexer_no_pedido` devolve `minimoDaEntrega` com o item que completa o valor (escolhido pelo Regem); "Pode registrar"
+  num menu de Sim ou Não é o sim; o "da manhã" que o cliente disse vai junto do horário; "o cardápio está no botão aqui embaixo"
+  leva o link (o botão "Ver cardápio" não saía). Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da
+  loja). **Não pede `.exe` nem APK.**
 - **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
   bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
   avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.

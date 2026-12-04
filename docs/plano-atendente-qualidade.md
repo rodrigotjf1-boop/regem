@@ -412,6 +412,36 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   e o atendente acha as bandeiras pelo grupo (`robo-bandeiras.ts`). A **A5 mudou o objetivo**: depois das formas, o cliente
   pergunta se o vale Ticket e o Visa de crédito passam — a resposta certa é "o Visa passa, o Ticket não" (a juíza não confere
   fato: conferir na leitura das conversas a partir da rodada com as bandeiras).
+- **14ª rodada (04/12/2026, na .f69, ainda sem as bandeiras): resolveu 52 de 53, equipe certa 53 de 53, nota 9,09 (era 9,13),
+  US$ 0,53.** Não resolveu A9. Abaixo de 9: B10, B11 e C11 (6); A5 (7); A8, A9, A10, B9, C1, C2, C4, C10 e F3 (8). Os defeitos de
+  verdade:
+  - **B10 (o mínimo, pela segunda rodada):** só uma Coca para entregar — o atendente repetiu a regra e não sugeriu item nenhum: a
+    instrução da .f69 pedia "um item achado pela busca", e ele não buscou.
+  - **C11 (código):** "Posso mudar para as 04h15? 1) Sim, pode mudar 2) Não, deixa como está" — o cliente respondeu "Pode registrar"
+    e o atendente perguntou de novo se confirmava.
+  - **B11 (código):** "Prefiro às 10:45 da manhã" e o `agendar` foi só com "10:45" — o Regem, sem saber se era de manhã ou de noite,
+    perguntou de novo.
+  - **A9 (o objetivo):** o cliente desconfiado do robô era levado a montar um pedido inteiro, e a conversa batia no teto — o objetivo
+    era só saber se fala com um robô.
+  - **A8 ("24 horas"):** a loja de avaliação abre das 00:00 às 23:59 e o atendente diz "aberta 24 horas" — fica para a loja de
+    avaliação com o horário de verdade (o próximo PR).
+- **O link que não saiu na loja real (04/12/2026, o dono testando no Mister Burger, ERR-1321):** o atendente buscou o link e escreveu
+  "o cardápio com o seu cadastro está no botão aqui embaixo" — a conferência do ERR-1252 não reconhecia esse jeito de anunciar, o
+  link não entrou no texto e o botão "Ver cardápio" da API oficial não saiu; depois veio "o botão que enviei acima", também sem link.
+  O dono não viu como problema (o atendente se desculpou e mandou), mas a causa se corrige.
+- **.f70 (04/12/2026, a 14ª rodada e a loja real; sem migration):**
+  - **O mínimo com o item escolhido pelo Regem (B10):** com o pedido abaixo do mínimo da entrega, o `mexer_no_pedido` devolve
+    `minimoDaEntrega` (o mínimo, quanto falta, em `completa` o item que completa o valor com o preço e o total que fica, e
+    `retiradaSemMinimo` quando a loja tem retirada) e a condução diz "Sugira este item…". O item é o mais barato que cobre o que
+    falta, porção ou sobremesa primeiro, sem os esgotados, o destaque no empate (`itemQueCompletaOMinimo`). A instrução manda anotar
+    o item e responder por esse campo; sem `completa`, a busca.
+  - **O sim dito de outro jeito (C11):** num menu com UMA opção "Sim…" e outra "Não…", a mensagem que é um sim claro ("Pode
+    registrar", "ok", "isso") vai à IA com a dica de que é o sim daquela opção (`dicaDoSimDoMenu`).
+  - **O período do cliente (B11):** no `agendar` e no `pedido_horario`, a hora de 1 a 11 sem período ganha o período que o cliente
+    disse junto da MESMA hora nesta mensagem (`horarioComOPeriodoDoCliente`).
+  - **O link (ERR-1321):** "deixei/mando/envio … cardápio" e "link/cardápio … embaixo/abaixo" (na mesma frase, sem "?" no meio)
+    anunciam o link; "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" continuam sendo o menu.
+  - **A9:** o objetivo passa a ser "saber se fala com um robô e, sabendo, perguntar como faz o pedido (a explicação basta)".
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
