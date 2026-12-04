@@ -43,6 +43,22 @@ export async function guardarEstornosPendentes(db: any, tenantId: string, pedido
   }
 }
 
+/**
+ * Os benefícios do pedido que AINDA faltam estornar (pendência aberta) — o cancelamento repetido retoma só estes. Sem a tabela
+ * (a migration ainda não chegou) ou com a leitura falhando, devolve todos: o estorno é idempotente, repetir não estorna em dobro.
+ */
+export async function estornosAbertos(db: any, tenantId: string, pedidoId: string): Promise<BeneficioDoEstorno[]> {
+  try {
+    const r: any = await db.execute(sql`
+      select beneficio from beneficio_estorno_pendente
+       where tenant_id = ${tenantId}::uuid and pedido_id = ${pedidoId}::uuid and status = 'pendente'`);
+    const abertos = new Set(((r?.rows ?? r ?? []) as any[]).map((x) => x.beneficio));
+    return BENEFICIOS_DO_ESTORNO.filter((b) => abertos.has(b));
+  } catch {
+    return [...BENEFICIOS_DO_ESTORNO];
+  }
+}
+
 /** Fecha a pendência aberta do benefício (o estorno terminou). Sem pendência aberta, nada muda. */
 export async function resolverEstornoPendente(db: any, tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
   try {

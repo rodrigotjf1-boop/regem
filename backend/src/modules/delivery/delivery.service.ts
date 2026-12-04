@@ -164,6 +164,7 @@ import { gorjetaDoDetalhe } from '../../common/faturamento';
 import {
   BENEFICIOS_DO_ESTORNO,
   type BeneficioDoEstorno,
+  estornosAbertos,
   guardarEstornosPendentes,
   guardarFalhaDoEstorno,
   NOME_DO_BENEFICIO,
@@ -760,9 +761,16 @@ export class DeliveryService {
   // leitura — antes a opção "devolver o gasto" era lida aqui, fora das tentativas: falhando uma vez, nenhum estorno era chamado,
   // o cancelamento respondia sucesso e repeti-lo devolvia "já cancelado". Agora a opção é lida DENTRO de cada tentativa do
   // cashback, os pontos andam sozinhos, e o que não sair na hora a rotina `EstornoBeneficioProcessor` retoma até o desfecho.
-  private async estornarBeneficiosDoCancelado(tenantId: string, ped: { id: string; clienteTelefone?: string | null }) {
+  // `soOsAbertos`: o cancelamento REPETIDO de um pedido já cancelado retoma só o benefício cuja pendência ainda está aberta (o
+  // cancelado por um caminho que não estornou ganha as pendências agora; o que já terminou não é chamado de novo).
+  private async estornarBeneficiosDoCancelado(
+    tenantId: string,
+    ped: { id: string; clienteTelefone?: string | null },
+    soOsAbertos = false,
+  ) {
     await guardarEstornosPendentes(this.db, tenantId, ped.id);
-    for (const beneficio of BENEFICIOS_DO_ESTORNO) void this.estornarComNovaTentativa(tenantId, ped.id, beneficio);
+    const quais = soOsAbertos ? await estornosAbertos(this.db, tenantId, ped.id) : BENEFICIOS_DO_ESTORNO;
+    for (const beneficio of quais) void this.estornarComNovaTentativa(tenantId, ped.id, beneficio);
   }
 
   /**
@@ -3345,7 +3353,7 @@ export class DeliveryService {
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)));
     // Já cancelado: a repetição não cancela de novo, mas RETOMA o estorno dos benefícios (PROMO-R1-02) — guarda a pendência se
     // faltar e tenta; o estorno é idempotente (o que já voltou não volta duas vezes).
-    if (ped?.status === 'cancelado') await this.estornarBeneficiosDoCancelado(tenantId, { id });
+    if (ped?.status === 'cancelado') await this.estornarBeneficiosDoCancelado(tenantId, { id }, true);
     if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { ok: false };
     const [row] = await this.db.transaction(async (tx: any) => {
       const linhas = await tx
