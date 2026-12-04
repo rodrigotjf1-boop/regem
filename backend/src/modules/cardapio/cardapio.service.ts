@@ -6060,22 +6060,30 @@ export class CardapioService {
       // cardápio gravou com o 55 antes da correção, para não criar um terceiro.
       const tel = telefoneCadastro(dto.telefone);
       if (tel.length >= 10) {
-        const [ex] = await this.db
-          .select({ id: cliente.id })
-          .from(cliente)
-          .where(and(eq(cliente.tenantId, cfg.tenantId), inArray(cliente.telefone, formasNoCadastro(tel))))
-          .orderBy(sql`(${cliente.telefone} = ${tel}) desc`, cliente.criadoEm)
-          .limit(1);
-        if (ex) {
-          clienteId = ex.id;
-        } else {
+        const doTelefone = async () => {
+          const [ex] = await this.db
+            .select({ id: cliente.id })
+            .from(cliente)
+            .where(and(eq(cliente.tenantId, cfg.tenantId), inArray(cliente.telefone, formasNoCadastro(tel))))
+            .orderBy(sql`(${cliente.telefone} = ${tel}) desc`, cliente.criadoEm)
+            .limit(1);
+          return ex?.id ?? null;
+        };
+        clienteId = await doTelefone();
+        if (!clienteId) {
           const nomeCli =
             dto.cliente && !['Cliente', 'Cardápio'].includes(dto.cliente) ? dto.cliente : null;
+          // Dois pedidos juntos do mesmo telefone novo (V24, índice único `cliente_tenant_id_telefone_key`, mig 071): o
+          // segundo estourava o 23505 DEPOIS de o pedido já estar gravado e aceito — o cliente via erro e, tentando de novo,
+          // fazia outro pedido. Agora quem chega depois não grava e usa o cadastro que o outro criou (lido pela MESMA
+          // consulta). Nada de `update` no cadastro (V91). Se nem assim achar, o erro segue: é o que não deveria acontecer.
           const [c] = await this.db
             .insert(cliente)
             .values({ tenantId: cfg.tenantId, nome: nomeCli, telefone: tel })
-            .returning();
-          clienteId = c.id;
+            .onConflictDoNothing({ target: [cliente.tenantId, cliente.telefone] })
+            .returning({ id: cliente.id });
+          clienteId = c?.id ?? (await doTelefone());
+          if (!clienteId) throw new Error(`cadastro do telefone não achado depois do conflito (pedido ${ped.id})`);
         }
       }
     }
