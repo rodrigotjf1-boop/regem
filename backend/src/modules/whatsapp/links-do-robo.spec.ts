@@ -70,4 +70,17 @@ describe('link do cardápio separado do texto (para o botão)', () => {
     expect(separarLinkDoCardapio('Sem link nenhum.', LOJA)).toBeNull();
     expect(separarLinkDoCardapio(`Só o link: ${LOJA}`, LOJA)).toEqual({ corpo: 'Só o link', url: LOJA });
   });
+
+  // B9 da 16ª rodada da avaliação (04/12/2026): "Se preferir, pode pedir pelo cardápio," com o botão embaixo — a vírgula que
+  // apresentava o link no fim da linha sobrava. Só na linha do link: os dois-pontos de uma lista em outra linha ficam.
+  it('a vírgula ou os dois-pontos que apresentavam o link no fim da linha saem; os da lista em outra linha ficam', () => {
+    expect(separarLinkDoCardapio(`Se preferir, pode pedir pelo cardápio, ${LOJA}\n\nQuer retirar na loja?`, LOJA)).toEqual({
+      corpo: 'Se preferir, pode pedir pelo cardápio\n\nQuer retirar na loja?',
+      url: LOJA,
+    });
+    expect(separarLinkDoCardapio(`Temos estas opções:\n🍔 X-Bacon\nMonte pelo cardápio: ${LOJA}\nQuer ajuda?`, LOJA)).toEqual({
+      corpo: 'Temos estas opções:\n🍔 X-Bacon\nMonte pelo cardápio\nQuer ajuda?',
+      url: LOJA,
+    });
+  });
 });

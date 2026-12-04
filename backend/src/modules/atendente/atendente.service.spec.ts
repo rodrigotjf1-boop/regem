@@ -338,6 +338,25 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(m.guardados[0][2].resposta).toBe(esperado);
   });
 
+  it('A10 da 16ª rodada: o link do cardápio anunciado sem ferramenta de link nesta resposta — o Regem busca o do cliente e ele vai junto', async () => {
+    const ia = 'O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\nOPCOES: Quero o X-Bacon | Quero o trio';
+    const m = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'qual o que mais sai na sexta?' });
+    expect(m.executadas).toEqual(['buscar_no_cardapio', 'link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(`O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\n${LINK}`);
+    // Sem anúncio, nenhuma busca a mais; e o link que já veio nesta resposta não é buscado de novo.
+    const semAnuncio = montar([usar('buscar_no_cardapio'), texto('O X-Bacon custa R$ 25,90.')], { dados: comLink });
+    await semAnuncio.servico.responder({ ...msg, texto: 'quanto é o x-bacon?' });
+    expect(semAnuncio.executadas).toEqual(['buscar_no_cardapio']);
+    const jaVeio = montar([usar('link_personalizado'), texto('Pode montar por este link 👇')], { dados: comLink });
+    await jaVeio.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(jaVeio.executadas).toEqual(['link_personalizado']);
+    // No chat da plataforma a ferramenta não funciona: nada é buscado.
+    const noChat = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await noChat.servico.responder({ ...msg, provedor: 'interno', instancia: 'chat:ifood:abc', texto: 'qual o que mais sai?' }).catch(() => null);
+    expect(noChat.executadas).not.toContain('link_personalizado');
+  });
+
   it('ERR-1254: o link que já saiu nesta conversa não sai de novo sem o cliente pedir; pedindo, sai', async () => {
     const memoria = [{ pergunta: 'qual o mais pedido?', resposta: `Temos X-Bacon e X-Salada.\nPara pedir: ${LINK}`, consultas: ['link_personalizado'], hora: '10:00', em: new Date(Date.now() - 60_000) }];
     const ia = `Eu ficaria com o X-Bacon 🍔.\n\nPelo cardápio online você fecha o pedido: https://app.dmsregem.com/c/tok`;

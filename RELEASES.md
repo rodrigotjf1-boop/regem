@@ -39,6 +39,13 @@
   cardápio); na entrega abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor. Nas instruções: o prédio sem
   poder descer (pago, portaria; a pagar, outra pessoa desce e o recado vai pela observação) e o endereço dito antes de pedir vale
   como a entrega. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 16ª rodada (04/12; sem migration; instruções .f73; ERR-1376 a ERR-1381).** "Opção 1" confirma o resumo; a
+  "correção" que diz "não está confirmada" sobre o que já foi dito sai da resposta; o link do cardápio anunciado sem a ferramenta é
+  buscado pelo código; a vírgula antes do link que vira botão sai; o aviso de situação não dobra o "#" ("##23"); na avaliação, o
+  cliente simulado ainda diz se terminou na última vez. Nas instruções: o pedido atrasado com o cliente insistindo (sem repetir,
+  outra pessoa pode receber), o "pode fechar" dito junto com os itens, o item já pedido vai ao pedido sem "Adiciono?" e o horário
+  agendado sem "a partir de". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja; o aviso de
+  situação sai da nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
