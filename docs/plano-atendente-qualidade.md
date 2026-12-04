@@ -466,6 +466,23 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     REAL — B12 segue fora); a **área por distância ou desenhada no mapa** (o endereço digitado vai ao Nominatim, serviço de fora, a
     cada conversa); o **canal da API oficial** (a avaliação simula a Evolution; pela API oficial o envio iria à Meta de verdade — vira
     uma frente própria, com o mesmo interceptador no `WhatsappCloudService`); o **Clube** (o atendente não o lê).
+- **A avaliação pela API oficial (04/12/2026, pedido do dono: "2 sim quero" — a frente que ficou de fora acima; sem migration, sem
+  mudar as instruções).** A loja de avaliação passa a falar pelo canal da loja real, a Cloud API da Meta, sem nunca enviar nada à Meta:
+  - **O número fictício** `PHONE_ID_DA_AVALIACAO` (só zeros — a Meta nunca dá esse id): a config da empresa de avaliação fica
+    `provedor = 'cloud'` com ele (a loja criada antes, na Evolution, passa sozinha na rodada seguinte; a instância da Evolution
+    continua reconhecida e também não envia). A mensagem do cliente simulado chega como a entrada da Meta monta (`provedor: 'cloud'`,
+    o número, sem instância nem jid).
+  - **A porta única para a Meta** (`pedirAMeta`, `whatsapp-cloud.service.ts`): os 28 `fetch` do transporte passam por ela. O pedido
+    para o número da avaliação (de qualquer rotina) e QUALQUER pedido à Graph de dentro de uma vez da avaliação ficam na conversa da
+    vez (`responderPelaGraphDaAvaliacao`), com a resposta no formato da Meta (o `wamid` de mentira, o id da mídia subida) — quem
+    chamou segue como se tivesse saído. O resto vai à Meta como sempre. A spec reprova `fetch(` solto no arquivo.
+  - **O que a rodada passa a medir, como na loja real:** as opções em BOTÕES (até 3) e LISTA (4 a 10), o botão de link "Ver
+    cardápio" / "Ver no cardápio" / "Acompanhar pedido" com a foto, a reação pela mensagem do cliente, os botões repetidos que
+    não saem de novo na mesma vez, e o "digitando".
+  - **A fala do cliente gravada** na conversa (`whatsapp_mensagem`), como a entrada da Meta grava: os botões repetidos ("nesta vez"
+    = depois da última mensagem do cliente), a reação e o "digitando" leem dela — sem ela, os botões de uma vez anterior contariam
+    como repetidos. A limpeza de cada rodada leva a conversa gravada e a marca da fala do robô (`whatsapp_do_robo`).
+  - **Na conversa da rodada**, o botão de link aparece como `[Ver cardápio] https://…` (com `[foto]` quando leva a foto do produto).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
