@@ -53,8 +53,25 @@ const dataHora = (d: Date | string | null | undefined): string | null => {
 
 // ── iFood ───────────────────────────────────────────────────────────────────────────────
 
-export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: 'preco' | 'pausa' };
+/** O que o envio levava ao iFood, pelo TIPO da operação na fila (`orzuni_envio.tipo`) — a mesma divisão do "Último envio ao iFood". */
+export type OQueDoEnvio = 'preco' | 'pausa' | 'cadastro' | 'codigo';
+export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: OQueDoEnvio | null };
 export type FilaIfood = { aCaminho: number; comProblema: number; problemas: ProblemaIfood[] };
+
+/**
+ * INT-R1-66 (auditoria de Integrações, rodada 2, 04/12/2026): o tipo da fila decide o rótulo. Antes tudo que não era preço virava
+ * "pausa" — o cadastro (`cadastro_item`) e a troca de código (`codigo_item`) recusados apareciam como "pausa". Tipo desconhecido
+ * não vira "pausa": fica fora (null) e a linha diz só o motivo.
+ */
+export function oQueDoEnvio(tipo: unknown): OQueDoEnvio | null {
+  const t = String(tipo ?? '');
+  if (t === 'preco_item' || t === 'preco_opcao') return 'preco';
+  if (t === 'status_item' || t === 'status_opcao') return 'pausa';
+  if (t === 'cadastro_item') return 'cadastro';
+  if (t === 'codigo_item') return 'codigo';
+  return null;
+}
+const ROTULO_DO_ENVIO: Record<OQueDoEnvio, string> = { preco: 'preço', pausa: 'pausa', cadastro: 'cadastro', codigo: 'código' };
 
 /** O motivo de um envio com problema, como a tela do produto diz ("Último envio ao iFood"). */
 export function motivoDoProblema(p: Pick<ProblemaIfood, 'situacao' | 'resultado'>): string {
@@ -82,7 +99,7 @@ export function linhaDoIfood(f: FilaIfood): LinhaIntegracao {
   if (f.problemas.length)
     linha.detalhes = f.problemas
       .slice(0, 5)
-      .map((p) => `${p.nome ?? 'Item apagado'} (${p.oQue === 'preco' ? 'preço' : 'pausa'}): ${motivoDoProblema(p)}`);
+      .map((p) => `${p.nome ?? 'Item apagado'}${p.oQue ? ` (${ROTULO_DO_ENVIO[p.oQue]})` : ''}: ${motivoDoProblema(p)}`);
   return linha;
 }
 

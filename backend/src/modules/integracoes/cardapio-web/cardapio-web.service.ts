@@ -473,7 +473,7 @@ export class CardapioWebService {
   // integração) e informa o "código da loja"; guardamos e passamos a puxar.
   async salvarChave(
     tenantId: string,
-    unidadeId: string | null,
+    unidade: { escolhida: string | null; atual: string | null },
     apiKey: string,
     codigoLoja: string | null,
     ambiente?: string,
@@ -481,6 +481,17 @@ export class CardapioWebService {
     // A chave gerada no painel da loja é do ambiente daquela conta (a loja real
     // fica em produção). Default: CARDAPIOWEB_ENV.
     const existente = await this.doTenant(tenantId);
+    // A LOJA que recebe os pedidos (INT-R1-64, auditoria de Integrações R2): na edição, só a escolha EXPRESSA muda (a
+    // ausente mantém a ligada — V16; antes a loja do topo da sessão entrava no lugar e os pedidos passavam a cair em outra
+    // loja); ligação nova: a escolhida ou a do topo. A escolhida é conferida na empresa antes de gravar (V130).
+    if (unidade.escolhida) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(unidade.escolhida))
+        throw new BadRequestException('Esta loja não é desta empresa.');
+      const r: any = await this.db.execute(sql`
+        select 1 from unidade where id = ${unidade.escolhida}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+      if (!(r?.rows ?? r)?.length) throw new BadRequestException('Esta loja não é desta empresa.');
+    }
+    const unidadeId = existente ? unidade.escolhida : unidade.escolhida ?? unidade.atual;
     // Sem `ambiente` no pedido: MANTÉM o da integração existente. Antes caía no padrão do servidor
     // (CARDAPIOWEB_ENV — sandbox quando ausente) e SUBSTITUÍA a config: reproduzido (set/2026) que
     // salvar de novo o formulário levava a loja de produção para sandbox e apagava o resto da config.
@@ -1163,7 +1174,7 @@ export class CardapioWebService {
     const lidos: any = await tx.execute(sql`
       select g.id, g.nome, g.min, g.max, g.obrigatorio, g.origem_complemento_id is not null as "daEtapa",
              coalesce(json_agg(json_build_object('id', o.id, 'nome', o.nome, 'codigoPdv', o.codigo_pdv,
-                                                 'daCatalogo', o.origem_opcao_id is not null)
+                                                 'daCatalogo', o.origem_opcao_id is not null, 'origem', o.origem_externa)
                                order by o.ordem, o.created_at) filter (where o.id is not null), '[]'::json) as opcoes
         from complemento_grupo g
         left join complemento_opcao o on o.grupo_id = g.id and o.tenant_id = g.tenant_id and o.deleted_at is null
@@ -1182,6 +1193,7 @@ export class CardapioWebService {
         nome: String(o.nome ?? ''),
         codigoPdv: o.codigoPdv ?? null,
         daCatalogo: o.daCatalogo === true,
+        origem: typeof o.origem === 'string' ? o.origem : null,
       })),
     }));
     const plano = planoDosComplementosCW(codigoBase, it, locais);
@@ -1211,12 +1223,20 @@ export class CardapioWebService {
       trocas.push(...aTrocar.filter((t) => feitos.has(t.opcaoId)));
     }
 
+    // INT-R1-51: a identidade da opção no Cardápio Web nas opções que já existem — a MESMA linha, o código fica (é do dono).
+    const aIdentificar = plano.acertar.flatMap((a) => a.origens);
+    if (aIdentificar.length)
+      await tx.execute(sql`
+        update complemento_opcao o set origem_externa = v.origem, updated_at = now()
+          from (values ${sql.join(aIdentificar.map((x) => sql`(${x.opcaoId}::uuid, ${x.origem}::text)`), sql`, `)}) as v(id, origem)
+         where o.id = v.id and o.tenant_id = ${tenantId} and o.origem_externa is distinct from v.origem`);
+
     // As opções que faltam nos grupos que já existem (o grupo gravado pela metade se completa aqui).
     const novas = plano.acertar.flatMap((a) => a.novas.map((o) => ({ ...o, grupoId: a.grupoId })));
     if (novas.length) {
       await tx.execute(sql`
-        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
-        values ${sql.join(novas.map((o) => sql`(${tenantId}, ${o.grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem})`), sql`, `)}`);
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem, origem_externa)
+        values ${sql.join(novas.map((o) => sql`(${tenantId}, ${o.grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem}, ${o.origem})`), sql`, `)}`);
       criadas += novas.length;
     }
 
@@ -1230,8 +1250,8 @@ export class CardapioWebService {
       if (!grupoId) throw new Error(`o grupo "${g.nome}" não foi gravado`);
       // codigo_pdv presente = opção "real" (carrega preço/estoque); ausente = informativa (mig 126): a opção sempre leva um.
       await tx.execute(sql`
-        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
-        values ${sql.join(g.opcoes.map((o) => sql`(${tenantId}, ${grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem})`), sql`, `)}`);
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem, origem_externa)
+        values ${sql.join(g.opcoes.map((o) => sql`(${tenantId}, ${grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem}, ${o.origem})`), sql`, `)}`);
       criadas += g.opcoes.length;
     }
     return { criadas, gruposAcertados: plano.acertar.filter((a) => a.limites || a.novas.length).length, trocas };

@@ -2,7 +2,7 @@
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
-import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW } from '../integracoes/cardapio-web/catalogo-cw';
+import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW, origemDaOpcaoCW } from '../integracoes/cardapio-web/catalogo-cw';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -71,6 +71,9 @@ export interface ComplementoCanal {
   nome: string;
   codigo?: string; // código PDV da opção no canal
   quantidade: number;
+  // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 552 — INT-R1-51).
+  // A venda casa por ela antes do código. Só o canal que a tem manda.
+  origem?: string;
 }
 
 // Texto para impressão/KDS, derivado da lista estruturada (fonte única).
@@ -681,6 +684,10 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
         // detalhes do pedido") —, a mesma que o importador grava (`codigoDaOpcaoCW`). Antes procurava `o.item_id`, que a
         // opção não tem: duas opções "Molho" de grupos diferentes chegavam iguais, sem código, e não ligavam a nada.
         c.codigo = codigoExplicitoCW(o?.external_code) ?? codigoDaOpcaoCW(codigoItem, o?.option_group_id, o?.option_id) ?? undefined;
+        // INT-R1-51, rodada 2: a identidade da opção lá (grupo + opção), que não muda quando a loja preenche, troca ou tira o
+        // `external_code` — a venda casa por ela (`origem_externa`, mig 552) mesmo com o código do Regem diferente.
+        const origem = origemDaOpcaoCW(o?.option_group_id, o?.option_id);
+        if (origem) c.origem = origem;
         return c;
       })
       .filter(Boolean) as ComplementoCanal[];
@@ -987,6 +994,18 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
 // Anota Aí (api-parceiros.anota.ai): mapeia o Order Model → modelo interno. O objeto
 // pode vir dentro de `info` (PING - GET ORDER: { success, info: {...} }) ou já ser o
 // pedido. Preços em REAIS (não centavos). De-para de item por `externalId` (código PDV).
+/**
+ * O id do pedido no detalhe do Anota Aí (`info._id`, ou `id`), como texto — o MESMO que o adaptador grava como `externalId`.
+ * O ciclo confere que é o id que a lista trouxe ANTES de gravar (INT-R1-65): o detalhe de outro pedido, ou sem id, não vale.
+ * Sem id (ausente, vazio, objeto) → `null`.
+ */
+export function idDoPedidoAnotaAi(raw: any): string | null {
+  const o = raw?.info ?? raw ?? {};
+  const id = o?._id ?? o?.id;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
 export function adaptarAnotaAi(raw: any): PedidoNormalizado {
   const o = raw?.info ?? raw ?? {};
   const itens = (o.items ?? []).map((it: any) => {
@@ -1029,7 +1048,7 @@ export function adaptarAnotaAi(raw: any): PedidoNormalizado {
     [a.streetName, a.streetNumber, a.neighborhood, a.city, a.state].filter(Boolean).join(', ') ||
     undefined;
   const pgto = (o.payments ?? [])[0] ?? {};
-  const eid = o._id ?? o.id;
+  const eid = idDoPedidoAnotaAi(raw) ?? undefined;
   // Anota Aí: pagamento online quando o pedido já vem pago (flag online/prepaid) ou
   // quando o método é PIX/cartão online. Dinheiro = na entrega.
   const online = Boolean(

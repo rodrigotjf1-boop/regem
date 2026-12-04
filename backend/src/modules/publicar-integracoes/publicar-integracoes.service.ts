@@ -18,6 +18,7 @@ import {
   linhaDoLeitor,
   linhaNaoLida,
   ordenarLinhas,
+  oQueDoEnvio,
   podePublicar,
   type ProblemaIfood,
   resumoDoPublicar,
@@ -201,7 +202,8 @@ export class PublicarIntegracoesService {
       nome: p.nome ?? null,
       situacao: p.situacao,
       resultado: p.resultado ?? null,
-      oQue: String(p.tipo).startsWith('preco') ? 'preco' : 'pausa',
+      // INT-R1-66: o rótulo pelo tipo da operação (cadastro e código não são "pausa").
+      oQue: oQueDoEnvio(p.tipo),
     }));
     return { aCaminho: Number(c.a_caminho ?? 0), comProblema: Number(c.com_problema ?? 0), problemas };
   }

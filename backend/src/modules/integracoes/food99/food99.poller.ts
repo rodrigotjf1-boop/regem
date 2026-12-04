@@ -48,6 +48,9 @@ export class Food99Poller {
           // reenvio da 99 sozinho perdia o 140 se o aceite demorasse mais que ele.
           const a = await this.food99.retomarDespachosAdiados(ig);
           if (a) this.logger.log(`loja ${ig.appShopId}: ${a} despacho(s) adiado(s) aplicado(s) depois do aceite na loja`);
+          // A conclusão que o servidor da loja ADIOU (INT-R1-68): guardada antes do "ok" à 99, aplicada depois do aceite.
+          const c = await this.food99.retomarConclusoesAdiadas(ig);
+          if (c) this.logger.log(`loja ${ig.appShopId}: ${c} conclusão(ões) adiada(s) aplicada(s) depois do aceite na loja`);
           // A situação da loja na 99 (para o atendente virtual): chega pelo aviso `shopStatus`; aqui só relê quando falta
           // ou passou de 6 h — umas 4 leituras por dia por loja. Nunca lança.
           await this.food99.atualizarSituacaoSeVelha(ig);

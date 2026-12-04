@@ -80,11 +80,14 @@ export type Motivo =
 
 export type Linha = {
   /**
-   * A chave do "Ignorar" (estável entre leituras, uma por linha — `chavesDasLinhas`): `pdv:<código>`, `pdv:<código>|<nome>`
-   * (opção) ou `pdv:<código>|<nome>|<categoria>` (item), `app:<id>`, `nome:<categoria>|<nome>`, `regem:<id>`; empate na mesma
-   * leitura leva `#2`, `#3`… A linha ignorada por uma chave de antes do INT-R1-42 leva a chave gravada.
+   * A chave do "Ignorar" (estável entre leituras, uma por linha — `chavesDasLinhas`, com cada pedaço escapado): `pdv:<código>`,
+   * `pdv:<código>|<nome>` (opção) ou `pdv:<código>|<nome>|<categoria>` (item), `app:<id>`, `nome:<categoria>|<nome>`,
+   * `regem:<id>`. A linha AMBÍGUA (`ambigua`) leva `<chave>#1`, `#2`… só para a lista — não se ignora. A linha ignorada por uma
+   * chave de antes do INT-R1-42 leva a chave gravada.
    */
   chave: string;
+  /** INT-R1-42: a origem não deixa distinguir esta linha de outra da mesma leitura — não se ignora (a loja dá um código no app). */
+  ambigua?: true;
   tipo: TipoConferido;
   /** O nome no app (ou no Regem, na linha "só no Regem"). */
   nome: string;
@@ -259,44 +262,86 @@ export function leituraDa99(data: unknown): LeituraDoApp | null {
  *   - item sem código: `nome:<categoria>|<nome>`; item de código repetido: `pdv:<código>|<nome>|<categoria>`;
  *   - a opção sem código segue `app:<id da opção>` (o `optionId`, estável); o resto não muda (`pdv:<código>`,
  *     `pdv:<código>|<nome>` na opção);
- *   - se ainda assim duas linhas da MESMA leitura empatam (mesmo nome na mesma categoria, sem código), a segunda em diante
- *     leva `#2`, `#3`… pela ordem do app — nunca uma chave para duas linhas.
  * `antiga` é a chave de antes, para o "Ignorar" já gravado: vale só se, nesta leitura, ela aponta para UMA linha
  * (`antigaValeAinda`) — a que apontava para duas fica sem efeito (as duas voltam a aparecer, e o "Ignorar" se refaz na certa).
+ *
+ * INT-R1-42, rodada 2 (04/12/2026) — o desempate pela ORDEM (`#2`, `#3`) não servia: (1) colidia com o texto do item ("Combo" ×2 e
+ * "Combo#2" davam a mesma chave `nome:…|combo#2`: ignorar o 2º "Combo" escondia também o "Combo#2"); (2) não era estável — com os
+ * dois "Combo" em ordem invertida na releitura, a mesma chave passava a esconder o outro. Agora:
+ *   - cada pedaço da chave (código, nome, categoria, id) vai ESCAPADO (`%`, `|` e `#` viram `%25`, `%7C`, `%23`): nenhum texto
+ *     de item fecha com o separador nem com o `#`;
+ *   - linhas que a origem não deixa distinguir (a MESMA chave na mesma leitura: mesmo nome na mesma categoria, sem código; ou o
+ *     mesmo código com o mesmo nome e categoria) são AMBÍGUAS: o "Ignorar" não vale para nenhuma delas e não se grava (o serviço
+ *     recusa) — as duas aparecem até a loja dar um código a cada uma no app; a chave delas (`<chave>#1`, `#2`) só identifica a
+ *     linha na lista (React, ações), nunca um "Ignorar". O "Ignorar" que já existia e ficou ambíguo sai na leitura seguinte
+ *     (`ignoradosAmbiguos`): a escolha se refaz, nunca se reaplica sozinha a um dos dois.
  */
 export function chavesDasLinhas(
   tipo: TipoConferido,
   doApp: readonly DoApp[],
   nomesPorPdv: ReadonlyMap<string, string[]>,
-): { chave: string; antiga: string; antigaValeAinda: boolean }[] {
+): { chave: string; base: string; antiga: string; antigaValeAinda: boolean; ambigua: boolean }[] {
   const base = doApp.map((a) => {
     const nome = normalizar(a.nome);
     const categoria = normalizar(a.grupos[0] ?? '');
     if (!a.pdv) {
-      if (tipo === 'opcao') return { nova: `app:${a.id}`, antiga: `app:${a.id}` };
-      return { nova: `nome:${categoria}|${nome}`, antiga: `nome:${nome}` };
+      if (tipo === 'opcao') return { nova: `app:${pedaco(a.id)}`, antiga: `app:${a.id}` };
+      return { nova: `nome:${pedaco(categoria)}|${pedaco(nome)}`, antiga: `nome:${nome}` };
     }
-    if ((nomesPorPdv.get(a.pdv) ?? []).length <= 1) return { nova: `pdv:${a.pdv}`, antiga: `pdv:${a.pdv}` };
+    if ((nomesPorPdv.get(a.pdv) ?? []).length <= 1) return { nova: `pdv:${pedaco(a.pdv)}`, antiga: `pdv:${a.pdv}` };
     return tipo === 'item'
-      ? { nova: `pdv:${a.pdv}|${nome}|${categoria}`, antiga: `pdv:${a.pdv}|${nome}` }
-      : { nova: `pdv:${a.pdv}|${nome}`, antiga: `pdv:${a.pdv}|${nome}` };
+      ? { nova: `pdv:${pedaco(a.pdv)}|${pedaco(nome)}|${pedaco(categoria)}`, antiga: `pdv:${a.pdv}|${nome}` }
+      : { nova: `pdv:${pedaco(a.pdv)}|${pedaco(nome)}`, antiga: `pdv:${a.pdv}|${nome}` };
   });
   const quantas = (lista: string[]) => {
     const m = new Map<string, number>();
     for (const k of lista) m.set(k, (m.get(k) ?? 0) + 1);
     return m;
   };
+  const novas = quantas(base.map((b) => b.nova));
   const antigas = quantas(base.map((b) => b.antiga));
   const vistas = new Map<string, number>();
   return base.map((b) => {
+    const ambigua = (novas.get(b.nova) ?? 0) > 1;
     const n = (vistas.get(b.nova) ?? 0) + 1;
     vistas.set(b.nova, n);
     return {
-      chave: n === 1 ? b.nova : `${b.nova}#${n}`,
+      chave: ambigua ? `${b.nova}#${n}` : b.nova,
+      base: b.nova,
       antiga: b.antiga,
-      antigaValeAinda: b.antiga !== b.nova && antigas.get(b.antiga) === 1,
+      antigaValeAinda: !ambigua && b.antiga !== b.nova && antigas.get(b.antiga) === 1,
+      ambigua,
     };
   });
+}
+
+/** Um pedaço da chave com `%`, `|` e `#` escapados: o texto do item nunca imita o separador nem o desempate. */
+const pedaco = (s: string): string => s.replace(/%/g, '%25').replace(/\|/g, '%7C').replace(/#/g, '%23');
+
+/**
+ * Os "Ignorar" gravados que a leitura NOVA tornou ambíguos (INT-R1-42): a chave de uma linha que agora tem um gêmeo (mesma
+ * chave), ou a chave antiga que agora aponta para mais de uma linha. O serviço apaga esses registros ao guardar a leitura — a
+ * escolha se refaz; nunca fica esperando para se reaplicar, sozinha, a um dos dois quando o gêmeo sumir.
+ */
+export function ignoradosAmbiguos(tipo: TipoConferido, doApp: readonly DoApp[], gravadas: Iterable<string>): string[] {
+  const nomesPorPdv = new Map<string, string[]>();
+  for (const a of doApp) {
+    if (!a.pdv) continue;
+    const l = nomesPorPdv.get(a.pdv) ?? [];
+    l.push(a.nome);
+    nomesPorPdv.set(a.pdv, l);
+  }
+  const ch = chavesDasLinhas(tipo, doApp, nomesPorPdv);
+  const valem = new Set(ch.filter((c) => !c.ambigua).map((c) => c.base));
+  const ambiguas = new Set(ch.filter((c) => c.ambigua).map((c) => c.base));
+  const contaAntigas = new Map<string, number>();
+  for (const c of ch) contaAntigas.set(c.antiga, (contaAntigas.get(c.antiga) ?? 0) + 1);
+  const fora: string[] = [];
+  for (const g of gravadas) {
+    if (ambiguas.has(g)) fora.push(g);
+    else if (!valem.has(g) && (contaAntigas.get(g) ?? 0) > 1) fora.push(g);
+  }
+  return fora;
 }
 
 const ORDEM: Record<Situacao, number> = { naoLiga: 0, soApp: 1, semMarca: 2, soRegem: 3, preco: 4, igual: 5, ignorada: 6 };
@@ -396,12 +441,15 @@ export function comparar(o: {
     } else {
       situacao = 'igual';
     }
-    if (o.ignorados.has(chave)) situacao = 'ignorada';
-    else if (chaves[ia].antigaValeAinda && o.ignorados.has(chaves[ia].antiga)) {
-      // O "Ignorar" gravado antes do INT-R1-42, com a chave antiga, vale enquanto ela aponta para UMA linha só; a linha leva a
-      // chave gravada para o "Desfazer" achar o registro (mesma loja, mesmo app e mesmo tipo: o conjunto já é esse).
-      situacao = 'ignorada';
-      chave = chaves[ia].antiga;
+    // A linha ambígua (INT-R1-42) nunca fica ignorada: nem por uma chave gravada, nem pela antiga.
+    if (!chaves[ia].ambigua) {
+      if (o.ignorados.has(chave)) situacao = 'ignorada';
+      else if (chaves[ia].antigaValeAinda && o.ignorados.has(chaves[ia].antiga)) {
+        // O "Ignorar" gravado antes do INT-R1-42, com a chave antiga, vale enquanto ela aponta para UMA linha só; a linha leva
+        // a chave gravada para o "Desfazer" achar o registro (mesma loja, mesmo app e mesmo tipo: o conjunto já é esse).
+        situacao = 'ignorada';
+        chave = chaves[ia].antiga;
+      }
     }
     linhas.push({
       chave,
@@ -418,6 +466,7 @@ export function comparar(o: {
       situacao,
       motivo,
       outros,
+      ...(chaves[ia].ambigua ? { ambigua: true as const } : {}),
     });
   }
 
@@ -459,6 +508,14 @@ export const pendentes = (linhas: readonly Linha[]) => linhas.filter((l) => l.si
 // ── as ações ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type PrecoAUsar = { chave: string; regemId: string; nome: string; de: number | null; para: number };
+/**
+ * O que a pessoa APROVOU numa linha do "Usar o preço do app" (INT-R1-59): o preço do app que a tela mostrava — o valor que vai
+ * ser gravado. O servidor só grava se a leitura de agora diz o mesmo — senão volta a recusa com o valor de agora, para confirmar
+ * de novo. (O preço do Regem que mudou no meio não impede: a pessoa pediu o preço de lá, e a trilha guarda o "de" verdadeiro.)
+ */
+export type PrecoAprovado = { chave: string; preco: number };
+/** A recusa de uma linha; a do valor que mudou leva o valor de agora (`precoAgora`, `regemAgora`) e `codigo: 'PRECO_MUDOU'`. */
+export type RecusaDoPreco = { chave: string; motivo: string; codigo?: 'PRECO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null };
 /** Um produto do "Marcar os que batem pelo código": o que a última leitura do app tem dele. */
 export type AMarcar = { chave: string; regemId: string; nome: string; pdv: string; precoDoApp: number | null; pausadoNoApp: boolean | null };
 export type Recusa = { chave: string; motivo: string };
@@ -468,11 +525,13 @@ export type Recusa = { chave: string; motivo: string };
  * só a linha com preço diferente (ou em branco no Regem) e UM preço no app. Os preços vêm da última leitura guardada,
  * nunca da tela.
  */
-export function precosParaUsar(linhas: readonly Linha[], chaves: readonly string[]): { usar: PrecoAUsar[]; recusas: Recusa[] } {
+export function precosParaUsar(linhas: readonly Linha[], aprovados: readonly PrecoAprovado[]): { usar: PrecoAUsar[]; recusas: RecusaDoPreco[] } {
   const porChave = new Map(linhas.map((l) => [l.chave, l]));
   const usar: PrecoAUsar[] = [];
-  const recusas: Recusa[] = [];
-  for (const chave of new Set(chaves)) {
+  const recusas: RecusaDoPreco[] = [];
+  const brl = (n: number | null) => (n == null ? 'em branco' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  for (const a of aprovados) {
+    const { chave } = a;
     const l = porChave.get(chave);
     if (!l) recusas.push({ chave, motivo: 'Não está na última leitura do app — leia de novo.' });
     else if (l.situacao !== 'preco' || !l.regem) recusas.push({ chave, motivo: `"${l.nome}" não está com o preço diferente.` });
@@ -480,6 +539,17 @@ export function precosParaUsar(linhas: readonly Linha[], chaves: readonly string
       recusas.push({
         chave,
         motivo: l.precos.length ? `"${l.nome}" tem preços diferentes nos grupos do app — escolha o preço no lápis.` : `"${l.nome}" está sem preço no app.`,
+      });
+    // INT-R1-59: o valor que a tela mostrou e a pessoa aprovou. Se a leitura de agora diz outro (outra sessão leu de novo), nada
+    // grava — a recusa leva o valor de agora para a tela pedir a confirmação de novo. Antes o servidor gravava o da leitura de
+    // agora (R$ 32) e a tela dizia "R$ 24".
+    else if (centavos(l.precos[0]) !== centavos(a.preco))
+      recusas.push({
+        chave,
+        codigo: 'PRECO_MUDOU',
+        precoAgora: l.precos[0],
+        regemAgora: l.regem.preco,
+        motivo: `O preço do app de "${l.nome}" mudou para ${brl(l.precos[0])} (você confirmou ${brl(a.preco)}) — confira e confirme de novo.`,
       });
     else usar.push({ chave, regemId: l.regem.id, nome: l.regem.nome, de: l.regem.preco, para: l.precos[0] });
   }
