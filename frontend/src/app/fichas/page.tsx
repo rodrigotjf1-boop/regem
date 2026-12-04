@@ -6,7 +6,7 @@ import { Plus, Trash2, Pencil, Copy } from 'lucide-react';
 import { api, getCategoria, getToken, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { arredondarInformado, chaveUnidade, comoFoiCadastrada, fatorParaEstoque, unidadesDoProduto } from '@/lib/conversao-unidade';
-import { linhaEntra, semZerosFinais, type CanalDaFicha } from '@/lib/embalagem-da-ficha';
+import { custoDaLinhaNoCanal, semZerosFinais, type CanalDaFicha } from '@/lib/embalagem-da-ficha';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -165,9 +165,10 @@ export default function FichasPage() {
             subFichaId: f?.id,
             itemId: undefined,
             insumoNome: f?.nome ?? 'Sub-receita',
-            // A quantidade começa na unidade em que a sub-receita rende; o custo é o de 1 dessa unidade.
+            // A quantidade começa na unidade em que a sub-receita rende; o custo é o de 1 dessa unidade — só os ingredientes, como o
+            // servidor devolve a linha (a embalagem de cada venda entra na conta pelo canal — EST-R1-39).
             unidade: f?.rendimentoUnidade || 'porção',
-            custoUnitario: String(f?.custoPorcao ?? 0),
+            custoUnitario: String(f?.custoPorcaoInsumos ?? f?.custoPorcao ?? 0),
           };
         }
         return { ...i, itemId: undefined, subFichaId: undefined, insumoNome: '', custoUnitario: '' };
@@ -186,7 +187,7 @@ export default function FichasPage() {
         const sub = i.subFichaId ? fichas.find((x) => x.id === i.subFichaId) : null;
         if (sub) {
           const fator = fatorParaEstoque(unidade, sub.rendimentoUnidade || 'porção', sub.conversoes ?? []) ?? 1;
-          return { ...i, unidade, custoUnitario: String(arredondarInformado(Number(sub.custoPorcao ?? 0) * fator)) };
+          return { ...i, unidade, custoUnitario: String(arredondarInformado(Number(sub.custoPorcaoInsumos ?? sub.custoPorcao ?? 0) * fator)) };
         }
         const item = insumos.find((x) => x.id === i.itemId);
         const fator = item ? fatorParaEstoque(unidade, item.unidadeMedida ?? 'un', item.conversoes ?? []) ?? 1 : 1;
@@ -195,13 +196,18 @@ export default function FichasPage() {
     );
   }
 
-  const custoLinha = (i: Ing) =>
-    (Number(i.quantidade) || 0) * (Number(i.fatorCorrecao) || 1) * (Number(i.custoUnitario) || 0);
   // Custo por venda (`lib/embalagem-da-ficha.ts`, a mesma regra do servidor): os ingredientes entram
   // sempre; a embalagem do balcão, na venda de balcão; a do delivery, no pedido externo — ou nas
-  // duas, quando a empresa usa a mesma embalagem.
+  // duas, quando a empresa usa a mesma embalagem. A SUB-RECEITA entra pelo custo dela NESTA venda (EST-R1-39): a embalagem do
+  // delivery dela conta no delivery da ficha-mãe — antes a tela somava o custo do balcão nas duas.
   const mesmaEmbalagem = !!embalagem?.mesmaEmbalagem;
-  const custoDe = (canal: CanalDaFicha) => ings.filter((i) => linhaEntra(i, canal, mesmaEmbalagem)).reduce((s, i) => s + custoLinha(i), 0);
+  const subDe = (i: Ing) => (i.subFichaId ? fichas.find((x) => x.id === i.subFichaId) ?? null : null);
+  const custoDe = (canal: CanalDaFicha) =>
+    ings.reduce((s, i) => {
+      const sub = subDe(i);
+      const fator = sub ? fatorParaEstoque(i.unidade, sub.rendimentoUnidade || 'porção', sub.conversoes ?? []) ?? 1 : 1;
+      return s + custoDaLinhaNoCanal(i, canal, mesmaEmbalagem, sub, fator);
+    }, 0);
   const custoInsumos = custoDe('nenhum');
   // Margem de perda (mig 318): somada ao custo INTEIRO da ficha, no balcão e no delivery — a mesma conta
   // do servidor (`custoTotalFicha`). Não muda a baixa de estoque.
@@ -220,8 +226,12 @@ export default function FichasPage() {
   const temBalcao = !mesmaEmbalagem && ings.some((i) => i.somenteBalcao);
   // Com a mesma embalagem nos dois, a do balcão que já estava cadastrada fica guardada, sem contar.
   const guardadasDoBalcao = mesmaEmbalagem ? ings.filter((i) => i.somenteBalcao).length : 0;
-  // Dois custos na tela quando o balcão e o delivery levam embalagens diferentes.
-  const doisCustos = !mesmaEmbalagem && (temDelivery || temBalcao);
+  // A embalagem de cada venda que vem de uma sub-receita (EST-R1-39) também aparece na conta, mesmo sem linha própria.
+  const extraDelivery = temDelivery || custoDeliveryExtra > 0.0001;
+  const extraBalcao = !mesmaEmbalagem && (temBalcao || custoBalcaoExtra > 0.0001);
+  // Dois custos na tela quando o balcão e o delivery levam embalagens diferentes — ou quando os dois custos diferem (a sub-receita
+  // com embalagem de um canal só; a mesma régua do `temCustoDelivery` do servidor).
+  const doisCustos = (!mesmaEmbalagem && (temDelivery || temBalcao)) || Math.abs(custoTotalDelivery - custoTotal) > 0.0001;
   const rend = Number(rendimento) || 1;
   const custoPorcao = custoTotal / rend;
   const custoPorcaoDelivery = custoTotalDelivery / rend;
@@ -772,13 +782,13 @@ export default function FichasPage() {
               <div className="space-y-2 text-sm">
                 <Row label="Custo total dos insumos" value={brl(custoInsumos)} />
                 <Row label="Rendimento" value={`${rend} ${rendUnidade}`} />
-                {mesmaEmbalagem && temDelivery && <Row label="+ Embalagem (balcão e delivery)" value={brl(custoDeliveryExtra)} />}
-                {temBalcao && <Row label="+ Embalagem do balcão" value={brl(custoBalcaoExtra)} />}
+                {mesmaEmbalagem && extraDelivery && <Row label="+ Embalagem (balcão e delivery)" value={brl(custoDeliveryExtra)} />}
+                {extraBalcao && <Row label="+ Embalagem do balcão" value={brl(custoBalcaoExtra)} />}
                 {margemPerda > 0 && <Row label={`+ Margem de perda (${String(margemPerda).replace('.', ',')}%)`} value={brl(valorMargem)} />}
                 <Row label={doisCustos ? 'Custo por porção (balcão)' : 'Custo por porção'} value={brl(custoPorcao)} strong />
                 {doisCustos && (
                   <>
-                    {temDelivery && <Row label="+ Custos delivery" value={brl(custoDeliveryExtra)} />}
+                    {extraDelivery && <Row label="+ Custos delivery" value={brl(custoDeliveryExtra)} />}
                     <Row label={margemPerda > 0 ? 'Custo por porção (delivery, com a margem)' : 'Custo por porção (delivery)'} value={brl(custoPorcaoDelivery)} strong />
                   </>
                 )}

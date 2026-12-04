@@ -91,8 +91,10 @@ function computar(f: any, custoTotal: number) {
 
 // Custo/CMV nos dois contextos: balcão (padrão, mantém os nomes atuais; ingredientes + embalagem
 // do balcão) e delivery (ingredientes + embalagem do delivery). `temCustoDelivery` = os dois custos
-// diferem (a UI mostra os dois valores quando true).
-function computarDois(f: any, custoBalcao: number, custoDelivery: number) {
+// diferem (a UI mostra os dois valores quando true). `custoPorcaoInsumos` = só os ingredientes (EST-R1-39): a ficha que usa esta
+// como sub-receita soma, na tela, o custo dela em CADA venda — o do balcão, o do delivery e o só dos ingredientes, como o
+// `custoTotalFicha` desce na sub-receita com o mesmo canal (`lib/embalagem-da-ficha.ts › custoDaSubReceitaNoCanal`).
+function computarDois(f: any, custoBalcao: number, custoDelivery: number, custoInsumos: number) {
   const balcao = computar(f, custoBalcao);
   const deliv = computar(f, custoDelivery);
   return {
@@ -101,6 +103,7 @@ function computarDois(f: any, custoBalcao: number, custoDelivery: number) {
     custoPorcaoDelivery: deliv.custoPorcao,
     cmvDelivery: deliv.cmv,
     margemDelivery: deliv.margem,
+    custoPorcaoInsumos: computar(f, custoInsumos).custoPorcao,
     temCustoDelivery: Math.abs(custoDelivery - custoBalcao) > 0.0001,
   };
 }
@@ -388,7 +391,7 @@ export class FichasService {
         ingredientes: fi,
         // Os produtos do estoque que esta ficha PRODUZ (feitos na loja — mig 314).
         produtosFeitos: feitos.filter((p) => p.fichaId === f.id).map((p) => ({ id: p.itemId, nome: p.nome })),
-        ...computarDois(f, custoBalcao, custoDelivery),
+        ...computarDois(f, custoBalcao, custoDelivery, custoTotalFicha(f.id, mapa, 'nenhum', mesmaEmbalagem)),
       };
     });
   }
@@ -406,7 +409,7 @@ export class FichasService {
       ...f,
       ingredientes: await this.enriquecer(tenantId, fi, nome, mapa, fichaDoItem, fichas, custoMedio),
       produtosFeitos: feitos.filter((p) => p.fichaId === id).map((p) => ({ id: p.itemId, nome: p.nome })),
-      ...computarDois(f, custoBalcao, custoDelivery),
+      ...computarDois(f, custoBalcao, custoDelivery, custoTotalFicha(id, mapa, 'nenhum', mesmaEmbalagem)),
     };
   }
 
