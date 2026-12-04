@@ -12,6 +12,16 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Estoque — auditoria R1 do prompt único (04/12; sem migration; ERR-1323 a ERR-1354; 30 achados).** O movimento à mão com a
+  chave da intenção, a unidade vista e o dia da loja (rota nova `GET /estoque/hoje`); a conferência que bate grava o ajuste 0
+  `saldo_contado` e a contagem antiga não a desfaz; o histórico pela loja do movimento; o insumo sem ficha viva se exclui; a
+  unidade da ligação guardada mesmo valendo 1; "Reativar estoque" numa transação; a "Categoria" da planilha do Regem inteira;
+  massa de opções com teto (400); a porção da ficha na unidade do rendimento; a ordem que não volta depois do desfecho e a
+  recorrente com chave; a etiqueta só com lote da loja dela e a chave com trava; as validades no fuso da loja de cada lote e
+  "validade a confirmar"; a perda que pede a loja e trava o custo médio; a vistoria no dia da loja (rota nova
+  `GET /vistorias/hoje`); nota e pedido sem número negativo, o aviso de nota repetida pelo servidor, o pedido de compra inteiro
+  com chave. Vai no `.zip` (as telas e os serviços do Estoque rodam também no servidor da loja). **Não pede `.exe`** (não toca
+  `backend/edge/` nem o sync) **nem APK**.
 - **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
   ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
   que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
