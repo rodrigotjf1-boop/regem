@@ -589,6 +589,45 @@ try {
     assert.match(gaveta, /const semFontes = situacaoDasFontes\.estado !== 'com_fontes';/);
   });
 
+  const VL = await carregar(join(src, 'lib', 'validade-do-lote.ts'), 'validade-do-lote.mjs');
+
+  await caso('EST-R1-33: 23h30 de 31/12 em Manaus — o lote de Manaus que vence em 31/12 "vence hoje"; o de São Paulo já venceu', async () => {
+    const agora = new Date('2027-01-01T03:30:00Z'); // 23h30 de 31/12 em Manaus; 00h30 de 01/01 em São Paulo
+    assert.equal(VL.hojeDoLote('America/Manaus', agora), '2026-12-31');
+    assert.equal(VL.diasDoLote({ validade: '2026-12-31', fuso: 'America/Manaus' }, agora), 0);
+    assert.deepEqual(VL.situacaoDoLote({ validade: '2026-12-31', fuso: 'America/Manaus' }, agora), { tom: 'critico', texto: 'vence hoje' });
+    // O de São Paulo, na mesma lista (visão de várias lojas): cada lote pelo fuso da loja dele.
+    assert.deepEqual(VL.situacaoDoLote({ validade: '2026-12-31', fuso: 'America/Sao_Paulo' }, agora), { tom: 'critico', texto: 'vencido há 1 dia(s)' });
+    // Servidor antigo (sem `fuso`) ou fuso inválido: o da operação, como antes.
+    assert.equal(VL.diasDoLote({ validade: '2026-12-31' }, agora), -1);
+    assert.equal(VL.diasDoLote({ validade: '2026-12-31', fuso: 'Lugar/Nenhum' }, agora), -1);
+    // A tela usa a lib (o dia do lote), não mais o `diasAte` do fuso de São Paulo.
+    const tela = ler(join('components', 'estoque', 'validades-secao.tsx'));
+    assert.match(tela, /from '@\/lib\/validade-do-lote'/);
+    assert.doesNotMatch(tela, /diasAte\(/);
+  });
+
+  await caso('EST-R1-50: validade PENDENTE, SEM validade e com data futura — filtro, contagem e selo separados', async () => {
+    const pendente = { validade: null, validadePendente: true, validadeIndefinida: false };
+    const sem = { validade: null, validadePendente: false, validadeIndefinida: true };
+    const futuro = { validade: '2099-03-10', validadePendente: false, validadeIndefinida: false };
+    const lotes = [pendente, sem, futuro];
+    const conta = (rotulo) => lotes.filter(VL.SITUACOES_DO_LOTE.find((s) => s.rotulo === rotulo).filtro).length;
+    assert.deepEqual(VL.SITUACOES_DO_LOTE.map((s) => s.rotulo), ['Vencidos', 'Vencem em 7 dias', 'No prazo', 'Validade a confirmar', 'Sem validade']);
+    assert.equal(conta('Validade a confirmar'), 1);
+    assert.equal(conta('Sem validade'), 1); // antes: 2 (o pendente junto)
+    assert.equal(conta('No prazo'), 1);
+    assert.deepEqual(VL.situacaoDoLote(pendente), { tom: 'aviso', texto: 'validade a confirmar' });
+    assert.deepEqual(VL.situacaoDoLote(sem), { tom: 'neutro', texto: 'sem validade' }); // o selo do mockup
+    // O lote antigo sem data e sem marca (de antes da mig 504) segue "sem validade".
+    assert.deepEqual(VL.situacaoDoLote({ validade: null }), { tom: 'neutro', texto: 'sem validade' });
+    // A data que chegou depois vence a marca.
+    assert.equal(VL.validadeAConfirmar({ validade: '2099-03-10', validadePendente: true }), false);
+    const tela = ler(join('components', 'estoque', 'validades-secao.tsx'));
+    assert.match(tela, /const SITUACOES = SITUACOES_DO_LOTE;/);
+    assert.match(tela, /const situacao = \(l: any\) => situacaoDoLote\(l\);/);
+  });
+
   const PC = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente-c.mjs');
   const armazemC = () => {
     const mem = new Map();

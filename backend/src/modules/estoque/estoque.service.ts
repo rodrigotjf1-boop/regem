@@ -47,6 +47,7 @@ import {
 import { sqlUnidade, sqlUnidadeOuRede, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { conferirFichaDoProduto, custoDosProdutosFeitos, fichaExiste } from '../fichas/fichas-carga';
+import { diasParaVencerNaLoja, fusoDoLoteSemLoja } from '../../common/validade-do-lote';
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
@@ -1121,17 +1122,20 @@ export class EstoqueService {
   // Escopo igual ao de `GET /lotes`: insumo DA LOJA ou da REDE. Com `= atual` puro, o
   // insumo de unidade nula — que é a maioria em quem nunca separou catálogo por filial —
   // sumia da tela, enquanto o job das 06:10 (que chama sem `atual`) alertava sobre ele.
-  async validades(tenantId: string, atual: string | null = null) {
+  async validades(tenantId: string, atual: string | null = null, agora: Date = new Date()) {
+    // O DIA DE CADA LOTE no fuso da LOJA DELE (EST-R1-33, auditoria do Estoque do prompt único): era o dia de São Paulo — às 23h30
+    // de 31/12 em Manaus o lote que vence em 31/12 saía "vencido". O instante é o do serviço (o do banco, na nuvem, é UTC — ERR-460);
+    // o lote sem loja conta pelo fuso da loja escolhida ou da única loja (`common/validade-do-lote.ts`).
+    const reserva = await fusoDoLoteSemLoja(this.db, tenantId, atual);
     const res: any = await this.db.execute(sql`
       select l.id, l.item_id as "itemId", i.nome as "itemNome",
              i.unidade_medida as "unidadeMedida", l.validade, l.codigo,
              (l.quantidade - coalesce((select sum(ml.quantidade) from movimento_lote ml where ml.lote_id = l.id), 0)) as quantidade,
              l.custo_unitario as "custoUnitario",
-             -- O dia é o da OPERAÇÃO, dito pelo serviço: o do banco, na nuvem (UTC), já é amanhã a partir das 21h e o
-             -- lote que vence hoje aparecia como vencido (ERR-460).
-             (l.validade - ${hojeISO()}::date) as "diasParaVencer"
+             u.timezone as "fusoDaLoja"
       from lote l
       join item_estoque i on i.id = l.item_id
+      left join unidade u on u.id = l.unidade_id and u.tenant_id = l.tenant_id
       where l.tenant_id = ${tenantId} and l.esgotado = false
         and l.validade is not null and l.deleted_at is null
         -- Saldo DERIVADO (mig 248). Sem isto o alerta das 06:10 avisava "vence em 2
@@ -1144,7 +1148,7 @@ export class EstoqueService {
     `);
     const rows = res.rows ?? res;
     return rows.map((r: any) => {
-      const d = Number(r.diasParaVencer);
+      const d = Number(diasParaVencerNaLoja(r.validade, r.fusoDaLoja ?? reserva, agora));
       const status = d < 0 ? 'vencido' : d <= 2 ? 'critico' : d <= 5 ? 'atencao' : 'ok';
       return {
         id: r.id,
