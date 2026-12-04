@@ -136,4 +136,18 @@ descrever('o pedido de compra nasce inteiro e a repetição devolve o mesmo (EST
     expect(corpo.chave).toBe(chave);
     await expect(pipe.transform(pedido('Pela API', 'x y'), { type: 'body', metatype: CreateCompraListaDto, data: '' })).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('a lista não mostra o nome do fornecedor nem do responsável de OUTRA empresa num pedido gravado por outro caminho (V130)', async () => {
+    // O pedido antigo (de antes da conferência de dono) ou gravado direto: a junção da lista casa a empresa também.
+    await q(
+      `insert into compra_lista (tenant_id, unidade_id, nome, fornecedor_id, delegado_id) values ($1, $2, 'Pedido antigo com ids alheios', $3, $4)`,
+      [T, loja, fornecedorDaOutra, colaboradorDaOutra],
+    );
+    const s = new ComprasService(db, eventos, auditoria);
+    const lista: any[] = await s.listListas(T, loja);
+    const antigo = lista.find((l: any) => l.nome === 'Pedido antigo com ids alheios');
+    expect(antigo).toBeDefined();
+    expect(antigo.fornecedorNome ?? null).toBeNull();
+    expect(antigo.delegadoNome ?? null).toBeNull();
+  });
 });

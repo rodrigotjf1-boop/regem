@@ -275,8 +275,10 @@ export class ComprasService {
         notaRef: compraLista.notaRef,
       })
       .from(compraLista)
-      .leftJoin(fornecedor, eq(compraLista.fornecedorId, fornecedor.id))
-      .leftJoin(colaborador, eq(compraLista.delegadoId, colaborador.id))
+      // A junção casa a EMPRESA também (V130): o pedido antigo ou gravado por outro caminho com o id de um fornecedor/responsável de
+      // outra empresa não mostra o nome dele (achado lateral da frente F, EST-R1-44 — a porta de entrada já confere o dono).
+      .leftJoin(fornecedor, and(eq(compraLista.fornecedorId, fornecedor.id), eq(fornecedor.tenantId, tenantId)))
+      .leftJoin(colaborador, and(eq(compraLista.delegadoId, colaborador.id), eq(colaborador.tenantId, tenantId)))
       // Escopo por loja (auditoria #6/#33): antes a lista da Filial A aparecia — e podia
       // ser removida — na tela da Filial B.
       .where(
