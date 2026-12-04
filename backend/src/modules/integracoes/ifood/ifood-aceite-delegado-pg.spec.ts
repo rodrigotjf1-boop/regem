@@ -84,7 +84,9 @@ descrever('INT-R1-69 — iFood: o registro do aceite guardado diz se aceitou aqu
     await q(`insert into empresa (id, nome) values ($1, 'teste aceite delegado iFood')`, [t]);
     empresas.push(t);
     const [{ id: u }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Centro') returning id`, [t]);
-    if (comServidor) await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [t, u]);
+    // Só as colunas que todas as specs criam (no banco dividido do CI, a 1ª spec que cria a `edge_heartbeat` decide a forma dela —
+    // a `versao` não existe na versão mínima e o servidor ligado se lê pela batida recente, `recebido_em`).
+    if (comServidor) await q(`insert into edge_heartbeat (tenant_id, unidade_id) values ($1,$2)`, [t, u]);
     const [{ id }] = await q(
       `insert into integracao (tenant_id, unidade_id, canal, ativo, merchant_id, config) values ($1,$2,'ifood',true,'m-1','{}') returning id`,
       [t, u],
