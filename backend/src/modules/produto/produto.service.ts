@@ -70,6 +70,28 @@ function ajusteDeAlergenos(v: Record<string, unknown> | null | undefined): Marca
   }
 }
 
+/**
+ * O teto de uma alteração em MASSA de opções (custo, exclusão): acima dele a lista é recusada com 400 ANTES de alterar (EST-R1-49,
+ * V39) — antes o `slice(0, 5000)` cortava calado e a 5.001ª ficava intacta com "sucesso". A tela manda em lotes deste tamanho
+ * (`frontend/src/lib/opcoes-em-massa.ts`, o mesmo número; o `check:estoque-telas` compara).
+ */
+export const OPCOES_MASSA_MAX = 5000;
+const ID_DE_OPCAO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Os ids DISTINTOS da alteração em massa, conferidos (lista de ids, no máximo `OPCOES_MASSA_MAX`) — senão 400, sem alterar nada. */
+function idsDaMassaDeOpcoes(ids: unknown): string[] {
+  if (ids === undefined || ids === null) return [];
+  if (!Array.isArray(ids)) throw new BadRequestException('Mande a lista das opções escolhidas (ids).');
+  const alvo = [...new Set(ids.filter((x) => x !== null && x !== undefined && x !== ''))];
+  if (alvo.some((x) => typeof x !== 'string' || !ID_DE_OPCAO.test(x)))
+    throw new BadRequestException('A lista tem um id de opção inválido. Nada foi alterado.');
+  if (alvo.length > OPCOES_MASSA_MAX)
+    throw new BadRequestException(
+      `São ${alvo.length} opções; o limite por vez é ${OPCOES_MASSA_MAX}. Nada foi alterado — mande em partes de até ${OPCOES_MASSA_MAX}.`,
+    );
+  return alvo as string[];
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
 export class ProdutoService {
@@ -1376,8 +1398,8 @@ export class ProdutoService {
 
   // Exclusão em MASSA: um único UPDATE (soft-delete) + rematerializa os complementos
   // afetados uma vez cada. Evita centenas de requisições/queries do delete 1-a-1.
-  async excluirOpcoesMassa(tenantId: string, ids: string[]) {
-    const alvo = [...new Set((ids ?? []).filter(Boolean))].slice(0, 5000);
+  async excluirOpcoesMassa(tenantId: string, ids: unknown) {
+    const alvo = idsDaMassaDeOpcoes(ids); // acima do teto: 400 antes de alterar (EST-R1-49)
     if (!alvo.length) return { ok: true, excluidas: 0 };
     const comps = await this.complementosDeOpcoes(tenantId, alvo); // antes de apagar
     const res = await this.db
@@ -1390,10 +1412,15 @@ export class ProdutoService {
   }
 
   // Preço de custo em MASSA: um único UPDATE + rematerializa os afetados.
-  async precoCustoOpcoesMassa(tenantId: string, ids: string[], precoCusto: number) {
-    const alvo = [...new Set((ids ?? []).filter(Boolean))].slice(0, 5000);
+  async precoCustoOpcoesMassa(tenantId: string, ids: unknown, precoCusto: unknown) {
+    const alvo = idsDaMassaDeOpcoes(ids); // acima do teto: 400 antes de alterar (EST-R1-49)
     if (!alvo.length) return { ok: true, atualizadas: 0 };
-    const valor = String(Number.isFinite(precoCusto) && precoCusto >= 0 ? precoCusto : 0);
+    // O valor exato que a tela manda (V158): sem valor, texto ou negativo é 400 — o `Number(x) || 0` da rota ZERAVA o custo de
+    // todas as opções escolhidas.
+    const n = typeof precoCusto === 'string' && precoCusto.trim() !== '' ? Number(precoCusto) : precoCusto;
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0)
+      throw new BadRequestException('Informe um preço de custo válido (zero ou mais). Nada foi alterado.');
+    const valor = String(n);
     const res = await this.db
       .update(opcao)
       .set({ precoCusto: valor, updatedAt: new Date() })
