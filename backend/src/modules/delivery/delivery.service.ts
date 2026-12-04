@@ -160,6 +160,15 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
 import { type ItemDaPerda, VendasService } from '../vendas/vendas.service';
 import { PEDIDO_EXTERNO, SO_INGREDIENTES } from '../../common/embalagem-da-ficha';
+import { gorjetaDoDetalhe } from '../../common/faturamento';
+import {
+  BENEFICIOS_DO_ESTORNO,
+  type BeneficioDoEstorno,
+  guardarEstornosPendentes,
+  guardarFalhaDoEstorno,
+  NOME_DO_BENEFICIO,
+  resolverEstornoPendente,
+} from './estorno-beneficio-pendente';
 import { lerItensDaPerda } from '../vendas/itens-da-perda';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { CashbackService } from '../cashback/cashback.service';
@@ -746,21 +755,14 @@ export class DeliveryService {
   // o ponto é perda fixa (com o prêmio que ele gerou) e o prêmio usado volta. O CUPOM SE PERDE (decisão do dono, 28/10/2026,
   // a mesma de julho): o uso fica gravado — cancelar não devolve a cota, para ninguém cancelar de propósito e reusar.
   // Cada estorno é idempotente, roda em segundo plano com nova tentativa e nenhum derruba o cancelamento. Nunca rejeita.
+  //
+  // PROMO-R1-02 (V147, V118): cada benefício vira uma PENDÊNCIA durável (`estorno-beneficio-pendente.ts`) ANTES de qualquer
+  // leitura — antes a opção "devolver o gasto" era lida aqui, fora das tentativas: falhando uma vez, nenhum estorno era chamado,
+  // o cancelamento respondia sucesso e repeti-lo devolvia "já cancelado". Agora a opção é lida DENTRO de cada tentativa do
+  // cashback, os pontos andam sozinhos, e o que não sair na hora a rotina `EstornoBeneficioProcessor` retoma até o desfecho.
   private async estornarBeneficiosDoCancelado(tenantId: string, ped: { id: string; clienteTelefone?: string | null }) {
-    try {
-      const [cfgLoja] = await this.db
-        .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
-        .from(cardapioConfig)
-        .where(eq(cardapioConfig.tenantId, tenantId))
-        .limit(1);
-      const devolverGasto = cfgLoja?.estorna !== false;
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'cashback', () =>
-        this.cashback.estornarPedido(tenantId, ped.id, ped.clienteTelefone ?? undefined, devolverGasto),
-      );
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'pontos de fidelidade', () => this.fidelidade.estornarPedido(tenantId, ped.id));
-    } catch (e: any) {
-      this.logger.error(`pedido ${ped.id} cancelado: cashback e pontos NÃO estornados: ${e?.message ?? e}`);
-    }
+    await guardarEstornosPendentes(this.db, tenantId, ped.id);
+    for (const beneficio of BENEFICIOS_DO_ESTORNO) void this.estornarComNovaTentativa(tenantId, ped.id, beneficio);
   }
 
   /**
@@ -773,27 +775,53 @@ export class DeliveryService {
     for (const ped of p?.pedidos ?? []) await this.estornarBeneficiosDoCancelado(p.tenantId, ped);
   }
 
+  /**
+   * UMA tentativa do estorno de um benefício do pedido cancelado — a mesma na hora e na rotina (`EstornoBeneficioProcessor`).
+   * O cashback lê a opção da loja a CADA tentativa (a leitura que falha é uma tentativa que falhou). Lança se não terminou.
+   */
+  async tentarEstornoDoBeneficio(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    if (beneficio === 'fidelidade') {
+      await this.fidelidade.estornarPedido(tenantId, pedidoId);
+      return;
+    }
+    if (beneficio !== 'cashback') throw new Error(`benefício desconhecido no estorno: ${beneficio}`);
+    const [cfgLoja] = await this.db
+      .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.tenantId, tenantId))
+      .limit(1);
+    const devolverGasto = cfgLoja?.estorna !== false;
+    // O estorno do cashback acha o telefone pelo extrato do pedido (o parâmetro do telefone não entra na conta).
+    await this.cashback.estornarPedido(tenantId, pedidoId, undefined, devolverGasto);
+  }
+
   /** Esperas entre as tentativas de um estorno de benefício (o serviço é idempotente: repetir não estorna em dobro). */
   private esperasDoEstorno = [0, 2_000, 10_000];
 
   /**
    * Um estorno de benefício com nova tentativa. Antes era `void … .catch(() => {})`: uma falha (banco ocupado, queda de
-   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Esgotadas as tentativas, fica
-   * ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
+   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Feito, a pendência fecha; esgotadas
+   * as tentativas na hora, a falha fica na pendência (a rotina retoma) e o ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
    */
-  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, oQue: string, fazer: () => Promise<unknown>): Promise<void> {
+  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    const oQue = NOME_DO_BENEFICIO[beneficio];
     let ultimo = '';
     for (const ms of this.esperasDoEstorno) {
       if (ms) await new Promise((r) => setTimeout(r, ms));
       try {
-        await fazer();
+        await this.tentarEstornoDoBeneficio(tenantId, pedidoId, beneficio);
+        await resolverEstornoPendente(this.db, tenantId, pedidoId, beneficio);
         return;
       } catch (e: any) {
         ultimo = e?.message ?? String(e);
         this.logger.warn(`pedido ${pedidoId} cancelado: estorno de ${oQue} falhou (${ultimo}) — tentando de novo`);
       }
     }
-    this.logger.error(`pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}`);
+    const pendente = await guardarFalhaDoEstorno(this.db, { tenantId, pedidoId, beneficio, erro: ultimo });
+    this.logger.error(
+      `pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}` +
+        (pendente ? ' — fica pendente, a rotina tenta de novo' : ' — e a pendência não foi guardada'),
+    );
     await this.auditoria
       ?.registrar({
         tenantId,
@@ -802,7 +830,7 @@ export class DeliveryService {
         origem: 'sistema',
         entidadeTipo: 'pedido_externo',
         entidadeId: pedidoId,
-        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300) },
+        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300), pendente },
       })
       .catch(() => undefined);
   }
@@ -1450,6 +1478,7 @@ export class DeliveryService {
         pedidoId: row.id,
         total: Number(row.total),
         taxaEntrega: Number(row.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(row.taxasExtrasDetalhe), // fora da base do cashback (PROMO-R1-09)
       });
     } catch (e: any) {
       this.logger.warn(`pedido ${row.id}: o cashback não foi creditado (${e?.message ?? e})`);
@@ -3314,6 +3343,9 @@ export class DeliveryService {
       .select({ status: pedidoExterno.status })
       .from(pedidoExterno)
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)));
+    // Já cancelado: a repetição não cancela de novo, mas RETOMA o estorno dos benefícios (PROMO-R1-02) — guarda a pendência se
+    // faltar e tenta; o estorno é idempotente (o que já voltou não volta duas vezes).
+    if (ped?.status === 'cancelado') await this.estornarBeneficiosDoCancelado(tenantId, { id });
     if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { ok: false };
     const [row] = await this.db.transaction(async (tx: any) => {
       const linhas = await tx
@@ -3940,6 +3972,7 @@ export class DeliveryService {
         alteracaoId: idAlteracao,
         total: Number(v.valores.total),
         taxaEntrega: Number(v.valores.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(atual.taxasExtrasDetalhe), // a gorjeta segue no total alterado e fica fora da base (PROMO-R1-09)
         telefone: atual.clienteTelefone,
         clienteId: atual.clienteId,
       })) ?? { antes: 0, depois: 0 };

@@ -61,7 +61,7 @@ descrever('descontos no cancelamento (Postgres real)', () => {
   afterAll(async () => {
     if (edge !== undefined) process.env.EDGE_MODE = edge;
     if (empresas.length) {
-      for (const t of ['cupom_uso', 'cupom', 'cashback_movimento', 'cashback_saldo', 'fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_cliente',
+      for (const t of ['beneficio_estorno_pendente', 'cupom_uso', 'cupom', 'cashback_movimento', 'cashback_saldo', 'fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_cliente',
         'fidelidade_plano', 'pedido_envio', 'impressao_job', 'pedido_externo', 'cardapio_config', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -220,7 +220,7 @@ descrever('descontos no cancelamento (Postgres real)', () => {
     for (let i = 0; i < 50 && !auditado.some((x) => x.acao === 'estorno_beneficio_falhou'); i++) await new Promise((ok) => setTimeout(ok, 50));
     expect(auditado).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ acao: 'estorno_beneficio_falhou', entidadeId: b, detalhe: { beneficio: 'pontos de fidelidade', erro: 'relação inexistente' } }),
+        expect.objectContaining({ acao: 'estorno_beneficio_falhou', entidadeId: b, detalhe: { beneficio: 'pontos de fidelidade', erro: 'relação inexistente', pendente: true } }),
       ]),
     );
     expect((await depois(l, b, false)).estornado).toBe(false);
