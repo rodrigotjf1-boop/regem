@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -33,7 +34,15 @@ export class CreateMovimentoDto {
   @IsString()
   motivo?: string;
 
+  // Sem data, o servidor grava o dia DA LOJA (EST-R1-25); a gaveta só manda a data que a pessoa escolheu.
   @IsOptional()
   @IsDateString()
   data?: string;
+
+  // A unidade que a pessoa VIU na gaveta (EST-R1-23): trocada no cadastro depois de a gaveta abrir, o movimento é recusado (409 com
+  // a unidade de agora). Opcional: sem ela, não há o que conferir.
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  unidade?: string;
 }

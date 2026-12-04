@@ -147,4 +147,125 @@ descrever('estoque, prompt único R1, frente A: movimento à mão, histórico e 
     expect((await movimentos(sal)).map((m: any) => m.data)).toEqual(['2026-12-31']);
     expect(await s.hoje(t, null)).toBe('2026-12-31');
   });
+
+  // ── EST-R1-23 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** Uma conexão do teste com a transação aberta (para segurar a trava do insumo) e o número dela no banco. */
+  const conexaoComTransacao = async (): Promise<{ c: PoolClient; pid: number }> => {
+    const c = await pool.connect();
+    await c.query('begin');
+    const [{ pid }] = (await c.query('select pg_backend_pid() as pid')).rows;
+    return { c, pid };
+  };
+  /** Espera `quantas` sessões presas atrás da conexão `pid` do teste (direto ou na fila de quem espera por ela — V72). */
+  const esperarPresas = async (pid: number, quantas: number) => {
+    for (let i = 0; i < 160; i++) {
+      const [{ n }] = await q(
+        `with recursive presas(p) as (
+           select a.pid from pg_stat_activity a where $1 = any(pg_blocking_pids(a.pid))
+           union
+           select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid))
+         )
+         select count(*)::int as n from presas`,
+        [pid],
+      );
+      if (n >= quantas) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
+  };
+  /** O erro de uma promessa que tem de recusar. */
+  const recusa = async (p: Promise<unknown>): Promise<any> => {
+    try {
+      await p;
+    } catch (e) {
+      return e;
+    }
+    throw new Error('não recusou');
+  };
+  /**
+   * Segura a trava do insumo; começa a 1ª operação e espera ela ficar presa; começa a 2ª e espera as duas; solta. A ordem da fila é a
+   * ordem de chegada — o cruzamento do auditor sem depender do relógio.
+   */
+  async function cruzar(itemId: string, primeira: () => Promise<unknown>, segunda: () => Promise<unknown>) {
+    const { c, pid } = await conexaoComTransacao();
+    let p1!: Promise<unknown>;
+    let p2!: Promise<unknown>;
+    try {
+      await c.query(`select id from item_estoque where id = $1 for update`, [itemId]);
+      p1 = primeira();
+      p1.catch(() => undefined);
+      expect(await esperarPresas(pid, 1)).toBe(true);
+      p2 = segunda();
+      p2.catch(() => undefined);
+      expect(await esperarPresas(pid, 2)).toBe(true);
+      await c.query('commit');
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    return [p1, p2] as const;
+  }
+  const unidadeDe = async (itemId: string) => (await q(`select unidade_medida from item_estoque where id = $1`, [itemId]))[0].unidade_medida;
+
+  it('EST-R1-23: a gaveta aberta em kg, o cadastro trocado para grama, a entrada de 2 confirmada → 409 com a unidade de agora (antes: 2 grama)', async () => {
+    const t = await empresa('Unidade R1-23a');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const queijo = await insumo(t, 'Queijo R1-23a', 'kg', l);
+    await s.updateItem(t, queijo, { unidadeMedida: 'grama' } as any, l, ator); // sem histórico: a troca passa
+    const e = await recusa(s.createMovimento(t, { itemId: queijo, tipo: 'entrada', quantidade: 2, unidade: 'kg' } as any, l, ator));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'UNIDADE_MUDOU', details: { unidade: 'grama' } });
+    expect(await movimentos(queijo)).toEqual([]); // antes: a entrada de 2 (lida em grama)
+    // Com a unidade de agora, entra.
+    await s.createMovimento(t, { itemId: queijo, tipo: 'entrada', quantidade: 2000, unidade: 'grama' } as any, l, ator);
+    expect(await saldo(queijo)).toBe(2000);
+    // A grafia diferente da mesma unidade ("KG" × "kg") não é troca: entra.
+    const arroz = await insumo(t, 'Arroz R1-23a', 'KG', l);
+    await s.createMovimento(t, { itemId: arroz, tipo: 'entrada', quantidade: 1, unidade: 'kg' } as any, l, ator);
+    expect(await saldo(arroz)).toBe(1);
+  });
+
+  it('EST-R1-23: a entrada de 10 kg ENTRE a conferência do histórico e a gravação da troca para grama → a troca é recusada e ficam 10 kg (antes: 10 grama)', async () => {
+    const t = await empresa('Unidade R1-23b');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const queijo = await insumo(t, 'Queijo R1-23b', 'kg', l);
+    // A entrada chega primeiro na fila do insumo; a troca logo atrás (antes, a troca conferia o histórico SEM a trava, achava vazio e
+    // só parava na gravação — a entrada passava no meio e virava 10 grama).
+    const [entrada, troca] = await cruzar(
+      queijo,
+      () => s.createMovimento(t, { itemId: queijo, tipo: 'entrada', quantidade: 10, unidade: 'kg' } as any, l, ator),
+      () => s.updateItem(t, queijo, { unidadeMedida: 'grama' } as any, l, ator),
+    );
+    await expect(entrada).resolves.toMatchObject({ tipo: 'entrada' });
+    expect(await recusa(troca)).toBeInstanceOf(ConflictException);
+    expect(await unidadeDe(queijo)).toBe('kg'); // antes: grama
+    expect(await saldo(queijo)).toBe(10);
+  });
+
+  it('EST-R1-23: a troca para grama primeiro e a entrada de 10 kg logo atrás → a entrada é recusada (409), nunca 10 grama', async () => {
+    const t = await empresa('Unidade R1-23c');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const queijo = await insumo(t, 'Queijo R1-23c', 'kg', l);
+    const [troca, entrada] = await cruzar(
+      queijo,
+      () => s.updateItem(t, queijo, { unidadeMedida: 'grama' } as any, l, ator),
+      () => s.createMovimento(t, { itemId: queijo, tipo: 'entrada', quantidade: 10, unidade: 'kg' } as any, l, ator),
+    );
+    await expect(troca).resolves.toMatchObject({ unidadeMedida: 'grama' });
+    expect((await recusa(entrada)).getResponse()).toMatchObject({ code: 'UNIDADE_MUDOU', details: { unidade: 'grama' } });
+    expect(await movimentos(queijo)).toEqual([]);
+  });
+
+  it('EST-R1-23 (controle do auditor): com a entrada já registrada, a troca da unidade é recusada', async () => {
+    const t = await empresa('Unidade R1-23d');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const queijo = await insumo(t, 'Queijo R1-23d', 'kg', l);
+    await s.createMovimento(t, { itemId: queijo, tipo: 'entrada', quantidade: 10, unidade: 'kg' } as any, l, ator);
+    await expect(s.updateItem(t, queijo, { unidadeMedida: 'grama' } as any, l, ator)).rejects.toThrow(ConflictException);
+    expect(await unidadeDe(queijo)).toBe('kg');
+  });
 });

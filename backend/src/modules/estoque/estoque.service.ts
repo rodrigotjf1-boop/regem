@@ -304,6 +304,12 @@ export class EstoqueService {
     let fichasAjustadas = 0;
     let vinculosAjustados = 0;
     const row = await this.db.transaction(async (tx) => {
+      // A TROCA DA UNIDADE PRINCIPAL e o movimento do mesmo insumo em FILA (EST-R1-23 da auditoria do Estoque, 04/12/2026): a
+      // conferência do histórico (abaixo) era feita sem trava — a entrada de 10 kg gravada entre ela e a gravação da troca virava
+      // 10 g. Com o insumo travado ANTES de ler (`travarInsumos`, a mesma trava do movimento à mão e da contagem), quem chega
+      // depois espera: a troca que vem depois da entrada acha o histórico e recusa; a entrada que vem depois da troca confere a
+      // unidade que a pessoa viu e recusa (`createMovimento`).
+      if (patch.unidadeMedida !== undefined) await travarInsumos(tx, tenantId, [id]);
       // Como o produto estava antes (unidade e conversões): as linhas de ficha que usam uma
       // unidade convertida dele dependem disso — ver `reconverterFichas`.
       const mexeNaUnidade = !!conversoes || patch.unidadeMedida !== undefined;
@@ -908,6 +914,27 @@ export class EstoqueService {
     // depois da trava, já vê o ajuste da primeira e não lança nada.
     const lancado = await this.db.transaction(async (tx) => {
       await travarInsumos(tx, tenantId, [dto.itemId]);
+      // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
+      // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
+      // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
+      // unidade ("KG" × "kg") não é troca. Sem a unidade (o Mister, cliente antigo), não há o que conferir.
+      if (dto.unidade !== undefined) {
+        const [agora] = await tx
+          .select({ nome: itemEstoque.nome, unidade: itemEstoque.unidadeMedida })
+          .from(itemEstoque)
+          .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId)));
+        const daLista = (u: unknown) => normalizarUnidade(u) ?? (typeof u === 'string' ? u.trim() : '');
+        const atualDoCadastro = daLista(agora?.unidade);
+        if (!agora || atualDoCadastro !== daLista(dto.unidade))
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'UNIDADE_MUDOU',
+            message:
+              `A unidade de "${agora?.nome ?? 'este produto'}" mudou para "${atualDoCadastro}" depois que a gaveta abriu: o que você ` +
+              `digitou em "${daLista(dto.unidade)}" não foi lançado. Feche, abra de novo e lance em "${atualDoCadastro}".`,
+            details: { unidade: atualDoCadastro },
+          });
+      }
       // Quantidade do lançamento. No ajuste com `saldoContado`, é a diferença para o saldo da
       // loja NESTE instante (conta feita no banco, em numeric — não com o saldo que a tela tinha).
       let quantidade: string;
