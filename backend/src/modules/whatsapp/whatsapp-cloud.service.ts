@@ -6,6 +6,7 @@ import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
+import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, responderPelaGraphDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
 import { entregarJuntando } from './juntar-mensagens';
 import { renovarDigitando } from './digitando-renovado';
@@ -50,6 +51,17 @@ import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero
 //   N8N_BOT_CLOUD_WEBHOOK_URL  — webhook do workflow "Bot Regem (Cloud)" no n8n.
 //                                Vazio = recebimento fica só no log (modo inerte).
 const GRAPH = 'https://graph.facebook.com/v25.0';
+/**
+ * A PORTA ÚNICA DESTE ARQUIVO PARA A META (04/12/2026 — a avaliação do atendente pela API oficial, `common/avaliacao-do-atendente.ts`):
+ * todo pedido à Graph daqui passa por ela. O que é da AVALIAÇÃO do atendente nunca sai — o pedido para o número dela
+ * (`PHONE_ID_DA_AVALIACAO`, venha de qualquer rotina) e qualquer pedido à Graph de dentro de uma vez dela (a mídia não leva o número
+ * no caminho) ficam na rodada (`responderPelaGraphDaAvaliacao`). O resto vai à Meta como sempre. O `canal-da-avaliacao.spec.ts`
+ * reprova chamada solta ao fetch neste arquivo.
+ */
+function pedirAMeta(url: string, init?: RequestInit): Promise<Response> {
+  if (enderecoDaGraphDaAvaliacao(url) || (dentroDaAvaliacao() && enderecoDaGraph(url))) return Promise.resolve(responderPelaGraphDaAvaliacao(url, init));
+  return globalThis.fetch(url, init);
+}
 /**
  * PRAZO das chamadas à Meta no caminho da conversa (26/11/2026, análise do atendente que levou mais de 2 min): sem prazo,
  * um `fetch` pendurado segura a resposta do robô até o limite do Node (~5 min). Mensagem e reação: 20 s; subir/baixar
@@ -437,6 +449,8 @@ export class WhatsappCloudService {
 
   private token(): string {
     const t = process.env.WA_CLOUD_TOKEN ?? '';
+    // Numa vez da avaliação do atendente nada vai à Meta (`pedirAMeta`): sem o token (o banco de teste, o CI), ela segue igual.
+    if (!t && dentroDaAvaliacao()) return 'avaliacao-sem-token';
     if (!t) throw new BadRequestException('WA_CLOUD_TOKEN não configurado no servidor.');
     return t;
   }
@@ -1177,7 +1191,7 @@ export class WhatsappCloudService {
    */
   mostrarDigitando(phoneNumberId: string, wamid: string): void {
     if (!/^[0-9]{5,32}$/.test(phoneNumberId) || !wamid || !(process.env.WA_CLOUD_TOKEN ?? '').trim()) return;
-    void fetch(`${GRAPH}/${phoneNumberId}/messages`, {
+    void pedirAMeta(`${GRAPH}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1212,7 +1226,7 @@ export class WhatsappCloudService {
     if (!phoneId)
       throw new BadRequestException('Esta loja não tem número da API oficial vinculado.');
 
-    const res = await fetch(`${GRAPH}/${phoneId}/messages`, {
+    const res = await pedirAMeta(`${GRAPH}/${phoneId}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.token()}`,
@@ -1261,7 +1275,7 @@ export class WhatsappCloudService {
     const e = String(emoji ?? '').trim();
     if (!id || !e) throw new BadRequestException('Reação sem a mensagem ou sem o emoji.');
     const cfg = await this.cfgDoEnvio(tenantId);
-    const res = await fetch(`${GRAPH}/${cfg.waCloudPhoneId}/messages`, {
+    const res = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(corpoDaReacao(para, id, e)),
@@ -1394,7 +1408,7 @@ export class WhatsappCloudService {
 
   /** Os formulários (Flows) da conta: id, nome e situação na Meta (para a rotina reconhecer o que ela mesma criou). */
   async formulariosDaConta(waba: string): Promise<{ id: string; nome: string; status: string }[]> {
-    const res = await fetch(`${GRAPH}/${waba}/flows?fields=id,name,status&limit=100`, {
+    const res = await pedirAMeta(`${GRAPH}/${waba}/flows?fields=id,name,status&limit=100`, {
       headers: { Authorization: `Bearer ${this.token()}` },
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
@@ -1408,7 +1422,7 @@ export class WhatsappCloudService {
    * erros de validação (vazio = pode publicar). Publicar é outro passo: publicado não se edita.
    */
   async criarFormulario(waba: string, nome: string, flowJson: Record<string, unknown>): Promise<{ id: string; erros: string[] }> {
-    const res = await fetch(`${GRAPH}/${waba}/flows`, {
+    const res = await pedirAMeta(`${GRAPH}/${waba}/flows`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: nome, categories: ['SURVEY'], flow_json: JSON.stringify(flowJson) }),
@@ -1424,7 +1438,7 @@ export class WhatsappCloudService {
 
   /** Os erros de validação de um formulário (`GET /{FLOW_ID}`), para conferir um rascunho antes de publicar. */
   async errosDoFormulario(flowId: string): Promise<string[]> {
-    const res = await fetch(`${GRAPH}/${flowId}?fields=status,validation_errors`, {
+    const res = await pedirAMeta(`${GRAPH}/${flowId}?fields=status,validation_errors`, {
       headers: { Authorization: `Bearer ${this.token()}` },
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
@@ -1437,7 +1451,7 @@ export class WhatsappCloudService {
 
   /** Publica o formulário (`POST /{FLOW_ID}/publish`). Lança na recusa, com o motivo da Meta. */
   async publicarFormulario(flowId: string): Promise<void> {
-    const res = await fetch(`${GRAPH}/${flowId}/publish`, {
+    const res = await pedirAMeta(`${GRAPH}/${flowId}/publish`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}` },
       signal: AbortSignal.timeout(20_000),
@@ -1456,7 +1470,7 @@ export class WhatsappCloudService {
   }
 
   private async postarMensagem(phoneId: string, corpo: Record<string, unknown>): Promise<{ wamid: string | null; status: string }> {
-    const res = await fetch(`${GRAPH}/${phoneId}/messages`, {
+    const res = await pedirAMeta(`${GRAPH}/${phoneId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', ...corpo }),
@@ -1586,7 +1600,7 @@ export class WhatsappCloudService {
     form.append('messaging_product', 'whatsapp');
     form.append('type', tipo);
     form.append('file', new Blob([bytes], { type: tipo }), 'voz.ogg');
-    const up = await fetch(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
+    const up = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}` },
       body: form,
@@ -1617,7 +1631,7 @@ export class WhatsappCloudService {
     form.append('messaging_product', 'whatsapp');
     form.append('type', 'application/pdf');
     form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), arquivo);
-    const up = await fetch(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
+    const up = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}` },
       body: form,
@@ -1704,7 +1718,7 @@ export class WhatsappCloudService {
     const auth = { Authorization: `Bearer ${this.token()}` };
 
     // 1) Metadados: a Meta devolve uma URL temporária, não o arquivo.
-    const metaRes = await fetch(`${GRAPH}/${id}`, { headers: auth, signal: AbortSignal.timeout(PRAZO_DA_META_MS) }).catch(() => null);
+    const metaRes = await pedirAMeta(`${GRAPH}/${id}`, { headers: auth, signal: AbortSignal.timeout(PRAZO_DA_META_MS) }).catch(() => null);
     if (!metaRes || !metaRes.ok) {
       const corpo = metaRes ? await metaRes.text().catch(() => '') : '';
       throw new BadRequestException(
@@ -1730,7 +1744,7 @@ export class WhatsappCloudService {
 
     // 2) O binário. A URL temporária TAMBÉM exige o Bearer — é o tropeço clássico
     // de quem tenta baixar a mídia direto pelo link.
-    const binRes = await fetch(url, { headers: auth, signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS) }).catch(() => null);
+    const binRes = await pedirAMeta(url, { headers: auth, signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS) }).catch(() => null);
     if (!binRes || !binRes.ok)
       throw new BadRequestException(`Falha ao baixar a mídia (${binRes?.status ?? 'sem resposta'}).`);
 
@@ -1972,7 +1986,7 @@ export class WhatsappCloudService {
       });
     }
 
-    const res = await fetch(`${GRAPH}/${phoneEnvio}/messages`, {
+    const res = await pedirAMeta(`${GRAPH}/${phoneEnvio}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2047,7 +2061,7 @@ export class WhatsappCloudService {
     let url: string | null = `${GRAPH}/${conta}/message_templates?fields=name,status,category,language&limit=100`;
     const todos: any[] = [];
     for (let pagina = 0; url && pagina < 10; pagina++) {
-      const res = await fetch(url, {
+      const res = await pedirAMeta(url, {
         headers: { Authorization: `Bearer ${this.token()}` },
       }).catch(() => null);
       if (!res || !res.ok) {
@@ -2198,13 +2212,13 @@ export class WhatsappCloudService {
     if (!img || !img.ok) throw new BadRequestException('Não consegui baixar a imagem do card.');
     const buf = Buffer.from(await img.arrayBuffer());
     const mime = img.headers.get('content-type') || 'image/jpeg';
-    const s = await fetch(
+    const s = await pedirAMeta(
       `${GRAPH}/${appId}/uploads?file_length=${buf.length}&file_type=${encodeURIComponent(mime)}`,
       { method: 'POST', headers: { Authorization: `Bearer ${this.token()}` } },
     ).catch(() => null);
     const sj: any = s ? await s.json().catch(() => ({})) : {};
     if (!sj?.id) throw new BadRequestException(`Falha ao abrir upload na Meta: ${JSON.stringify(sj).slice(0, 160)}`);
-    const u = await fetch(`${GRAPH}/${sj.id}`, {
+    const u = await pedirAMeta(`${GRAPH}/${sj.id}`, {
       method: 'POST',
       headers: { Authorization: `OAuth ${this.token()}`, file_offset: '0' },
       body: buf as any,
@@ -2470,7 +2484,7 @@ export class WhatsappCloudService {
       if (btns.length) componentes.push({ type: 'BUTTONS', buttons: btns });
     }
 
-    const res = await fetch(`${GRAPH}/${waba}/message_templates`, {
+    const res = await pedirAMeta(`${GRAPH}/${waba}/message_templates`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: tpl.nome, language: tpl.idioma, category: tpl.categoria, components: componentes }),
@@ -2570,7 +2584,7 @@ export class WhatsappCloudService {
     metaIds = metaIds.slice(0, 10); // limite da Meta
     if (!metaIds.length) return vazio;
     // Habilita insights na WABA (idempotente, best-effort — exigido antes de consultar).
-    await fetch(`${GRAPH}/${waba}?is_enabled_for_insights=true`, {
+    await pedirAMeta(`${GRAPH}/${waba}?is_enabled_for_insights=true`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}` },
     }).catch(() => null);
@@ -2579,7 +2593,7 @@ export class WhatsappCloudService {
     const ids = encodeURIComponent(JSON.stringify(metaIds));
     const mts = encodeURIComponent(JSON.stringify(['SENT', 'DELIVERED', 'READ', 'CLICKED', 'COST']));
     const url = `${GRAPH}/${waba}/template_analytics?start=${start}&end=${end}&granularity=DAILY&template_ids=${ids}&metric_types=${mts}`;
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${this.token()}` } }).catch(() => null);
+    const res = await pedirAMeta(url, { headers: { Authorization: `Bearer ${this.token()}` } }).catch(() => null);
     if (!res || !res.ok) return vazio;
     const json: any = await res.json().catch(() => ({}));
     const porTemplate: Record<string, any> = {};
@@ -2769,7 +2783,7 @@ export class WhatsappCloudService {
     }
     const de = STATUS_DA_META;
     for (const waba of wabas) {
-      const res = await fetch(
+      const res = await pedirAMeta(
         `${GRAPH}/${waba}/message_templates?name=${encodeURIComponent(nome)}&fields=name,status,category,language,rejected_reason&limit=10`,
         { headers: { Authorization: `Bearer ${this.token()}` } },
       ).catch(() => null);
@@ -2847,7 +2861,7 @@ export class WhatsappCloudService {
   // então o evento devolve só o WABA — buscamos o phone_number_id na própria conta: o que está
   // no aplicativo (`is_on_biz_app`), nunca "o primeiro" de uma conta com vários (`coexistencia-meta.ts`).
   private async numeroDaWaba(wabaId: string, coexistencia: boolean): Promise<string> {
-    const res = await fetch(`${GRAPH}/${wabaId}/phone_numbers?fields=id,display_phone_number,is_on_biz_app,platform_type`, {
+    const res = await pedirAMeta(`${GRAPH}/${wabaId}/phone_numbers?fields=id,display_phone_number,is_on_biz_app,platform_type`, {
       headers: { Authorization: `Bearer ${this.token()}` },
     }).catch(() => null);
     if (!res || !res.ok) return '';
@@ -2881,14 +2895,14 @@ export class WhatsappCloudService {
     const appId = process.env.WA_CLOUD_APP_ID ?? '';
     const appSecret = process.env.WA_CLOUD_APP_SECRET ?? '';
     if (dto.code && appId && appSecret) {
-      await fetch(
+      await pedirAMeta(
         `${GRAPH}/oauth/access_token?client_id=${appId}&client_secret=${appSecret}&code=${encodeURIComponent(dto.code)}`,
       ).catch(() => null);
     }
 
     // 2) Assina o nosso app na WABA da loja (System User token) — sem isso os webhooks
     // da loja não chegam na nossa URL de callback.
-    await fetch(`${GRAPH}/${wabaId}/subscribed_apps`, {
+    await pedirAMeta(`${GRAPH}/${wabaId}/subscribed_apps`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}` },
     }).catch(() => null);
@@ -2960,7 +2974,7 @@ export class WhatsappCloudService {
     if (!/^[0-9]{5,32}$/.test(id)) throw new BadRequestException('Phone Number ID inválido.');
     const p = String(pin ?? '').replace(/\D/g, '');
     if (p.length !== 6) throw new BadRequestException('O PIN de registro precisa ter 6 dígitos.');
-    const res = await fetch(`${GRAPH}/${id}/register`, {
+    const res = await pedirAMeta(`${GRAPH}/${id}/register`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', pin: p }),
@@ -3051,7 +3065,7 @@ export class WhatsappCloudService {
     const cacheIlimitado = cacheBruto === -1;
     const cache = cacheIlimitado ? null : cacheBruto;
     if (!phoneId) return { conectado: false, tier: null, limite: cache, ilimitado: cacheIlimitado, usadoHoje, qualidade: null };
-    const res = await fetch(
+    const res = await pedirAMeta(
       `${GRAPH}/${phoneId}?fields=display_phone_number,quality_rating,whatsapp_business_manager_messaging_limit`,
       { headers: { Authorization: `Bearer ${this.token()}` } },
     ).catch(() => null);
@@ -3148,7 +3162,7 @@ export class WhatsappCloudService {
       throw new BadRequestException('Identificação do número (Phone Number ID) inválida.');
 
     const campos = 'display_phone_number,verified_name,quality_rating,code_verification_status';
-    const res = await fetch(`${GRAPH}/${id}?fields=${campos}`, {
+    const res = await pedirAMeta(`${GRAPH}/${id}?fields=${campos}`, {
       headers: { Authorization: `Bearer ${this.token()}` },
     }).catch(() => null);
     if (!res || !res.ok) {
@@ -3220,7 +3234,7 @@ export class WhatsappCloudService {
     if (noutraEmpresa.length) throw new BadRequestException('Esse número já está ligado a outra loja.');
 
     const auth = { Authorization: `Bearer ${this.token()}` };
-    const lista = await fetch(`${GRAPH}/${waba}/phone_numbers?fields=id`, { headers: auth }).catch(() => null);
+    const lista = await pedirAMeta(`${GRAPH}/${waba}/phone_numbers?fields=id`, { headers: auth }).catch(() => null);
     if (!lista || !lista.ok) {
       const corpo = lista ? await lista.text().catch(() => '') : '';
       throw new BadRequestException(
@@ -3232,7 +3246,7 @@ export class WhatsappCloudService {
     if (!ids.includes(phone))
       throw new BadRequestException('Esse Phone Number ID não é da conta WABA informada. Confira os dois códigos.');
 
-    const insc = await fetch(`${GRAPH}/${waba}/subscribed_apps`, { method: 'POST', headers: auth }).catch(() => null);
+    const insc = await pedirAMeta(`${GRAPH}/${waba}/subscribed_apps`, { method: 'POST', headers: auth }).catch(() => null);
     const ji: any = insc && insc.ok ? await insc.json().catch(() => ({})) : null;
     if (!insc || !insc.ok || ji?.success !== true) {
       const corpo = insc && !insc.ok ? await insc.text().catch(() => '') : JSON.stringify(ji ?? {});

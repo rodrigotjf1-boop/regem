@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
-import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
+import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, PHONE_ID_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { uuidDeChave } from '../../../common/id-deterministico';
 import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data';
 
@@ -8,7 +8,8 @@ import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data'
 
 // A EMPRESA DE AVALIAÇÃO DO ATENDENTE (Q1, A2 — `mockups/regem-avaliacao-atendente.html`, "Como a nota sai", aprovado pelo dono em
 // 01/12/2026): uma empresa de verdade no banco da nuvem, criada pelo Regem na primeira rodada — "Avaliação do atendente (DMS)", com
-// um cardápio de demonstração, sem número de WhatsApp (a instância da Evolution não existe: o transporte a reconhece e não envia) e
+// um cardápio de demonstração, sem número de WhatsApp de verdade (desde 04/12/2026 fala pela API oficial, como a loja real, com um
+// número fictício que o transporte reconhece e nunca envia — `PHONE_ID_DA_AVALIACAO`; a instância da Evolution também não existe) e
 // fora da lista de clientes do Console. Tudo com id FIXO (`uuidDeChave`): criar de novo não duplica nada (`on conflict do nothing`).
 //  • O cardápio é o que o catálogo das situações supõe (`catalogo.ts`): X-Bacon (com "Adicionais"), X-Salada, Coca lata, Guaraná
 //    lata, Batata e o Trio X-Bacon (o refri obrigatório); cupom BEMVINDO10; entrega no Centro e no Jardim América; pedido mínimo
@@ -154,10 +155,10 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     }
     await tx.execute(sql`
       insert into cardapio_config (id, tenant_id, unidade_id, token, ativo, aberto, modo, tipo_delivery, tipo_retirada, area_modo, pedido_minimo,
-                                   pagamentos, evolution_instancia, tempo_entrega_min, provedor, robo_ativo, nome_publico, horarios,
-                                   agendado_ativo, agendado_antecedencia_min, agendado_dias)
+                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, provedor, robo_ativo, nome_publico,
+                                   horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
       values (${id('cardapio')}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${L.token}, true, true, 'retirada', true, true, 'bairro', ${L.pedidoMinimo},
-              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'evolution', true, ${L.nomePublico},
+              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'cloud', true, ${L.nomePublico},
               ${JSON.stringify(horariosAbertos())}::jsonb, true, 45, 2)
       on conflict (id) do nothing`);
     for (const b of BAIRROS_DA_LOJA)
@@ -179,6 +180,13 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     update produto set descricao = v.descricao
       from (values ${descricoes}) as v(id, descricao)
      where produto.id = v.id and produto.tenant_id = ${t}::uuid and produto.descricao is distinct from v.descricao`);
+  // O CANAL DA LOJA REAL (pedido do dono, 04/12/2026 — "a avaliação pela API oficial"): a Cloud API da Meta, com o número fictício
+  // que o transporte nunca envia (`PHONE_ID_DA_AVALIACAO`). A loja criada antes (na Evolution — o `insert … on conflict do nothing`
+  // não muda) passa a ele aqui. A instância da Evolution fica: o transporte dela também não envia nada por ela.
+  await db.execute(sql`
+    update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = ${PHONE_ID_DA_AVALIACAO}, updated_at = now()
+     where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid
+       and (provedor is distinct from 'cloud' or wa_cloud_phone_id is distinct from ${PHONE_ID_DA_AVALIACAO})`);
   await definirHorarioDaLoja(db, 'aberta');
 }
 
@@ -338,6 +346,10 @@ export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promis
  * Só tabelas de MOVIMENTO: o cadastro da loja fica.
  */
 export const TABELAS_DA_RODADA = [
+  // A conversa gravada pela API oficial (04/12/2026 — a avaliação pelo canal da loja real): o que o cliente simulado mandou, o que o
+  // atendente "mandou" (com o wamid de mentira) e a marca da fala do robô.
+  'whatsapp_do_robo',
+  'whatsapp_mensagem',
   'atendente_turno',
   'atendente_resposta',
   'entregador_aviso',
@@ -404,4 +416,17 @@ export async function cardapioDaAvaliacao(db: DrizzleDB): Promise<{ token: strin
        where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`),
   );
   return c ? { token: String(c.token), nomePublico: c.nomePublico ?? null, aberto: c.aberto !== false } : null;
+}
+
+/**
+ * A FALA DO CLIENTE SIMULADO NA CONVERSA GRAVADA, como a entrada da API oficial grava (`whatsapp-cloud.service.ts`, `processar`):
+ * a conferência dos botões repetidos ("nesta vez" = depois da última mensagem do cliente — `botoes-repetidos.ts`), a reação e o
+ * "digitando" leem dela. Sem ela, os botões de uma vez anterior contariam como repetidos e a resposta sairia sem eles — o que a loja
+ * real não faz. O `wamid` é a marca da vez (única): gravar de novo não duplica.
+ */
+export async function gravarFalaDoCliente(db: DrizzleDB, telefone: string, nome: string | null, texto: string, wamid: string): Promise<void> {
+  await db.execute(sql`
+    insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, nome_contato)
+    values (${ID_DA_EMPRESA_DE_AVALIACAO}::uuid, ${telefone}, 'entrada', 'text', ${texto}, ${wamid}, ${nome})
+    on conflict do nothing`);
 }
