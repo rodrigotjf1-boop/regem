@@ -118,6 +118,21 @@ describe('instruções do robô', () => {
     expect(f1).toContain('sugira UM item que completa o valor, achado pela busca');
   });
 
+  // .f71 (04/12/2026) — a loja de avaliação com o que a loja real tem: "tem promoção hoje?" diz também o produto com preço de promoção
+  // e as chamadas dos banners; "até quando vale o meu cashback?" se responde pelo cashbackVenceEm do ver_pedido.
+  it('.f71: a promoção com o produto e os banners (só com a 2.6); o vencimento do cashback no beneficios', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f71').toBe(true);
+    const com = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26: true }, '2').texto;
+    expect(com).toContain('chame promocoes_da_loja e diga o que vier — os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners, e cada cupom');
+    expect(com).toContain('produtosEmPromocao: o preço de agora e o de antes');
+    const sem = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(sem).not.toContain('produtosEmPromocao');
+    for (const t of [com, sem]) {
+      expect(t).toContain('saldoCashback e cashbackVenceEm — até quando o saldo vale —');
+      expect(t).toContain('o saldo de cashback e quando vence');
+    }
+  });
+
   it('.f67:os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f67').toBe(true);
     for (const fluxo of ['1', '2']) {

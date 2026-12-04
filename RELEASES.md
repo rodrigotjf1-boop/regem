@@ -20,6 +20,11 @@
   sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
   gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
   Não pede APK.
+- **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
+  (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
+  A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
+  cashback?" tem a data. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
 - **Atendente — a 14ª rodada e o link da loja real (04/12; sem migration; instruções .f70; ERR-1321).** Abaixo do mínimo da
   entrega, o `mexer_no_pedido` devolve `minimoDaEntrega` com o item que completa o valor (escolhido pelo Regem); "Pode registrar"
   num menu de Sim ou Não é o sim; o "da manhã" que o cliente disse vai junto do horário; "o cardápio está no botão aqui embaixo"

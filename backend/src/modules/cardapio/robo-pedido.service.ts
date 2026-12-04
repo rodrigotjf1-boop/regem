@@ -58,7 +58,7 @@ import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
-import { normalizar, promocoesParaOCliente, reais } from './robo-consultas';
+import { normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
   EntregaDoCarrinho,
@@ -567,11 +567,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   async promocoes(ctx: Contexto) {
     const cli = await this.clienteDaConversa(ctx);
-    const [cupons, promos] = await Promise.all([
+    // A vitrine do cardápio (04/12/2026): os produtos em promoção e os banners, do menu público. Sem o menu, os cupons e a
+    // fidelidade respondem sozinhos (a vitrine fica vazia, com o log).
+    const [cupons, promos, menu] = await Promise.all([
       this.cardapio.cuponsDisponiveis(ctx.token, cli?.telefone ?? ctx.conversa.chave, 0),
       this.cardapio.promosPublico(ctx.token),
+      this.cardapio.menu(ctx.token).catch((e: any) => {
+        this.logger.warn(`promoções sem a vitrine do cardápio (só cupons e fidelidade): ${e?.message ?? e}`);
+        return null;
+      }),
     ]);
-    return promocoesParaOCliente(cupons, { ativa: !!promos?.fidelidadeAtiva, planos: promos?.planos ?? [] });
+    return promocoesParaOCliente(cupons, { ativa: !!promos?.fidelidadeAtiva, planos: promos?.planos ?? [] }, vitrineDoCardapio(menu));
   }
 
   /**
@@ -676,6 +682,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const pontos = Number(b.pontosCashback) || 0;
       const r: Record<string, unknown> = {};
       if (saldo > 0) r.saldoCashback = reais(saldo);
+      // "Até quando vale?" (A12, 04/12/2026): o dia em que o saldo vence, na hora de São Paulo — a leitura já zerou o vencido.
+      if (saldo > 0 && b.cashbackVenceEm)
+        r.cashbackVenceEm = new Date(b.cashbackVenceEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
       if (pontos > 0) r.pontosCashback = pontos;
       if (b.vales.length) r.vales = b.vales.map((v: any) => `${v.descricao ?? 'Vale'} — ${reais(Number(v.valor) || 0)}`);
       if (fid.length) r.fidelidade = fid;
