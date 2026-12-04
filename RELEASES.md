@@ -12,6 +12,9 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
+  bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
+  avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.
 - **Atendente — a 13ª rodada da avaliação (03/12; sem migration; instruções .f69; ERR-1299).** "Número 4 então" é a opção 4
   do menu e "Ah meu filho, tá certinho sim. Pode registrar." confirma o resumo; a pergunta pela forma de pagamento sem as
   bandeiras, a bandeira do cliente só quando a loja marcou alguma; "guardado no pedido" só depois da ferramenta; abaixo do
