@@ -13,6 +13,7 @@ import {
   RECURSO_DO_ATENDENTE,
   TETOS,
   VERSAO_DO_FLUXO,
+  anunciaLinkDoCardapioSemEndereco,
   atendeNoRegem,
   canalDaMensagem,
   avisoParaTentarDeNovo,
@@ -397,6 +398,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
+    // A10 da 16ª rodada: o link do cardápio anunciado sem nenhuma ferramenta de link nesta resposta — o Regem busca o do cliente
+    // (link_personalizado, só leitura; só onde a ferramenta funciona) para ele ir junto, em vez da frase pendurada.
+    if (!falha && !linkDaVez && ['whatsapp', 'teste'].includes(String(canalDaMensagem(msg))) && anunciaLinkDoCardapioSemEndereco(semEco)) {
+      const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
+      if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+    }
     const comOLink = porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —

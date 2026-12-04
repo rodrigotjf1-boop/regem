@@ -82,6 +82,9 @@ const CONFIRMACOES = new Set(
     // "tá certinho" e "tá bom" (a 13ª rodada da avaliação, 03/12/2026 — F3: "Ah meu filho, tá certinho sim. Pode registrar." não registrou).
     'ta certinho', 'esta certinho', 'ta tudo certinho', 'esta tudo certinho', 'ta bom', 'esta bom', 'ta otimo', 'ta perfeito', 'tudo ok',
     'ok', 'okay', 'blz', 'beleza', 'fechado', 'fechou', 'perfeito', 'show', 'positivo', 'yes', 'aham', 'uhum',
+    // A OPÇÃO 1 dita com a palavra (a 16ª rodada da avaliação, 04/12/2026 — F3: "Pode registrar, meu filho. Opção 1" três vezes e o
+    // pedido não saiu; o 1º botão da conferência é sempre o sim: "Pode registrar" ou "Sim, quero os dois").
+    'opcao 1', 'opcao um', 'a opcao 1', 'opcao numero 1', 'numero 1', 'o numero 1', 'o 1', 'a 1', 'a primeira', 'primeira opcao', 'a primeira opcao',
   ].map(normalizarResposta),
 );
 // A cortesia e o jeito de chamar quem atende (a 5ª rodada da avaliação, 03/12/2026 — F3: o cliente idoso mandou "Pode registrar meu
