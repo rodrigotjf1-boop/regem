@@ -13931,13 +13931,18 @@ export function testesDoMisterComPostgres(): void {
           expect((await esperarFim(id2)).resultado).toBe('"Bacon em tiras" agora tem 12 kg.');
           expect(await saldo()).toBe(12);
 
-          // Contou e bateu: nada é lançado.
+          // Contou e bateu: o saldo não muda, mas a conferência fica gravada como ajuste 0 `saldo_contado` (EST-R1-22 — a contagem
+          // antiga não desfaz a conferência mais nova). Nenhum movimento com quantidade.
           const r3 = await ferramentas.executar(e, 'propor_acao', { acao: 'movimentar_estoque', item: 'bacon', tipo: 'ajuste', saldoContado: 12.0, motivoDoMovimento: 'conferi de novo' });
           const id3 = idDaProposta(r3);
-          const antes = Number((await q(`select count(*) as n from movimento_estoque where item_id = $1`, [item]))[0].n);
+          const contar = async (filtro: string) => Number((await q(`select count(*) as n from movimento_estoque where item_id = $1 ${filtro}`, [item]))[0].n);
+          const antesComQuantidade = await contar('and quantidade <> 0');
+          const conferenciasAntes = await contar(`and quantidade = 0 and ref_tipo = 'saldo_contado'`);
           await propostasDasAcoes.responder(`prop:${id3}:sim`, quem(tel, 'ana', 'presidente'));
-          expect(await esperarFim(id3)).toMatchObject({ situacao: 'feita', resultado: 'o saldo de "Bacon em tiras" já era esse. Nada foi lançado.' });
-          expect(Number((await q(`select count(*) as n from movimento_estoque where item_id = $1`, [item]))[0].n)).toBe(antes);
+          expect(await esperarFim(id3)).toMatchObject({ situacao: 'feita', resultado: 'o saldo de "Bacon em tiras" já era esse. A conferência ficou registrada.' });
+          expect(await contar('and quantidade <> 0')).toBe(antesComQuantidade);
+          expect(await contar(`and quantidade = 0 and ref_tipo = 'saldo_contado'`)).toBe(conferenciasAntes + 1);
+          expect(await saldo()).toBe(12);
 
           // A unidade dita diferente da do item volta à pessoa, sem proposta.
           const outra = await ferramentas.executar(e, 'propor_acao', { acao: 'movimentar_estoque', item: 'bacon', tipo: 'entrada', quantidade: 2, medidaDita: 'caixas' });
