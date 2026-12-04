@@ -13,6 +13,7 @@ import {
   RECURSO_DO_ATENDENTE,
   TETOS,
   VERSAO_DO_FLUXO,
+  anunciaLinkDoCardapioSemEndereco,
   atendeNoRegem,
   canalDaMensagem,
   avisoParaTentarDeNovo,
@@ -41,6 +42,7 @@ import {
   textoQueOSistemaMandou,
   tirarLinkRepetido,
   tirarMenuRepetido,
+  tirarODesdizer,
   tirarOEcoDoPasso,
   tirarOpcoesSemSentido,
   tirarSobraDoMenu,
@@ -325,6 +327,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
     // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
     let linkDaVez: string | null = null;
+    // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
+    let linkDeAcompanharDaVez: string | null = null;
     const portas = {
       pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
@@ -338,6 +342,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const dados: any = feito?.ok ? feito.dados : null;
         if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
         else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
+        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados))
+          linkDeAcompanharDaVez = dados.map((p: any) => p?.acompanhar?.linkAcompanhar).find((u: unknown) => typeof u === 'string' && !!u) ?? linkDeAcompanharDaVez;
         return feito;
       },
       modelo,
@@ -387,10 +393,18 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const perguntaDaVez = [pergunta, ...chegaram.textos].join('\n');
     // Q3: com a mensagem do passo já enviada, a resposta perde o que só a repete. Na conversa por áudio fica como veio (a voz
     // diz que o resumo foi por escrito).
-    const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(textoDe(r), mandados) : textoDe(r);
+    // C12 da 15ª rodada: a frase que desdiz um valor já dito sem pôr o certo no lugar sai (a 1ª tentativa pode já ter feito a ação).
+    const semDesdizer = tirarODesdizer(textoDe(r));
+    const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
-    const comOLink = porOLinkAnunciado(semEco, linkDaVez);
+    // A10 da 16ª rodada: o link do cardápio anunciado sem nenhuma ferramenta de link nesta resposta — o Regem busca o do cliente
+    // (link_personalizado, só leitura; só onde a ferramenta funciona) para ele ir junto, em vez da frase pendurada.
+    if (!falha && !linkDaVez && ['whatsapp', 'teste'].includes(String(canalDaMensagem(msg))) && anunciaLinkDoCardapioSemEndereco(semEco)) {
+      const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
+      if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+    }
+    const comOLink = porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
     // na memória também, para o número seguinte achar a opção que o cliente viu.

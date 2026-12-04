@@ -8,7 +8,6 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { FiscalService } from '../fiscal/fiscal.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { IfoodPoller } from '../integracoes/ifood/ifood.poller';
-import { OpenDeliveryPoller } from '../integracoes/open-delivery/open-delivery.poller';
 import { CloudFallbackProcessor } from './cloud-fallback.processor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -74,7 +73,7 @@ descrever('o canal avança ou cancela e a venda acompanha (Postgres, loja só na
     (cashback as any).estornarPedido = async () => undefined;
     const s = new (DeliveryService as any)(
       db, vendas, producao, cashback, beneficio, eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     s.logger = log;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
@@ -117,17 +116,19 @@ descrever('o canal avança ou cancela e a venda acompanha (Postgres, loja só na
 
   it('INT-R1-03: o cancelamento do canal com o estorno falhando não é confirmado; a repetição desfaz a venda', async () => {
     const t = await loja();
-    const ext = 'od-' + randomUUID();
-    const id = await pedido(t, 'delivery_direto', ext);
+    // Antes pelo Open Delivery do Delivery Direto (removido em 04/12/2026); o caminho é o mesmo para o CAN do iFood.
+    const ext = 'ifood-' + randomUUID();
+    const id = await pedido(t, 'ifood', ext);
     const s = servico({ falhasEstorno: 1 });
     await s.aceitar(t, null, id);
     const acked: string[] = [];
-    const od: any = {
-      integracoesAtivas: async () => [{ id: 'ig', tenantId: t, unidadeId: null, canal: 'delivery_direto' }],
-      polling: async () => (acked.includes('e1') ? [] : [{ eventId: 'e1', eventType: 'CANCELLED', orderId: ext }]),
-      acknowledge: async (_ig: any, evs: any[]) => void acked.push(...evs.map((e) => e.eventId)),
+    const ifood: any = {
+      integracoesAtivas: async () => [{ id: 'ig', tenantId: t, unidadeId: null, merchantId: 'm1' }],
+      polling: async () => (acked.includes('e1') ? [] : [{ id: 'e1', code: 'CAN', orderId: ext }]),
+      acknowledge: async (_ig: any, evs: any[]) => void acked.push(...evs.map((e) => e.id)),
+      reconciliarCancels: async () => 0,
     };
-    const p = new OpenDeliveryPoller(od, s);
+    const p = new IfoodPoller(ifood, s);
     (p as any).logger = log;
     await p.tick();
     expect({ acked, ...(await estado(id)) }).toMatchObject({ acked: [], status: 'cancelado', comanda: 'fechada' });

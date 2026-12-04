@@ -12,7 +12,7 @@
 export const CLOUD_ONLY_MODULES = [
   'DistribuicaoModule', // console cross-tenant (frota, licenças, telemetria)
   'LicencaModule', // autoridade de licença/lease
-  'IntegracoesModule', // iFood/Anota/99food/Cardápio Web/Open Delivery + segredos
+  'IntegracoesModule', // iFood/Anota/99food/Cardápio Web + segredos
   'BotModule', // bot de suporte (segredos n8n/IA)
   'WhatsappModule', // inbox/onboarding do bot (Evolution/n8n)
   'DiretoriaModule', // Visão C&O (consolidação multiunidade)

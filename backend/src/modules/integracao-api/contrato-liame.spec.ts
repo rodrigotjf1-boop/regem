@@ -130,7 +130,7 @@ describe('canal e grupo do canal', () => {
   it('canal sai no formato do contrato', () => {
     expect(canalIntegracao('iFood')).toBe('ifood');
     expect(canalIntegracao('open-delivery')).toBe('open_delivery');
-    expect(canalIntegracao('  Delivery Direto!! ')).toBe('delivery_direto');
+    expect(canalIntegracao('  Meu Canal!! ')).toBe('meu_canal');
     expect(canalIntegracao('')).toBe('outro');
     expect(canalIntegracao(null)).toBe('outro');
     expect(canalIntegracao('x'.repeat(80))).toHaveLength(40);
@@ -148,7 +148,6 @@ describe('canal e grupo do canal', () => {
     ['gogem', 'pedido_externo', 'presencial'],
     ['anotaai', 'pedido_externo', 'outro'],
     ['cardapio_web', 'pedido_externo', 'outro'],
-    ['delivery_direto', 'pedido_externo', 'outro'],
     ['manual', 'pedido_externo', 'outro'],
     ['canal_novo', 'pedido_externo', 'outro'],
     ['balcao', 'comanda', 'presencial'],

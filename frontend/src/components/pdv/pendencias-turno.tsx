@@ -28,7 +28,7 @@ export interface PendenciasDoTurno {
 
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const STATUS: Record<string, string> = { novo: 'Aguardando aceite', confirmado: 'Em preparo', pronto: 'Pronto', despachado: 'Em rota', entregue: 'Entregue, falta conferir' };
-const CANAL: Record<string, string> = { ifood: 'iFood', '99food': '99Food', anotaai: 'Anota AI', cardapio_web: 'Cardápio Web', cardapio: 'Cardápio', totem: 'Totem', manual: 'Manual', open_delivery: 'Open Delivery', delivery_direto: 'Delivery Direto' };
+const CANAL: Record<string, string> = { ifood: 'iFood', '99food': '99Food', anotaai: 'Anota AI', cardapio_web: 'Cardápio Web', cardapio: 'Cardápio', totem: 'Totem', manual: 'Manual' };
 
 function ha(desde: string): string {
   const min = Math.max(0, Math.round((Date.now() - new Date(desde).getTime()) / 60_000));

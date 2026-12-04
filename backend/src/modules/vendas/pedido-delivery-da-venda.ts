@@ -12,7 +12,6 @@ const NOME_DO_CANAL: Record<string, string> = {
   cardapio_web: 'Cardápio Web',
   rappi: 'Rappi',
   keeta: 'Keeta',
-  delivery_direto: 'Delivery Direto',
 };
 
 /**

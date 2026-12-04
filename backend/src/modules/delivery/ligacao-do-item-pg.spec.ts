@@ -55,7 +55,7 @@ descrever('a quem o item do canal se liga no aceite, e o cadastro que evita a co
     const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
     const s = new (DeliveryService as any)(
       db, vendas, producao, new CashbackService(db), beneficio, eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
       s[k] = async () => undefined;

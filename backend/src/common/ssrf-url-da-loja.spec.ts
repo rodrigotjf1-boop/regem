@@ -4,12 +4,11 @@ import * as ssrf from './ssrf-guard';
 import { buscarUrlPublica, conferirUrlPublica, EnderecoNaoPublico, urlPublicaSegura } from './ssrf-guard';
 import { ClienteService } from '../modules/cliente/cliente.service';
 import { DesligamentoService } from '../modules/desligamento/desligamento.service';
-import { OpenDeliveryService } from '../modules/integracoes/open-delivery/open-delivery.service';
 import { WhatsappCloudService } from '../modules/whatsapp/whatsapp-cloud.service';
 import { gerarCardapioPdf } from '../modules/whatsapp/cardapio-pdf';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Endereço que a LOJA informa (webhook do n8n, base do Open Delivery, foto do produto, imagem da
+// Endereço que a LOJA informa (webhook do n8n, foto do produto, imagem da
 // campanha) nunca leva a nuvem para a rede interna: a trava `urlPublicaSegura` vale em TODO caminho que
 // chama esse endereço — inclusive o "testar webhook", que devolvia ao presidente o que o destino
 // respondeu — e um redirecionamento do destino não escapa dela.
@@ -125,14 +124,6 @@ describe('os caminhos que chamam o endereço da loja', () => {
     const consulta = { select: () => ({ from: () => ({ where: async () => [{ ativo: true, merchantId: `${urlInterna}/webhook/ponto`, clientSecret: null }] }) }) };
     const des = new DesligamentoService(consulta as any, {} as any, {} as any);
     expect(await (des as any).enviarPontoContador('t1', { whatsapp: '21999999999', nome: 'Contador' }, { id: 'c1', nome: 'Ana' }, '2026-10-01', '2026-10-15')).toBe(false);
-    expect(acessos).toBe(0);
-  });
-
-  it('Open Delivery: base digitada pela loja apontando para dentro não é chamada (nem o token)', async () => {
-    const od = new OpenDeliveryService({} as any);
-    jest.spyOn((od as any).logger, 'warn').mockImplementation(() => undefined);
-    const ig = { id: 'i1', tenantId: 't1', unidadeId: null, canal: 'open_delivery', baseUrl: urlInterna, clientId: 'a', clientSecret: 'b', token: null, config: {} };
-    await expect(od.polling(ig as any)).rejects.toThrow(/bloqueado/);
     expect(acessos).toBe(0);
   });
 

@@ -42,7 +42,7 @@ describe('endereço da entrega em campos separados', () => {
     });
   });
 
-  it('grafia do Cardápio Web / Open Delivery', () => {
+  it('grafia do Cardápio Web', () => {
     const e = enderecoFiscalCanal({ street: 'Rua B', number: 5, district: 'Penha', city: 'Niteroi', state: 'RJ' });
     expect(e).toMatchObject({ rua: 'Rua B', numero: '5', bairro: 'Penha', cidade: 'Niteroi', uf: 'RJ' });
   });

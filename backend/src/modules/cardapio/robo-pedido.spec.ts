@@ -522,6 +522,31 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(m.pergunta).toContain('uma bebida');
     expect(m.comoResponder).toContain('acao = fechar');
   });
+  it('B10 da 15ª rodada (.f72): com o mínimo da entrega em aberto, o "mais alguma coisa?" oferece o item que COMPLETA, não a sugestão que não cobre', () => {
+    const minimo = {
+      itensFechados: false,
+      subtotal: 6,
+      sugestao: { papel: 'porcao' as const, opcoes: ['Batata — R$ 9,90'] },
+      completaOMinimo: 'X-Salada — R$ 22,90 (o pedido fica R$ 28,90)',
+      completaOMinimoOpcao: 'X-Salada — R$ 22,90',
+    };
+    // O tipo ainda não dito, com a entrega aberta (o caso do B10: "quero só uma coca lata pra entregar").
+    const [m] = conducaoDoPedido({ ...base, ...minimo, tipo: null, entrega: null });
+    expect(m).toMatchObject({ campo: 'mais_algo', opcoes: ['X-Salada — R$ 22,90', 'Não, só isso'] });
+    expect(m.pergunta).toContain('faltam R$ 14,00 do pedido mínimo');
+    expect(m.pergunta).toContain('X-Salada — R$ 22,90 (o pedido fica R$ 28,90)');
+    expect(m.pergunta).toContain('a retirada não tem mínimo');
+    expect(m.opcoes).not.toContain('Batata — R$ 9,90');
+    // Já com a entrega: o mesmo.
+    expect(conducaoDoPedido({ ...base, ...minimo })[0].opcoes).toEqual(['X-Salada — R$ 22,90', 'Não, só isso']);
+    // Na retirada (sem mínimo), ou com o mínimo coberto, ou sem item que complete: a sugestão de sempre.
+    expect(conducaoDoPedido({ ...base, ...minimo, tipo: 'retirada', entrega: { tipo: 'retirada' } as any })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    expect(conducaoDoPedido({ ...base, ...minimo, subtotal: 25 })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    expect(conducaoDoPedido({ ...base, ...minimo, completaOMinimo: null, completaOMinimoOpcao: null })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    // A troca pelo trio continua na frente.
+    const comTrio = conducaoDoPedido({ ...base, ...minimo, trocaPorTrio: { linha: 1, opcao: 'Trocar pelo TRIO 08 — +R$ 11,00' } })[0];
+    expect(comTrio.opcoes).toEqual(['Trocar pelo TRIO 08 — +R$ 11,00', 'X-Salada — R$ 22,90', 'Não, só isso']);
+  });
   it('a entrega numa pergunta: o ÚLTIMO endereço, outro ou retirada (decisão do dono); sem endereço salvo, entrega ou retirada', () => {
     const sem = { tipo: null, entrega: null } as const;
     const [e] = conducaoDoPedido({ ...base, ...sem, ultimoEndereco: { n: 2, texto: 'Av. N. Sra. da Penha, 400 · Penha' }, enderecosSalvos: 3 });

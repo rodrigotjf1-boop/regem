@@ -86,7 +86,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
   // Os envios ao cliente: a Evolution (o QR — opções em menu numerado) e a API oficial (texto e botões).
@@ -110,7 +110,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const producaoComTrava = new ProducaoPedidoService(db, auditoria, eventos, undefined, undefined, travas);
   const deliveryComTrava = new (DeliveryService as any)(
     db, vendas, producaoComTrava, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, travas,
+    undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, travas,
   ) as DeliveryService;
   const roboComTrava = new RoboPedidoService(db, cardapio, whats, oficial, deliveryComTrava, atendimento, undefined, travas);
   const empresas: string[] = [];
@@ -1790,7 +1790,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     };
     const deliveryDoCpf = new (DeliveryService as any)(
       db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, undefined, fiscalDoCpf,
+      undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, undefined, fiscalDoCpf,
     ) as DeliveryService;
     const roboDoCpf = new RoboPedidoService(db, cardapio, whats, oficial, deliveryDoCpf, atendimentoDeVerdade);
     // A loja passa a emitir DEPOIS do aceite (o aceite emitiria de verdade, sem certificado).

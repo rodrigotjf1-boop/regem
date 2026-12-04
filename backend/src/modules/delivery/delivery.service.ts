@@ -175,7 +175,6 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
-import { OpenDeliveryService } from '../integracoes/open-delivery/open-delivery.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
 import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
@@ -226,9 +225,6 @@ export class DeliveryService {
     private readonly fidelidade: FidelidadeService,
     private readonly events: EventEmitter2,
     private readonly flash: EdgeFlashSyncService,
-    @Optional()
-    @Inject(forwardRef(() => OpenDeliveryService))
-    private readonly openDelivery?: OpenDeliveryService,
     @Optional()
     @Inject(forwardRef(() => CardapioWebService))
     private readonly cardapioWeb?: CardapioWebService,
@@ -410,24 +406,8 @@ export class DeliveryService {
       case '99food': return this.statusBackFood99(tenantId, row, acao as any);
       case 'anotaai': return this.statusBackAnotaAi(tenantId, row, acao as any);
       case 'cardapio_web': return this.statusBackCw(tenantId, row, acao as any);
-      default: return this.statusBack(tenantId, row, acao as any);
+      default: return Promise.resolve(null);
     }
-  }
-
-  // Status back para marketplaces (hoje: Open Delivery). Best-effort.
-  private async statusBack(tenantId: string, row: any, acao: 'dispatch' | 'cancel'): Promise<ResumoEnvio | null> {
-    if (!['open_delivery', 'delivery_direto'].includes(row?.canal) || !row?.externalId) return null;
-    const od = this.openDelivery;
-    return this.enviarAoCanal(tenantId, row, acao, async () => {
-      if (!od) return SEM_CREDENCIAL();
-      const ig = await od.integracaoDoTenant(tenantId, row.canal);
-      if (!ig) return SEM_CREDENCIAL();
-      if (acao === 'dispatch') await od.despachar(ig, row.externalId);
-      // O cancelamento sai com o `mode` obrigatório (INT-R1-47): este caminho é o do painel/gestor — uma pessoa pediu, MANUAL.
-      // O resultado (true só com 2xx) volta ao registro de envios do pedido.
-      else return od.cancelar(ig, row.externalId, row.motivoCancelamento ?? undefined, 'MANUAL');
-      return undefined;
-    });
   }
 
   // Status back para o Cardápio Web (API Aberta) — confirm/ready/dispatch/delivered/
@@ -545,7 +525,7 @@ export class DeliveryService {
   // confirma o evento, e ele volta no próximo polling; o que relê a lista (Anota Aí) aplica depois.
   // Devolve 'nao-encontrado' quando o pedido ainda NÃO está no Regem (INT-R2-02, auditoria de Integrações, 30/11/2026): antes
   // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
-  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood e o Open Delivery guardam o cancelamento
+  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood guarda o cancelamento
   // para o pedido que vai chegar; a 99 pede o reenvio).
   async refletirStatusExterno(
     tenantId: string,
@@ -2160,7 +2140,6 @@ export class DeliveryService {
     // Multi-parada passa skipRastreio (envia por parada ativa, não de uma vez só).
     if (novo === 'despachado' && !dados?.skipRastreio)
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    if (novo === 'despachado') void this.statusBack(tenantId, row, 'dispatch');
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
     // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
@@ -2219,7 +2198,6 @@ export class DeliveryService {
     // Despacho direto do painel → link de rastreio+código ao cliente (evento ouvido
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    void this.statusBack(tenantId, row, 'dispatch');
     // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
     void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
     void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -2827,7 +2805,7 @@ export class DeliveryService {
     }, false);
     return {
       regem,
-      integrado: ['anotaai', 'cardapio_web', 'delivery_direto', 'rappi'].some((c) => ativos.has(c)),
+      integrado: ['anotaai', 'cardapio_web', 'rappi'].some((c) => ativos.has(c)),
       marketplace: ['ifood', '99food', 'keeta'].some((c) => ativos.has(c)),
       totem,
     };
@@ -3229,7 +3207,6 @@ export class DeliveryService {
     // Integridade: o cashback e os pontos do pedido voltam (o mesmo estorno dos outros caminhos); o cupom se perde.
     await this.estornarBeneficiosDoCancelado(tenantId, row);
     this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: row.id }); // sai do roteiro do entregador (ERR-338)
-    void this.statusBack(tenantId, row, 'cancel'); // avisa o marketplace
     // O operador vê o resultado do estorno se o GoGeM responder a tempo; senão, que ele sai sozinho.
     const estornoGogem = await resultadoDoAviso(
       aviso,
@@ -4599,7 +4576,7 @@ export class DeliveryService {
 
   // ===== Integrações (credenciais de apps externos) =====
   // Delivery/marketplaces + integração + gateways de PIX (mercadopago/pagseguro/rede no fim).
-  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'delivery_direto', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
+  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
   // Gateways de PIX do cardápio online, na ordem em que aparecem; o primário é escolhido entre os configurados.
   private static readonly GATEWAYS_PIX = ['mercadopago', 'pagseguro', CANAL_REDE] as const;
 
@@ -5476,7 +5453,9 @@ export class DeliveryService {
 
   // Texto pt-BR do aviso in-app por evento. #NNN = displayId do pedido quando houver.
   private static textoNotificacao(evento: string, ped: any): { titulo: string; texto: string } {
-    const ref = ped.displayId ? ` #${ped.displayId}` : '';
+    // O número que já vem com "#" (o `#${numero}` do ingest sem número do canal) não ganha outro: "pedido ##23" (C10 da 16ª rodada).
+    const numeroDoPedido = String(ped.displayId ?? '').replace(/^#+/, '').trim();
+    const ref = numeroDoPedido ? ` #${numeroDoPedido}` : '';
     // Quem autorizou (o gestor, pela senha) é da loja: não vai para o cliente.
     const motivoLimpo = String(ped.motivoCancelamento ?? '')
       .replace(/\s*\(?autorizado por [^)]*\)?\s*$/i, '')

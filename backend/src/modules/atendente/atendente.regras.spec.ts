@@ -1,6 +1,7 @@
 import {
   AUDIO_SEM_ENTENDER,
   agoraEmBrasilia,
+  anunciaLinkDoCardapioSemEndereco,
   atendeNoRegem,
   canaisDoAtendente,
   canalDaMensagem,
@@ -26,6 +27,7 @@ import {
   sistemaDaConversa,
   textoQueOSistemaMandou,
   tirarLinkRepetido,
+  tirarODesdizer,
   tirarOEcoDoPasso,
   horarioDaOpcaoEscolhida,
   opcaoEscolhidaDoMenu,
@@ -446,6 +448,91 @@ describe('a 10ª rodada: a opção escolhida, o link recusado, as opções sem s
     expect(tirarOEcoDoPasso('Anotado, Carlos! A loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('A loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Marina, a loja fecha às 23h.', [resumo])).toBe('Marina, a loja fecha às 23h.');
+  });
+});
+
+describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudança (C10) e o link anunciado sem ferramenta (A10)', () => {
+  it('B17: "não está/não tenho … confirmada" sobre o que já foi dito sai; a situação do pagamento fica', () => {
+    const b17a = 'Anotado, sem observação no X-Salada. Só um ajuste: o agendamento está para sábado às 01:15, mas não tenho a janela de chegada confirmada aqui.';
+    expect(tirarODesdizer(b17a)).toBe('Anotado, sem observação no X-Salada.');
+    const b17b =
+      'Ótimo, fechei o X-Salada. Antes, uma correção: eu disse que a entrega chegaria entre 01:15 e 01:30, mas essa janela não está confirmada aqui. O que está registrado é o agendamento para sábado, às 01:15.';
+    expect(tirarODesdizer(b17b)).toBe('Ótimo, fechei o X-Salada. O que está registrado é o agendamento para sábado, às 01:15.');
+    for (const t of [
+      'Seu Pix ainda não está confirmado: assim que cair, o pedido segue.',
+      'Como eu disse, o pagamento ainda não foi confirmado.',
+      'O horário não está confirmado ainda: o sistema confere quando você escolher.',
+      'Só um ajuste: a taxa é R$ 5,00.',
+    ])
+      expect(tirarODesdizer(t)).toBe(t);
+  });
+
+  it('C10: "a mudança foi feita" logo depois do feito que o Regem mandou é eco e sai', () => {
+    const mandado = '✅ Pronto! O pagamento do pedido nº 23 agora é Dinheiro (troco para R$ 200,00).';
+    expect(tirarOEcoDoPasso('Pronto, a mudança foi feita.', [mandado])).toBe('');
+    expect(tirarOEcoDoPasso('Alteração feita! Quer mais alguma coisa?', [mandado])).toBe('Quer mais alguma coisa?');
+    // Sem a mensagem do passo, nada sai.
+    expect(tirarOEcoDoPasso('Pronto, a mudança foi feita.', [])).toBe('Pronto, a mudança foi feita.');
+  });
+
+  it('A10: o anúncio do link do cardápio sem endereço é reconhecido; o de acompanhar, o que já foi e o que tem endereço não', () => {
+    expect(anunciaLinkDoCardapioSemEndereco('Você pode ver as fotos e montar o pedido por este link:\nOPCOES: Quero o X-Bacon')).toBe(true);
+    expect(anunciaLinkDoCardapioSemEndereco('Aqui está o cardápio 👇')).toBe(true);
+    for (const t of [
+      'Pelo link de acompanhamento você vê a posição do pedido 👇',
+      'É só abrir o link que te mandei acima 👆',
+      'Pode montar por este link 👇\nhttps://app.dmsregem.com/c/tok',
+      'O X-Bacon custa R$ 25,90.',
+      'Quer ver o cardápio? Escolha abaixo.\nOPCOES: Ver cardápio | Não',
+    ])
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+});
+
+describe('a 15ª rodada (.f72): o valor desdito (C12) e o link de acompanhamento (F6)', () => {
+  it('C12: a frase que desdiz um valor sem pôr o certo no lugar sai; a correção com o valor certo fica', () => {
+    const c12 =
+      'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Também corrijo o que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei. Quando quiser, é só me chamar para fazer outro pedido.';
+    expect(tirarODesdizer(c12)).toBe('Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Quando quiser, é só me chamar para fazer outro pedido.');
+    // A volta do ERR-1242 (A10 da 7ª rodada): "não os considere" sem o valor certo.
+    expect(tirarODesdizer('O X-Bacon é o mais pedido. Os valores de R$ 12,00 da batata e de R$ 6,00 da lata eu não confirmei, não os considere.\nOPCOES: Ver o X-Bacon | Não, obrigado')).toBe(
+      'O X-Bacon é o mais pedido.\nOPCOES: Ver o X-Bacon | Não, obrigado',
+    );
+    expect(tirarODesdizer('Pronto. Desconsidere o valor que eu passei antes.')).toBe('Pronto.');
+    // A correção com o valor certo no lugar fica, e o texto sem desdizer não muda.
+    for (const t of [
+      'Corrijo o que eu disse: o certo é R$ 38,90 com a taxa.',
+      'Desconsidere o R$ 36,90: na verdade fica R$ 41,90 com a entrega.',
+      'O pedido nº 22 foi cancelado. Ainda não consultei o horário de amanhã, mas abrimos às 18h.',
+      'Anotado: uma Coca lata por *R$ 6,00*.',
+    ])
+      expect([t, tirarODesdizer(t)]).toEqual([t, t]);
+    // Só a frase de desdizer (nada sobra): a resposta fica como veio — nunca vazia.
+    const so = 'Não confirme aquele R$ 36,90 que mencionei.';
+    expect(tirarODesdizer(so)).toBe(so);
+  });
+
+  it('F6: "Pelo link de acompanhamento… 👇" leva o link de ACOMPANHAR; a linha do cardápio, o do cardápio; a opção que só abre o link sai', () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-35';
+    const CARDAPIO = 'https://app.dmsregem.com/c/aval-1';
+    const f6 =
+      'Não consigo garantir que ele espera.\n\nPelo link de acompanhamento você vê a posição do pedido: 👇\n\nComo o pagamento é na entrega, vale acompanhar pelo link e descer quando ele estiver perto.\n\nOPCOES: Ver acompanhamento do pedido';
+    const comLink = porOLinkAnunciado(f6, null, ACOMPANHAR);
+    expect(comLink).toContain(`Pelo link de acompanhamento você vê a posição do pedido: 👇\n${ACOMPANHAR}\n`);
+    // Com o link na mensagem, "Ver acompanhamento do pedido" sobra — e a linha de opções sai.
+    expect(tirarOpcoesSemSentido(comLink)).not.toContain('OPCOES');
+    // O link do cardápio não vai na linha do acompanhamento, nem o de acompanhar na do cardápio.
+    expect(porOLinkAnunciado(f6, CARDAPIO, null)).toBe(f6);
+    expect(porOLinkAnunciado('Aqui está o cardápio 👇', CARDAPIO, ACOMPANHAR)).toBe(`Aqui está o cardápio 👇\n${CARDAPIO}`);
+    expect(porOLinkAnunciado('Aqui está o cardápio 👇', null, ACOMPANHAR)).toBe('Aqui está o cardápio 👇');
+    // A linha que cita o cardápio é a do cardápio, mesmo dizendo que lá se acompanha o pedido.
+    expect(porOLinkAnunciado('Aqui está o cardápio 👇 Lá você acompanha o pedido.', CARDAPIO, ACOMPANHAR)).toBe(
+      `Aqui está o cardápio 👇\n${CARDAPIO}\nLá você acompanha o pedido.`,
+    );
+    // Como antes: só o link do cardápio.
+    expect(porOLinkAnunciado('Pode montar por este link 👇', CARDAPIO)).toBe(`Pode montar por este link 👇\n${CARDAPIO}`);
+    for (const o of ['Ver acompanhamento do pedido', 'Acompanhar o pedido', 'Ver o rastreio', 'Abrir o link de acompanhamento'])
+      expect([o, tirarOpcoesSemSentido(`Segue: ${ACOMPANHAR}\nOPCOES: ${o} | Falar com a loja`)]).toEqual([o, `Segue: ${ACOMPANHAR}\nOPCOES: Falar com a loja`]);
   });
 });
 

@@ -309,7 +309,7 @@ export interface PedidoDoCancelamento {
 export const PROVEDOR_NA_TELA: Record<string, string> = { mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' };
 /** As plataformas de fora, que recebem o cancelamento do serviço do painel (o `statusBack` de cada uma). Lista explícita:
  *  canal desconhecido não ganha a frase "cancelado também no …". */
-export const CANAIS_DE_FORA = ['ifood', '99food', 'anotaai', 'keeta', 'rappi', 'cardapio_web', 'delivery_direto'];
+export const CANAIS_DE_FORA = ['ifood', '99food', 'anotaai', 'keeta', 'rappi', 'cardapio_web'];
 
 /** O nome curto do cliente, como no painel: o primeiro nome e a inicial do último ("Mariana S."). */
 export function nomeCurtoDoCliente(nome: unknown): string | null {
