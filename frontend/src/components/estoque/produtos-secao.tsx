@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, ChevronDown, Copy, Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import { api, getCategoria, podePerm } from '@/lib/api';
+import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, podePerm } from '@/lib/api';
 import { baixarArquivo } from '@/lib/baixar-arquivo';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,10 @@ import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
 import { fecharSeForADoEnvio } from '@/lib/importar-planilha';
 import { semLinhasDaLista, type ListaLida } from '@/lib/lista-lida';
+import { uuid } from '@/lib/uuid';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Opt = { id: string; nome: string };
@@ -439,13 +443,44 @@ const TIPOS = [
   { v: 'ajuste', rotulo: 'Ajuste' },
 ] as const;
 
+/** A gaveta de movimento no helper da intenção pendente (EST-R1-21): uma intenção por produto (`movimento-manual:<id>`). */
+const TIPO_DO_MOVIMENTO = 'movimento-manual';
+
 function MovimentarDialogo({ item, aoFechar, aoSalvar }: { item: any; aoFechar: () => void; aoSalvar: () => void }) {
   const [tipo, setTipo] = useState<(typeof TIPOS)[number]['v']>('entrada');
   const [qtd, setQtd] = useState('');
   const [motivo, setMotivo] = useState('');
-  const [data, setData] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }));
+  // O DIA DA LOJA (EST-R1-25 da auditoria do Estoque, 04/12/2026): a gaveta mostrava e MANDAVA o dia de São Paulo — às 23h30 de
+  // 31/12 em Manaus a entrada ia para 01/01. Agora o campo mostra o dia da loja que o servidor devolve (`GET /estoque/hoje`, pelo
+  // fuso gravado dela; até a resposta, o `hojeNaLoja()`), e só a data ESCOLHIDA vai ao servidor — sem escolha, ele grava o dia da
+  // loja na hora de gravar (`dia-da-gaveta.ts`, a régua da nota e do desperdício).
+  const [data, setData] = useState(hojeNaLoja);
+  const dataEscolhida = useRef(false);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  // A INTENÇÃO DESTA GAVETA (EST-R1-21): a resposta se perdia DEPOIS da gravação, o "Registrar movimento" de novo lançava outra
+  // entrada (10 + 2 + 2 = 14). Agora a chave da intenção vai junto e sobrevive ao recarregar (`intencao-pendente.ts`, presa à pessoa
+  // e à loja); o servidor compara o conteúdo (igual → o lançamento que já entrou; diferente → 409 com o gravado), então a pendente
+  // vale para qualquer conteúdo. Só a resposta (ou a recusa) a libera.
+  const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
+  // A recusa que muda o que a lista mostra (a unidade mudou; o movimento já tinha entrado): fechar relê a lista.
+  const [recarregarAoFechar, setRecarregarAoFechar] = useState(false);
+  const fechar = recarregarAoFechar ? aoSalvar : aoFechar;
+  useEffect(() => {
+    let vivo = true;
+    api
+      .get('/estoque/hoje')
+      .then((r: unknown) => {
+        const dia = diaDoServidor(r);
+        if (vivo && dia && !dataEscolhida.current) setData(dia);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  // A unidade que a pessoa VÊ vai com o movimento (EST-R1-23): trocada no cadastro com a gaveta aberta (kg → g), o servidor recusa
+  // (409 com a de agora) em vez de gravar 2 g onde a pessoa digitou 2 kg.
   const un = unidadeDe(item);
   const saldo = Number(item.saldo) || 0;
   const q = Number(qtd);
@@ -460,17 +495,27 @@ function MovimentarDialogo({ item, aoFechar, aoSalvar }: { item: any; aoFechar: 
     if (!valido || salvando || semLoja) return;
     setErro('');
     setSalvando(true);
+    const corpo = {
+      itemId: item.id,
+      tipo,
+      ...(tipo === 'ajuste' ? { saldoContado: q } : { quantidade: q }),
+      motivo: motivo.trim() || undefined,
+      data: dataParaEnviar(data, dataEscolhida.current),
+      unidade: un,
+    };
+    const armazem = sessaoDoNavegador();
+    const tipoDaIntencao = `${TIPO_DO_MOVIMENTO}:${item.id}`;
+    const chave = chaveDaIntencao(armazem, tipoDaIntencao, dono, corpo, uuid, { qualquerConteudo: true }); // ANTES do envio
     try {
-      const r: any = await api.post('/estoque/movimentos', {
-        itemId: item.id,
-        tipo,
-        ...(tipo === 'ajuste' ? { saldoContado: q } : { quantidade: q }),
-        motivo: motivo.trim() || undefined,
-        data: data || undefined,
-      });
-      toast.success(r?.semMudanca ? 'O saldo já era esse. Nada foi lançado.' : 'Movimento registrado.');
+      const r: any = await api.post('/estoque/movimentos', { chave, ...corpo });
+      liberarIntencao(armazem, tipoDaIntencao, chave);
+      // Contou e bateu: a conferência fica gravada (EST-R1-22) — o saldo não muda.
+      toast.success(r?.semMudanca ? 'O saldo já era esse. A conferência ficou registrada.' : 'Movimento registrado.');
       aoSalvar();
     } catch (err) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, tipoDaIntencao, chave); // recusada (4xx): a próxima é outra intenção
+      const codigo = (err as { code?: unknown } | null)?.code;
+      if (codigo === 'UNIDADE_MUDOU' || codigo === 'MOVIMENTO_JA_LANCADO') setRecarregarAoFechar(true);
       setErro(err instanceof Error ? err.message : 'Erro ao registrar o movimento');
     } finally {
       setSalvando(false);
@@ -480,11 +525,11 @@ function MovimentarDialogo({ item, aoFechar, aoSalvar }: { item: any; aoFechar: 
   return (
     <Dialogo
       titulo={`Movimentar ${item.nome}`}
-      aoFechar={aoFechar}
+      aoFechar={fechar}
       fecharNoFundo={false}
       rodape={
         <>
-          <Button type="button" variant="outline" onClick={aoFechar}>Cancelar</Button>
+          <Button type="button" variant="outline" onClick={fechar}>Cancelar</Button>
           <Button type="submit" form="form-movimento" disabled={!valido || salvando || semLoja}>
             {salvando ? 'Registrando…' : 'Registrar movimento'}
           </Button>
@@ -520,7 +565,15 @@ function MovimentarDialogo({ item, aoFechar, aoSalvar }: { item: any; aoFechar: 
           </div>
           <div className="space-y-1">
             <Label htmlFor="mov-data">Data</Label>
-            <Input id="mov-data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+            <Input
+              id="mov-data"
+              type="date"
+              value={data}
+              onChange={(e) => {
+                dataEscolhida.current = true;
+                setData(e.target.value);
+              }}
+            />
           </div>
         </div>
         <div className="space-y-1">

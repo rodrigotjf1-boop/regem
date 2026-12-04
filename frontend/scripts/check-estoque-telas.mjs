@@ -1229,6 +1229,37 @@ try {
     assert.match(pagina.slice(pagina.indexOf('function resetForm('), pagina.indexOf('function editar(')), /setPrecoAntes\(''\);/);
   });
 
+  // ── Auditoria do Estoque (prompt único, "Rodada 1", 04/12/2026), frente A: a gaveta de movimento de Estoque › Produtos ─────────
+  // EST-R1-21: a resposta perdida DEPOIS da gravação e o "Registrar movimento" de novo lançavam a entrada outra vez (10 → 14).
+  // EST-R1-23: a gaveta aberta em kg e o cadastro trocado para g — a entrada de 2 entrava como 2 g. EST-R1-25: a data inicial e a
+  // mandada eram o dia de São Paulo (23h30 de 31/12 em Manaus → 01/01).
+  await caso('EST-R1-21/23/25: a gaveta de movimento manda a chave da intenção, a unidade vista e só a data escolhida (o dia da loja)', async () => {
+    const secao = ler(join('components', 'estoque', 'produtos-secao.tsx'));
+    const g = secao.slice(secao.indexOf('function MovimentarDialogo('), secao.indexOf('function ExcluirDialogo('));
+    assert.ok(g.length > 0, 'a gaveta de movimento existe');
+    // EST-R1-21: a chave pelo helper ANTES do envio, presa à pessoa e à loja, uma intenção por produto; liberada só pela resposta.
+    assert.match(g, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(g, /const tipoDaIntencao = `\$\{TIPO_DO_MOVIMENTO\}:\$\{item\.id\}`;/);
+    const iChave = g.indexOf('chaveDaIntencao(armazem, tipoDaIntencao, dono, corpo, uuid, { qualquerConteudo: true })');
+    const iEnvio = g.indexOf("api.post('/estoque/movimentos', { chave, ...corpo })");
+    const iLibera = g.indexOf('liberarIntencao(armazem, tipoDaIntencao, chave)');
+    assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
+    assert.ok(iLibera > iEnvio, 'só a resposta libera');
+    assert.ok(g.includes('respostaDecidiu(err)) liberarIntencao(armazem, tipoDaIntencao, chave)'), 'a recusa (4xx) libera');
+    assert.doesNotMatch(g, /useRef\(uuid\(\)\)/);
+    // EST-R1-23: a unidade que a pessoa vê vai junto.
+    assert.match(g, /unidade: un,/);
+    // EST-R1-25: o dia da loja do servidor; só a data escolhida vai.
+    assert.ok(g.replace(/\s+/g, '').includes("api.get('/estoque/hoje')"), 'lê o dia da loja');
+    assert.match(g, /if \(vivo && dia && !dataEscolhida\.current\) setData\(dia\)/);
+    assert.match(g, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+    assert.match(g, /dataEscolhida\.current = true;/);
+    assert.doesNotMatch(g, /timeZone: 'America\/Sao_Paulo'/);
+    // As recusas que mudam o que a lista mostra (a unidade mudou; o movimento já tinha entrado): fechar relê a lista.
+    assert.match(g, /codigo === 'UNIDADE_MUDOU' \|\| codigo === 'MOVIMENTO_JA_LANCADO'/);
+    assert.match(g, /aoFechar=\{fechar\}/);
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

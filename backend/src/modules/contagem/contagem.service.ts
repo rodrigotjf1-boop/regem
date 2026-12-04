@@ -470,6 +470,8 @@ export class ContagemService {
         and created_at > ${desde}
         -- o próprio ajuste da contagem não conta como "movimento durante a contagem"
         and coalesce(motivo, '') <> 'contagem'
+        -- nem a conferência à mão sem diferença (o ajuste de 0, EST-R1-22): é uma leitura, o saldo não mudou
+        and quantidade <> 0
       group by item_id
     `);
     for (const r of res.rows ?? res) mapa.set(r.itemId, { qtd: Number(r.qtd), n: Number(r.n) });
@@ -892,6 +894,8 @@ export class ContagemService {
     // O "saldo contado" lançado à mão DEPOIS da leitura também é uma leitura mais nova (DP-09 da conferência da R2, 30/11/2026):
     // o saldo em 10, a lista conta 9 às 10h, o gerente acerta para 7 às 10h15 e a lista salva às 10h30 lançava +2 — o saldo
     // voltava a 9. Agora a leitura antiga fica no histórico e pede recontagem, como diante de outra contagem.
+    // COM OU SEM DIFERENÇA (EST-R1-22, 04/12/2026): a conferência que confirma o saldo grava um ajuste de 0 com a mesma marca — a lista
+    // de 12 lida às 10h, salva depois da conferência física de 10, levava o saldo a 12.
     const acertoMaisNovo: any = await tx.execute(sql`
       with alvo(item_id, ate) as (values ${sql.join(pares, sql`, `)})
       select distinct a.item_id as "itemId"
@@ -924,6 +928,8 @@ export class ContagemService {
            and m.created_at > a.desde and m.created_at <= a.ate
            -- o ajuste de outra contagem não é venda nem produção (a mesma regra do "movimento durante a contagem")
            and coalesce(m.motivo, '') <> 'contagem'
+           -- nem a conferência à mão sem diferença (o ajuste de 0, EST-R1-22): não mexe no saldo
+           and m.quantidade <> 0
            ${lojaExec ? sql`and m.unidade_id = ${lojaExec}` : sql``}
       `);
       for (const r of entre.rows ?? entre) motivos.set(r.itemId, 'movimento_entre_marcas');
@@ -952,6 +958,7 @@ export class ContagemService {
             on m.tenant_id = ${tenantId} and m.item_id = a.item_id
            and m.created_at > a.desde and m.created_at <= a.ate
            and coalesce(m.motivo, '') <> 'contagem'
+           and m.quantidade <> 0 -- a conferência sem diferença não é movimento (EST-R1-22)
            ${lojaExec ? sql`and m.unidade_id = ${lojaExec}` : sql``}
       `);
       for (const x of r.rows ?? r) motivos.set(x.itemId, 'movimento_na_hora');
@@ -975,6 +982,7 @@ export class ContagemService {
             on m.tenant_id = ${tenantId} and m.item_id = a.item_id
            and m.created_at > a.desde and m.created_at <= a.ate
            and coalesce(m.motivo, '') <> 'contagem'
+           and m.quantidade <> 0 -- a conferência sem diferença não é movimento (EST-R1-22)
            ${lojaExec ? sql`and m.unidade_id = ${lojaExec}` : sql``}
       `);
       for (const x of r.rows ?? r) motivos.set(x.itemId, 'movimento_sem_hora');

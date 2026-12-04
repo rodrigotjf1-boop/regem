@@ -33,6 +33,7 @@ import { CreateMovimentoDto } from './dto/create-movimento.dto';
 import { furoCmv } from '../../common/regras-negocio';
 import { hojeISO, somarDias } from '../../common/data';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -304,6 +305,12 @@ export class EstoqueService {
     let fichasAjustadas = 0;
     let vinculosAjustados = 0;
     const row = await this.db.transaction(async (tx) => {
+      // A TROCA DA UNIDADE PRINCIPAL e o movimento do mesmo insumo em FILA (EST-R1-23 da auditoria do Estoque, 04/12/2026): a
+      // conferência do histórico (abaixo) era feita sem trava — a entrada de 10 kg gravada entre ela e a gravação da troca virava
+      // 10 g. Com o insumo travado ANTES de ler (`travarInsumos`, a mesma trava do movimento à mão e da contagem), quem chega
+      // depois espera: a troca que vem depois da entrada acha o histórico e recusa; a entrada que vem depois da troca confere a
+      // unidade que a pessoa viu e recusa (`createMovimento`).
+      if (patch.unidadeMedida !== undefined) await travarInsumos(tx, tenantId, [id]);
       // Como o produto estava antes (unidade e conversões): as linhas de ficha que usam uma
       // unidade convertida dele dependem disso — ver `reconverterFichas`.
       const mexeNaUnidade = !!conversoes || patch.unidadeMedida !== undefined;
@@ -320,8 +327,9 @@ export class EstoqueService {
       // médio e o mínimo já gravados estão na unidade antiga — trocar kg por grama só trocava o rótulo, e 10 kg a R$ 20/kg
       // viravam 10 g a R$ 20/g. Trocar a grafia da mesma unidade ("KG" → "kg") segue livre; produto sem movimento nem lote, também.
       if (velho && patch.unidadeMedida !== undefined && normalizarUnidade(velho.unidade) !== patch.unidadeMedida) {
+        // A conferência sem diferença (o ajuste de 0, EST-R1-22) não é histórico de saldo: não prende a unidade.
         const hist: any = await tx.execute(sql`
-          select exists (select 1 from movimento_estoque where tenant_id = ${tenantId} and item_id = ${id}) as mov,
+          select exists (select 1 from movimento_estoque where tenant_id = ${tenantId} and item_id = ${id} and quantidade <> 0) as mov,
                  exists (select 1 from lote where tenant_id = ${tenantId} and item_id = ${id} and deleted_at is null) as lote`);
         const h = (hist.rows ?? hist)[0] ?? {};
         if (h.mov || h.lote)
@@ -604,9 +612,11 @@ export class EstoqueService {
                                          else m.quantidade end), 0)::float8
            from movimento_estoque m
           where m.tenant_id = ${tenantId} and m.item_id = ${id}) as saldo,
+        -- Só o ingrediente que ainda está na ficha (EST-R1-29 da auditoria do Estoque, 04/12/2026): o tirado da ficha fica com a
+        -- marca de exclusão (o "removeIngrediente", a exclusão que desce para a loja) e impedia excluir o insumo sem saldo ("Molho").
         (select coalesce(array_agg(distinct ft.nome), '{}')
            from ficha_ingrediente fi join ficha_tecnica ft on ft.id = fi.ficha_id
-          where fi.tenant_id = ${tenantId} and fi.item_id = ${id} and ft.deleted_at is null) as fichas,
+          where fi.tenant_id = ${tenantId} and fi.item_id = ${id} and fi.deleted_at is null and ft.deleted_at is null) as fichas,
         (select coalesce(array_agg(distinct p.nome), '{}')
            from produto p
           where p.tenant_id = ${tenantId} and p.item_id = ${id} and p.deleted_at is null) as produtos,
@@ -900,6 +910,49 @@ export class EstoqueService {
         throw new BadRequestException('O ajuste precisa de uma diferença (ou do saldo contado).');
     }
 
+    // A CHAVE DA INTENÇÃO (EST-R1-21 da auditoria do Estoque, 04/12/2026; V149): a entrada de 2 gravada, a resposta perdida e o
+    // "Salvar" de novo lançava outra entrada de 2 (saldo 14 no lugar de 12). Com a chave, o movimento nasce com o id dela: o reenvio
+    // do MESMO conteúdo devolve o lançamento já gravado (sem auditoria nem aviso de novo); outro conteúdo na mesma chave é 409 com o
+    // que ficou gravado. No ajuste pelo SALDO CONTADO a diferença é calculada na hora — o que se compara é o contado, guardado na
+    // origem do lançamento (`ref_id` da chave + o contado). Sem chave (o Mister, cliente antigo), como antes.
+    const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
+    const idDaIntencao = chave ? uuidDeChave('movimento_manual', tenantId, chave) : null;
+    const pelaContagem = dto.tipo === 'ajuste' && dto.saldoContado !== undefined;
+    const contadoDaIntencao = chave && pelaContagem ? uuidDeChave('saldo_contado', tenantId, chave, String(Number(dto.saldoContado))) : null;
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const aPrimeira = (ja: typeof movimentoEstoque.$inferSelect | undefined) => {
+      const mesma =
+        !!ja &&
+        ja.itemId === dto.itemId &&
+        ja.tipo === dto.tipo &&
+        (unidadeId == null || ja.unidadeId === unidadeId) &&
+        texto(ja.motivo) === texto(dto.motivo) &&
+        (dto.data === undefined || String(ja.data).slice(0, 10) === String(dto.data).slice(0, 10)) &&
+        (pelaContagem
+          ? ja.refTipo === 'saldo_contado' && ja.refId === contadoDaIntencao
+          : ja.refTipo !== 'saldo_contado' && Number(ja.quantidade) === Number(dto.quantidade));
+      if (!mesma) {
+        const q = ja ? Number(ja.quantidade) : 0;
+        const dia = ja ? String(ja.data).slice(0, 10).split('-').reverse().join('/') : '';
+        const oQue = !ja
+          ? 'outro movimento'
+          : ja.tipo === 'ajuste'
+            ? `ajuste de ${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q)}`
+            : `${ja.tipo === 'entrada' ? 'entrada' : 'saída'} de ${q}`;
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'MOVIMENTO_JA_LANCADO',
+          message:
+            `Este movimento já foi lançado: ${oQue}${dia ? ` em ${dia}` : ''}${ja && texto(ja.motivo) ? ` (${texto(ja.motivo)})` : ''}. ` +
+            'O que está na gaveta agora não foi lançado. Feche, confira o saldo e lance de novo se for outro movimento.',
+          details: ja
+            ? { id: ja.id, itemId: ja.itemId, tipo: ja.tipo, quantidade: q, data: String(ja.data).slice(0, 10), motivo: ja.motivo ?? null }
+            : undefined,
+        });
+      }
+      return { row: ja!, quantidade: String(ja!.quantidade), repetido: true };
+    };
+
     // TUDO numa transação com o insumo TRAVADO (EST-B-01 da revisão de 25/11/2026): antes, o saldo era lido numa
     // consulta e o ajuste gravado noutra — dois terminais que contaram 8 com o sistema em 10 liam 10 os dois e lançavam
     // −2 cada um (saldo 6). `for no key update` põe em fila os lançamentos manuais e a contagem do mesmo insumo e não
@@ -907,6 +960,36 @@ export class EstoqueService {
     // depois da trava, já vê o ajuste da primeira e não lança nada.
     const lancado = await this.db.transaction(async (tx) => {
       await travarInsumos(tx, tenantId, [dto.itemId]);
+      // O reenvio da mesma intenção (EST-R1-21): lido depois da trava, já vê o lançamento do 1º envio que acabou de gravar. Antes da
+      // conferência da unidade — o que já foi lançado foi lançado na unidade que a pessoa viu.
+      if (idDaIntencao) {
+        const [ja] = await tx
+          .select()
+          .from(movimentoEstoque)
+          .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)));
+        if (ja) return aPrimeira(ja);
+      }
+      // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
+      // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
+      // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
+      // unidade ("KG" × "kg") não é troca. Sem a unidade (o Mister, cliente antigo), não há o que conferir.
+      if (dto.unidade !== undefined) {
+        const [agora] = await tx
+          .select({ nome: itemEstoque.nome, unidade: itemEstoque.unidadeMedida })
+          .from(itemEstoque)
+          .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId)));
+        const daLista = (u: unknown) => normalizarUnidade(u) ?? (typeof u === 'string' ? u.trim() : '');
+        const atualDoCadastro = daLista(agora?.unidade);
+        if (!agora || atualDoCadastro !== daLista(dto.unidade))
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'UNIDADE_MUDOU',
+            message:
+              `A unidade de "${agora?.nome ?? 'este produto'}" mudou para "${atualDoCadastro}" depois que a gaveta abriu: o que você ` +
+              `digitou em "${daLista(dto.unidade)}" não foi lançado. Feche, abra de novo e lance em "${atualDoCadastro}".`,
+            details: { unidade: atualDoCadastro },
+          });
+      }
       // Quantidade do lançamento. No ajuste com `saldoContado`, é a diferença para o saldo da
       // loja NESTE instante (conta feita no banco, em numeric — não com o saldo que a tela tinha).
       let quantidade: string;
@@ -920,14 +1003,17 @@ export class EstoqueService {
            where m.tenant_id = ${tenantId} and m.item_id = ${dto.itemId}
              ${unidadeId ? sql`and m.unidade_id = ${unidadeId}` : sql``}`);
         quantidade = String((res.rows ?? res)[0]?.diferenca ?? '0');
-        // Contou e bateu: não há o que lançar (um movimento de zero só sujaria o histórico).
-        if (Number(quantidade) === 0) return null;
+        // Contou e bateu: o saldo não muda, mas a CONFERÊNCIA fica gravada — um ajuste de 0 com a marca de leitura do estoque
+        // (EST-R1-22 da auditoria do Estoque, 04/12/2026). Antes nada era gravado: a lista lida às 10h com 12, salva depois da
+        // conferência física de 10, não achava leitura mais nova e levava o saldo a 12 sem pedir recontagem. A contagem trata
+        // este ajuste de 0 como leitura (`leiturasQuePedemRecontagem`), não como movimento (venda, produção, entrada).
       } else {
         quantidade = String(Number(dto.quantidade));
       }
       const [row] = await tx
         .insert(movimentoEstoque)
         .values({
+          ...(idDaIntencao ? { id: idDaIntencao } : {}),
           tenantId,
           unidadeId: unidadeId ?? undefined,
           itemId: dto.itemId,
@@ -935,21 +1021,37 @@ export class EstoqueService {
           quantidade,
           motivo: dto.motivo,
           // O acerto pelo SALDO CONTADO é uma leitura do estoque, como a contagem (DP-09 da conferência da R2, 30/11/2026): marcado,
-          // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem `ref_id`: o índice
-          // da origem não vale para ele.
-          ...(dto.tipo === 'ajuste' && dto.saldoContado !== undefined ? { refTipo: 'saldo_contado' } : {}),
-          data: dto.data ?? hojeISO(),
+          // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem chave, sem `ref_id`;
+          // com a chave da intenção (EST-R1-21), o `ref_id` é a chave + o contado — único por intenção, e é o que o reenvio compara.
+          ...(pelaContagem ? { refTipo: 'saldo_contado', ...(contadoDaIntencao ? { refId: contadoDaIntencao } : {}) } : {}),
+          // Sem data, o DIA DA LOJA do lançamento (EST-R1-25 da auditoria do Estoque, 04/12/2026): o `hojeISO()` é o de São Paulo —
+          // às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (o mês e o ano seguintes). A régua da nota e do desperdício.
+          data: dto.data ?? (await diaDaLojaDoEstoque(tx, tenantId, unidadeId)),
         })
+        .onConflictDoNothing({ target: movimentoEstoque.id })
         .returning();
+      // A mesma chave gravada por outro envio que travou OUTRO insumo (a chave reusada com outro produto): o `do nothing` esperou a
+      // gravação dele terminar; relida, é a 1ª — devolvida se é a mesma coisa, 409 se não é.
+      if (!row) {
+        const [ja] = idDaIntencao
+          ? await tx
+              .select()
+              .from(movimentoEstoque)
+              .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)))
+          : [];
+        return aPrimeira(ja);
+      }
       // O que SAI à mão (saída, ou ajuste para menos) sai também do lote, em FEFO (EST-B-02): antes só a contagem, a
       // venda, a produção e o desperdício consumiam lote — a saída manual de 4 kg deixava 6 no estoque e 10 no lote, e a
       // validade alertava mercadoria que já tinha saído. A sobra sem lote não trava (a regra de `consumirLotes`).
       const sai = dto.tipo === 'saida' ? Number(quantidade) : dto.tipo === 'ajuste' && Number(quantidade) < 0 ? -Number(quantidade) : 0;
       if (sai > 0) await consumirLotes(tx, tenantId, dto.itemId, sai, row.id);
-      return { row, quantidade };
+      return { row, quantidade, repetido: false };
     });
-    if (!lancado) return { id: null, semMudanca: true };
-    const { row, quantidade } = lancado;
+    const { row, quantidade, repetido } = lancado;
+    const semMudanca = Number(quantidade) === 0; // a conferência sem diferença (EST-R1-22): gravada, o saldo não mudou
+    // O reenvio da mesma intenção (EST-R1-21): o lançamento já gravado, sem auditoria nem aviso de novo — nada mudou agora.
+    if (repetido) return { ...row, repetido: true, ...(semMudanca ? { semMudanca: true } : {}) };
     // Auditoria: movimento manual de estoque (entrada/saída/ajuste).
     await this.auditoria.registrar({
       tenantId,
@@ -967,9 +1069,15 @@ export class EstoqueService {
       },
       origem: 'web',
     });
+    if (semMudanca) return { ...row, semMudanca: true };
     // O saldo mudou → o cardápio recalcula a pausa por estoque (EST-R1-02: o movimento manual não avisava).
     this.events?.emit('estoque.baixado', { tenantId });
     return row;
+  }
+
+  /** O dia de hoje na loja em uso (EST-R1-25): a data inicial da gaveta de movimento — a mesma régua do movimento sem data. */
+  hoje(tenantId: string, atual: string | null = null): Promise<string> {
+    return diaDaLojaDoEstoque(this.db, tenantId, atual);
   }
 
   listMovimentos(tenantId: string, itemId: string, atual: string | null = null) {
@@ -980,9 +1088,16 @@ export class EstoqueService {
         and(
           eq(movimentoEstoque.tenantId, tenantId),
           eq(movimentoEstoque.itemId, itemId),
-          // movimento não tem unidade própria: garante que o item é da unidade atual.
+          // Com a loja: os movimentos DELA, pela loja GRAVADA no movimento (mig 253), de um insumo que ela enxerga — o dela ou o da
+          // rede (EST-R1-24 da auditoria do Estoque, 04/12/2026). Antes o filtro era a loja do INSUMO: o insumo compartilhado (sem
+          // loja, a maioria) vinha com o histórico vazio em toda loja, e o exclusivo trazia também o que fosse de outra.
           atual
-            ? sql`exists (select 1 from item_estoque i where i.id = ${movimentoEstoque.itemId} and i.unidade_id = ${atual})`
+            ? and(
+                eq(movimentoEstoque.unidadeId, atual),
+                sql`exists (select 1 from item_estoque i
+                             where i.id = ${movimentoEstoque.itemId} and i.tenant_id = ${tenantId}
+                               and (i.unidade_id = ${atual} or i.unidade_id is null))`,
+              )
             : undefined,
         ),
       )

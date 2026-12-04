@@ -166,6 +166,14 @@ export class EstoqueController {
     return this.service.createMovimento(user.tenantId, dto, atual, user);
   }
 
+  // O dia de hoje NA LOJA em uso, pelo fuso dela (EST-R1-25): a data inicial da gaveta de movimento — a mesma régua do movimento sem
+  // data (`diaDaLojaDoEstoque`), como `GET /recebimentos/hoje` e `GET /desperdicios/hoje`.
+  @Get('hoje')
+  @RequirePerm('estoque', 'ver')
+  hoje(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
+  }
+
   @Get('movimentos')
   @RequirePerm('estoque', 'ver')
   listMovimentos(
