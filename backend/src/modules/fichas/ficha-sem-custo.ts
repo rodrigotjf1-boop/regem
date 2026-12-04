@@ -13,6 +13,8 @@ const CAMPOS_DE_CUSTO = [
   'custoPorcaoDelivery',
   'cmvDelivery',
   'margemDelivery',
+  // Só os ingredientes, por unidade do rendimento (EST-R1-39): a tela soma a sub-receita pelo custo de cada venda.
+  'custoPorcaoInsumos',
   // A margem de perda é parâmetro de custo: com ela e o CMV, o custo volta na conta.
   'margemPerda',
 ] as const;

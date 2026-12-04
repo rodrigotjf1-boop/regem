@@ -753,7 +753,29 @@ try {
     assert.match(salvar, /chave = chaveDaIntencao\(sessao, 'ordem-producao', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
     assert.ok(salvar.indexOf('chaveDaIntencao(') < salvar.indexOf('api.criarOrdemProducao('), 'guarda ANTES do envio');
     assert.ok(salvar.indexOf("liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera") > salvar.indexOf('api.criarOrdemProducao('), 'libera só com a resposta');
-    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, 'ordem-producao', chave\)/);
+    // EST-R1-38: a resposta que decidiu libera a intenção da gaveta que enviou (a avulsa ou a recorrente).
+    assert.match(salvar, /const tipo = f\.recorrente \? 'ordem-recorrencia' : 'ordem-producao';/);
+    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, tipo, chave\)/);
+  });
+
+  await caso('EST-R1-38: ordem recorrente de 4 — perder a resposta e repetir na mesma gaveta (ou depois de recarregar) leva a MESMA chave', async () => {
+    // O cenário do auditor: "Repetir todo dia" ligado, a resposta se perde depois de gravar e a pessoa toca de novo. Antes a
+    // recorrência ia SEM chave e nasciam duas definições (duas ordens de 4 em cada dia). Agora a chave sai da sessão da aba, como
+    // a da ordem avulsa, e o servidor devolve a definição já criada (`ordem-producao-r1-pg.spec.ts`).
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 4, unidade: 'unidade', dataProducao: '2026-12-05', canais: ['linha_tempo'], liberar: true, titulo: 'Massa de pão', unidadeId: 'loja1' };
+    const primeira = P.chaveDaIntencao(a, 'ordem-recorrencia', dono, corpo, () => 'rec-1', { qualquerConteudo: true, agora: 1_000 });
+    assert.equal(P.chaveDaIntencao(a, 'ordem-recorrencia', dono, { ...corpo }, () => 'rec-2', { qualquerConteudo: true, agora: 30_000 }), primeira);
+    // A recorrente e a avulsa são intenções diferentes: a pendente de uma não vira a chave da outra.
+    assert.notEqual(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, () => 'av-1', { qualquerConteudo: true, agora: 30_000 }), primeira);
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    const salvar = tela.slice(tela.indexOf('async function salvar('), tela.indexOf('const semLista'));
+    const recorrente = salvar.slice(salvar.indexOf('if (f.recorrente) {'), salvar.indexOf('} else {'));
+    assert.match(recorrente, /chave = chaveDaIntencao\(sessao, 'ordem-recorrencia', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
+    assert.match(recorrente, /await api\.ordemRecorrencia\(\{ \.\.\.corpo, chave \}\)/); // antes: api.ordemRecorrencia(corpo) — sem chave
+    assert.ok(recorrente.indexOf('chaveDaIntencao(') < recorrente.indexOf('api.ordemRecorrencia('), 'guarda ANTES do envio');
+    assert.ok(recorrente.indexOf("liberarIntencao(sessao, 'ordem-recorrencia', chave); // só a resposta libera") > recorrente.indexOf('api.ordemRecorrencia('), 'libera só com a resposta');
   });
 
   // ── Auditoria do Estoque, RODADA 6 (01/12/2026) ──────────────────────────────────────────────────────────────────────────────
@@ -1038,6 +1060,22 @@ try {
     assert.match(paginaDasOrdens, /const rotuloPeriodo = PERIODOS\.find\(\(p\) => p\.v === periodoLido\)/);
     assert.match(paginaDasOrdens, /const recarregar = \(\) => carregar\(periodoDaTela\(periodoAgora\)\);/);
     assert.doesNotMatch(paginaDasOrdens, /periodo \? rotuloPeriodo/);
+  });
+
+  await caso('EST-R1-40: ficha com preço R$ 32 — limpar o campo e salvar manda `null` (o servidor limpa); R$ 28 troca; sem mexer, ausente', async () => {
+    // O cenário do auditor: o PATCH omitia o campo (`pv || undefined`) e o serviço mantinha os R$ 32. A regra é a do custo manual
+    // (V122, `lib/campo-opcional.ts`): esvaziado agora → null; vazio que já era vazio → ausente; digitado → o número.
+    assert.equal(O.valorOpcionalDaEdicao('', '32.00'), null);
+    assert.equal(O.valorOpcionalDaEdicao('28', '32.00'), 28);
+    assert.equal(O.valorOpcionalDaEdicao('32', '32.00'), 32);
+    assert.equal(O.valorOpcionalDaEdicao('', null), undefined); // ficha nova ou sem preço: nada a limpar
+    const pagina = ler(join('app', 'fichas', 'page.tsx'));
+    const corpo = pagina.slice(pagina.indexOf('async function salvar('), pagina.indexOf('// Duplicar:'));
+    assert.match(corpo, /precoVenda: valorOpcionalDaEdicao\(precoVenda, editId \? precoAntes : null\),/);
+    assert.doesNotMatch(corpo, /precoVenda: pv \|\| undefined/); // antes: o vazio virava ausente e o preço antigo ficava
+    // O "antes" é o preço que a ficha aberta trouxe do servidor — e a nova (ou o duplicar) começa sem ele.
+    assert.match(pagina, /setPrecoAntes\(f\.precoVenda != null \? String\(f\.precoVenda\) : ''\);/);
+    assert.match(pagina.slice(pagina.indexOf('function resetForm('), pagina.indexOf('function editar(')), /setPrecoAntes\(''\);/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
