@@ -42,6 +42,8 @@ type Previa = {
   linhas: Linha[];
   unidades: { noArquivo: string; sugestao: string | null; produtos: number }[];
   categoriasNovas: string[];
+  // A coluna de categoria é uma LISTA ("Categorias", a linha fica com a 1ª — EST-R1-28). Servidor antigo não manda.
+  categoriaEmLista?: boolean;
   resumo: { total: number; novos: number; parecidos: number; iguais: number; repetidos: number; semNome: number };
 };
 
@@ -317,7 +319,9 @@ export function ImportarProdutos({
               {previa.categoriasNovas.length
                 ? `Categorias que serão criadas (${previa.categoriasNovas.length}): ${previa.categoriasNovas.join(', ')}. `
                 : 'Nenhuma categoria nova. '}
-              Quando o produto tem mais de uma categoria na planilha, o Regem usa a primeira.
+              {/* Só a coluna "Categorias" (uma lista, como no Alô Chefia) fica com a primeira; a "Categoria" do Regem entra inteira
+                  (EST-R1-28). Servidor antigo não manda o campo: cortava sempre. */}
+              {previa.categoriaEmLista !== false ? 'Quando o produto tem mais de uma categoria na planilha, o Regem usa a primeira.' : ''}
             </p>
             {/* O que entra e o que fica de fora (decisão do dono, rodada 2 da auditoria do Estoque — a recomendada): a exportação
                 do Regem traz fornecedores, setores e conversões, que a importação NÃO restaura. */}
