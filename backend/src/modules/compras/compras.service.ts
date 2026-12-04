@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -27,7 +28,9 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { FUSO_OPERACAO } from '../../common/data';
+import { fusoValido } from '../../common/relogio-no-fuso';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import type { Periodo } from '../../common/periodo';
 import { acharMarca, limparNome } from '../estoque/produto-nome';
@@ -35,6 +38,10 @@ import { CreateCompraListaDto } from './dto/create-compra-lista.dto';
 import { ReceberCompraDto, ConferenciaItemDto } from './dto/receber-compra.dto';
 import { GerarFaltanteDto } from './dto/gerar-faltante.dto';
 import { assuntoDoPedido, emailParaEnvio, linkDoEmail, linkDoWhatsapp, telefoneParaWhatsapp, textoDoPedido } from './pedido-texto';
+import { uuidDeChave } from '../../common/id-deterministico';
+
+/** A chave da intenção que a gaveta manda (um uuid por gaveta aberta) — o formato da perda e da ordem de produção (EST-R1-44). */
+const chaveDoPedido = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 @Injectable()
 export class ComprasService {
@@ -62,6 +69,11 @@ export class ComprasService {
       unidadeIdLista = u.id;
     }
 
+    // Nada negativo (EST-R1-41): o DTO recusa pela API; aqui também para quem chama o serviço, antes de qualquer gravação.
+    for (const i of dto.itens ?? [])
+      for (const v of [i.quantidade, i.custoUnitario])
+        if (v != null && !(Number.isFinite(Number(v)) && Number(v) >= 0))
+          throw new BadRequestException('Quantidade e custo do pedido não podem ser negativos (custo R$ 0 vale para bonificação).');
     const ids = dto.itens.map((i) => i.itemId);
     const produtos = (
         await this.db
@@ -112,34 +124,109 @@ export class ComprasService {
         throw new BadRequestException(`A 2ª opção de "${rotulo}" tem de ser uma marca diferente da 1ª (${achada}).`);
       return { ...i, marca: achada, marcaAlternativa: alternativa };
     });
+    // O pedido INTEIRO conferido antes de gravar (EST-R1-44): o fornecedor e o responsável vinham só com `@IsUUID` — o id de OUTRA
+    // empresa passava (e a lista mostrava o nome dele, a junção é só pelo id). Mesma regra do `conferirDonos` da nota avulsa.
+    if (dto.fornecedorId) {
+      const [f] = await this.db
+        .select({ id: fornecedor.id })
+        .from(fornecedor)
+        .where(and(eq(fornecedor.id, dto.fornecedorId), eq(fornecedor.tenantId, tenantId)));
+      if (!f) throw new BadRequestException('Fornecedor inválido.');
+    }
+    if (dto.delegadoId) {
+      const [c] = await this.db
+        .select({ id: colaborador.id })
+        .from(colaborador)
+        .where(and(eq(colaborador.id, dto.delegadoId), eq(colaborador.tenantId, tenantId)));
+      if (!c) throw new BadRequestException('Responsável inválido.');
+    }
 
+    // O PEDIDO NASCE INTEIRO E A REPETIÇÃO DEVOLVE O MESMO (EST-R1-44, auditoria do Estoque, prompt único): o cabeçalho era gravado
+    // sozinho e as linhas depois, fora de transação — a queda na escrita das linhas deixava 1 cabeçalho e 0 linhas, e o reenvio
+    // criava o 2º cabeçalho (2 cabeçalhos e 1 linha). Agora os dois vão numa transação só, tudo pelo `tx` (V118, V136). E a gaveta
+    // manda a chave da intenção (uma por gaveta aberta, a mesma no reenvio — V149): o pedido nasce com o id dela (a tabela
+    // sincroniza, então o id sai da chave — V42 —, sem coluna nem índice novos, o jeito da perda e da ordem de produção). O reenvio
+    // igual devolve o pedido já criado; com outro conteúdo, 409 com o gravado.
+    const valores = {
+      tenantId,
+      unidadeId: unidadeIdLista,
+      nome: dto.nome,
+      fornecedorId: dto.fornecedorId,
+      dataRecebimento: dto.dataRecebimento,
+      vencimento: dto.vencimento,
+      delegadoId: dto.delegadoId,
+      enviarKds: dto.enviarKds ?? true,
+      enviarDashboard: dto.enviarDashboard ?? true,
+    };
+    const idDoPedido = chaveDoPedido(dto.chave) ? uuidDeChave('compra_lista', tenantId, String(dto.chave)) : null;
+    if (idDoPedido) {
+      const ja = await this.pedidoDaChave(this.db, tenantId, idDoPedido);
+      if (ja) return this.mesmoPedidoOuConflito(this.db, tenantId, ja, valores, linhas);
+    }
+    return this.db.transaction(async (tx) => {
+      const insercao = tx.insert(compraLista).values(idDoPedido ? { id: idDoPedido, ...valores } : valores);
+      const [lista] = idDoPedido
+        ? await insercao.onConflictDoNothing({ target: compraLista.id }).returning()
+        : await insercao.returning();
+      if (!lista) {
+        // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+        const ja = await this.pedidoDaChave(tx, tenantId, idDoPedido!);
+        if (ja) return this.mesmoPedidoOuConflito(tx, tenantId, ja, valores, linhas);
+        throw new ConflictException('Este pedido não pôde ser criado agora. Feche a gaveta, confira a lista e crie de novo.');
+      }
+      await tx.insert(compraItem).values(
+        linhas.map((i) => ({
+          tenantId,
+          listaId: lista.id,
+          itemId: i.itemId,
+          quantidade: String(i.quantidade),
+          custoUnitario: i.custoUnitario != null ? String(i.custoUnitario) : undefined,
+          marca: i.marca,
+          marcaAlternativa: i.marcaAlternativa,
+        })),
+      );
+      return { ...lista, itens: linhas.length };
+    });
+  }
 
-    const [lista] = await this.db
-      .insert(compraLista)
-      .values({
-        tenantId,
-        unidadeId: unidadeIdLista,
-        nome: dto.nome,
-        fornecedorId: dto.fornecedorId,
-        dataRecebimento: dto.dataRecebimento,
-        vencimento: dto.vencimento,
-        delegadoId: dto.delegadoId,
-        enviarKds: dto.enviarKds ?? true,
-        enviarDashboard: dto.enviarDashboard ?? true,
-      })
-      .returning();
-    await this.db.insert(compraItem).values(
-      linhas.map((i) => ({
-        tenantId,
-        listaId: lista.id,
-        itemId: i.itemId,
-        quantidade: String(i.quantidade),
-        custoUnitario: i.custoUnitario != null ? String(i.custoUnitario) : undefined,
-        marca: i.marca,
-        marcaAlternativa: i.marcaAlternativa,
-      })),
-    );
-    return { ...lista, itens: linhas.length };
+  private async pedidoDaChave(exec: any, tenantId: string, id: string) {
+    const [p] = await exec.select().from(compraLista).where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
+    return p ?? null;
+  }
+
+  /**
+   * O pedido já criado com a mesma chave (EST-R1-44): devolve se é a MESMA intenção — todo campo que a gaveta edita (nome,
+   * fornecedor, datas, responsável, avisos, loja) e as linhas (produto, quantidade, custo, marcas), em qualquer ordem —; senão 409
+   * com o que foi gravado. A situação não entra: o pedido pode ter andado (enviado, recebido) entre a 1ª resposta e o reenvio.
+   */
+  private async mesmoPedidoOuConflito(exec: any, tenantId: string, ja: any, novo: Record<string, any>, linhas: any[]) {
+    const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+    const numero = (v: unknown) => (v == null || v === '' ? '' : String(Number(v)));
+    const linhaDe = (l: any) =>
+      [l.itemId, numero(l.quantidade), numero(l.custoUnitario), texto(l.marca) ?? '', texto(l.marcaAlternativa) ?? ''].join('|');
+    const gravadas = await exec
+      .select({ itemId: compraItem.itemId, quantidade: compraItem.quantidade, custoUnitario: compraItem.custoUnitario, marca: compraItem.marca, marcaAlternativa: compraItem.marcaAlternativa })
+      .from(compraItem)
+      .where(and(eq(compraItem.listaId, ja.id), eq(compraItem.tenantId, tenantId)));
+    const iguais =
+      !ja.deletedAt &&
+      texto(ja.nome) === texto(novo.nome) &&
+      texto(ja.fornecedorId) === texto(novo.fornecedorId) &&
+      texto(ja.dataRecebimento)?.slice(0, 10) === texto(novo.dataRecebimento)?.slice(0, 10) &&
+      texto(ja.vencimento)?.slice(0, 10) === texto(novo.vencimento)?.slice(0, 10) &&
+      texto(ja.delegadoId) === texto(novo.delegadoId) &&
+      !!ja.enviarKds === !!novo.enviarKds &&
+      !!ja.enviarDashboard === !!novo.enviarDashboard &&
+      texto(ja.unidadeId) === texto(novo.unidadeId) &&
+      gravadas.map(linhaDe).sort().join('\n') === linhas.map(linhaDe).sort().join('\n');
+    if (iguais) return { ...ja, itens: gravadas.length };
+    throw new ConflictException({
+      code: 'PEDIDO_JA_CRIADO',
+      message: ja.deletedAt
+        ? `Este pedido ("${ja.nome}") já foi criado e depois excluído. Feche a gaveta e crie de novo se ainda precisar.`
+        : `Este pedido já foi criado com outros dados: "${ja.nome}", com ${gravadas.length} ${gravadas.length === 1 ? 'produto' : 'produtos'}. Feche a gaveta e confira na lista antes de criar outro.`,
+      pedido: { ...ja, itens: gravadas.length },
+    });
   }
 
   // `periodo` é o que a tela pede para a lista não crescer para sempre. Ele corta só as listas
@@ -152,7 +239,22 @@ export class ComprasService {
     periodo: Periodo = { inicio: null, fim: null },
     verFinanceiro = true,
   ) {
-    const recebidaNoDia = sql`coalesce((${compraLista.recebidaEm} at time zone 'America/Sao_Paulo')::date, ${compraLista.dataRecebimento}, (${compraLista.createdAt} at time zone 'America/Sao_Paulo')::date)`;
+    // O DIA CIVIL DA LOJA em que o pedido foi recebido (EST-R1-43, auditoria do Estoque, prompt único): era o dia de São Paulo — o
+    // pedido concluído às 03h30 UTC de 01/12 (23h30 de 30/11 em Manaus) saía de novembro e entrava no filtro de dezembro, e a tela
+    // mostrava 01/12. Agora é o fuso GRAVADO da loja do pedido (`unidade.timezone`); o pedido sem loja usa o da loja em uso ou o da
+    // única loja da empresa (`fusoDaLojaDoEstoque`, a régua do estoque — EST-R6-03), senão o da operação. O mesmo dia filtra o
+    // período e vai à tela (`diaRecebida`), que não recalcula no navegador. Os fusos das lojas são lidos antes e conferidos
+    // (`fusoValido`): um fuso inválido gravado numa loja derrubaria a lista inteira com erro do Postgres — ele cai no da reserva.
+    const reserva = await fusoDaLojaDoEstoque(this.db, tenantId, atual);
+    const fusoSemLoja = fusoValido(reserva) ? reserva : FUSO_OPERACAO;
+    const fusosDasLojas: any = await this.db.execute(sql`select id::text as id, timezone from unidade where tenant_id = ${tenantId}`);
+    const casos = ((fusosDasLojas.rows ?? fusosDasLojas) as { id: string; timezone: unknown }[])
+      .filter((u) => fusoValido(u.timezone))
+      .map((u) => sql`when ${u.id}::uuid then ${String(u.timezone)}::text`);
+    const fuso = casos.length
+      ? sql`(case ${compraLista.unidadeId} ${sql.join(casos, sql` `)} else ${fusoSemLoja}::text end)`
+      : sql`${fusoSemLoja}::text`;
+    const recebidaNoDia = sql`coalesce((${compraLista.recebidaEm} at time zone ${fuso})::date, ${compraLista.dataRecebimento}, (${compraLista.createdAt} at time zone ${fuso})::date)`;
     const listas = await this.db
       .select({
         id: compraLista.id,
@@ -160,6 +262,8 @@ export class ComprasService {
         status: compraLista.status,
         dataRecebimento: compraLista.dataRecebimento,
         recebidaEm: compraLista.recebidaEm,
+        // O dia da loja em que chegou (EST-R1-43) — só do pedido recebido; em texto (YYYY-MM-DD), sem passar pelo fuso do Node.
+        diaRecebida: sql<string | null>`case when ${compraLista.status} = 'recebida' and ${compraLista.recebidaEm} is not null then ((${compraLista.recebidaEm} at time zone ${fuso})::date)::text end`,
         createdAt: compraLista.createdAt,
         fornecedorId: compraLista.fornecedorId,
         delegadoId: compraLista.delegadoId,
@@ -556,6 +660,12 @@ export class ComprasService {
         const custoDoPedido = it.custoUnitario != null ? Number(it.custoUnitario) : null;
         const custoDaNota = c.custoUnitario != null ? Number(c.custoUnitario) : null;
         const custo = custoDaNota ?? custoDoPedido;
+        // Nunca negativo (EST-R1-41, auditoria do Estoque, prompt único): o custo que vale para a linha entra no custo médio — o do
+        // pedido gravado antes da regra (−R$ 30) deixava o custo médio negativo quando a nota vinha em branco. R$ 0 vale (bonificação).
+        if (custo != null && !(Number.isFinite(custo) && custo >= 0))
+          throw new BadRequestException(
+            `O custo de "${produto?.nomeComercial || produto?.nome}" está negativo ou inválido (${custo}). Informe o valor da nota (R$ 0 vale para bonificação).`,
+          );
         const mudou = custoDaNota != null && custoDoPedido != null && Math.abs(custoDaNota - custoDoPedido) > 1e-9;
 
         recebidas.push({

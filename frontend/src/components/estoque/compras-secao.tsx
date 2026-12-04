@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { CalendarClock, Check, List, ListPlus, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
-import { api, getCategoria, podePerm, podeVerFinanceiro } from '@/lib/api';
+import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { uuid } from '@/lib/uuid';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,6 +25,8 @@ import {
 } from '@/components/ui/lista';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** A gaveta "Novo pedido de compra" na sessão da aba (`intencao-pendente.ts`, EST-R1-44). */
+const TIPO_DO_PEDIDO = 'pedido-compra';
 const recebida = (l: any) => l.status === 'recebida';
 const atrasada = (l: any) => !recebida(l) && !!l.dataRecebimento && diasAte(l.dataRecebimento) < 0;
 // Itens da lista RECEBIDA que vieram a menos do que o pedido (uma parte, ou nada).
@@ -318,26 +322,36 @@ function NovaListaForm({ itens, fornecedores, colabs, verFin, aoFechar, aoSalvar
     if (falta || salvando) return;
     setErro('');
     setSalvando(true);
+    const corpo = {
+      nome: nome.trim(),
+      fornecedorId: fornecedorId || undefined,
+      dataRecebimento: dataRecebimento || undefined,
+      vencimento: vencimento || undefined,
+      delegadoId: delegadoId || undefined,
+      enviarKds,
+      enviarDashboard,
+      itens: comQtd.map(([itemId, l]) => ({
+        itemId,
+        quantidade: Number(l.quantidade),
+        custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
+        marca: marcaDaLinha(marcasDe(porId.get(itemId)), l.marca) || undefined,
+        marcaAlternativa: segundaMarcaDaLinha(marcasDe(porId.get(itemId)), l.marca, l.marcaAlternativa) || undefined,
+      })),
+    };
+    // A INTENÇÃO deste pedido (EST-R1-44, auditoria do Estoque, prompt único; V149): o reenvio depois de a resposta se perder leva a
+    // MESMA chave e o servidor devolve o pedido já criado (o cabeçalho e as linhas gravados juntos), em vez de nascer o segundo —
+    // e sobrevive ao recarregar (`intencao-pendente.ts`). O servidor compara o conteúdo (outro = 409), então a pendente vale para
+    // qualquer conteúdo. Só a resposta (ou a recusa) a libera.
+    const armazem = sessaoDoNavegador();
+    const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
+    const chave = chaveDaIntencao(armazem, TIPO_DO_PEDIDO, dono, corpo, uuid, { qualquerConteudo: true }); // ANTES do envio
     try {
-      const criado: any = await api.criarCompraLista({
-        nome: nome.trim(),
-        fornecedorId: fornecedorId || undefined,
-        dataRecebimento: dataRecebimento || undefined,
-        vencimento: vencimento || undefined,
-        delegadoId: delegadoId || undefined,
-        enviarKds,
-        enviarDashboard,
-        itens: comQtd.map(([itemId, l]) => ({
-          itemId,
-          quantidade: Number(l.quantidade),
-          custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
-          marca: marcaDaLinha(marcasDe(porId.get(itemId)), l.marca) || undefined,
-          marcaAlternativa: segundaMarcaDaLinha(marcasDe(porId.get(itemId)), l.marca, l.marcaAlternativa) || undefined,
-        })),
-      });
+      const criado: any = await api.criarCompraLista({ chave, ...corpo });
+      liberarIntencao(armazem, TIPO_DO_PEDIDO, chave);
       toast.success('Pedido criado.');
       aoSalvar(criado);
     } catch (err) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DO_PEDIDO, chave); // recusado (4xx): a próxima é outra intenção
       setErro(err instanceof Error ? err.message : 'Erro ao criar');
       setSalvando(false);
     }
