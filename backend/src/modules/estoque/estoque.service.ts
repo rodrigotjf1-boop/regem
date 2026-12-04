@@ -33,6 +33,7 @@ import { CreateMovimentoDto } from './dto/create-movimento.dto';
 import { furoCmv } from '../../common/regras-negocio';
 import { hojeISO, somarDias } from '../../common/data';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -940,7 +941,9 @@ export class EstoqueService {
           // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem `ref_id`: o índice
           // da origem não vale para ele.
           ...(dto.tipo === 'ajuste' && dto.saldoContado !== undefined ? { refTipo: 'saldo_contado' } : {}),
-          data: dto.data ?? hojeISO(),
+          // Sem data, o DIA DA LOJA do lançamento (EST-R1-25 da auditoria do Estoque, 04/12/2026): o `hojeISO()` é o de São Paulo —
+          // às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (o mês e o ano seguintes). A régua da nota e do desperdício.
+          data: dto.data ?? (await diaDaLojaDoEstoque(tx, tenantId, unidadeId)),
         })
         .returning();
       // O que SAI à mão (saída, ou ajuste para menos) sai também do lote, em FEFO (EST-B-02): antes só a contagem, a
@@ -973,6 +976,11 @@ export class EstoqueService {
     // O saldo mudou → o cardápio recalcula a pausa por estoque (EST-R1-02: o movimento manual não avisava).
     this.events?.emit('estoque.baixado', { tenantId });
     return row;
+  }
+
+  /** O dia de hoje na loja em uso (EST-R1-25): a data inicial da gaveta de movimento — a mesma régua do movimento sem data. */
+  hoje(tenantId: string, atual: string | null = null): Promise<string> {
+    return diaDaLojaDoEstoque(this.db, tenantId, atual);
   }
 
   listMovimentos(tenantId: string, itemId: string, atual: string | null = null) {

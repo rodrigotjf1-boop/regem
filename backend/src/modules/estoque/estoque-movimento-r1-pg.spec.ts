@@ -119,4 +119,32 @@ descrever('estoque, prompt único R1, frente A: movimento à mão, histórico e 
     const outra = await empresa('Histórico R1-24 outra');
     expect(await s.listMovimentos(outra, rede, null)).toEqual([]);
   });
+
+  // ── EST-R1-25 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-25: 23h30 de 31/12 em Manaus, entrada sem data → 31/12 (antes: 01/01, o dia de São Paulo); a data escolhida fica', async () => {
+    const t = await empresa('Dia R1-25');
+    const manaus = await loja(t, 'Loja Manaus', 'America/Manaus');
+    const rio = await loja(t, 'Loja Rio', 'America/Sao_Paulo');
+    const s = estoque();
+    const farinha = await insumo(t, 'Farinha R1-25');
+    jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date('2027-01-01T03:30:00Z') }); // 23h30 de 31/12 em Manaus; 00h30 de 01/01 no Rio
+    await s.createMovimento(t, { itemId: farinha, tipo: 'entrada', quantidade: 5 } as any, manaus, ator);
+    await s.createMovimento(t, { itemId: farinha, tipo: 'entrada', quantidade: 1, data: '2026-12-30' } as any, manaus, ator);
+    await s.createMovimento(t, { itemId: farinha, tipo: 'entrada', quantidade: 3 } as any, rio, ator);
+    expect((await movimentos(farinha)).map((m: any) => m.data)).toEqual(['2026-12-31', '2026-12-30', '2027-01-01']); // antes: 01/01 em Manaus
+    // O dia que a gaveta mostra (GET /estoque/hoje): o da loja em uso.
+    expect(await s.hoje(t, manaus)).toBe('2026-12-31');
+    expect(await s.hoje(t, rio)).toBe('2027-01-01');
+  });
+
+  it('EST-R1-25: a filial ÚNICA de Manaus (a sessão chega sem loja) — o dia da única loja ativa', async () => {
+    const t = await empresa('Dia R1-25 única');
+    await loja(t, 'Loja única Manaus', 'America/Manaus');
+    const s = estoque();
+    const sal = await insumo(t, 'Sal R1-25');
+    jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date('2027-01-01T03:30:00Z') });
+    await s.createMovimento(t, { itemId: sal, tipo: 'entrada', quantidade: 2 } as any, null, ator);
+    expect((await movimentos(sal)).map((m: any) => m.data)).toEqual(['2026-12-31']);
+    expect(await s.hoje(t, null)).toBe('2026-12-31');
+  });
 });

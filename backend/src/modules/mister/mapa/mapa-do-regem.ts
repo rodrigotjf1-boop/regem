@@ -338,6 +338,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/estoque/alertas', marca: 'le', frase: 'Alertas de estoque abertos: abaixo do mínimo (ponto de pedido) e vencendo (FEFO)' },
   { rota: 'GET /api/v1/estoque/categorias-item', marca: 'le', frase: 'Categorias dos produtos do estoque' },
   { rota: 'GET /api/v1/estoque/cmv', marca: 'le', frase: 'CMV do período: o real (estoque inicial + compras − final) contra o teórico das fichas, e o desvio', consulta: ['inicio', 'fim'], valores: true },
+  { rota: 'GET /api/v1/estoque/hoje', marca: 'le', frase: 'O dia de hoje na loja (pelo fuso dela), a data padrão do movimento de estoque' },
   { rota: 'GET /api/v1/estoque/inteligencia', marca: 'le', frase: 'Inteligência de estoque: o valor parado, o que repor (ponto de pedido) e a curva ABC do período', consulta: ['inicio', 'fim'], valores: true },
   { rota: 'GET /api/v1/estoque/itens', marca: 'le', frase: 'Produtos do estoque: o saldo, a unidade, o custo médio, o mínimo e a categoria de cada um' },
   { rota: 'GET /api/v1/estoque/itens/{id}/exclusao', marca: 'le', frase: 'Se um produto do estoque pode ser excluído e, se não, por quê' },
