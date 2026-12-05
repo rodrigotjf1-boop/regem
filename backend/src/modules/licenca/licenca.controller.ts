@@ -9,6 +9,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { LicencaService } from './licenca.service';
 import { PLANOS } from './planos';
 import { CloudOnly } from '../../common/cloud-only.decorator';
@@ -136,8 +137,9 @@ export class LicencaController {
   @Get('minha-loja/servidor')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('presidente')
-  meuServidor(@CurrentUser() user: AuthUser) {
-    return this.service.minhaLojaServidor(user.tenantId);
+  // A loja em uso (o seletor do presidente): o servidor DELA; na rede, o que mais pede atenção (lateral da frente C).
+  meuServidor(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
+    return this.service.minhaLojaServidor(user.tenantId, unidadeId);
   }
 
   @Post('minha-loja/reauth/totp/iniciar')

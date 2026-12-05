@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { exigirBooleano } from '../../common/exigir';
+import { cmpVersao } from '../edge/versao';
+import { saudeDoLojista } from './saude-do-servidor';
+import { validadeDoServidor } from './validade-do-servidor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -12,6 +15,142 @@ import { exigirBooleano } from '../../common/exigir';
 //  • o que é de UM SERVIDOR (a validade, a versão, a saúde, o "online") vem da ativação da máquina dele e do `edge_status` dele.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A loja do pedido como o banco a aceita: vazia = nenhuma; texto que não é UUID = a loja inexistente (nunca 500 no cast). */
+export function lojaDoFiltro(unidadeId: string | null | undefined): string | null {
+  const u = String(unidadeId ?? '').trim();
+  if (!u) return null;
+  return UUID.test(u) ? u : '00000000-0000-0000-0000-000000000000';
+}
+
+/**
+ * O servidor e o `edge_status` DA MÁQUINA de cada ativação `a` (precisa do apelido `a` na consulta):
+ *  • `m`: o `servidor_local` de loja (nunca a credencial de integração) com o fingerprint dela — a loja do servidor;
+ *  • `h`: o último `edge_status` que a máquina mandou (o fingerprint da batida, ou o equipamento dela).
+ * A empresa vale de reserva SÓ quando ela tem esta ativação e nenhuma outra — o caso de antes, inclusive o vínculo antigo
+ * pelo nome do PC. Ativação sem máquina numa empresa com outras: sem status (nunca o servidor de outra loja).
+ */
+export const MAQUINA_DA_ATIVACAO = sql.raw(`
+  left join lateral (
+    select eq.id, eq.unidade_id from equipamento eq
+     where eq.tenant_id = a.tenant_id and eq.tipo = 'servidor_local' and eq.integrador is null
+       and a.device_fingerprint is not null and eq.fingerprint = a.device_fingerprint
+     order by eq.ativo desc, eq.last_push_ts desc nulls last, eq.created_at desc
+     limit 1
+  ) m on true
+  left join lateral (
+    select es.* from edge_status es
+     where es.tenant_id = a.tenant_id
+       and ((a.device_fingerprint is not null
+             and (es.fingerprint = a.device_fingerprint
+                  or exists (select 1 from equipamento eq2
+                              where eq2.id = es.equipamento_id and eq2.fingerprint = a.device_fingerprint)))
+            or not exists (select 1 from ativacao o where o.tenant_id = a.tenant_id and o.id <> a.id))
+     order by case when a.device_fingerprint is not null
+                    and (es.fingerprint = a.device_fingerprint
+                         or exists (select 1 from equipamento eq3
+                                     where eq3.id = es.equipamento_id and eq3.fingerprint = a.device_fingerprint))
+                   then 0 else 1 end,
+              es.recebido_em desc
+     limit 1
+  ) h on true`);
+
+export type ServidorDaEmpresa = {
+  ativacaoId: string;
+  status: string;
+  travaAtiva: boolean;
+  metodo: string | null;
+  temTotp: boolean;
+  instalado: boolean;
+  ativacaoAte: any;
+  contaAte: any;
+  unidadeId: string | null;
+  versao: string | null;
+  ultimoSync: any;
+  discoLivreMb: any;
+  saude: any;
+  recebidoEm: any;
+  online: boolean;
+};
+
+/**
+ * Uma linha por ativação da empresa, cada uma com o servidor e o status DA MÁQUINA dela. Com a loja: só as do servidor dela e
+ * as sem loja (V4 — o servidor antigo da rede, a ativação ainda sem máquina), a da loja primeiro. Sem a loja: todas.
+ */
+export async function servidoresDaEmpresa(
+  db: any,
+  tenantId: string,
+  opts: { unidadeId?: string | null; soAtivadas?: boolean } = {},
+): Promise<ServidorDaEmpresa[]> {
+  const uni = lojaDoFiltro(opts.unidadeId);
+  const soAtivadas = !!opts.soAtivadas;
+  const r: any = await db.execute(sql`
+    select a.id as "ativacaoId", a.status,
+           a.reauth_ativo as "travaAtiva", a.reauth_metodo as "metodo",
+           (a.reauth_totp_secret is not null) as "temTotp",
+           (a.device_fingerprint is not null) as "instalado",
+           a.validade_ate as "ativacaoAte",
+           (select emp.trial_ate from empresa emp where emp.id = a.tenant_id) as "contaAte",
+           coalesce(m.unidade_id, h.unidade_id) as "unidadeId",
+           h.versao, h.ultimo_sync as "ultimoSync", h.disco_livre_mb as "discoLivreMb", h.saude,
+           h.recebido_em as "recebidoEm",
+           (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online"
+      from ativacao a
+      ${MAQUINA_DA_ATIVACAO}
+     where a.tenant_id = ${tenantId}::uuid
+       and (${soAtivadas}::boolean = false or a.status = 'ativado')
+       and (${uni}::uuid is null
+            or coalesce(m.unidade_id, h.unidade_id) = ${uni}::uuid
+            or coalesce(m.unidade_id, h.unidade_id) is null)
+     order by case when coalesce(m.unidade_id, h.unidade_id) = ${uni}::uuid then 0 else 1 end,
+              (a.device_fingerprint is not null) desc,
+              a.criado_em desc`);
+  return (r.rows ?? r) as ServidorDaEmpresa[];
+}
+
+const instanteMs = (v: any): number => {
+  const t = v == null ? NaN : new Date(v).getTime();
+  return Number.isFinite(t) ? t : -Infinity;
+};
+
+/**
+ * O quanto o servidor pede atenção na tela "Servidor local" (maior = pior), pela MESMA regra da saúde (`saude-do-servidor.ts`):
+ * sem notícia há 5 min (8), precisa de manutenção (4), a cópia com problema ou nenhuma (2), a medição velha (1). Não instalado: -1.
+ */
+export function gravidadeDoServidor(l: ServidorDaEmpresa, agoraMs = Date.now()): number {
+  if (!l?.instalado) return -1;
+  const medidoEm = l.saude?.fimDeCicloEm ?? (l.recebidoEm ? new Date(l.recebidoEm).toISOString() : null);
+  const s = saudeDoLojista(l.saude, l.discoLivreMb, { medidoEm, agoraMs });
+  return (l.online ? 0 : 8) + (s.precisaManutencao ? 4 : 0) + (!s.backup || s.backup.problema ? 2 : 0) + (s.medicao.desatualizada ? 1 : 0);
+}
+
+/**
+ * Qual servidor a tela mostra numa linha só (não há protótipo de "uma linha por loja"): a loja em uso → o servidor dela (a
+ * consulta já pôs primeiro); sem a loja (o presidente na rede, a loja única) → o que mais pede atenção; empate: o há mais
+ * tempo sem notícia.
+ */
+export function servidorParaATela(linhas: ServidorDaEmpresa[], comLoja: boolean, agoraMs = Date.now()): ServidorDaEmpresa | null {
+  if (!linhas.length) return null;
+  if (comLoja) return linhas[0];
+  let pior = linhas[0];
+  for (const l of linhas.slice(1)) {
+    const g = gravidadeDoServidor(l, agoraMs) - gravidadeDoServidor(pior, agoraMs);
+    if (g > 0 || (g === 0 && l.instalado && instanteMs(l.recebidoEm) < instanteMs(pior.recebidoEm))) pior = l;
+  }
+  return pior;
+}
+
+/**
+ * O servidor que o Mister mostra no "o que vence": o da loja em uso; sem a loja, o pior — a licença que vence primeiro (sem
+ * prazo é a melhor) e, no empate, a versão mais velha. Só os instalados.
+ */
+export function servidorParaOVencimento(linhas: ServidorDaEmpresa[], comLoja: boolean): ServidorDaEmpresa | null {
+  const instalados = linhas.filter((l) => l.instalado);
+  if (!instalados.length) return null;
+  if (comLoja) return instalados[0];
+  const validade = (l: ServidorDaEmpresa) => validadeDoServidor(l.ativacaoAte, l.contaAte)?.getTime() ?? Infinity;
+  return [...instalados].sort((x, y) => validade(x) - validade(y) || cmpVersao(String(x.versao ?? '0'), String(y.versao ?? '0')))[0];
+}
 
 /**
  * A trava da instalação (anti-clone) é da EMPRESA: o console (`distribuicao/licencas/:tenantId/trava`) e a frota

@@ -39,7 +39,13 @@ import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/t
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
-import { gravarTravaDaEmpresa } from './ativacoes-da-empresa';
+import {
+  gravarTravaDaEmpresa,
+  lojaDoFiltro,
+  servidoresDaEmpresa,
+  servidorParaATela,
+  servidorParaOVencimento,
+} from './ativacoes-da-empresa';
 import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -265,15 +271,14 @@ export class LicencaService {
    * da renovação (`validadeDoServidor`, ERR-466), sobre a mesma ativação que ela confere — e a versão que ESTA loja já
    * poderia ter: a mesma resposta que o servidor recebe na batida (`EdgeService.atualizacao`, com o piloto e o
    * percentual do release). Sem servidor instalado: `instalado: false`.
+   * Lateral da frente C, 2ª parte: com um servidor por loja, a validade e a versão são as DO SERVIDOR (a ativação da máquina
+   * dele e o `edge_status` dele) — antes, a ativação mais recente da empresa com a versão de quem bateu por último (podia ser
+   * de outra loja). Com a loja: o servidor dela; sem a loja (o Mister de hoje chama sem ela): o pior — a licença que vence
+   * primeiro e, no empate, a versão mais velha (`servidorParaOVencimento`).
    */
-  async vencimentoDoServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.validade_ate as "ativacaoAte", e.trial_ate as "contaAte", (a.device_fingerprint is not null) as instalado,
-             (select es.versao from edge_status es where es.tenant_id = a.tenant_id order by es.recebido_em desc limit 1) as versao
-        from ativacao a join empresa e on e.id = a.tenant_id
-       where a.tenant_id = ${tenantId} and a.status = 'ativado'
-       order by a.criado_em desc limit 1`);
-    const l = (r.rows ?? r)[0];
+  async vencimentoDoServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const l = servidorParaOVencimento(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja, soAtivadas: true }), !!loja);
     if (!l?.instalado) return { instalado: false as const };
     const versao = l.versao ? String(l.versao) : null;
     const oferta = versao ? await this.edge.atualizacao(versao, tenantId) : null;
@@ -287,31 +292,22 @@ export class LicencaService {
     };
   }
 
-  async minhaLojaServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.id as "ativacaoId", a.status,
-             a.reauth_ativo as "travaAtiva", a.reauth_metodo as "metodo",
-             (a.reauth_totp_secret is not null) as "temTotp",
-             (a.device_fingerprint is not null) as "instalado",
-             h.versao, h.ultimo_sync as "ultimoSync",
-             h.disco_livre_mb as "discoLivreMb", h.saude,
-             h.recebido_em as "recebidoEm", h.unidade_id as "unidadeId",
-             (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online"
-      from ativacao a
-      -- Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
-      -- a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
-      left join lateral (
-        select * from edge_status es where es.tenant_id = a.tenant_id
-        order by es.recebido_em desc limit 1
-      ) h on true
-      where a.tenant_id = ${tenantId}
-      order by a.criado_em desc limit 1`);
-    const row = (r.rows ?? r)[0];
+  // Lateral da frente C, 2ª parte: a tela mostrava a trava da ativação mais recente com a saúde do último servidor que bateu
+  // (podia ser de outra loja). Agora é o servidor DA LOJA EM USO (o `servidor_local` dela → a ativação da máquina dele → o
+  // `edge_status` dele — `servidoresDaEmpresa`). Sem a loja (o presidente na rede, a loja única, o Mister): a tela tem uma
+  // linha só e não há protótipo de "uma linha por loja" — vale o servidor que mais pede atenção, pela regra da saúde
+  // (`saude-do-servidor.ts`; `servidorParaATela`). A trava e o app autenticador são da empresa: iguais em todas as linhas.
+  // Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
+  // a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
+  async minhaLojaServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const row = servidorParaATela(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja }), !!loja);
     if (!row) return { instalado: false };
-    const { saude, recebidoEm, unidadeId, ...base } = row;
+    // A validade da ativação e a da conta servem à escolha do Mister; a tela não as recebe.
+    const { saude, recebidoEm, unidadeId: lojaDoServidor, ativacaoAte: _ativacaoAte, contaAte: _contaAte, ...base } = row as any;
     // EDGE-R1-73: a data da cópia e da medição se mostram no fuso da LOJA do servidor (a mesma régua do dia do estoque: a loja
     // dele, ou a única loja da empresa), nunca no do navegador; sem isso, o fuso da operação.
-    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, unidadeId ?? null).catch(() => null);
+    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, lojaDoServidor ?? null).catch(() => null);
     return {
       ...base,
       instalado: !!row.instalado,

@@ -569,12 +569,17 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
   describe('várias ativações por empresa: app autenticador, tela, frota e console (lateral da frente C)', () => {
     const DIST: any = new DistribuicaoService(db, {} as any, { registrar: async () => {} } as any);
     const autor = { id: randomUUID(), nome: 'Tecnico de teste', perfil: 'tecnico' };
+    const comEdge: any = new LicencaService(db, equip, { atualizacao: async (v: string) => ({ atualizar: false, ultima: v }) } as any);
     const lic: any = svc;
     const ativacoes = (t: string) =>
       q(
         `select id, reauth_ativo, reauth_metodo, reauth_totp_secret, device_fingerprint from ativacao where tenant_id = $1 order by criado_em`,
         [t],
       );
+
+    afterAll(async () => {
+      if (empresas.length) await q(`delete from edge_status where tenant_id = any($1::uuid[])`, [empresas]);
+    });
 
     // O código de 6 dígitos que o app autenticador mostra agora (RFC 6238, a mesma conta do `totp.ts`).
     function codigoDoApp(segredo: string, agora = Date.now()) {
@@ -594,6 +599,19 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       const off = h[h.length - 1] & 0x0f;
       const bin = ((h[off] & 0x7f) << 24) | (h[off + 1] << 16) | (h[off + 2] << 8) | h[off + 3];
       return (bin % 1_000_000).toString().padStart(6, '0');
+    }
+
+    /** O `edge_status` de um servidor: a batida de `minutos` atrás, com a cópia em dia. */
+    async function status(t: string, u: string, equipamentoId: string, fp: string, versao: string, minutos: number) {
+      const quando = new Date(Date.now() - minutos * 60_000).toISOString();
+      await q(
+        `insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, estado, fingerprint, disco_livre_mb, saude, recebido_em)
+         values ($1, $2, $3, $4, 'sync_ok', $5, 40960, $6::jsonb, $7::timestamptz)
+         on conflict (equipamento_id) do update
+           set versao = excluded.versao, fingerprint = excluded.fingerprint, unidade_id = excluded.unidade_id,
+               saude = excluded.saude, recebido_em = excluded.recebido_em`,
+        [equipamentoId, t, u, versao, fp, JSON.stringify({ backup: { ok: true, em: quando, mb: 2 }, fimDeCicloEm: quando }), quando],
+      );
     }
 
     it('o app autenticador é da empresa: o segredo e o método vão para TODAS as ativações (pela loja e pela frota)', async () => {
@@ -690,6 +708,38 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
         { acao: 'equipamento_liberado', detalhe: { ativacaoId: p.aB } },
         { acao: 'equipamento_liberado', detalhe: { ativacaoId: p.aA } },
       ]);
+    });
+
+    it('a tela "Servidor local" e o "o que vence" do Mister: o servidor DA LOJA em uso; sem a loja, o que mais pede atenção', async () => {
+      const p = await duasLojas();
+      // A: sem notícia há 2 h, versão velha; B: bateu agora. B é a ativação mais recente e o último status da empresa.
+      await status(p.t, p.u1, p.eA.id, 'fp-maquina-a', '1.30.10', 120);
+      await status(p.t, p.u2, p.eB.id, 'fp-maquina-b', '1.30.17', 0);
+      const ctl: any = new LicencaController(svc);
+      // Antes: a loja A via o servidor de B (versão, "online", a saúde).
+      expect(await ctl.meuServidor({ tenantId: p.t }, p.u1)).toMatchObject({ ativacaoId: p.aA, instalado: true, versao: '1.30.10', online: false });
+      expect(await ctl.meuServidor({ tenantId: p.t }, p.u2)).toMatchObject({ ativacaoId: p.aB, instalado: true, versao: '1.30.17', online: true });
+      // Na rede (o presidente sem loja; a tela tem uma linha só): o que mais pede atenção — A, sem notícia.
+      const naRede = await lic.minhaLojaServidor(p.t, null);
+      expect(naRede).toMatchObject({ ativacaoId: p.aA, versao: '1.30.10', online: false });
+      expect(naRede.medicao.desatualizada).toBe(true);
+      expect(naRede).not.toHaveProperty('ativacaoAte');
+      expect(naRede).not.toHaveProperty('saude');
+      // Uma loja SEM servidor não mostra o de outra loja; o cabeçalho que não é UUID não quebra (nem mostra outra loja).
+      const u3 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja C') returning id`, [p.t]))[0].id as string;
+      expect(await lic.minhaLojaServidor(p.t, u3)).toEqual({ instalado: false });
+      expect(await lic.minhaLojaServidor(p.t, 'nao-e-uuid')).toEqual({ instalado: false });
+
+      // O Mister: a validade e a versão DO SERVIDOR da loja; sem a loja, a licença que vence primeiro. A conta vale 90 dias.
+      await q(`update ativacao set validade_ate = now() + interval '200 days' where id = $1`, [p.aA]);
+      await q(`update ativacao set validade_ate = now() + interval '10 days' where id = $1`, [p.aB]);
+      const dias = (d: Date) => Math.round((new Date(d).getTime() - Date.now()) / 86_400_000);
+      const deA = await comEdge.vencimentoDoServidor(p.t, p.u1);
+      expect([deA.versao, dias(deA.validaAte)]).toEqual(['1.30.10', 200]);
+      const deB = await comEdge.vencimentoDoServidor(p.t, p.u2);
+      expect([deB.versao, dias(deB.validaAte)]).toEqual(['1.30.17', 90]);
+      const pior = await comEdge.vencimentoDoServidor(p.t);
+      expect([pior.versao, dias(pior.validaAte)]).toEqual(['1.30.17', 90]);
     });
   });
 });
