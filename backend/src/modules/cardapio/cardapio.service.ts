@@ -141,7 +141,7 @@ import {
   valoresDoPagamentoMP,
   situacaoDoEstornoMP,
 } from '../../common/mercadopago';
-import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank } from '../../common/pagbank';
+import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank, valoresDaCobrancaPagBank } from '../../common/pagbank';
 import { criarPixRede, consultarDevolucaoRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
 import { GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS } from '../../common/prazo-estorno-pix';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
@@ -3876,6 +3876,11 @@ export class CardapioService {
     tenantId: string,
     provedor: string,
     paymentId: string,
+    /**
+     * O que já voltou por devoluções PARCIAIS conferidas (o item tirado do pedido pago — mig 557, EP-7). Só a Rede usa: ela não diz
+     * quanto já voltou, e o estorno total pede o resto. O Mercado Pago e o PagBank leem o devolvido no próprio pagamento.
+     */
+    jaDevolvido = 0,
   ): Promise<{ id: string; status: string; situacao: 'feito' | 'processando'; total?: number | null; devolvido?: number | null }> {
     // `situacao` (FIN-R3-04, rodada 3 do Financeiro, 29/11/2026): o estorno saiu de vez ('feito') ou ficou EM PROCESSAMENTO no
     // provedor ('processando' — a Rede responde 360, o Mercado Pago `in_process`): quem chama guarda o protocolo (`id`) e confirma
@@ -3891,7 +3896,7 @@ export class CardapioService {
     if (provedor === 'rede') {
       const c = await lerCredencialRede(this.db, tenantId);
       if (!c) throw new Error('sem a credencial da Rede');
-      const r = await reembolsarPagamentoRede(c, paymentId);
+      const r = await reembolsarPagamentoRede(c, paymentId, undefined, jaDevolvido);
       return { ...r, situacao: r.status === 'processing' ? 'processando' : 'feito' };
     }
     if (provedor === 'mercadopago') {
@@ -4013,6 +4018,66 @@ export class CardapioService {
       return situacaoDaDevolucaoPagBank(t, paymentId);
     }
     throw new Error(`gateway desconhecido: ${provedor}`);
+  }
+
+  /**
+   * A DEVOLUÇÃO PARCIAL do Pix (mig 557 — o item tirado do pedido pago; quem chama é a rotina `devolucao-pix.service.ts`, só na
+   * nuvem): pede ao gateway que recebeu o pedido a devolução de `valor` (reais), SEMPRE com o valor explícito. O Mercado Pago leva a
+   * chave de idempotência da devolução (`refund-<pagamento>-dev-<alteração>`: repetir não devolve duas vezes) e o cabeçalho que
+   * devolve o reembolso em processamento com o id. `processando` = o protocolo fica e o desfecho se confere depois
+   * (`conferirEstorno`). Recusa do gateway lança; a falha da Rede vem classificada (`GatewayError.ambiguo`).
+   */
+  async devolverParteDoPix(
+    tenantId: string,
+    provedor: string,
+    paymentId: string,
+    valor: number,
+    chave: string,
+  ): Promise<{ id: string; situacao: 'feito' | 'processando'; devolvido: number | null }> {
+    if (!paymentId) throw new Error('o pedido não tem o id do pagamento');
+    const v = Math.round(Number(valor) * 100) / 100;
+    if (!(v > 0)) throw new Error('valor da devolução inválido');
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      const r = await reembolsarPagamentoMP(t, paymentId, v, chave, true);
+      const s = situacaoDoEstornoMP(r.status);
+      if (s === 'negado') throw new Error(`Mercado Pago recusou a devolução (${r.status})`);
+      return { id: r.id, situacao: s, devolvido: s === 'feito' ? r.valor : null };
+    }
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      // A parcial não muda a situação da cobrança (fica PAID): a resposta 2xx com o valor pedido é a devolução feita (a doc).
+      const r = await reembolsarPagamentoPagBank(t, paymentId, v);
+      return { id: r.id, situacao: 'feito', devolvido: null };
+    }
+    if (provedor === 'rede') {
+      const c = await lerCredencialRede(this.db, tenantId);
+      if (!c) throw new Error('sem a credencial da Rede');
+      const r = await reembolsarPagamentoRede(c, paymentId, v);
+      return { id: r.id, situacao: r.status === 'processing' ? 'processando' : 'feito', devolvido: null };
+    }
+    throw new Error(`gateway desconhecido: ${provedor}`);
+  }
+
+  /**
+   * O valor pago e QUANTO já voltou do pagamento, lidos no próprio gateway (a devolução parcial confere antes de pedir — mig 557).
+   * `null` = o gateway não informa (a Rede só diz o valor de cada devolução, pelo protocolo). Lança quando não responde agora.
+   */
+  async devolvidoDoPagamento(tenantId: string, provedor: string, paymentId: string): Promise<{ total: number | null; devolvido: number } | null> {
+    if (!paymentId) return null;
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      return valoresDoPagamentoMP(t, paymentId);
+    }
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      return valoresDaCobrancaPagBank(t, paymentId);
+    }
+    return null;
   }
 
   // ===== Pix AVULSO da loja (mig 373 — o Pix do adicional que o robô põe no pedido já pago) =====

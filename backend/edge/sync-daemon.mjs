@@ -3654,6 +3654,10 @@ const SO_NUVEM = new Set([
   // O Pix do item que o robô põe no pedido já pago (mig 373, @cloud-only): o robô, o gateway e a rotina moram na nuvem; a
   // mudança paga desce à loja como alteração "pedida" (comando do servidor), nunca esta tabela.
   'pedido_adicional_pix',
+  // A devolução PARCIAL do Pix (mig 557, @cloud-only): o item tirado do pedido pago volta ao cliente pelo gateway (o token é
+  // da nuvem). A alteração aplicada na loja sobe pelo `pedido_alteracao` e a rotina da nuvem enfileira lá; a loja não tem
+  // esta tabela.
+  'pedido_devolucao_pix',
   // Vagas e candidatos (mig 389, @cloud-only): a página pública de vagas e as fichas que chegam por ela moram na nuvem;
   // a loja não tem estas tabelas (Pessoas › Candidatos é tela da nuvem).
   'vaga_pagina',

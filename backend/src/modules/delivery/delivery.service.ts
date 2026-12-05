@@ -157,6 +157,8 @@ import {
   pagamentoNaPorta,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
+import { VERSAO_QUE_DEVOLVE_NO_PIX, descricaoDoQueSai, reaisDe, soTiraItem, valorDaDevolucao } from '../pedido-alterado/devolucao-pix';
+import { descontoRestanteCent, temAdicionalPix } from '../pedido-alterado/devolucao-pix-base';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
 import { type ItemDaPerda, VendasService } from '../vendas/vendas.service';
@@ -3714,10 +3716,31 @@ export class DeliveryService {
     // `pagoNaHora` (mig 373): a diferença que o cliente ACABOU de pagar no Pix do adicional (o robô) — entra como mais um
     // pagamento já feito (`valoresDepois`); sem ele, o pedido pago antes que mudaria de valor é recusado. Só por chamada
     // interna; viaja na "pedida" ao servidor da loja como o preço informado.
-    opts: { aplicandoPedida?: boolean; precoInformado?: boolean; depoisQueSaiu?: boolean; chamadoId?: string | null; pagoNaHora?: number | null } = {},
+    // `devolverNoPix` (mig 557, EP-1/EP-4 — `mockups/regem-estorno-parcial-pix.html`): o item sai do pedido PAGO NO PIX e este
+    // valor (em reais: o preço do que sai menos a parte dele no cupom) volta ao cliente. Quem chama informa o valor que MOSTROU (o
+    // atendente na conferência, a equipe no diálogo com a senha do gerente); a gravação refaz a conta com o pedido travado e,
+    // diferente, recusa com 409 — nada sai. `contatoDaDevolucao`: o telefone e a via da conversa (o aviso "caiu"). Só por chamada
+    // interna; viaja na "pedida" ao servidor da loja (que aplica igual) e a fila durável nasce na nuvem.
+    opts: {
+      aplicandoPedida?: boolean;
+      precoInformado?: boolean;
+      depoisQueSaiu?: boolean;
+      chamadoId?: string | null;
+      pagoNaHora?: number | null;
+      devolverNoPix?: number | null;
+      contatoDaDevolucao?: { telefone?: string | null; via?: string | null } | null;
+    } = {},
   ) {
     const tenantId = user.tenantId;
     const pagoNaHora = opts.pagoNaHora != null && Number(opts.pagoNaHora) > 0 ? Math.round(Number(opts.pagoNaHora) * 100) / 100 : null;
+    const devolverCent = opts.devolverNoPix != null && Number(opts.devolverNoPix) > 0 ? Math.round(Number(opts.devolverNoPix) * 100) : null;
+    const contatoDaDevolucao =
+      devolverCent != null && opts.contatoDaDevolucao
+        ? {
+            telefone: String(opts.contatoDaDevolucao.telefone ?? '').replace(/\D/g, '').slice(0, 20) || null,
+            via: opts.contatoDaDevolucao.via === 'cloud' || opts.contatoDaDevolucao.via === 'evolution' ? opts.contatoDaDevolucao.via : null,
+          }
+        : null;
     const podeNoStatus = (s: string) => STATUS_ALTERAVEL.includes(s) || (!!opts.depoisQueSaiu && s === 'despachado');
     const idAlteracao = UUID_ALTERACAO.test(String(dto.idAlteracao ?? '')) ? String(dto.idAlteracao) : randomUUID();
     const ja = await this.alteracaoJaFeita(tenantId, idAlteracao);
@@ -3784,6 +3807,33 @@ export class DeliveryService {
     // A taxa informada da área nova também só vale com `precoInformado` (o robô: a conta do cardápio — o bairro, a
     // distância e o frete grátis — que o cliente conferiu, V74); da tela, sai — a taxa é a do bairro do cadastro.
     const enderecoPedido = dto.endereco ? (opts.precoInformado ? dto.endereco : { ...dto.endereco, taxa: undefined }) : undefined;
+    // Mig 557 (EP-1): a devolução no Pix vale só para TIRAR item do pedido do cardápio pago no Pix online, ainda em produção
+    // ("confirmado" — o pronto vai à equipe), dentro do prazo do Pix. A mesma regra antes (aqui) e na linha presa (na gravação).
+    const recusaDaDevolucao = (p: any): string | null => {
+      if (String(p?.canal ?? '').toLowerCase() !== 'cardapio' || !pagoNoPixOnline(p)) return 'Este pedido não foi pago no Pix online: a devolução é com a equipe.';
+      if (p.status !== 'confirmado') return 'O pedido já está pronto: a devolução é com a equipe.';
+      if (!podeCancelarPagoNoPix(p.criadoEm ?? new Date())) return MENSAGEM_PRAZO_DO_PIX;
+      return null;
+    };
+    if (devolverCent != null) {
+      if (
+        !remover.length ||
+        tipoPedido !== undefined ||
+        dto.endereco ||
+        obsNova !== undefined ||
+        pagamentoPedido ||
+        dto.trocoPara !== undefined ||
+        pagoNaHora != null ||
+        opts.depoisQueSaiu
+      )
+        throw new BadRequestException('A devolução no Pix vale só para tirar item do pedido (sem endereço, tipo, observação, pagamento ou troco).');
+      const recusa = recusaDaDevolucao(ped);
+      if (recusa) throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: recusa });
+      // EP-6: o pedido com um Pix de item novo (mig 373, só nuvem) tem o dinheiro em dois pagamentos — a equipe. Conferido aqui,
+      // antes da pedida ao servidor da loja (ele não tem a tabela); na nuvem, de novo na linha presa.
+      if (!ehServidorLocal() && (await temAdicionalPix(this.db, tenantId, ped.id)))
+        throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido foi pago em dois Pix: a devolução é com a equipe.' });
+    }
 
     // Os campos do endereço que a alteração pede e a taxa da área nova, quando o bairro é do cadastro. O "de antes", a taxa
     // que fica e o troco de antes saem da linha PRESA, dentro da gravação: lidos aqui, uma alteração que começou antes de
@@ -3838,6 +3888,9 @@ export class DeliveryService {
           // filtrados aqui) e o "depois que saiu" (com o caso).
           ...(opts.precoInformado ? { precoInformado: true } : {}),
           ...(pagoNaHora != null ? { pagoNaHora } : {}),
+          // Mig 557: o valor que o cliente conferiu e o contato da conversa — o servidor da loja refaz a conta e aplica igual; a
+          // devolução entra na fila da nuvem quando a aplicada sobe.
+          ...(devolverCent != null ? { devolverNoPix: devolverCent / 100, ...(contatoDaDevolucao ? { contatoDaDevolucao } : {}) } : {}),
           ...marcaDoSaiu,
         },
         {
@@ -3880,8 +3933,39 @@ export class DeliveryService {
       const valorDe = (p: { precoUnitario: number; quantidade: number }) => Math.round(Number(p.precoUnitario) * Number(p.quantidade) * 100) / 100;
       const deltaItens = Math.round((postos.reduce((s, p) => s + valorDe(p), 0) - tirados.reduce((s, t) => s + valorDe(t), 0)) * 100) / 100;
 
+      // Mig 557 (EP-2, V74): a devolução refeita com a linha PRESA — o que sai de verdade (pela venda), a parte no cupom que
+      // ainda não ficou com a loja (as devoluções anteriores) — e comparada centavo a centavo com o que o cliente conferiu.
+      let devolucao: { valorCent: number; descontoCent: number; descricao: string } | null = null;
+      if (devolverCent != null) {
+        const recusa = recusaDaDevolucao(atual);
+        if (recusa) throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: recusa });
+        if (!soTiraItem(tirados, postos))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'A devolução no Pix vale só para tirar item (ou deixar o mesmo item com menos).' });
+        if (!(Number(itensDaVenda.total) > 0))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'Sem itens, o caminho é cancelar o pedido — o Pix volta inteiro.' });
+        // V136: tudo pelo `tx`, em sequência. A tabela do Pix do item novo só existe na nuvem.
+        if (!ehServidorLocal() && (await temAdicionalPix(tx, tenantId, id)))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido foi pago em dois Pix: a devolução é com a equipe.' });
+        const removidoCent = -Math.round(deltaItens * 100);
+        const itensAntesCent = Math.round(Number(itensDaVenda.total) * 100) + removidoCent;
+        const conta = valorDaDevolucao({ itensAntesCent, removidoCent, descontoRestanteCent: await descontoRestanteCent(tx, tenantId, id, atual.descontos) });
+        if (!(conta.valorCent > 0) || conta.valorCent !== devolverCent)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'VALOR_DA_DEVOLUCAO',
+            message: `O valor a devolver mudou (agora ${reaisDe(conta.valorCent)}, não ${reaisDe(devolverCent)}): confira a mudança de novo.`,
+          });
+        devolucao = { ...conta, descricao: descricaoDoQueSai(tirados, postos) };
+      }
+
       // P1b: o Pix da FORMA não é a diferença de valor (que é zero): ele entra pela forma, logo abaixo.
-      const v = valoresDepois(atual, { deltaItens, taxaNova, trocoPara: trocoPedido, pagoNaHora: pixDaForma != null ? null : pagoNaHora });
+      const v = valoresDepois(atual, {
+        deltaItens,
+        taxaNova,
+        trocoPara: trocoPedido,
+        pagoNaHora: pixDaForma != null ? null : pagoNaHora,
+        devolvidoNoPix: devolucao ? devolucao.valorCent / 100 : null,
+      });
       if (!v.ok) throw new ConflictException({ statusCode: 409, code: v.recusa.code, message: v.recusa.message });
       // C14: a forma na porta pela linha PRESA (o que falta pagar agora — outra alteração pode ter mudado o total antes).
       const pg = pagamentoDe(atual);
@@ -3989,6 +4073,8 @@ export class DeliveryService {
             ? { de: (String(atual.observacao ?? '').trim() || null) as string | null, nova: obsNova, para: observacaoDepois(atual.observacao, obsNova) }
             : null,
         pagamento: formaNova ? formaNova.mudanca : null,
+        // Mig 557: "Devolver R$ X no Pix" (o painel, a via e a linha do tempo).
+        ...(devolucao ? { devolucaoPix: { valor: devolucao.valorCent / 100, desconto: devolucao.descontoCent / 100 } } : {}),
       };
       const historico = {
         mudanca,
@@ -4003,6 +4089,11 @@ export class DeliveryService {
           status: row.status,
           // A cozinha recebeu a mudança (algum cartão dela mexeu): o painel mostra se ela já tocou em "Visto".
           cozinha: cozinha.cartoes.length > 0,
+          // Mig 557: o que volta, a parte no cupom (a próxima devolução do pedido rateia só o resto) e o que saiu — a fila da
+          // nuvem nasce daqui quando a alteração foi aplicada pelo servidor da loja.
+          ...(devolucao
+            ? { devolucaoPix: { valor: devolucao.valorCent / 100, desconto: devolucao.descontoCent / 100, descricao: devolucao.descricao } }
+            : {}),
         },
       };
       // A "pedida" pela nuvem vira "aplicada" (a mesma linha); a da equipe daqui nasce aplicada.
@@ -4033,6 +4124,7 @@ export class DeliveryService {
                 ...(pagamentoPedido ? { pagamento: { parcelas: pagamentoPedido } } : {}),
                 trocoPara: dto.trocoPara,
                 ...(pagoNaHora != null ? { pagoNaHora } : {}),
+                ...(devolucao ? { devolverNoPix: devolucao.valorCent / 100, ...(contatoDaDevolucao ? { contatoDaDevolucao } : {}) } : {}),
                 ...marcaDoSaiu,
               },
               ...historico,
@@ -4040,6 +4132,17 @@ export class DeliveryService {
             })
             .returning();
       if (!alteracao) throw new ConflictException({ statusCode: 409, code: 'ALTERACAO_DECIDIDA', message: 'Esta alteração já foi decidida.' });
+      // Mig 557 (EP-4): na NUVEM, a devolução entra na fila durável na MESMA transação do item que sai — ou os dois, ou nenhum. No
+      // servidor da loja (sem a tabela), a rotina da nuvem a enfileira quando esta alteração aplicada subir.
+      if (devolucao && !ehServidorLocal()) {
+        await tx.execute(sql`
+          insert into pedido_devolucao_pix (id, tenant_id, unidade_id, pedido_id, telefone, via, descricao, valor, desconto, provedor)
+          values (${idAlteracao}::uuid, ${tenantId}::uuid, ${atual.unidadeId ?? null}::uuid, ${id}::uuid,
+                  ${contatoDaDevolucao?.telefone ?? atual.clienteTelefone ?? null}, ${contatoDaDevolucao?.via ?? null},
+                  ${devolucao.descricao.slice(0, 300)}, ${(devolucao.valorCent / 100).toFixed(2)}::numeric,
+                  ${(devolucao.descontoCent / 100).toFixed(2)}::numeric, ${String(atual.gatewayProvider)})
+          on conflict (id) do nothing`);
+      }
       return {
         row,
         alteracao,
@@ -4110,6 +4213,8 @@ export class DeliveryService {
       trocoPara?: number | null;
       precoInformado?: boolean;
       pagoNaHora?: number;
+      devolverNoPix?: number;
+      contatoDaDevolucao?: { telefone: string | null; via: string | null };
       depoisQueSaiu?: boolean;
       chamadoId?: string;
     },
@@ -4149,6 +4254,15 @@ export class DeliveryService {
         statusCode: 409,
         code: 'LOJA_COM_SERVIDOR',
         message: 'O servidor desta loja ainda não muda a forma de pagamento pela nuvem: atualize o servidor da loja.',
+      });
+    }
+    // Mig 557: a devolução no Pix pede a versão que a aplica — a mais antiga recusaria o pedido pago com "já pago" (ou, pior,
+    // ignoraria o valor). O robô confere a mesma regra antes da conferência (`quemAplicaAlteracao` com `devolveNoPix`).
+    if (pedido.devolverNoPix && !versaoQueAplica(versao, VERSAO_QUE_DEVOLVE_NO_PIX)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LOJA_COM_SERVIDOR',
+        message: 'O servidor desta loja ainda não devolve no Pix o item tirado pela nuvem: atualize o servidor da loja.',
       });
     }
     const linha = {
@@ -4195,11 +4309,12 @@ export class DeliveryService {
   async quemAplicaAlteracao(
     tenantId: string,
     unidadeId: string | null,
-    o: { trocaOTipo?: boolean } = {},
+    o: { trocaOTipo?: boolean; devolveNoPix?: boolean } = {},
   ): Promise<'nuvem' | 'servidor' | 'servidor_antigo'> {
     if (!(await edgeAtivo(this.db, tenantId, unidadeId))) return 'nuvem';
-    // C9: a troca de tipo pede a versão que a conhece (a MESMA regra do `pedirAoServidorDaLoja`).
-    const minima = o.trocaOTipo ? VERSAO_QUE_TROCA_O_TIPO : VERSAO_QUE_APLICA_ALTERACAO;
+    // C9: a troca de tipo pede a versão que a conhece (a MESMA regra do `pedirAoServidorDaLoja`); a devolução no Pix (mig 557), a
+    // dela.
+    const minima = o.devolveNoPix ? VERSAO_QUE_DEVOLVE_NO_PIX : o.trocaOTipo ? VERSAO_QUE_TROCA_O_TIPO : VERSAO_QUE_APLICA_ALTERACAO;
     return versaoQueAplica(await this.versaoDoServidorDaLoja(tenantId, unidadeId), minima) ? 'servidor' : 'servidor_antigo';
   }
 
@@ -4404,6 +4519,10 @@ export class DeliveryService {
           precoInformado: a.origem === 'robo' || p.precoInformado === true,
           // O Pix do adicional que o cliente pagou (mig 373): só na pedida do robô.
           pagoNaHora: a.origem === 'robo' && Number(p.pagoNaHora) > 0 ? Number(p.pagoNaHora) : null,
+          // Mig 557: o valor da devolução que o cliente (ou a equipe) conferiu — o `alterar` refaz a conta aqui, com o pedido
+          // travado, e recusa se não bater.
+          devolverNoPix: Number(p.devolverNoPix) > 0 ? Number(p.devolverNoPix) : null,
+          contatoDaDevolucao: p.contatoDaDevolucao && typeof p.contatoDaDevolucao === 'object' ? p.contatoDaDevolucao : null,
           depoisQueSaiu: p.depoisQueSaiu === true,
           chamadoId: typeof p.chamadoId === 'string' ? p.chamadoId : null,
         },
