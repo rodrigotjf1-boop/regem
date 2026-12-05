@@ -519,14 +519,14 @@ function Afastar-PastaAnterior([string]$Pasta) {
 }
 
 # O -Limpar depois de os servicos pararem: o banco anterior (pgdata) sai INTEIRO antes de qualquer outra coisa ser apagada.
-# Se nao sair, LANCA - a configuracao (.env.local), o banco e os servicos ficam como estavam e a instalacao para (o trap
+# Se nao sair, LANCA - a configuracao (.env.local), o banco e os servicos ficam no lugar (so parados) e a instalacao para (o trap
 # mostra o motivo). Com o pgdata afastado: a pasta legada backup\, as backup-*, o .env.local e, por fim, a pasta afastada
 # (o que nao der para apagar so ocupa disco - nao atrapalha o banco novo). Devolve a lista desses restos.
 function Remover-BancoEConfiguracaoAnterior([string]$Base, [string]$Root, [string]$EnvAntigo) {
   $pgAntigo = Join-Path $Base 'pgdata'
   try { $pgAfastado = Afastar-PastaAnterior $pgAntigo }
   catch {
-    throw ("a reinstalacao limpa parou: nao consegui afastar o banco anterior ({0}): {1} Nada foi apagado - a configuracao (.env.local), o banco e os servicos ficaram como estavam. Feche o programa que usa essa pasta (ou reinicie o computador) e rode o instalador de novo." -f $pgAntigo, $_.Exception.Message)
+    throw ("a reinstalacao limpa parou: nao consegui afastar o banco anterior ({0}): {1} Nada foi apagado - a configuracao (.env.local), o banco e os servicos continuam no lugar (os servicos so foram parados). Feche o programa que usa essa pasta (ou reinicie o computador) e rode o instalador de novo." -f $pgAntigo, $_.Exception.Message)
   }
   $restos = New-Object System.Collections.Generic.List[string]
   $legado = Join-Path $Base 'backup'
