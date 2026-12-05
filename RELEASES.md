@@ -87,6 +87,11 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Um aviso só no aceite do pedido (05/12; sem migration; ERR-1463; regra do dono).** Na loja da API oficial, o aceite manda UMA
+  mensagem ao cliente: o "em produção" (ou o "agendado") com o código de entrega dentro. O código não sai mais à parte, e o pedido
+  que o atendente registra e a loja aceita na hora é avisado só pelo resumo dele, com o código. Vai no `.zip`: no servidor da loja,
+  a resposta "foi junto do aviso" da nuvem não vira registro de "código de entrega", e o aceite ganha as opções novas. A loja de
+  versão antiga já recebe uma mensagem só, porque quem decide é a nuvem. **Não pede `.exe` nem APK.**
 - **Atendente — a 27ª rodada (05/12; sem migration; instruções .f84; ERR-1460).** A troca da forma de pagamento para a MESMA forma
   ("Cartão" gravado cru → "Cartão (maquininha)") vira "já está assim", sem conferência; na retirada, nenhum texto diz "o entregador
   leva a maquininha"; a alteração do pedido (pela equipe ou pelo atendente) não reenvia mais o aviso de status "Recebemos seu

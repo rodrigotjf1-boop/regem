@@ -5592,7 +5592,9 @@ export class CardapioService {
     },
     // Só para chamadas INTERNAS (o robô do WhatsApp): o número do pedido é o da conversa — o WhatsApp prova. A rota
     // pública nunca passa este parâmetro (mig 357: o cupom pessoal e o "só aniversariantes" dependem disto).
-    interno: { telefoneVerificado?: boolean } = {},
+    // `avisoNoResumo`: o robô manda o resumo do registro com a situação e o código de entrega — o aceite na hora não manda
+    // o "em produção" nem o código pelo WhatsApp (um aviso só no aceite, regra do dono de 05/12/2026; `OpcoesDoAceite`).
+    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean } = {},
   ) {
     const cfg = await this.resolver(token);
     // Idempotência: se este client_ref já virou pedido, devolve o mesmo (200) —
@@ -5926,6 +5928,10 @@ export class CardapioService {
     // falhasse, deixava o desconto sem gastar a cota. Agora o uso é RESERVADO antes do aceite, com o teto conferido na gravação.
     const comCupom = !!(cup.valido && (cup as any).cupomId);
     const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback || comCupom;
+    // O pedido do ATENDENTE (um aviso só no aceite, 05/12/2026): o aceite automático sai daqui (abaixo), com as opções que
+    // calam o aviso de WhatsApp — o resumo do robô é o aviso.
+    const avisoNoResumo = interno.avisoNoResumo === true;
+    const opcoesDoAceite = { avisoNoResumo };
     // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
     const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     // Sinal de 100% (FIN-R2-03): o pedido inteiro é pago no Pix do sinal — a forma do pedido é o Pix, não a escolhida para um
@@ -5980,7 +5986,7 @@ export class CardapioService {
         observacao: textoDaObservacao(dto.observacao) ?? undefined,
         // O cliente já respondeu à pergunta do pedido igual (ou não havia o que perguntar): aqui não se marca.
         repetidoConferido: true,
-        naoAutoAceitar: aceiteDepois,
+        naoAutoAceitar: aceiteDepois || avisoNoResumo,
       },
     );
 
@@ -6046,7 +6052,7 @@ export class CardapioService {
       }
     }
     // Coube na janela e o benefício foi consumido: agora, sim, o aceite automático do Delivery (o que o `ingest` faria na entrada).
-    if (aceiteDepois && ped?.id) ped = await this.delivery.aceitarSeAutomatico(cfg.tenantId, cfg.unidadeId, ped);
+    if ((aceiteDepois || avisoNoResumo) && ped?.id) ped = await this.delivery.aceitarSeAutomatico(cfg.tenantId, cfg.unidadeId, ped, opcoesDoAceite);
 
     // De onde o cliente veio (mig 299) — logo depois do pedido; nunca o derruba.
     if (ped?.id)
@@ -6188,7 +6194,7 @@ export class CardapioService {
     const deferirParaEdge = !ehEdge() && (await this.lojaComEdgeAtivo(cfg.tenantId, (ped as any)?.unidadeId ?? null));
     if (cfg.autoKds !== false && !orcamento && !online && (ped as any)?.status === 'novo' && !deferirParaEdge) {
       try {
-        await this.delivery.aceitar(cfg.tenantId, null, ped.id);
+        await this.delivery.aceitar(cfg.tenantId, null, ped.id, opcoesDoAceite);
       } catch {
         /* mantém o pedido em 'novo' se a produção falhar */
       }

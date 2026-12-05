@@ -181,6 +181,31 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(resumoDoPedido({ ...PED, taxaEntrega: '0' }).texto).toContain('Entrega: *grátis* 🎉');
   });
 
+  // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido do atendente aceito na hora é avisado por este resumo — o código
+  // de entrega vem aqui (o Delivery não manda o "em produção" nem o código à parte). Não aceito, o código vai no aviso do aceite.
+  it('aceito na hora, entrega: o código de entrega no fim do resumo (e o aviso que ele levou); não aceito ou retirada, sem código', () => {
+    const r = resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: '4821' });
+    expect(r.texto.split('\n').slice(-2)).toEqual([
+      '👨‍🍳 *Seu pedido foi aceito e já está em produção!*',
+      '🔑 Código de entrega: *4821*. Informe ao entregador quando ele chegar.',
+    ]);
+    expect(r.aviso).toBe('confirmado');
+    const novo = resumoDoPedido({ ...PED, status: 'novo', codigoEntrega: '4821' });
+    expect(novo.texto).not.toContain('4821');
+    expect(novo.aviso).toBeNull();
+    expect(resumoDoPedido({ ...PED, tipo: 'retirada', status: 'confirmado', codigoEntrega: '4821' }).texto).not.toContain('Código de entrega');
+    // A loja que desligou o código (mig 348): o pedido nasce sem ele.
+    expect(resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: null }).texto).not.toContain('Código de entrega');
+    // O agendado aceito: o aviso é o "agendado", com o código.
+    const agora = new Date('2026-12-03T08:57:00Z');
+    const ag = resumoDoPedido(
+      { ...PED, status: 'confirmado', codigoEntrega: '4821', retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') },
+      { tempoMin: 40, agora },
+    );
+    expect(ag.aviso).toBe('agendado');
+    expect(ag.texto).toContain('🔑 Código de entrega: *4821*.');
+  });
+
   it('F5: a observação GERAL do pedido sai num bloco próprio (a gravada; senão a do carrinho)', () => {
     const r = resumoDoPedido(PED, { observacao: 'interfone ruim, ligar ao chegar' });
     expect(r.texto).toContain('📝 *Observação do pedido*\ninterfone ruim, ligar ao chegar');
