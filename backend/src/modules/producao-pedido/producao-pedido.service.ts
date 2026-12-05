@@ -1108,28 +1108,50 @@ export class ProducaoPedidoService {
       .orderBy(desc(pedidoExterno.criadoEm), desc(pedidoExterno.id))
       .limit(1);
     const doCanalPorItem = pedCanal && !ehDoTotem(pedCanal.canal) ? adicionaisDoCanalPorItem(cis, pedCanal.itens) : [];
-    const daProducao: ItemProducao[] = [];
-    const resto: ItemForaDaProducao[] = [];
-    for (const [i, ci] of cis.entries()) {
-      const [p] = ci.produtoId
+    // Os produtos e as escolhas gravadas de TODOS os itens numa consulta cada (DES-R1-28, auditoria de desempenho, rodada 2):
+    // eram duas por item — 24 itens com 32 adicionais faziam 53 idas ao banco; agora são 7. A mesma régua de antes: o produto
+    // pelo id e pela empresa (o excluído também: a leitura por item não olhava `deleted_at`); as escolhas só dos itens que vão
+    // para a cozinha, cada uma no seu item na ordem em que o banco a devolve (a mesma de antes: a leitura por item não tinha
+    // `order by`, e o único índice que serve ao filtro é o do item, `idx_cic_item` — por ele, por bitmap ou varrendo a tabela,
+    // as escolhas de um item saem na ordem física, como no DES-R1-07); e os itens na ordem gravada, com o mesmo `i`.
+    const idsDosProdutos = [...new Set(cis.map((ci) => ci.produtoId).filter((id): id is string => !!id))];
+    const produtoPorId = new Map(
+      (idsDosProdutos.length
         ? await this.db
             .select()
             .from(produto)
-            .where(and(eq(produto.id, ci.produtoId), eq(produto.tenantId, tenantId)))
-        : [];
-      // O item do canal sem cadastro (sem produto) vai à cozinha como na venda da nuvem (`produtoDoCanalSemCadastro`).
-      if (p && !p.vaiParaProducao) {
-        resto.push({ quantidade: Number(ci.quantidade), descricao: ci.descricao });
-        continue;
-      }
-      const comps = await this.db
+            .where(and(inArray(produto.id, idsDosProdutos), eq(produto.tenantId, tenantId)))
+        : []
+      ).map((p) => [p.id, p] as const),
+    );
+    const produtoDoItem = (ci: (typeof cis)[number]) => (ci.produtoId ? produtoPorId.get(ci.produtoId) : undefined);
+    // Fora da cozinha = tem produto e ele não vai para a produção; o item sem cadastro vai (a mesma regra do laço abaixo).
+    const foraDaCozinha = (p: ReturnType<typeof produtoDoItem>) => !!p && !p.vaiParaProducao;
+    const escolhasDoItem = new Map<string, { opcaoId: string | null; tipo: string; nome: string }[]>(
+      cis.filter((ci) => !foraDaCozinha(produtoDoItem(ci))).map((ci) => [ci.id, []]),
+    );
+    if (escolhasDoItem.size) {
+      const gravadas = await this.db
         .select({
+          comandaItemId: comandaItemComplemento.comandaItemId,
           opcaoId: comandaItemComplemento.opcaoId,
           tipo: comandaItemComplemento.tipo,
           nome: comandaItemComplemento.nome,
         })
         .from(comandaItemComplemento)
-        .where(eq(comandaItemComplemento.comandaItemId, ci.id));
+        .where(inArray(comandaItemComplemento.comandaItemId, [...escolhasDoItem.keys()]));
+      for (const s of gravadas) escolhasDoItem.get(s.comandaItemId)?.push({ opcaoId: s.opcaoId, tipo: s.tipo, nome: s.nome });
+    }
+    const daProducao: ItemProducao[] = [];
+    const resto: ItemForaDaProducao[] = [];
+    for (const [i, ci] of cis.entries()) {
+      const p = produtoDoItem(ci);
+      // O item do canal sem cadastro (sem produto) vai à cozinha como na venda da nuvem (`produtoDoCanalSemCadastro`).
+      if (foraDaCozinha(p)) {
+        resto.push({ quantidade: Number(ci.quantidade), descricao: ci.descricao });
+        continue;
+      }
+      const comps = escolhasDoItem.get(ci.id) ?? [];
       let compTexto = textoDasEscolhas(comps, ci.descricao);
       let escolhas: { tipo: string | null; nome: string }[] = comps.map((s) => ({ tipo: s.tipo, nome: s.nome }));
       const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
