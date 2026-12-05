@@ -420,7 +420,12 @@ function Reautorizar-Edge {
   #    arquivos: o move sai daqui sem pedir o codigo de novo (ERR-124). Sem codigo conferido
   #    (nuvem ou assistente antigos, janela de 2 h vencida), a nuvem responde 400 e o codigo
   #    e pedido aqui, como antes.
+  # A loja deste servidor (3a linha do arquivo de credenciais, -UnidadeId ou a escolhida acima) vai nos tres pedidos: numa
+  # empresa com servidor em 2+ lojas a nuvem precisa dela para saber QUAL servidor mover (sem ela, 400). So quando ha.
+  $loja = ''
+  if ($Payload.unidadeId) { $loja = ([string]$Payload.unidadeId).Trim() }
   $semCodigo = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint }
+  if ($loja) { $semCodigo.unidadeId = $loja }
   $resp = $null
   try {
     $resp = Invoke-RestMethod -Method Post -Uri ("{0}/provisionamento/reautorizar/confirmar" -f $api) `
@@ -447,6 +452,7 @@ function Reautorizar-Edge {
     if ($pedir) {
       $pedidos++
       $solBody = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint; metodo = $metodo }
+      if ($loja) { $solBody.unidadeId = $loja }
       try {
         $sol = Invoke-RestMethod -Method Post -Uri ("{0}/provisionamento/reautorizar/solicitar" -f $api) `
           -ContentType "application/json" -Body ($solBody | ConvertTo-Json -Compress) -TimeoutSec 40
@@ -464,6 +470,7 @@ function Reautorizar-Edge {
     }
     $codigo = (Read-Host "Digite o codigo de 6 digitos").Trim()
     $confBody = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint; codigo = $codigo }
+    if ($loja) { $confBody.unidadeId = $loja }
     $resp = $null
     $r = $null
     try {

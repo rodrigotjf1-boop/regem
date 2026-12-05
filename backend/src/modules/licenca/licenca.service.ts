@@ -39,6 +39,14 @@ import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/t
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
+import {
+  gravarTravaDaEmpresa,
+  lojaDoFiltro,
+  MAQUINA_DA_ATIVACAO,
+  servidoresDaEmpresa,
+  servidorParaATela,
+  servidorParaOVencimento,
+} from './ativacoes-da-empresa';
 import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -148,62 +156,85 @@ export class LicencaService {
   // ===== F3b — controle da trava de instalação (console de distribuição) =====
   // Liga/desliga a trava (reauth_ativo) e escolhe o 2º fator (e-mail/TOTP). TOTP só é
   // aceito como método se já houver segredo enrolado — senão a loja se trancaria fora.
-  async reauthConfig(ativacaoId: string, dto: { ativo?: boolean; metodo?: string }) {
-    const metodo = dto.metodo === 'totp' ? 'totp' : 'email';
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (metodo === 'totp' && !a.totp) {
-      throw new BadRequestException('Configure o app autenticador (QR) antes de escolher esse método.');
-    }
-    const [row] = await this.db
-      .update(ativacao)
-      .set({ reauthAtivo: !!dto.ativo, reauthMetodo: metodo, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId))
-      .returning({ reauthAtivo: ativacao.reauthAtivo, reauthMetodo: ativacao.reauthMetodo });
-    this.logger.warn(`Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — ativação ${ativacaoId}.`);
-    return { ok: true, ...row };
+  // A trava é da EMPRESA (lateral da frente C, 2ª parte): pela frota (`ativacao/:id/reauth`) vale o MESMO que pelo console
+  // (`distribuicao/licencas/:tenantId/trava`) — todas as ativações da empresa da ativação pedida (`gravarTravaDaEmpresa`).
+  // Antes gravava só a ativação do id: com um servidor por loja, cada caminho deixava as lojas com travas diferentes.
+  async reauthConfig(ativacaoId: string, dto: { ativo?: unknown; metodo?: unknown }) {
+    const tenantId = await this.empresaDaAtivacao(ativacaoId);
+    const row = await gravarTravaDaEmpresa(this.db, tenantId, dto ?? {});
+    this.logger.warn(
+      `Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — empresa ${tenantId}, ` +
+        `${row.ativacoes} ativação(ões), pedida pela ativação ${ativacaoId}.`,
+    );
+    return { ok: true, reauthAtivo: row.reauthAtivo, reauthMetodo: row.reauthMetodo };
   }
 
-  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
-  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
-  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
-  async reauthTotpIniciar(ativacaoId: string) {
+  // A empresa da ativação do id (as rotas da frota recebem o id de uma linha; o efeito é da empresa).
+  private async empresaDaAtivacao(ativacaoId: string): Promise<string> {
     const [a] = await this.db
       .select({ tenantId: ativacao.tenantId })
       .from(ativacao)
       .where(eq(ativacao.id, ativacaoId))
       .limit(1);
     if (!a?.tenantId) throw new NotFoundException('Ativação não encontrada.');
+    return a.tenantId;
+  }
+
+  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
+  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
+  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
+  // O app autenticador é da EMPRESA, como a trava: vai para a empresa da ativação pedida (`totpIniciarDaEmpresa`).
+  async reauthTotpIniciar(ativacaoId: string) {
+    return this.totpIniciarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), 'Ativação não encontrada.');
+  }
+
+  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava) — na empresa da ativação pedida.
+  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
+    return this.totpConfirmarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), codigo, 'Ativação não encontrada.');
+  }
+
+  // Lateral da frente C, 2ª parte: o segredo ia só para UMA ativação (a do id, ou "a mais recente" da empresa no
+  // self-service). Com um servidor por loja, o "mover" das outras lojas oferecia só o e-mail, ou conferia um segredo velho.
+  // Agora o segredo vai para TODAS as ativações da empresa numa instrução só, sob a trava da empresa — a mesma da instalação,
+  // que cria a ativação nova copiando o app autenticador (V24): ou a nova já nasce com o segredo novo, ou este o grava nela.
+  private async totpIniciarDaEmpresa(tenantId: string, semAtivacao: string) {
     const secret = gerarSegredoBase32();
-    await this.db
-      .update(ativacao)
-      .set({ reauthTotpSecret: secret, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    const conta = `loja-${String(a.tenantId).slice(0, 8)}`;
+    const gravadas: number = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        update ativacao set reauth_totp_secret = ${secret}, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid
+        returning id`);
+      return (r.rows ?? r).length;
+    });
+    if (!gravadas) throw new NotFoundException(semAtivacao);
+    const conta = `loja-${String(tenantId).slice(0, 8)}`;
     return { otpauthUri: otpauthUri(secret, conta, 'Regem Edge'), secret };
   }
 
-  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava).
-  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (!a.totp) throw new BadRequestException('Gere o QR primeiro.');
-    if (!verificarTotp(a.totp, codigo)) {
-      throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
-    }
-    await this.db
-      .update(ativacao)
-      .set({ reauthMetodo: 'totp', reauthAtivo: true, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    return { ok: true };
+  // Confere o código contra o segredo da empresa e liga o método em TODAS as ativações, todas com o segredo conferido. Ativações
+  // gravadas antes desta correção podem ter segredos diferentes (ou nenhum): vale o que o código confere.
+  private async totpConfirmarDaEmpresa(tenantId: string, codigo: string, semAtivacao: string) {
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce(array_agg(distinct reauth_totp_secret) filter (where reauth_totp_secret is not null), '{}') as segredos
+          from ativacao where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0] ?? { n: 0, segredos: [] };
+      if (!Number(l.n)) throw new NotFoundException(semAtivacao);
+      const segredos: string[] = Array.isArray(l.segredos) ? l.segredos : [];
+      if (!segredos.length) throw new BadRequestException('Gere o QR primeiro.');
+      const conferido = segredos.find((s) => verificarTotp(s, codigo));
+      if (!conferido) {
+        throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
+      }
+      await tx.execute(sql`
+        update ativacao
+           set reauth_totp_secret = ${conferido}, reauth_metodo = 'totp', reauth_ativo = true, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid`);
+      return { ok: true };
+    });
   }
 
   // Trilha dos pedidos de move desta loja (auditoria no console).
@@ -235,36 +266,20 @@ export class LicencaService {
   // resolve a ativação pelo tenantId, e só então reusa os métodos de reauth. O
   // presidente NÃO liga/desliga a trava (isso é da distribuição) — só enrola o TOTP.
 
-  // Resolve a ativação (edge) da própria loja. Uma por tenant no caso comum; com
-  // várias (rede multi-edge), pega a mais recente. Lança se a loja nunca instalou.
-  private async ativacaoDoTenant(tenantId: string): Promise<string> {
-    const [a] = await this.db
-      .select({ id: ativacao.id })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .orderBy(desc(ativacao.criadoEm))
-      .limit(1);
-    if (!a?.id) {
-      throw new NotFoundException('Sua loja ainda não tem servidor local instalado.');
-    }
-    return a.id;
-  }
-
   // Status do próprio edge para a tela "Servidor local" da loja.
   /**
    * Para o Mister ("o que vence ou está desatualizado"): até quando vale a licença do servidor da loja — a MESMA regra
    * da renovação (`validadeDoServidor`, ERR-466), sobre a mesma ativação que ela confere — e a versão que ESTA loja já
    * poderia ter: a mesma resposta que o servidor recebe na batida (`EdgeService.atualizacao`, com o piloto e o
    * percentual do release). Sem servidor instalado: `instalado: false`.
+   * Lateral da frente C, 2ª parte: com um servidor por loja, a validade e a versão são as DO SERVIDOR (a ativação da máquina
+   * dele e o `edge_status` dele) — antes, a ativação mais recente da empresa com a versão de quem bateu por último (podia ser
+   * de outra loja). Com a loja: o servidor dela; sem a loja (o Mister de hoje chama sem ela): o pior — a licença que vence
+   * primeiro e, no empate, a versão mais velha (`servidorParaOVencimento`).
    */
-  async vencimentoDoServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.validade_ate as "ativacaoAte", e.trial_ate as "contaAte", (a.device_fingerprint is not null) as instalado,
-             (select es.versao from edge_status es where es.tenant_id = a.tenant_id order by es.recebido_em desc limit 1) as versao
-        from ativacao a join empresa e on e.id = a.tenant_id
-       where a.tenant_id = ${tenantId} and a.status = 'ativado'
-       order by a.criado_em desc limit 1`);
-    const l = (r.rows ?? r)[0];
+  async vencimentoDoServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const l = servidorParaOVencimento(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja, soAtivadas: true }), !!loja);
     if (!l?.instalado) return { instalado: false as const };
     const versao = l.versao ? String(l.versao) : null;
     const oferta = versao ? await this.edge.atualizacao(versao, tenantId) : null;
@@ -278,31 +293,22 @@ export class LicencaService {
     };
   }
 
-  async minhaLojaServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.id as "ativacaoId", a.status,
-             a.reauth_ativo as "travaAtiva", a.reauth_metodo as "metodo",
-             (a.reauth_totp_secret is not null) as "temTotp",
-             (a.device_fingerprint is not null) as "instalado",
-             h.versao, h.ultimo_sync as "ultimoSync",
-             h.disco_livre_mb as "discoLivreMb", h.saude,
-             h.recebido_em as "recebidoEm", h.unidade_id as "unidadeId",
-             (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online"
-      from ativacao a
-      -- Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
-      -- a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
-      left join lateral (
-        select * from edge_status es where es.tenant_id = a.tenant_id
-        order by es.recebido_em desc limit 1
-      ) h on true
-      where a.tenant_id = ${tenantId}
-      order by a.criado_em desc limit 1`);
-    const row = (r.rows ?? r)[0];
+  // Lateral da frente C, 2ª parte: a tela mostrava a trava da ativação mais recente com a saúde do último servidor que bateu
+  // (podia ser de outra loja). Agora é o servidor DA LOJA EM USO (o `servidor_local` dela → a ativação da máquina dele → o
+  // `edge_status` dele — `servidoresDaEmpresa`). Sem a loja (o presidente na rede, a loja única, o Mister): a tela tem uma
+  // linha só e não há protótipo de "uma linha por loja" — vale o servidor que mais pede atenção, pela regra da saúde
+  // (`saude-do-servidor.ts`; `servidorParaATela`). A trava e o app autenticador são da empresa: iguais em todas as linhas.
+  // Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
+  // a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
+  async minhaLojaServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const row = servidorParaATela(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja }), !!loja);
     if (!row) return { instalado: false };
-    const { saude, recebidoEm, unidadeId, ...base } = row;
+    // A validade da ativação e a da conta servem à escolha do Mister; a tela não as recebe.
+    const { saude, recebidoEm, unidadeId: lojaDoServidor, ativacaoAte: _ativacaoAte, contaAte: _contaAte, ...base } = row as any;
     // EDGE-R1-73: a data da cópia e da medição se mostram no fuso da LOJA do servidor (a mesma régua do dia do estoque: a loja
     // dele, ou a única loja da empresa), nunca no do navegador; sem isso, o fuso da operação.
-    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, unidadeId ?? null).catch(() => null);
+    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, lojaDoServidor ?? null).catch(() => null);
     return {
       ...base,
       instalado: !!row.instalado,
@@ -320,14 +326,14 @@ export class LicencaService {
     return saudeDoLojista(saude, discoLivreMb, opcoes);
   }
 
-  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar.
+  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar. O app é da empresa: todas as ativações dela.
   async minhaReauthTotpIniciar(tenantId: string) {
-    return this.reauthTotpIniciar(await this.ativacaoDoTenant(tenantId));
+    return this.totpIniciarDaEmpresa(tenantId, 'Sua loja ainda não tem servidor local instalado.');
   }
 
-  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja.
+  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja (todas as ativações da empresa).
   async minhaReauthTotpConfirmar(tenantId: string, codigo: string) {
-    return this.reauthTotpConfirmar(await this.ativacaoDoTenant(tenantId), codigo);
+    return this.totpConfirmarDaEmpresa(tenantId, codigo, 'Sua loja ainda não tem servidor local instalado.');
   }
 
   // Painel de frota: ativações + último heartbeat.
@@ -335,6 +341,8 @@ export class LicencaService {
     // 1 query SET-BASED (LATERAL) — antes era N+1 (500 ativações × 2 queries: heartbeat +
     // último login), violando "1 request + query set-based". Traz também a saúde dos
     // serviços (F1) + a unidade, pra o /frota do lojista mostrar QUAL serviço caiu.
+    // Lateral da frente C, 2ª parte: o status de cada linha é o DA MÁQUINA dela (`MAQUINA_DA_ATIVACAO`) e a loja é a do
+    // servidor dela — antes era o último status da empresa, e as linhas das várias lojas mostravam o mesmo servidor.
     const r: any = await this.db.execute(sql`
       select a.id, a.tenant_id as "tenantId", a.ramo, a.plano, a.modulos, a.status,
              a.trial, a.validade_ate as "validadeAte",
@@ -342,15 +350,12 @@ export class LicencaService {
              (a.reauth_totp_secret is not null) as "reauthTemTotp",
              (a.device_fingerprint is not null) as "vinculado",
              h.versao, h.ultimo_sync as "ultimoSync", h.recebido_em as "heartbeatEm",
-             h.saude, h.unidade_id as "unidadeId", h.estado as "edgeEstado",
+             h.saude, coalesce(m.unidade_id, h.unidade_id) as "unidadeId", h.estado as "edgeEstado",
              (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online",
              (select max(al.created_at) from audit_log al
                 where al.tenant_id = a.tenant_id and al.acao = 'login') as "ultimoLogin"
       from ativacao a
-      left join lateral (
-        select * from edge_status es
-        where es.tenant_id = a.tenant_id order by es.recebido_em desc limit 1
-      ) h on true
+      ${MAQUINA_DA_ATIVACAO}
       order by a.criado_em desc
       limit 500`);
     return r.rows ?? r;

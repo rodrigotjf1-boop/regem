@@ -231,3 +231,100 @@ descreverPs('instalador: código da trava e envio antes da reinstalação (execu
     expect(resultado.descarga.prazo).toMatch(/tempo esgotado/);
   });
 });
+
+// ---------------------------------------------------------------- a loja nos pedidos do "mover" (lateral da frente C)
+//
+// Uma empresa com servidor em 2+ lojas: a nuvem só sabe QUAL servidor mover pela loja do pedido (sem ela, 400 "Use o
+// instalador mais recente"). O assistente (`.iss`) já manda; o `Reautorizar-Edge` do instalar-tudo.ps1 mandava só e-mail,
+// senha, máquina, método e código — a loja (3ª linha do arquivo de credenciais) ficava de fora nos três pedidos. No padrão da
+// `scripts-do-edge-pu1.spec.ts` (frente D): a função de verdade pelo AST, no PowerShell 5.1, contra uma nuvem falsa.
+const temPs51 =
+  process.platform === 'win32' &&
+  spawnSync('powershell.exe', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' }).stdout?.trim() === '5';
+const noPs51 = temPs51 ? it : it.skip;
+
+describe('Reautorizar-Edge: a loja vai nos três pedidos do "mover" (lateral da frente C)', () => {
+  it('as linhas da função são só ASCII (o 5.1 lê o trecho sem acento seguro)', () => {
+    const fonte = readFileSync(INSTALADOR, 'utf8');
+    const ini = fonte.indexOf('function Reautorizar-Edge {');
+    const fim = fonte.indexOf('\n}', ini);
+    expect(ini).toBeGreaterThan(-1);
+    expect([...fonte.slice(ini, fim)].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
+  });
+
+  noPs51('com a loja: solicitar, confirmar sem código e com código levam o unidadeId; sem a loja, o corpo de sempre', async () => {
+    const corpos: { cenario: string; rota: string; corpo: any }[] = [];
+    const srv: Server = createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        const [, cenario, ...resto] = (req.url ?? '').split('/');
+        const rota = '/' + resto.join('/');
+        const corpo = b ? JSON.parse(b) : {};
+        corpos.push({ cenario, rota, corpo });
+        const responder = (status: number, json: any) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(json));
+        };
+        if (rota === '/provisionamento/reautorizar/solicitar') return responder(201, { metodo: 'email', destino: 'do***@teste.regem' });
+        if (rota === '/provisionamento/reautorizar/confirmar') {
+          if (!corpo.codigo) return responder(400, NENHUM);
+          return responder(201, { syncToken: `tok-${cenario}`, unidadeId: corpo.unidadeId ?? 'u-da-nuvem' });
+        }
+        return responder(404, { message: 'rota desconhecida' });
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    const dir = mkdtempSync(join(tmpdir(), 'regem-reaut-loja-'));
+    try {
+      const script = join(dir, 'roteiro.ps1');
+      writeFileSync(
+        script,
+        [
+          'param([string]$Instalador, [string]$Cloud, [string]$Saida)',
+          "$ErrorActionPreference = 'Stop'",
+          '$t = $null; $e = $null',
+          '$ast = [System.Management.Automation.Language.Parser]::ParseFile($Instalador, [ref]$t, [ref]$e)',
+          "if ($e.Count) { throw ('instalador com erro de sintaxe: ' + $e[0].Message) }",
+          "foreach ($nome in @('Resposta-DaNuvem', 'Reautorizar-Edge')) {",
+          '  $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $nome }, $true)',
+          "  if (-not $f) { throw ($nome + ' nao encontrada') }",
+          '  . ([ScriptBlock]::Create($f.Extent.Text))',
+          '}',
+          'function Diga($m) { }',
+          "function Read-Host($p) { return '123456' }",
+          "$info = [pscustomobject]@{ reauthRequired = $true; metodos = @('email'); metodoPreferido = 'email' }",
+          '$res = [ordered]@{}',
+          // Com a loja: o payload do instalador como ele o monta (a 3ª linha do arquivo vira $payload.unidadeId).
+          "$comLoja = @{ email = 'dono@teste.regem'; senha = 'x'; fingerprint = 'fp-nova'; unidadeId = 'u-loja-2' }",
+          "$res.comLoja = (Reautorizar-Edge -CloudApi ('{0}/com' -f $Cloud) -Payload $comLoja -Info $info).unidadeId",
+          "$semLoja = @{ email = 'dono@teste.regem'; senha = 'x'; fingerprint = 'fp-nova' }",
+          "$res.semLoja = (Reautorizar-Edge -CloudApi ('{0}/sem' -f $Cloud) -Payload $semLoja -Info $info).unidadeId",
+          '[IO.File]::WriteAllText($Saida, ($res | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))',
+        ].join('\r\n'),
+        'ascii',
+      );
+      const saida = join(dir, 'saida.json');
+      const r = await rodarPs(script, ['-Instalador', INSTALADOR, '-Cloud', `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, '-Saida', saida]);
+      if (r.codigo !== 0) throw new Error(`PowerShell saiu com ${r.codigo}: ${r.stderr}`);
+      expect(JSON.parse(readFileSync(saida, 'utf8'))).toEqual({ comLoja: 'u-loja-2', semLoja: 'u-da-nuvem' });
+
+      const doCenario = (c: string) => corpos.filter((x) => x.cenario === c).map((x) => [x.rota.split('/').pop(), x.corpo]);
+      expect(doCenario('com')).toEqual([
+        ['confirmar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova', unidadeId: 'u-loja-2' }],
+        ['solicitar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova', metodo: 'email', unidadeId: 'u-loja-2' }],
+        ['confirmar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova', codigo: '123456', unidadeId: 'u-loja-2' }],
+      ]);
+      // Sem a loja (empresa de uma loja, assistente antigo): o corpo de sempre, sem o campo.
+      expect(doCenario('sem')).toEqual([
+        ['confirmar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova' }],
+        ['solicitar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova', metodo: 'email' }],
+        ['confirmar', { email: 'dono@teste.regem', senha: 'x', fingerprint: 'fp-nova', codigo: '123456' }],
+      ]);
+    } finally {
+      srv.closeAllConnections?.();
+      await new Promise((ok) => srv.close(ok));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
