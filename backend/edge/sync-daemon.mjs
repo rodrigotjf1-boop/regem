@@ -93,7 +93,7 @@ import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
 } from './sync-pedidos-rapido.mjs';
-import { SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
+import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -2534,10 +2534,9 @@ async function coletarSaude() {
     saude.impressoraConfigurada = (r.rows?.[0]?.n ?? 0) > 0;
   } catch { /* */ }
   try {
-    // Fila de impressão (P4): erros terminais + pendentes acumulados — observabilidade no console.
-    const r = await pool.query(
-      "select count(*) filter (where status='erro')::int erros, count(*) filter (where status in ('pendente','enviando'))::int pend from impressao_job",
-    );
+    // Fila de impressão (P4): erros terminais + pendentes acumulados — observabilidade no console. Só as situações que entram
+    // nos contadores (DES-R1-20, auditoria de desempenho, rodada 1): o histórico de impressos fica de fora (`sync-consultas.mjs`).
+    const r = await pool.query(SQL_CONTAGEM_DA_IMPRESSAO);
     saude.impressaoErros = r.rows?.[0]?.erros ?? 0;
     saude.impressaoPendentes = r.rows?.[0]?.pend ?? 0;
   } catch { /* */ }
