@@ -250,25 +250,35 @@ export class RelatoriosService {
   async produtos(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
+    // As comandas do relatório saem UMA vez (empresa, loja, fechada, período) e a soma dos descontos e os itens partem
+    // delas: antes a soma abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar
+    // só os das comandas do período — um relatório de uma hora lia milhares de pedidos (DES-R1-24). O resultado é o mesmo:
+    // a junção dos itens só usava as somas das comandas do período. `materialized`: a comanda não tem índice pelo
+    // fechamento, então é lida uma vez só para os dois lados; `pe.comanda_id is not null` fica escrito para o índice parcial.
     const rows = await this.rows(sql`
-      with pedido_desc as (
+      with periodo as materialized (
+        select c.id
+          from comanda c
+         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', ini, f)}
+      ),
+      pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
-          from pedido_externo pe
+          from periodo p
+          join pedido_externo pe on pe.comanda_id = p.id
          where pe.tenant_id = ${tenantId} and pe.comanda_id is not null and ${pedidoVale('pe')}
          group by pe.comanda_id
       ),
       linhas as (
         select ci.descricao, ci.produto_id, ci.quantidade,
                ci.quantidade * ci.preco_unitario as bruto,
-               sum(ci.quantidade * ci.preco_unitario) over (partition by c.id) as bruto_comanda,
+               sum(ci.quantidade * ci.preco_unitario) over (partition by p.id) as bruto_comanda,
                -- o desconto nunca pode passar do que foi vendido naquela comanda
                least(coalesce(pd.desc_loja, 0),
-                     sum(ci.quantidade * ci.preco_unitario) over (partition by c.id)) as desc_comanda
-          from comanda_item ci
-          join comanda c on c.id = ci.comanda_id
-          left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+                     sum(ci.quantidade * ci.preco_unitario) over (partition by p.id)) as desc_comanda
+          from periodo p
+          join comanda_item ci on ci.comanda_id = p.id
+          left join pedido_desc pd on pd.comanda_id = p.id
       )
       -- Uma linha por PRODUTO (PDV-G-02 da revisão de 25/11/2026): agrupar pela descrição juntava produtos diferentes com o
       -- mesmo nome histórico e aplicava a todos o custo de um só (max do id). A linha sem produto fica pela descrição.
