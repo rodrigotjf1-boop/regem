@@ -6,11 +6,13 @@
 //    ordenações e as comparações (`Array.prototype.sort` instrumentado) e compara o resumo inteiro com a forma antiga.
 //  · DES-R1-33 — as seções da vitrine do cardápio digital numa passagem pelos produtos (`lib/secoes-do-cardapio.ts`): roda o
 //    `useMemo` de verdade de `use-cardapio.ts` e conta as leituras do `categoriaId` com um Proxy.
+//  · DES-R1-39 — Delivery › Configurações carrega o painel de Atendimento sob demanda (`next/dynamic`): sem build, confere a
+//    árvore do fonte (nenhum import estático) e roda o carregador e o "Carregando…" de verdade.
 // Cada parte tem (a) a CONTAGEM que o código antigo faz a mais — e que reprova com o arquivo antigo no lugar — e (b) a
 // EQUIVALÊNCIA (a mesma entrada, a mesma saída). Nenhum teste mede tempo. Transpila com o TypeScript do projeto e roda asserts
 // do Node. Uso: npm run check:desempenho-telas
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -536,6 +538,103 @@ try {
       secoes += agora.length;
     }
     assert.ok(secoes > 4000, `os cardápios sorteados têm seções (${secoes})`);
+  });
+
+  // ═══ DES-R1-39 — o painel de Atendimento só baixa quando a aba abre ═════════════════════════════════════════════════════
+  // Sem build (o build e a medida do pacote ficam na integração): a árvore do TypeScript do fonte de `config-panel.tsx` e o
+  // carregador e o "Carregando…" rodados de verdade, com o `import()` e o React falsos.
+
+  const PAINEL = 'components/delivery/config-panel.tsx';
+  const MODULO_DO_ATENDIMENTO = '@/components/atendimento/ajustes-do-atendimento';
+  /** A árvore do arquivo; reprova se o TypeScript achar erro de sintaxe. */
+  function arvore(arquivo) {
+    const fonte = lerFonte(arquivo);
+    const diag = ts.transpileModule(fonte, { reportDiagnostics: true, fileName: arquivo, compilerOptions: { jsx: ts.JsxEmit.Preserve } }).diagnostics ?? [];
+    assert.equal(diag.length, 0, `${arquivo}: erro de sintaxe — ${diag.map((d) => ts.flattenDiagnosticMessageText(d.messageText, ' ')).join(' | ')}`);
+    return ts.createSourceFile(arquivo, fonte, ts.ScriptTarget.Latest, true, arquivo.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  }
+  /** Os módulos que o arquivo importa de forma ESTÁTICA (o que entra no pacote dele). */
+  const importsEstaticos = (sf) => sf.statements.filter((s) => ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly).map((s) => s.moduleSpecifier.text);
+  /** Um trecho do fonte (expressão) transpilado — JSX vira `React.createElement` — e rodado no escopo dado. */
+  function rodarTrecho(texto, escopo) {
+    const js = ts.transpileModule(`const __fn = ${texto};`, { fileName: 'trecho.tsx', compilerOptions: { ...OPCOES.compilerOptions, jsx: ts.JsxEmit.React } }).outputText;
+    return new Function(...Object.keys(escopo), `${js}\nreturn __fn;`)(...Object.values(escopo));
+  }
+  const ReactFalso = { createElement: (type, props, ...filhos) => ({ type, props: props ?? {}, filhos: filhos.flat() }) };
+  const textoDe = (el) => (el == null || typeof el === 'boolean' ? '' : typeof el !== 'object' ? String(el) : el.filhos.map(textoDe).join(''));
+  /** A chamada `dynamic(...)` que declara `AjustesDoAtendimento` no painel (ou null). */
+  function declaracaoSobDemanda(sf) {
+    let achada = null;
+    const visitar = (no) => {
+      if (ts.isVariableDeclaration(no) && ts.isIdentifier(no.name) && no.name.text === 'AjustesDoAtendimento' && no.initializer && ts.isCallExpression(no.initializer)) {
+        const c = no.initializer;
+        if (ts.isIdentifier(c.expression) && c.expression.text === 'dynamic') achada = c;
+      }
+      ts.forEachChild(no, visitar);
+    };
+    visitar(sf);
+    return achada;
+  }
+
+  await caso('DES-R1-39: Delivery › Configurações não traz mais o painel de Atendimento no pacote da página (import estático)', () => {
+    const sf = arvore(PAINEL);
+    assert.ok(!importsEstaticos(sf).includes(MODULO_DO_ATENDIMENTO), `${PAINEL} importa o painel de Atendimento de forma estática`);
+    // nem a página nem os componentes que o painel importa o puxam de volta (o pedaço voltaria ao pacote da rota)
+    const vizinhos = ['app/delivery/configuracoes/page.tsx'];
+    for (const esp of importsEstaticos(sf).filter((m) => m.startsWith('@/'))) {
+      const base = esp.slice(2);
+      const achado = ['.tsx', '.ts', '/index.tsx', '/index.ts'].map((ext) => base + ext).find((a) => existsSync(join(src, ...a.split('/'))));
+      if (achado) vizinhos.push(achado);
+    }
+    for (const arq of vizinhos) {
+      assert.ok(!importsEstaticos(arvore(arq)).some((m) => m === MODULO_DO_ATENDIMENTO || m.endsWith('/ajustes-do-atendimento')), `${arq} importa o painel de Atendimento`);
+    }
+    assert.ok(vizinhos.length > 20, `os componentes do painel foram conferidos (${vizinhos.length})`);
+  });
+
+  await caso('DES-R1-39: a aba Atendimento carrega o painel sob demanda (`next/dynamic`), com "Carregando…" e a falha tratada', async () => {
+    const sf = arvore(PAINEL);
+    assert.ok(importsEstaticos(sf).includes('next/dynamic'), 'importa o `next/dynamic`');
+    const chamada = declaracaoSobDemanda(sf);
+    assert.ok(chamada, '`const AjustesDoAtendimento = dynamic(...)`');
+    const [carregador, opcoes] = chamada.arguments;
+    // o carregador de verdade: busca o módulo do painel e pega o componente; se o pedaço não vier, devolve a tela da falha
+    const pedidos = [];
+    const Painel = () => null;
+    const Falha = () => null;
+    const montarCarregador = (importar) => rodarTrecho(carregador.getText(sf).replace(/\bimport\(/g, '__importar('), { __importar: importar, AtendimentoNaoAbriu: Falha });
+    const ok = await montarCarregador(async (m) => (pedidos.push(m), { AjustesDoAtendimento: Painel }))();
+    assert.deepEqual(pedidos, [MODULO_DO_ATENDIMENTO], 'busca o módulo do painel de Atendimento');
+    assert.equal(ok, Painel, 'entrega o componente `AjustesDoAtendimento` do módulo');
+    const semRede = await montarCarregador(async () => {
+      throw new Error('Loading chunk 1234 failed');
+    })();
+    assert.equal(semRede, Falha, 'o pedaço que não chega vira a tela da falha, sem quebrar a página');
+    // o "Carregando…" enquanto o pedaço chega
+    assert.ok(opcoes && ts.isObjectLiteralExpression(opcoes), 'as opções do `dynamic`');
+    const loading = opcoes.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === 'loading');
+    assert.ok(loading, 'a opção `loading`');
+    const carregando = rodarTrecho(loading.initializer.getText(sf), { React: ReactFalso })({ isLoading: true, pastDelay: true, error: null });
+    assert.equal(carregando.props.role, 'status', 'o "Carregando…" é anunciado (role=status)');
+    assert.match(textoDe(carregando), /^Carregando/);
+    // a tela da falha: diz o que houve e oferece recarregar
+    let decl = null;
+    ts.forEachChild(sf, (no) => {
+      if (ts.isFunctionDeclaration(no) && no.name?.text === 'AtendimentoNaoAbriu') decl = no;
+    });
+    assert.ok(decl, '`function AtendimentoNaoAbriu()`');
+    let recarregou = 0;
+    const Button = 'Button';
+    // a declaração vira expressão de função nomeada (`const __fn = function AtendimentoNaoAbriu() {…}`)
+    const el = rodarTrecho(decl.getText(sf), { React: ReactFalso, Button, window: { location: { reload: () => recarregou++ } } })();
+    const achar = (e, f) => (e && typeof e === 'object' ? (f(e) ? e : e.filhos.map((x) => achar(x, f)).find(Boolean)) : null);
+    assert.ok(achar(el, (e) => e.props.role === 'alert'), 'a falha é anunciada (role=alert)');
+    const botao = achar(el, (e) => e.type === Button);
+    assert.match(textoDe(botao), /Recarregar a página/);
+    botao.props.onClick();
+    assert.equal(recarregou, 1, 'o botão recarrega a página');
+    // a renderização: só com a aba Atendimento aberta
+    assert.match(lerFonte(PAINEL), /\{sec === 'atendimento' && <AjustesDoAtendimento \/>\}/);
   });
 
   if (falhas.length) {
