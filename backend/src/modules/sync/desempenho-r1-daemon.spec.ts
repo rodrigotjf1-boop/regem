@@ -106,6 +106,16 @@ function nosDaTabela(plano: any, tabela: string): any[] {
   andar(plano?.[0]?.Plan);
   return nos;
 }
+/** Os índices que aparecem em qualquer nó do plano. */
+function indicesDoPlano(plano: any): string[] {
+  const out: string[] = [];
+  const andar = (n: any) => {
+    if (n?.['Index Name']) out.push(n['Index Name']);
+    for (const f of n?.Plans ?? []) andar(f);
+  };
+  andar(plano?.[0]?.Plan);
+  return out;
+}
 const linhasExaminadas = (nos: any[]) =>
   nos.reduce(
     (s, n) =>
@@ -479,7 +489,10 @@ descrever('desempenho do servidor da loja — rodada 1 (DES-R1-03, 04 e 20)', ()
     const planoNovo = (await q(`explain (analyze, format json) ${sql.SQL_CONTAGEM_DA_IMPRESSAO}`))[0]['QUERY PLAN'];
     // O controle (reproduz o achado): o histórico inteiro chega ao agregado.
     expect(linhasExaminadas(nosDaTabela(planoAntes, 'impressao_job'))).toBeGreaterThanOrEqual(20112);
-    // Agora: só as situações que entram nos contadores.
+    // Agora: só as situações que entram nos contadores — pelo índice parcial da mig 555. Sem ele, o Postgres 16 (CI) e o 17 (a
+    // loja e a nuvem) liam as 20.112 linhas mesmo com o `where` (o 1º CI do PR #1663 reprovou assim); só o 18, com o "skip
+    // scan" no `idx_impressao_status (tenant_id, status)`, chegava a 52 sem o índice.
+    expect(indicesDoPlano(planoNovo)).toContain('idx_impressao_situacao_viva');
     expect(linhasExaminadas(nosDaTabela(planoNovo, 'impressao_job'))).toBe(52);
     // O mesmo resultado.
     const antes = (await q(ANTES_CONTAGEM_DA_IMPRESSAO))[0];

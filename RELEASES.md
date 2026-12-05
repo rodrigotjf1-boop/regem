@@ -20,7 +20,8 @@
   mesa e cardápio em lote, KDS com os itens agrupados, o módulo de várias lojas numa consulta — `ModuloService.ativoNasLojas`)
   e as telas (tempo real com uma conexão por aba, releitura do KDS
   agrupada, leitura que para com a aba oculta, Delivery › Configurações com a leitura por seção). **Migrations:** a 555
-  (dois índices parciais) a loja aplica sozinha ao atualizar; a 556 (tira três índices repetidos) também. As 139, 218 e 274
+  (três índices parciais — o da batida, `idx_impressao_situacao_viva`, é o que faz a contagem das impressões valer no Postgres 17
+  da loja) a loja aplica sozinha ao atualizar; a 556 (tira três índices repetidos) também. As 139, 218 e 274
   deixaram de criar a cópia, sem efeito numa loja que já as rodou (a 556 apaga). Não pede APK.
 - **Edge — auditoria R1 do prompt único (04–05/12; sem migration; ERR-1408 a ERR-1443 e ERR-1447 a ERR-1450; EDGE-R1-51 a 79).** **PEDE `.exe` E
   `.zip`** — e o dono pediu o `.exe` novo ao fim desta auditoria (memória `pedido-exe-fim-auditoria-edge`). **No `.exe`** (só ele
