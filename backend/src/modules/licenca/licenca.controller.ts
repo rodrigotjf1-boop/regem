@@ -207,7 +207,8 @@ export class LicencaController {
     @Headers('x-sync-fp') fp?: string,
     @Headers('x-sync-fp-legacy') fpLegacy?: string,
   ) {
-    return this.service.renovarLease(ctx.tenantId, fp, fpLegacy);
+    // A ativação da máquina DESTE servidor (o equipamento do token), nunca "a" da empresa (EDGE-R1-52).
+    return this.service.renovarLease(ctx.tenantId, fp, fpLegacy, ctx.equipamentoId);
   }
 
   @Post('edge/heartbeat')

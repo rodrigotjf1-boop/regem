@@ -8,6 +8,10 @@ import { LicencaService } from './licenca.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
 import { hashCodigoReauth } from './reauth-instalacao';
 import { escolherServidorDaLoja } from './servidor-da-loja';
+import { of } from 'rxjs';
+import { LicencaController } from './licenca.controller';
+import { LicenseInterceptor } from './license.interceptor';
+import { SyncTokenGuard } from '../sync/sync-token.guard';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -304,5 +308,251 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
     expect(await svc.renovarLease(t, 'fp-de-outra-maquina')).toEqual({ ativo: false, motivo: 'fingerprint_divergente' });
     await q(`update empresa set status = 'bloqueado' where id = $1`, [t]);
     expect(await svc.renovarLease(t, 'fp-servidor')).toEqual({ ativo: false, motivo: 'revogada' });
+  });
+
+  // EDGE-R1-52: a renovação pegava "a" ativação da empresa (`limit(1)` sem papel — V33). Com DUAS ativações válidas (um
+  // servidor por loja), o servidor B recebia a de A e voltava `fingerprint_divergente`; o daemon de B gravava
+  // `lic_ativa = 0` na hora (com 30 dias de tolerância restantes) e o interceptor do servidor B recusava toda gravação
+  // comum com 402. Agora a renovação vai pela ativação da máquina do EQUIPAMENTO autenticado (o token).
+  describe('renovar com duas ativações da mesma empresa (EDGE-R1-52)', () => {
+    const FONTE_DAEMON = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8').replace(/\r\n/g, '\n');
+    // A função de verdade do servidor da loja (`licenca()` do sync-daemon), com o GRACE_MS dela; o resto é injetado.
+    function licencaDoDaemon(dep: { fetchT: any; estado: Map<string, string>; token: string; fp: string; nomeDoPc: string }) {
+      const ini = FONTE_DAEMON.indexOf('const GRACE_MS =');
+      const inicioFuncao = FONTE_DAEMON.indexOf('async function licenca()');
+      const fim = FONTE_DAEMON.indexOf('\n}\n', inicioFuncao);
+      if (ini < 0 || inicioFuncao < ini || fim < 0) throw new Error('sync-daemon.mjs mudou: GRACE_MS / licenca() não encontrados');
+      const fabrica = new Function(
+        'fetchT', 'getState', 'setState', 'CLOUD', 'TOKEN', 'fingerprintForte', 'hostname', 'process',
+        `${FONTE_DAEMON.slice(ini, fim + 2)}\nreturn licenca;`,
+      );
+      return fabrica(
+        dep.fetchT,
+        async (k: string, d: string) => (dep.estado.has(k) ? dep.estado.get(k) : d),
+        async (k: string, v: string) => void dep.estado.set(k, String(v)),
+        'https://nuvem.teste/api/v1',
+        dep.token,
+        () => dep.fp,
+        () => dep.nomeDoPc,
+        { env: {} },
+      ) as () => Promise<void>;
+    }
+
+    const controller = new LicencaController(svc);
+    const guarda = new SyncTokenGuard(equip);
+    // O caminho da nuvem de verdade: a guarda do token (qual equipamento é), o controlador e o serviço.
+    async function renovarPelaRota(token: string, fp: string | undefined, fpLegado: string | undefined) {
+      const req: any = { headers: { 'x-sync-token': token }, originalUrl: '/api/v1/edge/lease' };
+      const ctx: any = {
+        switchToHttp: () => ({ getRequest: () => req }),
+        getHandler: () => (LicencaController.prototype as any).lease,
+        getClass: () => LicencaController,
+      };
+      await guarda.canActivate(ctx);
+      return controller.lease(req.sync, fp, fpLegado);
+    }
+
+    async function duasLojas() {
+      const t = (await q(`insert into empresa (nome, trial_ate) values ('Teste duas ativacoes', now() + interval '90 days') returning id`))[0].id as string;
+      empresas.push(t);
+      const u1 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja A') returning id`, [t]))[0].id as string;
+      const u2 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja B') returning id`, [t]))[0].id as string;
+      const eA = await servidor(t, u1, 'Servidor da loja A', { pushDiasAtras: 0, criadoDiasAtras: 5, fingerprint: 'fp-maquina-a' });
+      const eB = await servidor(t, u2, 'Servidor da loja B', { pushDiasAtras: 0, criadoDiasAtras: 3, fingerprint: 'fp-maquina-b' });
+      const [aA] = await q(
+        `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
+         values ($1, $2, 'completo', 'ativado', 'fp-maquina-a', now() - interval '5 days', now() - interval '5 days') returning id`,
+        [t, randomUUID()],
+      );
+      const [aB] = await q(
+        `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
+         values ($1, $2, 'completo', 'ativado', 'fp-maquina-b', now() - interval '3 days', now() - interval '3 days') returning id`,
+        [t, randomUUID()],
+      );
+      return { t, u1, u2, eA, eB, aA: aA.id as string, aB: aB.id as string };
+    }
+    const lease = () => (globalThis as any).__ultimoLease;
+
+    it('cada servidor renova pela ativação da SUA máquina; o vínculo de cada uma continua conferido', async () => {
+      const p = await duasLojas();
+
+      (globalThis as any).__ultimoLease = null;
+      expect(await renovarPelaRota(p.eA.token, 'fp-maquina-a', 'PC-A')).toEqual({ ativo: true, lease: 'lease-de-teste' });
+      expect(lease().fp).toBe('fp-maquina-a');
+      (globalThis as any).__ultimoLease = null;
+      // Antes: B recebia a ativação de A → { ativo: false, motivo: 'fingerprint_divergente' }.
+      expect(await renovarPelaRota(p.eB.token, 'fp-maquina-b', 'PC-B')).toEqual({ ativo: true, lease: 'lease-de-teste' });
+      expect(lease().fp).toBe('fp-maquina-b');
+
+      // O anti-clone continua de pé em CADA máquina: o token de B num clone, ou na máquina de A, não renova.
+      expect(await renovarPelaRota(p.eB.token, 'fp-clone', 'PC-CLONE')).toEqual({ ativo: false, motivo: 'fingerprint_divergente' });
+      expect(await renovarPelaRota(p.eB.token, 'fp-maquina-a', 'PC-A')).toEqual({ ativo: false, motivo: 'fingerprint_divergente' });
+      expect(await renovarPelaRota(p.eA.token, 'fp-maquina-b', 'PC-B')).toEqual({ ativo: false, motivo: 'fingerprint_divergente' });
+
+      // A ativação de B suspensa pela distribuição corta só B — nunca empresta a de A.
+      await q(`update ativacao set status = 'suspenso' where id = $1`, [p.aB]);
+      expect(await renovarPelaRota(p.eB.token, 'fp-maquina-b', 'PC-B')).toEqual({ ativo: false, motivo: 'sem_licenca_ativa' });
+      expect(await renovarPelaRota(p.eA.token, 'fp-maquina-a', 'PC-A')).toMatchObject({ ativo: true });
+      // Nem uma ativação ativa ainda sem máquina empresta a licença à máquina cuja ativação está suspensa.
+      await q(`insert into ativacao (tenant_id, token_hash, status) values ($1, $2, 'ativado')`, [p.t, randomUUID()]);
+      expect(await renovarPelaRota(p.eB.token, 'fp-maquina-b', 'PC-B')).toEqual({ ativo: false, motivo: 'sem_licenca_ativa' });
+      await q(`delete from ativacao where tenant_id = $1 and device_fingerprint is null`, [p.t]);
+      await q(`update ativacao set status = 'ativado' where id = $1`, [p.aB]);
+
+      // Migração do esquema legado (nome do PC) com DUAS ativações: casa pela de B e re-vincula SÓ a de B.
+      await q(`update ativacao set device_fingerprint = 'PC-B' where id = $1`, [p.aB]);
+      await q(`update equipamento set fingerprint = null where id = $1`, [p.eB.id]);
+      expect(await renovarPelaRota(p.eB.token, 'fp-maquina-b', 'PC-B')).toMatchObject({ ativo: true });
+      const vinculos = await q(`select id, device_fingerprint from ativacao where tenant_id = $1`, [p.t]);
+      expect(Object.fromEntries(vinculos.map((v: any) => [v.id, v.device_fingerprint]))).toEqual({
+        [p.aA]: 'fp-maquina-a',
+        [p.aB]: 'fp-maquina-b',
+      });
+    });
+
+    it('no servidor B: a renovação mantém a licença e a tolerância de 30 dias, e a gravação comum passa (sem 402)', async () => {
+      const p = await duasLojas();
+      const estado = new Map<string, string>();
+      const DIA = 86_400_000;
+      // B estava em dia: licença ativa e 30 dias de tolerância (menos uma hora) pela frente.
+      estado.set('lic_ativa', '1');
+      estado.set('lic_grace_ate', String(Date.now() + 30 * DIA - 3_600_000));
+      let offline = false;
+      const chamadas: string[] = [];
+      const fetchT = async (url: string, opts: any) => {
+        chamadas.push(url);
+        if (offline) throw new Error('rede indisponível');
+        const h = opts.headers;
+        const corpo = await renovarPelaRota(h['x-sync-token'], h['x-sync-fp'], h['x-sync-fp-legacy']);
+        return { ok: true, json: async () => corpo };
+      };
+      const licenca = licencaDoDaemon({ fetchT, estado, token: p.eB.token, fp: 'fp-maquina-b', nomeDoPc: 'PC-B' });
+
+      const antes = Date.now();
+      await licenca();
+      expect(chamadas).toEqual(['https://nuvem.teste/api/v1/edge/lease']);
+      // Antes: lic_ativa = '0' na hora.
+      expect(estado.get('lic_ativa')).toBe('1');
+      expect(Number(estado.get('lic_grace_ate'))).toBeGreaterThanOrEqual(antes + 30 * DIA);
+      expect(estado.get('lic_lease')).toBe('lease-de-teste');
+
+      // O interceptor do servidor B (EDGE_MODE) lê a marca gravada e deixa a gravação comum passar.
+      const anterior = process.env.EDGE_MODE;
+      process.env.EDGE_MODE = 'true';
+      try {
+        const doServidor = new LicencaService({ execute: async () => ({ rows: [{ valor: estado.get('lic_ativa') }] }) } as any, equip, {} as any);
+        const intercept = (i: LicenseInterceptor) =>
+          i.intercept(
+            { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', originalUrl: '/api/v1/comanda' }) }) } as any,
+            { handle: () => of('gravou') },
+          );
+        await expect(intercept(new LicenseInterceptor(doServidor))).resolves.toBeDefined();
+
+        // A tolerância continua valendo: sem internet, segue ativa até o fim dela; passou, corta.
+        offline = true;
+        await licenca();
+        expect(estado.get('lic_ativa')).toBe('1');
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect(estado.get('lic_ativa')).toBe('0');
+        await expect(intercept(new LicenseInterceptor(doServidor))).rejects.toMatchObject({ status: 402 });
+      } finally {
+        if (anterior === undefined) delete process.env.EDGE_MODE;
+        else process.env.EDGE_MODE = anterior;
+      }
+    });
+
+    // Lateral da frente C: a resposta HTTP de ERRO da nuvem (401 do token revogado ou girado pelo "mover", 5xx da nuvem
+    // fora) não passava por conferência nenhuma — só a queda da rede conferia a tolerância. Com o token revogado, a marca
+    // `lic_ativa = 1` de antes ficava valendo PARA SEMPRE. Agora é "sem renovação", como a queda da rede.
+    it('resposta de erro da nuvem (401, 500, 503) conta como sem renovação: vale a tolerância e corta no fim dela', async () => {
+      const DIA = 86_400_000;
+      for (const status of [401, 500, 503]) {
+        const estado = new Map<string, string>([
+          ['lic_ativa', '1'],
+          ['lic_grace_ate', String(Date.now() + 5 * DIA)],
+        ]);
+        const fetchT = async () => ({ ok: false, status, json: async () => ({ message: 'Token de sync inválido' }) });
+        const licenca = licencaDoDaemon({ fetchT, estado, token: 'token-revogado', fp: 'fp-x', nomeDoPc: 'PC-X' });
+
+        await licenca();
+        expect(estado.get('lic_ativa')).toBe('1'); // dentro da tolerância: a loja segue vendendo
+        expect(Number(estado.get('lic_grace_ate'))).toBeLessThan(Date.now() + 6 * DIA); // e o erro não estica a tolerância
+
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([status, estado.get('lic_ativa')]).toEqual([status, '0']); // antes: '1' para sempre
+      }
+    });
+
+    it('servidor que nunca renovou (sem a marca da tolerância): a resposta de erro e a queda da rede começam a contar — nunca ativo para sempre', async () => {
+      const DIA = 86_400_000;
+      for (const falha of ['401', 'sem-rede']) {
+        const estado = new Map<string, string>();
+        const fetchT = async () => {
+          if (falha === 'sem-rede') throw new Error('rede indisponível');
+          return { ok: false, status: 401, json: async () => ({}) };
+        };
+        const licenca = licencaDoDaemon({ fetchT, estado, token: 'token-revogado', fp: 'fp-x', nomeDoPc: 'PC-X' });
+
+        const antes = Date.now();
+        await licenca();
+        expect(estado.get('lic_ativa')).toBeUndefined(); // ainda não corta (a mesma liberação de antes do 1º ciclo)
+        const ate = Number(estado.get('lic_grace_ate'));
+        expect(ate).toBeGreaterThanOrEqual(antes + 30 * DIA);
+        await licenca();
+        expect(Number(estado.get('lic_grace_ate'))).toBe(ate); // conta da 1ª falha, não recomeça
+
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([falha, estado.get('lic_ativa')]).toEqual([falha, '0']);
+      }
+    });
+
+    it('a renovação que dá certo depois do erro estica a tolerância e volta a ativar', async () => {
+      const estado = new Map<string, string>([
+        ['lic_ativa', '0'],
+        ['lic_grace_ate', String(Date.now() - 1000)],
+      ]);
+      let resposta: any = { ok: false, status: 503, json: async () => ({}) };
+      const licenca = licencaDoDaemon({ fetchT: async () => resposta, estado, token: 't', fp: 'fp-x', nomeDoPc: 'PC-X' });
+      await licenca();
+      expect(estado.get('lic_ativa')).toBe('0');
+      resposta = { ok: true, status: 200, json: async () => ({ ativo: true, lease: 'a.e30.b' }) };
+      const antes = Date.now();
+      await licenca();
+      expect(estado.get('lic_ativa')).toBe('1');
+      expect(Number(estado.get('lic_grace_ate'))).toBeGreaterThanOrEqual(antes + 30 * 86_400_000);
+    });
+
+    // Lateral da frente C: a batida gravava o histórico (`edge_heartbeat.ativacao_id`) na ativação "da empresa"
+    // (`limit(1)` sem papel, V33) — a batida do servidor B ia para a ativação de A.
+    it('a batida grava o histórico na ativação DA MÁQUINA de cada servidor; sem máquina conhecida, sem ativação (nunca a de outra loja)', async () => {
+      // A `edge_heartbeat` deste schema é a da mig 082: as colunas que a batida grava e vieram depois.
+      for (const [col, tipo] of [['unidade_id', 'uuid'], ['fingerprint', 'text'], ['saude', 'jsonb']])
+        await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
+      const p = await duasLojas();
+      const historico = async () =>
+        q(`select ativacao_id, unidade_id from edge_heartbeat where tenant_id = $1 order by recebido_em, id`, [p.t]);
+      try {
+        await svc.heartbeat(p.t, p.u1, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-a' }, p.eA.id);
+        await svc.heartbeat(p.t, p.u2, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-b' }, p.eB.id);
+        expect(await historico()).toEqual([
+          { ativacao_id: p.aA, unidade_id: p.u1 },
+          { ativacao_id: p.aB, unidade_id: p.u2 },
+        ]);
+
+        // Um servidor sem a máquina gravada, que informa uma máquina sem ativação: o histórico fica sem ativação.
+        await q(`delete from edge_heartbeat where tenant_id = $1`, [p.t]);
+        const eC = await servidor(p.t, p.u2, 'Servidor sem maquina', { pushDiasAtras: 0, criadoDiasAtras: 1 });
+        await svc.heartbeat(p.t, null, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-desconhecida' }, eC.id);
+        // Edge antigo, sem a máquina gravada: vale a que ele informa.
+        await q(`update edge_heartbeat set recebido_em = now() - interval '1 hour' where tenant_id = $1`, [p.t]);
+        await svc.heartbeat(p.t, null, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-b' }, eC.id);
+        expect((await historico()).map((h: any) => h.ativacao_id)).toEqual([null, p.aB]);
+      } finally {
+        await q(`delete from edge_status where tenant_id = $1`, [p.t]);
+      }
+    });
   });
 });

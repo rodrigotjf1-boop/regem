@@ -2220,6 +2220,15 @@ async function push(limiteMs = null) {
 
 const GRACE_MS = (Number(process.env.LICENSE_GRACE_DAYS) || 30) * 86400000;
 
+// SEM RENOVAÇÃO (sem rede, ou a nuvem respondeu erro): mantém o status até o fim da tolerância, contada da última
+// renovação; passou, desativa. Quem nunca renovou começa a contar agora — antes, sem a marca, nunca cortava.
+let licencaUltimoErro = null;
+async function licencaSemRenovacao() {
+  const graceAte = Number(await getState('lic_grace_ate', '0'));
+  if (!graceAte) await setState('lic_grace_ate', String(Date.now() + GRACE_MS));
+  else if (Date.now() > graceAte) await setState('lic_ativa', '0');
+}
+
 // Licença: busca o lease na nuvem, guarda local com GRACE (offline continua até
 // vencer o grace) e detecta rollback de relógio (não pode voltar no tempo).
 async function licenca() {
@@ -2232,6 +2241,7 @@ async function licenca() {
     });
     if (res.ok) {
       const j = await res.json();
+      licencaUltimoErro = null;
       if (j.ativo && j.lease) {
         // anti-rollback: guarda o maior "srv" já visto.
         try {
@@ -2246,12 +2256,18 @@ async function licenca() {
       } else {
         await setState('lic_ativa', '0'); // suspensa/expirada/revogada
       }
+      return;
+    }
+    // Resposta de ERRO (401 do token revogado ou girado pelo "mover", 5xx da nuvem fora do ar): é "sem renovação", como
+    // a queda da rede. Antes este caminho não conferia nada, e a marca de antes (`lic_ativa = 1`) valia para sempre.
+    if (licencaUltimoErro !== res.status) {
+      licencaUltimoErro = res.status;
+      console.warn(`  ⚠️ licença: a nuvem respondeu ${res.status} — vale a tolerância de ${Math.round(GRACE_MS / 86400000)} dias`);
     }
   } catch {
-    // Offline: mantém o status; se passou do grace, desativa.
-    const graceAte = Number(await getState('lic_grace_ate', '0'));
-    if (graceAte && Date.now() > graceAte) await setState('lic_ativa', '0');
+    // Offline (ou resposta ilegível): o mesmo "sem renovação" abaixo.
   }
+  await licencaSemRenovacao();
 }
 
 // Fase E-D: pergunta à nuvem se há versão nova. NÃO aplica sozinho (troca de

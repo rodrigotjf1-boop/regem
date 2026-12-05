@@ -26,6 +26,29 @@ export const TIPOS_PRESENTES: readonly TipoPresente[] = ['pdv', 'salao', 'estaca
 /** Os que são um PC (ou tablet) da loja — a contagem "PCs conectados" da tela Servidor local fica só com eles. */
 export const TIPOS_PCS: readonly TipoPresente[] = ['pdv', 'salao', 'estacao_impressao'];
 
+/**
+ * "PCs conectados": a MESMA regra na loja (`PresencaService.pcsConectados` — a tela no servidor da loja e o ícone da
+ * bandeja) e na nuvem (`pcsConectadosDaSaude` — a mesma tela lida pela nuvem, a partir do resumo que vai na batida).
+ * A nuvem contava todo aparelho do resumo: um PDV, um KDS, uma TV de senhas e um totem davam 1 PC na loja e 4 na nuvem
+ * (EDGE-R1-69, V74). Só os tipos que são um PC ou tablet da loja (`TIPOS_PCS`), vistos nos últimos `dentroDeMs`,
+ * contados pelo IP (terminal e estação do mesmo PC contam 1); sem IP, cada aparelho conta por si.
+ */
+export function contarPcsConectados(
+  aparelhos: ReadonlyArray<{ id?: unknown; tipo?: unknown; ip?: unknown; vistoEm?: unknown }> | null | undefined,
+  agoraMs: number,
+  dentroDeMs = 3 * 60_000,
+): number {
+  const ips = new Set<string>();
+  for (const p of Array.isArray(aparelhos) ? aparelhos : []) {
+    if (!(TIPOS_PCS as readonly unknown[]).includes(p?.tipo)) continue;
+    const visto = Date.parse(String(p?.vistoEm ?? ''));
+    if (!Number.isFinite(visto) || agoraMs - visto > dentroDeMs) continue;
+    const ip = typeof p?.ip === 'string' && p.ip.trim() ? p.ip.trim() : null;
+    ips.add(ip ?? `sem-ip:${String(p?.id ?? '')}`);
+  }
+  return ips.size;
+}
+
 export type Presenca = {
   id: string;
   tenantId: string;
@@ -120,12 +143,8 @@ export class PresencaService {
 
   /** Quantos PCs (IPs diferentes) falaram com o servidor no último `dentroDeMs`. KDS, TV e totem não contam. */
   pcsConectados(tenantId: string, dentroDeMs = 3 * 60_000, agoraMs: number = Date.now()): number {
-    const ips = new Set<string>();
-    for (const p of this.doTenant(tenantId, agoraMs)) {
-      if (!TIPOS_PCS.includes(p.tipo)) continue;
-      if (agoraMs - Date.parse(p.vistoEm) <= dentroDeMs) ips.add(p.ip ?? `sem-ip:${p.id}`);
-    }
-    return ips.size;
+    // A regra comum com a nuvem (`contarPcsConectados`); quem está no tempo real sai do `doTenant` como visto agora.
+    return contarPcsConectados(this.doTenant(tenantId, agoraMs), agoraMs, dentroDeMs);
   }
 
   /**
