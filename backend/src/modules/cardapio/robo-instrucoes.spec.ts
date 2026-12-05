@@ -133,6 +133,16 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f82 (05/12/2026) — a 25ª rodada: na passagem à equipe, o atendente voltou a oferecer o cupom e a promoção que a cliente
+  // tinha recusado (E6).
+  it('.f82: depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f82').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('e não continue o assunto nem volte a oferecer o que ele já recusou na conversa (um cupom, uma promoção, um item).');
+    }
+  });
+
   // .f81 (05/12/2026) — a 24ª rodada: "só quero entender como funciona" ouviu "qual você prefere?" com os botões do "monta pra
   // mim", e "vou pelo link então" ficou sem o link (A9).
   it('.f81: quem só quer entender ouve a explicação e mais nada; quem escolhe o link recebe o link', () => {

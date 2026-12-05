@@ -489,6 +489,21 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
   it('completo: nada falta', () => {
     expect(conducaoDoPedido(base)).toEqual([]);
   });
+
+  // A 25ª rodada da avaliação (05/12/2026). B11 (ERR-1458): o atendente chamou a cliente pelo nome do WhatsApp e na vez do nome
+  // perguntou "preciso do seu nome para o pedido" — a pergunta daqui não trazia a confirmação da instrução. F3: "só o X-Bacon mesmo" e
+  // o Trio oferecido na vez seguinte.
+  it('25ª rodada: o nome já usado vira "O pedido sai no nome de…?"; o "só isso" já dito fecha sem a oferta', () => {
+    const nome = conducaoDoPedido({ ...base, nome: null }).find((f) => f.campo === 'nome')!;
+    expect(nome.pergunta).toContain('O pedido sai no nome de');
+    expect(nome.pergunta).toContain('Sim | Outro nome');
+    expect(nome.pergunta).toContain('Sem nome conhecido, pergunte');
+    const maisAlgo = conducaoDoPedido({ ...base, itensFechados: false, trocaPorTrio: { linha: 1, opcao: 'Trocar pelo Trio X-Bacon — +R$ 9,00' } })[0];
+    expect(maisAlgo.campo).toBe('mais_algo');
+    expect(maisAlgo.pergunta).toContain('ofereça trocar o lanche pelo trio, uma vez só');
+    expect(maisAlgo.pergunta).toContain('Se ele já disse que quer só isso');
+    expect(maisAlgo.pergunta).toContain('acao = fechar');
+  });
   it('a ordem do dono: escolha obrigatória → extras do item → mais alguma coisa → entrega → referência → mínimo → nome → pagamento → troco', () => {
     const tudo = campos({
       linhas: [linha({ faltaEscolher: [{ grupo: 'Escolha o refri', opcoes: ['Coca-Cola', 'Guaraná'] }], extrasPendentes: true }), linha({ linha: 2, extrasPendentes: true })],

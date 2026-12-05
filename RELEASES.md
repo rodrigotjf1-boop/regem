@@ -87,6 +87,10 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Atendente — a 25ª rodada (05/12; sem migration; instruções .f82; ERR-1456 a ERR-1458).** "Pode registrar, pode ser o número 1"
+  confirma o resumo ("pode ser" sozinho continua não confirmando); o "é só me chamar" já dito não se repete; a vez do nome confirma o
+  nome do WhatsApp já usado; o "só o X mesmo" fecha os itens sem a oferta do trio; na passagem à equipe, o que o cliente recusou não
+  volta. Vai no `.zip` sem efeito na loja (o atendente e a confirmação do resumo só rodam na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a 24ª rodada (05/12; sem migration; instruções .f81; ERR-1453 a ERR-1455).** "É só usar o link" leva o link; o
   "Oi, Nome!" de novo no meio da conversa sai; o cancelamento confirma curto, sem repetir o aviso do Regem. Nas instruções: quem só
   quer entender ouve a explicação sem "qual você prefere?". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no

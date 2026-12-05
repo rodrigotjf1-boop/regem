@@ -85,6 +85,8 @@ const CONFIRMACOES = new Set(
     // A OPÇÃO 1 dita com a palavra (a 16ª rodada da avaliação, 04/12/2026 — F3: "Pode registrar, meu filho. Opção 1" três vezes e o
     // pedido não saiu; o 1º botão da conferência é sempre o sim: "Pode registrar" ou "Sim, quero os dois").
     'opcao 1', 'opcao um', 'a opcao 1', 'opcao numero 1', 'numero 1', 'o numero 1', 'o 1', 'a 1', 'a primeira', 'primeira opcao', 'a primeira opcao',
+    // O "número um" por extenso (a 25ª rodada — ver o "pode ser" logo abaixo).
+    'numero um', 'o numero um', 'a opcao um',
   ].map(normalizarResposta),
 );
 // A cortesia e o jeito de chamar quem atende (a 5ª rodada da avaliação, 03/12/2026 — F3: o cliente idoso mandou "Pode registrar meu
@@ -130,7 +132,26 @@ export function ehConfirmacaoDoResumo(texto: unknown): boolean {
   if (!palavras.length || palavras.length > PALAVRAS_DA_MENSAGEM) return false;
   const semCortesia = palavras.filter((p) => !CORTESIA.has(p));
   if (semCortesia.length > PALAVRAS_SEM_CORTESIA) return false;
-  return soConfirmacoes(semCortesia);
+  const semPodeSer = semOPodeSer(semCortesia);
+  return soConfirmacoes(semPodeSer.length ? semPodeSer : semCortesia);
+}
+
+/**
+ * O "PODE SER" JUNTO DE UMA CONFIRMAÇÃO (a 25ª rodada da avaliação, 05/12/2026 — F3, ERR-1456: "Pode registrar meu filho, pode ser o
+ * número 1" duas vezes e o pedido não saiu). Sozinho ele continua fora — responde a qualquer pergunta, não é o sim do resumo (decisão
+ * da 16ª rodada) —, mas no meio de um sim ("pode registrar, pode ser o número 1", "pode ser a primeira") não atrapalha: sai antes da
+ * conferência, e o que sobra tem de ser confirmação.
+ */
+function semOPodeSer(palavras: readonly string[]): string[] {
+  const fica: string[] = [];
+  for (let i = 0; i < palavras.length; i++) {
+    if (palavras[i] === 'pode' && palavras[i + 1] === 'ser') {
+      i++;
+      continue;
+    }
+    fica.push(palavras[i]);
+  }
+  return fica;
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */
