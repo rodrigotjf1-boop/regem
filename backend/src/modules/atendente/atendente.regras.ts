@@ -673,6 +673,9 @@ const FALAS_DE_BASTIDOR: readonly RegExp[] = [
   /(?<!\p{L})(?:leav(?:e|ing)|keep(?:ing)?)\s+(?:the\s+|my\s+|this\s+)?(?:response|reply|answer)\s+(?:empty|blank)(?!\p{L})/iu,
   /(?<!\p{L})no\s+(?:further\s+|additional\s+)?(?:response|reply|text)\s+(?:is\s+)?(?:needed|required|necessary)(?!\p{L})/iu,
   /(?<!\p{L})the\s+system\s+(?:has\s+)?already\s+(?:sent|shown|delivered)(?!\p{L})/iu,
+  // C16 da 22ª rodada (05/12/2026 — ERR-1444): a IA repetiu ao cliente a ordem que recebeu — "…então não prometa que vai receber um
+  // aviso por aqui". "Não prometa" é sempre a instrução falando com a IA; ao cliente, nunca.
+  /(?<!\p{L})n[aã]o\s+prometa(?!\p{L})/iu,
 ];
 export function ehFalaDeBastidor(frase: string): boolean {
   return FALAS_DE_BASTIDOR.some((r) => r.test(frase));
@@ -714,6 +717,39 @@ export function tirarOSePassarRepetido(texto: string, anteriores: string[], perg
     if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
     return frasesDaLinha(linha)
       .filter((f) => !SE_PASSAR_ME_CHAME.test(f))
+      .join(' ');
+  });
+  const limpo = linhas
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const comPalavra = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+}
+
+/**
+ * A PROMESSA DE AVISO SEM AVISO (a 22ª rodada, 05/12/2026 — C16, ERR-1444): o pedido em rota veio com `avisoDeChegada.situacao =
+ * semAviso` (nada garante o aviso "chegando") e o atendente escreveu "Quando ele chegar, eu aviso por aqui." — na vez seguinte teve
+ * de "corrigir o que disse antes". Com o `semAviso` lido NESTA vez (o `pedidos_do_cliente`), a frase que promete avisar quando o
+ * entregador sair, chegar ou estiver perto sai; a que nega ("não consigo garantir aviso…") fica. Sobrando nada com palavra, a
+ * resposta fica como veio.
+ */
+const PROMETE_AVISO =
+  /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|receb(?:e|er[aá]?)\s+(?:um\s+)?aviso)(?!\p{L})/iu;
+const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|na\s+(?:porta|portaria))(?!\p{L})/iu;
+const NEGA = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})/iu;
+export function tirarAPromessaDeAviso(texto: string, semAviso: boolean): string {
+  const t = String(texto ?? '');
+  if (!semAviso || !PROMETE_AVISO.test(t)) return t;
+  const promete = (f: string) => PROMETE_AVISO.test(f) && DA_CHEGADA.test(f) && !NEGA.test(f);
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    return frasesDaLinha(linha)
+      .filter((f) => !promete(f))
       .join(' ');
   });
   const limpo = linhas

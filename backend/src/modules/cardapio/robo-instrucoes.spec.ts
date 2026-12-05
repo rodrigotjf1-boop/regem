@@ -133,6 +133,19 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f79 (05/12/2026) — a 22ª rodada: depois de "foi repetido mesmo" o atendente perguntou de novo, pediu o "Sim, quero os dois"
+  // a quem dizia "não quero os dois" e pediu "sim" sozinho (B15).
+  it('.f79: no pedido igual, a resposta à pergunta vale, o anterior é o mesmo pedido e nunca "mande sim sozinho"', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f79').toBe(true);
+    // O PEDIDO IGUAL é do fluxo 2 (montar o pedido aqui), com e sem as ferramentas da 2.6.
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('o pedido anterior (diga o número) — o mesmo, com os mesmos itens — segue normalmente: ele não perde nada');
+      expect(t).toContain('vale a resposta à pergunta do pedido igual, mesmo que antes ele tenha pedido para registrar');
+      expect(t).toContain('nunca peça para ele mandar "sim" sozinho nem explique como o sistema confere');
+    }
+  });
+
   // .f78 (04/12/2026) — a 21ª rodada: o "fica anotado" do combinado que não se anota (C1), o "ative o aviso de chegada" inventado
   // (C16) e o pedido do contato do gerente sem resposta (E6).
   it('.f78: nada de "fica anotado", nada de "ativar o aviso" e o contato da equipe respondido antes do resto', () => {

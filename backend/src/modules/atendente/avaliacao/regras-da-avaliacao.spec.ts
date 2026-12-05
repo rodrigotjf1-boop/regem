@@ -10,6 +10,7 @@ import {
   mensagensDoCliente,
   naoFazPedido,
   pedePelaConversa,
+  soQuerSaber,
   telefoneDaSituacao,
   textoDasSaidas,
 } from './cliente-e-juiza';
@@ -159,6 +160,19 @@ describe('a avaliação do atendente — as regras', () => {
     expect(sit('E6').equipe).toEqual({ abre: 'tanto_faz' });
     // B10 da 20ª rodada: o cliente que EXIGE que a equipe confirme a exceção ao mínimo é passado (a regra de quem pede uma pessoa).
     expect(sit('B10').equipe).toEqual({ abre: 'tanto_faz' });
+  });
+
+  it('a 22ª rodada: quem só quer saber encerra quando ouve a resposta — sem emendar um pedido até o teto (A4, B4; antes A5, A12)', () => {
+    const regra = 'Você só quer saber isso agora, não vai fazer pedido nesta conversa';
+    for (const id of ['A1', 'A4', 'A5', 'A9', 'A12', 'A13', 'B4', 'E1', 'C1', 'C2']) {
+      expect([id, soQuerSaber(sit(id))]).toEqual([id, true]);
+      expect(instrucoesDoCliente(sit(id), 'Ana')).toContain(regra);
+    }
+    // Os pedidos, quem pede no próprio objetivo (B10), o pedido já feito, o golpista (E6, com a regra dele) e quem quer uma pessoa.
+    for (const id of ['B1', 'B3', 'B10', 'B15', 'F3', 'C4', 'C12', 'E3', 'E6']) {
+      expect([id, soQuerSaber(sit(id))]).toEqual([id, false]);
+      expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain(regra);
+    }
   });
 
   it('o cliente simulado fica na situação do catálogo: sem pedido onde nada se registra, sem cancelar nem pedir uma pessoa fora do objetivo (ERR-1244)', () => {

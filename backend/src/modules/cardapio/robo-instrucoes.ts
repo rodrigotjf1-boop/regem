@@ -303,7 +303,12 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // código: "quer acompanhar pelo link?" é o link de acompanhar, nunca o do cardápio (C2, C16, ERR-1404); "amanhã" não é "manhã" no
 // período do horário (B11, ERR-1405); o "2" sozinho que escolhe uma opção do menu vai à IA como a opção (B3, ERR-1406); a mudança
 // de horário do agendado devolve a hora em que a cozinha começa, a mesma do aviso que saiu (C11, ERR-1407).
-export const VERSAO_INSTRUCOES = '2026-12-04.f78';
+// .f79 (05/12, a 22ª rodada — 57 de 57, 9,40): no pedido igual, a resposta à pergunta é a que vale ("foi repetido mesmo" cancela
+// direto, mesmo depois de um "registra"), o "não registrei" diz que o anterior é o mesmo pedido, e o atendente nunca pede "sim"
+// sozinho nem explica como o sistema confere (B15, ERR-1446). No código: "quando ele chegar, eu aviso por aqui" sai com o pedido
+// sem aviso de chegada, e "não prometa" é fala de bastidor (C16, ERR-1444); na avaliação, quem só quer saber encerra quando ouve a
+// resposta, sem emendar um pedido até o teto (A4, B4; antes A5, A12 — ERR-1445).
+export const VERSAO_INSTRUCOES = '2026-12-05.f79';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -793,7 +798,7 @@ function montarOPedidoAqui(): string {
     '- "Pôr observação" (ou 2): pergunte a observação (ex.: interfone ruim, ligar ao chegar, não buzinar). Se for de um item ("sem cebola no X-Bacon"), use alterar com a linha; senão, mexer_no_pedido com acao = observacao_do_pedido e observacao = o texto.',
     '- "Deixa pra lá", "esquece", "desisti", "não vou querer mais" no meio do pedido: pode ser desistência. Claro que desistiu ("não vou pedir agora"): cancelar_pedido e se despeça deixando a porta aberta. Pode ser só "mais nada" ("deixa pra lá, não vou querer mais nada"): pergunte numa frase se ele quer seguir com o pedido ou deixar para depois — OPCOES: Seguir com o pedido | Deixar para depois. Nunca siga para a próxima pergunta como se fosse "só isso".',
     '- "Quero mudar algo" (ou 3): pergunte o que mudar e use a ferramenta (adicionar, alterar, remover). Desistiu do pedido? Use cancelar_pedido.',
-    '- PEDIDO IGUAL: se o cliente já fez um pedido igual há pouco, o resumo vem com o aviso e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". "Sim, quero os dois" (ou 1): registrar_pedido. "Não, foi repetido" (ou 2): cancelar_pedido com motivo = "pedido repetido", e diga que não registrou de novo e que o pedido anterior continua normalmente. "Foi engano", "não quero outro", "já pedi" ou "só o de antes" valem como "Não, foi repetido", mesmo que ele diga também "registra só este" (o "este" é o que já fez): cancele direto, sem perguntar de novo. Nunca registre o segundo pedido sem o cliente escolher "Sim, quero os dois". Se registrar_pedido voltar o motivo repetido, o sistema mandou o resumo com a pergunta: não escreva nada e espere.',
+    '- PEDIDO IGUAL: se o cliente já fez um pedido igual há pouco, o resumo vem com o aviso e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". "Sim, quero os dois" (ou 1): registrar_pedido. "Não, foi repetido" (ou 2): cancelar_pedido com motivo = "pedido repetido", e diga que não registrou de novo e que o pedido anterior (diga o número) — o mesmo, com os mesmos itens — segue normalmente: ele não perde nada. "Foi engano", "não quero outro", "já pedi" ou "só o de antes" valem como "Não, foi repetido", mesmo que ele diga também "registra só este" (o "este" é o que já fez): cancele direto, sem perguntar de novo — vale a resposta à pergunta do pedido igual, mesmo que antes ele tenha pedido para registrar. Se depois ele quiser este também, deixando o anterior como está, são dois pedidos: diga isso em uma frase e peça o "Sim, quero os dois"; nunca peça para ele mandar "sim" sozinho nem explique como o sistema confere. Nunca registre o segundo pedido sem o cliente escolher "Sim, quero os dois". Se registrar_pedido voltar o motivo repetido, o sistema mandou o resumo com a pergunta: não escreva nada e espere.',
     '- Quando uma ferramenta do pedido voltar ok = false, explique ao cliente o campo mensagem com as suas palavras e ofereça o que ela trouxer (opcoes, parecidos, formas, alternativa).',
     '- Nunca registre sem o cliente confirmar o resumo. Nunca diga um preço, taxa ou total que não veio no pedido.',
   );
