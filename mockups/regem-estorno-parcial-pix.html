@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Tirar item de pedido pago no Pix e devolver só o valor dele (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (05/12/2026) — TIRAR ITEM DE PEDIDO PAGO NO PIX E DEVOLVER SÓ O VALOR DELE (pedido do dono, 05/12: "uma cliente
+   pediu 1 sanduíche a mais e pagou no Pix e depois de confirmar o pedido queria retirar um item… o estorno parcial somente do
+   valor do item… bem feito e testado"), para o dono aprovar ANTES do código. Nada aqui fala com o Regem; a loja ("Burger da
+   Praça"), o cliente e os números são inventados. O estilo é o dos protótipos aprovados do atendente
+   (regem-forma-pagamento-cpf.html, regem-retirada-entrega.html). Vistas: (1) No WhatsApp; (2) Painel, cozinha e Atendimento;
+   (3) Ajustes; (4) Plano e decisões (EP-1 a EP-11, os testes e as fontes). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.wa-topo b{display:block;font-size:15px} .wa-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+.conta{display:block;font-family:var(--mono);font-size:12.5px;background:#F4F6F8;border-radius:8px;padding:6px 8px;margin:4px 0 6px;color:#1B2B38}
+.conta .pd{display:flex;justify-content:space-between;gap:8px}
+.conta .pd span:first-child{min-width:0;overflow-wrap:anywhere}
+.conta .pd span:last-child{white-space:nowrap}
+.conta .tot{border-top:1px dashed #9AA8B4;margin-top:3px;padding-top:3px;font-weight:700}
+
+/* ── o que o servidor confere (ao lado da conversa) ── */
+.confere{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.confere h3{font-family:var(--display);font-size:15px;margin:0 0 8px}
+.confere ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.confere .ok{color:var(--ok);font-weight:700} .confere .nao{color:var(--crit);font-weight:700}
+.confere code{font-size:12.5px}
+
+/* ── KDS (tokens do mockups/regem-kds-producao.html) ── */
+.kds{--s-ok:#0E7C66;--on-ok:#FFFFFF;background:var(--k-bg);color:var(--k-ink);border-radius:16px;border:1px solid var(--line-2);overflow:hidden}
+.kds[data-tema="claro"]{--k-bg:#EDF0F4;--k-panel:#FFFFFF;--k-panel-2:#F1F4F7;--k-line:#D5DCE4;--k-ink:#0F2230;--k-muted:#4F6476}
+.k-grade{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));padding:14px;align-items:start}
+.kc{--inv-bg:var(--k-ink);--inv-fg:var(--k-panel);display:flex;flex-direction:column;overflow:hidden;background:var(--k-panel);color:var(--k-ink);border:1px solid var(--k-line);border-radius:12px}
+.kc.t-ok{--c:var(--s-ok);--on:var(--on-ok)}
+.kc .cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:11px 14px;background:var(--c);color:var(--on)}
+.kc .ident{font-family:var(--display);font-weight:800;font-size:27px;line-height:1.05;white-space:nowrap}
+.kc .tempo{font-family:var(--mono);font-weight:700;font-size:24px;white-space:nowrap}
+.kc .tempo small{font-family:var(--body);font-size:13.5px;font-weight:700;margin-left:3px}
+.kc .cc{display:flex;flex-direction:column;flex:1;padding:12px 14px 14px}
+.faixa-inv{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 12px;padding:10px 12px;border-radius:9px;background:var(--inv-bg);color:var(--inv-fg)}
+.faixa-inv b{font-family:var(--display);font-weight:800;font-size:19px;letter-spacing:.03em;line-height:1.1}
+.kc .itens{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px;flex:1}
+.kc .itens li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:16px;line-height:1.3}
+.kc .q{font-family:var(--mono);font-weight:700;min-width:2.2ch;text-align:right}
+.kc .d{font-weight:700}
+.kc .tirar .d,.kc .tirar .q{text-decoration:line-through;text-decoration-thickness:2px}
+.ktag{display:inline-block;border:1.5px solid currentColor;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.5;margin-left:6px}
+.kc .avancar{width:100%;min-height:48px;border-radius:9px;border:0;background:var(--c);color:var(--on);font-family:var(--display);font-weight:800;font-size:14.5px;letter-spacing:.08em;text-transform:uppercase}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:10px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:7ch}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px;align-items:start}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+
+/* ── vias impressas (papel térmico) ── */
+.papel-box{width:100%;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.papel-box h3{font-size:14px;font-family:var(--display);margin:0;color:var(--ink-2);text-align:center}
+.papel{width:100%;max-width:330px;background:#FFFEFA;color:#111;font-family:var(--mono);font-size:10.5px;line-height:1.35;padding:16px 12px 14px;box-shadow:0 8px 24px rgba(15,34,48,.16);border-radius:3px}
+.pl{overflow-wrap:anywhere}
+.pc{text-align:center}
+.pb{font-weight:700}
+.p2{font-size:2em;line-height:1.15}
+.p4{font-size:3.6em;line-height:1.05}
+.psep{border-top:1px dashed #111;margin:7px 0}
+.psep2{border-top:4px double #111;margin:8px 0}
+.pd{display:flex;justify-content:space-between;gap:8px}
+.pd span:first-child{min-width:0;overflow-wrap:anywhere}
+.pd span:last-child{white-space:nowrap}
+.pcorte{margin-top:14px;text-align:center;font-family:var(--body);font-size:11px;color:#8A97A3;border-top:1px dashed #B9C3CC;padding-top:4px}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.notas code,.confere code{overflow-wrap:anywhere}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.obrig{display:inline-block;background:var(--crit-bg);color:var(--crit);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.tabela-fluxo td.num{font-family:var(--mono);white-space:nowrap}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · tirar item de pedido pago no Pix e devolver só o valor dele</strong>
+  <span class="obs">versão 1 · A APROVAR · pedido do dono de 05/12/2026 · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="wa">No WhatsApp</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="painel">Painel, cozinha e Atendimento</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Plano e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. NO WHATSAPP ═════════════ -->
+<section class="vista" id="v-wa" aria-labelledby="t-wa">
+  <h1 id="t-wa">No WhatsApp</h1>
+  <p class="intro">Hoje, quando o cliente quer tirar um item de um pedido pago no Pix, o atendente passa para a equipe, porque o sistema ainda não devolve parte do Pix. Com esta mudança, o atendente usa a <b>mesma mudança do pedido já feito</b>: a conferência com os botões, a cozinha segurando o pedido enquanto o cliente confere (mig 517) e o "Pronto" só depois de gravar. A diferença é que a conferência diz <b>quanto volta</b>, e o valor sai do servidor, nunca da IA.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O pedido:</span>
+      <button type="button" data-grupo="caso" data-valor="semdesc">sem desconto</button>
+      <button type="button" data-grupo="caso" data-valor="cupom">com cupom de 10%</button>
+      <button type="button" data-grupo="caso" data-valor="minimo">fica abaixo do pedido mínimo</button>
+      <button type="button" data-grupo="caso" data-valor="pronto">já está pronto</button></div>
+    <div class="ctl" data-mostra="caso:semdesc|cupom"><span>A loja:</span>
+      <button type="button" data-grupo="loja" data-valor="nuvem">só na nuvem</button>
+      <button type="button" data-grupo="loja" data-valor="servidor">com o servidor da loja ligado</button></div>
+    <div class="ctl" data-mostra="caso:semdesc|cupom"><span>A devolução no banco:</span>
+      <button type="button" data-grupo="dev" data-valor="hora">saiu na hora</button>
+      <button type="button" data-grupo="dev" data-valor="proc">ficou em processamento</button>
+      <button type="button" data-grupo="dev" data-valor="falhou">não saiu</button></div>
+  </div>
+
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">1</span> A conversa</h2>
+      <div class="fone"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+          <div class="bolha" data-teste="recibo"><p>✅ <b>Pagamento recebido!</b> Pedido nº 123 — 2 X-Bacon e 1 Coca-Cola lata — <b><span data-mostra="caso:semdesc|minimo|pronto">R$ 79,00</span><span data-mostra="caso:cupom">R$ 71,90</span></b> com a entrega<span data-mostra="caso:cupom"> (cupom PRACA10)</span> · <b>pago no Pix</b>. Já está com a cozinha.</p><small>19:44</small></div>
+          <div class="bolha eu"><p>Moço, pedi um X-Bacon a mais sem querer 😅 dá pra tirar um?</p><small>19:47</small></div>
+
+          <!-- pronto: equipe -->
+          <div class="bolha" data-mostra="caso:pronto" data-teste="pronto"><p>O pedido nº 123 <b>já está pronto</b>, então os dois X-Bacon já foram feitos. Para tirar um e devolver o valor, quem decide é a equipe da loja. Já passei para ela, que te responde em instantes.</p><small>19:47</small></div>
+
+          <!-- abaixo do mínimo: equipe -->
+          <div class="bolha" data-mostra="caso:minimo" data-teste="minimo"><p>Tirando um X-Bacon, o pedido nº 123 fica com <b>R$ 39,00</b> em itens, abaixo do pedido mínimo da loja para entrega (<b>R$ 40,00</b>). Nesse caso, a mudança e a devolução no Pix ficam com a equipe da loja. Já passei para ela, com o valor calculado, e ela te responde em instantes.</p><small>19:47</small></div>
+
+          <!-- conferência -->
+          <div class="bolha" data-mostra="caso:semdesc|cupom" data-teste="conferencia"><p><b>Mudança no pedido nº 123</b></p>
+            <span class="conta">
+              <span class="pd"><span>➖ 1 X-Bacon</span><span>R$ 32,00</span></span>
+              <span class="pd" data-mostra="caso:cupom"><span>&nbsp;&nbsp;&nbsp;parte do cupom (10%)</span><span>− R$ 3,20</span></span>
+              <span class="pd tot"><span>Volta para você no Pix</span><span><span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></span></span>
+            </span>
+            <p>Total do pedido: <span data-mostra="caso:semdesc">R$ 79,00 → <b>R$ 47,00</b></span><span data-mostra="caso:cupom">R$ 71,90 → <b>R$ 43,10</b></span></p>
+            <p>Como o pedido já está pago, eu devolvo <b><span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></b> para a mesma conta que pagou o Pix<span data-mostra="caso:cupom">, que é o valor que você pagou por esse X-Bacon com o desconto</span>.</p>
+            <p>⏸ Pedi para a cozinha segurar o pedido enquanto você confere.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="caso:semdesc|cupom"><span>Tirar e devolver <span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="caso:semdesc|cupom"><p>Tirar e devolver <span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></p><small>19:47</small></div>
+
+          <!-- servidor da loja: pedida -->
+          <div class="bolha" data-mostra="caso:semdesc|cupom loja:servidor" data-teste="pedida"><p>Pedi a mudança à loja ⏳ Assim que ela confirmar, tiro o X-Bacon e faço a devolução.</p><small>19:47</small></div>
+
+          <!-- saiu na hora -->
+          <div class="bolha" data-mostra="caso:semdesc|cupom dev:hora" data-teste="fim-hora"><p>✅ Pronto!<span data-mostra="loja:servidor"> A loja confirmou.</span> Tirei 1 X-Bacon do pedido nº 123, que agora fica em <b><span data-mostra="caso:semdesc">R$ 47,00</span><span data-mostra="caso:cupom">R$ 43,10</span></b>, e <b>devolvi <span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></b> no Pix, para a conta que pagou. No extrato do seu banco, aparece como devolução de Pix.</p><small>19:48</small></div>
+
+          <!-- em processamento -->
+          <div class="bolha" data-mostra="caso:semdesc|cupom dev:proc" data-teste="fim-proc"><p>✅<span data-mostra="loja:servidor"> A loja confirmou.</span> Tirei 1 X-Bacon do pedido nº 123, que agora fica em <b><span data-mostra="caso:semdesc">R$ 47,00</span><span data-mostra="caso:cupom">R$ 43,10</span></b>. Já pedi ao banco a devolução de <b><span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></b>. Ela está sendo processada, e eu te aviso aqui assim que cair.</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="caso:semdesc|cupom dev:proc" data-teste="caiu"><p>💠 A devolução de <b><span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></b> do pedido nº 123 caiu no seu Pix.</p><small>20:05</small></div>
+
+          <!-- não saiu -->
+          <div class="bolha" data-mostra="caso:semdesc|cupom dev:falhou" data-teste="fim-falhou"><p>✅<span data-mostra="loja:servidor"> A loja confirmou.</span> Tirei 1 X-Bacon do pedido nº 123, que agora fica em <b><span data-mostra="caso:semdesc">R$ 47,00</span><span data-mostra="caso:cupom">R$ 43,10</span></b>.</p><p>A devolução de <b><span data-mostra="caso:semdesc">R$ 32,00</span><span data-mostra="caso:cupom">R$ 28,80</span></b> não saiu pelo sistema. Já passei para a equipe da loja, com o valor anotado no pedido: ela faz a devolução e te avisa por aqui.</p><small>19:51</small></div>
+        </div>
+        <div class="wa-escrever"><span>Mensagem</span></div>
+      </div></div>
+      <p class="leg">Com o ajuste "O atendente devolve no Pix o item tirado de pedido pago" desligado, nada muda: vai para a equipe, como hoje. O dinheiro <b>sempre</b> volta para a conta que pagou o Pix: o atendente nunca pede nem aceita outra chave Pix.</p>
+    </article>
+
+    <article class="caso">
+      <h2><span class="n">2</span> O que o servidor confere antes de devolver</h2>
+      <div class="confere" data-teste="confere">
+        <h3>Na conferência (antes dos botões)</h3>
+        <ol>
+          <li>O pedido é do cardápio ou do atendente, está <b>pago no Pix</b> pelo gateway da loja e o pagamento está aprovado. <span class="ok">ok</span></li>
+          <li>A situação ainda aceita mudança: em análise ou em produção, <b>não</b> pronto nem na rua. <span data-mostra="caso:pronto"><span class="nao">não: pronto → equipe</span></span><span data-mostra="caso:semdesc|cupom|minimo"><span class="ok">ok</span></span></li>
+          <li>Sobra pelo menos um item. Tirar tudo é <b>cancelar</b> (o fluxo do cancelamento, com o estorno inteiro). <span class="ok">ok</span></li>
+          <li>O pedido não perde nenhuma condição: o pedido mínimo, o mínimo do cupom e o frete grátis acima de um valor. <span data-mostra="caso:minimo"><span class="nao">não: R$ 39,00 &lt; R$ 40,00 → equipe</span></span><span data-mostra="caso:semdesc|cupom|pronto"><span class="ok">ok</span></span></li>
+          <li>Sem cashback, vale ou resgate da fidelidade no pedido, sem um Pix de item novo e sem nota fiscal emitida. <span class="ok">ok</span></li>
+          <li>O banco ainda tem o valor para devolver (pago − já devolvido, lido no próprio banco). Se o banco disser que não aceita devolução parcial nesse pagamento, vai para a equipe. <span class="ok">ok</span></li>
+          <li>O valor que volta = o preço do item menos a parte dele no desconto, em centavos (EP-2): <span data-mostra="caso:semdesc|minimo|pronto"><code>32,00 − 0,00 = 32,00</code></span><span data-mostra="caso:cupom"><code>32,00 − 10% = 28,80</code></span></li>
+        </ol>
+        <h3 style="margin-top:12px">Na gravação (depois do "Tirar e devolver")</h3>
+        <ol>
+          <li>Refaz a mesma conta com o pedido <b>travado</b> e grava só se o valor bater, centavo a centavo, com o que o cliente viu.</li>
+          <li>Na mesma gravação: o item sai do pedido e da venda, a cozinha recebe o TIRAR, e a devolução fica <b>pendente</b> com o valor e o número da mudança.</li>
+          <li>Logo depois, a rotina da nuvem lê no banco quanto ainda dá para devolver (pago − já devolvido) e pede ao banco <b>só</b> o valor anotado, com uma chave que não deixa a mesma devolução sair duas vezes.</li>
+          <li>"Devolvi" só depois de o banco confirmar.</li>
+        </ol>
+      </div>
+      <p class="leg">Na loja com o servidor ligado, a mudança vai como "pedida" e o servidor da loja decide. A devolução só é pedida <b>depois</b> que ele aplica a mudança.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 2. PAINEL, COZINHA E ATENDIMENTO ═════════════ -->
+<section class="vista" id="v-painel" aria-labelledby="t-painel" hidden>
+  <h1 id="t-painel">Painel, cozinha e Atendimento</h1>
+  <p class="intro">A cozinha recebe o TIRAR de sempre, sem nada novo. A via de quem leva sai de novo com "PEDIDO ALTERADO" e o total novo. No painel, o pedido mostra a devolução e a situação dela. Se a devolução não sai, abre um caso urgente em Atendimento com o valor exato.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A devolução:</span>
+      <button type="button" data-grupo="pdev" data-valor="feita">feita</button>
+      <button type="button" data-grupo="pdev" data-valor="proc">em processamento</button>
+      <button type="button" data-grupo="pdev" data-valor="falhou">não saiu</button></div>
+  </div>
+
+  <div class="lado-a-lado">
+    <div>
+      <h2 class="sub-h">Painel · o pedido</h2>
+      <div class="gav">
+        <div class="gav-cab"><h2>Pedido 123</h2><span class="chip">Em produção</span><span class="chip warn">Alterado pelo cliente</span><span class="chip ok">Pago no Pix</span></div>
+        <div class="gav-sec"><h3>O que mudou (pelo atendente, 19:47)</h3>
+          <p class="resumo" data-teste="painel-mudou"><b>Itens</b> − 1 X-Bacon (R$ 32,00)<br><b>Total</b> R$ 79,00 → <strong>R$ 47,00</strong><br><b>Devolver</b> <strong>R$ 32,00 no Pix</strong></p></div>
+        <div class="gav-sec"><h3>Pagamento</h3>
+          <p class="resumo" data-teste="painel-pagamento"><b>Pix</b> R$ 79,00, pago às 19:44 (Mercado Pago)<br><b>Devolvido</b> <span data-mostra="pdev:feita">R$ 32,00</span><span data-mostra="pdev:proc">nada ainda · R$ 32,00 em processamento</span><span data-mostra="pdev:falhou">nada ainda · <strong>R$ 32,00 a devolver</strong></span><br><b>Fica</b> R$ 47,00 (o valor do pedido agora)</p>
+          <div class="aviso-faixa ok" data-mostra="pdev:feita" style="margin-top:10px" data-teste="painel-feita"><b>✅ Devolução feita às 19:48</b><span>R$ 32,00 · protocolo do Mercado Pago 1029384756. Não devolva à mão.</span></div>
+          <div class="aviso-faixa info" data-mostra="pdev:proc" style="margin-top:10px" data-teste="painel-proc"><b>⏳ Devolução em processamento no banco</b><span>Pedida às 19:48 (R$ 32,00, protocolo 1029384756). O Regem confere a cada 30 minutos e avisa o cliente quando cair.</span></div>
+          <div class="aviso-faixa crit" data-mostra="pdev:falhou" style="margin-top:10px" data-teste="painel-falhou"><b>❌ A devolução de R$ 32,00 não saiu</b><span>3 tentativas. O caso está em Atendimento, com o valor e o pagamento.</span></div>
+        </div>
+        <div class="gav-sec"><h3>Linha do tempo</h3>
+          <ol class="linha-tempo">
+            <li><time>19:44</time><span>Pix de R$ 79,00 pago</span></li>
+            <li><time>19:47</time><span>O cliente pediu para tirar 1 X-Bacon · a cozinha segurou o pedido</span></li>
+            <li><time>19:47</time><span>O cliente confirmou "Tirar e devolver R$ 32,00" · mudança gravada · TIRAR na cozinha</span></li>
+            <li data-mostra="pdev:feita"><time>19:48</time><span>Devolução de R$ 32,00 feita (Mercado Pago) · o cliente recebeu "devolvi"</span></li>
+            <li data-mostra="pdev:proc"><time>19:48</time><span>Devolução de R$ 32,00 pedida · em processamento no banco</span></li>
+            <li data-mostra="pdev:falhou"><time>19:51</time><span>Devolução de R$ 32,00 não saiu depois de 3 tentativas · caso urgente aberto · o cliente recebeu "a equipe faz a devolução"</span></li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="sub-h">Cozinha e quem leva</h2>
+      <div class="kds" data-tema="claro">
+        <div class="k-grade">
+          <div class="kc t-ok">
+            <div class="cab"><span class="ident">#123</span><span class="tempo">06:12<small>min</small></span></div>
+            <div class="cc">
+              <div class="faixa-inv"><b>! PEDIDO ALTERADO</b></div>
+              <ul class="itens">
+                <li class="tirar"><span class="q">1</span><span class="d">X-Bacon <span class="ktag">tirar</span></span></li>
+                <li><span class="q">1</span><span class="d">X-Bacon</span></li>
+                <li><span class="q">1</span><span class="d">Coca-Cola lata</span></li>
+              </ul>
+              <button type="button" class="avancar">Visto</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="mini">O KDS é o de hoje: o aviso "PEDIDO ALTERADO" com o TIRAR e o "Visto". A cozinha não precisa saber da devolução.</p>
+      <div class="papel-box" style="margin-top:14px">
+        <h3>Via de quem leva (impressora do despacho)</h3>
+        <div class="papel" data-teste="via">
+          <div class="pl pc pb p2">PEDIDO ALTERADO</div>
+          <div class="pl pc">Descarte TODAS as vias anteriores</div>
+          <div class="psep2"></div>
+          <div class="pl pc pb p4">#123</div>
+          <div class="psep"></div>
+          <div class="pd"><span>1 X-Bacon</span><span>32,00</span></div>
+          <div class="pd"><span>1 Coca-Cola lata</span><span>7,00</span></div>
+          <div class="pd"><span>Entrega</span><span>8,00</span></div>
+          <div class="pd pb"><span>TOTAL</span><span>47,00</span></div>
+          <div class="psep2"></div>
+          <div class="pl pc pb p2">PAGO NO PIX</div>
+          <div class="pl pc pb">NAO COBRAR NA ENTREGA</div>
+          <div class="psep"></div>
+          <div class="pl">Rua Ipe, 45 - Jardim America</div>
+          <div class="pcorte">corte</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="sub-h" data-mostra="pdev:falhou">Atendimento · o caso quando a devolução não sai</h2>
+  <div class="gav" data-mostra="pdev:falhou" data-teste="caso-falhou">
+    <div class="gav-cab"><h2>Devolver R$ 32,00 no Pix · pedido 123</h2><span class="chip crit">Muito urgente</span></div>
+    <div class="gav-sec"><h3>O que aconteceu</h3>
+      <p class="resumo">O cliente tirou 1 X-Bacon pelo atendente às 19:47. O item <b>já saiu do pedido</b>, que agora é de R$ 47,00. A devolução de <b>R$ 32,00</b> não saiu depois de 3 tentativas. Resposta do Mercado Pago: <span class="mono">[o motivo que o banco devolver]</span>.</p></div>
+    <div class="gav-sec"><h3>Como resolver</h3>
+      <p class="resumo">Devolva <b>R$ 32,00</b> pelo app do Mercado Pago (pagamento <span class="mono">1234567890</span>, "Devolver parte") e marque abaixo. Antes de devolver à mão, o Regem confere no banco se a devolução já saiu, e o botão "Já devolvi" só aparece depois dessa conferência.</p>
+      <div class="acoes-l"><button type="button" class="bt-a pri">Já devolvi à mão</button><button type="button" class="bt-a">Tentar de novo pelo Regem</button><button type="button" class="bt-a">Abrir a conversa</button></div></div>
+  </div>
+
+  <h2 class="sub-h">A equipe também tira e devolve (fase E3)</h2>
+  <div class="dlg-fixo">
+    <div class="dlg" role="dialog" aria-labelledby="dlg-eq-t" data-teste="dlg-equipe">
+      <h3 id="dlg-eq-t">Tirar 1 X-Bacon do pedido 123?</h3>
+      <p>Este pedido está <b>pago no Pix</b>. Ao confirmar, o item sai do pedido e <b>R$ 32,00</b> voltam para a conta que pagou (Mercado Pago). O total fica R$ 47,00.</p>
+      <p class="mini">É o mesmo serviço do atendente: o mesmo valor, a mesma conferência no banco e o mesmo caso se a devolução não sair.</p>
+      <label class="campo" for="senha-ger">Senha do gerente</label>
+      <input id="senha-ger" class="inp" type="text" autocomplete="off" inputmode="numeric" placeholder="••••">
+      <div class="bts"><button type="button" class="bt-a">Voltar</button><button type="button" class="bt-a pri">Tirar e devolver R$ 32,00</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" aria-labelledby="t-ajustes" hidden>
+  <h1 id="t-ajustes">Ajustes</h1>
+  <div class="aj">
+    <p class="migalha">Delivery › Configurações › Atendimento</p>
+    <div class="grupo">
+      <div class="g-cab"><span>Pedido alterado</span><span class="cont">6 ajustes</span></div>
+      <div class="aj-linha"><div><b>O robô faz mudanças simples</b><p>Pôr, tirar ou trocar um produto e mudar o endereço — quantas vezes o cliente pedir, uma de cada vez.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô faz mudanças simples"></button></div>
+      <div class="aj-linha"><div><b>O cliente cancela pelo atendente</b><p>Em análise ou em produção, o atendente cancela pelo serviço do painel, com o estorno do Pix.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O cliente cancela pelo atendente"></button></div>
+      <div class="aj-linha"><div><b>O cliente muda a forma de pagamento pelo atendente</b><p>Troca entre as formas na entrega, passa para o Pix agora e tira o Pix não pago para pagar na entrega.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O cliente muda a forma de pagamento pelo atendente"></button></div>
+      <div class="aj-linha"><div><b>O atendente troca a nota para pôr o CPF</b><p>Com a nota já emitida sem o CPF, até 30 minutos depois: cancela e emite de novo com o CPF.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O atendente troca a nota para pôr o CPF"></button></div>
+      <div class="aj-linha"><div><b>O robô cobra no Pix</b><p>O item novo, a taxa de entrega e o Pix agora saem por um Pix de 10 minutos.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô cobra no Pix"></button></div>
+      <div class="aj-linha" data-teste="aj-devolve"><div><b>O atendente devolve no Pix o item tirado de pedido pago <span class="novo-tag">novo</span></b><p>No pedido pago no Pix e ainda não pronto: tira o item e devolve só o que o cliente pagou por ele, para a conta que pagou. Pedido mínimo, cupom com mínimo, frete grátis, cashback, fidelidade e nota emitida vão para a equipe.</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="O atendente devolve no Pix o item tirado de pedido pago"></button></div>
+    </div>
+    <p class="mini">O novo fica desligado até o teste real com um Pix de verdade passar. Depois, vira ligado de fábrica, como o "O cliente cancela pelo atendente", que já devolve o Pix inteiro (EP-10). Ele não tem custo novo: a devolução sai pelo gateway da loja de sempre. O que se sabe da tarifa está em "Plano e decisões" › Fontes.</p>
+  </div>
+</section>
+
+<!-- ═════════════ 4. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <h1 id="t-notas">Plano e decisões</h1>
+  <div class="notas">
+    <p>Pedido do dono, 05/12/2026: o cliente pediu um sanduíche a mais, pagou no Pix e, depois de confirmado, quis tirar um item. O atendente pode tirar e devolver <b>só o valor do item</b>? Dá, e este protótipo mostra <b>como</b>. As decisões estão abaixo, com a recomendada primeiro.</p>
+
+    <h2>O que existe hoje (conferido no código)</h2>
+    <ul>
+      <li><b>A mudança do pedido pago é recusada.</b> <code>valoresDepois</code> (<code>pedido-alterado.ts</code>) recusa com <code>PAGO_ONLINE</code> qualquer mudança de valor em pedido já pago. A única exceção é o Pix do item novo (mig 373). Antes disso, o atendente já responde que a mudança é com a equipe (<code>motivoParaNaoMudar</code>).</li>
+      <li><b>A alteração mexe no total pelo preço cheio do item</b> (<code>deltaItens</code>) e não refaz o cupom. No pedido pago na entrega isso já é assim hoje. Para <b>devolver</b> dinheiro, não serve: num pedido com cupom de 10%, devolveria R$ 32,00 por um X-Bacon pelo qual o cliente pagou R$ 28,80. Por isso a regra do valor (EP-2).</li>
+      <li><b>A devolução inteira já existe:</b> o estorno do Pix no cancelamento (<code>pedido_estorno</code>, mig 372). Ela tem uma linha por pedido, roda na nuvem, pega a vez sem duas réplicas pedirem juntas, confere o desfecho no banco, tenta 3 vezes, abre caso urgente e fica "a confirmar" quando o banco não responde. A parcial vai reaproveitar essa máquina.</li>
+      <li><b>Os três gateways já aceitam um valor:</b> Mercado Pago (<code>reembolsarPagamentoMP</code>, com a chave de idempotência), PagBank (<code>reembolsarPagamentoPagBank</code>, <code>amount.value</code> em centavos) e Rede (<code>reembolsarPagamentoRede</code>). A devolução do sinal da encomenda já é parcial (<code>reembolsarSinal</code>).</li>
+      <li><b>⚠️ Um risco que a mudança tem de corrigir:</b> sem valor, o estorno inteiro da <b>Rede</b> pede o valor capturado (<code>capture.amount</code>), e o do <b>PagBank</b> cancela a cobrança sem <code>amount</code>. Depois de uma devolução parcial, cancelar o pedido pediria o valor cheio de novo. O Mercado Pago já pede só o que falta (<code>estornarTudoMP</code> lê o <code>transaction_amount_refunded</code>). Ver EP-7.</li>
+      <li>O histórico da mudança (<code>pedido_alteracao</code>) sincroniza nos dois sentidos e guarda <code>antes</code> e <code>depois</code> em jsonb. O valor da devolução vai em <code>depois</code>, sem coluna nova nessa tabela.</li>
+      <li>Nota fiscal emitida trava qualquer mudança de valor (409 <code>NOTA_FISCAL</code>: cancelar a nota antes).</li>
+    </ul>
+
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>EP-1 · Quando o atendente tira e devolve sozinho</h3><ol>
+      <li>Pedido do cardápio ou do atendente, pago no Pix pelo gateway da loja (Mercado Pago, PagBank ou Rede), na situação em que a mudança já é aceita hoje (em análise ou em produção, não pronto), com "O robô faz mudanças simples" e o ajuste novo ligados. Nunca o último item: tirar tudo é cancelar (o fluxo do cancelamento, com o estorno inteiro) <span class="rec">recomendada</span></li>
+      <li>Só em análise, antes de a cozinha começar.</li>
+      <li>Sempre com a equipe, como hoje.</li></ol></div>
+    <div class="dec"><h3>EP-2 · O valor que volta</h3><ol>
+      <li>O que o cliente pagou pelo item: o preço do item menos a parte dele no desconto do cupom. É o rateio proporcional em centavos (o resto vai ao item de maior fração), o mesmo da nota fiscal. A taxa de entrega fica, porque a entrega continua. Calculado pelo servidor, mostrado na conferência e refeito na gravação com o pedido travado: só grava se bater centavo a centavo <span class="rec">recomendada</span></li>
+      <li>Refazer a conta inteira do cardápio sem o item. O problema: a regra de agora pode ter mudado (cupom vencido, preço novo), e o total mudaria até nos itens que ficam.</li>
+      <li>O preço cheio do item. Num pedido com cupom, devolve mais do que o cliente pagou.</li></ol>
+      <p class="mini">Exemplos: sem desconto, 1 X-Bacon de R$ 32,00 → volta R$ 32,00. Cupom de 10% → volta R$ 28,80. Cupom de R$ 10,00 num pedido de R$ 71,00 em itens → a parte do X-Bacon é 10,00 × 32/71 = R$ 4,51, então volta R$ 27,49.</p></div>
+    <div class="dec"><h3>EP-3 · Quando a conta não é simples</h3><ol>
+      <li>Vai para a equipe, com o valor calculado no caso, quando ao tirar o pedido fica abaixo do pedido mínimo, do mínimo do cupom ou do frete grátis acima de um valor, e também quando usou cashback, vale ou resgate da fidelidade. A loja decide se mantém o benefício <span class="rec">recomendada</span></li>
+      <li>O atendente refaz a conta e devolve menos (por exemplo, cobra a entrega que era grátis).</li></ol></div>
+    <div class="dec"><h3>EP-4 · A ordem das coisas</h3><ol>
+      <li>Primeiro o item sai: a cozinha recebe o TIRAR na hora, e a devolução fica <b>pendente na mesma gravação</b>. A rotina da nuvem pede a devolução logo depois (em segundos). Nunca se devolve antes de a mudança entrar no pedido. Na loja com o servidor ligado, a devolução espera o servidor aplicar a mudança "pedida" <span class="rec">recomendada</span></li>
+      <li>Devolver primeiro e tirar depois. Se a mudança falhar, o dinheiro já voltou e o sanduíche sai.</li></ol></div>
+    <div class="dec"><h3>EP-5 · O que o cliente ouve</h3><ol>
+      <li>"Devolvi" só com o banco confirmando. Em processamento: "pedi ao banco, te aviso", e o aviso quando cair. Se não saiu depois das tentativas: caso urgente para a equipe com o valor exato, e ao cliente "a equipe faz a devolução e te avisa". Nunca um "devolvi" que não aconteceu <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>EP-6 · De qual pagamento sai</h3><ol>
+      <li>Sempre do pagamento do pedido. Antes de pedir, o servidor lê no banco quanto ainda dá para devolver (pago − já devolvido) e nunca pede mais que isso. O pedido que tem um Pix de item novo (mig 373) vai para a equipe nesta primeira versão, porque o dinheiro está em dois pagamentos <span class="rec">recomendada</span></li>
+      <li>Devolver do Pix do item novo quando o item tirado é ele.</li></ol></div>
+    <div class="dec"><h3>EP-7 · O cancelamento depois de uma devolução parcial <span class="obrig">obrigatória</span></h3><ol>
+      <li>O estorno do cancelamento pede só o que sobrou, nos três gateways, pelo valor que o banco informa (pago − já devolvido). Isso corrige o risco de hoje no PagBank e na Rede, com teste de cada um <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>EP-8 · Nota fiscal já emitida</h3><ol>
+      <li>Vai para a equipe, que é a regra de hoje: cancelar a nota antes de mudar o valor <span class="rec">recomendada</span></li>
+      <li>O atendente cancela a nota e emite de novo, até 30 minutos, como no CPF (CPF-3).</li></ol></div>
+    <div class="dec"><h3>EP-9 · A equipe também tira e devolve</h3><ol>
+      <li>No painel, tirar item de pedido pago no Pix mostra "devolve R$ X no Pix" e pede a senha do gerente. É o mesmo serviço do atendente (fase E3) <span class="rec">recomendada</span></li>
+      <li>A equipe continua devolvendo pelo app do banco.</li></ol></div>
+    <div class="dec"><h3>EP-10 · O ajuste novo</h3><ol>
+      <li>Nasce <b>desligado até o teste real passar</b>: um pedido de verdade, pequeno, pago no Pix, com um item tirado pelo WhatsApp e o extrato conferido. A doc do Mercado Pago usa o mesmo endpoint para o Pix, mas não diz com todas as letras que o parcial vale para ele, e tem um erro "parcial não suportado" sem dizer quando. Passou o teste, ele vira ligado de fábrica, como o "O cliente cancela pelo atendente" <span class="rec">recomendada</span></li>
+      <li>Nasce ligado já no deploy.</li>
+      <li>Nasce desligado para sempre, e cada loja liga.</li></ol></div>
+    <div class="dec"><h3>EP-11 · Teto</h3><ol>
+      <li>Sem teto próprio. O limite é o que o cliente pagou pelo item, conferido no banco. O dinheiro só volta para a conta que pagou, porque a devolução do Pix sai para quem pagou e o atendente nunca recebe chave Pix. E só antes do "pronto", então o cliente não fica com o item <span class="rec">recomendada</span></li>
+      <li>Um teto por pedido escolhido pela loja. Acima dele, vai para a equipe.</li></ol></div>
+
+    <h2>Os testes que garantem o valor certo</h2>
+    <div class="rolavel">
+    <table class="tabela-fluxo">
+      <caption class="mini" style="text-align:left;caption-side:top;padding:0 0 6px">O que cada teste prova (o pedido de "bem feito e testado")</caption>
+      <thead><tr><th>Teste</th><th>Prova</th></tr></thead>
+      <tbody>
+        <tr><td data-rotulo="Teste">Rateio (unidade)</td><td data-rotulo="Prova">Sem desconto, cupom percentual, cupom fixo, 2 unidades tirando 1, vários itens, centavos que sobram (o resto vai a um item só) e a soma do que fica + o que volta = o que foi pago, sempre</td></tr>
+        <tr><td data-rotulo="Teste">Conferência × gravação</td><td data-rotulo="Prova">O valor mostrado ao cliente é o mesmo gravado. Se mudou no meio (outra mudança, cupom), a gravação recusa e nada sai</td></tr>
+        <tr><td data-rotulo="Teste">Uma gravação só (Postgres)</td><td data-rotulo="Prova">O item sai, o total muda e a devolução pendente nasce juntos. Uma falha no meio desfaz tudo e não fica devolução sem mudança</td></tr>
+        <tr><td data-rotulo="Teste">Repetição</td><td data-rotulo="Prova">O mesmo "Tirar e devolver" duas vezes (ou o botão tocado duas vezes) = uma devolução. Duas mudanças diferentes = duas devoluções, cada uma com a sua chave</td></tr>
+        <tr><td data-rotulo="Teste">O corpo que vai ao banco</td><td data-rotulo="Prova">Para cada gateway, o teste confere o corpo exato contra a documentação oficial (o valor em reais ou centavos, a chave de idempotência)</td></tr>
+        <tr><td data-rotulo="Teste">Nunca mais que o pago</td><td data-rotulo="Prova">Com o banco dizendo que já voltou parte, o pedido de devolução é recusado se passar do que sobra</td></tr>
+        <tr><td data-rotulo="Teste">Cancelar depois (EP-7)</td><td data-rotulo="Prova">Mercado Pago, PagBank e Rede: depois de devolver R$ 32,00 de R$ 79,00, cancelar devolve R$ 47,00, não R$ 79,00</td></tr>
+        <tr><td data-rotulo="Teste">Processamento e falha</td><td data-rotulo="Prova">Em processamento, o Regem confere e não pede de novo. Depois de 3 falhas, abre o caso urgente na mesma gravação. Sem resposta nenhuma, fica "a confirmar" e só lê no banco</td></tr>
+        <tr><td data-rotulo="Teste">Duas réplicas</td><td data-rotulo="Prova">Duas rotinas ao mesmo tempo não pedem a mesma devolução</td></tr>
+        <tr><td data-rotulo="Teste">Servidor da loja</td><td data-rotulo="Prova">A mudança "pedida" só gera devolução depois de aplicada. A recusada não devolve nada</td></tr>
+        <tr><td data-rotulo="Teste">Avaliação do atendente</td><td data-rotulo="Prova">Situações novas no catálogo: tirar item de pedido pago (sem desconto e com cupom), abaixo do mínimo, pronto e "tira tudo" (vira cancelamento)</td></tr>
+        <tr><td data-rotulo="Teste">Teste real (da sua parte)</td><td data-rotulo="Prova">Depois do deploy, um pedido real pequeno pago no Pix (2 itens), tirar 1 pelo WhatsApp e conferir no extrato que voltou exatamente o valor do item</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2>Fontes (o que o gateway e o Pix permitem)</h2>
+    <ul id="fontes" data-teste="fontes">
+      <li><b>Banco Central — o Pix aceita devolução parcial, várias vezes.</b> Regulamento do Pix (anexo à Resolução BCB nº 1/2020):
+        <ul>
+          <li>art. 40: a devolução pode ser "total ou parcial", e são permitidas várias devoluções da mesma transação até o valor total;</li>
+          <li>art. 41-A: a devolução exige saldo na conta de quem recebeu e tem de começar em até 90 dias da transação.</li>
+        </ul>
+        O Guia do MED (v4.4, §3.1) diz o mesmo em português. Fontes: <code>bcb.gov.br/content/estabilidadefinanceira/pix/Pix_Regulation/Resolution_BCB_1.pdf</code> e <code>…/pix/Guia_MED.pdf</code>. O texto consolidado do regulamento em português [não achei]: os números dos artigos vêm da tradução oficial em inglês do BC.</li>
+      <li><b>Mercado Pago:</b> <code>POST /v1/payments/{id}/refunds</code>.
+        <ul>
+          <li>Com <code>amount</code>, o reembolso é parcial. <b>Sem ele, é integral.</b> Por isso, o pedido parcial nunca pode sair sem o valor, e o teste confere o corpo.</li>
+          <li>A doc do Pix usa o mesmo endpoint com <code>amount</code>.</li>
+          <li>A conta da loja precisa de saldo disponível.</li>
+          <li>O <code>X-Idempotency-Key</code> é obrigatório, e "só a primeira" requisição repetida é processada.</li>
+          <li><code>GET /v1/payments/{id}/refunds</code> lista os reembolsos do pagamento. Com uma devolução parcial, o pagamento fica <code>approved</code> / <code>partially_refunded</code>.</li>
+          <li>Existe o erro 3024 "Partial refund unsupported for this transaction", e a doc não diz para quais transações. Se vier, o caso vai para a equipe.</li>
+          <li>Prazo geral: 180 dias. Para o Pix vale a regra do BC, 90 dias.</li>
+          <li>Fonte: <code>mercadopago.com.br/developers/pt/reference/online-payments/checkout-api-payments/create-refund/post</code> e <code>…/docs/checkout-api-payments/payment-management/cancellations-and-refunds/refund-pix</code>.</li>
+        </ul></li>
+      <li><b>⚠️ Mercado Pago, Pix em contingência:</b> sem o cabeçalho <code>X-Render-In-Process-Refunds: true</code>, um reembolso de Pix que ficou "em processo" volta como <b>400</b>, e não como recusa. Com o cabeçalho, volta 201 com <code>status: in_process</code>. O Regem hoje <b>não</b> manda esse cabeçalho (<code>reembolsarPagamentoMP</code>), então um 400 desses conta como falha. A E1 passa a mandá-lo, e isso vale também para o estorno do cancelamento. Fonte: a página <code>refund-pix</code> acima.</li>
+      <li><b>PagBank:</b> <code>POST /charges/{charge_id}/cancel</code> com <code>amount.value</code> em centavos, que é o valor a devolver.
+        <ul>
+          <li>"Não existe limite de reembolsos parciais", desde que a soma não passe do valor da compra.</li>
+          <li>Com uma devolução parcial, a cobrança continua <code>PAID</code>. O já devolvido está em <code>amount.summary.refunded</code>.</li>
+          <li>Pix: até 90 dias, na conta de origem.</li>
+          <li>Erro 40007 = "reembolso já realizado, ou valor solicitado acima do permitido".</li>
+          <li>Cabeçalho de idempotência no cancelamento: [não achei]. Por isso a E1 confere o já devolvido antes de pedir de novo.</li>
+          <li>Fonte: <code>developer.pagbank.com.br/reference/cancelar-pagamento</code>, <code>…/docs/servicos-de-pedidos-e-pagamentos</code> e <code>…/reference/codigos-de-erro-order</code>.</li>
+        </ul></li>
+      <li><b>Rede:</b> o Regem já devolve com <code>amount</code> (<code>/v2/transactions/{tid}/refunds</code>, situação Done/Denied/Processing, conferida na doc em 29/11/2026). Várias devoluções parciais na mesma transação: [confirmar na doc da Rede ao implementar].</li>
+      <li><b>Tarifa:</b> se o Mercado Pago devolve à loja a parte da tarifa no reembolso parcial: [não achei] na doc oficial. Não muda o valor que volta ao cliente, que é sempre o do item.</li>
+    </ul>
+
+    <h2>O plano</h2>
+    <div class="pr"><h3>E1 · O servidor</h3><ul>
+      <li>A regra do valor (EP-2) e as saídas para a equipe (EP-3, EP-6, EP-8) numa função só, usada pela conferência e pela gravação.</li>
+      <li>A mudança do pedido pago aceita tirar item com a devolução: <code>valoresDepois</code> recebe o valor que volta e grava a devolução pendente na mesma transação. O <code>depois</code> do histórico leva o valor.</li>
+      <li>A fila das devoluções parciais: uma linha por mudança (o id da mudança), só na nuvem, com a rotina do estorno de hoje (pegar a vez, conferir no banco, tentativas, caso urgente, "a confirmar").</li>
+      <li>O estorno do cancelamento pede só o que sobrou (EP-7).</li>
+      <li>O pedido ao Mercado Pago passa a mandar <code>X-Render-In-Process-Refunds: true</code>, para o Pix em contingência voltar "em processamento" e não como falha. Vale também para o cancelamento.</li></ul>
+      <span class="mig">1 migration só nuvem (a tabela da fila e o ajuste em robo_config) · o próximo número livre na hora</span> <span class="zip">.zip (a alteração no servidor da loja)</span></div>
+    <div class="pr"><h3>E2 · O atendente</h3><ul>
+      <li>A conferência com "Volta para você no Pix" e o botão "Tirar e devolver R$ X". As mensagens de feito, em processamento, caiu e não saiu. As saídas para a equipe com o motivo.</li>
+      <li>As instruções do atendente e as situações novas na avaliação automática.</li></ul>
+      <span class="zip">sem migration</span></div>
+    <div class="pr"><h3>E3 · As telas</h3><ul>
+      <li>O painel com a devolução no "O que mudou", no pagamento e na linha do tempo. O caso urgente em Atendimento. A equipe tirando item com a senha do gerente (EP-9). O ajuste novo.</li></ul>
+      <span class="zip">.zip</span></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'wa', caso: 'semdesc', loja: 'nuvem', dev: 'hora', pdev: 'feita' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
