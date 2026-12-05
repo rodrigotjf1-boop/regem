@@ -1112,15 +1112,29 @@ export class LicencaService {
    *  3. as demais — a ativa primeiro: ela devolve `fingerprint_divergente` (o anti-clone de cada máquina segue de pé).
    * No empate, a ativa e a mais recente. A situação é conferida por quem chama: a ativação DESTA máquina suspensa ou
    * revogada corta esta máquina — nunca empresta a de outra loja.
+   * `soDestaMaquina`: só as duas primeiras, e só o id (a batida põe o histórico na ativação da máquina, ou em nenhuma — a
+   * de outra loja seria a batida no lugar errado; a renovação precisa da "demais" para responder `fingerprint_divergente`).
+   * Só o id porque a `ativacao` do banco de loja (mig 174, a dos specs do CI) não tem as colunas da trava (mig 220).
    */
-  private async ativacaoDaMaquina(tenantId: string, equipamentoId: string | null, novo: string, legacy: string) {
+  private async ativacaoDaMaquina(
+    tenantId: string,
+    equipamentoId: string | null,
+    novo: string,
+    legacy: string,
+    opts: { soDestaMaquina?: boolean } = {},
+  ) {
     const daMaquinaDoEquipamento = equipamentoId
       ? sql`(select e.fingerprint from equipamento e where e.id = ${equipamentoId}::uuid and e.tenant_id = ${tenantId}::uuid)`
       : sql`null::text`;
-    const [a] = await this.db
-      .select()
+    const soDestaMaquina = opts.soDestaMaquina
+      ? sql`(lower(${ativacao.deviceFingerprint}) = lower(${daMaquinaDoEquipamento})
+             or lower(${ativacao.deviceFingerprint}) = lower(${novo || null}::text)
+             or lower(${ativacao.deviceFingerprint}) = lower(${legacy || null}::text))`
+      : undefined;
+    const consulta: any = opts.soDestaMaquina ? this.db.select({ id: ativacao.id }) : this.db.select();
+    const [a] = await consulta
       .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
+      .where(and(eq(ativacao.tenantId, tenantId), soDestaMaquina))
       .orderBy(
         sql`case
               when lower(${ativacao.deviceFingerprint}) = lower(${daMaquinaDoEquipamento}) then 0
@@ -1133,7 +1147,8 @@ export class LicencaService {
         ativacao.id,
       )
       .limit(1);
-    return a ?? null;
+    // Com `soDestaMaquina`, só o `id` vem preenchido.
+    return (a ?? null) as typeof ativacao.$inferSelect | null;
   }
 
   /** A validade da licença do servidor desta ativação: a dela, estendida pela da conta (`validadeDoServidor`, ERR-466). */
@@ -1160,12 +1175,6 @@ export class LicencaService {
   // o histórico em `edge_heartbeat` é AMOSTRADO (no máximo 1 a cada 30 min por servidor), que
   // é o suficiente para investigar incidente.
   async heartbeat(tenantId: string, unidadeId: string | null, dto: any, equipamentoId?: string) {
-    const [a] = await this.db
-      .select({ id: ativacao.id })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .limit(1);
-
     const estado = {
       versao: dto?.versao ?? null,
       estado: dto?.estado ?? null,
@@ -1232,6 +1241,12 @@ export class LicencaService {
       if ((r.rows ?? r).length) return { ok: true, ...extra };
     }
 
+    // O histórico vai para a ativação DA MÁQUINA deste servidor — a do equipamento do token, ou a da máquina que ele informa
+    // (edge antigo) —, ou para nenhuma; antes era "a" da empresa (`limit(1)` sem papel, V33): a batida do servidor da 2ª
+    // loja ia para a ativação da 1ª. Lida só quando a amostra vai ser gravada (antes, a cada batida).
+    const a = await this.ativacaoDaMaquina(tenantId, equipamentoId ?? null, String(dto?.fingerprint ?? '').trim(), '', {
+      soDestaMaquina: true,
+    });
     await this.db.insert(edgeHeartbeat).values({
       ativacaoId: a?.id ?? null,
       tenantId,

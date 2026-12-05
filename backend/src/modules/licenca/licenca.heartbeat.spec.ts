@@ -8,6 +8,7 @@ function fakeDb() {
   const sel: any = Promise.resolve([{ id: 'a1' }]); // a ativação resolvida
   sel.from = () => sel;
   sel.where = () => sel;
+  sel.orderBy = () => sel; // a ativação da máquina (`ativacaoDaMaquina`) vem ordenada
   sel.limit = () => sel;
   return {
     inserts,

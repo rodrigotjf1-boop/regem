@@ -524,5 +524,35 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       expect(estado.get('lic_ativa')).toBe('1');
       expect(Number(estado.get('lic_grace_ate'))).toBeGreaterThanOrEqual(antes + 30 * 86_400_000);
     });
+
+    // Lateral da frente C: a batida gravava o histórico (`edge_heartbeat.ativacao_id`) na ativação "da empresa"
+    // (`limit(1)` sem papel, V33) — a batida do servidor B ia para a ativação de A.
+    it('a batida grava o histórico na ativação DA MÁQUINA de cada servidor; sem máquina conhecida, sem ativação (nunca a de outra loja)', async () => {
+      // A `edge_heartbeat` deste schema é a da mig 082: as colunas que a batida grava e vieram depois.
+      for (const [col, tipo] of [['unidade_id', 'uuid'], ['fingerprint', 'text'], ['saude', 'jsonb']])
+        await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
+      const p = await duasLojas();
+      const historico = async () =>
+        q(`select ativacao_id, unidade_id from edge_heartbeat where tenant_id = $1 order by recebido_em, id`, [p.t]);
+      try {
+        await svc.heartbeat(p.t, p.u1, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-a' }, p.eA.id);
+        await svc.heartbeat(p.t, p.u2, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-b' }, p.eB.id);
+        expect(await historico()).toEqual([
+          { ativacao_id: p.aA, unidade_id: p.u1 },
+          { ativacao_id: p.aB, unidade_id: p.u2 },
+        ]);
+
+        // Um servidor sem a máquina gravada, que informa uma máquina sem ativação: o histórico fica sem ativação.
+        await q(`delete from edge_heartbeat where tenant_id = $1`, [p.t]);
+        const eC = await servidor(p.t, p.u2, 'Servidor sem maquina', { pushDiasAtras: 0, criadoDiasAtras: 1 });
+        await svc.heartbeat(p.t, null, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-desconhecida' }, eC.id);
+        // Edge antigo, sem a máquina gravada: vale a que ele informa.
+        await q(`update edge_heartbeat set recebido_em = now() - interval '1 hour' where tenant_id = $1`, [p.t]);
+        await svc.heartbeat(p.t, null, { versao: '1', estado: 'sync_ok', fingerprint: 'fp-maquina-b' }, eC.id);
+        expect((await historico()).map((h: any) => h.ativacao_id)).toEqual([null, p.aB]);
+      } finally {
+        await q(`delete from edge_status where tenant_id = $1`, [p.t]);
+      }
+    });
   });
 });
