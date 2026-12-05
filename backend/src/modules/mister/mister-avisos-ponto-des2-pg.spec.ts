@@ -149,6 +149,9 @@ descrever('DES-R1-29 — o aviso do ponto confere o módulo por empresa, não lo
     expect(r.doNovo).toBe(2);
     expect(r.novo).toHaveLength(72);
     expect(JSON.stringify(r.novo)).toBe(JSON.stringify(r.regua));
+    // O resumo de ontem (13h): as mesmas 2 consultas, contra as 128 do laço antigo.
+    const ontem = await osDois(linhasDaEscala('ontem'), HOJE_13H);
+    expect([ontem.doAntigo, ontem.doNovo]).toEqual([128, 2]);
   });
 
   it('equivalência: os mesmos avisos (texto, ordem e loja) no turno a turno e no resumo de ontem', async () => {
@@ -167,7 +170,6 @@ descrever('DES-R1-29 — o aviso do ponto confere o módulo por empresa, não lo
     expect(ontem.novo).toEqual(ontem.regua);
     expect(ontem.novo).toHaveLength(24); // um resumo por loja com o ponto
     expect(ontem.novo.every((s: any) => s.dados?.modo === 'resumo' && s.dados?.faltas === 3)).toBe(true);
-    expect(ontem.doNovo).toBe(2);
   });
 
   it('o lote de UMA empresa falha: só as lojas dela são lidas uma a uma (65 consultas) e os avisos são os mesmos', async () => {
