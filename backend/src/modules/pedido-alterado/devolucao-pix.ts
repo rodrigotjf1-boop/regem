@@ -260,6 +260,34 @@ export function textoDaDevolucaoNaoSaiu(numero: string | null, valorCent: number
   );
 }
 
+/**
+ * EP-9: por que a devolução automática não vale no diálogo da EQUIPE (o `motivo` de `devolucaoDaSaida`) — o texto para quem
+ * está no painel, não para o cliente: salvar a mudança sem devolver e devolver pelo app do banco, ou cancelar.
+ */
+export function textoDaEquipeSemDevolucao(motivo: string): string {
+  const peloBanco = 'Salve a mudança sem devolver e devolva pelo app do banco.';
+  switch (motivo) {
+    case 'devolucao_ultimo_item':
+      return 'Sem esses itens o pedido fica vazio: cancele o pedido — o Pix volta inteiro para a conta que pagou.';
+    case 'devolucao_pronto':
+      return `O pedido já está pronto: a devolução automática vale só antes do pronto. ${peloBanco}`;
+    case 'loja_sem_versao':
+      return `O servidor da loja ainda não tem a versão que devolve no Pix. ${peloBanco}`;
+    case 'nota':
+      return 'O pedido já tem nota fiscal: cancele a nota antes de mudar os valores (Fiscal › Notas).';
+    case 'devolucao_dois_pix':
+      return `O pedido foi pago em dois Pix: a devolução automática não sabe de qual devolver. ${peloBanco}`;
+    case 'devolucao_beneficio':
+      return `O pedido usou cashback ou fidelidade: confira a conta com o cliente. ${peloBanco}`;
+    case 'devolucao_limite':
+      return `Sem esses itens o pedido fica abaixo de um limite (pedido mínimo, frete grátis ou cupom): confira a conta com o cliente. ${peloBanco}`;
+    case 'devolucao_sem_pix':
+      return `O pedido não foi pago no Pix online. ${peloBanco}`;
+    default:
+      return `A devolução automática não vale para esta mudança. ${peloBanco}`;
+  }
+}
+
 /** "R$ 32,00" com espaço comum. */
 export function reaisDe(cent: number): string {
   const v = Math.round(Number(cent) || 0);

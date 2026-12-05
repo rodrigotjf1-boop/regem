@@ -155,10 +155,20 @@ import {
   lerTipoDaAlteracao,
   observacaoDepois,
   pagamentoNaPorta,
+  pagoAntes,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
-import { VERSAO_QUE_DEVOLVE_NO_PIX, descricaoDoQueSai, reaisDe, soTiraItem, valorDaDevolucao } from '../pedido-alterado/devolucao-pix';
-import { descontoRestanteCent, temAdicionalPix } from '../pedido-alterado/devolucao-pix-base';
+import {
+  VERSAO_QUE_DEVOLVE_NO_PIX,
+  descricaoDoQueSai,
+  devolucaoDaSaida,
+  lerDescontos,
+  reaisDe,
+  soTiraItem,
+  textoDaEquipeSemDevolucao,
+  valorDaDevolucao,
+} from '../pedido-alterado/devolucao-pix';
+import { descontoRestanteCent, devolveItemNoPix, lerBaseDaDevolucao, temAdicionalPix } from '../pedido-alterado/devolucao-pix-base';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
 import { type ItemDaPerda, VendasService } from '../vendas/vendas.service';
@@ -3946,6 +3956,9 @@ export class DeliveryService {
         // V136: tudo pelo `tx`, em sequência. A tabela do Pix do item novo só existe na nuvem.
         if (!ehServidorLocal() && (await temAdicionalPix(tx, tenantId, id)))
           throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido foi pago em dois Pix: a devolução é com a equipe.' });
+        // EP-3: com cashback ou resgate da fidelidade o Pix pagou menos que os itens — a conta do item não vale (a equipe confere).
+        if (lerDescontos(atual.descontos).beneficios.length)
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido usou cashback ou fidelidade: a devolução é com a equipe.' });
         const removidoCent = -Math.round(deltaItens * 100);
         const itensAntesCent = Math.round(Number(itensDaVenda.total) * 100) + removidoCent;
         const conta = valorDaDevolucao({ itensAntesCent, removidoCent, descontoRestanteCent: await descontoRestanteCent(tx, tenantId, id, atual.descontos) });
@@ -4541,6 +4554,83 @@ export class DeliveryService {
   }
 
   /**
+   * EP-9 (mig 557 — `mockups/regem-estorno-parcial-pix.html`, "A equipe também tira e devolve"): a prévia do diálogo da equipe
+   * para os itens marcados — o MESMO valor do atendente (`devolucaoDaSaida` sobre a base lida agora, V74). `aplica: false` = a
+   * devolução automática não vale para este pedido (não pago no Pix online, ou o ajuste desligado — EP-10, o padrão): a tela
+   * salva como hoje e a equipe devolve pelo app do banco. A gravação refaz a conta com o pedido travado (`alterar`).
+   */
+  async previaDaDevolucaoPelaEquipe(tenantId: string, id: string, remover: string[]) {
+    const ped: any = await this.carregar(tenantId, id);
+    if (!pagoAntes(ped) || !pagoNoPixOnline(ped)) return { aplica: false as const };
+    const [ligado, quem] = await Promise.all([
+      devolveItemNoPix(this.db, tenantId),
+      this.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { devolveNoPix: true }),
+    ]);
+    if (!ligado) return { aplica: false as const };
+    const ids = [...new Set(remover.filter((x) => typeof x === 'string' && UUID_ALTERACAO.test(x)))];
+    if (!ids.length || ids.length !== remover.length) throw new BadRequestException('Marque os itens a tirar.');
+    if (!ped.comandaId) throw new BadRequestException('Pedido sem venda vinculada.');
+    const linhas: any[] = await this.db
+      .select({ precoUnitario: comandaItem.precoUnitario, quantidade: comandaItem.quantidade })
+      .from(comandaItem)
+      .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, ped.comandaId), inArray(comandaItem.id, ids)));
+    if (linhas.length !== ids.length) throw new BadRequestException('Um dos itens a tirar não é deste pedido (a lista mudou — abra o pedido de novo).');
+    // O valor cheio do que sai, item a item como a gravação (`valorDe` do `alterar`: preço × quantidade, em centavos).
+    const removidoCent = linhas.reduce((s, it) => s + Math.round(Number(it.precoUnitario) * Number(it.quantidade) * 100), 0);
+    const comNota = await this.temNotaFiscal(this.db, tenantId, ped.comandaId);
+    const base = await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
+    const r = devolucaoDaSaida(base, ped.displayId ?? null, removidoCent);
+    if (!r.ok) return { aplica: true as const, ok: false as const, motivo: r.motivo.motivo, mensagem: textoDaEquipeSemDevolucao(r.motivo.motivo) };
+    return {
+      aplica: true as const,
+      ok: true as const,
+      valor: r.valorCent / 100,
+      desconto: r.descontoCent / 100,
+      provedor: base.provedor,
+      // O total cai pelo que VOLTA (o desconto do item fica com a loja junto com ele) — `valoresComDevolucao`.
+      totalDepois: Math.round(Number(ped.total) * 100 - r.valorCent) / 100,
+    };
+  }
+
+  /**
+   * EP-9: a equipe tira o item e devolve no Pix — a senha do gerente (o portão do cancelamento) e depois a MESMA alteração do
+   * atendente, com o valor que o diálogo mostrou (`devolverNoPix`): a gravação confere centavo a centavo (409 se mudou).
+   */
+  async alterarComDevolucaoPelaEquipe(
+    user: Pick<AuthUser, 'tenantId' | 'colaboradorId'> & Partial<Pick<AuthUser, 'nome' | 'categoria'>>,
+    id: string,
+    dto: { idAlteracao?: string | null; remover: string[]; devolverNoPix: number; senha?: string },
+  ) {
+    const valor = Number(dto.devolverNoPix);
+    if (!Number.isFinite(valor) || !(valor > 0)) throw new BadRequestException('Informe o valor a devolver que o diálogo mostrou.');
+    if (!Array.isArray(dto.remover) || !dto.remover.length) throw new BadRequestException('Marque os itens a tirar.');
+    const autorizou = await this.autorizarPorSenha(user.tenantId, dto.senha);
+    const r: any = await this.alterar(
+      user,
+      id,
+      { idAlteracao: dto.idAlteracao ?? null, remover: dto.remover, adicionar: [], origem: 'equipe' },
+      { devolverNoPix: valor },
+    );
+    // Quem autorizou fica na auditoria (a repetição do mesmo "Tirar e devolver" não registra de novo).
+    if (!r?.repetida)
+      await this.auditoria
+        ?.registrar({
+          tenantId: user.tenantId,
+          unidadeId: r?.unidadeId ?? null,
+          atorId: user.colaboradorId,
+          atorPerfil: user.categoria,
+          tipo: 'delivery',
+          acao: 'tirou_item_e_devolve_no_pix',
+          entidadeTipo: 'pedido_externo',
+          entidadeId: id,
+          detalhe: { itens: dto.remover.length, devolver: valor, autorizouId: autorizou.id, autorizouNome: autorizou.nome, pedida: !!r?.pedida },
+          origem: 'web',
+        })
+        .catch(() => undefined);
+    return r;
+  }
+
+  /**
    * O histórico das alterações do pedido para a gaveta do painel (mig 362): a mais nova primeiro, com o nome das
    * impressoras das vias que saíram e se a cozinha já tocou em "Visto" (todos os cartões alterados da venda).
    */
@@ -4572,7 +4662,52 @@ export class DeliveryService {
     }
     // A "pedida" que passou da validade: a tela diz "a loja não respondeu" — a regra é a do servidor (V80).
     const comPrazo = alteracoes.map((a) => ({ ...a, vencida: a.situacao === 'pedida' && pedidaVencida(a.createdAt) }));
-    return { alteracoes: comPrazo, impressoras: Object.fromEntries(nomes.map((n) => [n.id, n.nome])), cozinha };
+    return {
+      alteracoes: comPrazo,
+      impressoras: Object.fromEntries(nomes.map((n) => [n.id, n.nome])),
+      cozinha,
+      devolucoes: await this.devolucoesDasAlteracoes(tenantId, alteracoes),
+    };
+  }
+
+  /**
+   * Mig 557: a situação de cada devolução no Pix das alterações (o "Devolver R$ X no Pix" do painel — feita, em processamento,
+   * pedida ao banco, não saiu). A fila mora só na NUVEM: no servidor da loja (ou se a leitura falhar) volta `null` e a tela diz
+   * que não leu (V37) — nunca "pendente" sem ter lido.
+   */
+  private async devolucoesDasAlteracoes(
+    tenantId: string,
+    alteracoes: { id: string; depois: unknown }[],
+  ): Promise<Record<string, { situacao: string; devolvido: number | null; feitoEm: string | null }> | null> {
+    const ids = alteracoes.filter((a) => Number((a.depois as any)?.devolucaoPix?.valor) > 0).map((a) => a.id);
+    if (!ids.length) return {};
+    if (ehServidorLocal()) return null;
+    try {
+      const r: any = await this.db.execute(sql`
+        select id, situacao, estorno_id, devolvido, feito_em from pedido_devolucao_pix
+         where tenant_id = ${tenantId}::uuid and id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+      const out: Record<string, { situacao: string; devolvido: number | null; feitoEm: string | null }> = {};
+      for (const x of (r.rows ?? r) as any[])
+        out[String(x.id)] = {
+          // A pendente com protocolo está no banco (o gateway disse "em processamento").
+          situacao: x.situacao === 'pendente' && x.estorno_id ? 'processando' : String(x.situacao),
+          devolvido: x.devolvido != null ? Number(x.devolvido) : null,
+          feitoEm: x.feito_em ? new Date(x.feito_em).toISOString() : null,
+        };
+      // A alteração aplicada pelo servidor da loja ainda não subiu para a fila: "na fila" (a rotina a põe na próxima volta). O
+      // pedido cancelado antes disso tem o estorno do cancelamento, que devolve o resto inteiro: "no cancelamento".
+      if (ids.some((id) => !out[id])) {
+        const c: any = await this.db.execute(sql`
+          select 1 from pedido_estorno e join pedido_alteracao a on a.pedido_id = e.pedido_id and a.tenant_id = e.tenant_id
+           where a.tenant_id = ${tenantId}::uuid and a.id = ${ids[0]}::uuid limit 1`);
+        const noCancelamento = ((c.rows ?? c) as any[]).length > 0;
+        for (const id of ids) if (!out[id]) out[id] = { situacao: noCancelamento ? 'no_cancelamento' : 'na_fila', devolvido: null, feitoEm: null };
+      }
+      return out;
+    } catch (e: any) {
+      this.logger.warn(`pedido: as devoluções do Pix não foram lidas (${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /** A alteração com este id já entrou? (a mesma mandada duas vezes devolve a primeira) */

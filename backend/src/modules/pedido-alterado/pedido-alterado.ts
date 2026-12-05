@@ -78,9 +78,18 @@ export function lerAjusteAlterado(dto: unknown): {
   clienteCancela?: boolean;
   roboMudaForma?: boolean;
   roboTrocaNotaCpf?: boolean;
+  roboDevolvePix?: boolean;
 } {
   const d = (dto ?? {}) as any;
-  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean } = {};
+  const r: {
+    som?: SomDoAlterado;
+    roboMuda?: boolean;
+    roboCobraPix?: boolean;
+    clienteCancela?: boolean;
+    roboMudaForma?: boolean;
+    roboTrocaNotaCpf?: boolean;
+    roboDevolvePix?: boolean;
+  } = {};
   if (d.som !== undefined) {
     if (!(SONS_DO_ALTERADO as readonly string[]).includes(d.som))
       throw new BadRequestException('Som do pedido alterado: escolha "uma vez", "a cada 1 minuto" ou "a cada 2 minutos".');
@@ -94,6 +103,8 @@ export function lerAjusteAlterado(dto: unknown): {
   // C14/E4 (mig 539; nascem ligados).
   if (d.roboMudaForma !== undefined) r.roboMudaForma = exigirBooleano(d.roboMudaForma, 'O cliente muda a forma de pagamento pelo atendente');
   if (d.roboTrocaNotaCpf !== undefined) r.roboTrocaNotaCpf = exigirBooleano(d.roboTrocaNotaCpf, 'O atendente troca a nota para pôr o CPF');
+  // Mig 557 (EP-10; nasce desligado).
+  if (d.roboDevolvePix !== undefined) r.roboDevolvePix = exigirBooleano(d.roboDevolvePix, 'O atendente devolve no Pix o item tirado de pedido pago');
   if (Object.values(r).every((v) => v === undefined))
     throw new BadRequestException('Pedido alterado: nada para salvar (o som do KDS ou os ajustes do robô).');
   return r;

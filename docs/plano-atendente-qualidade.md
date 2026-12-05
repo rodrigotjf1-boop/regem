@@ -923,6 +923,18 @@ nuvem: no servidor da loja essa parte não roda (V1).
   ao vivo, senão a da loja) e a desculpa sem humor; com `chamarAEquipe` (passou do prometido + a tolerância e o entregador não
   está com a previsão ao vivo), a equipe direto, urgente. Só o pedido do cardápio próprio sem agendamento (o do iFood e o da
   99 têm o prazo da plataforma); a retirada pronta não está atrasada. O "🟠" é o "urgente" de hoje até a triagem (T1).
+- **Tirar item de pedido pago no Pix e devolver só o valor dele (05/12/2026; mig 557, só nuvem; instruções .f85).** Pedido do
+  dono: a cliente pagou um sanduíche a mais no Pix e quis tirar depois de confirmado. Protótipo
+  `mockups/regem-estorno-parcial-pix.html` versão 1, APROVADO no mesmo dia com as recomendadas (EP-1 a EP-11). Feito numa PR
+  só (E1 servidor, E2 atendente, E3 telas): `pedido-alterado/devolucao-pix.ts` (a conta — o item menos a parte do cupom, o
+  frete fica — e os motivos), `devolucao-pix-base.ts` (o que o pedido e a loja dizem), `cardapio/devolucao-pix.service.ts` (a
+  fila, a devolução parcial pelo gateway, o desfecho, o caso depois de três falhas e o aviso ao cliente só com o banco
+  confirmando), o recálculo ao centavo na transação da alteração (409 `VALOR_DA_DEVOLUCAO`), o estorno do cancelamento que
+  pede só o que falta, o diálogo da equipe com a senha do gerente e a situação na gaveta da alteração. O ajuste "O atendente
+  devolve no Pix o item tirado de pedido pago" nasce **desligado** (EP-10) até o teste com um Pix de verdade; vale também para
+  o caminho da equipe. Testes: as contas (`devolucao-pix.spec`, `robo-mudanca-devolucao.spec`) e o caminho inteiro com
+  Postgres (`robo-mudanca-pg.spec` › "a devolução parcial do Pix": a conversa, o valor errado recusado, a repetição, a equipe,
+  o banco que recusa três vezes e o cancelamento depois).
 
 ### Q4 — Endereço pela localização do WhatsApp
 

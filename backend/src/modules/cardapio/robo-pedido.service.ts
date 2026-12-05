@@ -166,7 +166,15 @@ import {
   ACOES_COM_ABERTURA,
   aberturaDaConferencia,
   comAbertura,
+  OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO,
+  TEXTO_DA_DEVOLUCAO_PEDIDA,
+  devolucaoDaMudanca,
+  textoDaConferenciaPelaDevolucao,
+  vaiPelaDevolucao,
 } from './robo-mudanca';
+import { DevolucaoPixService } from './devolucao-pix.service';
+import { type BaseDaDevolucao, textoDaDevolucaoFeita, textoDaDevolucaoNaoSaiu, textoDaDevolucaoPedida } from '../pedido-alterado/devolucao-pix';
+import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devolucao-pix-base';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
 import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
@@ -449,6 +457,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly adicionalPix?: AdicionalPixService,
     // A trava do pedido enquanto o cliente altera (mig 517). Opcional: sem ela, a mudança segue como antes (sem segurar).
     @Optional() private readonly travas?: PedidoTravaService,
+    // A devolução parcial do Pix (mig 557): o "Tirar e devolver" pede ao banco na hora (com prazo) e a rotina segue. Opcional.
+    @Optional() private readonly devolucoes?: DevolucaoPixService,
   ) {}
 
   /** A loja (pela chave do número, com a senha do robô) e o cliente (pela ficha da conversa, da mesma loja). */
@@ -1395,8 +1405,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
       this.mudaFormaLigada(tenantId),
     ]);
+    // Mig 557: a base da devolução parcial do Pix — só no pedido pago no Pix online (o resto nem lê). A leitura que falha deixa
+    // a base vazia: tirar e trocar no pedido pago seguem com a equipe, como antes.
+    const devolucao = pagoAntes(ped) && pagoNoPixOnline(ped) ? await this.baseDaDevolucao(ped, comNota) : null;
     const p: PedidoFeito = {
       id: ped.id,
+      devolucao,
       // O número que o cliente recebeu: a senha do cardápio (sem o "#" que a entrada põe quando não há senha).
       numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null,
       status: ped.status,
@@ -1433,6 +1447,26 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       itens,
     };
     return { p, ped };
+  }
+
+  /**
+   * A base da devolução parcial do Pix (mig 557) deste pedido: o ajuste da loja, quem aplicaria a alteração (o servidor da loja
+   * precisa da versão que devolve) e o que o pedido e a loja dizem (`lerBaseDaDevolucao`). Falhou: null (a equipe, como antes).
+   */
+  private async baseDaDevolucao(ped: any, comNota: boolean): Promise<BaseDaDevolucao | null> {
+    if (!this.delivery || !this.devolucoes) return null;
+    try {
+      const [ligado, quem] = await Promise.all([
+        devolveItemNoPix(this.db, ped.tenantId),
+        this.delivery.quemAplicaAlteracao(ped.tenantId, ped.unidadeId ?? null, { devolveNoPix: true }),
+      ]);
+      // Desligado (EP-10, o padrão): nada a ler — tudo segue como antes da devolução.
+      if (!ligado) return null;
+      return await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
+    } catch (e: any) {
+      this.logger.warn(`pedido ${ped.id}: a base da devolução do Pix não foi lida (${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /**
@@ -1792,6 +1826,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // C9 (RE-7): a observação para o entregador não muda o valor — a conferência sai sem o troco e sem "Mudar o troco".
     const p = m.op.tipo === 'obs' ? { ...f.p, trocoPossivel: false } : f.p;
     if (vaiPeloPix(p, m.op)) return this.conferenciaPeloPix(ctx, f, m, o);
+    // Mig 557: tirar item do pedido pago no Pix — a conferência com o valor que volta e o "Tirar e devolver".
+    if (vaiPelaDevolucao(p, m.op)) return this.conferenciaPelaDevolucao(ctx, f, m, o);
     const semTroco = contaDaMudanca(ped, m.op, null);
     if (!semTroco.ok) return this.naoMuda(textoDaRecusaDaGravacao(p.numero, semTroco.code));
     const conta = contaDaMudanca(ped, m.op, m.trocoPara);
@@ -1889,6 +1925,50 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       : {
           ok: true,
           feito: 'conferência da mudança (com o Pix da diferença) pronta (não saiu por aqui)',
+          proximo: { ...proximo, pergunta: `Mande ao cliente o texto de mensagemParaOCliente exatamente como veio, terminando com OPCOES: ${opcoes.join(' | ')}` },
+          mensagemParaOCliente: texto,
+        };
+  }
+
+  /**
+   * A conferência da DEVOLUÇÃO NO PIX (mig 557; protótipo `mockups/regem-estorno-parcial-pix.html`): o que sai, a parte do cupom,
+   * "Volta para você no Pix" e o total de antes → depois — pela MESMA conta da gravação (`devolucaoDaSaida` + `valoresDepois` com
+   * o valor que volta, V74) — com "Tirar e devolver | Deixar como estava". Sem troco: o pedido está pago.
+   */
+  private async conferenciaPelaDevolucao(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, o: { nova?: boolean }) {
+    const { p, ped } = f;
+    const d = devolucaoDaMudanca(p, m.op);
+    if (!d.ok) return this.naoMuda(d.motivo);
+    const conta = contaDaMudanca(ped, m.op, null, { devolvidoNoPix: d.valorCent / 100 });
+    if (!conta.ok) return this.naoMuda(textoDaRecusaDaGravacao(p.numero, conta.code));
+    let texto = textoDaConferenciaPelaDevolucao(p.numero, m.op, p.total, conta.total, d);
+    const opcoes = OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO;
+    let proximo: Falta = {
+      campo: 'confirmar_mudanca',
+      pergunta:
+        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR QUE VOLTA NO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem o valor, e não ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
+      opcoes,
+      comoResponder: '"Tirar e devolver" (ou 1, ou um sim claro): mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
+    };
+    const gravou = await this.gravarMudanca(ctx, { ...m, trocoPara: undefined, aguardaTroco: false, conferida: true }, (atual) =>
+      o.nova ? !(atual?.situacao === 'pedida' && !atual.avisada) : !!atual && atual.id === m.id && !atual.situacao,
+    );
+    if (!gravou)
+      return this.naoMuda(
+        o.nova
+          ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(p.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
+          : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
+      );
+    // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517).
+    const linhaDaTrava = await this.travarPedido(ctx, f, m);
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
+    if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
+    const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
+    return enviado
+      ? { ok: true, feito: 'conferência da mudança (com a devolução no Pix) enviada', proximo, jaMandou: texto }
+      : {
+          ok: true,
+          feito: 'conferência da mudança (com a devolução no Pix) pronta (não saiu por aqui)',
           proximo: { ...proximo, pergunta: `Mande ao cliente o texto de mensagemParaOCliente exatamente como veio, terminando com OPCOES: ${opcoes.join(' | ')}` },
           mensagemParaOCliente: texto,
         };
@@ -2063,6 +2143,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // O pedido já pago no Pix (mig 373): o "Mandar o Pix" gera o Pix da diferença — a mudança entra quando ele for pago.
     if (vaiPeloPix(f.p, m.op)) return this.mandarPixDoAdicional(ctx, f, m);
     const op = m.op;
+    // Mig 557: o "Tirar e devolver" — o valor que o cliente conferiu vai à gravação, que refaz a conta com o pedido travado e
+    // recusa se não bater (nada sai). O contato é o da conversa (o aviso "caiu" volta por ela).
+    const dev = vaiPelaDevolucao(f.p, op) ? devolucaoDaMudanca(f.p, op) : null;
+    const devolucaoCent = dev && dev.ok ? dev.valorCent : null;
     const dto = {
       idAlteracao: m.id,
       adicionar:
@@ -2097,13 +2181,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(tipoNovoDaOperacao(op) ? { tipo: tipoNovoDaOperacao(op) as 'entrega' | 'retirada' } : {}),
       // C9 (RE-7): a observação para o entregador soma à do pedido.
       ...(op.tipo === 'obs' ? { observacao: op.texto } : {}),
-      ...(m.trocoPara !== undefined ? { trocoPara: m.trocoPara } : {}),
+      // O pedido pago não tem troco (a devolução recusa qualquer outra mudança junto).
+      ...(m.trocoPara !== undefined && devolucaoCent == null ? { trocoPara: m.trocoPara } : {}),
       origem: 'robo' as const,
       pedidoDoCliente: linhasDaMudanca(op).join(' / '),
     };
     let r: any;
     try {
-      r = await this.delivery.alterar({ tenantId: ctx.cfg.tenantId, colaboradorId: null as any, nome: 'Robô do WhatsApp' }, m.pedidoId, dto, { precoInformado: true });
+      r = await this.delivery.alterar({ tenantId: ctx.cfg.tenantId, colaboradorId: null as any, nome: 'Robô do WhatsApp' }, m.pedidoId, dto, {
+        precoInformado: true,
+        ...(devolucaoCent != null
+          ? { devolverNoPix: devolucaoCent / 100, contatoDaDevolucao: { telefone: ctx.conversa.telefone ?? null, via: m.via ?? null } }
+          : {}),
+      });
     } catch (e: any) {
       if (!(e instanceof HttpException)) throw e;
       const code = (e.getResponse() as any)?.code ?? null;
@@ -2127,7 +2217,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return { ok: true, feito: pedida ? 'mudança já pedida à loja' : 'mudança já feita', jaFeita: true, orientacao: 'O cliente já recebeu a mensagem: diga só algo curto.' };
     const troco = r?.trocoPara != null && Number(r.trocoPara) > 0 ? Number(r.trocoPara) : null;
     const enderecoNovo = op.tipo === 'endereco' ? op.para : null;
-    const texto = pedida
+    const texto = devolucaoCent != null
+      ? pedida
+        ? TEXTO_DA_DEVOLUCAO_PEDIDA
+        : await this.textoDaDevolucaoNaHora(ctx.cfg.tenantId, m, devolucaoCent)
+      : pedida
       ? TEXTO_DA_PEDIDA
       : op.tipo === 'obs'
         ? textoDaObservacaoAnotada(m.numero, op.texto)
@@ -2144,6 +2238,25 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
+  }
+
+  /**
+   * Mig 557 (EP-5): o que dizer depois do "Tirar e devolver" aplicado na nuvem — a devolução é pedida ao banco NA HORA (até 10 s):
+   * "devolvi" só com o banco confirmando; em processamento ou sem resposta no prazo, "já pedi ao banco… te aviso quando cair" (a
+   * rotina avisa); não saiu (o caso urgente já abriu), "a equipe devolve". A mensagem de desfecho é UMA (`pegarOAviso`).
+   */
+  private async textoDaDevolucaoNaHora(tenantId: string, m: MudancaDoRobo, valorCent: number): Promise<string> {
+    if (!this.devolucoes) return textoDaDevolucaoPedida(m.numero, valorCent);
+    const situacao = await this.devolucoes.tentarAgora(tenantId, m.id);
+    if (situacao === 'feito') {
+      await this.devolucoes.pegarOAviso(tenantId, m.id);
+      return textoDaDevolucaoFeita(m.numero, valorCent);
+    }
+    if (situacao === 'falhou') {
+      await this.devolucoes.pegarOAviso(tenantId, m.id);
+      return textoDaDevolucaoNaoSaiu(m.numero, valorCent);
+    }
+    return textoDaDevolucaoPedida(m.numero, valorCent);
   }
 
   /**

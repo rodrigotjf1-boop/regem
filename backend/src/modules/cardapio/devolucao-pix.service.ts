@@ -136,12 +136,12 @@ export class DevolucaoPixService {
   }
 
   /** A vez de UMA devolução nova (a tentativa na hora do atendente): só a pendente sem protocolo e sem tentativa. */
-  private async pegarUma(id: string): Promise<any | null> {
+  private async pegarUma(tenantId: string, id: string): Promise<any | null> {
     const [d] = linhas(
       await this.db.execute(sql`
         with alvo as (
           select d.id from pedido_devolucao_pix d
-           where d.id = ${id}::uuid and d.situacao = 'pendente' and d.estorno_id is null and d.tentativas = 0
+           where d.tenant_id = ${tenantId}::uuid and d.id = ${id}::uuid and d.situacao = 'pendente' and d.estorno_id is null and d.tentativas = 0
            for update skip locked
         )
         update pedido_devolucao_pix d
@@ -269,11 +269,11 @@ export class DevolucaoPixService {
    * A tentativa NA HORA, logo depois do "Tirar e devolver" (o atendente espera até `prazoMs` para dizer "devolvi"). Nunca rejeita:
    * o que não termina no prazo segue em segundo plano e a rotina continua. Devolve a situação no fim do prazo.
    */
-  async tentarAgora(id: string, prazoMs = 10_000): Promise<SituacaoDaDevolucao> {
+  async tentarAgora(tenantId: string, id: string, prazoMs = 10_000): Promise<SituacaoDaDevolucao> {
     const trabalho = (async (): Promise<SituacaoDaDevolucao> => {
-      const d = await this.pegarUma(id);
+      const d = await this.pegarUma(tenantId, id);
       if (d) await this.tratar(d, { feitos: 0, emProcessamento: 0, falhas: 0, casos: 0 });
-      return this.situacao(id);
+      return this.situacao(tenantId, id);
     })().catch((err: any) => {
       this.logger.warn(`devolução ${id}: a tentativa na hora falhou — a rotina continua (${err?.message ?? err})`);
       return 'pendente' as SituacaoDaDevolucao;
@@ -290,8 +290,10 @@ export class DevolucaoPixService {
   }
 
   /** A situação gravada da devolução (`pendente` quando não há linha — ela ainda vai entrar). */
-  async situacao(id: string): Promise<SituacaoDaDevolucao> {
-    const [r] = linhas(await this.db.execute(sql`select situacao, estorno_id from pedido_devolucao_pix where id = ${id}::uuid`));
+  async situacao(tenantId: string, id: string): Promise<SituacaoDaDevolucao> {
+    const [r] = linhas(
+      await this.db.execute(sql`select situacao, estorno_id from pedido_devolucao_pix where tenant_id = ${tenantId}::uuid and id = ${id}::uuid`),
+    );
     if (!r) return 'pendente';
     if (r.situacao === 'pendente' && r.estorno_id) return 'processando';
     return r.situacao as SituacaoDaDevolucao;
@@ -301,11 +303,11 @@ export class DevolucaoPixService {
    * O aviso ao cliente é DESTA chamada? (gravação condicional de `cliente_avisado_em`: uma mensagem só — o atendente na hora OU
    * a rotina depois). `true` = quem chamou manda.
    */
-  async pegarOAviso(id: string): Promise<boolean> {
+  async pegarOAviso(tenantId: string, id: string): Promise<boolean> {
     const r = linhas(
       await this.db.execute(sql`
         update pedido_devolucao_pix set cliente_avisado_em = clock_timestamp()
-         where id = ${id}::uuid and cliente_avisado_em is null and situacao in ('feito', 'falhou')
+         where tenant_id = ${tenantId}::uuid and id = ${id}::uuid and cliente_avisado_em is null and situacao in ('feito', 'falhou')
         returning id`),
     );
     return r.length > 0;
@@ -429,7 +431,7 @@ export class DevolucaoPixService {
     );
     let avisados = 0;
     for (const d of pendentes) {
-      if (!(await this.pegarOAviso(String(d.id)))) continue;
+      if (!(await this.pegarOAviso(String(d.tenantId), String(d.id)))) continue;
       const numero = d.numero != null ? String(d.numero) : null;
       const texto = d.situacao === 'feito' ? textoDaDevolucaoCaiu(numero, cent(d.valor)) : textoDaDevolucaoNaoSaiu(numero, cent(d.valor));
       if (await this.enviar(d, texto)) avisados++;
