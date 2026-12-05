@@ -929,26 +929,23 @@ export class LicencaService {
 
   // Renova o lease (o edge chama no sync, mandando o fingerprint). Suspenso/revogado,
   // conta BLOQUEADA pela distribuição, expirada ou fingerprint divergente → sem lease.
-  async renovarLease(tenantId: string, fingerprint?: string, fingerprintLegacy?: string) {
+  // `equipamentoId`: o servidor autenticado pelo token (SyncTokenGuard) — a renovação é a da ativação DA MÁQUINA DELE.
+  async renovarLease(tenantId: string, fingerprint?: string, fingerprintLegacy?: string, equipamentoId?: string | null) {
     // Revogação central da distribuição (empresa bloqueada) corta o lease do edge —
     // o servidor local para depois da janela de graça. É o "clone inerte" definitivo.
     const emp: any = await this.db.execute(sql`select status, trial_ate as "trialAte" from empresa where id = ${tenantId} limit 1`);
     const conta = (emp.rows ?? emp)[0];
     if (conta?.status === 'bloqueado') return { ativo: false, motivo: 'revogada' };
-    const [a] = await this.db
-      .select()
-      .from(ativacao)
-      .where(and(eq(ativacao.tenantId, tenantId), eq(ativacao.status, 'ativado')))
-      .limit(1);
-    if (!a) return { ativo: false, motivo: 'sem_licenca_ativa' };
+    const novo = String(fingerprint ?? '').trim();
+    const legacy = String(fingerprintLegacy ?? '').trim();
+    const a = await this.ativacaoDaMaquina(tenantId, equipamentoId ?? null, novo, legacy);
+    if (!a || a.status !== 'ativado') return { ativo: false, motivo: 'sem_licenca_ativa' };
     // A data da ativação, estendida pela da CONTA (o "Liberar" do console e a assinatura mudam só a conta — ERR-466).
     const validade = validadeDoServidor(a.validadeAte, conta?.trialAte ?? null);
     if (servidorVencido(validade)) return { ativo: false, motivo: 'expirada' };
     // Anti-clonagem NA RENOVAÇÃO: o fingerprint tem que casar com o preso na ativação.
     // Migração transparente do esquema fraco (COMPUTERNAME) p/ o forte (hash do
     // MachineGuid): aceita o NOVO ou o LEGADO; se casou pelo legado, RE-VINCULA no forte.
-    const novo = String(fingerprint ?? '').trim();
-    const legacy = String(fingerprintLegacy ?? '').trim();
     const bound = a.deviceFingerprint ?? '';
     if (bound && (novo || legacy)) {
       const casaNovo = !!novo && bound.toLowerCase() === novo.toLowerCase();
@@ -960,6 +957,41 @@ export class LicencaService {
       }
     }
     return { ativo: true, lease: this.leaseDe(a, validade) };
+  }
+
+  /**
+   * A ativação DA MÁQUINA que está renovando (EDGE-R1-52, V33). A empresa pode ter mais de uma ativação — um servidor
+   * por loja (os tokens da revenda; "rede multi-edge") — e a renovação pegava "a" ativação ativa (`limit(1)` sem papel):
+   * o servidor B recebia a de A, voltava `fingerprint_divergente`, o daemon de B gravava `lic_ativa = 0` na hora e toda
+   * gravação comum no servidor B levava 402. A ordem, numa consulta só, entre TODAS as ativações da empresa:
+   *  0. a ligada à máquina do EQUIPAMENTO autenticado (o fingerprint que a instalação gravou no `servidor_local` do token);
+   *  1. a ligada ao fingerprint que a máquina informa (forte ou legado — equipamento antigo, sem máquina gravada);
+   *  2. a ativa ainda sem máquina (como antes: sem vínculo, não há o que conferir);
+   *  3. as demais — a ativa primeiro: ela devolve `fingerprint_divergente` (o anti-clone de cada máquina segue de pé).
+   * No empate, a ativa e a mais recente. A situação é conferida por quem chama: a ativação DESTA máquina suspensa ou
+   * revogada corta esta máquina — nunca empresta a de outra loja.
+   */
+  private async ativacaoDaMaquina(tenantId: string, equipamentoId: string | null, novo: string, legacy: string) {
+    const daMaquinaDoEquipamento = equipamentoId
+      ? sql`(select e.fingerprint from equipamento e where e.id = ${equipamentoId}::uuid and e.tenant_id = ${tenantId}::uuid)`
+      : sql`null::text`;
+    const [a] = await this.db
+      .select()
+      .from(ativacao)
+      .where(eq(ativacao.tenantId, tenantId))
+      .orderBy(
+        sql`case
+              when lower(${ativacao.deviceFingerprint}) = lower(${daMaquinaDoEquipamento}) then 0
+              when lower(${ativacao.deviceFingerprint}) = lower(${novo || null}::text)
+                or lower(${ativacao.deviceFingerprint}) = lower(${legacy || null}::text) then 1
+              when ${ativacao.deviceFingerprint} is null and ${ativacao.status} = 'ativado' then 2
+              else 3 end`,
+        sql`(${ativacao.status} = 'ativado') desc`,
+        desc(ativacao.criadoEm),
+        ativacao.id,
+      )
+      .limit(1);
+    return a ?? null;
   }
 
   /** A validade da licença do servidor desta ativação: a dela, estendida pela da conta (`validadeDoServidor`, ERR-466). */
