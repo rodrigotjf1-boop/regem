@@ -152,7 +152,8 @@ describe('as peças amarradas (EDGE-R1-05, 08, 09, 10)', () => {
   });
 
   it('EDGE-R1-08: as duas falhas do proxy (página e tempo real) vão ao log com limite', async () => {
-    const s = readFileSync(join(EDGE, 'edge-web.mjs'), 'utf8');
+    // A página passa pelo miolo encaminhar-ao-app.mjs (EDGE-R1-65, prompt único); o tempo real continua no edge-web.
+    const s = readFileSync(join(EDGE, 'edge-web.mjs'), 'utf8') + readFileSync(join(EDGE, 'encaminhar-ao-app.mjs'), 'utf8');
     expect(s.match(/registrarFalha\(/g)?.length).toBe(2);
     expect(s).not.toMatch(/up\.on\('error', \(\) =>/); // nenhum erro do proxy calado
     const { criarLogComLimite } = carregarMjs('log-com-limite.mjs');
