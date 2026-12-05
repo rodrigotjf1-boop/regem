@@ -1854,11 +1854,12 @@ async function reenviarPendentes(fila) {
       return c;
     });
     const achadasTodas = new Set(todasLinhas.map((l) => String(l.id)));
-    // A que não existe mais aqui sai da fila (não há o que levar).
-    for (const x of todosItens) {
-      if (!achadasTodas.has(String(x.registro_id)))
-        await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, String(x.registro_id)]);
-    }
+    // A que não existe mais aqui sai da fila (não há o que levar) — todas numa escrita só (DES-R1-03).
+    await tirarDaFila(
+      pool,
+      'reenvio',
+      todosItens.filter((x) => !achadasTodas.has(String(x.registro_id))).map((x) => ({ tabela, id: String(x.registro_id) })),
+    );
     // A linha que a nuvem recusa pelo CONTEÚDO (4xx — 422 de uma linha "veneno", 413 da linha maior que o limite da API):
     // vira 'recusada' (trava a reinstalação com o motivo certo, como no envio normal) e sai do reenvio. A falha ao gravar a
     // recusa sobe (EDGE-R1-02): a linha continua no reenvio.
@@ -1903,28 +1904,45 @@ async function reenviarPendentes(fila) {
     const achadas = new Set(linhas.map((l) => String(l.id)));
     const itens = todosItens.filter((x) => achadas.has(String(x.registro_id)));
     const aindaPendentes = new Set((resposta?.resultado?.[tabela]?.pendentes ?? []).map(String));
+    // DES-R1-03 (auditoria de desempenho, rodada 1, 05/12/2026): uma escrita POR LINHA na fila — mil confirmações eram mil
+    // `delete`, justamente ao drenar o acúmulo. Agora cada resposta separa as linhas em três grupos e grava cada grupo numa
+    // escrita só, com as mesmas regras de antes: a confirmada sai; a que ainda espera o pai ganha uma tentativa (a conta é a
+    // de cada linha: `tentativas + 1` no banco); a que chega à 50ª vira 'reenvio_esgotado'.
+    const confirmadas = [];
+    const maisUmaTentativa = [];
+    const esgotadas = [];
     for (const x of itens) {
       const id = String(x.registro_id);
-      if (achadas.has(id) && aindaPendentes.has(id) && (x.tentativas ?? 0) + 1 < REENVIO_MAX_TENTATIVAS) {
-        await pool.query(
-          `update sync_fila set tentativas = tentativas + 1, atualizado_em = now() where tipo = 'reenvio' and tabela = $1 and registro_id = $2`,
-          [tabela, id],
-        );
-        continue;
-      }
-      if (achadas.has(id) && aindaPendentes.has(id)) {
-        // EDGE-R1-01 (auditoria do edge, 28/11/2026): a linha que esgotou o reenvio NUNCA chegou à nuvem. Antes ela saía da fila
-        // e o --descarregar do instalador liberava apagar o banco com ela. Agora fica marcada ('reenvio_esgotado') até subir ou
-        // alguém intervir — e trava o apagamento.
+      if (!aindaPendentes.has(id)) confirmadas.push({ tabela, id });
+      else if ((x.tentativas ?? 0) + 1 < REENVIO_MAX_TENTATIVAS) maisUmaTentativa.push(id);
+      else esgotadas.push(id);
+    }
+    await tirarDaFila(pool, 'reenvio', confirmadas);
+    if (maisUmaTentativa.length) {
+      await pool.query(
+        `update sync_fila f set tentativas = f.tentativas + 1, atualizado_em = now()
+           from unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, maisUmaTentativa],
+      );
+    }
+    if (esgotadas.length) {
+      // EDGE-R1-01 (auditoria do edge, 28/11/2026): a linha que esgotou o reenvio NUNCA chegou à nuvem. Antes ela saía da fila
+      // e o --descarregar do instalador liberava apagar o banco com ela. Agora fica marcada ('reenvio_esgotado') até subir ou
+      // alguém intervir — e trava o apagamento.
+      for (const id of esgotadas)
         console.warn(`  reenvio ${tabela}/${id} esgotado depois de ${REENVIO_MAX_TENTATIVAS} tentativas: o pai não chegou à nuvem — fica na fila (trava a reinstalação limpa)`);
-        await pool.query(`delete from sync_fila where tipo = 'reenvio_esgotado' and tabela = $1 and registro_id = $2`, [tabela, id]);
-        await pool.query(
-          `update sync_fila set tipo = 'reenvio_esgotado', atualizado_em = now() where tipo = 'reenvio' and tabela = $1 and registro_id = $2`,
-          [tabela, id],
-        );
-        continue;
-      }
-      await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, id]);
+      await pool.query(
+        `delete from sync_fila f using unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio_esgotado' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, esgotadas],
+      );
+      await pool.query(
+        `update sync_fila f set tipo = 'reenvio_esgotado', atualizado_em = now()
+           from unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, esgotadas],
+      );
     }
     total += linhas.length;
     } // fim de cada envio do bloco (DP-3)
