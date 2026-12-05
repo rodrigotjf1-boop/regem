@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
 import { aguardaAgendado, esperaPagamentoOnline, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -52,10 +53,10 @@ export default function EncomendasPage() {
     }
   }, [data]);
 
+  // A agenda se relê a cada 20 s só com a aba à vista (DES-R1-31): oculta, para; na volta, lê uma vez na hora.
   useEffect(() => {
     reload();
-    const t = setInterval(reload, 20000);
-    return () => clearInterval(t);
+    return lerComAbaVisivel(() => void reload(), 20000);
   }, [reload]);
 
   const totalPedidos = grupos.reduce((s, g) => s + (g.total || 0), 0);

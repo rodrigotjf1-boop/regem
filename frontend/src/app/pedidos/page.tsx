@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken } from '@/lib/api';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -50,10 +51,11 @@ export default function PedidosPage() {
       return;
     }
     reload();
-    const t = setInterval(reload, 15000); // dados a cada 15s
+    // Os dados a cada 15 s só com a aba à vista (DES-R1-31): oculta, para; na volta, lê uma vez na hora.
+    const pararDeLer = lerComAbaVisivel(() => void reload(), 15000);
     const c = setInterval(() => setAgora(Date.now()), 20000); // relógio p/ atraso
     return () => {
-      clearInterval(t);
+      pararDeLer();
       clearInterval(c);
     };
   }, [reload, router]);

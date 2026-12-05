@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api, getCategoria, getToken } from '@/lib/api';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -174,11 +175,11 @@ export default function WhatsappPage() {
       .catch((e: any) => setStatus({ conectado: false, erro: e?.message || 'Não foi possível consultar o WhatsApp da loja.' }));
   }
 
+  // A lista se relê a cada 8 s só com a aba à vista (DES-R1-31): oculta, para; na volta, lê uma vez na hora.
   useEffect(() => {
     if (!conectado) return;
     carregarConversas();
-    const t = setInterval(carregarConversas, 8000);
-    return () => clearInterval(t);
+    return lerComAbaVisivel(() => void carregarConversas(), 8000);
   }, [conectado, carregarConversas]);
 
   // Veio do sino de atendimento (?numero=...): abre direto a conversa do cliente.
@@ -208,8 +209,8 @@ export default function WhatsappPage() {
     setMsgs([]);
     setTexto('');
     carregarMsgs(selJids);
-    const t = setInterval(() => carregarMsgs(selJids), 4000);
-    return () => clearInterval(t);
+    // As mensagens da conversa aberta a cada 4 s, também só com a aba à vista (DES-R1-31).
+    return lerComAbaVisivel(() => void carregarMsgs(selJids), 4000);
   }, [selJids, carregarMsgs]);
 
   useEffect(() => {
