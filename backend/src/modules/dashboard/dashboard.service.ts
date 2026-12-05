@@ -10,6 +10,7 @@ import {
   pedidoVale,
 } from '../../common/faturamento';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
+import { noPeriodoDeDias } from '../../common/fuso-sql';
 
 @Injectable()
 export class DashboardService {
@@ -78,13 +79,16 @@ export class DashboardService {
         and status in ('novo', 'confirmado', 'pronto', 'despachado')`);
 
     // Produção do dia (unidades = operacional; custo = financeiro).
+    // O dia é o intervalo entre as duas meias-noites da operação sobre a própria coluna (início incluso, fim de fora): a
+    // data convertida NA coluna não desce o índice e lia o histórico inteiro de produções da empresa a cada abertura do
+    // painel; assim a leitura fica no `idx_audit_producao_ficha` (mig 555) só com o dia (DES-R1-25).
     const prod = await this.row(sql`
       select count(*)::int as producoes,
              coalesce(sum((detalhe->>'quantidade')::numeric), 0) as unidades,
              coalesce(sum((detalhe->>'custoTotal')::numeric), 0) as custo
       from audit_log
       where tenant_id = ${tenantId} and acao = 'produziu_ficha' ${uni}
-        and (created_at at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+        and ${noPeriodoDeDias(sql`created_at`, data, data)}`);
 
     const total = Number(t.total);
     const feitas = Number(t.feitas);
