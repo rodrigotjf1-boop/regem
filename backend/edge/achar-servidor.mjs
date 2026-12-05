@@ -55,11 +55,24 @@ export function candidatosRapidos({ configurado, ultimoIp }) {
   return out;
 }
 
+/** Quantos endereços a varredura leva no máximo: a faixa /24 de até 8 placas (o prazo da busca corta antes, se precisar). */
+export const MAXIMO_DA_VARREDURA = 254 * 8;
+/**
+ * O prazo TOTAL da busca (os endereços rápidos, a nuvem e a varredura). O ícone espera até 90 s pela resposta de "Procurar de
+ * novo" (`RegemEstacao.cs`, `Conferir`): 70 s deixam folga para o lote em curso (cada teste de IP tem 1,5 s) e para a resposta.
+ */
+export const PRAZO_DA_BUSCA_MS = 70_000;
+
 /**
  * Os endereços da rede deste PC para procurar: a faixa /24 de cada placa IPv4 privada (sem loopback, sem
  * 169.254 e sem o IP do próprio PC). `interfaces` tem o formato do `os.networkInterfaces()`.
+ *
+ * EDGE-R1-79 (lateral da Impressão na auditoria do edge, rodada 1 do prompt único, 04/12/2026): com 3 placas (cabo, Wi-Fi,
+ * adaptador virtual), a lista parava em 512 endereços — a 3ª rede ficava inteira fora e o servidor nela nunca era achado.
+ * Agora as redes vão INTERCALADAS (o .1 de cada rede, depois o .2…): todas entram desde o começo, e o limite (8 placas)
+ * nunca corta uma rede inteira antes das outras. Com uma placa só, a ordem é a mesma de antes.
  */
-export function enderecosDaRede(interfaces, limite = 512) {
+export function enderecosDaRede(interfaces, limite = MAXIMO_DA_VARREDURA) {
   const proprios = new Set();
   const faixas = [];
   for (const lista of Object.values(interfaces ?? {})) {
@@ -73,8 +86,9 @@ export function enderecosDaRede(interfaces, limite = 512) {
     }
   }
   const out = [];
-  for (const base of faixas) {
-    for (let i = 1; i <= 254 && out.length < limite; i++) {
+  for (let i = 1; i <= 254 && out.length < limite; i++) {
+    for (const base of faixas) {
+      if (out.length >= limite) break;
       const ip = `${base}.${i}`;
       if (!proprios.has(ip)) out.push(ip);
     }
@@ -86,9 +100,22 @@ export function enderecosDaRede(interfaces, limite = 512) {
  * Procura o servidor. `testar(host)` → true quando o servidor DA LOJA respondeu ali (quem chama confere
  * a CA). `nuvem()` → o IP que o servidor informou à nuvem, ou null. `rede` → os IPs para a varredura.
  * `passos`: a lista que recebe cada tentativa enquanto a busca anda (o ícone mostra ao vivo).
+ * `prazoMs`: o prazo TOTAL, contado do começo da busca pelo relógio monotônico `relogio` (não volta com a hora do Windows
+ * corrigida): a varredura percorre a rede de TODAS as placas até achar ou até o prazo — e só então desiste (EDGE-R1-79).
  * Devolve o achado (`host`, `como`) e os passos. Nunca rejeita.
  */
-export async function acharServidor({ configurado, ultimoIp, nuvem, rede = [], testar, emParalelo = 32, passos = [] }) {
+export async function acharServidor({
+  configurado,
+  ultimoIp,
+  nuvem,
+  rede = [],
+  testar,
+  emParalelo = 32,
+  passos = [],
+  prazoMs = PRAZO_DA_BUSCA_MS,
+  relogio = () => performance.now(),
+}) {
+  const inicio = relogio();
   const tentar = async (host, como) => {
     let ok = false;
     try { ok = !!(await testar(host)); } catch { ok = false; }
@@ -107,9 +134,13 @@ export async function acharServidor({ configurado, ultimoIp, nuvem, rede = [], t
       passos.push({ como: 'nuvem', host: ipNuvem, ok: false });
     }
   }
-  // A varredura: em lotes, e para no primeiro que responder.
+  // A varredura: em lotes, e para no primeiro que responder — ou no prazo total (o lote em curso termina antes).
   const resta = rede.filter((ip) => !passos.some((p) => p.host === ip));
   for (let i = 0; i < resta.length; i += emParalelo) {
+    if (relogio() - inicio >= prazoMs) {
+      passos.push({ como: 'varredura', host: null, ok: false, procurados: i, prazoEsgotado: true });
+      return { host: null, como: null, passos };
+    }
     const lote = resta.slice(i, i + emParalelo);
     const r = await Promise.all(lote.map(async (ip) => { try { return (await testar(ip)) ? ip : null; } catch { return null; } }));
     const achou = r.find(Boolean);
