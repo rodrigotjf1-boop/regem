@@ -4,6 +4,8 @@
 //    pela árvore do TypeScript, com relógio e aba falsos.
 //  · DES-R1-32 — o resumo do KDS (`somarItens`, `lib/kds-fila.ts`) sem as ordenações que a tela descarta: conta as
 //    ordenações e as comparações (`Array.prototype.sort` instrumentado) e compara o resumo inteiro com a forma antiga.
+//  · DES-R1-33 — as seções da vitrine do cardápio digital numa passagem pelos produtos (`lib/secoes-do-cardapio.ts`): roda o
+//    `useMemo` de verdade de `use-cardapio.ts` e conta as leituras do `categoriaId` com um Proxy.
 // Cada parte tem (a) a CONTAGEM que o código antigo faz a mais — e que reprova com o arquivo antigo no lugar — e (b) a
 // EQUIVALÊNCIA (a mesma entrada, a mesma saída). Nenhum teste mede tempo. Transpila com o TypeScript do projeto e roda asserts
 // do Node. Uso: npm run check:desempenho-telas
@@ -17,7 +19,7 @@ import ts from 'typescript';
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const tmp = mkdtempSync(join(tmpdir(), 'check-desempenho-telas-'));
 const OPCOES = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } };
-for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'kds-fila']) {
+for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'kds-fila', 'secoes-do-cardapio']) {
   const js = ts
     .transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), OPCOES)
     .outputText.replace("'./senha'", "'./senha.mjs'")
@@ -26,6 +28,7 @@ for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'kds-fil
 }
 const lv = await import(pathToFileURL(join(tmp, 'leitura-com-aba-visivel.mjs')).href);
 const kf = await import(pathToFileURL(join(tmp, 'kds-fila.mjs')).href);
+const sc = await import(pathToFileURL(join(tmp, 'secoes-do-cardapio.mjs')).href);
 // O fim de linha vira LF: no Windows (autocrlf) a cópia de trabalho vem com CRLF; no CI, com LF.
 const lerFonte = (arquivo) => readFileSync(join(src, ...arquivo.split('/')), 'utf8').replace(/\r\n/g, '\n');
 
@@ -435,6 +438,104 @@ try {
       }
     }
     assert.ok(linhas > 10_000, `as filas sorteadas têm resumo (${linhas} linhas)`);
+  });
+
+  // ═══ DES-R1-33 — as seções do cardápio numa passagem pelos produtos ═════════════════════════════════════════════════════
+
+  // A forma ANTIGA (cópia literal do `useMemo` das seções em `use-cardapio.ts` antes do DES-R1-33): cada categoria percorre
+  // todos os produtos.
+  function secoesAntigas(menu, produtos) {
+    const cats = menu?.categorias ?? [];
+    const ids = new Set(cats.map((c) => c.id));
+    const soltos = produtos.filter((p) => !p.categoriaId || !ids.has(p.categoriaId));
+    const lista = cats
+      .map((c) => ({ id: String(c.id), nome: String(c.nome ?? ''), descricao: c.descricao ?? null, imagemRef: c.imagemRef ?? null, itens: produtos.filter((p) => p.categoriaId === c.id) }))
+      .filter((s) => s.itens.length > 0);
+    return soltos.length ? [{ id: '_outros', nome: cats.length ? 'Outros' : 'Cardápio', descricao: null, imagemRef: null, itens: soltos }, ...lista] : lista;
+  }
+  /** O `useMemo` das seções de `use-cardapio.ts`, tirado do fonte e rodado de verdade (com a lib das seções no escopo). */
+  const secoesDaTela = (menu, produtos) =>
+    funcaoDoGancho('components/loja/cardapio/use-cardapio.ts', 'useMemo', ['menu?.categorias', 'produtos'])({ menu, produtos, secoesDoCardapio: sc.secoesDoCardapio })();
+
+  /** Os produtos embrulhados num Proxy que conta as leituras do `categoriaId`. */
+  function contarCategoriaId(produtos) {
+    const conta = { leituras: 0 };
+    const embrulhados = produtos.map(
+      (p) =>
+        new Proxy(p, {
+          get(alvo, chave, rec) {
+            if (chave === 'categoriaId') conta.leituras++;
+            return Reflect.get(alvo, chave, rec);
+          },
+        }),
+    );
+    return { conta, embrulhados };
+  }
+  /** O cenário do auditor: 40 categorias e 800 produtos alternados entre elas. */
+  const cardapioGrande = () => ({
+    categorias: Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, nome: `Categoria ${i}`, descricao: null, imagemRef: null })),
+    produtos: Array.from({ length: 800 }, (_, i) => ({ id: `p${i}`, nome: `Produto ${i}`, categoriaId: `c${i % 40}` })),
+  });
+
+  await caso('DES-R1-33: 40 categorias e 800 produtos — 33.600 → 800 leituras do `categoriaId` (o `useMemo` de verdade)', () => {
+    const { categorias, produtos } = cardapioGrande();
+    const novo = contarCategoriaId(produtos);
+    const r = secoesDaTela({ categorias }, novo.embrulhados);
+    const velho = contarCategoriaId(produtos);
+    secoesAntigas({ categorias }, velho.embrulhados);
+    console.log(`     leituras do categoriaId: ${velho.conta.leituras} → ${novo.conta.leituras}`);
+    assert.equal(velho.conta.leituras, 33_600, 'a forma antiga dá as 33.600 do auditor');
+    assert.equal(novo.conta.leituras, 800, `${novo.conta.leituras} leituras do categoriaId (esperado uma por produto)`);
+    assert.equal(r.length, 40);
+  });
+
+  await caso('DES-R1-33: equivalência — categoria vazia ou repetida, produto sem categoria, referência órfã, loja sem categorias', () => {
+    const cat = (id, nome = `Cat ${id}`, extra = {}) => ({ id, nome, ...extra });
+    const prod = (id, categoriaId) => ({ id, nome: `Produto ${id}`, categoriaId });
+    const casos = {
+      grande: { menu: { categorias: cardapioGrande().categorias }, produtos: cardapioGrande().produtos },
+      vazia: { menu: { categorias: [cat('a'), cat('vazia'), cat('b')] }, produtos: [prod(1, 'a'), prod(2, 'b'), prod(3, 'a')] },
+      repetida: { menu: { categorias: [cat('a'), cat('b'), cat('a', 'A de novo')] }, produtos: [prod(1, 'a'), prod(2, 'b'), prod(3, 'a')] },
+      semCategoria: { menu: { categorias: [cat('a')] }, produtos: [prod(1, null), prod(2, 'a'), prod(3, undefined), prod(4, '')] },
+      orfa: { menu: { categorias: [cat('a')] }, produtos: [prod(1, 'apagada'), prod(2, 'a'), prod(3, 'outra')] },
+      semCategorias: { menu: { categorias: [] }, produtos: [prod(1, 'a'), prod(2, null)] },
+      semProdutos: { menu: { categorias: [cat('a')] }, produtos: [] },
+      menuSemCategorias: { menu: {}, produtos: [prod(1, 'a')] },
+      semMenu: { menu: null, produtos: [] },
+      // 1 × '1' (o `===` separa); 0 e '' casam com a categoria de mesmo id e também ficam soltos (falsos), como antes
+      tipos: { menu: { categorias: [cat(1), cat('1'), cat(0, 'Zero'), cat('', 'Vazio')] }, produtos: [prod(1, 1), prod(2, '1'), prod(3, 0), prod(4, ''), prod(5, 2)] },
+      campos: { menu: { categorias: [{ id: 'a', nome: null, descricao: 'Lanches da casa', imagemRef: 'img/a.png' }, { id: 'b' }] }, produtos: [prod(1, 'a'), prod(2, 'b')] },
+      nan: { menu: { categorias: [cat(NaN, 'NaN')] }, produtos: [prod(1, NaN), prod(2, 'x')] },
+    };
+    for (const [nome, { menu, produtos }] of Object.entries(casos)) assert.deepEqual(secoesDaTela(menu, produtos), secoesAntigas(menu, produtos), nome);
+    // o que os casos provam (não só "igual ao antigo")
+    const resumo = (secoes) => secoes.map((s) => `${s.id}:${s.nome}=${s.itens.map((p) => p.id).join(',')}`);
+    assert.deepEqual(resumo(secoesDaTela(casos.vazia.menu, casos.vazia.produtos)), ['a:Cat a=1,3', 'b:Cat b=2']);
+    assert.deepEqual(resumo(secoesDaTela(casos.repetida.menu, casos.repetida.produtos)), ['a:Cat a=1,3', 'b:Cat b=2', 'a:A de novo=1,3']);
+    assert.deepEqual(resumo(secoesDaTela(casos.semCategoria.menu, casos.semCategoria.produtos)), ['_outros:Outros=1,3,4', 'a:Cat a=2']);
+    assert.deepEqual(resumo(secoesDaTela(casos.orfa.menu, casos.orfa.produtos)), ['_outros:Outros=1,3', 'a:Cat a=2']);
+    assert.deepEqual(resumo(secoesDaTela(casos.semCategorias.menu, casos.semCategorias.produtos)), ['_outros:Cardápio=1,2']);
+    assert.deepEqual(resumo(secoesDaTela(casos.tipos.menu, casos.tipos.produtos)), ['_outros:Outros=3,4,5', '1:Cat 1=1', '1:Cat 1=2', '0:Zero=3', ':Vazio=4']);
+    assert.deepEqual(secoesDaTela(casos.campos.menu, casos.campos.produtos).map((s) => [s.nome, s.descricao, s.imagemRef]), [
+      ['', 'Lanches da casa', 'img/a.png'],
+      ['', null, null],
+    ]);
+    assert.deepEqual(resumo(secoesDaTela(casos.nan.menu, casos.nan.produtos)), ['_outros:Outros=1,2']);
+  });
+
+  await caso('DES-R1-33: equivalência em 2.000 cardápios sorteados (semente fixa) — as seções, a ordem e os soltos iguais', () => {
+    const r = sorteio(33);
+    const IDS = ['a', 'b', 'c', 'd', 1, '1', 0, '', null, undefined];
+    let secoes = 0;
+    for (let i = 0; i < 2000; i++) {
+      const categorias = Array.from({ length: Math.floor(r() * 7) }, (_, j) => ({ id: um(r, IDS), nome: r() < 0.1 ? null : `C${j}`, descricao: r() < 0.3 ? 'd' : undefined }));
+      const produtos = Array.from({ length: Math.floor(r() * 25) }, (_, j) => ({ id: j, categoriaId: um(r, [...IDS, undefined, 'orfa']) }));
+      const menu = r() < 0.05 ? {} : { categorias };
+      const agora = secoesDaTela(menu, produtos);
+      assert.deepEqual(agora, secoesAntigas(menu, produtos), `cardápio ${i}`);
+      secoes += agora.length;
+    }
+    assert.ok(secoes > 4000, `os cardápios sorteados têm seções (${secoes})`);
   });
 
   if (falhas.length) {
