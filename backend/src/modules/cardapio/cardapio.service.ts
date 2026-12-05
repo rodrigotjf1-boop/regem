@@ -2998,6 +2998,24 @@ export class CardapioService {
     // Adicional esgotado/desativado na opção de origem não aparece (o pedido também recusa — opcao-fora-de-venda.ts).
     const origemForaDeVenda = new Set(imgs.filter((o: any) => opcaoForaDeVenda(o)).map((o: any) => o.id));
     const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId));
+    // As etapas de cada produto, as opções de cada etapa e as variações de cada produto, agrupadas UMA vez (DES-R1-09,
+    // auditoria de desempenho, rodada 1): cada produto filtrava as listas INTEIRAS da empresa — 200 produtos com 400 etapas,
+    // 2.000 opções e 400 variações davam ~1,4 milhão de comparações por abertura do cardápio. O agrupamento mantém a ordem
+    // das listas (etapas e opções pela `ordem`), e as regras de cada uma (variação inativa, opção fora de venda, esgotado pela
+    // etapa obrigatória) continuam abaixo, iguais.
+    const agrupar = <T>(linhas: T[], chave: (x: T) => string) => {
+      const m = new Map<string, T[]>();
+      for (const x of linhas) {
+        const k = chave(x);
+        const doGrupo = m.get(k);
+        if (doGrupo) doGrupo.push(x);
+        else m.set(k, [x]);
+      }
+      return m;
+    };
+    const gruposDoProduto = agrupar(grupos as any[], (g) => g.produtoId);
+    const opcoesDoGrupo = agrupar(opcoes as any[], (o) => o.grupoId);
+    const variacoesDoProduto = agrupar(variacoes as any[], (v) => v.produtoId);
     // Fallback: se nenhuma foi marcada ainda, usa o `pagamentos` legado (sem regressão).
     const pagamentosCardapio = formasCardapio.map((f) => f.nome);
     const pagamentosCadastrados: string[] = pagamentosCardapio.length ? pagamentosCardapio : ((cfg.pagamentos as string[] | null) ?? []);
@@ -3199,21 +3217,20 @@ export class CardapioService {
             esgotados.has(p.id) ||
             p.disponivelCardapio === false ||
             (pausados ? pausados.has(p.id) : p.pausadoEstoque === true) ||
-            grupos.some((g) => {
-              if (g.produtoId !== p.id || !(g.obrigatorio || Number(g.min) > 0)) return false;
-              const doGrupo = opcoes.filter((o) => o.grupoId === g.id);
+            (gruposDoProduto.get(p.id) ?? []).some((g) => {
+              if (!(g.obrigatorio || Number(g.min) > 0)) return false;
+              const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
               return doGrupo.length > 0 && !doGrupo.some(opcaoEmVenda);
             }),
-          variacoes: variacoes
-            .filter((v) => v.produtoId === p.id && v.ativo !== false)
+          variacoes: (variacoesDoProduto.get(p.id) ?? [])
+            .filter((v) => v.ativo !== false)
             .map((v) => ({
               id: v.id,
               nome: v.nome,
               precoVenda: Number(v.precoVenda),
               atributos: v.atributos ?? {},
             })),
-          grupos: grupos
-            .filter((g) => g.produtoId === p.id)
+          grupos: (gruposDoProduto.get(p.id) ?? [])
             .map((g) => ({
               id: g.id,
               nome: g.nome,
@@ -3222,8 +3239,8 @@ export class CardapioService {
               max: g.max,
               obrigatorio: g.obrigatorio,
               regra: regraDoGrupo(g),
-              opcoes: opcoes
-                .filter((o) => o.grupoId === g.id && opcaoEmVenda(o))
+              opcoes: (opcoesDoGrupo.get(g.id) ?? [])
+                .filter((o) => opcaoEmVenda(o))
                 .map((o) => ({
                   id: o.id,
                   nome: o.nome,
