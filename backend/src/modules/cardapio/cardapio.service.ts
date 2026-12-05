@@ -2998,6 +2998,24 @@ export class CardapioService {
     // Adicional esgotado/desativado na opção de origem não aparece (o pedido também recusa — opcao-fora-de-venda.ts).
     const origemForaDeVenda = new Set(imgs.filter((o: any) => opcaoForaDeVenda(o)).map((o: any) => o.id));
     const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId));
+    // As etapas de cada produto, as opções de cada etapa e as variações de cada produto, agrupadas UMA vez (DES-R1-09,
+    // auditoria de desempenho, rodada 1): cada produto filtrava as listas INTEIRAS da empresa — 200 produtos com 400 etapas,
+    // 2.000 opções e 400 variações davam ~1,4 milhão de comparações por abertura do cardápio. O agrupamento mantém a ordem
+    // das listas (etapas e opções pela `ordem`), e as regras de cada uma (variação inativa, opção fora de venda, esgotado pela
+    // etapa obrigatória) continuam abaixo, iguais.
+    const agrupar = <T>(linhas: T[], chave: (x: T) => string) => {
+      const m = new Map<string, T[]>();
+      for (const x of linhas) {
+        const k = chave(x);
+        const doGrupo = m.get(k);
+        if (doGrupo) doGrupo.push(x);
+        else m.set(k, [x]);
+      }
+      return m;
+    };
+    const gruposDoProduto = agrupar(grupos as any[], (g) => g.produtoId);
+    const opcoesDoGrupo = agrupar(opcoes as any[], (o) => o.grupoId);
+    const variacoesDoProduto = agrupar(variacoes as any[], (v) => v.produtoId);
     // Fallback: se nenhuma foi marcada ainda, usa o `pagamentos` legado (sem regressão).
     const pagamentosCardapio = formasCardapio.map((f) => f.nome);
     const pagamentosCadastrados: string[] = pagamentosCardapio.length ? pagamentosCardapio : ((cfg.pagamentos as string[] | null) ?? []);
@@ -3199,21 +3217,20 @@ export class CardapioService {
             esgotados.has(p.id) ||
             p.disponivelCardapio === false ||
             (pausados ? pausados.has(p.id) : p.pausadoEstoque === true) ||
-            grupos.some((g) => {
-              if (g.produtoId !== p.id || !(g.obrigatorio || Number(g.min) > 0)) return false;
-              const doGrupo = opcoes.filter((o) => o.grupoId === g.id);
+            (gruposDoProduto.get(p.id) ?? []).some((g) => {
+              if (!(g.obrigatorio || Number(g.min) > 0)) return false;
+              const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
               return doGrupo.length > 0 && !doGrupo.some(opcaoEmVenda);
             }),
-          variacoes: variacoes
-            .filter((v) => v.produtoId === p.id && v.ativo !== false)
+          variacoes: (variacoesDoProduto.get(p.id) ?? [])
+            .filter((v) => v.ativo !== false)
             .map((v) => ({
               id: v.id,
               nome: v.nome,
               precoVenda: Number(v.precoVenda),
               atributos: v.atributos ?? {},
             })),
-          grupos: grupos
-            .filter((g) => g.produtoId === p.id)
+          grupos: (gruposDoProduto.get(p.id) ?? [])
             .map((g) => ({
               id: g.id,
               nome: g.nome,
@@ -3222,8 +3239,8 @@ export class CardapioService {
               max: g.max,
               obrigatorio: g.obrigatorio,
               regra: regraDoGrupo(g),
-              opcoes: opcoes
-                .filter((o) => o.grupoId === g.id && opcaoEmVenda(o))
+              opcoes: (opcoesDoGrupo.get(g.id) ?? [])
+                .filter((o) => opcaoEmVenda(o))
                 .map((o) => ({
                   id: o.id,
                   nome: o.nome,
@@ -4954,16 +4971,51 @@ export class CardapioService {
   //   • a opção pertence a um grupo/etapa DESTE produto;
   //   • min/max/obrigatório de cada etapa são respeitados.
   // Opção INFORMATIVA (sem código PDV) entra como observação: não soma preço.
-  private async resolverOpcoes(tenantId: string, produtoId: string, opcaoIds: string[]) {
-    // MANTÉM repetições: a mesma opção pode vir N vezes quando o grupo é
-    // 'varias_com_repeticao' (ex.: 3× Bacon). Onde a regra não permite, a
-    // quantidade é travada em 1 mais abaixo.
-    const brutas = (opcaoIds ?? []).filter(Boolean);
-    const distintas = [...new Set(brutas)];
-    // Etapas do produto + opções (o motor materializado é a fonte da verdade).
+  // `lote` (DES-R1-08): o que o pedido inteiro já leu de uma vez (`loteDaPrecificacao`); sem ele — ou com o produto fora do
+  // lote —, as leituras deste produto, como sempre.
+  private async resolverOpcoes(tenantId: string, produtoId: string, opcaoIds: string[], lote?: LoteDaPrecificacao) {
+    const doLote = lote?.etapas.get(produtoId);
+    if (doLote) return this.conferirEscolhas(doLote, opcaoIds, async () => lote!.foraDeVenda);
+    const etapas = (await this.etapasDosProdutos(tenantId, [produtoId])).get(produtoId)!;
+    return this.conferirEscolhas(etapas, opcaoIds, (origens) => this.origensForaDeVenda(tenantId, origens));
+  }
+
+  // As leituras da precificação de TODAS as linhas do pedido de uma vez (DES-R1-08, auditoria de desempenho, rodada 1): a
+  // variação, as etapas do produto, as opções das etapas, a regra de cada etapa e a opção de origem (esgotada/desativada) eram
+  // relidas POR LINHA — 24 linhas = 120 consultas; agora até 5, restritas à empresa e aos ids do pedido. As conferências
+  // continuam por linha, na mesma ordem e com as mesmas mensagens (`variacaoDaLinha` e `resolverOpcoes(…, lote)`).
+  private async loteDaPrecificacao(
+    tenantId: string,
+    itens: { produtoId: string; variacaoId?: string | null; complementos?: string[] | null }[],
+  ): Promise<LoteDaPrecificacao & { variacaoDaLinha: (produtoId: string, variacaoId: string | null | undefined) => Promise<any> }> {
+    // Só o id no formato canônico entra no lote (as chaves dos mapas são o texto que o banco devolve); o resto lê sozinho.
+    const canonico = (x: unknown): x is string =>
+      typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+    const variacaoDaLinha = await this.vendas.variacoesDoPedido(this.db, tenantId, itens);
+    const etapas = await this.etapasDosProdutos(tenantId, [...new Set(itens.map((i) => i.produtoId).filter(canonico))]);
+    // A opção de origem só das escolhas que são de uma etapa do produto da linha (a opção de outro produto é recusada antes).
+    const origens = new Set<string>();
+    for (const it of itens) {
+      const doProduto = etapas.get(it.produtoId);
+      if (!doProduto || !Array.isArray(it.complementos)) continue;
+      for (const id of it.complementos) {
+        const o = doProduto.porId.get(id);
+        if (o?.origemOpcaoId) origens.add(o.origemOpcaoId);
+      }
+    }
+    return { variacaoDaLinha, etapas, foraDeVenda: await this.origensForaDeVenda(tenantId, [...origens]) };
+  }
+
+  // As etapas (grupos) de cada produto, as opções de cada etapa e a regra de cada etapa (o motor materializado é a fonte da
+  // verdade). A opção só vale no produto da etapa dela. Um produto só: tudo o que veio é dele (a leitura de sempre, por igualdade).
+  private async etapasDosProdutos(tenantId: string, produtoIds: string[]): Promise<Map<string, EtapasDoProduto>> {
+    const out = new Map<string, EtapasDoProduto>(produtoIds.map((id) => [id, { grupos: [], porId: new Map(), regraDoGrupoId: new Map() }]));
+    if (!produtoIds.length) return out;
+    const umSo = produtoIds.length === 1;
     const grupos = await this.db
       .select({
         id: complementoGrupo.id,
+        produtoId: complementoGrupo.produtoId,
         nome: complementoGrupo.nome,
         min: complementoGrupo.min,
         max: complementoGrupo.max,
@@ -4974,7 +5026,7 @@ export class CardapioService {
       .where(
         and(
           eq(complementoGrupo.tenantId, tenantId),
-          eq(complementoGrupo.produtoId, produtoId),
+          umSo ? eq(complementoGrupo.produtoId, produtoIds[0]) : inArray(complementoGrupo.produtoId, produtoIds),
           isNull(complementoGrupo.deletedAt),
         ),
       );
@@ -5000,7 +5052,6 @@ export class CardapioService {
             ),
           )
       : [];
-    const porId = new Map(ops.map((o) => [o.id, o]));
 
     // Regra por grupo: `complemento_grupo` não guarda `regra` — vem do complemento
     // reutilizável de origem (materializado). Sem origem, deriva do max.
@@ -5012,12 +5063,45 @@ export class CardapioService {
           .where(and(eq(complemento.tenantId, tenantId), inArray(complemento.id, origemIds)))
       : [];
     const regraPorOrigem = new Map(compRegras.map((c) => [c.id, c.regra]));
-    const regraDoGrupoId = new Map(
-      grupos.map((g) => [
+    // Cada etapa no produto dela, na ordem em que o banco devolveu (a mesma de antes, que lia produto a produto).
+    const produtoDoGrupo = new Map<string, string>();
+    for (const g of grupos) {
+      const dono = umSo ? produtoIds[0] : (g.produtoId as string);
+      const doProduto = out.get(dono);
+      if (!doProduto) continue;
+      produtoDoGrupo.set(g.id, dono);
+      doProduto.grupos.push(g);
+      doProduto.regraDoGrupoId.set(
         g.id,
         (g.origemComplementoId && regraPorOrigem.get(g.origemComplementoId)) || (g.max === 1 ? 'uma' : 'varias_sem_repeticao'),
-      ]),
-    );
+      );
+    }
+    for (const o of ops) out.get(produtoDoGrupo.get(o.grupoId) ?? '')?.porId.set(o.id, o);
+    return out;
+  }
+
+  // As opções de origem fora de venda (esgotada, desativada ou apagada — `opcao-fora-de-venda.ts`) entre as pedidas.
+  private async origensForaDeVenda(tenantId: string, origemIds: string[]): Promise<Set<string>> {
+    if (!origemIds.length) return new Set();
+    const origens = await this.db
+      .select({ id: opcao.id, ativo: opcao.ativo, esgotado: opcao.esgotado, deletedAt: opcao.deletedAt, canaisPausados: opcao.canaisPausados })
+      .from(opcao)
+      .where(and(eq(opcao.tenantId, tenantId), inArray(opcao.id, origemIds)));
+    return new Set(origens.filter((o) => opcaoForaDeVenda(o)).map((o) => o.id));
+  }
+
+  // A conferência das escolhas de UMA linha sobre as etapas já lidas do produto dela (o que o `resolverOpcoes` sempre fez).
+  private async conferirEscolhas(
+    etapas: EtapasDoProduto,
+    opcaoIds: string[],
+    foraDeVenda: (origens: string[]) => Promise<Set<string>>,
+  ) {
+    // MANTÉM repetições: a mesma opção pode vir N vezes quando o grupo é
+    // 'varias_com_repeticao' (ex.: 3× Bacon). Onde a regra não permite, a
+    // quantidade é travada em 1 mais abaixo.
+    const brutas = (opcaoIds ?? []).filter(Boolean);
+    const distintas = [...new Set(brutas)];
+    const { grupos, porId, regraDoGrupoId } = etapas;
     const regraDe = (id: string) => regraDoGrupoId.get(porId.get(id)?.grupoId ?? '');
 
     // 1) Pertencimento: toda opção escolhida tem de ser deste produto.
@@ -5028,11 +5112,7 @@ export class CardapioService {
     // (opcao-fora-de-venda.ts — V74). Um carrinho aberto antes de a loja marcar o esgotado cai aqui.
     const origensEscolhidas = [...new Set(distintas.map((id) => porId.get(id)?.origemOpcaoId).filter(Boolean))] as string[];
     if (origensEscolhidas.length) {
-      const origens = await this.db
-        .select({ id: opcao.id, ativo: opcao.ativo, esgotado: opcao.esgotado, deletedAt: opcao.deletedAt, canaisPausados: opcao.canaisPausados })
-        .from(opcao)
-        .where(and(eq(opcao.tenantId, tenantId), inArray(opcao.id, origensEscolhidas)));
-      const fora = new Set(origens.filter((o) => opcaoForaDeVenda(o)).map((o) => o.id));
+      const fora = await foraDeVenda(origensEscolhidas);
       const esgotada = distintas.map((id) => porId.get(id)).find((o) => o?.origemOpcaoId && fora.has(o.origemOpcaoId));
       if (esgotada) throw new BadRequestException(`O adicional "${esgotada.nome}" está esgotado agora. Tire do pedido para continuar.`);
     }
@@ -5254,13 +5334,15 @@ export class CardapioService {
   ) {
     const itensOut: any[] = [];
     let totalCent = 0; // subtotal dos itens em centavos (exato, sem drift)
+    // As leituras de todas as linhas de uma vez (DES-R1-08); a conferência e o preço continuam linha a linha, abaixo.
+    const lote = await this.loteDaPrecificacao(cfg.tenantId, itens);
     for (const it of itens) {
       const p = porId.get(it.produtoId)!;
       // A promoção só vale maior que zero e menor que o preço de venda (PROMO-R1-03/04): a gravada negativa virava crédito e
       // abatia o valor de outro item; a maior que o preço (o regular baixado depois) cobrava mais que o "de".
       let base = precoComPromocao(p.precoVenda, p.precoPromocional).preco;
       let desc = p.nome;
-      const v = await this.vendas.variacaoDoProduto(this.db, cfg.tenantId, p.id, it.variacaoId);
+      const v = await lote.variacaoDaLinha(p.id, it.variacaoId);
       if (v) {
         base = Number(v.precoVenda);
         desc = `${p.nome} · ${v.nome}`;
@@ -5269,6 +5351,7 @@ export class CardapioService {
         cfg.tenantId,
         it.produtoId,
         it.complementos ?? [],
+        lote,
       );
       const qtd = Number(it.quantidade) || 1;
       let preco = base + precoDelta;
@@ -5738,9 +5821,11 @@ export class CardapioService {
       // a opção é deste produto, a etapa obrigatória foi escolhida, o máximo foi respeitado e a
       // variação é do produto. Antes a mesa ia direto para a comanda; e, como cada item é
       // lançado sozinho, um item inválido no meio deixava os anteriores na comanda.
+      // As leituras de todas as linhas de uma vez (DES-R1-08); a conferência continua linha a linha, na mesma ordem.
+      const lote = await this.loteDaPrecificacao(cfg.tenantId, dto.itens);
       for (const it of dto.itens) {
-        await this.vendas.variacaoDoProduto(this.db, cfg.tenantId, it.produtoId, it.variacaoId);
-        await this.resolverOpcoes(cfg.tenantId, it.produtoId, it.complementos ?? []);
+        await lote.variacaoDaLinha(it.produtoId, it.variacaoId);
+        await this.resolverOpcoes(cfg.tenantId, it.produtoId, it.complementos ?? [], lote);
       }
       const comandaId = await this.comandaDaMesa(cfg.tenantId, cfg.unidadeId, dto.mesa);
       for (const it of dto.itens) {
@@ -6389,3 +6474,8 @@ export class CardapioService {
     return nc.id;
   }
 }
+
+// DES-R1-08: as etapas de um produto já lidas — os grupos na ordem do banco, as opções das etapas DELE por id e a regra de
+// cada etapa — e o lote do pedido inteiro (as etapas de cada produto e as opções de origem fora de venda entre as pedidas).
+type EtapasDoProduto = { grupos: any[]; porId: Map<string, any>; regraDoGrupoId: Map<string, string> };
+type LoteDaPrecificacao = { etapas: Map<string, EtapasDoProduto>; foraDeVenda: Set<string> };

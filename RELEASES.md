@@ -12,6 +12,17 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Desempenho — auditoria R1 (05/12; migs 555 e 556; DES-R1-01 a 23).** **PEDE `.exe` E `.zip`.** **No `.exe`** (só ele
+  troca): o `sync-daemon.mjs` (o reenvio da `sync_fila` com uma escrita por grupo; as buscas por id pela chave primária; a
+  batida que conta só as impressões com erro e as que esperam) e o módulo novo `edge/sync-consultas.mjs` (o `package.mjs`
+  copia a pasta `edge` inteira e o `.iss` leva `regem-edge-dist\*`, então ele entra sem mudar o empacotador). Nenhuma env
+  nova. **No `.zip`**: a API (estoque por loja numa passada, painel e Retirada / Encomendas com o filtro antes do limite,
+  mesa e cardápio em lote, KDS com os itens agrupados, o módulo de várias lojas numa consulta — `ModuloService.ativoNasLojas`)
+  e as telas (tempo real com uma conexão por aba, releitura do KDS
+  agrupada, leitura que para com a aba oculta, Delivery › Configurações com a leitura por seção). **Migrations:** a 555
+  (três índices parciais — o da batida, `idx_impressao_situacao_viva`, é o que faz a contagem das impressões valer no Postgres 17
+  da loja) a loja aplica sozinha ao atualizar; a 556 (tira três índices repetidos) também. As 139, 218 e 274
+  deixaram de criar a cópia, sem efeito numa loja que já as rodou (a 556 apaga). Não pede APK.
 - **Edge — auditoria R1 do prompt único (04–05/12; sem migration; ERR-1408 a ERR-1443 e ERR-1447 a ERR-1450; EDGE-R1-51 a 79).** **PEDE `.exe` E
   `.zip`** — e o dono pediu o `.exe` novo ao fim desta auditoria (memória `pedido-exe-fim-auditoria-edge`). **No `.exe`** (só ele
   troca): o `sync-daemon.mjs` (conferência por id contínua do dinheiro — envs novas `SYNC_CONFERENCIA_CONTINUA_MS` (0 desliga),

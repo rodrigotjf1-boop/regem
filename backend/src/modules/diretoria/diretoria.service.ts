@@ -11,7 +11,7 @@ import {
   gorjetaPedido,
   pedidoVale,
 } from '../../common/faturamento';
-import { sqlLojasDoItem, sqlMinimoDaLoja } from '../../common/custo-loja';
+import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -65,13 +65,10 @@ export class DiretoriaService {
       select u.uid as unidade_id, count(*) as total
         from item_estoque i
         ${sqlLojasDoItem(null)}
-        cross join lateral (
-          select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-            from movimento_estoque m
-           where m.item_id = i.id and m.unidade_id = u.uid
-        ) mv
+        -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01). A soma casa o
+        -- balde sem loja por "is not distinct from" (a lateral daqui usava "="), mas a linha sem loja sai pelo
+        -- "u.uid is not null" abaixo: a mesma conta.
+        ${sqlSaldoDaLoja(tenantId, null)}
        where i.tenant_id = ${tenantId} and i.deleted_at is null
          and u.uid is not null and mv.saldo < ${sqlMinimoDaLoja}
        group by u.uid`);
@@ -105,16 +102,23 @@ export class DiretoriaService {
       ) u
       group by unidade_id`);
 
-    const by = (arr: any[], id: string) => arr.find((r) => r.unidade_id === id);
+    // Cada agregado num Map pela loja, montado uma vez (DES-R1-23): antes cada filial era procurada nas cinco listas
+    // (`find`), 100 filiais = 25.250 comparações. Fica a PRIMEIRA linha de cada loja, como no `find`.
+    const porLoja = (arr: any[]) => {
+      const m = new Map<unknown, any>();
+      for (const r of arr) if (!m.has(r.unidade_id)) m.set(r.unidade_id, r);
+      return m;
+    };
+    const [tarefasDa, despDa, escalaDa, estoqueDa, vendasDa] = [tarefas, desp, escala, estoque, vendas].map(porLoja);
 
     const linhas = unidades.map((u: any) => {
-      const t = by(tarefas, u.id);
+      const t = tarefasDa.get(u.id);
       const total = Number(t?.total ?? 0);
       const feitas = Number(t?.feitas ?? 0);
-      const d = by(desp, u.id);
-      const e = by(escala, u.id);
-      const es = by(estoque, u.id);
-      const v = by(vendas, u.id);
+      const d = despDa.get(u.id);
+      const e = escalaDa.get(u.id);
+      const es = estoqueDa.get(u.id);
+      const v = vendasDa.get(u.id);
       return {
         id: u.id,
         nome: u.nome,

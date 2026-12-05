@@ -5,6 +5,7 @@ import { RegemMark } from '@/components/brand/regem-mark';
 import { api } from '@/lib/api';
 import { ESPERANDO, comMaiuscula, faltam, linhaDaResposta, pinCompleto, reais, soDigitosDoPin, type VistaDoLinkDoMister } from '@/lib/mister-link';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 
 // A PÁGINA DO LINK COM PIN DO MISTER (F4.2a, mig 433; protótipo `mockups/regem-mister-pin.html`, aprovado em 16/11/2026).
 // O que mexe com dinheiro, cancelamento ou configuração: o Mister manda o link, a página mostra o que vai acontecer e pede
@@ -55,11 +56,11 @@ export function AutorizarPeloLink({ codigo }: { codigo: string }) {
   const estado = v?.estado ?? null;
   const restante = v && agora != null ? faltam(v.valeAte, agora) : 'aguardando';
 
-  // Enquanto o Regem executa, a página acompanha a cada 3 s (só com ela aberta).
+  // Enquanto o Regem executa, a página acompanha a cada 3 s — só com ela VISÍVEL: oculta, para; na volta, lê na hora e segue
+  // a cada 3 s (DES-R1-17: 20 min em segundo plano eram 411 leituras).
   useEffect(() => {
     if (!estado || !ESPERANDO.includes(estado)) return;
-    const t = setInterval(() => void ler(), 3_000);
-    return () => clearInterval(t);
+    return lerComAbaVisivel(() => void ler(), 3_000);
   }, [estado, ler]);
 
   // O prazo passou com a página aberta: o servidor é que diz "venceu".
