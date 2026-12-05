@@ -38,7 +38,10 @@ import { escolherServidorDaLoja, ligarServidorAMaquina } from './servidor-da-loj
 import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/totp';
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
-import { pcsConectadosDaSaude, redeDaSaude } from '../edge/rede-local';
+import { saudeDoLojista } from './saude-do-servidor';
+import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { fusoValido } from '../../common/relogio-no-fuso';
+import { FUSO_OPERACAO } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -283,6 +286,7 @@ export class LicencaService {
              (a.device_fingerprint is not null) as "instalado",
              h.versao, h.ultimo_sync as "ultimoSync",
              h.disco_livre_mb as "discoLivreMb", h.saude,
+             h.recebido_em as "recebidoEm", h.unidade_id as "unidadeId",
              (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online"
       from ativacao a
       -- Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
@@ -295,44 +299,25 @@ export class LicencaService {
       order by a.criado_em desc limit 1`);
     const row = (r.rows ?? r)[0];
     if (!row) return { instalado: false };
-    const { saude, ...base } = row;
+    const { saude, recebidoEm, unidadeId, ...base } = row;
+    // EDGE-R1-73: a data da cópia e da medição se mostram no fuso da LOJA do servidor (a mesma régua do dia do estoque: a loja
+    // dele, ou a única loja da empresa), nunca no do navegador; sem isso, o fuso da operação.
+    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, unidadeId ?? null).catch(() => null);
     return {
       ...base,
       instalado: !!row.instalado,
       online: !!row.online,
-      ...this.saudeDoLojista(saude, row.discoLivreMb),
+      fonte: 'nuvem' as const,
+      fuso: fusoValido(fuso) ? fuso : FUSO_OPERACAO,
+      // EDGE-R1-59: a medição é a da última batida rica (`fimDeCicloEm`, relógio da nuvem); a de servidor antigo, a da batida.
+      ...this.saudeDoLojista(saude, row.discoLivreMb, { medidoEm: saude?.fimDeCicloEm ?? (recebidoEm ? new Date(recebidoEm).toISOString() : null) }),
     };
   }
 
-  // Traduz o `saude` do heartbeat para o que a LOJA pode ver na tela "Servidor local".
-  // Diagnóstico de infraestrutura (falha de checksum de página, proximidade do limite de
-  // transações do Postgres) é da DISTRIBUIÇÃO: não sai daqui em número nem em nome —
-  // vira só `precisaManutencao`, que na tela vira "acione o suporte".
-  private saudeDoLojista(saude: any, discoLivreMb: any) {
-    // Sem medição (null/vazio) fica null — `Number(null)` é 0 e virava "0 MB livres" com o aviso de disco cheio
-    // ligado (EDGE-R2-14). O zero de verdade continua zero.
-    const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-    const b = saude?.backup ?? null;
-    const backup = b
-      ? {
-          ok: b.ok !== false && !b.erro,
-          em: b.em ?? null,
-          horas: num(b.horas),
-          mb: num(b.mb),
-        }
-      : null;
-    const checksum = num(saude?.bancoFalhasChecksum) ?? 0;
-    const pctTransacoes = num(saude?.bancoPctTransacoes) ?? 0;
-    return {
-      bancoMb: num(saude?.bancoMb),
-      discoLivreMb: num(discoLivreMb),
-      backup,
-      precisaManutencao: checksum > 0 || pctTransacoes > 50,
-      // O endereço do servidor na rede da loja e os PCs ligados a ele (conexão PC ↔ servidor): é da
-      // loja — o dono precisa do IP numa emergência e do MAC para fixar o IP no roteador.
-      rede: redeDaSaude(saude?.rede),
-      pcsConectados: pcsConectadosDaSaude(saude?.presenca),
-    };
+  // Traduz o `saude` do heartbeat para o que a LOJA pode ver na tela "Servidor local" — a regra é UMA, em `saude-do-servidor.ts`
+  // (a rota local do servidor da loja usa a mesma, EDGE-R1-60): a idade da cópia pela data dela, agora (EDGE-R1-59).
+  private saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm?: unknown; agoraMs?: number } = {}) {
+    return saudeDoLojista(saude, discoLivreMb, opcoes);
   }
 
   // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar.

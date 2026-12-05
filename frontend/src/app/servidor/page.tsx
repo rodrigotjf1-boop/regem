@@ -25,6 +25,7 @@ import {
 import {
   ACOMPANHAR_A_QUE_RODA,
   avisoDoAgendamento,
+  desdeNaLoja,
   discoBaixo,
   discoMedido,
   fusoDaTela,
@@ -32,8 +33,11 @@ import {
   mensagemSemSinal,
   nomeDoFuso,
   proximoHorarioNaLoja,
+  quandoNaLoja,
   situacaoDaTentativa,
+  situacaoDoBackup,
   textoDoResumo,
+  textoSemNoticia,
   type Acompanhamento,
   type ResumoDoServidor,
   type Verificacao,
@@ -191,40 +195,53 @@ function espaco(mb: any) {
   if (!Number.isFinite(n)) return null;
   return n >= 1024 ? `${(n / 1024).toFixed(n >= 10240 ? 0 : 1)} GB` : `${Math.round(n)} MB`;
 }
-// "hoje às 03:00" · "ontem às 03:00" · "há 3 dias".
-function quandoBackup(iso?: string | null) {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const dia = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dias = Math.round((dia(new Date()) - dia(d)) / 86400000);
-  if (dias <= 0) return `hoje às ${hora}`;
-  if (dias === 1) return `ontem às ${hora}`;
-  if (dias < 30) return `há ${dias} dias`;
-  return d.toLocaleDateString('pt-BR');
-}
+// A data da cópia e da medição: `quandoNaLoja` (servidor-local.ts), no fuso da LOJA (EDGE-R1-73) — o do navegador trocava o dia.
 
-function SaudeServidor() {
+// Os motivos da cópia que pede atenção (EDGE-R1-58/59), na voz do dono da loja.
+const FRASE_DO_MOTIVO: Record<string, string> = {
+  nunca: 'Ainda não recebemos nenhuma cópia de segurança deste computador.',
+  falhou: 'A última tentativa de cópia não terminou.',
+  ausente: 'A cópia mais recente não está mais no computador (foi apagada).',
+  vazio: 'A cópia mais recente ficou vazia.',
+  ilegivel: 'A cópia mais recente está danificada (o tamanho não confere).',
+  velha: 'A última cópia tem mais de dois dias.',
+};
+
+function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   const [srv, setSrv] = useState<any>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  // A hora da leitura (fora do primeiro render — V35): a idade da cópia e a "medição velha" contam a partir dela.
+  const [lidoEm, setLidoEm] = useState(0);
+  const aoLerRef = useRef(aoLer);
+  aoLerRef.current = aoLer;
 
+  // EDGE-R1-60: no servidor da loja, a medição da API LOCAL; na nuvem, a última batida (`api.saudeDoServidor`). Só a leitura
+  // mais nova pinta (V64), e a que pintou o cartão vai ao resumo do topo — o topo não lê a saúde por conta própria (EDGE-R1-63).
+  const ler = useRef(
+    leituraDoCartao(
+      () => api.saudeDoServidor(),
+      (s: any) => {
+        setSrv(s);
+        setErro('');
+        setLidoEm(Date.now());
+        aoLerRef.current?.({ ok: true, valor: s });
+      },
+      (e) => {
+        setSrv(null);
+        setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
+        aoLerRef.current?.({ ok: false });
+      },
+    ),
+  ).current;
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro('');
-    try {
-      setSrv(await api.meuServidor());
-    } catch (e) {
-      setSrv(null);
-      setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
-    } finally {
-      setCarregando(false);
-    }
-  }, []);
+    await ler();
+    setCarregando(false);
+  }, [ler]);
   useEffect(() => {
     void carregar();
-  }, [carregar]);
+  }, [carregar, vez]);
 
   if (carregando) return <Card className="p-6 lg:col-span-3"><SkeletonList rows={2} /></Card>;
   // Falha de leitura não é "sem servidor": antes o cartão sumia nos dois casos.
@@ -238,12 +255,15 @@ function SaudeServidor() {
   if (!srv?.instalado) return null; // sem servidor local não há o que mostrar
 
   const b = srv.backup ?? null;
-  const horas = Number(b?.horas);
-  const backupAtrasado = !b || b.ok === false || (Number.isFinite(horas) && horas > 48);
+  // EDGE-R1-58/59/73: a última cópia CONFIRMADA com a data dela (no fuso da loja), a idade contada agora e a medição velha.
+  const fuso = fusoDaTela(srv.fuso);
+  const sit = situacaoDoBackup(srv, lidoEm);
+  const backupAtrasado = sit.motivo !== null;
   // Sem medição (null) não é "0 MB": antes `Number(null)` acendia "Está acabando o espaço" (EDGE-R2-14).
   const discoMb = discoMedido(srv.discoLivreMb);
   const discoAcabando = discoBaixo(srv.discoLivreMb);
-  const quandoTxt = b?.ok !== false ? quandoBackup(b?.em) : null;
+  const quandoTxt = quandoNaLoja(sit.em, fuso, lidoEm);
+  const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, lidoEm);
 
   return (
     <Card className="p-6 lg:col-span-3">
@@ -261,13 +281,17 @@ function SaudeServidor() {
 
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-border p-3">
+          {/* A data é a da última cópia CONFIRMADA no disco (EDGE-R1-58) — o rótulo fica: o roteiro `como-faco` o procura. */}
           <dt className="text-xs uppercase tracking-wide text-secondary-foreground">Último backup</dt>
           <dd className="mt-1 font-semibold">
-            {!b ? 'Nunca foi feito' : b.ok === false ? 'Não foi concluído' : (quandoTxt ?? 'Concluído')}
+            {quandoTxt ?? (!b ? 'Nunca foi feito' : 'Nenhuma cópia no computador')}
           </dd>
-          {b?.ok !== false && b?.mb ? (
-            <p className="mt-1 text-xs text-secondary-foreground">Cópia de {espaco(b.mb)}</p>
+          {quandoTxt && sit.mb ? (
+            <p className="mt-1 text-xs text-secondary-foreground">Cópia de {espaco(sit.mb)}</p>
           ) : null}
+          {b && sit.motivo && sit.motivo !== 'velha' && sit.motivo !== 'nunca' && (
+            <p className="mt-1 text-xs font-semibold">{FRASE_DO_MOTIVO[sit.motivo]}</p>
+          )}
         </div>
 
         <div className="rounded-lg border border-border p-3">
@@ -283,16 +307,20 @@ function SaudeServidor() {
           <dd className="mt-1 font-semibold">{espaco(srv.bancoMb) ?? '—'}</dd>
         </div>
       </dl>
+      {medidoTxt && <p className="mt-2 text-xs text-secondary-foreground">Medição de {medidoTxt} ({nomeDoFuso(fuso)}).</p>}
+
+      {sit.semNoticia && (
+        <div className="mt-4 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="font-semibold">{textoSemNoticia(sit, fuso, lidoEm, srv.fonte)}</p>
+        </div>
+      )}
 
       {backupAtrasado && (
         <div className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm" role="alert">
           <p className="font-semibold">O backup do seu servidor não está em dia.</p>
           <p className="mt-1 text-secondary-foreground">
-            {!b
-              ? 'Ainda não recebemos nenhuma cópia de segurança deste computador.'
-              : b.ok === false
-                ? 'A última tentativa de cópia não terminou.'
-                : 'A última cópia tem mais de dois dias.'}{' '}
+            {FRASE_DO_MOTIVO[sit.motivo ?? 'nunca']}
+            {sit.motivo !== 'velha' && quandoTxt ? ` A última cópia confirmada é de ${quandoTxt}.` : ''}{' '}
             Se o computador da loja der problema agora, você pode perder o que foi feito desde então — acione o suporte.
           </p>
         </div>
@@ -314,7 +342,7 @@ function SaudeServidor() {
         </p>
       )}
 
-      {!backupAtrasado && !discoAcabando && !srv.precisaManutencao && (
+      {!sit.atencao && !discoAcabando && !srv.precisaManutencao && (
         <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
       )}
     </Card>
@@ -1030,8 +1058,8 @@ const SITUACOES: Situacao<Verificacao>[] = [
 // O que o resumo do topo confere: as MESMAS leituras dos cartões (EDGE-R1-63). A atualização e a restauração mandam aqui cada
 // leitura que pintou o cartão (`relatar`) — antes o topo lia uma vez ao abrir e o cartão seguia lendo: com a restauração
 // falhando no intervalo seguinte, o cartão mostrava a falha, o topo continuava "5 de 5" e "Pede atenção" escondia o cartão.
-// A saúde é lida aqui, ao abrir e no "Tentar de novo" (o cartão da saúde tem a leitura dele). A leitura que FALHOU entra em
-// `naoLidas` (V37: "não li" ≠ "não há" — EDGE-R2-15).
+// A saúde também: o cartão relata a leitura dele (no servidor da loja, a API local — EDGE-R1-60); o topo não lê nada por conta
+// própria. A leitura que FALHOU entra em `naoLidas` (V37: "não li" ≠ "não há" — EDGE-R2-15).
 function useVerificacoes(): {
   resumo: ResumoDoServidor | null;
   tentarDeNovo: () => void;
@@ -1041,15 +1069,9 @@ function useVerificacoes(): {
   const [leituras, setLeituras] = useState<LeiturasDoServidor>({});
   const [presidente, setPresidente] = useState<boolean | null>(null);
   const [vez, setVez] = useState(0);
-  const lerSaude = useRef(soAMaisNova()).current;
   useEffect(() => {
     setPresidente(getCategoria() === 'presidente');
-    void lerSaude(
-      () => api.meuServidor(),
-      (srv) => setLeituras((l) => ({ ...l, saude: { ok: true, valor: srv } })),
-      () => setLeituras((l) => ({ ...l, saude: { ok: false } })),
-    );
-  }, [vez, lerSaude]);
+  }, []);
   const relatar = useCallback((chave: ChaveDaLeitura, l: LeituraDoCartao) => setLeituras((a) => ({ ...a, [chave]: l })), []);
   const resumo = presidente === null ? null : resumoDasLeituras(leituras, leiturasDoResumo(NO_EDGE, presidente));
   return {
@@ -1094,7 +1116,7 @@ export default function ServidorPage() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Saúde do servidor (backup/disco) — vale na nuvem e no edge; some se não há servidor. */}
-        <div className={cartao('saude')}><SaudeServidor /></div>
+        <div className={cartao('saude')}><SaudeServidor aoLer={(l) => relatar('saude', l)} vez={vez} /></div>
         {/* Endereço na rede (conexão PC ↔ servidor): o IP para emergência e o MAC para fixar no roteador. */}
         <div className={cartao('saude')}><EnderecoNaRede /></div>
         {NO_EDGE && <div className={cartao('atualizacao')}><AtualizacaoServidor aoLer={(l) => relatar('atualizacao', l)} vez={vez} /></div>}

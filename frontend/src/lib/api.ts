@@ -3031,6 +3031,9 @@ export const api = {
   // EDGE-R5-06: instalar ou agendar confirmando a VERSÃO revertida (a confirmação diz a versão a que se aplica).
   edgeAplicarAtualizacaoConfirmando: (opts: { forcar?: boolean; agendarPara?: string; versaoConfirmada: string }) =>
     req('/edge/atualizacao/aplicar', { method: 'POST', body: JSON.stringify(opts) }),
+  // EDGE-R1-60: a saúde do servidor (cópia, disco, dados) pela fonte do AMBIENTE — no servidor da loja, a última medição pela API
+  // local (`edge/saude`, funciona sem internet; `minha-loja/servidor` é só da nuvem e dava 404 ali); na nuvem, a última batida.
+  saudeDoServidor: () => req(ehEdge() ? '/edge/saude' : '/minha-loja/servidor'),
 };
 
 /**

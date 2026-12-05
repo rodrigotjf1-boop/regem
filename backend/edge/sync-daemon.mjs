@@ -2408,6 +2408,19 @@ async function coletarSaude() {
   // saber que uma loja passou meses sem backup — foi o que aconteceu. A leitura (com o BOM do backup.ps1 antigo —
   // ERR-305) está em marcador-backup.mjs, testada.
   saude.backup = lerStatusDoBackup(join(dirname(process.cwd()), 'backups'));
+  // EDGE-R1-60: a MESMA medição fica guardada aqui (`sync_state`, chave do `licenca/saude-do-servidor.ts`) para o painel do
+  // PRÓPRIO servidor — a rota local `edge/saude` lê sem depender da nuvem (sem internet a batida não chega lá, e o dono via
+  // "não deu para ver a saúde" com o disco e a cópia medidos aqui). Com a data: medição velha aparece como velha.
+  try {
+    await setState('saude_do_painel', JSON.stringify({
+      medidoEm: saude.backup?.medidoEm ?? new Date().toISOString(),
+      backup: saude.backup,
+      discoLivreMb: sd.discoLivreMb ?? null,
+      bancoMb: saude.bancoMb ?? null,
+      bancoFalhasChecksum: saude.bancoFalhasChecksum ?? null,
+      bancoPctTransacoes: saude.bancoPctTransacoes ?? null,
+    }));
+  } catch { /* best-effort: o painel local mostra a medição anterior, com a data dela */ }
   // Dado que só existe aqui (ver --pendencias): a nuvem passa a saber ANTES de alguém
   // mandar reinstalar a loja. Varrer ~90 tabelas é caro, então roda a cada 6h e o
   // resultado fica guardado — o heartbeat manda sempre o último apurado.
