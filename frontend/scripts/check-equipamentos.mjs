@@ -123,6 +123,27 @@ try {
     assert.match(form, /servidorAtivoNaLoja\(servidorAtivo, f\.unidadeId \|\| null\)/);
   });
 
+  // Lateral do EDGE-R1-76 na tela da Impressão (Impressoras e cupons › Impressoras): o servidor da loja A deixava somente
+  // leitura as impressoras de TODAS as lojas. A página manda a regra do servidor e a lista decide por impressora.
+  caso('lateral do EDGE-R1-76: a lista de impressoras trava só as da loja com servidor; a nova (sem loja) pela empresa', () => {
+    const pagina = readFileSync(join(src, 'app', 'impressao', 'page.tsx'), 'utf8');
+    assert.match(pagina, /travadaPeloServidor=\{\(unidadeId\) => servidorAtivoNaLoja\(servidorAtivo, unidadeId\)\}/);
+    assert.doesNotMatch(pagina, /!!r\?\.ativo/, 'a página ainda decide pelo "ativo" da empresa inteira');
+    const lista = readFileSync(join(src, 'components', 'impressao', 'impressoras-lista.tsx'), 'utf8');
+    assert.match(lista, /const travada = \(i: any\) => !!travadaPeloServidor\?\.\(i\?\.unidadeId \? String\(i\.unidadeId\) : null\);/);
+    assert.match(lista, /const podeEditar = \(i: any\) => pode && !travada\(i\);/);
+    assert.match(lista, /const podeCriar = pode && !travadaPeloServidor\?\.\(null\);/);
+    assert.match(lista, /podeEditar\(i\) \? <Chave/);
+    assert.match(lista, /acoes=\{\(linha\) => \[[\s\S]*?\.\.\.\(podeEditar\(linha\)/);
+    assert.doesNotMatch(lista, /peloServidorLocal/);
+    // O cenário: servidor ligado só na loja A — a impressora de A fica só leitura, a de B não, a nova (sem loja) também trava.
+    const s = { ativo: true, unidades: ['A'], semUnidade: false };
+    const travadaPeloServidor = (u) => E.servidorAtivoNaLoja(s, u);
+    assert.equal(travadaPeloServidor('A'), true);
+    assert.equal(travadaPeloServidor('B'), false);
+    assert.equal(travadaPeloServidor(null), true);
+  });
+
   // EDGE-R1-72 — a MESMA regra do controlador: o servidor da loja só pelo presidente.
   caso('EDGE-R1-72: o gerente (e o suporte) não recebe "Servidor local" no cadastro; o presidente sim — como o controlador', () => {
     for (const c of ['gerente', 'suporte', 'supervisao', 'execucao', null]) assert.equal(E.podeCadastrarTipo('servidor_local', c), false, c);
