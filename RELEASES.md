@@ -72,6 +72,11 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Atendente — a 22ª rodada (05/12; sem migration; instruções .f79; ERR-1444 a ERR-1446).** "Quando ele chegar, eu aviso por aqui"
+  sai quando o pedido não tem aviso de chegada, e "não prometa" escrito ao cliente sai; na avaliação, quem só quer saber encerra sem
+  emendar um pedido. Nas instruções: no pedido igual, "foi repetido" cancela direto e o anterior é dito como o mesmo pedido, nunca
+  "mande sim sozinho". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
 - **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
   reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
   vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do

@@ -44,6 +44,7 @@ import {
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
   ehFalaDeBastidor,
+  tirarAPromessaDeAviso,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
 } from './atendente.regras';
@@ -1098,5 +1099,36 @@ describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não �
     expect(perguntaDoNumeroDoMenu('3', ultima, agora)).toBeNull();
     expect(perguntaDoNumeroDoMenu('2', { ...ultima, resposta: 'Quantos você quer?' }, agora)).toBeNull();
     expect(perguntaDoNumeroDoMenu('2', { ...ultima, em: new Date(agora.getTime() - 31 * 60_000) }, agora)).toBeNull();
+  });
+});
+
+describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa" escrito ao cliente (C16)', () => {
+  const c16 =
+    'Oi, Beatriz! O seu pedido nº 30 já saiu para entrega, com previsão de chegar até 00h36. O número do entregador não está liberado no sistema, então não consigo passar o telefone dele. Quando ele chegar, eu aviso por aqui. Se precisar falar com alguém da loja, é só me dizer que chamo a equipe.';
+
+  it('C16: com o pedido sem aviso de chegada, "Quando ele chegar, eu aviso por aqui." sai; o resto fica', () => {
+    expect(tirarAPromessaDeAviso(c16, true)).toBe(c16.replace(' Quando ele chegar, eu aviso por aqui.', ''));
+    for (const f of ['Te aviso quando ele estiver chegando.', 'Assim que ele sair, eu te aviso.', 'Vou te avisar quando ele estiver perto.', 'Você recebe um aviso aqui quando ele estiver chegando.'])
+      expect([f, tirarAPromessaDeAviso(`Saiu às 23h03. ${f}`, true)]).toEqual([f, 'Saiu às 23h03.']);
+  });
+
+  it('fica como veio: com o aviso garantido ou sem saber, a frase que nega, outro aviso e a resposta que era só a promessa', () => {
+    expect(tirarAPromessaDeAviso(c16, false)).toBe(c16);
+    const nega = 'Não consigo garantir aviso quando ele estiver chegando. Acompanhe pelo link.';
+    expect(tirarAPromessaDeAviso(nega, true)).toBe(nega);
+    const outro = 'Se passar das 00h36, me avise aqui. Também não há aviso automático de chegada para este pedido.';
+    expect(tirarAPromessaDeAviso(outro, true)).toBe(outro);
+    expect(tirarAPromessaDeAviso('Te aviso quando ele chegar!', true)).toBe('Te aviso quando ele chegar!');
+    const opcoes = 'Saiu às 23h03. Eu aviso quando ele chegar.\nOPCOES: Acompanhar pedido';
+    expect(tirarAPromessaDeAviso(opcoes, true)).toBe('Saiu às 23h03.\nOPCOES: Acompanhar pedido');
+  });
+
+  it('C16: "…então não prometa que vai receber um aviso por aqui" é a instrução escrita ao cliente — a frase sai', () => {
+    const vazou =
+      'Entendo, Beatriz. Preciso corrigir o que eu disse antes: não consigo garantir aviso quando ele estiver saindo ou chegando, então não prometa que vai receber um aviso por aqui.\n\nVocê pode acompanhar a entrega em tempo real';
+    expect(tirarFalaDeBastidor(vazou)).toBe('Entendo, Beatriz.\n\nVocê pode acompanhar a entrega em tempo real');
+    // "prometo" do próprio atendente e "promessa" não são a ordem.
+    for (const f of ['Prometo que confiro com a equipe.', 'Essa promoção não é promessa de frete grátis.'])
+      expect(tirarFalaDeBastidor(f)).toBe(f);
   });
 });

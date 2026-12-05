@@ -630,6 +630,22 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **Nas instruções:** o combinado "se passar, me chame" não se anota (nada de "fica anotado"/"registrei"); o aviso de chegada não
     se liga nem se pede; o pedido do contato de alguém da equipe se responde em uma frase (não passamos o contato; a equipe responde
     aqui) antes do resto.
+- **22ª rodada (05/12/2026, na .f78): 57 de 57 — resolveu 54, equipe certa 57, nota 9,40 (a maior até aqui), US$ 0,74.** B11, B3,
+  C2, C11 e E6 saíram da lista. Abaixo de 9: B15 (4), F3 (7), B4, C1, C16, C9 e F5 (8); não resolveram: A4, B4 e B15. Os defeitos:
+  - **A4 e B4 (o simulador):** a dúvida respondida na 2ª fala e o cliente simulado emendou um pedido até o teto — "não resolveu" por
+    não terminar. Era o mesmo do A5 (20ª) e do A12 (21ª), contados como "o teto" (ERR-1445).
+  - **B15:** o "não registrei" não disse que o nº 11 era o mesmo pedido; o cliente se confundiu, e no segundo "foi repetido mesmo" o
+    atendente perguntou de novo, pediu o "Sim, quero os dois" a quem dizia "não quero os dois" e "mande só a palavra sim" (ERR-1446).
+  - **C16:** "Quando ele chegar, eu aviso por aqui" num pedido com `semAviso`; na vez seguinte, "…então não prometa que vai receber
+    um aviso por aqui" — a instrução escrita ao cliente (ERR-1444).
+  - Ficam: F3 (o nome perguntado já chamando o cliente pelo nome), C1, C9 e F5 (repetição e jeito de escrever).
+- **.f79 (05/12/2026, a 22ª rodada; sem migration):**
+  - **No código:** com o pedido da vez sem aviso de chegada (`semAviso` no `pedidos_do_cliente`), a frase que promete avisar quando
+    o entregador sair, chegar ou estiver perto sai (`tirarAPromessaDeAviso`); "não prometa" é fala de bastidor. Na avaliação, quem
+    só quer saber (objetivo "saber/receber/conversar") encerra quando ouve a resposta, sem emendar um pedido (`soQuerSaber`).
+  - **Nas instruções:** no pedido igual, a resposta à pergunta vale mesmo depois de um "registra"; o "não registrei" diz o número
+    do anterior e que é o mesmo pedido; quem quer os dois ouve isso em uma frase e o pedido do "Sim, quero os dois" — nunca "mande
+    sim sozinho" nem como o sistema confere.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

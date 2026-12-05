@@ -41,6 +41,7 @@ import {
   sistemaDaConversa,
   SO_LEEM,
   textoQueOSistemaMandou,
+  tirarAPromessaDeAviso,
   tirarLinkRepetido,
   tirarMenuRepetido,
   tirarODesdizer,
@@ -339,6 +340,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDaVez: string | null = null;
     // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
     let linkDeAcompanharDaVez: string | null = null;
+    // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
+    let semAvisoDaVez = false;
     const portas = {
       pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
@@ -352,8 +355,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const dados: any = feito?.ok ? feito.dados : null;
         if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
         else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
-        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados))
-          linkDeAcompanharDaVez = dados.map((p: any) => p?.acompanhar?.linkAcompanhar).find((u: unknown) => typeof u === 'string' && !!u) ?? linkDeAcompanharDaVez;
+        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
+          const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
+          if (doAcompanhar) {
+            linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
+            semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+          }
+        }
         return feito;
       },
       modelo,
@@ -409,10 +417,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
     // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
     // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
-    const semDesdizer = tirarOSePassarRepetido(
-      tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))),
-      vezes.map((v) => v.resposta),
-      perguntaDaVez,
+    // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
+    const semDesdizer = tirarAPromessaDeAviso(
+      tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+      semAvisoDaVez,
     );
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
