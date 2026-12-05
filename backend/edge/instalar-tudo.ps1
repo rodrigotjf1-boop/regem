@@ -256,6 +256,28 @@ function Provisionar-NaNuvem([string]$Uri, [string]$Corpo, [int]$Tentativas = 3,
   }
 }
 
+# Ativacao da licenca no MODO MANUAL (-SyncToken -AtivacaoToken). EDGE-R1-75 (auditoria do edge, R1 do prompt unico): o
+# POST /provisionamento/ativar ia a API DESTE PC (a porta local), onde a rota e so da nuvem (@CloudOnly ->
+# 404) - e o instalador so dizia "ative depois": a licenca recem-emitida ficava sem ativacao. Agora vai a NUVEM configurada
+# (-CloudApi, a mesma do fluxo com e-mail e senha), com TLS 1.2 e nova tentativa so na queda sem resposta (Provisionar-NaNuvem,
+# V76), e so vale com a CONFIRMACAO da nuvem: a ativacao e a licenca (lease) na resposta. Devolve o id da ativacao; recusa da
+# nuvem ou resposta sem a confirmacao LANCA, com a frase da nuvem.
+function Ativar-LicencaNaNuvem([string]$CloudApi, [string]$Token, [string]$Fingerprint) {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $corpo = @{ token = $Token; fingerprint = $Fingerprint } | ConvertTo-Json -Compress
+  try {
+    $r = Provisionar-NaNuvem ("{0}/provisionamento/ativar" -f $CloudApi.TrimEnd('/')) $corpo
+  } catch {
+    $falha = Resposta-DaNuvem $_
+    if ($falha.Status) { throw ("a nuvem recusou a ativacao (HTTP {0}): {1}" -f $falha.Status, $falha.Mensagem) }
+    throw ("nao consegui falar com a nuvem para ativar a licenca (a loja tem internet?): {0}" -f $falha.Mensagem)
+  }
+  if (-not $r -or -not "$($r.ativacaoId)".Trim() -or -not "$($r.lease)".Trim()) {
+    throw "a nuvem respondeu sem confirmar a ativacao (a resposta nao trouxe a ativacao e a licenca)"
+  }
+  return "$($r.ativacaoId)".Trim()
+}
+
 # A CA da loja no cofre de raiz do Windows, SEM as "Regem Edge CA" antigas de mesmo nome (ERR-307): o gen-cert de antes
 # dava a toda CA o mesmo nome e o mesmo numero de serie (01), cada troca de certificado deixava mais uma no Windows e ele
 # usava a errada. Tira so as de MESMO nome "Regem Edge CA..." e outra impressao digital; nenhuma outra CA e tocada.
@@ -398,7 +420,12 @@ function Reautorizar-Edge {
   #    arquivos: o move sai daqui sem pedir o codigo de novo (ERR-124). Sem codigo conferido
   #    (nuvem ou assistente antigos, janela de 2 h vencida), a nuvem responde 400 e o codigo
   #    e pedido aqui, como antes.
+  # A loja deste servidor (3a linha do arquivo de credenciais, -UnidadeId ou a escolhida acima) vai nos tres pedidos: numa
+  # empresa com servidor em 2+ lojas a nuvem precisa dela para saber QUAL servidor mover (sem ela, 400). So quando ha.
+  $loja = ''
+  if ($Payload.unidadeId) { $loja = ([string]$Payload.unidadeId).Trim() }
   $semCodigo = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint }
+  if ($loja) { $semCodigo.unidadeId = $loja }
   $resp = $null
   try {
     $resp = Invoke-RestMethod -Method Post -Uri ("{0}/provisionamento/reautorizar/confirmar" -f $api) `
@@ -425,6 +452,7 @@ function Reautorizar-Edge {
     if ($pedir) {
       $pedidos++
       $solBody = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint; metodo = $metodo }
+      if ($loja) { $solBody.unidadeId = $loja }
       try {
         $sol = Invoke-RestMethod -Method Post -Uri ("{0}/provisionamento/reautorizar/solicitar" -f $api) `
           -ContentType "application/json" -Body ($solBody | ConvertTo-Json -Compress) -TimeoutSec 40
@@ -442,6 +470,7 @@ function Reautorizar-Edge {
     }
     $codigo = (Read-Host "Digite o codigo de 6 digitos").Trim()
     $confBody = @{ email = $Payload.email; senha = $Payload.senha; fingerprint = $Payload.fingerprint; codigo = $codigo }
+    if ($loja) { $confBody.unidadeId = $loja }
     $resp = $null
     $r = $null
     try {
@@ -482,6 +511,47 @@ function Confia-AssinaturaCA {
   Diga "CA de assinatura do Regem confiada (publisher verificado nesta maquina)."
 }
 
+# EDGE-R1-74 (auditoria do edge, R1 do prompt unico): o -Limpar apagava o pgdata com Remove-Item -Recurse; com um arquivo
+# preso (PG_VERSION aberto) a remocao era PARCIAL - o script avisava "nao removi", apagava o .env.local e declarava a
+# instalacao anterior removida; o PG_VERSION que ficou fazia o passo do Postgres pular o initdb, com a senha do banco ja
+# perdida. Agora a pasta anterior e AFASTADA INTEIRA por renomeacao - tudo ou nada: o Windows recusa renomear a pasta com
+# um arquivo aberto dentro e nada sai do lugar (o mesmo "guardar ao lado" do ultimo recurso do passo do Postgres e a troca
+# do CONJUNTO da atualizacao, V19). Devolve para onde ela foi ('' se nao existia); nao conseguiu = LANCA.
+function Afastar-PastaAnterior([string]$Pasta) {
+  if (-not (Test-Path -LiteralPath $Pasta)) { return '' }
+  $destino = '{0}-removendo-{1}-{2}' -f $Pasta.TrimEnd('\'), (Get-Date -Format 'yyyyMMddHHmmss'), (Get-Random -Maximum 100000)
+  [System.IO.Directory]::Move($Pasta, $destino)
+  if (Test-Path -LiteralPath $Pasta) { throw ("a pasta {0} continua no lugar depois de afastada" -f $Pasta) }
+  return $destino
+}
+
+# O -Limpar depois de os servicos pararem: o banco anterior (pgdata) sai INTEIRO antes de qualquer outra coisa ser apagada.
+# Se nao sair, LANCA - a configuracao (.env.local), o banco e os servicos ficam no lugar (so parados) e a instalacao para (o trap
+# mostra o motivo). Com o pgdata afastado: a pasta legada backup\, as backup-*, o .env.local e, por fim, a pasta afastada
+# (o que nao der para apagar so ocupa disco - nao atrapalha o banco novo). Devolve a lista desses restos.
+function Remover-BancoEConfiguracaoAnterior([string]$Base, [string]$Root, [string]$EnvAntigo) {
+  $pgAntigo = Join-Path $Base 'pgdata'
+  try { $pgAfastado = Afastar-PastaAnterior $pgAntigo }
+  catch {
+    throw ("a reinstalacao limpa parou: nao consegui afastar o banco anterior ({0}): {1} Nada foi apagado - a configuracao (.env.local), o banco e os servicos continuam no lugar (os servicos so foram parados). Feche o programa que usa essa pasta (ou reinicie o computador) e rode o instalador de novo." -f $pgAntigo, $_.Exception.Message)
+  }
+  $restos = New-Object System.Collections.Generic.List[string]
+  $legado = Join-Path $Base 'backup'
+  if (Test-Path -LiteralPath $legado) {
+    try { Remove-Item -LiteralPath $legado -Recurse -Force -ErrorAction Stop } catch { $restos.Add($legado) }
+  }
+  foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch { $restos.Add($d.FullName) }
+  }
+  if ($EnvAntigo -and (Test-Path -LiteralPath $EnvAntigo)) {
+    try { Remove-Item -LiteralPath $EnvAntigo -Force -ErrorAction Stop } catch { $restos.Add($EnvAntigo) }
+  }
+  if ($pgAfastado) {
+    try { Remove-Item -LiteralPath $pgAfastado -Recurse -Force -ErrorAction Stop } catch { $restos.Add($pgAfastado) }
+  }
+  return $restos.ToArray()
+}
+
 Diga ("=== Regem Edge - instalacao automatica (modo: {0}) ===" -f $Modo)
 
 # ---- FASE 0: verificacoes do ambiente + modo reinstalacao ----
@@ -505,10 +575,12 @@ foreach ($s in $svcRegem) { if (Get-Service -Name $s -ErrorAction SilentlyContin
 $envHerdado = @{}
 if ($reinstalacao) {
   Diga "  Instalacao anterior detectada -> MODO REINSTALACAO."
-  # Para os servicos para liberar os arquivos travados (dist/main.js, node_modules, edge-web.mjs...).
+  # Para os servicos para liberar os arquivos travados (dist/main.js, node_modules, edge-web.mjs...). Com a pasta DESTA
+  # instalacao (-Base): os processos residuais saem pela regra da pasta do parar-servicos.ps1 (EDGE-R1-57) - antes o script
+  # rodava com o padrao C:\regem-edge, qualquer que fosse a pasta instalada.
   $parar = Join-Path $root 'edge\parar-servicos.ps1'
   if (Test-Path $parar) {
-    try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar | Out-Null; Diga "  Servicos parados (arquivos liberados)." }
+    try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar -Base $base | Out-Null; Diga "  Servicos parados (arquivos liberados)." }
     catch { Diga "  (aviso) nao consegui parar todos os servicos: $($_.Exception.Message)" }
   }
   # Destrava o .env.local de uma versao anterior (ACL restrita) para poder reescrever.
@@ -635,33 +707,31 @@ if ($reinstalacao) {
   if ($Limpar) {
     Diga "  -Limpar: REMOVENDO por completo a instalacao anterior (servicos, tarefas, banco)..."
     $nssmC = Join-Path $base 'nssm\nssm.exe'; if (-not (Test-Path $nssmC)) { $nssmC = 'nssm' }
+    # 1) PARA as tarefas, os servicos e os processos que rodam DENTRO desta instalacao - pelo parar-servicos.ps1, a MESMA
+    #    regra da pasta da Fase 0 (EDGE-R1-57: antes este ponto tinha um filtro proprio, "comeca com", que pegava a pasta
+    #    irma de mesmo prefixo, C:\regem-edge-homolog).
+    foreach ($t in @('RegemEdgeUpdate', 'RegemEdgeRollback')) {
+      try { & schtasks /end /tn $t 2>$null | Out-Null } catch {}
+    }
+    if (Test-Path $parar) {
+      try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar -Base $base | Out-Null }
+      catch { Diga ("  (aviso) nao consegui parar todos os servicos: {0}" -f $_.Exception.Message) }
+    }
+    Start-Sleep -Seconds 3  # deixa os servicos morrerem e liberarem o pgdata
+    # 2) O banco anterior sai INTEIRO, ou a instalacao PARA aqui sem apagar nada (EDGE-R1-74). Os servicos so sao removidos
+    #    depois: se parar, a loja fica com a instalacao anterior inteira para rodar o instalador de novo.
+    $restos = @(Remover-BancoEConfiguracaoAnterior $base $root $envAntigo)
+    # 3) Banco afastado: remove servicos e tarefas (a instalacao limpa registra os dela).
     foreach ($s in $svcRegem) {
-      try { & $nssmC stop $s 2>$null | Out-Null } catch {}
-      try { & sc.exe stop $s 2>$null | Out-Null } catch {}
       try { & $nssmC remove $s confirm 2>$null | Out-Null } catch {}
       try { & sc.exe delete $s 2>$null | Out-Null } catch {}
     }
     foreach ($t in @('RegemEdgeUpdate', 'RegemEdgeRollback')) {
-      try { & schtasks /end /tn $t 2>$null | Out-Null } catch {}
       try { & schtasks /delete /tn $t /f 2>$null | Out-Null } catch {}
     }
-    Start-Sleep -Seconds 3  # deixa os servicos morrerem e liberarem o pgdata
-    try {
-      Get-Process postgres, node -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    } catch {}
-    Start-Sleep -Seconds 2
-    foreach ($d in @((Join-Path $base 'pgdata'), (Join-Path $base 'backup'))) {
-      if (Test-Path $d) {
-        try { Remove-Item $d -Recurse -Force -ErrorAction Stop; Diga "  Removido: $d" }
-        catch { Diga ("  (aviso) nao removi {0}: {1}" -f $d, $_.Exception.Message) }
-      }
-    }
-    Get-ChildItem $root -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item $_.FullName -Recurse -Force } catch {} }
-    try { Remove-Item $envAntigo -Force -ErrorAction SilentlyContinue } catch {}
+    foreach ($r in $restos) { Diga ("  (aviso) nao apaguei {0} - fica para apagar depois (nao atrapalha o banco novo)." -f $r) }
     Diga "  Instalacao anterior REMOVIDA. Seguindo com instalacao LIMPA (banco novo)."
-    $reinstalacao = $false  # trata como instalacao NOVA (initdb do zero)
+    $reinstalacao = $false  # trata como instalacao NOVA (initdb do zero): o pgdata anterior ja nao esta no lugar
   }
 }
 
@@ -1142,6 +1212,15 @@ if ($Email -and $Senha) {
     }
   }
 }
+elseif ($AtivacaoToken) {
+  # Modo manual: a licenca se ativa na NUVEM e com a confirmacao dela, antes de gravar a configuracao e subir os servicos -
+  # como o self-service, que para quando a nuvem recusa (EDGE-R1-75). Antes ia, no fim, a API deste PC (404) e terminava
+  # "instalado" com a licenca sem ativacao.
+  Diga "Ativando a licenca na nuvem (modo manual)..."
+  try { $idAtivacao = Ativar-LicencaNaNuvem $CloudApi $AtivacaoToken $fingerprint }
+  catch { throw ("Falha na ativacao da licenca (modo manual): {0}" -f $_.Exception.Message) }
+  Diga ("Licenca ativada na nuvem (ativacao {0})." -f $idAtivacao)
+}
 if (-not $UnidadeId) {
   Diga "AVISO: instalando sem unidade definida. Ajuste EDGE_UNIDADE_ID no .env.local se a empresa tiver mais de uma loja."
 }
@@ -1475,15 +1554,8 @@ do {
 } while ((Get-Date) -lt $fimApp)
 Diga (Mensagem-DoApp $resApp $script:StatusDoApp $PortaWeb $logDir)
 
-# ---- 6) (opcional) ativar a licenca via token manual (self-service ja ativou) ----
-if ($AtivacaoToken -and -not ($Email -and $Senha)) {
-  Diga "Ativando licenca..."
-  try {
-    $body = @{ token = $AtivacaoToken; fingerprint = (FingerprintForte) } | ConvertTo-Json -Compress
-    $r = Invoke-RestMethod -Method Post -Uri ("https://localhost:{0}/api/v1/provisionamento/ativar" -f $Porta) -ContentType "application/json" -Body $body -TimeoutSec 20
-    Diga "Licenca ativada (lease recebido)."
-  } catch { Diga "AVISO: nao consegui ativar a licenca agora: $($_.Exception.Message). Ative depois pelo /frota." }
-}
+# ---- 6) a licenca do modo manual (-AtivacaoToken) ja foi ativada NA NUVEM no passo 2 (EDGE-R1-75); o self-service ativa
+# no provisionamento. ----
 
 # ---- 6.5) atalhos na area de trabalho ----
 # Atalhos LOCAIS por modo de operacao (o operador abre direto na tela da loja e

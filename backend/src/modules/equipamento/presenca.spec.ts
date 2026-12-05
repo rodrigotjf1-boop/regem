@@ -1,4 +1,5 @@
 import { JANELA_PRESENCA_MS, PresencaService, enderecoDoHost, ipDoPc } from './presenca.service';
+import { pcsConectadosDaSaude } from '../edge/rede-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,6 +56,29 @@ describe('presença dos PCs da loja', () => {
     svc.notar({ ...base, id: 'pdv-2', ip: '192.168.0.21' }, new Date(agora - 60_000));
     svc.notar({ ...base, id: 'pdv-3', ip: '192.168.0.30' }, new Date(agora - 5 * 60_000));
     expect(svc.pcsConectados('t1', 3 * 60_000, agora)).toBe(2);
+  });
+
+  // EDGE-R1-69: a MESMA batida exibida na loja e na nuvem. A loja contava só os PCs (1); a nuvem contava todo aparelho do
+  // resumo (4). Agora as duas pela regra comum (`contarPcsConectados`).
+  it('a mesma batida: a tela da loja e a da nuvem contam os mesmos PCs (PDV + KDS + TV + totem = 1 PC)', async () => {
+    process.env.EDGE_MODE = 'true';
+    const { svc, gravados } = servico();
+    const agora = Date.now();
+    const visto = new Date(agora - 5_000);
+    svc.notar({ ...base, id: 'pdv-1', tipo: 'pdv', ip: '192.168.0.21' }, visto);
+    svc.conectou({ ...base, id: 'kds-1', tipo: 'kds', ip: '192.168.0.40' }, visto);
+    svc.conectou({ ...base, id: 'tv-1', tipo: 'tela_senhas', ip: '192.168.0.41' }, visto);
+    svc.notar({ ...base, id: 'to-1', tipo: 'totem', ip: '192.168.0.42' }, visto);
+    await svc.gravarResumo(agora);
+    // O resumo que o sync-daemon põe na saúde da batida (`saude.presenca`) leva os 4 — o ícone e a lista usam.
+    const valores = JSON.parse(gravados[0]) as string[];
+    const resumo = JSON.parse(valores.find((v) => v.startsWith('{"em"')) ?? 'null');
+    expect(resumo.pcs.map((p: any) => p.tipo).sort()).toEqual(['kds', 'pdv', 'tela_senhas', 'totem']);
+
+    const naLoja = svc.pcsConectados('t1', 3 * 60_000, agora);
+    const naNuvem = pcsConectadosDaSaude(resumo, agora); // o que `minhaLojaServidor` mostra (saudeDoLojista)
+    expect(naLoja).toBe(1);
+    expect(naNuvem).toBe(naLoja); // antes: 4
   });
 
   it('o resumo para a nuvem: grava os da janela e esquece os velhos; sem a tabela, não rejeita', async () => {

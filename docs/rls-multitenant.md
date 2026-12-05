@@ -80,7 +80,7 @@ existe, volte ao passo 1).
 
 ### 3. Trocar a conexão do backend para o role sem bypass
 ```
-Onde: EasyPanel → serviço regem-api → aba Environment
+Onde: Dokploy → serviço regem-api → aba Environment
 Variável DATABASE_URL (troque o usuário, mesma senha/host do formato do pooler; o id é o do projeto Supabase do Regem):
   postgresql://regem_rls.<id-do-projeto>:<senha do passo 1>@aws-0-sa-east-1.pooler.supabase.com:6543/postgres
 Adicione também:
@@ -95,7 +95,7 @@ Salvar → Deploy.
 - Jobs/pollers rodam sem erro de "0 linhas" (se der, faltou `comTenant` — passo dos pré-requisitos).
 
 ### Rollback (imediato)
-No EasyPanel → `regem-api` → Environment: `RLS_ENABLED=false` **e** volte `DATABASE_URL`
+No Dokploy → `regem-api` → Environment: `RLS_ENABLED=false` **e** volte `DATABASE_URL`
 para `regem_app…` → Deploy. As policies podem ficar (são inertes sob bypass).
 
 ## Fases (todas implementadas no código; ativação é operacional)

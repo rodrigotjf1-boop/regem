@@ -43,12 +43,18 @@ const ID_TITULO = 'impressoras-titulo';
 // impressoras, com ativar na linha, "Imprimir teste" e a edição na gaveta. A edição manda só o que
 // mudou: esta tela e a de Equipamentos editam a mesma impressora, com campos diferentes.
 //
-// `pode` = presidente/gerente. `peloServidorLocal` = a loja tem servidor local ativo: a configuração
-// das impressoras é dele, e a nuvem recusa a edição — aqui fica só leitura, com o teste de impressão.
+// `pode` = presidente/gerente. `travadaPeloServidor(loja)` = o servidor local está ativo NESSA loja: a configuração das
+// impressoras dela é dele, e a nuvem recusa a edição — a linha fica só leitura, com o teste de impressão. Lateral do
+// EDGE-R1-76 (auditoria do edge R1, 04/12/2026): antes era um sim/não da empresa inteira, e o servidor da loja A travava as
+// impressoras de todas. A regra vem da página (`servidorAtivoNaLoja`, a mesma do servidor com a loja da impressora); a
+// impressora NOVA daqui vai sem loja, e o servidor a confere pela empresa inteira — por isso o "＋ Impressora" pergunta sem loja.
 export function ImpressorasLista({
-  impressoras, setores, pode, peloServidorLocal = false, recarregar,
-}: { impressoras: any[]; setores: any[]; pode: boolean; peloServidorLocal?: boolean; recarregar: () => Promise<void> }) {
-  const podeEditar = pode && !peloServidorLocal;
+  impressoras, setores, pode, travadaPeloServidor, recarregar,
+}: { impressoras: any[]; setores: any[]; pode: boolean; travadaPeloServidor?: (unidadeId: string | null) => boolean; recarregar: () => Promise<void> }) {
+  const travada = (i: any) => !!travadaPeloServidor?.(i?.unidadeId ? String(i.unidadeId) : null);
+  const podeEditar = (i: any) => pode && !travada(i);
+  const podeCriar = pode && !travadaPeloServidor?.(null);
+  const travadas = impressoras.filter(travada).length;
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
   const [filtroDirecao, setFiltroDirecao] = useState('');
@@ -102,12 +108,19 @@ export function ImpressorasLista({
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
       <TituloLista id={ID_TITULO} titulo="Impressoras" total={impressoras.length} mostrando={linhas.length} um="impressora" varios="impressoras">
-        {podeEditar && <Button type="button" onClick={() => setEditando({})}><Plus className="h-4 w-4" aria-hidden="true" /> Impressora</Button>}
+        {podeCriar && <Button type="button" onClick={() => setEditando({})}><Plus className="h-4 w-4" aria-hidden="true" /> Impressora</Button>}
       </TituloLista>
-      {peloServidorLocal && (
+      {travadas > 0 && travadas === impressoras.length && (
         <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
           Esta loja tem <strong>servidor local (edge) ativo</strong> — a configuração de impressão é gerenciada por ele. Aqui na nuvem a lista fica{' '}
           <strong>somente leitura</strong>; edite as impressoras no servidor local da loja.
+        </p>
+      )}
+      {travadas > 0 && travadas < impressoras.length && (
+        <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
+          As impressoras das lojas com <strong>servidor local (edge) ativo</strong> são gerenciadas por ele: aqui na nuvem elas ficam{' '}
+          <strong>somente leitura</strong> ({travadas} de {impressoras.length}); edite-as no servidor local da loja.
+          {!podeCriar && pode && <> Para cadastrar uma impressora nova numa loja sem servidor, use Configurações › Equipamentos, escolhendo a loja.</>}
         </p>
       )}
       <p className={`max-w-3xl text-sm ${texto2}`}>
@@ -140,12 +153,12 @@ export function ImpressorasLista({
             {
               titulo: 'Ativa',
               celula: (i) =>
-                podeEditar ? <Chave ligada={i.ativo !== false} rotulo={`${i.nome} ativa`} ocupada={gravando === i.id} aoMudar={(v) => void ativar(i, v)} /> : i.ativo !== false ? 'sim' : 'não',
+                podeEditar(i) ? <Chave ligada={i.ativo !== false} rotulo={`${i.nome} ativa`} ocupada={gravando === i.id} aoMudar={(v) => void ativar(i, v)} /> : i.ativo !== false ? 'sim' : 'não',
             },
           ]}
-          acoes={() => [
+          acoes={(linha) => [
             ...(pode ? [{ rotulo: 'Imprimir teste', icone: Printer, aoClicar: (i: any) => void testar(i) }] : []),
-            ...(podeEditar
+            ...(podeEditar(linha)
               ? [
                   { rotulo: 'Editar', icone: Pencil, aoClicar: setEditando },
                   { rotulo: 'Excluir', icone: Trash2, aoClicar: setExcluindo, tom: 'perigo' as const },

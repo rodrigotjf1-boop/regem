@@ -3,6 +3,7 @@ import { normalizar, reais } from './robo-consultas';
 import { sugestoesDeTroco } from './robo-pedido';
 import { STATUS_ALTERAVEL, valoresDepois, type RecusaDosValores } from '../pedido-alterado/pedido-alterado';
 import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConferencia } from './adicional-pix';
+import { type BaseDaDevolucao, devolucaoDaSaida, motivoDaBase, reaisDe } from '../pedido-alterado/devolucao-pix';
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO (PR 3 do pedido repetido/alterado; pedido do dono de 03/11/2026 — protótipo
 // `mockups/regem-alteracao-pedido.html`, vista "Robô do WhatsApp"; decisões 3A, 4A, 7 e 8 aprovadas no mesmo dia).
@@ -53,6 +54,12 @@ export type PedidoFeito = {
   pagoNoPix: boolean;
   /** "O robô cobra no Pix o item posto em pedido já pago" (`robo_config.cobra_adicional_pix`, mig 373; nasce desligado). */
   cobraNoPix: boolean;
+  /**
+   * A devolução PARCIAL do Pix (mig 557 — `mockups/regem-estorno-parcial-pix.html`): a base lida do pedido, da loja e do ajuste
+   * "O atendente devolve no Pix o item tirado de pedido pago" (nasce desligado — EP-10). Só no pedido pago no Pix online; null
+   * (ou desligado) = tirar e trocar no pedido pago seguem com a equipe, como antes.
+   */
+  devolucao?: BaseDaDevolucao | null;
   /** Um Pix de item novo deste pedido espera o pagamento (ou o pago está entrando): uma mudança por vez. */
   pixDoAdicionalAberto: boolean;
   /** Tem nota fiscal emitida, enviada ou em contingência: mudar o valor vai para a equipe (decisão 7). */
@@ -140,6 +147,8 @@ export type OperacaoDoRobo =
       pix?: number;
       // P1b-2 (FP-3): o Pix ainda não pago vira a porta — `doPix` = a troca cancela o Pix no banco e solta o pedido para a loja.
       doPix?: true;
+      // ERR-1460: o pedido é de RETIRADA — sem entregador, nada de "o entregador leva a maquininha".
+      retirada?: true;
     };
 
 /** A operação troca o pedido entre retirada e entrega (C9)? */
@@ -270,6 +279,39 @@ export function vaiPeloPix(p: PedidoFeito, op: OperacaoDoRobo): boolean {
 }
 
 /**
+ * A operação SÓ TIRA (mig 557, EP-1): o item inteiro sai, ou fica o MESMO item com menos (o "tirar parcial" = `trocar` pela
+ * mesma coisa — produto, variação e preço — com quantidade menor). A mesma régua da gravação (`soTiraItem`, V74).
+ */
+export function saidaDoPedido(p: PedidoFeito, op: OperacaoDoRobo | null | undefined): boolean {
+  if (!op) return false;
+  if (op.tipo === 'tirar') return true;
+  if (op.tipo !== 'trocar') return false;
+  const item = p.itens.find((i) => i.comandaItemId === op.sai.comandaItemId);
+  if (!item) return false;
+  const q = Number(op.entra.quantidade) || 0;
+  return (
+    op.entra.produtoId === item.produtoId &&
+    (op.entra.variacaoId ?? null) === (item.variacaoId ?? null) &&
+    Math.round(op.entra.precoUnitario * 100) === Math.round(op.sai.precoUnitario * 100) &&
+    q > 0 &&
+    q < (Number(op.sai.quantidade) || 0)
+  );
+}
+
+/**
+ * Quanto volta ao cliente nesta saída (mig 557, EP-2): o valor do que sai menos a parte dele no cupom — as regras de
+ * `devolucaoDaSaida` com a base lida do pedido. `ok: false` traz o motivo (a equipe, ou o último item = cancelar).
+ */
+export function devolucaoDaMudanca(p: PedidoFeito, op: OperacaoDoRobo): ReturnType<typeof devolucaoDaSaida> {
+  return devolucaoDaSaida(p.devolucao, p.numero, -Math.round(deltaDaMudanca(op) * 100));
+}
+
+/** A mudança vai pela devolução no Pix: a saída de item do pedido pago no Pix, com o ajuste ligado e a conta possível. */
+export function vaiPelaDevolucao(p: PedidoFeito, op: OperacaoDoRobo): boolean {
+  return !!p.devolucao?.ligado && p.pagoAntes && p.pagoNoPix && saidaDoPedido(p, op) && devolucaoDaMudanca(p, op).ok;
+}
+
+/**
  * Por que o robô NÃO muda este pedido agora (null = muda). Com a operação, também o item pronto. `quer`: a mudança de
  * itens, a de endereço ou a troca de tipo (a da operação, quando vem) — quantas vezes o cliente pedir, uma de cada vez (C15,
  * 01/12/2026); o endereço só no pedido de entrega. A troca de tipo (C9, RE-1): retirada → entrega até o cliente retirar e entrega → retirada até o
@@ -333,7 +375,21 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
   // mudança, também a que não mexe no valor (o ajuste da tela diz "com o pedido em produção e pago na entrega"). A
   // exceção (mig 373, pedido do dono de 06/11): PÔR item no pedido pago no Pix do cardápio, com o ajuste ligado — o robô
   // cobra a diferença num Pix. Sem a operação ainda (o `ver_pedido`), vale se der para pôr.
-  if (p.pagoAntes && querQue !== 'tipo') {
+  // Mig 557 (EP-1 a EP-11): com "O atendente devolve no Pix" ligado, TIRAR item do pedido pago no Pix do cardápio também vai pelo
+  // atendente — o item sai e o valor dele (menos a parte no cupom) volta no Pix. Os casos da equipe (pronto, nota, dois Pix,
+  // cashback ou fidelidade, abaixo de um mínimo) saem com o motivo de cada um; desligado, tudo como antes.
+  const pelaDevolucao = p.pagoAntes && querQue === 'itens' && p.pagoNoPix && !!p.devolucao?.ligado && (!op || saidaDoPedido(p, op));
+  if (p.pagoAntes && querQue !== 'tipo' && pelaDevolucao) {
+    if (p.pixDoAdicionalAberto)
+      return nao('pix_aberto', `O Pix do item novo do ${n} está esperando o pagamento: assim que cair (ou vencer), dá para mudar de novo.`, false);
+    if (op) {
+      const d = devolucaoDaMudanca(p, op);
+      if (!d.ok) return nao(d.motivo.motivo, d.motivo.mensagem, d.motivo.chamaEquipe);
+    } else if (!podePorPeloPix(p, querQue, op)) {
+      const b = motivoDaBase(p.devolucao, p.numero);
+      if (b) return nao(b.motivo, b.mensagem, b.chamaEquipe);
+    }
+  } else if (p.pagoAntes && querQue !== 'tipo') {
     if (!podePorPeloPix(p, querQue, op)) return nao('pago', `O ${n} já foi pago pelo link: a mudança precisa de alguém da equipe.`);
     if (p.pixDoAdicionalAberto)
       return nao('pix_aberto', `O Pix do item novo do ${n} está esperando o pagamento: assim que cair, o item entra no pedido.`, false);
@@ -430,10 +486,22 @@ export type ContaDaMudanca =
  * endereço (a da área nova). `peloPix` (mig 373): a diferença vai paga no Pix do adicional (`pagoNaHora`) — a mesma
  * conta que a gravação faz quando o Pix cair.
  */
-export function contaDaMudanca(ped: any, op: OperacaoDoRobo, trocoPara?: number | null, o: { peloPix?: boolean } = {}): ContaDaMudanca {
+export function contaDaMudanca(
+  ped: any,
+  op: OperacaoDoRobo,
+  trocoPara?: number | null,
+  o: { peloPix?: boolean; devolvidoNoPix?: number | null } = {},
+): ContaDaMudanca {
   // A entrega que vira retirada (C9) fica sem taxa de entrega — a mesma conta da gravação.
   const taxaNova = op.tipo === 'endereco' ? op.taxaNova : op.tipo === 'retirada' ? 0 : Number(ped?.taxaEntrega ?? 0);
-  const v = valoresDepois(ped, { deltaItens: deltaDaMudanca(op), taxaNova, trocoPara, pagoNaHora: o.peloPix ? diferencaDaMudanca(op) : null });
+  // Mig 557: na devolução no Pix, o total cai pelo que VOLTA (a mesma conta da gravação, com o valor conferido).
+  const v = valoresDepois(ped, {
+    deltaItens: deltaDaMudanca(op),
+    taxaNova,
+    trocoPara,
+    pagoNaHora: o.peloPix ? diferencaDaMudanca(op) : null,
+    devolvidoNoPix: o.devolvidoNoPix ?? null,
+  });
   if (!v.ok) return { ok: false, code: v.recusa.code, message: v.recusa.message };
   return {
     ok: true,
@@ -541,6 +609,43 @@ export function textoDaConferenciaPeloPix(numero: string | null, op: OperacaoDoR
 }
 export const OPCOES_DA_CONFERENCIA_PELO_PIX = [OPCAO_MANDAR_PIX, OPCAO_DEIXAR];
 
+/** O botão da devolução (mig 557). Sem o valor: o botão do WhatsApp aceita até 20 letras — o valor vai no texto. */
+export const OPCAO_TIRAR_E_DEVOLVER = 'Tirar e devolver';
+export const OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO = [OPCAO_TIRAR_E_DEVOLVER, OPCAO_DEIXAR];
+
+/** "➖ 1 X-Bacon — R$ 32,00": o que sai (a linha inteira, ou o que sai dela quando fica o mesmo item com menos). */
+function linhaDaSaida(op: OperacaoDoRobo): string {
+  const saiCent = -Math.round(deltaDaMudanca(op) * 100);
+  if (op.tipo === 'tirar') return `➖ ${qtd(op.sai.quantidade)} ${op.sai.descricao} — ${reaisDe(saiCent)}`;
+  if (op.tipo === 'trocar') return `➖ ${qtd(op.sai.quantidade - op.entra.quantidade)} ${op.sai.descricao} — ${reaisDe(saiCent)}`;
+  return linhasDaMudanca(op).join('\n');
+}
+
+/**
+ * A conferência da DEVOLUÇÃO NO PIX (mig 557 — a bolha "conferência" do protótipo): o que sai com o valor, a parte do cupom (quando
+ * há), "Volta para você no Pix", o total de antes → depois (a MESMA conta da gravação) e para onde vai o dinheiro.
+ */
+export function textoDaConferenciaPelaDevolucao(
+  numero: string | null,
+  op: OperacaoDoRobo,
+  totalAntes: number,
+  totalDepois: number,
+  d: { valorCent: number; descontoCent: number },
+): string {
+  const linhas = [`Mudança no ${noPedido(numero)}`, linhaDaSaida(op)];
+  if (d.descontoCent > 0) linhas.push(`   parte do cupom: − ${reaisDe(d.descontoCent)}`);
+  linhas.push(`💠 Volta para você no Pix: ${reaisDe(d.valorCent)}`, `Total do pedido: ${valor(totalAntes)} → ${valor(totalDepois)}`);
+  return [
+    ...linhas,
+    '',
+    `Como o pedido já está pago, eu devolvo ${reaisDe(d.valorCent)} para a mesma conta que pagou o Pix` +
+      (d.descontoCent > 0 ? ', que é o valor que você pagou por esse item com o desconto.' : '.'),
+  ].join('\n');
+}
+
+/** A devolução com o servidor da loja ligado: a loja aplica e, aplicada, a devolução sai (a rotina avisa quando cair). */
+export const TEXTO_DA_DEVOLUCAO_PEDIDA = 'Pedi a mudança à loja ⏳ Assim que ela confirmar, tiro o item e faço a devolução no Pix.';
+
 /** As opções para perguntar se o cliente quer a equipe (a regra 9 das instruções: nunca "atendente" nos botões). */
 export const OPCOES_DE_AJUDA = ['Sim, quero ajuda', 'Não, obrigado'];
 
@@ -579,6 +684,9 @@ export function textoDoFeitoDoTipo(numero: string | null, op: OperacaoDoRobo, to
 
 // ───────────── C14: a forma de pagar na porta (FP-1, FP-7) ─────────────
 
+/** O entregador leva a maquininha: a forma nova tem cartão (ou vale) e o pedido é de entrega (ERR-1460: na retirada, não há entregador). */
+export const entregadorLevaAMaquininha = (op: OperacaoDoRobo) => op.tipo === 'forma' && op.maquininha && !op.retirada;
+
 /** A parte em dinheiro da forma (a que leva o troco), ou null. */
 export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (op.partes.find((x) => x.meio === 'dinheiro') ?? null) : null);
 
@@ -588,7 +696,7 @@ export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (o
  */
 export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoRobo, total: number, o: { naRua: boolean }): string {
   const linhas = cabecalho(numero, op, total, total);
-  if (op.tipo === 'forma' && op.maquininha) linhas.push('O entregador leva a maquininha.');
+  if (entregadorLevaAMaquininha(op)) linhas.push('O entregador leva a maquininha.');
   if (o.naRua) linhas.push('O pedido já saiu: aviso o entregador pelo app.');
   // P1b-2 (FP-3): o Pix ainda não pago vira a porta — ele é cancelado no banco (não dá mais para pagar por ele) e o pedido vai à loja.
   if (op.tipo === 'forma' && op.doPix) linhas.push('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
@@ -634,9 +742,9 @@ export function textoDoFeitoDaForma(numero: string | null, op: OperacaoDoRobo, o
   const para = op.tipo === 'forma' ? op.para : '';
   // P1b-2 (FP-3): o Pix foi cancelado no banco e o pedido foi à loja.
   if (op.tipo === 'forma' && op.doPix)
-    return `✅ Pronto! Cancelei o Pix do ${n}: o pagamento agora é ${para}, na entrega, e o pedido já foi para a loja.${op.maquininha ? ' O entregador leva a maquininha.' : ''}`;
+    return `✅ Pronto! Cancelei o Pix do ${n}: o pagamento agora é ${para}, na ${op.retirada ? 'retirada' : 'entrega'}, e o pedido já foi para a loja.${entregadorLevaAMaquininha(op) ? ' O entregador leva a maquininha.' : ''}`;
   const inicio = o.confirmou ? `✅ A loja confirmou: o pagamento do ${n} agora é ${para}.` : `✅ Pronto! O pagamento do ${n} agora é ${para}.`;
-  const maquininha = op.tipo === 'forma' && op.maquininha ? ' O entregador leva a maquininha.' : '';
+  const maquininha = entregadorLevaAMaquininha(op) ? ' O entregador leva a maquininha.' : '';
   const recado =
     o.recado === 'foi' ? ' Avisei o entregador pelo app.' : o.recado === 'nao_foi' ? ' Não consegui avisar o entregador pelo app: a equipe avisa.' : '';
   return `${inicio}${maquininha}${recado}`;
@@ -685,6 +793,10 @@ export function textoDaRecusaDaGravacao(numero: string | null, code: string | nu
   const n = noPedido(numero);
   if (code === 'PAGO_ONLINE') return { motivo: 'pago', mensagem: `O ${n} já foi pago pelo link: a mudança precisa de alguém da equipe.`, chamaEquipe: true };
   if (code === 'NOTA_FISCAL') return { motivo: 'nota', mensagem: `O ${n} já tem nota fiscal: a mudança precisa de alguém da equipe.`, chamaEquipe: true };
+  // Mig 557: a conta da devolução mudou entre a conferência e o "Tirar e devolver" (outra mudança, o cupom): nada saiu.
+  if (code === 'VALOR_DA_DEVOLUCAO')
+    return { motivo: 'devolucao_mudou', mensagem: `O valor a devolver do ${n} mudou enquanto você conferia: nada foi alterado. Quer que eu confira de novo?`, chamaEquipe: false };
+  if (code === 'DEVOLUCAO_PIX') return { motivo: 'devolucao_equipe', mensagem: `A devolução do ${n} precisa de alguém da equipe.`, chamaEquipe: true };
   return { motivo: 'nao_mudou', mensagem: `Não consegui mudar o ${n} agora.`, chamaEquipe: true };
 }
 
@@ -773,7 +885,20 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
     ...(motivo ? { motivo: motivo.motivo, mensagem: motivo.mensagem, chamaEquipe: motivo.chamaEquipe } : {}),
     ...(motivo
       ? {}
-      : p.pagoAntes
+      : p.pagoAntes && p.pagoNoPix && !!p.devolucao?.ligado && !motivoDaBase(p.devolucao, p.numero)
+        ? {
+            // Mig 557: pago no Pix com "O atendente devolve no Pix" ligado — tirar item vai pela devolução (e pôr, pelo Pix da
+            // diferença, quando a loja cobra no Pix).
+            comoMudar: [
+              'O pedido já foi pago no Pix.',
+              p.cobraNoPix
+                ? `PÔR item: mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação) — o Regem manda a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos.`
+                : 'Pôr item deste pedido é com a equipe.',
+              'TIRAR item (ou diminuir a quantidade de um item): mexer_no_pedido com acao = pedido_tirar (linha) ou pedido_trocar (linha e a quantidade menor) — o Regem manda a conferência com o valor que VOLTA no Pix e o botão "Tirar e devolver". Não calcule nem prometa valor: quem diz é a conferência.',
+              'Trocar por outro produto é com a equipe. Trocar entre retirada e entrega: veja podeTrocarOTipo.',
+            ].join(' '),
+          }
+        : p.pagoAntes
         ? {
             // Pago no Pix (mig 373): só pôr — o Regem manda a conferência com o Pix da diferença.
             soPor: true,

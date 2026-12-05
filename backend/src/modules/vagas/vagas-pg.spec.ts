@@ -450,7 +450,11 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       { escopo: async () => escopo } as any,
       null as any,
       undefined,
-      { ativo: async (_t: string, loja: string, modulo: string) => modulo === 'vagas' && loja !== desligada } as any,
+      // Os dois caminhos do módulo com a mesma regra: o de uma loja e o de várias de uma vez (DES-R1-18).
+      {
+        ativo: async (_t: string, loja: string, modulo: string) => modulo === 'vagas' && loja !== desligada,
+        ativoNasLojas: async (_t: string, lojas: string[], modulo: string) => new Map(lojas.map((l) => [l, modulo === 'vagas' && l !== desligada])),
+      } as any,
     );
     const devido = { referencia: '2026-03-11', ate: '2026-03-11', hora: '09:00' };
     const presidente = { nivel: 'presidente', nome: 'Ana Paula', semLoja: false, permissoes: {}, lojas: [{ id: lojaA, nome: 'Loja A' }, { id: lojaB, nome: 'Loja B' }] };
@@ -509,7 +513,8 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
       try {
         await c.query(`set timezone = 'UTC'`);
         const dbUtc = drizzle(c as any, { schema });
-        const emUtc = new MisterRelatoriosService(dbUtc, null as any, null as any, { escopo: async () => presidente } as any, null as any, undefined, { ativo: async () => true } as any);
+        const ligados = { ativo: async () => true, ativoNasLojas: async (_t: string, lojas: string[]) => new Map(lojas.map((l) => [l, true])) };
+        const emUtc = new MisterRelatoriosService(dbUtc, null as any, null as any, { escopo: async () => presidente } as any, null as any, undefined, ligados as any);
         expect((await emUtc.fichasDaPessoa(T, 'c', 't', devido))?.total).toBe(3);
       } finally {
         await c.query(`reset timezone`).catch(() => {});
@@ -518,6 +523,96 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     } finally {
       for (const id of fichas) await q(`delete from candidato where id = $1`, [id]).catch(() => {});
       await q(`update vaga_pagina set funcoes = $3::jsonb where tenant_id = $1 and unidade_id = $2`, [T, lojaA, JSON.stringify(paginaAntes)]);
+    }
+  });
+
+  // DES-R1-18 (auditoria de Desempenho R1, 04/12/2026): o resumo das fichas conferia o módulo de vagas LOJA POR LOJA — 2 a 3
+  // consultas por loja (o plano, a linha da loja e, sem ela, a da rede): 100 lojas = 275. Agora uma consulta só, pela regra
+  // do `ModuloService` (`ativoNasLojas`). O módulo de verdade com o acesso ao banco contado (sem relógio); 25% das lojas com
+  // escolha própria; a rede desligada e depois sem escolha (o padrão). As fichas saem iguais às da régua (o `ativo` loja a loja).
+  it('DES-R1-18: o módulo de vagas das lojas da pessoa numa consulta só (antes 2 a 3 por loja), com as mesmas fichas', async () => {
+    const poolContado = new Pool({ connectionString: URL_PG });
+    const consultas: string[] = [];
+    const queryOriginal = poolContado.query.bind(poolContado) as any;
+    (poolContado as any).query = (...args: any[]) => {
+      const a = args[0];
+      consultas.push(typeof a === 'string' ? a : String(a?.text ?? ''));
+      return queryOriginal(...args);
+    };
+    const registrar = { registrar: async () => {} } as any;
+    const contado = new ModuloService(drizzle(poolContado, { schema }) as any, registrar);
+    const regua = new ModuloService(db, registrar);
+    // A régua: o `ativo` loja por loja (o caminho de antes), nos dois formatos que o serviço pode chamar.
+    const pelaRegua = {
+      ativo: (t: string, u: string, m: string) => regua.ativo(t, u, m),
+      ativoNasLojas: async (t: string, lojas: string[], m: string) => {
+        const r = new Map<string, boolean>();
+        for (const l of lojas) r.set(l, await regua.ativo(t, l, m));
+        return r;
+      },
+    };
+    let escopo: any = null;
+    const relatorios = (m: any) => new MisterRelatoriosService(db, null as any, null as any, { escopo: async () => escopo } as any, null as any, undefined, m);
+    const fichas: string[] = [];
+    const extras: string[] = [];
+    const devido = { referencia: '2026-03-11', ate: '2026-03-11', hora: '09:00' };
+    const nova = async (whatsapp: string, nome: string, loja: string) => {
+      const r = await svc.receberFicha(codigo, fichaValida({ whatsapp, nome }));
+      const [{ id }] = await q(`select id from candidato where tenant_id = $1 and protocolo = $2`, [T, r.protocolo]);
+      fichas.push(id);
+      await q(`update candidato set recebido_em = ('2026-03-10 15:00'::timestamp at time zone 'America/Sao_Paulo'), unidade_id = $2 where id = $1`, [id, loja]);
+    };
+    try {
+      extras.push(
+        ...(await q(`insert into unidade (tenant_id, nome) select $1, 'Loja extra ' || lpad(g::text, 3, '0') from generate_series(1, 100) g returning id`, [T])).map(
+          (r) => r.id as string,
+        ),
+      );
+      const escolhidas = extras.filter((_, i) => i % 4 === 0); // 25 lojas
+      await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) select $1, u, 'vagas', a from unnest($2::uuid[], $3::bool[]) x(u, a)`, [
+        T,
+        escolhidas,
+        escolhidas.map((_, i) => i % 2 === 0),
+      ]);
+      // Uma ficha na Loja A (sem escolha), numa extra ligada pela escolha e numa extra desligada pela escolha.
+      await nova('(21) 3333-0285', 'Ana Loja A', lojaA);
+      await nova('(21) 3333-0286', 'Beto Ligada', escolhidas[0]);
+      await nova('(21) 3333-0287', 'Caio Desligada', escolhidas[1]);
+      escopo = { nivel: 'presidente', nome: 'Ana Paula', semLoja: false, permissoes: {}, lojas: [{ id: lojaA, nome: 'Loja A' }, ...extras.map((id, i) => ({ id, nome: `Extra ${i + 1}` }))] };
+      const doModulo = () => consultas.filter((s) => /\b(modulo_ativacao|ativacao)\b/.test(s)).length;
+
+      // Sem a linha da rede (o padrão: ligado): só a extra desligada pela escolha fica de fora.
+      consultas.length = 0;
+      const r1 = await relatorios(contado).fichasDaPessoa(T, 'c', 't', devido);
+      expect(doModulo()).toBe(1); // antes: 101 + 101 + 76 = 278
+      expect(r1).toEqual(await relatorios(pelaRegua).fichasDaPessoa(T, 'c', 't', devido));
+      expect(r1?.total).toBe(2);
+      expect(r1!.texto).toContain('Beto L.');
+      expect(r1!.texto).not.toContain('Caio D.');
+
+      // A rede desligada: só as lojas com escolha "ligada" (a Loja A sai também).
+      await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, null, 'vagas', false)`, [T]);
+      consultas.length = 0;
+      const r2 = await relatorios(contado).fichasDaPessoa(T, 'c', 't', devido);
+      expect(doModulo()).toBe(1);
+      expect(r2).toEqual(await relatorios(pelaRegua).fichasDaPessoa(T, 'c', 't', devido));
+      expect(r2?.total).toBe(1);
+
+      // Nenhuma loja ligada: nada.
+      escopo = { ...escopo, lojas: [{ id: escolhidas[1], nome: 'Extra desligada' }] };
+      consultas.length = 0;
+      expect(await relatorios(contado).fichasDaPessoa(T, 'c', 't', devido)).toBeNull();
+      expect(doModulo()).toBe(1);
+      // Sem loja nenhuma no escopo: nenhuma consulta ao módulo.
+      escopo = { ...escopo, lojas: [] };
+      consultas.length = 0;
+      expect(await relatorios(contado).fichasDaPessoa(T, 'c', 't', devido)).toBeNull();
+      expect(doModulo()).toBe(0);
+    } finally {
+      for (const id of fichas) await q(`delete from candidato where id = $1`, [id]).catch(() => {});
+      await q(`delete from modulo_ativacao where tenant_id = $1 and modulo = 'vagas'`, [T]).catch(() => {});
+      if (extras.length) await q(`delete from unidade where id = any($1::uuid[])`, [extras]).catch(() => {});
+      await poolContado.end();
     }
   });
 

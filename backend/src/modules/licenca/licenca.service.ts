@@ -38,7 +38,18 @@ import { escolherServidorDaLoja, ligarServidorAMaquina } from './servidor-da-loj
 import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/totp';
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
-import { pcsConectadosDaSaude, redeDaSaude } from '../edge/rede-local';
+import { saudeDoLojista } from './saude-do-servidor';
+import {
+  gravarTravaDaEmpresa,
+  lojaDoFiltro,
+  MAQUINA_DA_ATIVACAO,
+  servidoresDaEmpresa,
+  servidorParaATela,
+  servidorParaOVencimento,
+} from './ativacoes-da-empresa';
+import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { fusoValido } from '../../common/relogio-no-fuso';
+import { FUSO_OPERACAO } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -145,62 +156,85 @@ export class LicencaService {
   // ===== F3b — controle da trava de instalação (console de distribuição) =====
   // Liga/desliga a trava (reauth_ativo) e escolhe o 2º fator (e-mail/TOTP). TOTP só é
   // aceito como método se já houver segredo enrolado — senão a loja se trancaria fora.
-  async reauthConfig(ativacaoId: string, dto: { ativo?: boolean; metodo?: string }) {
-    const metodo = dto.metodo === 'totp' ? 'totp' : 'email';
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (metodo === 'totp' && !a.totp) {
-      throw new BadRequestException('Configure o app autenticador (QR) antes de escolher esse método.');
-    }
-    const [row] = await this.db
-      .update(ativacao)
-      .set({ reauthAtivo: !!dto.ativo, reauthMetodo: metodo, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId))
-      .returning({ reauthAtivo: ativacao.reauthAtivo, reauthMetodo: ativacao.reauthMetodo });
-    this.logger.warn(`Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — ativação ${ativacaoId}.`);
-    return { ok: true, ...row };
+  // A trava é da EMPRESA (lateral da frente C, 2ª parte): pela frota (`ativacao/:id/reauth`) vale o MESMO que pelo console
+  // (`distribuicao/licencas/:tenantId/trava`) — todas as ativações da empresa da ativação pedida (`gravarTravaDaEmpresa`).
+  // Antes gravava só a ativação do id: com um servidor por loja, cada caminho deixava as lojas com travas diferentes.
+  async reauthConfig(ativacaoId: string, dto: { ativo?: unknown; metodo?: unknown }) {
+    const tenantId = await this.empresaDaAtivacao(ativacaoId);
+    const row = await gravarTravaDaEmpresa(this.db, tenantId, dto ?? {});
+    this.logger.warn(
+      `Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — empresa ${tenantId}, ` +
+        `${row.ativacoes} ativação(ões), pedida pela ativação ${ativacaoId}.`,
+    );
+    return { ok: true, reauthAtivo: row.reauthAtivo, reauthMetodo: row.reauthMetodo };
   }
 
-  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
-  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
-  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
-  async reauthTotpIniciar(ativacaoId: string) {
+  // A empresa da ativação do id (as rotas da frota recebem o id de uma linha; o efeito é da empresa).
+  private async empresaDaAtivacao(ativacaoId: string): Promise<string> {
     const [a] = await this.db
       .select({ tenantId: ativacao.tenantId })
       .from(ativacao)
       .where(eq(ativacao.id, ativacaoId))
       .limit(1);
     if (!a?.tenantId) throw new NotFoundException('Ativação não encontrada.');
+    return a.tenantId;
+  }
+
+  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
+  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
+  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
+  // O app autenticador é da EMPRESA, como a trava: vai para a empresa da ativação pedida (`totpIniciarDaEmpresa`).
+  async reauthTotpIniciar(ativacaoId: string) {
+    return this.totpIniciarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), 'Ativação não encontrada.');
+  }
+
+  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava) — na empresa da ativação pedida.
+  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
+    return this.totpConfirmarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), codigo, 'Ativação não encontrada.');
+  }
+
+  // Lateral da frente C, 2ª parte: o segredo ia só para UMA ativação (a do id, ou "a mais recente" da empresa no
+  // self-service). Com um servidor por loja, o "mover" das outras lojas oferecia só o e-mail, ou conferia um segredo velho.
+  // Agora o segredo vai para TODAS as ativações da empresa numa instrução só, sob a trava da empresa — a mesma da instalação,
+  // que cria a ativação nova copiando o app autenticador (V24): ou a nova já nasce com o segredo novo, ou este o grava nela.
+  private async totpIniciarDaEmpresa(tenantId: string, semAtivacao: string) {
     const secret = gerarSegredoBase32();
-    await this.db
-      .update(ativacao)
-      .set({ reauthTotpSecret: secret, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    const conta = `loja-${String(a.tenantId).slice(0, 8)}`;
+    const gravadas: number = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        update ativacao set reauth_totp_secret = ${secret}, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid
+        returning id`);
+      return (r.rows ?? r).length;
+    });
+    if (!gravadas) throw new NotFoundException(semAtivacao);
+    const conta = `loja-${String(tenantId).slice(0, 8)}`;
     return { otpauthUri: otpauthUri(secret, conta, 'Regem Edge'), secret };
   }
 
-  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava).
-  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (!a.totp) throw new BadRequestException('Gere o QR primeiro.');
-    if (!verificarTotp(a.totp, codigo)) {
-      throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
-    }
-    await this.db
-      .update(ativacao)
-      .set({ reauthMetodo: 'totp', reauthAtivo: true, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    return { ok: true };
+  // Confere o código contra o segredo da empresa e liga o método em TODAS as ativações, todas com o segredo conferido. Ativações
+  // gravadas antes desta correção podem ter segredos diferentes (ou nenhum): vale o que o código confere.
+  private async totpConfirmarDaEmpresa(tenantId: string, codigo: string, semAtivacao: string) {
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce(array_agg(distinct reauth_totp_secret) filter (where reauth_totp_secret is not null), '{}') as segredos
+          from ativacao where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0] ?? { n: 0, segredos: [] };
+      if (!Number(l.n)) throw new NotFoundException(semAtivacao);
+      const segredos: string[] = Array.isArray(l.segredos) ? l.segredos : [];
+      if (!segredos.length) throw new BadRequestException('Gere o QR primeiro.');
+      const conferido = segredos.find((s) => verificarTotp(s, codigo));
+      if (!conferido) {
+        throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
+      }
+      await tx.execute(sql`
+        update ativacao
+           set reauth_totp_secret = ${conferido}, reauth_metodo = 'totp', reauth_ativo = true, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid`);
+      return { ok: true };
+    });
   }
 
   // Trilha dos pedidos de move desta loja (auditoria no console).
@@ -232,36 +266,20 @@ export class LicencaService {
   // resolve a ativação pelo tenantId, e só então reusa os métodos de reauth. O
   // presidente NÃO liga/desliga a trava (isso é da distribuição) — só enrola o TOTP.
 
-  // Resolve a ativação (edge) da própria loja. Uma por tenant no caso comum; com
-  // várias (rede multi-edge), pega a mais recente. Lança se a loja nunca instalou.
-  private async ativacaoDoTenant(tenantId: string): Promise<string> {
-    const [a] = await this.db
-      .select({ id: ativacao.id })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .orderBy(desc(ativacao.criadoEm))
-      .limit(1);
-    if (!a?.id) {
-      throw new NotFoundException('Sua loja ainda não tem servidor local instalado.');
-    }
-    return a.id;
-  }
-
   // Status do próprio edge para a tela "Servidor local" da loja.
   /**
    * Para o Mister ("o que vence ou está desatualizado"): até quando vale a licença do servidor da loja — a MESMA regra
    * da renovação (`validadeDoServidor`, ERR-466), sobre a mesma ativação que ela confere — e a versão que ESTA loja já
    * poderia ter: a mesma resposta que o servidor recebe na batida (`EdgeService.atualizacao`, com o piloto e o
    * percentual do release). Sem servidor instalado: `instalado: false`.
+   * Lateral da frente C, 2ª parte: com um servidor por loja, a validade e a versão são as DO SERVIDOR (a ativação da máquina
+   * dele e o `edge_status` dele) — antes, a ativação mais recente da empresa com a versão de quem bateu por último (podia ser
+   * de outra loja). Com a loja: o servidor dela; sem a loja (o Mister de hoje chama sem ela): o pior — a licença que vence
+   * primeiro e, no empate, a versão mais velha (`servidorParaOVencimento`).
    */
-  async vencimentoDoServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.validade_ate as "ativacaoAte", e.trial_ate as "contaAte", (a.device_fingerprint is not null) as instalado,
-             (select es.versao from edge_status es where es.tenant_id = a.tenant_id order by es.recebido_em desc limit 1) as versao
-        from ativacao a join empresa e on e.id = a.tenant_id
-       where a.tenant_id = ${tenantId} and a.status = 'ativado'
-       order by a.criado_em desc limit 1`);
-    const l = (r.rows ?? r)[0];
+  async vencimentoDoServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const l = servidorParaOVencimento(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja, soAtivadas: true }), !!loja);
     if (!l?.instalado) return { instalado: false as const };
     const versao = l.versao ? String(l.versao) : null;
     const oferta = versao ? await this.edge.atualizacao(versao, tenantId) : null;
@@ -275,74 +293,47 @@ export class LicencaService {
     };
   }
 
-  async minhaLojaServidor(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select a.id as "ativacaoId", a.status,
-             a.reauth_ativo as "travaAtiva", a.reauth_metodo as "metodo",
-             (a.reauth_totp_secret is not null) as "temTotp",
-             (a.device_fingerprint is not null) as "instalado",
-             h.versao, h.ultimo_sync as "ultimoSync",
-             h.disco_livre_mb as "discoLivreMb", h.saude,
-             (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online"
-      from ativacao a
-      -- Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
-      -- a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
-      left join lateral (
-        select * from edge_status es where es.tenant_id = a.tenant_id
-        order by es.recebido_em desc limit 1
-      ) h on true
-      where a.tenant_id = ${tenantId}
-      order by a.criado_em desc limit 1`);
-    const row = (r.rows ?? r)[0];
+  // Lateral da frente C, 2ª parte: a tela mostrava a trava da ativação mais recente com a saúde do último servidor que bateu
+  // (podia ser de outra loja). Agora é o servidor DA LOJA EM USO (o `servidor_local` dela → a ativação da máquina dele → o
+  // `edge_status` dele — `servidoresDaEmpresa`). Sem a loja (o presidente na rede, a loja única, o Mister): a tela tem uma
+  // linha só e não há protótipo de "uma linha por loja" — vale o servidor que mais pede atenção, pela regra da saúde
+  // (`saude-do-servidor.ts`; `servidorParaATela`). A trava e o app autenticador são da empresa: iguais em todas as linhas.
+  // Status do servidor local: edge_status (mig 264) tem uma linha por servidor, atualizada
+  // a cada batida. O histórico (edge_heartbeat) virou amostra de 30 em 30 minutos.
+  async minhaLojaServidor(tenantId: string, unidadeId?: string | null) {
+    const loja = lojaDoFiltro(unidadeId);
+    const row = servidorParaATela(await servidoresDaEmpresa(this.db, tenantId, { unidadeId: loja }), !!loja);
     if (!row) return { instalado: false };
-    const { saude, ...base } = row;
+    // A validade da ativação e a da conta servem à escolha do Mister; a tela não as recebe.
+    const { saude, recebidoEm, unidadeId: lojaDoServidor, ativacaoAte: _ativacaoAte, contaAte: _contaAte, ...base } = row as any;
+    // EDGE-R1-73: a data da cópia e da medição se mostram no fuso da LOJA do servidor (a mesma régua do dia do estoque: a loja
+    // dele, ou a única loja da empresa), nunca no do navegador; sem isso, o fuso da operação.
+    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, lojaDoServidor ?? null).catch(() => null);
     return {
       ...base,
       instalado: !!row.instalado,
       online: !!row.online,
-      ...this.saudeDoLojista(saude, row.discoLivreMb),
+      fonte: 'nuvem' as const,
+      fuso: fusoValido(fuso) ? fuso : FUSO_OPERACAO,
+      // EDGE-R1-59: a medição é a da última batida rica (`fimDeCicloEm`, relógio da nuvem); a de servidor antigo, a da batida.
+      ...this.saudeDoLojista(saude, row.discoLivreMb, { medidoEm: saude?.fimDeCicloEm ?? (recebidoEm ? new Date(recebidoEm).toISOString() : null) }),
     };
   }
 
-  // Traduz o `saude` do heartbeat para o que a LOJA pode ver na tela "Servidor local".
-  // Diagnóstico de infraestrutura (falha de checksum de página, proximidade do limite de
-  // transações do Postgres) é da DISTRIBUIÇÃO: não sai daqui em número nem em nome —
-  // vira só `precisaManutencao`, que na tela vira "acione o suporte".
-  private saudeDoLojista(saude: any, discoLivreMb: any) {
-    // Sem medição (null/vazio) fica null — `Number(null)` é 0 e virava "0 MB livres" com o aviso de disco cheio
-    // ligado (EDGE-R2-14). O zero de verdade continua zero.
-    const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-    const b = saude?.backup ?? null;
-    const backup = b
-      ? {
-          ok: b.ok !== false && !b.erro,
-          em: b.em ?? null,
-          horas: num(b.horas),
-          mb: num(b.mb),
-        }
-      : null;
-    const checksum = num(saude?.bancoFalhasChecksum) ?? 0;
-    const pctTransacoes = num(saude?.bancoPctTransacoes) ?? 0;
-    return {
-      bancoMb: num(saude?.bancoMb),
-      discoLivreMb: num(discoLivreMb),
-      backup,
-      precisaManutencao: checksum > 0 || pctTransacoes > 50,
-      // O endereço do servidor na rede da loja e os PCs ligados a ele (conexão PC ↔ servidor): é da
-      // loja — o dono precisa do IP numa emergência e do MAC para fixar o IP no roteador.
-      rede: redeDaSaude(saude?.rede),
-      pcsConectados: pcsConectadosDaSaude(saude?.presenca),
-    };
+  // Traduz o `saude` do heartbeat para o que a LOJA pode ver na tela "Servidor local" — a regra é UMA, em `saude-do-servidor.ts`
+  // (a rota local do servidor da loja usa a mesma, EDGE-R1-60): a idade da cópia pela data dela, agora (EDGE-R1-59).
+  private saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm?: unknown; agoraMs?: number } = {}) {
+    return saudeDoLojista(saude, discoLivreMb, opcoes);
   }
 
-  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar.
+  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar. O app é da empresa: todas as ativações dela.
   async minhaReauthTotpIniciar(tenantId: string) {
-    return this.reauthTotpIniciar(await this.ativacaoDoTenant(tenantId));
+    return this.totpIniciarDaEmpresa(tenantId, 'Sua loja ainda não tem servidor local instalado.');
   }
 
-  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja.
+  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja (todas as ativações da empresa).
   async minhaReauthTotpConfirmar(tenantId: string, codigo: string) {
-    return this.reauthTotpConfirmar(await this.ativacaoDoTenant(tenantId), codigo);
+    return this.totpConfirmarDaEmpresa(tenantId, codigo, 'Sua loja ainda não tem servidor local instalado.');
   }
 
   // Painel de frota: ativações + último heartbeat.
@@ -350,6 +341,8 @@ export class LicencaService {
     // 1 query SET-BASED (LATERAL) — antes era N+1 (500 ativações × 2 queries: heartbeat +
     // último login), violando "1 request + query set-based". Traz também a saúde dos
     // serviços (F1) + a unidade, pra o /frota do lojista mostrar QUAL serviço caiu.
+    // Lateral da frente C, 2ª parte: o status de cada linha é o DA MÁQUINA dela (`MAQUINA_DA_ATIVACAO`) e a loja é a do
+    // servidor dela — antes era o último status da empresa, e as linhas das várias lojas mostravam o mesmo servidor.
     const r: any = await this.db.execute(sql`
       select a.id, a.tenant_id as "tenantId", a.ramo, a.plano, a.modulos, a.status,
              a.trial, a.validade_ate as "validadeAte",
@@ -357,15 +350,12 @@ export class LicencaService {
              (a.reauth_totp_secret is not null) as "reauthTemTotp",
              (a.device_fingerprint is not null) as "vinculado",
              h.versao, h.ultimo_sync as "ultimoSync", h.recebido_em as "heartbeatEm",
-             h.saude, h.unidade_id as "unidadeId", h.estado as "edgeEstado",
+             h.saude, coalesce(m.unidade_id, h.unidade_id) as "unidadeId", h.estado as "edgeEstado",
              (h.recebido_em is not null and h.recebido_em > now() - interval '5 minutes') as "online",
              (select max(al.created_at) from audit_log al
                 where al.tenant_id = a.tenant_id and al.acao = 'login') as "ultimoLogin"
       from ativacao a
-      left join lateral (
-        select * from edge_status es
-        where es.tenant_id = a.tenant_id order by es.recebido_em desc limit 1
-      ) h on true
+      ${MAQUINA_DA_ATIVACAO}
       order by a.criado_em desc
       limit 500`);
     return r.rows ?? r;
@@ -484,15 +474,9 @@ export class LicencaService {
     // 220 ainda não subiu, um select('*') estoura 42703 e derruba a instalação inteira
     // (foi o 500 do potitjf 31/08 16:14). As colunas da trava vêm num select separado,
     // tolerante (abaixo).
-    const [aExiste] = await this.db
-      .select({
-        id: ativacao.id,
-        ativadoEm: ativacao.ativadoEm,
-        deviceFingerprint: ativacao.deviceFingerprint,
-      })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .limit(1);
+    // A ativação DESTA instalação — a desta máquina ou a do servidor DESTA loja —, nunca "a" da empresa (V33): o
+    // servidor da 2ª loja pegava a da 1ª, e a instalação dele derrubava o da 1ª (`ativacaoDaInstalacao`).
+    const aExiste = await this.ativacaoDaInstalacao(this.db, tenantId, fingerprint, unidadeId);
     // Trava (reauth_*) = colunas cloud-only da migration 220. Se o deploy chegou ANTES da
     // 220 (autodeploy imediato x migration manual), trata a trava como DESLIGADA (default
     // seguro — nenhuma loja pôde ligá-la ainda) em vez de 500 na instalação; loga p/ a
@@ -525,6 +509,59 @@ export class LicencaService {
       }
     }
     return { escolherLoja: false, u, tenantId, fingerprint, unidades, unidadeId, aExiste: aExiste ?? null, reauth };
+  }
+
+  /**
+   * A ativação de UMA instalação (lateral da auditoria do Edge, rodada 1). A empresa tem uma ativação por servidor de loja —
+   * a tabela não guarda a loja: a ativação é da loja do servidor ligado à MESMA máquina (`equipamento.fingerprint`, que a
+   * instalação grava — ERR-108). Antes era "a" ativação da empresa (`limit(1)` sem papel, V33): instalar o servidor da 2ª
+   * loja re-vinculava a da 1ª à máquina nova (a 1ª perdia a licença) ou pedia o código da 1ª, e o "mover" girava o token do
+   * servidor da 1ª. A ordem, numa consulta só:
+   *  0. a desta máquina (reinstalação — nunca pede código);
+   *  1. a do servidor DESTA loja noutra máquina (é ela que a trava protege e o "mover" troca);
+   *  2. a do servidor sem loja (o da rede, V4);
+   *  3. a ainda sem máquina (emitida e nunca ativada, ou liberada pela distribuição);
+   *  4. a de uma máquina que não é servidor de loja nenhuma (equipamento sem a máquina gravada — o legado de uma loja só).
+   * NUNCA a ligada ao servidor de OUTRA loja (só a própria máquina reinstalando). No empate, a ativa e a mais recente.
+   * Sem nenhuma: é a 1ª instalação desta loja — quem instala cria a ativação dela. `db`: o pool ou a transação de quem chama.
+   */
+  private async ativacaoDaInstalacao(
+    db: any,
+    tenantId: string,
+    fingerprint: string | null,
+    unidadeId: string | null,
+  ): Promise<{ id: string; ativadoEm: Date | null; deviceFingerprint: string | null } | null> {
+    const fp = String(fingerprint ?? '').trim() || null;
+    const uni = unidadeId || null;
+    const servidorDaMaquina = (onde: ReturnType<typeof sql>) => sql`exists (
+      select 1 from equipamento e
+       where e.tenant_id = a.tenant_id and e.tipo = 'servidor_local' and e.integrador is null
+         and e.fingerprint = a.device_fingerprint and ${onde})`;
+    const r: any = await db.execute(sql`
+      select a.id, a.ativado_em, a.device_fingerprint
+        from ativacao a
+       where a.tenant_id = ${tenantId}::uuid
+         and (a.device_fingerprint = ${fp}::text
+              or not ${servidorDaMaquina(sql`e.unidade_id is not null and ${uni}::uuid is not null and e.unidade_id <> ${uni}::uuid`)})
+       order by case when a.device_fingerprint = ${fp}::text then 0
+                     when ${servidorDaMaquina(sql`e.unidade_id = ${uni}::uuid`)} then 1
+                     when ${servidorDaMaquina(sql`e.unidade_id is null`)} then 2
+                     when a.device_fingerprint is null then 3
+                     else 4 end,
+                (a.status = 'ativado') desc, a.criado_em desc, a.id
+       limit 1`);
+    const l = (r.rows ?? r)[0];
+    // O SQL cru devolve a data como texto (o `update` do Drizzle pede um Date — a reinstalação quebrava sem a conversão).
+    return l
+      ? { id: l.id, ativadoEm: l.ativado_em ? new Date(l.ativado_em) : null, deviceFingerprint: l.device_fingerprint ?? null }
+      : null;
+  }
+
+  /** A ativação inteira (com a trava, mig 220) pelo id — a escolha é sempre a de `ativacaoDaInstalacao`. */
+  private async ativacaoPeloId(db: any, id: string | null | undefined) {
+    if (!id) return null;
+    const [a] = await db.select().from(ativacao).where(eq(ativacao.id, id)).limit(1);
+    return a ?? null;
   }
 
   // Auto-instalação SELF-SERVICE (G-4): o instalador manda a conta C&O + o
@@ -576,33 +613,65 @@ export class LicencaService {
       await ligarServidorAMaquina(this.db, novo.id, fingerprint);
     }
 
-    // 5) Ativação (1 por empresa): status ativado + fingerprint + validade do trial.
+    // 5) Ativação — UMA POR SERVIDOR DE LOJA (antes, uma por empresa: a da 2ª loja tomava a da 1ª): status ativado +
+    // fingerprint + validade do trial.
     const [emp] = await this.db
       .select({ trialAte: empresa.trialAte })
       .from(empresa)
       .where(eq(empresa.id, tenantId))
       .limit(1);
     const validadeAte = emp?.trialAte ?? null;
-    let row: any;
-    if (aExiste) {
-      [row] = await this.db
-        .update(ativacao)
-        .set({
-          deviceFingerprint: fingerprint,
-          status: 'ativado',
-          plano: 'completo',
-          modulos: TRIAL_MODULOS,
-          validadeAte,
-          ativadoEm: aExiste.ativadoEm ?? new Date(),
-          atualizadoEm: new Date(),
-        })
-        .where(eq(ativacao.id, aExiste.id))
-        .returning();
-    } else {
-      [row] = await this.db
+    // V24: nenhum índice único diz "uma ativação por servidor" (a tabela não guarda a loja) — a escolha e a criação andam
+    // sob a trava da empresa, e a escolha é refeita aqui dentro: duas instalações da mesma loja ao mesmo tempo não criam
+    // duas ativações, e a segunda vê a da primeira (com a trava dela).
+    const row: any = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const a = await this.ativacaoDaInstalacao(tx, tenantId, fingerprint, unidadeId);
+      if (a && a.id !== aExiste?.id) {
+        // A escolha mudou desde a avaliação (outra instalação desta loja terminou no meio): a trava vale para esta.
+        const comTrava = await this.ativacaoPeloId(tx, a.id);
+        if (precisaReautorizar(comTrava, fingerprint)) {
+          throw new ForbiddenException({
+            message:
+              'Esta loja já tem um servidor local em outra máquina. Confirme a mudança com ' +
+              'o código (e-mail ou app autenticador) para movê-lo para cá.',
+            reauthRequired: true,
+            metodos: ['email', ...(comTrava!.reauthTotpSecret ? ['totp'] : [])],
+            metodoPreferido: comTrava!.reauthMetodo ?? 'email',
+          });
+        }
+      }
+      if (a) {
+        const [atualizada] = await tx
+          .update(ativacao)
+          .set({
+            deviceFingerprint: fingerprint,
+            status: 'ativado',
+            plano: 'completo',
+            modulos: TRIAL_MODULOS,
+            validadeAte,
+            ativadoEm: a.ativadoEm ?? new Date(),
+            atualizadoEm: new Date(),
+          })
+          .where(eq(ativacao.id, a.id))
+          .returning();
+        return atualizada;
+      }
+      // 1ª instalação DESTA loja. A trava é da empresa (o console liga e desliga em todas as ativações dela): a ativação
+      // nova nasce com ela — ligada se alguma loja já a tem, e o mesmo app autenticador —; empresa sem ativação nenhuma
+      // nasce travada (F, abaixo). A revenda também é da empresa.
+      const mr: any = await tx.execute(sql`
+        select count(*)::int as n, coalesce(bool_or(reauth_ativo), false) as trava,
+               (array_agg(reauth_metodo order by criado_em desc))[1] as metodo,
+               (array_agg(reauth_totp_secret order by criado_em desc) filter (where reauth_totp_secret is not null))[1] as totp,
+               (array_agg(revenda_id order by criado_em desc) filter (where revenda_id is not null))[1] as revenda
+          from ativacao where tenant_id = ${tenantId}::uuid`);
+      const modelo = (mr.rows ?? mr)[0] ?? { n: 0 };
+      const [criada] = await tx
         .insert(ativacao)
         .values({
           tenantId,
+          revendaId: Number(modelo.n) > 0 ? (modelo.revenda ?? null) : null,
           tokenHash: hash(`self-${fingerprint}-${Date.now()}`),
           ramo: 'food_service',
           plano: 'completo',
@@ -617,11 +686,13 @@ export class LicencaService {
           // por e-mail OU a liberação da distribuição no console. Reinstalar na MESMA máquina
           // (fingerprint igual) segue liso. Lojas já instaladas antes disto continuam com a trava
           // desligada — só as NOVAS nascem travadas.
-          reauthAtivo: true,
-          reauthMetodo: 'email',
+          reauthAtivo: Number(modelo.n) > 0 ? !!modelo.trava : true,
+          reauthMetodo: Number(modelo.n) > 0 ? (modelo.metodo ?? 'email') : 'email',
+          reauthTotpSecret: Number(modelo.n) > 0 ? (modelo.totp ?? null) : null,
         })
         .returning();
-    }
+      return criada;
+    });
 
     // Devolve a unidade resolvida: o instalador grava em EDGE_UNIDADE_ID, que é
     // o escopo do sincronismo deste servidor local.
@@ -693,9 +764,49 @@ export class LicencaService {
     return u.unidadeId;
   }
 
+  /**
+   * A loja do servidor que vai mudar de máquina (o pedido do código). A que o assistente escolheu (`unidadeId`, conferida
+   * na empresa e na régua do MIS-I-01); quem não é presidente, a dele; empresa de uma loja, ela. Instalador que não manda a
+   * loja numa empresa de várias: a loja cujo servidor, noutra máquina, tem a trava ligada — se for UMA só; com mais de
+   * uma, 400 em vez de adivinhar (adivinhar era mover o servidor de outra loja).
+   */
+  private async lojaDoPedido(
+    u: { tenantId: string; categoria: string | null; unidadeId: string | null },
+    fingerprint: string,
+    pedida: unknown,
+  ): Promise<string | null> {
+    const lojas = await this.db
+      .select({ id: unidade.id })
+      .from(unidade)
+      .where(and(eq(unidade.tenantId, u.tenantId), isNull(unidade.deletedAt)));
+    const ids = lojas.map((l: { id: string }) => l.id);
+    const permitida = this.lojaPermitida(u, ids.length);
+    const escolhida = typeof pedida === 'string' ? pedida.trim() || null : null;
+    if (escolhida) {
+      if (!ids.includes(escolhida)) throw new BadRequestException('Esta unidade não pertence à sua empresa.');
+      if (permitida && escolhida !== permitida) throw new ForbiddenException('Você só pode mover o servidor da sua loja.');
+      return escolhida;
+    }
+    if (permitida) return permitida;
+    if (ids.length <= 1) return ids[0] ?? null;
+    const r: any = await this.db.execute(sql`
+      select distinct e.unidade_id
+        from equipamento e
+        join ativacao a on a.tenant_id = e.tenant_id and a.device_fingerprint = e.fingerprint
+       where e.tenant_id = ${u.tenantId}::uuid and e.tipo = 'servidor_local' and e.integrador is null
+         and a.device_fingerprint <> ${fingerprint} and a.reauth_ativo`);
+    const candidatas = (r.rows ?? r).map((l: any) => (l.unidade_id ?? null) as string | null);
+    if (candidatas.length === 1) return candidatas[0];
+    if (!candidatas.length) throw new NotFoundException('Esta loja ainda não tem instalação. Faça a primeira instalação.');
+    throw new BadRequestException(
+      'Esta empresa tem servidor local em mais de uma loja e o pedido não diz qual muda de computador. ' +
+        'Use o instalador mais recente: ele manda a loja escolhida.',
+    );
+  }
+
   // Etapa 1: cria o pedido. E-mail → gera + envia o código (e ALERTA o dono da tentativa);
   // TOTP → o usuário lê do app (nada a enviar). Devolve o método + o destino mascarado.
-  async reautorizarSolicitar(dto: { email?: string; senha?: string; fingerprint?: string; metodo?: string }) {
+  async reautorizarSolicitar(dto: { email?: string; senha?: string; fingerprint?: string; metodo?: string; unidadeId?: string }) {
     const email = String(dto.email ?? '').trim();
     const fingerprint = String(dto.fingerprint ?? '').trim();
     if (!email || !dto.senha || !fingerprint) {
@@ -703,7 +814,10 @@ export class LicencaService {
     }
     const u = await this.autenticarCO(email, dto.senha);
     const tenantId = u.tenantId;
-    const [a] = await this.db.select().from(ativacao).where(eq(ativacao.tenantId, tenantId)).limit(1);
+    // A loja do servidor que vai mudar de máquina — e a ativação DELA (a mesma escolha da instalação), nunca "a" da
+    // empresa: com servidor em duas lojas, o código da 2ª girava o token do servidor da 1ª.
+    const loja = await this.lojaDoPedido(u, fingerprint, dto.unidadeId);
+    const a = await this.ativacaoPeloId(this.db, (await this.ativacaoDaInstalacao(this.db, tenantId, fingerprint, loja))?.id);
     if (!a) throw new NotFoundException('Esta loja ainda não tem instalação. Faça a primeira instalação.');
     const metodo = dto.metodo === 'totp' && a.reauthTotpSecret ? 'totp' : 'email';
     let codigo: string | null = null;
@@ -715,14 +829,14 @@ export class LicencaService {
       expiraEm = new Date(Date.now() + 10 * 60 * 1000); // 10 min
     }
     // A loja do pedido vem do servidor que está sendo MOVIDO — o da máquina antiga (fingerprint da
-    // ativação), escolhido como na instalação; nunca a credencial do GoGeM (ERR-108).
-    const eqSrv = await escolherServidorDaLoja(this.db, tenantId, { fingerprint: a.deviceFingerprint ?? null });
+    // ativação) DESTA loja, escolhido como na instalação; nunca a credencial do GoGeM (ERR-108).
+    const eqSrv = await escolherServidorDaLoja(this.db, tenantId, { fingerprint: a.deviceFingerprint ?? null, unidadeId: loja });
     // MIS-I-01 (ERR-661): quem não é presidente só move o servidor da PRÓPRIA loja.
     const permitida = this.lojaPermitida(u, await this.lojasDaEmpresa(tenantId));
     if (permitida && eqSrv?.unidadeId !== permitida) throw new ForbiddenException('Você só pode mover o servidor da sua loja.');
     await this.db.insert(reautorizacaoEdge).values({
       tenantId,
-      unidadeId: eqSrv?.unidadeId ?? null,
+      unidadeId: eqSrv?.unidadeId ?? loja ?? null,
       fingerprintNovo: fingerprint,
       metodo,
       codigoHash,
@@ -739,7 +853,7 @@ export class LicencaService {
   // Confere o código do pedido PENDENTE mais recente desta máquina — e-mail: hash + validade de
   // 10 min; app autenticador: TOTP. Errar conta tentativa; a 5ª encerra o pedido. Devolve o
   // pedido conferido (quem chama decide: marcar como conferido ou mover).
-  private async conferirCodigoDoPedido(tenantId: string, fingerprint: string, codigo: string) {
+  private async conferirCodigoDoPedido(tenantId: string, fingerprint: string, codigo: string, unidadeId?: string | null) {
     const [pend] = await this.db
       .select()
       .from(reautorizacaoEdge)
@@ -748,6 +862,7 @@ export class LicencaService {
           eq(reautorizacaoEdge.tenantId, tenantId),
           eq(reautorizacaoEdge.fingerprintNovo, fingerprint),
           eq(reautorizacaoEdge.status, 'pendente'),
+          this.doPedidoDaLoja(unidadeId),
         ),
       )
       .orderBy(desc(reautorizacaoEdge.criadoEm))
@@ -759,7 +874,11 @@ export class LicencaService {
       await this.db.update(reautorizacaoEdge).set({ status: 'expirada' }).where(eq(reautorizacaoEdge.id, pend.id));
       throw new ForbiddenException('Muitas tentativas com código errado. Peça um novo código.');
     }
-    const [a] = await this.db.select().from(ativacao).where(eq(ativacao.tenantId, tenantId)).limit(1);
+    // O app autenticador é o da ativação da loja do PEDIDO (a do servidor que muda), não "a" da empresa.
+    const a = await this.ativacaoPeloId(
+      this.db,
+      (await this.ativacaoDaInstalacao(this.db, tenantId, fingerprint, pend.unidadeId ?? null))?.id,
+    );
     let ok = false;
     if (pend.metodo === 'totp' && a?.reauthTotpSecret) {
       ok = verificarTotp(a.reauthTotpSecret, codigo);
@@ -781,7 +900,7 @@ export class LicencaService {
 
   // O pedido desta máquina com o código já conferido e dentro da janela — ou nada. Status e
   // validade conferidos também AQUI, não só no filtro da consulta.
-  private async pedidoConferido(tenantId: string, fingerprint: string) {
+  private async pedidoConferido(tenantId: string, fingerprint: string, unidadeId?: string | null) {
     const [p] = await this.db
       .select()
       .from(reautorizacaoEdge)
@@ -790,12 +909,22 @@ export class LicencaService {
           eq(reautorizacaoEdge.tenantId, tenantId),
           eq(reautorizacaoEdge.fingerprintNovo, fingerprint),
           eq(reautorizacaoEdge.status, 'verificada'),
+          this.doPedidoDaLoja(unidadeId),
         ),
       )
       .orderBy(desc(reautorizacaoEdge.criadoEm))
       .limit(1);
     if (!p || p.status !== 'verificada' || !p.expiraEm || new Date(p.expiraEm) <= new Date()) return null;
     return p;
+  }
+
+  /** Quem diz a loja (o assistente) só usa o pedido DELA — ou o do servidor sem loja (V4). Sem a loja, qualquer um desta máquina. */
+  private doPedidoDaLoja(unidadeId: string | null | undefined) {
+    const uni = typeof unidadeId === 'string' ? unidadeId.trim() || null : null;
+    if (!uni) return undefined;
+    // Texto que não é uuid não casa pedido nenhum (o `::uuid` dele seria um 500): a resposta é a de "nenhum código".
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uni)) return sql`false`;
+    return sql`(${reautorizacaoEdge.unidadeId} = ${uni}::uuid or ${reautorizacaoEdge.unidadeId} is null)`;
   }
 
   // ===== ASSISTENTE DO INSTALADOR (ERR-124) =====
@@ -824,7 +953,7 @@ export class LicencaService {
         situacao: 'codigo',
         metodoPreferido: av.reauth.metodoPreferido,
         temTotp: av.reauth.metodos.includes('totp'),
-        jaConferido: !!(await this.pedidoConferido(av.tenantId, av.fingerprint)),
+        jaConferido: !!(await this.pedidoConferido(av.tenantId, av.fingerprint, av.unidadeId)),
       };
     }
     return { situacao: 'pronto' };
@@ -832,7 +961,7 @@ export class LicencaService {
 
   // Confere o código e NÃO move: marca o pedido como conferido pela janela. O move (que derruba
   // a máquina antiga) fica para o fim da instalação, quando esta máquina já está pronta.
-  async reautorizarVerificar(dto: { email?: string; senha?: string; fingerprint?: string; codigo?: string }) {
+  async reautorizarVerificar(dto: { email?: string; senha?: string; fingerprint?: string; codigo?: string; unidadeId?: string }) {
     const email = String(dto.email ?? '').trim();
     const fingerprint = String(dto.fingerprint ?? '').trim();
     const codigo = String(dto.codigo ?? '').trim();
@@ -840,7 +969,7 @@ export class LicencaService {
       throw new BadRequestException('E-mail, senha, device e código são obrigatórios.');
     }
     const u = await this.autenticarCO(email, dto.senha);
-    const pend = await this.conferirCodigoDoPedido(u.tenantId, fingerprint, codigo);
+    const pend = await this.conferirCodigoDoPedido(u.tenantId, fingerprint, codigo, dto.unidadeId);
     const validoAte = new Date(Date.now() + JANELA_CODIGO_CONFERIDO_MS);
     await this.db
       .update(reautorizacaoEdge)
@@ -856,7 +985,7 @@ export class LicencaService {
   // MOVE: rotaciona o token (a máquina antiga cai em 401 na hora, porque o SyncTokenGuard olha o
   // TOKEN, não o fingerprint) + rebinda o fingerprint da nova + reativa. Devolve o novo syncToken
   // (o instalador segue com ele). Com código é o fluxo dos instaladores antigos, que segue igual.
-  async reautorizarConfirmar(dto: { email?: string; senha?: string; fingerprint?: string; codigo?: string }) {
+  async reautorizarConfirmar(dto: { email?: string; senha?: string; fingerprint?: string; codigo?: string; unidadeId?: string }) {
     const email = String(dto.email ?? '').trim();
     const fingerprint = String(dto.fingerprint ?? '').trim();
     const codigo = String(dto.codigo ?? '').trim();
@@ -867,9 +996,9 @@ export class LicencaService {
     const tenantId = u.tenantId;
     let pend: typeof reautorizacaoEdge.$inferSelect | null;
     if (codigo) {
-      pend = await this.conferirCodigoDoPedido(tenantId, fingerprint, codigo);
+      pend = await this.conferirCodigoDoPedido(tenantId, fingerprint, codigo, dto.unidadeId);
     } else {
-      pend = await this.pedidoConferido(tenantId, fingerprint);
+      pend = await this.pedidoConferido(tenantId, fingerprint, dto.unidadeId);
       if (!pend) {
         throw new BadRequestException(
           'Nenhum código conferido para este computador nas últimas 2 horas. Peça um novo código.',
@@ -879,7 +1008,10 @@ export class LicencaService {
     // MIS-I-01 (ERR-661): o pedido conferido também é da loja de quem confirma (quem não é presidente).
     const permitida = this.lojaPermitida(u, await this.lojasDaEmpresa(tenantId));
     if (permitida && pend.unidadeId !== permitida) throw new ForbiddenException('Você só pode mover o servidor da sua loja.');
-    const [a] = await this.db.select().from(ativacao).where(eq(ativacao.tenantId, tenantId)).limit(1);
+    // A ativação da loja do PEDIDO — a mesma escolha da instalação e do pedido —, nunca "a" da empresa: o move da 2ª loja
+    // re-vinculava a ativação (e girava o servidor) da 1ª. Sem ela não há o que mover — nada gira.
+    const a = await this.ativacaoDaInstalacao(this.db, tenantId, fingerprint, pend.unidadeId ?? null);
+    if (!a) throw new NotFoundException('Esta loja ainda não tem instalação. Faça a primeira instalação.');
     // APROVADO → MOVE. Rotaciona o token (mata a antiga em 401) ANTES de rebindar.
     // ⚠️ Rotaciona UM ÚNICO servidor_local (por id). Um UPDATE em massa (por tenant+tipo)
     // poria o MESMO token novo em 2+ linhas se a loja tiver servidor_local DUPLICADO (de
@@ -889,7 +1021,7 @@ export class LicencaService {
     // podia ser a credencial do GoGeM, e girá-la parava a venda do totem e o cardápio dele (ERR-108).
     let syncToken = randomBytes(24).toString('hex');
     const eqSel = await escolherServidorDaLoja(this.db, tenantId, {
-      fingerprint: a?.deviceFingerprint ?? null,
+      fingerprint: a.deviceFingerprint ?? null,
       unidadeId: pend.unidadeId ?? null,
     });
     let unidadeDoServidor: string | null;
@@ -911,7 +1043,7 @@ export class LicencaService {
     const [row] = await this.db
       .update(ativacao)
       .set({ deviceFingerprint: fingerprint, status: 'ativado', atualizadoEm: new Date() })
-      .where(eq(ativacao.id, a!.id))
+      .where(eq(ativacao.id, a.id))
       .returning();
     await this.db
       .update(reautorizacaoEdge)
@@ -929,26 +1061,23 @@ export class LicencaService {
 
   // Renova o lease (o edge chama no sync, mandando o fingerprint). Suspenso/revogado,
   // conta BLOQUEADA pela distribuição, expirada ou fingerprint divergente → sem lease.
-  async renovarLease(tenantId: string, fingerprint?: string, fingerprintLegacy?: string) {
+  // `equipamentoId`: o servidor autenticado pelo token (SyncTokenGuard) — a renovação é a da ativação DA MÁQUINA DELE.
+  async renovarLease(tenantId: string, fingerprint?: string, fingerprintLegacy?: string, equipamentoId?: string | null) {
     // Revogação central da distribuição (empresa bloqueada) corta o lease do edge —
     // o servidor local para depois da janela de graça. É o "clone inerte" definitivo.
     const emp: any = await this.db.execute(sql`select status, trial_ate as "trialAte" from empresa where id = ${tenantId} limit 1`);
     const conta = (emp.rows ?? emp)[0];
     if (conta?.status === 'bloqueado') return { ativo: false, motivo: 'revogada' };
-    const [a] = await this.db
-      .select()
-      .from(ativacao)
-      .where(and(eq(ativacao.tenantId, tenantId), eq(ativacao.status, 'ativado')))
-      .limit(1);
-    if (!a) return { ativo: false, motivo: 'sem_licenca_ativa' };
+    const novo = String(fingerprint ?? '').trim();
+    const legacy = String(fingerprintLegacy ?? '').trim();
+    const a = await this.ativacaoDaMaquina(tenantId, equipamentoId ?? null, novo, legacy);
+    if (!a || a.status !== 'ativado') return { ativo: false, motivo: 'sem_licenca_ativa' };
     // A data da ativação, estendida pela da CONTA (o "Liberar" do console e a assinatura mudam só a conta — ERR-466).
     const validade = validadeDoServidor(a.validadeAte, conta?.trialAte ?? null);
     if (servidorVencido(validade)) return { ativo: false, motivo: 'expirada' };
     // Anti-clonagem NA RENOVAÇÃO: o fingerprint tem que casar com o preso na ativação.
     // Migração transparente do esquema fraco (COMPUTERNAME) p/ o forte (hash do
     // MachineGuid): aceita o NOVO ou o LEGADO; se casou pelo legado, RE-VINCULA no forte.
-    const novo = String(fingerprint ?? '').trim();
-    const legacy = String(fingerprintLegacy ?? '').trim();
     const bound = a.deviceFingerprint ?? '';
     if (bound && (novo || legacy)) {
       const casaNovo = !!novo && bound.toLowerCase() === novo.toLowerCase();
@@ -960,6 +1089,56 @@ export class LicencaService {
       }
     }
     return { ativo: true, lease: this.leaseDe(a, validade) };
+  }
+
+  /**
+   * A ativação DA MÁQUINA que está renovando (EDGE-R1-52, V33). A empresa pode ter mais de uma ativação — um servidor
+   * por loja (os tokens da revenda; "rede multi-edge") — e a renovação pegava "a" ativação ativa (`limit(1)` sem papel):
+   * o servidor B recebia a de A, voltava `fingerprint_divergente`, o daemon de B gravava `lic_ativa = 0` na hora e toda
+   * gravação comum no servidor B levava 402. A ordem, numa consulta só, entre TODAS as ativações da empresa:
+   *  0. a ligada à máquina do EQUIPAMENTO autenticado (o fingerprint que a instalação gravou no `servidor_local` do token);
+   *  1. a ligada ao fingerprint que a máquina informa (forte ou legado — equipamento antigo, sem máquina gravada);
+   *  2. a ativa ainda sem máquina (como antes: sem vínculo, não há o que conferir);
+   *  3. as demais — a ativa primeiro: ela devolve `fingerprint_divergente` (o anti-clone de cada máquina segue de pé).
+   * No empate, a ativa e a mais recente. A situação é conferida por quem chama: a ativação DESTA máquina suspensa ou
+   * revogada corta esta máquina — nunca empresta a de outra loja.
+   * `soDestaMaquina`: só as duas primeiras, e só o id (a batida põe o histórico na ativação da máquina, ou em nenhuma — a
+   * de outra loja seria a batida no lugar errado; a renovação precisa da "demais" para responder `fingerprint_divergente`).
+   * Só o id porque a `ativacao` do banco de loja (mig 174, a dos specs do CI) não tem as colunas da trava (mig 220).
+   */
+  private async ativacaoDaMaquina(
+    tenantId: string,
+    equipamentoId: string | null,
+    novo: string,
+    legacy: string,
+    opts: { soDestaMaquina?: boolean } = {},
+  ) {
+    const daMaquinaDoEquipamento = equipamentoId
+      ? sql`(select e.fingerprint from equipamento e where e.id = ${equipamentoId}::uuid and e.tenant_id = ${tenantId}::uuid)`
+      : sql`null::text`;
+    const soDestaMaquina = opts.soDestaMaquina
+      ? sql`(lower(${ativacao.deviceFingerprint}) = lower(${daMaquinaDoEquipamento})
+             or lower(${ativacao.deviceFingerprint}) = lower(${novo || null}::text)
+             or lower(${ativacao.deviceFingerprint}) = lower(${legacy || null}::text))`
+      : undefined;
+    const consulta: any = opts.soDestaMaquina ? this.db.select({ id: ativacao.id }) : this.db.select();
+    const [a] = await consulta
+      .from(ativacao)
+      .where(and(eq(ativacao.tenantId, tenantId), soDestaMaquina))
+      .orderBy(
+        sql`case
+              when lower(${ativacao.deviceFingerprint}) = lower(${daMaquinaDoEquipamento}) then 0
+              when lower(${ativacao.deviceFingerprint}) = lower(${novo || null}::text)
+                or lower(${ativacao.deviceFingerprint}) = lower(${legacy || null}::text) then 1
+              when ${ativacao.deviceFingerprint} is null and ${ativacao.status} = 'ativado' then 2
+              else 3 end`,
+        sql`(${ativacao.status} = 'ativado') desc`,
+        desc(ativacao.criadoEm),
+        ativacao.id,
+      )
+      .limit(1);
+    // Com `soDestaMaquina`, só o `id` vem preenchido.
+    return (a ?? null) as typeof ativacao.$inferSelect | null;
   }
 
   /** A validade da licença do servidor desta ativação: a dela, estendida pela da conta (`validadeDoServidor`, ERR-466). */
@@ -986,12 +1165,6 @@ export class LicencaService {
   // o histórico em `edge_heartbeat` é AMOSTRADO (no máximo 1 a cada 30 min por servidor), que
   // é o suficiente para investigar incidente.
   async heartbeat(tenantId: string, unidadeId: string | null, dto: any, equipamentoId?: string) {
-    const [a] = await this.db
-      .select({ id: ativacao.id })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .limit(1);
-
     const estado = {
       versao: dto?.versao ?? null,
       estado: dto?.estado ?? null,
@@ -1058,6 +1231,12 @@ export class LicencaService {
       if ((r.rows ?? r).length) return { ok: true, ...extra };
     }
 
+    // O histórico vai para a ativação DA MÁQUINA deste servidor — a do equipamento do token, ou a da máquina que ele informa
+    // (edge antigo) —, ou para nenhuma; antes era "a" da empresa (`limit(1)` sem papel, V33): a batida do servidor da 2ª
+    // loja ia para a ativação da 1ª. Lida só quando a amostra vai ser gravada (antes, a cada batida).
+    const a = await this.ativacaoDaMaquina(tenantId, equipamentoId ?? null, String(dto?.fingerprint ?? '').trim(), '', {
+      soDestaMaquina: true,
+    });
     await this.db.insert(edgeHeartbeat).values({
       ativacaoId: a?.id ?? null,
       tenantId,

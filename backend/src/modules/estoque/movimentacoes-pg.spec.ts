@@ -139,6 +139,10 @@ descrever('estoque: movimentações, corrigir e desfazer (Postgres real)', () =>
     // O valor comprado conta a correção (o estorno e o novo pela raiz): 10 × 12 + 4 × 12 = 168.
     const [compras] = (await db.execute(sql`select sum(m.quantidade * m.custo_unitario)::float8 as v from movimento_estoque m where m.item_id = ${mai} and ${sqlEntradaDeCompra('m')}`)).rows;
     expect(compras.v).toBeCloseTo(168, 6);
+    // E a inteligência do estoque (a soma única da DES-R1-01, `sqlSaldoEGiroDaLoja`) conta a correção do mesmo jeito. A janela
+    // larga tira o fuso da conta (o `data` do razão é o dia de cada lado).
+    const intel: any = await new EstoqueService(db, new AuditoriaService(db)).inteligencia(t, '2000-01-01', '2100-01-01', true, null);
+    expect(intel.itens.find((x: any) => x.id === mai)?.comprasValor).toBeCloseTo(168, 6);
 
     // O REENVIO igual devolve o gravado (nada novo); outro conteúdo na mesma chave é 409; a linha velha também.
     await expect(s.corrigir(t, errada, corpo, null, ator(gerente))).resolves.toMatchObject({ repetido: true, estornoId: r.estornoId, novoId: r.novoId });

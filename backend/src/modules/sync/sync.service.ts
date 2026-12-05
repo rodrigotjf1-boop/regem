@@ -34,7 +34,7 @@ import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { refazerCustoDasCorrecoesQueSubiram } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
-import { assinarSync } from './sync-sig';
+import { assinarSync, ehSeqDoEnvioRapido } from './sync-sig';
 import type { SyncCtxData } from './sync-token.guard';
 
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
@@ -321,6 +321,10 @@ export class SyncService {
     if (sig.length !== esperado.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(esperado))) {
       throw new UnauthorizedException('Assinatura de push inválida.');
     }
+    // O envio rápido assinado (EDGE-R1-78) tem a sequência própria (`rapido-<ms>`): a assinatura e a janela valem para ele
+    // como para o ciclo, mas ele não anda nem confere a sequência numérica do daemon (`last_push_seq`/`last_push_ts`) — o
+    // texto viraria NaN na gravação, e cada envio rápido pareceria regressão ou reinstalação do ciclo.
+    if (ehSeqDoEnvioRapido(seq)) return;
     // Sequência monotônica + anti-rollback de relógio por dispositivo — só ALERTAM.
     const r: any = await this.db.execute(
       sql`select last_push_seq as s, last_push_ts as t from equipamento where id = ${ctx.equipamentoId}`,
@@ -1292,6 +1296,11 @@ export class SyncService {
           // O "Visto" e o "Ciente" do KDS se MESCLAM, coluna a coluna (KDS-R1-18, KDS-R1-28): ver `valorMescladoDoKds`.
           const mesclado = valorMescladoDoKds(lote.tabela, c, colunas);
           if (mesclado) return mesclado;
+          // O CLIENTE DO PEDIDO NÃO SE APAGA PELO NULO DA LOJA (EDGE-R1-54, achado lateral, 04/12/2026): enquanto o vínculo espera
+          // na loja (o cliente ainda não chegou lá — `sync_fila` 'vinculo'), o pedido dela tem `cliente_id` nulo, e o aceite ou a
+          // situação que ela envia apagava aqui o cliente que o pedido tinha. A loja não desvincula de propósito (o "esquecer" da
+          // LGPD é só da nuvem e desce pelo recebimento): o nulo dela não apaga; o cliente que ela manda ainda troca.
+          if (lote.tabela === 'pedido_externo' && c === 'cliente_id') return sql`coalesce(${daLoja}, pedido_externo.cliente_id)`;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
           const maisVelho = sql`${aceiteDaLoja} and pedido_externo.${sql.identifier(lwwCol)} >= excluded.${sql.identifier(lwwCol)}`;
@@ -1561,15 +1570,18 @@ export class SyncService {
 }
 
 // ENVIO RÁPIDO do servidor da loja (`EdgeFlashSyncService`): a cada mudança de situação de pedido, produto que esgota ou
-// pausa por estoque, ele manda NA HORA um lote só daquela tabela, sem assinatura. Ele não usa a trava do dispositivo: é
+// pausa por estoque, ele manda NA HORA um lote só daquela tabela (assinado desde o EDGE-R1-78, abaixo). Ele não usa a trava do dispositivo: é
 // pequeno, idempotente (última escrita vence) e, no pico, dispara toda hora. Com a trava, ele e o ciclo do daemon se
 // atropelavam — o ciclo levava 429, contava como falha, alongava o intervalo (até 5 min) e a nuvem deixava de ver o
 // servidor como vivo: pedido de canal levando de 2 a 5 minutos para descer (ERR-278, medido em 21/10/2026). O ciclo do
 // daemon (assinado, muitos lotes) continua com a trava — é dele a proteção contra ciclos sobrepostos.
 const TABELAS_DO_ENVIO_RAPIDO = new Set(['produto', 'produto_pausa_estoque', 'pedido_externo']);
 const LINHAS_DO_ENVIO_RAPIDO = 200;
+// EDGE-R1-78 (auditoria do Edge, 04/12/2026): sem assinatura, com `SYNC_REQUIRE_SIG=true` a nuvem recusava as três chamadas
+// rápidas (401). Agora ele vai ASSINADO, com a sequência própria (`rapido-<ms>`, `sync-sig.ts`) — é ela que o separa do ciclo.
+// Sem sequência e sem assinatura continua sendo o servidor da loja de antes do `.zip` (tolerado só se a nuvem não exige).
 export function ehEnvioRapido(lotes: unknown, assin: { seq?: string; ts?: string; sig?: string } = {}): boolean {
-  if (assin.sig || assin.seq) return false;
+  if (assin.seq ? !ehSeqDoEnvioRapido(assin.seq) : !!assin.sig) return false;
   if (!Array.isArray(lotes) || lotes.length !== 1) return false;
   const lote: any = lotes[0];
   return (

@@ -889,6 +889,35 @@ export class VendasService {
     return v;
   }
 
+  // As variações de TODAS as linhas de um pedido numa leitura só (DES-R1-08, auditoria de desempenho, rodada 1: o cardápio
+  // relia uma por linha). A função devolvida faz, por linha, a MESMA conferência do `variacaoDoProduto` — deste produto, desta
+  // empresa, não apagada; senão 400 "Variação inválida para este produto.". Id fora do formato canônico (maiúscula, sem hífen,
+  // texto qualquer) não entra no lote: a linha dele lê sozinha pelo `variacaoDoProduto`, como antes — o banco dá o mesmo
+  // resultado, ou o mesmo erro de formato, na mesma linha.
+  async variacoesDoPedido(
+    tx: any,
+    tenantId: string,
+    linhas: { produtoId: string; variacaoId?: string | null }[],
+  ): Promise<(produtoId: string, variacaoId: string | null | undefined) => Promise<any>> {
+    const canonico = (x: unknown): x is string =>
+      typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+    const ids = [...new Set(linhas.filter((l) => canonico(l.variacaoId) && canonico(l.produtoId)).map((l) => l.variacaoId as string))];
+    const lidas: any[] = ids.length
+      ? await tx
+          .select()
+          .from(produtoVariacao)
+          .where(and(eq(produtoVariacao.tenantId, tenantId), inArray(produtoVariacao.id, ids), isNull(produtoVariacao.deletedAt)))
+      : [];
+    const porId = new Map(lidas.map((v) => [v.id as string, v]));
+    return async (produtoId, variacaoId) => {
+      if (!variacaoId) return null;
+      if (!canonico(variacaoId) || !canonico(produtoId)) return this.variacaoDoProduto(tx, tenantId, produtoId, variacaoId);
+      const v = porId.get(variacaoId);
+      if (!v || v.produtoId !== produtoId) throw new BadRequestException('Variação inválida para este produto.');
+      return v;
+    };
+  }
+
   // Resolve os complementos de um pedido de canal EXTERNO pelo CÓDIGO PDV.
   //
   // Irmão do `resolverComplementos` (que casa por opcaoId, nosso id interno). Marketplace
@@ -3137,7 +3166,8 @@ export class VendasService {
     },
   ): Promise<{
     total: number;
-    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number }[];
+    // `produtoId`/`variacaoId` (mig 557): a devolução do Pix confere que a linha que volta com menos é a MESMA coisa que saiu.
+    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number; produtoId: string | null; variacaoId: string | null }[];
     postos: (ItemProducao & { precoUnitario: number; produtoId: string; variacaoId: string | null })[];
   }> {
     const [c] = await tx
@@ -3159,6 +3189,8 @@ export class VendasService {
       descricao: it.descricao as string,
       quantidade: Number(it.quantidade),
       precoUnitario: Number(it.precoUnitario),
+      produtoId: (it.produtoId as string | null) ?? null,
+      variacaoId: (it.variacaoId as string | null) ?? null,
     }));
     if (remover.length) {
       await tx.delete(comandaItemComplemento).where(inArray(comandaItemComplemento.comandaItemId, remover));
@@ -3440,17 +3472,23 @@ export class VendasService {
       .select()
       .from(comanda)
       .where(and(eq(comanda.mesaId, mesaId), eq(comanda.status, 'aberta')));
-    const comComItens = await Promise.all(
-      comandas.map(async (c) => {
-        const itens = await this.db
-          .select()
-          .from(comandaItem)
-          .where(eq(comandaItem.comandaId, c.id));
-        // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
-        const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
-        return { ...c, itens, total };
-      }),
-    );
+    // Os itens de TODAS as comandas numa consulta só (DES-R1-07, auditoria de desempenho, rodada 1): era uma consulta por
+    // comanda — a mesa de 80 comandas fazia 82 idas ao banco; agora são 3. Cada item vai para a sua comanda na ordem em que o
+    // banco o devolve (a mesma de antes: a consulta não tinha `order by`), e a comanda sem item fica com a lista vazia.
+    const itensDe = new Map<string, (typeof comandaItem.$inferSelect)[]>(comandas.map((c) => [c.id, []]));
+    if (comandas.length) {
+      const todos = await this.db
+        .select()
+        .from(comandaItem)
+        .where(inArray(comandaItem.comandaId, [...itensDe.keys()]));
+      for (const it of todos) itensDe.get(it.comandaId)?.push(it);
+    }
+    const comComItens = comandas.map((c) => {
+      const itens = itensDe.get(c.id) ?? [];
+      // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
+      const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
+      return { ...c, itens, total };
+    });
     return { ...m, comandas: comComItens };
   }
 

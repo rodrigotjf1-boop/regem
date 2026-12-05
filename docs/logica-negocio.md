@@ -315,7 +315,7 @@ Regras transversais de integração:
 | Recorrência de títulos | 04:00 diário | base existe → garantir projeção no fluxo (§2.2) |
 | Relatórios agendados C&O | conforme agenda | e-mail/WhatsApp |
 
-(Instância única no EasyPanel: manter os jobs idempotentes; se escalar horizontalmente, adicionar lock — ex.: `pg_advisory_lock`.)
+(Instância única no Dokploy: manter os jobs idempotentes; se escalar horizontalmente, adicionar lock — ex.: `pg_advisory_lock`.)
 
 ---
 

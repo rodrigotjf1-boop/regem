@@ -46,6 +46,8 @@ import {
   sqlDiasSegurancaDaLoja,
   sqlLojasDoItem,
   sqlMinimoDaLoja,
+  sqlSaldoDaLoja,
+  sqlSaldoEGiroDaLoja,
 } from '../../common/custo-loja';
 import { sqlUnidade, sqlUnidadeOuRede, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -767,13 +769,8 @@ export class EstoqueService {
              sum(mv.saldo) as saldo
       from item_estoque i
       ${sqlLojasDoItem(atual)}
-      cross join lateral (
-        select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-          from movimento_estoque m
-         where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-      ) mv
+      -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
+      ${sqlSaldoDaLoja(tenantId, atual)}
       left join categoria_item cat on cat.id = i.categoria_item_id
       left join fornecedor f on f.id = i.fornecedor_id
       left join setor st on st.id = i.setor_id
@@ -1141,18 +1138,9 @@ export class EstoqueService {
       from item_estoque i
       left join fornecedor f on f.id = i.fornecedor_id and f.deleted_at is null
       ${sqlLojasDoItem(atual)}
-      cross join lateral (
-        select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo,
-               coalesce(sum(case when m.tipo = 'saida' and m.data between ${inicio} and ${fim}
-                 then m.quantidade else 0 end), 0) as saida,
-               coalesce(sum(case when ${sqlEntradaDeCompra('m')}
-                 and m.data between ${inicio} and ${fim}
-                 then m.quantidade * coalesce(m.custo_unitario, ${sqlCustoDaLoja}) else 0 end), 0) as compras
-          from movimento_estoque m
-         where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-      ) mv
+      -- Saldo, saída e compras do período de cada (insumo, loja) somados UMA vez (DES-R1-01); a compra sem custo no
+      -- movimento vale o custo da loja, como antes.
+      ${sqlSaldoEGiroDaLoja(tenantId, atual, inicio, fim)}
       where i.tenant_id = ${tenantId} and i.deleted_at is null ${sqlUnidadeOuRede('i.unidade_id', atual)}
       group by i.id, f.lead_time_dias, f.nome
       order by i.nome
@@ -1383,13 +1371,7 @@ export class EstoqueService {
         select coalesce(sum(mv.saldo * ${sqlCustoDaLoja}),0) as v
           from item_estoque i
           ${sqlLojasDoItem(atual)}
-          cross join lateral (
-            select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-              from movimento_estoque m
-             where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-          ) mv
+          ${sqlSaldoDaLoja(tenantId, atual)}
           where i.tenant_id=${tenantId} and i.deleted_at is null ${sqlUnidadeOuRede('i.unidade_id', atual)}
       `);
       return Number((r.rows ?? r)[0].v);

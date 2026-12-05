@@ -1576,6 +1576,14 @@ export const api = {
   // `trocoPara` ausente mantém o troco, null = sem troco.
   alterarDelivery: (id: string, body: Record<string, unknown>) =>
     req(`/delivery/pedidos/${id}/alterar`, { method: 'POST', body: JSON.stringify(body) }),
+  // EP-9 (mig 557): a prévia do "Tirar e devolver" da equipe — o valor que volta no Pix pelos itens marcados (a conta é do
+  // servidor, a mesma do atendente). `aplica: false` = a devolução automática não vale (salvar como sempre).
+  previaDevolucaoPixDelivery: (id: string, remover: string[]) =>
+    req(`/delivery/pedidos/${id}/devolucao-pix/previa`, { method: 'POST', body: JSON.stringify({ remover }) }) as Promise<
+      | { aplica: false }
+      | { aplica: true; ok: false; motivo: string; mensagem: string }
+      | { aplica: true; ok: true; valor: number; desconto: number; provedor: string | null; totalDepois: number }
+    >,
   // O histórico das alterações do pedido: o que mudou, antes → agora, as vias que saíram e se a cozinha viu.
   alteracoesDelivery: (id: string) => req(`/delivery/pedidos/${id}/alteracoes`),
   reimprimirDelivery: (id: string, equipamentoId?: string | null) =>
@@ -1753,7 +1761,16 @@ export const api = {
     cheguei?: Record<string, unknown>;
     repetido?: Record<string, unknown>; // pedido igual em até 30 min (mig 360)
     // o som do KDS (mig 362), "O robô faz mudanças simples" (mig 363) e "O robô cobra no Pix o item posto…" (mig 373)
-    alterado?: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean };
+    // + "O atendente devolve no Pix o item tirado de pedido pago" (mig 557; nasce desligado).
+    alterado?: {
+      som?: string;
+      roboMuda?: boolean;
+      roboCobraPix?: boolean;
+      clienteCancela?: boolean;
+      roboMudaForma?: boolean;
+      roboTrocaNotaCpf?: boolean;
+      roboDevolvePix?: boolean;
+    };
     // "Gerente no WhatsApp" (mig 375): os liga/desliga do grupo.
     gestorWa?: { ligado?: boolean; decisoes?: boolean; ninguemPegou?: boolean; limiteCentavos?: number | null };
     // "Copiloto" (mig 376): sugerir resposta no caso.
@@ -3031,6 +3048,9 @@ export const api = {
   // EDGE-R5-06: instalar ou agendar confirmando a VERSÃO revertida (a confirmação diz a versão a que se aplica).
   edgeAplicarAtualizacaoConfirmando: (opts: { forcar?: boolean; agendarPara?: string; versaoConfirmada: string }) =>
     req('/edge/atualizacao/aplicar', { method: 'POST', body: JSON.stringify(opts) }),
+  // EDGE-R1-60: a saúde do servidor (cópia, disco, dados) pela fonte do AMBIENTE — no servidor da loja, a última medição pela API
+  // local (`edge/saude`, funciona sem internet; `minha-loja/servidor` é só da nuvem e dava 404 ali); na nuvem, a última batida.
+  saudeDoServidor: () => req(ehEdge() ? '/edge/saude' : '/minha-loja/servidor'),
 };
 
 /**

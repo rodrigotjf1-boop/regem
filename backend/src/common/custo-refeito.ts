@@ -36,17 +36,8 @@ import { travarInsumos } from './trava-do-insumo';
 
 export const ORIGENS_QUE_PONDERAM = ['compra_item', 'recebimento_item', 'producao'] as const;
 
-/**
- * A ENTRADA DE COMPRA (a nota ou o pedido recebido) para o valor comprado e o CMV: o motivo 'compra'/'recebimento' — e as linhas
- * da correção de uma delas (o estorno e o lançamento novo levam o MOTIVO DA CORREÇÃO, então são reconhecidas pela raiz). Somando
- * a raiz, o estorno (quantidade negativa ao custo dela) e o novo, o valor comprado fica o do lançamento certo.
- */
-export const sqlEntradaDeCompra = (alias = 'm') => {
-  const a = sql.raw(alias);
-  return sql`(${a}.tipo = 'entrada' and (${a}.motivo in ('recebimento', 'compra') or (${a}.corrige_id is not null and exists (
-    select 1 from movimento_estoque rc
-     where rc.id = ${a}.corrige_id and rc.tenant_id = ${a}.tenant_id and rc.motivo in ('recebimento', 'compra')))))`;
-};
+// A régua da entrada de compra mora em custo-loja.ts (a soma única da inteligência usa-a lá); reexportada para os chamadores.
+export { sqlEntradaDeCompra } from './custo-loja';
 const EPS = 1e-9;
 const rows = (r: any) => (r.rows ?? r) as any[];
 

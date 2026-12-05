@@ -182,7 +182,7 @@ begin
   if ChkTotp.Visible and ChkTotp.Checked then metodo := 'totp' else metodo := 'email';
   LblCodigo.Caption := 'Pedindo o codigo na nuvem...';
   WizardForm.Update;
-  if PedirCodigo(EmailConta, SenhaConta, metodo, destino, erro) then
+  if PedirCodigo(EmailConta, SenhaConta, metodo, gUnidadeId, destino, erro) then
   begin
     gCodigoPedido := True;
     PgCodigo.Values[0] := '';
@@ -442,7 +442,7 @@ begin
     end;
     LblCodigo.Caption := 'Conferindo o codigo...';
     WizardForm.Update;
-    if ConferirCodigo(EmailConta, SenhaConta, codigo, erro) then
+    if ConferirCodigo(EmailConta, SenhaConta, codigo, gUnidadeId, erro) then
     begin
       gCodigoConferido := True;
       LblCodigo.Caption := 'Codigo conferido. O servidor muda para este computador no fim da instalacao.';

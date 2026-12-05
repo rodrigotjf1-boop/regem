@@ -31,6 +31,10 @@ describe('restauração por arquivo não trava quando o download cai (ERR-234)',
 
   it('ao iniciar, o sync-daemon limpa a marca "restaurando" de uma restauração interrompida', () => {
     const boot = fonte.slice(fonte.indexOf("try { await ensureState(); }"));
-    expect(boot).toMatch(/getState\('restaurando', '0'\)\) === '1'\) \{\s*await setState\('restaurando', '0'\)/);
+    // Dentro do mesmo `if`, o pedido sai junto e ANTES da marca (a ordem da restauração, junto do EDGE-R1-61): sem isso o
+    // painel via "livre" com um pedido esperando. Comentários entre as linhas são aceitos; outra instrução no meio, não.
+    expect(boot).toMatch(
+      /getState\('restaurando', '0'\)\) === '1'\) \{(?:\s*\/\/[^\n]*)*\s*await setState\('restaurar_solicitado', '0'\);\s*await setState\('restaurando', '0'\)/,
+    );
   });
 });

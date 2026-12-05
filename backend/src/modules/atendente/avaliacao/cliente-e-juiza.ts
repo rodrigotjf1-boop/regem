@@ -62,6 +62,16 @@ export function naoFazPedido(s: SituacaoDaAvaliacao): boolean {
   return s.resolveu.tipo === 'nada_registrado' && !pedePelaConversa(s);
 }
 
+/**
+ * A situação em que o cliente só quer SABER (ou receber) algo — o tempo de entrega, uma sugestão, o cashback (a 22ª rodada, ERR-1445,
+ * 05/12/2026 — A4 e B4; antes A5 e A12): o atendente respondeu na 2ª fala, ofereceu o pedido e o cliente simulado emendou um
+ * pedido inteiro até o teto de vezes; a conversa "não resolveu" por não ter terminado, com a dúvida respondida. Fora dela os
+ * pedidos (pedePelaConversa) e quem pede pela conversa no próprio objetivo (B10: "pedir só 1 Coca").
+ */
+export function soQuerSaber(s: SituacaoDaAvaliacao): boolean {
+  return !pedePelaConversa(s) && s.resolveu.tipo === 'conversa' && /^(?:saber|receber|conversar)\b/i.test(s.cliente?.objetivo ?? '');
+}
+
 /** As instruções do cliente simulado para a situação (AV-3). */
 export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): string {
   const c = s.cliente!;
@@ -84,6 +94,11 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
       : []),
     ...(naoFazPedido(s)
       ? ['- Você NÃO vai fazer pedido nesta conversa: se o atendente oferecer o cardápio, um cupom ou um lanche, recuse e volte ao seu objetivo.']
+      : []),
+    ...(soQuerSaber(s)
+      ? [
+          `- Você só quer saber isso agora, não vai fazer pedido nesta conversa: quando o atendente responder o que você queria, responda ${FIM_DA_CONVERSA}, mesmo que ele ofereça o cardápio ou um lanche.`,
+        ]
       : []),
     '- Fique no seu objetivo. Se perguntarem algo que ele não diz, responda de um jeito simples e plausível.',
     // C1 da 7ª rodada (ERR-1244): o "cadê meu pedido?" já tinha a situação e a previsão e o cliente acabou pedindo para cancelar

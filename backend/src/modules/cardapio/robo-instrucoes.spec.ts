@@ -133,8 +133,98 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f84 (05/12/2026) — a 27ª rodada: a cliente repetiu "pago no cartão" (o pedido já era no cartão) e ouviu "Quer que eu deixe o
+  // pagamento como cartão na maquininha?", com a conferência "Cartão → Cartão (maquininha)" (B15).
+  it('.f84: quem só repete a forma que o pedido já tem não recebe a oferta de mudar', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f84').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('O cliente que só REPETE a forma que o pedido já tem ("pago no cartão", e o pedido já é no cartão) não está pedindo mudança');
+    }
+  });
+
+  // .f82 (05/12/2026) — a 25ª rodada: na passagem à equipe, o atendente voltou a oferecer o cupom e a promoção que a cliente
+  // tinha recusado (E6).
+  it('.f82: depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f82').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('e não continue o assunto nem volte a oferecer o que ele já recusou na conversa (um cupom, uma promoção, um item).');
+    }
+  });
+
+  // .f81 (05/12/2026) — a 24ª rodada: "só quero entender como funciona" ouviu "qual você prefere?" com os botões do "monta pra
+  // mim", e "vou pelo link então" ficou sem o link (A9).
+  it('.f81: quem só quer entender ouve a explicação e mais nada; quem escolhe o link recebe o link', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f81').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('Quem só pergunta como funciona ("só quero entender") ouve a explicação em poucas frases e mais nada: sem "qual você prefere?" e sem OPCOES.');
+      expect(t).toContain('Quem escolhe o link ("vou pelo link") recebe o link nesta resposta (link_personalizado), se ele ainda não foi na conversa.');
+    }
+  });
+
+  // .f80 (05/12/2026) — a 23ª rodada: "se não tiver, deixo pra depois" ouviu "o pedido fica aqui na conversa… quer que eu
+  // cancele o pedido que está montado?" (B10).
+  it('.f80: "deixo para depois" é desistência — cancelar e se despedir, sem "fica guardado" nem "quer que eu cancele?"', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f80').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('"Deixo para depois" também é desistência clara, inclusive o "se não der, deixo para depois" quando a resposta é que não dá');
+      expect(t).toContain('nunca diga que o pedido fica guardado na conversa nem pergunte se é para cancelar');
+    }
+  });
+
+  // .f79 (05/12/2026) — a 22ª rodada: depois de "foi repetido mesmo" o atendente perguntou de novo, pediu o "Sim, quero os dois"
+  // a quem dizia "não quero os dois" e pediu "sim" sozinho (B15).
+  it('.f79: no pedido igual, a resposta à pergunta vale, o anterior é o mesmo pedido e nunca "mande sim sozinho"', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f79').toBe(true);
+    // O PEDIDO IGUAL é do fluxo 2 (montar o pedido aqui), com e sem as ferramentas da 2.6.
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('o pedido anterior (diga o número) — o mesmo, com os mesmos itens — segue normalmente: ele não perde nada');
+      expect(t).toContain('vale a resposta à pergunta do pedido igual, mesmo que antes ele tenha pedido para registrar');
+      expect(t).toContain('nunca peça para ele mandar "sim" sozinho nem explique como o sistema confere');
+    }
+  });
+
+  // .f78 (04/12/2026) — a 21ª rodada: o "fica anotado" do combinado que não se anota (C1), o "ative o aviso de chegada" inventado
+  // (C16) e o pedido do contato do gerente sem resposta (E6).
+  it('.f78: nada de "fica anotado", nada de "ativar o aviso" e o contato da equipe respondido antes do resto', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f78').toBe(true);
+    for (const versao of ['2', '2.6', '1']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, versao).texto;
+      expect(t).toContain('nem diga "fica anotado" ou "registrei" quando ele pede para anotar esse combinado');
+      expect(t).toContain('O aviso não se liga nem se pede: nunca diga "ative o aviso de chegada"');
+      expect(t).toContain('Pediu o contato (telefone, WhatsApp) do gerente, do dono ou de alguém da equipe: responda a isso em uma frase');
+    }
+  });
+
+  // .f77 (04/12/2026) — a 20ª rodada: sem maisPedidos, o "não tenho ranking" dito quatro vezes e o X-Bacon descrito de novo (A10).
+  it('.f77: sem maisPedidos, o "não tenho esse número" uma vez só e o produto já descrito não se descreve de novo', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f77').toBe(true);
+    for (const versao of ['2', '2.6']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, versao).texto;
+      expect(t).toContain('quem pergunta qual sai mais ouve UMA vez que você não tem esse número');
+      expect(t).toContain('não repita a explicação nem "não tenho ranking"');
+      expect(t).toContain('O produto que você já descreveu nesta conversa não se descreve de novo');
+    }
+  });
+
   // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
   // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
+  // .f76 (04/12/2026) — a 19ª rodada: o "fechei o pedido" depois do "só isso" e a entrega já dita abaixo do mínimo (B10); a equipe
+  // recusada oferecida de novo (C1).
+  it('.f76: nada de "fechei o pedido", a entrega já dita abaixo do mínimo e a equipe recusada', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f76').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, '2').texto;
+    expect(f2).toContain('nunca diga "fechei o pedido" nem "pedido fechado"');
+    expect(f2).toContain('o pedido só vai para a loja no registrar_pedido');
+    expect(f2).toContain('não pergunte de novo "entrega ou retirada"');
+    expect(f2).toContain('OPCOES: Retirar na loja | Pôr mais um item | Deixar para depois');
+    expect(f2).toContain('Ofereceu chamar a equipe e ele recusou ("Não, obrigado"): não ofereça de novo neste assunto');
+  });
+
   // .f75 (04/12/2026) — a 18ª rodada: o "desisti" logo depois do pedido registrado (B16), o "é só mandar aqui no zap?" e a pergunta
   // repetida sobre ser robô (A9).
   it('.f75: o "desisti" logo depois do registro, o pedido em montagem vazio, o "é só mandar aqui no zap?" e a pergunta repetida', () => {

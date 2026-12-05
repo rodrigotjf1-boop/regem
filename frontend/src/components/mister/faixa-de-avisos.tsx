@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { connectAsGestor } from '@/lib/rt';
+import { ouvirComoGestor } from '@/lib/rt';
 import { darCiente, haQuanto, relerAvisos, useAvisosDaLoja, type AvisoNaTela } from '@/lib/avisos-da-loja';
 
 // OS AVISOS DO MISTER NA TELA DA LOJA (F1.4, protótipo `mockups/regem-avisos-na-tela.html` aprovado em 14/11/2026).
@@ -20,20 +20,16 @@ export function LeitorDeAvisos({ ativo }: { ativo: boolean }) {
     if (!ativo || desligado) return;
     void relerAvisos();
     const t = setInterval(() => void relerAvisos(), 60_000);
-    let s: any = null;
+    // A conexão compartilhada da aba (DES-R1-15): só o ouvinte deste leitor entra e sai.
+    let sair: (() => void) | null = null;
     try {
-      s = connectAsGestor();
-      s.on('mister:avisos', () => void relerAvisos());
+      sair = ouvirComoGestor({ 'mister:avisos': () => void relerAvisos() });
     } catch {
       /* sem tempo real: fica a leitura a cada minuto */
     }
     return () => {
       clearInterval(t);
-      try {
-        s?.disconnect();
-      } catch {
-        /* nada */
-      }
+      sair?.();
     };
   }, [ativo, desligado]);
   return null;

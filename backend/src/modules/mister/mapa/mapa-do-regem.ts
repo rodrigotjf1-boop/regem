@@ -308,6 +308,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/edge/lease', marca: 'interna', frase: 'licenca: lease' },
   { rota: 'GET /api/v1/edge/rede', marca: 'interna', frase: 'edge: rede do servidor' },
   { rota: 'GET /api/v1/edge/restaurar/status', marca: 'interna', frase: 'edge: restaurar status' },
+  { rota: 'GET /api/v1/edge/saude', marca: 'interna', frase: 'edge: saude do servidor da loja (painel local)' },
   { rota: 'GET /api/v1/edge/telemetria', marca: 'interna', frase: 'edge: listar telemetria' },
   { rota: 'GET /api/v1/edge/update-check', marca: 'interna', frase: 'edge: alterar check' },
   { rota: 'GET /api/v1/empresas', marca: 'le', frase: 'Os dados da empresa (nome, ramo, CNPJ e o plano)' },
@@ -875,7 +876,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/delivery/pausas/reabrir', marca: 'botao', frase: 'delivery: reabrir canal' },
   { rota: 'POST /api/v1/delivery/pedidos', marca: 'botao', frase: 'delivery: criar manual' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/aceitar', marca: 'botao', frase: 'delivery: aceitar' },
-  { rota: 'POST /api/v1/delivery/pedidos/{id}/alterar', marca: 'botao', frase: 'delivery: alterar' },
+  // Mig 557 (V124): tirar item de pedido pago no Pix devolve dinheiro (com a senha do gerente) — a marca pelo efeito mais forte.
+  { rota: 'POST /api/v1/delivery/pedidos/{id}/alterar', marca: 'pin', frase: 'delivery: alterar (tirar item pago no Pix devolve o valor)' },
+  { rota: 'POST /api/v1/delivery/pedidos/{id}/devolucao-pix/previa', marca: 'tela', frase: 'delivery: prévia da devolução no Pix ao tirar item' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/avancar', marca: 'botao', frase: 'delivery: avancar' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/avisar-pronto', marca: 'botao', frase: 'delivery: avisar pronto' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/cancelar', marca: 'pin', frase: 'delivery: cancelar' },

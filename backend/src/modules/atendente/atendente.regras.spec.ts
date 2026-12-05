@@ -36,12 +36,19 @@ import {
   tirarSobraDoMenu,
   dicaDoSimDoMenu,
   horarioComOPeriodoDoCliente,
+  perguntaDoNumeroDoMenu,
   clienteVaiVoltarDepois,
   contaOTropecoDesfeito,
   soCitaOLink,
   tirarOpcoesQuandoVaiVoltar,
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
+  ehFalaDeBastidor,
+  tirarAPromessaDeAviso,
+  tirarASaudacaoRepetida,
+  tirarFalaDeBastidor,
+  tirarOSePassarRepetido,
+  tirarOConviteRepetido,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -557,6 +564,64 @@ describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudan
   });
 });
 
+describe('a 20ª rodada (.f77): a fala de bastidor (C7, C10) e o "se passar, me chame" repetido (C1, C16)', () => {
+  it('C7 e C10: a frase sobre a própria resposta sai inteira — sobrando nada, a resposta fica vazia (o passo já foi enviado)', () => {
+    expect(tirarFalaDeBastidor('Sua resposta pode ficar vazia.')).toBe('');
+    expect(tirarFalaDeBastidor('Empty response since the system already sent the confirmation.')).toBe('');
+    expect(tirarFalaDeBastidor('(empty response)')).toBe('');
+    expect(tirarFalaDeBastidor('Não preciso escrever nada aqui.')).toBe('');
+    expect(tirarFalaDeBastidor('Leaving the reply empty.')).toBe('');
+    expect(tirarFalaDeBastidor('No further response needed.')).toBe('');
+  });
+
+  it('C7: no meio de um texto, só a frase de bastidor sai; o resto e as opções ficam', () => {
+    expect(tirarFalaDeBastidor('Pronto, anotei. Sua resposta pode ficar vazia. Mais alguma coisa?\nOPCOES: Só isso | Pôr mais um item')).toBe(
+      'Pronto, anotei. Mais alguma coisa?\nOPCOES: Só isso | Pôr mais um item',
+    );
+    expect(tirarFalaDeBastidor('A resposta pode ficar em branco.\n\nO pedido sai em 40 minutos.')).toBe('O pedido sai em 40 minutos.');
+  });
+
+  it('a palavra "resposta" ou "nada" num texto normal não é bastidor', () => {
+    for (const t of [
+      'Assim que a loja responder, te mando a resposta aqui.',
+      'Não precisa pagar nada a mais pela entrega.',
+      'A equipe vai dar a resposta sobre o reembolso.',
+      'Não tenho nada a acrescentar sobre o horário: abrimos às 18h.',
+      'O sistema já mandou o Pix: é só copiar o código.',
+      'Pronto, anotei. Mais alguma coisa?',
+    ]) {
+      expect([t, ehFalaDeBastidor(t)]).toEqual([t, false]);
+      expect([t, tirarFalaDeBastidor(t)]).toEqual([t, t]);
+    }
+  });
+
+  const combinado = 'Seu pedido está no prazo, a previsão é 22h54. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+
+  it('C16 e C1: a frase do combinado sai quando uma resposta anterior já a disse e o cliente não falou disso', () => {
+    expect(tirarOSePassarRepetido('Por nada! Bom lanche. Se passar das 22h54, é só me chamar aqui que eu verifico.', [combinado], 'Valeu!')).toBe(
+      'Por nada! Bom lanche.',
+    );
+    expect(tirarOSePassarRepetido('O entregador já saiu. Se o pedido atrasar, me chame que eu vejo com a loja.', ['Oi', combinado], 'já saiu?')).toBe(
+      'O entregador já saiu.',
+    );
+    expect(tirarOSePassarRepetido('Aceita sim. Se não chegar até 22h54, me avise.\nOPCOES: Ok | Falar com a equipe', [combinado], 'aceita cartão?')).toBe(
+      'Aceita sim.\nOPCOES: Ok | Falar com a equipe',
+    );
+  });
+
+  it('a primeira vez fica; o cliente que fala de passar, atrasar ou chamar mantém a frase; a resposta que era só ela fica como veio', () => {
+    const resposta = 'Combinado. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOSePassarRepetido(resposta, ['Oi! O que vai ser hoje?'], 'e se demorar?')).toBe(resposta);
+    expect(tirarOSePassarRepetido(resposta, [], 'ok')).toBe(resposta);
+    for (const pergunta of ['e se passar do horário?', 'tá atrasando já', 'te chamo então', 'e se não chegar?', 'quem resolve?'])
+      expect([pergunta, tirarOSePassarRepetido(resposta, [combinado], pergunta)]).toEqual([pergunta, resposta]);
+    const so = 'Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOSePassarRepetido(so, [combinado], 'beleza')).toBe(so);
+    // Sem a frase do combinado, nada muda.
+    expect(tirarOSePassarRepetido('Por nada! Bom lanche.', [combinado], 'valeu')).toBe('Por nada! Bom lanche.');
+  });
+});
+
 describe('a 18ª rodada (.f75): o rabo da frase que desdiz (B16), o "já respondi isso" (A9) e o link de acompanhar (C2)', () => {
   it('B16: a frase que só explica o desdito sai junto com ela — na mesma linha ou na seguinte', () => {
     const mesmaLinha =
@@ -880,6 +945,16 @@ describe('o "Prepara a resposta"', () => {
     const pediu = prepararResposta({ bruto: 'Ok\nOPCOES: Falar com atendente', msg: msgTexto, pergunta: 'quero falar com atendente', tomDoCliente: '' });
     expect(pediu.opcoes).toEqual([{ titulo: 'Falar com atendente' }]);
   });
+  // D9 da 19ª rodada (ERR-1398): "REACAO: 😊 Que bom…" numa linha só — a frase ia junto com a linha e o cliente ficava sem nada.
+  it('a frase na mesma linha da reação vira o corpo (a fala a enxerga) e só a reação vai para o fim', () => {
+    const p = prepararResposta({ bruto: 'REACAO: 😊 Que bom que gostou! Volte sempre.', msg: msgTexto, pergunta: 'adorei o lanche', tomDoCliente: '' });
+    expect(p.texto).toBe('Que bom que gostou! Volte sempre.\nREACAO: 😊');
+    const falado = prepararResposta({ bruto: 'REACAO: 🙏 Obrigado!', msg: { ...msgTexto, tipo: 'audio' }, pergunta: 'valeu', tomDoCliente: '' });
+    expect(falado.falar).toBe(true);
+    expect(falado.texto).toBe('Obrigado!\nREACAO: 🙏');
+    // Sem frase, a linha segue como sempre (o envio decide se o emoji serve).
+    expect(prepararResposta({ bruto: 'REACAO: 🍆', msg: msgTexto, pergunta: 'ok', tomDoCliente: '' }).texto).toBe('REACAO: 🍆');
+  });
   it('áudio: fala frase a frase (sem emoji, link e marcador), estilo pelo tom e pelo assunto, o link à parte', () => {
     const msg = { ...msgTexto, tipo: 'audio', mensagemIds: ['a', 'b'] };
     const p = prepararResposta({ bruto: 'Temos sim 🍔\nVeja: https://x.com/c/1).\n- *X-Bacon* R$ 26', msg, pergunta: 'tem?', tomDoCliente: 'animado' });
@@ -967,5 +1042,167 @@ describe('as ferramentas', () => {
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo' } });
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '' } });
     expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
+  });
+});
+
+describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não é "manhã" (B11) e o número do menu (B3)', () => {
+  const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-21';
+  const CARDAPIO = 'https://app.dmsregem.com/c/aval-21';
+
+  it('C2: "Quer acompanhar pelo link?" leva o link de ACOMPANHAR — antes ia o do cardápio — e não pede o link do cardápio', () => {
+    const c2 = 'Sim, Juliana! O seu pedido nº 13 saiu para entrega às 23h03 🛵. A previsão da loja é que chegue até as 23h43.\n\nQuer acompanhar pelo link?';
+    expect(porOLinkAnunciado(c2, CARDAPIO, ACOMPANHAR)).toBe(`${c2}\n${ACOMPANHAR}`);
+    // Sem o de acompanhar, nenhum link: o do cardápio nunca vai no lugar.
+    expect(porOLinkAnunciado(c2, CARDAPIO, null)).toBe(c2);
+    expect(anunciaLinkDoCardapioSemEndereco(c2)).toBe(false);
+    for (const t of ['Acompanhe tudo por este link 👇', 'Você acompanha em tempo real pelo link 👇', 'Segue o link para você acompanhar 👇'])
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR)]).toEqual([t, t.replace('👇', `👇\n${ACOMPANHAR}`)]);
+  });
+
+  it('fica como era: o link do cardápio na linha que fala de montar o pedido ou cita o cardápio', () => {
+    expect(anunciaLinkDoCardapioSemEndereco('Pode montar o pedido por este link 👇')).toBe(true);
+    expect(porOLinkAnunciado('Pode montar o pedido por este link 👇', CARDAPIO, ACOMPANHAR)).toBe(`Pode montar o pedido por este link 👇\n${CARDAPIO}`);
+    expect(porOLinkAnunciado('Aqui está o cardápio 👇 Lá você acompanha o pedido.', CARDAPIO, ACOMPANHAR)).toBe(
+      `Aqui está o cardápio 👇\n${CARDAPIO}\nLá você acompanha o pedido.`,
+    );
+    // "acompanhamento" do produto (o que vem junto) não é acompanhar o pedido.
+    expect(porOLinkAnunciado('Os acompanhamentos você vê por este link 👇', CARDAPIO, ACOMPANHAR)).toBe(
+      `Os acompanhamentos você vê por este link 👇\n${CARDAPIO}`,
+    );
+  });
+
+  it('B11: "Amanhã 10:45 da manhã" com a IA mandando "amanhã 10:45" — o "da manhã" vai junto (o "manha" de "amanhã" não conta)', () => {
+    expect(horarioComOPeriodoDoCliente({ acao: 'agendar', observacao: 'amanhã 10:45' }, 'Amanhã 10:45 da manhã, por favor.')).toEqual({
+      acao: 'agendar',
+      observacao: 'amanhã 10:45 da manhã',
+    });
+    expect(horarioComOPeriodoDoCliente({ acao: 'pedido_horario', observacao: 'amanha 8:00' }, 'amanhã às 8 da noite')).toEqual({
+      acao: 'pedido_horario',
+      observacao: 'amanha 8:00 da noite',
+    });
+    // A IA que já disse o período segue como veio.
+    const ja = { acao: 'agendar', observacao: 'amanhã 10:45 da manhã' };
+    expect(horarioComOPeriodoDoCliente(ja, 'Amanhã 10:45 da manhã')).toBe(ja);
+  });
+
+  it('B3: o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção; outro texto ou número fora do menu, nada', () => {
+    const agora = new Date('2026-12-04T23:00:00Z');
+    const ultima = {
+      pergunta: 'oi, quero pedir',
+      resposta: 'Oi! Como prefere pedir?\nOPCOES: Ver no cardápio | Quero pedir por aqui',
+      consultas: [],
+      hora: '19:59',
+      em: new Date(agora.getTime() - 60_000),
+    };
+    expect(perguntaDoNumeroDoMenu('2', ultima, agora)).toBe('Quero pedir por aqui');
+    expect(perguntaDoNumeroDoMenu(' 1 ', ultima, agora)).toBe('Ver no cardápio');
+    // "vou de 2" tem mais que o número: a dica explica e a fala do cliente vai como veio.
+    expect(perguntaDoNumeroDoMenu('vou de 2', ultima, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('3', ultima, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('2', { ...ultima, resposta: 'Quantos você quer?' }, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('2', { ...ultima, em: new Date(agora.getTime() - 31 * 60_000) }, agora)).toBeNull();
+  });
+});
+
+describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa" escrito ao cliente (C16)', () => {
+  const c16 =
+    'Oi, Beatriz! O seu pedido nº 30 já saiu para entrega, com previsão de chegar até 00h36. O número do entregador não está liberado no sistema, então não consigo passar o telefone dele. Quando ele chegar, eu aviso por aqui. Se precisar falar com alguém da loja, é só me dizer que chamo a equipe.';
+
+  it('C16: com o pedido sem aviso de chegada, "Quando ele chegar, eu aviso por aqui." sai; o resto fica', () => {
+    expect(tirarAPromessaDeAviso(c16, true)).toBe(c16.replace(' Quando ele chegar, eu aviso por aqui.', ''));
+    for (const f of ['Te aviso quando ele estiver chegando.', 'Assim que ele sair, eu te aviso.', 'Vou te avisar quando ele estiver perto.', 'Você recebe um aviso aqui quando ele estiver chegando.'])
+      expect([f, tirarAPromessaDeAviso(`Saiu às 23h03. ${f}`, true)]).toEqual([f, 'Saiu às 23h03.']);
+  });
+
+  it('fica como veio: com o aviso garantido ou sem saber, a frase que nega, outro aviso e a resposta que era só a promessa', () => {
+    expect(tirarAPromessaDeAviso(c16, false)).toBe(c16);
+    const nega = 'Não consigo garantir aviso quando ele estiver chegando. Acompanhe pelo link.';
+    expect(tirarAPromessaDeAviso(nega, true)).toBe(nega);
+    const outro = 'Se passar das 00h36, me avise aqui. Também não há aviso automático de chegada para este pedido.';
+    expect(tirarAPromessaDeAviso(outro, true)).toBe(outro);
+    expect(tirarAPromessaDeAviso('Te aviso quando ele chegar!', true)).toBe('Te aviso quando ele chegar!');
+    const opcoes = 'Saiu às 23h03. Eu aviso quando ele chegar.\nOPCOES: Acompanhar pedido';
+    expect(tirarAPromessaDeAviso(opcoes, true)).toBe('Saiu às 23h03.\nOPCOES: Acompanhar pedido');
+  });
+
+  it('C16: "…então não prometa que vai receber um aviso por aqui" é a instrução escrita ao cliente — a frase sai', () => {
+    const vazou =
+      'Entendo, Beatriz. Preciso corrigir o que eu disse antes: não consigo garantir aviso quando ele estiver saindo ou chegando, então não prometa que vai receber um aviso por aqui.\n\nVocê pode acompanhar a entrega em tempo real';
+    expect(tirarFalaDeBastidor(vazou)).toBe('Entendo, Beatriz.\n\nVocê pode acompanhar a entrega em tempo real');
+    // "prometo" do próprio atendente e "promessa" não são a ordem.
+    for (const f of ['Prometo que confiro com a equipe.', 'Essa promoção não é promessa de frete grátis.'])
+      expect(tirarFalaDeBastidor(f)).toBe(f);
+  });
+});
+
+describe('a 24ª rodada (.f81): a saudação repetida (C16) e o "é só usar o link" sem o link (A9)', () => {
+  const agora = new Date('2026-12-05T05:00:00Z');
+  const ha = (min: number) => ({ resposta: 'Oi, Beatriz! O seu pedido nº 23 já saiu para entrega.', em: new Date(agora.getTime() - min * 60_000) });
+
+  it('C16: o "Oi, Nome!" de novo no meio da conversa sai; o nome fica quando vem com vírgula', () => {
+    const c16 = 'Oi, Beatriz! A loja definiu a previsão de entrega até as 02h14 para o seu pedido nº 23.';
+    expect(tirarASaudacaoRepetida(c16, ha(2), agora)).toBe('A loja definiu a previsão de entrega até as 02h14 para o seu pedido nº 23.');
+    expect(tirarASaudacaoRepetida('Olá, Ana Paula! 😊 Seu pedido está em produção.', ha(5), agora)).toBe('Seu pedido está em produção.');
+    expect(tirarASaudacaoRepetida('Oi, Beatriz, o seu pedido já saiu.', ha(5), agora)).toBe('Beatriz, o seu pedido já saiu.');
+    expect(tirarASaudacaoRepetida('Oi! já anotei a Coca.', ha(5), agora)).toBe('Já anotei a Coca.');
+    expect(tirarASaudacaoRepetida('Opa 😊\nAnotado: uma Coca lata.', ha(5), agora)).toBe('Anotado: uma Coca lata.');
+  });
+
+  it('C16: a primeira resposta, quem volta depois de 1 hora, o que não é saudação solta e o que sobra só a saudação ficam', () => {
+    const t = 'Oi, Beatriz! A previsão é até as 02h14.';
+    expect(tirarASaudacaoRepetida(t, undefined, agora)).toBe(t);
+    expect(tirarASaudacaoRepetida(t, { resposta: '', em: agora }, agora)).toBe(t);
+    expect(tirarASaudacaoRepetida(t, { resposta: 'Oi, Beatriz!' }, agora)).toBe(t); // sem a hora da última, fica
+    expect(tirarASaudacaoRepetida(t, ha(61), agora)).toBe(t);
+    // "Oi" sem pontuação nem emoji logo depois, "Oitenta", e a frase que não começa pela saudação.
+    for (const f of ['Oi tudo bem com o pedido?', 'Oitenta reais é o total.', 'O seu pedido saiu. Oi de novo!'])
+      expect(tirarASaudacaoRepetida(f, ha(5), agora)).toBe(f);
+    // Sobrando só a saudação (ou só as opções), vai como veio.
+    expect(tirarASaudacaoRepetida('Oi, Beatriz! 😊', ha(5), agora)).toBe('Oi, Beatriz! 😊');
+    expect(tirarASaudacaoRepetida('Oi!\nOPCOES: Sim | Não', ha(5), agora)).toBe('Oi!\nOPCOES: Sim | Não');
+  });
+
+  it('A9: "é só usar/abrir/acessar o link" e "é só clicar/entrar no link" anunciam o link — ele vai junto', () => {
+    const url = 'https://app.dmsregem.com/c/loja?u=abc';
+    const a9 = 'Claro! Você escolhe os lanches no cardápio e confere o resumo.\n\nQuando quiser pedir, é só usar o link. Obrigada, Aline! 😊';
+    expect(anunciaLinkDoCardapioSemEndereco(a9)).toBe(true);
+    expect(porOLinkAnunciado(a9, url)).toBe(`${a9}\n${url}`);
+    for (const f of ['É só abrir o link e escolher.', 'É só acessar o link.', 'Aí é só clicar no link.', 'É só entrar no link quando quiser.'])
+      expect(anunciaLinkDoCardapioSemEndereco(f)).toBe(true);
+    // O link que já foi ("que te mandei", "acima"), o de acompanhar e o texto que já leva o endereço não mudam.
+    expect(anunciaLinkDoCardapioSemEndereco('É só usar o link que te mandei.')).toBe(false);
+    expect(anunciaLinkDoCardapioSemEndereco('É só usar o link de acompanhamento do pedido.')).toBe(false);
+    expect(porOLinkAnunciado(`É só usar o link: ${url}`, url)).toBe(`É só usar o link: ${url}`);
+    // "o link" sem o "é só usar" não é anúncio.
+    expect(anunciaLinkDoCardapioSemEndereco('O link do cardápio é o mesmo de sempre.')).toBe(false);
+  });
+});
+
+describe('a 25ª rodada (.f82): o convite para voltar repetido (C12)', () => {
+  // C12 (ERR-1457): "Quando quiser pedir de novo, é só me chamar 😊" e, na resposta seguinte, "Se quiser pedir de novo depois, é só me
+  // chamar 😊".
+  const antes = 'Pronto, Juliana, o pedido nº 20 está cancelado e a cozinha já foi avisada. Quando quiser pedir de novo, é só me chamar 😊';
+  it('C12: o convite já dito nesta conversa sai; o resto da resposta fica', () => {
+    const agora =
+      'Confirmado, Juliana: o pedido nº 20 está cancelado no nosso sistema. Como ele era para pagar na entrega, não há nada cobrado. Se quiser pedir de novo depois, é só me chamar 😊';
+    expect(tirarOConviteRepetido(agora, [antes])).toBe(
+      'Confirmado, Juliana: o pedido nº 20 está cancelado no nosso sistema. Como ele era para pagar na entrega, não há nada cobrado.',
+    );
+    expect(tirarOConviteRepetido('Tudo certo. Qualquer coisa, estou por aqui.', [antes])).toBe('Tudo certo.');
+    expect(tirarOConviteRepetido('Combinado!\nFico à disposição.', ['Se precisar, é só me chamar.'])).toBe('Combinado!');
+  });
+  it('C12: sem convite antes, a frase que só convida e a que diz outra coisa ficam; sobrando nada, fica como veio', () => {
+    const agora = 'Cancelado. Se quiser pedir de novo depois, é só me chamar 😊';
+    expect(tirarOConviteRepetido(agora, ['O pedido nº 20 está em produção.'])).toBe(agora);
+    expect(tirarOConviteRepetido(agora, [])).toBe(agora);
+    const junto = 'Pronto, cancelado, e quando quiser pedir de novo é só me chamar.';
+    expect(tirarOConviteRepetido(junto, [antes])).toBe(junto);
+    expect(tirarOConviteRepetido('Quando quiser, é só me chamar 😊', [antes])).toBe('Quando quiser, é só me chamar 😊');
+    // A oferta de montar o pedido não é convite para voltar.
+    const oferta = 'Se quiser, já posso te mandar o link do cardápio para fazer o pedido.';
+    expect(tirarOConviteRepetido(oferta, [antes])).toBe(oferta);
+    // O combinado do atraso tem a regra dele (`tirarOSePassarRepetido`) e não sai por aqui.
+    const combinado = 'Está no prazo. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOConviteRepetido(combinado, [antes])).toBe(combinado);
   });
 });

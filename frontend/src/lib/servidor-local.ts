@@ -165,17 +165,115 @@ export function horaNaLoja(iso: string, fuso: string): string {
   return new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: fuso });
 }
 
+// ===== A CÓPIA (BACKUP) E A MEDIÇÃO — auditoria do edge, R1 do prompt único (04/12/2026) =====
+//   EDGE-R1-58 — a cópia que a última execução gravou e sumiu (ou ficou vazia) não é "em dia": o servidor manda o motivo;
+//   EDGE-R1-59 — a idade da cópia pela DATA dela, agora (a da batida congelava: "1 h" com a cópia de 72 h); medição velha =
+//                atenção "sem notícia do servidor desde …" (decisão do dono, a recomendada);
+//   EDGE-R1-73 — "hoje/ontem" e a hora no fuso da LOJA (o do navegador trocava o dia).
+
+/** Cópia mais velha que isto pede atenção (o mesmo corte do console e do vigia). */
+export const BACKUP_VELHO_HORAS = 48;
+/** Sem medição nova há mais que isto = desatualizada (o mesmo corte do servidor, `MEDICAO_VELHA_MS`). */
+export const MEDICAO_VELHA_MS = 10 * 60_000;
+
+export type MotivoDoBackup = 'nunca' | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'velha' | null;
+export type SituacaoDoBackup = {
+  atencao: boolean;
+  motivo: MotivoDoBackup;
+  /** A data da última cópia confirmada (null = nenhuma conhecida). */
+  em: string | null;
+  horas: number | null;
+  mb: number | null;
+  /** A medição está velha: o que aparece é a última que chegou (`medidoEm`). */
+  semNoticia: boolean;
+  medidoEm: string | null;
+};
+
+const instanteValido = (v: unknown): number | null => {
+  if (typeof v !== 'string' || !v) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+
+/** A situação da cópia no cartão e no resumo do topo — `agoraMs` = a hora da leitura (fora do primeiro render, V35). */
+export function situacaoDoBackup(srv: any, agoraMs: number): SituacaoDoBackup {
+  const b = srv?.backup ?? null;
+  const tEm = instanteValido(b?.em);
+  const horasLidas = b?.horas === null || b?.horas === undefined || b?.horas === '' ? null : Number(b.horas);
+  // A idade pela data, contada agora (o painel pode ficar aberto); sem a data, a que veio.
+  const horas = tEm !== null ? Math.max(0, Math.round((agoraMs - tEm) / 36e5)) : Number.isFinite(horasLidas) ? horasLidas : null;
+  const mb = b?.mb === null || b?.mb === undefined || b?.mb === '' || !Number.isFinite(Number(b.mb)) ? null : Number(b.mb);
+  const med = srv?.medicao ?? null;
+  const tMed = instanteValido(med?.em);
+  const semNoticia = !!med && (!!med.desatualizada || tMed === null || agoraMs - tMed > MEDICAO_VELHA_MS);
+  const problema = b?.problema;
+  const motivo: MotivoDoBackup = !b
+    ? 'nunca'
+    : problema === 'ausente' || problema === 'vazio' || problema === 'ilegivel'
+      ? problema
+      : b.ok === false
+        ? 'falhou'
+        : horas !== null && horas > BACKUP_VELHO_HORAS
+          ? 'velha'
+          : null;
+  return { atencao: motivo !== null || semNoticia, motivo, em: tEm !== null ? b.em : null, horas, mb, semNoticia, medidoEm: tMed !== null ? med.em : null };
+}
+
+/** O dia e a hora de `t` no fuso `fuso`, e quantos dias (de calendário, lá) ele está antes de `agoraMs`. */
+function diaNaLoja(t: number, fuso: string, agoraMs: number): { dias: number; data: string; hora: string; ano: number } {
+  const p = partes(t, fuso);
+  const a = partes(agoraMs, fuso);
+  return {
+    dias: Math.round((Date.UTC(a.y, a.mo - 1, a.d) - Date.UTC(p.y, p.mo - 1, p.d)) / 86_400_000),
+    data: `${doisDigitos(p.d)}/${doisDigitos(p.mo)}`,
+    hora: `${doisDigitos(p.h)}:${doisDigitos(p.mi)}`,
+    ano: p.y,
+  };
+}
+
+/** "hoje às 23:00" · "ontem às 23:00" · "há 3 dias (01/12 às 03:00)" · "01/10/2026" — sempre no fuso `fuso` (EDGE-R1-73). */
+export function quandoNaLoja(iso: unknown, fuso: string, agoraMs: number): string | null {
+  const t = instanteValido(iso);
+  if (t === null) return null;
+  const d = diaNaLoja(t, fuso, agoraMs);
+  if (d.dias <= 0) return `hoje às ${d.hora}`;
+  if (d.dias === 1) return `ontem às ${d.hora}`;
+  if (d.dias < 30) return `há ${d.dias} dias (${d.data} às ${d.hora})`;
+  return `${d.data}/${d.ano}`;
+}
+
+/** "hoje às 04:00" · "ontem às 04:00" · "01/12 às 04:00" — o "desde quando", no fuso `fuso`. */
+export function desdeNaLoja(iso: unknown, fuso: string, agoraMs: number): string | null {
+  const t = instanteValido(iso);
+  if (t === null) return null;
+  const d = diaNaLoja(t, fuso, agoraMs);
+  if (d.dias <= 0) return `hoje às ${d.hora}`;
+  if (d.dias === 1) return `ontem às ${d.hora}`;
+  return `${d.data}${d.dias >= 300 ? `/${d.ano}` : ''} às ${d.hora}`;
+}
+
+/** A frase da medição velha (EDGE-R1-59): na nuvem, "sem notícia do servidor"; no próprio servidor, "sem medição nova". */
+export function textoSemNoticia(sit: Pick<SituacaoDoBackup, 'medidoEm'>, fuso: string, agoraMs: number, fonte?: unknown): string {
+  const quando = sit.medidoEm ? desdeNaLoja(sit.medidoEm, fuso, agoraMs) : null;
+  if (fonte === 'servidor_local')
+    return quando
+      ? `Sem medição nova do servidor desde ${quando} — o que aparece aqui é dessa medição. Confira se o serviço de sincronização está ligado.`
+      : 'Este servidor ainda não fez nenhuma medição. Confira se o serviço de sincronização está ligado.';
+  return quando
+    ? `Sem notícia do servidor desde ${quando} — o que aparece aqui é a última medição que ele mandou.`
+    : 'Ainda não chegou nenhuma medição deste servidor.';
+}
+
 export type CartaoDoServidor = 'saude' | 'atualizacao' | 'restaurar';
 export type Verificacao = { nome: string; cartao: CartaoDoServidor; atencao: boolean };
 
 /** As verificações do resumo do topo, a partir das três leituras (null = não lida ou não se aplica). */
-export function verificacoesDoServidor(srv: any, atu: any, rest: any): Verificacao[] {
+export function verificacoesDoServidor(srv: any, atu: any, rest: any, agoraMs: number = Date.now()): Verificacao[] {
   const v: Verificacao[] = [];
   if (srv?.instalado) {
-    const b = srv.backup ?? null;
-    const horas = Number(b?.horas);
     v.push({ nome: 'Servidor online', cartao: 'saude', atencao: !srv.online });
-    v.push({ nome: 'Backup', cartao: 'saude', atencao: !b || b.ok === false || (b?.horas != null && Number.isFinite(horas) && horas > 48) });
+    // A mesma regra do cartão (EDGE-R1-58/59): idade pela data, a cópia que sumiu e a medição velha pedem atenção.
+    v.push({ nome: 'Backup', cartao: 'saude', atencao: situacaoDoBackup(srv, agoraMs).atencao });
     v.push({ nome: 'Espaço livre', cartao: 'saude', atencao: discoBaixo(srv.discoLivreMb) });
     if (srv.precisaManutencao) v.push({ nome: 'Manutenção', cartao: 'saude', atencao: true });
   }
@@ -196,4 +294,32 @@ export function textoDoResumo(r: ResumoDoServidor | null): string {
   const atencao = lista.filter((x) => x.atencao);
   const falta = naoLidas.length ? ` · não deu para ler: ${naoLidas.join(', ')}` : '';
   return `${lista.length - atencao.length} de ${lista.length} verificações em dia${atencao.length ? ` · pede atenção: ${atencao.map((x) => x.nome).join(', ')}` : ''}${falta}`;
+}
+
+// ===== O RESUMO PELA MESMA LEITURA DOS CARTÕES (EDGE-R1-63, auditoria do Edge, rodada 1 do prompt único) =====
+// O topo lia a saúde, a atualização e a restauração UMA vez ao abrir; os cartões seguiam lendo (a restauração a cada 10 s). Com a
+// restauração falhando no intervalo seguinte (disco cheio), o cartão mostrava a falha, o topo continuava "5 de 5" e o filtro
+// "Pede atenção" ESCONDIA o cartão. Agora cada cartão manda a leitura que o pintou e o topo e o filtro saem dela.
+
+/** Uma leitura de um cartão para o resumo: o que veio, ou a falha (não lida). */
+export type LeituraDoCartao = { ok: true; valor: unknown } | { ok: false };
+export type ChaveDaLeitura = 'saude' | 'atualizacao' | 'restauracao';
+export type LeiturasDoServidor = Partial<Record<ChaveDaLeitura, LeituraDoCartao>>;
+
+const NOME_DA_LEITURA: Record<ChaveDaLeitura, string> = { saude: 'saúde do servidor', atualizacao: 'atualização', restauracao: 'restauração' };
+
+/** As leituras que o resumo espera: a saúde sempre; no servidor da loja, a atualização; e a restauração só para o presidente. */
+export function leiturasDoResumo(noEdge: boolean, presidente: boolean): ChaveDaLeitura[] {
+  return ['saude', ...(noEdge ? (['atualizacao'] as const) : []), ...(noEdge && presidente ? (['restauracao'] as const) : [])];
+}
+
+/** O resumo pela leitura ATUAL de cada cartão; null enquanto falta alguma das esperadas ("Conferindo o servidor…"). */
+export function resumoDasLeituras(l: LeiturasDoServidor, esperadas: ChaveDaLeitura[]): ResumoDoServidor | null {
+  if (esperadas.some((k) => !l[k])) return null;
+  const valor = (k: ChaveDaLeitura) => {
+    const x = esperadas.includes(k) ? l[k] : undefined;
+    return x && x.ok ? x.valor : null;
+  };
+  const naoLidas = esperadas.filter((k) => l[k]?.ok === false).map((k) => NOME_DA_LEITURA[k]);
+  return { lista: verificacoesDoServidor(valor('saude'), valor('atualizacao'), valor('restauracao')), naoLidas };
 }
