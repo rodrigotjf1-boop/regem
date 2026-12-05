@@ -78,6 +78,130 @@ describe('scripts do edge — auditoria R1 do prompt único, frente D', () => {
     }
   });
 
+  // ---- EDGE-R1-57 ----
+  describe('EDGE-R1-57: só os processos DENTRO da pasta da instalação (a irmã de mesmo prefixo fica de fora)', () => {
+    noPs51('a regra da pasta com a fronteira: instalação, irmã de mesmo prefixo, outra pasta', async () => {
+      const casos = [
+        ['C:\\regem-edge\\node\\node.exe', true],
+        ['C:\\REGEM-EDGE\\pgsql\\bin\\postgres.exe', true],
+        ['C:/regem-edge/node/node.exe', true],
+        ['C:\\regem-edge-homolog\\node\\node.exe', false], // a pasta irmã do auditor
+        ['C:\\regem-edgeX\\node.exe', false],
+        ['C:\\regem-edge\\..\\regem-edge-homolog\\node\\node.exe', false], // normalizado antes de comparar
+        ['C:\\outro\\node\\node.exe', false],
+        ['', false],
+      ] as const;
+      const lista = join(pasta(), 'lista.json');
+      writeFileSync(lista, JSON.stringify(casos.map((c) => c[0])), 'ascii');
+      const r = await rodarPs(
+        [
+          ". ([ScriptBlock]::Create((Carregar 'Caminho-DentroDaPasta')))",
+          '$casos = Get-Content -Raw -LiteralPath $ListaArq | ConvertFrom-Json',
+          '$res = @{ dentro = @($casos | ForEach-Object { Caminho-DentroDaPasta $_ $Base })',
+          "  barraNoFim = (Caminho-DentroDaPasta 'C:\\regem-edge\\node\\node.exe' 'C:\\regem-edge\\')",
+          "  raizDoDisco = (Caminho-DentroDaPasta 'C:\\regem-edge\\node\\node.exe' 'C:\\')",
+          "  nulo = (Caminho-DentroDaPasta $null $Base) }",
+          '$res | ConvertTo-Json -Compress',
+        ],
+        { Fonte: join(EDGE, 'parar-servicos.ps1'), Base: 'C:\\regem-edge', ListaArq: lista },
+      );
+      expect(r.dentro).toEqual(casos.map((c) => c[1]));
+      expect(r.barraNoFim).toBe(true);
+      expect(r.raizDoDisco).toBe(false); // a raiz do disco nunca é "a instalação"
+      expect(r.nulo).toBe(false);
+    });
+
+    it('a MESMA regra nos dois pontos da reinstalação: o instalador chama o parar-servicos com a pasta dele, sem filtro próprio', () => {
+      const parar = ler('parar-servicos.ps1');
+      expect(parar).toContain('Where-Object { Caminho-DentroDaPasta $_.ExecutablePath $Base }');
+      expect(parar).not.toMatch(/ExecutablePath\.ToLower\(\)\.StartsWith/);
+      const inst = ler('instalar-tudo.ps1');
+      expect(inst).not.toMatch(/StartsWith\(\$base/);
+      expect(inst).not.toMatch(/Get-Process postgres, node/);
+      // A Fase 0 e o -Limpar: os dois com -Base $base (antes a Fase 0 rodava com o padrão C:\regem-edge).
+      expect(inst.match(/-File \$parar -Base \$base \| Out-Null/g)?.length).toBe(2);
+    });
+  });
+
+  // ---- EDGE-R1-74 ----
+  describe('EDGE-R1-74: a reinstalação limpa só segue com o banco anterior afastado INTEIRO', () => {
+    /** Uma instalação anterior de mentira: pgdata (PG_VERSION + configuração), .env.local, a pasta legada backup e uma backup-*. */
+    function instalacaoAnterior(): { base: string; root: string } {
+      const base = pasta();
+      const root = join(base, 'backend');
+      mkdirSync(join(base, 'pgdata'), { recursive: true });
+      writeFileSync(join(base, 'pgdata', 'PG_VERSION'), '18\n');
+      writeFileSync(join(base, 'pgdata', 'postgresql.conf'), "port = 5432\nlisten_addresses = 'localhost'\n");
+      mkdirSync(join(base, 'backup'), { recursive: true });
+      writeFileSync(join(base, 'backup', 'velho.txt'), 'x');
+      mkdirSync(join(root, 'backup-20261201-0300'), { recursive: true });
+      writeFileSync(join(root, 'backup-20261201-0300', 'main.js'), 'x');
+      writeFileSync(join(root, '.env.local'), 'DATABASE_URL=enc:AAAA\nJWT_SECRET=enc:BBBB\n');
+      return { base, root };
+    }
+    const roteiro = (abrir: string | null) => [
+      ". ([ScriptBlock]::Create((Carregar 'Afastar-PastaAnterior')))",
+      ". ([ScriptBlock]::Create((Carregar 'Remover-BancoEConfiguracaoAnterior')))",
+      '$res = [ordered]@{}',
+      // O arquivo ABERTO (como o auditor: leitura, compartilhando leitura e escrita - sem "excluir").
+      abrir ? `$fs = [System.IO.File]::Open((Join-Path $Base '${abrir}'), 'Open', 'Read', 'ReadWrite')` : '$fs = $null',
+      'try { $res.restos = @(Remover-BancoEConfiguracaoAnterior $Base $Root (Join-Path $Root ".env.local")); $res.lancou = $null }',
+      'catch { $res.lancou = $_.Exception.Message }',
+      'finally { if ($fs) { $fs.Close() } }',
+      "$res.pgVersion = Test-Path (Join-Path $Base 'pgdata\\PG_VERSION')",
+      "$res.configDoPg = Test-Path (Join-Path $Base 'pgdata\\postgresql.conf')",
+      "$res.env = Test-Path (Join-Path $Root '.env.local')",
+      "$res.backupLegado = Test-Path (Join-Path $Base 'backup')",
+      "$res.backupDaVersao = Test-Path (Join-Path $Root 'backup-20261201-0300')",
+      "$res.afastadas = @(Get-ChildItem -LiteralPath $Base -Directory -Filter 'pgdata-removendo-*').Count",
+      '$res | ConvertTo-Json -Compress -Depth 4',
+    ];
+
+    noPs51('o cenário do auditor: PG_VERSION ABERTO → para, sem apagar nada (a configuração e o banco ficam inteiros)', async () => {
+      const { base, root } = instalacaoAnterior();
+      const r = await rodarPs(roteiro('pgdata\\PG_VERSION'), { Fonte: join(EDGE, 'instalar-tudo.ps1'), Base: base, Root: root });
+      expect(r.lancou).toMatch(/a reinstalacao limpa parou: nao consegui afastar o banco anterior/);
+      expect(r.lancou).toContain('Nada foi apagado');
+      expect(r.pgVersion).toBe(true);
+      expect(r.configDoPg).toBe(true); // antes: apagada (a remoção parcial levava o resto da pasta)
+      expect(r.env).toBe(true); // antes: apagado, com o banco antigo ainda no lugar
+      expect(r.backupLegado).toBe(true);
+      expect(r.backupDaVersao).toBe(true);
+      expect(r.afastadas).toBe(0);
+    });
+
+    noPs51('nada aberto: o banco sai inteiro, depois a configuração e as cópias; sem restos', async () => {
+      const { base, root } = instalacaoAnterior();
+      const r = await rodarPs(roteiro(null), { Fonte: join(EDGE, 'instalar-tudo.ps1'), Base: base, Root: root });
+      expect(r.lancou).toBeNull();
+      expect(r.restos).toEqual([]);
+      expect([r.pgVersion, r.configDoPg, r.env, r.backupLegado, r.backupDaVersao]).toEqual([false, false, false, false, false]);
+      expect(r.afastadas).toBe(0); // a pasta afastada também foi apagada
+    });
+
+    noPs51('o que não dá para apagar DEPOIS do banco afastado vira resto avisado (não para a instalação nem volta o banco)', async () => {
+      const { base, root } = instalacaoAnterior();
+      const r = await rodarPs(roteiro('backup\\velho.txt'), { Fonte: join(EDGE, 'instalar-tudo.ps1'), Base: base, Root: root });
+      expect(r.lancou).toBeNull();
+      expect(r.restos).toEqual([join(base, 'backup')]);
+      expect(r.pgVersion).toBe(false);
+      expect(r.env).toBe(false);
+      expect(r.afastadas).toBe(0);
+    });
+
+    it('no -Limpar: o banco se afasta ANTES de remover os serviços e de declarar instalação nova; nada de apagar o pgdata no lugar', () => {
+      const inst = ler('instalar-tudo.ps1');
+      const chamada = inst.indexOf('$restos = @(Remover-BancoEConfiguracaoAnterior $base $root $envAntigo)');
+      const remove = inst.indexOf('& $nssmC remove $s confirm');
+      const nova = inst.indexOf('$reinstalacao = $false  # trata como instalacao NOVA');
+      expect(chamada).toBeGreaterThan(inst.indexOf('$envHerdado = Ler-EnvLocal $envAntigo'));
+      expect(remove).toBeGreaterThan(chamada);
+      expect(nova).toBeGreaterThan(remove);
+      expect(inst).not.toMatch(/Remove-Item \$d -Recurse/);
+      expect(inst).toContain('[System.IO.Directory]::Move($Pasta, $destino)');
+    });
+  });
+
   // ---- EDGE-R1-56 ----
   describe('EDGE-R1-56: a atualização registra o serviço de impressão ausente (o stderr do NSSM não derruba o 5.1)', () => {
     /** NSSM falso: anota cada chamada; "status" sai 3 com a frase no stderr (o NSSM de verdade, serviço ausente). */

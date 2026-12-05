@@ -482,6 +482,47 @@ function Confia-AssinaturaCA {
   Diga "CA de assinatura do Regem confiada (publisher verificado nesta maquina)."
 }
 
+# EDGE-R1-74 (auditoria do edge, R1 do prompt unico): o -Limpar apagava o pgdata com Remove-Item -Recurse; com um arquivo
+# preso (PG_VERSION aberto) a remocao era PARCIAL - o script avisava "nao removi", apagava o .env.local e declarava a
+# instalacao anterior removida; o PG_VERSION que ficou fazia o passo do Postgres pular o initdb, com a senha do banco ja
+# perdida. Agora a pasta anterior e AFASTADA INTEIRA por renomeacao - tudo ou nada: o Windows recusa renomear a pasta com
+# um arquivo aberto dentro e nada sai do lugar (o mesmo "guardar ao lado" do ultimo recurso do passo do Postgres e a troca
+# do CONJUNTO da atualizacao, V19). Devolve para onde ela foi ('' se nao existia); nao conseguiu = LANCA.
+function Afastar-PastaAnterior([string]$Pasta) {
+  if (-not (Test-Path -LiteralPath $Pasta)) { return '' }
+  $destino = '{0}-removendo-{1}-{2}' -f $Pasta.TrimEnd('\'), (Get-Date -Format 'yyyyMMddHHmmss'), (Get-Random -Maximum 100000)
+  [System.IO.Directory]::Move($Pasta, $destino)
+  if (Test-Path -LiteralPath $Pasta) { throw ("a pasta {0} continua no lugar depois de afastada" -f $Pasta) }
+  return $destino
+}
+
+# O -Limpar depois de os servicos pararem: o banco anterior (pgdata) sai INTEIRO antes de qualquer outra coisa ser apagada.
+# Se nao sair, LANCA - a configuracao (.env.local), o banco e os servicos ficam como estavam e a instalacao para (o trap
+# mostra o motivo). Com o pgdata afastado: a pasta legada backup\, as backup-*, o .env.local e, por fim, a pasta afastada
+# (o que nao der para apagar so ocupa disco - nao atrapalha o banco novo). Devolve a lista desses restos.
+function Remover-BancoEConfiguracaoAnterior([string]$Base, [string]$Root, [string]$EnvAntigo) {
+  $pgAntigo = Join-Path $Base 'pgdata'
+  try { $pgAfastado = Afastar-PastaAnterior $pgAntigo }
+  catch {
+    throw ("a reinstalacao limpa parou: nao consegui afastar o banco anterior ({0}): {1} Nada foi apagado - a configuracao (.env.local), o banco e os servicos ficaram como estavam. Feche o programa que usa essa pasta (ou reinicie o computador) e rode o instalador de novo." -f $pgAntigo, $_.Exception.Message)
+  }
+  $restos = New-Object System.Collections.Generic.List[string]
+  $legado = Join-Path $Base 'backup'
+  if (Test-Path -LiteralPath $legado) {
+    try { Remove-Item -LiteralPath $legado -Recurse -Force -ErrorAction Stop } catch { $restos.Add($legado) }
+  }
+  foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch { $restos.Add($d.FullName) }
+  }
+  if ($EnvAntigo -and (Test-Path -LiteralPath $EnvAntigo)) {
+    try { Remove-Item -LiteralPath $EnvAntigo -Force -ErrorAction Stop } catch { $restos.Add($EnvAntigo) }
+  }
+  if ($pgAfastado) {
+    try { Remove-Item -LiteralPath $pgAfastado -Recurse -Force -ErrorAction Stop } catch { $restos.Add($pgAfastado) }
+  }
+  return $restos.ToArray()
+}
+
 Diga ("=== Regem Edge - instalacao automatica (modo: {0}) ===" -f $Modo)
 
 # ---- FASE 0: verificacoes do ambiente + modo reinstalacao ----
@@ -505,10 +546,12 @@ foreach ($s in $svcRegem) { if (Get-Service -Name $s -ErrorAction SilentlyContin
 $envHerdado = @{}
 if ($reinstalacao) {
   Diga "  Instalacao anterior detectada -> MODO REINSTALACAO."
-  # Para os servicos para liberar os arquivos travados (dist/main.js, node_modules, edge-web.mjs...).
+  # Para os servicos para liberar os arquivos travados (dist/main.js, node_modules, edge-web.mjs...). Com a pasta DESTA
+  # instalacao (-Base): os processos residuais saem pela regra da pasta do parar-servicos.ps1 (EDGE-R1-57) - antes o script
+  # rodava com o padrao C:\regem-edge, qualquer que fosse a pasta instalada.
   $parar = Join-Path $root 'edge\parar-servicos.ps1'
   if (Test-Path $parar) {
-    try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar | Out-Null; Diga "  Servicos parados (arquivos liberados)." }
+    try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar -Base $base | Out-Null; Diga "  Servicos parados (arquivos liberados)." }
     catch { Diga "  (aviso) nao consegui parar todos os servicos: $($_.Exception.Message)" }
   }
   # Destrava o .env.local de uma versao anterior (ACL restrita) para poder reescrever.
@@ -635,33 +678,31 @@ if ($reinstalacao) {
   if ($Limpar) {
     Diga "  -Limpar: REMOVENDO por completo a instalacao anterior (servicos, tarefas, banco)..."
     $nssmC = Join-Path $base 'nssm\nssm.exe'; if (-not (Test-Path $nssmC)) { $nssmC = 'nssm' }
+    # 1) PARA as tarefas, os servicos e os processos que rodam DENTRO desta instalacao - pelo parar-servicos.ps1, a MESMA
+    #    regra da pasta da Fase 0 (EDGE-R1-57: antes este ponto tinha um filtro proprio, "comeca com", que pegava a pasta
+    #    irma de mesmo prefixo, C:\regem-edge-homolog).
+    foreach ($t in @('RegemEdgeUpdate', 'RegemEdgeRollback')) {
+      try { & schtasks /end /tn $t 2>$null | Out-Null } catch {}
+    }
+    if (Test-Path $parar) {
+      try { & powershell -ExecutionPolicy Bypass -NoProfile -File $parar -Base $base | Out-Null }
+      catch { Diga ("  (aviso) nao consegui parar todos os servicos: {0}" -f $_.Exception.Message) }
+    }
+    Start-Sleep -Seconds 3  # deixa os servicos morrerem e liberarem o pgdata
+    # 2) O banco anterior sai INTEIRO, ou a instalacao PARA aqui sem apagar nada (EDGE-R1-74). Os servicos so sao removidos
+    #    depois: se parar, a loja fica com a instalacao anterior inteira para rodar o instalador de novo.
+    $restos = @(Remover-BancoEConfiguracaoAnterior $base $root $envAntigo)
+    # 3) Banco afastado: remove servicos e tarefas (a instalacao limpa registra os dela).
     foreach ($s in $svcRegem) {
-      try { & $nssmC stop $s 2>$null | Out-Null } catch {}
-      try { & sc.exe stop $s 2>$null | Out-Null } catch {}
       try { & $nssmC remove $s confirm 2>$null | Out-Null } catch {}
       try { & sc.exe delete $s 2>$null | Out-Null } catch {}
     }
     foreach ($t in @('RegemEdgeUpdate', 'RegemEdgeRollback')) {
-      try { & schtasks /end /tn $t 2>$null | Out-Null } catch {}
       try { & schtasks /delete /tn $t /f 2>$null | Out-Null } catch {}
     }
-    Start-Sleep -Seconds 3  # deixa os servicos morrerem e liberarem o pgdata
-    try {
-      Get-Process postgres, node -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    } catch {}
-    Start-Sleep -Seconds 2
-    foreach ($d in @((Join-Path $base 'pgdata'), (Join-Path $base 'backup'))) {
-      if (Test-Path $d) {
-        try { Remove-Item $d -Recurse -Force -ErrorAction Stop; Diga "  Removido: $d" }
-        catch { Diga ("  (aviso) nao removi {0}: {1}" -f $d, $_.Exception.Message) }
-      }
-    }
-    Get-ChildItem $root -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item $_.FullName -Recurse -Force } catch {} }
-    try { Remove-Item $envAntigo -Force -ErrorAction SilentlyContinue } catch {}
+    foreach ($r in $restos) { Diga ("  (aviso) nao apaguei {0} - fica para apagar depois (nao atrapalha o banco novo)." -f $r) }
     Diga "  Instalacao anterior REMOVIDA. Seguindo com instalacao LIMPA (banco novo)."
-    $reinstalacao = $false  # trata como instalacao NOVA (initdb do zero)
+    $reinstalacao = $false  # trata como instalacao NOVA (initdb do zero): o pgdata anterior ja nao esta no lugar
   }
 }
 
