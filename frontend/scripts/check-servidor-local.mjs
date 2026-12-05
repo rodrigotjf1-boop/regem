@@ -54,6 +54,70 @@ try {
     assert.equal(v.find((x) => x.nome === 'Espaço livre').atencao, false);
   });
 
+  // ===== A cópia e a saúde — auditoria do edge, R1 do prompt único (04/12/2026), frente E =====
+  await caso('EDGE-R1-59: backup em 1º/12, batida 1 h depois, aberto em 4/12 sem batida nova — 72 h e "pede atenção" (era "em dia")', () => {
+    const agora = Date.parse('2026-12-04T06:00:00.000Z');
+    const srv = {
+      instalado: true, online: false, fonte: 'nuvem', fuso: 'America/Sao_Paulo',
+      backup: { ok: true, em: '2026-12-01T06:00:00.000Z', horas: 1, mb: 2, problema: null },
+      medicao: { em: '2026-12-01T07:00:00.000Z', desatualizada: true }, discoLivreMb: 40960,
+    };
+    assert.equal(S.verificacoesDoServidor(srv, null, null, agora).find((x) => x.nome === 'Backup').atencao, true);
+    const sit = S.situacaoDoBackup(srv, agora);
+    assert.equal(sit.horas, 72);
+    assert.equal(sit.motivo, 'velha');
+    assert.equal(sit.semNoticia, true);
+    // A decisão do dono (a recomendada): a última cópia com a data e "sem notícia do servidor desde …".
+    assert.equal(S.textoSemNoticia(sit, 'America/Sao_Paulo', agora, 'nuvem'),
+      'Sem notícia do servidor desde 01/12 às 04:00 — o que aparece aqui é a última medição que ele mandou.');
+    assert.equal(S.quandoNaLoja(sit.em, 'America/Sao_Paulo', agora), 'há 3 dias (01/12 às 03:00)');
+    // A mesma medição recente: em dia (2 h, medição de 1 min atrás).
+    const emDia = { ...srv, online: true, backup: { ...srv.backup, em: '2026-12-04T04:00:00.000Z' }, medicao: { em: '2026-12-04T05:59:00.000Z', desatualizada: false } };
+    assert.equal(S.verificacoesDoServidor(emDia, null, null, agora).find((x) => x.nome === 'Backup').atencao, false);
+    // A medição que chegou "em dia" envelhece com o painel aberto (a conta é com a hora da leitura).
+    assert.equal(S.situacaoDoBackup(emDia, agora + 11 * 60_000).semNoticia, true);
+  });
+
+  await caso('EDGE-R1-58: a cópia que sumiu ou ficou vazia pede atenção, com a última cópia confirmada (ou nenhuma)', () => {
+    const agora = Date.parse('2026-12-04T06:00:00.000Z');
+    const medicao = { em: '2026-12-04T05:59:00.000Z', desatualizada: false };
+    const sumiu = S.situacaoDoBackup({ instalado: true, backup: { ok: false, em: '2026-12-01T06:00:00.000Z', horas: 72, mb: 3, problema: 'ausente' }, medicao }, agora);
+    assert.equal(sumiu.motivo, 'ausente');
+    assert.equal(sumiu.em, '2026-12-01T06:00:00.000Z');
+    assert.equal(sumiu.atencao, true);
+    const vazia = S.situacaoDoBackup({ instalado: true, backup: { ok: false, em: null, horas: null, mb: null, problema: 'vazio' }, medicao }, agora);
+    assert.deepEqual([vazia.motivo, vazia.em, vazia.horas], ['vazio', null, null]);
+    assert.equal(S.situacaoDoBackup({ instalado: true, backup: null, medicao }, agora).motivo, 'nunca');
+  });
+
+  await caso('EDGE-R1-73: backup 4/12 02:00 UTC, referência 04:00 UTC — "ontem às 23:00" no fuso da loja, seja qual for o do navegador', () => {
+    const agora = Date.parse('2026-12-04T04:00:00.000Z');
+    assert.equal(S.quandoNaLoja('2026-12-04T02:00:00.000Z', 'America/Sao_Paulo', agora), 'ontem às 23:00');
+    assert.equal(S.quandoNaLoja('2026-12-04T02:00:00.000Z', 'America/Manaus', agora), 'ontem às 22:00');
+    assert.equal(S.quandoNaLoja('2026-12-04T03:30:00.000Z', 'America/Sao_Paulo', agora), 'hoje às 00:30');
+    assert.equal(S.quandoNaLoja('2026-10-01T15:00:00.000Z', 'America/Sao_Paulo', agora), '01/10/2026');
+    assert.equal(S.quandoNaLoja(null, 'America/Sao_Paulo', agora), null);
+    // A tela usa a regra com o fuso que o servidor manda (nada de toLocaleTimeString no fuso do navegador).
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    const cartao = pagina.slice(pagina.indexOf('function SaudeServidor()'), pagina.indexOf('function SuporteServidor()'));
+    assert.match(cartao, /const fuso = fusoDaTela\(srv\.fuso\);/);
+    assert.match(cartao, /quandoNaLoja\(sit\.em, fuso, lidoEm\)/);
+    assert.doesNotMatch(pagina, /function quandoBackup/);
+    assert.doesNotMatch(cartao, /toLocale(Time|Date)?String\(/);
+  });
+
+  await caso('EDGE-R1-60: o cartão da saúde lê pela fonte do ambiente (no servidor da loja, a API local)', () => {
+    const api = fonte('lib', 'api.ts');
+    assert.match(api, /saudeDoServidor: \(\) => req\(ehEdge\(\) \? '\/edge\/saude' : '\/minha-loja\/servidor'\)/);
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    const cartao = pagina.slice(pagina.indexOf('function SaudeServidor()'), pagina.indexOf('function SuporteServidor()'));
+    assert.match(cartao, /setSrv\(await api\.saudeDoServidor\(\)\)/);
+    assert.doesNotMatch(cartao, /api\.meuServidor\(\)/);
+    // No próprio servidor, a medição velha fala de "medição", não de "notícia do servidor" (é ele quem responde).
+    const sit = { medidoEm: '2026-12-01T07:00:00.000Z' };
+    assert.match(S.textoSemNoticia(sit, 'America/Sao_Paulo', Date.parse('2026-12-04T06:00:00.000Z'), 'servidor_local'), /^Sem medição nova do servidor desde 01\/12 às 04:00 /);
+  });
+
   await caso('EDGE-R2-10: o resultado da instalação anterior não encerra a nova', () => {
     const pedidoEm = '2026-11-29T13:00:00.000Z';
     // A tentativa vista andando (o desfecho dela vale) e a recém-pedida (ainda não vista).

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { EdgeService } from './edge.service';
 import { EdgeController } from './edge.controller';
+import { SaudeLocalController } from './saude-local.controller';
 import { RedeLocalService } from './rede-local.service';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
 import { EquipamentoModule } from '../equipamento/equipamento.module';
@@ -10,7 +11,7 @@ import { EquipamentoModule } from '../equipamento/equipamento.module';
 // + o endereço do servidor na rede e a presença dos PCs (conexão PC ↔ servidor).
 @Module({
   imports: [EquipamentoModule],
-  controllers: [EdgeController],
+  controllers: [EdgeController, SaudeLocalController], // SaudeLocalController: a saúde do servidor pela API local (EDGE-R1-60)
   providers: [EdgeService, SyncTokenGuard, RedeLocalService],
   exports: [EdgeService],
 })
