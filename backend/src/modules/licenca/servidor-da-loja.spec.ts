@@ -12,6 +12,7 @@ import { of } from 'rxjs';
 import { LicencaController } from './licenca.controller';
 import { LicenseInterceptor } from './license.interceptor';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
+import { DistribuicaoService } from '../distribuicao/distribuicao.service';
 import { gerarSegredoBase32, verificarTotp } from '../distribuicao/totp';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -69,6 +70,8 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
     await pool.query(`create schema ${SCHEMA}`);
     await pool.query(semFkParaEmpresa(readFileSync(join(MIG, '082_licenca_revenda.sql'), 'utf8')));
     await pool.query(semFkParaEmpresa(readFileSync(join(MIG, '220_edge_reautorizacao_instalacao.sql'), 'utf8')));
+    // A auditoria do console (só da nuvem, mig 123): a trava e o "liberar máquina" gravam nela junto do efeito.
+    await pool.query(readFileSync(join(MIG, '123_distribuicao_auth.sql'), 'utf8'));
     const [fk] = await q(
       `select count(*)::int n from pg_constraint c join pg_namespace s on s.oid = c.connamespace
         where s.nspname = $1 and c.contype = 'f' and c.confrelid = 'public.empresa'::regclass`,
@@ -564,6 +567,8 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
   // "online", a loja) vem da máquina dele. Cada teste reprova no código de antes (lido de "a ativação mais recente" ou gravado
   // só numa ativação). As chamadas com a assinatura nova vão por `as any`: a prova no código antigo roda o mesmo arquivo.
   describe('várias ativações por empresa: app autenticador, tela, frota e console (lateral da frente C)', () => {
+    const DIST: any = new DistribuicaoService(db, {} as any, { registrar: async () => {} } as any);
+    const autor = { id: randomUUID(), nome: 'Tecnico de teste', perfil: 'tecnico' };
     const lic: any = svc;
     const ativacoes = (t: string) =>
       q(
@@ -627,6 +632,64 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       const vazia = (await q(`insert into empresa (nome) values ('Teste sem servidor') returning id`))[0].id as string;
       empresas.push(vazia);
       await expect(lic.minhaReauthTotpIniciar(vazia)).rejects.toThrow(/ainda não tem servidor local instalado/);
+    });
+
+    it('a trava pela frota e pelo console: o mesmo efeito em todas as ativações; o app autenticador só com o segredo em todas', async () => {
+      const p = await duasLojas();
+      await q(`update ativacao set reauth_ativo = false, reauth_metodo = 'email' where tenant_id = $1`, [p.t]);
+      // Pela frota (a linha da loja A): antes ligava só a de A.
+      expect(await lic.reauthConfig(p.aA, { ativo: true, metodo: 'email' })).toEqual({ ok: true, reauthAtivo: true, reauthMetodo: 'email' });
+      expect((await ativacoes(p.t)).map((a: any) => a.reauth_ativo)).toEqual([true, true]);
+      // Pelo console: desliga todas.
+      expect(await DIST.trava(p.t, { ativo: false, metodo: 'email' }, autor)).toMatchObject({ reauthAtivo: false, reauthMetodo: 'email' });
+      expect((await ativacoes(p.t)).map((a: any) => a.reauth_ativo)).toEqual([false, false]);
+
+      // O app autenticador como método: nenhum dos dois caminhos aceita sem o segredo em TODAS (antes o console aceitava sem
+      // segredo nenhum, e a frota olhava só a ativação do id).
+      await q(`update ativacao set reauth_totp_secret = $2 where id = $1`, [p.aA, gerarSegredoBase32()]);
+      await expect(DIST.trava(p.t, { ativo: true, metodo: 'totp' }, autor)).rejects.toThrow(/app autenticador/);
+      await expect(lic.reauthConfig(p.aA, { ativo: true, metodo: 'totp' })).rejects.toThrow(/app autenticador/);
+      expect((await ativacoes(p.t)).map((a: any) => [a.reauth_ativo, a.reauth_metodo])).toEqual([
+        [false, 'email'],
+        [false, 'email'],
+      ]);
+
+      // O corpo sem "ativo" não mexe na trava (V15) — antes, o console a DESLIGAVA em todas.
+      await q(`update ativacao set reauth_ativo = true where tenant_id = $1`, [p.t]);
+      await expect(DIST.trava(p.t, {}, autor)).rejects.toThrow(/"ativo"/);
+      await expect(lic.reauthConfig(p.aB, {})).rejects.toThrow(/"ativo"/);
+      expect((await ativacoes(p.t)).map((a: any) => a.reauth_ativo)).toEqual([true, true]);
+
+      // A auditoria do console: só a mudança feita, com as ativações tocadas.
+      const aud = await q(`select acao, detalhe from distribuicao_auditoria where alvo = $1 order by criado_em`, [p.t]);
+      expect(aud).toEqual([{ acao: 'trava_instalacao_desligou', detalhe: { metodo: 'email', ativacoes: 2 } }]);
+    });
+
+    it('liberar máquina: só a pedida; sem o pedido, a única vinculada — com duas, 409 e nada muda', async () => {
+      const p = await duasLojas();
+      const maquinas = async (t: string) => (await ativacoes(t)).map((a: any) => a.device_fingerprint);
+      // Antes: soltava as duas (e o anti-clone das duas lojas).
+      await expect(DIST.liberarMaquina(p.t, autor, {})).rejects.toThrow(/2 máquinas \(Loja A, Loja B\)/);
+      expect(await maquinas(p.t)).toEqual(['fp-maquina-a', 'fp-maquina-b']);
+
+      expect(await DIST.liberarMaquina(p.t, autor, { ativacaoId: p.aB })).toEqual({ ok: true, ativacaoId: p.aB });
+      expect(await maquinas(p.t)).toEqual(['fp-maquina-a', null]);
+      // Agora uma só vinculada: sem o pedido, solta ela (o caso de sempre, a empresa com um servidor).
+      expect(await DIST.liberarMaquina(p.t, autor, {})).toEqual({ ok: true, ativacaoId: p.aA });
+      expect(await maquinas(p.t)).toEqual([null, null]);
+
+      // A ativação de OUTRA empresa não se solta por esta; id que não é UUID e campo de fora: recusa antes de gravar.
+      const outra = await duasLojas();
+      await expect(DIST.liberarMaquina(p.t, autor, { ativacaoId: outra.aA })).rejects.toThrow(/não é desta empresa/);
+      await expect(DIST.liberarMaquina(p.t, autor, { ativacaoId: 'x' })).rejects.toThrow(/ativacaoId/);
+      await expect(DIST.liberarMaquina(p.t, autor, { tenantId: outra.t })).rejects.toThrow(/Campo não aceito: tenantId/);
+      expect(await maquinas(outra.t)).toEqual(['fp-maquina-a', 'fp-maquina-b']);
+
+      const aud = await q(`select acao, detalhe from distribuicao_auditoria where alvo = $1 order by criado_em`, [p.t]);
+      expect(aud).toEqual([
+        { acao: 'equipamento_liberado', detalhe: { ativacaoId: p.aB } },
+        { acao: 'equipamento_liberado', detalhe: { ativacaoId: p.aA } },
+      ]);
     });
   });
 });

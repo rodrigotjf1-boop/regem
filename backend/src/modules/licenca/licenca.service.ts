@@ -39,6 +39,7 @@ import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/t
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
+import { gravarTravaDaEmpresa } from './ativacoes-da-empresa';
 import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -148,24 +149,17 @@ export class LicencaService {
   // ===== F3b — controle da trava de instalação (console de distribuição) =====
   // Liga/desliga a trava (reauth_ativo) e escolhe o 2º fator (e-mail/TOTP). TOTP só é
   // aceito como método se já houver segredo enrolado — senão a loja se trancaria fora.
-  async reauthConfig(ativacaoId: string, dto: { ativo?: boolean; metodo?: string }) {
-    const metodo = dto.metodo === 'totp' ? 'totp' : 'email';
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (metodo === 'totp' && !a.totp) {
-      throw new BadRequestException('Configure o app autenticador (QR) antes de escolher esse método.');
-    }
-    const [row] = await this.db
-      .update(ativacao)
-      .set({ reauthAtivo: !!dto.ativo, reauthMetodo: metodo, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId))
-      .returning({ reauthAtivo: ativacao.reauthAtivo, reauthMetodo: ativacao.reauthMetodo });
-    this.logger.warn(`Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — ativação ${ativacaoId}.`);
-    return { ok: true, ...row };
+  // A trava é da EMPRESA (lateral da frente C, 2ª parte): pela frota (`ativacao/:id/reauth`) vale o MESMO que pelo console
+  // (`distribuicao/licencas/:tenantId/trava`) — todas as ativações da empresa da ativação pedida (`gravarTravaDaEmpresa`).
+  // Antes gravava só a ativação do id: com um servidor por loja, cada caminho deixava as lojas com travas diferentes.
+  async reauthConfig(ativacaoId: string, dto: { ativo?: unknown; metodo?: unknown }) {
+    const tenantId = await this.empresaDaAtivacao(ativacaoId);
+    const row = await gravarTravaDaEmpresa(this.db, tenantId, dto ?? {});
+    this.logger.warn(
+      `Trava de instalação ${row.reauthAtivo ? 'LIGADA' : 'desligada'} (método ${row.reauthMetodo}) — empresa ${tenantId}, ` +
+        `${row.ativacoes} ativação(ões), pedida pela ativação ${ativacaoId}.`,
+    );
+    return { ok: true, reauthAtivo: row.reauthAtivo, reauthMetodo: row.reauthMetodo };
   }
 
   // A empresa da ativação do id (as rotas da frota recebem o id de uma linha; o efeito é da empresa).
