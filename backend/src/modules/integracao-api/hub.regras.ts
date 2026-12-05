@@ -12,7 +12,7 @@ import {
 // inteiro (400), e o pacote joga o lote fora: por isso o que não cabe sai (campo opcional) ou é cortado, nunca vai torto.
 
 /**
- * O hub, lido do ambiente (a distribuição configura no EasyPanel; nada disso é da loja). Nomes iguais aos do RegemCast:
+ * O hub, lido do ambiente (a distribuição configura no Dokploy; nada disso é da loja). Nomes iguais aos do RegemCast:
  * - `HUB_LIGADO=true` liga o registro, os erros, a batida e a lista de parada;
  * - `HUB_URL` (o hub) e `HUB_RECURSO` (o identificador do recurso do hub no DMS ID, o destino do token);
  * - `DMS_ID_EMISSOR` (o mesmo da via do DMS ID) e o aplicativo do REGEM no DMS ID: `HUB_APLICATIVO` (client_id) e

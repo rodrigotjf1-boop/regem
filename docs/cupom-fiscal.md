@@ -644,7 +644,7 @@ por inutilização — nunca reusado.
 | **A2** | **Séries de produção ainda não escolhidas** | Série usada em homologação **não vai** para produção (ERR-085): os números de teste viram buraco na sequência de produção, que a lei manda inutilizar. Hoje: 50 (loja) e 51 (nuvem) em homologação. As de produção precisam ser **livres no estabelecimento** — o totem da Eclética usa a **série 5**, e um "5" sugere que 1–4 estejam em outros caixas. Nunca **890-989** (reservadas no RN) nem **0** |
 | **A3** | **Certificado A1 vence em 18/11/2026** | Certificado vencido = nenhuma nota sai, nem em contingência (a contingência assina com ele). Renovar com folga |
 | **A4** | **Conferir a primeira nota de produção no portal da SEFAZ, pelo QR** | É o único teste que prova, de fora, que a nota existe para o Fisco com os dados certos |
-| **A5** | **`RESP_TEC_*` no EasyPanel** — conferir se está preenchido | Sem o grupo `infRespTec` a UF pode rejeitar com **972**. Em homologação passou; produção é outra política |
+| **A5** | **`RESP_TEC_*` no Dokploy (`regem-api`)** — conferir se está preenchido | Sem o grupo `infRespTec` a UF pode rejeitar com **972**. Em homologação passou; produção é outra política |
 
 > **CSC de produção NÃO é bloqueio no RJ.** Com o **QR v3** — que a própria SEFAZ-RJ recomenda e
 > que nós usamos — o CSC **não entra no QR Code**; a autenticidade vem da assinatura. Os dois

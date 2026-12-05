@@ -698,6 +698,30 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - **.f83 (05/12/2026, a 26ª rodada; sem migration; as instruções não mudam):** na avaliação, a rodada grava o histórico de vendas
   da loja (seis comandas fechadas nos últimos 12 dias, sem cliente) — a busca traz os mais pedidos e a A10 segue o caminho da loja
   real (`cadastrarHistoricoDeVendasDaAvaliacao`).
+- **27ª rodada (05/12/2026, na .f83): 57 de 57 — resolveu 57, equipe certa 57, nota 9,44.** A A10 foi de 6 para 10 (a .f83
+  funcionou). A mais baixa: B15 (6).
+  - **B15:** num pedido de retirada gravado "Cartão", a cliente repetiu "pago no cartão" e ouviu "Quer que eu deixe o pagamento como
+    cartão na maquininha?", recebeu a conferência "Cartão → Cartão (maquininha) / O entregador leva a maquininha." e, no "Pode
+    alterar", de novo "Pedido em produção / Recebemos seu pedido #5…" (o mesmo aviso repetido da C10 da 25ª) — ERR-1460.
+  - Ficam: F5 e o acolhimento (a juíza pede uma frase de empatia).
+- **.f84 (05/12/2026, a 27ª rodada; sem migration):** a forma gravada crua ("Cartão", o "na entrega" com a nota) e a forma nova com
+  o meio são o MESMO pagamento — o atendente diz que já está assim, sem conferência (`mesmoSentido`; o painel segue pelo `igual`); na
+  retirada nenhum texto fala do entregador; a alteração do pedido não reenvia o aviso de status (só a troca de tipo com o pedido
+  pronto); a instrução: quem só repete a forma que o pedido já tem não recebe a oferta de mudar. **E a hora na voz (ERR-1461,
+  teste do dono no WhatsApp real):** ele perguntou por áudio se a entrega ia até 00h30; o texto das três respostas dizia "00:30", mas
+  a voz disse "meia-noite" (o motor de voz lia a hora crua do jeito dele). A hora vai à voz por extenso, pelo código
+  (`common/hora-falada.ts`): "até a meia-noite e meia", "às sete da noite", "ao meio-dia" — na voz do atendente e na do Mister.
+- **Decisões do dono (05/12/2026, depois da 28ª rodada — 9,40, só estilo; ciclo encerrado):** (1) o recibo "✅ Pedido registrado",
+  que repete a conferência, **fica como está**; (2) **"tanto em aceite automático e manual só deve sair um aviso"** (ERR-1463,
+  LIC-809). Era assim na loja da API oficial: no aceite manual, duas mensagens com ~1 s entre elas ("em produção" e "🔑 Guarde o
+  código…"); no pedido do atendente aceito na hora, três (o código, o "em produção" e o resumo). Agora:
+  - na API oficial o código de entrega vai DENTRO do "em produção" e do "agendado", e nada sai à parte. A loja do n8n (Evolution)
+    segue com o fluxo de fora; nos últimos 30 dias, nenhuma loja da Evolution mandou esses avisos;
+  - o pedido que o atendente registra e a loja aceita na hora: o resumo do registro é o aviso e leva o código no fim
+    (`codigoDoResumo`). O aceite só grava a notificação do cardápio online (`avisoNoResumo` → `soNoCardapio`), e a linha do tempo
+    do pedido registra "pedido em produção — no resumo do pedido, pelo atendente";
+  - não aceito na hora (a loja aceita depois, ou o Pix ainda vai cair): o resumo diz "Recebemos seu pedido!", sem o código, e o
+    aceite manda UMA mensagem (o "em produção" com o código).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

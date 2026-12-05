@@ -241,7 +241,9 @@ describe('a resposta em áudio (M5c)', () => {
       'Link para encaminhar (só leitura, vale até 26/11): https://app.dmsregem.com/m/r/abc',
       'O pico foi às 21h.',
     ].join('\n');
-    expect(principalParaFalar(resposta)).toBe('Ontem a loja vendeu R$ 4.130, 53% a mais que a quarta passada.\nO pico foi às 21h.');
+    // ERR-1461: a hora vai à voz por extenso (o motor lia "00:30" como "meia-noite").
+    expect(principalParaFalar(resposta)).toBe('Ontem a loja vendeu R$ 4.130, 53% a mais que a quarta passada.\nO pico foi às nove da noite.');
+    expect(principalParaFalar('A loja abre às 19:00 e fecha às 00:30.')).toBe('A loja abre às sete da noite e fecha à meia-noite e meia.');
     expect(principalParaFalar('📷 _Vi:_ uma tela')).toBe('');
     expect(principalParaFalar(null)).toBe('');
   });

@@ -49,7 +49,7 @@ digitar/colar) e **Confirma** (o que prova que deu certo). A lógica está em `A
 - **Confirma:** cole a URL numa **aba anônima** do navegador — o download começa **sem pedir login**.
 
 ### Passo A5 — Anunciar a versão às lojas (variáveis na nuvem)
-- **Onde:** **EasyPanel** → projeto Regem → serviço **`regem-api`** → aba **Environment**.
+- **Onde:** **Dokploy** → projeto `regem` → serviço **`regem-api`** → aba **Environment**. (Se houver release publicado pelo console de distribuição, o `edge_release` vence estas variáveis.)
 - **Como:** crie/edite as variáveis abaixo e depois clique **Deploy**.
 - **Valor:**
   ```

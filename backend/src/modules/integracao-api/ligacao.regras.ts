@@ -189,7 +189,7 @@ export const RECUSA_PROPRIA_DO_ESCOPO: Readonly<Partial<Record<string, { codigo:
 // ───────────────────────────── a configuração (ambiente da distribuição) ─────────────────────────────
 
 /**
- * A via do DMS ID, lida do ambiente (a distribuição configura no EasyPanel; nada disso é da loja):
+ * A via do DMS ID, lida do ambiente (a distribuição configura no Dokploy; nada disso é da loja):
  * - `DMS_ID_LIGADO=true` liga a via (sem isso, tudo segue só com o `rgm_it_`);
  * - `DMS_ID_EMISSOR`: o `iss` dos tokens, o endereço do DMS ID com `/oidc` (as chaves públicas saem de `<emissor>/jwks`);
  * - `DMS_ID_RECURSO`: o identificador do recurso do Regem no DMS ID (o `aud` dos tokens), terminado em

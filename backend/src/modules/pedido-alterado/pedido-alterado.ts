@@ -268,6 +268,18 @@ function partesNaPortaDe(atual: any): { rotulo: string; forma: string; meio: Mei
   });
 }
 
+/** As formas gravadas CRUAS, sem o meio (o rótulo do pedido manual, o "pagar na entrega"), pela chave sem acento. */
+const FORMA_CRUA_DA_PORTA = new Set(['cartao', 'cartao (maquininha)', 'cartao na entrega', 'cartao na retirada', 'maquininha', 'dinheiro', 'entrega', 'na entrega']);
+
+/** O meio da parte gravada: o gravado; sem ele, pelo nome ("Cartão" = maquininha; "Dinheiro", ou o "pagar na entrega" com a nota). */
+function meioDaParteGravada(a: { forma: string; meio: MeioNaPorta | null; rotulo: string }): MeioNaPorta | null {
+  if (a.meio) return a.meio;
+  const t = chaveDoItem(`${a.forma} ${a.rotulo}`);
+  if (/cart|maquin|debito|credito/.test(t)) return 'cartao';
+  if (/dinheiro/.test(t)) return 'dinheiro';
+  return null;
+}
+
 export type PagamentoNaPorta = {
   pagamentos: any[];
   trocoPara: string | null;
@@ -288,7 +300,7 @@ export function pagamentoNaPorta(
   pedidas: ParcelaPedida[],
   devidoCent: number,
   o: { pixCent?: number | null } = {},
-): { ok: true; igual: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
+): { ok: true; igual: boolean; mesmoSentido: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
   // FIN-R14-01: quitado pelo SALDO reconciliado (o mesmo do recebimento — V74, V115): a encomenda antiga com o sinal numa
   // parcela só não é "já pago" — o resto continua em aberto. O pedido com o sinal que cobre o total segue recusado.
   if (quitadoNaPorta(atual, devidoCent)) {
@@ -359,9 +371,27 @@ export function pagamentoNaPorta(
         centavos(a.valor) === centavos(novas[i].valor) &&
         (a.troco ?? null) === (novas[i].troco ?? null),
     );
+  // A 27ª rodada da avaliação do atendente (ERR-1460): o pedido gravado com a forma CRUA ("Cartão", o pedido manual do painel
+  // com "cartao", o "pagar na entrega" com a nota) e a forma nova na porta com o meio ("Cartão (maquininha)") são o MESMO
+  // pagamento — o atendente mandava "Cartão → Cartão (maquininha)" para o cliente confirmar. Só o atendente usa (diz "já está
+  // assim"); o painel segue pelo `igual` e pode gravar o meio.
+  const mesmoSentido =
+    igual ||
+    (!pixCent &&
+      antes.length === novas.length &&
+      antes.every(
+        (a, i) =>
+          novas[i].forma === 'entrega' &&
+          novas[i].meio != null &&
+          FORMA_CRUA_DA_PORTA.has(chaveDoItem(a.forma)) &&
+          meioDaParteGravada(a) === novas[i].meio &&
+          centavos(a.valor) === centavos(novas[i].valor) &&
+          (a.troco ?? null) === (novas[i].troco ?? null),
+      ));
   return {
     ok: true,
     igual,
+    mesmoSentido,
     valores: {
       pagamentos: [...prepagas, ...doPix, ...novas],
       trocoPara: trocoDaParte != null ? trocoDaParte.toFixed(2) : null,
@@ -398,6 +428,15 @@ export const observacaoDepois = (antes: unknown, nova: string) =>
   [String(antes ?? '').trim(), nova].filter(Boolean).join(' · ');
 
 export const mudancaVazia = (): Mudanca => ({ itens: [], endereco: null, taxa: null, troco: null, tipo: null });
+
+/**
+ * O aviso de STATUS ao cliente depois de uma alteração (ERR-1460): só quando a troca de tipo muda o aviso do status em que o
+ * pedido está (o pronto: o da entrega não avisa; o da retirada é o "pronto para retirar"). Nos outros casos o status não mudou —
+ * o aviso repetia "Recebemos seu pedido e ele já está em produção" junto do "Pronto!" da mudança (a 27ª rodada da avaliação do
+ * atendente, B15; a C10 da 25ª), no WhatsApp e no cardápio online.
+ */
+export const avisaOStatusDepoisDaAlteracao = (m: Pick<Mudanca, 'tipo'> | null | undefined, status: unknown): boolean =>
+  !!m?.tipo && String(status ?? '') === 'pronto';
 
 /** A cozinha recebe aviso (via, KDS, som) só quando os ITENS mudam — endereço e troco não mudam nada para ela. */
 export const mudaACozinha = (m: Mudanca) => m.itens.length > 0;

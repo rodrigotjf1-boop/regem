@@ -1646,6 +1646,35 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r).toMatchObject({ ok: false, motivo: 'igual' });
     });
 
+    // ERR-1460 (a B15 da 27ª rodada da avaliação): "Cartão → Cartão (maquininha) / O entregador leva a maquininha." num pedido de
+    // retirada e, depois do "Pode alterar", o "Pedido em produção / Recebemos seu pedido" de novo.
+    it('ERR-1460: a retirada gravada "Cartão" e "cartão" de novo = já está assim; dinheiro → cartão na retirada sem entregador e sem o aviso de status repetido', async () => {
+      const l = await loja();
+      const cru = await pedidoAceito(l, { tipo: 'retirada', forma: 'Cartão', troco: null, pagamentos: [{ rotulo: 'Cartão', valor: 39, prepago: false, troco: null }] });
+      const c = await l.ctx();
+      const antes = enviados.length;
+      expect(await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' })).toMatchObject({ ok: false, motivo: 'igual' });
+      expect(enviados.length).toBe(antes); // nenhuma conferência ao cliente
+      expect(await alteracoes(cru.id)).toHaveLength(0);
+
+      const l2 = await loja();
+      const p = await pedidoAceito(l2, { tipo: 'retirada', troco: 50 });
+      const aviso = jest.spyOn(delivery as any, 'dispararWebhook');
+      try {
+        const c2 = await l2.ctx();
+        await roboComTrava.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'cartão' });
+        expect(ultimo().texto).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+        expect(ultimo().texto).not.toContain('entregador');
+        expect(await roboComTrava.mexerNosItens(c2, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true, feito: 'forma de pagamento mudada no pedido' });
+        expect(ultimo().texto).toBe('✅ Pronto! O pagamento do pedido nº 57 agora é Cartão (maquininha).');
+        expect((await alteracoes(p.id))[0]).toMatchObject({ situacao: 'aplicada', mudanca: { pagamento: { para: 'Cartão (maquininha)' } } });
+        // a alteração não reenvia o aviso de status ao cliente (o status não mudou)
+        expect(aviso).not.toHaveBeenCalled();
+      } finally {
+        aviso.mockRestore();
+      }
+    });
+
     it('duas formas: cartão R$ 25 + o resto em dinheiro — pergunta o troco da parte em dinheiro, a nota pequena pergunta de novo', async () => {
       const l = await loja();
       const p = await pedidoAceito(l);
