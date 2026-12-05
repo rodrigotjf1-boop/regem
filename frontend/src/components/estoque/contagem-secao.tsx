@@ -107,6 +107,9 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
   const podeExcluir = gestao && podePerm('estoque', 'excluir');
   const podeContar = podePerm('estoque', 'editar');
 
+  // "Todas as lojas" numa empresa de várias lojas (EST-R1-65): o servidor marca cada produto com `minimoPorLoja` nesse caso (a
+  // mesma régua do Movimentar da aba Produtos). A lista nova é de UMA loja — a gaveta pede a loja do topo antes de criar.
+  const todasAsLojas = itens.some((i) => i?.minimoPorLoja === true);
   const nomeResp = (l: any) => l.delegadoNome ?? 'Sem responsável';
   const b = semAcento(busca);
   const base = listas.filter(
@@ -168,7 +171,7 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
       )}
 
       {form && (
-        <ListaForm key={form.lista?.id ?? 'nova'} lista={form.lista} itens={itens} colabs={colabs}
+        <ListaForm key={form.lista?.id ?? 'nova'} lista={form.lista} itens={itens} colabs={colabs} todasAsLojas={todasAsLojas}
           aoFechar={() => setForm(null)} aoSalvar={() => { setForm(null); carregar(); }} />
       )}
       {contando && (
@@ -197,7 +200,9 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
 }
 
 // ── criar / editar a lista (gaveta) ─────────────────────────────────────────────────────────
-function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; itens: any[]; colabs: any[]; aoFechar: () => void; aoSalvar: () => void }) {
+function ListaForm({ lista, itens, colabs, todasAsLojas = false, aoFechar, aoSalvar }: {
+  lista?: any; itens: any[]; colabs: any[]; todasAsLojas?: boolean; aoFechar: () => void; aoSalvar: () => void;
+}) {
   const formId = useId();
   const [nome, setNome] = useState<string>(lista?.nome ?? '');
   const [recorrencia, setRecorrencia] = useState<string>(lista?.recorrencia ?? 'semanal');
@@ -213,7 +218,6 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const itemIds = Object.keys(escolha).filter((id) => itens.some((i) => i.id === id));
-  const falta = nome.trim().length < 2 || itemIds.length === 0;
 
   // A intenção desta gaveta (EST-R3-10): o reenvio depois de a resposta se perder leva a MESMA chave e o servidor devolve a lista
   // já criada, em vez de criar outra com o mesmo nome. A gaveta fecha ao salvar — a próxima lista abre com outra chave.
@@ -224,6 +228,10 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
   // A lista que esta gaveta edita: a aberta para editar ou, depois do 409 da mesma chave com outro conteúdo (EST-R3-10, rodada 4),
   // a que o servidor JÁ criou — a gaveta mostra o que ficou gravado e o próximo "Salvar" muda essa lista.
   const [idDaLista, setIdDaLista] = useState<string | null>(lista?.id ?? null);
+  // A lista NOVA em "Todas as lojas" numa empresa de várias lojas (EST-R1-65): o servidor recusa ("Escolha a loja…") — a gaveta já
+  // diz antes e não deixa criar. Editar uma lista que existe segue (a loja dela não muda).
+  const pedeLoja = todasAsLojas && !idDaLista;
+  const falta = nome.trim().length < 2 || itemIds.length === 0 || pedeLoja;
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (falta || salvando) return;
@@ -283,6 +291,11 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
       }
     >
       <form id={formId} onSubmit={salvar} className="space-y-4">
+        {pedeLoja && (
+          <p role="alert" className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2 text-sm">
+            Você está vendo todas as lojas. Escolha a loja no topo da tela para criar a lista de contagem — cada loja tem o próprio estoque.
+          </p>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="cont-nome">Nome da contagem</Label>
           <Input id="cont-nome" data-foco-inicial value={nome} onChange={(e) => setNome(e.target.value)} required minLength={2} placeholder="Ex.: Contagem geral de segunda" autoComplete="off" />
