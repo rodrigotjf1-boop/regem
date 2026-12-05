@@ -20,6 +20,35 @@ export const TIPOS = [
   { value: 'estacao_impressao', label: 'Estação de impressão (PC com impressora)' },
   { value: 'servidor_local', label: 'Servidor local (edge)' },
 ];
+
+/**
+ * Os tipos que só o presidente cadastra pela tela — a MESMA regra do servidor (`equipamento.controller.ts`, `criar`: "Só o
+ * presidente cadastra um servidor da loja", 403 para gerente, suporte e os outros). O token do servidor da loja lê e grava a
+ * empresa inteira; o gerente instala o servidor pelo instalador, que confere a conta e não devolve o token ao navegador.
+ * EDGE-R1-72 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a lista oferecia "Servidor local" ao gerente e o
+ * salvar voltava 403.
+ */
+export const TIPOS_SO_DO_PRESIDENTE: readonly string[] = ['servidor_local'];
+export const podeCadastrarTipo = (tipo: string, categoria: string | null | undefined) =>
+  !TIPOS_SO_DO_PRESIDENTE.includes(tipo) || categoria === 'presidente';
+
+/** O que `/equipamento/edge-ativo` responde: `ativo` = algum servidor da empresa; por loja, as lojas com servidor ligado. */
+export type ServidorAtivo = { ativo?: boolean; unidades?: string[]; semUnidade?: boolean } | null | undefined;
+
+/**
+ * A loja deste equipamento tem servidor da loja ligado? A MESMA regra do servidor (`common/edge-ativo.ts`, `edgeAtivo` com a
+ * loja do registro): com loja, vale o servidor DELA — ou um servidor sem loja (batida do formato antigo, vale para todas);
+ * sem loja, qualquer servidor da empresa (V4/V53). Servidor antigo, que só manda `ativo`: vale o da empresa, como antes.
+ * EDGE-R1-76 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): o servidor da loja A impedia parear a TV da loja B.
+ */
+export function servidorAtivoNaLoja(s: ServidorAtivo, unidadeId: string | null | undefined): boolean {
+  if (!s?.ativo) return false;
+  if (!unidadeId || !Array.isArray(s.unidades)) return true;
+  return !!s.semUnidade || s.unidades.includes(unidadeId);
+}
+/** Os tipos configurados no servidor da loja quando ele está ligado (a nuvem recusa — `garantirConfigLocal`). */
+export const TIPOS_DO_SERVIDOR_DA_LOJA: readonly string[] = ['impressora', 'kds', 'estacao_impressao', 'tela_senhas'];
+
 const TIPO_LABEL: Record<string, string> = {
   pdv: 'Terminal de PDV',
   salao: 'Sub-PDV Salão',
@@ -289,6 +318,8 @@ export function detalheDaPonte(p: any): string {
 
 /** O nome do PC para comparar (o Windows não diferencia maiúsculas no nome da máquina). */
 const nomeDoPc = (m: unknown) => (typeof m === 'string' ? m.trim().toLowerCase() : '');
+/** A loja do registro para chave de grupo ('' = sem loja). */
+const lojaDe = (e: any) => (e?.unidadeId ? String(e.unidadeId) : '');
 
 /** Um PC da loja na visão "Por PC" de Equipamentos (protótipo de 20/10/2026, peça 3). */
 export type GrupoPc = {
@@ -304,11 +335,35 @@ export type GrupoPc = {
  * impressora vai junto da estação dela; impressora sem estação imprime pelo servidor da loja. Sem
  * presença agora (ou nunca), o terminal e a estação vão para "Sem sinal agora". KDS, ponto e o resto
  * ficam em "Outros aparelhos"; os revogados, num grupo à parte.
+ *
+ * EDGE-R1-64 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): duas lojas com a mesma faixa privada (o PDV
+ * 192.168.0.21 nas duas) juntavam os PCs num cartão só, os dois servidores iam para o mesmo cartão e o cabeçalho do servidor
+ * vinha do primeiro servidor da lista INTEIRA — com o filtro na loja B, o cartão do servidor B mostrava o nome e o IP do A.
+ * Agora a chave do PC é a LOJA + o IP (+ o nome do Windows quando dois PCs diferentes aparecem no mesmo IP), cada loja tem o
+ * cartão do seu servidor, e o cabeçalho e a rede vêm do servidor DO GRUPO, já filtrado. `servidor` (a rede desta máquina, no
+ * servidor da loja) só vale quando a empresa tem um servidor só — com mais de um, não dá para saber de qual loja ele é.
+ * `nomeDaLoja`: o nome da loja no cartão quando a empresa tem equipamentos em mais de uma.
  */
-export function agruparPorPc(linhas: any[], todos: any[], servidor?: { ip?: string | null; maquina?: string | null } | null): GrupoPc[] {
+export function agruparPorPc(
+  linhas: any[],
+  todos: any[],
+  servidor?: { ip?: string | null; maquina?: string | null } | null,
+  nomeDaLoja?: (unidadeId: string | null) => string,
+): GrupoPc[] {
   const porId = new Map(todos.map((x) => [x.id, x]));
   const grupos = new Map<string, any[]>();
-  const pc = (e: any) => (e?.ativo !== false && TEM_PRESENCA.includes(e?.tipo) && e.presenca?.ip ? `pc:${e.presenca.ip}` : null);
+  const ipDoGrupo = new Map<string, string>();
+  const pc = (e: any) => {
+    if (!(e?.ativo !== false && TEM_PRESENCA.includes(e?.tipo) && e.presenca?.ip)) return null;
+    const chave = `pc:${lojaDe(e)}|${e.presenca.ip}`;
+    ipDoGrupo.set(chave, String(e.presenca.ip));
+    return chave;
+  };
+  // O servidor de cada loja no seu cartão. Com UM servidor na empresa, tudo o que imprime por servidor vai ao dele (como antes);
+  // com vários, a impressora sem estação vai ao servidor da loja dela (a sem loja, ao cartão "sem loja").
+  const servidoresDaEmpresa = todos.filter((x) => x.tipo === 'servidor_local' && x.ativo !== false && !ehGogem(x));
+  const unicoServidor = servidoresDaEmpresa.length === 1 ? servidoresDaEmpresa[0] : null;
+  const chaveDoServidor = (e: any) => `servidor:${unicoServidor ? lojaDe(unicoServidor) : lojaDe(e)}`;
   const pontes: any[] = [];
   const por = (chave: string, e: any) => {
     if (!grupos.has(chave)) grupos.set(chave, []);
@@ -317,8 +372,8 @@ export function agruparPorPc(linhas: any[], todos: any[], servidor?: { ip?: stri
   for (const e of linhas) {
     let chave: string;
     if (e.ativo === false) chave = 'revogados';
-    else if (e.tipo === 'servidor_local' && !ehGogem(e)) chave = 'servidor';
-    else if (e.tipo === 'impressora') chave = e.estacaoId ? (pc(porId.get(e.estacaoId)) ?? 'sem-sinal') : 'servidor';
+    else if (e.tipo === 'servidor_local' && !ehGogem(e)) chave = chaveDoServidor(e);
+    else if (e.tipo === 'impressora') chave = e.estacaoId ? (pc(porId.get(e.estacaoId)) ?? 'sem-sinal') : chaveDoServidor(e);
     else if (TEM_PRESENCA.includes(e.tipo) && !ehGogem(e)) chave = pc(e) ?? 'sem-sinal';
     // A ponte do chat (peça 6): fala com a nuvem, não com o servidor da loja — não tem o IP da rede. Vai para o PC de mesmo
     // NOME do Windows (o da estação, do terminal ou do servidor); sem nome ainda (nunca deu sinal), "Outros aparelhos".
@@ -328,35 +383,71 @@ export function agruparPorPc(linhas: any[], todos: any[], servidor?: { ip?: stri
     } else chave = 'outros';
     por(chave, e);
   }
+  // A identificação da máquina: na mesma loja e no mesmo IP, dois nomes do Windows diferentes (o roteador deu o IP de um PC a
+  // outro dentro da janela da presença) são dois PCs. A impressora segue a estação dela; quem não manda o nome (o navegador do
+  // terminal) fica com o PC visto por último.
+  const maquinaDe = (x: any) => nomeDoPc(x.presenca?.maquina) || (x.tipo === 'impressora' ? nomeDoPc(porId.get(x.estacaoId)?.presenca?.maquina) : '');
+  for (const [chave, itens] of [...grupos]) {
+    if (!chave.startsWith('pc:')) continue;
+    const nomes = [...new Set(itens.map(maquinaDe).filter(Boolean))];
+    if (nomes.length < 2) continue;
+    const vistoDe = (m: string) => itens.filter((x) => maquinaDe(x) === m).map((x) => x.presenca?.vistoEm).filter(Boolean).sort().pop() ?? '';
+    const recente = [...nomes].sort((a, b) => String(vistoDe(b)).localeCompare(String(vistoDe(a))))[0];
+    grupos.delete(chave);
+    for (const x of itens) {
+      const nova = `${chave}|${maquinaDe(x) || recente}`;
+      ipDoGrupo.set(nova, ipDoGrupo.get(chave) ?? '');
+      por(nova, x);
+    }
+  }
+  // A rede de cada cartão de servidor: a do servidor DO GRUPO (a saúde que ele manda à nuvem); sem ela, a desta máquina só com um
+  // servidor na empresa e um cartão de servidor na tela.
+  const cartoesDeServidor = [...grupos.keys()].filter((k) => k.startsWith('servidor:'));
+  const redeDoServidor = (itens: any[]) =>
+    itens.find((x) => x.tipo === 'servidor_local' && x.ativo && !ehGogem(x) && x.servidor?.rede)?.servidor?.rede ??
+    (servidoresDaEmpresa.length <= 1 && cartoesDeServidor.length === 1 ? servidor ?? null : null);
   if (pontes.length) {
-    const nomeDoGrupo = new Map<string, string>();
-    for (const [chave, itens] of grupos)
+    const grupoDaMaquina = new Map<string, string>();
+    for (const [chave, itens] of grupos) {
       if (chave.startsWith('pc:')) {
         const m = nomeDoPc(itens.map((x) => x.presenca?.maquina).find(Boolean));
-        if (m && !nomeDoGrupo.has(m)) nomeDoGrupo.set(m, chave);
+        const l = lojaDe(itens.find((x) => x.presenca?.ip));
+        if (m && !grupoDaMaquina.has(`${l}|${m}`)) grupoDaMaquina.set(`${l}|${m}`, chave);
+        if (m && !grupoDaMaquina.has(m)) grupoDaMaquina.set(m, chave);
+      } else if (chave.startsWith('servidor:')) {
+        const m = nomeDoPc(redeDoServidor(itens)?.maquina);
+        if (m) grupoDaMaquina.set(`srv|${m}`, chave);
       }
+    }
     for (const e of pontes) {
       const m = nomeDoPc(e.ponte.maquina);
-      por(servidor?.maquina && nomeDoPc(servidor.maquina) === m ? 'servidor' : nomeDoGrupo.get(m) ?? `maq:${m}`, e);
+      por(grupoDaMaquina.get(`srv|${m}`) ?? grupoDaMaquina.get(`${lojaDe(e)}|${m}`) ?? grupoDaMaquina.get(m) ?? `maq:${m}`, e);
     }
   }
   const mais = (itens: any[]) =>
     itens.map((x) => x.presenca?.vistoEm).filter(Boolean).sort().pop() as string | undefined;
+  // O nome da loja no cartão só quando a empresa tem equipamento em mais de uma (com uma loja só, a tela fica como era).
+  const variasLojas = !!nomeDaLoja && new Set(todos.filter((x) => x.ativo !== false).map(lojaDe).filter(Boolean)).size > 1;
+  const daLojaNoCartao = (unidadeId: string) => (variasLojas ? nomeDaLoja!(unidadeId || null) : '');
   const out: GrupoPc[] = [];
-  const srv = grupos.get('servidor');
-  if (srv) {
+  const servidores = [...grupos.entries()].filter(([k]) => k.startsWith('servidor:'));
+  servidores.sort((a, b) => daLojaNoCartao(a[0].slice(9)).localeCompare(daLojaNoCartao(b[0].slice(9))) || a[0].localeCompare(b[0]));
+  for (const [chave, itens] of servidores) {
+    const rede = redeDoServidor(itens);
     out.push({
-      chave: 'servidor',
+      chave,
       titulo: 'Servidor da loja',
-      apoio: [servidor?.maquina, servidor?.ip].filter(Boolean).join(' · ') || 'o servidor local e o que imprime por ele',
+      apoio:
+        [daLojaNoCartao(chave.slice(9)), rede?.maquina, rede?.ip].filter(Boolean).join(' · ') || 'o servidor local e o que imprime por ele',
       selo: null,
-      itens: srv,
+      itens,
     });
   }
   const pcs = [...grupos.entries()].filter(([k]) => k.startsWith('pc:'));
   pcs.sort((a, b) => String(mais(b[1]) ?? '').localeCompare(String(mais(a[1]) ?? '')));
   for (const [chave, itens] of pcs) {
-    const ip = chave.slice(3);
+    const ip = ipDoGrupo.get(chave) ?? '';
+    const loja = chave.slice(3, chave.indexOf('|'));
     const comPresenca = itens.filter((x) => x.presenca?.vistoEm);
     const maquina = comPresenca.map((x) => x.presenca.maquina).find(Boolean);
     const endereco = comPresenca.map((x) => x.presenca.endereco).find(Boolean);
@@ -366,7 +457,7 @@ export function agruparPorPc(linhas: any[], todos: any[], servidor?: { ip?: stri
     out.push({
       chave,
       titulo: maquina || terminais[0] || `PC ${ip}`,
-      apoio: [ip, endereco ? `por ${endereco}` : ''].filter(Boolean).join(' · '),
+      apoio: [daLojaNoCartao(loja), ip, endereco ? `por ${endereco}` : ''].filter(Boolean).join(' · '),
       selo: visto ? { tom: agora ? 'ok' : 'aviso', rotulo: agora ? 'conectado agora' : `visto ${haQuanto(visto)}` } : null,
       itens,
     });

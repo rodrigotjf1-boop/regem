@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import type { NetworkInterfaceInfo } from 'node:os';
+import { contarPcsConectados } from '../equipamento/presenca.service';
 
 // O ENDEREÇO DO SERVIDOR DA LOJA NA REDE (conexão PC ↔ servidor, parte 1 — plano do dono de 20/10/2026).
 //
@@ -174,14 +175,12 @@ export function redeDaSaude(bruto: any): RedeLocal | null {
   };
 }
 
-/** Quantos PCs (IPs diferentes) falaram com o servidor nos últimos `dentroDeMs`, pelo resumo da batida. */
+/**
+ * Quantos PCs (IPs diferentes) falaram com o servidor nos últimos `dentroDeMs`, pelo resumo da batida — a MESMA regra
+ * do servidor da loja (`contarPcsConectados`: KDS, TV de senhas e totem não são PC — EDGE-R1-69).
+ */
 export function pcsConectadosDaSaude(presenca: any, agoraMs: number = Date.now(), dentroDeMs = 3 * 60_000): number {
-  const ips = new Set<string>();
-  for (const p of Array.isArray(presenca?.pcs) ? presenca.pcs : []) {
-    const visto = Date.parse(String(p?.vistoEm ?? ''));
-    if (Number.isFinite(visto) && agoraMs - visto <= dentroDeMs) ips.add(String(p?.ip || `sem-ip:${p?.id}`));
-  }
-  return ips.size;
+  return contarPcsConectados(Array.isArray(presenca?.pcs) ? presenca.pcs : [], agoraMs, dentroDeMs);
 }
 
 /**

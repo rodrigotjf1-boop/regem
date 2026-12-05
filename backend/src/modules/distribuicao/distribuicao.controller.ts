@@ -594,8 +594,9 @@ export class DistribuicaoController {
   @Post('licencas/:tenantId/liberar-maquina')
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria', 'tecnico')
-  liberarMaquina(@DistUser() u: DistCtx, @Param('tenantId') id: string) {
-    return this.service.liberarMaquina(id, u);
+  // Só a máquina pedida (`ativacaoId` no corpo); sem ela, a única vinculada — com mais de uma, 409 (lateral da frente C).
+  liberarMaquina(@DistUser() u: DistCtx, @Param('tenantId') id: string, @Body() dto: any) {
+    return this.service.liberarMaquina(id, u, dto ?? {});
   }
 
   // F9 — Acesso de SUPORTE a uma loja (Diretoria + Técnico). Emite um token curto,

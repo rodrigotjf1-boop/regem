@@ -161,12 +161,26 @@ describe('o que a nuvem mostra (saúde da batida)', () => {
   it('PCs conectados: IPs diferentes vistos nos últimos 3 min', () => {
     const agora = Date.parse('2026-10-20T03:00:00Z');
     const pcs = [
-      { id: 'a', ip: '192.168.0.23', vistoEm: '2026-10-20T02:59:30Z' }, // estação do CX-DELIVERY
-      { id: 'b', ip: '192.168.0.23', vistoEm: '2026-10-20T02:59:50Z' }, // o terminal do mesmo PC
-      { id: 'c', ip: '192.168.0.21', vistoEm: '2026-10-20T02:58:00Z' },
-      { id: 'd', ip: '192.168.0.30', vistoEm: '2026-10-20T02:50:00Z' }, // há 10 min: não conta
+      { id: 'a', tipo: 'estacao_impressao', ip: '192.168.0.23', vistoEm: '2026-10-20T02:59:30Z' }, // estação do CX-DELIVERY
+      { id: 'b', tipo: 'pdv', ip: '192.168.0.23', vistoEm: '2026-10-20T02:59:50Z' }, // o terminal do mesmo PC
+      { id: 'c', tipo: 'salao', ip: '192.168.0.21', vistoEm: '2026-10-20T02:58:00Z' },
+      { id: 'd', tipo: 'pdv', ip: '192.168.0.30', vistoEm: '2026-10-20T02:50:00Z' }, // há 10 min: não conta
     ];
     expect(pcsConectadosDaSaude({ pcs }, agora)).toBe(2);
     expect(pcsConectadosDaSaude(null, agora)).toBe(0);
+  });
+
+  // EDGE-R1-69: a nuvem contava todo aparelho do resumo da batida; a loja, só os PCs. Um PDV, um KDS, uma TV de senhas e
+  // um totem vistos no mesmo minuto em 4 endereços: a loja dizia 1 PC, a nuvem 4. Agora a regra é a mesma (KDS, TV e
+  // totem não são PC).
+  it('PCs conectados na nuvem: KDS, TV de senhas e totem não contam (a regra da loja)', () => {
+    const agora = Date.parse('2026-12-04T22:00:00Z');
+    const pcs = [
+      { id: 'pdv-1', tipo: 'pdv', ip: '192.168.0.21', vistoEm: '2026-12-04T21:59:55Z' },
+      { id: 'kds-1', tipo: 'kds', ip: '192.168.0.40', vistoEm: '2026-12-04T21:59:55Z' },
+      { id: 'tv-1', tipo: 'tela_senhas', ip: '192.168.0.41', vistoEm: '2026-12-04T21:59:55Z' },
+      { id: 'to-1', tipo: 'totem', ip: '192.168.0.42', vistoEm: '2026-12-04T21:59:55Z' },
+    ];
+    expect(pcsConectadosDaSaude({ pcs }, agora)).toBe(1);
   });
 });

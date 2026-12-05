@@ -15,6 +15,7 @@ import { texto2 } from '@/components/ui/lista';
 import { ImpressorasLista } from '@/components/impressao/impressoras-lista';
 import { PerfisCupom } from '@/components/impressao/perfis-cupom';
 import { OndeCadaDocumento, regraDoValor, valorDaRegra } from '@/components/impressao/onde-cada-documento';
+import { servidorAtivoNaLoja, type ServidorAtivo } from '@/components/equipamentos/equipamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Parte = 'impressoras' | 'onde' | 'perfis' | 'texto';
@@ -47,7 +48,7 @@ export default function ImpressaoPage() {
   const [pode, setPode] = useState(false);
   const [impressoras, setImpressoras] = useState<Fonte<any[]> | null>(null);
   const [setores, setSetores] = useState<any[]>([]);
-  const [peloServidorLocal, setPeloServidorLocal] = useState(false);
+  const [servidorAtivo, setServidorAtivo] = useState<ServidorAtivo>(null);
   const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[] }> | null>(null);
   const [texto, setTexto] = useState<Fonte<true> | null>(null);
   const [salvos, setSalvos] = useState<Valores>({});
@@ -110,7 +111,9 @@ export default function ImpressaoPage() {
       .catch(() => setEstacoes(new Map()));
     // Loja com servidor local: a impressão é configurada nele (a nuvem recusa a edição). Sem
     // acesso a esta consulta, a tela segue editável e a recusa do servidor aparece ao salvar.
-    api.edgeAtivo().then((r: any) => setPeloServidorLocal(!!r?.ativo)).catch(() => {});
+    // Lateral do EDGE-R1-76 (auditoria do edge R1, 04/12/2026): a resposta traz as lojas com servidor, e a lista decide POR
+    // IMPRESSORA com a regra do servidor (`servidorAtivoNaLoja`) — antes o servidor da loja A travava as impressoras de todas.
+    api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
   }, [router, lerImpressoras, lerPerfis, lerTexto]);
 
   async function salvarTexto() {
@@ -180,7 +183,13 @@ export default function ImpressaoPage() {
           ) : impressoras.erro !== undefined ? (
             falhou('Impressoras', impressoras.erro, () => { setImpressoras(null); void lerImpressoras(); })
           ) : (
-            <ImpressorasLista impressoras={impressoras.dado} setores={setores} pode={pode} peloServidorLocal={peloServidorLocal} recarregar={lerImpressoras} />
+            <ImpressorasLista
+              impressoras={impressoras.dado}
+              setores={setores}
+              pode={pode}
+              travadaPeloServidor={(unidadeId) => servidorAtivoNaLoja(servidorAtivo, unidadeId)}
+              recarregar={lerImpressoras}
+            />
           ))}
 
         {parte === 'onde' &&

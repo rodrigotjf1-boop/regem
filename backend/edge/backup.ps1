@@ -53,7 +53,12 @@ function Gravar-Resultado($ok, $erro, $arquivo, $bytes) {
     }
     # UTF-8 SEM BOM (ERR-305): com o [Text.Encoding]::UTF8 o arquivo saia com BOM, o JSON.parse do daemon falhava e
     # a nuvem via "backup falhou" com o backup em dia.
-    [IO.File]::WriteAllText($marcador, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    # EDGE-R1-58: troca atomica (temporario + Replace/Move): disco cheio ou queda no meio deixam o marcador anterior
+    # inteiro, nunca um JSON pela metade. [NullString]::Value e nao $null: o PowerShell passa $null a parametro string
+    # do .NET como "" e o Replace recusa ("O caminho tem um formato invalido") - o marcador ficava o velho, calado.
+    $tmpM = $marcador + '.tmp'
+    [IO.File]::WriteAllText($tmpM, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    if ([IO.File]::Exists($marcador)) { [IO.File]::Replace($tmpM, $marcador, [NullString]::Value) } else { [IO.File]::Move($tmpM, $marcador) }
   } catch { Reg "(aviso) nao consegui gravar $marcador : $($_.Exception.Message)" }
 }
 
@@ -112,6 +117,13 @@ try {
   $destino = Join-Path $bakDir ("db-{0}.dump.enc" -f $stamp)
   [IO.File]::WriteAllBytes($destino, $enc)
   Apagar-Temp
+  # EDGE-R1-58: "feito" so com o disco confirmando - o tamanho da copia no disco e o que foi cifrado (e e esse que o
+  # marcador grava; a leitura do daemon confere o arquivo por ele). Copia que nao confere sai da pasta: nao e copia.
+  $gravado = (New-Object IO.FileInfo($destino)).Length
+  if ($gravado -ne $enc.Length) {
+    try { [IO.File]::Delete($destino) } catch {}
+    throw ("a copia {0} ficou com {1} bytes em vez de {2}" -f (Split-Path $destino -Leaf), $gravado, $enc.Length)
+  }
 
   # Retencao: remove backups mais antigos que -Reter dias. O filtro 'db-*' NAO pega o
   # 'pre-reinstalacao-*' (a copia feita antes de apagar o banco), de proposito.
@@ -128,7 +140,7 @@ try {
   } catch {}
 
   Reg ("OK: {0} ({1} MB cifrados, retencao {2}d)" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter)
-  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $enc.Length
+  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado
 } catch {
   $msg = $_.Exception.Message
   Reg "FALHOU: $msg"

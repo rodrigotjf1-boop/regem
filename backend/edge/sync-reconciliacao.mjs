@@ -68,13 +68,47 @@ const ZERO = '00000000-0000-0000-0000-000000000000';
 const q = (id) => '"' + String(id).replace(/"/g, '') + '"';
 const coerce = (v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
 
+// O cursor do recebimento que pede a tabela desde o começo (`prepararCursores`).
+export const CURSOR_REBOBINADO = '1970-01-01T00:00:00.000Z|';
+
+// EDGE-R1-71 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a leitura do estado engolia QUALQUER falha e devolvia
+// "nada na fila". Com uma falha passageira só na leitura da fila, o envio tratava a tabela que espera a reconciliação como
+// normal: o produto subia com o valor local (por cima do da nuvem) e o cursor andava. Agora só a AUSÊNCIA da tabela de estado
+// (42P01) vale como vazia; a falha de leitura ('leitura') e o conteúdo ilegível ('conteudo') sobem marcados em `filaIlegivel`
+// (o código do Postgres vai junto) e quem chama decide — o envio fica para o próximo ciclo com o cursor parado (como a V140).
+function ilegivel(chave, causa, motivo) {
+  const e = new Error(`o estado "${chave}" da reconciliação não pôde ser lido (${motivo}): ${causa?.message ?? causa}`);
+  e.filaIlegivel = motivo;
+  if (causa?.code) e.code = causa.code;
+  return e;
+}
+
 // deps: { query(sql, params), getState(k, d), setState(k, v), colunas(tabela) → Set }
+// `ex` (opcional nas funções abaixo) = { query, getState, setState } de OUTRA conexão — a da transação do recebimento, para o
+// fim da reconciliação gravar junto com a página (EDGE-R1-55). Sem ele, as dependências do daemon (o pool).
 export function criarReconciliacao({ query, getState, setState, colunas, log = console.log }) {
-  const lerJson = async (k) => {
-    try { return JSON.parse(await getState(k, '{}')) || {}; } catch { return {}; }
+  const padrao = { query, getState, setState };
+  const lerJson = async (k, ex = padrao) => {
+    let bruto;
+    try {
+      bruto = await ex.getState(k, '{}');
+    } catch (e) {
+      if (e?.code === '42P01') return {}; // banco sem a tabela de estado: não há fila
+      throw ilegivel(k, e, 'leitura');
+    }
+    if (bruto == null || bruto === '') return {};
+    let v;
+    try {
+      v = JSON.parse(bruto);
+    } catch (e) {
+      throw ilegivel(k, e, 'conteudo');
+    }
+    if (v === null) return {};
+    if (typeof v !== 'object' || Array.isArray(v)) throw ilegivel(k, 'não é um objeto', 'conteudo');
+    return v;
   };
-  const fila = () => lerJson(CHAVE_FILA);
-  const salvarFila = (f) => setState(CHAVE_FILA, JSON.stringify(f));
+  const fila = (ex = padrao) => lerJson(CHAVE_FILA, ex);
+  const salvarFila = (f, ex = padrao) => ex.setState(CHAVE_FILA, JSON.stringify(f));
 
   async function enfileirar(tabela, cols, desde) {
     const f = await fila();
@@ -92,7 +126,14 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
   // banco novo não há o que reconciliar — tudo desce completo desde o começo).
   async function semear() {
     if ((await getState(MARCA_1_29, '')) === 'feito') return false;
-    const cursores = await lerJson('pull_cursores');
+    let cursores;
+    try {
+      cursores = await lerJson('pull_cursores');
+    } catch (e) {
+      // Os cursores ilegíveis (o recebimento os regrava inteiros na próxima página): como antes, "não sincronizava".
+      if (e?.filaIlegivel !== 'conteudo') throw e;
+      cursores = {};
+    }
     const jaSincronizava = Object.keys(cursores).length > 0;
     if (jaSincronizava) {
       const desde = new Date().toISOString();
@@ -105,10 +146,10 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
 
   // Registra o que a nuvem mandou e o edge não tem. `tabela → null` (tabela ausente) ou
   // `tabela → [colunas]`.
-  async function registrarAusentes(mapa) {
+  async function registrarAusentes(mapa, ex = padrao) {
     const tabelas = Object.keys(mapa);
     if (!tabelas.length) return;
-    const aus = await lerJson(CHAVE_AUSENTES);
+    const aus = await lerJson(CHAVE_AUSENTES, ex);
     let novo = false;
     for (const t of tabelas) {
       if (mapa[t] === null) {
@@ -121,7 +162,7 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
       aus[t] = [...antes];
     }
     if (novo) {
-      await setState(CHAVE_AUSENTES, JSON.stringify(aus));
+      await ex.setState(CHAVE_AUSENTES, JSON.stringify(aus));
       log(`Sync: a nuvem mandou o que este servidor ainda não tem — ${tabelas.map((t) => (mapa[t] === null ? `${t} (tabela)` : `${t}: ${mapa[t].join(', ')}`)).join(' | ')}. Será reconciliado quando a atualização chegar.`);
     }
   }
@@ -159,7 +200,7 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
   async function prepararCursores(cursores) {
     const f = await fila();
     for (const [t, e] of Object.entries(f)) {
-      if (!e.pullOk && !e.rebobinado) cursores[t] = `1970-01-01T00:00:00.000Z|`;
+      if (!e.pullOk && !e.rebobinado) cursores[t] = CURSOR_REBOBINADO;
     }
     return cursores;
   }
@@ -185,27 +226,37 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
 
   // Depois de um pull BEM-SUCEDIDO: marca o rebobinamento e fecha a tabela que chegou ao
   // fim. Ao fechar, o push volta para `desde` (reenvia completo o que mudou aqui depois).
-  async function concluirPull(tabelasRecebidas) {
-    const f = await fila();
+  // EDGE-R1-55 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): rodava pelo POOL (outra conexão) antes do commit
+  // da página — com a confirmação da página falhando (ou o processo interrompido) depois, a fila já tinha fechado a tabela e
+  // a última página voltava sem as colunas copiadas: o vencimento da compra ficava nulo para sempre. Agora o daemon passa a
+  // conexão da TRANSAÇÃO do recebimento (`ex`): o fim da fila, a volta do cursor do envio e as linhas da página confirmam
+  // juntos — a falha da confirmação mantém a tarefa pendente. `cursoresEnviados` (os cursores que ESTA leitura mandou): a
+  // tabela só conta como rebobinada se foi pedida desde o começo nela — a preparação que falhou não fecha nada.
+  async function concluirPull(tabelasRecebidas, ex = padrao, cursoresEnviados = null) {
+    const f = await fila(ex);
     let mudou = false;
     for (const [t, e] of Object.entries(f)) {
       if (e.pullOk) continue;
-      if (!e.rebobinado) { e.rebobinado = true; mudou = true; }
+      if (!e.rebobinado) {
+        if (cursoresEnviados && cursoresEnviados[t] !== CURSOR_REBOBINADO) continue; // não foi pedida desde o começo
+        e.rebobinado = true;
+        mudou = true;
+      }
       const rows = tabelasRecebidas?.[t];
       if (!rows || rows.length < PAGINA_PULL) {
-        const cur = await getState(`push_${t}`, '');
+        const cur = await ex.getState(`push_${t}`, '');
         const tsCur = cur ? String(cur).split('|')[0] : '';
         // Comparação no Postgres: o cursor é o texto do timestamptz (microssegundo, com fuso).
         if (tsCur) {
-          const r = await query(`select $1::timestamptz > $2::timestamptz as depois`, [tsCur, e.desde]);
-          if ((r.rows ?? r)[0]?.depois) await setState(`push_${t}`, `${e.desde}|${ZERO}`);
+          const r = await ex.query(`select $1::timestamptz > $2::timestamptz as depois`, [tsCur, e.desde]);
+          if ((r.rows ?? r)[0]?.depois) await ex.setState(`push_${t}`, `${e.desde}|${ZERO}`);
         }
         delete f[t];
         mudou = true;
         log(`Sync: reconciliação de ${t} concluída.`);
       }
     }
-    if (mudou) await salvarFila(f);
+    if (mudou) await salvarFila(f, ex);
   }
 
   // Modo do push de uma tabela: 'normal', 'esperar' (não sobe agora) ou a lista de colunas

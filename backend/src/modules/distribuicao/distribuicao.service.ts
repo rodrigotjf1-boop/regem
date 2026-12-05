@@ -19,6 +19,7 @@ import { assinaturaConfere, mensagemV1, mensagemV2 } from '../../common/update-a
 import { exigirBooleano } from '../../common/exigir';
 import { segredoDaDistribuicao } from './segredo-da-distribuicao';
 import { inserirAuditoriaDaDistribuicao } from './distribuicao-auditoria';
+import { gravarTravaDaEmpresa, liberarMaquinaDaEmpresa } from '../licenca/ativacoes-da-empresa';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../common/avaliacao-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -187,17 +188,17 @@ export class DistribuicaoService {
   // distribuição. É o caminho "pede à distribuição a liberação": desligar a trava (ou o
   // presidente aprovar um move) permite reinstalar o edge em máquina nova sem o 2º fator.
   // 2º fator padrão = e-mail (o app autenticador/TOTP é opt-in — enrola na área da loja).
-  async trava(tenantId: string, dto: { ativo?: boolean; metodo?: string }, autor: any) {
-    const metodo = dto?.metodo === 'totp' ? 'totp' : 'email';
-    const ativo = !!dto?.ativo;
-    const r: any = await this.db.execute(sql`
-      update ativacao set reauth_ativo = ${ativo}, reauth_metodo = ${metodo}, atualizado_em = now()
-      where tenant_id = ${tenantId}
-      returning id, reauth_ativo as "reauthAtivo", reauth_metodo as "reauthMetodo"`);
-    const row = (r.rows ?? r)[0];
-    if (!row) throw new NotFoundException('Loja sem ativação (edge nunca instalado).');
-    await this.auditar(autor, ativo ? 'trava_instalacao_ligou' : 'trava_instalacao_desligou', tenantId);
-    return row;
+  // Lateral da frente C, 2ª parte: o MESMO efeito da frota (`ativacao/:id/reauth`) — `gravarTravaDaEmpresa`, todas as ativações
+  // da empresa, o app autenticador como método só com o segredo em todas, liga/desliga obrigatório (V15) e a auditoria na
+  // transação do efeito (V128). Antes este caminho aceitava 'totp' sem segredo e o corpo vazio desligava a trava.
+  async trava(tenantId: string, dto: { ativo?: unknown; metodo?: unknown }, autor: any) {
+    const row = await gravarTravaDaEmpresa(this.db, tenantId, dto ?? {}, (tx, r) =>
+      inserirAuditoriaDaDistribuicao(tx, autor, r.reauthAtivo ? 'trava_instalacao_ligou' : 'trava_instalacao_desligou', tenantId, {
+        metodo: r.reauthMetodo,
+        ativacoes: r.ativacoes,
+      }),
+    );
+    return { id: row.id, reauthAtivo: row.reauthAtivo, reauthMetodo: row.reauthMetodo };
   }
 
   // Anti-clone (licenca.service §3): um fingerprint só pertence a UMA empresa. Ao
@@ -206,15 +207,13 @@ export class DistribuicaoService {
   // do distribuidor: desvincula a máquina DESTA loja (device_fingerprint=null) para que
   // ela possa ser (re)vinculada — a esta loja em máquina nova, ou a máquina liberada a
   // outra. Não mexe no sync token; a 1ª instalação seguinte re-vincula o fingerprint.
-  async liberarMaquina(tenantId: string, autor: any) {
-    const r: any = await this.db.execute(sql`
-      update ativacao set device_fingerprint = null, atualizado_em = now()
-      where tenant_id = ${tenantId}
-      returning id`);
-    const row = (r.rows ?? r)[0];
-    if (!row) throw new NotFoundException('Loja sem ativação (edge nunca instalado).');
-    await this.auditar(autor, 'equipamento_liberado', tenantId);
-    return { ok: true };
+  // Lateral da frente C, 2ª parte: com um servidor por loja, soltar "a máquina desta loja" soltava as máquinas de TODAS as
+  // ativações da empresa (e desligava o anti-clone de todas as lojas). Agora solta só a pedida (`ativacaoId`); sem o pedido,
+  // a única vinculada; com mais de uma, 409 dizendo quais (`liberarMaquinaDaEmpresa`). Auditoria na transação (V128).
+  async liberarMaquina(tenantId: string, autor: any, dto: Record<string, unknown> = {}) {
+    return liberarMaquinaDaEmpresa(this.db, tenantId, dto, (tx, ativacaoId) =>
+      inserirAuditoriaDaDistribuicao(tx, autor, 'equipamento_liberado', tenantId, { ativacaoId }),
+    );
   }
 
   // Telemetria cross-tenant (erros das lojas). NOTA LGPD: mensagem/stack são técnicos;

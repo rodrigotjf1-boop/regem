@@ -308,6 +308,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/edge/lease', marca: 'interna', frase: 'licenca: lease' },
   { rota: 'GET /api/v1/edge/rede', marca: 'interna', frase: 'edge: rede do servidor' },
   { rota: 'GET /api/v1/edge/restaurar/status', marca: 'interna', frase: 'edge: restaurar status' },
+  { rota: 'GET /api/v1/edge/saude', marca: 'interna', frase: 'edge: saude do servidor da loja (painel local)' },
   { rota: 'GET /api/v1/edge/telemetria', marca: 'interna', frase: 'edge: listar telemetria' },
   { rota: 'GET /api/v1/edge/update-check', marca: 'interna', frase: 'edge: alterar check' },
   { rota: 'GET /api/v1/empresas', marca: 'le', frase: 'Os dados da empresa (nome, ramo, CNPJ e o plano)' },
