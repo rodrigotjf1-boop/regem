@@ -75,8 +75,8 @@ export class ModuloService {
   // plano não pode ser ligado nem aparece no menu, nem para o presidente — não é
   // restrição de perfil, é algo que a loja não comprou. Sem ativação registrada,
   // não limitamos (instalações antigas e ambiente de teste seguem como antes).
-  private async doPlano(tenantId: string): Promise<Set<string> | null> {
-    const r: any = await this.db.execute(sql`
+  private async doPlano(tenantId: string, db: DrizzleDB = this.db): Promise<Set<string> | null> {
+    const r: any = await db.execute(sql`
       select modulos from ativacao
       where tenant_id = ${tenantId} and status = 'ativado'
       order by atualizado_em desc nulls last limit 1
@@ -87,11 +87,12 @@ export class ModuloService {
   // Um módulo está ativo para uma unidade se: estiver no plano contratado E
   // (houver override da loja → usa ele; senão o padrão da rede; senão o padrão do módulo —
   // ligado, menos o que nasce desligado). Trava real de acesso.
-  async ativo(tenantId: string, unidadeId: string | null, modulo: string): Promise<boolean> {
-    const plano = await this.doPlano(tenantId);
+  // `db`: quem lê dentro de uma transação passa a dela (V136 — a venda, achado lateral do DES-R1-27); sem ele, o banco do serviço.
+  async ativo(tenantId: string, unidadeId: string | null, modulo: string, db: DrizzleDB = this.db): Promise<boolean> {
+    const plano = await this.doPlano(tenantId, db);
     if (foraDoPlano(plano, modulo)) return false;
     if (unidadeId) {
-      const [loja] = await this.db
+      const [loja] = await db
         .select({ ativo: moduloAtivacao.ativo })
         .from(moduloAtivacao)
         .where(
@@ -103,7 +104,7 @@ export class ModuloService {
         );
       if (loja) return loja.ativo;
     }
-    const [rede] = await this.db
+    const [rede] = await db
       .select({ ativo: moduloAtivacao.ativo })
       .from(moduloAtivacao)
       .where(
@@ -122,12 +123,19 @@ export class ModuloService {
    * plano = desligado; senão a linha da loja; senão a da rede; senão o padrão do módulo. Devolve o estado de cada loja pedida,
    * com a chave como veio; lista vazia = nenhuma consulta. Antes, quem precisava de várias lojas chamava o `ativo` loja por
    * loja (2 a 3 consultas cada).
+   * `db`: quem lê dentro de uma transação passa a dela (V136 — a venda lê o KDS da loja por aqui, no savepoint dela); sem ele,
+   * o banco do serviço.
    */
-  async ativoNasLojas(tenantId: string, unidadeIds: string[], modulo: string): Promise<Map<string, boolean>> {
+  async ativoNasLojas(
+    tenantId: string,
+    unidadeIds: string[],
+    modulo: string,
+    db: DrizzleDB = this.db,
+  ): Promise<Map<string, boolean>> {
     const out = new Map<string, boolean>();
     const ids = [...new Set(unidadeIds.filter((id) => !!id))];
     if (!ids.length) return out;
-    const lidas = await this.rows(sql`
+    const r: any = await db.execute(sql`
       select (select a.modulos from ativacao a
                where a.tenant_id = ${tenantId} and a.status = 'ativado'
                order by a.atualizado_em desc nulls last limit 1) as plano,
@@ -139,6 +147,7 @@ export class ModuloService {
            ids.map((id) => sql`${id}::uuid`),
            sql`, `,
          )}))`);
+    const lidas: any[] = r?.rows ?? r;
     if (foraDoPlano(conjuntoDoPlano(lidas[0]?.plano), modulo)) {
       for (const id of ids) out.set(id, false);
       return out;
