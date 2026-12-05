@@ -11,7 +11,7 @@ import {
   gorjetaPedido,
   pedidoVale,
 } from '../../common/faturamento';
-import { sqlLojasDoItem, sqlMinimoDaLoja } from '../../common/custo-loja';
+import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -65,13 +65,10 @@ export class DiretoriaService {
       select u.uid as unidade_id, count(*) as total
         from item_estoque i
         ${sqlLojasDoItem(null)}
-        cross join lateral (
-          select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-            from movimento_estoque m
-           where m.item_id = i.id and m.unidade_id = u.uid
-        ) mv
+        -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01). A soma casa o
+        -- balde sem loja por "is not distinct from" (a lateral daqui usava "="), mas a linha sem loja sai pelo
+        -- "u.uid is not null" abaixo: a mesma conta.
+        ${sqlSaldoDaLoja(tenantId, null)}
        where i.tenant_id = ${tenantId} and i.deleted_at is null
          and u.uid is not null and mv.saldo < ${sqlMinimoDaLoja}
        group by u.uid`);

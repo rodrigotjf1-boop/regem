@@ -25,6 +25,7 @@ import {
   ponderarCustoDaEntrada,
   sqlLojasDoItem,
   sqlMinimoDaLoja,
+  sqlSaldoDaLoja,
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
@@ -446,13 +447,8 @@ export class ComprasService {
              sum(case when u.orfao then 0 else greatest(0, ${sqlMinimoDaLoja} - mv.saldo) end) as falta
       from item_estoque i
       ${sqlLojasDoItem(atual)}
-      cross join lateral (
-        select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-          from movimento_estoque m
-         where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-      ) mv
+      -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
+      ${sqlSaldoDaLoja(tenantId, atual)}
       -- Insumo da loja ou da rede. Antes vinha o do tenant INTEIRO, sem rótulo de loja:
       -- dois "Farinha de trigo", um de cada filial, e o gerente marcava o da outra — o
       -- recebimento dava entrada e reescrevia o custo médio no estoque que não era dele.

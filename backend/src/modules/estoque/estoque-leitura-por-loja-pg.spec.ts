@@ -5,6 +5,9 @@ import { sql, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '../../db/schema';
 import { EstoqueService } from './estoque.service';
+import { ComprasService } from '../compras/compras.service';
+import { DashboardService } from '../dashboard/dashboard.service';
+import { DiretoriaService } from '../diretoria/diretoria.service';
 import { sqlCustoDaLoja, sqlLojasDoItem, sqlSaldoDaLoja, sqlSaldoEGiroDaLoja } from '../../common/custo-loja';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { hojeISO, somarDias } from '../../common/data';
@@ -56,6 +59,11 @@ descrever('a leitura do estoque por insumo e loja soma os movimentos uma vez (DE
     },
   });
   const servico = new EstoqueService(dbEspiao, aud);
+  // Os outros leitores do saldo por loja (a mesma lateral até 05/12/2026; achados laterais do DES-R1-01): a sugestão de
+  // compra, a contagem "abaixo do mínimo" do Painel e o estoque por loja da Visão C&O.
+  const compras = new ComprasService(dbEspiao, { emit: () => true } as any, aud);
+  const painel = new DashboardService(dbEspiao);
+  const diretoria = new DiretoriaService(dbEspiao);
 
   const novoInsumo = async (tenant: string, nome: string, loja: string | null, custo: number, minimo: number, apagado = false) =>
     (
@@ -175,6 +183,23 @@ descrever('a leitura do estoque por insumo e loja soma os movimentos uma vez (DE
       'inteligencia na loja B': [1],
       'cmvReal em todas': [1],
       'cmvReal na loja C': [1],
+    });
+  });
+
+  it('a sugestão de compra, o "abaixo do mínimo" do Painel e o estoque da Visão C&O também percorrem os movimentos UMA vez', async () => {
+    const voltas: Record<string, number[]> = {};
+    voltas['sugerir em todas'] = await voltasDaLeitura(() => compras.sugerir(T, null));
+    voltas['sugerir na loja C'] = await voltasDaLeitura(() => compras.sugerir(T, C));
+    voltas['painel em todas'] = await voltasDaLeitura(() => painel.resumo(T, HOJE, true, null));
+    voltas['painel na loja A'] = await voltasDaLeitura(() => painel.resumo(T, HOJE, true, A));
+    voltas['visão C&O'] = await voltasDaLeitura(() => diretoria.multiunidade(T));
+    // O antigo: uma volta por linha insumo × loja (14 em "todas"; 3 na loja C; 4 na loja A).
+    expect(voltas).toEqual({
+      'sugerir em todas': [1],
+      'sugerir na loja C': [1],
+      'painel em todas': [1],
+      'painel na loja A': [1],
+      'visão C&O': [1],
     });
   });
 
@@ -328,5 +353,31 @@ descrever('a leitura do estoque por insumo e loja soma os movimentos uma vez (DE
     expect(await ef(A)).toEqual(['atual', 184]);
     expect(await ef(B)).toEqual(['atual', 32.5]);
     expect(await ef(C)).toEqual(['atual', -36]);
+  });
+
+  it('a sugestão de compra, o Painel e a Visão C&O: o mesmo saldo de cada loja (o balde sem loja nunca conta no mínimo)', async () => {
+    // Sugestão = Σ, nas lojas (não no balde sem loja), de max(0, mínimo da loja − saldo da loja). Farinha: A 8−7 = 1, B 5−3,25 =
+    // 1,75, C 5−0 = 5 → 7,75 (o saldo somado inclui o balde: 12,25). Sal: 2 em cada loja. Óleo: mínimo 0 e saldo −4 em C → 4.
+    // Queijo: 5 ≥ 1 → fora.
+    const sugestao = async (atual: string | null) =>
+      Object.fromEntries((await compras.sugerir(T, atual)).map((r: any) => [r.nome, [r.saldo, r.sugerido]]));
+    expect(await sugestao(null)).toEqual({ Farinha: [12.25, 7.75], Sal: [0, 6], Óleo: [-4, 4] });
+    expect(await sugestao(A)).toEqual({ Farinha: [7, 1], Sal: [0, 2] });
+    expect(await sugestao(B)).toEqual({ Farinha: [3.25, 1.75], Sal: [0, 2] });
+    expect(await sugestao(C)).toEqual({ Farinha: [0, 5], Sal: [0, 2], Óleo: [-4, 4] });
+    // Painel: cada (insumo, loja) abaixo do mínimo da loja. Todas: farinha em A, B e C; sal em A, B e C; óleo em C = 7.
+    const abaixo = async (atual: string | null) => ((await painel.resumo(T, HOJE, true, atual)) as any).estoqueAbaixoMinimo;
+    expect(await abaixo(null)).toBe(7);
+    expect(await abaixo(A)).toBe(2);
+    expect(await abaixo(B)).toBe(2);
+    expect(await abaixo(C)).toBe(3);
+    // Visão C&O: o mesmo por loja (a desativada não tem linha) e o total da rede.
+    const co: any = await diretoria.multiunidade(T);
+    expect(Object.fromEntries(co.unidades.map((u: any) => [u.nome, u.estoqueAbaixoMinimo]))).toEqual({
+      'Loja A': 2,
+      'Loja B': 2,
+      'Loja C': 3,
+    });
+    expect(co.rede.estoqueCritico).toBe(7);
   });
 });
