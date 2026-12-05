@@ -925,7 +925,11 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
         campo: 'minimo',
         pergunta:
           `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).` +
-          (e.completaOMinimo ? ` Sugira este item, que completa o valor: ${e.completaOMinimo}.` : ''),
+          // B10 da 23ª rodada (.f80, ERR-1452): a cada vez que a condução rodava (o endereço depois de duas recusas) o X-Salada
+          // voltava — "uma vez só" e o que dizer a quem já recusou.
+          (e.completaOMinimo
+            ? ` Sugira este item, que completa o valor, uma vez só: ${e.completaOMinimo}. Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça ${retiradaAberta ? 'a retirada na loja, que não tem mínimo, ou ' : ''}deixar para depois.`
+            : ''),
         comoResponder: 'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada',
       });
   }

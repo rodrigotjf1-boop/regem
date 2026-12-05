@@ -87,6 +87,10 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Atendente — a 23ª rodada (05/12; sem migration; instruções .f80; ERR-1451 e ERR-1452).** O item que completa o mínimo da
+  entrega é oferecido uma vez só (a quem recusou, a retirada ou deixar para depois); na avaliação, o caso de cada situação sai da
+  fila quando ela termina. Nas instruções: "deixo para depois" cancela e se despede, sem "quer que eu cancele?". Vai no `.zip` sem
+  efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 22ª rodada (05/12; sem migration; instruções .f79; ERR-1444 a ERR-1446).** "Quando ele chegar, eu aviso por aqui"
   sai quando o pedido não tem aviso de chegada, e "não prometa" escrito ao cliente sai; na avaliação, quem só quer saber encerra sem
   emendar um pedido. Nas instruções: no pedido igual, "foi repetido" cancela direto e o anterior é dito como o mesmo pedido, nunca

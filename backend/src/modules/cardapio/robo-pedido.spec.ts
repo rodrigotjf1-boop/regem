@@ -569,9 +569,14 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(campos({ tipo: 'retirada', entrega: { tipo: 'retirada' }, subtotal: 5 })).toEqual([]);
     expect(conducaoDoPedido({ ...base, subtotal: 15 })[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00).');
     // B10 da 14ª rodada (.f70): o item que completa o valor vai junto, achado pelo Regem.
+    // B10 da 23ª rodada (.f80): uma vez só — a quem já recusou, a retirada (quando a loja tem) ou deixar para depois.
     expect(conducaoDoPedido({ ...base, subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta).toBe(
-      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor: Batata P — R$ 9,00 (o pedido fica R$ 24,00).',
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor, uma vez só: Batata P — R$ 9,00 (o pedido fica R$ 24,00). ' +
+        'Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça a retirada na loja, que não tem mínimo, ou deixar para depois.',
     );
+    const soEntrega = conducaoDoPedido({ ...base, tiposAbertos: ['entrega'], subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta;
+    expect(soEntrega).toContain('não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça deixar para depois.');
+    expect(soEntrega).not.toContain('retirada');
   });
   it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
     const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });
