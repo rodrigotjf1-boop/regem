@@ -960,9 +960,15 @@ async function pull() {
   try {
     await recon.semear();
     await recon.promoverAusentes();
-    cursores = await recon.prepararCursores(cursores);
   } catch (e) {
     console.warn(`Sync: reconciliação não preparou (segue normal): ${e.message}`);
+  }
+  // EDGE-R1-55: o rebobinamento à parte — a falha de cima não o impede; e a que impedir o daqui não fecha tabela nenhuma (o
+  // `concluirPull` só conta como rebobinada a tabela pedida desde o começo nesta leitura).
+  try {
+    cursores = await recon.prepararCursores(cursores);
+  } catch (e) {
+    console.warn(`Sync: reconciliação não rebobinou (segue normal; tenta no próximo): ${e.message}`);
   }
   const qs =
     `desde=${encodeURIComponent(desde)}` +
@@ -1112,8 +1118,19 @@ async function aplicarPull(data, cursores, cli) {
   let pendentes = []; // linhas cujo pai (FK) ainda não chegou → retry
   const falhas = [];  // linhas com erro DURO (coluna/valor) → pular, NÃO travar o pull
   const tx = transacaoDoPull(cli); // pontos de salvamento contados; grava em partes (ERR-132)
+  // EDGE-R1-55/71: a fila da reconciliação lida pela conexão da TRANSAÇÃO (era pelo pool, e qualquer falha virava "fila vazia":
+  // a página entrava sem as colunas em reconciliação). A falha de LEITURA derruba a página (volta inteira no próximo ciclo); o
+  // conteúdo ilegível (só por edição à mão) não para o recebimento — segue sem copiar as colunas e nada se fecha (o
+  // `concluirPull` também não lê), com o envio adiado (`push`) e o aviso na telemetria.
+  const naTx = estadoNaTransacao(cli);
   let fila = {};
-  try { fila = await recon.fila(); } catch { fila = {}; }
+  try {
+    fila = await recon.fila(naTx);
+  } catch (e) {
+    if (e?.filaIlegivel !== 'conteudo') throw e;
+    console.error(`  ⚠ ${e.message} — o recebimento segue sem as colunas em reconciliação; o envio espera`);
+    try { await reportarTelemetria('sync', 'reconciliacao_ilegivel', e.message); } catch { /* best-effort */ }
+  }
   // Upsert normal + as colunas em reconciliação (se a tabela está na fila).
   const aplicar = async (tabela, row) => {
     await upsertLocal(tabela, row, cli);
@@ -1366,13 +1383,38 @@ async function aplicarPull(data, cursores, cli) {
   if (!data.reinicializar && (await getState('reinicializando', '0')) === '1') {
     await gravarEstadoNa(cli, 'reinicializando', '0'); // voltou à janela: volta ao delta normal
   }
-  try {
-    await recon.registrarAusentes(ausentes);
-    await recon.concluirPull(data.tabelas);
-  } catch (e) {
-    console.warn(`Sync: reconciliação não registrou o fim do pull (tenta no próximo): ${e.message}`);
-  }
+  // EDGE-R1-55: o que falta registrar e o FIM da reconciliação (a fila e a volta do cursor do envio) gravam NA transação da
+  // página, cada um num ponto de salvamento: confirmam junto com as linhas — a falha da confirmação mantém a tarefa pendente —
+  // e a falha de um deles desfaz só o dele (a tabela fecha numa leitura seguinte); a falta de recurso do banco derruba a página.
+  await noPontoDeSalvamento(cli, 'sp_recon_ausentes', () => recon.registrarAusentes(ausentes, naTx),
+    'Sync: reconciliação não registrou o que falta (tenta no próximo)');
+  await noPontoDeSalvamento(cli, 'sp_recon_fim', () => recon.concluirPull(data.tabelas, naTx, cursores),
+    'Sync: reconciliação não registrou o fim do pull (tenta no próximo)');
   return aplicadas;
+}
+
+// O estado do sync (`sync_state`) pela conexão de uma TRANSAÇÃO — para a reconciliação ler e gravar junto com a página
+// (EDGE-R1-55). Dentro da transação a tabela existe (o recebimento acabou de ler o cursor nela).
+function estadoNaTransacao(cli) {
+  return {
+    query: (sql, params) => cli.query(sql, params),
+    getState: async (k, d) => (await cli.query('select valor from sync_state where chave=$1', [k])).rows[0]?.valor ?? d,
+    setState: (k, v) => gravarEstadoNa(cli, k, v),
+  };
+}
+
+// Roda `fn` num ponto de salvamento da transação: a falha desfaz só o que ela gravou e vira aviso; a falta de recurso do banco
+// (ERR-132) sobe e derruba a transação inteira.
+async function noPontoDeSalvamento(cli, nome, fn, aviso) {
+  await cli.query(`savepoint ${nome}`);
+  try {
+    await fn();
+    await cli.query(`release savepoint ${nome}`);
+  } catch (e) {
+    await cli.query(`rollback to savepoint ${nome}`);
+    if (ehErroDeRecurso(e)) throw e;
+    console.warn(`${aviso}: ${e?.message ?? e}`);
+  }
 }
 
 // Aplica exclusões recebidas. Só em tabela que existe aqui e tem tenant_id; a nuvem só gera
@@ -2005,8 +2047,18 @@ async function push(limiteMs = null) {
   const PUSH_LIMITE_MS = limiteMs ?? Number(process.env.SYNC_PUSH_LIMITE_MS || 20000);
   const push_inicio = Date.now();
   let total = 0;
-  let fila = {};
-  try { fila = await recon.fila(); } catch { fila = {}; }
+  let fila;
+  try {
+    fila = await recon.fila();
+  } catch (e) {
+    // EDGE-R1-71 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a falha na leitura da fila da reconciliação virava
+    // "fila vazia" — a tabela que espera a reconciliação subia inteira com o valor local (por cima do da nuvem) e o cursor
+    // andava. Sem saber o que espera, NADA sobe agora: o envio fica para o próximo ciclo, com todos os cursores parados (a
+    // descarga sai 1). Só a tabela de estado ausente (42P01) vale como fila vazia (`sync-reconciliacao.mjs`).
+    envioAdiado = { tabela: 'o envio de todas as tabelas', motivo: `a fila da reconciliação não pôde ser lida — ${e?.message ?? e}` };
+    console.warn(`  push: ${envioAdiado.tabela} fica para o próximo ciclo (${envioAdiado.motivo})`);
+    return 0;
+  }
   for (const t of PUSH_TABLES) {
     const locais = await colunas(t.tabela);
     if (!locais.size) continue;
@@ -4066,8 +4118,9 @@ if (process.argv.includes('--descarregar')) {
     const n = await push(Number.POSITIVE_INFINITY);
     // As recusadas e as esgotadas de OUTRO processo (o daemon que rodou antes): uma tentativa explícita agora; o que ficar
     // preso na fila trava o apagamento (EDGE-R1-01 e EDGE-R1-02).
-    let filaRecon = {};
-    try { filaRecon = await recon.fila(); } catch { filaRecon = {}; }
+    // EDGE-R1-71: a fila ilegível NÃO vale como vazia (a tabela em espera pareceria normal: a conferência a reenviaria por cima
+    // da nuvem e a do DP-2 não a contaria) — a falha sobe: sai 1 e o banco fica.
+    const filaRecon = envioAdiado ? {} : await recon.fila();
     // EDGE-R3-01: a conferência final PELO ID — o que o cursor pulou (gravado com data anterior a ele) sobe agora. A falha dela
     // (rede, nuvem sem a rota, resposta incompleta) sobe: sai 1 e o banco fica.
     let conferencia = null;
