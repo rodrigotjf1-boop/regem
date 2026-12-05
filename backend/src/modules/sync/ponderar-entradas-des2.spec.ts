@@ -181,7 +181,8 @@ describe('DES-R1-36 — a ponderação das entradas que subiram indexa os movime
     const medida = contados(movs);
     await ponderarEntradasQueSubiram({}, T, medida.lista as any, novos);
     expect(medida.leituras.n).toBeLessThanOrEqual(3 * movs.length);
-    expect(regua.leituras.n).toBeGreaterThan(10 * medida.leituras.n);
+    // 53 candidatas + 47 que ponderam (6 são de insumos novos) + 160 do índice = 260, contra 7.493 no corpo antigo.
+    expect([regua.leituras.n, medida.leituras.n]).toEqual([7_493, 260]);
   });
 
   it('equivalência: os mesmos argumentos e a mesma ordem das chamadas à trava e à ponderação nos cinco cenários', async () => {
