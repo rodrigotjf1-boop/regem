@@ -355,7 +355,7 @@ export class DistribuicaoService {
 
   // ===== Fase 4: publicar release + comandos remotos =====
 
-  // Publica um release (o edge lê daqui no update-check em vez do env do EasyPanel).
+  // Publica um release (o edge lê daqui no update-check em vez da variável do `regem-api` no Dokploy).
   // As duas assinaturas são OBRIGATÓRIAS e conferidas AQUI com a chave pública — o que as lojas
   // vão recusar nunca chega a ser publicado (ERR-046). Geradas OFFLINE com edge/sign-update.mjs:
   //   v1 "versao|sha256|url" (servidores na versão anterior) e

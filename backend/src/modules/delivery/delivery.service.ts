@@ -5628,7 +5628,7 @@ export class DeliveryService {
       if (secret)
         headers['X-Regem-Signature'] = createHmac('sha256', secret).update(body).digest('hex');
       // Telemetria: loga pra ONDE foi (host + fonte) e o que o n8n RESPONDEU, sem
-      // bloquear o fluxo do pedido. Aparece no log do regem-api (EasyPanel).
+      // bloquear o fluxo do pedido. Aparece no log do regem-api (Dokploy → aba Logs).
       // `redirect: 'manual'`: a trava confere só o endereço cadastrado — um redirecionamento do destino
       // levaria o aviso para a rede interna sem passar por ela.
       fetchNoIpConferido(url, { method: 'POST', headers, body })

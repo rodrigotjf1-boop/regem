@@ -651,7 +651,7 @@ export default function DistHome() {
                       )}
                     </tr>
                   ))}
-                  {releases && releases.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Nenhum release publicado (usa o env do EasyPanel).</td></tr>}
+                  {releases && releases.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Nenhum release publicado (vale a variável do serviço regem-api no Dokploy).</td></tr>}
                 </tbody>
               </table>
             </div>

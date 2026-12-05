@@ -115,7 +115,7 @@ type TextoDoWhatsapp = { texto: string; escrito?: true; reserva?: MotivoDaReserv
 
 // A ROTINA DOS AVISOS DO MISTER (mig 419; F1.2 do `docs/plano-mister.md`; versão 2 do protótipo, aprovada em 14/11/2026).
 //
-// A cada minuto, só na NUVEM e só com `MISTER_AVISOS_LIGADOS=1` (nasce DESLIGADA — quem liga é o dono, no EasyPanel):
+// A cada minuto, só na NUVEM e só com `MISTER_AVISOS_LIGADOS=1` (nasce DESLIGADA — quem liga é o dono, no Dokploy):
 //  1. vê as situações de agora, de todas as empresas numa consulta por fonte: os incidentes abertos do vigia (impressora,
 //     servidor sem sinal com pedido esperando, os técnicos), os caixas abertos há mais de 24 horas, a chave de IA parada e,
 //     na parte 2 (fiscal), o certificado da nota perto de vencer e a nota que gastou todas as reconsultas;

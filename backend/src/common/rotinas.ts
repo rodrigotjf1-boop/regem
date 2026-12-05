@@ -6,7 +6,7 @@
 // monta, e o resto (rotas, webhooks, tempo real) funciona igual. Serve para ligar a VPS nova AO LADO da antiga e testá-la por um
 // endereço provisório; na troca, a antiga para e a nova sobe SEM a variável. O `/ping` diz `rotinas: false` enquanto ela vale.
 //
-// Lida do ambiente do PROCESSO (as variáveis do contêiner no EasyPanel), na hora em que o `AppModule` é carregado — antes do
+// Lida do ambiente do PROCESSO (as variáveis do contêiner no Dokploy), na hora em que o `AppModule` é carregado — antes do
 // `ConfigModule`: um `ROTINAS_DESLIGADAS` escrito no `.env`/`.env.local` NÃO desliga nada. No servidor da loja, nunca se usa.
 export function rotinasDesligadas(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = String(env.ROTINAS_DESLIGADAS ?? '').trim().toLowerCase();

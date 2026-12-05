@@ -32,7 +32,7 @@ setDefaultResultOrder('ipv4first');
 //  • unhandledRejection: registra com a pilha e SEGUE (o trabalho que falhou já não tem a quem
 //    responder; derrubar o processo só piora);
 //  • uncaughtException: estado desconhecido → registra e SAI(1) para o gerenciador de serviço
-//    (NSSM no servidor local, EasyPanel na nuvem) reiniciar limpo — como os daemons (E1).
+//    (NSSM no servidor local, Dokploy na nuvem) reiniciar limpo — como os daemons (E1).
 const logProcesso = new Logger('Processo');
 process.on('unhandledRejection', (e: any) => {
   logProcesso.error(`promessa rejeitada sem tratamento: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`, e?.stack);
@@ -86,10 +86,10 @@ async function bootstrap() {
     ...(httpsOptions ? { httpsOptions } : {}),
   });
 
-  // Atrás do proxy do EasyPanel: confia no 1º hop para que req.ip = IP REAL do
+  // Atrás do proxy do Dokploy: confia no 1º hop para que req.ip = IP REAL do
   // cliente (X-Forwarded-For). Sem isto o rate-limit por IP conta todo mundo como
   // o IP do proxy (throttle global / mal atribuído). No edge (sem proxy) é inócuo.
-  // Com a Cloudflare na frente a cadeia ganha um salto (Cloudflare → EasyPanel →
+  // Com a Cloudflare na frente a cadeia ganha um salto (Cloudflare → Dokploy →
   // API): defina TRUST_PROXY=2 no ambiente da nuvem no dia da virada. Só subir o
   // número quando o proxy REALMENTE existir — hop confiado a mais = X-Forwarded-For
   // forjável pelo cliente.

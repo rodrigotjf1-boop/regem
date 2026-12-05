@@ -24,7 +24,7 @@ export const LOJAS_NA_ETAPA_DE_TESTE = 3;
 export const LIGACAO_SUSPENSA =
   'Esta ligação está suspensa: ficou 90 dias sem uso. A loja precisa autorizar o aplicativo de novo, pela tela de autorização do Regem.';
 
-/** A chave própria do aceite de parceiros (a distribuição liga no EasyPanel). Ausente ou outra coisa = desligado. */
+/** A chave própria do aceite de parceiros (a distribuição liga no Dokploy). Ausente ou outra coisa = desligado. */
 export function lerParceirosLigados(env: Record<string, string | undefined> = process.env): boolean {
   return env.PARCEIROS_LIGADOS === 'true';
 }

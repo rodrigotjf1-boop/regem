@@ -8,7 +8,7 @@ import { sql, type SQL } from 'drizzle-orm';
 //  • a rotina tira de uso o que já existia: apaga o perfil e o que move o cliente, e devolve os cliques ao anônimo. Os pedidos,
 //    o cadastro e o que o cliente contou (a alergia é segurança) ficam; o perfil é refeito pelos pedidos depois do aviso;
 //  • o aviso só se grava com a prova de posse do telefone (o `clienteToken` — V79): pedido sem conta não abre perfil.
-// NASCE DESLIGADO: ligar apaga os perfis de quem ainda não viu o aviso, e quem liga é o dono (no EasyPanel, como as `MISTER_*`).
+// NASCE DESLIGADO: ligar apaga os perfis de quem ainda não viu o aviso, e quem liga é o dono (no Dokploy, como as `MISTER_*`).
 
 /** A regra ligada na instalação (lida a cada chamada). */
 export const perfilSoComAviso = (): boolean => String(process.env.PERFIL_SO_COM_AVISO ?? '').trim() === '1';

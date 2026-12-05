@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 // CIFRA DE SEGREDOS GUARDADOS NO BANCO (certificado A1, senha dele, CSC da NFC-e…).
 //
 // AES-256-GCM com a chave `SEGREDOS_CHAVE` (32 bytes em base64) do ambiente DESTA máquina:
-// a nuvem tem a sua (variável no EasyPanel), cada servidor local terá a sua (no .env.local,
+// a nuvem tem a sua (variável no Dokploy), cada servidor local terá a sua (no .env.local,
 // que o próprio instalador protege com DPAPI e o `carregarEnvSeguro()` decifra no boot).
 // Consequência desejada: um valor cifrado num lado não abre no outro — uma loja
 // comprometida não expõe o segredo das demais.

@@ -5,11 +5,11 @@
 
 O deploy **real e atual** do Regem é:
 
-- **Frontend + Backend:** EasyPanel na VPS (serviços `regem-api` e `regem-web`, Docker)
+- **Frontend + Backend:** Dokploy na VPS da Hostinger em Campinas/SP (serviços `regem-api` e `regem-web`, Docker) — desde 04/12/2026; antes, EasyPanel
 - **Banco:** Supabase
-- **Auto-deploy:** todo push em `main` sobe sozinho (CI verde antes do merge)
+- **Auto-deploy:** por Watch Paths — push em `main` que toca `backend/**` sobe a API, `frontend/**` sobe a tela; push só de documentação não implanta nada (CI verde antes do merge)
 
-👉 **Siga [`DEPLOY-EASYPANEL.md`](DEPLOY-EASYPANEL.md)** (fonte da verdade do deploy)
+👉 **Siga [`DEPLOY-DOKPLOY.md`](DEPLOY-DOKPLOY.md)** (fonte da verdade do deploy)
 e as regras em [`CLAUDE.md`](CLAUDE.md).
 
 O edge (servidor local on-premise) tem seu próprio fluxo de publicação/atualização —
