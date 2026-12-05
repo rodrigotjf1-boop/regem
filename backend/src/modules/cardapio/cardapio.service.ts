@@ -3453,7 +3453,15 @@ export class CardapioService {
       origem: quem.origem === 'loja' ? 'web' : quem.origem,
     } as any);
     await this.delivery.avisarHorarioDoAgendado(cfg.tenantId, p.id).catch(() => undefined);
-    return { ok: true, mudou: true, agendamento: conf.instante.toISOString(), quando: quandoDoAgendado(conf.instante) };
+    // `comeca`: a hora em que a cozinha começa no horário novo — a mesma conta do aviso que acabou de sair (`comecaDoAgendado`),
+    // para o atendente não inventar outra (C11 da 21ª rodada da avaliação, ERR-1407).
+    return {
+      ok: true,
+      mudou: true,
+      agendamento: conf.instante.toISOString(),
+      quando: quandoDoAgendado(conf.instante),
+      comeca: emSaoPaulo(inicioDoPreparo(conf.instante, preparoDoTipo(cfg, p.tipo))).hora,
+    };
   }
 
   /** O cliente muda o horário pela página do pedido (só com a prova de dono: o `ref` do link ou o token de Sua conta). */

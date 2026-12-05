@@ -909,7 +909,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         mudou: true,
         agendadoPara: r.quando.texto,
         chegaEntre: `${r.quando.hora} e ${r.quando.ate}`,
-        orientacao: 'O Regem já mandou ao cliente o aviso do horário novo: confirme em uma frase curta, sem repetir o pedido.',
+        // C11 da 21ª rodada (ERR-1407): o aviso já levou o dia, a janela e a hora da cozinha — sem o dado, a IA dizia outra hora.
+        cozinhaComecaAs: r.comeca,
+        orientacao:
+          'O Regem já mandou ao cliente o aviso do horário novo (o dia, a hora, a janela de chegada e a hora em que a cozinha começa — cozinhaComecaAs): confirme em uma frase curta, sem repetir nada disso nem o pedido.',
       };
     } catch (err: any) {
       if (err instanceof BadRequestException || err instanceof ConflictException || err instanceof NotFoundException)
@@ -4022,7 +4025,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           : 'O pedido está completo e o cliente já fez um pedido igual há pouco: o Regem manda o resumo com a pergunta.',
         opcoes: OPCOES_DO_REPETIDO,
         comoResponder:
-          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2) — e também "foi engano", "não quero outro", "já pedi", mesmo com "registra só este" junto: cancelar_pedido com motivo = "pedido repetido", sem perguntar de novo, e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
+          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2) — e também "foi engano", "não quero outro", "já pedi", mesmo com "registra só este" junto: cancelar_pedido com motivo = "pedido repetido", sem perguntar de novo, e diga que não registrou de novo e que o pedido anterior — o mesmo, com os mesmos itens — segue normalmente (B15 da 22ª rodada, ERR-1446); "Quero mudar algo" (ou 3): pergunte o que mudar.',
       };
     return {
       campo: 'confirmar',

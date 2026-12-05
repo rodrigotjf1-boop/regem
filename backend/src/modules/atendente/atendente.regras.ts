@@ -2,6 +2,7 @@ import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, eh
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
+import { partirAReacao } from '../whatsapp/formato-da-resposta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -288,6 +289,18 @@ export function opcaoEscolhidaDoMenu(texto: unknown, ultima: VezDaConversa | und
   return escolhaDoMenu(texto, ultima, agora)?.titulo ?? null;
 }
 
+/**
+ * O NÚMERO SOZINHO VAI À IA COMO A OPÇÃO (B3 da 21ª rodada da avaliação, 04/12/2026 — ERR-1406): ao menu "1) Ver no cardápio 2) Quero
+ * pedir por aqui" (depois de "quero o trio do x-bacon") o cliente mandou "2" e, mesmo com a dica "é a opção 2, não uma quantidade", a
+ * IA anotou "dois Trios X-Bacon" — ela lê o "2" antes da dica. Quando a mensagem é SÓ o número de uma opção do menu da última
+ * resposta (a mesma regra da `dicaDoNumeroDoMenu`), a pergunta à IA leva o título da opção no lugar do número; a dica vai junto, e a
+ * memória guarda o que o cliente mandou. Número com texto ("vou de 2") ou que não cabe no menu: null (fica como veio).
+ */
+export function perguntaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string | null {
+  const e = escolhaDoMenu(texto, ultima, agora);
+  return e?.so ? e.titulo : null;
+}
+
 function escolhaDoMenu(
   texto: unknown,
   ultima: VezDaConversa | undefined,
@@ -428,7 +441,9 @@ export function horarioComOPeriodoDoCliente<T>(entrada: T, textoDoCliente: unkno
   if (!e || typeof e !== 'object' || (e.acao !== 'agendar' && e.acao !== 'pedido_horario')) return entrada;
   const obs = String(e.observacao ?? '').trim();
   const daIa = horaDoTexto(obs);
-  if (!daIa || daIa.h < 1 || daIa.h > 11 || /manha|tarde|noite|madrugada/.test(semAcento(obs))) return entrada;
+  // B11 da 21ª rodada (ERR-1405): o período da IA só com a palavra inteira — "aMANHÃ 10:45" tem "manha" dentro e contava como se a IA
+  // já tivesse dito a manhã: o "da manhã" do cliente não ia junto e o Regem perguntava de novo "é de manhã ou à noite?".
+  if (!daIa || daIa.h < 1 || daIa.h > 11 || /(?<![a-z])(?:manha|tarde|noite|madrugada)(?![a-z])/.test(semAcento(obs))) return entrada;
   for (const m of semAcento(String(textoDoCliente ?? '')).matchAll(PERIODO_DITO)) {
     if (Number(m[1]) !== daIa.h || (m[2] ?? '00') !== daIa.m) continue;
     return { ...e, observacao: `${obs} da ${m[3] === 'manha' ? 'manhã' : m[3]}` };
@@ -644,6 +659,112 @@ export function tirarOJaRespondi(texto: string): string {
 }
 
 /**
+ * A FALA DE BASTIDOR (a 20ª rodada, 04/12/2026 — C7 e C10, ERR-1402): o Regem diz à IA, quando já mandou a mensagem do passo,
+ * "não escreva nada sobre ela (a sua resposta pode ficar vazia)" — e a IA às vezes ESCREVEU isso ao cliente: "Sua resposta pode
+ * ficar vazia." depois do "✅ Pronto! Pedido alterado" (C7) e "Empty response since the system already sent the confirmation."
+ * debaixo da conferência da mudança (C10). A frase que fala da própria resposta (vazia, em branco, "não preciso escrever nada",
+ * "no response needed") sai inteira, antes de tudo: o que sobra segue pelos filtros de sempre; sobrando nada, é a resposta vazia —
+ * com a mensagem do passo enviada, o atendente só encerra a vez; sem ela, a resposta vazia tenta de novo (o "Confere a resposta").
+ */
+const FALAS_DE_BASTIDOR: readonly RegExp[] = [
+  /(?<!\p{L})resposta\s+(?:(?:pode|vai|deve|precisa|tem\s+que)\s+)?(?:(?:ficar|ser|estar|sair)\s+)?(?:vazia|em\s+branco)(?!\p{L})/iu,
+  /(?<!\p{L})n[aã]o\s+(?:preciso|vou|devo|h[aá]\s+(?:o\s+)?que|tenho\s+(?:o\s+)?que)\s+(?:escrever|responder|acrescentar|dizer)\s+nada(?:\s+(?:aqui|agora|sobre\s+(?:isso|ela|ele)))?\s*[.!]?\s*$/iu,
+  /^\s*[[(]?\s*(?:empty|no|blank)\s+(?:response|reply|message|answer|text)(?!\p{L})/iu,
+  /(?<!\p{L})(?:leav(?:e|ing)|keep(?:ing)?)\s+(?:the\s+|my\s+|this\s+)?(?:response|reply|answer)\s+(?:empty|blank)(?!\p{L})/iu,
+  /(?<!\p{L})no\s+(?:further\s+|additional\s+)?(?:response|reply|text)\s+(?:is\s+)?(?:needed|required|necessary)(?!\p{L})/iu,
+  /(?<!\p{L})the\s+system\s+(?:has\s+)?already\s+(?:sent|shown|delivered)(?!\p{L})/iu,
+  // C16 da 22ª rodada (05/12/2026 — ERR-1444): a IA repetiu ao cliente a ordem que recebeu — "…então não prometa que vai receber um
+  // aviso por aqui". "Não prometa" é sempre a instrução falando com a IA; ao cliente, nunca.
+  /(?<!\p{L})n[aã]o\s+prometa(?!\p{L})/iu,
+];
+export function ehFalaDeBastidor(frase: string): boolean {
+  return FALAS_DE_BASTIDOR.some((r) => r.test(frase));
+}
+export function tirarFalaDeBastidor(texto: string): string {
+  const t = String(texto ?? '');
+  let mudou = false;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    const frases = frasesDaLinha(linha);
+    const ficam = frases.filter((f) => !ehFalaDeBastidor(f));
+    if (ficam.length === frases.length) return linha;
+    mudou = true;
+    return ficam.join(' ');
+  });
+  if (!mudou) return t;
+  return linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * O "SE PASSAR, ME CHAME" REPETIDO (a 20ª rodada, 04/12/2026 — C1 e C16, ERR-1403; já na 17ª, C16): com o pedido no prazo, o
+ * atendente fechava QUASE TODA resposta com "se passar das 22h54, é só me chamar aqui que eu verifico" — 6 vezes na C16, 4 na C1 —,
+ * mesmo com a instrução da .f74 pedindo para não repetir. A frase do combinado ("se passar/atrasar/não chegar … me chame / é só
+ * mandar / me avise") sai quando uma resposta anterior desta conversa já a disse e o cliente, agora, não falou disso (passar, chamar,
+ * atraso, não chegar, resolver). Sobrando nada com palavra, a resposta fica como veio (nunca a resposta vazia).
+ */
+const SE_PASSAR_ME_CHAME =
+  /(?<!\p{L})se\s+(?:o\s+pedido\s+|ele\s+|a\s+entrega\s+)?(?:passar|atrasar|demorar(?:\s+mais)?|n[aã]o\s+chegar)(?!\p{L})[^.!?\n]{0,90}?(?<!\p{L})(?:me\s+cham|cham(?:e|a|ar)\s+(?:aqui|de\s+novo)|me\s+(?:avis|mand|fal)|[ée]\s+s[oó]\s+(?:me\s+)?(?:chamar|mandar|avisar|falar|escrever))/iu;
+const CLIENTE_FALA_DO_COMBINADO = /(?<!\p{L})(?:passa(?:r|ndo)?|atras\p{L}*|demor\p{L}*|n[aã]o\s+(?:chegar|receber|chegou)|cham(?:o|ar|e|a)|avis\p{L}*|resolv\p{L}*)(?!\p{L})/iu;
+export function tirarOSePassarRepetido(texto: string, anteriores: string[], pergunta: string): string {
+  const t = String(texto ?? '');
+  if (!SE_PASSAR_ME_CHAME.test(t)) return t;
+  if (!(anteriores ?? []).some((a) => SE_PASSAR_ME_CHAME.test(String(a ?? '')))) return t;
+  if (CLIENTE_FALA_DO_COMBINADO.test(String(pergunta ?? ''))) return t;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    return frasesDaLinha(linha)
+      .filter((f) => !SE_PASSAR_ME_CHAME.test(f))
+      .join(' ');
+  });
+  const limpo = linhas
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const comPalavra = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+}
+
+/**
+ * A PROMESSA DE AVISO SEM AVISO (a 22ª rodada, 05/12/2026 — C16, ERR-1444): o pedido em rota veio com `avisoDeChegada.situacao =
+ * semAviso` (nada garante o aviso "chegando") e o atendente escreveu "Quando ele chegar, eu aviso por aqui." — na vez seguinte teve
+ * de "corrigir o que disse antes". Com o `semAviso` lido NESTA vez (o `pedidos_do_cliente`), a frase que promete avisar quando o
+ * entregador sair, chegar ou estiver perto sai; a que nega ("não consigo garantir aviso…") fica. Sobrando nada com palavra, a
+ * resposta fica como veio.
+ */
+const PROMETE_AVISO =
+  /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|receb(?:e|er[aá]?)\s+(?:um\s+)?aviso)(?!\p{L})/iu;
+const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|na\s+(?:porta|portaria))(?!\p{L})/iu;
+const NEGA = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})/iu;
+export function tirarAPromessaDeAviso(texto: string, semAviso: boolean): string {
+  const t = String(texto ?? '');
+  if (!semAviso || !PROMETE_AVISO.test(t)) return t;
+  const promete = (f: string) => PROMETE_AVISO.test(f) && DA_CHEGADA.test(f) && !NEGA.test(f);
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    return frasesDaLinha(linha)
+      .filter((f) => !promete(f))
+      .join(' ');
+  });
+  const limpo = linhas
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const comPalavra = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+}
+
+/**
  * O CLIENTE QUE VAI VER E VOLTA (a 17ª rodada, B4 — ERR-1391): "vou confirmar o bairro e te falo", "vou ver o bairro certinho e já
  * volto aqui". O atendente respondia com as OPÇÕES de antes ("Entrega | Retirar na loja") e o cliente, educado, respondia de novo
  * que voltava — a conversa ia até o teto. Com o cliente saindo (e sem outra pergunta na mensagem — o "tá?" do fim não conta), as
@@ -816,8 +937,13 @@ const ANUNCIA_LINK =
 // .f75 (C2 da 18ª rodada, 04/12/2026): "Pelo link você acompanha o andamento até o entregador chegar." não casava (só "acompanha o
 // pedido") e o link do CARDÁPIO foi buscado e pendurado na frase de acompanhar — agora o andamento, a entrega, o entregador, a situação,
 // o trajeto e a chegada também são de acompanhar.
+// .f78 (C2 e C16 da 21ª rodada, 04/12/2026 — ERR-1404): "Quer acompanhar pelo link?" e "Acompanhar pelo link é a forma de ver a
+// situação" não casavam (o verbo sem o "o pedido" depois) e levaram o link do CARDÁPIO, rotulado "Ver cardápio", com o de acompanhar
+// já devolvido pelo pedidos_do_cliente — o atendente teve de "corrigir o link" na vez seguinte. Acompanhar pelo/por este/neste link
+// (ou página), acompanhar em tempo real e "link para acompanhar" também são de acompanhar. "Acompanhamentos" (o que vem junto do
+// produto) não é o andamento do pedido.
 const FALA_DE_ACOMPANHAR =
-  /acompanhamento|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
+  /acompanhamento(?!s)|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|acompanh\p{L}*\s+(?:tudo\s+)?(?:(?:por|pelo|pela|neste|nesse|no|na)\s+(?:este\s+|esse\s+)?(?:link|p[aá]gina)|em\s+tempo\s+real|ao\s+vivo)|link\s+(?:para|pra)\s+(?:voc[eê]\s+)?acompanh|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
 const CITA_O_CARDAPIO = /card[aá]pio/iu;
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
@@ -1127,8 +1253,16 @@ export function prepararResposta(e: {
         .slice(0, 10)
         .map((titulo) => ({ titulo }));
       if (achadas.length) opcoes = achadas;
-    } else if (REA.test(linha)) reacoes.push(linha.trim());
-    else corpo.push(linha);
+    } else if (REA.test(linha)) {
+      // D9 (ERR-1398): "REACAO: 😊 Que bom!" — a frase fica no corpo, no lugar da linha (a fala e o link a enxergam); só a
+      // reação segue para o fim. Sem frase, a linha segue inteira como sempre (o envio decide se o emoji serve).
+      const { reacao, resto } = partirAReacao(linha.replace(REA, ''));
+      if (!resto) reacoes.push(linha.trim());
+      else {
+        corpo.push(resto);
+        if (reacao) reacoes.push(`REACAO: ${reacao}`);
+      }
+    } else corpo.push(linha);
   }
   const semControle = corpo.join('\n').trim();
   const pergunta = String(e.pergunta ?? '');

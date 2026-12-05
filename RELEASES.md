@@ -76,6 +76,27 @@
   cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
   primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
   loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 20ª rodada (04/12; sem migration; instruções .f77; ERR-1402 e ERR-1403).** A frase em que a IA fala da própria
+  resposta ("Sua resposta pode ficar vazia.", "Empty response since the system already sent…") sai antes de ir ao cliente — vazou
+  2 vezes na loja de avaliação, nenhuma na loja real até 04/12; o "se passar das 22h54, é só me chamar" já dito na conversa não se
+  repete. Nas instruções: sem os mais pedidos, o "não tenho esse número" uma vez só. Vai no `.zip` sem efeito na loja (o motor do
+  atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 21ª rodada (04/12; sem migration; instruções .f78; ERR-1404 a ERR-1407).** "Quer acompanhar pelo link?" leva o
+  link de acompanhar, nunca o do cardápio; "amanhã" não conta como "manhã" no horário; o "2" sozinho que escolhe uma opção do menu
+  vai à IA como a opção; a mudança de horário do agendado devolve a hora em que a cozinha começa (o `mudarHorarioDoAgendado` do
+  cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
+  chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
+  **Não pede `.exe` nem APK.**
+- **Atendente — a 22ª rodada (05/12; sem migration; instruções .f79; ERR-1444 a ERR-1446).** "Quando ele chegar, eu aviso por aqui"
+  sai quando o pedido não tem aviso de chegada, e "não prometa" escrito ao cliente sai; na avaliação, quem só quer saber encerra sem
+  emendar um pedido. Nas instruções: no pedido igual, "foi repetido" cancela direto e o anterior é dito como o mesmo pedido, nunca
+  "mande sim sozinho". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
+- **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
+  reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
+  vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do
+  "só isso", a entrega já dita abaixo do mínimo oferece a retirada sem perguntar o tipo de novo, e a equipe recusada não volta. Vai no
+  `.zip` sem efeito na loja (o motor do atendente e o Mister não ligam no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 18ª rodada (04/12; sem migration; instruções .f75; ERR-1394 a ERR-1396).** A frase solta que só explicava uma
   correção tirada sai junto; "Já respondi isso:" sai do começo da frase; "acompanha o andamento" não leva o link do cardápio. Nas
   instruções: o "desisti" logo depois do pedido registrado cancela o pedido já feito, "é só mandar aqui no zap?" recebe o sim e a

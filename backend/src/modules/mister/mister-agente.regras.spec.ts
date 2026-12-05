@@ -557,6 +557,8 @@ describe('Mister — o filtro de saída', () => {
     expect(filtrarSaida('REACAO: 🤡')).toEqual({ texto: TEXTOS_DO_AGENTE.naoFechou, notas: ['vazia'] });
     // Sem a linha, nada muda (o campo nem aparece).
     expect(filtrarSaida('Foram 3 vendas.')).toEqual({ texto: 'Foram 3 vendas.', notas: [] });
+    // ERR-1398: a frase na mesma linha da reação fica no texto (antes sumia junto com a linha).
+    expect(filtrarSaida('REACAO: 👍 Combinado, até amanhã!')).toEqual({ texto: 'Combinado, até amanhã!', notas: [], reacao: '👍' });
   });
   it('link não sai — e a mesma resposta filtrada duas vezes dá o mesmo resultado', () => {
     for (let i = 0; i < 3; i++) {
