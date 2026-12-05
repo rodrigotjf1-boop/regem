@@ -35,21 +35,41 @@ export class ProducaoService {
   ) {}
 
   /**
-   * O produto de saída tem de ser contado na unidade em que a ficha rende (EST-F-01 da revisão de 25/11/2026) — a mesma régua
-   * de `conferirFichaDoProduto` (fichas-carga.ts). Recusa (400) dizendo as duas unidades. Exportada para a ordem de produção
-   * conferir já na criação.
+   * O produto de saída tem de servir para a ficha — conferido na criação da ordem (avulsa e recorrente), na conclusão e na
+   * produção direta (`db` = a transação de quem chama, V136):
+   *  • não pode ser feito por OUTRA ficha (EST-R1-52 da auditoria do Estoque): a gaveta Nova ordem trocava a ficha do pesto pela
+   *    do molho de tomate e mantinha o "Pesto pronto" escolhido para o pesto — a ordem de 3 kg de molho dava entrada de 3 kg de
+   *    pesto. O produto feito por uma ficha é o do cadastro do produto no estoque (`item_estoque.ficha_id`, mig 314); o produto sem
+   *    ficha ligada (ou com a ficha excluída — "ficha excluída = sem ligação") segue podendo ser escolhido pelo gestor. A tela usa a
+   *    MESMA régua (`frontend/src/lib/saida-da-ficha.ts`, V74);
+   *  • tem de ser contado na unidade em que a ficha rende (EST-F-01 da revisão de 25/11/2026) — a mesma régua de
+   *    `conferirFichaDoProduto` (fichas-carga.ts).
+   * Recusa (400) dizendo o motivo; `comoCorrigir` troca a dica do fim da frase (a ordem já criada pede outro caminho).
    */
-  async exigirMesmaUnidade(db: any, tenantId: string, fichaId: string, itemSaidaId: string): Promise<void> {
+  async exigirSaidaDaFicha(db: any, tenantId: string, fichaId: string, itemSaidaId: string, comoCorrigir?: string): Promise<void> {
     const [f] = await db
       .select({ nome: fichaTecnica.nome, rende: fichaTecnica.rendimentoUnidade })
       .from(fichaTecnica)
       .where(and(eq(fichaTecnica.id, fichaId), eq(fichaTecnica.tenantId, tenantId)));
     const [it] = await db
-      .select({ nome: itemEstoque.nome, unidade: itemEstoque.unidadeMedida })
+      .select({ nome: itemEstoque.nome, unidade: itemEstoque.unidadeMedida, fichaId: itemEstoque.fichaId })
       .from(itemEstoque)
       .where(and(eq(itemEstoque.id, itemSaidaId), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)));
     if (!f) throw new NotFoundException('Ficha técnica não encontrada.');
     if (!it) throw new BadRequestException('O produto de saída não existe mais no estoque.');
+    if (it.fichaId && it.fichaId !== fichaId) {
+      const [outra] = await db
+        .select({ nome: fichaTecnica.nome })
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.id, it.fichaId), eq(fichaTecnica.tenantId, tenantId), isNull(fichaTecnica.deletedAt)));
+      if (outra)
+        throw new BadRequestException({
+          code: 'SAIDA_DE_OUTRA_FICHA',
+          message:
+            `O produto "${it.nome}" é feito pela ficha "${outra.nome}" (cadastro do produto no estoque), não pela ficha "${f.nome}". ` +
+            (comoCorrigir ?? 'Escolha o produto feito por esta ficha, um produto sem ficha ligada ou nenhum (a produção só baixa os insumos).'),
+        });
+    }
     const rende = normalizarUnidade(f.rende);
     if (!rende || rende !== (normalizarUnidade(it.unidade) ?? it.unidade))
       throw new BadRequestException(
@@ -207,8 +227,9 @@ export class ProducaoService {
         if (dto.itemSaidaId) {
           // A entrada é na unidade em que a ficha RENDE (EST-F-01 da revisão de 25/11/2026): a ficha que rende 1 kg com o
           // produto de saída contado em grama dava entrada de 1 g a R$ 20/g. A mesma regra da ficha ligada ao produto
-          // (`conferirFichaDoProduto`): só com as duas unidades iguais.
-          await this.exigirMesmaUnidade(tx, tenantId, dto.fichaId, dto.itemSaidaId);
+          // (`conferirFichaDoProduto`): só com as duas unidades iguais. E o produto feito por OUTRA ficha não recebe a entrada
+          // desta (EST-R1-52).
+          await this.exigirSaidaDaFicha(tx, tenantId, dto.fichaId, dto.itemSaidaId);
           const [entrada] = await tx.insert(movimentoEstoque).values({
             tenantId,
             unidadeId: unidadeId ?? undefined,
