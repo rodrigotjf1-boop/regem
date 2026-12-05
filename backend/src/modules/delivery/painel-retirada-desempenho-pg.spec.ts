@@ -20,7 +20,7 @@ if (!URL_PG) console.warn('painel-retirada-desempenho-pg.spec: sem TEST_PG_URL �
 
 jest.setTimeout(180_000);
 
-type Consulta = { texto: string; linhas: number };
+type Consulta = { texto: string; linhas: number; valores?: any[] };
 
 /** A consulta do histórico por telefone (o ícone do cartão). */
 const ehHistorico = (c: Consulta) => c.texto.includes('cliente_telefone as tel');
@@ -44,8 +44,9 @@ descrever('quadro do Delivery e hub de Retirada — desempenho (Postgres real)',
       const registro = consultas;
       if (!registro || !p || typeof p.then !== 'function') return p;
       const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+      const valores = (typeof args[0] === 'string' ? undefined : args[0]?.values) ?? args[1];
       return p.then((r: any) => {
-        registro.push({ texto, linhas: Number(r?.rowCount ?? r?.rows?.length ?? 0) });
+        registro.push({ texto, linhas: Number(r?.rowCount ?? r?.rows?.length ?? 0), valores });
         return r;
       });
     };
@@ -182,6 +183,42 @@ descrever('quadro do Delivery e hub de Retirada — desempenho (Postgres real)',
       expect(historico).toHaveLength(1);
       // Antes: um grupo por telefone da empresa (os 21 + os 600 que nenhum cartão mostra).
       expect(historico[0].linhas).toBe(21);
+    }
+  });
+
+  it('DES-R1-02 índice (mig 555): o histórico dos telefones dos cartões lê só as linhas deles, pelo índice parcial do telefone', async () => {
+    // Sem o índice, qualquer plano percorre TODOS os pedidos da empresa (os ~3.450 do cenário — pela empresa, e a lista de telefones
+    // vira filtro); com ele, só os ~440 dos 21 telefones dos cartões. A varredura sequencial fica desligada NA SESSÃO da medida para
+    // a prova não depender do tamanho da tabela no banco dividido do CI: entre os índices, o do telefone é o que serve.
+    const { t, l1 } = await cenarioDoHistorico();
+    await q('analyze pedido_externo');
+    for (const atual of [l1, null]) {
+      const { lidas } = await medir(() => delivery.listar(t, atual));
+      const [historico] = lidas.filter(ehHistorico);
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('set local enable_seqscan = off');
+        await c.query('set local max_parallel_workers_per_gather = 0');
+        const r = await c.query(`explain (analyze, format json) ${historico.texto}`, historico.valores ?? []);
+        await c.query('rollback');
+        const plano = r.rows[0]['QUERY PLAN'];
+        let tocadas = 0;
+        const indices: string[] = [];
+        const andar = (n: any) => {
+          if (n['Relation Name'] === 'pedido_externo') {
+            tocadas += (Number(n['Actual Rows'] ?? 0) + Number(n['Rows Removed by Filter'] ?? 0)
+              + Number(n['Rows Removed by Index Recheck'] ?? 0)) * Number(n['Actual Loops'] ?? 1);
+          }
+          if (n['Index Name']) indices.push(String(n['Index Name']));
+          for (const f of n.Plans ?? []) andar(f);
+        };
+        andar((typeof plano === 'string' ? JSON.parse(plano) : plano)[0].Plan);
+        expect({ atual: !!atual, usa: indices.includes('idx_pedido_externo_telefone') }).toEqual({ atual: !!atual, usa: true });
+        expect(tocadas).toBeLessThan(500);
+      } finally {
+        c.release();
+      }
     }
   });
 
