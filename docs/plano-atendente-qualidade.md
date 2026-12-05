@@ -608,6 +608,28 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     (`tirarOSePassarRepetido`). No catálogo, B10 com a equipe "tanto faz".
   - **Nas instruções:** sem `maisPedidos`, o "não tenho esse número" sai UMA vez — insistindo, uma frase curta com outras palavras —,
     e o produto já descrito não se descreve de novo.
+- **21ª rodada (04/12/2026, na .f77): 57 de 57 — resolveu 56, equipe certa 57, nota 9,30, US$ 0,68.** C7 e C10 (fala de bastidor)
+  e A10 saíram da lista. Abaixo de 9: C16 e E6 (6), B11 (7), B3, B9, C1, C2, C8, C11 e F5 (8); não resolveu: A12 (o teto do
+  simulador). Os defeitos:
+  - **C2 e C16:** "Quer acompanhar pelo link?" levou o link do CARDÁPIO ("[Ver cardápio]") com o de acompanhar já devolvido pelo
+    `pedidos_do_cliente` — a regra só conhecia "acompanhar O PEDIDO…" (ERR-1404).
+  - **B11:** "Amanhã 10:45 da manhã" e o Regem perguntou de novo "de manhã ou à noite?" — o "manha" de "amanhã" contava como o
+    período já dito pela IA (ERR-1405, LIC-797).
+  - **B3:** o "2" sozinho que escolhia "Quero pedir por aqui" foi lido como quantidade, mesmo com a dica ao lado (ERR-1406).
+  - **C11:** depois de mudar o horário do agendado, o atendente repetiu o aviso que o Regem mandou com OUTRA hora para a cozinha
+    começar — a ferramenta não devolvia essa hora (ERR-1407).
+  - **C16:** "ative o aviso de chegada" (o aviso não se liga nem se pede); **C1:** "fica anotado" para o "se passar, me chame";
+    **E6:** o pedido do contato do gerente sem resposta.
+  - Ficam: A12 (o teto do simulador), B9, C8 e F5 (jeito de escrever), o cupom insistido no E6 (crônico).
+- **.f78 (04/12/2026, a 21ª rodada; sem migration):**
+  - **No código:** "acompanhar pelo/por este/neste link (ou página)", "em tempo real", "ao vivo" e "link para acompanhar" levam o link
+    de acompanhar — sem ele, nenhum link; "acompanhamentos" (o que vem junto do produto) não conta; o período do horário se procura
+    como palavra inteira ("amanhã" não é "manhã"); o número sozinho que escolhe uma opção do menu vai à IA como a opção (a dica
+    junto; a memória e os filtros seguem com o que o cliente mandou); a mudança de horário do agendado devolve `cozinhaComecaAs`, a
+    mesma conta do aviso.
+  - **Nas instruções:** o combinado "se passar, me chame" não se anota (nada de "fica anotado"/"registrei"); o aviso de chegada não
+    se liga nem se pede; o pedido do contato de alguém da equipe se responde em uma frase (não passamos o contato; a equipe responde
+    aqui) antes do resto.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

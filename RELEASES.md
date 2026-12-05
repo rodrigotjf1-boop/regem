@@ -66,6 +66,12 @@
   2 vezes na loja de avaliação, nenhuma na loja real até 04/12; o "se passar das 22h54, é só me chamar" já dito na conversa não se
   repete. Nas instruções: sem os mais pedidos, o "não tenho esse número" uma vez só. Vai no `.zip` sem efeito na loja (o motor do
   atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 21ª rodada (04/12; sem migration; instruções .f78; ERR-1404 a ERR-1407).** "Quer acompanhar pelo link?" leva o
+  link de acompanhar, nunca o do cardápio; "amanhã" não conta como "manhã" no horário; o "2" sozinho que escolhe uma opção do menu
+  vai à IA como a opção; a mudança de horário do agendado devolve a hora em que a cozinha começa (o `mudarHorarioDoAgendado` do
+  cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
+  chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
+  **Não pede `.exe` nem APK.**
 - **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
   reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
   vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do
