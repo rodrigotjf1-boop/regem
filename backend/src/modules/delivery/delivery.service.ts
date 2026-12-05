@@ -1545,7 +1545,7 @@ export class DeliveryService {
   async listar(
     tenantId: string,
     atual: string | null = null,
-    opts?: { excluirRetirada?: boolean; soEncomendas?: boolean },
+    opts?: { excluirRetirada?: boolean; soEncomendas?: boolean; soRetiradaOuAgendada?: boolean },
   ) {
     // Janela de retenção dos finalizados (concluído/cancelado) no quadro — horas
     // configuráveis (padrão 5h). Só afeta a coluna "Finalizado"; os ativos sempre aparecem.
@@ -1564,6 +1564,11 @@ export class DeliveryService {
           condUnidadeOuRede(pedidoExterno.unidadeId, atual),
           // A agenda das encomendas filtra AQUI, antes do limite de 200: filtrada depois, a encomenda sumia num dia cheio.
           opts?.soEncomendas ? isNotNull(pedidoExterno.agendamento) : undefined,
+          // O hub de Retirada (só retirada ou com horário) e o painel do Delivery (sem a retirada) também filtram AQUI (DES-R1-13,
+          // a mesma classe do ERR-605): filtrados depois do limite, 200 entregas mais novas escondiam as retiradas mais antigas
+          // do hub — e 200 retiradas do totem escondiam as entregas do painel.
+          opts?.soRetiradaOuAgendada ? or(eq(pedidoExterno.tipo, 'retirada'), isNotNull(pedidoExterno.agendamento)) : undefined,
+          opts?.excluirRetirada ? ne(pedidoExterno.tipo, 'retirada') : undefined,
           or(
             inArray(pedidoExterno.status, [
               'novo',
@@ -1581,21 +1586,28 @@ export class DeliveryService {
       )
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(200);
-    // Total de pedidos (histórico completo) por telefone — ícone no card do kanban.
+    // Painel de Delivery: retirada (imediata) tem hub próprio ("Balcão retirada /
+    // encomendas") — não deve aparecer aqui. Encomenda de ENTREGA continua no painel.
+    const base = opts?.excluirRetirada ? rows.filter((r) => r.tipo !== 'retirada') : rows;
+    // Total de pedidos (histórico completo) por telefone — ícone no card do kanban. Só dos telefones DOS CARTÕES (DES-R1-02):
+    // antes agregava o histórico de todos os telefones da empresa (milhares de grupos para 200 cartões). Sem telefone nos
+    // cartões, nem consulta; o cartão sem telefone (nulo ou vazio) e o telefone sem histórico seguem com 1, como antes.
     const counts = new Map<string, number>();
-    if (rows.length) {
+    const telefones = [...new Set(base.map((r) => r.clienteTelefone).filter((t): t is string => !!t))];
+    if (telefones.length) {
       const c: any = await this.db.execute(sql`
         select cliente_telefone as tel, count(*)::int as n
         from pedido_externo
         where tenant_id = ${tenantId} and cliente_telefone is not null and cliente_telefone <> ''
+          and cliente_telefone in (${sql.join(
+            telefones.map((t) => sql`${t}`),
+            sql`, `,
+          )})
           ${atual ? sql`and unidade_id = ${atual}` : sql``}
         group by 1
       `);
       for (const x of c?.rows ?? c) counts.set(String(x.tel), Number(x.n));
     }
-    // Painel de Delivery: retirada (imediata) tem hub próprio ("Balcão retirada /
-    // encomendas") — não deve aparecer aqui. Encomenda de ENTREGA continua no painel.
-    const base = opts?.excluirRetirada ? rows.filter((r) => r.tipo !== 'retirada') : rows;
     // O entregador do pedido de marketplace como o canal vê (mig 294): o da 99 e onde ele está.
     const logistica = await logisticaDosPedidos(
       this.db,
@@ -2552,7 +2564,9 @@ export class DeliveryService {
   // Lista só os pedidos de RETIRADA e ENCOMENDA, com o grupo de origem e o tipo
   // (retirada = imediata; encomenda = agendada). O front agrupa pelos 3 grupos.
   async listarRetirada(tenantId: string, atual: string | null = null) {
-    const rows = await this.listar(tenantId, atual);
+    // O filtro do hub vai na consulta, antes do limite de 200 (DES-R1-13): pegando os 200 mais novos de qualquer tipo e filtrando
+    // depois, as entregas do dia escondiam as retiradas mais antigas (ainda abertas). O `filter` abaixo fica como garantia.
+    const rows = await this.listar(tenantId, atual, { soRetiradaOuAgendada: true });
     // "Cheguei" (mig 354): a chegada do cliente de cada pedido e o ajuste da loja (o quadro "Clientes esperando" e o
     // "avisar de novo"). Nunca derruba a lista: sem a chegada, a tela segue como antes.
     const [chegadas, ajusteCheguei] = await Promise.all([
