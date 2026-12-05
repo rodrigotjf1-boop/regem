@@ -3137,8 +3137,18 @@ async function gravarPedidosDaNuvem(tabelas) {
   try {
     await cli.query('begin');
     const tx = transacaoDoPull(cli);
+    // Lateral do EDGE-R1-71 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a fila da reconciliação lida pela conexão
+    // da TRANSAÇÃO, como no `aplicarPull` — era `catch { fila = {} }` pelo pool: "não li" virava "nada em reconciliação" e o lote
+    // entrava sem saber o que esperava. A falha de LEITURA derruba o lote (volta inteiro na próxima conferência, ~30 s, e o pull
+    // segue trazendo os pedidos); o conteúdo ilegível (só por edição à mão) segue sem as colunas em reconciliação, com o aviso.
     let fila = {};
-    try { fila = await recon.fila(); } catch { fila = {}; }
+    try {
+      fila = await recon.fila(estadoNaTransacao(cli));
+    } catch (e) {
+      if (e?.filaIlegivel !== 'conteudo') throw e;
+      console.error(`  ⚠ conferência de pedidos: ${e.message} — o lote segue sem as colunas em reconciliação`);
+      await reportarTelemetria('sync', 'reconciliacao_ilegivel', e.message);
+    }
     const criar = async (tabela, rows) => {
       for (const row of Array.isArray(rows) ? rows : []) {
         try {

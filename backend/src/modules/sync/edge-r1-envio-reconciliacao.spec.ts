@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createServer, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -125,7 +126,7 @@ async function nuvemFalsa(op: {
   return { srv, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`, envios, recebidos, conferidas };
 }
 
-function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
+function rodarDaemon(modo: '--descarregar' | '--um-ciclo' | '--conferir-pedidos', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [DAEMON, modo], {
       env: {
@@ -177,6 +178,62 @@ async function emTransacao(fn: (c: any) => Promise<void>) {
   } finally {
     c.release();
   }
+}
+
+// A falha SÓ na leitura da fila da reconciliação: o `sync_state` vira tabela particionada por chave (a chave 'reconciliacao' numa
+// partição só dela, `sync_state_rec`); o teste trava só essa partição e o vigia cancela a leitura presa. Depois volta ao normal.
+async function particionarEstado() {
+  await emTransacao(async (c) => {
+    await c.query(`create table sync_state_p (chave text not null primary key, valor text) partition by list (chave)`);
+    await c.query(`create table sync_state_rec partition of sync_state_p for values in ('reconciliacao')`);
+    await c.query(`create table sync_state_resto partition of sync_state_p default`);
+    await c.query(`insert into sync_state_p select chave, valor from sync_state`);
+    await c.query(`alter table sync_state rename to sync_state_plana`);
+    await c.query(`alter table sync_state_p rename to sync_state`);
+  });
+}
+async function desfazerParticao() {
+  // O `sync_state` volta a ser a tabela comum (com o que ficou nele).
+  await emTransacao(async (c) => {
+    await c.query(`create table sync_state_volta (chave text primary key, valor text)`);
+    await c.query(`insert into sync_state_volta select chave, valor from sync_state`);
+    await c.query(`drop table sync_state`);
+    await c.query(`drop table sync_state_plana`);
+    await c.query(`alter table sync_state_volta rename to sync_state`);
+  });
+}
+// O vigia (V72): depois de `travada()`, espera a sessão do daemon (`PGAPPNAME` = `app`) presa ATRÁS da trava do teste
+// (`pg_blocking_pids` a partir do pid dela) e cancela só a leitura do estado; qualquer outra presa fica anotada (o teste
+// reprova). Solta a trava no fim.
+function vigiarECancelar(app: string, trava: Client, pidTrava: number, travada: () => boolean) {
+  return (async () => {
+    const r = { cancelou: false, outraPresa: '' };
+    const fim = Date.now() + 120_000;
+    while (Date.now() < fim) {
+      if (travada()) {
+        const presas = await q(
+          `select pid, query from pg_stat_activity
+            where application_name = $1 and wait_event_type = 'Lock' and $2 = any(pg_blocking_pids(pid))`,
+          [app, pidTrava],
+        );
+        for (const x of presas) {
+          if (!r.cancelou && /select valor from sync_state where chave/i.test(x.query)) {
+            await q('select pg_cancel_backend($1)', [x.pid]);
+            r.cancelou = true;
+          } else if (!r.cancelou) {
+            r.outraPresa = String(x.query).slice(0, 200);
+          }
+        }
+        if (r.cancelou || r.outraPresa) {
+          await espera(300);
+          break;
+        }
+      }
+      await espera(40);
+    }
+    await trava.query('rollback').catch(() => undefined);
+    return r;
+  })();
 }
 
 // Cada caso: todas as tabelas com o cursor do envio no fim (nada sobe pelo cursor), sem reconciliação, sem desvio de relógio,
@@ -346,21 +403,11 @@ descrever('EDGE-R1-71: o envio não libera a tabela quando não consegue ler a f
 
   it('com a leitura da fila caindo, o produto NÃO sobe, o cursor fica e a descarga sai 1', async () => {
     const { id, cursor } = await produtoEsperando('Produto com a fila ilegível R1-71');
-    // O `sync_state` particionado: a chave 'reconciliacao' numa partição só dela.
-    await emTransacao(async (c) => {
-      await c.query(`create table sync_state_p (chave text not null primary key, valor text) partition by list (chave)`);
-      await c.query(`create table sync_state_rec partition of sync_state_p for values in ('reconciliacao')`);
-      await c.query(`create table sync_state_resto partition of sync_state_p default`);
-      await c.query(`insert into sync_state_p select chave, valor from sync_state`);
-      await c.query(`alter table sync_state rename to sync_state_plana`);
-      await c.query(`alter table sync_state_p rename to sync_state`);
-    });
+    await particionarEstado();
     const trava = new Client({ connectionString: URL_LOJA });
     await trava.connect();
     const pidTrava = (await trava.query('select pg_backend_pid() as p')).rows[0].p as number;
     let travada = false;
-    let cancelou = false;
-    let outraPresa = '';
     const nuvem = await nuvemFalsa({
       meus: new Set([id]),
       // A conferência da credencial (o envio vazio, antes de tudo): trava a partição da fila ANTES de responder.
@@ -371,37 +418,12 @@ descrever('EDGE-R1-71: o envio não libera a tabela quando não consegue ler a f
         await trava.query('lock table sync_state_rec in access exclusive mode');
       },
     });
-    const vigia = (async () => {
-      const fim = Date.now() + 120_000;
-      while (Date.now() < fim) {
-        if (travada) {
-          const presas = await q(
-            `select pid, query from pg_stat_activity
-              where application_name = $1 and wait_event_type = 'Lock' and $2 = any(pg_blocking_pids(pid))`,
-            [APP, pidTrava],
-          );
-          for (const x of presas) {
-            if (!cancelou && /select valor from sync_state where chave/i.test(x.query)) {
-              await q('select pg_cancel_backend($1)', [x.pid]);
-              cancelou = true;
-            } else if (!cancelou) {
-              outraPresa = String(x.query).slice(0, 200);
-            }
-          }
-          if (cancelou || outraPresa) {
-            await espera(300);
-            break;
-          }
-        }
-        await espera(40);
-      }
-      await trava.query('rollback').catch(() => undefined);
-    })();
+    const vigia = vigiarECancelar(APP, trava, pidTrava, () => travada);
     try {
       const d = await rodarDaemon('--descarregar', nuvem.url, { PGAPPNAME: APP });
-      await vigia;
-      expect(outraPresa).toBe('');
-      expect(cancelou).toBe(true);
+      const v = await vigia;
+      expect(v.outraPresa).toBe('');
+      expect(v.cancelou).toBe(true);
       // antes: a falha virava "fila vazia" — o produto subia com o valor local da pausa e o cursor andava
       expect(nuvem.envios.some((l) => comOId(l, 'produto', id))).toBe(false);
       expect(await estado('push_produto')).toBe(cursor);
@@ -411,15 +433,149 @@ descrever('EDGE-R1-71: o envio não libera a tabela quando não consegue ler a f
       await trava.query('rollback').catch(() => undefined);
       await trava.end().catch(() => undefined);
       nuvem.srv.close();
-      // O `sync_state` volta a ser a tabela comum (com o que ficou nele).
-      await emTransacao(async (c) => {
-        await c.query(`create table sync_state_volta (chave text primary key, valor text)`);
-        await c.query(`insert into sync_state_volta select chave, valor from sync_state`);
-        await c.query(`drop table sync_state`);
-        await c.query(`drop table sync_state_plana`);
-        await c.query(`alter table sync_state_volta rename to sync_state`);
-      });
+      await desfazerParticao();
     }
+  });
+});
+
+// ── Lateral do EDGE-R1-71: a conferência rápida dos pedidos (ERR-280) ──────────────────────────────────────────────────────
+
+// `gravarPedidosDaNuvem` lia a fila da reconciliação pelo pool com `catch { fila = {} }`: a leitura que caía virava "nada em
+// reconciliação" e o lote entrava assim mesmo. Agora a fila vem pela conexão da transação; a falha de LEITURA derruba o lote
+// (volta inteiro na próxima conferência) e o conteúdo ilegível segue sem as colunas em reconciliação, com o aviso.
+descrever('EDGE-R1-71 (lateral): a conferência rápida dos pedidos não grava o lote sem conseguir ler a fila da reconciliação', () => {
+  let empresa = '';
+  const APP = `zz-r171p-${process.pid}`;
+  const V0 = '2026-12-04T20:00:00.000Z'; // a versão daqui
+  const V1 = '2026-12-04T20:05:00.000Z'; // a versão da nuvem
+  let lista: any = { pedidos: [] }; // GET /sync/pedidos-pendentes: o que a loja precisa ter
+  let porId: any = { tabelas: {} }; // POST /sync/pedidos-pendentes: as linhas pelo id
+  let aoPedirPorId: (() => Promise<void>) | null = null;
+  const telemetria: string[] = [];
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R1-71 lateral') returning id`))[0].id;
+    srv = createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', async () => {
+        const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+        const json = (status: number, corpo: any) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(corpo));
+        };
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'GET') return json(200, lista);
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'POST') {
+          if (aoPedirPorId) await aoPedirPorId();
+          return json(201, porId);
+        }
+        if (caminho === '/edge/telemetria') {
+          telemetria.push(String(JSON.parse(b || '{}').tipo));
+          return json(201, {});
+        }
+        return json(200, {});
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    if (empresa) await q(`delete from pedido_externo where tenant_id = $1`, [empresa]).catch(() => undefined);
+  });
+
+  beforeEach(async () => {
+    await estadoLimpo();
+    telemetria.length = 0;
+    aoPedirPorId = null;
+  });
+
+  // P aqui na versão 20:00 sem o valor pago; na nuvem, 20:05 com 45,00. O valor pago está na fila da reconciliação. A loja ainda
+  // não tocou em P (novo, sem comanda): a conferência o pede pelo id e o grava com a regra do pull.
+  async function pedidoEmReconciliacao(fila: string) {
+    const P = randomUUID();
+    const c = new Client({ connectionString: URL_LOJA, options: '-c regem.sync=on' });
+    await c.connect();
+    try {
+      await c.query(
+        `insert into pedido_externo (id, tenant_id, canal, tipo, status, total, itens, cliente_nome, criado_em, updated_at)
+         values ($1, $2, 'ifood', 'entrega', 'novo', 45, '[]', 'Maria da Silva', $3, $3)`,
+        [P, empresa, V0],
+      );
+    } finally {
+      await c.end();
+    }
+    lista = { pedidos: [{ id: P, v: V1 }] };
+    porId = {
+      tabelas: {
+        pedido_externo: [{
+          id: P, tenant_id: empresa, canal: 'ifood', tipo: 'entrega', status: 'novo', total: '45.00', itens: [], cliente_id: null,
+          cliente_nome: 'Maria da Silva', valor_pago_cliente: '45.00', criado_em: V0, updated_at: V1,
+        }],
+        cliente: [],
+        pedido_externo_pagamento: [],
+      },
+    };
+    await gravarEstado('reconciliacao', fila);
+    return P;
+  }
+  const FILA = JSON.stringify({ pedido_externo: { cols: ['valor_pago_cliente'], desde: '2026-12-01T00:00:00.000Z', rebobinado: true, pullOk: false } });
+  const noPedido = async (P: string) =>
+    (await q(`select valor_pago_cliente::text as pago, updated_at = $2::timestamptz as daqui from pedido_externo where id = $1`, [P, V0]))[0];
+
+  it('controle: com a fila lida, o pedido vem com a versão e o valor da nuvem', async () => {
+    const P = await pedidoEmReconciliacao(FILA);
+    const r = await rodarDaemon('--conferir-pedidos', cloud);
+    expect(r.codigo).toBe(0);
+    expect(await noPedido(P)).toEqual({ pago: '45.00', daqui: false });
+  });
+
+  it('com a leitura da fila caindo, o lote NÃO grava (o pedido fica como estava) e a conferência falha; a seguinte grava', async () => {
+    const P = await pedidoEmReconciliacao(FILA);
+    await particionarEstado();
+    const trava = new Client({ connectionString: URL_LOJA });
+    await trava.connect();
+    const pidTrava = (await trava.query('select pg_backend_pid() as p')).rows[0].p as number;
+    let travada = false;
+    // O pedido pelo id: trava a partição da fila ANTES de responder (a gravação do lote lê a fila logo depois).
+    aoPedirPorId = async () => {
+      if (travada) return;
+      travada = true;
+      await trava.query('begin');
+      await trava.query('lock table sync_state_rec in access exclusive mode');
+    };
+    const vigia = vigiarECancelar(APP, trava, pidTrava, () => travada);
+    try {
+      const r1 = await rodarDaemon('--conferir-pedidos', cloud, { PGAPPNAME: APP });
+      const v = await vigia;
+      expect(v.outraPresa).toBe('');
+      expect(v.cancelou).toBe(true);
+      // antes: a leitura que caiu virava "nada em reconciliação" e o lote gravava assim mesmo (código 0)
+      expect(await noPedido(P)).toEqual({ pago: null, daqui: true });
+      expect(r1.codigo).toBe(1);
+      expect(r1.saida).toMatch(/conferência rápida falhou[\s\S]*reconciliacao[\s\S]*não pôde ser lido \(leitura\)/);
+      // A conferência seguinte, com a fila legível: o lote volta inteiro e grava.
+      aoPedirPorId = null;
+      const r2 = await rodarDaemon('--conferir-pedidos', cloud);
+      expect(r2.codigo).toBe(0);
+      expect(await noPedido(P)).toEqual({ pago: '45.00', daqui: false });
+    } finally {
+      await trava.query('rollback').catch(() => undefined);
+      await trava.end().catch(() => undefined);
+      await desfazerParticao();
+    }
+  });
+
+  it('com o conteúdo da fila ilegível, o lote segue sem as colunas em reconciliação, com o aviso e a telemetria', async () => {
+    const P = await pedidoEmReconciliacao('{isto não é json');
+    const r = await rodarDaemon('--conferir-pedidos', cloud);
+    expect(r.codigo).toBe(0);
+    expect(await noPedido(P)).toEqual({ pago: '45.00', daqui: false }); // a linha da nuvem entra (a regra da mais nova)
+    expect(r.saida).toMatch(/conferência de pedidos: .*não pôde ser lido \(conteudo\).*o lote segue sem as colunas em reconciliação/);
+    expect(telemetria).toContain('reconciliacao_ilegivel'); // antes: calado
   });
 });
 
