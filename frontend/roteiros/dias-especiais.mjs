@@ -242,7 +242,12 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     await d.locator('button:has-text("Excluir")').last().click();
     await page.waitForSelector('[role="alertdialog"]', { state: 'detached', timeout: 5000 });
     ok(S.deletes.join() === 'd-vespera', `o DELETE no id (${S.deletes.join()})`);
-    ok((await linhas(page).count()) === 2, 'a lista relida sem a véspera');
+    // A releitura sai depois do diálogo fechar (o evento `avisarQueMudou`): espera a lista relida, como no criar — contar
+    // na hora reprovava com a máquina ocupada (05/12/2026). Se a tela não relesse, a espera também reprova.
+    const relida = await page
+      .waitForFunction(() => document.querySelectorAll('section[aria-labelledby="dias-especiais-titulo"] ul:not([aria-label="Feriados sem resposta"]) > li').length === 2, null, { timeout: 5000 })
+      .then(() => true, () => false);
+    ok(relida && (await linhas(page).count()) === 2, `a lista relida sem a véspera (${await linhas(page).count()} linhas)`);
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
