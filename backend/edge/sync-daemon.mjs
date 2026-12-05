@@ -2502,10 +2502,12 @@ async function anotarContatoNuvem(ok) {
 // chamador loga e o gestor re-dispara. Só COMMITA se recebeu o __fim (parcial = rollback).
 async function restaurarSnapshot() {
   console.log('Restore (snapshot): baixando o arquivo da nuvem…');
-  await setState('restaurar_solicitado', '0');
+  // `restaurando = 1` ANTES de soltar o pedido: o painel libera "Restaurar agora" só com nada pedido e nada rodando — na ordem
+  // inversa, no intervalo entre os dois comandos a tela lia os dois em zero e liberava um 2º pedido (Edge R1, junto do 61).
   await setState('restaurando', '1');
   await setState('restore_erro', ''); // limpa erro anterior — a UI mostra progresso/erro
   await setState('restore_progresso', '0');
+  await setState('restaurar_solicitado', '0');
   try {
     const res = await fetchT(`${CLOUD}/sync/snapshot`, { headers: { 'x-sync-token': TOKEN } }, SNAPSHOT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`snapshot HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -4225,6 +4227,8 @@ await lerFalhandoDesde();
 // agora" em "já em andamento" e a saúde em "restaurando" para sempre (ERR-234).
 try {
   if ((await getState('restaurando', '0')) === '1') {
+    // o pedido sai junto: o começo grava `restaurando` antes de soltá-lo, e a mensagem diz "peça de novo" (não roda sozinho)
+    await setState('restaurar_solicitado', '0');
     await setState('restaurando', '0');
     await setState('restore_erro', 'a restauração anterior foi interrompida (o serviço reiniciou no meio) — peça de novo se precisar');
     console.warn('Restauração anterior interrompida: marca "restaurando" limpa no início.');
