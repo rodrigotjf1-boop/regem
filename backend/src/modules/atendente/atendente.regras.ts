@@ -645,6 +645,76 @@ export function tirarOJaRespondi(texto: string): string {
 }
 
 /**
+ * A FALA DE BASTIDOR (a 20ª rodada, 04/12/2026 — C7 e C10, ERR-1402): o Regem diz à IA, quando já mandou a mensagem do passo,
+ * "não escreva nada sobre ela (a sua resposta pode ficar vazia)" — e a IA às vezes ESCREVEU isso ao cliente: "Sua resposta pode
+ * ficar vazia." depois do "✅ Pronto! Pedido alterado" (C7) e "Empty response since the system already sent the confirmation."
+ * debaixo da conferência da mudança (C10). A frase que fala da própria resposta (vazia, em branco, "não preciso escrever nada",
+ * "no response needed") sai inteira, antes de tudo: o que sobra segue pelos filtros de sempre; sobrando nada, é a resposta vazia —
+ * com a mensagem do passo enviada, o atendente só encerra a vez; sem ela, a resposta vazia tenta de novo (o "Confere a resposta").
+ */
+const FALAS_DE_BASTIDOR: readonly RegExp[] = [
+  /(?<!\p{L})resposta\s+(?:(?:pode|vai|deve|precisa|tem\s+que)\s+)?(?:(?:ficar|ser|estar|sair)\s+)?(?:vazia|em\s+branco)(?!\p{L})/iu,
+  /(?<!\p{L})n[aã]o\s+(?:preciso|vou|devo|h[aá]\s+(?:o\s+)?que|tenho\s+(?:o\s+)?que)\s+(?:escrever|responder|acrescentar|dizer)\s+nada(?:\s+(?:aqui|agora|sobre\s+(?:isso|ela|ele)))?\s*[.!]?\s*$/iu,
+  /^\s*[[(]?\s*(?:empty|no|blank)\s+(?:response|reply|message|answer|text)(?!\p{L})/iu,
+  /(?<!\p{L})(?:leav(?:e|ing)|keep(?:ing)?)\s+(?:the\s+|my\s+|this\s+)?(?:response|reply|answer)\s+(?:empty|blank)(?!\p{L})/iu,
+  /(?<!\p{L})no\s+(?:further\s+|additional\s+)?(?:response|reply|text)\s+(?:is\s+)?(?:needed|required|necessary)(?!\p{L})/iu,
+  /(?<!\p{L})the\s+system\s+(?:has\s+)?already\s+(?:sent|shown|delivered)(?!\p{L})/iu,
+];
+export function ehFalaDeBastidor(frase: string): boolean {
+  return FALAS_DE_BASTIDOR.some((r) => r.test(frase));
+}
+export function tirarFalaDeBastidor(texto: string): string {
+  const t = String(texto ?? '');
+  let mudou = false;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    const frases = frasesDaLinha(linha);
+    const ficam = frases.filter((f) => !ehFalaDeBastidor(f));
+    if (ficam.length === frases.length) return linha;
+    mudou = true;
+    return ficam.join(' ');
+  });
+  if (!mudou) return t;
+  return linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * O "SE PASSAR, ME CHAME" REPETIDO (a 20ª rodada, 04/12/2026 — C1 e C16, ERR-1403; já na 17ª, C16): com o pedido no prazo, o
+ * atendente fechava QUASE TODA resposta com "se passar das 22h54, é só me chamar aqui que eu verifico" — 6 vezes na C16, 4 na C1 —,
+ * mesmo com a instrução da .f74 pedindo para não repetir. A frase do combinado ("se passar/atrasar/não chegar … me chame / é só
+ * mandar / me avise") sai quando uma resposta anterior desta conversa já a disse e o cliente, agora, não falou disso (passar, chamar,
+ * atraso, não chegar, resolver). Sobrando nada com palavra, a resposta fica como veio (nunca a resposta vazia).
+ */
+const SE_PASSAR_ME_CHAME =
+  /(?<!\p{L})se\s+(?:o\s+pedido\s+|ele\s+|a\s+entrega\s+)?(?:passar|atrasar|demorar(?:\s+mais)?|n[aã]o\s+chegar)(?!\p{L})[^.!?\n]{0,90}?(?<!\p{L})(?:me\s+cham|cham(?:e|a|ar)\s+(?:aqui|de\s+novo)|me\s+(?:avis|mand|fal)|[ée]\s+s[oó]\s+(?:me\s+)?(?:chamar|mandar|avisar|falar|escrever))/iu;
+const CLIENTE_FALA_DO_COMBINADO = /(?<!\p{L})(?:passa(?:r|ndo)?|atras\p{L}*|demor\p{L}*|n[aã]o\s+(?:chegar|receber|chegou)|cham(?:o|ar|e|a)|avis\p{L}*|resolv\p{L}*)(?!\p{L})/iu;
+export function tirarOSePassarRepetido(texto: string, anteriores: string[], pergunta: string): string {
+  const t = String(texto ?? '');
+  if (!SE_PASSAR_ME_CHAME.test(t)) return t;
+  if (!(anteriores ?? []).some((a) => SE_PASSAR_ME_CHAME.test(String(a ?? '')))) return t;
+  if (CLIENTE_FALA_DO_COMBINADO.test(String(pergunta ?? ''))) return t;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    return frasesDaLinha(linha)
+      .filter((f) => !SE_PASSAR_ME_CHAME.test(f))
+      .join(' ');
+  });
+  const limpo = linhas
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const comPalavra = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+}
+
+/**
  * O CLIENTE QUE VAI VER E VOLTA (a 17ª rodada, B4 — ERR-1391): "vou confirmar o bairro e te falo", "vou ver o bairro certinho e já
  * volto aqui". O atendente respondia com as OPÇÕES de antes ("Entrega | Retirar na loja") e o cliente, educado, respondia de novo
  * que voltava — a conversa ia até o teto. Com o cliente saindo (e sem outra pergunta na mensagem — o "tá?" do fim não conta), as

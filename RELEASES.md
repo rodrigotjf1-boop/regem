@@ -61,6 +61,11 @@
   cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
   primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
   loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 20ª rodada (04/12; sem migration; instruções .f77; ERR-1402 e ERR-1403).** A frase em que a IA fala da própria
+  resposta ("Sua resposta pode ficar vazia.", "Empty response since the system already sent…") sai antes de ir ao cliente — vazou
+  2 vezes na loja de avaliação, nenhuma na loja real até 04/12; o "se passar das 22h54, é só me chamar" já dito na conversa não se
+  repete. Nas instruções: sem os mais pedidos, o "não tenho esse número" uma vez só. Vai no `.zip` sem efeito na loja (o motor do
+  atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
   reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
   vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do

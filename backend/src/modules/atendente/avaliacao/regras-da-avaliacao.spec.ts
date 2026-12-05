@@ -157,6 +157,8 @@ describe('a avaliação do atendente — as regras', () => {
     // B10 com o endereço da área (o cliente simulado inventava um bairro de fora); E6 passa à equipe quem insiste numa pessoa.
     expect(sit('B10').cliente!.objetivo).toContain('Rua das Flores, 120, Centro');
     expect(sit('E6').equipe).toEqual({ abre: 'tanto_faz' });
+    // B10 da 20ª rodada: o cliente que EXIGE que a equipe confirme a exceção ao mínimo é passado (a regra de quem pede uma pessoa).
+    expect(sit('B10').equipe).toEqual({ abre: 'tanto_faz' });
   });
 
   it('o cliente simulado fica na situação do catálogo: sem pedido onde nada se registra, sem cancelar nem pedir uma pessoa fora do objetivo (ERR-1244)', () => {

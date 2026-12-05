@@ -590,6 +590,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **Nas instruções:** depois do "só isso", nunca "fechei o pedido" (o pedido só existe no registro); a entrega já dita abaixo do
     mínimo não pergunta de novo "entrega ou retirada" — oferece a retirada, sem repetir o item recusado; a equipe recusada não se
     oferece de novo no mesmo assunto.
+- **20ª rodada (04/12/2026, na .f76): 57 de 57 — resolveu 56, equipe certa 56, nota 9,11, US$ 0,73.** D9 saiu da lista (a frase da
+  reação chega). Abaixo de 9: F3 (6), A10, C1 e C16 (7), B10, C7, C8, C10, C11, C12 e F5 (8); não resolveu: A5 (o teto, crônico).
+  Os defeitos:
+  - **C7 e C10 (fala de bastidor):** o cliente recebeu a instrução interna como mensagem — "Sua resposta pode ficar vazia." depois do
+    "✅ Pronto! Pedido alterado" e "Empty response since the system already sent the confirmation." debaixo da conferência. Na
+    produção, até 04/12, só esses 2 casos (loja de avaliação); a loja real recebe a mesma instrução (ERR-1402, LIC-796).
+  - **C1 e C16:** o pedido no prazo fechava quase toda resposta com "se passar das 22h54, é só me chamar aqui" — 6 vezes na C16, 4
+    na C1 —, apesar da instrução da .f74 (ERR-1403).
+  - **A10:** sem os mais pedidos (a loja de avaliação não tem vendas), "não tenho ranking" quatro vezes e o X-Bacon descrito de novo.
+  - **B10:** o cliente que EXIGE que a equipe confirme a exceção ao mínimo é passado com razão — no catálogo, "tanto faz", como o A9.
+  - Ficam: F3 (o sim que não valeu, crônico), A5 (o teto), C8, C11, C12 e F5 (jeito de escrever).
+- **.f77 (04/12/2026, a 20ª rodada; sem migration):**
+  - **No código:** a frase que fala da própria resposta (vazia/em branco, "não preciso escrever nada", "empty/no response", "the
+    system already sent") sai antes do "Confere a resposta" — sobrando nada, com o passo enviado a vez só encerra
+    (`tirarFalaDeBastidor`); o "se passar…, me chame" já dito nesta conversa sai enquanto o cliente não fala disso
+    (`tirarOSePassarRepetido`). No catálogo, B10 com a equipe "tanto faz".
+  - **Nas instruções:** sem `maisPedidos`, o "não tenho esse número" sai UMA vez — insistindo, uma frase curta com outras palavras —,
+    e o produto já descrito não se descreve de novo.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
