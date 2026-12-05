@@ -11,7 +11,8 @@ import {
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, is, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { PgTransaction } from 'drizzle-orm/pg-core';
 import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
@@ -356,8 +357,13 @@ export class ProducaoPedidoService {
   // (403) — então a venda não pode contar com KDS nenhum: nada de estações nem de adiar a via. Antes os itens marcados num
   // KDS não saíam em papel e a cozinha não recebia nada (auditoria do KDS, 11/11/2026, R2). Na dúvida (falha ao ler),
   // vale ligado — o comportamento de antes.
-  private async kdsLigadoNaLoja(tenantId: string, unidadeId: string | null): Promise<boolean> {
+  // Dentro de uma TRANSAÇÃO (a da venda, a da alteração), a leitura vai por ela (V136, achado lateral do DES-R1-27): pelo banco
+  // do serviço ela pedia OUTRA conexão ao pool, e com o pool tomado por vendas esperava uma que só outra venda devolveria. E
+  // num SAVEPOINT: a falha desfaz só a leitura e a transação segue com o "vale ligado" — sem ele, ficaria abortada (25P02) e a
+  // venda cairia. Quem decide mais de uma regra pelo módulo na mesma transação lê UMA vez e passa o resultado (`kdsLigado`).
+  private async kdsLigadoNaLoja(tenantId: string, unidadeId: string | null, db?: any): Promise<boolean> {
     try {
+      if (is(db, PgTransaction)) return await db.transaction((sp: any) => this.modulos.ativo(tenantId, unidadeId, 'kds', sp));
       return await this.modulos.ativo(tenantId, unidadeId, 'kds');
     } catch (e: any) {
       new Logger('KDS').warn(`módulo KDS da loja não lido (vale ligado): ${e?.message ?? e}`);
@@ -372,8 +378,15 @@ export class ProducaoPedidoService {
    * (`gravarViasMaterializadas`) e o simulador da Rota da cozinha, que dizia "sai em papel na hora da venda" com a impressão
    * adiada (auditoria do KDS, rodada 2, KDS-R1-30).
    */
-  private async producaoAdiadaAteOKds(db: any, tenantId: string, unidadeId: string | null, estacoes: boolean, adiar: boolean): Promise<boolean> {
-    if (estacoes || !adiar || !(await this.kdsLigadoNaLoja(tenantId, unidadeId))) return false;
+  private async producaoAdiadaAteOKds(
+    db: any,
+    tenantId: string,
+    unidadeId: string | null,
+    estacoes: boolean,
+    adiar: boolean,
+    kdsLigado?: boolean,
+  ): Promise<boolean> {
+    if (estacoes || !adiar || !(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db)))) return false;
     const armados = await db
       .select({ id: equipamento.id })
       .from(equipamento)
@@ -654,8 +667,8 @@ export class ProducaoPedidoService {
   // COZINHA EM ESTAÇÕES (entrega 1, decisão do dono em 21/10/2026): a loja passa a ter um cartão por KDS quando algum
   // KDS ativo dela (ou da rede) tem produtos ou setores escolhidos — no "Configurar este KDS" ou no Direcionamento. Sem
   // isso, tudo segue como antes: um cartão por venda, sem destino, e as vias de sempre.
-  private async modoEstacoes(db: any, tenantId: string, unidadeId: string | null): Promise<boolean> {
-    if (!(await this.kdsLigadoNaLoja(tenantId, unidadeId))) return false;
+  private async modoEstacoes(db: any, tenantId: string, unidadeId: string | null, kdsLigado?: boolean): Promise<boolean> {
+    if (!(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db)))) return false;
     const r: any = await db.execute(sql`
       select exists (
         select 1 from equipamento e
@@ -685,6 +698,7 @@ export class ProducaoPedidoService {
     unidadeId: string | null,
     daProducao: ItemProducao[],
     estacoes = false,
+    kdsLigado?: boolean, // o módulo KDS que quem chama já leu na transação dele; sem ele, lido aqui se um item precisar
   ): Promise<{
     impressoras: Map<string, Set<ItemProducao>>;
     padraoId: string | null;
@@ -724,7 +738,7 @@ export class ProducaoPedidoService {
     const kds = new Map<string, ItemProducao[]>();
     const setores = new Map<string, string | null>();
     let semKds: boolean | undefined;
-    const kdsDesligado = async () => (semKds ??= !(await this.kdsLigadoNaLoja(tenantId, unidadeId)));
+    const kdsDesligado = async () => (semKds ??= !(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db))));
     // Os destinos próprios de todos os produtos da venda numa consulta só, antes dos itens (DES-R1-27).
     const daVenda: DestinosDaVenda = {
       proprios: await this.destinosDosProdutos(db, tenantId, daProducao.map((it) => it.produto?.id), unidadeId),
@@ -981,8 +995,18 @@ export class ProducaoPedidoService {
     // das vias (materializarProducaoLocal) e aparece no painel de produção do PDV. Todos com o MESMO número da venda.
     // Impressoras de PRODUÇÃO ativas da unidade — para roteamento por `setores_atendidos` (upgrade) e para a impressora
     // PADRÃO (fallback). NÃO remove o roteamento por produto/setor (`resolverDestinos`), só o complementa.
-    const estacoes = await this.modoEstacoes(tx, ctx.tenantId, ctx.unidadeId ?? null);
-    const { impressoras, padraoId, kds, opcoes } = await this.rotearProducao(tx, ctx.tenantId, ctx.unidadeId ?? null, daProducao, estacoes);
+    // O módulo KDS da loja UMA vez, pela transação da venda (V136, achado lateral do DES-R1-27): as estações, a reserva do item
+    // com setor e o "adiar até o KDS" decidem pela mesma leitura — eram até três, cada uma por outra conexão do pool.
+    const kdsLigado = await this.kdsLigadoNaLoja(ctx.tenantId, ctx.unidadeId ?? null, tx);
+    const estacoes = await this.modoEstacoes(tx, ctx.tenantId, ctx.unidadeId ?? null, kdsLigado);
+    const { impressoras, padraoId, kds, opcoes } = await this.rotearProducao(
+      tx,
+      ctx.tenantId,
+      ctx.unidadeId ?? null,
+      daProducao,
+      estacoes,
+      kdsLigado,
+    );
     const grupos: { destino: string | null; tipo: 'kds' | 'impressora'; itens: ItemProducao[] }[] = [];
     if (estacoes) {
       for (const [destino, its] of kds) grupos.push({ destino, tipo: 'kds', itens: its });
@@ -1047,13 +1071,21 @@ export class ProducaoPedidoService {
     // Em estações não se adia: o item de KDS já não sai em papel, e o de papel não tem KDS que o imprima depois.
     // Com o módulo KDS desligado nenhum KDS abre: adiar a via deixaria a cozinha sem papel (R2). A regra mora em
     // `producaoAdiadaAteOKds` — a MESMA que o simulador da Rota mostra (KDS-R1-30).
-    const emitirProducaoAgora = !(await this.producaoAdiadaAteOKds(tx, ctx.tenantId, ctx.unidadeId ?? null, estacoes, cfgCupom.adiarProducao));
+    const emitirProducaoAgora = !(await this.producaoAdiadaAteOKds(
+      tx,
+      ctx.tenantId,
+      ctx.unidadeId ?? null,
+      estacoes,
+      cfgCupom.adiarProducao,
+      kdsLigado,
+    ));
     // Venda feita na NUVEM para loja com servidor local ATIVO: as vias e etiquetas NÃO são
     // gravadas aqui — o servidor da loja gera as dele quando a comanda desce
     // (EdgeImpressaoProcessor → materializarProducaoLocal). A cópia da nuvem ficava órfã (ninguém
     // lê a fila da nuvem nessa loja) e, com um agente de impressão instalado junto, saía EM DOBRO.
-    // No próprio servidor local `edgeAtivo` é sempre false.
-    const imprimeNesteBanco = !(await edgeAtivo(this.db, ctx.tenantId, ctx.unidadeId ?? null));
+    // No próprio servidor local `edgeAtivo` é sempre false. Pela transação da venda (V136): pelo banco do serviço era outra
+    // conexão do pool. Sem `catch`, como antes: a falha dessa leitura derruba a venda nos dois jeitos.
+    const imprimeNesteBanco = !(await edgeAtivo(tx, ctx.tenantId, ctx.unidadeId ?? null));
     if (imprimeNesteBanco) await this.marcarCombos(tx, ctx.tenantId, daProducao);
     // A via completa sai na hora, nas impressoras marcadas no modelo de produção.
     const completas = imprimeNesteBanco
@@ -3797,8 +3829,10 @@ export class ProducaoPedidoService {
     // 2. O que entra — pelo mesmo roteamento da venda (com as estações).
     const daProducao = a.postos.filter((it) => it.produto?.vaiParaProducao);
     if (daProducao.length) {
-      const estacoes = await this.modoEstacoes(tx, a.tenantId, a.unidadeId);
-      const { kds } = await this.rotearProducao(tx, a.tenantId, a.unidadeId, daProducao, estacoes);
+      // O módulo KDS uma vez, pela transação da alteração (V136 — como na venda).
+      const kdsLigado = await this.kdsLigadoNaLoja(a.tenantId, a.unidadeId, tx);
+      const estacoes = await this.modoEstacoes(tx, a.tenantId, a.unidadeId, kdsLigado);
+      const { kds } = await this.rotearProducao(tx, a.tenantId, a.unidadeId, daProducao, estacoes, kdsLigado);
       const grupos: { destino: string | null; tipo: 'kds' | 'impressora'; itens: ItemProducao[] }[] = [];
       if (estacoes) {
         for (const [destino, its] of kds) grupos.push({ destino, tipo: 'kds', itens: its });
