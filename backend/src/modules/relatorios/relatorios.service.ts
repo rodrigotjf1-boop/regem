@@ -502,13 +502,16 @@ export class RelatoriosService {
     const porHora = await this.rows(sql`
       select extract(hour from ${noFuso('c.fechada_em')})::int as hora, count(*)::int as qtd, coalesce(sum(${fat}),0) as total
       ${base} group by 1 order by 1`);
+    // O corte dos 20 mais vendidos tem ordem TOTAL: no empate de quantidade, a descrição — a chave do agrupamento — em ordem
+    // de bytes (`collate "C"`, igual em qualquer banco). Sem isso, quem entrava no empate do corte era o que o plano deixava:
+    // a ordem do hash, ou a da colação do banco (bytes no servidor da loja, ICU en_US na nuvem).
     const maisVendidos = await this.rows(sql`
       select ci.descricao, coalesce(sum(ci.quantidade),0) as qtd,
              coalesce(sum(ci.quantidade * ci.preco_unitario),0) as fat
       from comanda_item ci join comanda c on c.id = ci.comanda_id
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
         and ${noPeriodo('c.fechada_em', ini, f)} ${cond}
-      group by ci.descricao order by qtd desc limit 20`);
+      group by ci.descricao order by qtd desc, ci.descricao collate "C" limit 20`);
     let porRegiao: any[] = [];
     let porPlataforma: any[] = [];
     if (deliv) {
@@ -551,6 +554,8 @@ export class RelatoriosService {
     // As comandas do relatório saem UMA vez e a soma dos descontos parte delas, como na Curva ABC (DES-R1-24): antes a soma
     // abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar só os do período.
     // Na junção a CTE se chama `c` porque o `comandaEhDeCanal('c')` lê a comanda por esse apelido (o id e a empresa).
+    // O corte dos 30 tem ordem TOTAL (como o dos mais vendidos do detalhe por canal): no empate de quantidade, a descrição —
+    // a chave do agrupamento — em ordem de bytes; quem entra no empate do corte não depende do plano nem da colação do banco.
     const rows = await this.rows(sql`
       with periodo as materialized (
         select c.id, c.tenant_id
@@ -586,7 +591,7 @@ export class RelatoriosService {
              coalesce(sum(case when is_deliv then quantidade else 0 end),0) as qtd_delivery,
              coalesce(sum(case when is_deliv then 0 else quantidade end),0) as qtd_balcao
       from linhas
-      group by descricao order by qtd desc limit 30`);
+      group by descricao order by qtd desc, descricao collate "C" limit 30`);
     return {
       periodo: { inicio: ini, fim: f },
       verFinanceiro: verFin,
