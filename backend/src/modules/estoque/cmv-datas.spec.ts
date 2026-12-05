@@ -15,7 +15,7 @@ describe('CMV — o período padrão é o mês corrente da loja', () => {
 
   const controlador = () => {
     const chamadas: any[][] = [];
-    const ctrl = new EstoqueController({ cmvReal: async (...a: any[]) => chamadas.push(a) } as any, {} as any);
+    const ctrl = new EstoqueController({ cmvReal: async (...a: any[]) => chamadas.push(a) } as any, {} as any, {} as any);
     return { ctrl, chamadas };
   };
 

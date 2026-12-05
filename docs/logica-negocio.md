@@ -94,6 +94,55 @@ Exibir a classe na listagem de itens e usar para sugerir a **contagem programada
 - Alertas: `validade − hoje ≤ 2 dias` → crítico (vermelho); `≤ 5` → atenção. Lote vencido com saldo > 0 → sugerir registro de desperdício com 1 clique (pré-preenchido: item, qtd, motivo `vencimento`, custo).
 - Inconformidade PVPS (item "no fundo" com vencimento mais próximo) segue registro manual da vistoria — o sistema não tem como saber a posição física.
 
+### 1.7 Correção e desfazer de lançamentos (frente "Movimentações do estoque", MV-1 a MV-14, aprovada 04/12/2026)
+
+O razão `movimento_estoque` **só cresce**: nada se edita nem se apaga (no sync, UPDATE e DELETE não viajam). Corrigir é
+**estornar e lançar de novo**, sempre pelo serviço `MovimentacoesService` (`POST /estoque/movimentos/:id/corrigir` e
+`/desfazer`), com a migration 554 (`corrige_id`, `autorizado_por`).
+
+- **Cadeia:** a linha original é a **raiz**. Cada correção grava duas linhas: o **estorno** E (mesmo tipo da linha viva,
+  quantidade −q, o custo dela, `ref_tipo 'correcao_estorno'`) e o **novo** N (`ref_tipo 'correcao'`). Nas duas: `ref_id` = a
+  linha viva, `corrige_id` = a raiz, `data` = a da raiz, `motivo` = o da correção, `autorizado_por` = quem liberou. Desfazer
+  grava só E. A **linha viva** é o último da cadeia sem estorno (a raiz ou um N); sem nenhuma, está desfeita. O índice único
+  `idx_movimento_ref` impede estornar a mesma linha viva duas vezes.
+- **Ordem no razão:** a cadeia vale na **posição da raiz** (E e N herdam o lugar dela; E antes de N). Saldo e custo médio
+  "depois de cada linha" na lista contam assim.
+- **O que se corrige (pela origem da raiz):** entrada de nota (`compra_item`, `recebimento_item`: quantidade e custo), lançamento
+  à mão (quantidade; o ajuste com sinal e ≠ 0), saldo contado (`saldo_contado`: o contado) e item de contagem (`contagem_item`:
+  o contado, que também atualiza o `contagem_item`). Venda, estorno de venda, produção, desperdício e a planilha **não** se
+  corrigem por aqui (cada um tem a sua tela).
+- **Contagem depois (MV-6):** se o produto foi contado depois da raiz (outro `saldo_contado` posterior ou um `contagem_item`
+  contado depois), a quantidade e o desfazer travam — a contagem já fixou o saldo. O custo ainda se corrige.
+- **Custo médio refeito (MV-7):** a correção não refaz o razão inteiro: volta o custo de hoje passo a passo até antes da cadeia
+  (`voltaDoCusto`, o inverso exato do §1.1) e pondera de novo com as linhas novas (`contaDoCustoRefeito`). Sem correção, a conta
+  devolve exatamente o custo de hoje (identidade testada). Quando a volta não chega (estoque zerado no meio, custo desconhecido),
+  o custo fica o de hoje. Na nuvem, a correção que sobe da loja refaz o custo pelo mesmo cálculo (`refazerCustoDasCorrecoesQueSubiram`).
+- **Lote:** na entrada, a diferença vai ao lote dela (menos: consome primeiro esse lote; mais: devolve a ele). Na saída e no
+  ajuste, devolve aos lotes da linha viva e consome de novo pelo FEFO.
+- **Compras e CMV:** as linhas da correção levam o motivo da correção, então "o que foi comprado" (inteligência e CMV real) as
+  reconhece pela raiz: `sqlEntradaDeCompra` = entrada com motivo `compra`/`recebimento` **ou** com `corrige_id` de uma raiz assim.
+- **Senha de quem libera (MV-3, MV-4):** presidente, gerente ou supervisão; 5 erros em 10 minutos por pessoa travam por
+  10 minutos (o contador é o `audit_log`). A prévia não pede senha.
+- **Repetição (V149) e linha vista (V141):** a chave de intenção dá ids fixos às duas linhas — a mesma chave com o mesmo conteúdo
+  devolve o que a primeira fez; com conteúdo diferente, 409. Se a linha viva mudou desde que a tela leu, 409 `LANCAMENTO_MUDOU`.
+- **Avisos:** a conta a pagar não muda sozinha — se o total do item mudou (em centavos), avisa para conferir em Financeiro ›
+  Contas a pagar (MV-8; sem "Ver valores em R$", sem o valor); e avisa o saldo que fica negativo (MV-10).
+- **O recebimento inteiro (MV-9, M1b):** `POST /estoque/recebimento/pedidos/:id/desfazer` (o pedido recebido de Estoque ›
+  Pedidos) e `/recebimento/notas/:id/desfazer` (a nota avulsa conferida de Estoque › Recebimento). Cada entrada **viva** do
+  documento ganha o estorno da cadeia (o mesmo do "Desfazer" da linha), o lote zera, o custo médio é refeito e o documento volta
+  a "aberto" para ser recebido de novo — o novo recebimento entra **na cadeia** da raiz de cada linha. A conta a pagar não muda.
+  Uma contagem do produto depois de qualquer entrada do documento recusa o documento inteiro (nada é gravado). A mesma senha,
+  chave de intenção e prévia da correção.
+- **O contado de um item da contagem (M1b):** `POST /estoque/contagens/itens/:id/corrigir`. Com ajuste lançado, corrige pela
+  cadeia dele (o contado, como no saldo contado); o item que **bateu** (sem lançamento) ganha o ajuste agora, ligado ao item. A
+  contagem depois trava (MV-6).
+- **"Entrada fora do custo" (MV-12, M2):** a entrada viva com custo (> 0) cujo custo ficou **abaixo da metade ou acima do dobro**
+  do da entrada viva com custo **anterior** do mesmo produto na mesma loja (pela posição da raiz) leva o selo
+  (`common/custo-fora-da-faixa.ts`). Aparece na linha da gaveta Movimentações (a anterior pode estar antes do período: o serviço
+  semeia com a última de antes) e na lista de Estoque › Produtos (a última entrada contra a penúltima;
+  `produtosComEntradaForaDoCusto`, uma consulta para a lista inteira). Só com "Ver valores em R$". Corrigir o custo para dentro
+  da faixa tira o selo. É diferente da conferência do Mister na nota (M0), que compara com o **custo médio** antes de lançar.
+
 ---
 
 ## 2. Financeiro
@@ -302,4 +351,6 @@ Regras transversais de integração:
 | 2026-07-03 | **Passo 4** (branch `feature/cmv-real`, sem migration): `POST /estoque/snapshot` + cron mensal (dia 1, 02:00) grava `estoque_snapshot`; `GET /estoque/cmv` calcula **CMV real** (EI+Compras−EF via snapshots; EF cai p/ valorização atual se sem snapshot) × **CMV teórico consumido** (saídas venda/produção) → **desvio**; card no `/estoque`. **Furo (desvio − desperdício) fica pendente:** desperdício não liga a item/custo. | §8 passo 4 — o KPI de ouro |
 | 2026-07-03 | **Passo 6** (branch `feature/jornada`, sem migration — usa `feriado` da 024): `/ponto/espelho` agora traz **prévia gerencial** de jornada (§3): **extra** (50% dia útil, 100% domingo/feriado), **adicional noturno** (faixa 22h–5h, hora local BR UTC−3) e **DSR estimado sobre extras**; funções puras `minutosNaFaixaNoturna`/`fatorHoraExtra` (testes §7 caso 7); bloco + colunas no espelho PDF com disclaimer "confira com a contabilidade". **Passo 5 (fluxo de caixa) já existia** (Fase H2, `/financeiro`). | §8 passo 6 |
 | 2026-07-03 | **Furo de CMV** (branch `feature/furo`, **migration 025**: `desperdicio` + `item_id`/`custo_unitario`): desperdício **com item** agora **baixa o estoque** (movimento saída `motivo='desperdicio'` ao custo médio, em transação) e é valorizado — corrige o desperdício nunca ter movido estoque. `GET /estoque/cmv` + `desperdicioValor` e **`furo = desvio − desperdício`** (§1.3); função pura `furoCmv` + testes (33 no total). Front: seletor de item opcional em `/operacao` + valor da perda; card CMV mostra Desperdício e Furo. Desperdício em texto livre segue só log (compatível). | Fecha o ciclo desvio→desperdício→furo |
+| 2026-12-04 | **Correção e desfazer de lançamentos** (§1.7, migration 554; frente "Movimentações do estoque", M1): estorno + lançamento novo ligados à raiz (`corrige_id`), custo médio refeito pela volta exata do §1.1, lote, trava da contagem posterior, senha de quem libera com teto de tentativas, chave de intenção; lista `GET /estoque/movimentacoes` com o saldo e o custo depois de cada linha. | Pedido do dono de 03/12 (a nota do Mister com a embalagem errada) — protótipo aprovado 04/12 |
+| 2026-12-05 | **O recebimento inteiro, o contado por item e o selo "Entrada fora do custo"** (§1.7; frente "Movimentações do estoque", M1b e M2, sem migration nova): desfazer o pedido recebido ou a nota conferida (cada entrada viva estornada, o documento volta a receber na mesma cadeia, a contagem posterior recusa o documento inteiro); corrigir o contado de um item da contagem (o que bateu ganha o ajuste agora); MV-12 contra a entrada anterior com custo, na gaveta e na lista de produtos. | Protótipo aprovado 04/12 |
 | _adicionar aqui_ | | |

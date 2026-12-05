@@ -27,6 +27,7 @@ import {
 import { arredondarEstoque, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
 import { chaveNome, limparMarcas, limparNome } from './produto-nome';
 import { lerMarcacaoDeAlergenos } from '../../common/alergenos';
+import { produtosComEntradaForaDoCusto } from '../../common/custo-fora-da-faixa';
 import { apelidosDeUnidade, conferirConversoes, exigirUnidade, normalizarUnidade, UNIDADES_ESTOQUE } from './unidades';
 import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
@@ -36,6 +37,7 @@ import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { sqlEntradaDeCompra } from '../../common/custo-refeito';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
   contarLojas,
@@ -787,6 +789,8 @@ export class EstoqueService {
     // outras fichas. Só é calculado quando há produto ligado, e só sai para quem vê valores em R$.
     const custoPelaFicha =
       verFin && rows.some((r: any) => r.fichaId) ? await custoDosProdutosFeitos(this.db, tenantId, atual) : new Map<string, number>();
+    // MV-12 (frente "Movimentações do estoque", M2): o selo "Entrada fora do custo" — vem do custo, então só para quem vê valores.
+    const foraDoCusto = verFin && rows.length ? await produtosComEntradaForaDoCusto(this.db, tenantId, atual) : new Set<string>();
     // Conversões por item (anexadas em memória).
     const convs = await this.db
       .select()
@@ -857,6 +861,7 @@ export class EstoqueService {
         custoFicha: custoPelaFicha.get(r.id) ?? null,
         custoMedio: verFin ? r.custoMedio : null,
         valorEstoque: verFin ? Number(r.valorEstoque ?? 0) : null,
+        ...(foraDoCusto.has(String(r.id)) ? { custoForaDaFaixa: true } : {}),
         minimoPorLoja: lojas > 1 && !atual,
         minimoDaLoja: lojas > 1 && !!atual,
         conversoes: porItem.get(r.id) ?? [],
@@ -1080,8 +1085,10 @@ export class EstoqueService {
     return diaDaLojaDoEstoque(this.db, tenantId, atual);
   }
 
-  listMovimentos(tenantId: string, itemId: string, atual: string | null = null) {
-    return this.db
+  // `verValores` (frente das Movimentações, M1): o custo de cada lançamento é valor em R$ — sem "Ver valores em R$" ele não sai
+  // (antes a rota devolvia o `custo_unitario` a qualquer perfil com "Estoque · ver"; a tela só escondia).
+  async listMovimentos(tenantId: string, itemId: string, atual: string | null = null, verValores = true) {
+    const lista = await this.db
       .select()
       .from(movimentoEstoque)
       .where(
@@ -1102,6 +1109,7 @@ export class EstoqueService {
         ),
       )
       .orderBy(desc(movimentoEstoque.createdAt));
+    return verValores ? lista : lista.map(({ custoUnitario: _custo, ...resto }) => resto);
   }
 
   // G2/G3/G4 — Inteligência de estoque (tudo derivado do ledger + custo médio).
@@ -1139,7 +1147,7 @@ export class EstoqueService {
                                   else m.quantidade end), 0) as saldo,
                coalesce(sum(case when m.tipo = 'saida' and m.data between ${inicio} and ${fim}
                  then m.quantidade else 0 end), 0) as saida,
-               coalesce(sum(case when m.tipo = 'entrada' and m.motivo in ('recebimento', 'compra')
+               coalesce(sum(case when ${sqlEntradaDeCompra('m')}
                  and m.data between ${inicio} and ${fim}
                  then m.quantidade * coalesce(m.custo_unitario, ${sqlCustoDaLoja}) else 0 end), 0) as compras
           from movimento_estoque m
@@ -1419,7 +1427,7 @@ export class EstoqueService {
     // Compras do período. A loja compra por `compras.receber()`, que grava motivo 'compra';
     // o CMV só somava 'recebimento' — o fluxo com ZERO notas em produção. Resultado: toda
     // compra ficava FORA do CMV, que virava estoque inicial menos final e nada mais.
-    const compras = await somaMov(sql`m.tipo='entrada' and m.motivo in ('recebimento','compra')`);
+    const compras = await somaMov(sqlEntradaDeCompra('m'));
     // A PRODUÇÃO que deu entrada num produto acabado é TRANSFORMAÇÃO, não consumo (EST-G-02 da revisão de 25/11/2026): a matéria-prima
     // vira o produto pronto, e o custo dele conta quando ELE sai na venda. Contar as duas saídas punha R$ 20 de carne produzida e
     // vendida como R$ 40 de CMV teórico (furo de −R$ 20 sem perda nenhuma). A produção SEM produto de saída continua consumo.
