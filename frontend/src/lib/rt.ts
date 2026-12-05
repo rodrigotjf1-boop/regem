@@ -12,7 +12,7 @@ const rtUrl = () => origemDoTempoReal(apiBase());
 const EH_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
 
 // Sem forçar o transporte: o socket.io negocia (long-polling → upgrade p/ WebSocket).
-// Importante atrás de proxy (EasyPanel) que possa não ter upgrade de WS configurado.
+// Importante atrás de proxy (Dokploy) que possa não ter upgrade de WS configurado.
 
 // Painel/gestor (web): JWT da sessão (edge/Bearer) ou, na nuvem sem JWT, o cookie
 // httpOnly vai no handshake via withCredentials — o gateway lê os dois. `unidade` = a loja em uso (o seletor do

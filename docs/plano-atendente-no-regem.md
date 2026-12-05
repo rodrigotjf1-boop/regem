@@ -102,6 +102,6 @@ correções); falta a troca da VPS e repetir a medição do teste do dono depois
 0. **A VPS em São Paulo antes da operação** (a noite simulada: no pico de uma campanha, com a API em Boston, o atendente desaba).
 
 1. Ligar: `ATENDENTE_NO_REGEM=<uuid da empresa>` (e, quando quiser os outros canais, `ATENDENTE_CANAIS=todos`) no `regem-api`
-   (EasyPanel) e reiniciar — de preferência fora do horário de serviço, conferindo pelo número de teste.
+   (Dokploy, aba Environment) e um novo Deploy — de preferência fora do horário de serviço, conferindo pelo número de teste.
 2. Depois da primeira noite de operação sem falha: desativar (arquivar) o fluxo do atendente no n8n; manter o "Consultar status".
 3. O `.exe` acumula em `RELEASES.md` (o `sync-daemon.mjs` passa a conhecer as tabelas novas 519 e 522).

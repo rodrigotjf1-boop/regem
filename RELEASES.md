@@ -2500,7 +2500,7 @@
 
 - **O vigia do servidor da loja — incidentes por episódio (12/11, F1.1 do plano do Mister; mig 414 `@cloud-only` — tabela
   nova `vigia_incidente`, só nuvem; no `sync-daemon` entra SÓ o nome dela na lista `SO_NUVEM`).** Na NUVEM com o merge:
-  nada muda até o dono ligar `VIGIA_LIGADO=1` no EasyPanel (a rotina nasce desligada); ligada, a cada minuto a nuvem lê
+  nada muda até o dono ligar `VIGIA_LIGADO=1` no Dokploy (a rotina nasce desligada); ligada, a cada minuto a nuvem lê
   o sinal dos servidores (`edge_status`) e guarda os episódios, sem avisar ninguém. **No `.zip`/`.exe`:** nada a fazer
   pela loja (a tabela e a rotina não existem lá); o nome na lista do `sync-daemon` vai junto no próximo corte, sem
   pressa.
@@ -2529,7 +2529,7 @@
   sincroniza nos dois sentidos; MEXE no `sync-daemon` → pede o `.exe`).** Na NUVEM com o merge: todo aviso do rodapé do
   KDS fica guardado 90 dias (rotas `GET /kds/avisos/pendentes`, `GET /kds/avisos/historico`, `POST /kds/avisos/:id/ciente`)
   e a nuvem busca os alertas do Farol (`FarolAlertasService`, a cada 10 s, desligado enquanto faltar `FAROL_ALERTAS_URL` e
-  `FAROL_ALERTAS_TOKEN` no EasyPanel). **No `.zip` 1.30.13:** a migration 412 no banco da loja e o código — o servidor da
+  `FAROL_ALERTAS_TOKEN` no Dokploy). **No `.zip` 1.30.13:** a migration 412 no banco da loja e o código — o servidor da
   loja guarda os avisos dele e mostra os da nuvem marcados para a loja (o Farol, o "Testar" feito na nuvem) quando descem.
   **No `.exe`:** o `sync-daemon` sobe as linhas da loja e não desfaz o "Ciente" dado na nuvem (sem o `.exe`, o histórico
   da loja não sobe e o "Ciente" da nuvem pode não descer; o Farol desce do mesmo jeito).
@@ -2864,7 +2864,7 @@
 
 - **Instagram Direct na fila (06/11; mig 377 `@cloud-only`; toca `backend/edge/sync-daemon.mjs` — só a lista SO_NUVEM).**
   Na NUVEM com o merge, mas só funciona depois que a distribuição configurar o app na Meta (`INSTAGRAM_APP_ID`,
-  `INSTAGRAM_APP_SECRET`, `INSTAGRAM_VERIFY_TOKEN` no `regem-api` do EasyPanel; sem elas o grupo diz "A Regem está
+  `INSTAGRAM_APP_SECRET`, `INSTAGRAM_VERIFY_TOKEN` no `regem-api` do Dokploy; sem elas o grupo diz "A Regem está
   liberando o Instagram com a Meta"): Delivery › Configurações › Atendimento, grupo "Instagram Direct" (conectar a conta
   profissional da loja); a conversa do Direct vira caso e a gestão responde pelo Regem. **No `.zip`/`.exe` 1.30.13:** a lista
   das tabelas só da nuvem no `sync-daemon` e, no servidor da loja, a conversa e a resposta do caso pedem à nuvem.
@@ -2878,7 +2878,7 @@
 
 - **Copiloto do atendimento (06/11; mig 376 `@cloud-only`; dependência nova `@anthropic-ai/sdk` 1.1.0 no backend; sem
   `edge/`).** Na NUVEM com o merge (nasce DESLIGADO — Delivery › Configurações › Atendimento, grupo "Copiloto"; e só
-  aparece com `ANTHROPIC_API_KEY` no serviço `regem-api` do EasyPanel, a chave da DISTRIBUIÇÃO): o botão "✨ Sugerir
+  aparece com `ANTHROPIC_API_KEY` no serviço `regem-api` do Dokploy, a chave da DISTRIBUIÇÃO): o botão "✨ Sugerir
   resposta" no caso do WhatsApp e no chat do iFood/99 põe uma sugestão na caixa de escrever; nada é enviado sozinho. **No
   `.zip` 1.30.13:** só a dependência nova no `node_modules` do backend (a rota é só da nuvem; no servidor da loja o
   botão não aparece).
@@ -4372,7 +4372,7 @@ Mudanças **do edge** que entraram na 1.30.0:
   ⚠️ **Ordem de deploy:** **262 ANTES do merge** (tabela `sync_exclusao` lida pelo push/pull). Depende da 259 (já aplicada).
 
 - 🔴 **Sync: carga inicial sem perda e rápida + relógio vigiado:** **sem migration**. Tocou **`sync-daemon.mjs`** (pull em conexão reservada e em lote, fila de órfãos, push da instalação nova, medição do relógio) e a nuvem (registro aberto fora da janela; selo no console) → **`.zip` e `.exe`**.
-  ℹ️ **Depois que TODAS as lojas estiverem no pacote novo:** ligar `SYNC_REQUIRE_SIG=true` no serviço `regem-api` do EasyPanel (push sem assinatura passa a ser recusado — item da auditoria de segurança). Antes disso, uma loja antiga que não assina pararia de subir dados.
+  ℹ️ **Depois que TODAS as lojas estiverem no pacote novo:** ligar `SYNC_REQUIRE_SIG=true` no serviço `regem-api` do Dokploy (aba Environment e um novo Deploy; push sem assinatura passa a ser recusado — item da auditoria de segurança). Antes disso, uma loja antiga que não assina pararia de subir dados.
 
 - **Pull por loja (CLOUD-ONLY, sem migration):** o servidor local de uma empresa com MAIS DE UMA loja passa a baixar só o transacional da própria loja (cadastro e configuração continuam inteiros). É tudo no backend da nuvem (`sync-config.ts`/`sync.service.ts`) → **autodeploy, sem `.zip`/`.exe`**. O daemon não muda.
   ℹ️ O que já foi baixado antes fica no banco da loja (não é apagado); é inofensivo e some numa reinstalação limpa. Empresa de uma loja: nada muda.

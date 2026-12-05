@@ -53,7 +53,7 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => ['42P01', '42703'].includes(e?.code) || ['42P01', '42703'].includes(e?.cause?.code);
 const TEMPOS_DO_PEDIDO = new Set([15, 20, 30]);
 
-/** A volta dos padrões está ligada nesta instalação (a variável do EasyPanel; nasce desligada). */
+/** A volta dos padrões está ligada nesta instalação (a variável do Dokploy; nasce desligada). */
 export const padroesNaInstalacao = (): boolean => process.env.MISTER_PADROES === '1';
 
 interface Pessoa {
