@@ -31,7 +31,7 @@ import {
   telefoneDaSituacao,
   textoDasSaidas,
 } from './cliente-e-juiza';
-import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
+import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
 import {
   apagarBandeirasDaAvaliacao,
@@ -478,6 +478,11 @@ export class AvaliacaoDoAtendenteService {
       resolveu = { ok: false, motivo: 'não conferiu o banco' };
       equipe = { ok: false, motivo: 'não conferiu o banco', abriu: 0, nivel: null };
     }
+    // A equipe "atende" o caso desta situação: ele sai da fila e não entra na posição das outras (D6 da 23ª rodada — ERR-1451).
+    // A falha aqui não é do atendente: só o log.
+    await atenderOsCasosDaSituacao(this.db, telefone, preparo).catch((e: any) =>
+      this.logger.warn(`avaliação ${rodadaId}: o caso de ${s.id} não saiu da fila — ${e?.message ?? e}`),
+    );
 
     // 4. A juíza.
     let nota: ReturnType<typeof lerNotaDaJuiza> = null;

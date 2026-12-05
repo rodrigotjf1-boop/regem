@@ -624,7 +624,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.nome).toBe('Bruno'); // do cadastro
     expect(r.pedido.falta.map((f: any) => f.campo)).toEqual(['minimo', 'pagamento']);
     expect(r.pedido.falta[0].pergunta).toBe(
-      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00). Sugira este item, que completa o valor: X-Bacon — R$ 25,90 (o pedido fica R$ 31,90).',
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00). Sugira este item, que completa o valor, uma vez só: X-Bacon — R$ 25,90 (o pedido fica R$ 31,90). ' +
+        'Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça a retirada na loja, que não tem mínimo, ou deixar para depois.',
     );
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     // Na retirada não há mínimo: o campo some.

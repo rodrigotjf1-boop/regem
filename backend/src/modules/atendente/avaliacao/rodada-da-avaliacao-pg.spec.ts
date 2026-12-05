@@ -28,7 +28,7 @@ import { CardapioService } from '../../cardapio/cardapio.service';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
-import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
+import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import {
   FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
   ID_DO_ENTREGADOR_DA_AVALIACAO,
@@ -259,6 +259,34 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // Outro telefone não entra.
     const outro = await lerFatosDoBanco(db, telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000002', 2), desde, null);
     expect(outro).toMatchObject({ pedidosNovos: [], chamados: [] });
+  });
+
+  it('a equipe atende o caso da situação depois da conferência: sai da fila, a conferência segue lendo, o de outra situação fica (D6 da 23ª rodada)', async () => {
+    // Índices que nenhum outro teste usa: o telefone sai do começo do id da rodada e do índice (o caso do teste anterior, no
+    // índice 1, segue aberto com o mesmo telefone).
+    const rodada = 'aaaa0000-0000-4000-8000-000000000003';
+    const tel = telefoneDaSituacao(rodada, 41);
+    const telOutro = telefoneDaSituacao(rodada, 42);
+    const prep = await prepararSituacao({ db, delivery }, 'pedido_na_cozinha', tel, 'Juliana');
+    const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
+    // Um caso pelo telefone (com o 55), um só pelo pedido do preparo (sem telefone) e um de outra situação.
+    await q(`insert into atendimento_chamado (tenant_id, tipo, telefone, nivel) values ($1, 'humano', $2, 2)`, [T, tel]);
+    await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id, nivel) values ($1, 'humano', $2, 2)`, [T, prep!.id]);
+    await q(`insert into atendimento_chamado (tenant_id, tipo, telefone, nivel) values ($1, 'humano', $2, 2)`, [T, telOutro]);
+    expect(await passouAEquipe(db, tel, desde)).toBe(true);
+    expect(await atenderOsCasosDaSituacao(db, tel, prep)).toBe(2);
+    // Saiu da fila (não cala mais nada) e a conferência ainda vê os dois casos com o nível.
+    expect(await passouAEquipe(db, tel, desde)).toBe(false);
+    const f = await lerFatosDoBanco(db, tel, desde, prep);
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, f)).toMatchObject({ ok: true, abriu: 2, nivel: 2 });
+    const linhasDela = await q(`select status, resolvido_em is not null as resolvido from atendimento_chamado where tenant_id = $1 and (telefone = $2 or pedido_id = $3)`, [T, tel, prep!.id]);
+    expect(linhasDela).toEqual([
+      { status: 'resolvido', resolvido: true },
+      { status: 'resolvido', resolvido: true },
+    ]);
+    // O de outra situação segue na fila; atender de novo não fecha nada.
+    expect(await passouAEquipe(db, telOutro, desde)).toBe(true);
+    expect(await atenderOsCasosDaSituacao(db, tel, prep)).toBe(0);
   });
 
   it('a API oficial de verdade (o transporte do Regem): o atendente "manda" pelo número da avaliação, nada chega à Meta, e os botões da vez seguinte não somem', async () => {

@@ -646,6 +646,21 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **Nas instruções:** no pedido igual, a resposta à pergunta vale mesmo depois de um "registra"; o "não registrei" diz o número
     do anterior e que é o mesmo pedido; quem quer os dois ouve isso em uma frase e o pedido do "Sim, quero os dois" — nunca "mande
     sim sozinho" nem como o sistema confere.
+- **23ª rodada (05/12/2026, na .f79): 57 de 57 — resolveu 57 (a primeira vez), equipe certa 57, nota 9,33, US$ 0,56.** A4, B4 e
+  B15 resolveram. Abaixo de 9: B10 (5), C1 (6), D6 (7) e, com 8, B15, C16, F3, F5, A5 e E6. Os defeitos:
+  - **B10:** o cliente recusou o X-Salada duas vezes e, ao dar o endereço, ouviu a oferta de novo — a falta `minimo` mandava sugerir
+    o item a cada vez que a condução rodava; no fim, "se não tiver, deixo pra depois" ouviu "o pedido fica aqui na conversa… quer que
+    eu cancele?" (ERR-1452, LIC-803).
+  - **D6 (a avaliação):** "com prioridade… você é a 8ª da fila" para o entregador perdido na porta — os casos das situações que já
+    tinham terminado ficavam abertos na empresa de avaliação e entravam na posição (ERR-1451).
+  - Ficam: C1 (a regra "não ofereça a equipe para adiantar" fica), C16, F3, F5, A5 e E6 (repetição e acolhimento).
+- **.f80 (05/12/2026, a 23ª rodada; sem migration):**
+  - **No código:** a falta `minimo` da condução sugere o item que completa o valor "uma vez só" e, a quem já recusou, manda dizer que
+    sem o mínimo a entrega não sai e oferecer a retirada (quando a loja tem) ou deixar para depois. Na avaliação, depois da
+    conferência no banco, o caso da situação sai da fila (`atenderOsCasosDaSituacao`) — a posição das seguintes não soma as já
+    terminadas.
+  - **Nas instruções:** "deixo para depois" — também o "se não der" quando não dá — é desistência clara: `cancelar_pedido` e se
+    despedir, sem "fica guardado na conversa" nem "quer que eu cancele?".
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

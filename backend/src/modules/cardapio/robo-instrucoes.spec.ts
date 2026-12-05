@@ -133,6 +133,17 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f80 (05/12/2026) — a 23ª rodada: "se não tiver, deixo pra depois" ouviu "o pedido fica aqui na conversa… quer que eu
+  // cancele o pedido que está montado?" (B10).
+  it('.f80: "deixo para depois" é desistência — cancelar e se despedir, sem "fica guardado" nem "quer que eu cancele?"', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f80').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('"Deixo para depois" também é desistência clara, inclusive o "se não der, deixo para depois" quando a resposta é que não dá');
+      expect(t).toContain('nunca diga que o pedido fica guardado na conversa nem pergunte se é para cancelar');
+    }
+  });
+
   // .f79 (05/12/2026) — a 22ª rodada: depois de "foi repetido mesmo" o atendente perguntou de novo, pediu o "Sim, quero os dois"
   // a quem dizia "não quero os dois" e pediu "sim" sozinho (B15).
   it('.f79: no pedido igual, a resposta à pergunta vale, o anterior é o mesmo pedido e nunca "mande sim sozinho"', () => {
