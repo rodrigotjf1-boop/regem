@@ -432,6 +432,7 @@ export class ProducaoPedidoService {
               and(
                 eq(setorDestinoProducao.tenantId, tenantId),
                 eq(setorDestinoProducao.setorId, setorProd),
+                eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
                 eq(equipamento.ativo, true),
                 lojaOuRede(unidadeId),
               ),
@@ -469,11 +470,15 @@ export class ProducaoPedidoService {
   }
 
   // Os destinos PRÓPRIOS de todos os produtos de uma venda numa consulta só (DES-R1-27): por produto, a MESMA régua da leitura
-  // por produto de antes — equipamento ativo, da loja ou da rede (`lojaOuRede`); a empresa vem da linha do destino, como antes —
-  // e a MESMA ordem: a física da tabela de destinos (`ctid`), a que a leitura por produto devolvia (sem `order by`, pelo índice
-  // do produto). Não dá para ordenar por `created_at, id`: a lista marcada entra numa gravação só (`setDestinosProduto`), o
-  // `created_at` empata e o id é sorteado. A ordem pesa: o 1º KDS do item é o 1º cartão da venda em estações, e a via
-  // "completa" lista os outros destinos nela. Roda no `tx` de quem chama (V136).
+  // por produto de antes — equipamento ativo, da loja ou da rede (`lojaOuRede`) — e a MESMA ordem: a física da tabela de
+  // destinos (`ctid`), a que a leitura por produto devolvia (sem `order by`, pelo índice do produto). Não dá para ordenar por
+  // `created_at, id`: a lista marcada entra numa gravação só (`setDestinosProduto`), o `created_at` empata e o id é sorteado. A
+  // ordem pesa: o 1º KDS do item é o 1º cartão da venda em estações, e a via "completa" lista os outros destinos nela. Roda no
+  // `tx` de quem chama (V136).
+  // A empresa vale no DESTINO e no EQUIPAMENTO (regra multi-tenant): antes só a linha do destino era conferida, e um destino
+  // desta empresa apontando para a impressora "da rede" de OUTRA empresa (dado antigo — o cadastro recusa desde o
+  // `conferirDestinosDeProducao`) mandava a via para lá. Agora ele sai da rota como um equipamento desligado e o item cai na
+  // reserva. A mesma régua no padrão do setor e nos destinos das opções.
   private async destinosDosProdutos(tx: any, tenantId: string, produtoIds: unknown[], unidadeId: string | null): Promise<Map<string, Destino[]>> {
     const porProduto = new Map<string, Destino[]>();
     const ids = [...new Set(produtoIds.filter(Boolean).map(String))];
@@ -491,6 +496,7 @@ export class ProducaoPedidoService {
         and(
           eq(produtoDestinoProducao.tenantId, tenantId),
           inArray(produtoDestinoProducao.produtoId, ids),
+          eq(equipamento.tenantId, tenantId),
           eq(equipamento.ativo, true),
           lojaOuRede(unidadeId),
         ),
@@ -544,6 +550,7 @@ export class ProducaoPedidoService {
           and(
             eq(complementoOpcao.tenantId, tenantId),
             inArray(complementoOpcao.id, ids),
+            eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId),
           ),
@@ -564,6 +571,7 @@ export class ProducaoPedidoService {
           and(
             eq(complementoOpcao.tenantId, tenantId),
             inArray(complementoOpcao.id, ids),
+            eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId),
           ),

@@ -17,7 +17,9 @@ import { ProducaoPedidoService, produtoDoCanalSemCadastro } from './producao-ped
 // · equivalência: a MESMA rota da forma antiga (o `resolverDestinos` antigo copiado aqui, literal), com os casos de borda do
 //   auditor (desligado, outra loja, outra empresa, repetido, sem destino, setor, opção) — passa no código antigo e no novo;
 // · V136: o roteamento roda todo no `tx` da venda — três vendas em paralelo num pool de 2 conexões terminam (uma leitura fora do
-//   `tx` pediria uma 3ª conexão e travaria).
+//   `tx` pediria uma 3ª conexão e travaria);
+// · empresa do equipamento (achado lateral da rodada, regra multi-tenant): o destino desta empresa que aponta para equipamento
+//   de OUTRA empresa sai da rota e o item cai na reserva, como com um destino desligado — o código antigo mandava para lá.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -266,8 +268,9 @@ descrever('roteamento da venda lê os destinos em lote (DES-R1-27, Postgres real
 
   // A loja da equivalência: dois KDS, três impressoras de produção (uma padrão, uma da rede, uma que atende o Bar), um KDS
   // DESLIGADO, uma impressora de OUTRA loja e, na massa, outra empresa com destinos próprios — inclusive um destino dela num
-  // produto desta empresa e um destino desta empresa num equipamento dela (dados que a tela recusa, mas o banco aceita: a regra
-  // da leitura nova tem de ser a mesma da antiga, nada a mais nem a menos).
+  // produto desta empresa (dado que a tela recusa, mas o banco aceita: a regra da leitura nova tem de ser a mesma da antiga,
+  // nada a mais nem a menos). O destino desta empresa num equipamento DELA não entra aqui: a rota dele mudou de propósito (o
+  // equipamento de outra empresa saiu da rota) — ver o teste "empresa do equipamento".
   async function lojaDaEquivalencia() {
     const t = await empresa('teste roteamento equivalencia');
     const u = await loja(t, 'Loja A');
@@ -296,7 +299,6 @@ descrever('roteamento da venda lê os destinos em lote (DES-R1-27, Postgres real
     const comDesligado = await p('Suco', [desligado, kdsA]);
     const soDaOutraLoja = await p('Pizza', [daOutraLoja], { setor: sCoz });
     const daRede = await p('Sobremesa', [impRede]);
-    const cruzado = await p('Cruzado', [eqOutra]);
     const peloSetor = await p('Batata', [], { setor: sCoz });
     const doBar = await p('Chopp', [], { setor: sBar });
     const legado = await p('Sopa', [], { setor: sSem });
@@ -326,7 +328,6 @@ descrever('roteamento da venda lê os destinos em lote (DES-R1-27, Postgres real
       item(comDesligado),
       item(soDaOutraLoja),
       item(daRede),
-      item(cruzado),
       item(peloSetor),
       item(doBar),
       item(legado),
@@ -357,11 +358,11 @@ descrever('roteamento da venda lê os destinos em lote (DES-R1-27, Postgres real
       const imps = new Map(r.impressoras as [string, number[]][]);
       expect(imps.get(l.imp2)?.[0]).toBe(0); // o Lanche (destino próprio na Impressora 2)
       expect(imps.get(l.imp2)?.includes(1)).toBe(!estacoes); // o Suco: só o KDS A — a padrão sem estações; em estações, o KDS basta
-      expect(imps.get(l.imp2)).toEqual(expect.arrayContaining([8, 9, 10])); // o sem setor, o do canal e o Lanche repetido
+      expect(imps.get(l.imp2)).toEqual(expect.arrayContaining([7, 8, 9])); // o sem setor, o do canal e o Lanche repetido
       expect(imps.has(l.desligado) || r.kds.some(([k]: any) => k === l.desligado)).toBe(false); // o desligado nunca
       expect(imps.has(l.daOutraLoja)).toBe(false); // a impressora da outra loja nunca
-      expect(imps.get(l.imp1)).toEqual(expect.arrayContaining([2, 5, 6, 11])); // a Pizza e a Batata pelo setor, o Chopp pelo Bar, a etapa
-      expect(imps.get(l.impRede)).toEqual(expect.arrayContaining([3, 6])); // a da rede: a Sobremesa e o padrão do Bar
+      expect(imps.get(l.imp1)).toEqual(expect.arrayContaining([2, 4, 5, 10])); // a Pizza e a Batata pelo setor, o Chopp pelo Bar, a etapa
+      expect(imps.get(l.impRede)).toEqual(expect.arrayContaining([3, 5])); // a da rede: a Sobremesa e o padrão do Bar
       if (estacoes) {
         // Os KDS do Lanche na ORDEM em que foram marcados (KDS B antes do KDS A) — o 1º KDS é o 1º cartão da venda.
         expect(r.kds.map(([k]: any) => k)).toEqual([l.kdsB, l.kdsA]);
@@ -384,5 +385,72 @@ descrever('roteamento da venda lê os destinos em lote (DES-R1-27, Postgres real
     const nova = await svc.rotearProducao(db, t, u, itens, false);
     expect(retrato(nova, itens)).toEqual(retrato(velha, itens));
     expect(retrato(nova, itens).impressoras).toEqual([[unica, [0, 1, 2]]]);
+  });
+
+  // ── Empresa do equipamento (achado lateral da rodada 2: regra multi-tenant) ─────────────────────────────────────────────
+  // Uma opção do catálogo escolhida num produto, com os destinos da opção e os da etapa (mig 127).
+  async function opcaoCom(t: string, produtoId: string, nome: string, daOpcao: string[], daEtapa: string[]) {
+    const op = await um(`insert into opcao (tenant_id, nome) values ($1,$2) returning id`, [t, nome]);
+    const etapa = await um(`insert into complemento (tenant_id, nome) values ($1,$2) returning id`, [t, `Etapa ${nome}`]);
+    const grupo = await um(
+      `insert into complemento_grupo (tenant_id, produto_id, nome, tipo, origem_complemento_id) values ($1,$2,$3,'adicionar',$4) returning id`,
+      [t, produtoId, `Etapa ${nome}`, etapa],
+    );
+    const co = await um(
+      `insert into complemento_opcao (tenant_id, grupo_id, nome, origem_opcao_id) values ($1,$2,$3,$4) returning id`,
+      [t, grupo, nome, op],
+    );
+    for (const e of daOpcao) await q(`insert into opcao_destino_producao (tenant_id, opcao_id, equipamento_id) values ($1,$2,$3)`, [t, op, e]);
+    for (const e of daEtapa)
+      await q(`insert into complemento_destino_producao (tenant_id, complemento_id, equipamento_id) values ($1,$2,$3)`, [t, etapa, e]);
+    return co;
+  }
+
+  it('empresa do equipamento: o destino que aponta para equipamento de OUTRA empresa sai da rota e o item cai na reserva, como com um desligado', async () => {
+    const t = await empresa('teste roteamento empresa do equipamento');
+    const u = await loja(t);
+    const t2 = await empresa('teste roteamento empresa do equipamento outra');
+    const padrao = await equip(t, u, 'Padrão', 'impressora', { padrao: true });
+    await equip(t, u, 'Bar', 'impressora'); // duas impressoras: o item sem destino não vai à "impressora única"
+    const impDesligada = await equip(t, u, 'Impressora desligada', 'impressora', { ativo: false });
+    const kdsDesligado = await equip(t, u, 'KDS desligado', 'kds', { ativo: false });
+    // Os equipamentos "da rede" (sem loja) da outra empresa: passam no filtro da loja, só a empresa os separa.
+    const impDaOutra = await equip(t2, null, 'Impressora da outra empresa', 'impressora');
+    const kdsDaOutra = await equip(t2, null, 'KDS da outra empresa', 'kds');
+    const sDaOutra = await setorDe(t, u, 'Setor que aponta para a outra empresa');
+    const sDesligado = await setorDe(t, u, 'Setor que aponta para o desligado');
+    await q(`insert into setor_destino_producao (tenant_id, setor_id, equipamento_id) values ($1,$2,$3)`, [t, sDaOutra, impDaOutra]);
+    await q(`insert into setor_destino_producao (tenant_id, setor_id, equipamento_id) values ($1,$2,$3)`, [t, sDesligado, impDesligada]);
+    const prod = async (nome: string, destinos: string[], o: { setor?: string | null } = {}) => {
+      const id = await produtoDe(t, nome, o);
+      if (destinos.length) await marcar(t, id, destinos);
+      return linhaDoProduto(id);
+    };
+    // A venda com os destinos na OUTRA empresa (produto, setor, opção e etapa — dados antigos, que o cadastro recusa hoje) e a
+    // venda gêmea com os mesmos destinos DESLIGADOS nesta empresa.
+    const cruzado = await prod('Cruzado', [impDaOutra]);
+    const cruzadoKds = await prod('Cruzado no KDS', [kdsDaOutra]);
+    const peloSetor = await prod('Pelo setor da outra', [], { setor: sDaOutra });
+    const comOpcao = await prod('Com opção da outra', []);
+    const coDaOutra = await opcaoCom(t, comOpcao.id, 'Opção da outra', [kdsDaOutra], [impDaOutra]);
+    const vendaDaOutra = [item(cruzado), item(cruzadoKds), item(peloSetor), item(comOpcao, 'Com opção', [coDaOutra])];
+    const desligado = await prod('Desligado', [impDesligada]);
+    const desligadoKds = await prod('Desligado no KDS', [kdsDesligado]);
+    const peloSetorDesligado = await prod('Pelo setor do desligado', [], { setor: sDesligado });
+    const comOpcaoDesligada = await prod('Com opção do desligado', []);
+    const coDesligada = await opcaoCom(t, comOpcaoDesligada.id, 'Opção do desligado', [kdsDesligado], [impDesligada]);
+    const vendaGemea = [item(desligado), item(desligadoKds), item(peloSetorDesligado), item(comOpcaoDesligada, 'Com opção', [coDesligada])];
+    for (const estacoes of [false, true]) {
+      const r = await svc.rotearProducao(db, t, u, vendaDaOutra, estacoes);
+      const chaves = [...r.impressoras.keys(), ...r.kds.keys()];
+      expect(chaves).not.toContain(impDaOutra); // no código antigo o "Cruzado" ia para a impressora da outra empresa
+      expect(chaves).not.toContain(kdsDaOutra);
+      // E cada item vai para onde iria com o destino desligado: a reserva de quem não tem destino válido.
+      const gemea = await svc.rotearProducao(db, t, u, vendaGemea, estacoes);
+      expect(retrato(r, vendaDaOutra)).toEqual(retrato(gemea, vendaGemea));
+    }
+    // O caso escrito à mão: sem estações, o "Cruzado" e a opção da outra empresa caem na impressora PADRÃO da loja.
+    const sem = await svc.rotearProducao(db, t, u, vendaDaOutra, false);
+    expect([...(sem.impressoras.get(padrao) ?? [])].map((it: any) => vendaDaOutra.indexOf(it))).toEqual(expect.arrayContaining([0, 1, 3]));
   });
 });
