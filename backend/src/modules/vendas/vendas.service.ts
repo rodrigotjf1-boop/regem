@@ -3440,17 +3440,23 @@ export class VendasService {
       .select()
       .from(comanda)
       .where(and(eq(comanda.mesaId, mesaId), eq(comanda.status, 'aberta')));
-    const comComItens = await Promise.all(
-      comandas.map(async (c) => {
-        const itens = await this.db
-          .select()
-          .from(comandaItem)
-          .where(eq(comandaItem.comandaId, c.id));
-        // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
-        const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
-        return { ...c, itens, total };
-      }),
-    );
+    // Os itens de TODAS as comandas numa consulta só (DES-R1-07, auditoria de desempenho, rodada 1): era uma consulta por
+    // comanda — a mesa de 80 comandas fazia 82 idas ao banco; agora são 3. Cada item vai para a sua comanda na ordem em que o
+    // banco o devolve (a mesma de antes: a consulta não tinha `order by`), e a comanda sem item fica com a lista vazia.
+    const itensDe = new Map<string, (typeof comandaItem.$inferSelect)[]>(comandas.map((c) => [c.id, []]));
+    if (comandas.length) {
+      const todos = await this.db
+        .select()
+        .from(comandaItem)
+        .where(inArray(comandaItem.comandaId, [...itensDe.keys()]));
+      for (const it of todos) itensDe.get(it.comandaId)?.push(it);
+    }
+    const comComItens = comandas.map((c) => {
+      const itens = itensDe.get(c.id) ?? [];
+      // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
+      const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
+      return { ...c, itens, total };
+    });
     return { ...m, comandas: comComItens };
   }
 
