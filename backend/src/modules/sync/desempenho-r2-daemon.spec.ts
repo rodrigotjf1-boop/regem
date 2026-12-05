@@ -309,6 +309,35 @@ async function noventaNoites(t: Telemetria, relogio: { agora: number }): Promise
   return { chamadas, maior };
 }
 
+/**
+ * O relógio que volta UM ANO (o acerto da hora de um relógio adiantado; a bateria da placa) depois de três avisos; em seguida, as 90
+ * noites do auditor com uma das mensagens de antes da volta repetida a cada descarte — ela segue calada (o relógio não alcança o
+ * envio dela), nas duas regras.
+ */
+async function voltaDeUmAno(t: Telemetria, relogio: { agora: number }): Promise<{ maior: number }> {
+  const daVolta = (k: number) => `descartada antes da volta do relógio: lancamento_caixa:${uuidDe(9000 + k)}`;
+  for (let k = 0; k < 3; k++) {
+    relogio.agora = T0 + k * MIN;
+    await t.reportarTelemetria('sync', 'pull_linha_descartada', daVolta(k));
+  }
+  const volta = T0 + 3 * MIN - 365 * 24 * HORA;
+  let i = 0;
+  let maior = 0;
+  for (let noite = 0; noite < 90; noite++) {
+    for (let k = 0; k < 32; k++) {
+      const base = volta + noite * 24 * HORA + k * 15 * MIN;
+      const msg = `1 linha(s) sem o pai em 20 ciclos (guardadas em sync_fila 'descartado'): lancamento_caixa:${uuidDe(i++)}`;
+      const passos: [number, string][] = [[0, msg], [1, msg], [2, daVolta(k % 3)], [5, msg]];
+      for (const [depois, texto] of passos) {
+        relogio.agora = base + depois * MIN;
+        await t.reportarTelemetria('sync', 'pull_linha_descartada', texto);
+        maior = Math.max(maior, t.chaves());
+      }
+    }
+  }
+  return { maior };
+}
+
 describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26 e DES-R1-37)', () => {
   it('DES-R1-26 (varredura): a descarga acha a linha presa pela chave — `linhasPorId` com o tipo do id, nunca o id em texto', () => {
     const corpo = corpoDaFuncao(FONTE_DAEMON, 'async function reprocessarFilaPresa(');
@@ -400,6 +429,24 @@ describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26 e DE
     expect(voltas).toBeGreaterThan(100);
     expect(enviosN).toEqual(enviosA);
     expect(maiorNovo).toBeLessThanOrEqual(maiorAntes);
+  });
+
+  it('DES-R1-37 (contagem e equivalência): o relógio volta um ano — as chaves de antes da volta ficam e calam como antes, e não travam a limpeza das novas', async () => {
+    const relogioA = { agora: T0 };
+    const relogioN = { agora: T0 };
+    const enviosA: Envio[] = [];
+    const enviosN: Envio[] = [];
+    const antes = telemetriaDeAntes(() => relogioA.agora, enviosA);
+    const novo = telemetriaDoDaemon(() => relogioN.agora, enviosN);
+    expect((await voltaDeUmAno(antes, relogioA)).maior).toBe(3 + 2880); // o controle
+    const r = await voltaDeUmAno(novo, relogioN);
+    // As três de antes da volta e dois envios por descarte (o de agora e o de 5 min depois); a de antes da volta repetida nunca sai.
+    expect(enviosA).toHaveLength(3 + 2 * 2880);
+    expect(enviosN).toEqual(enviosA);
+    // A limpeza que parasse na primeira chave "do futuro" ficaria com as 2.883; as três ficam (ainda calam) e as novas saem depois
+    // de 1 h sem envio, como sem a volta.
+    expect(novo.chaves()).toBe(3 + 4);
+    expect(r.maior).toBe(3 + 5);
   });
 });
 

@@ -2854,8 +2854,9 @@ async function restaurarSnapshot() {
 // do `Map` — uma por mensagem distinta (o id de cada linha descartada vai no texto): 2.880 chaves em 90 noites, crescendo enquanto
 // o processo vivesse. Agora o `Map` fica na ordem do último envio (a chave renovada vai para o fim) e, a cada aviso, sai do começo
 // a chave sem envio há 1 h. Os mesmos envios nos mesmos instantes: a chave fora da janela enviaria do mesmo jeito, e a folga de
-// 55 min além da janela deixa igual até com o relógio do Windows voltando (a regra de antes calava a mensagem até o relógio
-// alcançar a hora do último envio; a chave que saísse logo no fim da janela mandaria de novo).
+// 55 min além da janela deixa igual até com o relógio do Windows voltando até 55 min (a regra de antes calava a mensagem até o
+// relógio alcançar a hora do último envio; a chave que saísse logo no fim da janela mandaria de novo). A chave "do futuro" (o
+// relógio voltou depois do envio dela) nunca sai — ainda cala a mensagem, como antes — e é pulada: não trava a limpeza das outras.
 const JANELA_DA_TELEMETRIA_MS = 5 * 60 * 1000;
 const RETENCAO_DA_TELEMETRIA_MS = 60 * 60 * 1000;
 const _telemEnviados = new Map();
@@ -2864,6 +2865,7 @@ async function reportarTelemetria(origem, tipo, mensagem) {
     const chave = origem + '|' + String(mensagem).replace(/\d+/g, '#').slice(0, 120);
     const agora = Date.now();
     for (const [k, enviadoEm] of _telemEnviados) {
+      if (enviadoEm > agora) continue; // o relógio voltou: a "do futuro" fica e a limpeza segue pelas de depois
       if (agora - enviadoEm < RETENCAO_DA_TELEMETRIA_MS) break; // daqui em diante, todas mais novas
       _telemEnviados.delete(k);
     }
