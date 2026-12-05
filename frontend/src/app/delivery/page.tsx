@@ -27,7 +27,7 @@ import { ItensDoPedido } from '@/components/delivery/itens-do-pedido';
 import { repetidoAberto, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ouvirComoGestor } from '@/lib/rt';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { LEITURAS_DO_EVENTO, TODAS_AS_LEITURAS, lerPainel } from '@/lib/leituras-do-painel';
+import { LEITURAS_DO_EVENTO, leiturasDoPainel, lerPainel, veLoteDoEntregador } from '@/lib/leituras-do-painel';
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
@@ -180,7 +180,8 @@ export default function DeliveryPage() {
   const lerAtendimentos = useRef(soAMaisNova()).current;
   const reload = useCallback(async () => {
     try {
-      const leitura = lerPainel(api, TODAS_AS_LEITURAS, cfgRef.current);
+      // DES-R1-12: o ajuste do entregador só para quem o vê (a mesma regra do "Lote/entregador" abaixo e do servidor).
+      const leitura = lerPainel(api, leiturasDoPainel(getCategoria()), cfgRef.current);
       void lerAtendimentos(() => leitura.then((r) => r.atendimentos), (at) => setAtendimentos(at as any[]));
       const r = await leitura;
       const [ps, c, cx, ent, lc, ec, fl] = [r.pedidos, r.config, r.caixa, r.entregadores, r.cardapio, r.configEntregador, r.fila];
@@ -724,7 +725,7 @@ export default function DeliveryPage() {
                 Aceitar automaticamente
               </label>
             )}
-            {isGestor && entCfg && (
+            {veLoteDoEntregador(cat) && entCfg && (
               <div className="flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-sm" title="Quantos pedidos saem por entregador (geral). Ajuste conforme a demanda: poucos pedidos = 1; muitos = aumente.">
                 <span className="text-xs font-semibold text-muted-foreground">Lote/entregador</span>
                 <button type="button" aria-label="Diminuir lote" onClick={() => salvarMaxLote((Number(entCfg.maxPedidosEntregador) || 1) - 1)} disabled={(Number(entCfg.maxPedidosEntregador) || 1) <= 1} className="grid h-6 w-6 place-items-center rounded border border-border disabled:opacity-40">−</button>

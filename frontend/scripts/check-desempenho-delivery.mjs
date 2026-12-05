@@ -369,6 +369,43 @@ export const getColaboradorDaSessao = () => estado.colaborador;
     assert.deepEqual(tela, [{ id: 'caso-novo' }]);
   });
 
+  await caso('12 · contagem: 1 hora no caixa (240 ciclos de 15 s) → antes 1.920 chamadas e 240 recusas, agora 1.680 e 0', async () => {
+    const antes = apiFalsa('execucao');
+    for (let i = 0; i < 240; i++) await lerPainelAntigo(antes.api, CFG_DA_TELA);
+    const depois = apiFalsa('execucao');
+    for (let i = 0; i < 240; i++) await P.lerPainel(depois.api, P.leiturasDoPainel('execucao'), CFG_DA_TELA);
+    console.log(`    caixa em 1 h: antes ${antes.total()} chamadas / ${antes.recusas()} recusas → agora ${depois.total()} / ${depois.recusas()}`);
+    assert.deepEqual([antes.total(), antes.recusas()], [1920, 240]);
+    assert.deepEqual([depois.total(), depois.recusas()], [1680, 0]);
+    assert.equal(depois.chamadas.entregadorPagamentoConfig, undefined);
+    // O gerente segue lendo tudo: 1.920 nas duas.
+    const g = apiFalsa('gerente');
+    for (let i = 0; i < 240; i++) await P.lerPainel(g.api, P.leiturasDoPainel('gerente'), CFG_DA_TELA);
+    assert.deepEqual([g.total(), g.recusas()], [1920, 0]);
+  });
+
+  await caso('12 · a leitura e o "Lote/entregador" usam a mesma regra (o antigo reprova)', () => {
+    assert.match(pagina, /lerPainel\(api,\s*leiturasDoPainel\(getCategoria\(\)\),\s*cfgRef\.current\)/, 'o reload lê o ajuste do entregador para todos');
+    assert.match(pagina, /\{veLoteDoEntregador\(cat\) && entCfg && \(/, 'o "Lote/entregador" não usa a regra da leitura');
+    assert.doesNotMatch(pagina, /isGestor && entCfg/);
+  });
+
+  await caso('12 · equivalência: o que cada perfil vê no "Lote/entregador" é o mesmo de antes (presidente, gerente, supervisão, caixa, suporte)', async () => {
+    const eraGestor = (cat) => ['presidente', 'gerente', 'supervisao'].includes(cat ?? ''); // a condição antiga da tela
+    for (const cat of ['presidente', 'gerente', 'supervisao', 'execucao', 'suporte', null]) {
+      const a = await lerPainelAntigo(apiFalsa(cat).api, CFG_DA_TELA);
+      const b = await P.lerPainel(apiFalsa(cat).api, P.leiturasDoPainel(cat), CFG_DA_TELA);
+      const viaAntes = eraGestor(cat) && a.configEntregador ? Number(a.configEntregador.maxPedidosEntregador) : null;
+      const veAgora = P.veLoteDoEntregador(cat) && b.configEntregador ? Number(b.configEntregador.maxPedidosEntregador) : null;
+      assert.equal(veAgora, viaAntes, `perfil ${cat}: antes ${viaAntes}, agora ${veAgora}`);
+      // O resto do painel não muda.
+      const { configEntregador: _a, ...restoA } = a;
+      const { configEntregador: _b, ...restoB } = b;
+      assert.deepEqual(restoB, restoA);
+    }
+    assert.equal(P.veLoteDoEntregador('gerente'), true);
+  });
+
   console.log(`check:desempenho-delivery OK — ${n} casos`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
