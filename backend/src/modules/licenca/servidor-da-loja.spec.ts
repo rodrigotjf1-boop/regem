@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -12,6 +12,7 @@ import { of } from 'rxjs';
 import { LicencaController } from './licenca.controller';
 import { LicenseInterceptor } from './license.interceptor';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
+import { gerarSegredoBase32, verificarTotp } from '../distribuicao/totp';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -124,6 +125,27 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       sobra2: await servidor(t, u, 'Servidor mister', { criadoDiasAtras: 1 }),
     };
     return { t, u, u2, email, s };
+  }
+
+  /** Uma empresa com um servidor em cada loja (A e B), cada um com a ativação da SUA máquina (EDGE-R1-52 e os laterais). */
+  async function duasLojas() {
+    const t = (await q(`insert into empresa (nome, trial_ate) values ('Teste duas ativacoes', now() + interval '90 days') returning id`))[0].id as string;
+    empresas.push(t);
+    const u1 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja A') returning id`, [t]))[0].id as string;
+    const u2 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja B') returning id`, [t]))[0].id as string;
+    const eA = await servidor(t, u1, 'Servidor da loja A', { pushDiasAtras: 0, criadoDiasAtras: 5, fingerprint: 'fp-maquina-a' });
+    const eB = await servidor(t, u2, 'Servidor da loja B', { pushDiasAtras: 0, criadoDiasAtras: 3, fingerprint: 'fp-maquina-b' });
+    const [aA] = await q(
+      `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
+       values ($1, $2, 'completo', 'ativado', 'fp-maquina-a', now() - interval '5 days', now() - interval '5 days') returning id`,
+      [t, randomUUID()],
+    );
+    const [aB] = await q(
+      `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
+       values ($1, $2, 'completo', 'ativado', 'fp-maquina-b', now() - interval '3 days', now() - interval '3 days') returning id`,
+      [t, randomUUID()],
+    );
+    return { t, u1, u2, eA, eB, aA: aA.id as string, aB: aB.id as string };
   }
 
   const equipamentoDe = async (id: string) => (await q(`select * from equipamento where id = $1`, [id]))[0];
@@ -352,25 +374,6 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       return controller.lease(req.sync, fp, fpLegado);
     }
 
-    async function duasLojas() {
-      const t = (await q(`insert into empresa (nome, trial_ate) values ('Teste duas ativacoes', now() + interval '90 days') returning id`))[0].id as string;
-      empresas.push(t);
-      const u1 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja A') returning id`, [t]))[0].id as string;
-      const u2 = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja B') returning id`, [t]))[0].id as string;
-      const eA = await servidor(t, u1, 'Servidor da loja A', { pushDiasAtras: 0, criadoDiasAtras: 5, fingerprint: 'fp-maquina-a' });
-      const eB = await servidor(t, u2, 'Servidor da loja B', { pushDiasAtras: 0, criadoDiasAtras: 3, fingerprint: 'fp-maquina-b' });
-      const [aA] = await q(
-        `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
-         values ($1, $2, 'completo', 'ativado', 'fp-maquina-a', now() - interval '5 days', now() - interval '5 days') returning id`,
-        [t, randomUUID()],
-      );
-      const [aB] = await q(
-        `insert into ativacao (tenant_id, token_hash, plano, status, device_fingerprint, criado_em, ativado_em)
-         values ($1, $2, 'completo', 'ativado', 'fp-maquina-b', now() - interval '3 days', now() - interval '3 days') returning id`,
-        [t, randomUUID()],
-      );
-      return { t, u1, u2, eA, eB, aA: aA.id as string, aB: aB.id as string };
-    }
     const lease = () => (globalThis as any).__ultimoLease;
 
     it('cada servidor renova pela ativação da SUA máquina; o vínculo de cada uma continua conferido', async () => {
@@ -553,6 +556,77 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       } finally {
         await q(`delete from edge_status where tenant_id = $1`, [p.t]);
       }
+    });
+  });
+
+  // Lateral da frente C, 2ª parte: a instalação passou a criar UMA ativação por servidor de loja. O que é da EMPRESA (a trava
+  // da instalação, o método e o app autenticador) tem de valer em todas; o que é de UM servidor (validade, versão, saúde,
+  // "online", a loja) vem da máquina dele. Cada teste reprova no código de antes (lido de "a ativação mais recente" ou gravado
+  // só numa ativação). As chamadas com a assinatura nova vão por `as any`: a prova no código antigo roda o mesmo arquivo.
+  describe('várias ativações por empresa: app autenticador, tela, frota e console (lateral da frente C)', () => {
+    const lic: any = svc;
+    const ativacoes = (t: string) =>
+      q(
+        `select id, reauth_ativo, reauth_metodo, reauth_totp_secret, device_fingerprint from ativacao where tenant_id = $1 order by criado_em`,
+        [t],
+      );
+
+    // O código de 6 dígitos que o app autenticador mostra agora (RFC 6238, a mesma conta do `totp.ts`).
+    function codigoDoApp(segredo: string, agora = Date.now()) {
+      const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+      let bits = '';
+      for (const ch of segredo.toUpperCase()) {
+        const v = B32.indexOf(ch);
+        if (v >= 0) bits += v.toString(2).padStart(5, '0');
+      }
+      const bytes: number[] = [];
+      for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+      const passo = Math.floor(agora / 30_000);
+      const buf = Buffer.alloc(8);
+      buf.writeUInt32BE(Math.floor(passo / 2 ** 32), 0);
+      buf.writeUInt32BE(passo >>> 0, 4);
+      const h = createHmac('sha1', Buffer.from(bytes)).update(buf).digest();
+      const off = h[h.length - 1] & 0x0f;
+      const bin = ((h[off] & 0x7f) << 24) | (h[off + 1] << 16) | (h[off + 2] << 8) | h[off + 3];
+      return (bin % 1_000_000).toString().padStart(6, '0');
+    }
+
+    it('o app autenticador é da empresa: o segredo e o método vão para TODAS as ativações (pela loja e pela frota)', async () => {
+      const p = await duasLojas();
+      // Pela tela da loja (presidente): antes o QR ia só para a ativação mais recente (a de B) e o "mover" da loja A seguia
+      // só com o e-mail.
+      const { secret } = await lic.minhaReauthTotpIniciar(p.t);
+      expect(verificarTotp(secret, codigoDoApp(secret))).toBe(true); // a conta do teste é a do servidor
+      expect((await ativacoes(p.t)).map((a: any) => a.reauth_totp_secret)).toEqual([secret, secret]);
+      await expect(lic.minhaReauthTotpConfirmar(p.t, '12345')).rejects.toThrow(/Código inválido/);
+      expect((await ativacoes(p.t)).map((a: any) => [a.reauth_metodo, a.reauth_ativo])).toEqual([
+        ['email', false],
+        ['email', false],
+      ]);
+      expect(await lic.minhaReauthTotpConfirmar(p.t, codigoDoApp(secret))).toEqual({ ok: true });
+      expect((await ativacoes(p.t)).map((a: any) => [a.reauth_metodo, a.reauth_ativo])).toEqual([
+        ['totp', true],
+        ['totp', true],
+      ]);
+
+      // Pela frota da distribuição (o id da linha da loja A, a mais antiga): o mesmo, em todas.
+      const novo = await lic.reauthTotpIniciar(p.aA);
+      expect((await ativacoes(p.t)).map((a: any) => a.reauth_totp_secret)).toEqual([novo.secret, novo.secret]);
+
+      // Ativações de antes desta correção, com o segredo numa só: o código dele liga todas, todas com ele.
+      const antigo = gerarSegredoBase32();
+      await q(`update ativacao set reauth_totp_secret = null, reauth_metodo = 'email', reauth_ativo = false where tenant_id = $1`, [p.t]);
+      await q(`update ativacao set reauth_totp_secret = $2 where id = $1`, [p.aA, antigo]);
+      expect(await lic.reauthTotpConfirmar(p.aB, codigoDoApp(antigo))).toEqual({ ok: true });
+      expect((await ativacoes(p.t)).map((a: any) => [a.reauth_totp_secret, a.reauth_metodo, a.reauth_ativo])).toEqual([
+        [antigo, 'totp', true],
+        [antigo, 'totp', true],
+      ]);
+
+      // Empresa sem servidor instalado: a mesma recusa de antes.
+      const vazia = (await q(`insert into empresa (nome) values ('Teste sem servidor') returning id`))[0].id as string;
+      empresas.push(vazia);
+      await expect(lic.minhaReauthTotpIniciar(vazia)).rejects.toThrow(/ainda não tem servidor local instalado/);
     });
   });
 });

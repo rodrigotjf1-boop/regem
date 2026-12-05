@@ -168,42 +168,72 @@ export class LicencaService {
     return { ok: true, ...row };
   }
 
-  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
-  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
-  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
-  async reauthTotpIniciar(ativacaoId: string) {
+  // A empresa da ativação do id (as rotas da frota recebem o id de uma linha; o efeito é da empresa).
+  private async empresaDaAtivacao(ativacaoId: string): Promise<string> {
     const [a] = await this.db
       .select({ tenantId: ativacao.tenantId })
       .from(ativacao)
       .where(eq(ativacao.id, ativacaoId))
       .limit(1);
     if (!a?.tenantId) throw new NotFoundException('Ativação não encontrada.');
+    return a.tenantId;
+  }
+
+  // TOTP: gera o segredo e devolve o QR (otpauth). Grava o segredo já, mas ele fica
+  // INERTE até confirmar — o método só vira 'totp' após validar um código do app.
+  // O segredo mora só na nuvem (ativacao, cloud-only); nunca desce pro edge.
+  // O app autenticador é da EMPRESA, como a trava: vai para a empresa da ativação pedida (`totpIniciarDaEmpresa`).
+  async reauthTotpIniciar(ativacaoId: string) {
+    return this.totpIniciarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), 'Ativação não encontrada.');
+  }
+
+  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava) — na empresa da ativação pedida.
+  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
+    return this.totpConfirmarDaEmpresa(await this.empresaDaAtivacao(ativacaoId), codigo, 'Ativação não encontrada.');
+  }
+
+  // Lateral da frente C, 2ª parte: o segredo ia só para UMA ativação (a do id, ou "a mais recente" da empresa no
+  // self-service). Com um servidor por loja, o "mover" das outras lojas oferecia só o e-mail, ou conferia um segredo velho.
+  // Agora o segredo vai para TODAS as ativações da empresa numa instrução só, sob a trava da empresa — a mesma da instalação,
+  // que cria a ativação nova copiando o app autenticador (V24): ou a nova já nasce com o segredo novo, ou este o grava nela.
+  private async totpIniciarDaEmpresa(tenantId: string, semAtivacao: string) {
     const secret = gerarSegredoBase32();
-    await this.db
-      .update(ativacao)
-      .set({ reauthTotpSecret: secret, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    const conta = `loja-${String(a.tenantId).slice(0, 8)}`;
+    const gravadas: number = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        update ativacao set reauth_totp_secret = ${secret}, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid
+        returning id`);
+      return (r.rows ?? r).length;
+    });
+    if (!gravadas) throw new NotFoundException(semAtivacao);
+    const conta = `loja-${String(tenantId).slice(0, 8)}`;
     return { otpauthUri: otpauthUri(secret, conta, 'Regem Edge'), secret };
   }
 
-  // Confirma o TOTP: valida um código contra o segredo e LIGA o método (e a trava).
-  async reauthTotpConfirmar(ativacaoId: string, codigo: string) {
-    const [a] = await this.db
-      .select({ totp: ativacao.reauthTotpSecret })
-      .from(ativacao)
-      .where(eq(ativacao.id, ativacaoId))
-      .limit(1);
-    if (!a) throw new NotFoundException('Ativação não encontrada.');
-    if (!a.totp) throw new BadRequestException('Gere o QR primeiro.');
-    if (!verificarTotp(a.totp, codigo)) {
-      throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
-    }
-    await this.db
-      .update(ativacao)
-      .set({ reauthMetodo: 'totp', reauthAtivo: true, atualizadoEm: new Date() })
-      .where(eq(ativacao.id, ativacaoId));
-    return { ok: true };
+  // Confere o código contra o segredo da empresa e liga o método em TODAS as ativações, todas com o segredo conferido. Ativações
+  // gravadas antes desta correção podem ter segredos diferentes (ou nenhum): vale o que o código confere.
+  private async totpConfirmarDaEmpresa(tenantId: string, codigo: string, semAtivacao: string) {
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for update`);
+      const r: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce(array_agg(distinct reauth_totp_secret) filter (where reauth_totp_secret is not null), '{}') as segredos
+          from ativacao where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0] ?? { n: 0, segredos: [] };
+      if (!Number(l.n)) throw new NotFoundException(semAtivacao);
+      const segredos: string[] = Array.isArray(l.segredos) ? l.segredos : [];
+      if (!segredos.length) throw new BadRequestException('Gere o QR primeiro.');
+      const conferido = segredos.find((s) => verificarTotp(s, codigo));
+      if (!conferido) {
+        throw new UnauthorizedException('Código inválido. Confira o app autenticador e tente de novo.');
+      }
+      await tx.execute(sql`
+        update ativacao
+           set reauth_totp_secret = ${conferido}, reauth_metodo = 'totp', reauth_ativo = true, atualizado_em = now()
+         where tenant_id = ${tenantId}::uuid`);
+      return { ok: true };
+    });
   }
 
   // Trilha dos pedidos de move desta loja (auditoria no console).
@@ -234,21 +264,6 @@ export class LicencaService {
   // distribuição. Tudo escopado ao tenant do usuário logado (nunca um :id livre):
   // resolve a ativação pelo tenantId, e só então reusa os métodos de reauth. O
   // presidente NÃO liga/desliga a trava (isso é da distribuição) — só enrola o TOTP.
-
-  // Resolve a ativação (edge) da própria loja. Uma por tenant no caso comum; com
-  // várias (rede multi-edge), pega a mais recente. Lança se a loja nunca instalou.
-  private async ativacaoDoTenant(tenantId: string): Promise<string> {
-    const [a] = await this.db
-      .select({ id: ativacao.id })
-      .from(ativacao)
-      .where(eq(ativacao.tenantId, tenantId))
-      .orderBy(desc(ativacao.criadoEm))
-      .limit(1);
-    if (!a?.id) {
-      throw new NotFoundException('Sua loja ainda não tem servidor local instalado.');
-    }
-    return a.id;
-  }
 
   // Status do próprio edge para a tela "Servidor local" da loja.
   /**
@@ -320,14 +335,14 @@ export class LicencaService {
     return saudeDoLojista(saude, discoLivreMb, opcoes);
   }
 
-  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar.
+  // Enrola o app autenticador da própria loja (gera QR). Inerte até confirmar. O app é da empresa: todas as ativações dela.
   async minhaReauthTotpIniciar(tenantId: string) {
-    return this.reauthTotpIniciar(await this.ativacaoDoTenant(tenantId));
+    return this.totpIniciarDaEmpresa(tenantId, 'Sua loja ainda não tem servidor local instalado.');
   }
 
-  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja.
+  // Confirma o código do app e ativa o TOTP como 2º fator da própria loja (todas as ativações da empresa).
   async minhaReauthTotpConfirmar(tenantId: string, codigo: string) {
-    return this.reauthTotpConfirmar(await this.ativacaoDoTenant(tenantId), codigo);
+    return this.totpConfirmarDaEmpresa(tenantId, codigo, 'Sua loja ainda não tem servidor local instalado.');
   }
 
   // Painel de frota: ativações + último heartbeat.
