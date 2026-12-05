@@ -78,6 +78,12 @@ describe('faturamento — fórmulas compartilhadas', () => {
     expect(c).toContain(`not in ('novo','cancelado')`);
   });
 
+  it('a busca do pedido pela comanda leva a empresa — o índice da loja é (tenant_id, comanda_id), mig 521', () => {
+    // Sem a empresa, a coluna inicial do índice fica de fora e o Postgres 16/17 lê os pedidos inteiros por comanda.
+    expect(render(comandaEhDeCanal('c'))).toContain('pex.tenant_id = c.tenant_id and pex.comanda_id = c.id');
+    expect(render(comandaDePedidoVale('c'))).toContain('pex.tenant_id = c.tenant_id and pex.comanda_id = c.id');
+  });
+
   it('alias inválido explode no boot, não vira SQL', () => {
     expect(() => faturamentoComanda('c; drop table comanda --')).toThrow(/alias SQL inválido/);
     expect(() => gorjetaPedido('PE')).toThrow(/alias SQL inválido/);
