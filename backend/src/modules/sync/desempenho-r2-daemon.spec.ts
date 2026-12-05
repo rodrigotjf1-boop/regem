@@ -11,8 +11,12 @@ import { Client, Pool } from 'pg';
 // AUDITORIA DE DESEMPENHO, RODADA 2 (05/12/2026) — frente B: o servidor da loja (`edge/sync-daemon.mjs`).
 //  • DES-R1-26: a descarga (`--descarregar`) achava cada linha presa na fila (recusada, esgotada) comparando o `id` convertido em
 //    texto — a tabela inteira lida por pendência (60 mil comandas). Agora pelo tipo da coluna (`linhasPorId`, a chave primária).
-// As contagens são DETERMINÍSTICAS (nada de tempo): as linhas que o plano examina (`explain analyze`). A equivalência confere o
-// resultado.
+//  • DES-R1-30: os avisos da telemetria que a aplicação do recebimento decide (reinicializar, linha descartada, linha ignorada, fila
+//    da reconciliação ilegível) saíam com a transação aberta e a conexão reservada, esperando a rede. Agora saem depois do commit,
+//    com a conexão devolvida; a transação que volta não avisa; a falha do envio não desfaz nada.
+// As contagens são DETERMINÍSTICAS (nada de tempo): as linhas que o plano examina (`explain analyze`); as transações abertas do
+// daemon (`pg_stat_activity`, pelo nome da aplicação) e o que já está CONFIRMADO no banco no instante em que o aviso chega à nuvem
+// falsa. A equivalência confere o resultado.
 // Prova no código antigo: `SYNC_DAEMON_DO_TESTE=<cópia antiga do daemon na mesma pasta>` — as contagens reprovam, a equivalência
 // passa.
 const URL_PG = process.env.TEST_PG_URL;
@@ -230,11 +234,12 @@ describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26)', (
 
 // ── Com o banco da loja ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26)', () => {
+descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26 e DES-R1-30)', () => {
   const pool = new Pool({ connectionString: URL_LOJA || undefined });
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const sql = carregarConsultas();
   let empresa = '';
+  const APP = `zz-des2b-${process.pid}`;
 
   const gravarEstado = (chave: string, valor: string) =>
     q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [chave, valor]);
@@ -266,6 +271,10 @@ descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26)', () => {
   const filaDaCategoria = async () =>
     q(`select tipo, registro_id::text as id, tentativas, conteudo from sync_fila where tabela = 'categoria_produto' order by tipo, registro_id`);
 
+  // O que o rebobinar grava (DES-R1-30) e o estado da restauração que vem depois dele no ciclo.
+  const CHAVES_DO_REINICIO = ['reinicializando', 'restaurar_solicitado', 'pull_cursores', 'pull_cursor', 'reinicializado_em'];
+  const ESTADO_DO_TESTE = [...CHAVES_DO_REINICIO, 'restaurando', 'restore_erro', 'restore_progresso', 'reconciliacao'];
+
   beforeAll(async () => {
     empresa = (await q(`insert into empresa (nome) values ('Teste desempenho R2 do servidor da loja') returning id`))[0].id;
     await q(`create table if not exists sync_state (chave text primary key, valor text)`);
@@ -280,6 +289,7 @@ descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26)', () => {
 
   beforeEach(async () => {
     await q(`delete from sync_fila where tabela = 'categoria_produto'`);
+    await q(`delete from sync_state where chave = any($1::text[])`, [ESTADO_DO_TESTE]);
     await cursoresNoFim();
   });
 
@@ -306,6 +316,151 @@ descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26)', () => {
         expect({ nome: subiu.get(id).nome, tenant: String(subiu.get(id).tenant_id) }).toEqual(doBanco);
       }
       expect(await filaDaCategoria()).toEqual([]); // as três saíram da fila
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  // ───────────────────────────── DES-R1-30 — os avisos do recebimento depois do commit ─────────────────────────────
+
+  const MSG_REINICIAR = 'servidor local atrasado além da janela de retenção — ressincronizando do começo + restauração por arquivo';
+  const AVISOS_DO_RECEBIMENTO = ['reconciliacao_ilegivel', 'pull_linha_descartada', 'pull_linha_ignorada', 'reinicializar'];
+
+  /** No instante em que o aviso chega à nuvem: as transações abertas do daemon e o que já está CONFIRMADO no banco. */
+  const fotografar = async () => {
+    const [{ n }] = await q(
+      `select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and application_name = $1 and state like 'idle in transaction%'`,
+      [APP],
+    );
+    const estado: Record<string, string> = {};
+    for (const x of await q(`select chave, valor from sync_state where chave = any($1::text[])`, [CHAVES_DO_REINICIO])) estado[x.chave] = x.valor;
+    return { abertas: Number(n), estado };
+  };
+
+  /**
+   * O recebimento que decide os quatro avisos: a fila da reconciliação ilegível, a órfã na 20ª tentativa (o pai — a empresa — não
+   * existe: vira descartada), a linha que o banco recusa (nome nulo: ignorada), uma linha boa e o `reinicializar` da nuvem.
+   */
+  const cenarioDosQuatroAvisos = async () => {
+    const orfa = randomUUID();
+    await naFila('orfao', [
+      { id: orfa, tentativas: 20, conteudo: { id: orfa, tenant_id: randomUUID(), nome: 'Órfã sem a empresa', updated_at: '2026-12-05T12:00:00.000Z' } },
+    ]);
+    await gravarEstado('reconciliacao', '{isto não é json');
+    const boa = randomUUID();
+    const ruim = randomUUID();
+    const resposta = {
+      tabelas: {
+        categoria_produto: [
+          { id: boa, tenant_id: empresa, nome: 'Boa do recebimento', updated_at: '2026-12-05T12:00:01.000Z' },
+          { id: ruim, tenant_id: empresa, nome: null, updated_at: '2026-12-05T12:00:02.000Z' },
+        ],
+      },
+      cursores: { categoria_produto: `2026-12-05T12:00:02.000Z|${ruim}` },
+      reinicializar: true,
+    };
+    return { orfa, boa, ruim, resposta };
+  };
+
+  it('DES-R1-30 (contagem e equivalência): os quatro avisos do recebimento chegam à nuvem com tudo confirmado e nenhuma transação do daemon aberta', async () => {
+    const { orfa, boa, ruim, resposta } = await cenarioDosQuatroAvisos();
+    const avisos: { tipo: string; mensagem: string; abertas: number; estado: Record<string, string> }[] = [];
+    const nuvem = await nuvemFalsa({
+      pull: () => resposta,
+      aoAvisar: async (corpo) => {
+        avisos.push({ tipo: String(corpo.tipo), mensagem: String(corpo.mensagem), ...(await fotografar()) });
+      },
+    });
+    try {
+      const r = await rodarDaemon('--um-ciclo', nuvem.url, { PGAPPNAME: APP });
+      expect(r.saida).toMatch(/sync ok — pull 1 linha\(s\)/); // o mesmo retorno: a linha boa
+      const doRecebimento = avisos.filter((a) => AVISOS_DO_RECEBIMENTO.includes(a.tipo));
+      expect(doRecebimento.map((a) => a.tipo)).toEqual(AVISOS_DO_RECEBIMENTO); // os mesmos eventos, na mesma ordem, uma vez cada
+      // antes: [1, 1, 1, 1] — cada aviso esperava a rede com a transação do recebimento aberta (e a conexão reservada)
+      expect(doRecebimento.map((a) => a.abertas)).toEqual([0, 0, 0, 0]);
+      // antes: nada confirmado quando o aviso chegava (0 commits) — o rebobinar ainda estava na transação
+      expect(doRecebimento[3].estado).toEqual({
+        reinicializando: '1', restaurar_solicitado: '1', pull_cursores: '{}', pull_cursor: '1970-01-01T00:00:00Z', reinicializado_em: expect.any(String),
+      });
+      // O conteúdo dos avisos é o mesmo de antes.
+      expect(doRecebimento[0].mensagem).toMatch(/reconciliacao.*não pôde ser lido \(conteudo\)/);
+      expect(doRecebimento[1].mensagem).toBe(`1 linha(s) sem o pai em 20 ciclos (guardadas em sync_fila 'descartado'): categoria_produto:${orfa}`);
+      expect(doRecebimento[2].mensagem).toMatch(/^1 linha\(s\): categoria_produto: 23502 /);
+      expect(doRecebimento[3].mensagem).toBe(MSG_REINICIAR);
+      // As mesmas gravações: a linha boa entrou, a ruim não; a órfã ficou guardada como descartada; o rebobinar ficou (a restauração
+      // por arquivo, pedida por ele, consumiu o pedido e falhou no 404 da nuvem falsa).
+      expect(await q(`select id::text as id from categoria_produto where id = any($1::uuid[])`, [[boa, ruim]])).toEqual([{ id: boa }]);
+      expect((await filaDaCategoria()).map((x: any) => [x.tipo, x.id, x.tentativas, x.conteudo?.id])).toEqual([['descartado', orfa, 21, orfa]]);
+      expect((await fotografar()).estado).toEqual({
+        reinicializando: '1', restaurar_solicitado: '0', pull_cursores: '{}', pull_cursor: '1970-01-01T00:00:00Z', reinicializado_em: expect.any(String),
+      });
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('DES-R1-30 (contagem): a transação que volta (o commit recusado) não manda nenhum dos avisos do recebimento', async () => {
+    const { orfa, boa, resposta } = await cenarioDosQuatroAvisos();
+    // O commit da transação que grava o rebobinar é recusado (um gatilho de restrição adiado — roda no COMMIT).
+    await q(`create table if not exists zz_des2b_recusar_commit (ligado boolean)`);
+    await q(`create or replace function zz_des2b_recusar_commit() returns trigger language plpgsql as $f$
+             begin
+               if exists (select 1 from zz_des2b_recusar_commit) then
+                 raise exception 'zz: o commit desta transação foi recusado de propósito (teste do DES-R1-30)';
+               end if;
+               return null;
+             end
+             $f$`);
+    await q(`drop trigger if exists zz_des2b_recusar_commit on sync_state`);
+    await q(`create constraint trigger zz_des2b_recusar_commit after insert or update on sync_state
+               deferrable initially deferred for each row when (new.chave = 'reinicializado_em')
+               execute function zz_des2b_recusar_commit()`);
+    await q(`insert into zz_des2b_recusar_commit values (true)`);
+    const avisos: string[] = [];
+    const nuvem = await nuvemFalsa({
+      pull: () => resposta,
+      aoAvisar: async (corpo) => {
+        avisos.push(String(corpo.tipo));
+      },
+    });
+    try {
+      const r = await rodarDaemon('--um-ciclo', nuvem.url, { PGAPPNAME: APP });
+      expect(r.saida).toMatch(/recusado de propósito/); // o commit foi recusado: o ciclo falhou
+      expect(r.codigo).toBe(1);
+      // antes: os quatro saíam (com a transação aberta) e o commit voltava depois — avisos de um recebimento que não aconteceu
+      expect(avisos.filter((t) => AVISOS_DO_RECEBIMENTO.includes(t))).toEqual([]);
+      expect(avisos).toContain('sync_erro'); // a falha do ciclo continua avisada
+      // Nada da página ficou: nem a linha boa, nem o rebobinar; a órfã segue na fila com a mesma tentativa (o ciclo seguinte refaz).
+      expect(await q(`select id from categoria_produto where id = $1`, [boa])).toEqual([]);
+      const estado = (await fotografar()).estado;
+      expect([estado.reinicializando, estado.restaurar_solicitado, estado.reinicializado_em]).toEqual([undefined, undefined, undefined]);
+      expect((await filaDaCategoria()).map((x: any) => [x.tipo, x.id, x.tentativas])).toEqual([['orfao', orfa, 20]]);
+    } finally {
+      nuvem.srv.close();
+      await q(`drop trigger if exists zz_des2b_recusar_commit on sync_state`);
+      await q(`delete from zz_des2b_recusar_commit`);
+    }
+  });
+
+  it('DES-R1-30 (equivalência): o envio do aviso que falha não desfaz nada — o rebobinar fica confirmado e o ciclo termina bem', async () => {
+    const tentados: string[] = [];
+    const nuvem = await nuvemFalsa({
+      pull: () => ({ tabelas: {}, cursores: {}, reinicializar: true }),
+      aoAvisar: async (corpo, res) => {
+        tentados.push(String(corpo.tipo));
+        res.destroy(); // a conexão cai no meio do envio da telemetria
+        return true;
+      },
+    });
+    try {
+      const r = await rodarDaemon('--um-ciclo', nuvem.url, { PGAPPNAME: APP });
+      expect(tentados).toContain('reinicializar');
+      expect(r.saida).toMatch(/sync ok — pull 0 linha\(s\)/);
+      expect(r.codigo).toBe(0);
+      expect((await fotografar()).estado).toEqual({
+        reinicializando: '1', restaurar_solicitado: '0', pull_cursores: '{}', pull_cursor: '1970-01-01T00:00:00Z', reinicializado_em: expect.any(String),
+      });
     } finally {
       nuvem.srv.close();
     }

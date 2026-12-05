@@ -1003,6 +1003,13 @@ async function pull() {
   // grupos de complemento levavam 3 s e uma página de pedidos, mais de 30 s. Erro numa conexão
   // reservada não a derruba. A marca `regem.sync` vem do evento 'connect' do pool.
   const cli = await pool.connect();
+  // DES-R1-30 (auditoria de desempenho, rodada 2, 05/12/2026): os avisos da telemetria que a aplicação decide (reinicializar,
+  // linha descartada, linha ignorada, fila da reconciliação ilegível) ficam guardados aqui e saem DEPOIS do commit, com a conexão
+  // já devolvida ao pool. Antes saíam no meio da transação: a conexão reservada e a transação aberta (com as travas das linhas da
+  // página e do `sync_state`) esperavam a rede — até o prazo do envio, 45 s. A transação que volta não avisa nada (o ciclo seguinte
+  // aplica a página de novo e avisa então); a falha do envio não desfaz nada.
+  const avisos = [];
+  let n;
   try {
     // TRANSAÇÃO na aplicação: o PowerSync só troca de estado num ponto consistente e o
     // SymmetricDS mantém a transação de origem dentro do lote. Aqui, sem transação, quem
@@ -1010,14 +1017,23 @@ async function pull() {
     // itens, pedido sem pagamento). Um erro volta tudo e o ciclo seguinte reaplica — o
     // cursor só avança no fim, então nada se perde.
     await cli.query('begin');
-    const n = await aplicarPull(data, cursores, cli);
+    n = await aplicarPull(data, cursores, cli, avisos);
     await cli.query('commit');
-    return n;
   } catch (e) {
     try { await cli.query('rollback'); } catch { /* ignore */ }
     throw e;
   } finally {
     cli.release();
+  }
+  await enviarAvisosGuardados(avisos);
+  return n;
+}
+
+// DES-R1-30: os avisos guardados durante uma transação, na ordem em que foram decididos — só depois do commit, fora dela. Nunca
+// rejeita (V3): a telemetria é o melhor esforço e o que foi gravado fica.
+async function enviarAvisosGuardados(avisos) {
+  for (const avisar of avisos) {
+    try { await avisar(); } catch { /* best-effort */ }
   }
 }
 
@@ -1205,7 +1221,8 @@ async function gravarEstadoNa(cli, k, v) {
   );
 }
 
-async function aplicarPull(data, cursores, cli) {
+// `avisos`: a lista do `pull` — os avisos da telemetria entram nela e saem depois do commit (DES-R1-30), nunca daqui.
+async function aplicarPull(data, cursores, cli, avisos) {
   let aplicadas = 0;
   let pendentes = []; // linhas cujo pai (FK) ainda não chegou → retry
   const falhas = [];  // linhas com erro DURO (coluna/valor) → pular, NÃO travar o pull
@@ -1221,7 +1238,8 @@ async function aplicarPull(data, cursores, cli) {
   } catch (e) {
     if (e?.filaIlegivel !== 'conteudo') throw e;
     console.error(`  ⚠ ${e.message} — o recebimento segue sem as colunas em reconciliação; o envio espera`);
-    try { await reportarTelemetria('sync', 'reconciliacao_ilegivel', e.message); } catch { /* best-effort */ }
+    const motivo = e.message;
+    avisos.push(() => reportarTelemetria('sync', 'reconciliacao_ilegivel', motivo)); // depois do commit (DES-R1-30)
   }
   // Upsert normal + as colunas em reconciliação (se a tabela está na fila).
   const aplicar = async (tabela, row) => {
@@ -1409,9 +1427,8 @@ async function aplicarPull(data, cursores, cli) {
       if (ehErroDeRecurso(e)) throw e;
     }
     const ids = descartar.slice(0, 20).map((d) => `${d.tabela}:${d.row.id}`).join(', ');
-    try {
-      await reportarTelemetria('sync', 'pull_linha_descartada', `${descartados} linha(s) sem o pai em ${LIMITE_CICLOS} ciclos (guardadas em sync_fila 'descartado'): ${ids}`);
-    } catch { /* best-effort */ }
+    const msgDescartadas = `${descartados} linha(s) sem o pai em ${LIMITE_CICLOS} ciclos (guardadas em sync_fila 'descartado'): ${ids}`;
+    avisos.push(() => reportarTelemetria('sync', 'pull_linha_descartada', msgDescartadas)); // depois do commit (DES-R1-30)
   }
   if (guardar.length || orfaosAntes.length) {
     // EDGE-R2-05 (auditoria do edge, rodada 2, 29/11/2026): eram só as 5.000 primeiras (`slice(0, 5000)`) e o cursor da página
@@ -1445,7 +1462,8 @@ async function aplicarPull(data, cursores, cli) {
   if (falhas.length) {
     const amostra = falhas.slice(0, 5).map(([t, , e]) => `${t}: ${e.code || ''} ${e.message}`).join(' | ');
     console.error(`  ⚠ ${falhas.length} linha(s) IGNORADA(s) no pull (erro duro): ${amostra}`);
-    try { await reportarTelemetria('sync', 'pull_linha_ignorada', `${falhas.length} linha(s): ${amostra}`); } catch { /* best-effort */ }
+    const msgIgnoradas = `${falhas.length} linha(s): ${amostra}`;
+    avisos.push(() => reportarTelemetria('sync', 'pull_linha_ignorada', msgIgnoradas)); // depois do commit (DES-R1-30)
   }
   // Carga grande gravada em partes (ERR-132): só um aviso — nada muda para quem usa.
   if (tx.partes > 1) {
@@ -1477,7 +1495,8 @@ async function aplicarPull(data, cursores, cli) {
     await gravarEstadoNa(cli, 'reinicializado_em', new Date().toISOString());
     const msg = 'servidor local atrasado além da janela de retenção — ressincronizando do começo + restauração por arquivo';
     console.warn(`  ⚠️ ${msg}`);
-    try { await reportarTelemetria('sync', 'reinicializar', msg); } catch { /* best-effort */ }
+    // DES-R1-30: o aviso sai só com o rebobinar CONFIRMADO, depois do commit e com a conexão devolvida (`pull`).
+    avisos.push(() => reportarTelemetria('sync', 'reinicializar', msg));
     return aplicadas; // o ciclo seguinte já baixa tudo com os cursores zerados
   }
   if (!data.reinicializar && (await getState('reinicializando', '0')) === '1') {
