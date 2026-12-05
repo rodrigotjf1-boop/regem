@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { custoMedioPonderado } from './regras-negocio';
 import { travarInsumos } from './trava-do-insumo';
 
@@ -305,3 +305,60 @@ export function sqlLojasDoItem(atual: string | null) {
 export const sqlCustoDaLoja = sql`coalesce(iu.custo_medio, i.custo_medio)`;
 export const sqlMinimoDaLoja = sql`(case when u.orfao then 0 else coalesce(iu.estoque_minimo, i.estoque_minimo) end)`;
 export const sqlDiasSegurancaDaLoja = sql`coalesce(iu.dias_seguranca, i.dias_seguranca)`;
+
+// ── Os movimentos de cada (insumo, loja) somados UMA vez (DES-R1-01 da auditoria de desempenho, 05/12/2026) ──────────
+//
+// A leitura do estoque somava os movimentos numa subconsulta LATERAL por linha de `sqlLojasDoItem`: uma volta em
+// `movimento_estoque` por insumo × loja, e cada volta lia o histórico INTEIRO do insumo (o índice é por insumo; a loja era
+// só filtro). 72 insumos em 8 lojas = 641 voltas e 922 mil blocos lidos para 114 mil movimentos. Agora o histórico da
+// empresa (só o da loja escolhida, quando há) é agregado uma vez por (insumo, loja) e unido às linhas — a MESMA conta:
+// - `is not distinct from` casa o balde SEM loja (movimento sem loja × `u.uid` nulo), como antes;
+// - a linha sem movimento vale o `coalesce(..., 0)` de `colunas` — o antigo `coalesce(sum(...), 0)` da lateral;
+// - movimento de loja desativada, ou de outra loja num insumo exclusivo, continua de fora (não há linha `u` para ele);
+// - com a loja escolhida, `sqlLojasDoItem` só tem a linha dela: somar só os movimentos dela é a mesma conta, menor.
+// O filtro por empresa é o dos outros leitores do saldo (`ponderarCustoDaEntrada`, o esgotado do cardápio); a lateral
+// casava só pelo insumo — em 05/12/2026 a produção não tinha movimento com empresa diferente da do insumo.
+// Vem DEPOIS de `sqlLojasDoItem` (usa `i`, `u` e `iu`); a consulta lê `mv.<coluna>`.
+//   `somas`:   as colunas agregadas sobre `m`, cada uma `sum(...) as nome`;
+//   `colunas`: o que a consulta lê em `mv`, com o valor da linha sem movimento (`coalesce(mva.nome, 0) as nome`).
+export const sqlQuantidadeComSinal = sql`case m.tipo when 'entrada' then m.quantidade
+                                                   when 'saida'   then -m.quantidade
+                                                   else m.quantidade end`;
+
+export function sqlMovimentosDaLoja(tenantId: string, atual: string | null, somas: SQL, colunas: SQL) {
+  return sql`
+    left join (
+      select m.item_id, m.unidade_id, ${somas}
+        from movimento_estoque m
+       where m.tenant_id = ${tenantId} ${atual ? sql`and m.unidade_id = ${atual}` : sql``}
+       group by m.item_id, m.unidade_id
+    ) mva on mva.item_id = i.id and mva.unidade_id is not distinct from u.uid
+    cross join lateral (select ${colunas}) mv`;
+}
+
+/** Só o saldo de cada (insumo, loja), em `mv.saldo` — a soma com sinal de todos os movimentos dela. */
+export function sqlSaldoDaLoja(tenantId: string, atual: string | null) {
+  return sqlMovimentosDaLoja(tenantId, atual, sql`sum(${sqlQuantidadeComSinal}) as saldo`, sql`coalesce(mva.saldo, 0) as saldo`);
+}
+
+/**
+ * Saldo, saída no período e compras no período de cada (insumo, loja) — a inteligência do estoque (`mv.saldo`, `mv.saida`,
+ * `mv.compras`). A compra sem custo no movimento vale o custo DA LOJA (`sqlCustoDaLoja`), que é de cada linha `u` e não
+ * existe dentro da soma única: a soma separa Σ quantidade × custo do movimento (os que têm custo) de Σ quantidade (os sem
+ * custo), e a linha multiplica esta pelo custo da loja — Σ q × c = c × Σ q, exato em `numeric`. Custo da loja nulo: a parte
+ * sem custo não conta (como o `null` que a soma antiga ignorava).
+ */
+export function sqlSaldoEGiroDaLoja(tenantId: string, atual: string | null, inicio: string, fim: string) {
+  const compra = sql`m.tipo = 'entrada' and m.motivo in ('recebimento', 'compra') and m.data between ${inicio} and ${fim}`;
+  return sqlMovimentosDaLoja(
+    tenantId,
+    atual,
+    sql`sum(${sqlQuantidadeComSinal}) as saldo,
+        sum(case when m.tipo = 'saida' and m.data between ${inicio} and ${fim} then m.quantidade else 0 end) as saida,
+        sum(case when ${compra} and m.custo_unitario is not null then m.quantidade * m.custo_unitario else 0 end) as compras_com_custo,
+        sum(case when ${compra} and m.custo_unitario is null then m.quantidade else 0 end) as qtd_compra_sem_custo`,
+    sql`coalesce(mva.saldo, 0) as saldo,
+        coalesce(mva.saida, 0) as saida,
+        coalesce(mva.compras_com_custo, 0) + coalesce(mva.qtd_compra_sem_custo * ${sqlCustoDaLoja}, 0) as compras`,
+  );
+}

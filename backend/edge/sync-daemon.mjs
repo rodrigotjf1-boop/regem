@@ -93,6 +93,7 @@ import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
 } from './sync-pedidos-rapido.mjs';
+import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -496,6 +497,22 @@ async function colunas(tabela) {
   const set = new Set(r.rows.map((x) => x.column_name));
   colCache.set(tabela, set);
   return set;
+}
+
+// DES-R1-04 (auditoria de desempenho, rodada 1, 05/12/2026): as linhas pelos ids comparando a coluna no tipo dela — o `id`
+// convertido em texto lia a tabela inteira a cada lote (`sync-consultas.mjs`). O tipo do `id` se lê uma vez por tabela; sem a
+// tabela (ou a coluna), o caminho pelo texto, e lê de novo na próxima vez. Quem está numa transação (a fotografia do insumo)
+// resolve o tipo ANTES de abri-la (V136).
+const tipoDoIdCache = new Map();
+async function tipoDoId(tabela) {
+  if (tipoDoIdCache.has(tabela)) return tipoDoIdCache.get(tabela);
+  const tipo = (await pool.query(SQL_TIPO_DO_ID, [tabela])).rows[0]?.udt_name ?? null;
+  if (tipo) tipoDoIdCache.set(tabela, tipo);
+  return tipo;
+}
+async function linhasPorId(exec, tabela, tipo, ids) {
+  const c = consultaDasLinhasPorId(tabela, tipo, ids);
+  return (await exec.query(c.texto, c.valores)).rows;
 }
 
 async function ensureState() {
@@ -1848,17 +1865,18 @@ async function reenviarPendentes(fila) {
     if (modo === 'esperar') continue;
     const tirar = Array.isArray(modo) ? modo : null;
     const ids = todosItens.map((x) => String(x.registro_id));
-    const todasLinhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [ids])).rows.map((row) => {
+    const todasLinhas = (await linhasPorId(pool, tabela, await tipoDoId(tabela), ids)).map((row) => {
       const c = { ...row };
       if (tirar) for (const k of tirar) delete c[k];
       return c;
     });
     const achadasTodas = new Set(todasLinhas.map((l) => String(l.id)));
-    // A que não existe mais aqui sai da fila (não há o que levar).
-    for (const x of todosItens) {
-      if (!achadasTodas.has(String(x.registro_id)))
-        await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, String(x.registro_id)]);
-    }
+    // A que não existe mais aqui sai da fila (não há o que levar) — todas numa escrita só (DES-R1-03).
+    await tirarDaFila(
+      pool,
+      'reenvio',
+      todosItens.filter((x) => !achadasTodas.has(String(x.registro_id))).map((x) => ({ tabela, id: String(x.registro_id) })),
+    );
     // A linha que a nuvem recusa pelo CONTEÚDO (4xx — 422 de uma linha "veneno", 413 da linha maior que o limite da API):
     // vira 'recusada' (trava a reinstalação com o motivo certo, como no envio normal) e sai do reenvio. A falha ao gravar a
     // recusa sobe (EDGE-R1-02): a linha continua no reenvio.
@@ -1903,28 +1921,45 @@ async function reenviarPendentes(fila) {
     const achadas = new Set(linhas.map((l) => String(l.id)));
     const itens = todosItens.filter((x) => achadas.has(String(x.registro_id)));
     const aindaPendentes = new Set((resposta?.resultado?.[tabela]?.pendentes ?? []).map(String));
+    // DES-R1-03 (auditoria de desempenho, rodada 1, 05/12/2026): uma escrita POR LINHA na fila — mil confirmações eram mil
+    // `delete`, justamente ao drenar o acúmulo. Agora cada resposta separa as linhas em três grupos e grava cada grupo numa
+    // escrita só, com as mesmas regras de antes: a confirmada sai; a que ainda espera o pai ganha uma tentativa (a conta é a
+    // de cada linha: `tentativas + 1` no banco); a que chega à 50ª vira 'reenvio_esgotado'.
+    const confirmadas = [];
+    const maisUmaTentativa = [];
+    const esgotadas = [];
     for (const x of itens) {
       const id = String(x.registro_id);
-      if (achadas.has(id) && aindaPendentes.has(id) && (x.tentativas ?? 0) + 1 < REENVIO_MAX_TENTATIVAS) {
-        await pool.query(
-          `update sync_fila set tentativas = tentativas + 1, atualizado_em = now() where tipo = 'reenvio' and tabela = $1 and registro_id = $2`,
-          [tabela, id],
-        );
-        continue;
-      }
-      if (achadas.has(id) && aindaPendentes.has(id)) {
-        // EDGE-R1-01 (auditoria do edge, 28/11/2026): a linha que esgotou o reenvio NUNCA chegou à nuvem. Antes ela saía da fila
-        // e o --descarregar do instalador liberava apagar o banco com ela. Agora fica marcada ('reenvio_esgotado') até subir ou
-        // alguém intervir — e trava o apagamento.
+      if (!aindaPendentes.has(id)) confirmadas.push({ tabela, id });
+      else if ((x.tentativas ?? 0) + 1 < REENVIO_MAX_TENTATIVAS) maisUmaTentativa.push(id);
+      else esgotadas.push(id);
+    }
+    await tirarDaFila(pool, 'reenvio', confirmadas);
+    if (maisUmaTentativa.length) {
+      await pool.query(
+        `update sync_fila f set tentativas = f.tentativas + 1, atualizado_em = now()
+           from unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, maisUmaTentativa],
+      );
+    }
+    if (esgotadas.length) {
+      // EDGE-R1-01 (auditoria do edge, 28/11/2026): a linha que esgotou o reenvio NUNCA chegou à nuvem. Antes ela saía da fila
+      // e o --descarregar do instalador liberava apagar o banco com ela. Agora fica marcada ('reenvio_esgotado') até subir ou
+      // alguém intervir — e trava o apagamento.
+      for (const id of esgotadas)
         console.warn(`  reenvio ${tabela}/${id} esgotado depois de ${REENVIO_MAX_TENTATIVAS} tentativas: o pai não chegou à nuvem — fica na fila (trava a reinstalação limpa)`);
-        await pool.query(`delete from sync_fila where tipo = 'reenvio_esgotado' and tabela = $1 and registro_id = $2`, [tabela, id]);
-        await pool.query(
-          `update sync_fila set tipo = 'reenvio_esgotado', atualizado_em = now() where tipo = 'reenvio' and tabela = $1 and registro_id = $2`,
-          [tabela, id],
-        );
-        continue;
-      }
-      await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, id]);
+      await pool.query(
+        `delete from sync_fila f using unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio_esgotado' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, esgotadas],
+      );
+      await pool.query(
+        `update sync_fila f set tipo = 'reenvio_esgotado', atualizado_em = now()
+           from unnest($2::uuid[]) as x(registro_id)
+          where f.tipo = 'reenvio' and f.tabela = $1 and f.registro_id = x.registro_id`,
+        [tabela, esgotadas],
+      );
     }
     total += linhas.length;
     } // fim de cada envio do bloco (DP-3)
@@ -2499,10 +2534,9 @@ async function coletarSaude() {
     saude.impressoraConfigurada = (r.rows?.[0]?.n ?? 0) > 0;
   } catch { /* */ }
   try {
-    // Fila de impressão (P4): erros terminais + pendentes acumulados — observabilidade no console.
-    const r = await pool.query(
-      "select count(*) filter (where status='erro')::int erros, count(*) filter (where status in ('pendente','enviando'))::int pend from impressao_job",
-    );
+    // Fila de impressão (P4): erros terminais + pendentes acumulados — observabilidade no console. Só as situações que entram
+    // nos contadores (DES-R1-20, auditoria de desempenho, rodada 1): o histórico de impressos fica de fora (`sync-consultas.mjs`).
+    const r = await pool.query(SQL_CONTAGEM_DA_IMPRESSAO);
     saude.impressaoErros = r.rows?.[0]?.erros ?? 0;
     saude.impressaoPendentes = r.rows?.[0]?.pend ?? 0;
   } catch { /* */ }
@@ -3938,6 +3972,8 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     return c;
   };
   let reenviadas = 0;
+  // O tipo do id ANTES da fotografia (DES-R1-04, V136): dentro dela, só a conexão dela.
+  const tipo = await tipoDoId(tabela);
   // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_POR_ENVIO`).
   const PARTE = tabela === 'item_estoque' ? 20 : 1000;
   const partes = [];
@@ -3948,7 +3984,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     let entradas = [];
     if (tabela === 'item_estoque') {
       const foto = await abrirFotografia(pool); // a falha da leitura já devolve a conexão
-      linhas = (await foto.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
+      linhas = await linhasPorId(foto, tabela, tipo, parte);
       // EDGE-R5-05 (auditoria do edge, rodada 5, 01/12/2026): o MESMO agrupamento do envio normal. Acima do teto por requisição
       // a parte se divide ao meio (um insumo sozinho acima dele sobe sem as entradas, com aviso, como no envio normal).
       const lidas = await foto.lerEntradasDosNovos(linhas, '1970-01-01T00:00:00Z');
@@ -3961,7 +3997,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
         console.warn(`  conferência: item_estoque ${parte[0]} — as entradas do insumo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
       entradas = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
     } else {
-      linhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
+      linhas = await linhasPorId(pool, tabela, tipo, parte);
     }
     // EDGE-R5-05: as entradas em lotes internos de `TETO_ENTRADAS_DOS_NOVOS` na MESMA requisição do cadastro (`lotesDasEntradas`,
     // como o envio normal). Antes iam num lote ÚNICO: com 5.001 entradas a nuvem recusava (no máximo 5.000 linhas por lote —
