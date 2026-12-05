@@ -12,6 +12,21 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Edge — auditoria R1 do prompt único (04–05/12; sem migration; ERR-1408 a ERR-1443; EDGE-R1-51 a 79).** **PEDE `.exe` E
+  `.zip`** — e o dono pediu o `.exe` novo ao fim desta auditoria (memória `pedido-exe-fim-auditoria-edge`). **No `.exe`** (só ele
+  troca): o `sync-daemon.mjs` (conferência por id contínua do dinheiro — envs novas `SYNC_CONFERENCIA_CONTINUA_MS` (0 desliga),
+  `_MARGEM_S`, `_LIMITE_MS`, com padrão; o fim da reconciliação na transação; a fila ilegível ≠ vazia; o vínculo do cliente na
+  `sync_fila`; a licença sem renovação com a tolerância; a ordem da restauração; a saúde para o painel), o
+  `sync-reconciliacao.mjs`, o `contato-nuvem.mjs`, o `marcador-backup.mjs`, o `gen-cert.mjs`, o `RegemServidor.cs` (o ícone), o
+  `backup.ps1`, o `instalar-tudo.ps1`, o `parar-servicos.ps1`, o `assistente-nuvem.iss` e o `regem-edge.iss` (o instalador manda a
+  loja), o `edge-web.mjs` e o `encaminhar-ao-app.mjs` (novo), e o `achar-servidor.mjs` da ESTAÇÃO DE IMPRESSÃO (a estação só troca
+  com o `.exe`). **O `atualizar.ps1` novo (EDGE-R1-56: registrar o serviço de impressão que falta) só roda na atualização
+  SEGUINTE** — a tarefa roda o script instalado (V52). **No `.zip`**: a API e as telas do servidor da loja (o envio imediato
+  assinado com `rapido-<ms>`, a rota local `GET edge/saude`, o painel do servidor, Equipamentos, Impressoras, o "Lugar no fluxo"
+  do KDS). **ORDEM (EDGE-R1-78): a nuvem com este código ANTES de a loja receber o `.zip`** — o envio imediato assinado só é
+  reconhecido pela nuvem nova (o merge implanta a nuvem; o `.zip` vem depois, como sempre). **Licença:** a `ativacao` passa a
+  ser uma por servidor de loja; a 1ª instalação do servidor de uma loja NOVA não pede o código da trava (decisão a confirmar
+  com o dono). Não pede APK.
 - **Estoque — auditoria R1 do prompt único (04/12; sem migration; ERR-1323 a ERR-1354; 30 achados).** O movimento à mão com a
   chave da intenção, a unidade vista e o dia da loja (rota nova `GET /estoque/hoje`); a conferência que bate grava o ajuste 0
   `saldo_contado` e a contagem antiga não a desfaz; o histórico pela loja do movimento; o insumo sem ficha viva se exclui; a
