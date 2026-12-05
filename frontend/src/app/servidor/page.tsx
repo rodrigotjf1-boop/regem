@@ -13,6 +13,15 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { estadoDoAutenticador, leituraDoCartao, situacaoDaRestauracao, textoDoEnvioDeLogs } from '@/lib/servidor-painel';
+import {
+  leiturasDoResumo,
+  resumoDasLeituras,
+  type ChaveDaLeitura,
+  type LeituraDoCartao,
+  type LeiturasDoServidor,
+} from '@/lib/servidor-local';
 import {
   ACOMPANHAR_A_QUE_RODA,
   avisoDoAgendamento,
@@ -25,7 +34,6 @@ import {
   proximoHorarioNaLoja,
   situacaoDaTentativa,
   textoDoResumo,
-  verificacoesDoServidor,
   type Acompanhamento,
   type ResumoDoServidor,
   type Verificacao,
@@ -36,30 +44,49 @@ import {
 // A mensagem de cada cartão (resultado de uma ação): à vista, e não em cinza no rodapé.
 const AVISO = 'mt-3 rounded-md bg-secondary px-3 py-2 text-sm font-medium';
 
+/** O cartão manda ao resumo do topo cada leitura que o pintou (EDGE-R1-63); `vez` muda no "Tentar de novo" do topo. */
+type PropsDoCartao = { aoLer?: (l: LeituraDoCartao) => void; vez?: number };
+
 // Restauração do estado da nuvem — só no edge e só para o presidente/C&O. Usada
 // ao voltar pro modo local depois de ter operado na nuvem (queda do edge/PC): faz
 // os 2 tempos (empurra pendente local → puxa a nuvem), aditivo (não apaga local).
-function RestaurarServidor() {
+function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   const [status, setStatus] = useState<any>(null);
+  // EDGE-R1-61: a última leitura do estado FALHOU — não se sabe se há restauração rodando ("não li" ≠ parada): o botão trava.
+  const [naoLido, setNaoLido] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [msg, setMsg] = useState('');
   const [confirmando, setConfirmando] = useState(false);
   // Resolve o perfil no cliente (evita divergência de hidratação SSR/cliente).
   const [presidente, setPresidente] = useState(false);
+  const aoLerRef = useRef(aoLer);
+  aoLerRef.current = aoLer;
 
-  const carregar = useCallback(async () => {
-    try {
-      setStatus(await api.edgeRestaurarStatus());
-    } catch {
-      /* fora do edge / sem permissão */
-    }
-  }, []);
+  // EDGE-R1-62: só a leitura mais nova pinta o cartão (V64) — a consulta antiga que volta depois não desfaz a mais nova; a que
+  // pintou vai também ao resumo do topo (EDGE-R1-63).
+  const ler = useRef(
+    leituraDoCartao(
+      () => api.edgeRestaurarStatus(),
+      (s: any) => {
+        setStatus(s);
+        setNaoLido(false);
+        aoLerRef.current?.({ ok: true, valor: s });
+      },
+      () => {
+        setStatus(null);
+        setNaoLido(true);
+        aoLerRef.current?.({ ok: false });
+      },
+    ),
+  ).current;
   useEffect(() => {
-    setPresidente(getCategoria() === 'presidente');
-    carregar();
-    const t = setInterval(carregar, 10000); // acompanha o andamento
+    const p = getCategoria() === 'presidente';
+    setPresidente(p);
+    if (!p) return; // restaurar é só do presidente/C&O: nem lê (o resumo também não a conta)
+    void ler();
+    const t = setInterval(() => void ler({ seLivre: true }), 10000); // acompanha o andamento
     return () => clearInterval(t);
-  }, [carregar]);
+  }, [ler, vez]);
 
   if (!presidente) return null; // restaurar é só do presidente/C&O
 
@@ -70,15 +97,16 @@ function RestaurarServidor() {
     try {
       await api.edgeRestaurar();
       setMsg('Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.');
-      await carregar();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Erro ao iniciar restauração');
     } finally {
+      ler.invalidar(); // a leitura que saiu antes do pedido não pinta o cartão depois dele (EDGE-R1-62)
       setEnviando(false);
     }
+    await ler();
   }
 
-  const emAndamento = status?.restaurando || status?.solicitado;
+  const sit = situacaoDaRestauracao(status, naoLido, enviando);
   return (
     <Card className="p-6 lg:col-span-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -89,16 +117,19 @@ function RestaurarServidor() {
             local caiu). Traz para cá o que foi feito na nuvem, sem apagar o que é local.
           </p>
         </div>
-        <Button type="button" onClick={() => setConfirmando(true)} disabled={enviando || emAndamento}>
-          {status?.restaurando
-            ? 'Restaurando…'
-            : status?.solicitado
-              ? 'Na fila…'
-              : enviando
-                ? 'Iniciando…'
-                : 'Restaurar agora'}
+        <Button type="button" onClick={() => setConfirmando(true)} disabled={!sit.liberada}>
+          {sit.rotulo}
         </Button>
       </div>
+      {naoLido && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0">
+            <b>Não deu para ler o estado da restauração agora.</b> Sem ele, não dá para saber se uma restauração está rodando — o botão
+            volta quando o servidor responder.
+          </p>
+          <Button type="button" variant="outline" onClick={() => void ler()}>Tentar de novo</Button>
+        </div>
+      )}
       {/* Andamento AO VIVO — some a caixa-preta: barra + contagem de linhas aplicadas. */}
       {status?.restaurando && (
         <div className="mt-3">
@@ -300,7 +331,8 @@ function SuporteServidor() {
     setMsg('');
     try {
       const r: any = await api.edgeEnviarLogs();
-      setMsg(r?.ok ? 'Log recente enviado para o suporte. ✅' : 'Não consegui enviar o log agora.');
+      // EDGE-R1-67: o tamanho que SAIU, os arquivos só com o trecho mais recente e os que ficaram de fora.
+      setMsg(textoDoEnvioDeLogs(r));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Erro ao enviar o log');
     } finally {
@@ -357,7 +389,7 @@ type Bloqueio =
   // EDGE-R5-06: a confirmação leva a VERSÃO revertida; `agendarPara` = veio do "Agendar" (confirma agendando).
   | { tipo: 'revertida'; mensagem: string; versao: string | null; agendarPara?: string };
 
-function AtualizacaoServidor() {
+function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   const [status, setStatus] = useState<any>(null);
   const [carregando, setCarregando] = useState(false);
   const [aplicando, setAplicando] = useState(false);
@@ -396,22 +428,31 @@ function AtualizacaoServidor() {
     setMonitorando(true);
   };
   const fuso = fusoDaTela(status?.fuso);
+  const aoLerRef = useRef(aoLer);
+  aoLerRef.current = aoLer;
 
-  const carregar = useCallback(async () => {
-    try {
-      const s = await api.edgeAtualizacaoStatus();
-      setStatus(s);
-      setReconectando(false);
-      return s;
-    } catch {
-      // API fora do ar (serviços reiniciando durante a instalação) — reconecta.
-      setReconectando(true);
-      return null;
-    }
-  }, []);
+  // EDGE-R1-62: só a leitura mais nova pinta o cartão (V64) — a consulta de "em andamento" que volta DEPOIS da de "concluído"
+  // não leva a tela de volta; o erro de uma antiga também não. A que pintou vai ao resumo do topo (EDGE-R1-63).
+  const carregar = useRef(
+    leituraDoCartao(
+      () => api.edgeAtualizacaoStatus(),
+      (s: any) => {
+        setStatus(s);
+        setReconectando(false);
+        aoLerRef.current?.({ ok: true, valor: s });
+      },
+      () => {
+        // API fora do ar (serviços reiniciando durante a instalação) — reconecta.
+        setReconectando(true);
+        aoLerRef.current?.({ ok: false });
+      },
+    ),
+  ).current;
+  /** Depois de um comando: a leitura que saiu antes dele não pinta mais nada; a próxima é a que vale (EDGE-R1-62). */
+  const depoisDoComando = () => carregar.invalidar();
   useEffect(() => {
-    carregar();
-  }, [carregar]);
+    void carregar();
+  }, [carregar, vez]);
 
   // Uma instalação/reversão já em curso (outra aba, agendamento): acompanha também.
   useEffect(() => {
@@ -428,11 +469,13 @@ function AtualizacaoServidor() {
     const inicio = Date.now();
     caiuNaEsperaRef.current = false;
     const id = setInterval(async () => {
-      const s = await carregar();
-      if (!s) {
+      const r = await carregar({ seLivre: true });
+      if (r.tipo === 'descartada') return; // outra leitura (mais nova) é a que vale (EDGE-R1-62)
+      if (r.tipo === 'falhou') {
         caiuNaEsperaRef.current = true; // reconectando (serviços reiniciando): o desfecho pode passar sem a tela ver
         return;
       }
+      const s: any = r.valor;
       // A versão instalada entra na conta (EDGE-R2-10, rodada 4): mudou = a troca aconteceu.
       const sit = situacaoDaTentativa(s.progresso, acompRef.current, s.atual);
       // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
@@ -456,6 +499,7 @@ function AtualizacaoServidor() {
     setCarregando(true);
     try {
       const r: any = await api.edgeVerificarAtualizacao();
+      depoisDoComando();
       if (r.ok === false) setMsg(r.erro || 'Não consegui verificar agora. Tente de novo.');
       else if (!r.disponivel) setMsg('Você já está com a versão mais recente liberada para esta loja.');
       await carregar();
@@ -477,6 +521,7 @@ function AtualizacaoServidor() {
       const r: any = versaoConfirmada
         ? await api.edgeAplicarAtualizacaoConfirmando({ forcar, versaoConfirmada })
         : await api.edgeAplicarAtualizacao({ forcar });
+      depoisDoComando();
       setBloqueio(null);
       setAcomp(doPedido(r, antes, 'instalar')); // servidor antigo, sem o id nem a hora: a leitura de antes e a transição nova decidem
       setMonitorando(true); // acompanha a barra de progresso + reconexão
@@ -506,6 +551,7 @@ function AtualizacaoServidor() {
       const r: any = versaoConfirmada
         ? await api.edgeAplicarAtualizacaoConfirmando({ agendarPara: horaAgenda, versaoConfirmada })
         : await api.edgeAplicarAtualizacao({ agendarPara: horaAgenda });
+      depoisDoComando();
       setAgendarAberto(false);
       setBloqueio(null);
       const f = fusoDaTela(r?.fuso ?? status?.fuso);
@@ -528,6 +574,7 @@ function AtualizacaoServidor() {
   async function cancelarAgenda() {
     try {
       await api.edgeAplicarAtualizacao({ agendarPara: null });
+      depoisDoComando();
       setMsg('Agendamento cancelado.');
       await carregar();
     } catch (e) {
@@ -542,6 +589,7 @@ function AtualizacaoServidor() {
     const antes = status?.progresso ?? null;
     try {
       const r: any = await api.edgeReverterAtualizacao();
+      depoisDoComando();
       setAcomp(doPedido(r, antes, 'reverter'));
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
@@ -840,14 +888,33 @@ function AutenticadorAntiClone() {
   const [codigo, setCodigo] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  // EDGE-R1-68: a consulta FALHOU ("não li") — antes virava "Instale o servidor local primeiro" e escondia os controles.
+  const [erro, setErro] = useState('');
+  const lerSrv = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(async () => {
-    try { setSrv(await api.meuServidor()); } catch { setSrv(null); } finally { setCarregando(false); }
-  }, []);
+    await lerSrv(
+      () => api.meuServidor(),
+      (s: any) => {
+        setSrv(s);
+        setErro('');
+      },
+      (e) => {
+        setSrv(null);
+        setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
+      },
+      () => setCarregando(false),
+    );
+  }, [lerSrv]);
   useEffect(() => {
     setPresidente(getCategoria() === 'presidente');
     carregar();
   }, [carregar]);
+  const tentarDeNovo = () => {
+    setCarregando(true);
+    void carregar();
+  };
+  const estado = estadoDoAutenticador(carregando, erro, srv);
 
   async function iniciar() {
     setBusy(true); setMsg('');
@@ -895,9 +962,14 @@ function AutenticadorAntiClone() {
         )}
       </div>
 
-      {carregando ? (
+      {estado === 'carregando' ? (
         <p className="mt-3 text-sm text-secondary-foreground">Carregando…</p>
-      ) : !srv?.instalado ? (
+      ) : estado === 'nao_li' ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0"><b>Não deu para ver o servidor da loja agora.</b> {erro}</p>
+          <Button type="button" variant="outline" onClick={tentarDeNovo}>Tentar de novo</Button>
+        </div>
+      ) : estado === 'sem_servidor' ? (
         <p className="mt-3 rounded-lg border border-dashed border-border px-4 py-3 text-sm text-secondary-foreground">
           Instale o servidor local primeiro (abaixo). Depois volte aqui para cadastrar o app autenticador.
         </p>
@@ -955,30 +1027,40 @@ const SITUACOES: Situacao<Verificacao>[] = [
   { rotulo: 'Em dia', filtro: (v) => !v.atencao },
 ];
 
-// O que o resumo do topo confere: as mesmas leituras dos cartões, ao abrir a tela (e no "Tentar de novo"). Cada
-// cartão continua lendo (e acompanhando) o seu estado; isto aqui só conta e filtra. A leitura que FALHOU entra em
-// `naoLidas` — antes a falha virava null e, com as três falhando, o topo dizia "Nenhum servidor local instalado"
-// (V37: "não li" ≠ "não há" — EDGE-R2-15).
-function useVerificacoes(): { resumo: ResumoDoServidor | null; tentarDeNovo: () => void } {
-  const [resumo, setResumo] = useState<ResumoDoServidor | null>(null);
+// O que o resumo do topo confere: as MESMAS leituras dos cartões (EDGE-R1-63). A atualização e a restauração mandam aqui cada
+// leitura que pintou o cartão (`relatar`) — antes o topo lia uma vez ao abrir e o cartão seguia lendo: com a restauração
+// falhando no intervalo seguinte, o cartão mostrava a falha, o topo continuava "5 de 5" e "Pede atenção" escondia o cartão.
+// A saúde é lida aqui, ao abrir e no "Tentar de novo" (o cartão da saúde tem a leitura dele). A leitura que FALHOU entra em
+// `naoLidas` (V37: "não li" ≠ "não há" — EDGE-R2-15).
+function useVerificacoes(): {
+  resumo: ResumoDoServidor | null;
+  tentarDeNovo: () => void;
+  relatar: (chave: ChaveDaLeitura, l: LeituraDoCartao) => void;
+  vez: number;
+} {
+  const [leituras, setLeituras] = useState<LeiturasDoServidor>({});
+  const [presidente, setPresidente] = useState<boolean | null>(null);
   const [vez, setVez] = useState(0);
+  const lerSaude = useRef(soAMaisNova()).current;
   useEffect(() => {
-    let vivo = true;
-    (async () => {
-      const presidente = getCategoria() === 'presidente';
-      const naoLidas: string[] = [];
-      const ler = (nome: string, p: Promise<any> | null) =>
-        p ? p.catch(() => { naoLidas.push(nome); return null; }) : Promise.resolve(null);
-      const [srv, atu, rest]: any[] = await Promise.all([
-        ler('saúde do servidor', api.meuServidor()),
-        ler('atualização', NO_EDGE ? api.edgeAtualizacaoStatus() : null),
-        ler('restauração', NO_EDGE && presidente ? api.edgeRestaurarStatus() : null),
-      ]);
-      if (vivo) setResumo({ lista: verificacoesDoServidor(srv, atu, rest), naoLidas });
-    })();
-    return () => { vivo = false; };
-  }, [vez]);
-  return { resumo, tentarDeNovo: () => { setResumo(null); setVez((n) => n + 1); } };
+    setPresidente(getCategoria() === 'presidente');
+    void lerSaude(
+      () => api.meuServidor(),
+      (srv) => setLeituras((l) => ({ ...l, saude: { ok: true, valor: srv } })),
+      () => setLeituras((l) => ({ ...l, saude: { ok: false } })),
+    );
+  }, [vez, lerSaude]);
+  const relatar = useCallback((chave: ChaveDaLeitura, l: LeituraDoCartao) => setLeituras((a) => ({ ...a, [chave]: l })), []);
+  const resumo = presidente === null ? null : resumoDasLeituras(leituras, leiturasDoResumo(NO_EDGE, presidente));
+  return {
+    resumo,
+    relatar,
+    vez,
+    tentarDeNovo: () => {
+      setLeituras({});
+      setVez((n) => n + 1);
+    },
+  };
 }
 
 export default function ServidorPage() {
@@ -987,7 +1069,7 @@ export default function ServidorPage() {
   useEffect(() => {
     if (!getToken()) router.replace('/entrar');
   }, [router]);
-  const { resumo, tentarDeNovo } = useVerificacoes();
+  const { resumo, tentarDeNovo, relatar, vez } = useVerificacoes();
 
   // Com uma ficha ligada, ficam à vista só os cartões que têm verificação naquela situação. O cartão
   // é escondido, não desmontado: a atualização em andamento continua sendo acompanhada.
@@ -1015,8 +1097,8 @@ export default function ServidorPage() {
         <div className={cartao('saude')}><SaudeServidor /></div>
         {/* Endereço na rede (conexão PC ↔ servidor): o IP para emergência e o MAC para fixar no roteador. */}
         <div className={cartao('saude')}><EnderecoNaRede /></div>
-        {NO_EDGE && <div className={cartao('atualizacao')}><AtualizacaoServidor /></div>}
-        {NO_EDGE && <div className={cartao('restaurar')}><RestaurarServidor /></div>}
+        {NO_EDGE && <div className={cartao('atualizacao')}><AtualizacaoServidor aoLer={(l) => relatar('atualizacao', l)} vez={vez} /></div>}
+        {NO_EDGE && <div className={cartao('restaurar')}><RestaurarServidor aoLer={(l) => relatar('restauracao', l)} vez={vez} /></div>}
         {NO_EDGE && <div className={cartao('outros')}><SuporteServidor /></div>}
         {/* App autenticador (anti-clone) — só na NUVEM (app.dmsregem): ativação/segredo moram lá. */}
         {!NO_EDGE && <div className={cartao('outros')}><AutenticadorAntiClone /></div>}
