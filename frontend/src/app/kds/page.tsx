@@ -19,6 +19,7 @@ import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho } from '@/components/kds/kds-despacho';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
 import {
   AVISOS_DA_TELA,
   COR_STATUS,
@@ -809,6 +810,16 @@ export default function KdsPage() {
     }
   }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip, recuperarPendentes]);
 
+  // A chave da leitura da fila de AGORA — o escopo + a credencial, a MESMA conta do `carregarFila` para a barreira do
+  // KDS-R1-41 (o `check:leituras-da-tela` compara as duas): agrupa as releituras dos eventos de cartão por estação e sessão
+  // (DES-R1-05).
+  const chaveDaFilaAgora = useCallback(() => {
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    const despacho = !aparelho && despachoRef.current && !!kdsRef.current;
+    const escopo = escopoDaFila({ aparelho: !!aparelho, despacho, kds: kdsRef.current, setor: setorRef.current, canal: canalRef.current });
+    return `${escopo}#${aparelho ? `aparelho:${aparelho}` : 'sessao'}`;
+  }, []);
+
   useEffect(() => {
     setNow(new Date()); // só no cliente
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -1115,6 +1126,9 @@ export default function KdsPage() {
       despachoRef.current
         ? pedidoDoDespachoNaTela(lista, cartaoId, canalRef.current, subAtivoRef.current)
         : cartaoNaTela(lista, cartaoId, canalRef.current, subAtivoRef.current);
+    // A releitura do evento de cartão se agrupa por estação e sessão (DES-R1-05): uma rajada de 20 cartões fazia 20 leituras
+    // da fila inteira ao mesmo tempo; agora, uma em curso e mais uma no fim se chegou evento no meio.
+    const releituraDoEvento = criarReleituraAgrupada();
     socket.on('producao:atualizado', (p: any) => {
       // Cancelamento: avisa a cozinha ANTES de sumir da fila (som + aviso) — se o cartão estava nesta tela. Fica no rodapé
       // até alguém tocar em "Ciente": a cozinha precisa saber para não fazer.
@@ -1148,7 +1162,8 @@ export default function KdsPage() {
       // Pedido novo: fica esperado até uma leitura boa o trazer — ESTA ou outra que chegue na frente (KDS-R1-24); o som sai
       // em `carregarFila`, uma vez.
       if (p?.tipo === 'novo' && p?.pedidoId) novosEsperadosRef.current.set(String(p.pedidoId), Date.now());
-      void carregarFila();
+      // Só a RELEITURA se agrupa (o aviso, o som e o esperado acima seguem por evento).
+      releituraDoEvento.pedir(chaveDaFilaAgora(), () => carregarFila());
     });
 
     // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela, ou como ela abre (mig 547):
@@ -1162,10 +1177,11 @@ export default function KdsPage() {
     socket.on('kds:pausa', () => relerPausasRef.current());
 
     return () => {
+      releituraDoEvento.encerrar();
       socket.close();
       socketRef.current = null;
     };
-  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado, reporPendentes]);
+  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado, reporPendentes, chaveDaFilaAgora]);
 
   // Sem conexão: avisa em faixa (a fila na tela pode estar velha). Espera 4 s para não piscar na abertura nem numa queda
   // momentânea.
