@@ -141,7 +141,10 @@ describe('as peças amarradas (EDGE-R1-05, 08, 09, 10)', () => {
     for (const [nome, script] of [['RegemEdgeApi', 'dist\\main.js'], ['RegemEdgeSync', 'edge\\sync-daemon.mjs'], ['RegemEdgeImpressao', 'edge\\impressao-daemon.mjs'], ['RegemEdgeWeb', 'edge\\edge-web.mjs']])
       expect(s).toContain(`Svc "${nome}" '${script}' $Raiz`);
     expect(s).not.toMatch(/Svc "RegemEdge\w+" "\$Raiz\\/); // antes: o caminho absoluto, partido no espaço
-    expect(readFileSync(join(EDGE, 'atualizar.ps1'), 'utf8')).toContain("set RegemEdgeImpressao AppParameters 'edge\\impressao-daemon.mjs'");
+    // A atualização registra pelo Garantir-ServicoImpressao (EDGE-R1-56): o nome padrão é o RegemEdgeImpressao.
+    const atu = readFileSync(join(EDGE, 'atualizar.ps1'), 'utf8');
+    expect(atu).toContain("[string]$Nome = 'RegemEdgeImpressao'");
+    expect(atu).toContain("@('set', $Nome, 'AppParameters', 'edge\\impressao-daemon.mjs')");
   });
 
   it('EDGE-R1-10: o instalador grava o .env.local em UTF-8 sem BOM (e lê em UTF-8)', () => {
