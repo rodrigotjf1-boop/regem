@@ -5187,11 +5187,16 @@ export class CardapioService {
     // A regra é a de `common/adicionais`: a mesma que a venda usa para baixar o estoque.
     const qtdPorOpcao = vezesPorOpcao(brutas, (id) => regraDe(id) === REGRA_COM_REPETICAO);
 
-    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo).
+    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo). A soma de cada etapa sai de UMA passada pelas
+    //    escolhas (DES-R1-35, auditoria de Desempenho R2 — antes, cada etapa varria todas as escolhas da linha: 12 etapas × 24
+    //    escolhas); as etapas seguem na ordem delas, com a mesma conferência e a mesma primeira mensagem.
+    const somaDaEtapa = new Map<string, number>();
+    for (const [id, q] of qtdPorOpcao) {
+      const grupoId = porId.get(id)!.grupoId;
+      somaDaEtapa.set(grupoId, (somaDaEtapa.get(grupoId) ?? 0) + q);
+    }
     for (const g of grupos) {
-      const n = [...qtdPorOpcao.entries()]
-        .filter(([id]) => porId.get(id)!.grupoId === g.id)
-        .reduce((s, [, q]) => s + q, 0);
+      const n = somaDaEtapa.get(g.id) ?? 0;
       const min = g.obrigatorio ? Math.max(1, g.min ?? 1) : g.min ?? 0;
       if (n < min) {
         throw new BadRequestException(
