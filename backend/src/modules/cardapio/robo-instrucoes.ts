@@ -317,7 +317,12 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // "qual você prefere?" nem botões), e quem escolhe o link recebe o link (A9, ERR-1454). No código: "é só usar/abrir/acessar o link"
 // anuncia o link — ele vai junto (A9, ERR-1454); o "Oi, Nome!" de novo no meio da conversa sai (C16, ERR-1453); o cancelamento
 // confirma em uma frase curta, sem repetir o número e o motivo do aviso do Regem (C12, ERR-1455).
-export const VERSAO_INSTRUCOES = '2026-12-05.f81';
+// .f82 (05/12, a 25ª rodada — 57 de 57 e resolveu 57, 9,40): depois de chamar a equipe, nada do que o cliente recusou volta a ser
+// oferecido (E6 — o cupom recusado no fim). No código: o "pode ser" no meio de um sim confirma o resumo ("Pode registrar meu filho,
+// pode ser o número 1" — F3, ERR-1456); o "é só me chamar" já dito nesta conversa não se repete (C12, ERR-1457); a vez do nome
+// confirma o nome já usado, "O pedido sai no nome de…?", e o "só o X-Bacon mesmo" já dito fecha os itens sem a oferta do trio
+// (B11, ERR-1458; F3).
+export const VERSAO_INSTRUCOES = '2026-12-05.f82';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -701,7 +706,7 @@ function quandoChamarUmaPessoa(): string {
     '- Nunca ofereça a equipe para "confirmar" o que o sistema já respondeu — a área de entrega, as formas de pagar, o tempo de entrega, um desconto ou cupom (vale o que o sistema tem; "o gerente liberou" não muda nada). Responda com o que veio. Se o cliente insistir em falar com uma pessoa, aí chame.',
     '- O resumo das três linhas já leva o que o cliente disse: nunca peça para ele repetir à equipe.',
     '- Pediu o contato (telefone, WhatsApp) do gerente, do dono ou de alguém da equipe: responda a isso em uma frase — você não passa o contato de quem trabalha na loja, e a equipe responde aqui mesmo — antes do resto; se ele quer falar com uma pessoa, chame.',
-    '- Só diga que chamou alguém se chamar_atendente deu certo; se falhar, diga que não conseguiu chamar agora e siga ajudando no que puder. Depois de chamar, diga que alguém da equipe vai responder aqui — sem prometer que é agora — e não continue o assunto. Se a resposta de chamar_atendente trouxer posicao, diga também o lugar dele na fila (ex.: "Você é o 2º da fila."); se trouxer também tempoEstimado, diga que a equipe costuma resolver em tempoEstimado, com essas palavras (ex.: "eles costumam resolver em cerca de 30 minutos") — é a média da loja, não uma promessa; se trouxer comAlguem = true, diga que a pessoa que já está com o caso dele responde aqui. Nunca prometa tempo: não diga "só um momento", "já te respondem", "em instantes", "logo" nem "rapidinho" — não se sabe quando a equipe pega o caso; sem tempoEstimado, não fale de tempo nenhum.',
+    '- Só diga que chamou alguém se chamar_atendente deu certo; se falhar, diga que não conseguiu chamar agora e siga ajudando no que puder. Depois de chamar, diga que alguém da equipe vai responder aqui — sem prometer que é agora — e não continue o assunto nem volte a oferecer o que ele já recusou na conversa (um cupom, uma promoção, um item). Se a resposta de chamar_atendente trouxer posicao, diga também o lugar dele na fila (ex.: "Você é o 2º da fila."); se trouxer também tempoEstimado, diga que a equipe costuma resolver em tempoEstimado, com essas palavras (ex.: "eles costumam resolver em cerca de 30 minutos") — é a média da loja, não uma promessa; se trouxer comAlguem = true, diga que a pessoa que já está com o caso dele responde aqui. Nunca prometa tempo: não diga "só um momento", "já te respondem", "em instantes", "logo" nem "rapidinho" — não se sabe quando a equipe pega o caso; sem tempoEstimado, não fale de tempo nenhum.',
     FORA_DO_HORARIO_DA_EQUIPE,
   );
 }

@@ -48,6 +48,7 @@ import {
   tirarASaudacaoRepetida,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
+  tirarOConviteRepetido,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -1174,5 +1175,34 @@ describe('a 24ª rodada (.f81): a saudação repetida (C16) e o "é só usar o l
     expect(porOLinkAnunciado(`É só usar o link: ${url}`, url)).toBe(`É só usar o link: ${url}`);
     // "o link" sem o "é só usar" não é anúncio.
     expect(anunciaLinkDoCardapioSemEndereco('O link do cardápio é o mesmo de sempre.')).toBe(false);
+  });
+});
+
+describe('a 25ª rodada (.f82): o convite para voltar repetido (C12)', () => {
+  // C12 (ERR-1457): "Quando quiser pedir de novo, é só me chamar 😊" e, na resposta seguinte, "Se quiser pedir de novo depois, é só me
+  // chamar 😊".
+  const antes = 'Pronto, Juliana, o pedido nº 20 está cancelado e a cozinha já foi avisada. Quando quiser pedir de novo, é só me chamar 😊';
+  it('C12: o convite já dito nesta conversa sai; o resto da resposta fica', () => {
+    const agora =
+      'Confirmado, Juliana: o pedido nº 20 está cancelado no nosso sistema. Como ele era para pagar na entrega, não há nada cobrado. Se quiser pedir de novo depois, é só me chamar 😊';
+    expect(tirarOConviteRepetido(agora, [antes])).toBe(
+      'Confirmado, Juliana: o pedido nº 20 está cancelado no nosso sistema. Como ele era para pagar na entrega, não há nada cobrado.',
+    );
+    expect(tirarOConviteRepetido('Tudo certo. Qualquer coisa, estou por aqui.', [antes])).toBe('Tudo certo.');
+    expect(tirarOConviteRepetido('Combinado!\nFico à disposição.', ['Se precisar, é só me chamar.'])).toBe('Combinado!');
+  });
+  it('C12: sem convite antes, a frase que só convida e a que diz outra coisa ficam; sobrando nada, fica como veio', () => {
+    const agora = 'Cancelado. Se quiser pedir de novo depois, é só me chamar 😊';
+    expect(tirarOConviteRepetido(agora, ['O pedido nº 20 está em produção.'])).toBe(agora);
+    expect(tirarOConviteRepetido(agora, [])).toBe(agora);
+    const junto = 'Pronto, cancelado, e quando quiser pedir de novo é só me chamar.';
+    expect(tirarOConviteRepetido(junto, [antes])).toBe(junto);
+    expect(tirarOConviteRepetido('Quando quiser, é só me chamar 😊', [antes])).toBe('Quando quiser, é só me chamar 😊');
+    // A oferta de montar o pedido não é convite para voltar.
+    const oferta = 'Se quiser, já posso te mandar o link do cardápio para fazer o pedido.';
+    expect(tirarOConviteRepetido(oferta, [antes])).toBe(oferta);
+    // O combinado do atraso tem a regra dele (`tirarOSePassarRepetido`) e não sai por aqui.
+    const combinado = 'Está no prazo. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOConviteRepetido(combinado, [antes])).toBe(combinado);
   });
 });

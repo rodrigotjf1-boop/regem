@@ -53,6 +53,7 @@ import {
   tirarOJaRespondi,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
+  tirarOConviteRepetido,
   tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
@@ -420,9 +421,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
     // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
     // C16 da 24ª rodada (ERR-1453): o "Oi, Nome!" de novo no meio da conversa sai (a última resposta há menos de 1 hora).
+    // C12 da 25ª rodada (ERR-1457): o "é só me chamar 😊" já dito nesta conversa não se repete.
     const semDesdizer = tirarASaudacaoRepetida(
       tirarAPromessaDeAviso(
-        tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+        tirarOConviteRepetido(
+          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+          vezes.map((v) => v.resposta),
+        ),
         semAvisoDaVez,
       ),
       vezes[vezes.length - 1],

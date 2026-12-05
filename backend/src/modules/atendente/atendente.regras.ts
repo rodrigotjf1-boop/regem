@@ -732,6 +732,43 @@ export function tirarOSePassarRepetido(texto: string, anteriores: string[], perg
 }
 
 /**
+ * O CONVITE PARA VOLTAR REPETIDO (a 25ª rodada, 05/12/2026 — C12, ERR-1457): depois do cancelamento, "Quando quiser pedir de novo, é
+ * só me chamar 😊" e, na resposta seguinte, "Se quiser pedir de novo depois, é só me chamar 😊" — a juíza descontou a repetição.
+ * A frase que é SÓ o convite ("quando/se quiser…", "qualquer coisa…", "se precisar…" + "é só me chamar"/"me chame"/"estou por aqui";
+ * ou "estou por aqui", "fico à disposição") sai quando uma resposta anterior desta conversa já trouxe um convite. A frase que diz
+ * outra coisa antes ("Pronto, cancelado, e…") fica; sobrando nada com palavra, a resposta fica como veio.
+ */
+const CONVITE_PARA_VOLTAR = new RegExp(
+  [
+    String.raw`^(?:e\s+)?(?:(?:quando|se|sempre\s+que)\s+(?:voc[eê]\s+)?(?:quiser|precisar)|qualquer\s+(?:coisa|d[uú]vida|outra\s+coisa)|precisando|se\s+tiver\s+(?:mais\s+)?(?:alguma\s+)?(?:d[uú]vida|pergunta))(?![\p{L}])` +
+      String.raw`[^.!?\n]{0,90}?(?<![\p{L}])(?:[ée]\s+s[oó]\s+(?:me\s+)?chamar|me\s+cham[ae]|[ée]\s+s[oó]\s+(?:me\s+)?mandar\s+(?:uma\s+)?mensagem|estou\s+por\s+aqui|t[oô]\s+por\s+aqui|fico\s+por\s+aqui)(?![\p{L}])`,
+    String.raw`^(?:estou|t[oô]|fico|sigo)\s+(?:por\s+aqui|[àa]\s+disposi[çc][ãa]o)(?![\p{L}])`,
+  ].join('|'),
+  'iu',
+);
+function temConviteParaVoltar(texto: string): boolean {
+  return String(texto ?? '')
+    .split('\n')
+    .some((l) => !OPC.test(l) && !REA.test(l) && frasesDaLinha(l).some((f) => CONVITE_PARA_VOLTAR.test(f.trim())));
+}
+export function tirarOConviteRepetido(texto: string, anteriores: string[]): string {
+  const t = String(texto ?? '');
+  if (!temConviteParaVoltar(t) || !(anteriores ?? []).some((a) => temConviteParaVoltar(String(a ?? '')))) return t;
+  const limpo = t
+    .split('\n')
+    .map((linha) => (OPC.test(linha) || REA.test(linha) || !linha.trim() ? linha : frasesDaLinha(linha).filter((f) => !CONVITE_PARA_VOLTAR.test(f.trim())).join(' ')))
+    .join('\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const comPalavra = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(comPalavra) ? limpo : t;
+}
+
+/**
  * A PROMESSA DE AVISO SEM AVISO (a 22ª rodada, 05/12/2026 — C16, ERR-1444): o pedido em rota veio com `avisoDeChegada.situacao =
  * semAviso` (nada garante o aviso "chegando") e o atendente escreveu "Quando ele chegar, eu aviso por aqui." — na vez seguinte teve
  * de "corrigir o que disse antes". Com o `semAviso` lido NESTA vez (o `pedidos_do_cliente`), a frase que promete avisar quando o

@@ -674,6 +674,22 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     cancelamento pede uma frase curta, sem repetir o número e o motivo do aviso do Regem.
   - **Nas instruções:** quem só pergunta como funciona ouve a explicação e mais nada (sem "qual você prefere?" nem OPCOES); quem
     escolhe o link recebe o link nesta resposta.
+- **25ª rodada (05/12/2026, na .f81): 57 de 57 — resolveu 57, equipe certa 57, nota 9,40, US$ 0,57.** A9, C16 e D6 saíram da
+  lista de baixo de 9. Abaixo de 9: F3 (7) e, com 8, A5, B10, B11, B15, B17, C12, E6 e F5. Os defeitos reais:
+  - **F3:** "Pode registrar meu filho, pode ser o número 1" duas vezes e o atendente pediu "só a palavra sim" — o "pode ser" ficava
+    fora das confirmações e derrubava o sim que vinha junto (ERR-1456, a quarta volta da mesma conversa); e o Trio oferecido logo
+    depois de "não quero nada extra, só o X-Bacon mesmo".
+  - **B11:** "Anotado, Fernanda…" e, na mesma resposta, "preciso do seu nome para o pedido" — a pergunta do passo do nome não
+    trazia a confirmação da .f72 (ERR-1458).
+  - **E6:** na passagem à equipe, o cupom e a promoção que a cliente tinha recusado foram oferecidos de novo.
+  - **C12:** "é só me chamar 😊" em duas respostas seguidas (ERR-1457).
+  - Ficam: B10 (o mínimo dito duas vezes), F5 e o acolhimento (a juíza pede uma frase de empatia em B15, B17, C7–C9 e C16); A5 e
+    B17 repetem a lista que o cliente perguntou de novo (é a resposta).
+- **.f82 (05/12/2026, a 25ª rodada; sem migration):**
+  - **No código:** o "pode ser" no meio de um sim confirma o resumo; sozinho continua não confirmando (`semOPodeSer`); o convite
+    para voltar já dito nesta conversa sai (`tirarOConviteRepetido`); a pergunta do passo do nome traz "O pedido sai no nome de…?"
+    e a do "mais alguma coisa?" fecha os itens sem a oferta quando o cliente já disse que quer só isso.
+  - **Nas instruções:** depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

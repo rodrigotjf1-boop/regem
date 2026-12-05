@@ -867,7 +867,8 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
       pergunta: completa
         ? `Pergunte se quer mais alguma coisa. Para a entrega faltam ${reais(faltaDoMinimo)} do pedido mínimo${semRetirada}: ofereça este item, que completa o valor — ${e.completaOMinimo}${troca ? ', e trocar o lanche pelo trio' : ''}, uma vez só.`
         : ofereca
-          ? `Pergunte se quer mais alguma coisa e ofereça ${ofereca}, uma vez só.`
+          ? // F3 da 25ª rodada (05/12/2026): "não quero nada extra, só o X-Bacon mesmo" e o atendente ofereceu o Trio na vez seguinte.
+            `Pergunte se quer mais alguma coisa e ofereça ${ofereca}, uma vez só. Se ele já disse que quer só isso ("só o X-Bacon mesmo", "mais nada", "só isso"), não pergunte nem ofereça: mexer_no_pedido com acao = fechar e siga para o próximo passo.`
           : 'Pergunte se quer mais alguma coisa.',
       opcoes: [...(troca ? [troca.opcao] : []), ...(completa ? [completa] : (oferta?.opcoes ?? []).slice(0, troca ? 2 : 3)), 'Não, só isso'],
       comoResponder:
@@ -933,7 +934,16 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
         comoResponder: 'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada',
       });
   }
-  if (!e.nome) f.push({ campo: 'nome', pergunta: 'Pergunte o nome do cliente para o pedido.', comoResponder: 'definir_nome' });
+  // B11 da 25ª rodada (05/12/2026, ERR-1458): o atendente chamou a cliente de "Fernanda" (o nome do WhatsApp) e na vez do nome
+  // perguntou "preciso do seu nome para o pedido" — a pergunta daqui dizia só "pergunte o nome" e venceu a instrução da .f72. A mesma
+  // regra nos dois lugares: o nome já usado na conversa vira a confirmação.
+  if (!e.nome)
+    f.push({
+      campo: 'nome',
+      pergunta:
+        'Falta o nome do cliente para o pedido. Se você já sabe o primeiro nome dele (o do WhatsApp, que já usou na conversa), não pergunte o nome: confirme numa frase só, "O pedido sai no nome de Fernanda?", com OPCOES: Sim | Outro nome — o sim vai direto ao definir_nome com esse nome. Sem nome conhecido, pergunte.',
+      comoResponder: 'definir_nome',
+    });
   // Bloco 1b (pedido do dono, 31/10/2026): antes do pagamento, o prêmio da fidelidade e o cashback — só os que o cliente
   // tem. O cupom não entra aqui: só quando o cliente fala dele.
   const ben = e.beneficios ?? null;

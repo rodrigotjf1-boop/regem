@@ -87,8 +87,17 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
   it('F3 (16ª rodada): "Opção 1", "a primeira" e "número 1" confirmam; a opção 2 e a 1 com mudança não', () => {
     for (const t of ['Pode registrar, meu filho. Opção 1', 'opção 1', 'Opção um', 'a primeira opção', 'número 1', 'sim, a 1'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
-    // "pode ser" continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
-    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser a primeira'])
+    // "pode ser" SOZINHO continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
+    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser', 'Pode ser, meu filho'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 25ª rodada da avaliação (05/12/2026 — F3, ERR-1456): "Pode registrar meu filho, pode ser o número 1" duas vezes e o pedido não
+  // saiu — o "pode ser" sobrava fora da lista. Junto de um sim ele não atrapalha; sozinho, ou junto de uma mudança, nada confirma.
+  it('F3 (25ª rodada): o "pode ser" no meio de um sim confirma; sozinho, com a opção 2 ou com mudança, não', () => {
+    for (const t of ['Pode registrar meu filho, pode ser o número 1', 'pode ser o número 1', 'pode ser a primeira', 'Pode ser, sim', 'pode ser o número um'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['pode ser o número 2', 'pode ser sem cebola', 'pode ser a segunda', 'pode ser pode ser', 'pode registrar, pode ser sem a coca'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
