@@ -262,29 +262,32 @@ export function textoDaDevolucaoNaoSaiu(numero: string | null, valorCent: number
 
 /**
  * EP-9: por que a devolução automática não vale no diálogo da EQUIPE (o `motivo` de `devolucaoDaSaida`) — o texto para quem
- * está no painel, não para o cliente: salvar a mudança sem devolver e devolver pelo app do banco, ou cancelar.
+ * está no painel, não para o cliente. O caminho é o que o SERVIDOR aceita (V39): salvar sem devolver NÃO existe — o pedido
+ * pago que mudaria de valor é recusado na gravação (`valoresDepois`, PAGO_ONLINE, decisão 4A de 03/11; ERR-1473). Para tirar,
+ * cancela-se o pedido — a prévia só chega aqui com o pedido pago no Pix online (`pagoNoPixOnline`), e o cancelado pago assim
+ * entra na fila do estorno inteiro (`EstornoPixService.enfileirar`, também o cancelado no servidor da loja) — e faz-se de novo.
  */
 export function textoDaEquipeSemDevolucao(motivo: string): string {
-  const peloBanco = 'Salve a mudança sem devolver e devolva pelo app do banco.';
+  const refazer = 'Para tirar, cancele o pedido — o Pix volta inteiro para a conta que pagou — e faça de novo só com os itens que ficam.';
   switch (motivo) {
     case 'devolucao_ultimo_item':
       return 'Sem esses itens o pedido fica vazio: cancele o pedido — o Pix volta inteiro para a conta que pagou.';
     case 'devolucao_pronto':
-      return `O pedido já está pronto: a devolução automática vale só antes do pronto. ${peloBanco}`;
+      return `O pedido já está pronto: a devolução automática vale só antes do pronto. ${refazer}`;
     case 'loja_sem_versao':
-      return `O servidor da loja ainda não tem a versão que devolve no Pix. ${peloBanco}`;
+      return `O servidor da loja ainda não tem a versão que devolve no Pix (a atualização do servidor da loja traz). ${refazer}`;
     case 'nota':
       return 'O pedido já tem nota fiscal: cancele a nota antes de mudar os valores (Fiscal › Notas).';
     case 'devolucao_dois_pix':
-      return `O pedido foi pago em dois Pix: a devolução automática não sabe de qual devolver. ${peloBanco}`;
+      return `O pedido foi pago em dois Pix: a devolução automática não sabe de qual devolver. ${refazer}`;
     case 'devolucao_beneficio':
-      return `O pedido usou cashback ou fidelidade: confira a conta com o cliente. ${peloBanco}`;
+      return `O pedido usou cashback ou fidelidade: a devolução automática não refaz essa conta. ${refazer}`;
     case 'devolucao_limite':
-      return `Sem esses itens o pedido fica abaixo de um limite (pedido mínimo, frete grátis ou cupom): confira a conta com o cliente. ${peloBanco}`;
+      return `Sem esses itens o pedido fica abaixo de um limite (pedido mínimo, frete grátis ou cupom): a devolução automática não refaz essa conta. ${refazer}`;
     case 'devolucao_sem_pix':
-      return `O pedido não foi pago no Pix online. ${peloBanco}`;
+      return `A devolução automática vale só no pedido do cardápio pago no Pix online. ${refazer}`;
     default:
-      return `A devolução automática não vale para esta mudança. ${peloBanco}`;
+      return `A devolução automática não vale para esta mudança. ${refazer}`;
   }
 }
 

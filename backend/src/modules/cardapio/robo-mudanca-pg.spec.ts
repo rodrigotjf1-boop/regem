@@ -2338,7 +2338,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       await q(`update colaborador set senha_hash = $1 where id = $2`, [await bcrypt.hash('4321', 4), l.gestor]);
       const p = await pedidoPagoNoPix(l);
       const quem = { tenantId: l.t, colaboradorId: l.gestor, categoria: 'gerente' };
-      // Desligado (EP-10, o padrão): a tela salva como sempre (a equipe devolve pelo app do banco).
+      // Desligado (EP-10, o padrão): a tela salva como sempre — e a gravação decide (pago que muda de valor: PAGO_ONLINE).
       expect(await delivery.previaDaDevolucaoPelaEquipe(l.t, p.id, [p.xBacon])).toEqual({ aplica: false });
       await ligar(l);
       const previa: any = await delivery.previaDaDevolucaoPelaEquipe(l.t, p.id, [p.xBacon]);
@@ -2360,6 +2360,21 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await erroDe(delivery.alterar({ tenantId: l2.t, colaboradorId: l2.gestor }, p2.id, { remover: [p2.xBacon], origem: 'equipe' }, { devolverNoPix: 64 }))).toBe(
         'DEVOLUCAO_PIX',
       );
+      expect(await filaDe(p2.id)).toHaveLength(0);
+
+      // ERR-1473: o aviso da prévia manda ao caminho que a gravação ACEITA — cancelar e refazer. O "Salvar sem devolver" que a tela
+      // oferecia (a alteração sem `devolverNoPix`) é recusado: o pedido pago não muda de valor sem a devolução (decisão 4A).
+      const semDevolver: any = await delivery.previaDaDevolucaoPelaEquipe(l2.t, p2.id, [p2.xBacon]);
+      expect(semDevolver.mensagem).toMatch(/cancele o pedido — o Pix volta inteiro/);
+      expect(semDevolver.mensagem).not.toMatch(/sem devolver|app do banco/);
+      expect(await erroDe(delivery.alterar({ tenantId: l2.t, colaboradorId: l2.gestor }, p2.id, { remover: [p2.xBacon], origem: 'equipe' }))).toBe('PAGO_ONLINE');
+      expect(await alteracoes(p2.id)).toHaveLength(0);
+      // O item de R$ 0,00: nada a devolver — a prévia não para a tela e a gravação comum aceita (o total não muda).
+      const [suco2] = await q(`select id from comanda_item where comanda_id = $1 and descricao like 'Suco%'`, [p2.comandaId]);
+      await q(`update comanda_item set preco_unitario = 0 where id = $1`, [suco2.id]);
+      expect(await delivery.previaDaDevolucaoPelaEquipe(l2.t, p2.id, [suco2.id])).toEqual({ aplica: false });
+      const gratis: any = await delivery.alterar({ tenantId: l2.t, colaboradorId: l2.gestor }, p2.id, { remover: [suco2.id], origem: 'equipe' });
+      expect(gratis.alteracao?.situacao ?? 'aplicada').toBe('aplicada');
       expect(await filaDe(p2.id)).toHaveLength(0);
     });
 

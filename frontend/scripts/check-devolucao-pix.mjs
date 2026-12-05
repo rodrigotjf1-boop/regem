@@ -86,7 +86,12 @@ assert.ok(iPrevia > 0 && iSalvar > iPrevia, 'a prévia da devolução vem antes 
 assert.match(detalhe, /<Input \{\.\.\.campoSenha\} id="pedido-devolver-senha"/, 'a senha do gerente não fica guardada no navegador (V54)');
 assert.match(detalhe, /<Label htmlFor="pedido-devolver-senha"/, 'o rótulo da senha está ligado ao campo (V101)');
 assert.match(detalhe, /devolverNoPix: devolucao\.valor/, 'a gravação leva o valor que o diálogo mostrou (o servidor confere ao centavo)');
-assert.match(detalhe, /Salvar sem devolver/, 'quando a devolução não vale, o caminho de sempre com o motivo');
+// ERR-1473: quando a devolução não vale, a tela mostra o motivo e o caminho que o SERVIDOR aceita (cancelar e refazer) —
+// nunca "salvar sem devolver", que o servidor recusa (PAGO_ONLINE: pedido pago que mudaria de valor).
+assert.doesNotMatch(detalhe, /Salvar sem devolver|semDevolver/, 'nenhum caminho de salvar sem devolver (o servidor recusa — ERR-1473)');
+assert.match(detalhe, /data-devolucao-sem=\{semDevolucao\.motivo\}/, 'quando a devolução não vale, o aviso com o motivo');
+assert.match(detalhe, /onClick=\{\(\) => setModo\('cancelar'\)\}[^>]*>\s*Cancelar o pedido/, 'o aviso leva ao cancelamento (o Pix volta inteiro)');
+assert.match(detalhe, /if \(soTiraDoPagoNoPix\(\)\) \{/, 'todo "Salvar" que só tira de pedido pago no Pix passa pela prévia');
 const api = readFileSync(join(src, 'lib', 'api.ts'), 'utf8');
 assert.match(api, /\/delivery\/pedidos\/\$\{id\}\/devolucao-pix\/previa/, 'a rota da prévia');
 

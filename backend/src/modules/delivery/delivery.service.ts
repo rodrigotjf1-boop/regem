@@ -4570,8 +4570,11 @@ export class DeliveryService {
   /**
    * EP-9 (mig 557 — `mockups/regem-estorno-parcial-pix.html`, "A equipe também tira e devolve"): a prévia do diálogo da equipe
    * para os itens marcados — o MESMO valor do atendente (`devolucaoDaSaida` sobre a base lida agora, V74). `aplica: false` = a
-   * devolução automática não vale para este pedido (não pago no Pix online, ou o ajuste desligado — EP-10, o padrão): a tela
-   * salva como hoje e a equipe devolve pelo app do banco. A gravação refaz a conta com o pedido travado (`alterar`).
+   * devolução automática não vale para este pedido (não pago no Pix online, o ajuste desligado — EP-10, o padrão —, ou o que
+   * sai não tem valor): a tela salva como sempre e quem decide é a gravação — o pedido pago que mudaria de valor é recusado
+   * (PAGO_ONLINE, decisão 4A); o que não muda o total passa. `ok: false` = vale, mas não para estes itens: o motivo e o caminho
+   * que o servidor aceita (`textoDaEquipeSemDevolucao` — cancelar e refazer; nunca "salvar sem devolver", ERR-1473). A gravação
+   * refaz a conta com o pedido travado (`alterar`).
    */
   async previaDaDevolucaoPelaEquipe(tenantId: string, id: string, remover: string[]) {
     const ped: any = await this.carregar(tenantId, id);
@@ -4591,6 +4594,9 @@ export class DeliveryService {
     if (linhas.length !== ids.length) throw new BadRequestException('Um dos itens a tirar não é deste pedido (a lista mudou — abra o pedido de novo).');
     // O valor cheio do que sai, item a item como a gravação (`valorDe` do `alterar`: preço × quantidade, em centavos).
     const removidoCent = linhas.reduce((s, it) => s + Math.round(Number(it.precoUnitario) * Number(it.quantidade) * 100), 0);
+    // Nada a devolver (o item de R$ 0,00): o total não muda e a gravação aceita como sempre (ERR-1473 — antes o motivo
+    // `devolucao_sem_valor` parava a tela, que só tinha o "Salvar sem devolver" para seguir).
+    if (!(removidoCent > 0)) return { aplica: false as const };
     const comNota = await this.temNotaFiscal(this.db, tenantId, ped.comandaId);
     const base = await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
     const r = devolucaoDaSaida(base, ped.displayId ?? null, removidoCent);
