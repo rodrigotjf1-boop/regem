@@ -87,6 +87,12 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Atendente — a 27ª rodada (05/12; sem migration; instruções .f84; ERR-1460).** A troca da forma de pagamento para a MESMA forma
+  ("Cartão" gravado cru → "Cartão (maquininha)") vira "já está assim", sem conferência; na retirada, nenhum texto diz "o entregador
+  leva a maquininha"; a alteração do pedido (pela equipe ou pelo atendente) não reenvia mais o aviso de status "Recebemos seu
+  pedido… em produção" ao cliente — só a troca de tipo com o pedido pronto. Vai no `.zip`: no servidor da loja, a alteração aplicada
+  ali para de encaminhar o aviso repetido à nuvem. A hora por extenso na resposta em áudio (ERR-1461) é só da nuvem: a voz sai pelo
+  DMS Graph, que o servidor da loja não chama. **Não pede `.exe` nem APK.**
 - **Avaliação do atendente — a 26ª rodada (05/12; sem migration; versão .f83; ERR-1459).** A loja de avaliação ganha o histórico de
   vendas a cada rodada (a busca traz os mais pedidos, como a loja real). Só a avaliação na nuvem muda — nada vai à loja. **Não pede
   `.exe`, `.zip` nem APK.**

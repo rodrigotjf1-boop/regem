@@ -1,6 +1,7 @@
 import {
   type OperacaoDoRobo,
   type PedidoFeito,
+  entregadorLevaAMaquininha,
   OPCOES_DE_AJUDA,
   TEXTO_DA_PEDIDA,
   contaDaMudanca,
@@ -650,6 +651,20 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(textoDoRecadoDaForma('57', forma())).toBe('O pagamento do pedido nº 57 mudou: Cartão (maquininha). Leve a maquininha.');
     expect(textoDaRecusaDaForma('57', 'PAGO_ONLINE', 'x')).toContain('não precisa pagar de novo');
     expect(textoDaRecusaDaForma('57', 'SOMA_DAS_FORMAS', 'A soma das formas (R$ 40,00) não fecha')).toBe('A soma das formas (R$ 40,00) não fecha');
+  });
+
+  // ERR-1460 (a 27ª rodada da avaliação do atendente, B15): na retirada não há entregador.
+  it('ERR-1460: na retirada, nenhum texto da forma diz "o entregador leva a maquininha"; o Pix cancelado diz "na retirada"', () => {
+    const naLoja = forma({ retirada: true });
+    expect(entregadorLevaAMaquininha(forma())).toBe(true);
+    expect(entregadorLevaAMaquininha(naLoja)).toBe(false);
+    const conf = textoDaConferenciaDaForma('5', naLoja, 31.9, { naRua: false });
+    expect(conf).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+    expect(conf).not.toContain('entregador');
+    expect(textoDoFeitoDaForma('5', naLoja)).toBe('✅ Pronto! O pagamento do pedido nº 5 agora é Cartão (maquininha).');
+    expect(textoDaDecisao('5', 'aplicada', { op: naLoja })).toBe('✅ A loja confirmou: o pagamento do pedido nº 5 agora é Cartão (maquininha).');
+    const doPix = forma({ retirada: true, doPix: true, de: 'Pix' });
+    expect(textoDoFeitoDaForma('5', doPix)).toBe('✅ Pronto! Cancelei o Pix do pedido nº 5: o pagamento agora é Cartão (maquininha), na retirada, e o pedido já foi para a loja.');
   });
 
   it('P1b: o Pix agora — só na loja, com "O robô cobra no Pix" e sem outro Pix esperando; a conferência com "Mando o Pix?"', () => {

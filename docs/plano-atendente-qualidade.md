@@ -698,6 +698,19 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - **.f83 (05/12/2026, a 26ª rodada; sem migration; as instruções não mudam):** na avaliação, a rodada grava o histórico de vendas
   da loja (seis comandas fechadas nos últimos 12 dias, sem cliente) — a busca traz os mais pedidos e a A10 segue o caminho da loja
   real (`cadastrarHistoricoDeVendasDaAvaliacao`).
+- **27ª rodada (05/12/2026, na .f83): 57 de 57 — resolveu 57, equipe certa 57, nota 9,44.** A A10 foi de 6 para 10 (a .f83
+  funcionou). A mais baixa: B15 (6).
+  - **B15:** num pedido de retirada gravado "Cartão", a cliente repetiu "pago no cartão" e ouviu "Quer que eu deixe o pagamento como
+    cartão na maquininha?", recebeu a conferência "Cartão → Cartão (maquininha) / O entregador leva a maquininha." e, no "Pode
+    alterar", de novo "Pedido em produção / Recebemos seu pedido #5…" (o mesmo aviso repetido da C10 da 25ª) — ERR-1460.
+  - Ficam: F5 e o acolhimento (a juíza pede uma frase de empatia).
+- **.f84 (05/12/2026, a 27ª rodada; sem migration):** a forma gravada crua ("Cartão", o "na entrega" com a nota) e a forma nova com
+  o meio são o MESMO pagamento — o atendente diz que já está assim, sem conferência (`mesmoSentido`; o painel segue pelo `igual`); na
+  retirada nenhum texto fala do entregador; a alteração do pedido não reenvia o aviso de status (só a troca de tipo com o pedido
+  pronto); a instrução: quem só repete a forma que o pedido já tem não recebe a oferta de mudar. **E a hora na voz (ERR-1461,
+  teste do dono no WhatsApp real):** ele perguntou por áudio se a entrega ia até 00h30; o texto das três respostas dizia "00:30", mas
+  a voz disse "meia-noite" (o motor de voz lia a hora crua do jeito dele). A hora vai à voz por extenso, pelo código
+  (`common/hora-falada.ts`): "até a meia-noite e meia", "às sete da noite", "ao meio-dia" — na voz do atendente e na do Mister.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

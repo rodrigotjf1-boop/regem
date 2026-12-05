@@ -133,6 +133,16 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f84 (05/12/2026) — a 27ª rodada: a cliente repetiu "pago no cartão" (o pedido já era no cartão) e ouviu "Quer que eu deixe o
+  // pagamento como cartão na maquininha?", com a conferência "Cartão → Cartão (maquininha)" (B15).
+  it('.f84: quem só repete a forma que o pedido já tem não recebe a oferta de mudar', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f84').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('O cliente que só REPETE a forma que o pedido já tem ("pago no cartão", e o pedido já é no cartão) não está pedindo mudança');
+    }
+  });
+
   // .f82 (05/12/2026) — a 25ª rodada: na passagem à equipe, o atendente voltou a oferecer o cupom e a promoção que a cliente
   // tinha recusado (E6).
   it('.f82: depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido', () => {
