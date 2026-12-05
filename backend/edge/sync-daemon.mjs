@@ -3205,6 +3205,11 @@ async function gravarPedidosDaNuvem(tabelas) {
   if (!pedidos.length) return { gravados: 0, foraDoCursor: 0 };
   let gravados = 0;
   const falhas = [];
+  // Lateral do DES-R1-30 (auditoria de desempenho, rodada 2, 05/12/2026): o aviso da fila da reconciliação ilegível fica guardado
+  // aqui e sai DEPOIS do commit, com a conexão devolvida, como no `pull()` — antes saía com a transação do lote aberta (as travas
+  // dos pedidos esperando a rede, até 45 s) e mesmo quando o commit voltava. A transação que volta não avisa (a próxima
+  // conferência relê a fila e avisa então); a falha do envio não desfaz nada.
+  const avisos = [];
   const cli = await pool.connect();
   try {
     await cli.query('begin');
@@ -3219,7 +3224,8 @@ async function gravarPedidosDaNuvem(tabelas) {
     } catch (e) {
       if (e?.filaIlegivel !== 'conteudo') throw e;
       console.error(`  ⚠ conferência de pedidos: ${e.message} — o lote segue sem as colunas em reconciliação`);
-      await reportarTelemetria('sync', 'reconciliacao_ilegivel', e.message);
+      const motivo = e.message;
+      avisos.push(() => reportarTelemetria('sync', 'reconciliacao_ilegivel', motivo)); // depois do commit (DES-R1-30)
     }
     const criar = async (tabela, rows) => {
       for (const row of Array.isArray(rows) ? rows : []) {
@@ -3269,6 +3275,7 @@ async function gravarPedidosDaNuvem(tabelas) {
   } finally {
     cli.release();
   }
+  await enviarAvisosGuardados(avisos);
   if (falhas.length) {
     const amostra = falhas.slice(0, 3).map(([t, e]) => `${t}: ${e.code || ''} ${e.message}`).join(' | ');
     console.error(`  ⚠ conferência de pedidos: ${falhas.length} linha(s) não gravada(s) — ${amostra}`);

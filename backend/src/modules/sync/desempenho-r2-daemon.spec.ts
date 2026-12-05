@@ -14,6 +14,9 @@ import { Client, Pool } from 'pg';
 //  • DES-R1-30: os avisos da telemetria que a aplicação do recebimento decide (reinicializar, linha descartada, linha ignorada, fila
 //    da reconciliação ilegível) saíam com a transação aberta e a conexão reservada, esperando a rede. Agora saem depois do commit,
 //    com a conexão devolvida; a transação que volta não avisa; a falha do envio não desfaz nada.
+//  • Lateral do DES-R1-30: a conferência rápida dos pedidos (`gravarPedidosDaNuvem`, ERR-280) avisava a fila da reconciliação
+//    ilegível DENTRO da transação do lote (as travas dos pedidos esperando a rede, e o aviso mesmo com o commit recusado). Agora
+//    depois do commit, como no `pull()`.
 //  • DES-R1-37: a deduplicação da telemetria guardava para sempre a chave de cada mensagem distinta. Agora a chave sai depois de
 //    1 h sem envio (a janela é de 5 min), com os mesmos envios nos mesmos instantes — até com o relógio voltando.
 // As contagens são DETERMINÍSTICAS (nada de tempo): as linhas que o plano examina (`explain analyze`); as transações abertas do
@@ -152,8 +155,11 @@ type Nuvem = { srv: Server; envios: any[][]; url: string };
 /**
  * Nuvem falsa: `pull()` decide a resposta do recebimento; `aoAvisar(corpo, res)` roda ANTES de responder à telemetria (o daemon
  * espera por ela) e devolve true quando ele mesmo respondeu (ex.: derrubou a conexão). A restauração por arquivo não existe (404).
+ * `pedidos`: a conferência rápida — a lista do que a loja precisa ter (GET) e as linhas pelo id (POST).
  */
-async function nuvemFalsa(op: { pull?: () => any; aoAvisar?: (corpo: any, res: ServerResponse) => Promise<boolean | void> } = {}): Promise<Nuvem> {
+async function nuvemFalsa(
+  op: { pull?: () => any; aoAvisar?: (corpo: any, res: ServerResponse) => Promise<boolean | void>; pedidos?: { lista: any; porId: any } } = {},
+): Promise<Nuvem> {
   const envios: any[][] = [];
   const srv = createServer((req, res) => {
     let b = '';
@@ -178,6 +184,9 @@ async function nuvemFalsa(op: { pull?: () => any; aoAvisar?: (corpo: any, res: S
       if (caminho === '/sync/conferir-envio') return json(200, { faltam: [], porAlvo: true });
       if (caminho === '/sync/pull') return json(200, op.pull?.() ?? { tabelas: {}, cursores: {} });
       if (caminho === '/sync/snapshot') return json(404, { statusCode: 404, message: 'sem arquivo de restauração no teste' });
+      if (caminho === '/sync/pedidos-pendentes') {
+        return req.method === 'GET' ? json(200, op.pedidos?.lista ?? { pedidos: [] }) : json(201, op.pedidos?.porId ?? { tabelas: {} });
+      }
       if (caminho === '/edge/telemetria') {
         Promise.resolve(op.aoAvisar?.(corpo, res))
           .then((respondeu) => {
@@ -194,7 +203,11 @@ async function nuvemFalsa(op: { pull?: () => any; aoAvisar?: (corpo: any, res: S
   return { srv, envios, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1` };
 }
 
-function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
+function rodarDaemon(
+  modo: '--descarregar' | '--um-ciclo' | '--conferir-pedidos',
+  cloud: string,
+  extra: Record<string, string> = {},
+): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [DAEMON, modo], {
       env: {
@@ -338,7 +351,25 @@ async function voltaDeUmAno(t: Telemetria, relogio: { agora: number }): Promise<
   return { maior };
 }
 
-describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26 e DES-R1-37)', () => {
+describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26, DES-R1-30 e DES-R1-37)', () => {
+  // A regra do DES-R1-30 no texto do daemon: nenhuma chamada para fora com a transação aberta — de cada `begin` até o `commit` (ou o
+  // `rollback`, ou o fim da função: o `aliviar` grava e abre outra) e no `aplicarPull`, que roda inteiro na transação do `pull`. O
+  // aviso guardado (`avisos.push(() => reportarTelemetria(…))`) não conta: sai depois do commit. Não segue chamadas a outras
+  // funções — o comportamento quem prova são os testes com o banco.
+  it('DES-R1-30 e o lateral (varredura): nenhum aviso para fora com a transação aberta — entre o `begin` e o `commit` e no `aplicarPull`', () => {
+    const marcas = ["query('commit')", "query('rollback')"];
+    const trechos: string[] = [];
+    for (let i = FONTE_DAEMON.indexOf("query('begin')"); i >= 0; i = FONTE_DAEMON.indexOf("query('begin')", i + 1)) {
+      const fins = [FONTE_DAEMON.indexOf('\n}\n', i), ...marcas.map((m) => FONTE_DAEMON.indexOf(m, i))].filter((x) => x >= 0);
+      trechos.push(FONTE_DAEMON.slice(i, Math.min(...fins)));
+    }
+    expect(trechos.length).toBeGreaterThanOrEqual(4); // o pull, o aliviar, a restauração por arquivo e a conferência rápida
+    trechos.push(corpoDaFuncao(FONTE_DAEMON, 'async function aplicarPull('));
+    // antes: o `aplicarPull` (4 avisos) e a conferência rápida (a fila ilegível) — `await reportarTelemetria(` com a transação aberta
+    const comRede = trechos.filter((t) => /await reportarTelemetria\(|fetchT\(/.test(t)).map((t) => t.slice(0, 60));
+    expect(comRede).toEqual([]);
+  });
+
   it('DES-R1-26 (varredura): a descarga acha a linha presa pela chave — `linhasPorId` com o tipo do id, nunca o id em texto', () => {
     const corpo = corpoDaFuncao(FONTE_DAEMON, 'async function reprocessarFilaPresa(');
     // antes: `select * from ${q(tabela)} where ${q('id')}::text = $1` — a tabela inteira por linha presa (booleanos: falhando, não
@@ -452,7 +483,7 @@ describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26 e DE
 
 // ── Com o banco da loja ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26 e DES-R1-30)', () => {
+descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26, DES-R1-30 e o lateral da conferência rápida)', () => {
   const pool = new Pool({ connectionString: URL_LOJA || undefined });
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const sql = carregarConsultas();
@@ -679,6 +710,148 @@ descrever('desempenho do servidor da loja — rodada 2 (DES-R1-26 e DES-R1-30)',
       expect((await fotografar()).estado).toEqual({
         reinicializando: '1', restaurar_solicitado: '0', pull_cursores: '{}', pull_cursor: '1970-01-01T00:00:00Z', reinicializado_em: expect.any(String),
       });
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  // ───────────────────────────── Lateral do DES-R1-30 — a conferência rápida dos pedidos ─────────────────────────────
+
+  const V0 = '2026-12-05T20:00:00.000Z'; // a versão daqui
+  const V1 = '2026-12-05T20:05:00.000Z'; // a versão da nuvem
+
+  /**
+   * A conferência rápida (`--conferir-pedidos`, ERR-280) com a fila da reconciliação ilegível e três pedidos: P1 aqui na versão de
+   * antes, sem o valor pago, e na nuvem com 45,00 — a conferência o traz; P2 só na nuvem — entra; P3 já tocado pela loja
+   * (confirmado) — a nuvem o manda mesmo assim e ele fica como está (`PEDIDO_AINDA_NAO_TOCADO`).
+   */
+  const cenarioDaConferencia = async () => {
+    const [P1, P2, P3] = [randomUUID(), randomUUID(), randomUUID()];
+    // Com a marca do sync: o carimbo de `updated_at` não troca a versão daqui pela hora de agora.
+    const c = new Client({ connectionString: URL_LOJA, options: '-c regem.sync=on' });
+    await c.connect();
+    try {
+      await c.query(
+        `insert into pedido_externo (id, tenant_id, canal, tipo, status, total, itens, cliente_nome, criado_em, updated_at)
+         select x.id, $2, 'ifood', 'entrega', x.status, 45, '[]', 'Maria da Silva', $3, $3
+           from unnest($1::uuid[], $4::text[]) as x(id, status)`,
+        [[P1, P3], empresa, V0, ['novo', 'confirmado']],
+      );
+    } finally {
+      await c.end();
+    }
+    const daNuvem = (id: string, status: string) => ({
+      id, tenant_id: empresa, canal: 'ifood', tipo: 'entrega', status, total: '45.00', itens: [], cliente_id: null,
+      cliente_nome: 'Maria da Silva', valor_pago_cliente: '45.00', criado_em: V0, updated_at: V1,
+    });
+    await gravarEstado('reconciliacao', '{isto não é json');
+    return {
+      P1, P2, P3,
+      pedidos: {
+        lista: { pedidos: [P1, P2, P3].map((id) => ({ id, v: V1 })) },
+        porId: {
+          tabelas: { pedido_externo: [daNuvem(P1, 'novo'), daNuvem(P2, 'novo'), daNuvem(P3, 'novo')], cliente: [], pedido_externo_pagamento: [] },
+        },
+      },
+    };
+  };
+  const osPedidos = async (ids: string[]) =>
+    q(
+      `select id::text as id, status, valor_pago_cliente::text as pago, updated_at = $2::timestamptz as daqui
+         from pedido_externo where id = any($1::uuid[]) order by array_position($1::uuid[], id)`,
+      [ids, V0],
+    );
+  // O lote gravado: P1 na versão e com o valor da nuvem, P2 novo, P3 (tocado pela loja) intacto.
+  const loteGravado = (P1: string, P2: string, P3: string) => [
+    { id: P1, status: 'novo', pago: '45.00', daqui: false },
+    { id: P2, status: 'novo', pago: '45.00', daqui: false },
+    { id: P3, status: 'confirmado', pago: null, daqui: true },
+  ];
+
+  it('Lateral do DES-R1-30 (contagem): na conferência rápida, o aviso da fila ilegível chega à nuvem com o lote confirmado e nenhuma transação do daemon aberta', async () => {
+    const { P1, P2, P3, pedidos } = await cenarioDaConferencia();
+    const avisos: { tipo: string; abertas: number; lote: any[] }[] = [];
+    const nuvem = await nuvemFalsa({
+      pedidos,
+      aoAvisar: async (corpo) => {
+        avisos.push({ tipo: String(corpo.tipo), abertas: (await fotografar()).abertas, lote: await osPedidos([P1, P2, P3]) });
+      },
+    });
+    try {
+      const r = await rodarDaemon('--conferir-pedidos', nuvem.url, { PGAPPNAME: APP });
+      expect(r.codigo).toBe(0);
+      const ilegivel = avisos.filter((a) => a.tipo === 'reconciliacao_ilegivel');
+      expect(ilegivel).toHaveLength(1);
+      // antes: 1 — o aviso esperava a rede com a transação do lote aberta (as travas dos pedidos)
+      expect(ilegivel[0].abertas).toBe(0);
+      // antes: nada do lote confirmado quando o aviso chegava (P1 na versão daqui, P2 ausente)
+      expect(ilegivel[0].lote).toEqual(loteGravado(P1, P2, P3));
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('Lateral do DES-R1-30 (contagem): a conferência cujo commit é recusado não manda o aviso da fila ilegível e não grava nada', async () => {
+    const { P1, P2, P3, pedidos } = await cenarioDaConferencia();
+    // O commit do lote é recusado (um gatilho de restrição adiado no pedido — roda no COMMIT); ligado só depois do cenário montado.
+    await q(`create table if not exists zz_des2b_recusar_commit (ligado boolean)`);
+    await q(`create or replace function zz_des2b_recusar_commit() returns trigger language plpgsql as $f$
+             begin
+               if exists (select 1 from zz_des2b_recusar_commit) then
+                 raise exception 'zz: o commit desta transação foi recusado de propósito (teste do DES-R1-30)';
+               end if;
+               return null;
+             end
+             $f$`);
+    await q(`drop trigger if exists zz_des2b_recusar_commit_pedido on pedido_externo`);
+    await q(`create constraint trigger zz_des2b_recusar_commit_pedido after insert or update on pedido_externo
+               deferrable initially deferred for each row when (new.tenant_id is not null)
+               execute function zz_des2b_recusar_commit()`);
+    await q(`insert into zz_des2b_recusar_commit values (true)`);
+    const avisos: string[] = [];
+    const nuvem = await nuvemFalsa({
+      pedidos,
+      aoAvisar: async (corpo) => {
+        avisos.push(String(corpo.tipo));
+      },
+    });
+    try {
+      const r = await rodarDaemon('--conferir-pedidos', nuvem.url, { PGAPPNAME: APP });
+      expect(r.saida).toMatch(/recusado de propósito/); // o commit foi recusado: a conferência falhou
+      expect(r.codigo).toBe(1);
+      // antes: o aviso saía (com a transação aberta) e o commit voltava depois — aviso de um lote que não entrou
+      expect(avisos).not.toContain('reconciliacao_ilegivel');
+      // Nada do lote ficou: P1 na versão daqui, P2 ausente, P3 como estava.
+      expect(await osPedidos([P1, P2, P3])).toEqual([
+        { id: P1, status: 'novo', pago: null, daqui: true },
+        { id: P3, status: 'confirmado', pago: null, daqui: true },
+      ]);
+    } finally {
+      nuvem.srv.close();
+      await q(`drop trigger if exists zz_des2b_recusar_commit_pedido on pedido_externo`);
+      await q(`delete from zz_des2b_recusar_commit`);
+    }
+  });
+
+  it('Lateral do DES-R1-30 (equivalência): a conferência grava o mesmo lote, com o mesmo aviso e o mesmo retorno', async () => {
+    const { P1, P2, P3, pedidos } = await cenarioDaConferencia();
+    const avisos: { tipo: string; mensagem: string }[] = [];
+    const nuvem = await nuvemFalsa({
+      pedidos,
+      aoAvisar: async (corpo) => {
+        avisos.push({ tipo: String(corpo.tipo), mensagem: String(corpo.mensagem) });
+      },
+    });
+    try {
+      const r = await rodarDaemon('--conferir-pedidos', nuvem.url);
+      expect(r.codigo).toBe(0);
+      expect(r.saida).toMatch(/conferência de pedidos: .*não pôde ser lido \(conteudo\).*o lote segue sem as colunas em reconciliação/);
+      // P3 nem é pedido pelo id (a loja já tocou nele); a nuvem falsa o manda assim mesmo e a gravação condicional o deixa.
+      expect(r.saida).toMatch(/conferir-pedidos: \{"lista":3,"faltavam":2,"gravados":2,"foraDoCursor":0\}/);
+      const ilegivel = avisos.filter((a) => a.tipo === 'reconciliacao_ilegivel');
+      expect(ilegivel).toHaveLength(1);
+      expect(ilegivel[0].mensagem).toMatch(/reconciliacao.*não pôde ser lido \(conteudo\)/);
+      expect(await osPedidos([P1, P2, P3])).toEqual(loteGravado(P1, P2, P3));
     } finally {
       nuvem.srv.close();
     }
