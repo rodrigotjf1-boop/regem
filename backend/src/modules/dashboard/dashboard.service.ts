@@ -11,6 +11,7 @@ import {
 } from '../../common/faturamento';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
+import { hojeISO } from '../../common/data';
 
 @Injectable()
 export class DashboardService {
@@ -211,8 +212,10 @@ export class DashboardService {
         )
       order by hora_inicio`);
 
+    // O marcador "agora" só no dia de hoje — e o "hoje" pela regra única (`hojeISO()`, V46), não pelo relógio do banco
+    // convertido na consulta. A hora do marcador continua a do banco, no fuso da operação.
     const nowRow: any = await this.db.execute(sql`
-      select case when (now() at time zone 'America/Sao_Paulo')::date = ${data}::date
+      select case when ${hojeISO()}::date = ${data}::date
         then extract(hour from now() at time zone 'America/Sao_Paulo')
            + extract(minute from now() at time zone 'America/Sao_Paulo') / 60.0
         else null end as agora`);
