@@ -38,6 +38,58 @@ export type LinhaDoMovimento = {
   estornos?: number;
 };
 
+/**
+ * A linha que os diálogos de corrigir e desfazer recebem: a da gaveta Movimentações ou a da gaveta do documento (M3), que não
+ * tem o saldo depois. `semLancamento`: o item da contagem que BATEU — corrige pela rota da contagem, não tem o que desfazer.
+ */
+export type LinhaParaCorrigir = Pick<
+  LinhaDoMovimento,
+  'id' | 'tipo' | 'origem' | 'data' | 'criadoEm' | 'quantidade' | 'documento' | 'motivo' | 'linhaViva' | 'contado' | 'correcao' | 'acoes' | 'custoUnitario' | 'custoForaDaFaixa'
+> & { semLancamento?: boolean };
+
+/** Os documentos que abrem item a item (M3): o pedido recebido, a nota avulsa e a contagem. */
+export type TipoDoDocumento = 'pedido' | 'nota' | 'contagem';
+
+/** Um item do documento: o produto, o esperado/recebido (ou o contado) e a linha do lançamento — null quando nada entrou. */
+export type ItemDoDocumento = {
+  id: string;
+  produto: { id: string; nome: string; unidade: string; conversoes: Conversao[] };
+  esperado: number | null;
+  recebido?: number | null;
+  divergencia?: string | null;
+  contado?: number | null;
+  linha: LinhaParaCorrigir | null;
+};
+
+/** O que `GET /estoque/movimentacoes/documento` devolve. */
+export type LancamentosDoDocumento = {
+  documento: {
+    tipo: TipoDoDocumento;
+    id: string;
+    nome: string;
+    texto: string;
+    situacao: 'recebido' | 'aberto' | 'concluida' | 'aberta';
+    data: string | null;
+    fornecedor: string | null;
+  };
+  loja: string | null;
+  itens: ItemDoDocumento[];
+  /** Pedido e nota: se o recebimento inteiro ainda se desfaz (MV-9) e, se não, por quê. */
+  desfazerTudo?: AcoesDaLinha;
+};
+
+/** O que `POST /estoque/recebimento/{pedidos|notas}/:id/desfazer` devolve (prévia ou feito). */
+export type ResultadoDoDesfazerRecebimento = {
+  ok: boolean;
+  previa: boolean;
+  repetido?: boolean;
+  documento?: { tipo: 'pedido' | 'nota'; id: string; nome: string };
+  itens?: { id: string; nome: string; unidade: string | null; quantidade: number; saldo: { antes: number; depois: number }; custoMedio?: { antes: number | null; depois: number | null } }[];
+  avisos?: string[];
+  liberadoPor?: string;
+  estornos?: number;
+};
+
 export type Movimentacoes = {
   item: { id: string; nome: string; unidade: string };
   loja: string | null;
@@ -74,7 +126,7 @@ export const FILTROS: { v: FiltroDoTipo; rotulo: string }[] = [
 
 /** A mesma régua do servidor (`especieDaRaiz`): de onde veio decide o que se corrige e como. */
 export type Especie = 'nota' | 'manual' | 'contagem' | 'contado';
-export function especieDaLinha(l: LinhaDoMovimento): Especie | null {
+export function especieDaLinha(l: Pick<LinhaDoMovimento, 'tipo' | 'origem'>): Especie | null {
   if ((l.origem === 'compra_item' || l.origem === 'recebimento_item') && l.tipo === 'entrada') return 'nota';
   if (l.origem === 'saldo_contado' && l.tipo === 'ajuste') return 'contado';
   if (l.origem === 'contagem_item' && l.tipo === 'ajuste') return 'contagem';
@@ -82,7 +134,7 @@ export function especieDaLinha(l: LinhaDoMovimento): Especie | null {
   return null;
 }
 
-export function tituloDaLinha(l: LinhaDoMovimento): string {
+export function tituloDaLinha(l: Pick<LinhaDoMovimento, 'tipo' | 'origem'>): string {
   if (l.tipo === 'vendas') return 'Vendas do dia';
   const e = especieDaLinha(l);
   if (e === 'nota') return l.origem === 'recebimento_item' ? 'Entrada pela nota' : 'Entrada pelo pedido';

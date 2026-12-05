@@ -142,6 +142,17 @@ O razão `movimento_estoque` **só cresce**: nada se edita nem se apaga (no sync
   semeia com a última de antes) e na lista de Estoque › Produtos (a última entrada contra a penúltima;
   `produtosComEntradaForaDoCusto`, uma consulta para a lista inteira). Só com "Ver valores em R$". Corrigir o custo para dentro
   da faixa tira o selo. É diferente da conferência do Mister na nota (M0), que compara com o **custo médio** antes de lançar.
+- **O documento item a item (M3):** `GET /estoque/movimentacoes/documento?tipo=pedido|nota|contagem&id=` devolve o pedido
+  recebido, a nota avulsa ou a contagem com o que cada item lançou: a linha da raiz (ou `null` quando nada entrou — divergência,
+  item não contado), a correção com o antes, as ações e o motivo do bloqueio pela **mesma régua** da gaveta Movimentações
+  (`acoesDaRaiz`: desfeita, contagem depois com só o custo na nota, recusa da espécie), o selo MV-12 (só com "Ver valores em R$")
+  e, no pedido e na nota, se o recebimento inteiro ainda se desfaz (`desfazerTudo`: não recebido, ou uma entrada viva com contagem
+  depois, recusam). O item da contagem que **bateu** vem com a linha `semLancamento` (o id é o do `contagem_item`): se corrige pela
+  rota da contagem, e só com a contagem concluída, sem recontagem, com o saldo do sistema igual ao contado (o que ela gravou) e sem
+  contagem depois. Tudo em lote (as cadeias, as contagens depois, o custo anterior, o saldo no instante da contagem) — nenhuma
+  consulta por item. Com duas lojas ou mais, sem a loja do topo, 400 `LOJA_OBRIGATORIA`; documento de outra loja ou empresa, 404.
+  As telas: "Corrigir" na linha do recebimento conferido (Estoque › Recebimento) e "Abrir" no histórico da contagem (Estoque ›
+  Contagem › Histórico) abrem a gaveta do documento, com os diálogos da gaveta Movimentações e "Desfazer o recebimento inteiro".
 
 ---
 
@@ -353,4 +364,5 @@ Regras transversais de integração:
 | 2026-07-03 | **Furo de CMV** (branch `feature/furo`, **migration 025**: `desperdicio` + `item_id`/`custo_unitario`): desperdício **com item** agora **baixa o estoque** (movimento saída `motivo='desperdicio'` ao custo médio, em transação) e é valorizado — corrige o desperdício nunca ter movido estoque. `GET /estoque/cmv` + `desperdicioValor` e **`furo = desvio − desperdício`** (§1.3); função pura `furoCmv` + testes (33 no total). Front: seletor de item opcional em `/operacao` + valor da perda; card CMV mostra Desperdício e Furo. Desperdício em texto livre segue só log (compatível). | Fecha o ciclo desvio→desperdício→furo |
 | 2026-12-04 | **Correção e desfazer de lançamentos** (§1.7, migration 554; frente "Movimentações do estoque", M1): estorno + lançamento novo ligados à raiz (`corrige_id`), custo médio refeito pela volta exata do §1.1, lote, trava da contagem posterior, senha de quem libera com teto de tentativas, chave de intenção; lista `GET /estoque/movimentacoes` com o saldo e o custo depois de cada linha. | Pedido do dono de 03/12 (a nota do Mister com a embalagem errada) — protótipo aprovado 04/12 |
 | 2026-12-05 | **O recebimento inteiro, o contado por item e o selo "Entrada fora do custo"** (§1.7; frente "Movimentações do estoque", M1b e M2, sem migration nova): desfazer o pedido recebido ou a nota conferida (cada entrada viva estornada, o documento volta a receber na mesma cadeia, a contagem posterior recusa o documento inteiro); corrigir o contado de um item da contagem (o que bateu ganha o ajuste agora); MV-12 contra a entrada anterior com custo, na gaveta e na lista de produtos. | Protótipo aprovado 04/12 |
+| 2026-12-05 | **O documento item a item** (§1.7; frente "Movimentações do estoque", M3, sem migration nova): `GET /estoque/movimentacoes/documento` (pedido, nota ou contagem, cada item com a linha da raiz, a correção, as ações pela régua da gaveta e o "desfazer tudo"); "Corrigir" no recebimento conferido e "Abrir" no histórico da contagem abrem a gaveta do documento com os diálogos de corrigir, corrigir o contado, desfazer e desfazer o recebimento inteiro. | Protótipo aprovado 04/12 ("Pela nota e pela contagem") |
 | _adicionar aqui_ | | |

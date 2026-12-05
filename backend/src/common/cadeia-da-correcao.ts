@@ -60,13 +60,13 @@ export function estadoDaCadeia(raizId: string, linhas: LinhaDoRazao[]) {
 }
 
 /**
- * As raízes que as linhas de um documento (`compra_item`, `recebimento_item`) já gravaram, cada uma com a cadeia — na ordem do
- * razão. A chave do mapa é a linha do documento (`ref_id` da raiz).
+ * As raízes que as linhas de um documento (`compra_item`, `recebimento_item`, `contagem_item`) já gravaram, cada uma com a cadeia —
+ * na ordem do razão. A chave do mapa é a linha do documento (`ref_id` da raiz).
  */
 export async function cadeiasDoDocumento(
   exec: any,
   tenantId: string,
-  refTipo: 'compra_item' | 'recebimento_item',
+  refTipo: 'compra_item' | 'recebimento_item' | 'contagem_item',
   refIds: string[],
 ): Promise<Map<string, { raiz: LinhaDoRazao; linhas: LinhaDoRazao[] }>> {
   const out = new Map<string, { raiz: LinhaDoRazao; linhas: LinhaDoRazao[] }>();

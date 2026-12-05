@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { toast } from '@/lib/toast';
 import { MOTIVO_DA_PREVIA, RECUSAS_QUE_RELEEM, enviarCorrecao, usePreviaDaCorrecao } from '@/lib/correcao-do-estoque';
-import { comSinal, diaBR, lerNumero, numero, type LinhaDoMovimento, type ResultadoDaCorrecao } from '@/lib/movimentacoes';
+import { comSinal, diaBR, lerNumero, numero, type LinhaParaCorrigir, type ResultadoDaCorrecao } from '@/lib/movimentacoes';
 import { CampoMotivo, MOTIVO_VAZIO, motivoDe } from './campo-motivo';
 import { CampoSenhaGestor } from './campo-senha-gestor';
 import { PreviaDaCorrecao } from './previa-da-correcao';
@@ -20,17 +20,21 @@ const SENHA = new Set(['SENHA_ERRADA', 'SENHA_TRAVADA', 'SENHA_OBRIGATORIA']);
 /**
  * CORRIGIR O CONTADO (MV-5): o ajuste da contagem (ou do acerto pelo saldo contado) se corrige pelo número que foi contado, nunca
  * pela diferença — o servidor refaz o ajuste a partir do saldo de antes. Só a última contagem do produto se corrige (MV-6).
+ * Na gaveta da contagem (M3) a rota é a do item da contagem (`url`), que também corrige o item que BATEU (sem lançamento).
  */
 export function DialogoCorrigirContado({
   produto,
   linha,
   verValores,
+  url: urlDaOrigem,
   aoFechar,
   aoFeito,
 }: {
   produto: ProdutoDaGaveta;
-  linha: LinhaDoMovimento;
+  linha: LinhaParaCorrigir;
   verValores: boolean;
+  /** A rota da correção; sem ela, a do lançamento (`/estoque/movimentos/:id/corrigir`). */
+  url?: string;
   aoFechar: (reler: boolean) => void;
   aoFeito: (r: ResultadoDaCorrecao) => void;
 }) {
@@ -48,7 +52,7 @@ export function DialogoCorrigirContado({
   const mudou = valido && Math.abs(k - contadoAntes) > EPS;
   const motivoEscrito = motivoDe(motivo);
   const base = (m: string) => ({ contado: k, motivo: m, linhaVista: linha.linhaViva, unidade: produto.unidade });
-  const url = `/estoque/movimentos/${linha.id}/corrigir`;
+  const url = urlDaOrigem ?? `/estoque/movimentos/${linha.id}/corrigir`;
   const previa = usePreviaDaCorrecao(url, mudou ? base(motivoEscrito.length >= 3 ? motivoEscrito : MOTIVO_DA_PREVIA) : null);
   const pode = mudou && motivoEscrito.length >= 3 && senha.length > 0 && !enviando && !!previa.resultado;
 

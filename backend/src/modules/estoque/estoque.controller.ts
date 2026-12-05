@@ -203,6 +203,20 @@ export class EstoqueController {
     return this.movimentacoesSvc.listar(user.tenantId, { itemId, dias, tipo, antesDe, limite }, atual, !!user.permissoes?.ver_financeiro);
   }
 
+  // OS LANÇAMENTOS DE UM DOCUMENTO (M3, "Pela nota e pela contagem"): o pedido, a nota avulsa ou a contagem, item a item, cada um
+  // com a linha no formato da gaveta Movimentações (o que corrige e o que desfaz) e, no pedido e na nota, se o recebimento
+  // inteiro ainda se desfaz. Sem "Ver valores em R$", nenhum valor em R$ sai.
+  @Get('movimentacoes/documento')
+  @RequirePerm('estoque', 'ver')
+  movimentacoesDoDocumento(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Query('tipo') tipo?: string,
+    @Query('id') id?: string,
+  ) {
+    return this.movimentacoesSvc.lancamentosDoDocumento(user.tenantId, { tipo, id }, atual, !!user.permissoes?.ver_financeiro);
+  }
+
   // CORRIGIR e DESFAZER um lançamento (MV-2 a MV-10): estorno + lançamento novo, com a senha de quem libera (presidente, gerente
   // ou supervisão; 5 erros em 10 min travam a pessoa por 10 min), o motivo e a chave da intenção. `previa: true` só calcula.
   // O corpo vai CRU ao serviço, que o confere por inteiro (campo desconhecido = 400; o pipe global o descartaria calado).

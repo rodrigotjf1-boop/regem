@@ -92,30 +92,54 @@ function filtroLoja(alias: string, tenantId: string, loja: string | null) {
     : sql`and (${a}.unidade_id is null or ${a}.unidade_id in (select u.id from unidade u where u.tenant_id = ${tenantId} and u.deleted_at is null))`;
 }
 
-/** Os instantes das contagens do produto na loja (MV-6): o acerto pelo saldo contado e cada item contado de uma contagem. */
-async function instantesDeContagem(exec: any, tenantId: string, itemId: string, loja: string | null) {
+type InstanteDeContagem = { us: bigint; em: string; id: string };
+
+/**
+ * Os instantes das contagens de cada produto na loja (MV-6): o acerto pelo saldo contado e cada item contado de uma contagem.
+ * Uma consulta para a lista inteira (a gaveta de um documento confere todos os itens dele — V39).
+ */
+async function instantesDeContagemDosItens(
+  exec: any,
+  tenantId: string,
+  itemIds: string[],
+  loja: string | null,
+): Promise<Map<string, InstanteDeContagem[]>> {
+  const out = new Map<string, InstanteDeContagem[]>();
+  if (!itemIds.length) return out;
+  const lista = sql.join(itemIds.map((i) => sql`${i}::uuid`), sql`, `);
   const r = rows(
     await exec.execute(sql`
-      select distinct (extract(epoch from coalesce(r.created_at, m.created_at)) * 1000000)::bigint::text as us,
+      select distinct m.item_id::text as item_id, (extract(epoch from coalesce(r.created_at, m.created_at)) * 1000000)::bigint::text as us,
              coalesce(r.created_at, m.created_at)::text as em, coalesce(r.id, m.id)::text as id
         from movimento_estoque m
         left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
-       where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
+       where m.tenant_id = ${tenantId} and m.item_id in (${lista}) ${filtroLoja('m', tenantId, loja)}
          and coalesce(r.ref_tipo, m.ref_tipo) = 'saldo_contado'
       union all
-      select (extract(epoch from ci.contado_em) * 1000000)::bigint::text, ci.contado_em::text, ci.id::text
+      select ci.item_id::text, (extract(epoch from ci.contado_em) * 1000000)::bigint::text, ci.contado_em::text, ci.id::text
         from contagem_item ci
         join contagem_execucao ce on ce.id = ci.execucao_id and ce.tenant_id = ci.tenant_id
         join contagem_lista cl on cl.id = ce.lista_id and cl.tenant_id = ci.tenant_id
-       where ci.tenant_id = ${tenantId} and ci.item_id = ${itemId} and ci.contado is not null and ci.contado_em is not null
+       where ci.tenant_id = ${tenantId} and ci.item_id in (${lista}) and ci.contado is not null and ci.contado_em is not null
          ${loja ? sql`and (cl.unidade_id = ${loja} or cl.unidade_id is null)` : sql``}`),
   );
-  return r.map((x) => ({ us: BigInt(x.us), em: String(x.em), id: String(x.id) }));
+  for (const x of r) {
+    const k = String(x.item_id);
+    const g = out.get(k) ?? [];
+    g.push({ us: BigInt(x.us), em: String(x.em), id: String(x.id) });
+    out.set(k, g);
+  }
+  return out;
+}
+
+/** Os instantes das contagens de UM produto na loja (a gaveta Movimentações e a correção). */
+async function instantesDeContagem(exec: any, tenantId: string, itemId: string, loja: string | null) {
+  return (await instantesDeContagemDosItens(exec, tenantId, [itemId], loja)).get(itemId) ?? [];
 }
 
 /** A contagem DEPOIS da raiz (MV-6): outra que não ela mesma, num instante posterior. */
 function contagemDepois(
-  instantes: { us: bigint; em: string; id: string }[],
+  instantes: InstanteDeContagem[],
   raiz: { id: string; ref_id: string | null; us: bigint },
 ): { em: string } | null {
   let achou: { us: bigint; em: string } | null = null;
@@ -131,6 +155,44 @@ const dataBR = (iso: string) => {
 };
 const textoDaContagemDepois = (em: string) =>
   `Houve contagem deste produto depois (${dataBR(em)}): a quantidade não se corrige mais, porque a contagem já acertou o saldo.`;
+
+type AcoesDaLinha = { corrigir: boolean; desfazer: boolean; soCusto: boolean; bloqueio?: string };
+
+/**
+ * O que a linha de uma raiz permite — a MESMA régua na gaveta Movimentações e na gaveta do documento (V74), e a do envio
+ * (`executar`): a origem que não se corrige aqui, a cadeia desfeita, a contagem depois (só o custo da nota ainda se corrige).
+ */
+function acoesDaRaiz(
+  recusa: string | undefined,
+  viva: LinhaDoRazao | null,
+  depois: { em: string } | null,
+  especie: Especie | undefined,
+  verValores: boolean,
+): AcoesDaLinha {
+  if (recusa) return { corrigir: false, desfazer: false, soCusto: false, bloqueio: recusa };
+  if (!viva) return { corrigir: false, desfazer: false, soCusto: false, bloqueio: 'Este lançamento foi desfeito.' };
+  if (depois)
+    return {
+      corrigir: especie === 'nota' && verValores,
+      desfazer: false,
+      soCusto: especie === 'nota',
+      bloqueio: textoDaContagemDepois(depois.em) + (especie === 'nota' ? ' O custo ainda pode ser corrigido.' : ''),
+    };
+  return { corrigir: true, desfazer: true, soCusto: false };
+}
+
+/** A correção dobrada na linha original (MV-2): o estado, quantas vezes, o de antes, o motivo e quem liberou. */
+function correcaoDaCadeia(est: ReturnType<typeof estadoDaCadeia>, verValores: boolean, nomes: Map<string, string>) {
+  if (!est.corrigida || !est.raiz) return null;
+  return {
+    estado: est.viva ? 'corrigida' : 'desfeita',
+    vezes: est.vezes,
+    antes: { quantidade: est.raiz.quantidade, ...(verValores ? { custoUnitario: est.raiz.custo } : {}) },
+    motivo: est.ultimaCorrecao?.motivo ?? null,
+    liberadoPor: est.ultimaCorrecao?.autorizado_por ? nomes.get(est.ultimaCorrecao.autorizado_por) ?? null : null,
+    em: est.ultimaCorrecao?.criado ?? null,
+  };
+}
 
 class PreviaFeita extends Error {
   constructor(readonly resultado: any) {
@@ -330,17 +392,7 @@ export class MovimentacoesService {
             ? Number(l.s_antes) + (viva ? Number(viva.quantidade) : 0)
             : null;
       const depois = recusa ? null : contagemDepois(instantes, { id: String(l.id), ref_id: est.raiz.ref_id, us: BigInt(l.pos_us) });
-      let acoes: Saida;
-      if (recusa) acoes = { corrigir: false, desfazer: false, soCusto: false, bloqueio: recusa };
-      else if (!viva) acoes = { corrigir: false, desfazer: false, soCusto: false, bloqueio: 'Este lançamento foi desfeito.' };
-      else if (depois)
-        acoes = {
-          corrigir: especie === 'nota' && verValores,
-          desfazer: false,
-          soCusto: especie === 'nota',
-          bloqueio: textoDaContagemDepois(depois.em) + (especie === 'nota' ? ' O custo ainda pode ser corrigido.' : ''),
-        };
-      else acoes = { corrigir: true, desfazer: true, soCusto: false };
+      const acoes = acoesDaRaiz(recusa, viva, depois, especie, verValores);
       const linha: Saida = {
         id: String(l.id),
         tipo: est.raiz.tipo,
@@ -353,16 +405,7 @@ export class MovimentacoesService {
         linhaViva: viva?.id ?? null,
         saldoDepois: Number(ultimaDaPosicao.s_depois),
         ...(contado != null ? { contado } : {}),
-        correcao: est.corrigida
-          ? {
-              estado: viva ? 'corrigida' : 'desfeita',
-              vezes: est.vezes,
-              antes: { quantidade: est.raiz.quantidade, ...(verValores ? { custoUnitario: est.raiz.custo } : {}) },
-              motivo: est.ultimaCorrecao?.motivo ?? null,
-              liberadoPor: est.ultimaCorrecao?.autorizado_por ? nomes.get(est.ultimaCorrecao.autorizado_por) ?? null : null,
-              em: est.ultimaCorrecao?.criado ?? null,
-            }
-          : null,
+        correcao: correcaoDaCadeia(est, verValores, nomes),
         acoes,
       };
       if (verValores) {
@@ -447,6 +490,360 @@ export class MovimentacoesService {
       else if (x.ref_tipo === 'correcao_nota') texto = 'Correção de nota (suporte do Regem)';
       out.set(String(x.id), { texto, contado: x.contado == null ? null : Number(x.contado) });
     }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ pela origem: o documento (M3) -------------------------
+
+  /**
+   * OS LANÇAMENTOS DE UM DOCUMENTO (M3 — "Pela nota e pela contagem" do protótipo): o pedido (Estoque › Pedidos), a nota avulsa
+   * (Estoque › Recebimento) ou uma contagem (Estoque › Contagem), item a item. Cada item traz a linha no MESMO formato da gaveta
+   * Movimentações (`listar`): a linha viva, a correção, o contado, o selo do custo (MV-12) e o que ela permite (`acoes`, a mesma
+   * régua — `acoesDaRaiz`). O item da contagem que BATEU não tem lançamento: a linha vem com `semLancamento` e se corrige pela
+   * rota da contagem (`corrigirItemDaContagem`), com as recusas dela. Pedido e nota dizem se o recebimento inteiro ainda se
+   * desfaz (MV-9). Consultas pelo documento inteiro — nada de uma por item (V39/V166). Sem "Ver valores em R$", nenhum valor
+   * em R$ sai.
+   */
+  async lancamentosDoDocumento(tenantId: string, q: { tipo?: string; id?: string }, atual: string | null, verValores: boolean) {
+    const tipo = String(q.tipo ?? '');
+    if (tipo !== 'pedido' && tipo !== 'nota' && tipo !== 'contagem')
+      throw new BadRequestException('Informe o tipo do documento: pedido, nota ou contagem.');
+    const naoAchou = () =>
+      new NotFoundException(tipo === 'pedido' ? 'Pedido não encontrado.' : tipo === 'nota' ? 'Nota não encontrada.' : 'Contagem não encontrada.');
+    const id = String(q.id ?? '');
+    if (!UUID.test(id)) throw naoAchou();
+    const lojas = await contarLojas(this.db, tenantId);
+    if (lojas > 1 && !atual)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'LOJA_OBRIGATORIA',
+        message: 'Escolha a loja no topo da tela: o saldo e o custo são de cada loja.',
+      });
+    const loja = lojas > 1 ? atual : null;
+
+    // O CABEÇALHO e as LINHAS do documento.
+    type LinhaDoc = {
+      id: string;
+      item_id: string;
+      esperado: number | null;
+      recebido: number | null;
+      divergencia: string | null;
+      contado: number | null;
+      contado_em: string | null;
+      us: string | null;
+      recontar: string | null;
+    };
+    let cab: { nome: string; situacao: 'recebido' | 'aberto' | 'concluida' | 'aberta'; data: string | null; fornecedor: string | null; unidade: string | null };
+    let linhasDoc: LinhaDoc[];
+    const refTipo = tipo === 'pedido' ? ('compra_item' as const) : tipo === 'nota' ? ('recebimento_item' as const) : ('contagem_item' as const);
+    if (tipo === 'contagem') {
+      const [c] = rows(
+        await this.db.execute(sql`
+          select ce.status, ce.data::text as data, cl.nome, cl.unidade_id::text as unidade_id
+            from contagem_execucao ce
+            join contagem_lista cl on cl.id = ce.lista_id and cl.tenant_id = ce.tenant_id
+           where ce.id = ${id} and ce.tenant_id = ${tenantId}`),
+      );
+      if (!c) throw naoAchou();
+      cab = {
+        nome: String(c.nome ?? 'Contagem sem nome'),
+        situacao: c.status === 'concluida' ? 'concluida' : 'aberta',
+        data: c.data ?? null,
+        fornecedor: null,
+        unidade: c.unidade_id ?? null,
+      };
+      linhasDoc = rows(
+        await this.db.execute(sql`
+          select ci.id::text as id, ci.item_id::text as item_id, ci.saldo_sistema::float8 as esperado, null::float8 as recebido,
+                 null::text as divergencia, ci.contado::float8 as contado, ci.contado_em::text as contado_em,
+                 (extract(epoch from ci.contado_em) * 1000000)::bigint::text as us, ci.recontar_motivo as recontar
+            from contagem_item ci
+           where ci.execucao_id = ${id} and ci.tenant_id = ${tenantId}
+           order by ci.created_at, ci.id`),
+      ) as LinhaDoc[];
+    } else if (tipo === 'pedido') {
+      const [l] = rows(
+        await this.db.execute(sql`
+          select l.nome, l.status, l.recebida_em::text as recebida_em, l.unidade_id::text as unidade_id, f.nome as fornecedor
+            from compra_lista l
+            left join fornecedor f on f.id = l.fornecedor_id
+           where l.id = ${id} and l.tenant_id = ${tenantId} and l.deleted_at is null`),
+      );
+      if (!l) throw naoAchou();
+      cab = {
+        nome: String(l.nome ?? 'Pedido sem nome'),
+        situacao: l.status === 'recebida' ? 'recebido' : 'aberto',
+        data: l.recebida_em ?? null,
+        fornecedor: l.fornecedor ?? null,
+        unidade: l.unidade_id ?? null,
+      };
+      linhasDoc = rows(
+        await this.db.execute(sql`
+          select ci.id::text as id, ci.item_id::text as item_id, ci.quantidade::float8 as esperado, ci.qtd_recebida::float8 as recebido,
+                 ci.divergencia, null::float8 as contado, null::text as contado_em, null::text as us, null::text as recontar
+            from compra_item ci
+           where ci.lista_id = ${id} and ci.tenant_id = ${tenantId}
+           order by ci.created_at, ci.id`),
+      ) as LinhaDoc[];
+    } else {
+      const [r] = rows(
+        await this.db.execute(sql`
+          select r.nota_ref, r.status, r.data::text as data, r.unidade_id::text as unidade_id, f.nome as fornecedor
+            from recebimento r
+            left join fornecedor f on f.id = r.fornecedor_id
+           where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null`),
+      );
+      if (!r) throw naoAchou();
+      cab = {
+        nome: r.nota_ref ? `NF ${r.nota_ref}` : 'Nota sem número',
+        situacao: r.status === 'conferido' ? 'recebido' : 'aberto',
+        data: r.data ?? null,
+        fornecedor: r.fornecedor ?? null,
+        unidade: r.unidade_id ?? null,
+      };
+      linhasDoc = rows(
+        await this.db.execute(sql`
+          select ri.id::text as id, ri.item_id::text as item_id, ri.qtd_esperada::float8 as esperado, ri.qtd_recebida::float8 as recebido,
+                 ri.divergencia, null::float8 as contado, null::text as contado_em, null::text as us, null::text as recontar
+            from recebimento_item ri
+           where ri.recebimento_id = ${id} and ri.tenant_id = ${tenantId}
+           order by ri.created_at, ri.id`),
+      ) as LinhaDoc[];
+    }
+    // Com duas lojas ou mais, o documento de OUTRA loja não existe para esta tela (a mesma recusa do desfazer).
+    if (lojas > 1 && cab.unidade && cab.unidade !== atual) throw naoAchou();
+    const textoDoDoc =
+      tipo === 'pedido'
+        ? `Pedido "${cab.nome}"${cab.fornecedor ? ` · ${cab.fornecedor}` : ''}`
+        : tipo === 'nota'
+          ? `Nota ${cab.nome === 'Nota sem número' ? 'sem número' : cab.nome}${cab.fornecedor ? ` · ${cab.fornecedor}` : ''}`
+          : `Contagem "${cab.nome}"`;
+
+    // OS PRODUTOS (nome, unidade da lista, conversões — o atalho da embalagem do "Corrigir") e as CADEIAS, de uma vez.
+    const itemIds = [...new Set(linhasDoc.map((l) => l.item_id))];
+    const listaItens = itemIds.length ? sql.join(itemIds.map((i) => sql`${i}::uuid`), sql`, `) : null;
+    const produtos = new Map<string, { id: string; nome: string; unidade: string; conversoes: { unidadeDe: string; fator: number; unidadePara: string }[]; excluido: boolean }>();
+    if (listaItens) {
+      for (const p of rows(
+        await this.db.execute(sql`
+          select i.id::text as id, i.nome, i.unidade_medida as unidade, i.deleted_at is not null as excluido
+            from item_estoque i where i.tenant_id = ${tenantId} and i.id in (${listaItens})`),
+      ))
+        produtos.set(String(p.id), {
+          id: String(p.id),
+          nome: String(p.nome),
+          unidade: normalizarUnidade(p.unidade) ?? String(p.unidade ?? ''),
+          conversoes: [],
+          excluido: !!p.excluido,
+        });
+      for (const c of rows(
+        await this.db.execute(sql`
+          select c.item_id::text as item_id, c.unidade_de, c.fator::float8 as fator, c.unidade_para
+            from item_conversao c where c.tenant_id = ${tenantId} and c.item_id in (${listaItens})
+           order by c.created_at, c.id`),
+      ))
+        produtos.get(String(c.item_id))?.conversoes.push({
+          unidadeDe: normalizarUnidade(c.unidade_de) ?? String(c.unidade_de),
+          fator: Number(c.fator),
+          unidadePara: normalizarUnidade(c.unidade_para) ?? String(c.unidade_para),
+        });
+    }
+    const cadeias = await cadeiasDoDocumento(this.db, tenantId, refTipo, linhasDoc.map((l) => l.id));
+    const estados = new Map([...cadeias].map(([refId, { raiz, linhas }]) => [refId, estadoDaCadeia(raiz.id, linhas)]));
+    // O instante de cada raiz em microssegundos, do banco (o texto da data perde a precisão; a contagem compara pelo µs).
+    const raizIds = [...cadeias.values()].map(({ raiz }) => raiz.id);
+    const usDaRaiz = new Map<string, bigint>(
+      raizIds.length
+        ? rows(
+            await this.db.execute(sql`
+              select id::text as id, (extract(epoch from created_at) * 1000000)::bigint::text as us from movimento_estoque
+               where tenant_id = ${tenantId} and id in (${sql.join(raizIds.map((i) => sql`${i}::uuid`), sql`, `)})`),
+          ).map((x) => [String(x.id), BigInt(x.us)])
+        : [],
+    );
+    const instantes = await instantesDeContagemDosItens(this.db, tenantId, itemIds, loja);
+    const autorizados = [
+      ...new Set([...estados.values()].map((e) => e.ultimaCorrecao?.autorizado_por).filter((a): a is string => !!a)),
+    ];
+    const nomes = new Map<string, string>(
+      autorizados.length
+        ? rows(
+            await this.db.execute(sql`
+              select id::text, nome from colaborador
+               where tenant_id = ${tenantId} and id in (${sql.join(autorizados.map((a) => sql`${a}::uuid`), sql`, `)})`),
+          ).map((x) => [String(x.id), String(x.nome)])
+        : [],
+    );
+    // MV-12: o custo da entrada viva ANTERIOR (com custo) de cada raiz da nota — a mesma comparação da gaveta.
+    const custoAntes = verValores
+      ? await this.custoAnteriorDasRaizes(
+          tenantId,
+          [...estados.values()].filter((e) => e.raiz && e.viva && e.raiz.tipo === 'entrada').map((e) => ({ raiz: e.raiz!.id, item: e.raiz!.item_id })),
+          loja,
+        )
+      : new Map<string, number | null>();
+    // A CONTAGEM QUE BATEU (sem lançamento): o saldo do razão no instante do contado, de uma vez — diferente do contado, a
+    // contagem foi registrada sem ajustar o estoque (a mesma recusa de `corrigirContagemQueBateu`).
+    const semLancamento = linhasDoc.filter((l) => tipo === 'contagem' && !cadeias.has(l.id) && l.contado != null && l.contado_em && !l.recontar);
+    const baseDaContagem = await this.saldoNoInstanteDaContagem(tenantId, semLancamento, loja);
+
+    let algumaDepois: { nome: string; em: string } | null = null;
+    const itens = linhasDoc.map((l) => {
+      const p = produtos.get(l.item_id) ?? { id: l.item_id, nome: '', unidade: '', conversoes: [], excluido: false };
+      const base: Record<string, any> = {
+        id: l.id,
+        produto: { id: p.id, nome: p.nome, unidade: p.unidade, conversoes: p.conversoes },
+        esperado: l.esperado,
+        ...(tipo === 'contagem' ? { contado: l.contado } : { recebido: l.recebido, divergencia: l.divergencia }),
+      };
+      const est = estados.get(l.id);
+      if (est?.raiz) {
+        const { especie, recusa } = especieDaRaiz(est.raiz);
+        const viva = est.viva;
+        const depois = recusa
+          ? null
+          : contagemDepois(instantes.get(l.item_id) ?? [], { id: est.raiz.id, ref_id: est.raiz.ref_id, us: usDaRaiz.get(est.raiz.id) ?? BigInt(0) });
+        if (depois && viva?.tipo === 'entrada' && (!algumaDepois || depois.em > algumaDepois.em)) algumaDepois = { nome: p.nome, em: depois.em };
+        const linha: Record<string, any> = {
+          id: est.raiz.id,
+          tipo: est.raiz.tipo,
+          origem: est.raiz.ref_tipo ?? 'manual',
+          data: est.raiz.data,
+          criadoEm: est.raiz.criado,
+          quantidade: viva ? viva.quantidade : 0,
+          documento: textoDoDoc,
+          motivo: est.raiz.motivo,
+          linhaViva: viva?.id ?? null,
+          ...(especie === 'contagem' && l.contado != null ? { contado: l.contado } : {}),
+          correcao: correcaoDaCadeia(est, verValores, nomes),
+          acoes: acoesDaRaiz(recusa, viva, depois, especie, verValores),
+        };
+        if (verValores) {
+          linha.custoUnitario = viva ? viva.custo : null;
+          if (est.raiz.tipo === 'entrada' && viva?.custo != null && viva.custo > 0 && custoForaDaFaixa(custoAntes.get(est.raiz.id) ?? null, viva.custo))
+            linha.custoForaDaFaixa = true;
+        }
+        return { ...base, linha };
+      }
+      // Sem lançamento: o pedido e a nota não deram entrada (não veio, quantidade zero, ainda não recebido); a contagem não
+      // contou o item ou ele BATEU.
+      if (tipo !== 'contagem' || l.contado == null || !l.contado_em) return { ...base, linha: null };
+      let bloqueio: string | undefined;
+      if (cab.situacao !== 'concluida') bloqueio = 'A contagem ainda está aberta: corrija o número na própria contagem antes de concluí-la.';
+      else if (l.recontar)
+        bloqueio = 'Esta leitura pediu recontagem e não ajustou o estoque: corrigir o contado não muda o saldo. Conte de novo ou lance um ajuste em "＋ Lançar movimento".';
+      else if (p.excluido) bloqueio = 'O produto foi excluído: a contagem dele não se corrige.';
+      else if (Math.abs((baseDaContagem.get(l.id) ?? 0) - Number(l.contado)) > 1e-6)
+        bloqueio = 'A contagem foi registrada sem ajustar o estoque: corrigir o contado não muda o saldo. Para acertar, lance um ajuste em "＋ Lançar movimento".';
+      else {
+        const depois = contagemDepois(instantes.get(l.item_id) ?? [], { id: l.id, ref_id: l.id, us: BigInt(l.us ?? '0') });
+        if (depois) bloqueio = textoDaContagemDepois(depois.em);
+      }
+      return {
+        ...base,
+        linha: {
+          id: l.id,
+          tipo: 'ajuste',
+          origem: 'contagem_item',
+          data: cab.data,
+          criadoEm: l.contado_em,
+          quantidade: 0,
+          documento: textoDoDoc,
+          motivo: null,
+          linhaViva: l.id,
+          contado: Number(l.contado),
+          correcao: null,
+          semLancamento: true,
+          acoes: bloqueio ? { corrigir: false, desfazer: false, soCusto: false, bloqueio } : { corrigir: true, desfazer: false, soCusto: false },
+        },
+      };
+    });
+
+    // MV-9: o recebimento inteiro se desfaz enquanto o documento está recebido e nenhum produto dele foi contado depois.
+    let desfazerTudo: AcoesDaLinha | null = null;
+    if (tipo !== 'contagem') {
+      const depois = algumaDepois as { nome: string; em: string } | null;
+      if (cab.situacao !== 'recebido')
+        desfazerTudo = {
+          corrigir: false,
+          desfazer: false,
+          soCusto: false,
+          bloqueio: tipo === 'pedido' ? 'Este pedido não está recebido: não há recebimento para desfazer.' : 'Esta nota não está confirmada: não há recebimento para desfazer.',
+        };
+      else if (depois)
+        desfazerTudo = {
+          corrigir: false,
+          desfazer: false,
+          soCusto: false,
+          bloqueio: `Houve contagem de "${depois.nome}" depois deste recebimento (${dataBR(depois.em)}): o recebimento inteiro não se desfaz mais, porque a contagem já acertou o saldo. O custo de cada item ainda se corrige.`,
+        };
+      else desfazerTudo = { corrigir: false, desfazer: true, soCusto: false };
+    }
+    return {
+      documento: { tipo, id, nome: cab.nome, texto: textoDoDoc, situacao: cab.situacao, data: cab.data, fornecedor: cab.fornecedor },
+      loja,
+      itens,
+      ...(desfazerTudo ? { desfazerTudo } : {}),
+    };
+  }
+
+  /**
+   * O custo da entrada viva ANTERIOR (com custo) de cada raiz, no mesmo produto e na mesma loja (MV-12, "da anterior"): a
+   * entrada que ninguém estornou, a correção na posição da raiz (a mesma ordem da gaveta). Uma consulta para todas as raízes —
+   * `lag` sobre as entradas dos produtos do documento (V166: agregar uma vez, nunca uma consulta por linha).
+   */
+  private async custoAnteriorDasRaizes(tenantId: string, raizes: { raiz: string; item: string }[], loja: string | null) {
+    const out = new Map<string, number | null>();
+    if (!raizes.length) return out;
+    const itens = [...new Set(raizes.map((r) => r.item))];
+    const ids = new Set(raizes.map((r) => r.raiz));
+    const r = rows(
+      await this.db.execute(sql`
+        with e as (
+          select m.item_id, coalesce(m.corrige_id, m.id) as raiz, m.custo_unitario::float8 as c,
+                 coalesce(r.created_at, m.created_at) as pos_t, coalesce(r.id, m.id) as pos_id, m.created_at, m.id
+            from movimento_estoque m
+            left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
+           where m.tenant_id = ${tenantId} and m.item_id in (${sql.join(itens.map((i) => sql`${i}::uuid`), sql`, `)})
+             ${filtroLoja('m', tenantId, loja)}
+             and m.tipo = 'entrada' and m.quantidade > 0 and m.custo_unitario > 0
+             and m.ref_tipo is distinct from 'correcao_estorno'
+             and coalesce(r.ref_tipo, m.ref_tipo) is distinct from 'venda' and coalesce(r.ref_tipo, m.ref_tipo) is distinct from 'estorno'
+             and not exists (
+               select 1 from movimento_estoque x
+                where x.tenant_id = m.tenant_id and x.ref_tipo = 'correcao_estorno' and x.ref_id = m.id and x.item_id = m.item_id)
+        )
+        select raiz::text as raiz, lag(c) over (partition by item_id order by pos_t, pos_id, created_at, id) as antes
+          from e`),
+    );
+    for (const x of r) if (ids.has(String(x.raiz))) out.set(String(x.raiz), x.antes == null ? null : Number(x.antes));
+    return out;
+  }
+
+  /** O saldo do razão de cada produto no instante em que o item da contagem foi contado (a base da contagem que bateu). */
+  private async saldoNoInstanteDaContagem(
+    tenantId: string,
+    linhas: { id: string; item_id: string; contado_em: string | null }[],
+    loja: string | null,
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!linhas.length) return out;
+    const valores = sql.join(
+      linhas.map((l) => sql`(${l.id}::uuid, ${l.item_id}::uuid, ${String(l.contado_em)}::timestamptz)`),
+      sql`, `,
+    );
+    const r = rows(
+      await this.db.execute(sql`
+        select v.ci::text as ci,
+               coalesce(sum(case m.tipo when 'entrada' then m.quantidade when 'saida' then -m.quantidade else m.quantidade end), 0)::float8 as s
+          from (values ${valores}) as v(ci, item_id, t)
+          join movimento_estoque m on m.tenant_id = ${tenantId} and m.item_id = v.item_id ${filtroLoja('m', tenantId, loja)}
+          left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
+         where coalesce(r.created_at, m.created_at) <= v.t
+         group by v.ci`),
+    );
+    for (const l of linhas) out.set(l.id, 0);
+    for (const x of r) out.set(String(x.ci), Number(x.s));
     return out;
   }
 
@@ -1137,7 +1534,10 @@ export class MovimentacoesService {
                 await tx.execute(sql`
                   select id::text as id, nome, unidade_medida as unidade from item_estoque
                    where tenant_id = ${tenantId} and id in (${sql.join(itens.map((i) => sql`${i}::uuid`), sql`, `)})`),
-              ).map((x) => [String(x.id), { nome: String(x.nome), unidade: x.unidade ?? null }] as [string, { nome: string; unidade: string | null }])
+              ).map(
+                // A unidade da lista (`normalizarUnidade`), a mesma da leitura do documento: a prévia e a gaveta falam igual (V74).
+                (x) => [String(x.id), { nome: String(x.nome), unidade: normalizarUnidade(x.unidade) ?? (x.unidade == null ? null : String(x.unidade)) }] as [string, { nome: string; unidade: string | null }],
+              )
             : [],
         );
         const listaItens: Record<string, any>[] = [];

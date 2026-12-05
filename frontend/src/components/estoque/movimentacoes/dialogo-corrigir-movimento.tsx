@@ -17,7 +17,7 @@ import {
   reais,
   tituloDaLinha,
   unidadesDaCorrecao,
-  type LinhaDoMovimento,
+  type LinhaParaCorrigir,
   type ResultadoDaCorrecao,
 } from '@/lib/movimentacoes';
 import type { Conversao } from '@/lib/conversao-unidade';
@@ -49,7 +49,7 @@ export function DialogoCorrigirMovimento({
   aoFeito,
 }: {
   produto: ProdutoDaGaveta;
-  linha: LinhaDoMovimento;
+  linha: LinhaParaCorrigir;
   verValores: boolean;
   /** `reler` = a recusa mudou o que a gaveta mostra (alguém corrigiu antes, a unidade mudou). */
   aoFechar: (reler: boolean) => void;

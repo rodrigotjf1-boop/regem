@@ -566,4 +566,147 @@ descrever('estoque: movimentações, corrigir e desfazer (Postgres real)', () =>
     ).rejects.toMatchObject({ response: { code: 'CONTAGEM_DEPOIS' } });
     expect(await saldo(tomate)).toBe(5);
   });
+
+  it('M3 · o documento (pedido): cada item com a linha da gaveta, o selo MV-12, a correção, a contagem depois e o recebimento inteiro', async () => {
+    const { t, loja, gerente } = await empresa('Documento pedido');
+    const s = svc();
+    const compras = new ComprasService(db, eventos as any, new AuditoriaService(db));
+    const forn = (await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Atacado do documento') returning id`, [t]))[0].id as string;
+    const mai = await insumo(t, 'Maionese', 12);
+    const fanta = await insumo(t, 'Fanta');
+    await q(`insert into item_conversao (tenant_id, item_id, unidade_de, fator, unidade_para) values ($1, $2, 'caixa', 6, 'un')`, [t, mai]);
+    await mov(t, loja, mai, { tipo: 'entrada', q: 10, custo: 12, min: 120 });
+    const lista = (await q(`insert into compra_lista (tenant_id, unidade_id, nome, fornecedor_id) values ($1, $2, 'Compras de sexta', $3) returning id`, [t, loja, forn]))[0]
+      .id as string;
+    const linha = async (item: string, qtd: number, c: number) =>
+      (await q(`insert into compra_item (tenant_id, lista_id, item_id, quantidade, custo_unitario) values ($1, $2, $3, $4, $5) returning id`, [t, lista, item, qtd, c]))[0]
+        .id as string;
+    const lm = await linha(mai, 24, 2);
+    const lf = await linha(fanta, 5, 3);
+    await compras.receber(t, lista, gerente, { itens: [{ compraItemId: lm, qtdRecebida: 24, validade: '2027-01-31' }, { compraItemId: lf, qtdRecebida: 5 }] } as any, loja);
+
+    const doc: any = await s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, true);
+    expect(doc.documento).toMatchObject({ tipo: 'pedido', id: lista, nome: 'Compras de sexta', situacao: 'recebido', fornecedor: 'Atacado do documento' });
+    expect(doc.desfazerTudo).toEqual({ corrigir: false, desfazer: true, soCusto: false });
+    const im = doc.itens.find((i: any) => i.id === lm);
+    const ifa = doc.itens.find((i: any) => i.id === lf);
+    expect(im.produto).toMatchObject({ id: mai, nome: 'Maionese', unidade: 'unidade', conversoes: [{ unidadeDe: 'caixa', fator: 6, unidadePara: 'unidade' }] }); // a unidade da LISTA, como a lista de produtos (`unidadeLista`)
+    expect(im).toMatchObject({ esperado: 24, recebido: 24 });
+    expect(im.linha).toMatchObject({
+      tipo: 'entrada',
+      origem: 'compra_item',
+      quantidade: 24,
+      custoUnitario: 2,
+      custoForaDaFaixa: true, // R$ 2 contra a entrada anterior de R$ 12 (MV-12)
+      documento: 'Pedido "Compras de sexta" · Atacado do documento',
+      correcao: null,
+      acoes: { corrigir: true, desfazer: true, soCusto: false },
+    });
+    expect(im.linha.linhaViva).toBe(im.linha.id);
+    expect(ifa.linha.custoForaDaFaixa).toBeUndefined(); // a 1ª entrada da Fanta não tem com o que comparar
+
+    // Sem "Ver valores em R$": nenhum valor em R$ e nenhum selo.
+    const semR$: any = await s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, false);
+    const imSem = semR$.itens.find((i: any) => i.id === lm).linha;
+    expect(imSem.custoUnitario).toBeUndefined();
+    expect(imSem.custoForaDaFaixa).toBeUndefined();
+
+    // A correção pela linha vista: 4 caixas a R$ 12 → a linha vem corrigida, sem o selo.
+    await s.corrigir(t, im.linha.id, { quantidade: 4, custoUnitario: 12, motivo: 'A nota veio em outra embalagem', linhaVista: im.linha.linhaViva, senha: 'senha-gerente', chave: chave() }, null, ator(gerente));
+    const depoisDaCorrecao: any = await s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, true);
+    const imC = depoisDaCorrecao.itens.find((i: any) => i.id === lm).linha;
+    expect(imC).toMatchObject({ quantidade: 4, custoUnitario: 12, correcao: { estado: 'corrigida', vezes: 1, antes: { quantidade: 24, custoUnitario: 2 }, liberadoPor: 'Ana gerente' } });
+    expect(imC.custoForaDaFaixa).toBeUndefined();
+    expect(imC.linhaViva).not.toBe(imC.id);
+
+    // CONTAGEM DEPOIS (MV-6): a quantidade trava (o custo da nota ainda se corrige) e o recebimento inteiro não se desfaz.
+    await mov(t, loja, fanta, { tipo: 'ajuste', q: 0, ref: 'saldo_contado', min: -1 });
+    const comContagem: any = await s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, true);
+    expect(comContagem.itens.find((i: any) => i.id === lf).linha.acoes).toMatchObject({ corrigir: true, desfazer: false, soCusto: true });
+    expect(comContagem.itens.find((i: any) => i.id === lm).linha.acoes).toMatchObject({ corrigir: true, desfazer: true });
+    expect(comContagem.desfazerTudo).toMatchObject({ desfazer: false, bloqueio: expect.stringMatching(/Houve contagem de "Fanta"/) });
+
+    // O tipo e o id conferidos; o documento de outra empresa não existe.
+    await expect(s.lancamentosDoDocumento(t, { tipo: 'venda', id: lista }, null, true)).rejects.toMatchObject({ status: 400 });
+    await expect(s.lancamentosDoDocumento(t, { tipo: 'pedido', id: 'x' }, null, true)).rejects.toMatchObject({ status: 404 });
+    const outra = await empresa('Outra empresa');
+    await expect(s.lancamentosDoDocumento(outra.t, { tipo: 'pedido', id: lista }, null, true)).rejects.toMatchObject({ status: 404 });
+
+    // Duas lojas: sem a loja do topo, 400; com a outra loja, o pedido desta não existe.
+    const loja2 = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja 2') returning id`, [t]))[0].id as string;
+    await expect(s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, true)).rejects.toMatchObject({ response: { code: 'LOJA_OBRIGATORIA' } });
+    await expect(s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, loja2, true)).rejects.toMatchObject({ status: 404 });
+    await expect(s.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, loja, true)).resolves.toMatchObject({ documento: { id: lista } });
+  });
+
+  it('M3 · o documento (contagem): o item que bateu, o ajustado, o não contado, o sem ajuste, a recontagem, a aberta e a contagem depois', async () => {
+    const { t, loja, gerente } = await empresa('Documento contagem');
+    const s = svc();
+    const cebola = await insumo(t, 'Cebola');
+    const tomate = await insumo(t, 'Tomate');
+    const alface = await insumo(t, 'Alface');
+    const batata = await insumo(t, 'Batata');
+    const limao = await insumo(t, 'Limão');
+    for (const [i, n] of [[cebola, 8], [tomate, 5], [alface, 2], [batata, 5], [limao, 4]] as [string, number][]) await mov(t, loja, i, { tipo: 'entrada', q: n, min: 90 });
+    const lista = (await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Hortifrúti') returning id`, [t, loja]))[0].id;
+    const exec = (await q(`insert into contagem_execucao (tenant_id, lista_id, status) values ($1, $2, 'concluida') returning id`, [t, lista]))[0].id as string;
+    const item = async (i: string, saldoSistema: number, contado: number | null, recontar: string | null = null) =>
+      (
+        await q(
+          `insert into contagem_item (tenant_id, execucao_id, item_id, saldo_sistema, contado, contado_em, recontar_motivo)
+           values ($1, $2, $3, $4, $5, case when $5::numeric is null then null else now() - interval '30 minutes' end, $6) returning id`,
+          [t, exec, i, saldoSistema, contado, recontar],
+        )
+      )[0].id as string;
+    const ciCebola = await item(cebola, 8, 8); // bateu
+    const ciTomate = await item(tomate, 5, 4); // ajustou −1
+    const raizTomate = await mov(t, loja, tomate, { tipo: 'ajuste', q: -1, ref: 'contagem_item', refId: ciTomate, min: 30 });
+    const ciAlface = await item(alface, 2, null); // não contado
+    const ciBatata = await item(batata, 5, 3); // registrado sem ajustar o estoque (sem lançamento, razão 5 ≠ 3)
+    const ciLimao = await item(limao, 4, 1, 'contado muito abaixo'); // pediu recontagem
+
+    const doc: any = await s.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec }, null, true);
+    expect(doc.documento).toMatchObject({ tipo: 'contagem', nome: 'Hortifrúti', situacao: 'concluida' });
+    expect(doc.desfazerTudo).toBeUndefined();
+    const de = (ci: string) => doc.itens.find((i: any) => i.id === ci);
+    expect(de(ciCebola)).toMatchObject({ esperado: 8, contado: 8 });
+    expect(de(ciCebola).linha).toMatchObject({
+      id: ciCebola,
+      semLancamento: true,
+      linhaViva: ciCebola,
+      quantidade: 0,
+      contado: 8,
+      documento: 'Contagem "Hortifrúti"',
+      acoes: { corrigir: true, desfazer: false, soCusto: false },
+    });
+    expect(de(ciTomate).linha).toMatchObject({ id: raizTomate, linhaViva: raizTomate, quantidade: -1, contado: 4, origem: 'contagem_item', acoes: { corrigir: true, desfazer: true } });
+    expect(de(ciTomate).linha.semLancamento).toBeUndefined();
+    expect(de(ciAlface).linha).toBeNull();
+    expect(de(ciBatata).linha.acoes).toMatchObject({ corrigir: false, bloqueio: expect.stringMatching(/sem ajustar o estoque/) });
+    expect(de(ciLimao).linha.acoes).toMatchObject({ corrigir: false, bloqueio: expect.stringMatching(/recontagem/) });
+
+    // A leitura promete o que o envio aceita: o item que bateu se corrige pela rota da contagem com a linha vista da leitura.
+    await s.corrigirItemDaContagem(t, ciCebola, { contado: 7, motivo: 'contei errado', linhaVista: de(ciCebola).linha.linhaViva, senha: 'senha-gerente', chave: chave() }, null, ator(gerente));
+    expect(await saldo(cebola)).toBe(7);
+    const depois: any = await s.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec }, null, true);
+    const cebolaDepois = depois.itens.find((i: any) => i.id === ciCebola).linha;
+    expect(cebolaDepois).toMatchObject({ quantidade: -1, contado: 7, acoes: { corrigir: true, desfazer: true } });
+    expect(cebolaDepois.semLancamento).toBeUndefined();
+
+    // CONTAGEM DEPOIS (MV-6): trava a cebola (agora com ajuste) e o tomate.
+    await mov(t, loja, cebola, { tipo: 'ajuste', q: 0, ref: 'saldo_contado', min: -1 });
+    await mov(t, loja, tomate, { tipo: 'ajuste', q: 0, ref: 'saldo_contado', min: -1 });
+    const travada: any = await s.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec }, null, true);
+    for (const ci of [ciCebola, ciTomate])
+      expect(travada.itens.find((i: any) => i.id === ci).linha.acoes).toMatchObject({ corrigir: false, desfazer: false, bloqueio: expect.stringMatching(/Houve contagem/) });
+
+    // A contagem ABERTA: o item que bateu se corrige na própria contagem (a recusa de `corrigirContagemQueBateu`).
+    const exec2 = (await q(`insert into contagem_execucao (tenant_id, lista_id, status) values ($1, $2, 'aberta') returning id`, [t, lista]))[0].id as string;
+    const ciAberta = (
+      await q(`insert into contagem_item (tenant_id, execucao_id, item_id, saldo_sistema, contado, contado_em) values ($1, $2, $3, 2, 2, now()) returning id`, [t, exec2, alface])
+    )[0].id as string;
+    const aberta: any = await s.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec2 }, null, true);
+    expect(aberta.documento.situacao).toBe('aberta');
+    expect(aberta.itens.find((i: any) => i.id === ciAberta).linha.acoes).toMatchObject({ corrigir: false, bloqueio: expect.stringMatching(/ainda está aberta/) });
+  });
 });

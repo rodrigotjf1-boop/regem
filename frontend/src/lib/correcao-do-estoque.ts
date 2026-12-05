@@ -16,18 +16,18 @@ import type { ResultadoDaCorrecao } from './movimentacoes';
 /** O motivo que vai na prévia antes de a pessoa escolher um (o servidor exige 3 letras; a prévia não grava nada). */
 export const MOTIVO_DA_PREVIA = 'prévia';
 
-export type EstadoDaPrevia = {
+export type EstadoDaPrevia<T = ResultadoDaCorrecao> = {
   carregando: boolean;
-  resultado: ResultadoDaCorrecao | null;
+  resultado: T | null;
   erro: string | null;
   codigo: string | null;
 };
 
-const VAZIA: EstadoDaPrevia = { carregando: false, resultado: null, erro: null, codigo: null };
+const VAZIA: EstadoDaPrevia<never> = { carregando: false, resultado: null, erro: null, codigo: null };
 
 /** A prévia do `corpo` em `url` (null = nada a calcular ainda). Pede de novo quando o corpo muda. */
-export function usePreviaDaCorrecao(url: string, corpo: Record<string, unknown> | null): EstadoDaPrevia {
-  const [estado, setEstado] = useState<EstadoDaPrevia>(VAZIA);
+export function usePreviaDaCorrecao<T = ResultadoDaCorrecao>(url: string, corpo: Record<string, unknown> | null): EstadoDaPrevia<T> {
+  const [estado, setEstado] = useState<EstadoDaPrevia<T>>(VAZIA);
   const pedido = useRef(0);
   const assinatura = corpo ? JSON.stringify(corpo) : '';
   useEffect(() => {
@@ -41,7 +41,7 @@ export function usePreviaDaCorrecao(url: string, corpo: Record<string, unknown> 
       api
         .post(url, { ...corpo, previa: true })
         .then((r: unknown) => {
-          if (n === pedido.current) setEstado({ carregando: false, resultado: r as ResultadoDaCorrecao, erro: null, codigo: null });
+          if (n === pedido.current) setEstado({ carregando: false, resultado: r as T, erro: null, codigo: null });
         })
         .catch((e: unknown) => {
           if (n !== pedido.current) return;

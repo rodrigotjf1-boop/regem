@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Eye, Plus } from 'lucide-react';
+import { Check, Eye, Pencil, Plus } from 'lucide-react';
 import { api, getCategoria, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
 import { mensagemDaConfirmacao, notaParecida } from '@/lib/recebimento-avulso';
 import { ConferirCompra } from './compra-conferir';
+import { GavetaDoDocumento } from './movimentacoes/gaveta-do-documento';
 import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, PERIODOS, PERIODO_PADRAO, Selo, Situacoes, TituloLista, Vazio,
@@ -94,6 +95,8 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   const [conferindo, setConferindo] = useState<any>(null);
   const [vendoPedido, setVendoPedido] = useState<any>(null);
   const [faltou, setFaltou] = useState<any>(null);
+  // O recebimento conferido aberto item a item, para corrigir ou desfazer (M3 das Movimentações do estoque).
+  const [corrigindo, setCorrigindo] = useState<{ tipo: 'pedido' | 'nota'; id: string } | null>(null);
   const pedido = useRef(0);
   const verFin = podeVerFinanceiro();
 
@@ -231,10 +234,12 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
               ? [
                   ...(!r.conferido && podeConferirPedido ? [{ rotulo: 'Conferir', icone: Check, aoClicar: (x: Linha) => abrirPedido(x, 'conferir'), tom: 'primaria' as const }] : []),
                   { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => abrirPedido(x, 'ver') },
+                  ...(r.conferido && podeConferirPedido ? [{ rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: 'pedido', id: x.id }) }] : []),
                 ]
               : [
                   ...(!r.conferido && podeConfirmar ? [{ rotulo: 'Confirmar', icone: Check, aoClicar: (x: Linha) => setConfirmar(x.bruto), tom: 'primaria' as const }] : []),
                   { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => setVer(x.bruto) },
+                  ...(r.conferido && podeConferirPedido ? [{ rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: 'nota', id: x.id }) }] : []),
                 ]
           }
         />
@@ -288,12 +293,17 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
               ) : null;
             })()}
             <p className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2">
-              A quantidade recebida entra no estoque, os lotes com validade são criados e a conta a pagar do fornecedor é gerada. Não dá para desfazer por aqui.
+              A quantidade recebida entra no estoque, os lotes com validade são criados e a conta a pagar do fornecedor é gerada. Para corrigir depois, use "Corrigir" na linha da nota: pede a senha de quem libera.
             </p>
           </div>
         </Dialogo>
       )}
       {ver && <VerRecebimento resumo={ver} aoFechar={() => setVer(null)} />}
+      {corrigindo && (
+        <GavetaDoDocumento tipo={corrigindo.tipo} id={corrigindo.id} verValores={verFin} podeEditar={podeConferirPedido}
+          aoFechar={() => setCorrigindo(null)}
+          aoMudou={() => { carregar(); aoMudarEstoque(); }} />
+      )}
     </section>
   );
 }

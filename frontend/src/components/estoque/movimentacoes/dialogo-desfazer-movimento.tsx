@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { toast } from '@/lib/toast';
 import { MOTIVO_DA_PREVIA, RECUSAS_QUE_RELEEM, enviarCorrecao, usePreviaDaCorrecao } from '@/lib/correcao-do-estoque';
-import { comSinal, diaBR, especieDaLinha, numero, reais, tituloDaLinha, type LinhaDoMovimento, type ResultadoDaCorrecao } from '@/lib/movimentacoes';
+import { comSinal, diaBR, especieDaLinha, numero, reais, tituloDaLinha, type LinhaParaCorrigir, type ResultadoDaCorrecao } from '@/lib/movimentacoes';
 import { CampoMotivo, MOTIVO_VAZIO, motivoDe } from './campo-motivo';
 import { CampoSenhaGestor } from './campo-senha-gestor';
 import { PreviaDaCorrecao } from './previa-da-correcao';
@@ -25,7 +25,7 @@ export function DialogoDesfazerMovimento({
   aoFeito,
 }: {
   produto: ProdutoDaGaveta;
-  linha: LinhaDoMovimento;
+  linha: LinhaParaCorrigir;
   verValores: boolean;
   aoFechar: (reler: boolean) => void;
   aoFeito: (r: ResultadoDaCorrecao) => void;

@@ -343,6 +343,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/estoque/itens', marca: 'le', frase: 'Produtos do estoque: o saldo, a unidade, o custo médio, o mínimo e a categoria de cada um' },
   { rota: 'GET /api/v1/estoque/itens/{id}/exclusao', marca: 'le', frase: 'Se um produto do estoque pode ser excluído e, se não, por quê' },
   { rota: 'GET /api/v1/estoque/movimentacoes', marca: 'le', frase: 'Movimentações de um produto do estoque: cada lançamento com o saldo e o custo médio depois, as vendas por dia e as correções', consulta: ['itemId', 'dias', 'tipo'], valores: true },
+  { rota: 'GET /api/v1/estoque/movimentacoes/documento', marca: 'le', frase: 'Os lançamentos de um pedido, de uma nota ou de uma contagem, item a item: o que entrou, as correções e o que ainda se corrige ou desfaz', consulta: ['tipo', 'id'], valores: true },
   { rota: 'GET /api/v1/estoque/movimentos', marca: 'le', frase: 'Movimentos do estoque (entradas, saídas, ajustes), de um produto ou de todos', consulta: ['itemId'] },
   { rota: 'GET /api/v1/estoque/unidades-medida', marca: 'le', frase: 'As unidades de medida que o estoque aceita' },
   { rota: 'GET /api/v1/estoque/validades', marca: 'le', frase: 'Validades do estoque: os lotes por vencimento (vencido, vence logo, em dia)' },
