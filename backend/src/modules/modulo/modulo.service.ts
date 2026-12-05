@@ -53,6 +53,11 @@ function foraDoPlano(plano: Set<string> | null, modulo: string): boolean {
   const noPlano = modulo in NO_PLANO ? NO_PLANO[modulo] : modulo;
   return noPlano !== null && !plano.has(noPlano);
 }
+// Os módulos do plano a partir de `ativacao.modulos` (lista vazia ou ausente = sem limite) — a MESMA leitura no `ativo` e no lote.
+function conjuntoDoPlano(mods: unknown): Set<string> | null {
+  if (!Array.isArray(mods) || !mods.length) return null;
+  return new Set(mods.map((m: any) => String(m)));
+}
 
 @Injectable()
 export class ModuloService {
@@ -76,9 +81,7 @@ export class ModuloService {
       where tenant_id = ${tenantId} and status = 'ativado'
       order by atualizado_em desc nulls last limit 1
     `);
-    const mods = (r?.rows ?? r)?.[0]?.modulos;
-    if (!Array.isArray(mods) || !mods.length) return null;
-    return new Set(mods.map((m: any) => String(m)));
+    return conjuntoDoPlano((r?.rows ?? r)?.[0]?.modulos);
   }
 
   // Um módulo está ativo para uma unidade se: estiver no plano contratado E
@@ -111,6 +114,44 @@ export class ModuloService {
         ),
       );
     return rede ? rede.ativo : padraoDe(modulo);
+  }
+
+  /**
+   * O `ativo` de VÁRIAS lojas numa consulta só (DES-R1-18, auditoria de Desempenho R1): o plano contratado e as linhas da rede
+   * e DESTAS lojas vêm juntos (o leitor filtra — a da loja ou a sem loja, V59) e a precedência é a mesma do `ativo`: fora do
+   * plano = desligado; senão a linha da loja; senão a da rede; senão o padrão do módulo. Devolve o estado de cada loja pedida,
+   * com a chave como veio; lista vazia = nenhuma consulta. Antes, quem precisava de várias lojas chamava o `ativo` loja por
+   * loja (2 a 3 consultas cada).
+   */
+  async ativoNasLojas(tenantId: string, unidadeIds: string[], modulo: string): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>();
+    const ids = [...new Set(unidadeIds.filter((id) => !!id))];
+    if (!ids.length) return out;
+    const lidas = await this.rows(sql`
+      select (select a.modulos from ativacao a
+               where a.tenant_id = ${tenantId} and a.status = 'ativado'
+               order by a.atualizado_em desc nulls last limit 1) as plano,
+             m.unidade_id::text as "unidadeId", m.ativo
+        from (select 1) um
+        left join modulo_ativacao m
+          on m.tenant_id = ${tenantId} and m.modulo = ${modulo}
+         and (m.unidade_id is null or m.unidade_id in (${sql.join(
+           ids.map((id) => sql`${id}::uuid`),
+           sql`, `,
+         )}))`);
+    if (foraDoPlano(conjuntoDoPlano(lidas[0]?.plano), modulo)) {
+      for (const id of ids) out.set(id, false);
+      return out;
+    }
+    let rede: boolean | undefined;
+    const daLoja = new Map<string, boolean>();
+    for (const l of lidas) {
+      if (l.ativo === null || l.ativo === undefined) continue; // a linha do `left join` quando não há escolha nenhuma
+      if (l.unidadeId === null || l.unidadeId === undefined) rede = !!l.ativo;
+      else daLoja.set(String(l.unidadeId).toLowerCase(), !!l.ativo);
+    }
+    for (const id of ids) out.set(id, daLoja.get(id.toLowerCase()) ?? rede ?? padraoDe(modulo));
+    return out;
   }
 
   // Estado completo para a tela do presidente: rede + overrides por loja.

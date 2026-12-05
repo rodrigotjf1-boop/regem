@@ -102,16 +102,23 @@ export class DiretoriaService {
       ) u
       group by unidade_id`);
 
-    const by = (arr: any[], id: string) => arr.find((r) => r.unidade_id === id);
+    // Cada agregado num Map pela loja, montado uma vez (DES-R1-23): antes cada filial era procurada nas cinco listas
+    // (`find`), 100 filiais = 25.250 comparações. Fica a PRIMEIRA linha de cada loja, como no `find`.
+    const porLoja = (arr: any[]) => {
+      const m = new Map<unknown, any>();
+      for (const r of arr) if (!m.has(r.unidade_id)) m.set(r.unidade_id, r);
+      return m;
+    };
+    const [tarefasDa, despDa, escalaDa, estoqueDa, vendasDa] = [tarefas, desp, escala, estoque, vendas].map(porLoja);
 
     const linhas = unidades.map((u: any) => {
-      const t = by(tarefas, u.id);
+      const t = tarefasDa.get(u.id);
       const total = Number(t?.total ?? 0);
       const feitas = Number(t?.feitas ?? 0);
-      const d = by(desp, u.id);
-      const e = by(escala, u.id);
-      const es = by(estoque, u.id);
-      const v = by(vendas, u.id);
+      const d = despDa.get(u.id);
+      const e = escalaDa.get(u.id);
+      const es = estoqueDa.get(u.id);
+      const v = vendasDa.get(u.id);
       return {
         id: u.id,
         nome: u.nome,
