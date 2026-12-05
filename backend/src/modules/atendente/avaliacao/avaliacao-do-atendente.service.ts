@@ -38,6 +38,7 @@ import {
   apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
   cadastrarVitrineEBeneficiosDaAvaliacao,
+  cadastrarHistoricoDeVendasDaAvaliacao,
   cardapioDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
@@ -237,6 +238,8 @@ export class AvaliacaoDoAtendenteService {
       await definirHorarioDaLoja(this.db, 'aberta');
       await cadastrarBandeirasDaAvaliacao(this.db);
       await cadastrarVitrineEBeneficiosDaAvaliacao(this.db);
+      // A10 da 26ª rodada (ERR-1459): as vendas dos últimos dias, como a loja real tem — a busca traz os mais pedidos.
+      await cadastrarHistoricoDeVendasDaAvaliacao(this.db);
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);

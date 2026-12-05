@@ -87,6 +87,9 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Avaliação do atendente — a 26ª rodada (05/12; sem migration; versão .f83; ERR-1459).** A loja de avaliação ganha o histórico de
+  vendas a cada rodada (a busca traz os mais pedidos, como a loja real). Só a avaliação na nuvem muda — nada vai à loja. **Não pede
+  `.exe`, `.zip` nem APK.**
 - **Atendente — a 25ª rodada (05/12; sem migration; instruções .f82; ERR-1456 a ERR-1458).** "Pode registrar, pode ser o número 1"
   confirma o resumo ("pode ser" sozinho continua não confirmando); o "é só me chamar" já dito não se repete; a vez do nome confirma o
   nome do WhatsApp já usado; o "só o X mesmo" fecha os itens sem a oferta do trio; na passagem à equipe, o que o cliente recusou não
