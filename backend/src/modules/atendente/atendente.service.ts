@@ -42,6 +42,7 @@ import {
   SO_LEEM,
   textoQueOSistemaMandou,
   tirarAPromessaDeAviso,
+  tirarASaudacaoRepetida,
   tirarLinkRepetido,
   tirarMenuRepetido,
   tirarODesdizer,
@@ -418,9 +419,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
     // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
     // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
-    const semDesdizer = tirarAPromessaDeAviso(
-      tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
-      semAvisoDaVez,
+    // C16 da 24ª rodada (ERR-1453): o "Oi, Nome!" de novo no meio da conversa sai (a última resposta há menos de 1 hora).
+    const semDesdizer = tirarASaudacaoRepetida(
+      tirarAPromessaDeAviso(
+        tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+        semAvisoDaVez,
+      ),
+      vezes[vezes.length - 1],
     );
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente

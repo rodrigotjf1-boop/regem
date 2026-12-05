@@ -45,6 +45,7 @@ import {
   tirarOJaRespondi,
   ehFalaDeBastidor,
   tirarAPromessaDeAviso,
+  tirarASaudacaoRepetida,
   tirarFalaDeBastidor,
   tirarOSePassarRepetido,
 } from './atendente.regras';
@@ -1130,5 +1131,48 @@ describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa"
     // "prometo" do próprio atendente e "promessa" não são a ordem.
     for (const f of ['Prometo que confiro com a equipe.', 'Essa promoção não é promessa de frete grátis.'])
       expect(tirarFalaDeBastidor(f)).toBe(f);
+  });
+});
+
+describe('a 24ª rodada (.f81): a saudação repetida (C16) e o "é só usar o link" sem o link (A9)', () => {
+  const agora = new Date('2026-12-05T05:00:00Z');
+  const ha = (min: number) => ({ resposta: 'Oi, Beatriz! O seu pedido nº 23 já saiu para entrega.', em: new Date(agora.getTime() - min * 60_000) });
+
+  it('C16: o "Oi, Nome!" de novo no meio da conversa sai; o nome fica quando vem com vírgula', () => {
+    const c16 = 'Oi, Beatriz! A loja definiu a previsão de entrega até as 02h14 para o seu pedido nº 23.';
+    expect(tirarASaudacaoRepetida(c16, ha(2), agora)).toBe('A loja definiu a previsão de entrega até as 02h14 para o seu pedido nº 23.');
+    expect(tirarASaudacaoRepetida('Olá, Ana Paula! 😊 Seu pedido está em produção.', ha(5), agora)).toBe('Seu pedido está em produção.');
+    expect(tirarASaudacaoRepetida('Oi, Beatriz, o seu pedido já saiu.', ha(5), agora)).toBe('Beatriz, o seu pedido já saiu.');
+    expect(tirarASaudacaoRepetida('Oi! já anotei a Coca.', ha(5), agora)).toBe('Já anotei a Coca.');
+    expect(tirarASaudacaoRepetida('Opa 😊\nAnotado: uma Coca lata.', ha(5), agora)).toBe('Anotado: uma Coca lata.');
+  });
+
+  it('C16: a primeira resposta, quem volta depois de 1 hora, o que não é saudação solta e o que sobra só a saudação ficam', () => {
+    const t = 'Oi, Beatriz! A previsão é até as 02h14.';
+    expect(tirarASaudacaoRepetida(t, undefined, agora)).toBe(t);
+    expect(tirarASaudacaoRepetida(t, { resposta: '', em: agora }, agora)).toBe(t);
+    expect(tirarASaudacaoRepetida(t, { resposta: 'Oi, Beatriz!' }, agora)).toBe(t); // sem a hora da última, fica
+    expect(tirarASaudacaoRepetida(t, ha(61), agora)).toBe(t);
+    // "Oi" sem pontuação nem emoji logo depois, "Oitenta", e a frase que não começa pela saudação.
+    for (const f of ['Oi tudo bem com o pedido?', 'Oitenta reais é o total.', 'O seu pedido saiu. Oi de novo!'])
+      expect(tirarASaudacaoRepetida(f, ha(5), agora)).toBe(f);
+    // Sobrando só a saudação (ou só as opções), vai como veio.
+    expect(tirarASaudacaoRepetida('Oi, Beatriz! 😊', ha(5), agora)).toBe('Oi, Beatriz! 😊');
+    expect(tirarASaudacaoRepetida('Oi!\nOPCOES: Sim | Não', ha(5), agora)).toBe('Oi!\nOPCOES: Sim | Não');
+  });
+
+  it('A9: "é só usar/abrir/acessar o link" e "é só clicar/entrar no link" anunciam o link — ele vai junto', () => {
+    const url = 'https://app.dmsregem.com/c/loja?u=abc';
+    const a9 = 'Claro! Você escolhe os lanches no cardápio e confere o resumo.\n\nQuando quiser pedir, é só usar o link. Obrigada, Aline! 😊';
+    expect(anunciaLinkDoCardapioSemEndereco(a9)).toBe(true);
+    expect(porOLinkAnunciado(a9, url)).toBe(`${a9}\n${url}`);
+    for (const f of ['É só abrir o link e escolher.', 'É só acessar o link.', 'Aí é só clicar no link.', 'É só entrar no link quando quiser.'])
+      expect(anunciaLinkDoCardapioSemEndereco(f)).toBe(true);
+    // O link que já foi ("que te mandei", "acima"), o de acompanhar e o texto que já leva o endereço não mudam.
+    expect(anunciaLinkDoCardapioSemEndereco('É só usar o link que te mandei.')).toBe(false);
+    expect(anunciaLinkDoCardapioSemEndereco('É só usar o link de acompanhamento do pedido.')).toBe(false);
+    expect(porOLinkAnunciado(`É só usar o link: ${url}`, url)).toBe(`É só usar o link: ${url}`);
+    // "o link" sem o "é só usar" não é anúncio.
+    expect(anunciaLinkDoCardapioSemEndereco('O link do cardápio é o mesmo de sempre.')).toBe(false);
   });
 });

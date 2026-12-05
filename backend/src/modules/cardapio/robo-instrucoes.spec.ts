@@ -133,6 +133,17 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f81 (05/12/2026) — a 24ª rodada: "só quero entender como funciona" ouviu "qual você prefere?" com os botões do "monta pra
+  // mim", e "vou pelo link então" ficou sem o link (A9).
+  it('.f81: quem só quer entender ouve a explicação e mais nada; quem escolhe o link recebe o link', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f81').toBe(true);
+    for (const ferramentas26 of [false, true]) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26 } as any, '2').texto;
+      expect(t).toContain('Quem só pergunta como funciona ("só quero entender") ouve a explicação em poucas frases e mais nada: sem "qual você prefere?" e sem OPCOES.');
+      expect(t).toContain('Quem escolhe o link ("vou pelo link") recebe o link nesta resposta (link_personalizado), se ele ainda não foi na conversa.');
+    }
+  });
+
   // .f80 (05/12/2026) — a 23ª rodada: "se não tiver, deixo pra depois" ouviu "o pedido fica aqui na conversa… quer que eu
   // cancele o pedido que está montado?" (B10).
   it('.f80: "deixo para depois" é desistência — cancelar e se despedir, sem "fica guardado" nem "quer que eu cancele?"', () => {
