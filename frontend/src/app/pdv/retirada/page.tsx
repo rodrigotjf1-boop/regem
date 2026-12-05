@@ -18,6 +18,7 @@ import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -130,8 +131,9 @@ export default function RetiradaPage() {
   useEffect(() => {
     setCat(getCategoria());
     reload();
-    const t = setInterval(reload, 15000);
-    return () => clearInterval(t);
+    // A releitura de 15 s (três consultas) para com a aba oculta e, na volta, lê uma vez na hora (DES-R1-16). O aviso de
+    // "Cheguei" (Shell) e o pagamento em andamento têm ciclo próprio e não passam por aqui.
+    return lerComAbaVisivel(() => void reload(), 15000);
   }, [reload]);
 
   // Quem já chegou sobe para o topo da coluna (o que esperou mais primeiro); o resto fica na ordem de sempre, e o pedido
