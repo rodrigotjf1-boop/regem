@@ -2850,12 +2850,25 @@ async function restaurarSnapshot() {
 // Telemetria (Frente A): reporta erro do daemon à nuvem, com dedup em memória
 // (5 min) e best-effort. Assim a distribuição vê erros de sync/DB do edge (ex.:
 // coluna faltando) para reparar + publicar update.
+// DES-R1-37 (auditoria de desempenho, rodada 2, 05/12/2026): a chave que passou da janela não servia para mais nada e nunca saía
+// do `Map` — uma por mensagem distinta (o id de cada linha descartada vai no texto): 2.880 chaves em 90 noites, crescendo enquanto
+// o processo vivesse. Agora o `Map` fica na ordem do último envio (a chave renovada vai para o fim) e, a cada aviso, sai do começo
+// a chave sem envio há 1 h. Os mesmos envios nos mesmos instantes: a chave fora da janela enviaria do mesmo jeito, e a folga de
+// 55 min além da janela deixa igual até com o relógio do Windows voltando (a regra de antes calava a mensagem até o relógio
+// alcançar a hora do último envio; a chave que saísse logo no fim da janela mandaria de novo).
+const JANELA_DA_TELEMETRIA_MS = 5 * 60 * 1000;
+const RETENCAO_DA_TELEMETRIA_MS = 60 * 60 * 1000;
 const _telemEnviados = new Map();
 async function reportarTelemetria(origem, tipo, mensagem) {
   try {
     const chave = origem + '|' + String(mensagem).replace(/\d+/g, '#').slice(0, 120);
     const agora = Date.now();
-    if (agora - (_telemEnviados.get(chave) ?? 0) < 5 * 60 * 1000) return;
+    for (const [k, enviadoEm] of _telemEnviados) {
+      if (agora - enviadoEm < RETENCAO_DA_TELEMETRIA_MS) break; // daqui em diante, todas mais novas
+      _telemEnviados.delete(k);
+    }
+    if (agora - (_telemEnviados.get(chave) ?? 0) < JANELA_DA_TELEMETRIA_MS) return;
+    _telemEnviados.delete(chave); // a renovada vai para o fim: a ordem do Map é a do último envio
     _telemEnviados.set(chave, agora);
     await fetchT(`${CLOUD}/edge/telemetria`, {
       method: 'POST',

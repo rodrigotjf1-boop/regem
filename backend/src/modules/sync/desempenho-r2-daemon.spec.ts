@@ -14,9 +14,11 @@ import { Client, Pool } from 'pg';
 //  • DES-R1-30: os avisos da telemetria que a aplicação do recebimento decide (reinicializar, linha descartada, linha ignorada, fila
 //    da reconciliação ilegível) saíam com a transação aberta e a conexão reservada, esperando a rede. Agora saem depois do commit,
 //    com a conexão devolvida; a transação que volta não avisa; a falha do envio não desfaz nada.
+//  • DES-R1-37: a deduplicação da telemetria guardava para sempre a chave de cada mensagem distinta. Agora a chave sai depois de
+//    1 h sem envio (a janela é de 5 min), com os mesmos envios nos mesmos instantes — até com o relógio voltando.
 // As contagens são DETERMINÍSTICAS (nada de tempo): as linhas que o plano examina (`explain analyze`); as transações abertas do
 // daemon (`pg_stat_activity`, pelo nome da aplicação) e o que já está CONFIRMADO no banco no instante em que o aviso chega à nuvem
-// falsa. A equivalência confere o resultado.
+// falsa; as chaves do `Map` da telemetria com o relógio falso. A equivalência confere o resultado.
 // Prova no código antigo: `SYNC_DAEMON_DO_TESTE=<cópia antiga do daemon na mesma pasta>` — as contagens reprovam, a equivalência
 // passa.
 const URL_PG = process.env.TEST_PG_URL;
@@ -218,7 +220,96 @@ function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra:
   });
 }
 
-describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26)', () => {
+// ── DES-R1-37: a telemetria do daemon com o relógio falso ──────────────────────────────────────────────────────────────────
+
+type Telemetria = { reportarTelemetria: (origem: string, tipo: string, mensagem: string) => Promise<void>; chaves: () => number };
+type Envio = { em: number; url: string; corpo: any };
+
+/** A telemetria do DAEMON TESTADO (`reportarTelemetria` e o `Map`), avaliada a partir do TEXTO do arquivo, com relógio e envio falsos. */
+function telemetriaDoDaemon(relogio: () => number, envios: Envio[]): Telemetria {
+  const ini = FONTE_DAEMON.indexOf('// Telemetria (Frente A)');
+  const funcao = FONTE_DAEMON.indexOf('async function reportarTelemetria(', ini);
+  const fim = FONTE_DAEMON.indexOf('\n}\n', funcao);
+  if (ini < 0 || funcao < 0 || fim < 0) throw new Error('sync-daemon.mjs mudou: a telemetria (reportarTelemetria) não foi encontrada');
+  const trecho = FONTE_DAEMON.slice(ini, fim + 3);
+  const fetchT = async (url: string, opts: any) => {
+    envios.push({ em: relogio(), url, corpo: JSON.parse(opts.body) });
+    return { ok: true, status: 201 };
+  };
+  return new Function('fetchT', 'CLOUD', 'TOKEN', 'process', 'Date', `${trecho}\nreturn { reportarTelemetria, chaves: () => _telemEnviados.size };`)(
+    fetchT,
+    'http://nuvem.falsa/api/v1',
+    'token-do-teste',
+    { env: {} },
+    { now: relogio },
+  );
+}
+
+/** A de ANTES (main 96b14899), copiada literalmente — o controle da equivalência. */
+function telemetriaDeAntes(relogio: () => number, envios: Envio[]): Telemetria {
+  const CLOUD = 'http://nuvem.falsa/api/v1';
+  const TOKEN = 'token-do-teste';
+  const process = { env: {} as Record<string, string | undefined> };
+  const Date = { now: relogio };
+  const fetchT = async (url: string, opts: any) => {
+    envios.push({ em: relogio(), url, corpo: JSON.parse(opts.body) });
+    return { ok: true, status: 201 };
+  };
+  const _telemEnviados = new Map<string, number>();
+  async function reportarTelemetria(origem: string, tipo: string, mensagem: string) {
+    try {
+      const chave = origem + '|' + String(mensagem).replace(/\d+/g, '#').slice(0, 120);
+      const agora = Date.now();
+      if (agora - (_telemEnviados.get(chave) ?? 0) < 5 * 60 * 1000) return;
+      _telemEnviados.set(chave, agora);
+      await fetchT(`${CLOUD}/edge/telemetria`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
+        body: JSON.stringify({ origem, tipo, nivel: 'error', mensagem: String(mensagem).slice(0, 2000), versao: process.env.APP_VERSION ?? null }),
+      });
+    } catch {
+      /* best-effort */
+    }
+  }
+  return { reportarTelemetria, chaves: () => _telemEnviados.size };
+}
+
+const MIN = 60_000;
+const HORA = 60 * MIN;
+const T0 = Date.UTC(2026, 8, 7, 22, 0, 0); // 19h em São Paulo
+// Um uuid por número com as letras variando no começo: a chave da deduplicação troca os DÍGITOS por '#', então ids só com dígitos
+// diferentes cairiam na mesma chave — estes não.
+const letras = (n: number, tam: number) => {
+  let s = '';
+  for (let k = 0; k < tam; k++) {
+    s = 'abcdef'[n % 6] + s;
+    n = Math.floor(n / 6);
+  }
+  return s;
+};
+const uuidDe = (i: number) => `${letras(i, 8)}-dead-4bee-8fac-${letras(i * 7 + 3, 12)}`;
+
+/** O cenário do auditor: 90 noites de 8 h, um descarte com id distinto a cada 15 min, repetido depois de 1 e de 5 min. */
+async function noventaNoites(t: Telemetria, relogio: { agora: number }): Promise<{ chamadas: number; maior: number }> {
+  let i = 0;
+  let chamadas = 0;
+  let maior = 0;
+  for (let noite = 0; noite < 90; noite++) {
+    for (let k = 0; k < 32; k++) {
+      const base = T0 + noite * 24 * HORA + k * 15 * MIN;
+      const msg = `1 linha(s) sem o pai em 20 ciclos (guardadas em sync_fila 'descartado'): lancamento_caixa:${uuidDe(i++)}`;
+      for (const depois of [0, 1, 5]) {
+        relogio.agora = base + depois * MIN;
+        await t.reportarTelemetria('sync', 'pull_linha_descartada', msg);
+        chamadas++;
+        maior = Math.max(maior, t.chaves());
+      }
+    }
+  }
+  return { chamadas, maior };
+}
+
+describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26 e DES-R1-37)', () => {
   it('DES-R1-26 (varredura): a descarga acha a linha presa pela chave — `linhasPorId` com o tipo do id, nunca o id em texto', () => {
     const corpo = corpoDaFuncao(FONTE_DAEMON, 'async function reprocessarFilaPresa(');
     // antes: `select * from ${q(tabela)} where ${q('id')}::text = $1` — a tabela inteira por linha presa (booleanos: falhando, não
@@ -229,6 +320,86 @@ describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26)', (
     // `::text = any($1::text[])` — a da descarga, `::text = $1`, escapou dela). A paginação por id em texto (`> $1`, `collate "C"`)
     // é outra coisa e fica.
     expect(/(\$\{q\('id'\)\}|"id")::text = /.test(FONTE_DAEMON)).toBe(false);
+  });
+
+  it('DES-R1-37 (contagem): 90 noites de descartes com id distinto — 4 chaves retidas no fim (a última hora), não 2.880', async () => {
+    const relogio = { agora: T0 };
+    const envios: Envio[] = [];
+    const t = telemetriaDoDaemon(() => relogio.agora, envios);
+    const r = await noventaNoites(t, relogio);
+    expect(r.chamadas).toBe(8640);
+    expect(envios).toHaveLength(5760);
+    // antes: 2.880 no fim e no pico — a chave de cada descarte ficava para sempre. Agora a chave sai depois de 1 h sem envio:
+    // ficam as da última hora (os descartes das 7h00, 7h15, 7h30 e 7h45), no pico a do descarte em curso mais essas quatro.
+    expect(t.chaves()).toBe(4);
+    expect(r.maior).toBe(5);
+  });
+
+  it('DES-R1-37 (equivalência): os mesmos 5.760 avisos, com o mesmo conteúdo e nos mesmos instantes que a função de antes', async () => {
+    const relogioA = { agora: T0 };
+    const relogioN = { agora: T0 };
+    const enviosA: Envio[] = [];
+    const enviosN: Envio[] = [];
+    const antes = telemetriaDeAntes(() => relogioA.agora, enviosA);
+    const novo = telemetriaDoDaemon(() => relogioN.agora, enviosN);
+    expect((await noventaNoites(antes, relogioA)).maior).toBe(2880); // o controle (reproduz o achado)
+    await noventaNoites(novo, relogioN);
+    expect(antes.chaves()).toBe(2880);
+    expect(enviosN).toHaveLength(5760);
+    expect(enviosN).toEqual(enviosA);
+  });
+
+  // O relógio do Windows que volta (o acerto da hora) até 50 min atrás do mais adiantado já visto: a chave só sai depois de 1 h sem
+  // envio (55 min além da janela), então nem a volta do relógio muda o que sai — a regra de antes calava a mensagem até o relógio
+  // alcançar o último envio, e a de agora também.
+  it('DES-R1-37 (equivalência): roteiro embaralhado — mensagens repetidas, números que mudam, texto longo, relógio que volta e que salta', async () => {
+    let semente = 20261205;
+    const sorteio = (n: number) => {
+      semente = (Math.imul(semente, 1664525) + 1013904223) >>> 0;
+      return semente % n;
+    };
+    const mensagens = [
+      'pull HTTP 502: bad gateway',
+      'falhou #N vezes seguidas: ECONNRESET',
+      'snapshot HTTP 404: sem arquivo',
+      '#N linha(s): categoria_produto: 23502 valor nulo na coluna "nome"',
+      `descartada ${uuidDe(1)}`,
+      `descartada ${uuidDe(2)}`,
+      `descartada ${uuidDe(3)}`,
+      `${'x'.repeat(130)} #N — só o começo conta na chave`,
+    ];
+    const relogioA = { agora: T0 };
+    const relogioN = { agora: T0 };
+    const enviosA: Envio[] = [];
+    const enviosN: Envio[] = [];
+    const antes = telemetriaDeAntes(() => relogioA.agora, enviosA);
+    const novo = telemetriaDoDaemon(() => relogioN.agora, enviosN);
+    let agora = T0;
+    let maisAdiantado = T0;
+    let voltas = 0;
+    let maiorAntes = 0;
+    let maiorNovo = 0;
+    for (let i = 0; i < 6000; i++) {
+      const r = sorteio(100);
+      if (r < 4) {
+        agora = Math.max(agora - sorteio(50 * MIN), maisAdiantado - 50 * MIN); // o relógio volta (até 50 min do mais adiantado)
+        voltas++;
+      } else if (r < 6) agora += 2 * HORA + sorteio(HORA); // um salto (a noite seguinte)
+      else agora += sorteio(400) * 1000; // 0 a 400 s
+      maisAdiantado = Math.max(maisAdiantado, agora);
+      const msg = mensagens[sorteio(mensagens.length)].replace('#N', String(sorteio(1000)));
+      const origem = sorteio(4) === 0 ? 'update' : 'sync';
+      relogioA.agora = agora;
+      await antes.reportarTelemetria(origem, 'teste', msg);
+      relogioN.agora = agora;
+      await novo.reportarTelemetria(origem, 'teste', msg);
+      maiorAntes = Math.max(maiorAntes, antes.chaves());
+      maiorNovo = Math.max(maiorNovo, novo.chaves());
+    }
+    expect(enviosA.length).toBeGreaterThan(500); // o roteiro exercita os dois lados da janela
+    expect(voltas).toBeGreaterThan(100);
+    expect(enviosN).toEqual(enviosA);
+    expect(maiorNovo).toBeLessThanOrEqual(maiorAntes);
   });
 });
 
