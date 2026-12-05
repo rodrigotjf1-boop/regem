@@ -70,7 +70,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
   const vendas = new VendasService(db, auditoria, eventos, producao, fiscal, {} as any);
   const produtos = new (ProdutoService as any)(db, auditoria, { flashProdutos: async () => undefined }, fichas) as ProdutoService;
-  // A entrada do pedido de sempre, reduzida ao que o teste lê: grava a linha e o aceite muda a situação.
+  // A entrada do pedido de sempre, reduzida ao que o teste lê: grava a linha e o aceite muda a situação. As opções de cada
+  // aceite ficam anotadas (um aviso só no aceite, 05/12/2026: o pedido do robô vai com `avisoNoResumo`).
+  const opcoesDosAceites: any[] = [];
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any, x: any) =>
       (
@@ -91,7 +93,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
             String(x.documentoCliente ?? '').replace(/\D/g, '') || null],
         )
       ).map((r: any) => ({ ...r, id: r.id, displayId: r.display_id, status: r.status, unidadeId: r.unidade_id }))[0],
-    aceitar: async (_t: string, _u: any, id: string) => q(`update pedido_externo set status = 'confirmado' where id = $1`, [id]),
+    aceitar: async (_t: string, _u: any, id: string, opcoes?: any) => {
+      opcoesDosAceites.push(opcoes ?? null);
+      return q(`update pedido_externo set status = 'confirmado' where id = $1`, [id]);
+    },
     // O aceite automático do Delivery depois do limite da janela do agendado (este falso, como o `ingest` acima, não aceita
     // na entrada: o aceite que o teste lê é o do cardápio).
     aceitarSeAutomatico: async (_t: string, _u: any, row: any) => row,
@@ -329,6 +334,17 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(enviados[2].para).toBe(CELULAR);
     for (const pedaco of [`*Pedido nº ${ped.display_id} registrado!*`, '*1x X-Bacon* — R$ 29,90', '   + Bacon extra', '   + Guaraná', '💰 *Total: R$ 69,80*', 'Dinheiro (pago na entrega)', '*troco de R$ 30,20*', '📝 *Observação do pedido*', 'aceito e já está em produção'])
       expect(enviados[2].texto).toContain(pedaco);
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o aceite na hora vai com `avisoNoResumo` (o Delivery não manda o "em
+    // produção" nem o código à parte), o resumo leva o código de entrega e a linha do tempo do pedido registra o aviso.
+    expect(opcoesDosAceites.at(-1)).toEqual({ avisoNoResumo: true });
+    expect(ped.codigo_entrega).toMatch(/^\d{4}$/); // nasce com o pedido (mig 209/212)
+    expect(enviados[2].texto.split('\n').at(-1)).toBe(`🔑 Código de entrega: *${ped.codigo_entrega}*. Informe ao entregador quando ele chegar.`);
+    let registro: any[] = [];
+    for (let i = 0; i < 20 && !registro.length; i++) {
+      registro = await q(`select destino, acao, resultado, motivo from pedido_envio where pedido_id = $1`, [ped.id]);
+      if (!registro.length) await new Promise((ok) => setTimeout(ok, 50));
+    }
+    expect(registro).toEqual([{ destino: 'cliente_whatsapp', acao: 'confirmado', resultado: 'enviado', motivo: 'no resumo do pedido, pelo atendente' }]);
     // O cliente ficou no cadastro com o número com o nono dígito, e o endereço novo foi guardado.
     const clientes = await q(`select id, nome, telefone from cliente where tenant_id = $1`, [l.t]);
     expect(clientes).toEqual([expect.objectContaining({ nome: 'Ana Maria', telefone: '21987654321' })]);

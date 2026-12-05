@@ -711,6 +711,17 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   teste do dono no WhatsApp real):** ele perguntou por áudio se a entrega ia até 00h30; o texto das três respostas dizia "00:30", mas
   a voz disse "meia-noite" (o motor de voz lia a hora crua do jeito dele). A hora vai à voz por extenso, pelo código
   (`common/hora-falada.ts`): "até a meia-noite e meia", "às sete da noite", "ao meio-dia" — na voz do atendente e na do Mister.
+- **Decisões do dono (05/12/2026, depois da 28ª rodada — 9,40, só estilo; ciclo encerrado):** (1) o recibo "✅ Pedido registrado",
+  que repete a conferência, **fica como está**; (2) **"tanto em aceite automático e manual só deve sair um aviso"** (ERR-1463,
+  LIC-809). Era assim na loja da API oficial: no aceite manual, duas mensagens com ~1 s entre elas ("em produção" e "🔑 Guarde o
+  código…"); no pedido do atendente aceito na hora, três (o código, o "em produção" e o resumo). Agora:
+  - na API oficial o código de entrega vai DENTRO do "em produção" e do "agendado", e nada sai à parte. A loja do n8n (Evolution)
+    segue com o fluxo de fora; nos últimos 30 dias, nenhuma loja da Evolution mandou esses avisos;
+  - o pedido que o atendente registra e a loja aceita na hora: o resumo do registro é o aviso e leva o código no fim
+    (`codigoDoResumo`). O aceite só grava a notificação do cardápio online (`avisoNoResumo` → `soNoCardapio`), e a linha do tempo
+    do pedido registra "pedido em produção — no resumo do pedido, pelo atendente";
+  - não aceito na hora (a loja aceita depois, ou o Pix ainda vai cair): o resumo diz "Recebemos seu pedido!", sem o código, e o
+    aceite manda UMA mensagem (o "em produção" com o código).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -445,6 +445,13 @@ descrever('registro dos envios do pedido (Postgres real)', () => {
         acao: 'codigo_entrega',
         motivo: 'o robô de WhatsApp não está configurado para esta loja',
       });
+
+      // A nuvem da API oficial põe o código DENTRO do aviso de pedido aceito (um aviso só no aceite, 05/12/2026): a loja não
+      // registra nada dele — o registro é o do aviso de status.
+      resposta = { ok: true, junto: 'aviso_de_status' };
+      await svc.avisarCodigoDeEntrega(t, row);
+      await new Promise((ok) => setTimeout(ok, 200)); // o registro é `void` — daria tempo de aparecer
+      expect(await q(`select count(*)::int as n from pedido_envio where pedido_id = $1`, [row.id])).toEqual([{ n: 2 }]);
     });
 
     it('nuvem: atende o pedido da loja com o código DELA; sem robô diz por quê; o mesmo código não vai duas vezes', async () => {

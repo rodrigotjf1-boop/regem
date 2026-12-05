@@ -49,6 +49,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
+import { gravarEnvio } from '../delivery/pedido-envio';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -4574,7 +4575,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...(en.agendamento ? { agendamento: String(en.agendamento), modoAgendamento: 'agendado' } : {}),
         itens: itensDoPedido(c.itens as Linha[]),
         // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" — mig 357).
-      }, { telefoneVerificado: true }).catch((e: any) => {
+        // `avisoNoResumo`: o aceite na hora não manda o "em produção" nem o código à parte — o resumo abaixo é o aviso (um
+        // aviso só no aceite, regra do dono de 05/12/2026).
+      }, { telefoneVerificado: true, avisoNoResumo: true }).catch((e: any) => {
         // Recusa do pedido (loja fechou, item esgotou no meio): o carrinho fica aberto e o robô explica.
         if (e instanceof BadRequestException) {
           falha.msg = e.message;
@@ -4628,6 +4631,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (paraCentavos(Number(ped?.total ?? 0)) !== paraCentavos(calc.total))
       this.logger.warn(`pedido do robô ${ped?.id}: total gravado ${ped?.total} diferente do resumo ${calc.total}`);
     const enviado = await this.enviarResumo(ctx, resumo.texto);
+    // O aceite que este resumo avisou (um aviso só no aceite, 05/12/2026) fica na linha do tempo do pedido, como o aviso que o
+    // Delivery mandaria. Sem o envio direto, o atendente manda o texto na resposta dele.
+    if (resumo.aviso && ped?.id)
+      void gravarEnvio(this.db, {
+        tenantId: ctx.cfg.tenantId,
+        pedidoId: String(ped.id),
+        destino: 'cliente_whatsapp',
+        acao: resumo.aviso,
+        resultado: enviado ? 'enviado' : 'nao_enviado',
+        motivo: enviado ? 'no resumo do pedido, pelo atendente' : 'o resumo não saiu pelo envio direto: o atendente manda o texto na resposta',
+      });
     const pix = (c.pagamento as PagamentoDoCarrinho)?.forma === 'pix' ? await this.mandarPixDoPedido(ctx, ped) : null;
     await this.avisarCpfSemNotaPeloRegem(ctx, ped, (c.pagamento as PagamentoDoCarrinho)?.cpf ?? null, cli);
     return {

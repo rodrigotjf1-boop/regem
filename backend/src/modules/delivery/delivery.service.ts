@@ -215,6 +215,14 @@ export function proximaEtapa(etapa: string, tipo: string | null | undefined): st
 /** O aviso do código de entrega ao cliente (não é aviso de status). */
 const EVENTO_CODIGO = 'codigo_entrega';
 
+/**
+ * Opções do aceite. `avisoNoResumo`: o pedido que o ATENDENTE registrou (`robo-pedido.service`) e que a loja aceita na
+ * hora já foi avisado ao cliente pelo resumo do registro, com a situação e o código de entrega — UM AVISO SÓ NO ACEITE
+ * (regra do dono, 05/12/2026): o aceite não manda o "em produção" nem o código pelo WhatsApp; fica só a notificação do
+ * cardápio online.
+ */
+export type OpcoesDoAceite = { avisoNoResumo?: boolean };
+
 @Injectable()
 export class DeliveryService {
   private readonly logger = new Logger('Delivery');
@@ -1184,13 +1192,13 @@ export class DeliveryService {
    * pagar (aoConfirmarPagamento). Público para quem grava com `naoAutoAceitar` e só depois decide: o pedido agendado do
    * cardápio (mig 455) confere o limite da janela ANTES do aceite — com o aceite dentro do `ingest`, o pedido que estourou
    * a janela já estava `confirmado`, o "desfazer" (só `status = 'novo'`) não o achava e o cliente recebia "encheu" com o
-   * pedido indo à cozinha (achado do vigia de código, 19/11/2026).
+   * pedido indo à cozinha (achado do vigia de código, 19/11/2026). `opcoes` vai ao `aceitar` (o pedido do atendente).
    */
-  async aceitarSeAutomatico(tenantId: string, unidadeId: string | null, row: any): Promise<any> {
+  async aceitarSeAutomatico(tenantId: string, unidadeId: string | null, row: any, opcoes: OpcoesDoAceite = {}): Promise<any> {
     const cfg = await this.configRaw(tenantId, unidadeId);
     if (!cfg?.autoAceitar || DeliveryService.aguardandoPagamentoOnline(row) || (await this.deferirParaEdge(tenantId, unidadeId))) return row;
     try {
-      return await this.aceitar(tenantId, null, row.id);
+      return await this.aceitar(tenantId, null, row.id, opcoes);
     } catch {
       // Aceite automático falhou (ex.: produto sem cadastro): mantém 'novo',
       // mas sinaliza para aparecer em destaque na coluna Chegada. Só o pedido AINDA 'novo' (INT-R4-01): o que o canal
@@ -1755,7 +1763,7 @@ export class DeliveryService {
   }
 
   // Aceita: mapeia itens → produtos (por código/SKU) e cria a venda externa.
-  async aceitar(tenantId: string, atorId: string | null, id: string) {
+  async aceitar(tenantId: string, atorId: string | null, id: string, opcoes: OpcoesDoAceite = {}) {
     const ped = await this.carregar(tenantId, id);
     if (ped.status !== 'novo')
       throw new BadRequestException('Pedido já foi aceito.');
@@ -1890,9 +1898,12 @@ export class DeliveryService {
     }
     if (!row || row.comandaId !== venda.comandaId)
       throw new ConflictException('O pedido mudou enquanto era aceito. A tela vai atualizar.');
-    void this.dispararWebhook(tenantId, row);
-    // Código de entrega própria: avisa o cliente por WhatsApp que ele precisará informar o código ao entregador.
-    void this.avisarCodigoDeEntrega(tenantId, row);
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): na API oficial o código de entrega vai DENTRO do aviso de pedido
+    // aceito (`textoNotificacao`) — antes eram duas mensagens, com 1 s entre elas. O pedido que o ATENDENTE registrou e a loja
+    // aceitou na hora já foi avisado pelo resumo dele (com o código): aqui só fica a notificação do cardápio online.
+    void this.dispararWebhook(tenantId, row, 'status', { soNoCardapio: opcoes.avisoNoResumo === true });
+    // Código de entrega própria (a loja do n8n recebe à parte; a da API oficial, dentro do aviso acima).
+    if (opcoes.avisoNoResumo !== true) void this.avisarCodigoDeEntrega(tenantId, row);
     void this.statusBackCw(tenantId, row, 'confirm');
     void this.statusBackIfood(tenantId, row, 'confirm');
     void this.statusBackFood99(tenantId, row, 'confirm');
@@ -4624,7 +4635,7 @@ export class DeliveryService {
     await this.dispararWebhook(tenantId, ped);
   }
 
-  private async dispararWebhook(tenantId: string, ped: any, evento = 'status') {
+  private async dispararWebhook(tenantId: string, ped: any, evento = 'status', opcoes: { soNoCardapio?: boolean } = {}) {
     try {
       // O AVISO DE STATUS ao cliente (WhatsApp pelo bot Regem) é SÓ para o Cardápio Regem.
       // Marketplace/integrado (Anota Aí, iFood, Cardápio Web…) notificam o próprio cliente —
@@ -4632,10 +4643,13 @@ export class DeliveryService {
       // O status-back para o canal (statusBackAnotaAi/CW/Food99) é chamado à parte e segue.
       if (DeliveryService.grupoCanal(ped.canal) !== 'regem') return;
       if (ehServidorLocal()) {
+        // `soNoCardapio` (o pedido do atendente, já avisado pelo resumo): a notificação do cardápio online é só da nuvem — a
+        // loja não pede nada a ela (pedir mandaria o WhatsApp que o resumo já fez).
+        if (opcoes.soNoCardapio) return;
         await this.encaminharAvisoParaNuvem(tenantId, ped, evento);
         return;
       }
-      await this.enviarAvisoStatus(tenantId, ped, evento);
+      await this.enviarAvisoStatus(tenantId, ped, evento, opcoes);
     } catch (e: any) {
       this.logger.warn(`[aviso-status] pedido ${ped?.id ?? '?'} evento=${evento}: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
     }
@@ -4694,6 +4708,8 @@ export class DeliveryService {
           if (res.ok) {
             // A nuvem diz quando o aviso NÃO saiu de lá (ex.: a loja não tem robô de WhatsApp) — fica o motivo.
             const j: any = await res.json().catch(() => null);
+            // O código de entrega foi DENTRO do aviso de pedido aceito (um aviso só, 05/12/2026): o registro é o daquele aviso.
+            if (j?.junto) return;
             if (j?.resultado === 'nao_enviado') {
               this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'nao_enviado', j?.motivo ? String(j.motivo).slice(0, 200) : null, res.status);
               return;
@@ -4772,48 +4788,24 @@ export class DeliveryService {
     return codigo;
   }
 
-  /** O texto do código de entrega: o MESMO número do pedido que o cliente vê no acompanhamento e no resumo do robô. */
-  static textoDoCodigo(row: any): string {
-    const numero = row?.displayId ?? row?.numero ?? '';
-    return `🔑 Guarde o código de entrega do seu pedido nº ${numero}: *${row?.codigoEntrega}*\nInforme este código ao entregador quando ele chegar.`;
-  }
-
   /**
-   * O código de entrega ao cliente (na NUVEM). Loja na API OFICIAL: o próprio Regem manda, pelo número oficial, dentro
-   * da janela de 24 h (decisão do dono, 31/10/2026) — pelo n8n ele saía pela Evolution, o eco voltava pela coexistência e
-   * PAUSAVA o robô logo depois do pedido (ERR-332). Fora da janela não sai por WhatsApp: o cliente vê o código no
-   * acompanhamento do pedido (como os avisos de status de quem não conversou). Outras lojas: o n8n, como sempre.
+   * O código de entrega ao cliente (na NUVEM). Loja na API OFICIAL: o código vai DENTRO do aviso de pedido aceito (o "em
+   * produção" ou o "agendado", `textoNotificacao`) — UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026; antes saía aqui uma
+   * segunda mensagem, 1 s depois do aviso). `junto: true` = nada sai à parte e nada se registra: o registro é o do aviso de
+   * status. Fora da janela de 24 h o aviso vai pelo modelo da Meta, que não aceita código (o cliente vê no acompanhamento),
+   * como já era. Outras lojas: o n8n, como sempre (o fluxo de fora monta as mensagens dele).
    */
-  private async enviarCodigoDeEntrega(tenantId: string, row: any, aviso: Record<string, unknown>): Promise<{ saiu: boolean; motivo?: string }> {
+  private async enviarCodigoDeEntrega(
+    tenantId: string,
+    _row: any,
+    aviso: Record<string, unknown>,
+  ): Promise<{ saiu: boolean; motivo?: string; junto?: boolean }> {
     const [cfg] = await this.db
-      .select({ provedor: cardapioConfig.provedor, waCloudPhoneId: cardapioConfig.waCloudPhoneId })
+      .select({ provedor: cardapioConfig.provedor })
       .from(cardapioConfig)
       .where(eq(cardapioConfig.tenantId, tenantId));
     if ((cfg?.provedor ?? 'evolution') !== 'cloud' || !this.whatsappOficial) return this.notificarN8n(tenantId, aviso);
-    const nao = (motivo: string, resultado: 'nao_enviado' | 'falhou' = 'nao_enviado') => {
-      this.registrarAviso(tenantId, row.id, 'cliente_whatsapp', EVENTO_CODIGO, resultado, motivo);
-      return { saiu: false, motivo };
-    };
-    const formas = formasDaChaveTelefone(chaveTelefone(row.clienteTelefone));
-    if (!formas.length) return nao('o pedido não tem o telefone do cliente');
-    // A janela de 24 h: a última mensagem DO CLIENTE na conversa (o telefone do pedido vem sem o 55; o da conversa, com).
-    const [ultima] = await this.db
-      .select({ telefone: whatsappMensagem.telefone, criadoEm: whatsappMensagem.criadoEm })
-      .from(whatsappMensagem)
-      .where(and(eq(whatsappMensagem.tenantId, tenantId), inArray(whatsappMensagem.telefone, formas), eq(whatsappMensagem.direcao, 'entrada')))
-      .orderBy(desc(whatsappMensagem.criadoEm))
-      .limit(1);
-    if (!ultima?.criadoEm || Date.now() - new Date(ultima.criadoEm as any).getTime() >= 24 * 60 * 60 * 1000)
-      return nao('fora da janela de 24 h do WhatsApp oficial: o cliente vê o código no acompanhamento do pedido');
-    try {
-      // Para o número em que o cliente conversa (como a Meta mandou), não para o do cadastro.
-      await this.whatsappOficial.enviarTexto(tenantId, String(ultima.telefone), DeliveryService.textoDoCodigo(row));
-      this.registrarAviso(tenantId, row.id, 'cliente_whatsapp', EVENTO_CODIGO, 'enviado');
-      return { saiu: true };
-    } catch (e: any) {
-      this.logger.warn(`[aviso-codigo] pedido ${row?.id ?? '?'}: o WhatsApp oficial recusou — ${e?.message ?? e}`);
-      return nao(`o WhatsApp oficial recusou: ${String(e?.message ?? e).slice(0, 160)}`, 'falhou');
-    }
+    return { saiu: false, junto: true };
   }
 
   // NUVEM ← SERVIDOR LOCAL: a loja pede o aviso de um pedido dela. Só pedido que a nuvem CONHECE
@@ -4854,6 +4846,8 @@ export class DeliveryService {
       const aviso = DeliveryService.avisoDoCodigo(ped);
       if (!aviso) return { ok: true, ignorado: 'sem_codigo' };
       const r = await this.enviarCodigoDeEntrega(tenantId, ped, aviso);
+      // Na API oficial o código vai dentro do aviso de pedido aceito (um aviso só, 05/12/2026): a loja não registra nada dele.
+      if (r.junto) return { ok: true, junto: 'aviso_de_status' };
       // Não saiu (loja sem robô de WhatsApp, endereço bloqueado): a loja registra o MOTIVO, não "enviado".
       return r.saiu ? { ok: true } : { ok: true, resultado: 'nao_enviado', motivo: r.motivo ?? null };
     }
@@ -4861,8 +4855,9 @@ export class DeliveryService {
     return { ok: true };
   }
 
-  // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio).
-  private async enviarAvisoStatus(tenantId: string, ped: any, evento = 'status') {
+  // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio). `soNoCardapio`: só a notificação do cardápio
+  // online — o cliente já foi avisado por outra mensagem (o resumo do atendente: um aviso só no aceite, 05/12/2026).
+  private async enviarAvisoStatus(tenantId: string, ped: any, evento = 'status', opcoes: { soNoCardapio?: boolean } = {}) {
     // Cancelamento vira evento dedicado 'cancelado' e leva o MOTIVO — o cliente
     // precisa saber por que o pedido foi cancelado (o fluxo n8n trata esse ramo).
     const cancelado = ped.status === 'cancelado';
@@ -4880,6 +4875,11 @@ export class DeliveryService {
       }
     }
     const eventoStatus = DeliveryService.eventoDeStatus(ped.status, ped.tipo, eventoFinal);
+    // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.
+    if (opcoes.soNoCardapio) {
+      if (eventoStatus) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
+      return;
+    }
     // O "saiu para entrega" diz quando chega (Onda 0, 01/11/2026): a mesma conta do rastreio, na hora do aviso.
     if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
     // "Cheguei" (mig 354): com o ajuste ligado, o aviso de pronto da retirada ensina o cliente a avisar que chegou.
@@ -5472,8 +5472,11 @@ export class DeliveryService {
     const lembrete99 = String(ped.canal ?? '') === '99food' ? '\n🔑 Na entrega, informe ao entregador o código que aparece no app da 99.' : '';
     // Pela via por QR o link vai escrito no fim (não há botão).
     const abaixo = ped.semBotao ? 'pelo link abaixo' : 'pelo botão abaixo';
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o código de entrega vai no próprio aviso de pedido aceito ("em
+    // produção" ou "agendado") — antes ia numa segunda mensagem, 1 s depois (`enviarCodigoDeEntrega`).
+    const guardeOCodigo = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador quando ele chegar.` : '';
     switch (evento) {
-      case 'confirmado': return { titulo: 'Pedido em produção', texto: `Recebemos seu pedido${ref} e ele já está em produção. 👨‍🍳` };
+      case 'confirmado': return { titulo: 'Pedido em produção', texto: `Recebemos seu pedido${ref} e ele já está em produção. 👨‍🍳${guardeOCodigo}` };
       // O pedido agendado (mig 455): a confirmação no aceite — o horário, o começo do preparo e como mudar.
       case 'agendado': {
         const quando = ped.agendamento ? quandoDoAgendado(new Date(ped.agendamento)) : null;
@@ -5482,7 +5485,8 @@ export class DeliveryService {
           titulo: 'Pedido agendado 🗓️',
           texto:
             `Seu pedido${ref} está agendado${quando ? ` para ${quando.texto} (chega entre ${quando.hora} e ${quando.ate})` : ''}.` +
-            `${comeca ? ` A cozinha começa às ${comeca} e avisamos quando entrar em preparo.` : ''} Para mudar o horário ou cancelar, fale com a gente por aqui.`,
+            `${comeca ? ` A cozinha começa às ${comeca} e avisamos quando entrar em preparo.` : ''} Para mudar o horário ou cancelar, fale com a gente por aqui.` +
+            guardeOCodigo,
         };
       }
       // O horário do pedido agendado mudou (mig 455, G6).
