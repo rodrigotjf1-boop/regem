@@ -289,4 +289,66 @@ describe('scripts do edge — auditoria R1 do prompt único, frente D', () => {
     });
   });
 
+  // ---- EDGE-R1-75 ----
+  describe('EDGE-R1-75: no modo manual, a ativação vai à NUVEM configurada e só vale com a confirmação dela', () => {
+    noPs51('ativa pela nuvem (-CloudApi), confere a resposta e diz a recusa da nuvem; sem a ativação e a licença na resposta, para', async () => {
+      const recebidos: { metodo: string; caminho: string; corpo: any }[] = [];
+      const srv = http.createServer((req, res) => {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        req.on('end', () => {
+          const corpo = b ? JSON.parse(b) : null;
+          recebidos.push({ metodo: req.method!, caminho: req.url!, corpo });
+          const responder = (status: number, json: any) => {
+            res.writeHead(status, { 'content-type': 'application/json' });
+            res.end(JSON.stringify(json));
+          };
+          if (req.url !== '/api/v1/provisionamento/ativar') return responder(404, { message: 'Cannot POST', statusCode: 404 });
+          if (corpo?.token === 'tok-ok') return responder(201, { ativacaoId: 'ativ-1', lease: 'cabeca.corpo.assinatura' });
+          if (corpo?.token === 'tok-outro') return responder(403, { message: 'Token ja ativado em outro equipamento.', statusCode: 403 });
+          return responder(201, { ativacaoId: 'ativ-2' }); // sem a licença: não confirma
+        });
+      });
+      await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+      try {
+        const nuvem = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1/`;
+        const r = await rodarPs(
+          [
+            ...['Diga', 'Resposta-DaNuvem', 'Provisionar-NaNuvem', 'Ativar-LicencaNaNuvem'].map((f) => `. ([ScriptBlock]::Create((Carregar '${f}')))`),
+            '$res = [ordered]@{}',
+            "try { $res.ok = Ativar-LicencaNaNuvem $CloudApi 'tok-ok' 'fp-da-maquina' } catch { $res.ok = 'LANCOU: ' + $_.Exception.Message }",
+            "try { $res.outro = Ativar-LicencaNaNuvem $CloudApi 'tok-outro' 'fp-da-maquina' } catch { $res.outro = 'LANCOU: ' + $_.Exception.Message }",
+            "try { $res.semLicenca = Ativar-LicencaNaNuvem $CloudApi 'tok-sem-lease' 'fp-da-maquina' } catch { $res.semLicenca = 'LANCOU: ' + $_.Exception.Message }",
+            '$res | ConvertTo-Json -Compress',
+          ],
+          { Fonte: join(EDGE, 'instalar-tudo.ps1'), CloudApi: nuvem },
+        );
+        expect(r.ok).toBe('ativ-1');
+        expect(recebidos[0]).toEqual({ metodo: 'POST', caminho: '/api/v1/provisionamento/ativar', corpo: { token: 'tok-ok', fingerprint: 'fp-da-maquina' } });
+        expect(r.outro).toBe('LANCOU: a nuvem recusou a ativacao (HTTP 403): Token ja ativado em outro equipamento.');
+        expect(r.semLicenca).toMatch(/^LANCOU: a nuvem respondeu sem confirmar a ativacao/);
+        expect(recebidos).toHaveLength(3); // resposta da nuvem (4xx) não se repete
+      } finally {
+        srv.closeAllConnections?.();
+        await new Promise((ok) => srv.close(ok));
+      }
+    });
+
+    it('token manual e conta com senha separados: o manual ativa na nuvem ANTES de gravar a configuração; o com senha segue no provisionamento', () => {
+      const inst = ler('instalar-tudo.ps1');
+      // Nada mais vai à API deste PC para ativar (a rota é @CloudOnly: 404 no servidor da loja).
+      expect(inst).not.toMatch(/localhost[^\r\n]*provisionamento\/ativar/);
+      expect(inst).toContain('Ativar-LicencaNaNuvem $CloudApi $AtivacaoToken $fingerprint');
+      const comSenha = inst.indexOf('if ($Email -and $Senha) {\n  Diga "Provisionando pela conta C&O (self-service)..."'.replace(/\n/g, inst.includes('\r\n') ? '\r\n' : '\n'));
+      const manual = inst.indexOf('elseif ($AtivacaoToken) {');
+      const envEscrito = inst.indexOf('Diga ".env.local escrito."');
+      expect(comSenha).toBeGreaterThan(-1);
+      expect(manual).toBeGreaterThan(comSenha); // é o ELSE do com senha: com e-mail e senha não ativa de novo
+      expect(envEscrito).toBeGreaterThan(manual);
+      expect(inst.indexOf('Provisionar-NaNuvem ("{0}/provisionamento/instalar" -f $CloudApi.TrimEnd(\'/\'))')).toBeGreaterThan(comSenha);
+      // A falha da ativação manual PARA a instalação (como o com senha), em vez de "ative depois".
+      expect(inst).toContain('catch { throw ("Falha na ativacao da licenca (modo manual): {0}" -f $_.Exception.Message) }');
+      expect(inst).not.toContain('Ative depois pelo /frota');
+    });
+  });
 });

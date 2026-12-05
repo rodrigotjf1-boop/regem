@@ -256,6 +256,28 @@ function Provisionar-NaNuvem([string]$Uri, [string]$Corpo, [int]$Tentativas = 3,
   }
 }
 
+# Ativacao da licenca no MODO MANUAL (-SyncToken -AtivacaoToken). EDGE-R1-75 (auditoria do edge, R1 do prompt unico): o
+# POST /provisionamento/ativar ia a API DESTE PC (a porta local), onde a rota e so da nuvem (@CloudOnly ->
+# 404) - e o instalador so dizia "ative depois": a licenca recem-emitida ficava sem ativacao. Agora vai a NUVEM configurada
+# (-CloudApi, a mesma do fluxo com e-mail e senha), com TLS 1.2 e nova tentativa so na queda sem resposta (Provisionar-NaNuvem,
+# V76), e so vale com a CONFIRMACAO da nuvem: a ativacao e a licenca (lease) na resposta. Devolve o id da ativacao; recusa da
+# nuvem ou resposta sem a confirmacao LANCA, com a frase da nuvem.
+function Ativar-LicencaNaNuvem([string]$CloudApi, [string]$Token, [string]$Fingerprint) {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $corpo = @{ token = $Token; fingerprint = $Fingerprint } | ConvertTo-Json -Compress
+  try {
+    $r = Provisionar-NaNuvem ("{0}/provisionamento/ativar" -f $CloudApi.TrimEnd('/')) $corpo
+  } catch {
+    $falha = Resposta-DaNuvem $_
+    if ($falha.Status) { throw ("a nuvem recusou a ativacao (HTTP {0}): {1}" -f $falha.Status, $falha.Mensagem) }
+    throw ("nao consegui falar com a nuvem para ativar a licenca (a loja tem internet?): {0}" -f $falha.Mensagem)
+  }
+  if (-not $r -or -not "$($r.ativacaoId)".Trim() -or -not "$($r.lease)".Trim()) {
+    throw "a nuvem respondeu sem confirmar a ativacao (a resposta nao trouxe a ativacao e a licenca)"
+  }
+  return "$($r.ativacaoId)".Trim()
+}
+
 # A CA da loja no cofre de raiz do Windows, SEM as "Regem Edge CA" antigas de mesmo nome (ERR-307): o gen-cert de antes
 # dava a toda CA o mesmo nome e o mesmo numero de serie (01), cada troca de certificado deixava mais uma no Windows e ele
 # usava a errada. Tira so as de MESMO nome "Regem Edge CA..." e outra impressao digital; nenhuma outra CA e tocada.
@@ -1183,6 +1205,15 @@ if ($Email -and $Senha) {
     }
   }
 }
+elseif ($AtivacaoToken) {
+  # Modo manual: a licenca se ativa na NUVEM e com a confirmacao dela, antes de gravar a configuracao e subir os servicos -
+  # como o self-service, que para quando a nuvem recusa (EDGE-R1-75). Antes ia, no fim, a API deste PC (404) e terminava
+  # "instalado" com a licenca sem ativacao.
+  Diga "Ativando a licenca na nuvem (modo manual)..."
+  try { $idAtivacao = Ativar-LicencaNaNuvem $CloudApi $AtivacaoToken $fingerprint }
+  catch { throw ("Falha na ativacao da licenca (modo manual): {0}" -f $_.Exception.Message) }
+  Diga ("Licenca ativada na nuvem (ativacao {0})." -f $idAtivacao)
+}
 if (-not $UnidadeId) {
   Diga "AVISO: instalando sem unidade definida. Ajuste EDGE_UNIDADE_ID no .env.local se a empresa tiver mais de uma loja."
 }
@@ -1516,15 +1547,8 @@ do {
 } while ((Get-Date) -lt $fimApp)
 Diga (Mensagem-DoApp $resApp $script:StatusDoApp $PortaWeb $logDir)
 
-# ---- 6) (opcional) ativar a licenca via token manual (self-service ja ativou) ----
-if ($AtivacaoToken -and -not ($Email -and $Senha)) {
-  Diga "Ativando licenca..."
-  try {
-    $body = @{ token = $AtivacaoToken; fingerprint = (FingerprintForte) } | ConvertTo-Json -Compress
-    $r = Invoke-RestMethod -Method Post -Uri ("https://localhost:{0}/api/v1/provisionamento/ativar" -f $Porta) -ContentType "application/json" -Body $body -TimeoutSec 20
-    Diga "Licenca ativada (lease recebido)."
-  } catch { Diga "AVISO: nao consegui ativar a licenca agora: $($_.Exception.Message). Ative depois pelo /frota." }
-}
+# ---- 6) a licenca do modo manual (-AtivacaoToken) ja foi ativada NA NUVEM no passo 2 (EDGE-R1-75); o self-service ativa
+# no provisionamento. ----
 
 # ---- 6.5) atalhos na area de trabalho ----
 # Atalhos LOCAIS por modo de operacao (o operador abre direto na tela da loja e
