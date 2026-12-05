@@ -10,6 +10,7 @@ import * as schema from '../../db/schema';
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { SyncService } from './sync.service';
 import { SyncPushDto } from './dto/push.dto';
+import { EdgeFlashSyncService } from './edge-flash-sync.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -81,7 +82,7 @@ if (URL_PG) {
   });
 }
 
-function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
+function rodarDaemon(modo: '--descarregar' | '--um-ciclo' | '--conferir-pedidos', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [DAEMON, modo], {
       env: {
@@ -728,5 +729,395 @@ descrever('EDGE-R5-05: o reparo da descarga usa o agrupamento do envio normal (5
     expect(doReparo[0]).toEqual({ tabela: 'item_estoque', n: 1 });
     expect(doReparo.slice(1).every((l) => l.tabela === 'movimento_estoque' && l.n <= 1000)).toBe(true);
     expect(doReparo.slice(1).reduce((s, l) => s + l.n, 0)).toBe(n);
+  });
+});
+
+// ── EDGE-R1-54 (auditoria do Edge, Rodada 1 do prompt único, 04/12/2026): o pedido que chega ANTES do cliente ────────────────
+// O pedido P vem na 1ª página do recebimento com o cliente C, que só vem na página seguinte. P entrava com o cliente nulo (o
+// recebimento não trava no pedido) e nada guardava o vínculo: depois da 2ª página C existia, P seguia sem cliente e a fila estava
+// vazia. Agora o vínculo fica na `sync_fila` ('vinculo') junto com o pedido, e o recebimento completa só a referência quando C
+// chega — sem mexer no que a loja já fez no pedido. No daemon de verdade, no banco da loja deste arquivo.
+descrever('EDGE-R1-54: o pedido que chega antes do cliente ganha o cliente quando ele chega', () => {
+  const pool = new Pool({ connectionString: URL_LOJA });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let empresa = '';
+  let paginas: any[] = []; // cada leitura do pull entrega a próxima (depois, nada)
+  let lista: any = { pedidos: [] }; // a conferência rápida: o que a nuvem diz que a loja precisa ter
+  let porId: any = { tabelas: {} }; // a conferência rápida: o que a nuvem manda pelo id
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R1-54') returning id`))[0].id;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await q(`delete from sync_state where chave in ('reconciliacao', 'pull_cursores', 'relogio_desvio_s')`);
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito') on conflict (chave) do update set valor = excluded.valor`);
+    // O envio não é o assunto: todas as tabelas com o cursor no fim (nada sobe).
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+    srv = createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+        const json = (status: number, corpo: any) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(corpo));
+        };
+        if (caminho === '/sync/pull') return json(200, paginas.length ? paginas.shift() : { tabelas: {}, cursores: {} });
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'GET') return json(200, lista);
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'POST') return json(201, porId);
+        if (caminho === '/sync/push') return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+        if (caminho.startsWith('/edge/comandos')) return json(200, []);
+        return json(200, {});
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    await pool.end();
+  });
+
+  // Um telefone por cliente: `cliente` tem `unique (tenant_id, telefone)` (mig 071) — o mesmo número na mesma empresa não entra.
+  const telDo = (id: string) => `11${String(parseInt(id.slice(0, 8), 16) % 1_000_000_000).padStart(9, '0')}`;
+  const pedidoDaNuvem = (id: string, cliente: string | null, em: string) => ({
+    id, tenant_id: empresa, canal: 'ifood', tipo: 'entrega', status: 'novo', total: '30.00', itens: [], cliente_id: cliente,
+    cliente_nome: 'Maria da Silva', cliente_telefone: telDo(cliente ?? id), criado_em: em, updated_at: em,
+  });
+  const clienteDaNuvem = (id: string, em: string) => ({
+    id, tenant_id: empresa, nome: 'Maria da Silva', telefone: telDo(id), criado_em: em, atualizado_em: em,
+  });
+  const noPedido = async (id: string) =>
+    (await q(`select cliente_id, cliente_nome, cliente_telefone, status, observacao, updated_at::text as v from pedido_externo where id = $1`, [id]))[0];
+  const vinculos = async (id: string) =>
+    (await q(`select conteudo->>'cliente_id' as cliente from sync_fila where tipo = 'vinculo' and registro_id = $1`, [id])).map((x: any) => x.cliente);
+  const ciclo = async () => {
+    const r = await rodarDaemon('--um-ciclo', cloud);
+    expect([r.codigo, r.saida.match(/vínculos pendentes não completados.*/)?.[0] ?? null]).toEqual([0, null]);
+    return r;
+  };
+
+  it('P na 1ª página e C na 2ª: P entra sem C com o vínculo guardado; com C aqui, P ganha C — e o que a loja fez em P fica', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    paginas = [
+      { tabelas: { pedido_externo: [pedidoDaNuvem(P, C, '2026-12-04T20:00:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T20:00:00.000Z|${P}` } },
+      { tabelas: { cliente: [clienteDaNuvem(C, '2026-12-04T20:00:01.000Z')] }, cursores: { cliente: `2026-12-04T20:00:01.000Z|${C}` } },
+    ];
+    await ciclo();
+    expect(await noPedido(P)).toMatchObject({ cliente_id: null, cliente_nome: 'Maria da Silva', cliente_telefone: telDo(C) });
+    expect(await vinculos(P)).toEqual([C]); // antes: [] — nada guardava o vínculo
+    // A loja mexe no pedido antes de o cliente chegar (aceite, observação): isso tem de ficar.
+    await q(`update pedido_externo set status = 'aceito', observacao = 'sem cebola' where id = $1`, [P]);
+    const antes = await noPedido(P);
+    await ciclo();
+    expect(paginas).toHaveLength(0); // as duas páginas foram entregues
+    expect(await q(`select 1 from cliente where id = $1`, [C])).toHaveLength(1);
+    const depois = await noPedido(P);
+    expect(depois.cliente_id).toBe(C); // antes: null para sempre
+    // Só a referência: a situação, a observação e a versão (o carimbo) são as que a loja deixou.
+    expect({ status: depois.status, observacao: depois.observacao, v: depois.v }).toEqual({ status: 'aceito', observacao: 'sem cebola', v: antes.v });
+    expect(await vinculos(P)).toEqual([]); // desfecho: sai da fila
+  });
+
+  it('sem o cliente, o vínculo espera ciclo após ciclo (sem teto); a nuvem mandando o pedido sem cliente desfaz o vínculo', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    paginas = [{ tabelas: { pedido_externo: [pedidoDaNuvem(P, C, '2026-12-04T21:00:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T21:00:00.000Z|${P}` } }];
+    await ciclo();
+    await ciclo();
+    await ciclo();
+    expect(await vinculos(P)).toEqual([C]);
+    // O cliente foi esquecido na nuvem (ela desvincula antes de apagar): a versão nova do pedido vem sem cliente.
+    paginas = [{ tabelas: { pedido_externo: [pedidoDaNuvem(P, null, '2026-12-04T21:05:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T21:05:00.000Z|${P}` } }];
+    await ciclo();
+    expect(await vinculos(P)).toEqual([]);
+    expect((await noPedido(P)).cliente_id).toBeNull();
+  });
+
+  it('a conferência rápida também: o pedido que veio pelo id sem o cliente ganha o cliente no recebimento seguinte', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    const j = pedidoDaNuvem(P, C, '2026-12-04T22:00:00.000Z');
+    lista = { pedidos: [{ id: P, v: j.updated_at }] };
+    porId = { tabelas: { pedido_externo: [j], cliente: [], pedido_externo_pagamento: [] } };
+    const r = await rodarDaemon('--conferir-pedidos', cloud);
+    expect(r.codigo).toBe(0);
+    expect((await noPedido(P)).cliente_id).toBeNull();
+    expect(await vinculos(P)).toEqual([C]); // antes: []
+    lista = { pedidos: [] };
+    paginas = [{ tabelas: { cliente: [clienteDaNuvem(C, '2026-12-04T22:00:05.000Z')] }, cursores: { cliente: `2026-12-04T22:00:05.000Z|${C}` } }];
+    await ciclo();
+    expect(paginas).toHaveLength(0);
+    expect(await q(`select 1 from cliente where id = $1`, [C])).toHaveLength(1);
+    expect((await noPedido(P)).cliente_id).toBe(C);
+    expect(await vinculos(P)).toEqual([]);
+  });
+});
+
+// ── EDGE-R1-77 e EDGE-R1-78 (auditoria do Edge, Rodada 1 do prompt único, 04/12/2026): o ENVIO IMEDIATO ───────────────────────
+// A loja é o banco próprio deste arquivo (o `EdgeFlashSyncService` de verdade lendo dele); a nuvem é o `SyncService` de verdade
+// sobre o banco do teste, atrás de um servidor HTTP, com `SYNC_REQUIRE_SIG` ligado SÓ nele (o verificador do destino).
+//  • EDGE-R1-77: o envio imediato mandava as linhas do Drizzle (`produtoId`, `unidadeId`, `updatedAt`): a pausa por loja chegava
+//    sem produto, sem loja e sem a versão — o Postgres recusava (`produto_id` nulo); do produto não passava a pausa.
+//  • EDGE-R1-78: ia sem assinatura — com a exigência ligada, as três chamadas imediatas levavam 401.
+descrever('EDGE-R1-77/78: o envio imediato chega à nuvem com os campos do envio periódico e assinado', () => {
+  const nuvem = new Pool({ connectionString: URL_PG });
+  const loja = new Pool({ connectionString: URL_LOJA });
+  const svc = new SyncService(drizzle(nuvem, { schema }) as any);
+  const qn = (s: string, p: any[] = []) => nuvem.query(s, p).then((r) => r.rows);
+  const ql = (s: string, p: any[] = []) => loja.query(s, p).then((r) => r.rows);
+  const T = randomUUID();
+  const U = randomUUID();
+  const SERVIDOR = randomUUID();
+  const TOKEN = `tok-r177-${randomUUID()}`;
+  const PRODUTO = randomUUID();
+  const PEDIDO = randomUUID();
+  const PAUSA = randomUUID();
+  const ctx = { tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: TOKEN };
+  let exigirAssinatura = false;
+  let aoReceber: ((r: any) => void) | null = null;
+  const errosDaNuvem: string[] = [];
+  let srv: Server;
+  let flash: EdgeFlashSyncService;
+
+  /** Espera o próximo envio imediato chegar à nuvem e ser tratado por ela (ou null, se não chegar). */
+  const proximoEnvio = (ms = 20_000) =>
+    new Promise<{ status: number; corpo: any; seq?: string; sig?: string } | null>((ok) => {
+      const t = setTimeout(() => {
+        aoReceber = null;
+        ok(null);
+      }, ms);
+      aoReceber = (r) => {
+        clearTimeout(t);
+        aoReceber = null;
+        ok(r);
+      };
+    });
+  const comExigencia = async <R>(fn: () => Promise<R>): Promise<R> => {
+    const antes = process.env.SYNC_REQUIRE_SIG;
+    process.env.SYNC_REQUIRE_SIG = exigirAssinatura ? 'true' : 'false';
+    try {
+      return await fn();
+    } finally {
+      if (antes === undefined) delete process.env.SYNC_REQUIRE_SIG;
+      else process.env.SYNC_REQUIRE_SIG = antes;
+    }
+  };
+  const statusDe = async (p: Promise<unknown>) => p.then(() => 201, (e: any) => (typeof e?.getStatus === 'function' ? e.getStatus() : 500));
+
+  beforeAll(async () => {
+    await ql(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await ql(`delete from sync_state where chave in ('reconciliacao', 'relogio_desvio_s')`);
+    for (const q of [ql, qn]) {
+      await q(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-77')`, [T]);
+      await q(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja do envio imediato')`, [U, T]);
+      await q(`insert into produto (id, tenant_id, nome) values ($1, $2, 'X-Burger')`, [PRODUTO, T]);
+      await q(`insert into pedido_externo (id, tenant_id, canal, status, total) values ($1, $2, 'ifood', 'aceito', 30)`, [PEDIDO, T]);
+    }
+    await qn(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1, $2, 'servidor_local', 'Servidor', $3)`, [SERVIDOR, T, TOKEN]);
+    srv = createServer(async (req, res) => {
+      const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+      let corpo = '';
+      for await (const c of req) corpo += c;
+      const h = (n: string) => (req.headers[n] as string | undefined) ?? undefined;
+      let status = 200;
+      let resposta: any = {};
+      if (h('x-sync-token') !== TOKEN) status = 401;
+      else if (req.method === 'POST' && caminho === '/sync/push') {
+        try {
+          resposta = await comExigencia(() => svc.push(ctx as any, JSON.parse(corpo || '{}').lotes ?? [], { seq: h('x-sync-seq'), ts: h('x-sync-ts'), sig: h('x-sync-sig') }));
+          status = 201;
+        } catch (e: any) {
+          status = typeof e?.getStatus === 'function' ? e.getStatus() : 500;
+          resposta = typeof e?.getResponse === 'function' ? e.getResponse() : { message: String(e?.message ?? e) };
+          if (status >= 500) errosDaNuvem.push(String(e?.stack ?? e));
+        }
+      }
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(resposta ?? {}));
+      aoReceber?.({ status, corpo: resposta, seq: h('x-sync-seq'), sig: h('x-sync-sig') });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    // O serviço de verdade, como no servidor da loja (EDGE_MODE + CLOUD_API + SYNC_TOKEN lidos ao nascer).
+    const envAntes = { EDGE_MODE: process.env.EDGE_MODE, CLOUD_API: process.env.CLOUD_API, SYNC_TOKEN: process.env.SYNC_TOKEN };
+    process.env.EDGE_MODE = 'true';
+    process.env.CLOUD_API = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+    process.env.SYNC_TOKEN = TOKEN;
+    try {
+      flash = new EdgeFlashSyncService(drizzle(loja, { schema }) as any);
+    } finally {
+      for (const [k, v] of Object.entries(envAntes)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    expect(flash.ligado).toBe(true);
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    try {
+      await qn(`delete from produto_pausa_estoque where tenant_id = $1`, [T]);
+      await qn(`delete from pedido_externo where tenant_id = $1`, [T]);
+      await qn(`delete from cliente where tenant_id = $1`, [T]).catch(() => undefined);
+      await qn(`delete from produto where tenant_id = $1`, [T]);
+      await qn(`delete from unidade where tenant_id = $1`, [T]);
+      await qn(`delete from sync_push_lock where equipamento_id = $1`, [SERVIDOR]).catch(() => undefined);
+      await qn(`delete from equipamento where tenant_id = $1`, [T]);
+      await qn(`delete from sync_exclusao where tenant_id = $1`, [T]).catch(() => undefined);
+      await qn(`delete from sync_marcador where tenant_id = $1`, [T]).catch(() => undefined);
+      await qn(`delete from integracao_mudanca where tenant_id = $1`, [T]).catch(() => undefined);
+      await qn(`delete from empresa where id = $1`, [T]);
+    } finally {
+      await nuvem.end();
+      await loja.end();
+    }
+  });
+
+  // A versão viaja em JSON (milissegundos), como no envio periódico do daemon: compara-se até o milissegundo.
+  const DA_PAUSA = `produto_id, unidade_id, pausado, motivo, date_trunc('milliseconds', updated_at)::text as v`;
+  const pausaNaNuvem = async () => (await qn(`select ${DA_PAUSA} from produto_pausa_estoque where id = $1`, [PAUSA]))[0] ?? null;
+  const pausaNaLoja = async () => (await ql(`select ${DA_PAUSA} from produto_pausa_estoque where id = $1`, [PAUSA]))[0] ?? null;
+
+  it('EDGE-R1-77: criar e alterar a pausa por loja pelo envio imediato — na nuvem, a mesma linha da loja (produto, loja, pausa, versão)', async () => {
+    exigirAssinatura = false; // só os campos: a assinatura é o caso de baixo
+    await ql(
+      `insert into produto_pausa_estoque (id, tenant_id, produto_id, unidade_id, pausado, motivo) values ($1, $2, $3, $4, true, 'estoque')`,
+      [PAUSA, T, PRODUTO, U],
+    );
+    let chegou = proximoEnvio();
+    await flash.flashPausas([PAUSA]);
+    let r = await chegou;
+    expect(errosDaNuvem).toEqual([]); // antes: null value in column "produto_id" violates not-null constraint
+    expect(r?.status).toBe(201);
+    expect(await pausaNaNuvem()).toEqual(await pausaNaLoja()); // antes: nenhuma linha na nuvem
+    expect((await pausaNaNuvem()).pausado).toBe(true);
+    // Alterar: a loja reabastece (a pausa sai). O gatilho da loja carimba a versão nova; a nuvem fica igual à loja.
+    await ql(`update produto_pausa_estoque set pausado = false, motivo = null where id = $1`, [PAUSA]);
+    chegou = proximoEnvio();
+    await flash.flashPausas([PAUSA]);
+    r = await chegou;
+    expect(r?.status).toBe(201);
+    expect(await pausaNaNuvem()).toEqual(await pausaNaLoja());
+    expect((await pausaNaNuvem()).pausado).toBe(false); // antes: a nuvem seguia pausada até o ciclo do daemon
+  });
+
+  it('EDGE-R1-78: com a nuvem exigindo assinatura, as três chamadas imediatas são aceitas e aplicadas — fora da trava e da sequência do ciclo', async () => {
+    exigirAssinatura = true;
+    // O ciclo do daemon empurrando agora (a trava dele): o envio imediato não espera nem a solta (ERR-278).
+    await qn(`insert into sync_push_lock (equipamento_id, em) values ($1, now()) on conflict (equipamento_id) do update set em = now()`, [SERVIDOR]);
+    await ql(`update produto set pausado_estoque = true where id = $1`, [PRODUTO]);
+    let chegou = proximoEnvio();
+    await flash.flashProdutos([PRODUTO]);
+    let r = await chegou;
+    expect(r?.status).toBe(201); // antes: 401 "Push sem assinatura."
+    expect(r?.seq).toMatch(/^rapido-\d+$/);
+    expect(r?.sig).toMatch(/^[0-9a-f]{64}$/);
+    expect((await qn(`select pausado_estoque from produto where id = $1`, [PRODUTO]))[0].pausado_estoque).toBe(true); // a pausa do produto chega
+
+    await ql(`update pedido_externo set status = 'pronto' where id = $1`, [PEDIDO]);
+    chegou = proximoEnvio();
+    await flash.flashPedidos([PEDIDO]);
+    r = await chegou;
+    expect(r?.status).toBe(201);
+    expect((await qn(`select status from pedido_externo where id = $1`, [PEDIDO]))[0].status).toBe('pronto');
+
+    await ql(`update produto_pausa_estoque set pausado = true, motivo = 'estoque' where id = $1`, [PAUSA]);
+    chegou = proximoEnvio();
+    await flash.flashPausas([PAUSA]);
+    r = await chegou;
+    expect(r?.status).toBe(201);
+    expect(await pausaNaNuvem()).toEqual(await pausaNaLoja());
+
+    expect(errosDaNuvem).toEqual([]);
+    // A trava do ciclo continua lá, e a sequência numérica do daemon não andou nem regrediu.
+    expect(await qn(`select 1 from sync_push_lock where equipamento_id = $1`, [SERVIDOR])).toHaveLength(1);
+    expect((await qn(`select last_push_seq, last_push_ts from equipamento where id = $1`, [SERVIDOR]))[0]).toMatchObject({ last_push_ts: null });
+    expect(Number((await qn(`select coalesce(last_push_seq, 0) as s from equipamento where id = $1`, [SERVIDOR]))[0].s)).toBe(0);
+    // A política continua: sem assinatura, ou com a assinatura de outro conteúdo, 401.
+    const lotes = [{ tabela: 'produto_pausa_estoque', linhas: [] }] as any;
+    await comExigencia(async () => {
+      expect(await statusDe(svc.push(ctx as any, lotes))).toBe(401);
+      expect(await statusDe(svc.push(ctx as any, lotes, { seq: 'rapido-1', ts: new Date().toISOString(), sig: 'f'.repeat(64) }))).toBe(401);
+    });
+    await qn(`delete from sync_push_lock where equipamento_id = $1`, [SERVIDOR]);
+  });
+
+  it('as mesmas regras do envio periódico: sem as colunas em reconciliação, nada com o updated_at em reconciliação ou o relógio travado', async () => {
+    exigirAssinatura = true;
+    // Sem tipo de propósito: a prova no código antigo (que não tem o `enviarAgora`) compila e reprova aqui, não na compilação.
+    const enviarAgora = (tabela: string, ids: string[], rotulo: string): Promise<string> => (flash as any).enviarAgora(tabela, ids, rotulo);
+    const fila = (cols: string[]) => JSON.stringify({ produto_pausa_estoque: { cols, desde: '2026-12-04T00:00:00Z', rebobinado: false, pullOk: false } });
+    await qn(`update produto_pausa_estoque set motivo = 'o da nuvem' where id = $1`, [PAUSA]);
+    await ql(`update produto_pausa_estoque set pausado = false, motivo = 'o da loja' where id = $1`, [PAUSA]);
+    await ql(`insert into sync_state (chave, valor) values ('reconciliacao', $1) on conflict (chave) do update set valor = excluded.valor`, [fila(['motivo'])]);
+    expect(await enviarAgora('produto_pausa_estoque', [PAUSA], 'pausa')).toBe('enviado');
+    expect(await pausaNaNuvem()).toMatchObject({ pausado: false, motivo: 'o da nuvem' }); // o motivo não subiu (em reconciliação)
+    await ql(`update sync_state set valor = $1 where chave = 'reconciliacao'`, [fila(['updated_at'])]);
+    expect(await enviarAgora('produto_pausa_estoque', [PAUSA], 'pausa')).toBe('esperou');
+    await ql(`delete from sync_state where chave = 'reconciliacao'`);
+    await ql(`insert into sync_state (chave, valor) values ('relogio_desvio_s', '1200') on conflict (chave) do update set valor = excluded.valor`);
+    expect(await enviarAgora('produto_pausa_estoque', [PAUSA], 'pausa')).toBe('esperou');
+    await ql(`delete from sync_state where chave = 'relogio_desvio_s'`);
+    await ql(`update produto_pausa_estoque set pausado = true where id = $1`, [PAUSA]); // versão nova: sobe inteira
+    expect(await enviarAgora('produto_pausa_estoque', [PAUSA], 'pausa')).toBe('enviado');
+    expect(await pausaNaNuvem()).toEqual(await pausaNaLoja());
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  // EDGE-R1-54, achado lateral (04/12/2026): enquanto o vínculo espera na loja (o cliente ainda não chegou), o pedido da loja
+  // tem `cliente_id` nulo — e o aceite ou a situação que ela envia (o envio rápido e o ciclo) levavam esse nulo à nuvem: o
+  // `valorDoPush` gravava o nulo e o pedido perdia LÁ o cliente que tinha. O nulo que sobe da loja não apaga o cliente daqui;
+  // um cliente que a loja manda ainda troca (a loja não desvincula de propósito: o "esquecer" da LGPD é só da nuvem).
+  it('EDGE-R1-54: o aceite e a situação do pedido com o vínculo esperando na loja não apagam o cliente que a nuvem tem', async () => {
+    exigirAssinatura = true;
+    const P2 = randomUUID();
+    const C = randomUUID();
+    const C2 = randomUUID();
+    await qn(`insert into cliente (id, tenant_id, nome, telefone) values ($1, $2, 'Ana', '21987650001'), ($3, $2, 'Bia', '21987650002')`, [C, T, C2]);
+    await qn(
+      `insert into pedido_externo (id, tenant_id, canal, status, total, cliente_id, updated_at) values ($1, $2, 'ifood', 'novo', 30, $3, now() - interval '1 minute')`,
+      [P2, T, C],
+    );
+    // A loja: o pedido entrou sem o cliente (ele não chegou) e o vínculo espera na fila — como o recebimento deixa.
+    await ql(`insert into pedido_externo (id, tenant_id, canal, status, total) values ($1, $2, 'ifood', 'novo', 30)`, [P2, T]);
+    await ql(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('vinculo', 'pedido_externo', $1, $2::jsonb, 0)`, [
+      P2,
+      JSON.stringify({ cliente_id: C, tenant_id: T }),
+    ]);
+    const naNuvem = async () => (await qn(`select status, cliente_id from pedido_externo where id = $1`, [P2]))[0];
+
+    // 1) O aceite pelo envio rápido (o serviço de verdade, assinado).
+    await ql(`update pedido_externo set status = 'aceito' where id = $1`, [P2]);
+    const chegou = proximoEnvio();
+    await flash.flashPedidos([P2]);
+    const r = await chegou;
+    expect(r?.status).toBe(201);
+    expect(await naNuvem()).toEqual({ status: 'aceito', cliente_id: C }); // antes: cliente_id null
+
+    // 2) A situação pelo ciclo do daemon (o lote inteiro da loja, com a trava do ciclo).
+    await ql(`update pedido_externo set status = 'pronto' where id = $1`, [P2]);
+    const linha = JSON.parse(JSON.stringify((await ql(`select * from pedido_externo where id = $1`, [P2]))[0]));
+    expect(linha.cliente_id).toBeNull();
+    const ciclo: any = await svc.push(ctx as any, [{ tabela: 'pedido_externo', linhas: [linha] }, { tabela: 'produto', linhas: [] }] as any);
+    expect(ciclo.resultado.pedido_externo.aplicadas).toBe(1);
+    expect(await naNuvem()).toEqual({ status: 'pronto', cliente_id: C }); // antes: cliente_id null
+
+    // 3) Controle: o cliente que a loja MANDA ainda vale (só o nulo não apaga).
+    await ql(`insert into cliente (id, tenant_id, nome, telefone) values ($1, $2, 'Bia', '21987650002')`, [C2, T]);
+    await ql(`update pedido_externo set cliente_id = $2 where id = $1`, [P2, C2]);
+    const ligada = JSON.parse(JSON.stringify((await ql(`select * from pedido_externo where id = $1`, [P2]))[0]));
+    const troca: any = await svc.push(ctx as any, [{ tabela: 'pedido_externo', linhas: [ligada] }, { tabela: 'produto', linhas: [] }] as any);
+    expect(troca.resultado.pedido_externo.aplicadas).toBe(1);
+    expect(await naNuvem()).toEqual({ status: 'pronto', cliente_id: C2 });
+    expect(errosDaNuvem).toEqual([]);
   });
 });
