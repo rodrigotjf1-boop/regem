@@ -998,9 +998,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           numero,
           cancelado: true,
           pixDevolvido: f.p.pagoNoPix ? 'estorno automático' : null,
+          // C12 da 24ª rodada (.f81, ERR-1455): o aviso "Pedido cancelado" do Regem (o número e o motivo) sai logo antes quando o
+          // aviso está ligado, e a resposta repetia "o pedido nº 19 foi cancelado". Uma frase curta, sem o número nem o motivo.
           orientacao: f.p.pagoNoPix
-            ? 'Diga que o pedido foi cancelado, que a cozinha já foi avisada e que o Pix volta para a conta dele automaticamente.'
-            : 'Diga que o pedido foi cancelado e que a cozinha já foi avisada.',
+            ? 'O Regem pode ter mandado agora o aviso "Pedido cancelado" com o número e o motivo: confirme em uma frase curta e acolhedora, sem repetir o número nem o motivo, que está cancelado, que a cozinha já foi avisada e que o Pix volta para a conta dele automaticamente.'
+            : 'O Regem pode ter mandado agora o aviso "Pedido cancelado" com o número e o motivo: confirme em uma frase curta e acolhedora, sem repetir o número nem o motivo, que está cancelado e que a cozinha já foi avisada.',
         };
       // Não cancelou: o pedido andou no meio (ficou pronto, saiu) ou outro caminho já cancelou — relê e decide de novo.
       const [agora] = linhasDe(

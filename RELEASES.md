@@ -87,6 +87,10 @@
   cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
   chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
   **Não pede `.exe` nem APK.**
+- **Atendente — a 24ª rodada (05/12; sem migration; instruções .f81; ERR-1453 a ERR-1455).** "É só usar o link" leva o link; o
+  "Oi, Nome!" de novo no meio da conversa sai; o cancelamento confirma curto, sem repetir o aviso do Regem. Nas instruções: quem só
+  quer entender ouve a explicação sem "qual você prefere?". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 23ª rodada (05/12; sem migration; instruções .f80; ERR-1451 e ERR-1452).** O item que completa o mínimo da
   entrega é oferecido uma vez só (a quem recusou, a retirada ou deixar para depois); na avaliação, o caso de cada situação sai da
   fila quando ela termina. Nas instruções: "deixo para depois" cancela e se despede, sem "quer que eu cancele?". Vai no `.zip` sem

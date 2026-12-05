@@ -661,6 +661,19 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     terminadas.
   - **Nas instruções:** "deixo para depois" — também o "se não der" quando não dá — é desistência clara: `cancelar_pedido` e se
     despedir, sem "fica guardado na conversa" nem "quer que eu cancele?".
+- **24ª rodada (05/12/2026, na .f80): 57 de 57 — resolveu 57, equipe certa 57, nota 9,54 (a maior até aqui), US$ 0,52.** B10 subiu
+  de 5 para 8 e D6 saiu da lista (a C16 já ouviu "1ª da fila"). Abaixo de 9: A9 (7) e, com 8, B10, C2, C12, C16 e F5. Os defeitos:
+  - **A9:** "só quero entender como funciona" ouviu "Qual você prefere?" com os botões do "monta pra mim"; "vou pelo link então"
+    ouviu "é só usar o link" — e o link nunca saiu na conversa: "é só usar o link" não contava como anúncio (ERR-1454).
+  - **C16:** "Oi, Beatriz!" de novo na segunda resposta (ERR-1453).
+  - **C12:** o aviso "Pedido cancelado" do Regem e, na mesma vez, "o pedido nº 19 foi cancelado" (ERR-1455).
+  - Ficam: B10 (a regra do mínimo dita duas vezes), C2 e F5 (repetição e acolhimento).
+- **.f81 (05/12/2026, a 24ª rodada; sem migration):**
+  - **No código:** "é só usar/abrir/acessar o link" e "é só clicar/entrar no link" anunciam o link — ele vai junto; o "Oi"/"Olá"
+    do começo sai quando o atendente já respondeu nesta conversa há menos de 1 hora (`tirarASaudacaoRepetida`); a orientação do
+    cancelamento pede uma frase curta, sem repetir o número e o motivo do aviso do Regem.
+  - **Nas instruções:** quem só pergunta como funciona ouve a explicação e mais nada (sem "qual você prefere?" nem OPCOES); quem
+    escolhe o link recebe o link nesta resposta.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

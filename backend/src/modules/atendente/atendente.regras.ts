@@ -765,6 +765,34 @@ export function tirarAPromessaDeAviso(texto: string, semAviso: boolean): string 
 }
 
 /**
+ * A SAUDAÇÃO REPETIDA (C16 da 24ª rodada, 05/12/2026 — ERR-1453): "Oi, Beatriz!" na primeira resposta e de novo na seguinte, no
+ * meio da conversa — a instrução "cumprimente só na primeira mensagem" não segurou e a juíza leu como recomeçar o atendimento. Com
+ * uma resposta do atendente nesta conversa há menos de `SAUDACAO_VALE_DEPOIS_MIN` minutos (`ultima`), o "Oi"/"Olá"/"Opa" do
+ * começo sai: com o nome e "!" ou "." depois, sai junto o nome ("Oi, Beatriz! A loja…" → "A loja…"); com o nome e "," depois, o
+ * nome fica ("Oi, Beatriz, o seu pedido…" → "Beatriz, o seu pedido…"); sem o nome, a primeira letra que sobra vira maiúscula. Quem
+ * volta depois de um tempo ainda é cumprimentado. Sobrando nada com letra, a resposta vai como veio.
+ */
+export const SAUDACAO_VALE_DEPOIS_MIN = 60;
+const SAUDACAO_NO_COMECO =
+  /^(?:[Oo]i+|[Oo]l[aá]|[Oo]pa|[Ee]\s+a[ií])(?![\p{L}\p{N}])(?:\s*,?\s*(\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?))?\s*([!.,])?[ \t]*(?:\p{Extended_Pictographic}️?[ \t]*)*/u;
+export function tirarASaudacaoRepetida(texto: string, ultima: { resposta: string; em?: Date | null } | null | undefined, agora: Date = new Date()): string {
+  const t = String(texto ?? '');
+  // Sem a hora da última resposta não dá para saber se é a mesma conversa de agora: fica.
+  if (!ultima || !ultima.em || !String(ultima.resposta ?? '').trim()) return t;
+  const passou = agora.getTime() - new Date(ultima.em).getTime();
+  if (!(passou >= 0 && passou < SAUDACAO_VALE_DEPOIS_MIN * 60_000)) return t;
+  const m = SAUDACAO_NO_COMECO.exec(t);
+  if (!m) return t;
+  const [tudo, nome, pontuacao] = m;
+  // Sem pontuação nem emoji logo depois ("Oi Beatriz o pedido…", "Oi tudo bem?"), não é uma saudação solta: fica.
+  if (!pontuacao && !/\p{Extended_Pictographic}/u.test(tudo)) return t;
+  let resto = t.slice(tudo.length);
+  if (nome && pontuacao === ',') resto = `${nome}, ${resto}`;
+  else resto = resto.replace(/^\s+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+  return /\p{L}/u.test(resto.split('\n').filter((l) => !OPC.test(l) && !REA.test(l)).join(' ')) ? resto : t;
+}
+
+/**
  * O CLIENTE QUE VAI VER E VOLTA (a 17ª rodada, B4 — ERR-1391): "vou confirmar o bairro e te falo", "vou ver o bairro certinho e já
  * volto aqui". O atendente respondia com as OPÇÕES de antes ("Entrega | Retirar na loja") e o cliente, educado, respondia de novo
  * que voltava — a conversa ia até o teto. Com o cliente saindo (e sem outra pergunta na mensagem — o "tá?" do fim não conta), as
@@ -928,8 +956,10 @@ const TEM_ENDERECO = /https?:\/\/\S/i;
 //   Burger: o atendente buscou o link duas vezes, escreveu assim e o link nunca saiu; o botão "Ver cardápio" da API oficial só sai
 //   com o endereço no texto). O "embaixo/abaixo" só conta com "link" ou "cardápio" ANTES, na mesma frase (sem "?" no meio):
 //   "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" são o menu de opções, não o link.
+// + "é só usar/abrir/acessar o link", "é só clicar/entrar no link" (A9 da 24ª rodada, 05/12/2026 — ERR-1454): o cliente disse "vou
+//   pelo link então", ouviu "Quando quiser pedir, é só usar o link" e o link nunca saiu na conversa.
 const ANUNCIA_LINK =
-  /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei)|deix(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇|(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})[^\n?]{0,60}(?<!\p{L})(?:embaixo|abaixo)(?!\p{L})/iu;
+  /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})s[oó]\s+(?:(?:usar|abrir|acessar)\s+o|(?:clicar|entrar)\s+no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei)|deix(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇|(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})[^\n?]{0,60}(?<!\p{L})(?:embaixo|abaixo)(?!\p{L})/iu;
 /**
  * A linha que anuncia o link de ACOMPANHAR o pedido (F6 da 15ª rodada) — a que cita o cardápio é a do cardápio, mesmo dizendo que
  * "lá você acompanha o pedido".
