@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, sql } from 'drizzle-orm';
 import * as schema from '../../db/schema';
+import { ModuloService } from '../modulo/modulo.service';
 import { ProducaoPedidoService } from './producao-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -14,13 +15,16 @@ import { ProducaoPedidoService } from './producao-pedido.service';
 // (`kdsLigadoNaLoja` → `ModuloService.ativo`, pelo `this.db` dele). Com o pool tomado por vendas, cada uma esperava uma conexão
 // que só outra venda devolveria: travava até o tempo de espera do pool e a venda caía. Agora as duas vão pelo `tx` — o módulo
 // num SAVEPOINT, para a falha da leitura desfazer só ele e a venda seguir com o "vale ligado" de sempre — e o módulo é lido UMA
-// vez por venda (as estações, a reserva do item com setor e o "adiar" decidem pela mesma leitura; eram até três).
+// vez por venda (as estações, a reserva do item com setor e o "adiar" decidem pela mesma leitura; eram até três), numa consulta
+// só (`ativoNasLojas`): o savepoint e o release não podem somar idas ao banco no caminho de toda venda.
 // · sem depender de tempo: o pool que anota o que é pedido a ele (consulta solta ou conexão nova) enquanto a venda roda — nada
-//   (no código antigo: a leitura do servidor da loja e as do módulo KDS, pelo pool); e as leituras do módulo pelo `logger` do
-//   drizzle — uma (no antigo, três na loja comum);
+//   (no código antigo: a leitura do servidor da loja e as do módulo KDS, pelo pool); e as idas ao banco por causa do módulo,
+//   pelo `logger` do drizzle — o savepoint, UMA leitura e o release (no código antigo: 9 leituras na loja comum e 3 em
+//   estações; com o `ativo` no savepoint, 5 idas nas duas);
 // · o efeito: duas vendas que seguram as 2 conexões de um pool de 2 terminam (no antigo, "timeout exceeded when trying to
 //   connect"); e 6 vendas em paralelo no mesmo pool também;
-// · a falha da leitura do módulo não derruba a venda: o savepoint segura a transação.
+// · a falha da leitura do módulo não derruba a venda: o savepoint segura a transação;
+// · a decisão é a do `ativo` (plano → loja → rede → padrão) em cada cenário, e também a venda sem loja.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -90,7 +94,7 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
     if (empresas.length) {
       for (const t of [
         'impressao_job', 'producao_pedido_item', 'producao_pedido', 'comanda', 'delivery_config', 'modulo_ativacao',
-        'produto_destino_producao', 'produto', 'equipamento', 'setor', 'unidade',
+        'ativacao', 'produto_destino_producao', 'produto', 'equipamento', 'setor', 'unidade',
       ])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
@@ -143,8 +147,17 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
     (await q(`select equipamento_id, via from impressao_job where comanda_id = $1 order by criado_em, id`, [comandaId])).map(
       (j: any) => `${j.via}:${j.equipamento_id}`,
     );
+  // As idas ao banco por causa do módulo, na ordem: o savepoint, as leituras (o plano contratado na `ativacao` e as escolhas na
+  // `modulo_ativacao`) e o release (ou o desfazer). A venda não tem outro savepoint.
+  const idaDoModulo = (texto: string) => {
+    const t = texto.replace(/\s+/g, ' ').trim();
+    if (/^savepoint sp\d+$/.test(t)) return 'savepoint';
+    if (/^release savepoint sp\d+$/.test(t)) return 'release';
+    if (/^rollback to savepoint sp\d+$/.test(t)) return 'desfaz';
+    return /\b(modulo_)?ativacao\b/.test(t) ? 'leitura' : null;
+  };
 
-  it('sem depender de tempo: nada é pedido ao pool fora da transação enquanto a venda roda, e o módulo é lido uma vez', async () => {
+  it('sem depender de tempo: nada é pedido ao pool fora da transação enquanto a venda roda, e o módulo custa 3 idas (savepoint, UMA leitura, release)', async () => {
     const venda = async (s: any, d: any, l: { t: string; u: string; itens: any[] }) => {
       const comandaId = await novaComanda(l.t, l.u);
       principal.estado.fora = [];
@@ -157,8 +170,7 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
           principal.estado.naVenda = false;
         }
       });
-      // Cada leitura do módulo (`ModuloService.ativo`) começa pelo plano contratado — a consulta à `ativacao`.
-      const modulo = daVenda.filter((texto) => /\bfrom ativacao\b/.test(texto)).length;
+      const modulo = daVenda.map(idaDoModulo).filter((ida) => ida !== null);
       return { comandaId, cartoes, fora: [...principal.estado.fora], modulo };
     };
     const comum = await lojaComum();
@@ -173,11 +185,14 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
     expect(await vias(b.comandaId)).toEqual([`producao:${estacoes.padrao}`]);
     // No código antigo a falha mostra o que ia por fora: o servidor da loja (`edge_status`…) e o módulo (`ativacao`,
     // `modulo_ativacao`), cada uma pedindo outra conexão ao pool. E o módulo da loja comum era lido TRÊS vezes (as estações, a
-    // reserva do Prato e o "adiar"); agora uma, pela transação — o savepoint dela não custa mais do que as leituras de antes.
-    expect({ comum: a.fora, estacoes: b.fora, leiturasDoModulo: [a.modulo, b.modulo] }).toEqual({
+    // reserva do Prato e o "adiar"), cada uma com as 3 consultas do `ativo` (o plano, a loja, a rede): 9 idas; em estações, 3.
+    // Agora uma leitura, pela transação, numa consulta só — com o savepoint e o release, as mesmas 3 idas de estações (com o
+    // `ativo` no savepoint eram 5 nas duas lojas).
+    const tres = ['savepoint', 'leitura', 'release'];
+    expect({ comum: a.fora, estacoes: b.fora, idasDoModulo: { comum: a.modulo, estacoes: b.modulo } }).toEqual({
       comum: [],
       estacoes: [],
-      leiturasDoModulo: [1, 1],
+      idasDoModulo: { comum: tres, estacoes: tres },
     });
   });
 
@@ -221,11 +236,11 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
   it('a leitura do módulo KDS que falha não derruba a venda: o savepoint segura a transação e vale ligado', async () => {
     const l = await lojaEmEstacoes();
     // O módulo que falha NO BANCO que recebe (o da transação, no código de agora): sem o savepoint, a transação da venda
-    // ficaria abortada (25P02) e a venda cairia na consulta seguinte.
+    // ficaria abortada (25P02) e a venda cairia na consulta seguinte. A venda tem loja: a leitura é o `ativoNasLojas`.
     const modulos = {
-      ativo: async (_t: string, _u: string | null, _m: string, banco?: any) => {
+      ativoNasLojas: async (_t: string, ids: string[], _m: string, banco?: any) => {
         await (banco ?? db).execute(sql`select * from tabela_que_nao_existe_des2c`);
-        return true;
+        return new Map(ids.map((id) => [id, true]));
       },
     } as any;
     const comFalha: any = new ProducaoPedidoService(db, auditoria, eventos, undefined, modulos);
@@ -236,5 +251,54 @@ descrever('criarPedidos lê tudo pela transação da venda (V136, Postgres real)
     // "Vale ligado": a loja segue em estações (o cartão do KDS da Chapa e o de papel), e a via da Batata saiu.
     expect(cartoes.map((c: any) => c.destinoTipo).sort()).toEqual(['impressora', 'kds']);
     expect(await vias(comandaId)).toEqual([`producao:${l.padrao}`]);
+  });
+
+  it('a decisão do KDS na transação da venda é a do `ativo` (plano → loja → rede → padrão), com e sem loja, e nada vai ao pool', async () => {
+    // A régua: o `ativo` de sempre (3 consultas, pelo banco do serviço), lado a lado com a leitura da venda, cenário a cenário.
+    const regua = new ModuloService(db, auditoria);
+    // Cada cenário: a linha da rede, a desta loja e a de OUTRA loja (ausente = sem linha), o plano contratado ("ativado") e se a
+    // venda tem loja.
+    type Cenario = { rede?: boolean; loja?: boolean; outra?: boolean; plano?: string[]; semLoja?: boolean; esperado: boolean };
+    const cenarios: Record<string, Cenario> = {
+      'ligado na rede e desligado na loja': { rede: true, loja: false, esperado: false },
+      'desligado na rede e ligado na loja': { rede: false, loja: true, esperado: true },
+      'sem linha nenhuma (o padrão do KDS: ligado)': { esperado: true },
+      'só a rede desligada': { rede: false, esperado: false },
+      'só OUTRA loja desligada (vale a desta ou a da rede — V59)': { outra: false, esperado: true },
+      'plano sem o KDS: nem a loja ligada liga': { plano: ['ponto'], loja: true, esperado: false },
+      'plano com o KDS e a loja desligada': { plano: ['kds'], loja: false, esperado: false },
+      'plano vazio (= sem limite) e sem linha': { plano: [], esperado: true },
+      'venda sem loja: vale a rede desligada, não a loja ligada': { rede: false, loja: true, semLoja: true, esperado: false },
+      'venda sem loja: plano sem o KDS': { plano: ['ponto'], semLoja: true, esperado: false },
+    };
+    const visto: Record<string, unknown> = {};
+    const esperado: Record<string, unknown> = {};
+    for (const [nome, c] of Object.entries(cenarios)) {
+      const t = await empresa('teste venda na transacao modulo');
+      const u = await um(`insert into unidade (tenant_id, nome) values ($1,'Loja') returning id`, [t]);
+      const outra = await um(`insert into unidade (tenant_id, nome) values ($1,'Outra') returning id`, [t]);
+      if (c.plano)
+        await q(`insert into ativacao (tenant_id, token_hash, status, modulos) values ($1, $2, 'ativado', $3::jsonb)`, [
+          t,
+          `teste-des2c-${randomUUID()}`,
+          JSON.stringify(c.plano),
+        ]);
+      for (const [unidade, ativo] of [[null, c.rede], [u, c.loja], [outra, c.outra]] as const)
+        if (ativo !== undefined)
+          await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, $2, 'kds', $3)`, [t, unidade, ativo]);
+      const loja = c.semLoja ? null : u;
+      principal.estado.fora = [];
+      const naVenda = await db.transaction(async (tx: any) => {
+        principal.estado.naVenda = true;
+        try {
+          return await svc.kdsLigadoNaLoja(t, loja, tx);
+        } finally {
+          principal.estado.naVenda = false;
+        }
+      });
+      visto[nome] = { naVenda, ativo: await regua.ativo(t, loja, 'kds'), fora: [...principal.estado.fora] };
+      esperado[nome] = { naVenda: c.esperado, ativo: c.esperado, fora: [] };
+    }
+    expect(visto).toEqual(esperado);
   });
 });

@@ -361,10 +361,17 @@ export class ProducaoPedidoService {
   // do serviço ela pedia OUTRA conexão ao pool, e com o pool tomado por vendas esperava uma que só outra venda devolveria. E
   // num SAVEPOINT: a falha desfaz só a leitura e a transação segue com o "vale ligado" — sem ele, ficaria abortada (25P02) e a
   // venda cairia. Quem decide mais de uma regra pelo módulo na mesma transação lê UMA vez e passa o resultado (`kdsLigado`).
+  // E numa consulta só: o savepoint e o release são idas ao banco no caminho de TODA venda (na nuvem, ~115–200 ms cada). Com a
+  // loja, a leitura é o `ativoNasLojas` — o plano, a linha da loja e a da rede numa consulta, a mesma precedência do `ativo`
+  // (que faz 3) —, e a venda fica nas 3 idas de antes: savepoint + 1 + release. A venda sem loja decide pela rede, pelo `ativo`.
   private async kdsLigadoNaLoja(tenantId: string, unidadeId: string | null, db?: any): Promise<boolean> {
     try {
-      if (is(db, PgTransaction)) return await db.transaction((sp: any) => this.modulos.ativo(tenantId, unidadeId, 'kds', sp));
-      return await this.modulos.ativo(tenantId, unidadeId, 'kds');
+      if (!is(db, PgTransaction)) return await this.modulos.ativo(tenantId, unidadeId, 'kds');
+      return await db.transaction(async (sp: any) =>
+        unidadeId
+          ? ((await this.modulos.ativoNasLojas(tenantId, [unidadeId], 'kds', sp)).get(unidadeId) ?? true)
+          : this.modulos.ativo(tenantId, null, 'kds', sp),
+      );
     } catch (e: any) {
       new Logger('KDS').warn(`módulo KDS da loja não lido (vale ligado): ${e?.message ?? e}`);
       return true;
