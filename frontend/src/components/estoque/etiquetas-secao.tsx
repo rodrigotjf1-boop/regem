@@ -554,13 +554,19 @@ function GerarEtiqueta({
               <Label htmlFor="etq-qtd">Quantidade de etiquetas</Label>
               <Input id="etq-qtd" type="number" min={1} max={50} inputMode="numeric" value={quantidade} onChange={(e) => setQuantidade(e.target.value)} />
             </div>
-            {tipoUso === 'novo' && (
-              <div className="space-y-1.5">
-                <Label htmlFor="etq-fab">Data de fabricação</Label>
-                <Input id="etq-fab" type="date" value={fabricacao} onChange={(e) => { fabricacaoTocada.current = true; setFabricacao(e.target.value); }} />
-              </div>
-            )}
+            {/* A fabricação nos DOIS modos (EST-R1-54, auditoria do Estoque, 2º PDF da rodada 1 — o "Manipulado em" do mockup): no
+                "Usado" o campo saía da tela e a data continuava no envio; agora ela aparece, sai impressa e limita a validade aberta. */}
+            <div className="space-y-1.5">
+              <Label htmlFor="etq-fab">Data de fabricação</Label>
+              <Input id="etq-fab" type="date" value={fabricacao} aria-describedby={tipoUso === 'usado' ? 'etq-fab-ajuda' : undefined}
+                onChange={(e) => { fabricacaoTocada.current = true; setFabricacao(e.target.value); }} />
+            </div>
           </div>
+          {tipoUso === 'usado' && (
+            <p id="etq-fab-ajuda" className={`text-xs ${texto2}`}>
+              Aberto: vale a data que vencer primeiro — hoje mais os dias depois de aberto ou a validade de fechado (no produto e na ficha, contada da fabricação).
+            </p>
+          )}
           <p className={`text-xs ${texto2}`}>A validade sai da fonte escolhida e o desenho, do modelo salvo em “Modelo”.</p>
           {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">{erro}</p>}
         </form>

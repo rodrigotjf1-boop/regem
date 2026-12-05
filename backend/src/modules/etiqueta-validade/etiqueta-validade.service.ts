@@ -73,6 +73,22 @@ export function validadeJaAberta(validadeOriginal: string, diasAberto: number | 
 }
 
 /**
+ * Validade da etiqueta de PRODUTO ou FICHA que já nasce aberta ("Usado") — EST-R1-54 da auditoria do Estoque (2º PDF da rodada 1):
+ * a MENOR entre hoje + os dias depois de aberto e a validade de FECHADO contada da fabricação — a mesma régua de `abrir()`, que
+ * nunca deixa a etiqueta aberta passar da fechada. Antes era só hoje + os dias de aberto: o pote fabricado em 30/11 (5 dias fechado,
+ * 3 aberto), etiquetado em 04/12 direto como "Usado", saía vencendo em 07/12 — gerado fechado e aberto no mesmo dia, 05/12. Sem os
+ * dias de fechado cadastrados, fica a regra de antes (hoje + os dias de aberto).
+ */
+export function validadeDoUsado(fabricacao: string, diasFechado: number | null | undefined, diasAberto: number, hoje: string): string {
+  if (diasFechado == null || !Number.isFinite(Number(diasFechado))) return addDias(hoje, diasAberto);
+  return validadeJaAberta(addDias(fabricacao, Number(diasFechado)), diasAberto, hoje);
+}
+
+/** Um dia AAAA-MM-DD que existe no calendário (a fabricação que a gaveta manda); outra coisa é recusada antes de qualquer conta. */
+const ehDia = (s: unknown): s is string =>
+  typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && addDias(s, 0) === s;
+
+/**
  * O FUSO da etiqueta (EST-R1-09 da auditoria do Estoque, rodada 3): o da loja dela (`unidade.timezone`); sem loja, o das lojas da
  * empresa quando todas têm o mesmo; senão `null` (a contingência do projeto, o fuso da operação). Às 23h15 de 27/11 em Manaus o
  * fuso de São Paulo já está em 28/11 — a etiqueta de 2 dias saía fabricada em 28/11 e vencendo em 30/11 (o certo: 27/11 e 29/11).
@@ -347,6 +363,10 @@ export class EtiquetaValidadeService {
     const lojaDaEtiqueta = atual ?? dto.unidadeId ?? null;
     const fuso = await fusoDaEtiqueta(this.db, tenantId, lojaDaEtiqueta);
     const hoje = hojeNoFuso(fuso);
+    // A fabricação que a pessoa ESCOLHEU (a gaveta só manda a escolhida — EST-R1-55); sem ela, o dia da loja AGORA, na hora de gravar.
+    // Data que não existe (30/02, texto) → 400 antes de qualquer conta: antes virava um RangeError (500) no cálculo da validade.
+    if (dto.fabricacao != null && dto.fabricacao !== '' && !ehDia(dto.fabricacao))
+      throw new BadRequestException('Data de fabricação inválida: use uma data do calendário (AAAA-MM-DD).');
     const fabricacao = dto.fabricacao || hoje;
 
     // Nome + validade da fonte. Produto/ficha usam DIAS (fechado/aberto); insumo
@@ -422,7 +442,8 @@ export class EtiquetaValidadeService {
         throw new BadRequestException(
           usado ? 'Cadastre a validade após aberto no produto/ficha.' : 'Cadastre a validade fechado no produto/ficha.',
         );
-      validade = addDias(usado ? hoje : fabricacao, dias);
+      // Aberto: nunca depois da validade de fechado contada da fabricação (EST-R1-54 — a régua de `abrir()`).
+      validade = usado ? validadeDoUsado(fabricacao, diasFechado, dias, hoje) : addDias(fabricacao, dias);
     }
     const qtd = Math.max(1, Math.min(50, Number(dto.quantidade) || 1));
 
