@@ -139,6 +139,7 @@ import {
   itensDoPedidoDepois,
   linhasDoAlteradoNaCozinha,
   linhasDoAlteradoNoEntregador,
+  avisaOStatusDepoisDaAlteracao,
   mudaACozinha,
   pedidaVencida,
   podeAlterarNoCanal,
@@ -4072,7 +4073,9 @@ export class DeliveryService {
       },
       origem: dto.origem === 'robo' ? 'robo' : 'web',
     });
-    void this.dispararWebhook(tenantId, r.row);
+    // ERR-1460: o aviso de STATUS só quando a troca de tipo muda o aviso do status atual — senão ele repetia "Recebemos seu
+    // pedido e ele já está em produção" ao cliente a cada alteração (o robô e a equipe já dizem o que mudou).
+    if (avisaOStatusDepoisDaAlteracao(r.mudanca, r.row.status)) void this.dispararWebhook(tenantId, r.row);
     return { ...r.row, alteracao: { ...r.alteracao, vias }, repetida: false };
   }
 

@@ -2637,6 +2637,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(pixCent ? { pix: pixCent / 100 } : {}),
       // P1b-2 (FP-3): o Pix ainda não pago vira a porta (o "Pode alterar" cancela o Pix no banco e solta o pedido para a loja).
       ...(f.p.pixAguardando ? { doPix: true as const } : {}),
+      // ERR-1460: na retirada não há entregador — os textos não dizem "o entregador leva a maquininha".
+      ...(f.p.tipo === 'retirada' ? { retirada: true as const } : {}),
     };
     const m: MudancaDoRobo = {
       id: randomUUID(),
@@ -2700,7 +2702,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (!conta.ok && conta.recusa.code === 'TROCO_INSUFICIENTE')
         return this.seguirForma(ctx, f, { ...m, trocoPara: undefined }, { ...o, naoCobre: m.trocoPara ?? null });
       if (!conta.ok) return this.naoMuda({ motivo: 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, conta.recusa.code, conta.recusa.message), chamaEquipe: true });
-      if (conta.igual) {
+      // ERR-1460: "Cartão" gravado cru e "Cartão (maquininha)" são o mesmo pagamento — nada a conferir.
+      if (conta.igual || conta.mesmoSentido) {
         await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
         return recusa('igual', `O ${noPedido(m.numero)} já está assim (${conta.valores.mudanca.para}): nada a mudar.`);
       }

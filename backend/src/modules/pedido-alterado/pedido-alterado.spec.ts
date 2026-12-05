@@ -1,4 +1,5 @@
 import {
+  avisaOStatusDepoisDaAlteracao,
   chaveDoItem,
   enderecoEmLinha,
   itensDoPedidoDepois,
@@ -404,6 +405,39 @@ describe('pedido alterado — a forma de pagar na porta (C14)', () => {
     // o mesmo de novo: igual (a alteração não tem o que salvar)
     const depois = { ...misto, pagamentos: r.valores.pagamentos, trocoPara: r.valores.trocoPara };
     expect((pagamentoNaPorta(depois, [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: null }], 5000) as any).igual).toBe(true);
+  });
+
+  // ERR-1460 (a 27ª rodada da avaliação do atendente, B15): o pedido com a forma gravada CRUA e a forma nova com o meio são o
+  // mesmo pagamento — o atendente mandava "Cartão → Cartão (maquininha)" para o cliente confirmar.
+  it('ERR-1460: "Cartão" cru × "Cartão (maquininha)" é o mesmo sentido; o painel segue pelo igual e as trocas de verdade não', () => {
+    const cru = (forma: string, o: any = {}) =>
+      naEntrega({ formaPagamento: forma, trocoPara: null, pagamentos: [{ rotulo: forma, valor: 50, prepago: false }], ...o });
+    const cartao = [{ forma: 'entrega', meio: 'cartao' as const, valor: null, troco: null }];
+    for (const forma of ['Cartão', 'cartao', 'Cartão na retirada']) {
+      const r: any = pagamentoNaPorta(cru(forma), cartao, 5000);
+      expect([forma, r.ok, r.igual, r.mesmoSentido]).toEqual([forma, true, false, true]);
+      expect(r.valores.mudanca.de).not.toBe(r.valores.mudanca.para); // o painel ainda pode gravar o meio
+    }
+    // "pagar na entrega" com a nota = dinheiro com o mesmo troco
+    const dinheiro: any = pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: 100 }], 5000);
+    expect(dinheiro.mesmoSentido).toBe(true);
+    // as trocas de verdade continuam trocas: cartão → dinheiro, outro troco, "na entrega" sem dizer o meio, o vale
+    expect((pagamentoNaPorta(cru('Cartão'), [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: null }], 5000) as any).mesmoSentido).toBe(false);
+    expect((pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: 200 }], 5000) as any).mesmoSentido).toBe(false);
+    expect((pagamentoNaPorta(cru('entrega'), cartao, 5000) as any).mesmoSentido).toBe(false);
+    expect((pagamentoNaPorta(cru('Cartão'), [{ forma: 'vr', meio: 'cartao', valor: null, troco: null }], 5000) as any).mesmoSentido).toBe(false);
+    // o igual de sempre também é o mesmo sentido
+    const ja = { ...naEntrega(), pagamentos: [{ rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 50, prepago: false, troco: null }], trocoPara: null };
+    expect(pagamentoNaPorta(ja, cartao, 5000)).toMatchObject({ ok: true, igual: true, mesmoSentido: true });
+  });
+
+  it('ERR-1460: o aviso de status depois da alteração só quando a troca de tipo muda o aviso do status atual (o pronto)', () => {
+    const tipo = { de: 'entrega' as const, para: 'retirada' as const };
+    expect(avisaOStatusDepoisDaAlteracao({ tipo }, 'pronto')).toBe(true);
+    expect(avisaOStatusDepoisDaAlteracao({ tipo }, 'confirmado')).toBe(false);
+    expect(avisaOStatusDepoisDaAlteracao({ tipo: null }, 'pronto')).toBe(false);
+    expect(avisaOStatusDepoisDaAlteracao({}, 'confirmado')).toBe(false);
+    expect(avisaOStatusDepoisDaAlteracao(null, 'pronto')).toBe(false);
   });
 
   // C14 P1b (FP-2, FP-7b): a parte paga AGORA no Pix (o Pix do adicional) entra pré-paga; a porta fica com o resto.

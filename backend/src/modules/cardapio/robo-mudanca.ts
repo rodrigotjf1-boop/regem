@@ -140,6 +140,8 @@ export type OperacaoDoRobo =
       pix?: number;
       // P1b-2 (FP-3): o Pix ainda não pago vira a porta — `doPix` = a troca cancela o Pix no banco e solta o pedido para a loja.
       doPix?: true;
+      // ERR-1460: o pedido é de RETIRADA — sem entregador, nada de "o entregador leva a maquininha".
+      retirada?: true;
     };
 
 /** A operação troca o pedido entre retirada e entrega (C9)? */
@@ -579,6 +581,9 @@ export function textoDoFeitoDoTipo(numero: string | null, op: OperacaoDoRobo, to
 
 // ───────────── C14: a forma de pagar na porta (FP-1, FP-7) ─────────────
 
+/** O entregador leva a maquininha: a forma nova tem cartão (ou vale) e o pedido é de entrega (ERR-1460: na retirada, não há entregador). */
+export const entregadorLevaAMaquininha = (op: OperacaoDoRobo) => op.tipo === 'forma' && op.maquininha && !op.retirada;
+
 /** A parte em dinheiro da forma (a que leva o troco), ou null. */
 export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (op.partes.find((x) => x.meio === 'dinheiro') ?? null) : null);
 
@@ -588,7 +593,7 @@ export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (o
  */
 export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoRobo, total: number, o: { naRua: boolean }): string {
   const linhas = cabecalho(numero, op, total, total);
-  if (op.tipo === 'forma' && op.maquininha) linhas.push('O entregador leva a maquininha.');
+  if (entregadorLevaAMaquininha(op)) linhas.push('O entregador leva a maquininha.');
   if (o.naRua) linhas.push('O pedido já saiu: aviso o entregador pelo app.');
   // P1b-2 (FP-3): o Pix ainda não pago vira a porta — ele é cancelado no banco (não dá mais para pagar por ele) e o pedido vai à loja.
   if (op.tipo === 'forma' && op.doPix) linhas.push('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
@@ -634,9 +639,9 @@ export function textoDoFeitoDaForma(numero: string | null, op: OperacaoDoRobo, o
   const para = op.tipo === 'forma' ? op.para : '';
   // P1b-2 (FP-3): o Pix foi cancelado no banco e o pedido foi à loja.
   if (op.tipo === 'forma' && op.doPix)
-    return `✅ Pronto! Cancelei o Pix do ${n}: o pagamento agora é ${para}, na entrega, e o pedido já foi para a loja.${op.maquininha ? ' O entregador leva a maquininha.' : ''}`;
+    return `✅ Pronto! Cancelei o Pix do ${n}: o pagamento agora é ${para}, na ${op.retirada ? 'retirada' : 'entrega'}, e o pedido já foi para a loja.${entregadorLevaAMaquininha(op) ? ' O entregador leva a maquininha.' : ''}`;
   const inicio = o.confirmou ? `✅ A loja confirmou: o pagamento do ${n} agora é ${para}.` : `✅ Pronto! O pagamento do ${n} agora é ${para}.`;
-  const maquininha = op.tipo === 'forma' && op.maquininha ? ' O entregador leva a maquininha.' : '';
+  const maquininha = entregadorLevaAMaquininha(op) ? ' O entregador leva a maquininha.' : '';
   const recado =
     o.recado === 'foi' ? ' Avisei o entregador pelo app.' : o.recado === 'nao_foi' ? ' Não consegui avisar o entregador pelo app: a equipe avisa.' : '';
   return `${inicio}${maquininha}${recado}`;
