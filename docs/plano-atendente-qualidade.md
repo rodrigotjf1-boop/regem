@@ -690,6 +690,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     para voltar já dito nesta conversa sai (`tirarOConviteRepetido`); a pergunta do passo do nome traz "O pedido sai no nome de…?"
     e a do "mais alguma coisa?" fecha os itens sem a oferta quando o cliente já disse que quer só isso.
   - **Nas instruções:** depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido.
+- **26ª rodada (05/12/2026, na .f82): 57 de 57 — resolveu 57, equipe certa 57, nota 9,67 (a maior até aqui), US$ 0,55.** Só três
+  abaixo de 9: A10 (6), B9 (8) e F5 (8). F3, B11, C12 e E6 saíram da lista (o B9 já ouviu "O pedido sai no nome de Juliana?").
+  - **A10:** "qual o mais pedido?" três vezes e "não tenho o ranking" com a mesma comparação três vezes — a loja de avaliação começava
+    cada rodada sem vendas e a busca vinha sem os mais pedidos que a loja real tem (ERR-1459).
+  - Ficam: B9 e F5 (acolhimento: a pressa e o "não cobre" sem lamentar).
+- **.f83 (05/12/2026, a 26ª rodada; sem migration; as instruções não mudam):** na avaliação, a rodada grava o histórico de vendas
+  da loja (seis comandas fechadas nos últimos 12 dias, sem cliente) — a busca traz os mais pedidos e a A10 segue o caminho da loja
+  real (`cadastrarHistoricoDeVendasDaAvaliacao`).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

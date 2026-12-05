@@ -26,6 +26,7 @@ import { ProducaoPedidoService } from '../../producao-pedido/producao-pedido.ser
 import { VendasService } from '../../vendas/vendas.service';
 import { CardapioService } from '../../cardapio/cardapio.service';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
+import { maisPedidosDoMenu } from '../../cardapio/robo-mais-pedidos';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
 import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
@@ -39,6 +40,7 @@ import {
   apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
   cadastrarVitrineEBeneficiosDaAvaliacao,
+  cadastrarHistoricoDeVendasDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   gravarFalaDoCliente,
@@ -419,6 +421,27 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // O movimento do cashback fica até a limpeza da rodada seguinte.
     expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
     expect([await conta('cashback_movimento'), await conta('cashback_saldo')]).toEqual([0, 0]);
+  });
+
+  // A10 da 26ª rodada (05/12/2026, ERR-1459): a loja de avaliação começava sem vendas e a busca do atendente vinha sem os mais
+  // pedidos que a loja real tem. O histórico dá os três pela MESMA conta da busca (`maisVendidosDoRobo` + `maisPedidosDoMenu`).
+  it('o histórico de vendas: os mais pedidos pela conta da busca; de novo não duplica; sem cliente nem pedido do canal; a limpeza tira', async () => {
+    await limparEmpresaDeAvaliacao(db);
+    await cadastrarHistoricoDeVendasDaAvaliacao(db);
+    await cadastrarHistoricoDeVendasDaAvaliacao(db);
+    expect([await conta('comanda'), await conta('comanda', "and status = 'fechada' and cliente is null"), await conta('pedido_externo')]).toEqual([6, 6, 0]);
+    // Uma instância nova: o cache dos mais pedidos é por instância (10 min).
+    const nova = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
+    const vendidos = await nova.maisVendidosDoRobo(LOJA_DE_AVALIACAO.token);
+    expect(vendidos.slice(0, 3)).toEqual([
+      { produtoId: idDoProduto('x-bacon'), qtd: 14 },
+      { produtoId: idDoProduto('trio'), qtd: 9 },
+      { produtoId: idDoProduto('x-salada'), qtd: 6 },
+    ]);
+    const menu = await nova.menu(LOJA_DE_AVALIACAO.token);
+    expect(maisPedidosDoMenu(menu, vendidos)).toEqual(['X-Bacon', 'Trio X-Bacon', 'X-Salada']);
+    expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+    expect(await conta('comanda')).toBe(0);
   });
 
   // ── a rodada, com o atendente e as IAs de mentira ──

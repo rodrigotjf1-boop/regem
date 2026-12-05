@@ -322,7 +322,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // pode ser o número 1" — F3, ERR-1456); o "é só me chamar" já dito nesta conversa não se repete (C12, ERR-1457); a vez do nome
 // confirma o nome já usado, "O pedido sai no nome de…?", e o "só o X-Bacon mesmo" já dito fecha os itens sem a oferta do trio
 // (B11, ERR-1458; F3).
-export const VERSAO_INSTRUCOES = '2026-12-05.f82';
+// .f83 (05/12, a 26ª rodada — 57 de 57 e resolveu 57, 9,67, a maior): as instruções não mudam. Na avaliação, a loja ganha o
+// histórico de vendas dos últimos dias, como a real tem — a busca traz os mais pedidos e o "qual o mais pedido?" segue o caminho da
+// loja real, sem "não tenho o ranking" três vezes (A10, ERR-1459).
+export const VERSAO_INSTRUCOES = '2026-12-05.f83';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
