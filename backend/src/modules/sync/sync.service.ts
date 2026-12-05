@@ -1295,6 +1295,11 @@ export class SyncService {
           // O "Visto" e o "Ciente" do KDS se MESCLAM, coluna a coluna (KDS-R1-18, KDS-R1-28): ver `valorMescladoDoKds`.
           const mesclado = valorMescladoDoKds(lote.tabela, c, colunas);
           if (mesclado) return mesclado;
+          // O CLIENTE DO PEDIDO NÃO SE APAGA PELO NULO DA LOJA (EDGE-R1-54, achado lateral, 04/12/2026): enquanto o vínculo espera
+          // na loja (o cliente ainda não chegou lá — `sync_fila` 'vinculo'), o pedido dela tem `cliente_id` nulo, e o aceite ou a
+          // situação que ela envia apagava aqui o cliente que o pedido tinha. A loja não desvincula de propósito (o "esquecer" da
+          // LGPD é só da nuvem e desce pelo recebimento): o nulo dela não apaga; o cliente que ela manda ainda troca.
+          if (lote.tabela === 'pedido_externo' && c === 'cliente_id') return sql`coalesce(${daLoja}, pedido_externo.cliente_id)`;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
           const maisVelho = sql`${aceiteDaLoja} and pedido_externo.${sql.identifier(lwwCol)} >= excluded.${sql.identifier(lwwCol)}`;

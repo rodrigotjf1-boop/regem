@@ -967,6 +967,7 @@ descrever('EDGE-R1-77/78: o envio imediato chega à nuvem com os campos do envio
     try {
       await qn(`delete from produto_pausa_estoque where tenant_id = $1`, [T]);
       await qn(`delete from pedido_externo where tenant_id = $1`, [T]);
+      await qn(`delete from cliente where tenant_id = $1`, [T]).catch(() => undefined);
       await qn(`delete from produto where tenant_id = $1`, [T]);
       await qn(`delete from unidade where tenant_id = $1`, [T]);
       await qn(`delete from sync_push_lock where equipamento_id = $1`, [SERVIDOR]).catch(() => undefined);
@@ -1069,6 +1070,54 @@ descrever('EDGE-R1-77/78: o envio imediato chega à nuvem com os campos do envio
     await ql(`update produto_pausa_estoque set pausado = true where id = $1`, [PAUSA]); // versão nova: sobe inteira
     expect(await enviarAgora('produto_pausa_estoque', [PAUSA], 'pausa')).toBe('enviado');
     expect(await pausaNaNuvem()).toEqual(await pausaNaLoja());
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  // EDGE-R1-54, achado lateral (04/12/2026): enquanto o vínculo espera na loja (o cliente ainda não chegou), o pedido da loja
+  // tem `cliente_id` nulo — e o aceite ou a situação que ela envia (o envio rápido e o ciclo) levavam esse nulo à nuvem: o
+  // `valorDoPush` gravava o nulo e o pedido perdia LÁ o cliente que tinha. O nulo que sobe da loja não apaga o cliente daqui;
+  // um cliente que a loja manda ainda troca (a loja não desvincula de propósito: o "esquecer" da LGPD é só da nuvem).
+  it('EDGE-R1-54: o aceite e a situação do pedido com o vínculo esperando na loja não apagam o cliente que a nuvem tem', async () => {
+    exigirAssinatura = true;
+    const P2 = randomUUID();
+    const C = randomUUID();
+    const C2 = randomUUID();
+    await qn(`insert into cliente (id, tenant_id, nome, telefone) values ($1, $2, 'Ana', '21987650001'), ($3, $2, 'Bia', '21987650002')`, [C, T, C2]);
+    await qn(
+      `insert into pedido_externo (id, tenant_id, canal, status, total, cliente_id, updated_at) values ($1, $2, 'ifood', 'novo', 30, $3, now() - interval '1 minute')`,
+      [P2, T, C],
+    );
+    // A loja: o pedido entrou sem o cliente (ele não chegou) e o vínculo espera na fila — como o recebimento deixa.
+    await ql(`insert into pedido_externo (id, tenant_id, canal, status, total) values ($1, $2, 'ifood', 'novo', 30)`, [P2, T]);
+    await ql(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('vinculo', 'pedido_externo', $1, $2::jsonb, 0)`, [
+      P2,
+      JSON.stringify({ cliente_id: C, tenant_id: T }),
+    ]);
+    const naNuvem = async () => (await qn(`select status, cliente_id from pedido_externo where id = $1`, [P2]))[0];
+
+    // 1) O aceite pelo envio rápido (o serviço de verdade, assinado).
+    await ql(`update pedido_externo set status = 'aceito' where id = $1`, [P2]);
+    const chegou = proximoEnvio();
+    await flash.flashPedidos([P2]);
+    const r = await chegou;
+    expect(r?.status).toBe(201);
+    expect(await naNuvem()).toEqual({ status: 'aceito', cliente_id: C }); // antes: cliente_id null
+
+    // 2) A situação pelo ciclo do daemon (o lote inteiro da loja, com a trava do ciclo).
+    await ql(`update pedido_externo set status = 'pronto' where id = $1`, [P2]);
+    const linha = JSON.parse(JSON.stringify((await ql(`select * from pedido_externo where id = $1`, [P2]))[0]));
+    expect(linha.cliente_id).toBeNull();
+    const ciclo: any = await svc.push(ctx as any, [{ tabela: 'pedido_externo', linhas: [linha] }, { tabela: 'produto', linhas: [] }] as any);
+    expect(ciclo.resultado.pedido_externo.aplicadas).toBe(1);
+    expect(await naNuvem()).toEqual({ status: 'pronto', cliente_id: C }); // antes: cliente_id null
+
+    // 3) Controle: o cliente que a loja MANDA ainda vale (só o nulo não apaga).
+    await ql(`insert into cliente (id, tenant_id, nome, telefone) values ($1, $2, 'Bia', '21987650002')`, [C2, T]);
+    await ql(`update pedido_externo set cliente_id = $2 where id = $1`, [P2, C2]);
+    const ligada = JSON.parse(JSON.stringify((await ql(`select * from pedido_externo where id = $1`, [P2]))[0]));
+    const troca: any = await svc.push(ctx as any, [{ tabela: 'pedido_externo', linhas: [ligada] }, { tabela: 'produto', linhas: [] }] as any);
+    expect(troca.resultado.pedido_externo.aplicadas).toBe(1);
+    expect(await naNuvem()).toEqual({ status: 'pronto', cliente_id: C2 });
     expect(errosDaNuvem).toEqual([]);
   });
 });
