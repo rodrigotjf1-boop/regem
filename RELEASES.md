@@ -12,6 +12,15 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Tirar item de pedido pago no Pix e devolver só o valor dele (05/12; mig 557, só nuvem; instruções do atendente .f85).**
+  **PEDE `.zip` E `.exe`.** **No `.zip`**: a API do servidor da loja (o `alterar` do `delivery.service` que aceita
+  `devolverNoPix`, confere ao centavo e grava `devolucaoPix` na alteração; a pedida da nuvem com a devolução só vai ao servidor
+  na versão `VERSAO_QUE_DEVOLVE_NO_PIX = '1.30.18'` — **se a release sair com outro número, mudar a constante em
+  `pedido-alterado/devolucao-pix.ts` antes**; abaixo dela a devolução fica com a equipe) e as telas (o diálogo "Tirar e
+  devolver" no detalhe do pedido, a situação da devolução na gaveta da alteração — no servidor da loja, "não li a situação",
+  porque a fila mora na nuvem). **No `.exe`**: o `sync-daemon.mjs` com `pedido_devolucao_pix` em `SO_NUVEM`. Na nuvem,
+  tudo no ar com o merge; a loja com servidor fica com a equipe até o `.zip`.
+
 - **Desempenho — auditoria R1 (05/12; migs 555 e 556; DES-R1-01 a 23).** **PEDE `.exe` E `.zip`.** **No `.exe`** (só ele
   troca): o `sync-daemon.mjs` (o reenvio da `sync_fila` com uma escrita por grupo; as buscas por id pela chave primária; a
   batida que conta só as impressões com erro e as que esperam) e o módulo novo `edge/sync-consultas.mjs` (o `package.mjs`

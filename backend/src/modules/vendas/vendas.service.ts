@@ -3166,7 +3166,8 @@ export class VendasService {
     },
   ): Promise<{
     total: number;
-    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number }[];
+    // `produtoId`/`variacaoId` (mig 557): a devolução do Pix confere que a linha que volta com menos é a MESMA coisa que saiu.
+    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number; produtoId: string | null; variacaoId: string | null }[];
     postos: (ItemProducao & { precoUnitario: number; produtoId: string; variacaoId: string | null })[];
   }> {
     const [c] = await tx
@@ -3188,6 +3189,8 @@ export class VendasService {
       descricao: it.descricao as string,
       quantidade: Number(it.quantidade),
       precoUnitario: Number(it.precoUnitario),
+      produtoId: (it.produtoId as string | null) ?? null,
+      variacaoId: (it.variacaoId as string | null) ?? null,
     }));
     if (remover.length) {
       await tx.delete(comandaItemComplemento).where(inArray(comandaItemComplemento.comandaItemId, remover));

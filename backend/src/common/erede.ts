@@ -218,19 +218,31 @@ export async function consultarPagamentoRede(c: CredencialRede, tid: string): Pr
  * Devolve um PIX PAGO — total (sem `valor`) ou parcial (`valor` em reais). 359 = feita; 360 = em processamento.
  * Lança em falha para o chamador cair no fallback manual.
  */
-export async function reembolsarPagamentoRede(c: CredencialRede, tid: string, valor?: number): Promise<{ id: string; status: string }> {
+export async function reembolsarPagamentoRede(
+  c: CredencialRede,
+  tid: string,
+  valor?: number,
+  /**
+   * O que JÁ voltou por devoluções parciais conferidas (o item tirado do pedido pago — mig 557, EP-7): no estorno TOTAL, pede só
+   * o resto (`capture.amount` − isto). A Rede não diz na consulta quanto já voltou (a doc só traz o valor de cada devolução, pelo
+   * refundId) — quem chama soma as parciais FEITAS que gravou.
+   */
+  jaDevolvido = 0,
+): Promise<{ id: string; status: string }> {
   let amount = valor != null ? centavos(valor) : 0;
   if (!amount) {
     const r = await chamar(c, `${urlTransacoes()}/${encodeURIComponent(tid)}`, { method: 'GET' }, FIN_TIMEOUT_CONSULTA_MS);
     if (r.status !== 200) throw new Error(falha(r, 'consulta para devolver'));
-    amount = Number(r.j?.capture?.amount ?? bloco(r.j).amount ?? 0);
+    amount = Number(r.j?.capture?.amount ?? bloco(r.j).amount ?? 0) - centavos(jaDevolvido);
   }
   if (!(amount > 0)) throw new Error('Rede: valor da devolução não encontrado');
   const r = await chamar(c, `${urlTransacoes()}/${encodeURIComponent(tid)}/refunds`, { method: 'POST', body: { amount } }, FIN_TIMEOUT_CRIAR_MS);
   const rc = String(r.j?.returnCode ?? '');
   if (r.status >= 200 && r.status < 300 && (rc === '359' || rc === '360'))
     return { id: String(r.j?.refundId ?? tid), status: rc === '359' ? 'done' : 'processing' };
-  throw new Error(falha(r, 'devolução'));
+  // 5xx/408/429 = AMBÍGUA (a devolução pode ter saído); 4xx = recusada. A devolução parcial (mig 557) não repete a ambígua às
+  // cegas: a Rede não tem como ler o que já voltou (o protocolo se perdeu) — vira um caso para a equipe conferir no portal.
+  throw classificarFalhaGateway(new Error(falha(r, 'devolução')), r.status);
 }
 
 /**
