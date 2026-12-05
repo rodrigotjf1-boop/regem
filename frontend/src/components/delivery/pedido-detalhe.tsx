@@ -274,12 +274,14 @@ export function PedidoDetalhe({
   const soTiraDoPagoNoPix = () =>
     remover.size > 0 && adicionar.length === 0 && !endEditado && !trocoEditado && !!p.pago && String(p.canal ?? '').toLowerCase() === 'cardapio';
 
-  async function salvarAlteracao(o: { semDevolver?: boolean } = {}) {
+  async function salvarAlteracao() {
     if (remover.size === 0 && adicionar.length === 0 && !endEditado && !trocoEditado)
       return toast.error('Nenhuma mudança para salvar.');
     const trocoNum = troco.trim() ? Number(troco.replace(',', '.')) : null;
     if (trocoEditado && trocoNum != null && !(trocoNum >= 0)) return toast.error('Informe o troco em reais (ex.: 50), ou deixe vazio para "sem troco".');
-    if (!o.semDevolver && soTiraDoPagoNoPix()) {
+    // ERR-1473: nada de "salvar sem devolver" — o servidor recusa o pedido pago que mudaria de valor (PAGO_ONLINE). Quando a
+    // devolução não vale para estes itens, a tela para no aviso com o caminho que ele aceita (cancelar e refazer).
+    if (soTiraDoPagoNoPix()) {
       setBusy(true);
       try {
         const r = await api.previaDevolucaoPixDelivery(p.id, [...remover]);
@@ -760,14 +762,15 @@ export function PedidoDetalhe({
               <Button type="button" variant="ghost" className="flex-1" onClick={() => setModo('view')}>Voltar</Button>
               <Button type="button" className="flex-1" onClick={() => salvarAlteracao()} disabled={busy}>{busy ? '…' : 'Salvar alteração'}</Button>
             </div>
-            {/* EP-9: pago no Pix, mas a devolução automática não vale para esta mudança — o porquê e o caminho de sempre. */}
+            {/* EP-9: pago no Pix, mas a devolução automática não vale para esta mudança — o porquê e o caminho que o servidor
+                aceita (ERR-1473): cancelar (o Pix volta inteiro) e refazer; com nota, cancelar a nota antes. */}
             {semDevolucao && (
               <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-devolucao-sem={semDevolucao.motivo}>
                 <p className="font-bold text-warn">Este pedido está pago no Pix</p>
                 <p className="text-foreground">{semDevolucao.mensagem}</p>
-                {semDevolucao.motivo !== 'devolucao_ultimo_item' && semDevolucao.motivo !== 'nota' && (
-                  <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => salvarAlteracao({ semDevolver: true })} disabled={busy}>
-                    Salvar sem devolver
+                {semDevolucao.motivo !== 'nota' && !finalizado && (
+                  <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setModo('cancelar')} disabled={busy}>
+                    Cancelar o pedido
                   </Button>
                 )}
               </div>

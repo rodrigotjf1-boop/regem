@@ -12,6 +12,12 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
+  migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
+  devolver" (e o texto "devolva pelo app do banco") saiu: o servidor recusa a gravação do pedido pago que mudaria de valor
+  (PAGO_ONLINE). No lugar, "Cancelar o pedido" (o Pix volta inteiro) e o texto que manda refazer só com os itens que ficam;
+  o item de R$ 0,00 salva como sempre. Na nuvem, vale com o merge.
+
 - **O Pix das formas cadastradas é o Pix online no cardápio (05/12; sem migration; ERR-1468).** **Vai no `.zip`** (a API do
   servidor da loja com a mesma regra — o cardápio do cliente e o atendente leem a nuvem, então na nuvem vale com o merge);
   **não pede `.exe`**. A forma de Financeiro › Formas de pagamento do tipo Pix, marcada "Mostrar no cardápio digital", vira o
