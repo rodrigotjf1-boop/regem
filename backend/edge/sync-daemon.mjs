@@ -93,6 +93,7 @@ import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
 } from './sync-pedidos-rapido.mjs';
+import { SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -496,6 +497,22 @@ async function colunas(tabela) {
   const set = new Set(r.rows.map((x) => x.column_name));
   colCache.set(tabela, set);
   return set;
+}
+
+// DES-R1-04 (auditoria de desempenho, rodada 1, 05/12/2026): as linhas pelos ids comparando a coluna no tipo dela — o `id`
+// convertido em texto lia a tabela inteira a cada lote (`sync-consultas.mjs`). O tipo do `id` se lê uma vez por tabela; sem a
+// tabela (ou a coluna), o caminho pelo texto, e lê de novo na próxima vez. Quem está numa transação (a fotografia do insumo)
+// resolve o tipo ANTES de abri-la (V136).
+const tipoDoIdCache = new Map();
+async function tipoDoId(tabela) {
+  if (tipoDoIdCache.has(tabela)) return tipoDoIdCache.get(tabela);
+  const tipo = (await pool.query(SQL_TIPO_DO_ID, [tabela])).rows[0]?.udt_name ?? null;
+  if (tipo) tipoDoIdCache.set(tabela, tipo);
+  return tipo;
+}
+async function linhasPorId(exec, tabela, tipo, ids) {
+  const c = consultaDasLinhasPorId(tabela, tipo, ids);
+  return (await exec.query(c.texto, c.valores)).rows;
 }
 
 async function ensureState() {
@@ -1848,7 +1865,7 @@ async function reenviarPendentes(fila) {
     if (modo === 'esperar') continue;
     const tirar = Array.isArray(modo) ? modo : null;
     const ids = todosItens.map((x) => String(x.registro_id));
-    const todasLinhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [ids])).rows.map((row) => {
+    const todasLinhas = (await linhasPorId(pool, tabela, await tipoDoId(tabela), ids)).map((row) => {
       const c = { ...row };
       if (tirar) for (const k of tirar) delete c[k];
       return c;
@@ -3952,6 +3969,8 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     return c;
   };
   let reenviadas = 0;
+  // O tipo do id ANTES da fotografia (DES-R1-04, V136): dentro dela, só a conexão dela.
+  const tipo = await tipoDoId(tabela);
   // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_POR_ENVIO`).
   const PARTE = tabela === 'item_estoque' ? 20 : 1000;
   const partes = [];
@@ -3962,7 +3981,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     let entradas = [];
     if (tabela === 'item_estoque') {
       const foto = await abrirFotografia(pool); // a falha da leitura já devolve a conexão
-      linhas = (await foto.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
+      linhas = await linhasPorId(foto, tabela, tipo, parte);
       // EDGE-R5-05 (auditoria do edge, rodada 5, 01/12/2026): o MESMO agrupamento do envio normal. Acima do teto por requisição
       // a parte se divide ao meio (um insumo sozinho acima dele sobe sem as entradas, com aviso, como no envio normal).
       const lidas = await foto.lerEntradasDosNovos(linhas, '1970-01-01T00:00:00Z');
@@ -3975,7 +3994,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
         console.warn(`  conferência: item_estoque ${parte[0]} — as entradas do insumo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
       entradas = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
     } else {
-      linhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
+      linhas = await linhasPorId(pool, tabela, tipo, parte);
     }
     // EDGE-R5-05: as entradas em lotes internos de `TETO_ENTRADAS_DOS_NOVOS` na MESMA requisição do cadastro (`lotesDasEntradas`,
     // como o envio normal). Antes iam num lote ÚNICO: com 5.001 entradas a nuvem recusava (no máximo 5.000 linhas por lote —
