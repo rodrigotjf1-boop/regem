@@ -282,6 +282,10 @@ export class RelatoriosService {
       )
       -- Uma linha por PRODUTO (PDV-G-02 da revisão de 25/11/2026): agrupar pela descrição juntava produtos diferentes com o
       -- mesmo nome histórico e aplicava a todos o custo de um só (max do id). A linha sem produto fica pela descrição.
+      -- A POSIÇÃO decide a classe (o acumulado antes do item): no empate de faturamento, o nome em ordem de bytes
+      -- (collate "C") e, com o mesmo nome, a chave do agrupamento — igual em qualquer plano e em qualquer banco. Sem isso o
+      -- empatado no limite de 80% ou 95% caía em A ou em B conforme a ordem que o plano deixava: a do hash, ou a da colação
+      -- do banco — bytes no servidor da loja (initdb --locale=C), ICU en_US na nuvem, que ignora o acento.
       select max(descricao) as descricao,
              max(produto_id::text) as produto_id,
              coalesce(sum(quantidade),0) as qtd,
@@ -293,7 +297,9 @@ export class RelatoriosService {
                                    then desc_comanda * bruto / bruto_comanda else 0 end),0) as faturamento
       from linhas
       group by coalesce(produto_id::text, 'sem-produto:' || descricao)
-      order by faturamento desc`);
+      order by faturamento desc,
+               max(descricao collate "C"),
+               coalesce(produto_id::text, 'sem-produto:' || descricao) collate "C"`);
     const total = rows.reduce((s, r) => s + Number(r.faturamento), 0) || 1;
     // Custo efetivo por produto (override → ficha → item de estoque) — só p/ quem vê
     // financeiro (evita expor custo/lucro e a explosão de ficha a perfis sem permissão).
