@@ -208,6 +208,14 @@ interface Destino {
   setorId: string | null;
 }
 
+// O que o roteamento de UMA venda já leu (DES-R1-27): os destinos próprios de cada produto (lidos juntos, antes dos itens) e
+// o padrão de cada setor e as impressoras da loja (lidos na 1ª vez que um item precisou). Vive só durante um `rotearProducao`.
+interface DestinosDaVenda {
+  proprios: Map<string, Destino[]>;
+  doSetor: Map<string, Destino[]>;
+  impressoras?: Destino[];
+}
+
 // Equipamento que serve a LOJA da venda: o dela ou o sem loja (cadastro de rede / empresa de
 // uma loja). Sem loja na venda → não filtra. As impressoras de todas as lojas convivem no mesmo
 // cadastro (e descem para todos os servidores locais): sem este filtro, o destino de um produto
@@ -388,82 +396,112 @@ export class ProducaoPedidoService {
   // setor; (3) legado (setor sem device); (4) genérico (sem setor).
   // `unidadeId` = loja da venda (só equipamentos dela ou sem loja). `setorLocal` = o setor do
   // produto já traduzido para a loja (ver `setorNaLoja`) — undefined = usa o do produto.
+  // `daVenda` = o que esta venda já leu (DES-R1-27, auditoria de desempenho, rodada 2): os destinos próprios de TODOS os
+  // produtos dela, numa consulta só (`destinosDosProdutos`), e o padrão de cada setor e as impressoras da loja, lidos na 1ª
+  // vez que um item precisou. Antes eram até duas consultas por item (24 produtos = 25 idas ao banco). A regra é a mesma.
   private async resolverDestinos(
     tx: any,
     tenantId: string,
     p: any,
-    unidadeId: string | null = null,
-    setorLocal?: string | null,
+    unidadeId: string | null,
+    setorLocal: string | null | undefined,
+    daVenda: DestinosDaVenda,
   ): Promise<Destino[]> {
     const setorProd = setorLocal !== undefined ? setorLocal : p?.setorProducaoId;
     // (1) destinos explícitos do produto — o item de canal sem cadastro (sem id) não tem destino próprio
-    const proprios = !p?.id ? [] : await tx
-      .select({
-        equipamentoId: equipamento.id,
-        tipo: equipamento.tipo,
-        setorId: equipamento.setorId,
-      })
-      .from(produtoDestinoProducao)
-      .innerJoin(
-        equipamento,
-        eq(equipamento.id, produtoDestinoProducao.equipamentoId),
-      )
-      .where(
-        and(
-          eq(produtoDestinoProducao.tenantId, tenantId),
-          eq(produtoDestinoProducao.produtoId, p.id),
-          eq(equipamento.ativo, true),
-          lojaOuRede(unidadeId),
-        ),
-      );
-    if (proprios.length) return proprios.map(this.normalizaDestino);
+    const proprios = !p?.id ? [] : (daVenda.proprios.get(String(p.id)) ?? []);
+    if (proprios.length) return proprios;
 
     // (2) padrão do setor do produto (o setor desta loja)
     if (setorProd) {
-      const doSetor = await tx
-        .select({
-          equipamentoId: equipamento.id,
-          tipo: equipamento.tipo,
-          setorId: equipamento.setorId,
-        })
-        .from(setorDestinoProducao)
-        .innerJoin(
-          equipamento,
-          eq(equipamento.id, setorDestinoProducao.equipamentoId),
-        )
-        .where(
-          and(
-            eq(setorDestinoProducao.tenantId, tenantId),
-            eq(setorDestinoProducao.setorId, setorProd),
-            eq(equipamento.ativo, true),
-            lojaOuRede(unidadeId),
-          ),
-        );
-      if (doSetor.length) return doSetor.map(this.normalizaDestino);
+      let doSetor = daVenda.doSetor.get(setorProd);
+      if (!doSetor) {
+        doSetor = (
+          await tx
+            .select({
+              equipamentoId: equipamento.id,
+              tipo: equipamento.tipo,
+              setorId: equipamento.setorId,
+            })
+            .from(setorDestinoProducao)
+            .innerJoin(
+              equipamento,
+              eq(equipamento.id, setorDestinoProducao.equipamentoId),
+            )
+            .where(
+              and(
+                eq(setorDestinoProducao.tenantId, tenantId),
+                eq(setorDestinoProducao.setorId, setorProd),
+                eq(equipamento.ativo, true),
+                lojaOuRede(unidadeId),
+              ),
+            )
+        ).map(this.normalizaDestino) as Destino[];
+        daVenda.doSetor.set(setorProd, doSetor);
+      }
+      if (doSetor.length) return doSetor;
       // (3) legado: setor sem device → pedido de KDS filtrável por setor
       return [{ equipamentoId: null, tipo: 'kds', setorId: setorProd }];
     }
     // (3b) impressora ÚNICA da loja vira destino automático: se a loja só tem uma
     // impressora ativa e nada foi definido, não faz sentido exigir configuração.
     // Conta as DA LOJA (antes contava as da empresa: a loja sem impressora herdava a da outra).
-    const impressoras = await tx
+    daVenda.impressoras ??= (
+      await tx
+        .select({
+          equipamentoId: equipamento.id,
+          tipo: equipamento.tipo,
+          setorId: equipamento.setorId,
+        })
+        .from(equipamento)
+        .where(
+          and(
+            eq(equipamento.tenantId, tenantId),
+            eq(equipamento.tipo, 'impressora'),
+            eq(equipamento.ativo, true),
+            lojaOuRede(unidadeId),
+          ),
+        )
+    ).map(this.normalizaDestino) as Destino[];
+    if (daVenda.impressoras.length === 1) return daVenda.impressoras;
+    // (4) genérico
+    return [{ equipamentoId: null, tipo: 'kds', setorId: null }];
+  }
+
+  // Os destinos PRÓPRIOS de todos os produtos de uma venda numa consulta só (DES-R1-27): por produto, a MESMA régua da leitura
+  // por produto de antes — equipamento ativo, da loja ou da rede (`lojaOuRede`); a empresa vem da linha do destino, como antes —
+  // e a MESMA ordem: a física da tabela de destinos (`ctid`), a que a leitura por produto devolvia (sem `order by`, pelo índice
+  // do produto). Não dá para ordenar por `created_at, id`: a lista marcada entra numa gravação só (`setDestinosProduto`), o
+  // `created_at` empata e o id é sorteado. A ordem pesa: o 1º KDS do item é o 1º cartão da venda em estações, e a via
+  // "completa" lista os outros destinos nela. Roda no `tx` de quem chama (V136).
+  private async destinosDosProdutos(tx: any, tenantId: string, produtoIds: unknown[], unidadeId: string | null): Promise<Map<string, Destino[]>> {
+    const porProduto = new Map<string, Destino[]>();
+    const ids = [...new Set(produtoIds.filter(Boolean).map(String))];
+    if (!ids.length) return porProduto;
+    const linhas: { produtoId: string; equipamentoId: string; tipo: string; setorId: string | null }[] = await tx
       .select({
+        produtoId: produtoDestinoProducao.produtoId,
         equipamentoId: equipamento.id,
         tipo: equipamento.tipo,
         setorId: equipamento.setorId,
       })
-      .from(equipamento)
+      .from(produtoDestinoProducao)
+      .innerJoin(equipamento, eq(equipamento.id, produtoDestinoProducao.equipamentoId))
       .where(
         and(
-          eq(equipamento.tenantId, tenantId),
-          eq(equipamento.tipo, 'impressora'),
+          eq(produtoDestinoProducao.tenantId, tenantId),
+          inArray(produtoDestinoProducao.produtoId, ids),
           eq(equipamento.ativo, true),
           lojaOuRede(unidadeId),
         ),
-      );
-    if (impressoras.length === 1) return impressoras.map(this.normalizaDestino);
-    // (4) genérico
-    return [{ equipamentoId: null, tipo: 'kds', setorId: null }];
+      )
+      .orderBy(sql`${produtoDestinoProducao}.ctid`);
+    for (const l of linhas) {
+      const lista = porProduto.get(l.produtoId) ?? [];
+      lista.push(this.normalizaDestino(l));
+      porProduto.set(l.produtoId, lista);
+    }
+    return porProduto;
   }
 
   // Destinos PRÓPRIOS das opções/complementos escolhidos num item (mig 127). A
@@ -636,12 +674,17 @@ export class ProducaoPedidoService {
     const setores = new Map<string, string | null>();
     let semKds: boolean | undefined;
     const kdsDesligado = async () => (semKds ??= !(await this.kdsLigadoNaLoja(tenantId, unidadeId)));
+    // Os destinos próprios de todos os produtos da venda numa consulta só, antes dos itens (DES-R1-27).
+    const daVenda: DestinosDaVenda = {
+      proprios: await this.destinosDosProdutos(db, tenantId, daProducao.map((it) => it.produto?.id), unidadeId),
+      doSetor: new Map(),
+    };
     for (const it of daProducao) {
       let roteado = false;
       const setor = await this.setorNaLoja(db, tenantId, it.produto?.setorProducaoId, unidadeId, setores);
       const destinos = [
         // (a) destinos explícitos do produto/setor → equipamento
-        ...(await this.resolverDestinos(db, tenantId, it.produto, unidadeId, setor)),
+        ...(await this.resolverDestinos(db, tenantId, it.produto, unidadeId, setor, daVenda)),
         // (a2) destinos próprios das OPÇÕES/COMPLEMENTOS escolhidos (mig 127/Fase 1): SOMAM ao
         // destino do produto — um adicional direcionado (ex.: bebida → bar) também recebe a via.
         ...(await this.destinosPorOpcoes(db, tenantId, it.opcaoIds, unidadeId)),
