@@ -5683,7 +5683,9 @@ export class ProducaoPedidoService {
   async setFluxoDoKds(tenantId: string, equipamentoId: string, dto: any, ator?: AtorKds, unidadeAtual: string | null = null) {
     const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
     if (!k.ativo) throw new BadRequestException('Este KDS está desligado. Ligue-o em Configurações › Equipamentos antes de ajustar o fluxo.');
-    if (await edgeAtivo(this.db, tenantId)) {
+    // A loja DESTE KDS decide (auditoria do edge R1, lateral do EDGE-R1-76): o servidor da loja A não trava o fluxo do KDS da
+    // loja B. O KDS sem loja (da rede) continua pela empresa inteira (V4/V53).
+    if (await edgeAtivo(this.db, tenantId, k.unidadeId ?? null)) {
       throw new ForbiddenException(
         'Com o servidor da loja ligado, o lugar do KDS no fluxo se ajusta no próprio servidor (abra este KDS pela rede da loja).',
       );
