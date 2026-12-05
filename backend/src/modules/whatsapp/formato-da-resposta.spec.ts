@@ -5,6 +5,7 @@ import {
   baloesLigados,
   emBaloes,
   paraOWhatsapp,
+  partirAReacao,
   pausaAntesDoBalao,
   semFormatacao,
   separarOpcoesSoltas,
@@ -94,6 +95,38 @@ describe('formato da resposta do robô (17/11/2026)', () => {
 
     it('sem a linha, nada muda (a palavra no meio da frase não conta)', () => {
       expect(separarReacao('A reacao: dele foi boa')).toEqual({ texto: 'A reacao: dele foi boa', reacao: null });
+    });
+
+    // D9 da 19ª rodada (ERR-1398): a frase na MESMA linha da reação sumia junto e o cliente não recebia nada.
+    it('a frase escrita na mesma linha fica no texto, no lugar da linha, e o emoji reage', () => {
+      expect(separarReacao('REACAO: 😊 Que bom que gostou! Volte sempre.')).toEqual({ texto: 'Que bom que gostou! Volte sempre.', reacao: '😊' });
+      expect(separarReacao('Oi!\nREAÇÃO: 🙏 — Obrigado pela preferência\nOPCOES: A | B')).toEqual({
+        texto: 'Oi!\nObrigado pela preferência\nOPCOES: A | B',
+        reacao: '🙏',
+      });
+      expect(separarReacao('REACAO: ❤ Até a próxima')).toEqual({ texto: 'Até a próxima', reacao: '❤️' });
+      expect(separarReacao('REACAO: Valeu demais! 👍')).toEqual({ texto: 'Valeu demais!', reacao: '👍' });
+    });
+
+    it('emoji fora da lista com frase: não reage, mas a frase fica', () => {
+      expect(separarReacao('REACAO: 🥰 Que bom!')).toEqual({ texto: 'Que bom!', reacao: null });
+      expect(separarReacao('REACAO: 👍🏽 Combinado')).toEqual({ texto: 'Combinado', reacao: null });
+      expect(separarReacao('REACAO: ❤️‍🔥 Que delícia')).toEqual({ texto: 'Que delícia', reacao: null });
+    });
+  });
+
+  describe('partirAReacao', () => {
+    it('separa a reação permitida do resto, no começo ou no fim', () => {
+      expect(partirAReacao('❤️')).toEqual({ reacao: '❤️', resto: '' });
+      expect(partirAReacao('  😋  Bom apetite!  ')).toEqual({ reacao: '😋', resto: 'Bom apetite!' });
+      expect(partirAReacao('Bom apetite! 😋')).toEqual({ reacao: '😋', resto: 'Bom apetite!' });
+      expect(partirAReacao('😊 Obrigado 👍')).toEqual({ reacao: '😊', resto: 'Obrigado 👍' });
+    });
+
+    it('sem emoji no começo nem reação no fim, nada sobra (a linha sai inteira)', () => {
+      expect(partirAReacao('nenhuma')).toEqual({ reacao: null, resto: '' });
+      expect(partirAReacao('')).toEqual({ reacao: null, resto: '' });
+      expect(partirAReacao(undefined)).toEqual({ reacao: null, resto: '' });
     });
   });
 

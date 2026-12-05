@@ -35,6 +35,10 @@ export const LOJA_DE_AVALIACAO = {
   token: `aval-${id('token-do-cardapio')}`,
   pedidoMinimo: 20,
   tempoEntregaMin: 40,
+  // O tempo da RETIRADA (a 19ª rodada, 04/12/2026 — C1, ERR-1399): sem ele, "meu pedido de retirada fica pronto quando?" não
+  // tinha prazo (o `prazoParaOAcompanhar` usa `tempo_retirada_min` na retirada) e o atendente só tinha "não consigo garantir".
+  // A loja real tem 20 min.
+  tempoRetiradaMin: 20,
   cupom: 'BEMVINDO10',
   // O endereço da loja (a 1ª rodada, 02/12/2026 — A8: sem ele, "onde fica a loja?" só tinha a equipe como resposta). Fictício,
   // no bairro Centro da própria área de entrega; sem coordenadas (o "onde fica" responde pelo texto).
@@ -155,10 +159,11 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     }
     await tx.execute(sql`
       insert into cardapio_config (id, tenant_id, unidade_id, token, ativo, aberto, modo, tipo_delivery, tipo_retirada, area_modo, pedido_minimo,
-                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, provedor, robo_ativo, nome_publico,
-                                   horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
+                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, tempo_retirada_min, provedor, robo_ativo,
+                                   nome_publico, horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
       values (${id('cardapio')}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${L.token}, true, true, 'retirada', true, true, 'bairro', ${L.pedidoMinimo},
-              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'cloud', true, ${L.nomePublico},
+              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, ${L.tempoRetiradaMin}, 'cloud', true,
+              ${L.nomePublico},
               ${JSON.stringify(horariosAbertos())}::jsonb, true, 45, 2)
       on conflict (id) do nothing`);
     for (const b of BAIRROS_DA_LOJA)
@@ -187,6 +192,10 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = ${PHONE_ID_DA_AVALIACAO}, updated_at = now()
      where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid
        and (provedor is distinct from 'cloud' or wa_cloud_phone_id is distinct from ${PHONE_ID_DA_AVALIACAO})`);
+  // O tempo da retirada (C1 da 19ª rodada) na loja criada antes dele: o `insert … on conflict do nothing` não o põe.
+  await db.execute(sql`
+    update cardapio_config set tempo_retirada_min = ${L.tempoRetiradaMin}, updated_at = now()
+     where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid and tempo_retirada_min is distinct from ${L.tempoRetiradaMin}`);
   await definirHorarioDaLoja(db, 'aberta');
 }
 

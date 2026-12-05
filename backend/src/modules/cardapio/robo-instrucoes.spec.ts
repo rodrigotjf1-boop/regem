@@ -135,6 +135,18 @@ describe('instruções do robô', () => {
 
   // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
   // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
+  // .f76 (04/12/2026) — a 19ª rodada: o "fechei o pedido" depois do "só isso" e a entrega já dita abaixo do mínimo (B10); a equipe
+  // recusada oferecida de novo (C1).
+  it('.f76: nada de "fechei o pedido", a entrega já dita abaixo do mínimo e a equipe recusada', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f76').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, '2').texto;
+    expect(f2).toContain('nunca diga "fechei o pedido" nem "pedido fechado"');
+    expect(f2).toContain('o pedido só vai para a loja no registrar_pedido');
+    expect(f2).toContain('não pergunte de novo "entrega ou retirada"');
+    expect(f2).toContain('OPCOES: Retirar na loja | Pôr mais um item | Deixar para depois');
+    expect(f2).toContain('Ofereceu chamar a equipe e ele recusou ("Não, obrigado"): não ofereça de novo neste assunto');
+  });
+
   // .f75 (04/12/2026) — a 18ª rodada: o "desisti" logo depois do pedido registrado (B16), o "é só mandar aqui no zap?" e a pergunta
   // repetida sobre ser robô (A9).
   it('.f75: o "desisti" logo depois do registro, o pedido em montagem vazio, o "é só mandar aqui no zap?" e a pergunta repetida', () => {

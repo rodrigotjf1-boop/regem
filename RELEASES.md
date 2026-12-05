@@ -61,6 +61,11 @@
   cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
   primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
   loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
+  reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
+  vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do
+  "só isso", a entrega já dita abaixo do mínimo oferece a retirada sem perguntar o tipo de novo, e a equipe recusada não volta. Vai no
+  `.zip` sem efeito na loja (o motor do atendente e o Mister não ligam no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 18ª rodada (04/12; sem migration; instruções .f75; ERR-1394 a ERR-1396).** A frase solta que só explicava uma
   correção tirada sai junto; "Já respondi isso:" sai do começo da frase; "acompanha o andamento" não leva o link do cardápio. Nas
   instruções: o "desisti" logo depois do pedido registrado cancela o pedido já feito, "é só mandar aqui no zap?" recebe o sim e a

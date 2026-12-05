@@ -880,6 +880,16 @@ describe('o "Prepara a resposta"', () => {
     const pediu = prepararResposta({ bruto: 'Ok\nOPCOES: Falar com atendente', msg: msgTexto, pergunta: 'quero falar com atendente', tomDoCliente: '' });
     expect(pediu.opcoes).toEqual([{ titulo: 'Falar com atendente' }]);
   });
+  // D9 da 19ª rodada (ERR-1398): "REACAO: 😊 Que bom…" numa linha só — a frase ia junto com a linha e o cliente ficava sem nada.
+  it('a frase na mesma linha da reação vira o corpo (a fala a enxerga) e só a reação vai para o fim', () => {
+    const p = prepararResposta({ bruto: 'REACAO: 😊 Que bom que gostou! Volte sempre.', msg: msgTexto, pergunta: 'adorei o lanche', tomDoCliente: '' });
+    expect(p.texto).toBe('Que bom que gostou! Volte sempre.\nREACAO: 😊');
+    const falado = prepararResposta({ bruto: 'REACAO: 🙏 Obrigado!', msg: { ...msgTexto, tipo: 'audio' }, pergunta: 'valeu', tomDoCliente: '' });
+    expect(falado.falar).toBe(true);
+    expect(falado.texto).toBe('Obrigado!\nREACAO: 🙏');
+    // Sem frase, a linha segue como sempre (o envio decide se o emoji serve).
+    expect(prepararResposta({ bruto: 'REACAO: 🍆', msg: msgTexto, pergunta: 'ok', tomDoCliente: '' }).texto).toBe('REACAO: 🍆');
+  });
   it('áudio: fala frase a frase (sem emoji, link e marcador), estilo pelo tom e pelo assunto, o link à parte', () => {
     const msg = { ...msgTexto, tipo: 'audio', mensagemIds: ['a', 'b'] };
     const p = prepararResposta({ bruto: 'Temos sim 🍔\nVeja: https://x.com/c/1).\n- *X-Bacon* R$ 26', msg, pergunta: 'tem?', tomDoCliente: 'animado' });

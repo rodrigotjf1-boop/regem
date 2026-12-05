@@ -2,6 +2,7 @@ import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, eh
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
+import { partirAReacao } from '../whatsapp/formato-da-resposta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1127,8 +1128,16 @@ export function prepararResposta(e: {
         .slice(0, 10)
         .map((titulo) => ({ titulo }));
       if (achadas.length) opcoes = achadas;
-    } else if (REA.test(linha)) reacoes.push(linha.trim());
-    else corpo.push(linha);
+    } else if (REA.test(linha)) {
+      // D9 (ERR-1398): "REACAO: 😊 Que bom!" — a frase fica no corpo, no lugar da linha (a fala e o link a enxergam); só a
+      // reação segue para o fim. Sem frase, a linha segue inteira como sempre (o envio decide se o emoji serve).
+      const { reacao, resto } = partirAReacao(linha.replace(REA, ''));
+      if (!resto) reacoes.push(linha.trim());
+      else {
+        corpo.push(resto);
+        if (reacao) reacoes.push(`REACAO: ${reacao}`);
+      }
+    } else corpo.push(linha);
   }
   const semControle = corpo.join('\n').trim();
   const pergunta = String(e.pergunta ?? '');
