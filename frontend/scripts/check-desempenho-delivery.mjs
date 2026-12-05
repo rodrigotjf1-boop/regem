@@ -406,6 +406,120 @@ export const getColaboradorDaSessao = () => estado.colaborador;
     assert.equal(P.veLoteDoEntregador('gerente'), true);
   });
 
+  // ═══ DES-R1-11 — Delivery › Configurações: cada lista quando a seção abre ══════════════════════════════════════
+  writeFileSync(join(tmp, 'leituras-por-secao.mjs'), transpilar(join(lib, 'leituras-por-secao.ts')));
+  const S = await import(pathToFileURL(join(tmp, 'leituras-por-secao.mjs')).href);
+  const painel = ler('components', 'delivery', 'config-panel.tsx');
+  const LER_DA_LISTA = { bairros: 'cardapioBairros', banners: 'cardapioBanners', cupons: 'cardapioCupons', regrasSinal: 'regrasSinalEncomenda', integracoes: 'integracoesDelivery' };
+  // A abertura ANTIGA: o efeito de montagem com `[isGestor]` da origin/main e2c1464b (`config-panel.tsx`), na mesma ordem —
+  // rodava com o perfil ainda vazio e de novo quando a tela reconhecia o gestor.
+  const montagemAntiga = (isGestor) => ['cardapioConfig', 'cardapioBairros', 'cardapioBanners', 'cardapioCupons', 'regrasSinalEncomenda', ...(isGestor ? ['integracoesDelivery'] : [])];
+  // A abertura NOVA, como o painel faz: a configuração uma vez + as listas da seção aberta (ListasPorSecao).
+  const abrirTela = (api) => {
+    const listas = new S.ListasPorSecao();
+    const chamadas = ['cardapioConfig'];
+    const estado = {};
+    return {
+      chamadas,
+      estado,
+      listas,
+      async ir(sec, isGestor) {
+        for (const l of listas.abrir(sec, isGestor)) {
+          chamadas.push(LER_DA_LISTA[l]);
+          try {
+            estado[l] = { situacao: 'ok', valor: await api[LER_DA_LISTA[l]]() };
+          } catch (e) {
+            listas.falhou(l);
+            estado[l] = { situacao: 'falhou', erro: e.message };
+          }
+        }
+      },
+    };
+  };
+  const SECOES = ['cardapio', 'eventos', 'horarios', 'encomenda', 'area', 'entrega', 'cupons', 'fidelidade', 'cashback', 'regras', 'banners', 'integracoes', 'robo', 'atendimento'];
+
+  await caso('11 · contagem: o gestor que abre e fica na primeira aba → antes 11 chamadas, agora 1; Cupons depois = 2', async () => {
+    const antes = [...montagemAntiga(false), ...montagemAntiga(true)];
+    const api = { cardapioCupons: async () => [{ id: 'c1', codigo: 'BEMVINDO10' }] };
+    const t = abrirTela(api);
+    await t.ir('cardapio', false); // o perfil ainda vazio
+    await t.ir('cardapio', true); // a tela reconhece o gestor
+    const primeiraAba = t.chamadas.length;
+    await t.ir('cupons', true);
+    console.log(`    abrir na primeira aba: antes ${antes.length} chamadas → agora ${primeiraAba}; abrindo Cupons: ${t.chamadas.length}`);
+    assert.equal(antes.length, 11);
+    assert.equal(primeiraAba, 1);
+    assert.deepEqual(t.chamadas, ['cardapioConfig', 'cardapioCupons']);
+    assert.deepEqual(t.estado.cupons.valor, [{ id: 'c1', codigo: 'BEMVINDO10' }], 'Cupons não trouxe o cupom esperado');
+    // Voltar à seção reaproveita a leitura.
+    await t.ir('cardapio', true);
+    await t.ir('cupons', true);
+    assert.equal(t.chamadas.length, 2);
+  });
+
+  await caso('11 · o painel lê por seção, não tudo na montagem (o antigo reprova)', () => {
+    assert.doesNotMatch(painel, /lerLoja\(\);\s*api\.cardapioBairros\(\)/, 'a montagem ainda lê as listas das seções fechadas');
+    assert.match(painel, /useEffect\(\(\) => \{\s*lerLoja\(\);\s*\/\/[^\n]*\n\s*\}, \[\]\);/, 'a configuração da loja não é lida uma vez só');
+    assert.match(painel, /for \(const l of listasPedidas\.abrir\(sec, isGestor\)\) lerLista\(l\);[^\n]*\n[^\n]*\n\s*\}, \[sec, isGestor\]\);/);
+    // Cada lista pela leitura de sempre.
+    for (const [l, fn] of [['Bairros', 'cardapioBairros'], ['Cupons', 'cardapioCupons'], ['RegrasSinal', 'regrasSinalEncomenda']])
+      assert.match(painel, new RegExp(`function ler${l}\\(\\) \\{[\\s\\S]*?api\\.${fn}\\(\\)`), `ler${l} não usa api.${fn}`);
+    assert.match(painel, /async function lerBanners\(\) \{[\s\S]*?api\.cardapioBanners\(\)/);
+    assert.match(painel, /async function lerIntegracoes\(\) \{[\s\S]*?api\.integracoesDelivery\(\)/);
+    for (const [l, chamada] of [['bairros', 'lerBairros()'], ['cupons', 'lerCupons()'], ['regrasSinal', 'lerRegrasSinal()'], ['banners', 'void lerBanners()']])
+      assert.ok(painel.includes(`if (l === '${l}') ${chamada}`), `lerLista não lê ${l}`);
+    assert.ok(painel.includes('else void lerIntegracoes();'));
+  });
+
+  await caso('11 · equivalência: cada lista é a da seção que a mostra, e nenhuma outra seção fica sem ela', () => {
+    const blocoDaSecao = (sec) => {
+      const i = painel.indexOf(`{sec === '${sec}' && `);
+      assert.ok(i >= 0, `seção ${sec} não achada`);
+      const proxima = painel.indexOf("{sec === '", i + 10);
+      const fimDoPainel = painel.indexOf('\nfunction ', i); // a última seção vai até o fim do ConfigPanel
+      return painel.slice(i, proxima >= 0 && proxima < fimDoPainel ? proxima : fimDoPainel);
+    };
+    const MARCADOR = { bairros: 'bairros={bairros}', banners: 'banners={banners}', cupons: 'cupons.map(', regrasSinal: 'regrasSinal.map(', integracoes: 'lista={integracoes}' };
+    for (const sec of SECOES) {
+      const bloco = blocoDaSecao(sec);
+      const lidas = S.listasDaSecao(sec, true);
+      for (const [l, marca] of Object.entries(MARCADOR))
+        assert.equal(bloco.includes(marca), lidas.includes(l), `seção ${sec}: mostra ${l}? ${bloco.includes(marca)}; lê? ${lidas.includes(l)}`);
+    }
+    // No todo, as mesmas listas que a montagem antiga lia (as integrações só para o gestor).
+    const todas = (g) => [...new Set(SECOES.flatMap((s) => S.listasDaSecao(s, g)).map((l) => LER_DA_LISTA[l]))].sort();
+    assert.deepEqual(todas(true), montagemAntiga(true).slice(1).sort());
+    assert.deepEqual(todas(false), montagemAntiga(false).slice(1).sort());
+  });
+
+  await caso('11 · V16: a lista não lida (lendo, falhou) nunca se grava vazia por cima; a que falhou é lida de novo ao reabrir', async () => {
+    for (const e of [undefined, { situacao: 'lendo' }, { situacao: 'falhou', erro: 'x' }]) assert.equal(S.podeGravarLista(e), false);
+    assert.equal(S.podeGravarLista({ situacao: 'ok' }), true);
+    assert.match(painel, /async function salvarBairros\(lista: any\[\]\) \{\s*\/\/[^\n]*\n\s*if \(!podeGravarLista\(estadoLista\.bairros\)\)/, 'salvarBairros grava sem a leitura feita');
+    assert.match(painel, /async function salvarRegrasSinal\(\) \{\s*\/\/[^\n]*\n\s*if \(!podeGravarLista\(estadoLista\.regrasSinal\)\)/, 'salvarRegrasSinal grava sem a leitura feita');
+    assert.match(painel, /bairrosLidos\?\.situacao !== 'ok' \? \(\s*<ListaAindaNaoLida/, 'a lista de bairros aparece (e grava) sem a leitura');
+    assert.match(painel, /estadoLista\.regrasSinal\?\.situacao !== 'ok' \? \(\s*<ListaAindaNaoLida/, 'as regras do sinal aparecem (e gravam) sem a leitura');
+    assert.match(painel, /estadoLista\.cupons\?\.situacao !== 'ok' \? \(\s*<ListaAindaNaoLida/, '"Nenhum cupom" aparece sem a leitura');
+    // A falha: a seção aberta de novo lê de novo; a lida não.
+    let falhar = true;
+    const t = abrirTela({ cardapioBairros: async () => { if (falhar) throw new Error('rede'); return [{ nome: 'Centro', taxa: 5 }]; } });
+    await t.ir('area', true);
+    assert.equal(t.estado.bairros.situacao, 'falhou');
+    falhar = false;
+    await t.ir('cardapio', true);
+    await t.ir('area', true);
+    assert.deepEqual(t.estado.bairros, { situacao: 'ok', valor: [{ nome: 'Centro', taxa: 5 }] });
+    await t.ir('area', true);
+    assert.deepEqual(t.chamadas, ['cardapioConfig', 'cardapioBairros', 'cardapioBairros']);
+    // Quem não é gestor não lê as integrações (como antes); a tela que reconhece o gestor depois lê uma vez.
+    const g = abrirTela({ integracoesDelivery: async () => [] });
+    await g.ir('integracoes', false);
+    assert.deepEqual(g.chamadas, ['cardapioConfig']);
+    await g.ir('integracoes', true);
+    await g.ir('integracoes', true);
+    assert.deepEqual(g.chamadas, ['cardapioConfig', 'integracoesDelivery']);
+  });
+
   console.log(`check:desempenho-delivery OK — ${n} casos`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
