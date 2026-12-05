@@ -81,7 +81,7 @@ if (URL_PG) {
   });
 }
 
-function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
+function rodarDaemon(modo: '--descarregar' | '--um-ciclo' | '--conferir-pedidos', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [DAEMON, modo], {
       env: {
@@ -728,5 +728,135 @@ descrever('EDGE-R5-05: o reparo da descarga usa o agrupamento do envio normal (5
     expect(doReparo[0]).toEqual({ tabela: 'item_estoque', n: 1 });
     expect(doReparo.slice(1).every((l) => l.tabela === 'movimento_estoque' && l.n <= 1000)).toBe(true);
     expect(doReparo.slice(1).reduce((s, l) => s + l.n, 0)).toBe(n);
+  });
+});
+
+// ── EDGE-R1-54 (auditoria do Edge, Rodada 1 do prompt único, 04/12/2026): o pedido que chega ANTES do cliente ────────────────
+// O pedido P vem na 1ª página do recebimento com o cliente C, que só vem na página seguinte. P entrava com o cliente nulo (o
+// recebimento não trava no pedido) e nada guardava o vínculo: depois da 2ª página C existia, P seguia sem cliente e a fila estava
+// vazia. Agora o vínculo fica na `sync_fila` ('vinculo') junto com o pedido, e o recebimento completa só a referência quando C
+// chega — sem mexer no que a loja já fez no pedido. No daemon de verdade, no banco da loja deste arquivo.
+descrever('EDGE-R1-54: o pedido que chega antes do cliente ganha o cliente quando ele chega', () => {
+  const pool = new Pool({ connectionString: URL_LOJA });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let empresa = '';
+  let paginas: any[] = []; // cada leitura do pull entrega a próxima (depois, nada)
+  let lista: any = { pedidos: [] }; // a conferência rápida: o que a nuvem diz que a loja precisa ter
+  let porId: any = { tabelas: {} }; // a conferência rápida: o que a nuvem manda pelo id
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R1-54') returning id`))[0].id;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await q(`delete from sync_state where chave in ('reconciliacao', 'pull_cursores', 'relogio_desvio_s')`);
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito') on conflict (chave) do update set valor = excluded.valor`);
+    // O envio não é o assunto: todas as tabelas com o cursor no fim (nada sobe).
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+    srv = createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+        const json = (status: number, corpo: any) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(corpo));
+        };
+        if (caminho === '/sync/pull') return json(200, paginas.length ? paginas.shift() : { tabelas: {}, cursores: {} });
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'GET') return json(200, lista);
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'POST') return json(201, porId);
+        if (caminho === '/sync/push') return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+        if (caminho.startsWith('/edge/comandos')) return json(200, []);
+        return json(200, {});
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    await pool.end();
+  });
+
+  // Um telefone por cliente: `cliente` tem `unique (tenant_id, telefone)` (mig 071) — o mesmo número na mesma empresa não entra.
+  const telDo = (id: string) => `11${String(parseInt(id.slice(0, 8), 16) % 1_000_000_000).padStart(9, '0')}`;
+  const pedidoDaNuvem = (id: string, cliente: string | null, em: string) => ({
+    id, tenant_id: empresa, canal: 'ifood', tipo: 'entrega', status: 'novo', total: '30.00', itens: [], cliente_id: cliente,
+    cliente_nome: 'Maria da Silva', cliente_telefone: telDo(cliente ?? id), criado_em: em, updated_at: em,
+  });
+  const clienteDaNuvem = (id: string, em: string) => ({
+    id, tenant_id: empresa, nome: 'Maria da Silva', telefone: telDo(id), criado_em: em, atualizado_em: em,
+  });
+  const noPedido = async (id: string) =>
+    (await q(`select cliente_id, cliente_nome, cliente_telefone, status, observacao, updated_at::text as v from pedido_externo where id = $1`, [id]))[0];
+  const vinculos = async (id: string) =>
+    (await q(`select conteudo->>'cliente_id' as cliente from sync_fila where tipo = 'vinculo' and registro_id = $1`, [id])).map((x: any) => x.cliente);
+  const ciclo = async () => {
+    const r = await rodarDaemon('--um-ciclo', cloud);
+    expect([r.codigo, r.saida.match(/vínculos pendentes não completados.*/)?.[0] ?? null]).toEqual([0, null]);
+    return r;
+  };
+
+  it('P na 1ª página e C na 2ª: P entra sem C com o vínculo guardado; com C aqui, P ganha C — e o que a loja fez em P fica', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    paginas = [
+      { tabelas: { pedido_externo: [pedidoDaNuvem(P, C, '2026-12-04T20:00:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T20:00:00.000Z|${P}` } },
+      { tabelas: { cliente: [clienteDaNuvem(C, '2026-12-04T20:00:01.000Z')] }, cursores: { cliente: `2026-12-04T20:00:01.000Z|${C}` } },
+    ];
+    await ciclo();
+    expect(await noPedido(P)).toMatchObject({ cliente_id: null, cliente_nome: 'Maria da Silva', cliente_telefone: telDo(C) });
+    expect(await vinculos(P)).toEqual([C]); // antes: [] — nada guardava o vínculo
+    // A loja mexe no pedido antes de o cliente chegar (aceite, observação): isso tem de ficar.
+    await q(`update pedido_externo set status = 'aceito', observacao = 'sem cebola' where id = $1`, [P]);
+    const antes = await noPedido(P);
+    await ciclo();
+    expect(paginas).toHaveLength(0); // as duas páginas foram entregues
+    expect(await q(`select 1 from cliente where id = $1`, [C])).toHaveLength(1);
+    const depois = await noPedido(P);
+    expect(depois.cliente_id).toBe(C); // antes: null para sempre
+    // Só a referência: a situação, a observação e a versão (o carimbo) são as que a loja deixou.
+    expect({ status: depois.status, observacao: depois.observacao, v: depois.v }).toEqual({ status: 'aceito', observacao: 'sem cebola', v: antes.v });
+    expect(await vinculos(P)).toEqual([]); // desfecho: sai da fila
+  });
+
+  it('sem o cliente, o vínculo espera ciclo após ciclo (sem teto); a nuvem mandando o pedido sem cliente desfaz o vínculo', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    paginas = [{ tabelas: { pedido_externo: [pedidoDaNuvem(P, C, '2026-12-04T21:00:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T21:00:00.000Z|${P}` } }];
+    await ciclo();
+    await ciclo();
+    await ciclo();
+    expect(await vinculos(P)).toEqual([C]);
+    // O cliente foi esquecido na nuvem (ela desvincula antes de apagar): a versão nova do pedido vem sem cliente.
+    paginas = [{ tabelas: { pedido_externo: [pedidoDaNuvem(P, null, '2026-12-04T21:05:00.000Z')] }, cursores: { pedido_externo: `2026-12-04T21:05:00.000Z|${P}` } }];
+    await ciclo();
+    expect(await vinculos(P)).toEqual([]);
+    expect((await noPedido(P)).cliente_id).toBeNull();
+  });
+
+  it('a conferência rápida também: o pedido que veio pelo id sem o cliente ganha o cliente no recebimento seguinte', async () => {
+    const P = randomUUID();
+    const C = randomUUID();
+    const j = pedidoDaNuvem(P, C, '2026-12-04T22:00:00.000Z');
+    lista = { pedidos: [{ id: P, v: j.updated_at }] };
+    porId = { tabelas: { pedido_externo: [j], cliente: [], pedido_externo_pagamento: [] } };
+    const r = await rodarDaemon('--conferir-pedidos', cloud);
+    expect(r.codigo).toBe(0);
+    expect((await noPedido(P)).cliente_id).toBeNull();
+    expect(await vinculos(P)).toEqual([C]); // antes: []
+    lista = { pedidos: [] };
+    paginas = [{ tabelas: { cliente: [clienteDaNuvem(C, '2026-12-04T22:00:05.000Z')] }, cursores: { cliente: `2026-12-04T22:00:05.000Z|${C}` } }];
+    await ciclo();
+    expect(paginas).toHaveLength(0);
+    expect(await q(`select 1 from cliente where id = $1`, [C])).toHaveLength(1);
+    expect((await noPedido(P)).cliente_id).toBe(C);
+    expect(await vinculos(P)).toEqual([]);
   });
 });

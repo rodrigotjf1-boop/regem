@@ -1050,6 +1050,81 @@ async function reenviarLancamentosDoCaixa() {
   if (r.rowCount) console.log(`Sync: ${r.rowCount} lançamento(s) do caixa marcados para subir de novo (caixa e forma — mig 413).`);
 }
 
+// ── O PEDIDO QUE CHEGA ANTES DO CLIENTE (EDGE-R1-54, auditoria do Edge, Rodada 1 do prompt único, 04/12/2026) ──────────────
+// O pedido P chegava numa página e o cliente C dele só na seguinte: P entrava com `cliente_id` nulo (o recebimento não pode
+// travar no pedido — nome e telefone vêm nele) e NADA guardava o vínculo: com C já aqui, P seguia sem cliente para sempre
+// (histórico do cliente, cashback e fidelidade pelo cadastro, telefone para o aviso). Agora o vínculo fica na `sync_fila`
+// (tipo 'vinculo', o mesmo caminho das linhas que esperam o pai — V147: linha durável até o desfecho), gravado junto com o
+// pedido, e cada recebimento completa SÓ a referência (`cliente_id`, onde ainda nula) quando C existe aqui — na transação do
+// cursor e com a sessão marcada como sync (`regem.sync=on`: o carimbo `updated_at` não muda, o pedido não volta a subir por
+// isso e nada do que a loja mexeu nele é tocado). O desfecho tira o vínculo da fila: o pedido ligado (por aqui ou por outra
+// versão), o pedido que não existe mais, ou a nuvem mandando o pedido com OUTRO cliente ou nenhum (o cliente esquecido na nuvem
+// é desvinculado antes de apagado — o vínculo velho não fica esperando para sempre).
+const VINCULO_PENDENTE = 'vinculo';
+
+/** Guarda o vínculo do pedido que entrou sem o cliente (na conexão da transação que gravou o pedido). */
+async function guardarVinculoPendente(exec, row) {
+  await gravarNaFila(
+    exec,
+    VINCULO_PENDENTE,
+    [{ tabela: 'pedido_externo', id: row.id, conteudo: { cliente_id: String(row.cliente_id), tenant_id: row.tenant_id ?? null }, tentativas: 0 }],
+    `on conflict (tipo, tabela, registro_id) do update set conteudo = excluded.conteudo, atualizado_em = now()`,
+  );
+}
+
+/**
+ * Completa os vínculos pendentes cujo cliente já está aqui e tira da fila os que tiveram desfecho. `pedidosDaPagina` = as linhas de
+ * `pedido_externo` desta resposta (a versão da nuvem que diz outro cliente, ou nenhum, desfaz o vínculo antigo). Na transação do
+ * recebimento, num ponto de salvamento: a falha do banco (recurso) derruba a página; outra falha fica no log e o vínculo continua
+ * na fila para o próximo recebimento. Devolve quantos pedidos ganharam o cliente.
+ */
+async function completarVinculosPendentes(cli, pedidosDaPagina) {
+  const daPagina = (Array.isArray(pedidosDaPagina) ? pedidosDaPagina : []).filter((p) => p?.id);
+  await cli.query('savepoint sp_vinculo');
+  try {
+    if (daPagina.length) {
+      await cli.query(
+        `delete from sync_fila f
+           using unnest($2::uuid[], $3::uuid[]) as x(id, cliente)
+          where f.tipo = $1 and f.tabela = 'pedido_externo' and f.registro_id = x.id
+            and (x.cliente is null or (f.conteudo->>'cliente_id')::uuid is distinct from x.cliente)`,
+        [VINCULO_PENDENTE, daPagina.map((p) => String(p.id)), daPagina.map((p) => (p.cliente_id ? String(p.cliente_id) : null))],
+      );
+    }
+    // Um comando só: o `update` liga o que pode, o `delete` tira da fila o ligado agora e o que não espera mais nada (o pedido
+    // sumiu ou já tem cliente). As duas partes leem a mesma fotografia — o ligado agora sai pelo `feito`.
+    const r = await cli.query(
+      `with pend as (
+         select f.registro_id as pedido_id, (f.conteudo->>'cliente_id')::uuid as cliente_id
+           from sync_fila f
+          where f.tipo = $1 and f.tabela = 'pedido_externo'
+       ), feito as (
+         update pedido_externo p set cliente_id = pend.cliente_id
+           from pend
+          where p.id = pend.pedido_id and p.cliente_id is null
+            and exists (select 1 from cliente c where c.id = pend.cliente_id and c.tenant_id = p.tenant_id)
+         returning p.id
+       ), saiu as (
+         delete from sync_fila f
+          using pend
+          where f.tipo = $1 and f.tabela = 'pedido_externo' and f.registro_id = pend.pedido_id
+            and (pend.pedido_id in (select id from feito)
+                 or not exists (select 1 from pedido_externo p where p.id = pend.pedido_id and p.cliente_id is null))
+         returning f.registro_id
+       )
+       select (select count(*)::int from feito) as ligados, (select count(*)::int from saiu) as sairam`,
+      [VINCULO_PENDENTE],
+    );
+    await cli.query('release savepoint sp_vinculo');
+    return r.rows[0]?.ligados ?? 0;
+  } catch (e) {
+    try { await cli.query('rollback to savepoint sp_vinculo'); } catch { /* a transação já caiu: a falha original sobe */ }
+    if (ehErroDeRecurso(e)) throw e;
+    if (e?.code !== '42P01') console.warn(`  vínculos pendentes não completados (tenta no próximo recebimento): ${e.code || ''} ${e.message}`);
+    return 0;
+  }
+}
+
 // ── CARGA GRANDE SEM ESGOTAR O POSTGRES (ERR-132) ───────────────────────────────────────
 // No Postgres, cada gravação que FALHA dentro de um ponto de salvamento e é desfeita deixa uma
 // entrada na tabela de travas até o fim da transação-mãe. A primeira carga do zero traz
@@ -1243,12 +1318,17 @@ async function aplicarPull(data, cursores, cli) {
   // inflava o log do Postgres com erros de FK a cada ciclo. Inserimos o pedido com
   // cliente_id=NULL (o cliente é OPCIONAL — nome/telefone já vêm no próprio pedido).
   // Assim o pedido ENTRA no edge e o pull para de chocar nele.
+  // EDGE-R1-54: e o vínculo fica guardado (`sync_fila` 'vinculo'), na MESMA gravação — quando o cliente chegar, o pedido ganha a
+  // referência (`completarVinculosPendentes`, abaixo). Antes o pedido seguia sem o cliente para sempre.
   if (pendentes.length) {
     const resta2 = [];
     for (const [tabela, row] of pendentes) {
       if (tabela === 'pedido_externo' && row.cliente_id) {
         try {
-          await tx.tentar(() => upsertLocal(tabela, { ...row, cliente_id: null }, cli));
+          await tx.tentar(async () => {
+            await upsertLocal(tabela, { ...row, cliente_id: null }, cli);
+            await guardarVinculoPendente(cli, row);
+          });
           aplicadas++;
           continue;
         } catch (e) {
@@ -1259,6 +1339,9 @@ async function aplicarPull(data, cursores, cli) {
     }
     pendentes = resta2;
   }
+  // EDGE-R1-54: o cliente que chegou nesta página (ou antes) completa o pedido que entrou sem ele — na transação do cursor.
+  const ligados = await completarVinculosPendentes(cli, data.tabelas?.pedido_externo);
+  if (ligados) console.log(`  ${ligados} pedido(s) ganharam o cliente que chegou depois deles (vínculo pendente — EDGE-R1-54)`);
   // Guarda os que ainda não entraram para os próximos ciclos. Depois de 20 ciclos o pai não vai
   // chegar (ex.: lançamento de caixa de sessão fora da janela de 60 dias): descarta com aviso.
   // A linha guardada é a da nuvem; se uma versão mais nova chegar antes, a regra da mais nova
@@ -2992,10 +3075,13 @@ async function gravarPedidosDaNuvem(tabelas) {
       } catch (e) {
         if (ehErroDeRecurso(e)) throw e;
         if (e.code === '23503' && row.cliente_id) {
-          // O cliente não chegou (nem nesta resposta): entra sem ele, como no pull — nome e telefone vêm no pedido.
+          // O cliente não chegou (nem nesta resposta): entra sem ele, como no pull — nome e telefone vêm no pedido. O vínculo
+          // fica guardado na mesma gravação e o recebimento o completa quando o cliente chegar (EDGE-R1-54).
           try {
             await tx.tentar(async () => {
-              gravados += await upsertLocal('pedido_externo', { ...row, cliente_id: null }, cli, PEDIDO_AINDA_NAO_TOCADO);
+              const n = await upsertLocal('pedido_externo', { ...row, cliente_id: null }, cli, PEDIDO_AINDA_NAO_TOCADO);
+              await guardarVinculoPendente(cli, row);
+              gravados += n;
             });
             continue;
           } catch (e2) {
