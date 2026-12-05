@@ -258,6 +258,117 @@ export const getColaboradorDaSessao = () => estado.colaborador;
     api.estado.colaborador = 'pessoa-1';
   });
 
+  // ═══ DES-R1-10 e DES-R1-12 — as leituras do painel do Delivery ═════════════════════════════════════════════════
+  for (const nome of ['leituras-do-painel', 'leitura-mais-nova']) writeFileSync(join(tmp, `${nome}.mjs`), transpilar(join(lib, `${nome}.ts`)));
+  const P = await import(pathToFileURL(join(tmp, 'leituras-do-painel.mjs')).href);
+  const { soAMaisNova } = await import(pathToFileURL(join(tmp, 'leitura-mais-nova.mjs')).href);
+  const pagina = ler('app', 'delivery', 'page.tsx');
+
+  // A API falsa: conta cada chamada; o ajuste do entregador recusa como o servidor (`@Roles('presidente', 'gerente')`; o
+  // RolesGuard trata o suporte como gerente). A fila de atendimento sobe de versão a cada leitura.
+  const apiFalsa = (categoria, falhar = new Set()) => {
+    const chamadas = {};
+    let recusas = 0;
+    let versaoFila = 0;
+    const conta = (k, fn) => async (...a) => {
+      chamadas[k] = (chamadas[k] ?? 0) + 1;
+      if (falhar.has(k)) throw new Error(`${k} fora do ar`);
+      return fn(...a);
+    };
+    const api = {
+      deliveryPedidos: conta('deliveryPedidos', () => [{ id: 'p1', status: 'novo' }]),
+      deliveryConfig: conta('deliveryConfig', () => ({ ativo: true, autoAceitar: false })),
+      caixaAberta: conta('caixaAberta', (tipo) => ({ id: 'cx', tipo })),
+      entregadoresDelivery: conta('entregadoresDelivery', () => [{ id: 'e1' }]),
+      atendimentos: conta('atendimentos', () => [{ id: `caso-v${++versaoFila}`, prioridade: 'normal' }]),
+      cardapioConfig: conta('cardapioConfig', () => ({ ativo: true, roboAtivo: false })),
+      entregadorPagamentoConfig: conta('entregadorPagamentoConfig', () => {
+        if (!['presidente', 'gerente', 'suporte'].includes(categoria)) {
+          recusas++;
+          throw Object.assign(new Error('Sem permissão'), { status: 403 });
+        }
+        return { maxPedidosEntregador: 3 };
+      }),
+      filaEntregadores: conta('filaEntregadores', () => ({ entregadores: [{ id: 'e1' }] })),
+    };
+    return { api, chamadas, total: () => Object.values(chamadas).reduce((a, b) => a + b, 0), recusas: () => recusas };
+  };
+  const CFG_DA_TELA = { ativo: false, autoAceitar: false, finalizadoHoras: 5 };
+  // O `reload` ANTIGO do painel — cópia literal da origin/main e2c1464b (`app/delivery/page.tsx`): a referência do "antes".
+  const lerPainelAntigo = async (api, cfgAnterior) => {
+    const [ps, c, cx, ent, at, lc, ec, fl] = await Promise.all([
+      api.deliveryPedidos(),
+      api.deliveryConfig().catch(() => cfgAnterior),
+      api.caixaAberta('delivery').catch(() => null),
+      api.entregadoresDelivery().catch(() => []),
+      api.atendimentos().catch(() => []),
+      api.cardapioConfig().catch(() => null),
+      api.entregadorPagamentoConfig().catch(() => null),
+      api.filaEntregadores().catch(() => null),
+    ]);
+    return { pedidos: ps, config: c, caixa: cx, entregadores: ent, atendimentos: at, cardapio: lc, configEntregador: ec, fila: fl };
+  };
+
+  await caso('10 · contagem: 20 casos novos pelo tempo real → antes 160 chamadas, agora 20 (só a fila de atendimento)', async () => {
+    const antes = apiFalsa('gerente');
+    let filaAntes = null;
+    for (let i = 0; i < 20; i++) filaAntes = (await lerPainelAntigo(antes.api, CFG_DA_TELA)).atendimentos; // evento → reload inteiro
+    const depois = apiFalsa('gerente');
+    const ler = soAMaisNova();
+    let filaDepois = null;
+    for (let i = 0; i < 20; i++)
+      await ler(
+        () => P.lerPainel(depois.api, P.LEITURAS_DO_EVENTO['atendimento:novo'], CFG_DA_TELA).then((r) => r.atendimentos),
+        (at) => (filaDepois = at),
+      );
+    console.log(`    chamadas em 20 eventos: antes ${antes.total()} → agora ${depois.total()}`);
+    assert.equal(antes.total(), 160);
+    assert.equal(depois.total(), 20);
+    assert.deepEqual(depois.chamadas, { atendimentos: 20 });
+    // As duas mostram a versão 20 da fila.
+    assert.deepEqual(filaDepois, filaAntes);
+    assert.equal(filaDepois[0].id, 'caso-v20');
+  });
+
+  await caso('10 · o painel no evento relê só a fila; a reconciliação completa fica no abrir, nos 15 s e no botão (o antigo reprova)', () => {
+    const doEvento = pagina.split('\n').filter((l) => l.includes("'atendimento:novo'"));
+    assert.ok(doEvento.length >= 1, 'o painel não ouve mais o atendimento:novo');
+    for (const l of doEvento) assert.doesNotMatch(l, /\breload\s*\(/, `o evento ainda relê o painel inteiro: ${l.trim()}`);
+    assert.match(pagina, /ouvirComoGestor\(\{\s*'atendimento:novo':\s*\(\)\s*=>\s*relerAtendimentos\(\)\s*\}\)/);
+    assert.match(pagina, /LEITURAS_DO_EVENTO\['atendimento:novo'\]/);
+    assert.match(pagina, /lerPainel\(api,\s*(TODAS_AS_LEITURAS|leiturasDoPainel\(getCategoria\(\)\)),\s*cfgRef\.current\)/, 'o reload não faz a reconciliação completa');
+    assert.match(pagina, /setInterval\(reload,\s*15000\)/, 'a leitura periódica completa sumiu');
+  });
+
+  await caso('10 · equivalência: a reconciliação completa devolve o mesmo que a antiga, com cada leitura falhando sozinha', async () => {
+    const nomes = { deliveryConfig: 'config', caixaAberta: 'caixa', entregadoresDelivery: 'entregadores', atendimentos: 'atendimentos', cardapioConfig: 'cardapio', entregadorPagamentoConfig: 'configEntregador', filaEntregadores: 'fila' };
+    for (const falha of [null, ...Object.keys(nomes)]) {
+      const conj = new Set(falha ? [falha] : []);
+      const a = await lerPainelAntigo(apiFalsa('gerente', conj).api, CFG_DA_TELA);
+      const b = await P.lerPainel(apiFalsa('gerente', conj).api, P.TODAS_AS_LEITURAS, CFG_DA_TELA);
+      assert.deepEqual(b, a, `diferente com ${falha ?? 'nada'} falhando`);
+    }
+    // Os pedidos fora do ar derrubam a leitura inteira nas duas (o painel mostra o erro).
+    const sem = new Set(['deliveryPedidos']);
+    await assert.rejects(lerPainelAntigo(apiFalsa('gerente', sem).api, CFG_DA_TELA));
+    await assert.rejects(P.lerPainel(apiFalsa('gerente', sem).api, P.TODAS_AS_LEITURAS, CFG_DA_TELA));
+    // A fila no evento com a leitura fora do ar: vazia, como o reload antigo fazia.
+    const r = await P.lerPainel(apiFalsa('gerente', new Set(['atendimentos'])).api, P.LEITURAS_DO_EVENTO['atendimento:novo'], CFG_DA_TELA);
+    assert.deepEqual(r, { atendimentos: [] });
+  });
+
+  await caso('10 · V64: a fila do reload que volta DEPOIS da fila do evento não pinta por cima', async () => {
+    const ler = soAMaisNova();
+    let tela = null;
+    let soltar;
+    const lenta = new Promise((ok) => (soltar = ok));
+    const doReload = ler(() => lenta, (at) => (tela = at)); // a reconciliação saiu antes
+    await ler(async () => [{ id: 'caso-novo' }], (at) => (tela = at)); // o evento saiu depois e voltou primeiro
+    soltar([{ id: 'caso-velho' }]);
+    await doReload;
+    assert.deepEqual(tela, [{ id: 'caso-novo' }]);
+  });
+
   console.log(`check:desempenho-delivery OK — ${n} casos`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
