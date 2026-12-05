@@ -133,6 +133,17 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f77 (04/12/2026) — a 20ª rodada: sem maisPedidos, o "não tenho ranking" dito quatro vezes e o X-Bacon descrito de novo (A10).
+  it('.f77: sem maisPedidos, o "não tenho esse número" uma vez só e o produto já descrito não se descreve de novo', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f77').toBe(true);
+    for (const versao of ['2', '2.6']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, versao).texto;
+      expect(t).toContain('quem pergunta qual sai mais ouve UMA vez que você não tem esse número');
+      expect(t).toContain('não repita a explicação nem "não tenho ranking"');
+      expect(t).toContain('O produto que você já descreveu nesta conversa não se descreve de novo');
+    }
+  });
+
   // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
   // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
   // .f76 (04/12/2026) — a 19ª rodada: o "fechei o pedido" depois do "só isso" e a entrega já dita abaixo do mínimo (B10); a equipe

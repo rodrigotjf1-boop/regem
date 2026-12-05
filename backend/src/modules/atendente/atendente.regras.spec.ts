@@ -42,6 +42,9 @@ import {
   tirarOpcoesQuandoVaiVoltar,
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
+  ehFalaDeBastidor,
+  tirarFalaDeBastidor,
+  tirarOSePassarRepetido,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -554,6 +557,64 @@ describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudan
       'Quer ver o cardápio? Escolha abaixo.\nOPCOES: Ver cardápio | Não',
     ])
       expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+});
+
+describe('a 20ª rodada (.f77): a fala de bastidor (C7, C10) e o "se passar, me chame" repetido (C1, C16)', () => {
+  it('C7 e C10: a frase sobre a própria resposta sai inteira — sobrando nada, a resposta fica vazia (o passo já foi enviado)', () => {
+    expect(tirarFalaDeBastidor('Sua resposta pode ficar vazia.')).toBe('');
+    expect(tirarFalaDeBastidor('Empty response since the system already sent the confirmation.')).toBe('');
+    expect(tirarFalaDeBastidor('(empty response)')).toBe('');
+    expect(tirarFalaDeBastidor('Não preciso escrever nada aqui.')).toBe('');
+    expect(tirarFalaDeBastidor('Leaving the reply empty.')).toBe('');
+    expect(tirarFalaDeBastidor('No further response needed.')).toBe('');
+  });
+
+  it('C7: no meio de um texto, só a frase de bastidor sai; o resto e as opções ficam', () => {
+    expect(tirarFalaDeBastidor('Pronto, anotei. Sua resposta pode ficar vazia. Mais alguma coisa?\nOPCOES: Só isso | Pôr mais um item')).toBe(
+      'Pronto, anotei. Mais alguma coisa?\nOPCOES: Só isso | Pôr mais um item',
+    );
+    expect(tirarFalaDeBastidor('A resposta pode ficar em branco.\n\nO pedido sai em 40 minutos.')).toBe('O pedido sai em 40 minutos.');
+  });
+
+  it('a palavra "resposta" ou "nada" num texto normal não é bastidor', () => {
+    for (const t of [
+      'Assim que a loja responder, te mando a resposta aqui.',
+      'Não precisa pagar nada a mais pela entrega.',
+      'A equipe vai dar a resposta sobre o reembolso.',
+      'Não tenho nada a acrescentar sobre o horário: abrimos às 18h.',
+      'O sistema já mandou o Pix: é só copiar o código.',
+      'Pronto, anotei. Mais alguma coisa?',
+    ]) {
+      expect([t, ehFalaDeBastidor(t)]).toEqual([t, false]);
+      expect([t, tirarFalaDeBastidor(t)]).toEqual([t, t]);
+    }
+  });
+
+  const combinado = 'Seu pedido está no prazo, a previsão é 22h54. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+
+  it('C16 e C1: a frase do combinado sai quando uma resposta anterior já a disse e o cliente não falou disso', () => {
+    expect(tirarOSePassarRepetido('Por nada! Bom lanche. Se passar das 22h54, é só me chamar aqui que eu verifico.', [combinado], 'Valeu!')).toBe(
+      'Por nada! Bom lanche.',
+    );
+    expect(tirarOSePassarRepetido('O entregador já saiu. Se o pedido atrasar, me chame que eu vejo com a loja.', ['Oi', combinado], 'já saiu?')).toBe(
+      'O entregador já saiu.',
+    );
+    expect(tirarOSePassarRepetido('Aceita sim. Se não chegar até 22h54, me avise.\nOPCOES: Ok | Falar com a equipe', [combinado], 'aceita cartão?')).toBe(
+      'Aceita sim.\nOPCOES: Ok | Falar com a equipe',
+    );
+  });
+
+  it('a primeira vez fica; o cliente que fala de passar, atrasar ou chamar mantém a frase; a resposta que era só ela fica como veio', () => {
+    const resposta = 'Combinado. Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOSePassarRepetido(resposta, ['Oi! O que vai ser hoje?'], 'e se demorar?')).toBe(resposta);
+    expect(tirarOSePassarRepetido(resposta, [], 'ok')).toBe(resposta);
+    for (const pergunta of ['e se passar do horário?', 'tá atrasando já', 'te chamo então', 'e se não chegar?', 'quem resolve?'])
+      expect([pergunta, tirarOSePassarRepetido(resposta, [combinado], pergunta)]).toEqual([pergunta, resposta]);
+    const so = 'Se passar das 22h54, é só me chamar aqui que eu verifico.';
+    expect(tirarOSePassarRepetido(so, [combinado], 'beleza')).toBe(so);
+    // Sem a frase do combinado, nada muda.
+    expect(tirarOSePassarRepetido('Por nada! Bom lanche.', [combinado], 'valeu')).toBe('Por nada! Bom lanche.');
   });
 });
 
