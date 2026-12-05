@@ -25,7 +25,7 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { useModoDaLista } from '@/components/ui/lista';
 import { ItensDoPedido } from '@/components/delivery/itens-do-pedido';
 import { repetidoAberto, textoDoOutroPedido } from '@/lib/pedido-repetido';
-import { connectAsGestor } from '@/lib/rt';
+import { ouvirComoGestor } from '@/lib/rt';
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
@@ -594,21 +594,15 @@ export default function DeliveryPage() {
   const urgentesAbertos = (atendimentos ?? []).filter((c: any) => c.prioridade === 'urgente').length;
 
   // Tempo real (nuvem): chamado aberto pelo robô → relê na hora, sem esperar os 15 s.
+  // A conexão compartilhada da aba (DES-R1-15): o alerta e os avisos do Shell já a usam; aqui entra e sai só este ouvinte.
   useEffect(() => {
-    let s: any = null;
+    let sair: (() => void) | null = null;
     try {
-      s = connectAsGestor();
-      s.on('atendimento:novo', () => reload());
+      sair = ouvirComoGestor({ 'atendimento:novo': () => reload() });
     } catch {
       /* sem tempo real: segue a leitura a cada 15 s */
     }
-    return () => {
-      try {
-        s?.disconnect();
-      } catch {
-        /* nada */
-      }
-    };
+    return () => sair?.();
   }, [reload]);
 
   const novosPendentes = (pedidos ?? []).filter((p) => p.status === 'novo').length;
