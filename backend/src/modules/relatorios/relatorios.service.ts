@@ -542,10 +542,20 @@ export class RelatoriosService {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
     // Faturamento por produto já LÍQUIDO do desconto rateado (mesma base da curva ABC).
+    // As comandas do relatório saem UMA vez e a soma dos descontos parte delas, como na Curva ABC (DES-R1-24): antes a soma
+    // abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar só os do período.
+    // Na junção a CTE se chama `c` porque o `comandaEhDeCanal('c')` lê a comanda por esse apelido (o id e a empresa).
     const rows = await this.rows(sql`
-      with pedido_desc as (
+      with periodo as materialized (
+        select c.id, c.tenant_id
+          from comanda c
+         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', ini, f)}
+      ),
+      pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
-          from pedido_externo pe
+          from periodo p
+          join pedido_externo pe on pe.comanda_id = p.id
          where pe.tenant_id = ${tenantId} and pe.comanda_id is not null and ${pedidoVale('pe')}
          group by pe.comanda_id
       ),
@@ -558,11 +568,9 @@ export class RelatoriosService {
                -- Coluna de balcão × delivery pela regra única: comanda de QUALQUER pedido
                -- (inclusive o cancelado pelo canal, cuja comanda segue fechada) não é balcão.
                ${comandaEhDeCanal('c')} as is_deliv
-          from comanda_item ci
-          join comanda c on c.id = ci.comanda_id
+          from periodo c
+          join comanda_item ci on ci.comanda_id = c.id
           left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
       )
       select descricao,
              coalesce(sum(quantidade),0) as qtd,
