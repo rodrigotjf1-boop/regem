@@ -960,9 +960,15 @@ async function pull() {
   try {
     await recon.semear();
     await recon.promoverAusentes();
-    cursores = await recon.prepararCursores(cursores);
   } catch (e) {
     console.warn(`Sync: reconciliação não preparou (segue normal): ${e.message}`);
+  }
+  // EDGE-R1-55: o rebobinamento à parte — a falha de cima não o impede; e a que impedir o daqui não fecha tabela nenhuma (o
+  // `concluirPull` só conta como rebobinada a tabela pedida desde o começo nesta leitura).
+  try {
+    cursores = await recon.prepararCursores(cursores);
+  } catch (e) {
+    console.warn(`Sync: reconciliação não rebobinou (segue normal; tenta no próximo): ${e.message}`);
   }
   const qs =
     `desde=${encodeURIComponent(desde)}` +
@@ -1187,8 +1193,19 @@ async function aplicarPull(data, cursores, cli) {
   let pendentes = []; // linhas cujo pai (FK) ainda não chegou → retry
   const falhas = [];  // linhas com erro DURO (coluna/valor) → pular, NÃO travar o pull
   const tx = transacaoDoPull(cli); // pontos de salvamento contados; grava em partes (ERR-132)
+  // EDGE-R1-55/71: a fila da reconciliação lida pela conexão da TRANSAÇÃO (era pelo pool, e qualquer falha virava "fila vazia":
+  // a página entrava sem as colunas em reconciliação). A falha de LEITURA derruba a página (volta inteira no próximo ciclo); o
+  // conteúdo ilegível (só por edição à mão) não para o recebimento — segue sem copiar as colunas e nada se fecha (o
+  // `concluirPull` também não lê), com o envio adiado (`push`) e o aviso na telemetria.
+  const naTx = estadoNaTransacao(cli);
   let fila = {};
-  try { fila = await recon.fila(); } catch { fila = {}; }
+  try {
+    fila = await recon.fila(naTx);
+  } catch (e) {
+    if (e?.filaIlegivel !== 'conteudo') throw e;
+    console.error(`  ⚠ ${e.message} — o recebimento segue sem as colunas em reconciliação; o envio espera`);
+    try { await reportarTelemetria('sync', 'reconciliacao_ilegivel', e.message); } catch { /* best-effort */ }
+  }
   // Upsert normal + as colunas em reconciliação (se a tabela está na fila).
   const aplicar = async (tabela, row) => {
     await upsertLocal(tabela, row, cli);
@@ -1449,13 +1466,38 @@ async function aplicarPull(data, cursores, cli) {
   if (!data.reinicializar && (await getState('reinicializando', '0')) === '1') {
     await gravarEstadoNa(cli, 'reinicializando', '0'); // voltou à janela: volta ao delta normal
   }
-  try {
-    await recon.registrarAusentes(ausentes);
-    await recon.concluirPull(data.tabelas);
-  } catch (e) {
-    console.warn(`Sync: reconciliação não registrou o fim do pull (tenta no próximo): ${e.message}`);
-  }
+  // EDGE-R1-55: o que falta registrar e o FIM da reconciliação (a fila e a volta do cursor do envio) gravam NA transação da
+  // página, cada um num ponto de salvamento: confirmam junto com as linhas — a falha da confirmação mantém a tarefa pendente —
+  // e a falha de um deles desfaz só o dele (a tabela fecha numa leitura seguinte); a falta de recurso do banco derruba a página.
+  await noPontoDeSalvamento(cli, 'sp_recon_ausentes', () => recon.registrarAusentes(ausentes, naTx),
+    'Sync: reconciliação não registrou o que falta (tenta no próximo)');
+  await noPontoDeSalvamento(cli, 'sp_recon_fim', () => recon.concluirPull(data.tabelas, naTx, cursores),
+    'Sync: reconciliação não registrou o fim do pull (tenta no próximo)');
   return aplicadas;
+}
+
+// O estado do sync (`sync_state`) pela conexão de uma TRANSAÇÃO — para a reconciliação ler e gravar junto com a página
+// (EDGE-R1-55). Dentro da transação a tabela existe (o recebimento acabou de ler o cursor nela).
+function estadoNaTransacao(cli) {
+  return {
+    query: (sql, params) => cli.query(sql, params),
+    getState: async (k, d) => (await cli.query('select valor from sync_state where chave=$1', [k])).rows[0]?.valor ?? d,
+    setState: (k, v) => gravarEstadoNa(cli, k, v),
+  };
+}
+
+// Roda `fn` num ponto de salvamento da transação: a falha desfaz só o que ela gravou e vira aviso; a falta de recurso do banco
+// (ERR-132) sobe e derruba a transação inteira.
+async function noPontoDeSalvamento(cli, nome, fn, aviso) {
+  await cli.query(`savepoint ${nome}`);
+  try {
+    await fn();
+    await cli.query(`release savepoint ${nome}`);
+  } catch (e) {
+    await cli.query(`rollback to savepoint ${nome}`);
+    if (ehErroDeRecurso(e)) throw e;
+    console.warn(`${aviso}: ${e?.message ?? e}`);
+  }
 }
 
 // Aplica exclusões recebidas. Só em tabela que existe aqui e tem tenant_id; a nuvem só gera
@@ -2088,8 +2130,18 @@ async function push(limiteMs = null) {
   const PUSH_LIMITE_MS = limiteMs ?? Number(process.env.SYNC_PUSH_LIMITE_MS || 20000);
   const push_inicio = Date.now();
   let total = 0;
-  let fila = {};
-  try { fila = await recon.fila(); } catch { fila = {}; }
+  let fila;
+  try {
+    fila = await recon.fila();
+  } catch (e) {
+    // EDGE-R1-71 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a falha na leitura da fila da reconciliação virava
+    // "fila vazia" — a tabela que espera a reconciliação subia inteira com o valor local (por cima do da nuvem) e o cursor
+    // andava. Sem saber o que espera, NADA sobe agora: o envio fica para o próximo ciclo, com todos os cursores parados (a
+    // descarga sai 1). Só a tabela de estado ausente (42P01) vale como fila vazia (`sync-reconciliacao.mjs`).
+    envioAdiado = { tabela: 'o envio de todas as tabelas', motivo: `a fila da reconciliação não pôde ser lida — ${e?.message ?? e}` };
+    console.warn(`  push: ${envioAdiado.tabela} fica para o próximo ciclo (${envioAdiado.motivo})`);
+    return 0;
+  }
   for (const t of PUSH_TABLES) {
     const locais = await colunas(t.tabela);
     if (!locais.size) continue;
@@ -2215,6 +2267,9 @@ async function push(limiteMs = null) {
   }
   // As que esperavam o pai: sobem DEPOIS de todas as tabelas (o pai já subiu neste envio) — CAR-F-03.
   total += await reenviarPendentes(fila);
+  // EDGE-R1-51: o que o cursor já passou e não chegou à nuvem (a transação que confirmou depois de outra mais nova já ter subido)
+  // — a conferência pelo id, de tempos em tempos, só na operação normal e só com o envio em dia (a descarga confere tudo).
+  if (Number.isFinite(PUSH_LIMITE_MS)) total += await conferirEnvioContinuo(fila);
   return total;
 }
 
@@ -3804,7 +3859,9 @@ const versaoDoEnvio = (v) => (v == null ? null : v instanceof Date ? v.toISOStri
 
 // Uma página: os ids que a nuvem não tem ou tem mais velhos. É só leitura: o 429 (o limite por IP da nuvem) espera e tenta de
 // novo; 404 = nuvem sem a conferência — trava (não dá para provar que está tudo lá); 401 sobe com o status (sai 4).
-async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null) {
+// `esperar429` falso (a conferência contínua da operação normal, EDGE-R1-51): o 429 não espera — sobe e a conferência continua
+// no próximo ciclo (o ciclo não pode ficar parado minutos esperando). O erro leva `httpStatus` (404 = nuvem sem a rota).
+async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null, { esperar429 = true } = {}) {
   // EDGE-R3-01 (rodada 4): nas exclusões, a linha alvo de cada uma (listas paralelas a `ids`).
   const corpo = alvos
     ? { tabela, coluna, ids, versoes, alvoTabelas: alvos.map((a) => a.tabela), alvoIds: alvos.map((a) => a.id) }
@@ -3815,7 +3872,7 @@ async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null) {
       headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
       body: JSON.stringify(corpo),
     }, CONFERENCIA_TIMEOUT_MS);
-    if (res.status === 429 && tent < 8) {
+    if (res.status === 429 && tent < 8 && esperar429) {
       await res.text().catch(() => '');
       await new Promise((r) => setTimeout(r, 5000 * tent));
       continue;
@@ -3828,6 +3885,7 @@ async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null) {
           : `conferência de ${tabela} HTTP ${res.status}: ${corpo}`,
       );
       err.status = res.status === 401 ? 401 : undefined; // só o 401 muda o código de saída (4); o resto é falha (1)
+      err.httpStatus = res.status;
       throw err;
     }
     const j = await lerRespostaDoEnvio(res); // corpo interrompido/incompleto = sem resposta (EDGE-R3-02)
@@ -3971,6 +4029,137 @@ async function conferirEnvioPorId(fila) {
     } catch { /* best-effort */ }
   }
   return resultado;
+}
+
+// ===== CONFERÊNCIA CONTÍNUA POR ID (EDGE-R1-51, auditoria do edge, rodada 1 do prompt único, 04/12/2026) =====
+// A conferência final por id (EDGE-R3-01, acima) só rodava na DESCARGA da reinstalação. Na operação normal, o pagamento cuja
+// transação começou ANTES de outro e confirmou DEPOIS de o envio do outro já ter andado o cursor (`now()` = início da
+// transação) ficava atrás do cursor: a loja com dois pagamentos e a nuvem com um, até uma reinstalação (V66: cursor por data
+// não garante entrega). Agora, a cada `SYNC_CONFERENCIA_CONTINUA_MS` (10 min), as tabelas de DINHEIRO são conferidas pelo id
+// com a nuvem — a mesma rota (`POST /sync/conferir-envio`) — e o que falta lá (ou está mais velho) sobe pelo envio de sempre:
+// a nuvem decide com as regras dela (a mais nova vence, o estado final, a exclusão vence); nada é forçado. NUNCA anda o
+// cursor do envio. Olha só o que o cursor JÁ PASSOU (o que está depois dele o envio normal leva), desde o começo da última
+// passada completa menos a margem (`SYNC_CONFERENCIA_CONTINUA_MARGEM_S`, 30 min: a transação mais longa e o relógio que
+// volta cabem nela — o relógio fora de 15 min já suspende o envio). A PRIMEIRA passada de cada tabela confere a tabela
+// inteira (o que ficou para trás antes desta versão). Prazo por ciclo (`SYNC_CONFERENCIA_CONTINUA_LIMITE_MS`) e a posição
+// gravada em `sync_state` (`conferencia_envio_<tabela>`): a passada grande continua no ciclo seguinte. 429, rede, nuvem sem
+// a rota (404 — pausa de 30 min): fica para depois, sem derrubar o ciclo. Tabela que espera a reconciliação não sobe agora
+// (a descarga trava com ela); tabela sem a coluna do cursor (banco antigo) fica para a conferência da descarga. Sem migration.
+const CONFERENCIA_CONTINUA_TABELAS = new Set([
+  'caixa_sessao', 'comanda', 'comanda_item', 'comanda_item_complemento', 'comanda_pagamento', 'acerto_subpdv',
+  'nota_fiscal', 'fiscal_inutilizacao', 'fiscal_evento', 'pedido_externo', 'pedido_externo_pagamento', 'pagamento_tef',
+  'lancamento_caixa', 'titulo_financeiro', 'cupom_uso', 'cashback_movimento', 'cashback_vale', 'fidelidade_ponto',
+  'fidelidade_resgate', 'fidelidade_ajuste',
+]);
+// Número da env: vazia ou ilegível = o padrão (V58); 0 desliga onde a função aceita.
+const numeroDaEnv = (nome, padrao) => {
+  const v = process.env[nome];
+  const n = v === undefined || v === '' ? NaN : Number(v);
+  return Number.isFinite(n) ? n : padrao;
+};
+const CONFERENCIA_CONTINUA_MS = numeroDaEnv('SYNC_CONFERENCIA_CONTINUA_MS', 10 * 60_000);
+const CONFERENCIA_CONTINUA_MARGEM_S = Math.max(0, numeroDaEnv('SYNC_CONFERENCIA_CONTINUA_MARGEM_S', 30 * 60));
+const CONFERENCIA_CONTINUA_LIMITE_MS = Math.max(1000, numeroDaEnv('SYNC_CONFERENCIA_CONTINUA_LIMITE_MS', 10_000));
+const ZERO_ID = '00000000-0000-0000-0000-000000000000';
+let conferenciaContinuaEm = 0; // a última rodada INTEIRA (memória: no reinício do serviço, roda no primeiro ciclo)
+let conferenciaContinuaPausadaAte = 0;
+let conferenciaContinuaFalhas = 0;
+
+// O estado da passada de uma tabela: { okEm (início da última passada completa), passada: { inicio, piso, pos } }. Ilegível =
+// recomeça do zero (confere a tabela inteira — o lado seguro).
+async function lerPassadaDaConferencia(chave) {
+  const bruto = await getState(chave, '');
+  if (!bruto) return {};
+  try {
+    const v = JSON.parse(bruto);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+// Uma rodada. Nunca rejeita (o envio já foi feito; a conferência é o reparo dele). Devolve quantas linhas reenviou.
+async function conferirEnvioContinuo(fila) {
+  if (!(CONFERENCIA_CONTINUA_MS > 0)) return 0;
+  const comeco = Date.now();
+  if (comeco - conferenciaContinuaEm < CONFERENCIA_CONTINUA_MS || comeco < conferenciaContinuaPausadaAte) return 0;
+  let reenviadas = 0;
+  try {
+    for (const t of PUSH_TABLES) {
+      if (!CONFERENCIA_CONTINUA_TABELAS.has(t.tabela)) continue;
+      const locais = await colunas(t.tabela);
+      if (!locais.has('id') || !locais.has(t.cursor)) continue;
+      const modo = await recon.modoPush(t.tabela, fila);
+      if (modo === 'esperar') continue;
+      const cursor = await getState(`push_${t.tabela}`, '');
+      if (!cursor) continue; // o envio desta tabela nunca andou: tudo está depois do cursor
+      const { ts: cursorTs, id: cursorId } = parseCursorPush(cursor);
+      const chave = `conferencia_envio_${t.tabela}`;
+      const est = await lerPassadaDaConferencia(chave);
+      if (!est.passada) {
+        // O piso pelo relógio do BANCO (o mesmo que carimba as linhas): o começo da última passada completa menos a margem.
+        const r = await pool.query(
+          `select now()::text as agora, ($1::timestamptz - make_interval(secs => $2::int))::text as piso`,
+          [est.okEm ?? null, Math.round(CONFERENCIA_CONTINUA_MARGEM_S)],
+        );
+        est.passada = { inicio: r.rows[0].agora, piso: est.okEm ? r.rows[0].piso : null, pos: null };
+        await setState(chave, JSON.stringify(est));
+      }
+      const filtro = t.filtro ? ` and (${t.filtro})` : ''; // constante do PUSH_TABLES
+      for (;;) {
+        if (Date.now() - comeco > CONFERENCIA_CONTINUA_LIMITE_MS) return reenviadas; // continua no próximo ciclo
+        const p = est.passada;
+        const pos = p.pos ? parseCursorPush(p.pos) : null;
+        // Keyset (coluna do cursor, id) como o envio; só o que o cursor do envio já passou.
+        const r = await pool.query(
+          `select ${q('id')}::text as id, ${q(t.cursor)} as v, ${q(t.cursor)}::text as kc from ${q(t.tabela)}
+            where ($1::timestamptz is null or ${q(t.cursor)} >= $1::timestamptz)
+              and ($2::timestamptz is null or ${q(t.cursor)} > $2::timestamptz
+                   or (${q(t.cursor)} = $2::timestamptz and ${q('id')} > $3))
+              and (${q(t.cursor)} < $4::timestamptz or (${q(t.cursor)} = $4::timestamptz and ${q('id')} <= $5))${filtro}
+            order by ${q(t.cursor)} asc, ${q('id')} asc limit $6`,
+          [p.piso, pos ? pos.ts : null, pos ? pos.id : ZERO_ID, cursorTs, cursorId, CONFERENCIA_POR_PAGINA],
+        );
+        if (r.rows.length) {
+          const ids = r.rows.map((x) => x.id);
+          const versoes = r.rows.map((x) => versaoDoEnvio(x.v));
+          const faltam = await perguntarOQueFalta(t.tabela, t.cursor, ids, versoes, null, { esperar429: false });
+          if (faltam.length) {
+            console.warn(
+              `  conferência do envio: ${t.tabela}: ${faltam.length} linha(s) que o cursor do envio já tinha passado NÃO estavam ` +
+                'na nuvem (ou estavam mais velhas) — reenviando pelo id (EDGE-R1-51)',
+            );
+            reenviadas += await reenviarOQueFalta(t.tabela, faltam, Array.isArray(modo) ? modo : null, fila);
+            try {
+              await reportarTelemetria('sync', 'envio_faltava_na_nuvem', `${t.tabela}: ${faltam.length} linha(s) atrás do cursor do envio reenviada(s) pela conferência contínua (EDGE-R1-51)`);
+            } catch { /* best-effort */ }
+          }
+          const ultima = r.rows[r.rows.length - 1];
+          p.pos = `${ultima.kc}|${ultima.id}`;
+        }
+        if (r.rows.length < CONFERENCIA_POR_PAGINA) {
+          est.okEm = p.inicio; // passada completa: a próxima começa daqui menos a margem
+          delete est.passada;
+          await setState(chave, JSON.stringify(est));
+          break;
+        }
+        await setState(chave, JSON.stringify(est)); // a posição: a passada grande continua de onde parou
+      }
+    }
+    conferenciaContinuaEm = Date.now();
+    if (conferenciaContinuaFalhas) console.log(`  conferência do envio voltou (${conferenciaContinuaFalhas} falha(s) antes)`);
+    conferenciaContinuaFalhas = 0;
+  } catch (e) {
+    conferenciaContinuaFalhas++;
+    if (e?.httpStatus === 404) conferenciaContinuaPausadaAte = Date.now() + PAUSA_SEM_ROTA_MS;
+    if (conferenciaContinuaFalhas === 1 || conferenciaContinuaFalhas % 10 === 0) {
+      console.warn(`  conferência do envio fica para o próximo ciclo (${conferenciaContinuaFalhas}× seguida(s)): ${causaErro(e)}`);
+    }
+    if (avisarFalha(conferenciaContinuaFalhas)) {
+      try { await reportarTelemetria('sync', 'conferencia_envio_falhando', `${conferenciaContinuaFalhas} falhas seguidas: ${causaErro(e)}`); } catch { /* best-effort */ }
+    }
+  }
+  return reenviadas;
 }
 
 // O que ainda está DEPOIS do cursor do envio, nas tabelas que sobem (EDGE-R2-01 e EDGE-R2-02, auditoria do edge, rodada 2,
@@ -4183,8 +4372,9 @@ if (process.argv.includes('--descarregar')) {
     const n = await push(Number.POSITIVE_INFINITY);
     // As recusadas e as esgotadas de OUTRO processo (o daemon que rodou antes): uma tentativa explícita agora; o que ficar
     // preso na fila trava o apagamento (EDGE-R1-01 e EDGE-R1-02).
-    let filaRecon = {};
-    try { filaRecon = await recon.fila(); } catch { filaRecon = {}; }
+    // EDGE-R1-71: a fila ilegível NÃO vale como vazia (a tabela em espera pareceria normal: a conferência a reenviaria por cima
+    // da nuvem e a do DP-2 não a contaria) — a falha sobe: sai 1 e o banco fica.
+    const filaRecon = envioAdiado ? {} : await recon.fila();
     // EDGE-R3-01: a conferência final PELO ID — o que o cursor pulou (gravado com data anterior a ele) sobe agora. A falha dela
     // (rede, nuvem sem a rota, resposta incompleta) sobe: sai 1 e o banco fica.
     let conferencia = null;
