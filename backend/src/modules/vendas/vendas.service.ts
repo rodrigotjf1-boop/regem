@@ -889,6 +889,35 @@ export class VendasService {
     return v;
   }
 
+  // As variações de TODAS as linhas de um pedido numa leitura só (DES-R1-08, auditoria de desempenho, rodada 1: o cardápio
+  // relia uma por linha). A função devolvida faz, por linha, a MESMA conferência do `variacaoDoProduto` — deste produto, desta
+  // empresa, não apagada; senão 400 "Variação inválida para este produto.". Id fora do formato canônico (maiúscula, sem hífen,
+  // texto qualquer) não entra no lote: a linha dele lê sozinha pelo `variacaoDoProduto`, como antes — o banco dá o mesmo
+  // resultado, ou o mesmo erro de formato, na mesma linha.
+  async variacoesDoPedido(
+    tx: any,
+    tenantId: string,
+    linhas: { produtoId: string; variacaoId?: string | null }[],
+  ): Promise<(produtoId: string, variacaoId: string | null | undefined) => Promise<any>> {
+    const canonico = (x: unknown): x is string =>
+      typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+    const ids = [...new Set(linhas.filter((l) => canonico(l.variacaoId) && canonico(l.produtoId)).map((l) => l.variacaoId as string))];
+    const lidas: any[] = ids.length
+      ? await tx
+          .select()
+          .from(produtoVariacao)
+          .where(and(eq(produtoVariacao.tenantId, tenantId), inArray(produtoVariacao.id, ids), isNull(produtoVariacao.deletedAt)))
+      : [];
+    const porId = new Map(lidas.map((v) => [v.id as string, v]));
+    return async (produtoId, variacaoId) => {
+      if (!variacaoId) return null;
+      if (!canonico(variacaoId) || !canonico(produtoId)) return this.variacaoDoProduto(tx, tenantId, produtoId, variacaoId);
+      const v = porId.get(variacaoId);
+      if (!v || v.produtoId !== produtoId) throw new BadRequestException('Variação inválida para este produto.');
+      return v;
+    };
+  }
+
   // Resolve os complementos de um pedido de canal EXTERNO pelo CÓDIGO PDV.
   //
   // Irmão do `resolverComplementos` (que casa por opcaoId, nosso id interno). Marketplace
