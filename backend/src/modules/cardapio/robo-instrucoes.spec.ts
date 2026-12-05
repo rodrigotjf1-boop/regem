@@ -133,6 +133,18 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f78 (04/12/2026) — a 21ª rodada: o "fica anotado" do combinado que não se anota (C1), o "ative o aviso de chegada" inventado
+  // (C16) e o pedido do contato do gerente sem resposta (E6).
+  it('.f78: nada de "fica anotado", nada de "ativar o aviso" e o contato da equipe respondido antes do resto', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f78').toBe(true);
+    for (const versao of ['2', '2.6', '1']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, versao).texto;
+      expect(t).toContain('nem diga "fica anotado" ou "registrei" quando ele pede para anotar esse combinado');
+      expect(t).toContain('O aviso não se liga nem se pede: nunca diga "ative o aviso de chegada"');
+      expect(t).toContain('Pediu o contato (telefone, WhatsApp) do gerente, do dono ou de alguém da equipe: responda a isso em uma frase');
+    }
+  });
+
   // .f77 (04/12/2026) — a 20ª rodada: sem maisPedidos, o "não tenho ranking" dito quatro vezes e o X-Bacon descrito de novo (A10).
   it('.f77: sem maisPedidos, o "não tenho esse número" uma vez só e o produto já descrito não se descreve de novo', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-04.f77').toBe(true);

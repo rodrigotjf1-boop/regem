@@ -1321,6 +1321,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Mudar o horário do registrado: "9 horas" também é 21:00.
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'amanhã 9 horas' });
     expect(r).toMatchObject({ ok: true, agendadoPara: `${AMANHA}, 21:00` });
+    // C11 da 21ª rodada (ERR-1407): a hora em que a cozinha começa vem do Regem (a do aviso), antes das 21:00.
+    expect(r.cozinhaComecaAs).toMatch(/^\d{2}:\d{2}$/);
+    expect(r.cozinhaComecaAs < '21:00').toBe(true);
+    expect(r.orientacao).toContain('cozinhaComecaAs');
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
     expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe('21:00');
   });

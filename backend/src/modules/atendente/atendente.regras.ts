@@ -289,6 +289,18 @@ export function opcaoEscolhidaDoMenu(texto: unknown, ultima: VezDaConversa | und
   return escolhaDoMenu(texto, ultima, agora)?.titulo ?? null;
 }
 
+/**
+ * O NÚMERO SOZINHO VAI À IA COMO A OPÇÃO (B3 da 21ª rodada da avaliação, 04/12/2026 — ERR-1406): ao menu "1) Ver no cardápio 2) Quero
+ * pedir por aqui" (depois de "quero o trio do x-bacon") o cliente mandou "2" e, mesmo com a dica "é a opção 2, não uma quantidade", a
+ * IA anotou "dois Trios X-Bacon" — ela lê o "2" antes da dica. Quando a mensagem é SÓ o número de uma opção do menu da última
+ * resposta (a mesma regra da `dicaDoNumeroDoMenu`), a pergunta à IA leva o título da opção no lugar do número; a dica vai junto, e a
+ * memória guarda o que o cliente mandou. Número com texto ("vou de 2") ou que não cabe no menu: null (fica como veio).
+ */
+export function perguntaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string | null {
+  const e = escolhaDoMenu(texto, ultima, agora);
+  return e?.so ? e.titulo : null;
+}
+
 function escolhaDoMenu(
   texto: unknown,
   ultima: VezDaConversa | undefined,
@@ -429,7 +441,9 @@ export function horarioComOPeriodoDoCliente<T>(entrada: T, textoDoCliente: unkno
   if (!e || typeof e !== 'object' || (e.acao !== 'agendar' && e.acao !== 'pedido_horario')) return entrada;
   const obs = String(e.observacao ?? '').trim();
   const daIa = horaDoTexto(obs);
-  if (!daIa || daIa.h < 1 || daIa.h > 11 || /manha|tarde|noite|madrugada/.test(semAcento(obs))) return entrada;
+  // B11 da 21ª rodada (ERR-1405): o período da IA só com a palavra inteira — "aMANHÃ 10:45" tem "manha" dentro e contava como se a IA
+  // já tivesse dito a manhã: o "da manhã" do cliente não ia junto e o Regem perguntava de novo "é de manhã ou à noite?".
+  if (!daIa || daIa.h < 1 || daIa.h > 11 || /(?<![a-z])(?:manha|tarde|noite|madrugada)(?![a-z])/.test(semAcento(obs))) return entrada;
   for (const m of semAcento(String(textoDoCliente ?? '')).matchAll(PERIODO_DITO)) {
     if (Number(m[1]) !== daIa.h || (m[2] ?? '00') !== daIa.m) continue;
     return { ...e, observacao: `${obs} da ${m[3] === 'manha' ? 'manhã' : m[3]}` };
@@ -887,8 +901,13 @@ const ANUNCIA_LINK =
 // .f75 (C2 da 18ª rodada, 04/12/2026): "Pelo link você acompanha o andamento até o entregador chegar." não casava (só "acompanha o
 // pedido") e o link do CARDÁPIO foi buscado e pendurado na frase de acompanhar — agora o andamento, a entrega, o entregador, a situação,
 // o trajeto e a chegada também são de acompanhar.
+// .f78 (C2 e C16 da 21ª rodada, 04/12/2026 — ERR-1404): "Quer acompanhar pelo link?" e "Acompanhar pelo link é a forma de ver a
+// situação" não casavam (o verbo sem o "o pedido" depois) e levaram o link do CARDÁPIO, rotulado "Ver cardápio", com o de acompanhar
+// já devolvido pelo pedidos_do_cliente — o atendente teve de "corrigir o link" na vez seguinte. Acompanhar pelo/por este/neste link
+// (ou página), acompanhar em tempo real e "link para acompanhar" também são de acompanhar. "Acompanhamentos" (o que vem junto do
+// produto) não é o andamento do pedido.
 const FALA_DE_ACOMPANHAR =
-  /acompanhamento|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
+  /acompanhamento(?!s)|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|acompanh\p{L}*\s+(?:tudo\s+)?(?:(?:por|pelo|pela|neste|nesse|no|na)\s+(?:este\s+|esse\s+)?(?:link|p[aá]gina)|em\s+tempo\s+real|ao\s+vivo)|link\s+(?:para|pra)\s+(?:voc[eê]\s+)?acompanh|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
 const CITA_O_CARDAPIO = /card[aá]pio/iu;
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;

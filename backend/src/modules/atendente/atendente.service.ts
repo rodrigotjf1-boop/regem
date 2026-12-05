@@ -31,6 +31,7 @@ import {
   modeloDoAtendente,
   opcaoEscolhidaDoMenu,
   perguntaDoAudio,
+  perguntaDoNumeroDoMenu,
   perguntaDoTexto,
   porOLinkAnunciado,
   prepararResposta,
@@ -312,7 +313,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim].filter(Boolean).join('\n');
-    const comDica = dicas ? `${pergunta}\n${dicas}` : pergunta;
+    // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
+    // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
+    const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const perguntaDaIa = opcaoDoNumero ? [...(opcoes.antes ?? []), opcaoDoNumero].join('\n') : pergunta;
+    const comDica = dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa;
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.

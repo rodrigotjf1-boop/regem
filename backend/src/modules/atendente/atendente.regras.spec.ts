@@ -36,6 +36,7 @@ import {
   tirarSobraDoMenu,
   dicaDoSimDoMenu,
   horarioComOPeriodoDoCliente,
+  perguntaDoNumeroDoMenu,
   clienteVaiVoltarDepois,
   contaOTropecoDesfeito,
   soCitaOLink,
@@ -1038,5 +1039,64 @@ describe('as ferramentas', () => {
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo' } });
     expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '' } });
     expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
+  });
+});
+
+describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não é "manhã" (B11) e o número do menu (B3)', () => {
+  const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-21';
+  const CARDAPIO = 'https://app.dmsregem.com/c/aval-21';
+
+  it('C2: "Quer acompanhar pelo link?" leva o link de ACOMPANHAR — antes ia o do cardápio — e não pede o link do cardápio', () => {
+    const c2 = 'Sim, Juliana! O seu pedido nº 13 saiu para entrega às 23h03 🛵. A previsão da loja é que chegue até as 23h43.\n\nQuer acompanhar pelo link?';
+    expect(porOLinkAnunciado(c2, CARDAPIO, ACOMPANHAR)).toBe(`${c2}\n${ACOMPANHAR}`);
+    // Sem o de acompanhar, nenhum link: o do cardápio nunca vai no lugar.
+    expect(porOLinkAnunciado(c2, CARDAPIO, null)).toBe(c2);
+    expect(anunciaLinkDoCardapioSemEndereco(c2)).toBe(false);
+    for (const t of ['Acompanhe tudo por este link 👇', 'Você acompanha em tempo real pelo link 👇', 'Segue o link para você acompanhar 👇'])
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR)]).toEqual([t, t.replace('👇', `👇\n${ACOMPANHAR}`)]);
+  });
+
+  it('fica como era: o link do cardápio na linha que fala de montar o pedido ou cita o cardápio', () => {
+    expect(anunciaLinkDoCardapioSemEndereco('Pode montar o pedido por este link 👇')).toBe(true);
+    expect(porOLinkAnunciado('Pode montar o pedido por este link 👇', CARDAPIO, ACOMPANHAR)).toBe(`Pode montar o pedido por este link 👇\n${CARDAPIO}`);
+    expect(porOLinkAnunciado('Aqui está o cardápio 👇 Lá você acompanha o pedido.', CARDAPIO, ACOMPANHAR)).toBe(
+      `Aqui está o cardápio 👇\n${CARDAPIO}\nLá você acompanha o pedido.`,
+    );
+    // "acompanhamento" do produto (o que vem junto) não é acompanhar o pedido.
+    expect(porOLinkAnunciado('Os acompanhamentos você vê por este link 👇', CARDAPIO, ACOMPANHAR)).toBe(
+      `Os acompanhamentos você vê por este link 👇\n${CARDAPIO}`,
+    );
+  });
+
+  it('B11: "Amanhã 10:45 da manhã" com a IA mandando "amanhã 10:45" — o "da manhã" vai junto (o "manha" de "amanhã" não conta)', () => {
+    expect(horarioComOPeriodoDoCliente({ acao: 'agendar', observacao: 'amanhã 10:45' }, 'Amanhã 10:45 da manhã, por favor.')).toEqual({
+      acao: 'agendar',
+      observacao: 'amanhã 10:45 da manhã',
+    });
+    expect(horarioComOPeriodoDoCliente({ acao: 'pedido_horario', observacao: 'amanha 8:00' }, 'amanhã às 8 da noite')).toEqual({
+      acao: 'pedido_horario',
+      observacao: 'amanha 8:00 da noite',
+    });
+    // A IA que já disse o período segue como veio.
+    const ja = { acao: 'agendar', observacao: 'amanhã 10:45 da manhã' };
+    expect(horarioComOPeriodoDoCliente(ja, 'Amanhã 10:45 da manhã')).toBe(ja);
+  });
+
+  it('B3: o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção; outro texto ou número fora do menu, nada', () => {
+    const agora = new Date('2026-12-04T23:00:00Z');
+    const ultima = {
+      pergunta: 'oi, quero pedir',
+      resposta: 'Oi! Como prefere pedir?\nOPCOES: Ver no cardápio | Quero pedir por aqui',
+      consultas: [],
+      hora: '19:59',
+      em: new Date(agora.getTime() - 60_000),
+    };
+    expect(perguntaDoNumeroDoMenu('2', ultima, agora)).toBe('Quero pedir por aqui');
+    expect(perguntaDoNumeroDoMenu(' 1 ', ultima, agora)).toBe('Ver no cardápio');
+    // "vou de 2" tem mais que o número: a dica explica e a fala do cliente vai como veio.
+    expect(perguntaDoNumeroDoMenu('vou de 2', ultima, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('3', ultima, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('2', { ...ultima, resposta: 'Quantos você quer?' }, agora)).toBeNull();
+    expect(perguntaDoNumeroDoMenu('2', { ...ultima, em: new Date(agora.getTime() - 31 * 60_000) }, agora)).toBeNull();
   });
 });
