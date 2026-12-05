@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService, ehEnvioRapido } from './sync.service';
+import { ehSeqDoEnvioRapido, seqDoEnvioRapido } from './sync-sig';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -35,6 +36,21 @@ describe('o que é envio rápido (a regra)', () => {
     expect(ehEnvioRapido([])).toBe(false);
     expect(ehEnvioRapido(undefined as any)).toBe(false);
     expect(ehEnvioRapido([{ tabela: 'produto' }] as any)).toBe(false);
+  });
+
+  // EDGE-R1-78 (auditoria do Edge, 04/12/2026): o envio rápido passou a ir assinado; a sequência própria (`rapido-<ms>`) é o que
+  // o separa do ciclo do daemon (a numérica).
+  it('EDGE-R1-78: o envio rápido ASSINADO se reconhece pela sequência própria; a numérica, a torta ou só a assinatura não', () => {
+    const ts = new Date().toISOString();
+    expect(seqDoEnvioRapido(1733350000000)).toBe('rapido-1733350000000');
+    expect(ehSeqDoEnvioRapido(seqDoEnvioRapido())).toBe(true);
+    expect(ehEnvioRapido([lote('produto_pausa_estoque')], { seq: seqDoEnvioRapido(), ts, sig: 'x' })).toBe(true);
+    expect(ehEnvioRapido([lote('pedido_externo', 200)], { seq: seqDoEnvioRapido(), ts, sig: 'x' })).toBe(true);
+    expect(ehEnvioRapido([lote('produto')], { seq: 'rapido-abc', ts, sig: 'x' })).toBe(false);
+    expect(ehEnvioRapido([lote('produto')], { seq: '12', ts, sig: 'x' })).toBe(false);
+    expect(ehEnvioRapido([lote('produto')], { sig: 'x' })).toBe(false);
+    expect(ehEnvioRapido([lote('produto'), lote('pedido_externo')], { seq: seqDoEnvioRapido(), ts, sig: 'x' })).toBe(false);
+    expect(ehEnvioRapido([lote('comanda')], { seq: seqDoEnvioRapido(), ts, sig: 'x' })).toBe(false);
   });
 });
 
