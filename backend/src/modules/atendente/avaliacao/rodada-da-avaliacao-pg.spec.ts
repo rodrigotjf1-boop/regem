@@ -167,7 +167,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const lerCfg = async () =>
       (
         await q(
-          `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_id, wa_cloud_waba_id
+          `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_id, wa_cloud_waba_id,
+                  tempo_entrega_min, tempo_retirada_min
              from cardapio_config where tenant_id = $1`,
           [T],
         )
@@ -182,11 +183,14 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       agendado_ativo: true,
       pagamentos: ['entrega', 'vr'],
       dias: 7,
+      // C1 da 19ª rodada (ERR-1399): o tempo da retirada, como a loja real (sem ele, a retirada não tinha prazo para acompanhar).
+      tempo_entrega_min: 40,
+      tempo_retirada_min: 20,
     });
-    // A loja criada antes, na Evolution: passa à API oficial ao garantir de novo.
-    await q(`update cardapio_config set provedor = 'evolution', wa_cloud_phone_id = null where tenant_id = $1`, [T]);
+    // A loja criada antes, na Evolution e sem o tempo da retirada: passa à API oficial e ganha o tempo ao garantir de novo.
+    await q(`update cardapio_config set provedor = 'evolution', wa_cloud_phone_id = null, tempo_retirada_min = null where tenant_id = $1`, [T]);
     await garantirEmpresaDeAvaliacao(db);
-    expect(await lerCfg()).toMatchObject({ provedor: 'cloud', wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO });
+    expect(await lerCfg()).toMatchObject({ provedor: 'cloud', wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO, tempo_retirada_min: 20 });
     await definirHorarioDaLoja(db, 'fechada_hoje');
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(6);
     await definirHorarioDaLoja(db, 'aberta');

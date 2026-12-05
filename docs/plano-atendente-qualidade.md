@@ -571,6 +571,25 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **No código:** a frase que só explica uma frase desdita ("não tinha essa informação", "foi um erro meu", "desculpe pela
     confusão") sai junto dela, na mesma linha ou na seguinte; "Já respondi isso:"/"Como eu disse," no começo da frase sai; "acompanha
     o andamento/a entrega/o entregador" é fala de acompanhar — o link do cardápio não entra.
+- **19ª rodada (04/12/2026, na .f75, depois de o dono subir o limite de gasto para US$ 30): 57 de 57 — resolveu 57, equipe certa 56,
+  nota 9,16, US$ 0,71.** B16, A9 e C2 saíram da lista. Abaixo de 9: B10 e E6 (6), B11, C1 e D9 (7), C4, C8, C10, E2, F3, F5 e F6 (8).
+  Os defeitos:
+  - **D9 (e a loja real):** o cliente agradeceu e a resposta foi uma linha só, "REACAO: 😊 Que bom que…" — o cliente não recebeu nada:
+    a linha da reação saía inteira e a reação só valia com o emoji sozinho. Na loja real, 2 das 3 respostas com reação desde 29/11
+    tinham a frase na mesma linha (ERR-1398, LIC-794).
+  - **C1:** o pedido trocado de entrega para retirada perdeu a previsão ("o sistema não mostra… não consigo garantir", três vezes) e a
+    equipe foi oferecida de novo depois do "não, obrigado": a loja de avaliação não tinha o tempo da retirada (a real tem 20 min) —
+    sem ele, a retirada não tem prazo (ERR-1399).
+  - **B10:** "quero só uma coca pra entregar" → "Não, só isso" → "**fechei o pedido** com a Coca… entrega ou retirada?" e, depois,
+    "preciso corrigir: ele ainda está em montagem" com o X-Salada de novo (ERR-1400).
+  - Ficam: B11 (a juíza errou), E6 (o cupom insistido, crônico), C4, C8, C10, E2, F3, F5 e F6 (jeito de escrever).
+- **.f76 (04/12/2026, a 19ª rodada; sem migration):**
+  - **No código:** a frase escrita na MESMA linha da reação fica no texto, no lugar da linha, e o emoji da lista no começo (ou no
+    fim) reage — no envio comum, no `prepararResposta` (a fala a enxerga) e no Mister; o emoji fora da lista não reage, mas a frase
+    fica. A loja de avaliação ganha o tempo da retirada, 20 min, como a real.
+  - **Nas instruções:** depois do "só isso", nunca "fechei o pedido" (o pedido só existe no registro); a entrega já dita abaixo do
+    mínimo não pergunta de novo "entrega ou retirada" — oferece a retirada, sem repetir o item recusado; a equipe recusada não se
+    oferece de novo no mesmo assunto.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
