@@ -221,6 +221,143 @@ try {
     assert.match(pagina, /onClick=\{tentarDeNovo\}>Tentar de novo/);
   });
 
+  // ===== O PAINEL DO SERVIDOR — auditoria do Edge, rodada 1 do prompt único (04/12/2026), frente F =====
+  // `servidor-painel.ts` importa o `soAMaisNova` (`leitura-mais-nova.ts`): os dois vão transpilados para a pasta do teste.
+  await carregar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura-mais-nova.mjs');
+  const P = await (async () => {
+    const js = ts
+      .transpileModule(readFileSync(join(src, 'lib', 'servidor-painel.ts'), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+      })
+      .outputText.replace("from './leitura-mais-nova'", "from './leitura-mais-nova.mjs'");
+    writeFileSync(join(tmp, 'servidor-painel.mjs'), js);
+    return import(pathToFileURL(join(tmp, 'servidor-painel.mjs')).href);
+  })();
+
+  await caso('EDGE-R1-61: com a leitura do estado falhando, "Restaurar agora" fica travado (não li ≠ parada)', () => {
+    assert.deepEqual(P.situacaoDaRestauracao(null, true), { liberada: false, rotulo: 'Restaurar agora' }); // a falha
+    assert.deepEqual(P.situacaoDaRestauracao(null, false), { liberada: false, rotulo: 'Conferindo…' }); // ainda não veio
+    // O que a API antiga devolvia na falha ("parada") só libera com os dois campos lidos; a nova decide em `livre`.
+    assert.equal(P.situacaoDaRestauracao({ solicitado: false, restaurando: false, livre: true }, false).liberada, true);
+    assert.equal(P.situacaoDaRestauracao({ solicitado: false, restaurando: false, livre: false }, false).liberada, false);
+    assert.equal(P.situacaoDaRestauracao({ solicitado: false, restaurando: false }, false).liberada, true); // servidor antigo
+    assert.equal(P.situacaoDaRestauracao({}, false).liberada, false); // campos que não vieram
+    assert.deepEqual(P.situacaoDaRestauracao({ restaurando: true, solicitado: false }, false), { liberada: false, rotulo: 'Restaurando…' });
+    assert.deepEqual(P.situacaoDaRestauracao({ restaurando: false, solicitado: true }, false), { liberada: false, rotulo: 'Na fila…' });
+    assert.deepEqual(P.situacaoDaRestauracao({ restaurando: false, solicitado: false, livre: true }, false, true), { liberada: false, rotulo: 'Iniciando…' });
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /const sit = situacaoDaRestauracao\(status, naoLido, enviando\);/);
+    assert.match(pagina, /onClick=\{\(\) => setConfirmando\(true\)\} disabled=\{!sit\.liberada\}/);
+    assert.match(pagina, /setStatus\(null\);\s*setNaoLido\(true\);/);
+    assert.ok(!pagina.includes('disabled={enviando || emAndamento}'), 'o botão liberado pela leitura que falhou voltou');
+  });
+
+  await caso('EDGE-R1-62: a resposta antiga ("em andamento") que chega depois da nova ("concluído") não volta a tela', async () => {
+    const pintadas = [];
+    const falhas = [];
+    const soltar = [];
+    const leitura = P.leituraDoCartao(
+      () => new Promise((ok, falha) => soltar.push({ ok, falha })),
+      (v) => pintadas.push(v),
+      (e) => falhas.push(e),
+    );
+    // Duas consultas simultâneas: a mais nova (concluído) volta ANTES; a mais antiga (em andamento), DEPOIS.
+    const antiga = leitura();
+    const nova = leitura();
+    soltar[1].ok({ fase: 'ok' });
+    assert.deepEqual(await nova, { tipo: 'lida', valor: { fase: 'ok' } });
+    soltar[0].ok({ fase: 'instalando' });
+    assert.deepEqual(await antiga, { tipo: 'descartada' });
+    assert.deepEqual(pintadas, [{ fase: 'ok' }]); // antes: [ok, instalando] — de concluído para em andamento
+    // Nos erros: o erro de uma antiga que volta depois da nova não pinta "reconectando".
+    const a2 = leitura();
+    const n2 = leitura();
+    soltar[3].ok({ fase: 'ok' });
+    await n2;
+    soltar[2].falha(new Error('caiu'));
+    assert.deepEqual(await a2, { tipo: 'descartada' });
+    assert.deepEqual(falhas, []);
+    // Depois de um comando: a leitura que saiu antes dele não pinta nada.
+    const antesDoComando = leitura();
+    leitura.invalidar();
+    soltar[4].ok({ fase: 'velha' });
+    assert.deepEqual(await antesDoComando, { tipo: 'descartada' });
+    // A falha da mais nova vale (não li).
+    const ultima = leitura();
+    soltar[5].falha(new Error('sem rede'));
+    assert.equal((await ultima).tipo, 'falhou');
+    assert.equal(falhas.length, 1);
+    // O relógio do acompanhamento não começa outra com uma em voo (senão, devagar, todas seriam descartadas).
+    let chamadas = 0;
+    const lenta = P.leituraDoCartao(() => { chamadas++; return new Promise(() => {}); }, () => {}, () => {}, 30);
+    const primeira = lenta({ seLivre: true });
+    assert.deepEqual(await lenta({ seLivre: true }), { tipo: 'descartada' });
+    assert.equal(chamadas, 1);
+    assert.equal((await primeira).tipo, 'falhou'); // e a pendurada vira falha no prazo
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.equal((pagina.match(/leituraDoCartao\(/g) ?? []).length, 2); // restauração e atualização
+    assert.match(pagina, /const r = await carregar\(\{ seLivre: true \}\);\s*if \(r\.tipo === 'descartada'\) return;/);
+    assert.ok((pagina.match(/depoisDoComando\(\);/g) ?? []).length >= 5, 'algum comando da atualização sem descartar a leitura de antes');
+    assert.match(pagina, /ler\.invalidar\(\); \/\/ a leitura que saiu antes do pedido/);
+    assert.ok(!/setStatus\(await api\.edgeRestaurarStatus\(\)\)/.test(pagina), 'a leitura sem a mais nova voltou');
+  });
+
+  await caso('EDGE-R1-63: resumo e filtro pela MESMA leitura do cartão — a ida para erro e a volta', () => {
+    const esperadas = S.leiturasDoResumo(true, true);
+    assert.deepEqual(esperadas, ['saude', 'atualizacao', 'restauracao']);
+    const saude = { ok: true, valor: { instalado: true, online: true, backup: { ok: true, horas: 2 }, discoLivreMb: 50000 } };
+    const atualizacao = { ok: true, valor: { disponivel: false, versaoAtualRecolhida: false, progresso: null } };
+    const restOk = { ok: true, valor: { solicitado: false, restaurando: false, livre: true, erro: null } };
+    const restErro = { ok: true, valor: { solicitado: false, restaurando: false, livre: true, erro: 'could not extend file: No space left on device' } };
+    const atencao = (r) => r.lista.filter((v) => v.atencao).map((v) => v.cartao); // o filtro "Pede atenção" da página
+    // Abriu com as 5 verificações normais.
+    const abriu = S.resumoDasLeituras({ saude, atualizacao, restauracao: restOk }, esperadas);
+    assert.equal(S.textoDoResumo(abriu), '5 de 5 verificações em dia');
+    // O intervalo seguinte do cartão (10 s): a restauração falhou por disco cheio — o topo e o filtro acompanham.
+    const falhou = S.resumoDasLeituras({ saude, atualizacao, restauracao: restErro }, esperadas);
+    assert.equal(S.textoDoResumo(falhou), '4 de 5 verificações em dia · pede atenção: Restauração'); // antes: 5 de 5
+    assert.deepEqual(atencao(falhou), ['restaurar']); // antes: o filtro escondia o cartão
+    // E a volta.
+    assert.equal(S.textoDoResumo(S.resumoDasLeituras({ saude, atualizacao, restauracao: restOk }, esperadas)), '5 de 5 verificações em dia');
+    // A leitura do cartão que falhou entra em "não deu para ler"; faltando uma esperada, ainda "Conferindo".
+    assert.match(S.textoDoResumo(S.resumoDasLeituras({ saude, atualizacao, restauracao: { ok: false } }, esperadas)), /não deu para ler: restauração/);
+    assert.equal(S.resumoDasLeituras({ saude, atualizacao }, esperadas), null);
+    // Quem não é presidente: a restauração não entra (nem lida pelo cartão).
+    assert.deepEqual(S.leiturasDoResumo(true, false), ['saude', 'atualizacao']);
+    assert.deepEqual(S.leiturasDoResumo(false, true), ['saude']);
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /resumoDasLeituras\(leituras, leiturasDoResumo\(NO_EDGE, presidente\)\)/);
+    assert.match(pagina, /<RestaurarServidor aoLer=\{\(l\) => relatar\('restauracao', l\)\} vez=\{vez\} \/>/);
+    assert.match(pagina, /<AtualizacaoServidor aoLer=\{\(l\) => relatar\('atualizacao', l\)\} vez=\{vez\} \/>/);
+    assert.equal((pagina.match(/api\.edgeRestaurarStatus\(\)/g) ?? []).length, 1, 'o topo voltou a ler a restauração por conta própria');
+    assert.equal((pagina.match(/api\.edgeAtualizacaoStatus\(\)/g) ?? []).length, 1, 'o topo voltou a ler a atualização por conta própria');
+    assert.match(pagina, /aoLerRef\.current\?\.\(\{ ok: true, valor: s \}\)/);
+  });
+
+  await caso('EDGE-R1-67: a mensagem do envio diz o tamanho que saiu, os cortados e os que ficaram de fora', () => {
+    assert.equal(
+      P.textoDoEnvioDeLogs({ ok: true, tamanho: 7950, arquivos: ['regem-api.log', 'regem-sync.log'], cortados: ['regem-api.log'], omitidos: [] }),
+      'Log recente enviado para o suporte ✅ — 7.950 caracteres de 2 arquivos. Só o trecho mais recente de: regem-api.log.',
+    );
+    assert.match(P.textoDoEnvioDeLogs({ ok: true, tamanho: 30, arquivos: ['a.log'], cortados: [], omitidos: ['b.log (vazio)'] }), /de 1 arquivo\. Ficaram de fora: b\.log \(vazio\)\./);
+    assert.equal(P.textoDoEnvioDeLogs({ ok: true, tamanho: 10067 }), 'Log recente enviado para o suporte. ✅'); // servidor antigo
+    assert.match(P.textoDoEnvioDeLogs({ ok: false, erro: 'a nuvem respondeu HTTP 401' }), /^Não consegui enviar o log agora \(a nuvem respondeu HTTP 401\)/);
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /setMsg\(textoDoEnvioDeLogs\(r\)\);/);
+  });
+
+  await caso('EDGE-R1-68: a consulta do autenticador que falha é "não li" com "Tentar de novo", não "instale o servidor"', () => {
+    assert.equal(P.estadoDoAutenticador(false, 'Sem conexão com o servidor.', null), 'nao_li'); // antes: "Instale o servidor"
+    assert.equal(P.estadoDoAutenticador(false, '', { instalado: false }), 'sem_servidor');
+    assert.equal(P.estadoDoAutenticador(false, '', { instalado: true }), 'pronto');
+    assert.equal(P.estadoDoAutenticador(true, 'x', null), 'carregando');
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /const estado = estadoDoAutenticador\(carregando, erro, srv\);/);
+    assert.match(pagina, /estado === 'nao_li' \? \([\s\S]{0,400}Não deu para ver o servidor da loja agora\.[\s\S]{0,200}onClick=\{tentarDeNovo\}>Tentar de novo/);
+    assert.match(pagina, /estado === 'sem_servidor' \? \([\s\S]{0,300}Instale o servidor local primeiro/);
+    assert.ok(!pagina.includes('try { setSrv(await api.meuServidor()); } catch { setSrv(null); }'), 'a falha calada voltou');
+  });
+
   await caso('EDGE-R2-16: "Testar agora" no meio de uma medição recebe o resultado dela', async () => {
     let chamadas = 0;
     let soltar;

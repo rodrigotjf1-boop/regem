@@ -197,3 +197,31 @@ export function textoDoResumo(r: ResumoDoServidor | null): string {
   const falta = naoLidas.length ? ` · não deu para ler: ${naoLidas.join(', ')}` : '';
   return `${lista.length - atencao.length} de ${lista.length} verificações em dia${atencao.length ? ` · pede atenção: ${atencao.map((x) => x.nome).join(', ')}` : ''}${falta}`;
 }
+
+// ===== O RESUMO PELA MESMA LEITURA DOS CARTÕES (EDGE-R1-63, auditoria do Edge, rodada 1 do prompt único) =====
+// O topo lia a saúde, a atualização e a restauração UMA vez ao abrir; os cartões seguiam lendo (a restauração a cada 10 s). Com a
+// restauração falhando no intervalo seguinte (disco cheio), o cartão mostrava a falha, o topo continuava "5 de 5" e o filtro
+// "Pede atenção" ESCONDIA o cartão. Agora cada cartão manda a leitura que o pintou e o topo e o filtro saem dela.
+
+/** Uma leitura de um cartão para o resumo: o que veio, ou a falha (não lida). */
+export type LeituraDoCartao = { ok: true; valor: unknown } | { ok: false };
+export type ChaveDaLeitura = 'saude' | 'atualizacao' | 'restauracao';
+export type LeiturasDoServidor = Partial<Record<ChaveDaLeitura, LeituraDoCartao>>;
+
+const NOME_DA_LEITURA: Record<ChaveDaLeitura, string> = { saude: 'saúde do servidor', atualizacao: 'atualização', restauracao: 'restauração' };
+
+/** As leituras que o resumo espera: a saúde sempre; no servidor da loja, a atualização; e a restauração só para o presidente. */
+export function leiturasDoResumo(noEdge: boolean, presidente: boolean): ChaveDaLeitura[] {
+  return ['saude', ...(noEdge ? (['atualizacao'] as const) : []), ...(noEdge && presidente ? (['restauracao'] as const) : [])];
+}
+
+/** O resumo pela leitura ATUAL de cada cartão; null enquanto falta alguma das esperadas ("Conferindo o servidor…"). */
+export function resumoDasLeituras(l: LeiturasDoServidor, esperadas: ChaveDaLeitura[]): ResumoDoServidor | null {
+  if (esperadas.some((k) => !l[k])) return null;
+  const valor = (k: ChaveDaLeitura) => {
+    const x = esperadas.includes(k) ? l[k] : undefined;
+    return x && x.ok ? x.valor : null;
+  };
+  const naoLidas = esperadas.filter((k) => l[k]?.ok === false).map((k) => NOME_DA_LEITURA[k]);
+  return { lista: verificacoesDoServidor(valor('saude'), valor('atualizacao'), valor('restauracao')), naoLidas };
+}
