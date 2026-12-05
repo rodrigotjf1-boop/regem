@@ -210,7 +210,21 @@ describe('textos', () => {
     expect(textoDaEquipeSemDevolucao('devolucao_ultimo_item')).toMatch(/cancele o pedido/);
     expect(textoDaEquipeSemDevolucao('nota')).toMatch(/Fiscal › Notas/);
     for (const m of ['devolucao_pronto', 'loja_sem_versao', 'devolucao_dois_pix', 'devolucao_beneficio', 'devolucao_limite', 'devolucao_sem_pix', 'outro'])
-      expect(textoDaEquipeSemDevolucao(m)).toMatch(/app do banco/);
+      expect(textoDaEquipeSemDevolucao(m)).toMatch(/cancele o pedido — o Pix volta inteiro para a conta que pagou — e faça de novo/);
+  });
+
+  // ERR-1473: o texto mandava "Salve a mudança sem devolver e devolva pelo app do banco" e a tela tinha o botão — mas o SERVIDOR
+  // recusa o pedido pago que mudaria de valor sem a devolução (PAGO_ONLINE, decisão 4A). O texto só oferece o que ele aceita.
+  it('nenhum motivo oferece salvar sem devolver: o servidor recusa essa gravação (ERR-1473)', () => {
+    const pagoNoPix = { total: '39.00', taxaEntrega: '5.00', pago: true, statusPagamento: 'aprovado', pagamentos: [{ rotulo: 'Pix', valor: 39, prepago: true }], trocoPara: null };
+    // A gravação "sem devolver" que o botão fazia: tirar um Número 10 de R$ 18 do pedido #83 sem `devolvidoNoPix`.
+    const semDevolver = valoresDepois(pagoNoPix, { deltaItens: -18, taxaNova: 5 });
+    expect(semDevolver).toEqual({ ok: false, recusa: expect.objectContaining({ code: 'PAGO_ONLINE', message: expect.stringMatching(/cancele e refaça/) }) });
+    for (const m of ['devolucao_ultimo_item', 'devolucao_pronto', 'loja_sem_versao', 'nota', 'devolucao_dois_pix', 'devolucao_beneficio', 'devolucao_limite', 'devolucao_sem_pix', 'devolucao_sem_valor', 'outro']) {
+      const t = textoDaEquipeSemDevolucao(m);
+      expect(t).not.toMatch(/sem devolver|app do banco|salve a mudança/i);
+      expect(t).toMatch(/cancele (o pedido|a nota)/);
+    }
   });
 });
 

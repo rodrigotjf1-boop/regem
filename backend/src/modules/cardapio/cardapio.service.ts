@@ -56,6 +56,7 @@ import { blocoDoConhecimento, itensParaAsInstrucoes } from './conhecimento-do-at
 import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimulacao, testeDaChave } from '../atendimento/teste-do-atendente';
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
 import { opcaoForaDeVenda } from './opcao-fora-de-venda';
+import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -2584,14 +2585,21 @@ export class CardapioService {
     CardapioService.cozinhaLembrada.clear();
   }
 
-  private async temPixOnlineNoCardapio(cfg: any): Promise<boolean> {
-    const formas = await this.db
-      .select({ nome: formaPagamento.nome })
+  /** As formas marcadas "Mostrar no cardápio digital", na ordem do cadastro — a base de `formasDoCardapio` (ERR-1468). */
+  private formasMarcadasNoCardapio(tenantId: string): Promise<FormaMarcadaNoCardapio[]> {
+    return this.db
+      .select({ nome: formaPagamento.nome, tipo: formaPagamento.tipo })
       .from(formaPagamento)
-      .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true)));
-    const lista = formas.length ? formas.map((f) => f.nome) : Array.isArray(cfg.pagamentos) ? cfg.pagamentos : [];
-    // Sem gateway não há Pix online: o agendado volta ao "na entrega" em vez de exigir um Pix que não sai.
-    return lista.includes('pix') && (await this.cobraOnline(cfg.tenantId));
+      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true)))
+      .orderBy(formaPagamento.ordem, formaPagamento.nome);
+  }
+
+  private async temPixOnlineNoCardapio(cfg: any): Promise<boolean> {
+    const formas = await this.formasMarcadasNoCardapio(cfg.tenantId);
+    // A mesma lista do menu (`formasDoCardapio`): a forma cadastrada do tipo Pix conta como o Pix online. Sem gateway não há Pix
+    // online: o agendado volta ao "na entrega" em vez de exigir um Pix que não sai.
+    if (!cardapioTemPix(formas, cfg.pagamentos)) return false;
+    return formasDoCardapio(formas, cfg.pagamentos, await this.cobraOnline(cfg.tenantId)).includes('pix');
   }
 
   /**
@@ -2868,18 +2876,8 @@ export class CardapioService {
       cfg.encomendaAtiva
         ? this.regrasSinalDe(cfg.tenantId, cfg.unidadeId)
         : Promise.resolve([] as any[]),
-      // Formas de pagamento do cardápio = as `forma_pagamento` marcadas p/ cardápio.
-      this.db
-        .select({ nome: formaPagamento.nome })
-        .from(formaPagamento)
-        .where(
-          and(
-            eq(formaPagamento.tenantId, cfg.tenantId),
-            eq(formaPagamento.ativo, true),
-            eq(formaPagamento.cardapio, true),
-          ),
-        )
-        .orderBy(formaPagamento.ordem, formaPagamento.nome),
+      // Formas de pagamento do cardápio = as `forma_pagamento` marcadas p/ cardápio (com o tipo: a do tipo Pix é o Pix online).
+      this.formasMarcadasNoCardapio(cfg.tenantId),
     ]);
 
     // Só as categorias disponíveis agora (janelas dias/horários); vazio = sempre.
@@ -3016,17 +3014,16 @@ export class CardapioService {
     const gruposDoProduto = agrupar(grupos as any[], (g) => g.produtoId);
     const opcoesDoGrupo = agrupar(opcoes as any[], (o) => o.grupoId);
     const variacoesDoProduto = agrupar(variacoes as any[], (v) => v.produtoId);
-    // Fallback: se nenhuma foi marcada ainda, usa o `pagamentos` legado (sem regressão).
-    const pagamentosCardapio = formasCardapio.map((f) => f.nome);
-    const pagamentosCadastrados: string[] = pagamentosCardapio.length ? pagamentosCardapio : ((cfg.pagamentos as string[] | null) ?? []);
-    // Pix só aparece na loja que consegue cobrar: a mesma regra do fechamento do pedido. O CARTÃO ONLINE não aparece em loja
+    // As formas marcadas para o cardápio (sem nenhuma marcada, o `pagamentos` legado), pela regra única `formasDoCardapio`: a
+    // forma cadastrada do tipo Pix é o Pix ONLINE na loja que consegue cobrar (ERR-1468 — ia com o nome e virava "pagar na
+    // entrega"); sem gateway o Pix online não aparece, a mesma regra do fechamento do pedido. O CARTÃO ONLINE não aparece em loja
     // nenhuma (CAR-B-06 da revisão de 25/11/2026): não há cobrança de cartão implementada — os três provedores só geram Pix, e o
     // cliente que escolhia "Cartão online" caía num QR de Pix. Volta quando houver o fluxo de cartão de verdade.
-    const pagamentosDaLoja = (
-      pagamentosCadastrados.includes('pix') && !(await this.cobraOnline(cfg.tenantId))
-        ? pagamentosCadastrados.filter((f) => f !== 'pix')
-        : pagamentosCadastrados
-    ).filter((f) => f !== 'cartao');
+    const pagamentosDaLoja = formasDoCardapio(
+      formasCardapio,
+      cfg.pagamentos,
+      cardapioTemPix(formasCardapio, cfg.pagamentos) ? await this.cobraOnline(cfg.tenantId) : false,
+    );
     const alergs = await alergenosDoMenu;
     const comAlergenos = [...alergs.values()].some((a) => a.situacao === 'informado');
 
@@ -5995,7 +5992,17 @@ export class CardapioService {
     const orcamento = cfg.ramo === 'industria';
     // Sem forma escolhida = "pagar na entrega, a combinar" (NÃO 'entrega', que é o
     // tipo de entrega e vazava no campo de pagamento).
-    const forma = orcamento ? 'faturamento' : dto.formaPagamento ?? 'a_combinar';
+    const formaEscolhida = orcamento ? 'faturamento' : dto.formaPagamento ?? 'a_combinar';
+    // A página aberta antes da correção do ERR-1468 manda o NOME da forma cadastrada do tipo Pix ("Pix"): na loja que cobra
+    // online ele é o Pix online — a mesma regra do menu (`formasDoCardapio`); sem gateway, segue como forma de pagar na entrega.
+    const forma =
+      !orcamento &&
+      formaEscolhida !== 'pix' &&
+      /pix/i.test(String(formaEscolhida)) &&
+      ehNomeDoPixMarcado(formaEscolhida, await this.formasMarcadasNoCardapio(cfg.tenantId)) &&
+      (await this.cobraOnline(cfg.tenantId))
+        ? 'pix'
+        : formaEscolhida;
     // Encomenda com sinal (mig 188): força pagamento online do sinal (aguardando).
     const exigeSinal = !!(sinalRule && sinalRule.exigeSinal && (Number(sinalRule.sinalPct) || 0) > 0);
     // G5 (mig 455): o pedido agendado vai pelo Pix na hora quando a loja tem o Pix online no cardápio — a cozinha produz
