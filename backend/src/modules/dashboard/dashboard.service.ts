@@ -67,11 +67,13 @@ export class DashboardService {
          and not u.orfao and mv.saldo < ${sqlMinimoDaLoja}`);
 
     // Comercial: vendas do dia (comandas fechadas, no fuso SP) + delivery ativo.
+    // O dia é o intervalo entre as duas meias-noites da operação sobre a PRÓPRIA coluna (V48), como a produção abaixo:
+    // a data convertida na coluna não desce índice nenhum pelo fechamento (lateral da auditoria de Desempenho, rodada 2).
     const vend = await this.row(sql`
       select count(*)::int as vendas
       from comanda
       where tenant_id = ${tenantId} and status = 'fechada' ${uni}
-        and (fechada_em at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+        and ${noPeriodoDeDias(sql`fechada_em`, data, data)}`);
 
     const deliv = await this.row(sql`
       select count(*)::int as pendentes from pedido_externo
@@ -128,7 +130,7 @@ export class DashboardService {
                coalesce(sum(${gorjetaComanda('c')}), 0) as gorjeta
         from comanda c
         where c.tenant_id = ${tenantId} and c.status = 'fechada' ${uni}
-          and (c.fechada_em at time zone 'America/Sao_Paulo')::date = ${data}::date
+          and ${noPeriodoDeDias(sql`c.fechada_em`, data, data)}
           and not ${comandaEhDeCanal('c')}`);
       const canal = await this.row(sql`
         select count(*)::int as pedidos,
@@ -136,7 +138,7 @@ export class DashboardService {
                coalesce(sum(${gorjetaPedido('pe')}), 0) as gorjeta
         from pedido_externo pe
         where pe.tenant_id = ${tenantId} and ${pedidoVale('pe')} ${uni}
-          and (pe.criado_em at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+          and ${noPeriodoDeDias(sql`pe.criado_em`, data, data)}`);
       const n = (v: any) => Number(v) || 0;
       const faturado = n(balcao.faturado) + n(canal.faturado);
       const transacoes = n(balcao.vendas) + n(canal.pedidos);
