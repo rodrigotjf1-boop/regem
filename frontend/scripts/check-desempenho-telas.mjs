@@ -2,6 +2,8 @@
 //  · DES-R1-31 — as leituras de apresentação do WhatsApp (conversas e mensagens), do Painel de produção, das Encomendas e da
 //    Frota param com a aba oculta (`lib/leitura-com-aba-visivel.ts`). Roda os EFEITOS de verdade das telas, tirados do fonte
 //    pela árvore do TypeScript, com relógio e aba falsos.
+//  · DES-R1-32 — o resumo do KDS (`somarItens`, `lib/kds-fila.ts`) sem as ordenações que a tela descarta: conta as
+//    ordenações e as comparações (`Array.prototype.sort` instrumentado) e compara o resumo inteiro com a forma antiga.
 // Cada parte tem (a) a CONTAGEM que o código antigo faz a mais — e que reprova com o arquivo antigo no lugar — e (b) a
 // EQUIVALÊNCIA (a mesma entrada, a mesma saída). Nenhum teste mede tempo. Transpila com o TypeScript do projeto e roda asserts
 // do Node. Uso: npm run check:desempenho-telas
@@ -15,11 +17,15 @@ import ts from 'typescript';
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const tmp = mkdtempSync(join(tmpdir(), 'check-desempenho-telas-'));
 const OPCOES = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } };
-for (const nome of ['leitura-com-aba-visivel']) {
-  const js = ts.transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), OPCOES).outputText;
+for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'kds-fila']) {
+  const js = ts
+    .transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), OPCOES)
+    .outputText.replace("'./senha'", "'./senha.mjs'")
+    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 const lv = await import(pathToFileURL(join(tmp, 'leitura-com-aba-visivel.mjs')).href);
+const kf = await import(pathToFileURL(join(tmp, 'kds-fila.mjs')).href);
 // O fim de linha vira LF: no Windows (autocrlf) a cópia de trabalho vem com CRLF; no CI, com LF.
 const lerFonte = (arquivo) => readFileSync(join(src, ...arquivo.split('/')), 'utf8').replace(/\r\n/g, '\n');
 
@@ -243,6 +249,192 @@ try {
     for (const arq of new Set(LEITORES.map((l) => l.arquivo))) {
       assert.match(lerFonte(arq), /import \{ lerComAbaVisivel \} from '@\/lib\/leitura-com-aba-visivel';/, arq);
     }
+  });
+
+  // ═══ DES-R1-32 — o resumo do KDS sem ordenar o que a tela descarta ══════════════════════════════════════════════════════
+
+  const AGORA = Date.UTC(2026, 11, 5, 22, 0, 0); // relógio fixo: 05/12/2026, 19:00 em Brasília
+  const minAtras = (min) => new Date(AGORA - min * 60000).toISOString();
+  const daquiA = (min) => new Date(AGORA + min * 60000).toISOString();
+
+  // A forma ANTIGA do resumo (cópia literal de `somarItens` antes do DES-R1-32): a soma da visão por item (`agruparPorItem`,
+  // que ordena as linhas de cada grupo e os grupos) e, depois, a ordem do resumo.
+  const somarItensAntigo = (pedidos, agoraMs = 0) =>
+    kf
+      .agruparPorItem(pedidos, agoraMs)
+      .filter((g) => g.quantidade > 0)
+      .map((g) => ({
+        descricao: g.descricao,
+        quantidade: g.quantidade,
+        pedidos: new Set(g.linhas.filter((l) => !kf.itemTirado(l.item)).map((l) => l.pedido.id)).size,
+      }))
+      .sort((a, b) => b.quantidade - a.quantidade || a.descricao.localeCompare(b.descricao, 'pt-BR'));
+
+  /** Conta as ordenações (`Array.prototype.sort`) e as comparações que `fn` faz. */
+  function contarOrdenacoes(fn) {
+    const original = Array.prototype.sort;
+    const conta = { ordenacoes: 0, comparacoes: 0, resultado: null };
+    Array.prototype.sort = function (cmp) {
+      conta.ordenacoes++;
+      return original.call(this, cmp && ((a, b) => (conta.comparacoes++, cmp(a, b))));
+    };
+    try {
+      conta.resultado = fn();
+    } finally {
+      Array.prototype.sort = original;
+    }
+    return conta;
+  }
+
+  /** O cenário do auditor: 100 pedidos ativos, 5 itens por pedido, 25 descrições (cada uma em 20 pedidos). */
+  const cenarioDoKds = () =>
+    Array.from({ length: 100 }, (_, i) => ({
+      id: `p${i}`,
+      status: i % 2 ? 'preparo' : 'recebido',
+      criadoEm: minAtras((i * 7) % 45),
+      itens: Array.from({ length: 5 }, (_, j) => ({
+        descricao: `Item ${String((i * 3 + j * 7) % 25).padStart(2, '0')}`,
+        quantidade: 1 + ((i + j) % 3),
+        comandaItemId: `ci-${i}-${j}`,
+      })),
+    }));
+
+  await caso('DES-R1-32: o resumo do KDS (100 pedidos, 5 itens, 25 descrições) — 27 → 1 ordenação por cálculo', () => {
+    const pedidos = cenarioDoKds();
+    const agora = contarOrdenacoes(() => kf.somarItens(pedidos, AGORA));
+    const antes = contarOrdenacoes(() => somarItensAntigo(pedidos, AGORA));
+    console.log(`     ordenações ${antes.ordenacoes} → ${agora.ordenacoes}; comparações ${antes.comparacoes} → ${agora.comparacoes}`);
+    assert.equal(antes.ordenacoes, 27, 'a forma antiga: as linhas de cada um dos 25 grupos, os grupos e o resumo');
+    assert.equal(agora.ordenacoes, 1, `${agora.ordenacoes} ordenações por cálculo do resumo (esperado 1: só as linhas que ele mostra)`);
+    assert.ok(agora.comparacoes <= 25 * 5, `${agora.comparacoes} comparações para ordenar 25 linhas`);
+    assert.ok(agora.comparacoes < antes.comparacoes);
+    assert.equal(agora.resultado.length, 25);
+    assert.deepEqual(agora.resultado, antes.resultado, 'as 25 linhas iguais');
+  });
+
+  const ped = (id, status, min, itens, extra = {}) => ({ id, status, criadoEm: minAtras(min), itens, ...extra });
+  const item = (quantidade, descricao, extra = {}) => ({ quantidade, descricao, ...extra });
+  const nfc = 'Açaí'.normalize('NFC');
+  const nfd = 'Açaí'.normalize('NFD');
+
+  await caso('DES-R1-32: equivalência — cópias, cancelados e prontos, tirados, encomendas antes e depois do horário', () => {
+    const casos = {
+      // a mesma linha da venda em dois cartões (o despacho) conta uma vez; o "Tirar" vence entre as cópias
+      copias: [
+        ped('a', 'preparo', 9, [item(1, 'X-Burger', { comandaItemId: 'l1' }), item(1, 'X-Burger', { comandaItemId: 'l1' }), item(2, 'Batata', { comandaItemId: 'l2' })]),
+        ped('b', 'recebido', 4, [item(1, 'Suco', { comandaItemId: 'l3' }), item(1, 'Suco', { comandaItemId: 'l3', status: 'removido' })]),
+      ],
+      // cancelado, pronto e entregue não entram no que falta produzir
+      cancelados: [
+        ped('a', 'cancelado', 20, [item(5, 'X-Burger')]),
+        ped('b', 'pronto', 15, [item(3, 'X-Burger')]),
+        ped('c', 'entregue', 30, [item(9, 'Batata')]),
+        ped('d', 'preparo', 2, [item(1, 'X-Burger')]),
+      ],
+      // o tirado não soma nem conta o pedido; o grupo só com tirado sai; o novo soma
+      tirados: [
+        ped('a', 'preparo', 3, [item(1, 'Coca-Cola lata'), item(1, 'Coca-Cola lata', { status: 'removido' }), item(1, 'Batata', { status: 'novo' }), item(1, 'Batata')]),
+        ped('b', 'preparo', 2, [item(1, 'Suco', { status: 'removido' }), item(2, 'Coca-Cola lata', { status: 'removido' })]),
+      ],
+      // a encomenda que ainda aguarda a hora de começar fica de fora (com a hora); depois do começo, entra
+      encomendas: [
+        ped('antes', 'recebido', 95, [item(20, 'Mini X-Burger')], { encomendaPara: daquiA(73) }),
+        ped('depois', 'recebido', 95, [item(4, 'Mini X-Burger'), item(1, 'Brigadeiro')], { encomendaPara: daquiA(10) }),
+        ped('agendado', 'preparo', 40, [item(2, 'Brigadeiro')], { encomendaPara: daquiA(50), encomendaComeca: minAtras(5) }),
+        ped('aguarda', 'preparo', 40, [item(7, 'Brigadeiro')], { encomendaPara: daquiA(50), encomendaComeca: daquiA(5) }),
+      ],
+      // empate na quantidade: a ordem do português ("Abacaxi" antes de "Água"); sem nome e com espaços nas pontas
+      nomes: [
+        ped('a', 'preparo', 8, [item(2, 'Água'), item(2, 'Abacaxi'), item(1, '  Batata  '), item(1, null), item('2', 'Batata'), item('x', 'Pudim')]),
+        ped(undefined, 'recebido', 1, [item(1, 'Batata'), item(1, '')]),
+        ped(undefined, 'recebido', 1, [item(1, 'Pudim')]),
+      ],
+      // data inválida no pedido (sem nomes que se ordenam juntos)
+      dataInvalida: [ped('a', 'preparo', 5, [item(2, 'Suco')]), { id: 'b', status: 'recebido', criadoEm: 'sem data', itens: [item(1, 'Suco'), item(3, 'Batata')] }],
+    };
+    for (const [nome, pedidos] of Object.entries(casos)) {
+      for (const agoraMs of [AGORA, 0]) assert.deepEqual(kf.somarItens(pedidos, agoraMs), somarItensAntigo(pedidos, agoraMs), `${nome} (agora ${agoraMs ? 'fixo' : '0'})`);
+    }
+    // conferências do que o caso prova (não só "igual ao antigo")
+    assert.deepEqual(kf.somarItens(casos.copias, AGORA), [
+      { descricao: 'Batata', quantidade: 2, pedidos: 1 },
+      { descricao: 'X-Burger', quantidade: 1, pedidos: 1 },
+    ]);
+    assert.deepEqual(kf.somarItens(casos.cancelados, AGORA), [{ descricao: 'X-Burger', quantidade: 1, pedidos: 1 }]);
+    assert.deepEqual(kf.somarItens(casos.tirados, AGORA), [
+      { descricao: 'Batata', quantidade: 2, pedidos: 1 },
+      { descricao: 'Coca-Cola lata', quantidade: 1, pedidos: 1 },
+    ]);
+    assert.deepEqual(kf.somarItens(casos.encomendas, AGORA), [
+      { descricao: 'Mini X-Burger', quantidade: 4, pedidos: 1 },
+      { descricao: 'Brigadeiro', quantidade: 3, pedidos: 2 },
+    ]);
+    assert.equal(kf.somarItens(casos.encomendas).find((i) => i.descricao === 'Mini X-Burger').quantidade, 24, 'sem a hora, conta tudo');
+    // "  Batata  " junta com "Batata"; sem nome vira "Item sem nome"; os dois pedidos sem id contam como um (o Set de antes);
+    // a quantidade "x" não soma, mas o pedido dela conta no Pudim (não é tirado) — como antes
+    assert.deepEqual(
+      kf.somarItens(casos.nomes, AGORA).map((i) => `${i.quantidade} ${i.descricao} (${i.pedidos})`),
+      ['4 Batata (2)', '2 Abacaxi (1)', '2 Água (1)', '2 Item sem nome (2)', '1 Pudim (2)'],
+    );
+  });
+
+  await caso('DES-R1-32: empate na quantidade e no nome ("Açaí" escrito de dois jeitos) — o do pedido mais antigo primeiro, como antes', () => {
+    assert.notEqual(nfc, nfd);
+    assert.equal(nfc.localeCompare(nfd, 'pt-BR'), 0, 'o português ordena os dois juntos');
+    // o mais novo chega primeiro na lista; a visão por item punha o mais antigo na frente, e o resumo herdava essa ordem
+    const pedidos = [ped('novo', 'recebido', 1, [item(2, nfc)]), ped('velho', 'preparo', 20, [item(2, nfd)])];
+    const agora = kf.somarItens(pedidos, AGORA);
+    assert.deepEqual(agora, somarItensAntigo(pedidos, AGORA));
+    assert.deepEqual(agora.map((i) => i.descricao), [nfd, nfc]);
+  });
+
+  /** Gerador determinístico (mulberry32): a mesma semente, as mesmas filas em qualquer máquina. */
+  function sorteio(semente) {
+    let s = semente >>> 0;
+    return () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const um = (r, lista) => lista[Math.floor(r() * lista.length)];
+  const NOMES_KDS = ['X-Burger', 'Batata', ' Batata ', 'Coca-Cola lata', nfc, nfd, 'Água', 'agua', 'Abacaxi', '', null, undefined, 'Coca­Cola', 'CocaCola', 'Suco'];
+  function filaSorteada(r) {
+    return Array.from({ length: Math.floor(r() * 12) }, () => {
+      const p = {
+        id: r() < 0.1 ? undefined : `p${Math.floor(r() * 8)}`, // id repetido e sem id também
+        status: um(r, ['recebido', 'preparo', 'pronto', 'cancelado', 'entregue', 'recebido', 'preparo']),
+        criadoEm: minAtras(Math.floor(r() * 90)),
+        itens: Array.from({ length: Math.floor(r() * 6) }, () => ({
+          descricao: um(r, NOMES_KDS),
+          quantidade: um(r, [1, 2, 3, '2', 0, 'x', 1.5]),
+          status: um(r, [undefined, undefined, undefined, 'novo', 'removido']),
+          comandaItemId: r() < 0.5 ? `ci${Math.floor(r() * 6)}` : undefined,
+          complementosTexto: r() < 0.2 ? 'sem cebola' : undefined,
+        })),
+      };
+      if (r() < 0.25) {
+        p.encomendaPara = daquiA(Math.floor(r() * 120) - 30);
+        if (r() < 0.5) p.encomendaComeca = daquiA(Math.floor(r() * 120) - 60);
+      }
+      return p;
+    });
+  }
+
+  await caso('DES-R1-32: equivalência em 3.000 filas sorteadas (semente fixa) — o resumo inteiro igual ao da forma antiga', () => {
+    const r = sorteio(20261205);
+    let linhas = 0;
+    for (let i = 0; i < 3000; i++) {
+      const fila = filaSorteada(r);
+      for (const agoraMs of [AGORA, 0]) {
+        const agora = kf.somarItens(fila, agoraMs);
+        assert.deepEqual(agora, somarItensAntigo(fila, agoraMs), `fila ${i} (agora ${agoraMs ? 'fixo' : '0'})`);
+        linhas += agora.length;
+      }
+    }
+    assert.ok(linhas > 10_000, `as filas sorteadas têm resumo (${linhas} linhas)`);
   });
 
   if (falhas.length) {
