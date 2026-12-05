@@ -422,3 +422,161 @@ descrever('EDGE-R1-71: o envio não libera a tabela quando não consegue ler a f
     }
   });
 });
+
+// ── EDGE-R1-51 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// O cenário do auditor: dois clientes do Postgres, a 1ª transação aberta antes e confirmada depois da 2ª. O `created_at` do
+// pagamento é o `now()` = início da transação: o da 1ª fica ANTES do cursor que a 2ª já fez andar.
+descrever('EDGE-R1-51: o pagamento que confirma depois de um mais novo já ter subido chega pela conferência contínua', () => {
+  let empresa = '';
+  let comanda = '';
+  const meus = new Set<string>();
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R1-51') returning id`))[0].id;
+    comanda = (await q(`insert into comanda (tenant_id, status, total) values ($1, 'aberta', 100) returning id`, [empresa]))[0].id;
+  });
+
+  afterAll(async () => {
+    if (empresa) {
+      await q(`delete from comanda_pagamento where tenant_id = $1`, [empresa]).catch(() => undefined);
+      await q(`delete from comanda where tenant_id = $1`, [empresa]).catch(() => undefined);
+    }
+  });
+
+  beforeEach(async () => {
+    await estadoLimpo();
+    meus.clear();
+  });
+
+  type Aberta = { c: Client; id: string; ts: string; fechada: boolean };
+  // Uma transação ABERTA com um pagamento. O gatilho do marcador do sync (mig 264) sorteia 1 de 4 "baldes" por empresa e
+  // tabela: no balde de outra transação aberta, a inserção espera por ela (o teste travaria) — com prazo de trava curto, a
+  // transação recomeça (outro sorteio, outro `now()`, ainda depois da anterior).
+  async function abertaComPagamento(forma: string): Promise<Aberta> {
+    const c = new Client({ connectionString: URL_LOJA });
+    await c.connect();
+    await c.query(`set lock_timeout = '1s'`);
+    for (let tent = 1; ; tent++) {
+      await c.query('begin');
+      try {
+        const r = (await c.query(
+          `insert into comanda_pagamento (tenant_id, comanda_id, forma, valor) values ($1, $2, $3, 10)
+           returning id, created_at::text as ts`,
+          [empresa, comanda, forma],
+        )).rows[0];
+        meus.add(r.id);
+        return { c, id: r.id, ts: r.ts, fechada: false };
+      } catch (e: any) {
+        await c.query('rollback').catch(() => undefined);
+        if (e?.code !== '55P03' || tent >= 20) {
+          await c.end().catch(() => undefined);
+          throw e;
+        }
+      }
+    }
+  }
+  const confirmar = async (t: Aberta) => {
+    await t.c.query('commit');
+    t.fechada = true;
+    await t.c.end();
+  };
+  const desistir = async (t: Aberta) => {
+    if (t.fechada) return;
+    t.fechada = true;
+    await t.c.query('rollback').catch(() => undefined);
+    await t.c.end().catch(() => undefined);
+  };
+  const cursorAntesDe = (ts: string) =>
+    gravarEstado('push_comanda_pagamento', `${new Date(new Date(ts).getTime() - 1000).toISOString()}|${ZERO}`);
+
+  it('o cenário do auditor: A aberta antes, B confirmada e enviada; A confirma — a conferência leva A, uma vez, sem mexer no cursor', async () => {
+    const nuvem = await nuvemFalsa({ meus });
+    const abertas: Aberta[] = [];
+    try {
+      const a = await abertaComPagamento('dinheiro');
+      abertas.push(a);
+      await espera(70);
+      const b = await abertaComPagamento('pix');
+      abertas.push(b);
+      expect(a.ts < b.ts).toBe(true);
+      await confirmar(b);
+      await cursorAntesDe(a.ts);
+      // Ciclo 1: B sobe pelo cursor; A ainda não confirmou (invisível).
+      const c1 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(c1.saida).toMatch(/sync ok/);
+      expect(nuvem.recebidos.has(b.id)).toBe(true);
+      expect(nuvem.recebidos.has(a.id)).toBe(false);
+      const cursorDepoisDeB = await estado('push_comanda_pagamento');
+      expect(cursorDepoisDeB?.endsWith(`|${b.id}`)).toBe(true);
+      // A confirma — com a data ANTES do cursor, que já passou dela.
+      await confirmar(a);
+      // Ciclo 2: o envio pelo cursor não a vê; a conferência pelo id a leva (antes: nunca subia).
+      const c2 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(c2.saida).toMatch(/sync ok/);
+      expect(nuvem.recebidos.has(a.id)).toBe(true);
+      expect(c2.saida).toMatch(/comanda_pagamento: 1 linha\(s\) que o cursor do envio já tinha passado NÃO estavam na nuvem/);
+      expect(nuvem.conferidas).toContain('comanda_pagamento');
+      // A conferência não anda o cursor do envio.
+      expect(await estado('push_comanda_pagamento')).toBe(cursorDepoisDeB);
+      // Ciclo 3: nada falta; nada sobe de novo.
+      const enviosAntes = nuvem.envios.length;
+      const c3 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(c3.saida).toMatch(/sync ok/);
+      expect(nuvem.envios.slice(enviosAntes).some((l) => comOId(l, 'comanda_pagamento', a.id) || comOId(l, 'comanda_pagamento', b.id))).toBe(false);
+      expect(vezesEnviado(nuvem.envios, 'comanda_pagamento', a.id)).toBe(1);
+      expect(vezesEnviado(nuvem.envios, 'comanda_pagamento', b.id)).toBe(1);
+      expect(await estado('push_comanda_pagamento')).toBe(cursorDepoisDeB);
+    } finally {
+      for (const t of abertas) await desistir(t);
+      nuvem.srv.close();
+    }
+  });
+
+  it('três transações confirmadas na ordem inversa (C, B, A), com ciclos entre elas: as três chegam, cada uma uma vez', async () => {
+    const nuvem = await nuvemFalsa({ meus });
+    const abertas: Aberta[] = [];
+    try {
+      abertas.push(await abertaComPagamento('dinheiro'));
+      await espera(40);
+      abertas.push(await abertaComPagamento('pix'));
+      await espera(40);
+      abertas.push(await abertaComPagamento('credito'));
+      const [a, b, c] = abertas;
+      expect(a.ts < b.ts && b.ts < c.ts).toBe(true);
+      await cursorAntesDe(a.ts);
+      for (const t of [c, b, a]) {
+        await confirmar(t);
+        const r = await rodarDaemon('--um-ciclo', nuvem.url);
+        expect(r.saida).toMatch(/sync ok/);
+        expect(nuvem.recebidos.has(t.id)).toBe(true); // antes: só a C (a 1ª a confirmar) chegava
+      }
+      const fim = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(fim.saida).toMatch(/sync ok/);
+      for (const t of abertas) expect(vezesEnviado(nuvem.envios, 'comanda_pagamento', t.id)).toBe(1);
+      expect((await estado('push_comanda_pagamento'))?.endsWith(`|${c.id}`)).toBe(true);
+    } finally {
+      for (const t of abertas) await desistir(t);
+      nuvem.srv.close();
+    }
+  });
+
+  it('a nuvem sem a rota da conferência (404): o ciclo segue "sync ok" e o envio normal continua', async () => {
+    const nuvem = await nuvemFalsa({ meus, semConferencia: true });
+    const abertas: Aberta[] = [];
+    try {
+      const a = await abertaComPagamento('dinheiro');
+      abertas.push(a);
+      await confirmar(a);
+      await cursorAntesDe(a.ts);
+      const r = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(r.saida).toMatch(/sync ok/);
+      expect(r.codigo).toBe(0);
+      expect(nuvem.recebidos.has(a.id)).toBe(true);
+      expect(r.saida).toMatch(/conferência do envio fica para o próximo ciclo/);
+    } finally {
+      for (const t of abertas) await desistir(t);
+      nuvem.srv.close();
+    }
+  });
+});
