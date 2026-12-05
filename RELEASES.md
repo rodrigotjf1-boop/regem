@@ -12,6 +12,11 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **O Pix das formas cadastradas é o Pix online no cardápio (05/12; sem migration; ERR-1468).** **Vai no `.zip`** (a API do
+  servidor da loja com a mesma regra — o cardápio do cliente e o atendente leem a nuvem, então na nuvem vale com o merge);
+  **não pede `.exe`**. A forma de Financeiro › Formas de pagamento do tipo Pix, marcada "Mostrar no cardápio digital", vira o
+  Pix online (o QR na hora) na loja que cobra online; antes ia com o nome e o pedido nascia "na entrega".
+
 - **Tirar item de pedido pago no Pix e devolver só o valor dele (05/12; mig 557, só nuvem; instruções do atendente .f85).**
   **PEDE `.zip` E `.exe`.** **No `.zip`**: a API do servidor da loja (o `alterar` do `delivery.service` que aceita
   `devolverNoPix`, confere ao centavo e grava `devolucaoPix` na alteração; a pedida da nuvem com a devolução só vai ao servidor
