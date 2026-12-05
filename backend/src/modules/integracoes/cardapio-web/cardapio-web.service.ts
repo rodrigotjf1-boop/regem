@@ -18,6 +18,8 @@ import { agendamentoCardapioWeb, mapStatusExterno, SOLICITACAO_DE_CANCELAMENTO_C
 import { fetchExterno } from '../../../common/fetch-externo';
 import { custoDaImportacao } from '../../../common/custo-importado';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
+import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { codigoDoItemCW, gruposDoItemCW, planoDosComplementosCW, type GrupoLocalCW, type TrocaDeCodigoCW } from './catalogo-cw';
 import type { AcaoCardapioWeb } from './acoes-do-status';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -58,6 +60,36 @@ export function situacaoMaisNova(lista: any, detalhe: any): unknown {
   const quandoDetalhe = Date.parse(String(detalhe?.updated_at ?? ''));
   if (Number.isFinite(quandoLista) && Number.isFinite(quandoDetalhe) && quandoLista > quandoDetalhe) return daLista;
   return doDetalhe;
+}
+
+/**
+ * A REVISÃO do Cardápio Web que acompanha a situação escolhida por `situacaoMaisNova` (INT-R4-03): o `updated_at` do lado que
+ * venceu, em ms. `null` = o lado escolhido não trouxe a data (o caso abre e fecha como antes, sem comparar).
+ */
+export function revisaoDaSituacao(lista: any, detalhe: any): number | null {
+  const daLista = lista?.status ?? lista?.order_status;
+  const doDetalhe = detalhe?.status ?? detalhe?.order_status;
+  const quandoLista = Date.parse(String(lista?.updated_at ?? ''));
+  const quandoDetalhe = Date.parse(String(detalhe?.updated_at ?? ''));
+  const venceuALista =
+    !temValor(doDetalhe) ||
+    (temValor(daLista) && Number.isFinite(quandoLista) && Number.isFinite(quandoDetalhe) && quandoLista > quandoDetalhe);
+  const ms = venceuALista ? quandoLista : quandoDetalhe;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** A revisão guardada de cada pedido vale 12 h (os avisos fora de ordem chegam em minutos): a mais velha sai na gravação. */
+const VALIDADE_DA_REVISAO_MS = 12 * 3_600_000;
+
+/**
+ * O servidor da loja ainda vai aceitar o pedido: o reflexo da situação foi ADIADO (`refletirStatusExterno` → 'adiado', V53).
+ * Não é "aplicado" (INT-R4-02): quem chama guarda a pendência do pedido (retomada pelo id a cada ciclo, inclusive com a lista
+ * vazia) antes de responder ao canal ou andar o cursor.
+ */
+export class ReflexoAdiadoNoCardapioWeb extends Error {
+  constructor(readonly pedidoId: string) {
+    super(`o servidor da loja ainda vai aceitar o pedido ${pedidoId.slice(0, 24)} — a situação do Cardápio Web fica pendente`);
+  }
 }
 
 /** O pedido da lista que não foi tratado (o detalhe não veio, a gravação falhou) — vira pendência se o cursor passar dele. */
@@ -155,6 +187,13 @@ export class CardapioWebService {
   // As linhas de log com teto (por integração): o aviso aceito SEM o token (1 por hora) e o teto das pendências (1 por ciclo).
   private readonly avisoSemToken = new Map<string, number>();
   private readonly avisoDoTeto = new Map<string, number>();
+  /**
+   * O PRAZO DO AVISO (INT-R4-08): o Cardápio Web só dá o aviso por entregue com HTTP 200 em até 5 s (docs.cardapioweb.com ›
+   * Webhooks › Visão geral, "Retornando HTTP 200"). O aviso tenta tratar o pedido até este prazo; passou dele (o detalhe
+   * demorou), o pedido vira pendência durável e a resposta sai — o tratamento segue em segundo plano. A folga até os 5 s cobre a
+   * rede e a gravação da pendência.
+   */
+  prazoDoAvisoMs = 3_000;
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     // forwardRef dos dois lados: DeliveryService também injeta este serviço
@@ -163,6 +202,8 @@ export class CardapioWebService {
     private readonly delivery: DeliveryService,
     // O aviso à central quando abre/fecha a solicitação de cancelamento (INT-R2-01). Opcional: os testes montam sem ele.
     @Optional() private readonly events?: EventEmitter2,
+    // A troca do código posicional na reimportação fica na trilha (V57: "de → para → id"). Opcional: os testes montam sem ela.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   private get env(): Ambiente {
@@ -432,7 +473,7 @@ export class CardapioWebService {
   // integração) e informa o "código da loja"; guardamos e passamos a puxar.
   async salvarChave(
     tenantId: string,
-    unidadeId: string | null,
+    unidade: { escolhida: string | null; atual: string | null },
     apiKey: string,
     codigoLoja: string | null,
     ambiente?: string,
@@ -440,6 +481,17 @@ export class CardapioWebService {
     // A chave gerada no painel da loja é do ambiente daquela conta (a loja real
     // fica em produção). Default: CARDAPIOWEB_ENV.
     const existente = await this.doTenant(tenantId);
+    // A LOJA que recebe os pedidos (INT-R1-64, auditoria de Integrações R2): na edição, só a escolha EXPRESSA muda (a
+    // ausente mantém a ligada — V16; antes a loja do topo da sessão entrava no lugar e os pedidos passavam a cair em outra
+    // loja); ligação nova: a escolhida ou a do topo. A escolhida é conferida na empresa antes de gravar (V130).
+    if (unidade.escolhida) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(unidade.escolhida))
+        throw new BadRequestException('Esta loja não é desta empresa.');
+      const r: any = await this.db.execute(sql`
+        select 1 from unidade where id = ${unidade.escolhida}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+      if (!(r?.rows ?? r)?.length) throw new BadRequestException('Esta loja não é desta empresa.');
+    }
+    const unidadeId = existente ? unidade.escolhida : unidade.escolhida ?? unidade.atual;
     // Sem `ambiente` no pedido: MANTÉM o da integração existente. Antes caía no padrão do servidor
     // (CARDAPIOWEB_ENV — sandbox quando ausente) e SUBSTITUÍA a config: reproduzido (set/2026) que
     // salvar de novo o formulário levava a loja de produção para sandbox e apagava o resto da config.
@@ -542,15 +594,19 @@ export class CardapioWebService {
     // O AGENDADO leva o início da janela (INT-R2-03): antes a consulta e o aviso gravavam `agendamento` nulo e o pedido ia
     // para a cozinha na hora — a janela ficava só no bruto.
     const agendado = agendamentoCardapioWeb(raw);
+    // O pedido que JÁ CHEGA CANCELADO (o irmão do INT-R4-15 no Cardápio Web; V20/ERR-746): entra SEM o aceite automático — a
+    // venda e a cozinha nunca abrem — e o cancelamento abaixo o encerra. Antes abria a comanda e mandava à cozinha primeiro.
+    const jaCancelado = mapStatusExterno(situacaoMaisNova(o, raw)) === 'cancelado';
     await this.delivery.ingest(tenantId, unidadeId, CANAL, raw, {
       taxaEntrega: Number(raw?.delivery_fee) || 0,
       trocoPara: raw?.payments?.[0]?.change_for ?? undefined,
       ...(agendado ? { agendamento: agendado } : {}),
+      ...(jaCancelado ? { naoAutoAceitar: true } : {}),
     });
     // O confirm no CW sai do fluxo do Regem (delivery.aceitar → statusBack). Aqui reflete a situação ATUAL do Cardápio Web —
     // a do detalhe, que é o retrato mais novo (INT-R3-02) —: o pedido que já está pronto/em rota/entregue/cancelado lá não fica
-    // preso em "em produção" aqui.
-    await this.aplicarSituacao(tenantId, unidadeId, id, situacaoMaisNova(o, raw));
+    // preso em "em produção" aqui. A revisão (o `updated_at` do lado escolhido) decide o caso da solicitação (INT-R4-03).
+    await this.aplicarSituacao(tenantId, unidadeId, id, situacaoMaisNova(o, raw), revisaoDaSituacao(o, raw));
     return 'entrou';
   }
 
@@ -561,18 +617,52 @@ export class CardapioWebService {
    *    anterior" (documentação): o pedido NÃO muda (nada de estorno) e abre o caso de cancelamento na central, como o check 6
    *    da Anota Aí; o cancelamento e o estorno só com `canceled`.
    *  · qualquer outra situação encerra a solicitação aberta (o Cardápio Web decidiu: cancelou ou voltou), DEPOIS do reflexo.
+   *  · o reflexo ADIADO (o servidor da loja ainda vai aceitar o pedido — V53) LANÇA `ReflexoAdiadoNoCardapioWeb` (INT-R4-02):
+   *    antes ele era tratado como aplicado — o aviso respondia 200, a consulta andava o cursor, nada ficava guardado, e depois do
+   *    aceite na loja o pedido ficava só "confirmado". Quem chama guarda a pendência do pedido.
+   *  · abrir e fechar o caso só valem com a REVISÃO (`revisaoMs`) mais nova que a guardada para o pedido (INT-R4-03): o aviso
+   *    mais velho que terminou por último não reabre o caso nem o fecha.
    */
-  private async aplicarSituacao(tenantId: string, unidadeId: string | null, orderId: string, bruto: unknown): Promise<void> {
+  private async aplicarSituacao(
+    tenantId: string,
+    unidadeId: string | null,
+    orderId: string,
+    bruto: unknown,
+    revisaoMs: number | null = null,
+  ): Promise<void> {
     const s = String(bruto ?? '').trim().toLowerCase();
     if (s === SOLICITACAO_DE_CANCELAMENTO_CW) {
-      const aberta = await this.abrirSolicitacaoDeCancelamento(tenantId, unidadeId, orderId);
+      const aberta = await this.abrirSolicitacaoDeCancelamento(tenantId, unidadeId, orderId, revisaoMs);
       this.logger.log(`CW pedido ${orderId} status='${s}' → sem mudança (cancelamento em andamento${aberta ? '; caso aberto na central' : ''})`);
       return;
     }
     const st = mapStatusExterno(bruto);
     this.logger.log(`CW pedido ${orderId} status='${s}' → ${st ?? 'fluxo normal'}`);
-    if (st) await this.delivery.refletirStatusExterno(tenantId, CANAL, orderId, st);
-    if (s) await this.fecharSolicitacaoDeCancelamento(tenantId, orderId);
+    if (st && (await this.delivery.refletirStatusExterno(tenantId, CANAL, orderId, st)) === 'adiado') throw new ReflexoAdiadoNoCardapioWeb(orderId);
+    if (s) await this.fecharSolicitacaoDeCancelamento(tenantId, orderId, revisaoMs);
+  }
+
+  /**
+   * A REVISÃO DO PEDIDO (INT-R4-03): grava em `integracao.config.revisaoDoPedidoCw[<pedido>]` a revisão do Cardápio Web —
+   * SÓ se for mais nova que a guardada — e devolve a linha quando gravou. Vai num `with` da MESMA instrução que abre ou fecha o
+   * caso: a trava da linha da integração ordena dois avisos do mesmo pedido, e o que perde relê a revisão nova e não faz nada.
+   * Gravação no nível do item (V82); a entrada de mais de 12 h sai na mesma gravação. A repetição (mesma revisão) não refaz.
+   */
+  private revisaoMaisNova(tenantId: string, orderId: string, revisaoMs: number) {
+    const corte = Date.now() - VALIDADE_DA_REVISAO_MS;
+    return sql`
+      update integracao
+         set config = jsonb_set(
+               coalesce(config, '{}'::jsonb), '{revisaoDoPedidoCw}',
+               coalesce((select jsonb_object_agg(e.k, e.v)
+                           from jsonb_each(case when jsonb_typeof(config -> 'revisaoDoPedidoCw') = 'object'
+                                                then config -> 'revisaoDoPedidoCw' else '{}'::jsonb end) as e(k, v)
+                          where jsonb_typeof(e.v) = 'number' and (e.v #>> '{}')::numeric > ${corte}::numeric), '{}'::jsonb)
+               || jsonb_build_object(${orderId}::text, ${Math.trunc(revisaoMs)}::bigint))
+       where tenant_id = ${tenantId}::uuid and canal = ${CANAL}
+         and coalesce(case when jsonb_typeof(config -> 'revisaoDoPedidoCw' -> ${orderId}::text) = 'number'
+                           then (config -> 'revisaoDoPedidoCw' ->> ${orderId}::text)::numeric end, -1) < ${Math.trunc(revisaoMs)}::numeric
+      returning id`;
   }
 
   /**
@@ -583,12 +673,20 @@ export class CardapioWebService {
    * abre o seguinte. Pedido já cancelado ou concluído, ou que não está no Regem: nada. Sem o telefone: a central lê o caso com
    * telefone e sem canal conhecido como WhatsApp (`canalDoCaso`) — o pedido ligado dá o contato.
    */
-  private async abrirSolicitacaoDeCancelamento(tenantId: string, unidadeId: string | null, orderId: string): Promise<boolean> {
+  private async abrirSolicitacaoDeCancelamento(
+    tenantId: string,
+    unidadeId: string | null,
+    orderId: string,
+    revisaoMs: number | null = null,
+  ): Promise<boolean> {
     const prefixo = `cancelamento:${orderId}:`;
     const mensagem =
       'Cardápio Web: cancelamento em andamento (pagamento online no cartão). O Cardápio Web confirma o cancelamento ou ' +
       'devolve o pedido à situação anterior — o Regem acompanha e fecha este caso sozinho. Até lá, não despache o pedido.';
+    // Com a revisão: só abre se esta solicitação for MAIS NOVA que a última situação do pedido (INT-R4-03), na mesma instrução.
+    const comRevisao = revisaoMs != null;
     const r: any = await this.db.execute(sql`
+      ${comRevisao ? sql`with rev as (${this.revisaoMaisNova(tenantId, orderId, revisaoMs!)})` : sql``}
       insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, pedido_numero, pedido_id, mensagem, canal, externo_id)
       select pe.tenant_id, coalesce(pe.unidade_id, ${unidadeId}::uuid), 'cancelamento', pe.cliente_nome, pe.numero::text, pe.id,
              ${mensagem}, ${CANAL},
@@ -600,6 +698,7 @@ export class CardapioWebService {
          and not exists (select 1 from atendimento_chamado c
                           where c.tenant_id = pe.tenant_id and c.canal = ${CANAL} and starts_with(c.externo_id, ${prefixo})
                             and c.status = 'aberto')
+         ${comRevisao ? sql`and exists (select 1 from rev)` : sql``}
       on conflict (tenant_id, canal, externo_id) where externo_id is not null do nothing
       returning id`);
     const [row] = (r?.rows ?? r) as any[];
@@ -609,12 +708,19 @@ export class CardapioWebService {
     return true;
   }
 
-  /** O Cardápio Web decidiu (cancelou ou voltou à situação anterior): o caso da solicitação, se aberto, é resolvido. */
-  private async fecharSolicitacaoDeCancelamento(tenantId: string, orderId: string): Promise<void> {
+  /**
+   * O Cardápio Web decidiu (cancelou ou voltou à situação anterior): o caso da solicitação, se aberto, é resolvido. Com a revisão,
+   * só se esta situação for MAIS NOVA que a última do pedido (INT-R4-03) — e a revisão fica guardada mesmo sem caso aberto, para a
+   * solicitação mais velha que chegar depois não abrir um.
+   */
+  private async fecharSolicitacaoDeCancelamento(tenantId: string, orderId: string, revisaoMs: number | null = null): Promise<void> {
+    const comRevisao = revisaoMs != null;
     const r: any = await this.db.execute(sql`
+      ${comRevisao ? sql`with rev as (${this.revisaoMaisNova(tenantId, orderId, revisaoMs!)})` : sql``}
       update atendimento_chamado set status = 'resolvido', resolvido_em = now(), aguardando_desde = null
        where tenant_id = ${tenantId}::uuid and canal = ${CANAL} and starts_with(externo_id, ${`cancelamento:${orderId}:`})
          and status = 'aberto'
+         ${comRevisao ? sql`and exists (select 1 from rev)` : sql``}
       returning id`);
     for (const l of (r?.rows ?? r) as any[]) this.events?.emit('atendimento.mudou', { tenantId, id: l.id, motivo: 'resolveu' });
   }
@@ -662,10 +768,13 @@ export class CardapioWebService {
     }
   }
 
-  private async tirarPendente(integracaoId: string, orderId: string): Promise<void> {
+  // `seTentativas`: só tira se a pendência ainda tem essa contagem de tentativas (INT-R4-08 — a retirada em segundo plano não
+  // apaga a pendência que outro aviso ou o ciclo gravou depois).
+  private async tirarPendente(integracaoId: string, orderId: string, seTentativas?: number): Promise<void> {
     await this.db.execute(sql`
       update integracao set config = config #- array['pendentesDetalhe', ${String(orderId)}::text]
-       where id = ${integracaoId}::uuid and config -> 'pendentesDetalhe' ? ${String(orderId)}::text`);
+       where id = ${integracaoId}::uuid and config -> 'pendentesDetalhe' ? ${String(orderId)}::text
+         ${seTentativas != null ? sql`and (config -> 'pendentesDetalhe' -> ${String(orderId)}::text ->> 'tentativas') = ${String(seTentativas)}` : sql``}`);
   }
 
   /** Retoma as pendências vencidas (as mais antigas primeiro, até `PENDENCIAS_POR_CICLO`). Devolve quantas entraram. */
@@ -711,18 +820,35 @@ export class CardapioWebService {
   // Retorna quantos entraram e os que FALHARAM (detalhe indisponível ou erro ao gravar) — com falha, o poller não avança o
   // cursor e a lista volta no próximo ciclo (ERR-061); passadas 2 h, eles viram pendência antes de o cursor andar (INT-R1-14).
   // O pedido do iFood barrado (`barrarPedidoDoIfood`) não conta nem como entrou nem como falha: o cursor anda.
+  // O reflexo ADIADO pelo servidor da loja (INT-R4-02) vira pendência NA HORA (`integracaoId`): a situação fica guardada pelo id
+  // e é retomada a cada ciclo — também quando a lista vier vazia, depois do aceite na loja — e o cursor anda (antes ele andava
+  // sem guardar nada, e a mudança se perdia). Se a pendência não grava, conta como falha (o cursor fica).
   private async ingerirLista(
     tenantId: string,
     unidadeId: string | null,
     lite: any[],
+    integracaoId?: string,
   ): Promise<{ n: number; falhas: number; falharam: PedidoQueFalhou[] }> {
     let n = 0;
     const falharam: PedidoQueFalhou[] = [];
     for (const o of lite) {
+      const id = o?.id != null ? String(o.id).trim() : '';
+      const atualizadoEm = o?.updated_at != null ? String(o.updated_at) : null;
       try {
         if ((await this.ingerirUm(tenantId, unidadeId, o)) === 'entrou') n++;
       } catch (e: any) {
-        falharam.push({ id: o?.id != null ? String(o.id).trim() : '', atualizadoEm: o?.updated_at != null ? String(o.updated_at) : null, erro: erroCurto(e) });
+        if (e instanceof ReflexoAdiadoNoCardapioWeb && integracaoId && idDoPedidoCw(id)) {
+          try {
+            await this.marcarPendente(integracaoId, id, { origem: 'consulta', atualizadoEm, erro: erroCurto(e) });
+            this.logger.log(`pedido ${id}: ${erroCurto(e)} — guardado; retomado depois do aceite na loja`);
+            continue;
+          } catch (e2: any) {
+            if (e2 instanceof TetoDePendenciasDoCardapioWeb) this.avisarDoTeto(integracaoId, tenantId, 'consulta (reflexo adiado)');
+            falharam.push({ id, atualizadoEm, erro: erroCurto(e2) });
+            continue;
+          }
+        }
+        falharam.push({ id, atualizadoEm, erro: erroCurto(e) });
         this.logger.warn(`pedido ${o?.id}: ${erroCurto(e)} — volta no próximo ciclo`);
       }
     }
@@ -739,7 +865,7 @@ export class CardapioWebService {
     const lite = await this.listarDesde(tenantId, desde);
     // "Não li" não vira "nenhum pedido": a tela diz que o Cardápio Web não respondeu (V37).
     if (!lite) throw new ServiceUnavailableException('O Cardápio Web não respondeu à consulta dos pedidos. Tente de novo em instantes.');
-    const { n: ingeridos } = await this.ingerirLista(tenantId, unidadeId, lite);
+    const { n: ingeridos } = await this.ingerirLista(tenantId, unidadeId, lite, ig.id);
     this.logger.log(`puxarAgora tenant=${tenantId}: ${ingeridos}/${lite.length}`);
     return { total: lite.length, ingeridos };
   }
@@ -772,7 +898,7 @@ export class CardapioWebService {
     // Não leu (503, rede, corpo inválido): o cursor FICA e o poller conta a falha (INT-R1-14). O teto de 23 h do
     // `desdeMs` já impede a janela de passar do que o Cardápio Web aceita.
     if (!lite) throw new Error('o Cardápio Web não respondeu à consulta dos pedidos — cursor mantido');
-    const { n: daLista, falhas, falharam } = await this.ingerirLista(tenantId, unidadeId, lite);
+    const { n: daLista, falhas, falharam } = await this.ingerirLista(tenantId, unidadeId, lite, ig.id);
     const n = retomados + daLista;
     // Com falha, o cursor NÃO avança: a mesma janela é relida no próximo ciclo (o ingest é
     // idempotente). Antes avançava e o pedido que falhou só voltava se mudasse de status.
@@ -855,8 +981,29 @@ export class CardapioWebService {
     }
     const unidadeId = await this.unidadeDestino(alvo.tenantId, alvo.unidadeId ?? null);
     const tinhaPendencia = !!(alvo.config as any)?.pendentesDetalhe?.[id];
+    // O PRAZO DE 5 s DO CARDÁPIO WEB (INT-R4-08): antes o aviso esperava o detalhe inteiro (até o tempo do `fetchExterno`) — com
+    // o detalhe levando 6 s, o 200 saía aos 6,2 s, o aviso contava como falha e entrava nas retentativas (15 falhas pausam o
+    // webhook). Agora o tratamento corre até `prazoDoAvisoMs`; passou dele, o pedido vira PENDÊNCIA DURÁVEL (a mesma da
+    // consulta, com o teto) e a resposta 200 sai no prazo, dizendo `pendente`. O tratamento que já começou segue em segundo
+    // plano: deu certo → a pendência sai; o Cardápio Web diz que o pedido não existe (404/410) → a pendência sai; falhou → a
+    // pendência fica e o próximo ciclo do poller retoma pelo id. A pendência que não grava → 503, como antes (o canal repete).
+    const tentativa = this.ingerirUm(alvo.tenantId, unidadeId, { id }).then(
+      (r) => ({ feito: true as const, r }),
+      (e: any) => ({ feito: false as const, e }),
+    );
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const noPrazo = await Promise.race([
+      tentativa,
+      new Promise<null>((ok) => {
+        relogio = setTimeout(() => ok(null), Math.max(0, this.prazoDoAvisoMs));
+        relogio.unref?.();
+      }),
+    ]);
+    if (relogio) clearTimeout(relogio);
+    if (noPrazo === null) return this.guardarAvisoForaDoPrazo(alvo, id, tentativa);
     try {
-      const r = await this.ingerirUm(alvo.tenantId, unidadeId, { id });
+      if (!noPrazo.feito) throw noPrazo.e;
+      const r = noPrazo.r;
       // Tratado pelo aviso: a pendência que existia (de um aviso ou de uma consulta de antes) sai. Se a retirada falhar, o
       // ciclo seguinte trata de novo (idempotente) e tira.
       if (tinhaPendencia) {
@@ -885,6 +1032,40 @@ export class CardapioWebService {
     }
   }
 
+  /**
+   * O aviso que passou do prazo (INT-R4-08): grava a pendência ANTES de responder (o teto e a falha da gravação → 503) e deixa o
+   * tratamento em curso terminar em segundo plano — a reação a ele só se liga DEPOIS de a pendência gravada, para a retirada
+   * nunca correr antes da gravação. Nunca rejeita o que fica em segundo plano (V3).
+   */
+  private async guardarAvisoForaDoPrazo(
+    alvo: { id: string; tenantId: string },
+    id: string,
+    tentativa: Promise<{ feito: true; r: 'entrou' | 'barrado' } | { feito: false; e: any }>,
+  ): Promise<RespostaDoAviso> {
+    let tentativas = 0;
+    try {
+      const pend = await this.marcarPendente(alvo.id, id, { origem: 'aviso', erro: `o detalhe passou de ${this.prazoDoAvisoMs} ms (prazo do aviso)` });
+      tentativas = Number(pend?.tentativas) || 0;
+    } catch (e2: any) {
+      if (e2 instanceof TetoDePendenciasDoCardapioWeb) this.avisarDoTeto(alvo.id, alvo.tenantId, `aviso do pedido ${id}`);
+      else this.logger.error(`webhook CW pedido ${id}: passou do prazo e a pendência não gravou (${erroCurto(e2)}) — 503, o Cardápio Web repete`);
+      throw new ServiceUnavailableException('O aviso do Cardápio Web não foi gravado. Tente de novo.');
+    }
+    void tentativa
+      .then(async (res) => {
+        if (res.feito || res.e instanceof PedidoInexistenteNoCardapioWeb) {
+          // Só a pendência que ESTE aviso gravou (a mesma contagem de tentativas): a que outro aviso ou o ciclo somou no meio fica.
+          await this.tirarPendente(alvo.id, id, tentativas);
+          this.logger.log(`webhook CW pedido ${id}: tratado depois do prazo do aviso${res.feito ? '' : ' (não existe no Cardápio Web)'} — a pendência saiu`);
+        } else {
+          this.logger.warn(`webhook CW pedido ${id}: não aplicado depois do prazo (${erroCurto(res.e)}) — a pendência fica; o próximo ciclo retoma`);
+        }
+      })
+      .catch((e: any) => this.logger.warn(`webhook CW pedido ${id}: a pendência não saiu depois do prazo (${erroCurto(e)}) — o próximo ciclo trata`));
+    this.logger.warn(`webhook CW pedido ${id}: o detalhe passou do prazo do aviso — guardado como pendência; 200 dentro do prazo`);
+    return { ok: true, situacao: 'pendente' };
+  }
+
   // ===== Importador de catálogo (onboarding) =====
   private async setorPadrao(tenantId: string): Promise<string | null> {
     const r: any = await this.db.execute(sql`
@@ -896,9 +1077,21 @@ export class CardapioWebService {
   // Puxa o catálogo do Cardápio Web (GET /catalog) e cria/atualiza os produtos no
   // Regem — categoria, preço, imagem e CÓDIGO (external_code || 'cw'+id, a mesma
   // regra do adapter → os pedidos casam sozinhos). Idempotente por (tenant, código).
+  // INT-R1-50 (auditoria de Integrações, rodada 1 refeita, 03/12/2026): cada item — o produto e TODOS os complementos dele —
+  // grava numa transação só (V118, V136: tudo pelo `tx`, em sequência). Antes cada linha gravava sozinha: o grupo e a opção A
+  // entravam, a B falhava, e a reimportação pulava o produto porque ele "já tinha grupo" — o grupo ficava com uma opção para
+  // sempre. Agora a falha desfaz o item inteiro e a reimportação reconcilia o que já existe (`planoDosComplementosCW`).
   async importarCatalogo(
     tenantId: string,
-  ): Promise<{ categorias: number; produtos: number; atualizados: number; complementos: number }> {
+    ator: { id: string | null; perfil: string | null } = { id: null, perfil: null },
+  ): Promise<{
+    categorias: number;
+    produtos: number;
+    atualizados: number;
+    complementos: number;
+    gruposAcertados: number;
+    codigosAcertados: number;
+  }> {
     const ig = await this.doTenant(tenantId);
     if (!this.autenticavel(ig)) throw new BadRequestException('Conecte o Cardápio Web primeiro (salve a chave).');
     const res = await this.req(ig, '/api/partner/v1/catalog', { method: 'GET' });
@@ -910,7 +1103,7 @@ export class CardapioWebService {
     const amostra = cats.find((c: any) => (c.items ?? c.itens ?? []).length)?.[('items' as any)]?.[0];
     if (amostra) this.logger.log(`importarCatalogo: campos de um item = ${Object.keys(amostra).join(', ')}`);
     const setor = await this.setorPadrao(tenantId);
-    let nCat = 0, nProd = 0, nUpd = 0, nComp = 0;
+    let nCat = 0, nProd = 0, nUpd = 0, nComp = 0, nGrupos = 0, nCodigos = 0;
     for (let i = 0; i < cats.length; i++) {
       const cat = cats[i];
       const ex: any = await this.db.execute(sql`select id from categoria_produto where tenant_id=${tenantId} and nome=${cat.name} limit 1`);
@@ -921,86 +1114,170 @@ export class CardapioWebService {
         nCat++;
       }
       for (const it of cat.items ?? []) {
-        const codigo = it.external_code || `cw${it.id}`;
+        // A mesma regra da entrada do pedido (`adaptarCardapioWeb`), num lugar só (`codigoDoItemCW`).
+        const codigo = codigoDoItemCW(it?.external_code, it?.id);
+        if (!codigo) continue;
         const preco = Number(it.price) || 0;
         const img = it.image?.image_url ?? null;
-        const found: any = await this.db.execute(sql`select id from produto where tenant_id=${tenantId} and codigo=${codigo} and deleted_at is null`);
-        let prodId: string | null = (found?.rows ?? found)?.[0]?.id ?? null;
-        if (prodId) {
-          await this.db.execute(sql`update produto set nome=${it.name}, preco_venda=${preco}, categoria_id=${catId}, updated_at=now() where id=${prodId}`);
-          nUpd++;
-        } else {
-          const ins: any = await this.db.execute(sql`
-            insert into produto (tenant_id,nome,tipo,unidade_medida,preco_venda,controla_estoque,vai_para_producao,ativo,selos,disponivel_cardapio,destaque,disponivel_balcao,pausado_estoque,permite_negativo,categoria_id,codigo,setor_producao_id,descricao,imagem_ref,preco_custo)
-            values (${tenantId},${it.name},'simples',${(it.unit_type || 'un').toLowerCase()},${preco},false,true,true,'[]'::jsonb,true,false,true,false,false,${catId},${codigo},${setor},${it.description ?? null},${img},${custoDaImportacao(it.cost_price)})
-            returning id`);
-          prodId = (ins?.rows ?? ins)?.[0]?.id ?? null;
-          nProd++;
+        const feito = await this.db.transaction(async (tx: any) => {
+          // Trava o produto antes de mexer nos complementos dele: duas importações juntas não criam a mesma opção duas vezes.
+          const found: any = await tx.execute(
+            sql`select id from produto where tenant_id=${tenantId} and codigo=${codigo} and deleted_at is null for update`,
+          );
+          let prodId: string | null = (found?.rows ?? found)?.[0]?.id ?? null;
+          const novo = !prodId;
+          if (prodId) {
+            await tx.execute(sql`update produto set nome=${it.name}, preco_venda=${preco}, categoria_id=${catId}, updated_at=now() where id=${prodId}`);
+          } else {
+            const ins: any = await tx.execute(sql`
+              insert into produto (tenant_id,nome,tipo,unidade_medida,preco_venda,controla_estoque,vai_para_producao,ativo,selos,disponivel_cardapio,destaque,disponivel_balcao,pausado_estoque,permite_negativo,categoria_id,codigo,setor_producao_id,descricao,imagem_ref,preco_custo)
+              values (${tenantId},${it.name},'simples',${(it.unit_type || 'un').toLowerCase()},${preco},false,true,true,'[]'::jsonb,true,false,true,false,false,${catId},${codigo},${setor},${it.description ?? null},${img},${custoDaImportacao(it.cost_price)})
+              returning id`);
+            prodId = (ins?.rows ?? ins)?.[0]?.id ?? null;
+          }
+          // Complementos/opções (etapas) — materializados em complemento_grupo/opcao, que é o que o motor (PDV/cardápio) lê.
+          const comp = prodId ? await this.importarComplementosCW(tx, tenantId, prodId, codigo, it) : null;
+          return { novo, comp };
+        });
+        if (feito.novo) nProd++;
+        else nUpd++;
+        if (feito.comp) {
+          nComp += feito.comp.criadas;
+          nGrupos += feito.comp.gruposAcertados;
+          nCodigos += feito.comp.trocas.length;
+          if (feito.comp.trocas.length) await this.auditarTrocasCW(tenantId, ator, codigo, feito.comp.trocas);
         }
-        // Complementos/opções (etapas) — materializados em complemento_grupo/opcao,
-        // que é o que o motor (PDV/cardápio) lê. Idempotente: só cria se o produto
-        // ainda não tem grupos.
-        if (prodId) nComp += await this.importarComplementosCW(tenantId, prodId, codigo, it);
       }
     }
-    this.logger.log(`importarCatalogo tenant=${tenantId}: +${nCat} cat, +${nProd} prod, ${nUpd} atualizados, +${nComp} complementos(opções)`);
-    return { categorias: nCat, produtos: nProd, atualizados: nUpd, complementos: nComp };
+    this.logger.log(
+      `importarCatalogo tenant=${tenantId}: +${nCat} cat, +${nProd} prod, ${nUpd} atualizados, +${nComp} complementos(opções), ` +
+        `${nGrupos} grupos acertados, ${nCodigos} códigos acertados`,
+    );
+    return { categorias: nCat, produtos: nProd, atualizados: nUpd, complementos: nComp, gruposAcertados: nGrupos, codigosAcertados: nCodigos };
   }
 
-  // Extrai os grupos de complemento de um item do Cardápio Web, tolerando os nomes
-  // de campo mais comuns (a doc varia). Se nenhum casar, devolve [] (import sem
-  // complemento, sem erro) — o log das chaves do item mostra o campo real.
-  private extrairGruposCW(it: any): any[] {
-    const g =
-      it.complement_categories ?? it.complementCategories ?? it.complement_groups ?? it.complementGroups ??
-      it.option_groups ?? it.optionGroups ?? it.complements ?? it.modifiers ?? it.groups ?? it.complementos ?? [];
-    return Array.isArray(g) ? g : [];
-  }
+  /**
+   * Os complementos de UM produto, pelo `tx` do item (INT-R1-49/50/51): lê o que o produto já tem, monta o plano
+   * (`planoDosComplementosCW`: casa pela identidade na origem, acerta os limites do contrato, completa as opções que faltam e
+   * troca o código posicional antigo pela chave estável) e grava em poucas instruções. Devolve as OPÇÕES criadas, os grupos
+   * acertados e as trocas de código (para a trilha).
+   */
+  private async importarComplementosCW(
+    tx: any,
+    tenantId: string,
+    produtoId: string,
+    codigoBase: string,
+    it: any,
+  ): Promise<{ criadas: number; gruposAcertados: number; trocas: TrocaDeCodigoCW[] }> {
+    const vazio = { criadas: 0, gruposAcertados: 0, trocas: [] as TrocaDeCodigoCW[] };
+    if (!gruposDoItemCW(it).length) return vazio;
+    const lidos: any = await tx.execute(sql`
+      select g.id, g.nome, g.min, g.max, g.obrigatorio, g.origem_complemento_id is not null as "daEtapa",
+             coalesce(json_agg(json_build_object('id', o.id, 'nome', o.nome, 'codigoPdv', o.codigo_pdv,
+                                                 'daCatalogo', o.origem_opcao_id is not null, 'origem', o.origem_externa)
+                               order by o.ordem, o.created_at) filter (where o.id is not null), '[]'::json) as opcoes
+        from complemento_grupo g
+        left join complemento_opcao o on o.grupo_id = g.id and o.tenant_id = g.tenant_id and o.deleted_at is null
+       where g.tenant_id = ${tenantId} and g.produto_id = ${produtoId} and g.deleted_at is null
+       group by g.id
+       order by g.ordem, g.created_at`);
+    const locais: GrupoLocalCW[] = ((lidos?.rows ?? lidos) as any[]).map((g) => ({
+      id: String(g.id),
+      nome: String(g.nome ?? ''),
+      min: Number(g.min) || 0,
+      max: g.max == null ? null : Number(g.max),
+      obrigatorio: g.obrigatorio === true,
+      daEtapa: g.daEtapa === true,
+      opcoes: (Array.isArray(g.opcoes) ? g.opcoes : []).map((o: any) => ({
+        id: String(o.id),
+        nome: String(o.nome ?? ''),
+        codigoPdv: o.codigoPdv ?? null,
+        daCatalogo: o.daCatalogo === true,
+        origem: typeof o.origem === 'string' ? o.origem : null,
+      })),
+    }));
+    const plano = planoDosComplementosCW(codigoBase, it, locais);
+    let criadas = 0;
+    const trocas: TrocaDeCodigoCW[] = [];
 
-  private extrairOpcoesCW(g: any): any[] {
-    const o =
-      g.complements ?? g.options ?? g.items ?? g.complement_items ?? g.optionItems ?? g.opcoes ?? g.itens ?? [];
-    return Array.isArray(o) ? o : [];
-  }
+    // Os grupos que já existem: os limites do contrato, numa instrução só.
+    const comLimite = plano.acertar.filter((a) => a.limites);
+    if (comLimite.length)
+      await tx.execute(sql`
+        update complemento_grupo g set min = v.min, max = v.max, obrigatorio = v.obrigatorio, updated_at = now()
+          from (values ${sql.join(
+            comLimite.map((a) => sql`(${a.grupoId}::uuid, ${a.limites!.min}::int, ${a.limites!.max}::int, ${a.limites!.obrigatorio}::boolean)`),
+            sql`, `,
+          )}) as v(id, min, max, obrigatorio)
+         where g.id = v.id and g.tenant_id = ${tenantId}`);
 
-  // Cria complemento_grupo + complemento_opcao a partir de um item do CW. Idempotente
-  // (não duplica se o produto já tem grupos). Devolve o nº de OPÇÕES criadas.
-  private async importarComplementosCW(tenantId: string, produtoId: string, codigoBase: string, it: any): Promise<number> {
-    const grupos = this.extrairGruposCW(it);
-    if (!grupos.length) return 0;
-    const jaTem: any = await this.db.execute(sql`select 1 from complemento_grupo where produto_id=${produtoId} and deleted_at is null limit 1`);
-    if ((jaTem?.rows ?? jaTem)?.length) return 0; // já materializado — não duplica
-    let n = 0;
-    for (let gi = 0; gi < grupos.length; gi++) {
-      const g = grupos[gi];
-      const opcoes = this.extrairOpcoesCW(g);
-      if (!opcoes.length) continue;
-      const nome = String(g.name ?? g.nome ?? g.title ?? 'Complemento').slice(0, 200);
-      const min = Number(g.min ?? g.min_quantity ?? g.minimum ?? 0) || 0;
-      const maxRaw = g.max ?? g.max_quantity ?? g.maximum ?? null;
-      const max = maxRaw != null && Number(maxRaw) ? Number(maxRaw) : null;
-      const obrig = Boolean(g.required ?? g.obrigatorio ?? g.mandatory ?? min > 0);
-      const insG: any = await this.db.execute(sql`
+    // O código posicional antigo → a chave estável, só onde ainda é o lido agora (gravação condicional).
+    const aTrocar = plano.acertar.flatMap((a) => a.codigos);
+    if (aTrocar.length) {
+      const r: any = await tx.execute(sql`
+        update complemento_opcao o set codigo_pdv = v.para, updated_at = now()
+          from (values ${sql.join(aTrocar.map((t) => sql`(${t.opcaoId}::uuid, ${t.de}::text, ${t.para}::text)`), sql`, `)}) as v(id, de, para)
+         where o.id = v.id and o.tenant_id = ${tenantId} and o.codigo_pdv = v.de
+        returning o.id`);
+      const feitos = new Set(((r?.rows ?? r) as any[]).map((x) => String(x.id)));
+      trocas.push(...aTrocar.filter((t) => feitos.has(t.opcaoId)));
+    }
+
+    // INT-R1-51: a identidade da opção no Cardápio Web nas opções que já existem — a MESMA linha, o código fica (é do dono).
+    const aIdentificar = plano.acertar.flatMap((a) => a.origens);
+    if (aIdentificar.length)
+      await tx.execute(sql`
+        update complemento_opcao o set origem_externa = v.origem, updated_at = now()
+          from (values ${sql.join(aIdentificar.map((x) => sql`(${x.opcaoId}::uuid, ${x.origem}::text)`), sql`, `)}) as v(id, origem)
+         where o.id = v.id and o.tenant_id = ${tenantId} and o.origem_externa is distinct from v.origem`);
+
+    // As opções que faltam nos grupos que já existem (o grupo gravado pela metade se completa aqui).
+    const novas = plano.acertar.flatMap((a) => a.novas.map((o) => ({ ...o, grupoId: a.grupoId })));
+    if (novas.length) {
+      await tx.execute(sql`
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem, origem_externa)
+        values ${sql.join(novas.map((o) => sql`(${tenantId}, ${o.grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem}, ${o.origem})`), sql`, `)}`);
+      criadas += novas.length;
+    }
+
+    // Os grupos que o produto ainda não tem: o grupo e as opções dele.
+    for (const g of plano.criar) {
+      const insG: any = await tx.execute(sql`
         insert into complemento_grupo (tenant_id, produto_id, nome, tipo, min, max, obrigatorio, ordem)
-        values (${tenantId}, ${produtoId}, ${nome}, 'adicionar', ${min}, ${max}, ${obrig}, ${gi})
+        values (${tenantId}, ${produtoId}, ${g.nome}, 'adicionar', ${g.min}, ${g.max}, ${g.obrigatorio}, ${g.ordem})
         returning id`);
       const grupoId = (insG?.rows ?? insG)?.[0]?.id;
-      if (!grupoId) continue;
-      for (let oi = 0; oi < opcoes.length; oi++) {
-        const o = opcoes[oi];
-        const onome = String(o.name ?? o.nome ?? o.title ?? '').slice(0, 200);
-        if (!onome) continue;
-        const preco = Number(o.price ?? o.preco ?? o.additional_price ?? o.value ?? o.preco_delta ?? 0) || 0;
-        // codigo_pdv presente = opção "real" (carrega preço/estoque); ausente =
-        // informativa (mig 126). Sintetiza um código estável p/ a opção valer preço.
-        const cod = o.external_code || o.code || o.codigo || `${codigoBase}c${gi}o${oi}`;
-        await this.db.execute(sql`
-          insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
-          values (${tenantId}, ${grupoId}, ${onome}, ${preco}, ${String(cod).slice(0, 60)}, ${oi})`);
-        n++;
-      }
+      if (!grupoId) throw new Error(`o grupo "${g.nome}" não foi gravado`);
+      // codigo_pdv presente = opção "real" (carrega preço/estoque); ausente = informativa (mig 126): a opção sempre leva um.
+      await tx.execute(sql`
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem, origem_externa)
+        values ${sql.join(g.opcoes.map((o) => sql`(${tenantId}, ${grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem}, ${o.origem})`), sql`, `)}`);
+      criadas += g.opcoes.length;
     }
-    return n;
+    return { criadas, gruposAcertados: plano.acertar.filter((a) => a.limites || a.novas.length).length, trocas };
+  }
+
+  /** A troca de código das opções na reimportação, na trilha (V57: "de → para → id"), como a troca pela tela. */
+  private async auditarTrocasCW(
+    tenantId: string,
+    ator: { id: string | null; perfil: string | null },
+    codigoItem: string,
+    trocas: TrocaDeCodigoCW[],
+  ): Promise<void> {
+    await this.auditoria?.registrar({
+      tenantId,
+      atorId: ator.id,
+      atorPerfil: ator.perfil ?? '',
+      tipo: 'cadastro',
+      acao: 'trocou_codigo_pdv',
+      entidadeTipo: 'catalogo',
+      entidadeId: null,
+      detalhe: {
+        origem: 'importar_cardapio_web',
+        produtoCodigo: codigoItem,
+        trocas: trocas.map((t) => ({ tipo: 'opcao_do_produto', id: t.opcaoId, nome: t.nome, de: t.de, para: t.para })),
+      },
+    });
   }
 
   // ===== Exportar cardápio (Regem → Cardápio Web) =====

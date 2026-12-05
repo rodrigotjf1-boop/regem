@@ -237,18 +237,32 @@ export function conferirHorario(p: {
 }
 
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const SEMANA_POR_EXTENSO = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
 /**
- * Como o horário agendado aparece para o cliente: "hoje, 19:30", "amanhã, 19:30" ou "sáb 22/11, 19:30", com a hora e o
- * fim da janela ("19:45").
+ * Como o horário agendado aparece para o cliente: "hoje, 19:30", "amanhã (sexta), 19:30" ou "sáb 22/11, 19:30", com a hora
+ * e o fim da janela ("19:45"). O "amanhã" leva o dia da semana (o dono, 03/12/2026 — a 11ª rodada da avaliação, B11: o
+ * cliente disse "sexta" e o resumo dizia só "amanhã"; a juíza achou confuso). O `horarioDoTexto` lê de volta: "amanhã" vence.
  */
 export function quandoDoAgendado(agendamento: Date, agora: Date = new Date()): { texto: string; hora: string; ate: string } {
   const sp = emSaoPaulo(agendamento);
   const hoje = emSaoPaulo(agora).dia;
   const ate = emSaoPaulo(new Date(agendamento.getTime() + JANELA_MIN * MIN)).hora;
   const dia =
-    sp.dia === hoje ? 'hoje' : sp.dia === somarDiasAoDia(hoje, 1) ? 'amanhã' : `${SEMANA[sp.semana]} ${sp.dia.slice(8, 10)}/${sp.dia.slice(5, 7)}`;
+    sp.dia === hoje
+      ? 'hoje'
+      : sp.dia === somarDiasAoDia(hoje, 1)
+        ? `amanhã (${SEMANA_POR_EXTENSO[sp.semana]})`
+        : `${SEMANA[sp.semana]} ${sp.dia.slice(8, 10)}/${sp.dia.slice(5, 7)}`;
   return { texto: `${dia}, ${sp.hora}`, hora: sp.hora, ate };
+}
+
+/**
+ * A hora em que a cozinha começa, dita logo depois do horário do pedido: "hoje às 18:50", "amanhã às 10:25" (sem repetir o dia
+ * da semana que o horário do pedido acabou de dizer) ou "sáb 21/11 às 19:00".
+ */
+export function quandoDaCozinha(comeca: Date, agora: Date = new Date()): string {
+  return quandoDoAgendado(comeca, agora).texto.replace(/ \([^)]*\)/, '').replace(', ', ' às ');
 }
 
 /**
@@ -258,10 +272,15 @@ export function quandoDoAgendado(agendamento: Date, agora: Date = new Date()): {
 export function rotuloDaJanela(valor: string, agora: Date = new Date()): string {
   const dia = String(valor).slice(0, 10);
   const hora = String(valor).slice(11, 16);
+  // A hora de 01 a 11 leva "da manhã" (a 8ª rodada da avaliação, 03/12/2026 — B11, ERR-1249): o rótulo é o que o atendente
+  // oferece e manda de volta, e "Amanhã 10:45" voltava como "10:45 ou 22:45?" — a dúvida que o próprio Regem criava, com o
+  // cliente já tendo escolhido. Com o período, a leitura de volta é uma só.
+  const hh = Number(hora.slice(0, 2));
+  const periodo = hh >= 1 && hh <= 11 ? ' da manhã' : '';
   const hoje = emSaoPaulo(agora).dia;
-  if (dia === hoje) return `Hoje ${hora}`;
-  if (dia === somarDiasAoDia(hoje, 1)) return `Amanhã ${hora}`;
-  return `${dia.slice(8, 10)}/${dia.slice(5, 7)} ${hora}`;
+  if (dia === hoje) return `Hoje ${hora}${periodo}`;
+  if (dia === somarDiasAoDia(hoje, 1)) return `Amanhã ${hora}${periodo}`;
+  return `${dia.slice(8, 10)}/${dia.slice(5, 7)} ${hora}${periodo}`;
 }
 
 const sem = (s: unknown) =>
@@ -299,7 +318,24 @@ const RE_PARA_AS = new RegExp(`\\b(${MINUTOS_ALT}) (?:para|pra|pras) (?:as )?(${
 const RE_HORA_E_MINUTO = new RegExp(`\\b(${HORAS_ALT}|\\d{1,2}) e (${MINUTOS_ALT})\\b`);
 const RE_DEPOIS_DO_AS = new RegExp(`\\b(as|pras|pelas|para as|ate as|a partir das) (${HORAS_ALT})\\b`);
 const RE_ANTES_DO_PERIODO = new RegExp(`\\b(${HORAS_ALT}) (?=horas?\\b|(?:da|de|pela) (?:manha|tarde|noite|madrugada)\\b)`);
-const RE_SO_A_HORA = new RegExp(`(^|\\b(?:hoje|amanha|depois de amanha) )(${HORAS_ALT})$`);
+// O DIA DA SEMANA dito (a avaliação do atendente, 02/12/2026 — B11: "quinta às 10:00" virava hoje às 10:00, que já tinha
+// passado, e o atendente ofereceu 22:30). Sem acento, como sai do `sem`; "-feira" é opcional.
+const DIAS_DA_SEMANA = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'] as const;
+const RE_DIA_DA_SEMANA = new RegExp(`\\b(${DIAS_DA_SEMANA.join('|')})(?:[\\s-]?feira)?\\b`);
+const RE_SO_A_HORA = new RegExp(`(^|\\b(?:hoje|amanha|depois de amanha|${DIAS_DA_SEMANA.join('|')}) )(${HORAS_ALT})$`);
+
+/**
+ * O dia do dia da semana dito ("quinta", "sábado", "segunda-feira"): o PRÓXIMO a partir de hoje. O próprio dia de hoje vale
+ * hoje (o servidor confere se a janela ainda serve), e "que vem" / "próxima" no mesmo dia da semana, o da semana seguinte.
+ */
+function diaPeloDiaDaSemana(t: string, hoje: string, semanaDeHoje: number): string | null {
+  const m = RE_DIA_DA_SEMANA.exec(t);
+  if (!m) return null;
+  const alvo = DIAS_DA_SEMANA.indexOf(m[1] as (typeof DIAS_DA_SEMANA)[number]);
+  let falta = (alvo - semanaDeHoje + 7) % 7;
+  if (falta === 0 && /\b(?:que vem|proxim[ao])\b/.test(t)) falta = 7;
+  return somarDiasAoDia(hoje, falta);
+}
 
 /** As palavras da hora → números ("onze e meia" → "11:30"), no texto já sem acento e em minúsculas. */
 export function horaPorExtenso(t: string): string {
@@ -355,7 +391,7 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
     periodo = manha || noite;
   }
   if (!(hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59)) return null;
-  const hoje = emSaoPaulo(agora).dia;
+  const { dia: hoje, semana } = emSaoPaulo(agora);
   let dia = hoje;
   if (/depois de amanha/.test(t)) dia = somarDiasAoDia(hoje, 2);
   else if (/amanha/.test(t)) dia = somarDiasAoDia(hoje, 1);
@@ -365,7 +401,7 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
       const ano = Number(hoje.slice(0, 4));
       const cand = `${ano}-${p2(Number(d[2]))}-${p2(Number(d[1]))}`;
       dia = cand < hoje ? `${ano + 1}${cand.slice(4)}` : cand;
-    }
+    } else dia = diaPeloDiaDaSemana(t, hoje, semana) ?? hoje;
   }
   // A MADRUGADA dita com o período ("meia-noite", "1 da madrugada", "2 da manhã") que já passou hoje é a que VEM — a da
   // noite de hoje, que no calendário é amanhã (a loja que atende até as 3). Sem o período ("às 2"), as leituras e o
@@ -380,7 +416,8 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
 /**
  * O horário que o cliente disse ao atendente (D4c) → "AAAA-MM-DDTHH:MM" de São Paulo, ou `{ tirar: true }` ("o quanto
  * antes", "sem agendar"), ou null quando não dá para entender. Aceita "19:30", "19h30", "19h", "hoje 19:30", "amanhã às
- * 20h", "depois de amanhã 19:00", "dd/mm 19:30", "8 da noite", "às 8", "8 e meia" e "meio-dia". Sem dia: hoje (o servidor
+ * 20h", "depois de amanhã 19:00", "dd/mm 19:30", "quinta 10:00" (o próximo dia da semana), "8 da noite", "às 8", "8 e meia"
+ * e "meio-dia". Sem dia: hoje (o servidor
  * confere se a janela ainda serve). É a hora COMO FOI DITA: "8 horas" dá 08:00 — quem escolhe entre 08:00 e 20:00 pelo
  * horário de atendimento da loja é `leiturasDoHorario` + `escolherPeloAtendimento`.
  */
@@ -422,10 +459,15 @@ export function lojaAtendeNoHorario(
 export type HorarioEscolhido = { valor: string; deOutroJeito: boolean } | { duvida: [string, string] };
 
 /**
- * Entre as leituras do horário dito, a do HORÁRIO DE ATENDIMENTO da loja (regra do dono, 28/11/2026): só uma serve (uma
- * janela que se pode escolher) → ela; as duas servem → a escrita com o zero ("08:00") ou, sem o zero, a DÚVIDA (o atendente
- * pergunta "8 da manhã ou 8 da noite?"); nenhuma serve → a que cai no atendimento da loja e ainda não passou (é dela a
- * recusa, com os horários livres mais perto). `deOutroJeito` = ficou a outra leitura (o atendente diz o horário entendido).
+ * Entre as leituras do horário dito, a do HORÁRIO DE ATENDIMENTO da loja (regra do dono, 28/11/2026: "entender que é dentro
+ * do horário de atendimento"). Decide-se pelo atendimento, não pela vaga (a 2ª rodada da avaliação, 02/12/2026 — B11: a loja
+ * abre às 10:00; "quinta 10:00" não tinha vaga pelo preparo e a leitura das 22:00, que tinha, vencia calada — o cliente queria
+ * a manhã e ouviu três vezes "só às 22:00"):
+ *  • as duas no atendimento e por vir → a escrita com o zero ("08:00") ou, sem o zero, a DÚVIDA (o atendente pergunta "10 da
+ *    manhã ou 22:00?") — tenham vaga as duas, uma ou nenhuma; escolhida, a recusa (se houver) traz os horários mais perto DELA;
+ *  • só uma no atendimento → ela (sem vaga, é dela a recusa, com os horários livres mais perto);
+ *  • nenhuma → a que serve (se alguma) ou a que cai no atendimento, a que não passou, a dita.
+ * `deOutroJeito` = ficou a outra leitura (o atendente diz o horário entendido).
  */
 export function escolherPeloAtendimento(p: {
   leituras: string[];
@@ -437,13 +479,13 @@ export function escolherPeloAtendimento(p: {
   const [primeira] = p.leituras;
   const um = (valor: string): HorarioEscolhido => ({ valor, deOutroJeito: valor !== primeira });
   if (p.leituras.length < 2) return um(primeira);
-  const servem = p.leituras.filter((v) => p.serve(v));
-  if (servem.length === 1) return um(servem[0]);
-  if (servem.length > 1) return p.preferePrimeira ? um(primeira) : { duvida: [p.leituras[0], p.leituras[1]] };
   const futuro = (v: string) => (instanteDeSaoPaulo(v)?.getTime() ?? 0) > p.agora.getTime();
-  return um(
-    p.leituras.find((v) => p.atende(v) && futuro(v)) ?? p.leituras.find((v) => p.atende(v)) ?? p.leituras.find(futuro) ?? primeira,
-  );
+  const dentro = p.leituras.filter((v) => p.atende(v) && futuro(v));
+  if (dentro.length > 1) return p.preferePrimeira ? um(primeira) : { duvida: [p.leituras[0], p.leituras[1]] };
+  if (dentro.length === 1) return um(dentro[0]);
+  const servem = p.leituras.filter((v) => p.serve(v));
+  if (servem.length) return um(servem[0]);
+  return um(p.leituras.find((v) => p.atende(v)) ?? p.leituras.find(futuro) ?? primeira);
 }
 
 /** Quando o preparo começa (G3): o horário menos o tempo de entrega (ou de retirada) da loja. */
@@ -456,4 +498,29 @@ export function preparoDoTipo(cfg: any, tipo: unknown): number {
   const t = String(tipo ?? '');
   const n = t === 'retirada' || t === 'local' ? Number(cfg?.tempoRetiradaMin) : Number(cfg?.tempoEntregaMin);
   return Number.isFinite(n) && n > 0 ? n : t === 'retirada' || t === 'local' ? 20 : 40;
+}
+
+/**
+ * O PEDIDO AGENDADO na consulta de pedidos do atendente (a avaliação do atendente, 02/12/2026 — C11): aceito pela loja, ele
+ * fica "confirmado" horas antes de a cozinha começar, e a consulta dizia "EM PRODUÇÃO" — o atendente recusava mudar o
+ * horário sem tentar. Até o preparo começar (a MESMA conta do `situacaoDoAgendado` do cardápio: o horário menos o preparo do
+ * tipo) diz que está agendado, quando a cozinha começa e que o horário ainda muda; depois, em produção. Null = não é um
+ * agendado por acontecer (ou ainda espera o Pix): vale o texto de sempre.
+ */
+export function situacaoDoAgendadoParaOAtendente(
+  p: { status: string; statusPagamento?: string | null; tipo?: string | null; retiradaTipo?: string | null; agendamento?: Date | string | null },
+  cfg: any,
+  agora: Date = new Date(),
+): string | null {
+  if (p.retiradaTipo !== 'agendado' || !p.agendamento || !['novo', 'confirmado'].includes(p.status)) return null;
+  if (p.status === 'novo' && p.statusPagamento === 'aguardando') return null;
+  const ag = new Date(p.agendamento);
+  if (isNaN(ag.getTime())) return null;
+  const quando = quandoDoAgendado(ag, agora).texto;
+  const comeca = inicioDoPreparo(ag, preparoDoTipo(cfg, p.tipo));
+  if (agora.getTime() >= comeca.getTime())
+    return p.status === 'confirmado' ? `Seu pedido agendado para ${quando} está EM PRODUÇÃO. 👨‍🍳` : `Seu pedido agendado para ${quando} entra em preparo já já.`;
+  const aceito = p.status === 'confirmado' ? ' e a loja já aceitou' : '';
+  const cozinha = quandoDaCozinha(comeca, agora);
+  return `Seu pedido está AGENDADO para ${quando}${aceito}. Ainda não está em produção: a cozinha começa ${cozinha}, e até lá o horário pode mudar.`;
 }

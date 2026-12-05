@@ -8,6 +8,8 @@ import { IfoodPeloOrzuni } from '@/components/distribuicao/ifood-pelo-orzuni';
 import { PrecosNa99 } from '@/components/distribuicao/precos-na-99';
 import { ConferirComOsApps } from '@/components/distribuicao/conferir-com-os-apps';
 import { MisterNoConsole } from '@/components/distribuicao/mister-no-console';
+import { AvaliacaoDoAtendente } from '@/components/distribuicao/avaliacao-do-atendente';
+import { UsoDoAtendente } from '@/components/distribuicao/uso-do-atendente';
 import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
 import { discoMedido } from '@/lib/servidor-local';
@@ -159,7 +161,7 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'avisos' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'avisos' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
   // Filtros da aba Integrações (escala: muitos clientes) — por loja/CNPJ, canal e status.
   const [buscaInteg, setBuscaInteg] = useState('');
@@ -334,6 +336,8 @@ export default function DistHome() {
     ...(podeTelemetria ? [{ k: 'integracoes', t: `Integrações${(pedidosInteg ?? []).filter((p) => p.status === 'pendente').length ? ` (${(pedidosInteg ?? []).filter((p) => p.status === 'pendente').length})` : ''}` }] : []),
     ...(podeTelemetria ? [{ k: 'dependencias', t: 'Dependências' }] : []),
     ...(ehDiretoria ? [{ k: 'mister', t: 'Mister' }] : []),
+    // A avaliação automática do atendente virtual (Q1, mig 543): só a Diretoria — rodar gasta a chave da DMS.
+    ...(ehDiretoria ? [{ k: 'atendente', t: 'Atendente' }] : []),
     // Os avisos para o suporte da DMS (F1.4 parte B): Diretoria e Técnico.
     ...(podeTelemetria ? [{ k: 'avisos', t: 'Avisos' }] : []),
     ...(ehDiretoria ? [{ k: 'auditoria', t: 'Auditoria' }] : []),
@@ -647,7 +651,7 @@ export default function DistHome() {
                       )}
                     </tr>
                   ))}
-                  {releases && releases.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Nenhum release publicado (usa o env do EasyPanel).</td></tr>}
+                  {releases && releases.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-500">Nenhum release publicado (vale a variável do serviço regem-api no Dokploy).</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -820,6 +824,12 @@ export default function DistHome() {
         })()}
 
         {aba === 'mister' && ehDiretoria && <MisterNoConsole />}
+        {aba === 'atendente' && ehDiretoria && (
+          <>
+            <AvaliacaoDoAtendente />
+            <UsoDoAtendente />
+          </>
+        )}
         {aba === 'dependencias' && podeTelemetria && <DependenciasNoConsole />}
         {aba === 'avisos' && podeTelemetria && <AvisosNoConsole />}
 

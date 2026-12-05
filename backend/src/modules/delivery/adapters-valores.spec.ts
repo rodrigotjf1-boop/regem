@@ -3,7 +3,6 @@ import {
   adaptarCardapioWeb,
   adaptarDidiFood,
   adaptarIfood,
-  adaptarOpenDelivery,
   classificarDesconto,
 } from './adapters';
 
@@ -85,6 +84,38 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
     expect(r.taxaEntregaDono).toBeUndefined();
   });
 
+  // Order API › Promotion: 12 = "Delivery Coupon — Coupon on the delivery fee". A 99 o soma no `delivery_discount` e o
+  // `delivery_price` já vem sem ele (139 de 139 pedidos da nuvem, 03/12/2026): é desconto da TAXA, como o frete grátis (3).
+  it('o cupom de entrega (12) é desconto da taxa de entrega (alvo DELIVERY_FEE), da loja ou da 99', () => {
+    const r = adaptarDidiFood({
+      ...oficial,
+      promotions: [
+        { promo_type: 12, promo_discount: 500, shop_subside_price: 0 },
+        { promo_type: 12, promo_discount: 300, shop_subside_price: 300 },
+        { promo_type: 11, promo_discount: 200, shop_subside_price: 0 },
+      ],
+    });
+    const cupomEntrega = r.descontos!.filter((d) => d.campanha === 'Cupom de entrega');
+    expect(cupomEntrega).toHaveLength(2);
+    expect(cupomEntrega.every((d) => d.alvo === 'DELIVERY_FEE')).toBe(true);
+    expect(cupomEntrega.map((d) => d.quemBanca).sort()).toEqual(['loja', 'marketplace']);
+    // o cupom de ITEM (11) continua desconto de produto
+    expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')?.alvo).toBeUndefined();
+  });
+
+  it('o troco: o `change_for` (a nota do cliente) só no dinheiro e só se cobrir a conta (ERR-1227)', () => {
+    const emDinheiro = (extra: any) =>
+      adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 153, price: { ...oficial.price, customer_need_paying_money: 3280 }, ...extra })
+        .pagamentos![0];
+    expect(emDinheiro({ change_for: 5000 })).toMatchObject({ rotulo: expect.stringMatching(/dinheiro/i), valor: 32.8, troco: 50 });
+    expect(emDinheiro({ change_for: 3280 }).troco).toBe(32.8); // a nota igual à conta: sem troco a levar, mas vale
+    expect(emDinheiro({ change_for: 50 }).troco).toBeNull(); // R$ 0,50 não paga R$ 32,80: unidade errada, nada de troco
+    expect(emDinheiro({}).troco).toBeNull();
+    // pago no app, ou maquininha na entrega: não tem troco, mesmo se o campo vier
+    expect(adaptarDidiFood({ ...oficial, pay_type: 1, pay_channel: 150, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+    expect(adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 262, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+  });
+
   it('pedido sem promoção não inventa desconto', () => {
     const r = adaptarDidiFood({ ...oficial, promotions: [], price: { ...oficial.price, delivery_discount: 0 } });
     expect(r.descontos).toBeUndefined();
@@ -113,9 +144,45 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
 
   it('classifica pela tabela oficial de promo_type', () => {
     const r = adaptarDidiFood(comEntrega);
-    expect(r.descontos!.find((d) => d.campanha === 'Frete grátis por valor')!.origem).toBe('frete');
+    expect(r.descontos!.find((d) => d.campanha === 'Campanha de entrega grátis')!.origem).toBe('frete');
     expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')!.origem).toBe('cupom');
     expect(r.descontos!.find((d) => d.campanha === 'Item em promoção')).toBeDefined();
+  });
+
+  // A tabela "Types of Promotions Supported" (Order API › Promotion), código a código (V20): o nome é o da coluna "Name",
+  // nunca a descrição — o 3 ("Free Delivery Event") saía "Frete grátis por valor" (ERR-1233).
+  it.each([
+    [1, 'Desconto por pedido mínimo', 'promocao', undefined],
+    [2, 'Item em promoção', 'promocao', undefined],
+    [3, 'Campanha de entrega grátis', 'frete', 'DELIVERY_FEE'],
+    [4, 'Leve X pague Y', 'promocao', undefined],
+    [10, 'Cupom no pedido', 'cupom', undefined],
+    [11, 'Cupom em item', 'cupom', undefined],
+    [12, 'Cupom de entrega', 'cupom', 'DELIVERY_FEE'],
+    [20, 'Desconto de entrega (membro 99food)', 'frete', 'DELIVERY_FEE'],
+    [30, 'Entrega compartilhada', 'frete', 'DELIVERY_FEE'],
+    [34, 'Clube 99food', 'fidelidade', undefined],
+    [100, 'Cliente novo', 'promocao', undefined],
+    [101, 'Cliente recorrente', 'promocao', undefined],
+  ])('promo_type %i → "%s" (%s, alvo %s)', (tipo, nome, origem, alvo) => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: tipo, promo_discount: 700, shop_subside_price: 0 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: nome, rotulo: `99food · ${nome}`, origem, alvo, quemBanca: 'marketplace', valor: 7 }),
+    ]);
+  });
+
+  it('a entrega grátis do cliente novo (o 3 pago pela loja, como na Mister Burger) é custo da loja na taxa de entrega', () => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: 3, promo_discount: 700, shop_subside_price: 700 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: 'Campanha de entrega grátis', rotulo: 'Loja · Campanha de entrega grátis', origem: 'frete', alvo: 'DELIVERY_FEE', quemBanca: 'loja', valor: 7 }),
+    ]);
+  });
+
+  it('o código fora da tabela oficial diz que a 99 não o lista, com o número (o 1000), e conta nos itens', () => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: 1000, promo_discount: 300, shop_subside_price: 0 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: 'Promoção não listada pela 99 (tipo 1000)', rotulo: '99food · Promoção não listada pela 99 (tipo 1000)', origem: 'promocao', alvo: undefined, quemBanca: 'marketplace', valor: 3 }),
+    ]);
   });
 
   it('clube 99food (promo_type 34) é fidelidade, e bancado por eles', () => {
@@ -469,87 +536,6 @@ describe('adaptarAnotaAi — payload oficial da documentação', () => {
   });
 });
 
-// Spec Open Delivery v1.7.1 (Abrasel). Canal `delivery_direto`/`open_delivery`.
-// Armadilha do padrão: em total/otherFees/discounts o valor é OBJETO {value,currency};
-// em payments.methods[].value é número puro.
-describe('adaptarOpenDelivery — sponsorshipValues e receivedBy', () => {
-  const brl = (v: number) => ({ value: v, currency: 'BRL' });
-  const pedido = (extra: any = {}) => ({
-    id: 'od1',
-    displayId: '77',
-    customer: { name: 'Cliente', phone: { number: '21999999999' } },
-    items: [{ name: 'Combo', quantity: 2, unitPrice: brl(20), optionsPrice: brl(5), totalPrice: brl(50) }],
-    total: { itemsPrice: brl(50), otherFees: brl(5), discount: brl(20), orderAmount: brl(35) },
-    payments: { prepaid: 0, pending: 35, methods: [{ value: 35, currency: 'BRL', type: 'PENDING', method: 'CASH', changeFor: 50 }] },
-    delivery: { deliveredBy: 'MERCHANT', deliveryAddress: { formattedAddress: 'Rua X, 1' } },
-    otherFees: [{ name: 'Taxa de entrega', type: 'DELIVERY_FEE', receivedBy: 'MERCHANT', price: brl(5) }],
-    ...extra,
-  });
-
-  it('desconto 50/50 entre marketplace e loja vira duas linhas', () => {
-    const r = adaptarOpenDelivery(pedido({
-      discounts: [{
-        amount: brl(20), target: 'DELIVERY_FEE',
-        sponsorshipValues: [
-          { name: 'MARKETPLACE', amount: brl(10) },
-          { name: 'MERCHANT', amount: brl(10) },
-        ],
-      }],
-    }));
-    expect(r.descontos).toHaveLength(2);
-    expect(r.descontos!.find((d) => d.quemBanca === 'loja')!.valor).toBe(10);
-    expect(r.descontos!.find((d) => d.quemBanca === 'marketplace')!.valor).toBe(10);
-  });
-
-  it('CHAIN (rede) é bancado por terceiro, não pela loja', () => {
-    const r = adaptarOpenDelivery(pedido({
-      discounts: [{ amount: brl(7), target: 'CART', sponsorshipValues: [{ name: 'CHAIN', amount: brl(7) }] }],
-    }));
-    expect(r.descontos![0].quemBanca).toBe('marketplace');
-  });
-
-  it('discountCode identifica cupom e vira o rótulo', () => {
-    const r = adaptarOpenDelivery(pedido({
-      discounts: [{
-        amount: brl(5), target: 'ITEM', targetId: 'item-1',
-        sponsorshipValues: [{ name: 'MERCHANT', amount: brl(5), discountCode: 'CUPOM500' }],
-      }],
-    }));
-    expect(r.descontos![0]).toMatchObject({ origem: 'cupom', quemBanca: 'loja', campanha: 'CUPOM500' });
-  });
-
-  it('receivedBy é o destino econômico da taxa, não quem coletou', () => {
-    expect(adaptarOpenDelivery(pedido()).taxaEntregaDono).toBe('loja');
-    const r = adaptarOpenDelivery(pedido({
-      otherFees: [{ name: 'Taxa', type: 'DELIVERY_FEE', receivedBy: 'LOGISTIC_SERVICES', price: brl(5) }],
-    }));
-    expect(r.taxaEntregaDono).toBe('marketplace');
-  });
-
-  it('item vale a linha COM adicionais: totalPrice 50 / 2 un = 25', () => {
-    const r = adaptarOpenDelivery(pedido());
-    expect(r.itens[0].precoUnitario).toBe(25);
-    expect(r.valorBruto).toBe(50); // total.itemsPrice
-  });
-
-  it('gorjeta e taxa de serviço saem do bruto; a de entrega não entra como taxa extra', () => {
-    const r = adaptarOpenDelivery(pedido({
-      otherFees: [
-        { name: 'Taxa de entrega', type: 'DELIVERY_FEE', receivedBy: 'MERCHANT', price: brl(5) },
-        { name: 'Gorjeta', type: 'TIP', receivedBy: 'MERCHANT', price: brl(3) },
-      ],
-    }));
-    expect(r.taxasExtras).toEqual([{ tipo: 'TIP', rotulo: 'Gorjeta', valor: 3 }]);
-  });
-
-  it('methods[].value é número puro (não objeto) e changeFor é o troco', () => {
-    const r = adaptarOpenDelivery(pedido());
-    expect(r.pagamentos![0].valor).toBe(35);
-    expect(r.pagamentos![0].troco).toBe(50);
-    expect(r.pagamentos![0].prepago).toBe(false); // PENDING = cobrar na entrega
-  });
-});
-
 // Exemplo OFICIAL do spec api-pedidos.json do Cardápio Web. A equação é declarada na doc:
 // total = Σ items.total_price + delivery_fee + service_fee + additional_fee
 //         + Σ payments.payment_fee − Σ discounts.total
@@ -656,7 +642,6 @@ describe('robustez para o backfill do histórico', () => {
     ['iFood', adaptarIfood],
     ['99food', adaptarDidiFood],
     ['Anota Aí', adaptarAnotaAi],
-    ['Open Delivery', adaptarOpenDelivery],
     ['Cardápio Web', adaptarCardapioWeb],
   ];
 

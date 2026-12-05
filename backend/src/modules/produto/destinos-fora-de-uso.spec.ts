@@ -105,6 +105,39 @@ descrever('destino de produção: só KDS ou impressora desta empresa e em uso',
     expect(await gravados('setor_destino_producao', 'setor_id', c.setor)).toEqual([c.kds]);
   });
 
+  // ERR-1316 (03/12/2026): apagar e reinserir o MESMO par criava uma linha de id novo; no sync ela chegava ao outro lado antes
+  // da exclusão da antiga, batia no índice único (setor/produto, destino) e era ignorada — e a exclusão depois apagava a antiga.
+  it('produto e setor: a linha que continua NÃO é regravada (o mesmo id, sem exclusão) — ERR-1316', async () => {
+    const c = await cenario();
+    const ids = async (tabela: string, coluna: string, id: string): Promise<Record<string, string>> =>
+      Object.fromEntries((await q(`select equipamento_id, id from ${tabela} where ${coluna} = $1`, [id])).map((r) => [r.equipamento_id, r.id]));
+    const temExclusao = (await q(`select to_regclass('sync_exclusao') is not null as tem`))[0].tem;
+    const excluidas = async (id: string) =>
+      temExclusao ? Number((await q(`select count(*)::int as n from sync_exclusao where registro_id = $1`, [id]))[0].n) : 0;
+
+    for (const [tabela, coluna, alvo, gravar] of [
+      ['setor_destino_producao', 'setor_id', c.setor, (l: string[]) => producao.setDestinosSetor(c.t, c.setor, l)],
+      ['produto_destino_producao', 'produto_id', c.produto, (l: string[]) => producao.setDestinosProduto(c.t, c.produto, l)],
+    ] as const) {
+      await gravar([c.kds]);
+      const um = await ids(tabela, coluna, alvo);
+      // O caso da loja: "MONTAGEM BALCAO" → "MONTAGEM BALCAO + DESPACHO".
+      await gravar([c.kds, c.imp]);
+      const dois = await ids(tabela, coluna, alvo);
+      expect(Object.keys(dois).sort()).toEqual(ordem(c.kds, c.imp));
+      expect(dois[c.kds]).toBe(um[c.kds]);
+      expect(await excluidas(um[c.kds])).toBe(0);
+      // Tirar um: só ele sai; o outro fica com o mesmo id.
+      await gravar([c.imp]);
+      const tres = await ids(tabela, coluna, alvo);
+      expect(Object.keys(tres)).toEqual([c.imp]);
+      expect(tres[c.imp]).toBe(dois[c.imp]);
+      // A mesma lista de novo: nada muda.
+      await gravar([c.imp]);
+      expect((await ids(tabela, coluna, alvo))[c.imp]).toBe(dois[c.imp]);
+    }
+  });
+
   it('direcionamento em massa: recusa o fora de uso pelo nome, sem mexer nos produtos', async () => {
     const c = await cenario();
     await produtos.setDirecionamentoLote(c.t, [c.produto], [c.kds], 'substituir');

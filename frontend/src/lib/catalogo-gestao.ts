@@ -52,6 +52,64 @@ export function pausaNoRegem(p: Pick<ProdutoDaGestao, 'disponivelBalcao' | 'disp
 export const pausadoNoIfood = (p: ProdutoDaGestao) => canaisPausados(p).includes('ifood');
 export const pausadoNa99 = (p: ProdutoDaGestao) => canaisPausados(p).includes('99food');
 
+/**
+ * A resposta da pausa de UM canal aplicada ao produto da tela (INT-R1-53, auditoria de Integrações R1): SÓ o canal dela.
+ * O "Pausar em todos" grava os canais em paralelo e as respostas voltam em qualquer ordem; cada uma traz a lista INTEIRA
+ * como estava quando ela gravou — aplicada inteira, a resposta mais velha desfazia na tela a pausa que a mais nova tinha
+ * gravado (o servidor com o iFood e a 99 pausados, a tela com nenhum). Assim:
+ *  • 'regem': o balcão e o cardápio digital (o que o Regem grava nesse canal);
+ *  • os outros: só a presença DESTE canal em `canaisPausados` — os outros itens da lista ficam como a tela tem.
+ * Campo ausente na resposta (servidor antigo) não mexe em nada.
+ */
+export function aplicarPausaDoCanal<T extends ProdutoDaGestao>(
+  p: T,
+  canal: string,
+  r: { disponivelBalcao?: unknown; disponivelCardapio?: unknown; canaisPausados?: unknown },
+): T {
+  if (canal === 'regem')
+    return {
+      ...p,
+      ...(typeof r?.disponivelBalcao === 'boolean' ? { disponivelBalcao: r.disponivelBalcao } : {}),
+      ...(typeof r?.disponivelCardapio === 'boolean' ? { disponivelCardapio: r.disponivelCardapio } : {}),
+    };
+  if (!Array.isArray(r?.canaisPausados)) return p;
+  const noServidor = canaisPausados({ canaisPausados: r.canaisPausados }).includes(canal);
+  const atual = canaisPausados(p);
+  const lista = noServidor ? (atual.includes(canal) ? atual : [...atual, canal]) : atual.filter((c) => c !== canal);
+  return { ...p, canaisPausados: lista };
+}
+
+/**
+ * Os destinos do "Pausar em todos" / "Reativar em todos" (INT-R1-60, auditoria de Integrações R2). `ligados` = o iFood e a
+ * 99 pela última leitura boa; `null` = não se sabe (a leitura falhou e nunca houve uma boa). Antes o canal não lido ficava
+ * de FORA calado: com o produto no iFood e na 99 e as duas leituras falhando, só o Regem pausava e o botão virava
+ * "Reativar em todos". Agora o canal do produto que não se sabe se está ligado vai em `faltam` — e o "em todos" não age
+ * (nem vira "Reativar") até a leitura dizer.
+ */
+export function destinosDoTodos(
+  p: Pick<ProdutoDaGestao, 'noIfood' | 'na99'>,
+  ligados: { ifood: boolean | null; n99: boolean | null },
+): { canais: CanalDaGestao[]; faltam: ('ifood' | '99food')[] } {
+  const canais: CanalDaGestao[] = ['regem'];
+  const faltam: ('ifood' | '99food')[] = [];
+  if (p.noIfood === true) {
+    if (ligados.ifood === true) canais.push('ifood');
+    else if (ligados.ifood === null) faltam.push('ifood');
+  }
+  if (p.na99 === true) {
+    if (ligados.n99 === true) canais.push('99food');
+    else if (ligados.n99 === null) faltam.push('99food');
+  }
+  return { canais, faltam };
+}
+
+/** A frase do "em todos" que não pode agir porque falta ler um canal (INT-R1-60). */
+export function avisoDoTodosSemLeitura(nome: string, faltam: ('ifood' | '99food')[]): string {
+  const quais = faltam.map((c) => (c === 'ifood' ? 'o iFood' : 'a 99'));
+  const lista = quais.length > 1 ? `${quais.slice(0, -1).join(', ')} e ${quais[quais.length - 1]}` : quais[0];
+  return `"${nome}": não deu para conferir agora ${lista} — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".`;
+}
+
 /** Esgotado pelo estoque (todas as lojas): pausa o balcão, o cardápio, o iFood e a 99, até o estoque voltar. */
 export const esgotado = (p: ProdutoDaGestao) => p.pausadoEstoque === true && p.permiteNegativo !== true;
 

@@ -53,7 +53,7 @@ describe('o pedido ligado ao caso', () => {
     criadoEm: new Date(t0.getTime() - 70 * 60_000),
     ...o,
   });
-  const prazo = { prometidoMin: 50, toleranciaMin: 10, lojaAvisouOAtraso: false };
+  const prazo = { prometidoMin: 50, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
 
   it('passou da previsão + a tolerância (a régua do aviso automático): Muito urgente', () => {
     // entrou há 70 min, a loja promete 50 e tolera 10: passou 20 min

@@ -2,6 +2,7 @@
 // quadro "O que mudou" da gaveta do pedido. O que mudou vem pronto do servidor (`pedido_alteracao`); a regra da
 // alteração está só lá (`backend/src/modules/pedido-alterado/pedido-alterado.ts`).
 import { hora } from '@/lib/atendimento';
+import { type FormaNaMudanca, resumoDaForma } from '@/lib/forma-na-alteracao';
 
 export type ItemDaMudanca = { acao: 'por' | 'tirar'; descricao: string; quantidade: number; valor: number };
 export type Mudanca = {
@@ -12,6 +13,18 @@ export type Mudanca = {
   // C9: a troca entre retirada e entrega e a observação para o entregador (ausentes nas alterações de antes).
   tipo?: { de: 'entrega' | 'retirada'; para: 'entrega' | 'retirada' } | null;
   observacao?: { de: string | null; nova: string; para: string } | null;
+  // C14: a forma de pagar na porta (o Pix agora, as duas formas) — ausente nas alterações de antes.
+  pagamento?: FormaNaMudanca | null;
+  // Estorno parcial do Pix (mig 557, `mockups/regem-estorno-parcial-pix.html`): o item tirado de pedido pago no Pix e o
+  // que volta ao cliente — o valor do item menos a parte dele no cupom (EP-2). Ausente nas alterações sem devolução.
+  devolucaoPix?: { valor: number; desconto: number } | null;
+};
+
+/** Como anda a devolução no Pix de uma alteração (lida da fila da nuvem; a regra está só no servidor). */
+export type SituacaoDaDevolucao = {
+  situacao: 'feito' | 'processando' | 'pendente' | 'na_fila' | 'falhou' | 'no_cancelamento' | string;
+  devolvido: number | null;
+  feitoEm: string | null;
 };
 
 /** "🏪 Retirada → 🛵 Entrega" (C9) — a troca de tipo no "O que mudou". */
@@ -48,7 +61,57 @@ export type HistoricoDaAlteracao = {
   alteracoes: Alteracao[];
   impressoras: Record<string, string>;
   cozinha: { pendente: boolean; vistoEm: string | null; vistoPor: string | null };
+  // A situação de cada devolução no Pix, pelo id da alteração. `null` = não deu para ler (o servidor da loja não tem a
+  // fila, que é só da nuvem — V37: "não li", nunca "vazio"). Ausente nas respostas de antes.
+  devolucoes?: Record<string, SituacaoDaDevolucao> | null;
 };
+
+/** A faixa da devolução no Pix no painel (protótipo, "Painel · o pedido"): feita, em processamento, não saiu, na fila, não li. */
+export function faixaDaDevolucao(
+  d: SituacaoDaDevolucao | null | undefined,
+  valor: number,
+  lida: boolean,
+): { titulo: string; detalhe: string; tom: 'ok' | 'info' | 'crit' } {
+  // V37: o servidor da loja não tem a fila (só a nuvem a escreve) — "não li", nunca "nada a devolver".
+  if (!lida)
+    return {
+      titulo: 'Não li a situação da devolução daqui',
+      detalhe: 'A fila das devoluções do Pix fica só na nuvem: confira pelo app na internet antes de devolver à mão.',
+      tom: 'info',
+    };
+  switch (d?.situacao) {
+    case 'feito':
+      return {
+        titulo: `✅ Devolução feita${d?.feitoEm ? ` às ${horaDaAlteracao(d.feitoEm)}` : ''}`,
+        detalhe: `${brl(d?.devolvido ?? valor)} devolvidos para a conta que pagou o Pix. Não devolva à mão.`,
+        tom: 'ok',
+      };
+    case 'processando':
+      return {
+        titulo: '⏳ Devolução em processamento no banco',
+        detalhe: `${brl(valor)} pedidos ao banco. O Regem confere e avisa o cliente quando cair.`,
+        tom: 'info',
+      };
+    case 'falhou':
+      return {
+        titulo: `❌ A devolução de ${brl(valor)} não saiu`,
+        detalhe: 'O caso está em Atendimento, com o valor e o pagamento.',
+        tom: 'crit',
+      };
+    case 'no_cancelamento':
+      return {
+        titulo: 'Entrou no cancelamento do pedido',
+        detalhe: 'O pedido foi cancelado antes desta devolução sair: o estorno do cancelamento devolve o que sobrou.',
+        tom: 'info',
+      };
+    default:
+      return {
+        titulo: '⏳ Devolução na fila',
+        detalhe: `${brl(valor)} a devolver. O Regem pede ao banco em instantes e avisa o cliente.`,
+        tom: 'info',
+      };
+  }
+}
 
 export const brl = (n: number | null | undefined) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -81,7 +144,10 @@ export function resumoDaMudanca(m: Mudanca | null | undefined): string {
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
   if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
-  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao)
+  const forma = resumoDaForma(m.pagamento);
+  if (forma) partes.push(forma);
+  if (m.devolucaoPix && Number(m.devolucaoPix.valor) > 0) partes.push(`devolver ${brl(m.devolucaoPix.valor)} no Pix`);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao && !forma)
     partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ') || 'alteração';
 }

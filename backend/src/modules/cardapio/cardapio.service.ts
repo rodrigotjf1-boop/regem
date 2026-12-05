@@ -46,12 +46,17 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ChegadaService } from '../chegada/chegada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
+import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
+import type { LinhaDaForma } from './robo-bandeiras';
+import { sqlUnidade } from '../../common/filtro-unidade';
+import { noPeriodo } from '../../common/fuso-sql';
 import { type CanalDoPerfil, jeitoDoAtendente, perfisDaEmpresa } from './perfis-do-atendente';
 import { type CanalDosAssuntos, assuntoNaoEPorAqui, assuntosDaEmpresa, blocoDasInstrucoes } from './assuntos-do-atendente';
 import { blocoDoConhecimento, itensParaAsInstrucoes } from './conhecimento-do-atendente';
 import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimulacao, testeDaChave } from '../atendimento/teste-do-atendente';
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
 import { opcaoForaDeVenda } from './opcao-fora-de-venda';
+import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -61,6 +66,9 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { precoComPromocao } from '../../common/preco-promocional';
+import { conferirCupomDoGestor, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
+import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
 import { geocode, montarEndereco } from '../../common/geocode';
@@ -134,7 +142,7 @@ import {
   valoresDoPagamentoMP,
   situacaoDoEstornoMP,
 } from '../../common/mercadopago';
-import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank } from '../../common/pagbank';
+import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank, valoresDaCobrancaPagBank } from '../../common/pagbank';
 import { criarPixRede, consultarDevolucaoRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
 import { GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS } from '../../common/prazo-estorno-pix';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
@@ -154,8 +162,8 @@ import { mensagemDoRobo, resumoDoRobo } from '../atendimento/resumo-do-robo';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { CashbackService } from '../cashback/cashback.service';
 
-import { dataNoFuso, hojeISO, horaNoFuso } from '../../common/data';
-import { MAX_BANNERS, bannerNoPeriodo, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner } from './banner-destino';
+import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
+import { MAX_BANNERS, bannerNoPeriodo, lerBannersLidos, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner, mesmosBanners } from './banner-destino';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
 import { montarMensagemDaPausa, pausaVigenteDoCanal, rotuloDoMotivo, textoDaRecusa, type PausaVigente } from '../../common/pausa-do-canal';
@@ -184,6 +192,7 @@ import { MessengerService } from '../messenger/messenger.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { MODULO_VAGAS, PaginaParaORobo, paginaParaORobo } from '../vagas/pagina-para-o-robo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { avisoDeChegadaDaLoja } from '../../common/aviso-de-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // O tema que a tela mandou, sem a chave dos eventos sazonais (ela não se grava pela rota geral).
@@ -231,10 +240,19 @@ type MapasEstoque = {
   comboMap: Map<string, ComponenteDoCombo[]>;
 };
 
-/** O benefício do pedido (prêmio, cashback) já foi usado por outro pedido: desfaz a transação do consumo (CAR-B-05). */
+/**
+ * O benefício do pedido (prêmio, cashback, o uso do cupom) já foi usado por outro pedido: desfaz a transação do consumo
+ * (CAR-B-05, PROMO-R1-01). `frase` = o que o cliente lê; `motivo` = o motivo gravado no pedido desfeito.
+ */
 class BeneficioJaUsado extends Error {
-  constructor(readonly qual: string) {
+  readonly frase: string;
+  constructor(
+    readonly qual: string,
+    frase?: string,
+    readonly motivo = 'O benefício já tinha sido usado em outro pedido',
+  ) {
     super(`${qual} já foi usado em outro pedido`);
+    this.frase = frase ?? `${qual} já foi usado em outro pedido. Confira o total do carrinho e confirme de novo.`;
   }
 }
 
@@ -1044,6 +1062,70 @@ export class CardapioService {
     return { ingredientes, componentes, alergenos: await alergenos, fraseDeCautela: fraseDeCautela(cfg.alergenosCautela) };
   }
 
+  // Os mais pedidos de cada loja guardados por uma hora (a lista muda devagar; a busca do atendente roda várias vezes por
+  // conversa). Chave = empresa + loja do cardápio; só leitura, nunca dado de um cliente.
+  private static readonly MAIS_PEDIDOS_TTL_MS = 60 * 60 * 1000;
+  private cacheMaisPedidos = new Map<string, { exp: number; vendidos: VendidoNoPeriodo[] }>();
+
+  /**
+   * Os mais vendidos da loja do cardápio nos últimos 30 dias, por produto, para o atendente (`robo-mais-pedidos.ts` — o dono,
+   * 03/12/2026, a 11ª rodada da avaliação). A MESMA regra do Relatórios › Ranking de produtos: comanda fechada, pela `fechada_em`
+   * no fuso da operação, só a loja (`sqlUnidade`; cardápio da empresa inteira = todas as lojas). Sem conseguir ler: lista vazia —
+   * o atendente segue sem o dado (e não diz que algo é o mais pedido).
+   */
+  async maisVendidosDoRobo(token: string): Promise<VendidoNoPeriodo[]> {
+    try {
+      const cfg = await this.resolver(token);
+      const chave = `${cfg.tenantId}|${cfg.unidadeId ?? ''}`;
+      const agora = Date.now();
+      const guardado = this.cacheMaisPedidos.get(chave);
+      if (guardado && guardado.exp > agora) return guardado.vendidos;
+      const hoje = hojeISO();
+      const r: any = await this.db.execute(sql`
+        select ci.produto_id as id, coalesce(sum(ci.quantidade), 0) as qtd
+          from comanda_item ci
+          join comanda c on c.id = ci.comanda_id
+         where c.tenant_id = ${cfg.tenantId} ${sqlUnidade('c.unidade_id', cfg.unidadeId ?? null)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', `${somarDias(hoje, -(MAIS_PEDIDOS_DIAS - 1))} 00:00:00`, `${hoje} 23:59:59.999999`)}
+           and ci.produto_id is not null
+         group by ci.produto_id
+         order by qtd desc
+         limit 10`);
+      const vendidos = (Array.isArray(r) ? r : (r?.rows ?? [])).map((x: any) => ({ produtoId: String(x.id), qtd: Number(x.qtd) }));
+      if (this.cacheMaisPedidos.size > 500) for (const [k, v] of this.cacheMaisPedidos) if (v.exp <= agora) this.cacheMaisPedidos.delete(k);
+      this.cacheMaisPedidos.set(chave, { exp: agora + CardapioService.MAIS_PEDIDOS_TTL_MS, vendidos });
+      return vendidos;
+    } catch (e: any) {
+      this.logger.warn(`busca do robô: os mais pedidos não foram lidos (${e?.message ?? e}); segue sem eles`);
+      return [];
+    }
+  }
+
+  /**
+   * As formas de pagamento ativas da empresa, com as bandeiras marcadas (Financeiro › Formas de pagamento), para o
+   * `consultar_loja` do atendente responder "passa o Alelo?" (`robo-bandeiras.ts`, protótipo aprovado em 03/12/2026). A forma é
+   * da empresa (não tem loja). Sem conseguir ler: null — o atendente segue sem as bandeiras, como antes.
+   */
+  async formasDePagamentoDoRobo(token: string): Promise<LinhaDaForma[] | null> {
+    try {
+      const cfg = await this.resolver(token);
+      return await this.db
+        .select({
+          nome: formaPagamento.nome,
+          tipo: formaPagamento.tipo,
+          ativo: formaPagamento.ativo,
+          tiposPedido: formaPagamento.tiposPedido,
+          bandeiras: formaPagamento.bandeiras,
+        })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true)))
+        .orderBy(formaPagamento.ordem, formaPagamento.nome);
+    } catch (e: any) {
+      this.logger.warn(`consulta do robô: as formas de pagamento não foram lidas (${e?.message ?? e}); segue sem as bandeiras`);
+      return null;
+    }
+  }
+
   async getConfig(tenantId: string, unidadeId?: string | null) {
     // Base pública do cardápio digital: SEMPRE a nuvem (o cliente scaneia o QR com
     // o próprio celular, fora da rede da loja). Mesmo no edge/modo local, o link/QR
@@ -1404,7 +1486,11 @@ export class CardapioService {
       feitoComIa?: boolean;
       imagemAnimadaRef?: string | null;
     }[],
+    lidosRecebidos?: unknown,
   ) {
+    // PROMO-R1-20 e 21: a lista que a tela leu (os ids). O salvar troca a lista INTEIRA, então só grava se ninguém salvou
+    // depois da leitura dela — senão 409 e a tela pede para recarregar (a alteração do outro gestor fica).
+    const lidos = lerBannersLidos(lidosRecebidos);
     // Máximo de MAX_BANNERS no carrossel do cardápio. O destino ("Ao tocar, abre") e o período (B3, mig 482) são conferidos
     // ANTES de apagar os de hoje (V86: toda recusa antes da 1ª gravação); trocar a lista é uma transação só.
     const validos = (Array.isArray(banners) ? banners : []).filter((b) => typeof b?.imagemRef === 'string' && b.imagemRef.trim()).slice(0, MAX_BANNERS);
@@ -1426,6 +1512,16 @@ export class CardapioService {
       };
     });
     await this.db.transaction(async (tx: any) => {
+      // Um salvar de banners por empresa de cada vez (a trava da transação): o segundo espera, relê e vê a lista nova.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`banners:${tenantId}`}), 0)`);
+      const gravados: { id: string }[] = await tx.select({ id: banner.id }).from(banner).where(eq(banner.tenantId, tenantId));
+      if (!mesmosBanners(gravados.map((g) => g.id), lidos))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'BANNERS_MUDARAM',
+          message:
+            'Outra pessoa salvou os banners depois que esta tela os leu. Recarregue os banners para ver como estão agora e refaça a sua alteração.',
+        });
       await tx.delete(banner).where(eq(banner.tenantId, tenantId));
       if (linhas.length) await tx.insert(banner).values(linhas);
     });
@@ -1482,22 +1578,21 @@ export class CardapioService {
     const soAniversariantes = dto?.soAniversariantes === true;
     if (soAniversariantes && (dto.somenteNovos || Number(dto.maxPorCliente) || Number(dto.minDiasSemCompra)))
       throw new BadRequestException('"Só aniversariantes" não se combina com outra condição de uso.');
-    const tipo = ['valor', 'fretegratis'].includes(dto.tipo) ? dto.tipo : 'percentual';
-    const num = (v: any) => (v != null && v !== '' ? String(Number(v)) : null);
-    const int = (v: any) => (v ? Number(v) || null : null);
+    // Valor, teto, mínimo, limites e datas pela régua da integração (PROMO-R1-05, V109): o −10% passava e aumentava o pedido.
+    const c = conferirCupomDoGestor(dto);
     const vals = {
-      tipo,
-      valor: String(Number(dto.valor) || 0),
-      tetoDesconto: tipo === 'percentual' ? num(dto.tetoDesconto) : null,
-      minimo: num(dto.minimo),
+      tipo: c.tipo,
+      valor: c.valor,
+      tetoDesconto: c.tetoDesconto,
+      minimo: c.minimo,
       ativo: dto.ativo != null ? !!dto.ativo : true,
-      validade: dto.validade || null, // FIM da validade (data)
-      validoDe: dto.validoDe || null, // INÍCIO da validade (mig 232)
-      maxUsos: int(dto.maxUsos), // limite GLOBAL de usos (mig 232)
+      validade: c.validade, // FIM da validade (data)
+      validoDe: c.validoDe, // INÍCIO da validade (mig 232)
+      maxUsos: c.maxUsos, // limite GLOBAL de usos (mig 232)
       nome: dto.nome?.trim() || null, // nome amigável (mig 232)
       somenteNovos: !!dto.somenteNovos,
-      maxPorCliente: int(dto.maxPorCliente),
-      minDiasSemCompra: int(dto.minDiasSemCompra),
+      maxPorCliente: c.maxPorCliente,
+      minDiasSemCompra: c.minDiasSemCompra,
     };
     const [ja] = await this.db
       .select({ id: cupom.id })
@@ -1597,21 +1692,21 @@ export class CardapioService {
         ),
       );
     if (!c) return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom inválido.' };
-    // Janela de validade por DATA (fuso SP; dia final inclusivo) — mig 232.
-    const hoje = hojeISO();
-    if (c.validoDe && String(c.validoDe).slice(0, 10) > hoje)
-      return { valido: false, desconto: 0, freteGratis: false, motivo: 'Este cupom ainda não está disponível.' };
-    if (c.validade && String(c.validade).slice(0, 10) < hoje)
-      return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom expirado.' };
-    // Limite GLOBAL de usos (todos os clientes somados) — mig 232.
+    // O cupom de valor zero ou negativo gravado antes da conferência do cadastro (PROMO-R1-05) não vale: nem aumenta o pedido
+    // nem gasta um uso sem desconto.
+    if (c.tipo !== 'fretegratis' && !(Number(c.valor) > 0)) return { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom inválido.' };
+    // Janela de validade por DATA (fuso SP; dia final inclusivo — mig 232) e limite GLOBAL de usos: a MESMA regra das listas
+    // (`cupomForaDeVigor`, PROMO-R1-06). Aqui é a conferência prévia; o teto vale de verdade na reserva do fechamento
+    // (`reservarUsoDoCupom`, PROMO-R1-01).
+    let usos = 0;
     if (c.maxUsos) {
       const u: any = await this.db.execute(
         sql`select count(*)::int as n from cupom_uso where cupom_id = ${c.id}`,
       );
-      const usos = Number(((u?.rows ?? u)[0] ?? {}).n ?? 0);
-      if (usos >= Number(c.maxUsos))
-        return { valido: false, desconto: 0, freteGratis: false, motivo: 'Este cupom esgotou.' };
+      usos = Number(((u?.rows ?? u)[0] ?? {}).n ?? 0);
     }
+    const fora = cupomForaDeVigor(c, usos, hojeISO());
+    if (fora) return { valido: false, desconto: 0, freteGratis: false, motivo: fora };
     if (c.minimo && subtotal < Number(c.minimo))
       return { valido: false, desconto: 0, freteGratis: false, motivo: `Mínimo de R$ ${Number(c.minimo).toFixed(2)}.` };
     const tel = (ctx.telefone ?? '').replace(/\D/g, '');
@@ -1624,17 +1719,10 @@ export class CardapioService {
       telefoneVerificado: ctx.telefoneVerificado === true,
     });
     if (!regra.ok) return { valido: false, desconto: 0, freteGratis: false, motivo: regra.motivo };
-    let desconto = 0;
-    let freteGratis = false;
-    if (c.tipo === 'fretegratis') {
-      freteGratis = true;
-    } else if (c.tipo === 'valor') {
-      desconto = Math.min(subtotal, Number(c.valor));
-    } else {
-      desconto = (subtotal * Number(c.valor)) / 100;
-      if (c.tetoDesconto) desconto = Math.min(desconto, Number(c.tetoDesconto));
-      desconto = Number(desconto.toFixed(2));
-    }
+    // O desconto em centavos, entre zero e o subtotal (PROMO-R1-05: o −10% gravado aumentava o pedido), e o percentual pelo
+    // arredondamento do projeto (PROMO-R1-22: R$ 10,35 com 50% = R$ 5,18).
+    const freteGratis = c.tipo === 'fretegratis';
+    const desconto = paraReais(descontoDoCupomCent(c, paraCentavos(subtotal)));
     return {
       valido: true,
       desconto,
@@ -1656,18 +1744,13 @@ export class CardapioService {
     const semRegra = (await this.aniversario.existe('cupom_regra'))
       ? sql`not exists (select 1 from cupom_regra r where r.cupom_id = ${cupom.id})`
       : sql`true`;
-    const lista = await this.db
+    const todos = await this.db
       .select()
       .from(cupom)
-      .where(
-        and(
-          eq(cupom.tenantId, cfg.tenantId),
-          eq(cupom.ativo, true),
-          // O dia é o da operação (ERR-460): com o dia do banco, o cupom que vale até hoje sumia da lista às 21h.
-          or(sql`${cupom.validade} is null`, sql`${cupom.validade} >= ${hojeISO()}::date`),
-          semRegra,
-        ),
-      );
+      .where(and(eq(cupom.tenantId, cfg.tenantId), eq(cupom.ativo, true), semRegra));
+    // Só o que o fechamento aceitaria HOJE (PROMO-R1-06, V74): começo, fim e limite total pela MESMA regra da aplicação. O
+    // dia é o da operação (ERR-460).
+    const lista = await this.cuponsEmVigor(todos);
     const sub = Number(subtotal) || 0;
     const out: any[] = [];
     for (const c of lista) {
@@ -1685,6 +1768,82 @@ export class CardapioService {
       });
     }
     return out;
+  }
+
+  /**
+   * RESERVA o uso do cupom para o pedido, na transação do consumo dos benefícios (PROMO-R1-01, V98/V118). Um fechamento de
+   * cada vez por cupom (a trava da linha do cupom — sem mudar nada nela, não dispara o sync) e o teto GLOBAL e o POR CLIENTE
+   * conferidos na própria gravação: o segundo de dois fechamentos que chegaram juntos à conferência prévia (`avaliarCupom`)
+   * vê o uso do primeiro e não cabe. O uso já reservado para ESTE pedido vale (repetição). Devolve `null` (reservado) ou o
+   * motivo. Limite 0/nulo = sem limite; negativo (dado antigo) = nenhum uso — a mesma régua do `cupomForaDeVigor`.
+   * O cliente do uso: o da credencial de Sua conta ou o cadastro do telefone (o pedido ainda não está ligado a ele); o
+   * telefone vai sempre (o limite por cliente conta por ele).
+   */
+  private async reservarUsoDoCupom(
+    tx: any,
+    r: { tenantId: string; cupomId: string; pedidoId: string; telefone?: string; clienteId: string | null },
+  ): Promise<'esgotou' | 'por_cliente' | 'indisponivel' | null> {
+    const linhas = (x: any): any[] => x?.rows ?? x ?? [];
+    const trava = linhas(
+      await tx.execute(sql`select id from cupom where id = ${r.cupomId}::uuid and tenant_id = ${r.tenantId}::uuid for no key update`),
+    );
+    if (!trava.length) return 'indisponivel'; // apagado no meio do fechamento
+    const tel = String(r.telefone ?? '').replace(/\D/g, '');
+    const doCadastro = telefoneCadastro(r.telefone);
+    const formas = doCadastro.length >= 10 ? formasNoCadastro(doCadastro) : [];
+    const cliente = r.clienteId
+      ? sql`${r.clienteId}::uuid`
+      : formas.length
+        ? sql`(select cl.id from cliente cl
+                where cl.tenant_id = ${r.tenantId}::uuid and cl.telefone in (${sql.join(formas.map((f) => sql`${f}`), sql`, `)})
+                order by (cl.telefone = ${doCadastro}) desc, cl.criado_em limit 1)`
+        : sql`null::uuid`;
+    // Já reservado para este pedido: vale (a mesma chamada repetida não gasta dois usos).
+    const ja = linhas(
+      await tx.execute(sql`select 1 from cupom_uso where cupom_id = ${r.cupomId}::uuid and pedido_id = ${r.pedidoId}::uuid limit 1`),
+    );
+    if (ja.length) return null;
+    // Com a trava, esta instrução enxerga o uso que outro fechamento acabou de gravar: o teto é conferido e o uso, gravado juntos.
+    const feito = linhas(
+      await tx.execute(sql`
+        insert into cupom_uso (tenant_id, cupom_id, cliente_id, telefone, pedido_id)
+        select c.tenant_id, c.id, ${cliente}, ${tel || null}::text, ${r.pedidoId}::uuid
+          from cupom c
+         where c.id = ${r.cupomId}::uuid and c.tenant_id = ${r.tenantId}::uuid
+           and (coalesce(c.max_usos, 0) = 0
+                or (select count(*) from cupom_uso u where u.cupom_id = c.id) < c.max_usos)
+           and (coalesce(c.max_por_cliente, 0) = 0
+                or (select count(*) from cupom_uso u where u.cupom_id = c.id and u.telefone = ${tel}) < c.max_por_cliente)
+        returning id`),
+    );
+    if (feito.length) return null;
+    // Não coube: qual dos dois limites (só para a frase ao cliente — nada foi gravado).
+    const [lim] = linhas(
+      await tx.execute(sql`
+        select coalesce(c.max_usos, 0) <> 0
+               and (select count(*) from cupom_uso u where u.cupom_id = c.id) >= c.max_usos as esgotou
+          from cupom c where c.id = ${r.cupomId}::uuid`),
+    );
+    return lim?.esgotou ? 'esgotou' : 'por_cliente';
+  }
+
+  /**
+   * Os cupons que valem HOJE (PROMO-R1-06): a regra da aplicação (`cupomForaDeVigor` — começo, fim e limite total) sobre uma
+   * lista já filtrada por empresa e "ativo". Os usos de todos numa consulta só (agrupada), nunca uma por cupom.
+   */
+  private async cuponsEmVigor<T extends { id: string; validoDe?: unknown; validade?: unknown; maxUsos?: unknown }>(lista: T[]): Promise<T[]> {
+    const comLimite = lista.filter((c) => !!Number(c.maxUsos ?? 0)).map((c) => c.id);
+    const usos = new Map<string, number>();
+    if (comLimite.length) {
+      const r = await this.db
+        .select({ id: cupomUso.cupomId, n: sql<number>`count(*)::int` })
+        .from(cupomUso)
+        .where(inArray(cupomUso.cupomId, comLimite))
+        .groupBy(cupomUso.cupomId);
+      for (const x of r) usos.set(String(x.id), Number(x.n));
+    }
+    const hoje = hojeISO();
+    return lista.filter((c) => cupomForaDeVigor(c, usos.get(String(c.id)) ?? 0, hoje) === null);
   }
 
   // ===== Público (por token) =====
@@ -2368,6 +2527,20 @@ export class CardapioService {
     }
   }
 
+  /**
+   * O aviso "chegando" que a loja manda, para a pergunta ANTES do pedido ("vou ser avisado quando chegar?" — F6 da 10ª rodada,
+   * 03/12/2026, `common/aviso-de-chegada.ts`): só com o app do entregador em uso e por onde mandar. Falha: null (não promete).
+   */
+  async avisoDeChegadaDaLoja(token: string): Promise<{ lojaAvisaQuandoChega: boolean; minutosAntesNoPredio: number | null } | null> {
+    try {
+      const cfg: any = await this.resolver(token);
+      return await avisoDeChegadaDaLoja(this.db, cfg.tenantId, cfg.unidadeId ?? null);
+    } catch (e) {
+      this.logger.warn(`aviso de chegada da loja não lido (o atendente não promete): ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+  }
+
   /** Lembrança da amostra da cozinha por loja: 2 min (muitas conversas ao mesmo tempo não repetem a mesma conta). */
   private static readonly cozinhaLembrada = new Map<string, { ate: number; amostra: AmostraDaCozinha }>();
 
@@ -2412,14 +2585,21 @@ export class CardapioService {
     CardapioService.cozinhaLembrada.clear();
   }
 
-  private async temPixOnlineNoCardapio(cfg: any): Promise<boolean> {
-    const formas = await this.db
-      .select({ nome: formaPagamento.nome })
+  /** As formas marcadas "Mostrar no cardápio digital", na ordem do cadastro — a base de `formasDoCardapio` (ERR-1468). */
+  private formasMarcadasNoCardapio(tenantId: string): Promise<FormaMarcadaNoCardapio[]> {
+    return this.db
+      .select({ nome: formaPagamento.nome, tipo: formaPagamento.tipo })
       .from(formaPagamento)
-      .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true)));
-    const lista = formas.length ? formas.map((f) => f.nome) : Array.isArray(cfg.pagamentos) ? cfg.pagamentos : [];
-    // Sem gateway não há Pix online: o agendado volta ao "na entrega" em vez de exigir um Pix que não sai.
-    return lista.includes('pix') && (await this.cobraOnline(cfg.tenantId));
+      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true), eq(formaPagamento.cardapio, true)))
+      .orderBy(formaPagamento.ordem, formaPagamento.nome);
+  }
+
+  private async temPixOnlineNoCardapio(cfg: any): Promise<boolean> {
+    const formas = await this.formasMarcadasNoCardapio(cfg.tenantId);
+    // A mesma lista do menu (`formasDoCardapio`): a forma cadastrada do tipo Pix conta como o Pix online. Sem gateway não há Pix
+    // online: o agendado volta ao "na entrega" em vez de exigir um Pix que não sai.
+    if (!cardapioTemPix(formas, cfg.pagamentos)) return false;
+    return formasDoCardapio(formas, cfg.pagamentos, await this.cobraOnline(cfg.tenantId)).includes('pix');
   }
 
   /**
@@ -2500,13 +2680,34 @@ export class CardapioService {
       agora,
     });
     if ('duvida' in esc) {
+      // A DÚVIDA só com horários que TÊM VAGA (a 8ª rodada da avaliação, 03/12/2026 — B11, ERR-1249): a pergunta oferecia
+      // "10:00 da manhã" sem conferir a vaga e, escolhida, vinha "esse horário não está livre". Cada leitura vira a opção
+      // dela (com vaga) ou a janela livre mais perto dela. E a frase não diz mais "a loja atende às 10:00 e às 22:00" — o
+      // atendente repetia assim, como se fossem os dois únicos horários da loja.
       const [manha, noite] = esc.duvida;
       const h = (v: string) => v.slice(11, 16);
+      const notas: string[] = [];
+      const valores: string[] = [];
+      for (const v of esc.duvida) {
+        const c = conferir(v);
+        const valor = c.ok ? v : (c.sugestoes[0]?.valor ?? null);
+        if (!c.ok) notas.push(valor ? `às ${h(v)} não há vaga — o mais perto é ${h(valor)}` : `às ${h(v)} não há vaga nesse dia`);
+        if (valor && !valores.includes(valor)) valores.push(valor);
+      }
+      if (!valores.length) {
+        const c = conferir(manha);
+        return { ok: false as const, motivo: c.ok ? 'fora' : c.motivo, mensagem: `Nem às ${h(manha)} nem às ${h(noite)} há vaga nesse dia.`, sugestoes: [] as string[], valor: manha };
+      }
+      const sugestoes = valores.map((v) => rotuloDaJanela(v, agora));
       return {
         ok: false as const,
         motivo: 'duvida',
-        mensagem: `A loja atende às ${h(manha)} e às ${h(noite)}: pergunte ao cliente se é ${h(manha)} da manhã ou ${h(noite)}.`,
-        sugestoes: [`${rotuloDaJanela(manha, agora)} da manhã`, rotuloDaJanela(noite, agora)],
+        mensagem:
+          `O cliente disse ${h(manha)} sem dizer se é de manhã ou de noite, e a loja atende nos dois horários: pergunte qual ele quer, ` +
+          `com as opções ${sugestoes.map((s) => `"${s}"`).join(' e ')}.` +
+          (notas.length ? ` (${notas.join('; ')}.)` : '') +
+          ` Não diga que a loja "atende às ${h(manha)} e às ${h(noite)}".`,
+        sugestoes,
       };
     }
     const conf = conferir(esc.valor);
@@ -2675,18 +2876,8 @@ export class CardapioService {
       cfg.encomendaAtiva
         ? this.regrasSinalDe(cfg.tenantId, cfg.unidadeId)
         : Promise.resolve([] as any[]),
-      // Formas de pagamento do cardápio = as `forma_pagamento` marcadas p/ cardápio.
-      this.db
-        .select({ nome: formaPagamento.nome })
-        .from(formaPagamento)
-        .where(
-          and(
-            eq(formaPagamento.tenantId, cfg.tenantId),
-            eq(formaPagamento.ativo, true),
-            eq(formaPagamento.cardapio, true),
-          ),
-        )
-        .orderBy(formaPagamento.ordem, formaPagamento.nome),
+      // Formas de pagamento do cardápio = as `forma_pagamento` marcadas p/ cardápio (com o tipo: a do tipo Pix é o Pix online).
+      this.formasMarcadasNoCardapio(cfg.tenantId),
     ]);
 
     // Só as categorias disponíveis agora (janelas dias/horários); vazio = sempre.
@@ -2805,17 +2996,34 @@ export class CardapioService {
     // Adicional esgotado/desativado na opção de origem não aparece (o pedido também recusa — opcao-fora-de-venda.ts).
     const origemForaDeVenda = new Set(imgs.filter((o: any) => opcaoForaDeVenda(o)).map((o: any) => o.id));
     const opcaoEmVenda = (o: any) => !(o.origemOpcaoId && origemForaDeVenda.has(o.origemOpcaoId));
-    // Fallback: se nenhuma foi marcada ainda, usa o `pagamentos` legado (sem regressão).
-    const pagamentosCardapio = formasCardapio.map((f) => f.nome);
-    const pagamentosCadastrados: string[] = pagamentosCardapio.length ? pagamentosCardapio : ((cfg.pagamentos as string[] | null) ?? []);
-    // Pix só aparece na loja que consegue cobrar: a mesma regra do fechamento do pedido. O CARTÃO ONLINE não aparece em loja
+    // As etapas de cada produto, as opções de cada etapa e as variações de cada produto, agrupadas UMA vez (DES-R1-09,
+    // auditoria de desempenho, rodada 1): cada produto filtrava as listas INTEIRAS da empresa — 200 produtos com 400 etapas,
+    // 2.000 opções e 400 variações davam ~1,4 milhão de comparações por abertura do cardápio. O agrupamento mantém a ordem
+    // das listas (etapas e opções pela `ordem`), e as regras de cada uma (variação inativa, opção fora de venda, esgotado pela
+    // etapa obrigatória) continuam abaixo, iguais.
+    const agrupar = <T>(linhas: T[], chave: (x: T) => string) => {
+      const m = new Map<string, T[]>();
+      for (const x of linhas) {
+        const k = chave(x);
+        const doGrupo = m.get(k);
+        if (doGrupo) doGrupo.push(x);
+        else m.set(k, [x]);
+      }
+      return m;
+    };
+    const gruposDoProduto = agrupar(grupos as any[], (g) => g.produtoId);
+    const opcoesDoGrupo = agrupar(opcoes as any[], (o) => o.grupoId);
+    const variacoesDoProduto = agrupar(variacoes as any[], (v) => v.produtoId);
+    // As formas marcadas para o cardápio (sem nenhuma marcada, o `pagamentos` legado), pela regra única `formasDoCardapio`: a
+    // forma cadastrada do tipo Pix é o Pix ONLINE na loja que consegue cobrar (ERR-1468 — ia com o nome e virava "pagar na
+    // entrega"); sem gateway o Pix online não aparece, a mesma regra do fechamento do pedido. O CARTÃO ONLINE não aparece em loja
     // nenhuma (CAR-B-06 da revisão de 25/11/2026): não há cobrança de cartão implementada — os três provedores só geram Pix, e o
     // cliente que escolhia "Cartão online" caía num QR de Pix. Volta quando houver o fluxo de cartão de verdade.
-    const pagamentosDaLoja = (
-      pagamentosCadastrados.includes('pix') && !(await this.cobraOnline(cfg.tenantId))
-        ? pagamentosCadastrados.filter((f) => f !== 'pix')
-        : pagamentosCadastrados
-    ).filter((f) => f !== 'cartao');
+    const pagamentosDaLoja = formasDoCardapio(
+      formasCardapio,
+      cfg.pagamentos,
+      cardapioTemPix(formasCardapio, cfg.pagamentos) ? await this.cobraOnline(cfg.tenantId) : false,
+    );
     const alergs = await alergenosDoMenu;
     const comAlergenos = [...alergs.values()].some((a) => a.situacao === 'informado');
 
@@ -2937,6 +3145,10 @@ export class CardapioService {
       evento: await this.eventoDoCardapio(cfg, previaEvento),
       // Contexto para o robô/atendimento (o n8n lê tudo com o token):
       horarios: cfg.horarios ?? [],
+      // O horário da retirada e do consumo no local quando NÃO é o mesmo da entrega (`horarioUnico` = false; a mesma regra do
+      // `horariosDoTipo`); null = o mesmo horário. O atendente só via o da entrega e, com a retirada fechada, dizia que ela "também
+      // vai até 00:30" — o cadastro dizia 03:00 (03/12/2026, teste do dono, ERR-1245).
+      horariosRetirada: cfg.horarioUnico === false ? this.horariosDoTipo(cfg, 'retirada') : null,
       tipos: {
         delivery: cfg.tipoDelivery !== false,
         retirada: !!cfg.tipoRetirada,
@@ -2977,13 +3189,14 @@ export class CardapioService {
       // Banners ativos e no período (aparecem no topo do cardápio no lugar da busca; B3: o destino de vagas resolvido).
       banners: await this.bannersDoPublico(cfg.tenantId, cfg.unidadeId ?? null),
       produtos: lista.map((p: any) => {
-        const promo = p.precoPromocional != null ? Number(p.precoPromocional) : null;
+        // A promoção que vale (PROMO-R1-03/04): maior que zero e menor que o preço de venda — a mesma régua do checkout.
+        const { preco, precoDe } = precoComPromocao(p.precoVenda, p.precoPromocional);
         return {
           id: p.id,
           nome: p.nome,
           descricao: p.descricao,
-          precoVenda: promo ?? Number(p.precoVenda),
-          precoDe: promo != null ? Number(p.precoVenda) : null,
+          precoVenda: preco,
+          precoDe,
           categoriaId: p.categoriaId,
           imagemRef: p.imagemRef,
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
@@ -3001,21 +3214,20 @@ export class CardapioService {
             esgotados.has(p.id) ||
             p.disponivelCardapio === false ||
             (pausados ? pausados.has(p.id) : p.pausadoEstoque === true) ||
-            grupos.some((g) => {
-              if (g.produtoId !== p.id || !(g.obrigatorio || Number(g.min) > 0)) return false;
-              const doGrupo = opcoes.filter((o) => o.grupoId === g.id);
+            (gruposDoProduto.get(p.id) ?? []).some((g) => {
+              if (!(g.obrigatorio || Number(g.min) > 0)) return false;
+              const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
               return doGrupo.length > 0 && !doGrupo.some(opcaoEmVenda);
             }),
-          variacoes: variacoes
-            .filter((v) => v.produtoId === p.id && v.ativo !== false)
+          variacoes: (variacoesDoProduto.get(p.id) ?? [])
+            .filter((v) => v.ativo !== false)
             .map((v) => ({
               id: v.id,
               nome: v.nome,
               precoVenda: Number(v.precoVenda),
               atributos: v.atributos ?? {},
             })),
-          grupos: grupos
-            .filter((g) => g.produtoId === p.id)
+          grupos: (gruposDoProduto.get(p.id) ?? [])
             .map((g) => ({
               id: g.id,
               nome: g.nome,
@@ -3024,8 +3236,8 @@ export class CardapioService {
               max: g.max,
               obrigatorio: g.obrigatorio,
               regra: regraDoGrupo(g),
-              opcoes: opcoes
-                .filter((o) => o.grupoId === g.id && opcaoEmVenda(o))
+              opcoes: (opcoesDoGrupo.get(g.id) ?? [])
+                .filter((o) => opcaoEmVenda(o))
                 .map((o) => ({
                   id: o.id,
                   nome: o.nome,
@@ -3255,7 +3467,15 @@ export class CardapioService {
       origem: quem.origem === 'loja' ? 'web' : quem.origem,
     } as any);
     await this.delivery.avisarHorarioDoAgendado(cfg.tenantId, p.id).catch(() => undefined);
-    return { ok: true, mudou: true, agendamento: conf.instante.toISOString(), quando: quandoDoAgendado(conf.instante) };
+    // `comeca`: a hora em que a cozinha começa no horário novo — a mesma conta do aviso que acabou de sair (`comecaDoAgendado`),
+    // para o atendente não inventar outra (C11 da 21ª rodada da avaliação, ERR-1407).
+    return {
+      ok: true,
+      mudou: true,
+      agendamento: conf.instante.toISOString(),
+      quando: quandoDoAgendado(conf.instante),
+      comeca: emSaoPaulo(inicioDoPreparo(conf.instante, preparoDoTipo(cfg, p.tipo))).hora,
+    };
   }
 
   /** O cliente muda o horário pela página do pedido (só com a prova de dono: o `ref` do link ou o token de Sua conta). */
@@ -3457,6 +3677,10 @@ export class CardapioService {
     // Pedido encerrado não recebe cobrança: o cliente pagaria por algo que a loja não vai entregar (B-01).
     if (p.status === 'cancelado') throw new BadRequestException('Este pedido foi cancelado e não pode ser pago.');
     if (p.status === 'concluido') throw new BadRequestException('Este pedido já foi concluído.');
+    // P1b-2 (FP-3): o Pix deste pedido foi cancelado e ele passou a ser pago na entrega (`trocarPixPelaEntrega`) — a página
+    // aberta de antes não gera outra cobrança (o cliente pagaria no Pix e de novo na porta).
+    if (p.statusPagamento === 'na_entrega' && String(p.formaPagamento ?? '').toLowerCase() !== 'pix' && p.gatewayPaymentId)
+      throw new BadRequestException('O pagamento deste pedido agora é na entrega.');
 
     // Encomenda com sinal pendente: cobra SÓ o valor do sinal (resto na entrega).
     const ehSinal = p.sinalStatus === 'pendente' && p.sinalValor != null;
@@ -3666,6 +3890,11 @@ export class CardapioService {
     tenantId: string,
     provedor: string,
     paymentId: string,
+    /**
+     * O que já voltou por devoluções PARCIAIS conferidas (o item tirado do pedido pago — mig 557, EP-7). Só a Rede usa: ela não diz
+     * quanto já voltou, e o estorno total pede o resto. O Mercado Pago e o PagBank leem o devolvido no próprio pagamento.
+     */
+    jaDevolvido = 0,
   ): Promise<{ id: string; status: string; situacao: 'feito' | 'processando'; total?: number | null; devolvido?: number | null }> {
     // `situacao` (FIN-R3-04, rodada 3 do Financeiro, 29/11/2026): o estorno saiu de vez ('feito') ou ficou EM PROCESSAMENTO no
     // provedor ('processando' — a Rede responde 360, o Mercado Pago `in_process`): quem chama guarda o protocolo (`id`) e confirma
@@ -3681,7 +3910,7 @@ export class CardapioService {
     if (provedor === 'rede') {
       const c = await lerCredencialRede(this.db, tenantId);
       if (!c) throw new Error('sem a credencial da Rede');
-      const r = await reembolsarPagamentoRede(c, paymentId);
+      const r = await reembolsarPagamentoRede(c, paymentId, undefined, jaDevolvido);
       return { ...r, situacao: r.status === 'processing' ? 'processando' : 'feito' };
     }
     if (provedor === 'mercadopago') {
@@ -3805,6 +4034,66 @@ export class CardapioService {
     throw new Error(`gateway desconhecido: ${provedor}`);
   }
 
+  /**
+   * A DEVOLUÇÃO PARCIAL do Pix (mig 557 — o item tirado do pedido pago; quem chama é a rotina `devolucao-pix.service.ts`, só na
+   * nuvem): pede ao gateway que recebeu o pedido a devolução de `valor` (reais), SEMPRE com o valor explícito. O Mercado Pago leva a
+   * chave de idempotência da devolução (`refund-<pagamento>-dev-<alteração>`: repetir não devolve duas vezes) e o cabeçalho que
+   * devolve o reembolso em processamento com o id. `processando` = o protocolo fica e o desfecho se confere depois
+   * (`conferirEstorno`). Recusa do gateway lança; a falha da Rede vem classificada (`GatewayError.ambiguo`).
+   */
+  async devolverParteDoPix(
+    tenantId: string,
+    provedor: string,
+    paymentId: string,
+    valor: number,
+    chave: string,
+  ): Promise<{ id: string; situacao: 'feito' | 'processando'; devolvido: number | null }> {
+    if (!paymentId) throw new Error('o pedido não tem o id do pagamento');
+    const v = Math.round(Number(valor) * 100) / 100;
+    if (!(v > 0)) throw new Error('valor da devolução inválido');
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      const r = await reembolsarPagamentoMP(t, paymentId, v, chave, true);
+      const s = situacaoDoEstornoMP(r.status);
+      if (s === 'negado') throw new Error(`Mercado Pago recusou a devolução (${r.status})`);
+      return { id: r.id, situacao: s, devolvido: s === 'feito' ? r.valor : null };
+    }
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      // A parcial não muda a situação da cobrança (fica PAID): a resposta 2xx com o valor pedido é a devolução feita (a doc).
+      const r = await reembolsarPagamentoPagBank(t, paymentId, v);
+      return { id: r.id, situacao: 'feito', devolvido: null };
+    }
+    if (provedor === 'rede') {
+      const c = await lerCredencialRede(this.db, tenantId);
+      if (!c) throw new Error('sem a credencial da Rede');
+      const r = await reembolsarPagamentoRede(c, paymentId, v);
+      return { id: r.id, situacao: r.status === 'processing' ? 'processando' : 'feito', devolvido: null };
+    }
+    throw new Error(`gateway desconhecido: ${provedor}`);
+  }
+
+  /**
+   * O valor pago e QUANTO já voltou do pagamento, lidos no próprio gateway (a devolução parcial confere antes de pedir — mig 557).
+   * `null` = o gateway não informa (a Rede só diz o valor de cada devolução, pelo protocolo). Lança quando não responde agora.
+   */
+  async devolvidoDoPagamento(tenantId: string, provedor: string, paymentId: string): Promise<{ total: number | null; devolvido: number } | null> {
+    if (!paymentId) return null;
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      return valoresDoPagamentoMP(t, paymentId);
+    }
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      return valoresDaCobrancaPagBank(t, paymentId);
+    }
+    return null;
+  }
+
   // ===== Pix AVULSO da loja (mig 373 — o Pix do adicional que o robô põe no pedido já pago) =====
 
   /**
@@ -3886,6 +4175,122 @@ export class CardapioService {
       if (t) await cancelarPagamentoMP(t, id);
     } catch (e) {
       this.logger.warn(`PIX avulso: o cancelamento no Mercado Pago falhou (${id}): ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  // ===== C14 P1b-2 (FP-3): o Pix ainda não pago vira pagamento NA ENTREGA =====
+
+  /**
+   * O pedido do cardápio no Pix AINDA NÃO PAGO vira pagamento na entrega, sem cobrança em dobro (FP-3 do
+   * `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026):
+   *  1. o Pix do pedido é CANCELADO no banco, e a troca só segue com o banco dizendo "cancelado" — consultado DEPOIS de cancelar
+   *     (o cancelamento do Mercado Pago não diz se deu certo). O Pix que caiu antes vale: o pedido é aprovado como pago. O PagBank e
+   *     a Rede não deixam cancelar: recusa (`PIX_SEM_CANCELAR`) — o Pix antigo pago depois cobraria em dobro;
+   *  2. com o pedido ainda "novo", "aguardando" e não pago (gravação condicional — o aviso do Pix e o prazo dos 10 minutos podem
+   *     chegar no meio), grava a forma da porta pela MESMA conta da alteração (`pagamentoNaPorta`, contra o total inteiro) e o
+   *     pagamento "na entrega";
+   *  3. o pedido vai à loja pelo mesmo caminho do Pix pago (`aoConfirmarPagamento`: o aceite automático; com o servidor da loja
+   *     ligado, ele aceita — o pedido "novo" não tocado desce com a forma nova).
+   * O prazo dos 10 minutos (`expirarPixNaoPagos`) olha só o "aguardando": o pedido trocado sai dele.
+   */
+  async trocarPixPelaEntrega(
+    tenantId: string,
+    pedidoId: string,
+    dto: { parcelas: unknown },
+  ): Promise<
+    | { situacao: 'trocada'; de: string; para: string; maquininha: boolean }
+    | { situacao: 'ja_pago' | 'cancelado' | 'sem_resposta' }
+  > {
+    const pedidas = lerPagamentoDaAlteracao({ parcelas: dto?.parcelas });
+    if (!pedidas?.length) throw new BadRequestException('Forma de pagamento: diga como o cliente vai pagar na entrega.');
+    const ler = async () =>
+      (await this.db.select().from(pedidoExterno).where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, tenantId))))[0];
+    const p: any = await ler();
+    if (!p) throw new NotFoundException('Pedido não encontrado.');
+    if (p.pago || p.statusPagamento === 'aprovado') return { situacao: 'ja_pago' };
+    if (p.status === 'cancelado') return { situacao: 'cancelado' };
+    if (p.canal !== 'cardapio' || p.status !== 'novo' || p.statusPagamento !== 'aguardando' || (p.sinalStatus && p.sinalStatus !== 'nao'))
+      throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'Este pedido não está esperando o Pix.' });
+
+    // 1. O Pix no banco: sem cobrança gerada, nada a cancelar.
+    if (p.gatewayPaymentId) {
+      if (p.gatewayProvider !== 'mercadopago')
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'PIX_SEM_CANCELAR',
+          message: 'O banco deste Pix não deixa cancelar a cobrança: a troca para pagar na entrega é com a equipe.',
+        });
+      const banco = await this.cancelarEConferirPixMP(tenantId, String(p.gatewayPaymentId));
+      if (banco === 'pago') {
+        await this.aprovarPagamento(tenantId, pedidoId);
+        return { situacao: 'ja_pago' };
+      }
+      if (banco !== 'cancelado') return { situacao: 'sem_resposta' };
+    }
+
+    // 2. A forma da porta, contra o total inteiro (nada foi pago), e a gravação condicional.
+    const conta = pagamentoNaPorta(
+      { total: p.total, pagamentos: [], pago: false, pagoOnline: false, statusPagamento: 'na_entrega', formaPagamento: 'pix', trocoPara: null },
+      pedidas,
+      paraCentavos(Number(p.total)),
+    );
+    if (!conta.ok) throw new ConflictException({ statusCode: 409, code: conta.recusa.code, message: conta.recusa.message });
+    const v = conta.valores;
+    const [row] = await this.db
+      .update(pedidoExterno)
+      .set({ formaPagamento: v.formaPagamento, pagamentos: v.pagamentos, trocoPara: v.trocoPara, statusPagamento: 'na_entrega', updatedAt: new Date() })
+      .where(
+        and(
+          eq(pedidoExterno.id, pedidoId),
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.status, 'novo'),
+          eq(pedidoExterno.statusPagamento, 'aguardando'),
+          eq(pedidoExterno.pago, false),
+        ),
+      )
+      .returning({ id: pedidoExterno.id });
+    if (!row) {
+      // O aviso do Pix ou o prazo dos 10 minutos chegaram no meio: vale o que está gravado.
+      const agora: any = await ler();
+      if (agora?.pago || agora?.statusPagamento === 'aprovado') return { situacao: 'ja_pago' };
+      if (agora?.status === 'cancelado') return { situacao: 'cancelado' };
+      throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'O pagamento deste pedido mudou: confira de novo.' });
+    }
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: p.unidadeId ?? null,
+        atorId: null,
+        atorPerfil: null,
+        tipo: 'delivery',
+        acao: 'pix_trocado_pela_entrega',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: pedidoId,
+        detalhe: { pedido: p.numero ?? null, de: v.mudanca.de, para: v.mudanca.para, pixCancelado: !!p.gatewayPaymentId },
+        origem: 'robo',
+      })
+      .catch((e: any) => this.logger.warn(`auditoria do Pix trocado pela entrega (pedido ${pedidoId}): ${e?.message ?? e}`));
+    // 3. O pedido vai à loja, como o Pix pago.
+    await this.aoConfirmarPagamento(tenantId, pedidoId);
+    return { situacao: 'trocada', de: v.mudanca.de, para: v.mudanca.para, maquininha: v.mudanca.maquininha };
+  }
+
+  /**
+   * Cancela o Pix do Mercado Pago e CONFERE pela consulta: 'pago' (aprovado antes de cancelar), 'cancelado' (não dá mais para
+   * pagar) ou 'sem_resposta' (o banco não confirmou — nada muda). Nunca lança.
+   */
+  private async cancelarEConferirPixMP(tenantId: string, pagamentoId: string): Promise<'pago' | 'cancelado' | 'sem_resposta'> {
+    const situacao = (s: string) => (s === 'approved' ? 'pago' : s === 'cancelled' || s === 'rejected' ? 'cancelado' : null);
+    try {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) return 'sem_resposta';
+      const antes = situacao((await consultarPagamentoMP(t, pagamentoId)).status);
+      if (antes) return antes;
+      await cancelarPagamentoMP(t, pagamentoId);
+      return situacao((await consultarPagamentoMP(t, pagamentoId)).status) ?? 'sem_resposta';
+    } catch (e) {
+      this.logger.warn(`Pix trocado pela entrega: o Mercado Pago não confirmou (${pagamentoId}): ${e instanceof Error ? e.message : e}`);
+      return 'sem_resposta';
     }
   }
 
@@ -4628,16 +5033,51 @@ export class CardapioService {
   //   • a opção pertence a um grupo/etapa DESTE produto;
   //   • min/max/obrigatório de cada etapa são respeitados.
   // Opção INFORMATIVA (sem código PDV) entra como observação: não soma preço.
-  private async resolverOpcoes(tenantId: string, produtoId: string, opcaoIds: string[]) {
-    // MANTÉM repetições: a mesma opção pode vir N vezes quando o grupo é
-    // 'varias_com_repeticao' (ex.: 3× Bacon). Onde a regra não permite, a
-    // quantidade é travada em 1 mais abaixo.
-    const brutas = (opcaoIds ?? []).filter(Boolean);
-    const distintas = [...new Set(brutas)];
-    // Etapas do produto + opções (o motor materializado é a fonte da verdade).
+  // `lote` (DES-R1-08): o que o pedido inteiro já leu de uma vez (`loteDaPrecificacao`); sem ele — ou com o produto fora do
+  // lote —, as leituras deste produto, como sempre.
+  private async resolverOpcoes(tenantId: string, produtoId: string, opcaoIds: string[], lote?: LoteDaPrecificacao) {
+    const doLote = lote?.etapas.get(produtoId);
+    if (doLote) return this.conferirEscolhas(doLote, opcaoIds, async () => lote!.foraDeVenda);
+    const etapas = (await this.etapasDosProdutos(tenantId, [produtoId])).get(produtoId)!;
+    return this.conferirEscolhas(etapas, opcaoIds, (origens) => this.origensForaDeVenda(tenantId, origens));
+  }
+
+  // As leituras da precificação de TODAS as linhas do pedido de uma vez (DES-R1-08, auditoria de desempenho, rodada 1): a
+  // variação, as etapas do produto, as opções das etapas, a regra de cada etapa e a opção de origem (esgotada/desativada) eram
+  // relidas POR LINHA — 24 linhas = 120 consultas; agora até 5, restritas à empresa e aos ids do pedido. As conferências
+  // continuam por linha, na mesma ordem e com as mesmas mensagens (`variacaoDaLinha` e `resolverOpcoes(…, lote)`).
+  private async loteDaPrecificacao(
+    tenantId: string,
+    itens: { produtoId: string; variacaoId?: string | null; complementos?: string[] | null }[],
+  ): Promise<LoteDaPrecificacao & { variacaoDaLinha: (produtoId: string, variacaoId: string | null | undefined) => Promise<any> }> {
+    // Só o id no formato canônico entra no lote (as chaves dos mapas são o texto que o banco devolve); o resto lê sozinho.
+    const canonico = (x: unknown): x is string =>
+      typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+    const variacaoDaLinha = await this.vendas.variacoesDoPedido(this.db, tenantId, itens);
+    const etapas = await this.etapasDosProdutos(tenantId, [...new Set(itens.map((i) => i.produtoId).filter(canonico))]);
+    // A opção de origem só das escolhas que são de uma etapa do produto da linha (a opção de outro produto é recusada antes).
+    const origens = new Set<string>();
+    for (const it of itens) {
+      const doProduto = etapas.get(it.produtoId);
+      if (!doProduto || !Array.isArray(it.complementos)) continue;
+      for (const id of it.complementos) {
+        const o = doProduto.porId.get(id);
+        if (o?.origemOpcaoId) origens.add(o.origemOpcaoId);
+      }
+    }
+    return { variacaoDaLinha, etapas, foraDeVenda: await this.origensForaDeVenda(tenantId, [...origens]) };
+  }
+
+  // As etapas (grupos) de cada produto, as opções de cada etapa e a regra de cada etapa (o motor materializado é a fonte da
+  // verdade). A opção só vale no produto da etapa dela. Um produto só: tudo o que veio é dele (a leitura de sempre, por igualdade).
+  private async etapasDosProdutos(tenantId: string, produtoIds: string[]): Promise<Map<string, EtapasDoProduto>> {
+    const out = new Map<string, EtapasDoProduto>(produtoIds.map((id) => [id, { grupos: [], porId: new Map(), regraDoGrupoId: new Map() }]));
+    if (!produtoIds.length) return out;
+    const umSo = produtoIds.length === 1;
     const grupos = await this.db
       .select({
         id: complementoGrupo.id,
+        produtoId: complementoGrupo.produtoId,
         nome: complementoGrupo.nome,
         min: complementoGrupo.min,
         max: complementoGrupo.max,
@@ -4648,7 +5088,7 @@ export class CardapioService {
       .where(
         and(
           eq(complementoGrupo.tenantId, tenantId),
-          eq(complementoGrupo.produtoId, produtoId),
+          umSo ? eq(complementoGrupo.produtoId, produtoIds[0]) : inArray(complementoGrupo.produtoId, produtoIds),
           isNull(complementoGrupo.deletedAt),
         ),
       );
@@ -4674,7 +5114,6 @@ export class CardapioService {
             ),
           )
       : [];
-    const porId = new Map(ops.map((o) => [o.id, o]));
 
     // Regra por grupo: `complemento_grupo` não guarda `regra` — vem do complemento
     // reutilizável de origem (materializado). Sem origem, deriva do max.
@@ -4686,12 +5125,45 @@ export class CardapioService {
           .where(and(eq(complemento.tenantId, tenantId), inArray(complemento.id, origemIds)))
       : [];
     const regraPorOrigem = new Map(compRegras.map((c) => [c.id, c.regra]));
-    const regraDoGrupoId = new Map(
-      grupos.map((g) => [
+    // Cada etapa no produto dela, na ordem em que o banco devolveu (a mesma de antes, que lia produto a produto).
+    const produtoDoGrupo = new Map<string, string>();
+    for (const g of grupos) {
+      const dono = umSo ? produtoIds[0] : (g.produtoId as string);
+      const doProduto = out.get(dono);
+      if (!doProduto) continue;
+      produtoDoGrupo.set(g.id, dono);
+      doProduto.grupos.push(g);
+      doProduto.regraDoGrupoId.set(
         g.id,
         (g.origemComplementoId && regraPorOrigem.get(g.origemComplementoId)) || (g.max === 1 ? 'uma' : 'varias_sem_repeticao'),
-      ]),
-    );
+      );
+    }
+    for (const o of ops) out.get(produtoDoGrupo.get(o.grupoId) ?? '')?.porId.set(o.id, o);
+    return out;
+  }
+
+  // As opções de origem fora de venda (esgotada, desativada ou apagada — `opcao-fora-de-venda.ts`) entre as pedidas.
+  private async origensForaDeVenda(tenantId: string, origemIds: string[]): Promise<Set<string>> {
+    if (!origemIds.length) return new Set();
+    const origens = await this.db
+      .select({ id: opcao.id, ativo: opcao.ativo, esgotado: opcao.esgotado, deletedAt: opcao.deletedAt, canaisPausados: opcao.canaisPausados })
+      .from(opcao)
+      .where(and(eq(opcao.tenantId, tenantId), inArray(opcao.id, origemIds)));
+    return new Set(origens.filter((o) => opcaoForaDeVenda(o)).map((o) => o.id));
+  }
+
+  // A conferência das escolhas de UMA linha sobre as etapas já lidas do produto dela (o que o `resolverOpcoes` sempre fez).
+  private async conferirEscolhas(
+    etapas: EtapasDoProduto,
+    opcaoIds: string[],
+    foraDeVenda: (origens: string[]) => Promise<Set<string>>,
+  ) {
+    // MANTÉM repetições: a mesma opção pode vir N vezes quando o grupo é
+    // 'varias_com_repeticao' (ex.: 3× Bacon). Onde a regra não permite, a
+    // quantidade é travada em 1 mais abaixo.
+    const brutas = (opcaoIds ?? []).filter(Boolean);
+    const distintas = [...new Set(brutas)];
+    const { grupos, porId, regraDoGrupoId } = etapas;
     const regraDe = (id: string) => regraDoGrupoId.get(porId.get(id)?.grupoId ?? '');
 
     // 1) Pertencimento: toda opção escolhida tem de ser deste produto.
@@ -4702,11 +5174,7 @@ export class CardapioService {
     // (opcao-fora-de-venda.ts — V74). Um carrinho aberto antes de a loja marcar o esgotado cai aqui.
     const origensEscolhidas = [...new Set(distintas.map((id) => porId.get(id)?.origemOpcaoId).filter(Boolean))] as string[];
     if (origensEscolhidas.length) {
-      const origens = await this.db
-        .select({ id: opcao.id, ativo: opcao.ativo, esgotado: opcao.esgotado, deletedAt: opcao.deletedAt, canaisPausados: opcao.canaisPausados })
-        .from(opcao)
-        .where(and(eq(opcao.tenantId, tenantId), inArray(opcao.id, origensEscolhidas)));
-      const fora = new Set(origens.filter((o) => opcaoForaDeVenda(o)).map((o) => o.id));
+      const fora = await foraDeVenda(origensEscolhidas);
       const esgotada = distintas.map((id) => porId.get(id)).find((o) => o?.origemOpcaoId && fora.has(o.origemOpcaoId));
       if (esgotada) throw new BadRequestException(`O adicional "${esgotada.nome}" está esgotado agora. Tire do pedido para continuar.`);
     }
@@ -4756,8 +5224,8 @@ export class CardapioService {
     const mapProd = (p: any) => ({
       id: p.id,
       nome: p.nome,
-      preco: p.precoPromocional != null ? Number(p.precoPromocional) : Number(p.precoVenda),
-      precoDe: p.precoPromocional != null ? Number(p.precoVenda) : null,
+      // A promoção que vale (PROMO-R1-03/04), a mesma régua do menu e do checkout.
+      ...precoComPromocao(p.precoVenda, p.precoPromocional),
       imagem: p.imagemRef ?? null,
     });
     const out: any[] = [];
@@ -4928,11 +5396,15 @@ export class CardapioService {
   ) {
     const itensOut: any[] = [];
     let totalCent = 0; // subtotal dos itens em centavos (exato, sem drift)
+    // As leituras de todas as linhas de uma vez (DES-R1-08); a conferência e o preço continuam linha a linha, abaixo.
+    const lote = await this.loteDaPrecificacao(cfg.tenantId, itens);
     for (const it of itens) {
       const p = porId.get(it.produtoId)!;
-      let base = p.precoPromocional != null ? Number(p.precoPromocional) : Number(p.precoVenda);
+      // A promoção só vale maior que zero e menor que o preço de venda (PROMO-R1-03/04): a gravada negativa virava crédito e
+      // abatia o valor de outro item; a maior que o preço (o regular baixado depois) cobrava mais que o "de".
+      let base = precoComPromocao(p.precoVenda, p.precoPromocional).preco;
       let desc = p.nome;
-      const v = await this.vendas.variacaoDoProduto(this.db, cfg.tenantId, p.id, it.variacaoId);
+      const v = await lote.variacaoDaLinha(p.id, it.variacaoId);
       if (v) {
         base = Number(v.precoVenda);
         desc = `${p.nome} · ${v.nome}`;
@@ -4941,6 +5413,7 @@ export class CardapioService {
         cfg.tenantId,
         it.produtoId,
         it.complementos ?? [],
+        lote,
       );
       const qtd = Number(it.quantidade) || 1;
       let preco = base + precoDelta;
@@ -5123,8 +5596,9 @@ export class CardapioService {
         ? { saldoUsado: 0, vales: [] as any[], desconto: 0 }
         : await this.cashback.avaliarDescontos(cfg.tenantId, telefoneDoSaldo, Math.max(0, paraReais(somarCentavos(totalCent, -descontoCent))));
     descontoCent = somarCentavos(descontoCent, paraCentavos(cb.desconto || 0));
-    // Trava contábil: o desconto total nunca passa do subtotal dos itens.
+    // Trava contábil: o desconto total fica entre zero e o subtotal dos itens — nunca aumenta o pedido (PROMO-R1-05, V109).
     if (descontoCent > totalCent) descontoCent = totalCent;
+    if (descontoCent < 0) descontoCent = 0;
     return { premio, temResgate, cup, cb, descontoCent, freteGratis, avisos, telefoneDoSaldo };
   }
 
@@ -5152,6 +5626,7 @@ export class CardapioService {
         cashbackParaUsar: 0,
         vales: [] as any[],
         saldoCashback: null as number | null,
+        cashbackVenceEm: null as string | null,
         pontosCashback: null as number | null,
         premios: [] as any[],
         fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string }[],
@@ -5169,6 +5644,8 @@ export class CardapioService {
       cashbackParaUsar: Number(usar.desconto) || 0,
       vales: usar.vales ?? [],
       saldoCashback: saldo ? Number((saldo as any).valor) || 0 : null,
+      // Quando o saldo em R$ vence (o mesmo "Vence em" da Sua conta do cardápio): "até quando vale?" (A12, 04/12/2026).
+      cashbackVenceEm: saldo ? ((saldo as any).valorVenceEm as string | null) ?? null : null,
       pontosCashback: saldo ? Number((saldo as any).pontos) || 0 : null,
       premios,
       // Com `saldo`: os pontos de cada plano ativo da fidelidade e quanto falta para o prêmio.
@@ -5260,7 +5737,9 @@ export class CardapioService {
     },
     // Só para chamadas INTERNAS (o robô do WhatsApp): o número do pedido é o da conversa — o WhatsApp prova. A rota
     // pública nunca passa este parâmetro (mig 357: o cupom pessoal e o "só aniversariantes" dependem disto).
-    interno: { telefoneVerificado?: boolean } = {},
+    // `avisoNoResumo`: o robô manda o resumo do registro com a situação e o código de entrega — o aceite na hora não manda
+    // o "em produção" nem o código pelo WhatsApp (um aviso só no aceite, regra do dono de 05/12/2026; `OpcoesDoAceite`).
+    interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean } = {},
   ) {
     const cfg = await this.resolver(token);
     // Idempotência: se este client_ref já virou pedido, devolve o mesmo (200) —
@@ -5404,9 +5883,11 @@ export class CardapioService {
       // a opção é deste produto, a etapa obrigatória foi escolhida, o máximo foi respeitado e a
       // variação é do produto. Antes a mesa ia direto para a comanda; e, como cada item é
       // lançado sozinho, um item inválido no meio deixava os anteriores na comanda.
+      // As leituras de todas as linhas de uma vez (DES-R1-08); a conferência continua linha a linha, na mesma ordem.
+      const lote = await this.loteDaPrecificacao(cfg.tenantId, dto.itens);
       for (const it of dto.itens) {
-        await this.vendas.variacaoDoProduto(this.db, cfg.tenantId, it.produtoId, it.variacaoId);
-        await this.resolverOpcoes(cfg.tenantId, it.produtoId, it.complementos ?? []);
+        await lote.variacaoDaLinha(it.produtoId, it.variacaoId);
+        await this.resolverOpcoes(cfg.tenantId, it.produtoId, it.complementos ?? [], lote);
       }
       const comandaId = await this.comandaDaMesa(cfg.tenantId, cfg.unidadeId, dto.mesa);
       for (const it of dto.itens) {
@@ -5506,7 +5987,17 @@ export class CardapioService {
     const orcamento = cfg.ramo === 'industria';
     // Sem forma escolhida = "pagar na entrega, a combinar" (NÃO 'entrega', que é o
     // tipo de entrega e vazava no campo de pagamento).
-    const forma = orcamento ? 'faturamento' : dto.formaPagamento ?? 'a_combinar';
+    const formaEscolhida = orcamento ? 'faturamento' : dto.formaPagamento ?? 'a_combinar';
+    // A página aberta antes da correção do ERR-1468 manda o NOME da forma cadastrada do tipo Pix ("Pix"): na loja que cobra
+    // online ele é o Pix online — a mesma regra do menu (`formasDoCardapio`); sem gateway, segue como forma de pagar na entrega.
+    const forma =
+      !orcamento &&
+      formaEscolhida !== 'pix' &&
+      /pix/i.test(String(formaEscolhida)) &&
+      ehNomeDoPixMarcado(formaEscolhida, await this.formasMarcadasNoCardapio(cfg.tenantId)) &&
+      (await this.cobraOnline(cfg.tenantId))
+        ? 'pix'
+        : formaEscolhida;
     // Encomenda com sinal (mig 188): força pagamento online do sinal (aguardando).
     const exigeSinal = !!(sinalRule && sinalRule.exigeSinal && (Number(sinalRule.sinalPct) || 0) > 0);
     // G5 (mig 455): o pedido agendado vai pelo Pix na hora quando a loja tem o Pix online no cardápio — a cozinha produz
@@ -5589,7 +6080,15 @@ export class CardapioService {
     // aceite e não conferia se tinha consumido. Pedido com benefício entra sem o aceite automático, como o agendado com limite.
     const comPremio = (premio as any).desconto > 0 && !!(premio as any).resgateId;
     const comCashback = cb.desconto > 0 && !!d.telefoneDoSaldo;
-    const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback;
+    // O USO DO CUPOM entra no mesmo consumo (PROMO-R1-01, V98/V118): dois fechamentos juntos no cupom de uso único saíam os dois
+    // com o desconto — a cota era conferida antes de gravar e o uso só era registrado depois do aceite, numa gravação que, se
+    // falhasse, deixava o desconto sem gastar a cota. Agora o uso é RESERVADO antes do aceite, com o teto conferido na gravação.
+    const comCupom = !!(cup.valido && (cup as any).cupomId);
+    const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback || comCupom;
+    // O pedido do ATENDENTE (um aviso só no aceite, 05/12/2026): o aceite automático sai daqui (abaixo), com as opções que
+    // calam o aviso de WhatsApp — o resumo do robô é o aviso.
+    const avisoNoResumo = interno.avisoNoResumo === true;
+    const opcoesDoAceite = { avisoNoResumo };
     // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
     const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     // Sinal de 100% (FIN-R2-03): o pedido inteiro é pago no Pix do sinal — a forma do pedido é o Pix, não a escolhida para um
@@ -5644,7 +6143,7 @@ export class CardapioService {
         observacao: textoDaObservacao(dto.observacao) ?? undefined,
         // O cliente já respondeu à pergunta do pedido igual (ou não havia o que perguntar): aqui não se marca.
         repetidoConferido: true,
-        naoAutoAceitar: aceiteDepois,
+        naoAutoAceitar: aceiteDepois || avisoNoResumo,
       },
     );
 
@@ -5667,30 +6166,50 @@ export class CardapioService {
     // O BENEFÍCIO consumido numa transação só, conferido (CAR-B-05): o prêmio só conta se mudou de 'resgatado' para 'usado'; o
     // cashback, com o saldo travado e os vales todos trocados. Faltou algum: nada é consumido e ESTE pedido é desfeito na hora —
     // antes do aceite e do Pix — e a recusa pede para conferir o total (o carrinho volta a ser cotado sem o benefício).
-    if ((comPremio || comCashback) && ped?.id) {
+    // O uso do cupom (PROMO-R1-01) vai na MESMA transação: reservado primeiro (a mesma ordem de travas em todo pedido), com o
+    // teto global e o por cliente conferidos na gravação; não coube = nada é consumido e o pedido é desfeito como o do prêmio.
+    if ((comPremio || comCashback || comCupom) && ped?.id) {
       const pedidoId = String(ped.id);
+      const desfazer = (motivo: string) =>
+        this.db.execute(sql`
+          update pedido_externo set status = 'cancelado', motivo_cancelamento = ${motivo},
+                 cancelado_em = now(), client_ref = null, updated_at = now()
+           where id = ${pedidoId}::uuid and tenant_id = ${cfg.tenantId}::uuid and status = 'novo'`);
       const faltou = await this.db
         .transaction(async (tx: any) => {
+          if (comCupom) {
+            const naoCabe = await this.reservarUsoDoCupom(tx, {
+              tenantId: cfg.tenantId,
+              cupomId: String((cup as any).cupomId),
+              pedidoId,
+              telefone: dto.telefone,
+              clienteId: clienteDoToken && clienteDoToken.tenant === cfg.tenantId ? clienteDoToken.cli : null,
+            });
+            if (naoCabe) throw new BeneficioJaUsado('O cupom', usoDoCupomNaoCabe(naoCabe, cup.codigo), 'O cupom não tinha mais uso no mesmo instante');
+          }
           if (comPremio && !(await this.fidelidade.marcarPremioUsado(cfg.tenantId, (premio as any).resgateId, pedidoId, tx)))
             throw new BeneficioJaUsado('O prêmio de fidelidade');
           if (comCashback && !(await this.cashback.consumir(cfg.tenantId, d.telefoneDoSaldo, pedidoId, cb.saldoUsado, cb.vales.map((v: any) => v.id), tx)))
             throw new BeneficioJaUsado('O cashback');
           return null;
         })
-        .catch((e: any) => {
-          if (e instanceof BeneficioJaUsado) return e.qual;
+        .catch(async (e: any) => {
+          if (e instanceof BeneficioJaUsado) return e;
+          // A GRAVAÇÃO do consumo falhou (não a regra): o pedido não fica com o desconto sem o benefício gasto (V118) — é
+          // desfeito antes do aceite e do Pix, e o erro segue (o cliente tenta de novo; o `client_ref` foi solto).
+          this.logger.error(`consumo dos benefícios do pedido ${pedidoId} falhou — pedido desfeito: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
+          await desfazer('Não foi possível registrar o benefício do pedido').catch((x: any) =>
+            this.logger.error(`pedido ${pedidoId} não desfeito depois da falha do benefício: ${x?.message ?? x}`),
+          );
           throw e;
         });
       if (faltou) {
-        await this.db.execute(sql`
-          update pedido_externo set status = 'cancelado', motivo_cancelamento = 'O benefício já tinha sido usado em outro pedido',
-                 cancelado_em = now(), client_ref = null, updated_at = now()
-           where id = ${pedidoId}::uuid and tenant_id = ${cfg.tenantId}::uuid and status = 'novo'`);
-        throw new BadRequestException(`${faltou} já foi usado em outro pedido. Confira o total do carrinho e confirme de novo.`);
+        await desfazer(faltou.motivo);
+        throw new BadRequestException(faltou.frase);
       }
     }
     // Coube na janela e o benefício foi consumido: agora, sim, o aceite automático do Delivery (o que o `ingest` faria na entrada).
-    if (aceiteDepois && ped?.id) ped = await this.delivery.aceitarSeAutomatico(cfg.tenantId, cfg.unidadeId, ped);
+    if ((aceiteDepois || avisoNoResumo) && ped?.id) ped = await this.delivery.aceitarSeAutomatico(cfg.tenantId, cfg.unidadeId, ped, opcoesDoAceite);
 
     // De onde o cliente veio (mig 299) — logo depois do pedido; nunca o derruba.
     if (ped?.id)
@@ -5712,22 +6231,30 @@ export class CardapioService {
       // cardápio gravou com o 55 antes da correção, para não criar um terceiro.
       const tel = telefoneCadastro(dto.telefone);
       if (tel.length >= 10) {
-        const [ex] = await this.db
-          .select({ id: cliente.id })
-          .from(cliente)
-          .where(and(eq(cliente.tenantId, cfg.tenantId), inArray(cliente.telefone, formasNoCadastro(tel))))
-          .orderBy(sql`(${cliente.telefone} = ${tel}) desc`, cliente.criadoEm)
-          .limit(1);
-        if (ex) {
-          clienteId = ex.id;
-        } else {
+        const doTelefone = async () => {
+          const [ex] = await this.db
+            .select({ id: cliente.id })
+            .from(cliente)
+            .where(and(eq(cliente.tenantId, cfg.tenantId), inArray(cliente.telefone, formasNoCadastro(tel))))
+            .orderBy(sql`(${cliente.telefone} = ${tel}) desc`, cliente.criadoEm)
+            .limit(1);
+          return ex?.id ?? null;
+        };
+        clienteId = await doTelefone();
+        if (!clienteId) {
           const nomeCli =
             dto.cliente && !['Cliente', 'Cardápio'].includes(dto.cliente) ? dto.cliente : null;
+          // Dois pedidos juntos do mesmo telefone novo (V24, índice único `cliente_tenant_id_telefone_key`, mig 071): o
+          // segundo estourava o 23505 DEPOIS de o pedido já estar gravado e aceito — o cliente via erro e, tentando de novo,
+          // fazia outro pedido. Agora quem chega depois não grava e usa o cadastro que o outro criou (lido pela MESMA
+          // consulta). Nada de `update` no cadastro (V91). Se nem assim achar, o erro segue: é o que não deveria acontecer.
           const [c] = await this.db
             .insert(cliente)
             .values({ tenantId: cfg.tenantId, nome: nomeCli, telefone: tel })
-            .returning();
-          clienteId = c.id;
+            .onConflictDoNothing({ target: [cliente.tenantId, cliente.telefone] })
+            .returning({ id: cliente.id });
+          clienteId = c?.id ?? (await doTelefone());
+          if (!clienteId) throw new Error(`cadastro do telefone não achado depois do conflito (pedido ${ped.id})`);
         }
       }
     }
@@ -5824,28 +6351,14 @@ export class CardapioService {
     const deferirParaEdge = !ehEdge() && (await this.lojaComEdgeAtivo(cfg.tenantId, (ped as any)?.unidadeId ?? null));
     if (cfg.autoKds !== false && !orcamento && !online && (ped as any)?.status === 'novo' && !deferirParaEdge) {
       try {
-        await this.delivery.aceitar(cfg.tenantId, null, ped.id);
+        await this.delivery.aceitar(cfg.tenantId, null, ped.id, opcoesDoAceite);
       } catch {
         /* mantém o pedido em 'novo' se a produção falhar */
       }
     }
 
-    // Registra o uso do cupom (para max_por_cliente e histórico).
-    if (cup.valido && (cup as any).cupomId && ped?.id) {
-      try {
-        await this.db.insert(cupomUso).values({
-          tenantId: cfg.tenantId,
-          cupomId: (cup as any).cupomId,
-          clienteId: clienteId ?? undefined,
-          telefone: (dto.telefone ?? '').replace(/\D/g, '') || undefined,
-          pedidoId: ped.id,
-        });
-      } catch {
-        /* histórico de uso não bloqueia o pedido */
-      }
-    }
-
-    // Prêmio de fidelidade e cashback: já consumidos logo depois de gravar, antes do aceite e conferidos (CAR-B-05, acima).
+    // Prêmio de fidelidade, cashback e o USO DO CUPOM: já consumidos logo depois de gravar, antes do aceite e conferidos
+    // (CAR-B-05 e PROMO-R1-01, acima). O uso do cupom não é mais gravado aqui, depois do aceite e com a falha engolida.
 
     // Fidelidade (L5): pontua os planos que o pedido atende (dedupe por pedido),
     // respeitando o intervalo mínimo entre pedidos (config da loja, padrão 3h).
@@ -5911,25 +6424,29 @@ export class CardapioService {
   // Produtos em promoção o front deriva do próprio menu (precoDe).
   async promosPublico(token: string) {
     const cfg = await this.resolver(token);
-    const cupons = await this.db
+    const todos = await this.db
       .select({
+        id: cupom.id,
         codigo: cupom.codigo,
         tipo: cupom.tipo,
         valor: cupom.valor,
         minimo: cupom.minimo,
         validade: cupom.validade,
+        validoDe: cupom.validoDe,
+        maxUsos: cupom.maxUsos,
       })
       .from(cupom)
       .where(
         and(
           eq(cupom.tenantId, cfg.tenantId),
           eq(cupom.ativo, true),
-          // O dia é o da operação (ERR-460): com o dia do banco, o cupom que vale até hoje sumia da lista às 21h.
-          or(sql`${cupom.validade} is null`, sql`${cupom.validade} >= ${hojeISO()}::date`),
           // O presente pessoal de um cliente não aparece para os outros (mig 357; o dono vê em "Seus presentes").
           await this.semPessoais(),
         ),
       );
+    // A vitrine só mostra o que o fechamento aceitaria HOJE (PROMO-R1-06, V74): o cupom que começa amanhã e o que esgotou
+    // apareciam e o cliente ouvia "ainda não está disponível" / "esgotou" ao aplicar. O dia é o da operação (ERR-460).
+    const cupons = await this.cuponsEmVigor(todos);
     const planos = cfg.fidelidadeAtiva
       ? await this.fidelidade.planosPublicos(cfg.tenantId)
       : [];
@@ -6029,3 +6546,8 @@ export class CardapioService {
     return nc.id;
   }
 }
+
+// DES-R1-08: as etapas de um produto já lidas — os grupos na ordem do banco, as opções das etapas DELE por id e a regra de
+// cada etapa — e o lote do pedido inteiro (as etapas de cada produto e as opções de origem fora de venda entre as pedidas).
+type EtapasDoProduto = { grupos: any[]; porId: Map<string, any>; regraDoGrupoId: Map<string, string> };
+type LoteDaPrecificacao = { etapas: Map<string, EtapasDoProduto>; foraDeVenda: Set<string> };

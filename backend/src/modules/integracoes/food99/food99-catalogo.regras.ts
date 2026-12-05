@@ -12,6 +12,24 @@
 export const LIMITE_NOME_99 = 180;
 export const LIMITE_DESCRICAO_99 = 1500;
 
+/**
+ * A foto que a 99 aceita no `head_img` (doc 1963 e 1967, conferidas em 03/12/2026): "JPEG, JPG or PNG", em HTTPS. Foto fora
+ * disso a 99 NÃO recusa — "the image will not be updated" — e o Regem mostrava "enviado" sem a foto mudar lá (ERR-1228).
+ * O Regem aceita subir WebP e GIF: esses não vão, com o motivo. Endereço sem extensão passa (não dá para saber).
+ * Devolve o motivo de não mandar, ou null.
+ */
+export function motivoDaFotoQueA99NaoAceita(url: string): string | null {
+  let caminho = url;
+  try {
+    caminho = new URL(url).pathname;
+  } catch {
+    /* fica o texto inteiro */
+  }
+  const ext = (/\.([a-z0-9]+)$/i.exec(caminho)?.[1] ?? '').toLowerCase();
+  if (!ext || ['jpg', 'jpeg', 'png'].includes(ext)) return null;
+  return `a 99 só aceita foto JPG ou PNG, e esta é ${ext.toUpperCase()}: troque a foto no Regem por uma JPG ou PNG e mande de novo`;
+}
+
 /** O que mudar no item (o resto volta como a 99 tem). Preço em centavos; `foto` = o endereço público da foto do Regem (F6). */
 export type MudancaNoItem = { preco?: number; nome?: string; descricao?: string; foto?: string };
 

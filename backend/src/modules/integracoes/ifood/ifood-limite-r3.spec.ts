@@ -104,3 +104,66 @@ describe('INT-R3-03 — o poller: tempo esgotado → 429 → tempos esgotados, e
     expect(linhas.filter((l) => l.texto.startsWith('poller iFood loja loja-b'))).toEqual([]);
   });
 });
+
+// INT-R4-09 (auditoria de Integrações, rodada 4, 02/12/2026): a espera pedida pelo iFood calava o erro dos 5 min. O cenário
+// do auditor: quatro minutos de falhas (8 tempos esgotados), o 429 na 9ª volta pedindo 300 s, a próxima consulta válida no
+// 9º minuto. A loja A ficou 540 s sem leitura válida e "voltou a responder depois de 9 falhas" sem o erro; a loja B foi
+// consultada 19 vezes. Agora a volta em espera confere a idade da sequência (sem chamar o iFood nem contar tentativa).
+describe('INT-R4-09 — o poller em espera do Retry-After ainda dá o erro dos 5 min', () => {
+  const edge = process.env.EDGE_MODE;
+  beforeEach(() => delete process.env.EDGE_MODE);
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (edge === undefined) delete process.env.EDGE_MODE;
+    else process.env.EDGE_MODE = edge;
+  });
+
+  async function rodar(retryAfter: string, voltas: number, validaNa: number) {
+    const A: any = { id: 'ig-a', tenantId: 'loja-a', unidadeId: null, merchantId: 'm-a', config: {} };
+    const B: any = { id: 'ig-b', tenantId: 'loja-b', unidadeId: null, merchantId: 'm-b', config: {} };
+    let volta = 0;
+    const consultas: Record<string, number[]> = { 'm-a': [], 'm-b': [] };
+    const s = servico(async (merchant) => {
+      consultas[merchant].push(volta);
+      if (merchant === 'm-b') return resposta(204);
+      if (volta === 9) return resposta(429, '', { 'retry-after': retryAfter });
+      if (volta >= validaNa) return resposta(204);
+      throw AppError.externalTimeout();
+    });
+    s.integracoesAtivas = async () => [A, B];
+    const linhas: Array<{ volta: number; nivel: string; texto: string }> = [];
+    for (const nivel of ['log', 'warn', 'error'] as const)
+      jest.spyOn(Logger.prototype, nivel).mockImplementation((m: any) => void linhas.push({ volta, nivel, texto: String(m) }));
+    const poller: any = new IfoodPoller(s, {} as any);
+    const T0 = Date.parse('2026-12-02T18:00:00Z');
+    const relogio = jest.spyOn(Date, 'now');
+    for (volta = 1; volta <= voltas; volta++) {
+      const t = T0 + (volta - 1) * 30_000;
+      relogio.mockReturnValue(t);
+      await poller.tick(t);
+    }
+    return { consultas, daLojaA: linhas.filter((l) => l.texto.startsWith('poller iFood loja loja-a')), daLojaB: linhas.filter((l) => l.texto.startsWith('poller iFood loja loja-b')) };
+  }
+
+  it('429 com 300 s depois de 4 min de falhas: o erro sai aos 5 min (11ª volta, em espera), uma vez; "voltou" no 9º minuto depois de 9 falhas', async () => {
+    const { consultas, daLojaA, daLojaB } = await rodar('300', 19, 19);
+    const erros = daLojaA.filter((l) => l.nivel === 'error');
+    // Antes: nenhum erro (a loja em espera não passava pelo contador).
+    expect(erros.map((l) => l.volta)).toEqual([11]);
+    expect(erros[0].texto).toMatch(/sem resposta há 5 min \(9 tentativas seguidas\)/);
+    expect(erros[0].texto).toMatch(/esperando o tempo que o canal pediu/);
+    // Nada de consulta antes da hora: as 8 falhas, o 429 e a válida no 9º minuto (t = 540 s, 19ª volta).
+    expect(consultas['m-a']).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 19]);
+    // A recuperação conta só as tentativas de verdade (nenhuma fictícia nas 9 voltas de espera).
+    expect(daLojaA.filter((l) => /voltou a responder/.test(l.texto)).map((l) => [l.volta, l.texto.match(/depois de (\d+) falha/)?.[1]])).toEqual([[19, '9']]);
+    // A outra loja segue a cada 30 s (19 consultas) e nunca entra em falha.
+    expect(consultas['m-b']).toHaveLength(19);
+    expect(daLojaB).toEqual([]);
+  });
+
+  it('controle: com 60 s pedidos, o erro sai aos 5 min também (a 11ª volta consulta e falha) — e uma vez só', async () => {
+    const { consultas, daLojaA } = await rodar('60', 19, 19);
+    expect(daLojaA.filter((l) => l.nivel === 'error').map((l) => l.volta)).toEqual([11]);
+    expect(consultas['m-a']).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  });
+});

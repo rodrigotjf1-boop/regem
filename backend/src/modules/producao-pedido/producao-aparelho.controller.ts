@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { lerRevisaoDoCartao } from './revisao-do-cartao';
 import { AparelhoKds, KdsAparelhoGuard, type KdsAparelhoCtx } from './kds-aparelho.guard';
 import { ipDoPc } from '../equipamento/presenca.service';
 import { AlertaKdsService } from '../kds/alerta-kds.service';
@@ -25,16 +27,25 @@ export class ProducaoAparelhoController {
   // dos PCs — `ipDoPc`): nada é gravado, só se mostra. Campo novo, ao lado da fila de sempre (aditivo).
   // `id` (KDS-R1-11): QUAL KDS é este aparelho (o do cadastro, tirado do token). Sem ele a tela tratava todo alerta como
   // "para esta tela" e a Chapa tocava o aviso cadastrado só para a Fritadeira.
+  // `avisos` (KDS-R1-49, auditoria do KDS de 03/12/2026): os tipos de aviso que ESTE KDS recebe (os mesmos da pessoa logada
+  // nesta estação) — o aparelho pedia os pendentes e filtrava o ao vivo pelo padrão. Campo novo dentro de `aparelho`, ao lado
+  // do `nome` e do `ip` que as TV boxes já leem (aditivo; o formato de antes não muda).
   @Get('fila')
   async fila(@AparelhoKds() kds: KdsAparelhoCtx, @Query('canal') canal?: string, @Req() req?: any) {
-    const fila = await this.service.filaKds(kds.tenantId, {
-      unidadeId: kds.unidadeId ?? undefined,
-      canal: canal && CANAIS.has(canal) ? canal : undefined,
-      equipamentoId: kds.equipamentoId,
-    });
+    const [fila, abertura, avisos] = await Promise.all([
+      this.service.filaKds(kds.tenantId, {
+        unidadeId: kds.unidadeId ?? undefined,
+        canal: canal && CANAIS.has(canal) ? canal : undefined,
+        equipamentoId: kds.equipamentoId,
+      }),
+      // Como esta tela abre (mig 547): o KDS físico não lê a lista das telas, então a configuração vem junto da fila — a
+      // mesma de quem está logado (ERR-802: a identidade e o que vale para ela, em TODA porta).
+      this.service.aberturaDoAparelho(kds.tenantId, kds.equipamentoId),
+      this.service.avisosDoAparelho(kds.tenantId, kds.equipamentoId),
+    ]);
     return {
       ...fila,
-      aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress) },
+      aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress), abertura, avisos },
       agora: new Date().toISOString(), // a hora do servidor: a TV corrige o próprio relógio (KDS-R1-20)
     };
   }
@@ -43,7 +54,16 @@ export class ProducaoAparelhoController {
   async avancar(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: any) {
     await this.service.conferirCartaoDaLoja(kds.tenantId, id, kds.unidadeId);
     const de = typeof dto?.de === 'string' ? dto.de : undefined;
-    return this.service.avancar(kds.tenantId, kds.equipamentoId, id, undefined, kds.equipamentoId, de);
+    // `revisao` = o conteúdo que a tela mostrava (KDS-R6-01): o cartão alterado depois da leitura não avança calado.
+    return this.service.avancar(kds.tenantId, kds.equipamentoId, id, undefined, kds.equipamentoId, de, lerRevisaoDoCartao(dto));
+  }
+
+  // "Liberar com a senha do gerente" no KDS físico (mig 547): o KDS sai do token, nunca do corpo. A senha de um gerente ou do
+  // presidente libera, só nesta tela e até fechar, as opções que o presidente configurou. Tentativas apertadas como o login.
+  @Post('liberar-tela')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  liberarTela(@AparelhoKds() kds: KdsAparelhoCtx, @Body('senha') senha: unknown) {
+    return this.service.liberarTelaDoKds(kds.tenantId, kds.equipamentoId, senha, { id: null, perfil: null, nome: kds.nome });
   }
 
   @Post('pedidos/:id/visto')

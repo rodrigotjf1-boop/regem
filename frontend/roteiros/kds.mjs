@@ -18,9 +18,12 @@ const TABLETS = [
 ];
 
 // ── dados de exemplo (os do protótipo) ──
-const agora = Date.now();
-const ha = (m) => new Date(agora - m * 60000).toISOString();
-const daqui = (m) => new Date(agora + m * 60000).toISOString();
+// As horas dos cartões de exemplo saem do MOMENTO em que cada parte do roteiro recria a fila (`pedidosIniciais()`), nunca da
+// hora em que o script começou: com a máquina carregada, a varredura das larguras demora mais e o b12 ("há 4 min", preparo
+// de 15) chegava às conferências do rodapé com "faltam 9 min", e o d241 virava "Atrasado" — a tela estava certa, o relógio
+// do roteiro é que tinha andado (auditoria do KDS R1, integração de 03/12/2026).
+const ha = (m) => new Date(Date.now() - m * 60000).toISOString();
+const daqui = (m) => new Date(Date.now() + m * 60000).toISOString();
 function pedidosIniciais() {
   return [
     { id: 'b12', status: 'preparo', criadoEm: ha(4), senha: 12, senhaPrefixo: 'B', origem: 'balcao', tempoPreparoMin: 15, itens: [
@@ -83,7 +86,7 @@ function historicoAvisos() {
 }
 
 // ── o estado do "servidor" simulado ──
-const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [] };
+const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [], aberturaK1: null, liberacoes: [] };
 const TOKEN_APARELHO = 'tk-kds-da-cozinha';
 const APARELHO_NOME = 'KDS tvbox 2';
 const APARELHO_IP = '192.168.1.24';
@@ -112,11 +115,20 @@ async function rotas(page) {
         cores: { verdeAteMin: 5, amareloAteMin: 10, usaPreparo: true, usaEntregue: true },
         pedidos: S.pedidos,
         nuvemComServidor: S.nuvem,
-        ...(viaAparelho ? { aparelho: { nome: APARELHO_NOME, ip: APARELHO_IP } } : {}),
+        ...(viaAparelho ? { aparelho: { nome: APARELHO_NOME, ip: APARELHO_IP, ...(S.aberturaK1 ? { abertura: S.aberturaK1 } : {}) } } : {}),
       });
     }
     if (caminho === '/producao/kds/telas')
-      return responder(route, [{ id: 'k1', nome: 'Cozinha', escopo: 'producao', proximoKdsId: null, ...(S.avisosK1 ? { avisos: S.avisosK1 } : {}) }]);
+      return responder(route, [
+        { id: 'k1', nome: 'Cozinha', escopo: 'producao', proximoKdsId: null, ...(S.avisosK1 ? { avisos: S.avisosK1 } : {}), ...(S.aberturaK1 ? { abertura: S.aberturaK1 } : {}) },
+      ]);
+    // "Liberar com a senha do gerente" (mig 547): pela rota de quem está logado e pela do aparelho (o caminho já sem "aparelho/").
+    if ((caminho === '/producao/kds/k1/liberar-tela' || (viaAparelho && caminho === '/producao/liberar-tela')) && req.method() === 'POST') {
+      const senha = JSON.parse(req.postData() || '{}').senha;
+      S.liberacoes.push({ caminho, senha, viaAparelho });
+      if (senha !== 'senha-do-gerente') return responder(route, { statusCode: 403, message: 'Senha de gestor inválida.' }, 403);
+      return responder(route, { liberadoPor: 'Ana gerente' });
+    }
     if (caminho === '/producao/kds/k1/avisos' && req.method() === 'PUT') {
       const corpo = JSON.parse(req.postData() || '{}');
       S.avisosPut = corpo;
@@ -318,10 +330,27 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       tag: parseFloat(getComputedStyle(document.querySelector('.k-tag')).fontSize),
       avancar: document.querySelector('.k-avancar').getBoundingClientRect().height,
       compCor: getComputedStyle(document.querySelector('.k-comp')).color,
+      compPeso: getComputedStyle(document.querySelector('.k-comp')).fontWeight,
+      obsCor: getComputedStyle(document.querySelector('.k-obs')).color,
+      obsPeso: getComputedStyle(document.querySelector('.k-obs')).fontWeight,
+      obsEtq: getComputedStyle(document.querySelector('.k-obs .k-tag')).backgroundColor,
       tinta: getComputedStyle(document.querySelector('.k-d')).color,
+      // o vermelho do tema (`--k-destaque`), resolvido como cor pelo próprio navegador
+      vermelho: (() => {
+        const s = document.createElement('span');
+        s.style.color = 'var(--k-destaque)';
+        document.querySelector('.k-comp').appendChild(s);
+        const c = getComputedStyle(s).color;
+        s.remove();
+        return c;
+      })(),
     }));
     ok(fontes.item === 20 && fontes.comp === 16 && fontes.obs === 16 && fontes.tag === 13, `letras: item ${fontes.item}, complemento ${fontes.comp}, obs ${fontes.obs}, etiqueta ${fontes.tag}`);
-    ok(fontes.compCor === fontes.tinta, `complemento na cor da tinta (${fontes.compCor})`);
+    // Adicionais e observação em vermelho e negrito (pedido do dono, 04/12/2026); o nome do item segue na tinta.
+    ok(fontes.vermelho !== fontes.tinta && fontes.compCor === fontes.vermelho && fontes.obsCor === fontes.vermelho,
+      `adicionais e observação no vermelho do tema (${fontes.compCor} · ${fontes.obsCor}; tinta ${fontes.tinta})`);
+    ok(Number(fontes.compPeso) >= 800 && Number(fontes.obsPeso) >= 800, `adicionais e observação em negrito (${fontes.compPeso} · ${fontes.obsPeso})`);
+    ok(fontes.obsEtq === fontes.vermelho, `etiqueta OBS vermelha cheia (${fontes.obsEtq})`);
     ok(fontes.avancar >= 48, `botão de avançar ${fontes.avancar} px`);
     const comp = await page.locator('[data-kds-cartao="b12"] .k-comp li').allTextContents();
     ok(JSON.stringify(comp) === JSON.stringify(['sem cebola', '+ bacon']), `complementos um por linha: ${JSON.stringify(comp)}`);
@@ -794,4 +823,188 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       }
     }
   }
+
+  // ── 8. como esta tela abre (mig 547; pedido do dono, 02/12/2026) ──
+  // Configurado em Produção & KDS › Telas de KDS: a tela abre com isso (por cima do que o aparelho guardou), a cozinha não
+  // muda sem a senha de um gerente (o toque diz como), a senha libera até fechar, "Voltar ao configurado", a configuração
+  // nova aplica na hora com o aviso, e o KDS físico (token) recebe a configuração junto da fila e libera pela rota dele.
+  const CONFIG = {
+    canal: 'delivery', filtroDelivery: 'todos', filtroBalcao: 'todos', etapa: 'todos', ver: 'item', itensIguais: 'separados',
+    resumo: 'fechado', letra: '125', tema: 'escuro', uso: 'toque', som: 'desligado', em: '2026-12-02T21:30:00.000Z', por: 'Rodrigo',
+  };
+  const estado = (page) =>
+    page.evaluate(() => {
+      const app = document.querySelector('.kds-app');
+      return {
+        tema: app?.getAttribute('data-tema'),
+        esc: app?.style.getPropertyValue('--esc'),
+        canal: document.querySelector('.k-seg[aria-label="Canal"] button[aria-pressed="true"]')?.textContent?.trim(),
+        mudo: document.querySelector('button[aria-label^="Som dos avisos"]')?.getAttribute('aria-pressed'),
+        toque: document.querySelector('.k-toast')?.textContent?.trim() ?? '',
+      };
+    });
+  Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, aparelho: [], comLogin: [], aberturaK1: CONFIG, liberacoes: [] });
+  {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 800 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    await ctx.addInitScript((jwt) => {
+      localStorage.setItem('regen_token', jwt);
+      localStorage.setItem('kds-equip', 'k1');
+      localStorage.setItem('kds-canal', 'todos');
+      localStorage.setItem('kds-tema', 'claro');
+      localStorage.setItem('kds-ver', 'pedido');
+      localStorage.setItem('kds-view', JSON.stringify({ escala: 1, agregar: false, uso: 'toque' }));
+    }, TOKEN);
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    try {
+      await rotas(page);
+      await page.goto(base + '/kds');
+      await page.waitForFunction(() => document.querySelector('.kds-app')?.getAttribute('data-tema') === 'escuro', null, { timeout: 20000 });
+      let e = await estado(page);
+      ok(e.tema === 'escuro' && e.esc === '1.25' && e.canal === 'Delivery' && e.mudo === 'true', `abre como foi configurado, por cima do aparelho (${JSON.stringify(e)})`);
+      // a cozinha toca no canal: não muda, e o toque diz como liberar. O botão travado leva `aria-disabled` (o leitor de tela
+      // diz que está travado) mas recebe o toque — o Playwright espera "habilitado", então o clique vai com `force`.
+      ok((await page.getAttribute('.k-seg[aria-label="Canal"] button:has-text("Tudo")', 'aria-disabled')) === 'true', 'travado: o botão do canal diz que está travado (aria-disabled)');
+      await page.click('.k-seg[aria-label="Canal"] button:has-text("Tudo")', { force: true });
+      e = await estado(page);
+      ok(e.canal === 'Delivery' && /presidente configurou/.test(e.toque) && /senha/.test(e.toque), `travado: o canal fica e o toque explica (${e.toque})`);
+      // o ⚙: de onde vem e o "Liberar"
+      await page.click('button[aria-label="Configurar este KDS"]');
+      await page.waitForSelector('.k-configurado');
+      const faixa = await page.locator('.k-configurado').innerText();
+      ok(/Esta tela abre como foi configurado/.test(faixa) && /Telas de KDS/.test(faixa) && /por Rodrigo/.test(faixa), `o ⚙ diz de onde vem (${umaLinha(faixa)})`);
+      ok((await page.locator('button:has-text("Restaurar o padrão desta tela")').count()) === 0, 'configurada: sem "Restaurar o padrão" (o padrão é o configurado)');
+      ok((await page.locator('.k-gaveta [aria-label="Como mostra"] button[aria-pressed="true"]').innerText()).trim() === 'Por item', 'o ⚙ mostra "Por item", como configurado');
+      await page.click('button:has-text("Liberar com a senha do gerente")');
+      await page.waitForSelector('#kds-liberar-senha');
+      ok(await page.evaluate(() => document.activeElement?.id === 'kds-liberar-senha'), 'o foco vai para o campo da senha');
+      ok((await page.getAttribute('#kds-liberar-senha', 'type')) !== 'password' && (await page.getAttribute('#kds-liberar-senha', 'autocomplete')) !== null, 'o campo não é guardado pelo navegador (V54)');
+      // a camada: o diálogo na frente da gaveta (o que está pintado no centro dele é ele)
+      const naFrente = await page.evaluate(() => {
+        const d = document.querySelector('.k-dialogo.k-por-cima');
+        const r = d.getBoundingClientRect();
+        const alvo = document.elementFromPoint(r.left + r.width / 2, r.top + 10);
+        return !!alvo && d.contains(alvo);
+      });
+      ok(naFrente, 'o diálogo da senha fica na frente da gaveta');
+      await page.fill('#kds-liberar-senha', 'errada');
+      await page.click('.k-dialogo button:has-text("Liberar")');
+      await page.waitForSelector('#kds-liberar-erro');
+      ok(/não confere/.test(await page.locator('#kds-liberar-erro').innerText()) && (await page.inputValue('#kds-liberar-senha')) === '', 'senha errada: a recusa aparece e o campo limpa');
+      await page.fill('#kds-liberar-senha', 'senha-do-gerente');
+      await page.click('.k-dialogo button:has-text("Liberar")');
+      await page.waitForSelector('#kds-liberar-senha', { state: 'detached' });
+      ok(S.liberacoes.at(-1)?.caminho === '/producao/kds/k1/liberar-tela' && S.liberacoes.at(-1)?.senha === 'senha-do-gerente', 'a senha vai pela rota do KDS escolhido');
+      ok(/Liberado por Ana gerente/.test(await page.locator('.k-configurado').innerText()), 'o ⚙ diz quem liberou');
+      await page.click('button[aria-label="Fechar"]');
+      await page.click('.k-seg[aria-label="Canal"] button:has-text("Tudo")');
+      e = await estado(page);
+      ok(e.canal === 'Tudo', 'liberado: o canal muda');
+      // "Voltar ao configurado"
+      await page.click('button[aria-label="Configurar este KDS"]');
+      await page.click('.k-configurado button:has-text("Voltar ao configurado")');
+      e = await estado(page);
+      ok(e.canal === 'Delivery' && /voltou ao que foi configurado/.test(e.toque), 'Voltar ao configurado: o canal volta ao Delivery');
+      await page.click('button[aria-label="Fechar"]');
+      // configuração nova com a tela ligada: aplica na hora, avisa e trava de novo
+      S.aberturaK1 = { ...CONFIG, tema: 'claro', em: '2026-12-02T22:10:00.000Z', por: 'Ana gerente' };
+      S.fila.push(['kds:telas', { em: new Date().toISOString() }]);
+      await page.waitForFunction(() => document.querySelector('.kds-app')?.getAttribute('data-tema') === 'claro', null, { timeout: 15000 });
+      e = await estado(page);
+      ok(/Configuração desta tela atualizada por Ana gerente/.test(e.toque), `a configuração nova aplica na hora com o aviso (${e.toque})`);
+      await page.click('.k-seg[aria-label="Canal"] button:has-text("Tudo")', { force: true });
+      ok((await estado(page)).canal === 'Delivery', 'a configuração nova trava de novo (a liberação era da anterior)');
+      await page.screenshot({ path: foto('1280-abertura-configurada.png') });
+      ok(erros.length === 0, `sem erro na página (abertura): ${erros.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  // o KDS físico (token): a configuração vem na fila e a senha vai pela rota do aparelho
+  Object.assign(S, { pedidos: pedidosIniciais(), aparelho: [], comLogin: [], aberturaK1: CONFIG, liberacoes: [] });
+  {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 800 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    await ctx.addInitScript(() => localStorage.setItem('kds-canal', 'todos'));
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    try {
+      await rotas(page);
+      await page.goto(`${base}/kds?token=${TOKEN_APARELHO}`);
+      await page.waitForFunction(() => document.querySelector('.kds-app')?.getAttribute('data-tema') === 'escuro', null, { timeout: 20000 });
+      const e = await estado(page);
+      ok(e.canal === 'Delivery' && e.esc === '1.25', `aparelho: abre como foi configurado (${JSON.stringify(e)})`);
+      await page.click('button[aria-label="Configurar este KDS"]');
+      await page.click('button:has-text("Liberar com a senha do gerente")');
+      await page.fill('#kds-liberar-senha', 'senha-do-gerente');
+      await page.click('.k-dialogo button:has-text("Liberar")');
+      await page.waitForSelector('#kds-liberar-senha', { state: 'detached' });
+      const l = S.liberacoes.at(-1);
+      ok(l?.viaAparelho === true && l?.caminho === '/producao/liberar-tela', `aparelho: a senha vai pela rota do aparelho, com o token (${JSON.stringify(l)})`);
+      ok(S.comLogin.length === 0, `aparelho: nada pelas rotas de quem está logado (${S.comLogin.slice(0, 3).join(', ')})`);
+      // a cópia guardada: sem rede na próxima abertura, a tela já abre configurada
+      const copia = await page.evaluate(() => localStorage.getItem('kds-abertura:aparelho'));
+      ok(!!copia && JSON.parse(copia).canal === 'delivery', 'aparelho: a última configuração fica guardada para abrir sem rede');
+      ok(erros.length === 0, `sem erro na página (abertura no aparelho): ${erros.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  S.aberturaK1 = null;
+
+  // ── 9. as larguras com a tela configurada: o ⚙ com a faixa e o diálogo da senha abertos, nos dois temas (V45, V62) ──
+  for (const w of larguras) {
+    for (const tema of rapido ? ['escuro'] : ['claro', 'escuro']) {
+      Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], aberturaK1: { ...CONFIG, tema }, liberacoes: [] });
+      const h = w < 700 ? 820 : 900;
+      const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
+      await ctx.addInitScript((jwt) => {
+        localStorage.setItem('regen_token', jwt);
+        localStorage.setItem('kds-equip', 'k1');
+      }, TOKEN);
+      const page = await ctx.newPage();
+      const erros = [];
+      page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+      try {
+        await rotas(page);
+        await page.goto(base + '/kds');
+        await page.waitForFunction((t) => document.querySelector('.kds-app')?.getAttribute('data-tema') === t, tema, { timeout: 20000 });
+        await page.click('button[aria-label="Configurar este KDS"]');
+        await page.waitForSelector('.k-configurado');
+        const a = await medir(page);
+        await page.click('button:has-text("Liberar com a senha do gerente")');
+        await page.waitForSelector('#kds-liberar-senha');
+        await page.fill('#kds-liberar-senha', 'errada');
+        await page.click('.k-dialogo button:has-text("Liberar")');
+        await page.waitForSelector('#kds-liberar-erro');
+        const b = await medir(page);
+        const todos = [...a.achados, ...b.achados];
+        ok(todos.length === 0, `abertura ${w}×${h} ${tema}: o ⚙ com a faixa e o diálogo da senha sem barra/corte/fora ${todos.slice(0, 3).join(' | ')}`);
+        const cor = await page.evaluate(() => {
+          const lum = (c) => {
+            const [r, g, bb] = (c.match(/\d+/g) || []).slice(0, 3).map((v) => Number(v) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * r + 0.7152 * g + 0.0722 * bb;
+          };
+          const contraste = (x, y) => {
+            const [a1, b1] = [lum(x), lum(y)].sort((p, q) => q - p);
+            return (a1 + 0.05) / (b1 + 0.05);
+          };
+          const erro = document.querySelector('#kds-liberar-erro');
+          const caixa = document.querySelector('.k-dialogo');
+          const faixa = document.querySelector('.k-configurado');
+          return {
+            erro: contraste(getComputedStyle(erro).color, getComputedStyle(caixa).backgroundColor),
+            faixa: contraste(getComputedStyle(faixa).color, getComputedStyle(faixa).backgroundColor),
+          };
+        });
+        ok(cor.erro >= 4.5 && cor.faixa >= 4.5, `abertura ${w} ${tema}: contraste da recusa ${cor.erro.toFixed(1)}:1 e da faixa ${cor.faixa.toFixed(1)}:1 (≥ 4,5)`);
+        if ([375, 1280].includes(w)) await page.screenshot({ path: foto(`${w}x${h}-abertura-senha-${tema}.png`) });
+        ok(erros.length === 0, `abertura ${w} ${tema}: sem erro na página ${erros.join(' | ')}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  }
+  S.aberturaK1 = null;
 }

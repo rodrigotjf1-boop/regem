@@ -23,6 +23,7 @@ import {
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
+import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { gerarCNF, montarChave, montarQrCode, montarQrCodeV3, montarQrCodeV3Offline } from './chave';
 import {
@@ -102,6 +103,7 @@ import { assinarInutNFe, assinarEvento } from './assinatura';
 import { fiscalInutilizacao } from '../../db/schema';
 import { hojeISO } from '../../common/data';
 import { montarNfeProc } from './sefaz/autorizacao';
+import { JUSTIFICATIVA_DO_CPF, type NotaVigente, type TrocaDaNota, documentoDoDestinatario } from './troca-da-nota';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -2498,6 +2500,83 @@ export class FiscalService {
     return row;
   }
 
+  // ===== C14/E4, P1c — O CPF NA NOTA PELO ATENDENTE (`mockups/regem-forma-pagamento-cpf.html`, CPF-3 a CPF-5) =====
+
+  /** Esta loja emite NFC-e pelo Regem agora? A configuração fiscal ativa — a mesma leitura do `emitirSeAtivo`. */
+  async emiteNotaNaLoja(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    const cfg = await this.configRaw(tenantId, unidadeId ?? null);
+    return cfg?.ativo === true;
+  }
+
+  /**
+   * A nota que vale da venda — a MESMA escolha do `emitir` (a que tem documento antes da pendente) — com o documento do
+   * destinatário que foi à SEFAZ (do XML). `null` = a venda ainda não tem nota.
+   */
+  async notaVigenteDaVenda(tenantId: string, comandaId: string): Promise<NotaVigente | null> {
+    const [n] = await this.db
+      .select()
+      .from(notaFiscal)
+      .where(
+        and(
+          eq(notaFiscal.tenantId, tenantId),
+          eq(notaFiscal.comandaId, comandaId),
+          inArray(notaFiscal.status, ['autorizada', 'contingencia', 'pendente']),
+        ),
+      )
+      .orderBy(sql`(status = 'pendente')`, sql`created_at desc`)
+      .limit(1);
+    if (!n) return null;
+    return {
+      id: n.id,
+      numero: n.numero,
+      serie: n.serie,
+      status: n.status as NotaVigente['status'],
+      emitidaEm: new Date((n.emitidaEm ?? n.createdAt) as any),
+      documento: documentoDoDestinatario(n.xml),
+    };
+  }
+
+  /**
+   * CPF-3: cancela a nota autorizada da venda (dentro dos 30 minutos) e emite a NOVA, que lê o CPF que o pedido acabou de
+   * receber. A nova só depois de a SEFAZ REGISTRAR o cancelamento; sem impressão na loja (o DANFE em papel já saiu com o
+   * pedido — o cliente recebe o link da nota nova). Nunca lança: o resultado diz o que aconteceu (`TrocaDaNota`).
+   */
+  async trocarNotaPeloCpf(
+    tenantId: string,
+    atorId: string | null,
+    comandaId: string,
+    notaId: string,
+    opts: { prazoMs?: number } = {},
+  ): Promise<TrocaDaNota> {
+    let cancelada: any;
+    try {
+      cancelada = await this.cancelar(tenantId, atorId, notaId, JUSTIFICATIVA_DO_CPF, { prazoMs: opts.prazoMs });
+    } catch (e: any) {
+      return {
+        situacao: 'nao_cancelou',
+        motivo: String(e?.message ?? e).slice(0, 300),
+        semResposta: e instanceof ServiceUnavailableException,
+      };
+    }
+    // A gravação condicional do `cancelar` não acha a nota se outro caminho a mudou junto: vale o que está no banco.
+    const [noBanco] = await this.db.select().from(notaFiscal).where(and(eq(notaFiscal.id, notaId), eq(notaFiscal.tenantId, tenantId)));
+    if ((cancelada?.status ?? noBanco?.status) !== 'cancelada' || noBanco?.status !== 'cancelada')
+      return { situacao: 'nao_cancelou', motivo: 'A nota não ficou cancelada na SEFAZ.', semResposta: false };
+    const antes = { numero: noBanco.numero, serie: noBanco.serie };
+    try {
+      const nova: any = await this.emitir(tenantId, atorId, comandaId, { imprimirNaLoja: false, prazoAutorizacaoMs: opts.prazoMs });
+      if (nova?.status === 'autorizada' || nova?.status === 'contingencia')
+        return {
+          situacao: 'trocada',
+          cancelada: antes,
+          nova: { id: nova.id, numero: nova.numero, serie: nova.serie, status: nova.status, qrcode: nova.qrcode ?? null },
+        };
+      return { situacao: 'sem_nota_nova', cancelada: antes, motivo: `A nota nova ficou "${nova?.status ?? 'sem situação'}".` };
+    } catch (e: any) {
+      return { situacao: 'sem_nota_nova', cancelada: antes, motivo: String(e?.message ?? e).slice(0, 300) };
+    }
+  }
+
   /** Nota simulada: cancela pelo transmissor simulado (só existe em homologação). */
   private async cancelarSimulada(tenantId: string, atorId: string | null, nota: any, just: string) {
     const config = await this.configRaw(tenantId, nota.unidadeId);
@@ -2940,21 +3019,62 @@ export class FiscalService {
       }).catch(() => { /* a nota está emitida; a impressão é best-effort */ });
       return;
     }
+    // IMP-R6-10 (auditoria da Impressão, rodada 6, 01/12/2026 — a escolha de ONDE a DANFE sai é da Impressão): a impressora que
+    // imprimiu o cupom da venda e DEPOIS passou a ser só etiquetadora ZPL recebia a DANFE (o histórico vencia, conferindo só
+    // `ativo`) e o PC mandava ESC/POS à Zebra. Agora o destino do cupom anterior vale só se, AGORA, está ativo, é desta loja e
+    // imprime cupom (a linguagem pela matriz `documento-da-impressora.ts`; nem dedicado a etiquetas) — e a reserva (a de cupom
+    // da loja) também. A MESMA regra do servidor da loja (`edge/impressao-fila.mjs › SQL_DANFE_ALVO`).
+    const loja = nota.unidadeId ?? null;
+    const naoImprimemCupom = sql.join(
+      (['escpos', 'zpl', 'epl'] as const).filter((l) => !impressoraServeAoDocumento('cupom', l)).map((l) => sql`${l}`),
+      sql`, `,
+    );
+    const imprimeCupomAgora = sql`lower(coalesce(e.linguagem_etiqueta, '')) not in (${naoImprimemCupom})
+            and not (coalesce(e.faz_etiqueta, false) and not coalesce(e.faz_cupom, false) and not coalesce(e.faz_producao, false))`;
+    const daLoja = sql`(${loja}::uuid is null or e.unidade_id = ${loja}::uuid or e.unidade_id is null)`;
     const r: any = await this.db.execute(sql`
       select coalesce(
         (select j.equipamento_id from impressao_job j
            join equipamento e on e.id = j.equipamento_id and e.ativo
           where j.tenant_id = ${tenantId} and j.comanda_id = ${nota.comandaId ?? null}
             and j.via = 'cliente'
+            and ${imprimeCupomAgora}
+            and ${daLoja}
           order by j.criado_em desc limit 1),
         (select e.id from equipamento e
           where e.tenant_id = ${tenantId} and e.tipo = 'impressora' and e.ativo and e.faz_cupom
-            and (${nota.unidadeId ?? null}::uuid is null or e.unidade_id = ${nota.unidadeId ?? null}::uuid
-                 or e.unidade_id is null)
+            and lower(coalesce(e.linguagem_etiqueta, '')) not in (${naoImprimemCupom})
+            and ${daLoja}
           order by e.padrao desc, (e.unidade_id is null), e.created_at
           limit 1)
-      ) as id`);
-    const alvo = ((r.rows ?? r)[0]?.id as string | null) ?? null;
+      ) as id,
+      (select e.id from impressao_job j
+         join equipamento e on e.id = j.equipamento_id and e.ativo
+        where j.tenant_id = ${tenantId} and j.comanda_id = ${nota.comandaId ?? null}
+          and j.via = 'cliente'
+          and ${daLoja}
+        order by j.criado_em desc limit 1) as antiga`);
+    const linha = (r.rows ?? r)[0] ?? {};
+    let alvo = (linha.id as string | null) ?? null;
+    // Sem nenhuma que imprima o cupom, mas com a impressora do cupom anterior (que deixou de imprimir cupom): na nuvem não há
+    // espera (o comando do servidor da loja espera 20 min; aqui não há quem espere). A DANFE fica na Fila de impressão com ERRO
+    // e o motivo, na impressora antiga — visível no painel, e o "Reimprimir" a leva a uma de cupom quando houver. Sem impressora
+    // nenhuma, como sempre: não grava (a tela reimprime a DANFE de qualquer nota).
+    let falha: { status: string; erro: string } | null = null;
+    if (!alvo && linha.antiga) {
+      const [antiga] = await this.db
+        .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+        .from(equipamento)
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, String(linha.antiga))));
+      alvo = String(linha.antiga);
+      falha = {
+        status: 'erro',
+        erro: impressoraServeAoDocumento('cupom', antiga?.linguagemEtiqueta)
+          ? `A ${antiga?.nome || 'impressora'} agora só imprime etiquetas e não imprime o cupom. Escolha uma impressora de cupom (ESC/POS) da loja.`
+          : motivoDaImpressoraQueNaoServe('cupom', antiga?.nome, antiga?.linguagemEtiqueta),
+      };
+      this.log.warn(`DANFE da NFC-e ${nota?.numero}/${nota?.serie}: nenhuma impressora de cupom na loja — gravada com erro para reimprimir (${falha.erro})`);
+    }
     if (!alvo) return;
     await this.db.insert(impressaoJob).values({
       tenantId,
@@ -2964,6 +3084,7 @@ export class FiscalService {
       comandaId: nota.comandaId ?? null, // liga à venda (reimpressão / não duplicar)
       via: 'fiscal',
       conteudo,
+      ...(falha ?? {}),
     });
     // SEGUNDA VIA na contingência — OPCIONAL, e desligada por padrão (mig 287).
     //
@@ -2991,6 +3112,7 @@ export class FiscalService {
         conteudo: `${conteudo}
 --------------------------------
 VIA DO ESTABELECIMENTO`,
+        ...(falha ?? {}),
       });
   }
 }

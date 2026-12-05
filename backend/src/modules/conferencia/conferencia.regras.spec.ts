@@ -1,4 +1,16 @@
-import { comparar, leituraDa99, leituraDoIfood, normalizar, pendentes, precisaLer, precosParaUsar, type DoApp, type DoRegem } from './conferencia.regras';
+import {
+  comparar,
+  ignoradosAmbiguos,
+  leituraDa99,
+  leituraDoIfood,
+  normalizar,
+  paraMarcar,
+  pendentes,
+  precisaLer,
+  precosParaUsar,
+  type DoApp,
+  type DoRegem,
+} from './conferencia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,7 +71,8 @@ const CARDAPIO_99 = {
   ],
 };
 
-const regem = (o: Partial<DoRegem> & { id: string; nome: string }): DoRegem => ({ codigo: null, preco: null, marcado: false, ativo: true, ...o });
+// O padrão é o produto marcado "Está no <app>": o caso sem a marca diz `marcado: false` (situação "Sem a marca").
+const regem = (o: Partial<DoRegem> & { id: string; nome: string }): DoRegem => ({ codigo: null, preco: null, marcado: true, ativo: true, ...o });
 const app = (o: Partial<DoApp> & { id: string; nome: string }): DoApp => ({ pdv: null, grupos: [], precos: [], promoDe: null, pausado: false, ...o });
 
 describe('a leitura de cada app no formato do Regem', () => {
@@ -149,8 +162,9 @@ describe('comparar pelo código PDV', () => {
     expect(por('X-Salada')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente', precos: [29.9], regem: { preco: 32.9 } });
     expect(por('X-Tudo')).toMatchObject({ situacao: 'preco', motivo: 'semPrecoNoRegem', regem: { id: 'p3', preco: null } });
     expect(por('Combo do app')).toMatchObject({ situacao: 'soApp', regem: null, chave: 'pdv:3000' });
-    expect(por('Molho extra')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'nome:molho extra' });
-    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo' });
+    // INT-R1-42: o item sem código e o de código repetido levam a categoria na chave (o que a leitura do iFood dá de estável).
+    expect(por('Molho extra')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'nome:adicionais|molho extra' });
+    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo|burgers' });
     expect(por('Smash Duplo Cheddar')).toMatchObject({ situacao: 'naoLiga', outros: ['Smash Duplo'] });
     expect(por('Wrap')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoRegem', outros: ['Wrap', 'Wrap (cópia)'], regem: null });
     // Só no Regem: marcado "Está no iFood", ativo e que o app não tem; sem código no Regem, o motivo diz isso.
@@ -210,8 +224,72 @@ describe('comparar pelo código PDV', () => {
       expect(por('Diferente')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente' });
       expect(por('Grátis')).toMatchObject({ situacao: 'igual', motivo: null });
       // "Usar o preço do app" recusa: não há preço lá.
-      expect(precosParaUsar(linhas, [por('Sem preço')!.chave]).recusas[0].motivo).toMatch(/sem preço no app/);
+      expect(precosParaUsar(linhas, [{ chave: por('Sem preço')!.chave, preco: 25 }]).recusas[0].motivo).toMatch(/sem preço no app/);
     }
+  });
+  it('"sem a marca": bate pelo código com UM produto sem "Está no <app>" — vem antes do preço; inativo diz o motivo; repetido e opção nunca', () => {
+    const linhas = comparar({
+      canal: 'ifood',
+      tipo: 'item',
+      doApp: [
+        app({ id: 'i0', pdv: '10', nome: 'Batata', precos: [22], pausado: true }),
+        app({ id: 'i1', pdv: '11', nome: 'Kids', precos: [30] }),
+        app({ id: 'i2', pdv: '12', nome: 'Wrap', precos: [25] }),
+        app({ id: 'i3', pdv: '13', nome: 'Onion', precos: [19.9] }),
+      ],
+      doRegem: [
+        // Preço diferente E sem a marca: a marca vem primeiro (sem ela nada do Regem chega ao app).
+        regem({ id: 'p1', nome: 'Batata frita', codigo: ' 10 ', preco: 20, marcado: false }),
+        regem({ id: 'p2', nome: 'Kids', codigo: '11', preco: 30, marcado: false, ativo: false }),
+        regem({ id: 'p3', nome: 'Wrap', codigo: '12', marcado: false }),
+        regem({ id: 'p4', nome: 'Wrap (cópia)', codigo: '12', marcado: false }),
+        regem({ id: 'p5', nome: 'Onion', codigo: '13', preco: 19.9 }),
+      ],
+      ignorados: new Set(['pdv:11']),
+    });
+    const por = (n: string) => linhas.find((l) => l.nome === n)!;
+    expect(por('Batata')).toMatchObject({ situacao: 'semMarca', motivo: null, chave: 'pdv:10', pdv: '10', pausado: true, regem: { id: 'p1', preco: 20, ativo: true } });
+    // O "Ignorar" vale também aqui (a chave é a mesma); o motivo fica.
+    expect(por('Kids')).toMatchObject({ situacao: 'ignorada', motivo: 'inativoNoRegem' });
+    expect(por('Wrap')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoRegem' });
+    expect(por('Onion')).toMatchObject({ situacao: 'igual' });
+    expect(linhas.map((l) => l.situacao)).toEqual(['naoLiga', 'semMarca', 'igual', 'ignorada']);
+    expect(pendentes(linhas)).toBe(2);
+    // Nas opções não há a marca "Está no": nunca "sem a marca".
+    const opcoes = comparar({ canal: 'ifood', tipo: 'opcao', doApp: [app({ id: 'o1', pdv: 'A1', nome: 'Bacon', precos: [6] })], doRegem: [regem({ id: 'op1', nome: 'Bacon', codigo: 'A1', preco: 6, marcado: false })], ignorados: ign });
+    expect(opcoes[0]).toMatchObject({ situacao: 'igual' });
+  });
+  it('"marcar pelo código": só "sem a marca" com o produto ativo; o preço do app só quando é UM; a pausa como o app está', () => {
+    const linhas = comparar({
+      canal: '99food',
+      tipo: 'item',
+      doApp: [
+        app({ id: '20', pdv: '20', nome: 'Batata', precos: [22], pausado: true }),
+        app({ id: '21', pdv: '21', nome: 'Combo', grupos: ['A', 'B'], precos: [40, 42] }),
+        app({ id: '22', pdv: '22', nome: 'Kids', precos: [30] }),
+        app({ id: '23', pdv: '23', nome: 'Onion', precos: [19.9] }),
+        app({ id: '24', pdv: '24', nome: 'Sem preço', precos: [] }),
+      ],
+      doRegem: [
+        regem({ id: 'p1', nome: 'Batata frita', codigo: '20', preco: 20, marcado: false }),
+        regem({ id: 'p2', nome: 'Combo', codigo: '21', marcado: false }),
+        regem({ id: 'p3', nome: 'Kids', codigo: '22', preco: 30, marcado: false, ativo: false }),
+        regem({ id: 'p4', nome: 'Onion', codigo: '23', preco: 19.9 }),
+        regem({ id: 'p5', nome: 'Sem preço', codigo: '24', preco: 8, marcado: false }),
+      ],
+      ignorados: ign,
+    });
+    const r = paraMarcar(linhas, ['pdv:20', 'pdv:21', 'pdv:22', 'pdv:23', 'pdv:24', 'pdv:99', 'pdv:20']);
+    expect(r.marcar).toEqual([
+      { chave: 'pdv:20', regemId: 'p1', nome: 'Batata frita', pdv: '20', precoDoApp: 22, pausadoNoApp: true },
+      { chave: 'pdv:21', regemId: 'p2', nome: 'Combo', pdv: '21', precoDoApp: null, pausadoNoApp: false },
+      { chave: 'pdv:24', regemId: 'p5', nome: 'Sem preço', pdv: '24', precoDoApp: null, pausadoNoApp: false },
+    ]);
+    expect(r.recusas).toEqual([
+      { chave: 'pdv:22', motivo: '"Kids" está inativo no Regem: ative o produto antes de marcar.' },
+      { chave: 'pdv:23', motivo: '"Onion" não está na situação "Sem a marca".' },
+      { chave: 'pdv:99', motivo: 'Não está na última leitura do app — leia de novo.' },
+    ]);
   });
   it('opções: preços diferentes nos grupos; sem código = chave pelo id do app; nunca "só no Regem"', () => {
     const linhas = comparar({
@@ -224,6 +302,112 @@ describe('comparar pelo código PDV', () => {
     expect(linhas).toHaveLength(2);
     expect(linhas.find((l) => l.nome === 'Bacon extra')).toMatchObject({ situacao: 'preco', motivo: 'precosDiferentesNosGrupos', precos: [6, 6.5] });
     expect(linhas.find((l) => l.nome === 'Ao ponto')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'app:o9' });
+  });
+
+  // INT-R1-42 (auditoria de Integrações, rodada 1 refeita, 03/12/2026): dois "Combo" sem código no iFood, em categorias
+  // diferentes (R$ 24 e R$ 32), tinham a mesma chave `nome:combo` — ignorar a primeira linha escondia as duas.
+  describe('INT-R1-42 — cada linha tem a SUA chave: ignorar uma nunca esconde outra', () => {
+    const doisCombos = [
+      app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+      app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Promoções'], precos: [32] }),
+    ];
+    const conferir = (doApp: DoApp[], ignorados: Set<string>) => comparar({ canal: 'ifood', tipo: 'item', doApp, doRegem: [], ignorados });
+
+    it('dois "Combo" sem código em categorias diferentes: chaves diferentes, e ignorar a primeira esconde só ela', () => {
+      const antes = conferir(doisCombos, new Set());
+      const chaves = antes.map((l) => l.chave);
+      expect(new Set(chaves).size).toBe(2);
+      const daPrimeira = antes.find((l) => l.precos[0] === 24)!.chave;
+      expect(daPrimeira).toBe('nome:combos|combo');
+      const depois = conferir(doisCombos, new Set([daPrimeira]));
+      expect(depois.find((l) => l.precos[0] === 24)).toMatchObject({ situacao: 'ignorada' });
+      // Antes: as duas "ignoradas" (a mesma chave `nome:combo`).
+      expect(depois.find((l) => l.precos[0] === 32)).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo' });
+      expect(pendentes(depois)).toBe(1);
+    });
+
+    it('o controle do PDF: nomes diferentes, cada um com a sua chave (como antes)', () => {
+      const linhas = conferir([doisCombos[0], app({ ...doisCombos[1], nome: 'Combo família' })], new Set(['nome:combos|combo']));
+      expect(linhas.filter((l) => l.situacao === 'ignorada')).toHaveLength(1);
+    });
+
+    it('código repetido com o mesmo nome em duas categorias, e o mesmo nome na MESMA categoria sem código: ainda uma chave por linha', () => {
+      const repetido = conferir(
+        [
+          app({ id: 'i0', pdv: '500', nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+          app({ id: 'i1', pdv: '500', nome: 'Combo', grupos: ['Promoções'], precos: [32] }),
+        ],
+        new Set(['pdv:500|combo|combos']),
+      );
+      expect(repetido.map((l) => [l.chave, l.situacao]).sort()).toEqual([
+        ['pdv:500|combo|combos', 'ignorada'],
+        ['pdv:500|combo|promocoes', 'naoLiga'],
+      ]);
+      const gemeos = conferir(
+        [
+          app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+          app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [32] }),
+        ],
+        new Set(['nome:combos|combo#2', 'nome:combos|combo']),
+      );
+      // Rodada 2: gêmeos que a origem não deixa distinguir são AMBÍGUOS — nenhum "Ignorar" vale para eles.
+      expect(gemeos.map((l) => [l.situacao, l.ambigua])).toEqual([
+        ['naoLiga', true],
+        ['naoLiga', true],
+      ]);
+    });
+
+    // INT-R1-42, rodada 2 (04/12/2026): o desempate `#2` colidia com o texto do item e mudava de dono com a ordem da leitura.
+    it('PDF da rodada 2: dois "Combo" sem código (R$ 24 e R$ 32) e um "Combo#2" (R$ 44) na mesma categoria — nada esconde o item errado', () => {
+      const leitura = [
+        app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+        app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [32] }),
+        app({ id: 'i2', pdv: null, nome: 'Combo#2', grupos: ['Combos'], precos: [44] }),
+      ];
+      const linhas = conferir(leitura, new Set());
+      // Uma chave por linha, e a do "Combo#2" não imita o desempate (`#` escapado).
+      expect(new Set(linhas.map((l) => l.chave)).size).toBe(3);
+      const doCombo2 = linhas.find((l) => l.precos[0] === 44)!;
+      expect(doCombo2).toMatchObject({ chave: 'nome:combos|combo%232' });
+      expect(doCombo2.ambigua).toBeUndefined();
+      // Os dois "Combo" são ambíguos: as chaves deles (`#1`, `#2`) não se ignoram — nem a que antes era a do de R$ 32.
+      const comTudoIgnorado = conferir(leitura, new Set(linhas.map((l) => l.chave).concat('nome:combos|combo#2', 'nome:combos|combo')));
+      expect(comTudoIgnorado.find((l) => l.precos[0] === 24)).toMatchObject({ situacao: 'naoLiga', ambigua: true });
+      expect(comTudoIgnorado.find((l) => l.precos[0] === 32)).toMatchObject({ situacao: 'naoLiga', ambigua: true });
+      // Ignorar o "Combo#2" pela chave dele esconde SÓ ele (antes: o de R$ 32 também).
+      const soOCombo2 = conferir(leitura, new Set([doCombo2.chave]));
+      expect(soOCombo2.filter((l) => l.situacao === 'ignorada').map((l) => l.precos[0])).toEqual([44]);
+      // Com a ordem dos homônimos invertida na releitura, nenhuma chave passa a esconder o outro.
+      const invertida = conferir([leitura[1], leitura[0], leitura[2]], new Set(['nome:combos|combo#2', 'nome:combos|combo#1']));
+      expect(invertida.filter((l) => l.situacao === 'ignorada')).toEqual([]);
+    });
+
+    it('o "Ignorar" gravado que a leitura nova tornou ambíguo sai (a escolha se refaz); o que segue único fica', () => {
+      const umSo = [app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] })];
+      const doisAgora = [...umSo, app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [32] })];
+      const gravadas = ['nome:combos|combo', 'nome:combo', 'nome:bebidas|suco', 'nome:combos|combo#2'];
+      expect(ignoradosAmbiguos('item', umSo, gravadas)).toEqual([]);
+      // Agora são dois: a chave deles e a antiga (`nome:combo`) saem; o "Suco" (outra linha) e o `#2` de antes (que nada mais
+      // casa) não são desta regra.
+      expect(ignoradosAmbiguos('item', doisAgora, gravadas)).toEqual(['nome:combos|combo', 'nome:combo']);
+      // Dois "Combo" em categorias diferentes: a chave nova de cada um é única (fica); a antiga, que apontava para os dois, sai.
+      const categorias = [umSo[0], app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Promoções'], precos: [32] })];
+      expect(ignoradosAmbiguos('item', categorias, ['nome:combos|combo', 'nome:combo'])).toEqual(['nome:combo']);
+    });
+
+    it('o "Ignorar" gravado antes (chave antiga): vale se aponta para UMA linha (e a linha leva a chave gravada, para o "Desfazer"); com duas, não esconde nenhuma', () => {
+      const sozinho = conferir([doisCombos[0]], new Set(['nome:combo']));
+      expect(sozinho[0]).toMatchObject({ situacao: 'ignorada', chave: 'nome:combo' });
+      const ambiguo = conferir(doisCombos, new Set(['nome:combo']));
+      expect(ambiguo.map((l) => l.situacao)).toEqual(['naoLiga', 'naoLiga']);
+      // O de código repetido também.
+      const repetidoAntigo = conferir(
+        [app({ id: 'i0', pdv: '500', nome: 'Combo', grupos: ['Combos'], precos: [24] }), app({ id: 'i1', pdv: '500', nome: 'Combo da casa', grupos: ['Combos'], precos: [30] })],
+        new Set(['pdv:500|combo']),
+      );
+      expect(repetidoAntigo.find((l) => l.nome === 'Combo')).toMatchObject({ situacao: 'ignorada', chave: 'pdv:500|combo' });
+      expect(repetidoAntigo.find((l) => l.nome === 'Combo da casa')).toMatchObject({ situacao: 'naoLiga' });
+    });
   });
 });
 
@@ -246,7 +430,13 @@ describe('as ações', () => {
     ignorados: new Set(),
   });
   it('"usar o preço do app": só preço diferente (ou em branco) com UM preço no app; o resto volta com o motivo', () => {
-    const r = precosParaUsar(linhas, ['pdv:1', 'pdv:3', 'pdv:2', 'pdv:4', 'pdv:9', 'pdv:1']);
+    const r = precosParaUsar(linhas, [
+      { chave: 'pdv:1', preco: 29.9 },
+      { chave: 'pdv:3', preco: 12 },
+      { chave: 'pdv:2', preco: 10 },
+      { chave: 'pdv:4', preco: 5 },
+      { chave: 'pdv:9', preco: 1 },
+    ]);
     expect(r.usar).toEqual([
       { chave: 'pdv:1', regemId: 'p1', nome: 'A no Regem', de: 32.9, para: 29.9 },
       { chave: 'pdv:3', regemId: 'p3', nome: 'C', de: null, para: 12 },
@@ -254,6 +444,23 @@ describe('as ações', () => {
     expect(r.recusas.map((x) => x.chave)).toEqual(['pdv:2', 'pdv:4', 'pdv:9']);
     expect(r.recusas[1].motivo).toMatch(/preços diferentes nos grupos/);
     expect(r.recusas[2].motivo).toMatch(/leia de novo/);
+  });
+  it('INT-R1-59: a tela confirmou R$ 24 e a leitura de agora diz R$ 32 — nada grava; a recusa leva o valor de agora para confirmar de novo', () => {
+    const agora = comparar({
+      canal: 'ifood',
+      tipo: 'item',
+      doApp: [app({ id: 'i0', pdv: '7', nome: 'Combo', precos: [32] })],
+      doRegem: [regem({ id: 'p7', nome: 'Combo', codigo: '7', preco: 20 })],
+      ignorados: new Set(),
+    });
+    // Antes: o servidor gravava os R$ 32 da leitura de agora e a tela dizia "R$ 24".
+    const r = precosParaUsar(agora, [{ chave: 'pdv:7', preco: 24 }]);
+    expect(r.usar).toEqual([]);
+    expect(r.recusas).toEqual([
+      expect.objectContaining({ chave: 'pdv:7', codigo: 'PRECO_MUDOU', precoAgora: 32, regemAgora: 20, motivo: expect.stringMatching(/mudou para R\$\s?32,00/) }),
+    ]);
+    // O que a tela mostrou é o que está lá: grava o valor aprovado (o "de" é o do Regem de agora).
+    expect(precosParaUsar(agora, [{ chave: 'pdv:7', preco: 32 }]).usar).toEqual([{ chave: 'pdv:7', regemId: 'p7', nome: 'Combo', de: 20, para: 32 }]);
   });
   it('quando ler: o botão sempre (menos segundos depois de ler); sozinha, 1 vez por dia e não logo depois de um erro', () => {
     const agora = new Date('2026-11-11T15:00:00Z');

@@ -49,6 +49,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
+import { gravarEnvio } from '../delivery/pedido-envio';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -58,7 +59,7 @@ import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
-import { normalizar, promocoesParaOCliente, reais } from './robo-consultas';
+import { normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
   EntregaDoCarrinho,
@@ -77,6 +78,7 @@ import {
   beneficiosDe,
   comBeneficios,
   conducaoDoPedido,
+  itemQueCompletaOMinimo,
   escolhasQueFaltam,
   formasDoRobo,
   formasSoPeloLink,
@@ -159,16 +161,39 @@ import {
   textoDaPerguntaDoTrocoDaForma,
   textoDaRecusaDaForma,
   textoDoFeitoDaForma,
+  textoDoPixNaTroca,
   textoDoRecadoDaForma,
+  ACOES_COM_ABERTURA,
+  aberturaDaConferencia,
+  comAbertura,
+  OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO,
+  TEXTO_DA_DEVOLUCAO_PEDIDA,
+  devolucaoDaMudanca,
+  textoDaConferenciaPelaDevolucao,
+  vaiPelaDevolucao,
 } from './robo-mudanca';
+import { DevolucaoPixService } from './devolucao-pix.service';
+import { type BaseDaDevolucao, textoDaDevolucaoFeita, textoDaDevolucaoNaoSaiu, textoDaDevolucaoPedida } from '../pedido-alterado/devolucao-pix';
+import { devolveItemNoPix, lerBaseDaDevolucao } from '../pedido-alterado/devolucao-pix-base';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
+import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
+import {
+  ACOES_DO_CPF,
+  casoDoCpf,
+  casoDoCpfNaMontagem,
+  textoDoCpfNaMontagem,
+  textoDoCpfNoPedido,
+  textoDoDocumentoRecusado,
+  textoDoLinkDaNota,
+} from './robo-cpf';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { avisarEntregador } from '../../common/aviso-ao-entregador';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -211,7 +236,8 @@ const porPonto = (menu: any): boolean => menu?.loja?.areaModo === 'raio' || menu
 // registrar"). A escolha que completa um item vai para o item que esperava por ela (não abre um segundo trio), e "sem
 // troco" só vale como resposta à pergunta do troco.
 
-type Contexto = { token: string; cfg: any; conversa: Conversa };
+/** `abertura`: a frase da IA que vai antes da conferência da mudança (só nas ações de `ACOES_COM_ABERTURA`, já conferida). */
+type Contexto = { token: string; cfg: any; conversa: Conversa; abertura?: string | null };
 type Carrinho = typeof roboCarrinho.$inferSelect;
 type ClienteDaConversa = { id: string; nome: string | null; telefone: string | null; enderecos: any[]; ultimo: number | null } | null;
 type Recusa = { ok: false; motivo: string; mensagem: string; [k: string]: unknown };
@@ -230,9 +256,12 @@ function trocoPossivelNaPorta(ped: any): boolean {
   return pedeTroco(ped?.formaPagamento);
 }
 
-/** TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". */
+/**
+ * TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". Sem a frase proibida
+ * escrita (LIC-758: a orientação que vai junto do dado e traz "nunca diga X" faz a IA passar o X ao cliente — o C13 da 10ª rodada).
+ */
 const ORIENTACAO_DA_TRAVA =
-  'A mensagem do Regem já diz que ele PEDIU para a cozinha segurar o pedido enquanto o cliente confere: não repita e nunca diga que a cozinha parou ou que o pedido não sai.';
+  'A mensagem do Regem já diz que ele PEDIU para a cozinha segurar o pedido enquanto o cliente confere: não repita isso nem fale da cozinha.';
 const VALIDADE_DO_CARRINHO = sql`interval '12 hours'`;
 
 /** As formas do número no cadastro: com/sem o 55 e com/sem o nono dígito (a chave sempre tem o 9 — ERR-134). */
@@ -270,6 +299,20 @@ export const respostaNegativa = (v: unknown): boolean =>
   /^(nao( obrigad[oa])?|nada|nenhum[a]?|sem (observacao|adicional|extras?)|nao precisa|nao quero|ta (bom|otimo)|so isso|pode seguir|esta otimo)$/.test(
     normalizar(v),
   );
+
+/**
+ * O HORÁRIO DO PEDIDO escrito como observação (B11 da 11ª rodada, 03/12/2026 — ERR-1269): a IA mandou "agendar: sexta 10:00"
+ * como observação do X-Bacon, e o resumo e a via saíram com "📝 agendar: sexta 10:00" debaixo do lanche e "Agendado para
+ * amanhã, 10:45" embaixo. O horário vai pela acao = agendar (o Regem confere a vaga); na observação do item ou do pedido ele
+ * não entra. Só o que COMEÇA por "agend…" ou é "para <dia> <hora>" — "para viagem", "hoje sem cebola" seguem como observação.
+ */
+const HORARIO_NA_OBSERVACAO = /^(agend|para (hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b.*\b\d{1,2}( ?h(oras?|s)?(\d{2})?| \d{2})\b)/;
+export const pareceHorarioDoPedido = (v: unknown): boolean => HORARIO_NA_OBSERVACAO.test(normalizar(v));
+const AVISO_DO_HORARIO_NO_ITEM =
+  'O dia e a hora do pedido não entram na observação do item (ficou sem ela): marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
+const AVISO_DO_HORARIO_NO_PEDIDO =
+  'O dia e a hora do pedido não entram na observação do pedido: marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
+const juntarAvisos = (...avisos: Array<string | null | undefined>): string | null => avisos.filter(Boolean).join(' ') || null;
 const ACOES = {
   adicionar: ['adicionar', 'incluir', 'add'],
   escolher: ['escolher', 'escolha', 'completar', 'responder'],
@@ -326,7 +369,7 @@ export function comoFalarDoUltimo(u: { quando: string; itens: string[]; cancelad
     : `Diga a data: "O seu último pedido${de} foi ${itens}. Quer repetir ou fazer outro?"`;
 }
 
-/** "amanhã, 19:30" — o horário agendado do pedido em montagem como o cliente lê (ou nada, sem agendamento). */
+/** "amanhã (sexta), 19:30" — o horário agendado do pedido em montagem como o cliente lê (ou nada, sem agendamento). */
 export const agendadoParaTexto = (c: { entrega?: unknown } | null | undefined, agora: Date = new Date()): string | null => {
   const v = instanteDeSaoPaulo(agendamentoDoCarrinho(c));
   return v ? quandoDoAgendado(v, agora).texto : null;
@@ -348,9 +391,19 @@ export function trioDoLanche(menu: any, lanche: any): any | null {
 /** Os tipos de mensagem que podem confirmar o resumo: texto e o toque num botão ou numa opção. Áudio, foto e figurinha não. */
 const TIPOS_QUE_CONFIRMAM = new Set(['text', 'interactive', 'button', 'poll']);
 
+/**
+ * O REGEM JÁ MANDOU A MENSAGEM DO PASSO (Q3 do `docs/plano-atendente-qualidade.md`, o jeito — a 3ª rodada da avaliação,
+ * 02/12/2026): a juíza descontou em quase todas as conversas "repetiu o que o sistema já tinha mandado" — a orientação antiga
+ * ("responda só algo curto") virava "Pronto! Pedido nº 15 alterado…" logo depois do "✅ Pronto! Pedido nº 15 alterado". Agora a
+ * IA não escreve nada sobre o passo, e o retorno leva `jaMandou` com o texto que saiu: o atendente tira da resposta o que só o
+ * repete (`tirarOEcoDoPasso`) e não manda nada quando não sobra nada.
+ */
+export const ORIENTACAO_JA_MANDOU =
+  'O Regem JÁ MANDOU a mensagem deste passo ao cliente: não escreva nada sobre ela (nem "Pronto", nem "Confere aí", nem o que mudou) — a sua resposta pode ficar vazia. Só escreva se o cliente perguntou outra coisa na mesma mensagem, e aí responda só a ela.';
+
 /** A recusa do registro sem a confirmação do cliente (mig 431): o que a IA diz e o que espera. */
 export const MENSAGEM_SEM_CONFIRMACAO =
-  'O cliente ainda não confirmou este resumo: nada foi registrado. Diga só "Confere aí e me diz se posso registrar 👆" e espere ele tocar em "Pode registrar" (ou responder que sim). Se ele respondeu por áudio, peça para tocar no botão do resumo.';
+  'O cliente ainda não confirmou este resumo: nada foi registrado. Diga só "Confere aí e me diz se posso registrar 👆" e espere ele tocar em "Pode registrar" (ou responder que sim). Se ele respondeu por áudio, peça para tocar no botão do resumo. Se ele JÁ respondeu que sim e mesmo assim não valeu (ou disse que não vê o botão), não repita o "Confere aí": peça, com gentileza, para ele mandar só a palavra "sim", sozinha numa mensagem — e nunca diga que o sistema não reconheceu o que ele mandou.';
 
 @Injectable()
 export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
@@ -404,6 +457,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly adicionalPix?: AdicionalPixService,
     // A trava do pedido enquanto o cliente altera (mig 517). Opcional: sem ela, a mudança segue como antes (sem segurar).
     @Optional() private readonly travas?: PedidoTravaService,
+    // A devolução parcial do Pix (mig 557): o "Tirar e devolver" pede ao banco na hora (com prazo) e a rotina segue. Opcional.
+    @Optional() private readonly devolucoes?: DevolucaoPixService,
   ) {}
 
   /** A loja (pela chave do número, com a senha do robô) e o cliente (pela ficha da conversa, da mesma loja). */
@@ -523,11 +578,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   async promocoes(ctx: Contexto) {
     const cli = await this.clienteDaConversa(ctx);
-    const [cupons, promos] = await Promise.all([
+    // A vitrine do cardápio (04/12/2026): os produtos em promoção e os banners, do menu público. Sem o menu, os cupons e a
+    // fidelidade respondem sozinhos (a vitrine fica vazia, com o log).
+    const [cupons, promos, menu] = await Promise.all([
       this.cardapio.cuponsDisponiveis(ctx.token, cli?.telefone ?? ctx.conversa.chave, 0),
       this.cardapio.promosPublico(ctx.token),
+      this.cardapio.menu(ctx.token).catch((e: any) => {
+        this.logger.warn(`promoções sem a vitrine do cardápio (só cupons e fidelidade): ${e?.message ?? e}`);
+        return null;
+      }),
     ]);
-    return promocoesParaOCliente(cupons, { ativa: !!promos?.fidelidadeAtiva, planos: promos?.planos ?? [] });
+    return promocoesParaOCliente(cupons, { ativa: !!promos?.fidelidadeAtiva, planos: promos?.planos ?? [] }, vitrineDoCardapio(menu));
   }
 
   /**
@@ -586,7 +647,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(menu?.loja?.agendado?.ativo && !agendamentoDoCarrinho(c)
         ? {
             comoAgendar:
-              'Se o cliente disser um horário para o pedido, mande mexer_no_pedido com acao = agendar e observacao = o horário como ele disse, AGORA, antes de responder sobre o horário — nunca diga que já passou, que a loja está fechada nele ou que é de manhã sem a resposta do sistema.',
+              // LIC-758 (.f65): a orientação diz o que fazer — sem as frases proibidas escritas, que a IA passava ao cliente.
+              'Se o cliente disser um horário para o pedido, mande mexer_no_pedido com acao = agendar e observacao = o horário como ele disse, AGORA, antes de responder sobre o horário: quem diz se o horário serve (e se é de dia ou de noite) é a resposta do sistema.',
           }
         : {}),
       ...(ultimo
@@ -631,6 +693,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const pontos = Number(b.pontosCashback) || 0;
       const r: Record<string, unknown> = {};
       if (saldo > 0) r.saldoCashback = reais(saldo);
+      // "Até quando vale?" (A12, 04/12/2026): o dia em que o saldo vence, na hora de São Paulo — a leitura já zerou o vencido.
+      if (saldo > 0 && b.cashbackVenceEm)
+        r.cashbackVenceEm = new Date(b.cashbackVenceEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
       if (pontos > 0) r.pontosCashback = pontos;
       if (b.vales.length) r.vales = b.vales.map((v: any) => `${v.descricao ?? 'Vale'} — ${reais(Number(v.valor) || 0)}`);
       if (fid.length) r.fidelidade = fid;
@@ -749,7 +814,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
                 sugestoes: conf.sugestoes,
                 comoResponder:
                   conf.motivo === 'duvida'
-                    ? 'pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = a opção como veio'
+                    ? 'pergunte se é de manhã ou à noite com as opções (sugestoes) como vieram — o horário de cada uma tem vaga — e, escolhida, mexer_no_pedido com acao = agendar e observacao = a opção como veio'
                     : 'ofereça as duas mais perto como opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = o dia e a hora',
               }
             : {},
@@ -768,7 +833,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ctx,
       menu,
       r,
-      `agendado para ${conf.quando.texto} (chega entre ${conf.quando.hora} e ${conf.quando.ate}); a cozinha começa às ${conf.comeca}` +
+      `agendado para ${conf.quando.texto} (chega entre ${conf.quando.hora} e ${conf.quando.ate})` +
+        // A hora em que a cozinha começa depende do tipo (a entrega tem mais preparo): sem "entrega ou retirada" ainda, não vai —
+        // o B11 da 10ª rodada (03/12/2026) ouviu "começa às 10:05" e, no registro da retirada, "às 10:25".
+        (tipo ? `; a cozinha começa às ${conf.comeca}` : '') +
         // "8 horas" numa loja que atende à noite (regra do dono, 28/11/2026): o atendente diz o horário ENTENDIDO.
         (conf.entendido
           ? `. O cliente disse ${conf.entendido.disse}; pelo horário de atendimento da loja, ficou ${conf.entendido.ficou} — diga ao cliente o horário entendido (ex.: "vou agendar para as ${conf.entendido.ficou}, no nosso horário de atendimento")`
@@ -840,7 +908,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (esc && !esc.ok && esc.motivo === 'duvida')
       return recusa('horario', esc.mensagem, {
         sugestoes: esc.sugestoes,
-        comoResponder: `pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = pedido_horario, linha = ${e.numero} e observacao = a opção como veio`,
+        comoResponder: `pergunte se é de manhã ou à noite com as opções (sugestoes) como vieram — o horário de cada uma tem vaga — e, escolhida, mexer_no_pedido com acao = pedido_horario, linha = ${e.numero} e observacao = a opção como veio`,
       });
     const valor: string = typeof esc?.valor === 'string' ? esc.valor : lido.valor;
     try {
@@ -852,7 +920,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         mudou: true,
         agendadoPara: r.quando.texto,
         chegaEntre: `${r.quando.hora} e ${r.quando.ate}`,
-        orientacao: 'O Regem já mandou ao cliente o aviso do horário novo: confirme em uma frase curta, sem repetir o pedido.',
+        // C11 da 21ª rodada (ERR-1407): o aviso já levou o dia, a janela e a hora da cozinha — sem o dado, a IA dizia outra hora.
+        cozinhaComecaAs: r.comeca,
+        orientacao:
+          'O Regem já mandou ao cliente o aviso do horário novo (o dia, a hora, a janela de chegada e a hora em que a cozinha começa — cozinhaComecaAs): confirme em uma frase curta, sem repetir nada disso nem o pedido.',
       };
     } catch (err: any) {
       if (err instanceof BadRequestException || err instanceof ConflictException || err instanceof NotFoundException)
@@ -938,9 +1009,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           numero,
           cancelado: true,
           pixDevolvido: f.p.pagoNoPix ? 'estorno automático' : null,
+          // C12 da 24ª rodada (.f81, ERR-1455): o aviso "Pedido cancelado" do Regem (o número e o motivo) sai logo antes quando o
+          // aviso está ligado, e a resposta repetia "o pedido nº 19 foi cancelado". Uma frase curta, sem o número nem o motivo.
           orientacao: f.p.pagoNoPix
-            ? 'Diga que o pedido foi cancelado, que a cozinha já foi avisada e que o Pix volta para a conta dele automaticamente.'
-            : 'Diga que o pedido foi cancelado e que a cozinha já foi avisada.',
+            ? 'O Regem pode ter mandado agora o aviso "Pedido cancelado" com o número e o motivo: confirme em uma frase curta e acolhedora, sem repetir o número nem o motivo, que está cancelado, que a cozinha já foi avisada e que o Pix volta para a conta dele automaticamente.'
+            : 'O Regem pode ter mandado agora o aviso "Pedido cancelado" com o número e o motivo: confirme em uma frase curta e acolhedora, sem repetir o número nem o motivo, que está cancelado e que a cozinha já foi avisada.',
         };
       // Não cancelou: o pedido andou no meio (ficou pronto, saiu) ou outro caminho já cancelou — relê e decide de novo.
       const [agora] = linhasDe(
@@ -1004,9 +1077,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       pausado: segurou,
       chamouEquipe: !!chamado,
       ...(chamado?.foraDoHorario ? { foraDoHorario: true, paraOCliente: chamado.paraOCliente ?? null } : {}),
+      // C13 da 10ª rodada (03/12/2026): o "Nunca diga que já cancelou…" ia junto da orientação e a IA o passou ao cliente
+      // ("então não diga à cozinha que já foi cancelado"). A orientação diz só o que falar; o "nunca" fica nas instruções.
       orientacao: segurou
-        ? `Diga que PEDIU para a cozinha segurar o pedido nº ${numero} e que passou o cancelamento para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`
-        : `Diga que passou o pedido de cancelamento do nº ${numero} para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`,
+        ? `Diga, com as suas palavras e com empatia (cancelar a essa altura é chato), que você PEDIU para a cozinha segurar o pedido nº ${numero} e que a equipe da loja confirma o cancelamento com ele por aqui.`
+        : `Diga, com as suas palavras e com empatia, que você passou o pedido de cancelamento do nº ${numero} para a equipe da loja, que confirma com ele por aqui.`,
     };
   }
 
@@ -1069,7 +1144,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       chamouEquipe: !!chamado,
       orientacao: avisou
         ? 'Diga que já avisou o entregador pelo app para ele não seguir à toa e que passou o cancelamento para a equipe da loja, que responde aqui.'
-        : 'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui. Não diga que avisou o entregador.',
+        : // LIC-758 (.f65): sem o "não diga que avisou" — o avisouEntregador = false já está no dado.
+          'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.',
     };
   }
 
@@ -1092,11 +1168,26 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   async mexerNosItens(
     ctx: Contexto,
-    dto: { acao?: string; produto?: string; versao?: string; adicionais?: unknown; tirarAdicionais?: unknown; quantidade?: unknown; observacao?: string; linha?: unknown },
+    dto: {
+      acao?: string;
+      produto?: string;
+      versao?: string;
+      adicionais?: unknown;
+      tirarAdicionais?: unknown;
+      quantidade?: unknown;
+      observacao?: string;
+      linha?: unknown;
+      abertura?: unknown;
+    },
   ) {
     const menu = await this.cardapio.menu(ctx.token);
     const acao = acaoDe(dto?.acao);
-    const obs = String(dto?.observacao ?? '').trim().slice(0, 140) || null;
+    // A frase da IA antes da conferência (o dono, 03/12/2026): só nas mudanças que mandam a conferência nesta chamada.
+    if (ACOES_COM_ABERTURA.includes(acao)) ctx = { ...ctx, abertura: aberturaDaConferencia(dto?.abertura) };
+    const obsDita = String(dto?.observacao ?? '').trim().slice(0, 140) || null;
+    // B11 da 11ª rodada (ERR-1269): o horário do pedido nunca vira observação do item — ele vai pela acao = agendar.
+    const horarioNaObs = !!obsDita && pareceHorarioDoPedido(obsDita);
+    const obs = horarioNaObs ? null : obsDita;
     const produtos = new Map<string, any>((menu?.produtos ?? []).map((p: any) => [p.id, p]));
     const temLinha = Number(dto?.linha) > 0;
 
@@ -1112,6 +1203,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES_DA_MUDANCA.obs.includes(acao)) return this.observacaoDoPedidoFeito(ctx, dto?.observacao);
     // C14 (FP-1, FP-7): a forma de pagar na porta do pedido já feito.
     if (ACOES_DA_MUDANCA.forma.includes(acao)) return this.formaDoPedidoFeito(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
+    // C14/E4 (P1c): o CPF na nota — no pedido em montagem; no já feito com `pedido_cpf` (ou sem montagem).
+    if (ACOES_DO_CPF.includes(acao)) return this.cpfNaNota(ctx, menu, primeiroDito(dto?.observacao, dto?.produto), { doPedidoFeito: acao === 'pedido_cpf' });
     if (ACOES_DA_MUDANCA.confirmar.includes(acao)) return this.confirmarMudanca(ctx);
     if (ACOES_DA_MUDANCA.desistir.includes(acao)) return this.desistirDaMudanca(ctx);
 
@@ -1119,7 +1212,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES.cancelarAgendado.includes(acao)) return this.cancelarAgendadoRegistrado(ctx, dto);
     if (ACOES.cancelarPedido.includes(acao)) return this.cancelarPedidoFeito(ctx, acao === 'nao_vou_receber' ? { ...dto, observacao: 'Não vou receber' } : dto);
     if (ACOES.agendar.includes(acao)) return this.agendarPedido(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
-    if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos);
+    if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos, horarioNaObs ? AVISO_DO_HORARIO_NO_ITEM : null);
     if (ACOES.escolher.includes(acao)) return this.escolher(ctx, menu, dto, produtos);
     if (ACOES.repetir.includes(acao)) return this.repetirUltimo(ctx, menu, produtos);
     if (ACOES.trocarPeloTrio.includes(acao)) return this.trocarPeloTrio(ctx, menu, dto, produtos);
@@ -1152,8 +1245,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       });
       return this.responder(ctx, menu, r, r.recusa ? undefined : 'itens fechados: siga para a entrega');
     }
-    if (ACOES.obsDoPedido.includes(acao) || (acao === 'observacao' && !temLinha))
+    if (ACOES.obsDoPedido.includes(acao) || (acao === 'observacao' && !temLinha)) {
+      if (horarioNaObs) return this.semMudar(ctx, menu, recusa('horario_na_observacao', AVISO_DO_HORARIO_NO_PEDIDO));
       return this.observacaoDoPedido(ctx, menu, dto?.observacao);
+    }
     if (ACOES.limpar.includes(acao)) {
       const r = await this.mudar(ctx, () => ({ itens: [], itensFechados: false }));
       return this.responder(ctx, menu, r, 'itens apagados');
@@ -1205,7 +1300,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         }
         return { itens: linhas.map((x) => (x === l ? mudou : x)) };
       });
-      return this.responder(ctx, menu, r, r.recusa ? undefined : `item ${n} ${remover ? 'removido' : 'alterado'}`, aviso);
+      return this.responder(
+        ctx,
+        menu,
+        r,
+        r.recusa ? undefined : `item ${n} ${remover ? 'removido' : 'alterado'}`,
+        juntarAvisos(aviso, horarioNaObs && !remover ? AVISO_DO_HORARIO_NO_ITEM : null),
+      );
     }
     // Ação que o Regem não conhece: recusa explicada (200), para a IA corrigir — um erro 400 ela não sabe ler.
     return this.semMudar(
@@ -1249,7 +1350,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const doEntregador = daLoja ? (await entregadorParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) : undefined;
       // O prazo da loja e o atraso (Q3 / C3, 30/11): a mesma conta do aviso automático de atraso (mig 347).
       const prazo = (await prazoParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
-      return acompanharPedido(ped, { basePublica: basePublicaDoApp(), chegaPorVoltaDe: chega, totalDeParadas: total, prazo, ...(doEntregador ?? {}) });
+      // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
+      const avisoDeChegada = (await avisoDeChegadaDosPedidos(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
+      return acompanharPedido(ped, {
+        basePublica: basePublicaDoApp(),
+        chegaPorVoltaDe: chega,
+        totalDeParadas: total,
+        prazo,
+        avisoDeChegada,
+        ...(doEntregador ?? {}),
+      });
     } catch (e: any) {
       this.logger.warn(`acompanhamento do pedido ${ped?.id ?? '?'} não montado: ${e?.message ?? e}`);
       return null;
@@ -1295,8 +1405,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
       this.mudaFormaLigada(tenantId),
     ]);
+    // Mig 557: a base da devolução parcial do Pix — só no pedido pago no Pix online (o resto nem lê). A leitura que falha deixa
+    // a base vazia: tirar e trocar no pedido pago seguem com a equipe, como antes.
+    const devolucao = pagoAntes(ped) && pagoNoPixOnline(ped) ? await this.baseDaDevolucao(ped, comNota) : null;
     const p: PedidoFeito = {
       id: ped.id,
+      devolucao,
       // O número que o cliente recebeu: a senha do cardápio (sem o "#" que a entrada põe quando não há senha).
       numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null,
       status: ped.status,
@@ -1324,12 +1438,35 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       mudaForma,
       // FIN-R14-01: a quitação pelo SALDO reconciliado (o mesmo do recebimento), não pelas parcelas cruas.
       quitado: quitadoNaPorta(ped, centavosDevidosNaPorta(ped.total, ped.pagamentos, ped)),
+      // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
+      pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
+      pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
       itens,
     };
     return { p, ped };
+  }
+
+  /**
+   * A base da devolução parcial do Pix (mig 557) deste pedido: o ajuste da loja, quem aplicaria a alteração (o servidor da loja
+   * precisa da versão que devolve) e o que o pedido e a loja dizem (`lerBaseDaDevolucao`). Falhou: null (a equipe, como antes).
+   */
+  private async baseDaDevolucao(ped: any, comNota: boolean): Promise<BaseDaDevolucao | null> {
+    if (!this.delivery || !this.devolucoes) return null;
+    try {
+      const [ligado, quem] = await Promise.all([
+        devolveItemNoPix(this.db, ped.tenantId),
+        this.delivery.quemAplicaAlteracao(ped.tenantId, ped.unidadeId ?? null, { devolveNoPix: true }),
+      ]);
+      // Desligado (EP-10, o padrão): nada a ler — tudo segue como antes da devolução.
+      if (!ligado) return null;
+      return await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
+    } catch (e: any) {
+      this.logger.warn(`pedido ${ped.id}: a base da devolução do Pix não foi lida (${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /**
@@ -1386,6 +1523,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     try {
       const [l] = linhasDe(await this.db.execute(sql`select muda_forma from robo_config where tenant_id = ${tenantId}::uuid`));
       return l ? l.muda_forma !== false : true;
+    } catch (e: any) {
+      if (e?.code === '42P01' || e?.code === '42703') return true;
+      throw e;
+    }
+  }
+
+  /** C14/E4 (CPF-3, mig 539): "O atendente troca a nota para pôr o CPF" — ligado de fábrica; banco sem a 539: ligado. */
+  private async trocaNotaCpfLigada(tenantId: string): Promise<boolean> {
+    try {
+      const [l] = linhasDe(await this.db.execute(sql`select troca_nota_cpf from robo_config where tenant_id = ${tenantId}::uuid`));
+      return l ? l.troca_nota_cpf !== false : true;
     } catch (e: any) {
       if (e?.code === '42P01' || e?.code === '42703') return true;
       throw e;
@@ -1678,6 +1826,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // C9 (RE-7): a observação para o entregador não muda o valor — a conferência sai sem o troco e sem "Mudar o troco".
     const p = m.op.tipo === 'obs' ? { ...f.p, trocoPossivel: false } : f.p;
     if (vaiPeloPix(p, m.op)) return this.conferenciaPeloPix(ctx, f, m, o);
+    // Mig 557: tirar item do pedido pago no Pix — a conferência com o valor que volta e o "Tirar e devolver".
+    if (vaiPelaDevolucao(p, m.op)) return this.conferenciaPelaDevolucao(ctx, f, m, o);
     const semTroco = contaDaMudanca(ped, m.op, null);
     if (!semTroco.ok) return this.naoMuda(textoDaRecusaDaGravacao(p.numero, semTroco.code));
     const conta = contaDaMudanca(ped, m.op, m.trocoPara);
@@ -1695,7 +1845,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'troco_da_mudanca',
         pergunta:
-          'A PERGUNTA DO TROCO DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: responda só algo curto, como "Me diz aí 👆".',
+          'A PERGUNTA DO TROCO DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: 'mexer_no_pedido com acao = troco_da_mudanca e observacao = o valor (ex.: 100) ou "não preciso"',
       };
@@ -1707,7 +1857,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'confirmar_mudanca',
         pergunta:
-          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder:
           '"Pode alterar": mexer_no_pedido com acao = confirmar_mudanca; "Mudar o troco": acao = troco_da_mudanca sem valor (o Regem pergunta o troco); "Deixar como estava": acao = desistir_da_mudanca.',
@@ -1725,12 +1875,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517). TR-8: a IA não promete mais do que isso.
     // C9 (RE-7): a observação para o entregador não muda nada para a cozinha — sem trava.
     const linhaDaTrava = m.op.tipo === 'obs' ? '' : await this.travarPedido(ctx, f, m);
-    texto += linhaDaTrava;
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = perguntaTroco ? 'pergunta do troco da mudança enviada' : 'conferência da mudança enviada';
     return enviado
-      ? { ok: true, feito, proximo }
+      ? { ok: true, feito, proximo, jaMandou: texto }
       : {
           ok: true,
           feito: `${feito.replace(' enviada', '')} pronta (não saiu por aqui)`,
@@ -1752,7 +1902,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     let proximo: Falta = {
       campo: 'confirmar_mudanca',
       pergunta:
-        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR DO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR DO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
       opcoes,
       comoResponder: '"Mandar o Pix": mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
     };
@@ -1767,14 +1917,58 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       );
     // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517); com o Pix, até ele ser pago ou vencer.
     const linhaDaTrava = await this.travarPedido(ctx, f, m);
-    texto += linhaDaTrava;
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     return enviado
-      ? { ok: true, feito: 'conferência da mudança (com o Pix da diferença) enviada', proximo }
+      ? { ok: true, feito: 'conferência da mudança (com o Pix da diferença) enviada', proximo, jaMandou: texto }
       : {
           ok: true,
           feito: 'conferência da mudança (com o Pix da diferença) pronta (não saiu por aqui)',
+          proximo: { ...proximo, pergunta: `Mande ao cliente o texto de mensagemParaOCliente exatamente como veio, terminando com OPCOES: ${opcoes.join(' | ')}` },
+          mensagemParaOCliente: texto,
+        };
+  }
+
+  /**
+   * A conferência da DEVOLUÇÃO NO PIX (mig 557; protótipo `mockups/regem-estorno-parcial-pix.html`): o que sai, a parte do cupom,
+   * "Volta para você no Pix" e o total de antes → depois — pela MESMA conta da gravação (`devolucaoDaSaida` + `valoresDepois` com
+   * o valor que volta, V74) — com "Tirar e devolver | Deixar como estava". Sem troco: o pedido está pago.
+   */
+  private async conferenciaPelaDevolucao(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, o: { nova?: boolean }) {
+    const { p, ped } = f;
+    const d = devolucaoDaMudanca(p, m.op);
+    if (!d.ok) return this.naoMuda(d.motivo);
+    const conta = contaDaMudanca(ped, m.op, null, { devolvidoNoPix: d.valorCent / 100 });
+    if (!conta.ok) return this.naoMuda(textoDaRecusaDaGravacao(p.numero, conta.code));
+    let texto = textoDaConferenciaPelaDevolucao(p.numero, m.op, p.total, conta.total, d);
+    const opcoes = OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO;
+    let proximo: Falta = {
+      campo: 'confirmar_mudanca',
+      pergunta:
+        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR QUE VOLTA NO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem o valor, e não ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
+      opcoes,
+      comoResponder: '"Tirar e devolver" (ou 1, ou um sim claro): mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
+    };
+    const gravou = await this.gravarMudanca(ctx, { ...m, trocoPara: undefined, aguardaTroco: false, conferida: true }, (atual) =>
+      o.nova ? !(atual?.situacao === 'pedida' && !atual.avisada) : !!atual && atual.id === m.id && !atual.situacao,
+    );
+    if (!gravou)
+      return this.naoMuda(
+        o.nova
+          ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(p.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
+          : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
+      );
+    // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517).
+    const linhaDaTrava = await this.travarPedido(ctx, f, m);
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
+    if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
+    const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
+    return enviado
+      ? { ok: true, feito: 'conferência da mudança (com a devolução no Pix) enviada', proximo, jaMandou: texto }
+      : {
+          ok: true,
+          feito: 'conferência da mudança (com a devolução no Pix) pronta (não saiu por aqui)',
           proximo: { ...proximo, pergunta: `Mande ao cliente o texto de mensagemParaOCliente exatamente como veio, terminando com OPCOES: ${opcoes.join(' | ')}` },
           mensagemParaOCliente: texto,
         };
@@ -1849,7 +2043,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? `Pix de ${reais(pix.valor)} da taxa de entrega enviado: quando o pagamento cair, o Regem muda o pedido para entrega e avisa o cliente`
         : `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
     return enviado
-      ? { ok: true, feito, orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código: responda só algo curto, como "É só pagar por aí 👆".' }
+      ? {
+          ok: true,
+          feito,
+          jaMandou: texto,
+          orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código nem o aviso: não escreva nada sobre ele (a sua resposta pode ficar vazia).',
+        }
       : {
           ok: true,
           feito: `${feito} (a mensagem não saiu por aqui)`,
@@ -1944,6 +2143,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // O pedido já pago no Pix (mig 373): o "Mandar o Pix" gera o Pix da diferença — a mudança entra quando ele for pago.
     if (vaiPeloPix(f.p, m.op)) return this.mandarPixDoAdicional(ctx, f, m);
     const op = m.op;
+    // Mig 557: o "Tirar e devolver" — o valor que o cliente conferiu vai à gravação, que refaz a conta com o pedido travado e
+    // recusa se não bater (nada sai). O contato é o da conversa (o aviso "caiu" volta por ela).
+    const dev = vaiPelaDevolucao(f.p, op) ? devolucaoDaMudanca(f.p, op) : null;
+    const devolucaoCent = dev && dev.ok ? dev.valorCent : null;
     const dto = {
       idAlteracao: m.id,
       adicionar:
@@ -1978,13 +2181,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(tipoNovoDaOperacao(op) ? { tipo: tipoNovoDaOperacao(op) as 'entrega' | 'retirada' } : {}),
       // C9 (RE-7): a observação para o entregador soma à do pedido.
       ...(op.tipo === 'obs' ? { observacao: op.texto } : {}),
-      ...(m.trocoPara !== undefined ? { trocoPara: m.trocoPara } : {}),
+      // O pedido pago não tem troco (a devolução recusa qualquer outra mudança junto).
+      ...(m.trocoPara !== undefined && devolucaoCent == null ? { trocoPara: m.trocoPara } : {}),
       origem: 'robo' as const,
       pedidoDoCliente: linhasDaMudanca(op).join(' / '),
     };
     let r: any;
     try {
-      r = await this.delivery.alterar({ tenantId: ctx.cfg.tenantId, colaboradorId: null as any, nome: 'Robô do WhatsApp' }, m.pedidoId, dto, { precoInformado: true });
+      r = await this.delivery.alterar({ tenantId: ctx.cfg.tenantId, colaboradorId: null as any, nome: 'Robô do WhatsApp' }, m.pedidoId, dto, {
+        precoInformado: true,
+        ...(devolucaoCent != null
+          ? { devolverNoPix: devolucaoCent / 100, contatoDaDevolucao: { telefone: ctx.conversa.telefone ?? null, via: m.via ?? null } }
+          : {}),
+      });
     } catch (e: any) {
       if (!(e instanceof HttpException)) throw e;
       const code = (e.getResponse() as any)?.code ?? null;
@@ -2008,7 +2217,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return { ok: true, feito: pedida ? 'mudança já pedida à loja' : 'mudança já feita', jaFeita: true, orientacao: 'O cliente já recebeu a mensagem: diga só algo curto.' };
     const troco = r?.trocoPara != null && Number(r.trocoPara) > 0 ? Number(r.trocoPara) : null;
     const enderecoNovo = op.tipo === 'endereco' ? op.para : null;
-    const texto = pedida
+    const texto = devolucaoCent != null
+      ? pedida
+        ? TEXTO_DA_DEVOLUCAO_PEDIDA
+        : await this.textoDaDevolucaoNaHora(ctx.cfg.tenantId, m, devolucaoCent)
+      : pedida
       ? TEXTO_DA_PEDIDA
       : op.tipo === 'obs'
         ? textoDaObservacaoAnotada(m.numero, op.texto)
@@ -2022,9 +2235,28 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ok: true,
       feito: pedida ? 'mudança pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'mudança feita no pedido',
       ...(enviado
-        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
+  }
+
+  /**
+   * Mig 557 (EP-5): o que dizer depois do "Tirar e devolver" aplicado na nuvem — a devolução é pedida ao banco NA HORA (até 10 s):
+   * "devolvi" só com o banco confirmando; em processamento ou sem resposta no prazo, "já pedi ao banco… te aviso quando cair" (a
+   * rotina avisa); não saiu (o caso urgente já abriu), "a equipe devolve". A mensagem de desfecho é UMA (`pegarOAviso`).
+   */
+  private async textoDaDevolucaoNaHora(tenantId: string, m: MudancaDoRobo, valorCent: number): Promise<string> {
+    if (!this.devolucoes) return textoDaDevolucaoPedida(m.numero, valorCent);
+    const situacao = await this.devolucoes.tentarAgora(tenantId, m.id);
+    if (situacao === 'feito') {
+      await this.devolucoes.pegarOAviso(tenantId, m.id);
+      return textoDaDevolucaoFeita(m.numero, valorCent);
+    }
+    if (situacao === 'falhou') {
+      await this.devolucoes.pegarOAviso(tenantId, m.id);
+      return textoDaDevolucaoNaoSaiu(m.numero, valorCent);
+    }
+    return textoDaDevolucaoPedida(m.numero, valorCent);
   }
 
   /**
@@ -2045,6 +2277,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
       return this.mandarPixDoAdicional(ctx, f, m);
     }
+    // P1b-2 (FP-3): o Pix ainda não pago vira a porta — cancela o Pix no banco e solta o pedido para a loja.
+    if (op.doPix) return this.confirmarPixPelaEntrega(ctx, f, m);
     const parcelas = op.partes.map((x) => ({
       forma: x.forma,
       meio: x.meio,
@@ -2086,7 +2320,74 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ok: true,
       feito: pedida ? 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'forma de pagamento mudada no pedido',
       ...(enviado
-        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
+        : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
+    };
+  }
+
+  /**
+   * P1b-2 (FP-3): o "Pode alterar" do Pix ainda não pago — `CardapioService.trocarPixPelaEntrega` cancela o Pix no banco, grava a
+   * forma da porta e solta o pedido para a loja. O Pix que caiu antes vale (o pedido segue pago); o pedido cancelado pelo prazo fica
+   * cancelado; o banco que não confirma o cancelamento deixa tudo como estava e chama a equipe.
+   */
+  private async confirmarPixPelaEntrega(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo) {
+    const op = m.op;
+    if (op.tipo !== 'forma') return recusa('sem_mudanca', 'Não há mudança de forma de pagamento para confirmar.');
+    const parcelas = op.partes.map((x) => ({
+      forma: x.forma,
+      meio: x.meio,
+      valor: op.partes.length > 1 ? x.valor : null,
+      troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null,
+    }));
+    let r: Awaited<ReturnType<CardapioService['trocarPixPelaEntrega']>>;
+    try {
+      r = await this.cardapio.trocarPixPelaEntrega(ctx.cfg.tenantId, m.pedidoId, { parcelas });
+    } catch (e: any) {
+      if (!(e instanceof HttpException)) throw e;
+      const code = (e.getResponse() as any)?.code ?? null;
+      if (code === 'TROCO_INSUFICIENTE') return this.seguirForma(ctx, f, { ...m, trocoPara: undefined, conferida: false });
+      this.logger.warn(`Pix trocado pela entrega ${m.id} do pedido ${m.pedidoId} recusado: ${e.message}`);
+      await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+      return this.naoMuda({ motivo: code === 'PIX_SEM_CANCELAR' ? 'pix_sem_cancelar' : 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, code, e.message), chamaEquipe: true });
+    }
+    if (r.situacao === 'trocada') {
+      await this.gravarMudanca(ctx, { ...m, op: { ...op, de: r.de, para: r.para, maquininha: r.maquininha }, situacao: 'aplicada', pedidaEm: null, avisada: true }, (a) => a?.id === m.id);
+      const texto = textoDoFeitoDaForma(m.numero, { ...op, para: r.para, maquininha: r.maquininha });
+      const enviado = await this.enviarAoCliente(ctx, texto, null);
+      return {
+        ok: true,
+        feito: 'Pix cancelado no banco: o pagamento agora é na entrega e o pedido foi para a loja',
+        ...(enviado
+          ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
+          : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
+      };
+    }
+    await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+    const texto = textoDoPixNaTroca(m.numero, r.situacao);
+    // O cliente fica sabendo ANTES do caso: o caso aberto cala o atendente nesta conversa.
+    const enviado = await this.enviarAoCliente(ctx, texto, null);
+    if (r.situacao === 'sem_resposta' && this.atendimento)
+      await this.atendimento
+        .abrirPeloRobo(ctx.cfg.tenantId, f.ped.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+          tipo: 'mudanca',
+          telefone: ctx.conversa.telefone,
+          pedidoId: m.pedidoId,
+          pedidoNumero: m.numero ?? undefined,
+          mensagem: `O cliente quer pagar o ${noPedido(m.numero)} na entrega (${op.para}), mas o banco não confirmou o cancelamento do Pix: confira o Pix e troque a forma.`,
+          resumo: {
+            motivo: 'O Pix ainda não pago: o cliente quer pagar na entrega',
+            quer: `Pagar na entrega: ${op.para}`,
+            jaFez: 'Pedi o cancelamento do Pix ao banco; ele não confirmou (nada mudou no pedido)',
+            humor: null,
+          },
+        } as any)
+        .catch((e: any) => this.logger.warn(`caso do Pix trocado pela entrega (pedido ${m.pedidoId}): ${e?.message ?? e}`));
+    return {
+      ok: r.situacao !== 'sem_resposta',
+      motivo: r.situacao,
+      feito: r.situacao === 'ja_pago' ? 'o Pix já tinha caído: o pedido segue pago' : r.situacao === 'cancelado' ? 'o pedido já estava cancelado pelo prazo do Pix' : 'o banco não confirmou o cancelamento do Pix: nada mudou e a equipe foi chamada',
+      ...(enviado
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
   }
@@ -2265,6 +2566,133 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * C14/E4, P1c — O CPF NA NOTA (CPF-1 a CPF-5 do `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): só
+   * quando o cliente pede, conferido pelos dígitos. Com o pedido em MONTAGEM, fica no carrinho (sem versão nova: o resumo que o
+   * cliente confere não muda) e vai no `receberPedido`, como o CPF do checkout do cardápio. Com o pedido JÁ FEITO (`pedido_cpf`,
+   * ou sem pedido em montagem), pelo `DeliveryService.cpfNaNota`. O Regem manda a resposta (o documento sempre escondido) e, quando
+   * a equipe precisa fazer algo, abre o aviso que NÃO cala o atendente (`common/caso-que-nao-cala.ts`).
+   */
+  private async cpfNaNota(ctx: Contexto, menu: any, dito: string, o: { doPedidoFeito: boolean }) {
+    const lido = documentoDoTexto(dito);
+    if (!lido.ok) return this.respostaDoCpf(ctx, textoDoDocumentoRecusado(lido.motivo), { ok: false, motivo: 'cpf', feito: 'o CPF dito não serve: pedido de novo' });
+    if (!o.doPedidoFeito) {
+      const c = await this.carrinhoAberto(ctx);
+      if (c && this.linhasDe(c).length) return this.cpfNoCarrinho(ctx, menu, c, lido.documento);
+    }
+    return this.cpfDoPedidoFeito(ctx, lido.documento);
+  }
+
+  /** A mensagem do CPF sai pelo Regem; não saindo (robô calado, falha do canal), a IA manda o texto como veio. */
+  private async respostaDoCpf(ctx: Contexto, texto: string, r: Record<string, unknown>, extra?: string | null) {
+    const enviado = await this.enviarAoCliente(ctx, texto, null);
+    if (enviado && extra) await this.enviarAoCliente(ctx, extra, null);
+    return {
+      ...r,
+      ...(enviado
+        ? {
+            jaMandou: extra ? `${texto}\n${extra}` : texto,
+            proximo: { campo: 'cpf_na_nota', pergunta: 'A MENSAGEM DO CPF JÁ FOI ENVIADA pelo Regem. Não repita e NUNCA escreva o CPF: siga a conversa.' },
+          }
+        : { mensagemParaOCliente: extra ? `${texto}\n${extra}` : texto }),
+    };
+  }
+
+  /** O CPF no pedido em montagem: no `pagamento` do carrinho, sem subir a versão (o resumo que o cliente confere continua valendo). */
+  private async cpfNoCarrinho(ctx: Contexto, menu: any, c: Carrinho, documento: string) {
+    await this.db.execute(sql`
+      update robo_carrinho
+         set pagamento = coalesce(pagamento, ${JSON.stringify({ forma: '', trocoPara: null, semTroco: false })}::jsonb)
+                         || jsonb_build_object('cpf', ${documento}::text),
+             atualizado_em = now()
+       where id = ${c.id}::uuid and status = 'aberto'`);
+    const atual = await this.carrinhoAberto(ctx);
+    const calc = await this.calcular(ctx, menu, atual, await this.clienteDaConversa(ctx));
+    const resumoNaMao = !!atual && atual.resumoVersao === atual.versao && calc.podeRegistrar;
+    const texto = textoDoCpfNaMontagem(documento) + (resumoNaMao ? '\nConfere o pedido aí em cima e toque em "Pode registrar".' : '');
+    return this.respostaDoCpf(ctx, texto, {
+      ok: true,
+      feito: `CPF na nota anotado (${documentoEscondido(documento)}): vai com o pedido quando ele for registrado`,
+      pedido: calc.visao,
+    });
+  }
+
+  /**
+   * O pedido do cliente para a nota: o mais recente do cardápio nas últimas 12 h que não foi cancelado — também o já entregue (o
+   * prazo da troca é o da nota, 30 min, não o da entrega). O número é o que o cliente recebeu (a senha do cardápio).
+   */
+  private async pedidoDaNota(ctx: Contexto, cli: ClienteDaConversa): Promise<{ id: string; numero: string | null; unidadeId: string | null } | null> {
+    const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
+    const [ped] = await this.db
+      .select({ id: pedidoExterno.id, displayId: pedidoExterno.displayId, numero: pedidoExterno.numero, unidadeId: pedidoExterno.unidadeId })
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, ctx.cfg.tenantId),
+          eq(pedidoExterno.canal, 'cardapio'),
+          gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
+          ne(pedidoExterno.status, 'cancelado'),
+          isNull(pedidoExterno.deletedAt),
+          cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone,
+        ),
+      )
+      .orderBy(desc(pedidoExterno.criadoEm))
+      .limit(1);
+    if (!ped) return null;
+    return { id: ped.id, numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null, unidadeId: ped.unidadeId ?? null };
+  }
+
+  /** O CPF no pedido já feito: grava, troca a nota quando dá (CPF-3), explica o prazo (CPF-4) ou avisa a equipe (CPF-5). */
+  private async cpfDoPedidoFeito(ctx: Contexto, documento: string) {
+    if (!this.delivery)
+      return this.naoMuda({ motivo: 'indisponivel', mensagem: 'O CPF na nota do pedido feito não está disponível agora.', chamaEquipe: true });
+    const cli = await this.clienteDaConversa(ctx);
+    const f = await this.pedidoDaNota(ctx, cli);
+    if (!f)
+      return recusa(
+        'sem_pedido',
+        'Não há pedido em montagem nem pedido feito deste número nas últimas 12 horas: pergunte de qual pedido é a nota (ou anote o CPF quando ele montar o pedido).',
+      );
+    let r: CpfNaNota;
+    try {
+      r = await this.delivery.cpfNaNota(ctx.cfg.tenantId, f.id, {
+        documento,
+        trocarANota: await this.trocaNotaCpfLigada(ctx.cfg.tenantId),
+        origem: 'robo',
+      });
+    } catch (e: any) {
+      const code = (e?.getResponse?.() as any)?.code;
+      if (code === 'DOCUMENTO_INVALIDO') return this.respostaDoCpf(ctx, textoDoDocumentoRecusado('invalido'), { ok: false, motivo: 'cpf', feito: 'o CPF não confere' });
+      if (code === 'CANAL_SEM_ALTERACAO' || code === 'PEDIDO_CANCELADO')
+        return this.naoMuda({ motivo: 'cpf', mensagem: `A nota do ${noPedido(f.numero)} não é por aqui: ${e?.message ?? ''}`.trim(), chamaEquipe: true });
+      throw e;
+    }
+    r = { ...r, numero: f.numero }; // o número que o cliente conhece
+    const resposta = await this.respostaDoCpf(
+      ctx,
+      textoDoCpfNoPedido(r),
+      { ok: true, feito: `CPF na nota do ${noPedido(f.numero)}: ${r.situacao}${r.situacao === 'equipe' ? ` (${r.motivo})` : ''}` },
+      textoDoLinkDaNota(r),
+    );
+    const caso = casoDoCpf(r, documento);
+    if (caso && this.atendimento)
+      await this.atendimento
+        .abrirPeloRobo(ctx.cfg.tenantId, f.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+          tipo: 'outro',
+          cliente: cli?.nome ?? undefined,
+          telefone: ctx.conversa.telefone,
+          pedidoId: f.id,
+          pedidoNumero: f.numero ?? undefined,
+          mensagem: caso.mensagem,
+          resumo: { ...caso.resumo, humor: null },
+          nivel: caso.nivel,
+          nivelMotivo: 'CPF na nota pedido pelo cliente',
+          naoCala: true,
+        } as any)
+        .catch((e: any) => this.logger.warn(`aviso do CPF na nota (pedido ${f.id}) não abriu: ${e?.message ?? e}`));
+    return resposta;
+  }
+
+  /**
    * C14 — A FORMA DE PAGAR NA PORTA do pedido já feito (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo
    * dono em 01/12/2026: "é coisa que o atendente virtual resolve"). A IA manda a forma no formato das instruções ("cartão",
    * "dinheiro troco 100", "cartão 30 + dinheiro"); o Regem lê cada forma pela mesma regra do pedido em montagem, monta as partes
@@ -2281,14 +2709,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
-    const semPix = motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true });
+    // P1b-2: o pedido que ainda espera o Pix dele não ganha outro — o código que já saiu vale.
+    const semPix = f.p.pixAguardando
+      ? { motivo: 'pix_esperando', mensagem: `O Pix do ${noPedido(f.p.numero)} já está esperando o pagamento: o código que mandei vale 10 minutos.`, chamaEquipe: false }
+      : (motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true }));
     const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito, { comPix: !semPix });
     if (!lido.ok) {
       // Pediu o Pix e ele não vale agora: o motivo dele (na rua, desligado, outro Pix esperando).
       if (lido.motivo === 'pix' && semPix && /\bpix\b/i.test(dito)) return this.naoMuda(semPix);
       return recusa(lido.motivo === 'pix' ? 'pix_agora' : 'forma', lido.mensagem, { formas: lido.opcoes, ...(lido.motivo === 'pix' ? { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA } : {}) });
     }
-    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    const { atual: base, devido } = this.baseDaPorta(f);
     // Duas formas com o valor de uma só: a outra fica com o resto (o que falta pagar menos a dita).
     const partes = lido.partes.map((x) => ({ ...x }));
     if (partes.length === 2) {
@@ -2303,7 +2734,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const porta = partes.filter((x) => x.forma !== 'pix');
     const pixCent = pixParte ? (pixParte.valor != null ? Math.round(pixParte.valor * 100) : devido) : 0;
     const conta = pagamentoNaPorta(
-      f.ped,
+      base,
       porta.map((x) => ({ ...x, valor: partes.length > 1 ? x.valor : null, troco: null })),
       devido,
       { pixCent },
@@ -2318,6 +2749,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       maquininha: conta.valores.mudanca.maquininha,
       aReceber: devido / 100,
       ...(pixCent ? { pix: pixCent / 100 } : {}),
+      // P1b-2 (FP-3): o Pix ainda não pago vira a porta (o "Pode alterar" cancela o Pix no banco e solta o pedido para a loja).
+      ...(f.p.pixAguardando ? { doPix: true as const } : {}),
+      // ERR-1460: na retirada não há entregador — os textos não dizem "o entregador leva a maquininha".
+      ...(f.p.tipo === 'retirada' ? { retirada: true as const } : {}),
     };
     const m: MudancaDoRobo = {
       id: randomUUID(),
@@ -2333,6 +2768,20 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * A base da conta da porta: o pedido como está (o que falta pagar pelo saldo reconciliado) ou, no Pix ainda NÃO PAGO (P1b-2), o
+   * pedido sem nada pago, contra o total inteiro — a MESMA base de `CardapioService.trocarPixPelaEntrega` (V74): lá a conferência
+   * e a gravação saem da mesma conta.
+   */
+  private baseDaPorta(f: { p: PedidoFeito; ped: any }): { atual: any; devido: number } {
+    if (f.p.pixAguardando)
+      return {
+        atual: { total: f.ped.total, pagamentos: [], pago: false, pagoOnline: false, statusPagamento: 'na_entrega', formaPagamento: 'pix', trocoPara: null },
+        devido: paraCentavos(Number(f.ped.total ?? 0)),
+      };
+    return { atual: f.ped, devido: centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped) };
+  }
+
+  /**
    * A forma depois de cada passo: a parte em dinheiro sem o troco dito → a pergunta do troco; senão a conferência, com os textos
    * pela MESMA conta da gravação (a parte em dinheiro com a nota). Grava a mudança da conversa e manda ao cliente.
    */
@@ -2340,7 +2789,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const op = m.op;
     if (op.tipo !== 'forma') return recusa('sem_mudanca', 'Não há mudança de forma de pagamento aberta.');
     const dinheiro = parteEmDinheiro(op);
-    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    const { atual: base, devido } = this.baseDaPorta(f);
     let texto: string;
     let opcoes: string[];
     let novo: MudancaDoRobo;
@@ -2352,14 +2801,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'troco_da_mudanca',
         pergunta:
-          'A PERGUNTA DO TROCO JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: responda só algo curto, como "Me diz aí 👆".',
+          'A PERGUNTA DO TROCO JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: 'mexer_no_pedido com acao = troco_da_mudanca e observacao = o valor (ex.: 100) ou "não preciso"',
       };
     } else {
       // A conta com a nota: o texto "para" leva o troco; a recusa (a nota não cobre a parte) pergunta de novo.
       const conta = pagamentoNaPorta(
-        f.ped,
+        base,
         op.partes.map((x) => ({ ...x, valor: op.partes.length > 1 ? x.valor : null, troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null })),
         devido,
         { pixCent: Math.round(Number(op.pix ?? 0) * 100) },
@@ -2367,7 +2816,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (!conta.ok && conta.recusa.code === 'TROCO_INSUFICIENTE')
         return this.seguirForma(ctx, f, { ...m, trocoPara: undefined }, { ...o, naoCobre: m.trocoPara ?? null });
       if (!conta.ok) return this.naoMuda({ motivo: 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, conta.recusa.code, conta.recusa.message), chamaEquipe: true });
-      if (conta.igual) {
+      // ERR-1460: "Cartão" gravado cru e "Cartão (maquininha)" são o mesmo pagamento — nada a conferir.
+      if (conta.igual || conta.mesmoSentido) {
         await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
         return recusa('igual', `O ${noPedido(m.numero)} já está assim (${conta.valores.mudanca.para}): nada a mudar.`);
       }
@@ -2380,7 +2830,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'confirmar_mudanca',
         pergunta:
-          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: comPix
           ? '"Mandar o Pix": mexer_no_pedido com acao = confirmar_mudanca (o Regem manda o código); "Deixar como estava": acao = desistir_da_mudanca.'
@@ -2396,10 +2846,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(m.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
           : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
       );
+    texto = comAbertura(ctx.abertura, texto);
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
     return enviado
-      ? { ok: true, feito, proximo }
+      ? { ok: true, feito, proximo, jaMandou: texto }
       : {
           ok: true,
           feito: `${feito.replace(' enviada', '')} pronta (não saiu por aqui)`,
@@ -3027,7 +3478,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async adicionar(ctx: Contexto, menu: any, dto: any, obs: string | null, produtos: Map<string, any>) {
+  private async adicionar(ctx: Contexto, menu: any, dto: any, obs: string | null, produtos: Map<string, any>, avisoDoHorario: string | null = null) {
     const achado = acharProduto(menu, dto?.produto);
     if (!achado.ok) {
       const r =
@@ -3080,7 +3531,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const n = linhas.reduce((m, l) => Math.max(m, Number(l.linha) || 0), 0) + 1;
       return { itens: [...linhas, { linha: n, ...nova, quantidade: qtd, extras }] };
     });
-    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, this.avisoDoQueNaoRepete(p, esc.naoRepete));
+    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, juntarAvisos(this.avisoDoQueNaoRepete(p, esc.naoRepete), avisoDoHorario));
   }
 
   /**
@@ -3597,8 +4048,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     // As decisões dos benefícios valem as do carrinho travado (uma resposta do cashback ao mesmo tempo não se perde).
     const r = await this.mudar(ctx, (c) => {
-      const ben = (c.pagamento as PagamentoDoCarrinho | null)?.beneficios;
-      return { pagamento: ben ? { ...pg, beneficios: ben } : pg, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) };
+      const antes = c.pagamento as PagamentoDoCarrinho | null;
+      const ben = antes?.beneficios;
+      // O CPF da nota (P1c) também fica: ele não é da forma.
+      return { pagamento: { ...pg, ...(ben ? { beneficios: ben } : {}), ...(antes?.cpf ? { cpf: antes.cpf } : {}) }, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) };
     });
     return this.responder(ctx, menu, r, `pagamento: ${this.nomeDaForma(menu, tipo, pg)}`);
   }
@@ -3687,16 +4140,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return {
         campo: 'confirmar',
         pergunta: enviado
-          ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com o AVISO DE PEDIDO IGUAL (ele já fez um pedido igual há pouco) e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".'
+          ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com o AVISO DE PEDIDO IGUAL (ele já fez um pedido igual há pouco) e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: não escreva nada sobre ele (a sua resposta pode ficar vazia) — só responda ao que o cliente perguntou de outro assunto.'
           : 'O pedido está completo e o cliente já fez um pedido igual há pouco: o Regem manda o resumo com a pergunta.',
         opcoes: OPCOES_DO_REPETIDO,
         comoResponder:
-          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2): cancelar_pedido com motivo = "pedido repetido" e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
+          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2) — e também "foi engano", "não quero outro", "já pedi", mesmo com "registra só este" junto: cancelar_pedido com motivo = "pedido repetido", sem perguntar de novo, e diga que não registrou de novo e que o pedido anterior — o mesmo, com os mesmos itens — segue normalmente (B15 da 22ª rodada, ERR-1446); "Quero mudar algo" (ou 3): pergunte o que mudar.',
       };
     return {
       campo: 'confirmar',
       pergunta: enviado
-        ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: responda só algo curto, como "Confere aí e me diz se está tudo certo 👆".'
+        ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: não escreva nada sobre ele (a sua resposta pode ficar vazia) — só responda ao que o cliente perguntou de outro assunto.'
         : 'O pedido está completo: o Regem manda o resumo para conferir com os botões.',
       opcoes: OPCOES_DA_CONFERENCIA,
       comoResponder:
@@ -3914,6 +4367,27 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const rotulos = (j?.dias ?? []).flatMap((d) => d.horas.map((h) => rotuloDaJanela(`${d.dia}T${h}`))).slice(0, 9);
       horariosParaAgendar = rotulos.length ? rotulos : null;
     }
+    // O MÍNIMO DA ENTREGA com o item que completa (B10 da 14ª rodada da avaliação, 04/12/2026): já na primeira anotação, sem esperar o
+    // endereço — o atendente lê `minimoDaEntrega` e sugere o item que o Regem escolheu (`itemQueCompletaOMinimo`).
+    const pedidoMinimo = menu?.loja?.pedidoMinimo != null ? Number(menu.loja.pedidoMinimo) : null;
+    const faltaMinimoCent = pedidoMinimo != null && pedidoMinimo > 0 ? paraCentavos(pedidoMinimo) - subtotalCent : 0;
+    const minimoAberto = linhas.length > 0 && faltaMinimoCent > 0 && (tipo === 'entrega' || (tipo == null && abertos.includes('entrega')));
+    const catsDoMinimo = new Map<string, string>((menu?.categorias ?? []).map((x: any) => [x.id, x.nome]));
+    const completa = minimoAberto
+      ? itemQueCompletaOMinimo(
+          (menu?.produtos ?? []).map((p: any) => ({
+            nome: String(p.nome),
+            precoVenda: p.precoVenda,
+            esgotado: !!p.esgotado,
+            destaque: !!p.destaque,
+            papel: papelDaCategoria(catsDoMinimo.get(p.categoriaId)),
+          })),
+          faltaMinimoCent,
+        )
+      : null;
+    const completaOMinimo = completa
+      ? `${opcaoComDetalhe(completa.nome, reais(completa.preco))} (o pedido fica ${reais(paraReais(subtotalCent + paraCentavos(completa.preco)))})`
+      : null;
     const falta: Falta[] = conducaoDoPedido({
       linhas: conducao,
       itensFechados: !!c?.itensFechados,
@@ -3926,7 +4400,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ultimoEndereco: ultimo,
       enderecosSalvos: cli?.enderecos.length ?? 0,
       subtotal,
-      pedidoMinimo: menu?.loja?.pedidoMinimo != null ? Number(menu.loja.pedidoMinimo) : null,
+      pedidoMinimo,
+      completaOMinimo,
+      completaOMinimoOpcao: completa ? opcaoComDetalhe(completa.nome, reais(completa.preco)) : null,
       nome,
       pagamento: pg && !trocoRuim ? pg : pg ? { ...pg, trocoPara: null, semTroco: false } : null,
       pagamentoServe: formaServe,
@@ -3987,6 +4463,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         };
       }),
       subtotal: reais(subtotal),
+      ...(minimoAberto
+        ? {
+            minimoDaEntrega: {
+              pedidoMinimo: reais(pedidoMinimo!),
+              faltam: reais(paraReais(faltaMinimoCent)),
+              ...(completaOMinimo ? { completa: completaOMinimo } : {}),
+              ...(abertos.includes('retirada') ? { retiradaSemMinimo: true } : {}),
+            },
+          }
+        : {}),
       entrega:
         tipo === 'retirada'
           ? { tipo: 'retirada', texto: 'Retirada na loja' }
@@ -4007,9 +4493,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           }
         : null,
       observacao: c?.observacao ?? null,
+      // C14/E4 (P1c): o CPF que o cliente pediu na nota — SEMPRE escondido (o documento inteiro nunca vai à IA de volta).
+      ...(pg?.cpf ? { cpfNaNota: documentoEscondido(pg.cpf) } : {}),
       ...(agendadoPara ? { agendadoPara } : {}),
       ...(descontos.length ? { descontos: descontos.map((d) => ({ rotulo: d.rotulo, valor: `−${reais(d.valor)}` })) } : {}),
       ...(ben.cupom ? { cupom: String(ben.cupom).toUpperCase() } : {}),
+      // B13 da 10ª rodada (03/12/2026): o desconto escolhido (cupom, prêmio, cashback) só entra na conta com os itens fechados;
+      // antes, o `total` ainda vem sem ele e o atendente disse "o total ainda aparece R$ 25,90" — e depois se corrigiu.
+      ...(!itensFechadosEProntos && (ben.cupom || ben.resgateId || ben.usarCashback === true)
+        ? { descontoEntraNoFechamento: 'O desconto escolhido entra no total quando o cliente fechar os itens: até lá, não fale do total nem diga que o desconto não entrou.' }
+        : {}),
       ...(ganho.valor > 0 ? { cashbackGanho: reais(ganho.valor) } : {}),
       ...(ganho.pontos > 0 ? { pontosGanhos: ganho.pontos } : {}),
       total: reais(total),
@@ -4083,7 +4576,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     );
     const enviado = await this.enviarComBotoes(ctx, texto, opcoes);
     const visao = enviado
-      ? { ...calc.visao, proximo: this.passoDeConfirmar(true, !!igual), resumoEnviado: true, ...(igual ? { pedidoIgual: igual } : {}) }
+      ? { ...calc.visao, proximo: this.passoDeConfirmar(true, !!igual), resumoEnviado: true, jaMandou: texto, ...(igual ? { pedidoIgual: igual } : {}) }
       : {
           ...calc.visao,
           resumoEnviado: false,
@@ -4138,7 +4631,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...recusa(
           'conferir',
           m.enviado
-            ? 'O cliente ainda não tinha recebido o resumo deste pedido: o Regem mandou agora, com os botões. Diga só "Confere aí 👆" e espere ele tocar em "Pode registrar".'
+            ? 'O cliente ainda não tinha recebido o resumo deste pedido: o Regem mandou agora, com os botões. Não escreva nada sobre ele (a sua resposta pode ficar vazia) e espere ele tocar em "Pode registrar".'
             : 'O cliente ainda não recebeu o resumo deste pedido: mande o resumoParaConferir e espere a confirmação.',
         ),
         pedido: m.visao,
@@ -4180,6 +4673,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         lng: en.tipo === 'entrega' && en.lng != null ? Number(en.lng) : undefined,
         formaPagamento: pg.forma,
         trocoPara: pg.trocoPara ?? undefined,
+        // C14/E4 (P1c, CPF-2): o CPF que o cliente pediu na nota — o MESMO campo do checkout do cardápio (confere os dígitos e
+        // grava no pedido e no cadastro).
+        ...(pg.cpf ? { cpf: pg.cpf } : {}),
         // Os benefícios que o cliente escolheu na conversa (Bloco 1b): o total gravado sai da mesma conta do resumo que
         // ele confirmou (`descontosDoPedido`). Sem "usar", o saldo fica guardado.
         usarCashback: beneficiosDe(pg).usarCashback === true,
@@ -4192,7 +4688,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...(en.agendamento ? { agendamento: String(en.agendamento), modoAgendamento: 'agendado' } : {}),
         itens: itensDoPedido(c.itens as Linha[]),
         // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" — mig 357).
-      }, { telefoneVerificado: true }).catch((e: any) => {
+        // `avisoNoResumo`: o aceite na hora não manda o "em produção" nem o código à parte — o resumo abaixo é o aviso (um
+        // aviso só no aceite, regra do dono de 05/12/2026).
+      }, { telefoneVerificado: true, avisoNoResumo: true }).catch((e: any) => {
         // Recusa do pedido (loja fechou, item esgotou no meio): o carrinho fica aberto e o robô explica.
         if (e instanceof BadRequestException) {
           falha.msg = e.message;
@@ -4220,7 +4718,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...recusa(
           'repetido',
           m.enviado
-            ? 'O cliente já fez um pedido IGUAL há pouco: o Regem mandou agora o resumo com o aviso e a pergunta ("Sim, quero os dois" / "Não, foi repetido"). Nada foi registrado. Diga só "Confere aí 👆" e espere a resposta.'
+            ? 'O cliente já fez um pedido IGUAL há pouco: o Regem mandou agora o resumo com o aviso e a pergunta ("Sim, quero os dois" / "Não, foi repetido"). Nada foi registrado. Não escreva nada sobre ele (a sua resposta pode ficar vazia) e espere a resposta.'
             : 'O cliente já fez um pedido IGUAL há pouco: mande o resumoParaConferir exatamente como veio e espere a resposta. Nada foi registrado.',
         ),
         pedido: m.visao,
@@ -4246,7 +4744,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (paraCentavos(Number(ped?.total ?? 0)) !== paraCentavos(calc.total))
       this.logger.warn(`pedido do robô ${ped?.id}: total gravado ${ped?.total} diferente do resumo ${calc.total}`);
     const enviado = await this.enviarResumo(ctx, resumo.texto);
+    // O aceite que este resumo avisou (um aviso só no aceite, 05/12/2026) fica na linha do tempo do pedido, como o aviso que o
+    // Delivery mandaria. Sem o envio direto, o atendente manda o texto na resposta dele.
+    if (resumo.aviso && ped?.id)
+      void gravarEnvio(this.db, {
+        tenantId: ctx.cfg.tenantId,
+        pedidoId: String(ped.id),
+        destino: 'cliente_whatsapp',
+        acao: resumo.aviso,
+        resultado: enviado ? 'enviado' : 'nao_enviado',
+        motivo: enviado ? 'no resumo do pedido, pelo atendente' : 'o resumo não saiu pelo envio direto: o atendente manda o texto na resposta',
+      });
     const pix = (c.pagamento as PagamentoDoCarrinho)?.forma === 'pix' ? await this.mandarPixDoPedido(ctx, ped) : null;
+    await this.avisarCpfSemNotaPeloRegem(ctx, ped, (c.pagamento as PagamentoDoCarrinho)?.cpf ?? null, cli);
     return {
       ok: true,
       numero: ped?.displayId ?? resultado.displayId ?? null,
@@ -4255,12 +4765,42 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       resumoEnviado: enviado,
       // Se o resumo não saiu, o robô manda este texto como está.
       resumo: enviado ? null : resumo.texto,
+      // Q3 (o jeito): o que saiu, para o atendente tirar da resposta o que só repete o registro.
+      ...(enviado ? { jaMandou: resumo.texto } : {}),
       ...(pix ?? {}),
       orientacao:
         (enviado
-          ? 'O resumo JÁ FOI ENVIADO ao cliente por escrito. Não repita o resumo: responda curto, agradecendo.'
+          ? 'O pedido registrado JÁ FOI ENVIADO ao cliente por escrito (o número, os itens, o total e a situação): não repita nada dele — a sua resposta pode ficar vazia, ou só uma despedida curta que não repita (ex.: "Bom lanche! 🍔").'
           : 'Envie o resumo exatamente como veio.') + (pix?.orientacaoDoPix ? ` ${pix.orientacaoDoPix}` : ''),
     };
+  }
+
+  /**
+   * CPF-5 (C14/E4, P1c): o pedido registrado com o CPF na nota numa loja que NÃO emite a nota pelo Regem — o CPF já está no pedido
+   * e no cadastro; a equipe é avisada pelo aviso que não cala o atendente. A loja que emite: nada (a nota do aceite lê o pedido).
+   * Nunca derruba o registro.
+   */
+  private async avisarCpfSemNotaPeloRegem(ctx: Contexto, ped: any, cpf: string | null, cli: ClienteDaConversa) {
+    if (!cpf || !ped?.id || !this.atendimento || !this.delivery) return;
+    try {
+      if (await this.delivery.lojaEmiteNota(ctx.cfg.tenantId, ped.unidadeId ?? null)) return;
+      const numero = String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null;
+      const caso = casoDoCpfNaMontagem(numero, cpf);
+      await this.atendimento.abrirPeloRobo(ctx.cfg.tenantId, ped.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+        tipo: 'outro',
+        cliente: cli?.nome ?? ped.clienteNome ?? undefined,
+        telefone: ctx.conversa.telefone,
+        pedidoId: ped.id,
+        pedidoNumero: numero ?? undefined,
+        mensagem: caso.mensagem,
+        resumo: { ...caso.resumo, humor: null },
+        nivel: caso.nivel,
+        nivelMotivo: 'CPF na nota pedido pelo cliente',
+        naoCala: true,
+      } as any);
+    } catch (e: any) {
+      this.logger.warn(`aviso do CPF na nota (pedido ${ped.id}) não abriu: ${e?.message ?? e}`);
+    }
   }
 
   /**

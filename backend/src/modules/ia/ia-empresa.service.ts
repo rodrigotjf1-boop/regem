@@ -129,6 +129,14 @@ export class IaEmpresaService {
     return !ehServidorLocal() && !!this.chaveDaDistribuicao();
   }
 
+  /**
+   * O console tem chave para `pedirPelaDistribuicao`? A MESMA escolha dela (a do console, senão a da distribuição) — a avaliação do
+   * atendente (Q1, AV-7) roda só com a do console configurada, sem exigir a geral.
+   */
+  iaDoConsoleDisponivel(): boolean {
+    return !ehServidorLocal() && !!(String(process.env.ANTHROPIC_API_KEY_CONSOLE ?? '').trim() || this.chaveDaDistribuicao());
+  }
+
   /** A linha da empresa (sem abrir a chave); banco sem a 415 = sem chave própria. */
   private async linha(tenantId: string): Promise<any | null> {
     try {

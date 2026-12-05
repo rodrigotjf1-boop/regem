@@ -13,6 +13,9 @@ import { CLIENTES_INTEGRACAO } from '../integracao-api/escopos';
 export type Tom = 'ok' | 'atencao' | 'problema' | 'neutro';
 export type ModoDaLinha = 'automatico' | 'ao_publicar';
 
+/** O que ESTE "Publicar" fez num destino que o botão aciona (o GoGeM e quem recebe aviso pela porta) — INT-R4-13. */
+export type PublicacaoNaLinha = 'feita' | 'falhou' | 'sem_confirmacao';
+
 export type LinhaIntegracao = {
   chave: string;
   rotulo: string;
@@ -21,6 +24,11 @@ export type LinhaIntegracao = {
   frase: string;
   /** Itens com problema (no máximo 5), já com o motivo. */
   detalhes?: string[];
+  /**
+   * Só na resposta do "Publicar" e só nas linhas que o botão aciona: o resultado REAL da gravação/chamada daquele destino.
+   * A tela e o resumo decidem por ele — o `modo` diz como a integração recebe no dia a dia, não o que este clique fez.
+   */
+  publicacao?: PublicacaoNaLinha;
 };
 
 export type SituacaoIntegracoes = {
@@ -45,8 +53,25 @@ const dataHora = (d: Date | string | null | undefined): string | null => {
 
 // ── iFood ───────────────────────────────────────────────────────────────────────────────
 
-export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: 'preco' | 'pausa' };
+/** O que o envio levava ao iFood, pelo TIPO da operação na fila (`orzuni_envio.tipo`) — a mesma divisão do "Último envio ao iFood". */
+export type OQueDoEnvio = 'preco' | 'pausa' | 'cadastro' | 'codigo';
+export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: OQueDoEnvio | null };
 export type FilaIfood = { aCaminho: number; comProblema: number; problemas: ProblemaIfood[] };
+
+/**
+ * INT-R1-66 (auditoria de Integrações, rodada 2, 04/12/2026): o tipo da fila decide o rótulo. Antes tudo que não era preço virava
+ * "pausa" — o cadastro (`cadastro_item`) e a troca de código (`codigo_item`) recusados apareciam como "pausa". Tipo desconhecido
+ * não vira "pausa": fica fora (null) e a linha diz só o motivo.
+ */
+export function oQueDoEnvio(tipo: unknown): OQueDoEnvio | null {
+  const t = String(tipo ?? '');
+  if (t === 'preco_item' || t === 'preco_opcao') return 'preco';
+  if (t === 'status_item' || t === 'status_opcao') return 'pausa';
+  if (t === 'cadastro_item') return 'cadastro';
+  if (t === 'codigo_item') return 'codigo';
+  return null;
+}
+const ROTULO_DO_ENVIO: Record<OQueDoEnvio, string> = { preco: 'preço', pausa: 'pausa', cadastro: 'cadastro', codigo: 'código' };
 
 /** O motivo de um envio com problema, como a tela do produto diz ("Último envio ao iFood"). */
 export function motivoDoProblema(p: Pick<ProblemaIfood, 'situacao' | 'resultado'>): string {
@@ -74,7 +99,7 @@ export function linhaDoIfood(f: FilaIfood): LinhaIntegracao {
   if (f.problemas.length)
     linha.detalhes = f.problemas
       .slice(0, 5)
-      .map((p) => `${p.nome ?? 'Item apagado'} (${p.oQue === 'preco' ? 'preço' : 'pausa'}): ${motivoDoProblema(p)}`);
+      .map((p) => `${p.nome ?? 'Item apagado'}${p.oQue ? ` (${ROTULO_DO_ENVIO[p.oQue]})` : ''}: ${motivoDoProblema(p)}`);
   return linha;
 }
 
@@ -96,16 +121,17 @@ export function linhaDoGogem(): LinhaIntegracao {
  * isso e para onde olhar, nunca "atualiza o totem agora" (INT-R1-20).
  */
 export function linhaDoGogemPublicado(r: { ok: true; alterados?: number; semConfirmacao?: boolean } | { erro: string }): LinhaIntegracao {
-  if ('erro' in r) return { ...linhaDoGogem(), tom: 'problema', frase: r.erro };
+  if ('erro' in r) return { ...linhaDoGogem(), tom: 'problema', frase: r.erro, publicacao: 'falhou' };
   const n = r.alterados;
   if (r.semConfirmacao || n == null || !Number.isInteger(n) || n < 0)
     return {
       ...linhaDoGogem(),
       tom: 'atencao',
       frase: 'O GoGeM recebeu o pedido, mas não confirmou a atualização. O totem busca o cardápio sozinho a cada poucos minutos: confira nele daqui a pouco.',
+      publicacao: 'sem_confirmacao',
     };
   const frase = n === 0 ? 'Publicado: o totem já estava em dia.' : `Publicado: ${plural(n, 'produto atualizado', 'produtos atualizados')} no totem.`;
-  return { ...linhaDoGogem(), tom: 'ok', frase };
+  return { ...linhaDoGogem(), tom: 'ok', frase, publicacao: 'feita' };
 }
 
 // ── Quem lê pela porta (Farol, parceiro) ────────────────────────────────────────────────
@@ -121,7 +147,12 @@ export type LeitorDaPorta = {
 
 export const rotuloDoCliente = (cliente: string): string => CLIENTES_INTEGRACAO[cliente]?.rotulo ?? 'Aplicativo parceiro';
 
-export function linhaDoLeitor(l: LeitorDaPorta, pedido = false): LinhaIntegracao {
+/**
+ * A linha de quem lê pela porta. `pedido` = o resultado do pedido de ler de novo DESTE "Publicar" (só para quem tem
+ * aviso): `true` = gravado na fila; `'falhou'` = a gravação não entrou (INT-R4-13 — antes a linha ficava verde e o resumo
+ * dizia "Publicado nas integrações." com zero marcas na fila); `false` = não houve "Publicar" (só a situação).
+ */
+export function linhaDoLeitor(l: LeitorDaPorta, pedido: boolean | 'falhou' = false): LinhaIntegracao {
   const chave = `porta:${l.cliente}`;
   const rotulo = rotuloDoCliente(l.cliente);
   if (l.pausado && !l.comAviso)
@@ -134,6 +165,15 @@ export function linhaDoLeitor(l: LeitorDaPorta, pedido = false): LinhaIntegracao
     };
   if (!l.comAviso)
     return { chave, rotulo, modo: 'automatico', tom: 'neutro', frase: 'Lê o cardápio direto do Regem quando precisa: não há o que enviar.' };
+  if (pedido === 'falhou')
+    return {
+      chave,
+      rotulo,
+      modo: 'automatico',
+      tom: 'problema',
+      frase: 'Não deu para pedir a leitura de novo agora. Tente publicar de novo em instantes.',
+      publicacao: 'falhou',
+    };
   if (pedido)
     return {
       chave,
@@ -141,6 +181,7 @@ export function linhaDoLeitor(l: LeitorDaPorta, pedido = false): LinhaIntegracao
       modo: 'automatico',
       tom: 'ok',
       frase: 'Pedido para ler de novo enviado: o aviso sai em até 1 minuto.',
+      publicacao: 'feita',
     };
   const ultimo = dataHora(l.ultimoAviso);
   return {
@@ -171,12 +212,37 @@ export function ordenarLinhas(linhas: LinhaIntegracao[]): LinhaIntegracao[] {
 export const podePublicar = (linhas: LinhaIntegracao[], leitores: LeitorDaPorta[]): boolean =>
   linhas.some((l) => l.chave === 'gogem') || leitores.some((l) => l.comAviso);
 
-/** O resumo do "Publicar" para o aviso da tela (uma frase). */
+/**
+ * O "Publicar" falhou em algum destino (a tela mostra o aviso de erro). Pelo resultado de cada destino (`publicacao`);
+ * a linha sem ele (resposta de antes) cai na regra antiga — o problema numa linha "ao publicar".
+ */
+export const publicarFalhouEm = (l: LinhaIntegracao): boolean =>
+  l.publicacao ? l.publicacao === 'falhou' : l.tom === 'problema' && l.modo === 'ao_publicar';
+const semConfirmacaoEm = (l: LinhaIntegracao): boolean =>
+  l.publicacao ? l.publicacao === 'sem_confirmacao' : l.tom === 'atencao' && l.modo === 'ao_publicar';
+
+/**
+ * O resumo do "Publicar" para o aviso da tela (uma frase), pelo resultado REAL de cada destino que o botão aciona.
+ * INT-R4-13: nenhum destino recebeu (o Farol sozinho com a gravação do pedido recusada; o GoGeM sozinho fora) = "nada foi
+ * publicado", nunca "Publicado nas integrações."; com outro destino que recebeu, o parcial ("Publicado, menos em: …").
+ * INT-R1-43 (rodada 1 refeita, 03/12/2026): o parcial e o "Publicado" só com UM destino que confirmou (`feita`). O GoGeM que
+ * respondeu sem confirmar e o Farol que não recebeu o pedido davam "Publicado, menos em: Farol." com zero confirmações; agora
+ * "Nada foi confirmado", com as falhas e o que ainda não confirmou. Sem nenhum destino acionado, nada foi publicado.
+ */
 export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
-  const falhas = linhas.filter((l) => l.tom === 'problema' && l.modo === 'ao_publicar');
+  const falhas = linhas.filter(publicarFalhouEm);
   // O que respondeu sem confirmar (INT-R1-20) não entra no "publicado".
-  const semConfirmar = linhas.filter((l) => l.tom === 'atencao' && l.modo === 'ao_publicar');
+  const semConfirmar = linhas.filter(semConfirmacaoEm);
   const fora = semConfirmar.length ? ` Sem confirmação de: ${semConfirmar.map((l) => l.rotulo).join(', ')}.` : '';
+  const recebeu = linhas.some((l) => l.publicacao === 'feita' || (!l.publicacao && l.tom === 'ok' && l.modo === 'ao_publicar'));
+  const naoRecebeu = () =>
+    `${falhas.map((l) => l.rotulo).join(', ')} não ${falhas.length === 1 ? 'recebeu' : 'receberam'} o pedido.`;
+  if (!recebeu) {
+    if (falhas.length && semConfirmar.length) return `Nada foi confirmado: ${naoRecebeu()}${fora} Tente de novo em instantes.`;
+    if (falhas.length) return `Nada foi publicado: ${naoRecebeu()} Tente de novo em instantes.`;
+    if (semConfirmar.length) return `Pedido enviado.${fora}`;
+    return 'Nada foi publicado: nenhuma integração recebe o cardápio pelo botão agora.';
+  }
   if (falhas.length) return `Publicado, menos em: ${falhas.map((l) => l.rotulo).join(', ')}.${fora}`;
   return semConfirmar.length ? `Pedido enviado.${fora}` : 'Publicado nas integrações.';
 }

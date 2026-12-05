@@ -21,6 +21,9 @@ import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { horaDaTrava, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
 import { carrinhosDoAtendente, listaDoAtendente, negocioDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { vistoCobreAlteracao } from '../../common/visto-do-kds';
+import { estadoDaPausa, pausarConversa } from '../whatsapp/robo-pausa';
+import { DevolucaoPixService } from './devolucao-pix.service';
+import { EstornoPixService } from './estorno-pix.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -30,6 +33,18 @@ const mockGeocode = jest.fn(async (q: string) =>
   /Rua Ipê/.test(q) ? { lat: -22.9, lng: -43.2 } : /Rua das Flores/.test(q) ? { lat: -22.92, lng: -43.18 } : null,
 );
 jest.mock('../../common/geocode', () => ({ ...jest.requireActual('../../common/geocode'), geocode: (q: string) => mockGeocode(q) }));
+// O Mercado Pago sem rede (C14 P1b-2, o Pix ainda não pago vira pagamento na entrega): a consulta responde a fila `status` (vazia =
+// a de verdade) e o cancelamento só anota o id.
+const mockMercadoPago = { status: [] as string[], cancelados: [] as string[] };
+jest.mock('../../common/mercadopago', () => {
+  const real = jest.requireActual('../../common/mercadopago');
+  return {
+    ...real,
+    consultarPagamentoMP: async (token: string, id: string) =>
+      mockMercadoPago.status.length ? { id, status: mockMercadoPago.status.shift() as string, referenciaExterna: null } : real.consultarPagamentoMP(token, id),
+    cancelarPagamentoMP: async (_token: string, id: string) => void mockMercadoPago.cancelados.push(id),
+  };
+});
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO, DE PONTA A PONTA (PR 3 do pedido alterado; mig 363) — contra Postgres (TEST_PG_URL),
 // com a venda, a cozinha, o cashback e as vias de verdade (a MESMA alteração da equipe, `DeliveryService.alterar`), como
@@ -73,7 +88,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
   // Os envios ao cliente: a Evolution (o QR — opções em menu numerado) e a API oficial (texto e botões).
@@ -97,7 +112,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const producaoComTrava = new ProducaoPedidoService(db, auditoria, eventos, undefined, undefined, travas);
   const deliveryComTrava = new (DeliveryService as any)(
     db, vendas, producaoComTrava, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, travas,
+    undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, travas,
   ) as DeliveryService;
   const roboComTrava = new RoboPedidoService(db, cardapio, whats, oficial, deliveryComTrava, atendimento, undefined, travas);
   const empresas: string[] = [];
@@ -163,7 +178,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     if (antes.osrm !== undefined) process.env.OSRM_URL = antes.osrm;
     if (empresas.length) {
-      for (const t of ['entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
+      for (const t of ['nota_fiscal', 'fiscal_config', 'entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
         'cashback_movimento', 'cashback_saldo', 'cashback_plano', 'pedido_externo', 'lancamento_caixa', 'comanda', 'cliente_endereco', 'cliente',
         'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config', 'produto', 'categoria_produto', 'equipamento', 'edge_heartbeat', 'edge_comando',
         'colaborador', 'funcao', 'unidade'])
@@ -1097,8 +1112,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const c = await l.ctx();
       const r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata' });
       expect(r).toMatchObject({ ok: true, feito: 'conferência da mudança enviada', proximo: { campo: 'confirmar_mudanca' } });
-      // A IA ouve que o Regem PEDIU — nunca que a cozinha parou (TR-8).
-      expect(r.proximo.pergunta).toContain('nunca diga que a cozinha parou');
+      // A IA ouve que o Regem PEDIU (TR-8) — sem a frase proibida escrita na orientação (LIC-758).
+      expect(r.proximo.pergunta).toContain('PEDIU para a cozinha segurar');
+      expect(r.proximo.pergunta).not.toContain('cozinha parou');
       const [t] = await travaDe(p.id);
       expect(t).toMatchObject({ situacao: 'ativa', quer: '➕ 1 Batata de teste — R$ 12,00' });
       const minutos = (new Date(t.ate).getTime() - Date.now()) / 60_000;
@@ -1312,7 +1328,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r.mensagem).toContain('já saiu para entrega');
       r = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Não vou receber' });
       expect(r).toMatchObject({ ok: true, emRota: true, avisouEntregador: false, chamouEquipe: true });
-      expect(r.orientacao).toContain('Não diga que avisou o entregador');
+      // Quem avisa o entregador é a equipe — sem a frase proibida escrita na orientação (LIC-758, .f65).
+      expect(r.orientacao).toBe('Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.');
+      expect(r.orientacao).not.toMatch(/não diga/i);
       expect(await casos(p.id)).toEqual([expect.objectContaining({ tipo: 'cancelamento', prioridade: 'urgente' })]);
       expect(await situacao(p.id)).toBe('despachado'); // em rota, quem cancela é a equipe
     });
@@ -1630,6 +1648,35 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r).toMatchObject({ ok: false, motivo: 'igual' });
     });
 
+    // ERR-1460 (a B15 da 27ª rodada da avaliação): "Cartão → Cartão (maquininha) / O entregador leva a maquininha." num pedido de
+    // retirada e, depois do "Pode alterar", o "Pedido em produção / Recebemos seu pedido" de novo.
+    it('ERR-1460: a retirada gravada "Cartão" e "cartão" de novo = já está assim; dinheiro → cartão na retirada sem entregador e sem o aviso de status repetido', async () => {
+      const l = await loja();
+      const cru = await pedidoAceito(l, { tipo: 'retirada', forma: 'Cartão', troco: null, pagamentos: [{ rotulo: 'Cartão', valor: 39, prepago: false, troco: null }] });
+      const c = await l.ctx();
+      const antes = enviados.length;
+      expect(await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' })).toMatchObject({ ok: false, motivo: 'igual' });
+      expect(enviados.length).toBe(antes); // nenhuma conferência ao cliente
+      expect(await alteracoes(cru.id)).toHaveLength(0);
+
+      const l2 = await loja();
+      const p = await pedidoAceito(l2, { tipo: 'retirada', troco: 50 });
+      const aviso = jest.spyOn(delivery as any, 'dispararWebhook');
+      try {
+        const c2 = await l2.ctx();
+        await roboComTrava.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'cartão' });
+        expect(ultimo().texto).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+        expect(ultimo().texto).not.toContain('entregador');
+        expect(await roboComTrava.mexerNosItens(c2, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true, feito: 'forma de pagamento mudada no pedido' });
+        expect(ultimo().texto).toBe('✅ Pronto! O pagamento do pedido nº 57 agora é Cartão (maquininha).');
+        expect((await alteracoes(p.id))[0]).toMatchObject({ situacao: 'aplicada', mudanca: { pagamento: { para: 'Cartão (maquininha)' } } });
+        // a alteração não reenvia o aviso de status ao cliente (o status não mudou)
+        expect(aviso).not.toHaveBeenCalled();
+      } finally {
+        aviso.mockRestore();
+      }
+    });
+
     it('duas formas: cartão R$ 25 + o resto em dinheiro — pergunta o troco da parte em dinheiro, a nota pequena pergunta de novo', async () => {
       const l = await loja();
       const p = await pedidoAceito(l);
@@ -1745,6 +1792,643 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       r = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
       expect(r).toMatchObject({ ok: false, motivo: 'ja_pago', chamaEquipe: true });
       expect(r.mensagem).toContain('não precisa pagar de novo');
+    });
+  });
+
+  // ── C14/E4, P1c (CPF-1 a CPF-5 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): o CPF na nota do
+  //    pedido já feito pelo atendente. O fiscal de verdade lê a configuração e a nota da venda; a troca em si (cancelar na SEFAZ e
+  //    emitir) é provada em `fiscal/troca-pelo-cpf.spec.ts` — aqui ela reproduz o efeito no banco (a nota de antes cancelada, a
+  //    nova autorizada com o CPF). O aviso à equipe é o caso de verdade, que NÃO cala o atendente.
+  describe('o CPF na nota do pedido já feito (C14/E4, P1c)', () => {
+    const CPF = '52998224725';
+    const FORMATADO = '529.982.247-25';
+    const ESCONDIDO = '***.982.247-**';
+    const fiscalDoCpf = new FiscalService(db, auditoria);
+    const trocas: any[] = [];
+    (fiscalDoCpf as any).trocarNotaPeloCpf = async (tenantId: string, _ator: string | null, comandaId: string, notaId: string) => {
+      trocas.push({ tenantId, comandaId, notaId });
+      const [antes] = await q(`update nota_fiscal set status = 'cancelada', cancelada_em = now() where id = $1 returning numero, serie`, [notaId]);
+      const [nova] = await q(
+        `insert into nota_fiscal (tenant_id, comanda_id, serie, numero, status, emitida_em, qrcode, xml)
+         values ($1,$2,$3,$4,'autorizada',now(),'https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE',$5) returning id, numero, serie`,
+        [tenantId, comandaId, antes.serie, antes.numero + 1, `<NFe><infNFe><dest><CPF>${CPF}</CPF></dest></infNFe></NFe>`],
+      );
+      return {
+        situacao: 'trocada',
+        cancelada: { numero: antes.numero, serie: antes.serie },
+        nova: { id: nova.id, numero: nova.numero, serie: nova.serie, status: 'autorizada', qrcode: 'https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE' },
+      };
+    };
+    const deliveryDoCpf = new (DeliveryService as any)(
+      db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
+      undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, undefined, fiscalDoCpf,
+    ) as DeliveryService;
+    const roboDoCpf = new RoboPedidoService(db, cardapio, whats, oficial, deliveryDoCpf, atendimentoDeVerdade);
+    // A loja passa a emitir DEPOIS do aceite (o aceite emitiria de verdade, sem certificado).
+    const emite = (l: Loja) => q(`insert into fiscal_config (tenant_id, unidade_id, ativo) values ($1, null, true)`, [l.t]);
+    const notaSemCpf = (l: Loja, comandaId: string, minutos: number) =>
+      q(
+        `insert into nota_fiscal (tenant_id, unidade_id, comanda_id, serie, numero, status, chave, protocolo, emitida_em, created_at, xml)
+         values ($1,$2,$3,90,4511,'autorizada',$4,'333260002547395', now() - ($5 || ' minutes')::interval, now() - ($5 || ' minutes')::interval,
+                 '<NFe><infNFe><emit><CNPJ>12345678000195</CNPJ></emit></infNFe></NFe>') returning id`,
+        [l.t, l.u, comandaId, '3'.repeat(44), String(minutos)],
+      ).then((r) => r[0].id as string);
+    const docDoPedido = async (id: string) => (await q(`select documento_cliente from pedido_externo where id = $1`, [id]))[0].documento_cliente;
+    const casosDa = (l: Loja) => q(`select id, tipo, nivel, mensagem, detalhe from atendimento_chamado where tenant_id = $1 order by criado_em`, [l.t]);
+    const daConversa = (l: Loja) => l.doCliente().map((e) => e.texto);
+    const nadaEscrito = (l: Loja) => expect(daConversa(l).some((t) => t.includes(FORMATADO) || t.includes(CPF))).toBe(false);
+    beforeEach(() => void (trocas.length = 0));
+
+    it('CPF-5 — a loja não emite pelo Regem: grava no pedido e no cadastro, avisa a equipe pelo caso que NÃO cala o atendente', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: `meu cpf é ${FORMATADO}` });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'cpf_na_nota' } });
+      expect(ultimo().texto).toBe(`Anotei o CPF ${ESCONDIDO} no pedido nº 57 ✅ Avisei a equipe da loja para a nota sair com ele.`);
+      nadaEscrito(l);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      const [cli] = await q(`select c.cpf from cliente c join pedido_externo p on p.cliente_id = c.id where p.id = $1`, [p.id]);
+      if (cli) expect(cli.cpf).toBe(CPF);
+      const [caso] = await casosDa(l);
+      expect(caso).toMatchObject({ tipo: 'outro', nivel: 5, detalhe: { naoCala: true, robo: { quer: `Pôr na nota o CPF ${FORMATADO}` } } });
+      expect(caso.mensagem).toContain(ESCONDIDO);
+      expect(caso.mensagem).not.toContain(FORMATADO);
+      // não cala: o atendente segue com o cliente
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(false);
+      // o chamado de verdade depois abre o SEU caso (não se soma ao aviso) e cala
+      const outro: any = await atendimentoDeVerdade.abrirPeloRobo(l.t, l.u, { tipo: 'humano', telefone: l.celular, mensagem: 'quer falar com alguém' });
+      expect(outro.id).not.toBe(caso.id);
+      expect(outro.jaAberto).toBeUndefined();
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(true);
+      // e um segundo aviso do CPF se soma ao aviso (não ao chamado)
+      await roboDoCpf.mexerNosItens(c, { acao: 'pedido_cpf', observacao: FORMATADO });
+      const casos = await casosDa(l);
+      expect(casos).toHaveLength(2);
+      expect(casos.filter((x: any) => x.detalhe?.naoCala === true)).toHaveLength(1);
+    });
+
+    it('resolver o aviso do CPF não devolve a conversa ao atendente quando a equipe a pausou', async () => {
+      const l = await loja();
+      await pedidoAceito(l);
+      const c = await l.ctx();
+      await pausarConversa(db, { tenantId: l.t, telefone: l.celular, minutos: 60, motivo: 'atendente' });
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      const [aviso] = await casosDa(l);
+      expect(aviso.detalhe).toMatchObject({ naoCala: true });
+      await q(`update atendimento_chamado set status = 'resolvido', resolvido_em = now() + interval '1 second' where id = $1`, [aviso.id]);
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(true);
+    });
+
+    it('a venda ainda sem nota: o CPF vai no pedido e a nota que sair o leva', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: CPF });
+      expect(r).toMatchObject({ ok: true, feito: 'CPF na nota do pedido nº 57: gravado' });
+      expect(ultimo().texto).toBe(`Pronto! A nota do pedido nº 57 vai sair com o CPF ${ESCONDIDO} ✅`);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      expect(await casosDa(l)).toHaveLength(0);
+      expect(trocas).toHaveLength(0);
+    });
+
+    it('CPF-3 — a nota emitida há 10 min sem o CPF: cancela e emite de novo; o cliente recebe o link da nota nova', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      const nota = await notaSemCpf(l, p.comandaId, 10);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(r).toMatchObject({ ok: true, feito: 'CPF na nota do pedido nº 57: trocada' });
+      expect(trocas).toEqual([{ tenantId: l.t, comandaId: p.comandaId, notaId: nota }]);
+      const [primeira, link] = daConversa(l).slice(-2);
+      expect(primeira).toBe(`A nota do pedido nº 57 já tinha saído sem o CPF. Cancelei e emiti de novo com o CPF ${ESCONDIDO} ✅ A nota nova está aqui 👇`);
+      expect(link).toBe('📄 NFC-e do pedido nº 57: https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE');
+      nadaEscrito(l);
+      expect(await docDoPedido(p.id)).toBe(CPF); // gravado ANTES da nota nova (é de lá que ela lê)
+      expect(await casosDa(l)).toHaveLength(0);
+      // de novo: a nota que vale já tem o CPF
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toBe(`A nota do pedido nº 57 já saiu com o CPF ${ESCONDIDO} ✅`);
+      expect(trocas).toHaveLength(1);
+    });
+
+    it('CPF-4 — a nota emitida há 40 min: explica o prazo, anota no cadastro e não chama a equipe; o pedido fica como a nota', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 40);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toContain('A nota só pode ser trocada até 30 minutos depois de emitida, e esse prazo passou 😕');
+      expect(ultimo().texto).toContain('Anotei o seu CPF no cadastro');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(await casosDa(l)).toHaveLength(0);
+      expect(trocas).toHaveLength(0);
+    });
+
+    it('o ajuste "O atendente troca a nota para pôr o CPF" desligado: grava no pedido e avisa a equipe (sem trocar)', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 10);
+      await q(`insert into robo_config (tenant_id, troca_nota_cpf) values ($1, false) on conflict (tenant_id) do update set troca_nota_cpf = false`, [l.t]);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toBe(`Anotei o CPF ${ESCONDIDO} no pedido nº 57. A troca da nota fica com a equipe da loja: já avisei 👍`);
+      expect(trocas).toHaveLength(0);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      const [caso] = await casosDa(l);
+      expect(caso).toMatchObject({ nivel: 5, detalhe: { naoCala: true } });
+      expect(caso.mensagem).toContain('ajuste desligado');
+    });
+
+    it('a loja com o servidor ligado: nada se grava na cópia do pedido daqui (a do servidor a sobrescreveria) — a equipe troca', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 10);
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toContain('A troca da nota fica com a equipe da loja');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(trocas).toHaveLength(0);
+      const [caso] = await casosDa(l);
+      expect(caso.mensagem).toContain('servidor da loja');
+    });
+
+    it('o CPF com dígito errado: pede de novo e nada é gravado; o pedido cancelado não tem nota', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: '123.456.789-00' });
+      expect(r).toMatchObject({ ok: false, motivo: 'cpf' });
+      expect(ultimo().texto).toBe('Esse CPF não confere 🤔 Pode mandar os 11 números de novo?');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(await casosDa(l)).toHaveLength(0);
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [p.id]);
+      await expect(deliveryDoCpf.cpfNaNota(l.t, p.id, { documento: CPF, trocarANota: true, origem: 'robo' })).rejects.toMatchObject({
+        response: { code: 'PEDIDO_CANCELADO' },
+      });
+    });
+  });
+
+  // ── C14 P1b-2 (FP-3 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): o pedido do cardápio no Pix
+  //    AINDA NÃO PAGO vira pagamento na entrega. O Pix é cancelado no banco ANTES (a troca só segue com o banco dizendo
+  //    "cancelado"); o Pix que caiu antes vale; o banco que não deixa cancelar (PagBank, Rede) fica com a equipe. O Mercado Pago é
+  //    o simulado do topo; o resto (a venda, o aceite automático, a página do pedido) é o de verdade.
+  describe('o Pix ainda não pago vira pagamento na entrega (C14 P1b-2)', () => {
+    const tokenDeVerdade = (cardapio as any).resolveMpToken;
+    beforeAll(() => {
+      (cardapio as any).resolveMpToken = async () => 'token-de-teste';
+    });
+    afterAll(() => {
+      (cardapio as any).resolveMpToken = tokenDeVerdade;
+    });
+    beforeEach(() => {
+      mockMercadoPago.status = [];
+      mockMercadoPago.cancelados = [];
+    });
+
+    /** O pedido nº 57 no Pix, esperando o pagamento (como o checkout grava): R$ 45, sem venda ainda. `provedor` null = sem Pix gerado. */
+    async function pedidoNoPix(l: Loja, provedor: string | null = 'mercadopago') {
+      const total = 45;
+      const ped: any = await delivery.ingest(
+        l.t,
+        l.u,
+        'cardapio',
+        {
+          cliente: 'Marina de teste',
+          clienteTelefone: l.celular.slice(2),
+          displayId: '57',
+          tipo: 'entrega',
+          endereco: 'Rua das Flores, 120, Centro',
+          formaPagamento: 'pix',
+          total,
+          itens: [
+            { produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 1, precoUnitario: 32, opcaoIds: [] },
+            { produtoId: l.suco, descricao: 'Suco de teste', quantidade: 1, precoUnitario: 7, opcaoIds: [] },
+          ],
+          valorBruto: 39,
+          pagamentos: [{ rotulo: 'Pix', forma: 'pix', valor: total, prepago: true }],
+          valorPagoCliente: total,
+        } as any,
+        { clientRef: randomUUID(), taxaEntrega: 6, statusPagamento: 'aguardando', naoAutoAceitar: true, repetidoConferido: true } as any,
+      );
+      await q(
+        `update pedido_externo set endereco_rua = 'Rua das Flores', endereco_numero = '120', endereco_bairro = 'Centro',
+                gateway_provider = $2, gateway_payment_id = $3 where id = $1`,
+        [ped.id, provedor, provedor ? 'pix-do-pedido-57' : null],
+      );
+      return ped.id as string;
+    }
+    const doPedido = async (id: string) =>
+      (await q(
+        `select status, status_pagamento, forma_pagamento, troco_para::float8 as troco, pagamentos, pago, comanda_id from pedido_externo where id = $1`,
+        [id],
+      ))[0];
+
+    it('dinheiro com troco: a conferência, o Pix cancelado no banco, a porta gravada e o pedido na loja; a página não gera outro Pix', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: true, comoMudarPagamento: expect.stringContaining('ainda NÃO FOI PAGO') });
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'dinheiro troco 100' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+      expect(ultimo().texto).toContain('💳 Pagamento: Pix → Dinheiro (troco para R$ 100,00)');
+      expect(ultimo().texto).toContain('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
+      expect(mockMercadoPago.cancelados).toEqual([]); // nada no banco antes do "Pode alterar"
+      mockMercadoPago.status = ['pending', 'cancelled'];
+      r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'Pix cancelado no banco: o pagamento agora é na entrega e o pedido foi para a loja' });
+      expect(mockMercadoPago.cancelados).toEqual(['pix-do-pedido-57']);
+      expect(ultimo().texto).toBe(
+        '✅ Pronto! Cancelei o Pix do pedido nº 57: o pagamento agora é Dinheiro (troco para R$ 100,00), na entrega, e o pedido já foi para a loja.',
+      );
+      const p = await doPedido(id);
+      expect(p).toMatchObject({
+        status_pagamento: 'na_entrega',
+        forma_pagamento: 'entrega',
+        troco: 100,
+        pago: false,
+        pagamentos: [{ rotulo: 'Dinheiro', forma: 'entrega', meio: 'dinheiro', valor: 45, prepago: false, troco: 100 }],
+      });
+      // o aceite automático (como o Pix pago): a venda existe
+      expect(p.status).not.toBe('novo');
+      expect(p.comanda_id).toBeTruthy();
+      // a página aberta de antes não gera outra cobrança
+      await expect(cardapio.pagarPedidoPublico(c.token, id)).rejects.toThrow('O pagamento deste pedido agora é na entrega.');
+    });
+
+    it('o Pix caiu antes do cancelamento: o pedido segue PAGO (nada é cancelado no banco nem cobrado na porta)', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      mockMercadoPago.status = ['approved'];
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, motivo: 'ja_pago' });
+      expect(ultimo().texto).toBe('O Pix do pedido nº 57 já caiu ✅ Não precisa pagar na entrega: o pedido já foi para a loja.');
+      expect(mockMercadoPago.cancelados).toEqual([]);
+      const p = await doPedido(id);
+      expect(p).toMatchObject({ pago: true, status_pagamento: 'aprovado', forma_pagamento: 'Pix' }); // como o checkout grava (conferido na nuvem)
+    });
+
+    it('o banco não confirma o cancelamento: nada muda (o Pix continua valendo) e a equipe é chamada', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      mockMercadoPago.status = ['pending', 'pending'];
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: false, motivo: 'sem_resposta' });
+      expect(ultimo().texto).toContain('nada mudou: o Pix continua valendo');
+      expect(await doPedido(id)).toMatchObject({ status: 'novo', status_pagamento: 'aguardando', forma_pagamento: 'Pix', pago: false });
+      expect(chamados).toEqual([expect.objectContaining({ tipo: 'mudanca', pedidoId: id })]);
+    });
+
+    it('sem Pix gerado: troca direto (nada a cancelar); o PagBank não deixa cancelar — a troca fica com a equipe', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l, null);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true });
+      expect(await doPedido(id)).toMatchObject({ status_pagamento: 'na_entrega', forma_pagamento: 'entrega' });
+      expect(mockMercadoPago.cancelados).toEqual([]);
+
+      const l2 = await loja();
+      await pedidoNoPix(l2, 'pagseguro');
+      const c2 = await l2.ctx();
+      expect(((await robo.ver(c2)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: false, motivoPagamento: 'pix_sem_cancelar' });
+      const r2: any = await robo.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r2).toMatchObject({ ok: false, motivo: 'pix_sem_cancelar', chamaEquipe: true });
+    });
+
+    it('com o Pix esperando, mudar item espera o Pix; a troca direta no serviço: cancelado e "não espera o Pix"', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      const r: any = await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'Água de teste', quantidade: 1 });
+      expect(r).toMatchObject({ ok: false, motivo: 'pix_esperando', chamaEquipe: false });
+      // o prazo dos 10 minutos cancelou no meio
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [id]);
+      expect(await cardapio.trocarPixPelaEntrega(l.t, id, { parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).toEqual({ situacao: 'cancelado' });
+      // o pedido aceito na entrega não espera Pix nenhum
+      const aceito = await pedidoAceito(l);
+      await expect(cardapio.trocarPixPelaEntrega(l.t, aceito.id, { parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).rejects.toMatchObject({
+        response: { code: 'PIX_NAO_AGUARDA' },
+      });
+    });
+  });
+
+  // "Cara de formulário" (C4/C5/C6/C14 com nota 8 na 10ª rodada): o dono aprovou em 03/12/2026 a frase curta da IA em cima da
+  // conferência da mudança — o bloco, os botões e a ordem ficam como estão.
+  describe('a frase da IA antes da conferência da mudança (abertura)', () => {
+    it('vai em cima do bloco, na mesma mensagem, e o jaMandou a leva; com valor, o bloco sai sozinho; o passo seguinte não a repete', async () => {
+      const l = await loja();
+      await pedidoAceito(l); // R$ 45 em dinheiro, troco para R$ 50
+      const c = await l.ctx();
+      const bloco = ['Mudança no pedido nº 57', '📝 Para o entregador: não buzinar, bebê dormindo', 'Total: R$ 45,00 (não muda)', '', 'Confere a mudança 👇'].join('\n');
+
+      // A observação para o entregador: a frase (espaços e quebras juntados) + uma linha em branco + o bloco de sempre.
+      let r: any = await roboComTrava.mexerNosItens(c, {
+        acao: 'pedido_observacao',
+        observacao: 'não buzinar, bebê dormindo',
+        abertura: '  Claro, Ana!\nCom o bebê dormindo, o entregador não buzina ',
+      });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Pode alterar', 'Deixar como estava'] } });
+      expect(ultimo().texto).toBe(`Claro, Ana! Com o bebê dormindo, o entregador não buzina\n\n${bloco}`);
+      // O eco: o que a IA repetir da frase sai da resposta dela (tirarOEcoDoPasso lê o jaMandou).
+      expect(r.jaMandou).toBe(ultimo().texto);
+
+      // A frase com valor não passa: o bloco vai sozinho, como antes.
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar, bebê dormindo', abertura: 'Claro! Continua R$ 45,00' });
+      expect(ultimo().texto).toBe(bloco);
+      expect(r.jaMandou).toBe(bloco);
+
+      // Pôr um item que passa do troco: a frase vai em cima da PERGUNTA do troco (a primeira mensagem da mudança)...
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata', abertura: 'Boa escolha, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'pergunta do troco da mudança enviada' });
+      expect(ultimo().texto.startsWith('Boa escolha, Ana!\n\nMudança no pedido nº 57\n➕ 1 Batata de teste — R$ 12,00')).toBe(true);
+      // ...e a conferência que vem depois do troco sai sem frase (troco_da_mudanca não leva abertura, mesmo que a IA mande).
+      r = await roboComTrava.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '100', abertura: 'Perfeito, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da mudança enviada' });
+      expect(ultimo().texto.startsWith('Mudança no pedido nº 57\n➕ 1 Batata de teste — R$ 12,00')).toBe(true);
+      expect(ultimo().texto).not.toContain('Perfeito');
+
+      // A forma de pagar na porta: a mesma frase em cima da conferência da forma.
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão', abertura: 'Sem problema, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+      expect(ultimo().texto.startsWith('Sem problema, Ana!\n\n')).toBe(true);
+      expect(ultimo().texto).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+      expect(r.jaMandou).toBe(ultimo().texto);
+    });
+  });
+
+  // ── A DEVOLUÇÃO PARCIAL DO PIX (mig 557 — `mockups/regem-estorno-parcial-pix.html`, decisões EP-1 a EP-11; o dono: "bem feito e
+  //    testado para só estornar o valor correto"). O banco (gateway) é falso e anota cada pedido de devolução; o resto é de verdade:
+  //    a alteração da equipe (`DeliveryService.alterar`), a venda, a fila `pedido_devolucao_pix` e a rotina. O que se prova: a conta
+  //    com cupom (R$ 28,80, nunca o preço cheio), a fila na MESMA gravação, a recusa de um centavo de diferença, a repetição sem
+  //    devolução em dobro, a equipe com a senha do gerente, o cashback na equipe e o cancelamento depois que pede só o resto.
+  describe('a devolução parcial do Pix (mig 557)', () => {
+    const banco = { situacao: 'feito' as 'feito' | 'processando' | 'erro', pago: 0, devolvido: 0 };
+    const pedidosAoBanco: { pagamento: string; valor: number; chave: string }[] = [];
+    const devolvedor = {
+      devolverParteDoPix: async (_t: string, _provedor: string, pagamento: string, valor: number, chave: string) => {
+        pedidosAoBanco.push({ pagamento, valor, chave });
+        if (banco.situacao === 'erro') throw new Error('o banco recusou (teste)');
+        if (banco.situacao === 'feito') banco.devolvido = Math.round((banco.devolvido + valor) * 100) / 100;
+        return { id: `rf-${pedidosAoBanco.length}`, situacao: banco.situacao, devolvido: banco.situacao === 'feito' ? valor : null };
+      },
+      devolvidoDoPagamento: async () => ({ total: banco.pago, devolvido: banco.devolvido }),
+      conferirEstorno: async () => ({ situacao: 'feito' as const }),
+    };
+    const devolucoes = new DevolucaoPixService(db, devolvedor as any, whats, oficial);
+    const roboDev = new RoboPedidoService(db, cardapio, whats, oficial, delivery, atendimento, undefined, undefined, devolucoes);
+    const estornosPedidos: { pagamento: string; jaDevolvido: number }[] = [];
+    const estornos = new EstornoPixService(db, {
+      reembolsarPagamentoTotal: async (_t: string, _p: string, pagamento: string, jaDevolvido: number) => {
+        estornosPedidos.push({ pagamento, jaDevolvido });
+        return { id: `est-${estornosPedidos.length}`, situacao: 'feito', valor: null };
+      },
+      conferirEstorno: async () => ({ situacao: 'feito' }),
+      estornoJaFeito: async () => false,
+      valorDevolvido: async () => null,
+    } as any);
+    const filaDe = (pedidoId: string) =>
+      q(
+        `select id, situacao, valor::float8 as valor, desconto::float8 as desconto, provedor, descricao, tentativas, cliente_avisado_em
+           from pedido_devolucao_pix where pedido_id = $1 order by criado_em`,
+        [pedidoId],
+      );
+    const ligar = (l: Loja) =>
+      q(`insert into robo_config (tenant_id, devolve_item_pix) values ($1, true) on conflict (tenant_id) do update set devolve_item_pix = true`, [l.t]);
+    const erroDe = async (p: Promise<unknown>) => {
+      const e: any = await p.then(() => null, (x) => x);
+      return e?.response?.code ?? e?.message ?? null;
+    };
+
+    beforeAll(async () => {
+      const tem = async (t: string) => (await q(`select to_regclass(current_schema() || '.' || $1) is not null as ok`, [t]))[0].ok;
+      if (!(await tem('pedido_estorno'))) await aplicar('372_pedido_estorno.sql');
+      await aplicar('524_estorno_protocolo_e_diferenca.sql');
+      await aplicar('557_pedido_devolucao_pix.sql');
+    });
+    beforeEach(() => {
+      pedidosAoBanco.length = 0;
+      estornosPedidos.length = 0;
+      banco.situacao = 'feito';
+      banco.devolvido = 0;
+    });
+    afterAll(async () => {
+      if (empresas.length) {
+        await pool.query('delete from pedido_devolucao_pix where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
+        await pool.query('delete from pedido_estorno where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
+      }
+    });
+
+    /** O pedido do protótipo, pago no Pix (Mercado Pago): 2 X-Bacon (R$ 32) + 1 Suco (R$ 7) = R$ 71 − cupom = o total. */
+    async function pedidoPagoNoPix(l: Loja, o: { cupom?: number; descontos?: any[] } = {}) {
+      const cupom = o.cupom ?? 7.1;
+      const p = await pedidoAceito(l, {
+        tipo: 'retirada',
+        troco: null,
+        itens: [
+          { produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 2, precoUnitario: 32, opcaoIds: [] },
+          { produtoId: l.suco, descricao: 'Suco de teste', quantidade: 1, precoUnitario: 7, opcaoIds: [] },
+        ],
+        pagamentos: [{ rotulo: 'Pix', forma: 'pix', valor: 71, prepago: true }],
+        descontos: o.descontos ?? (cupom ? [{ origem: 'cupom', valor: cupom, campanha: 'DEZ' }] : []),
+      });
+      const total = Math.round((71 - cupom) * 100) / 100;
+      const pagamento = `pix-${p.id.slice(0, 8)}`;
+      await q(
+        `update pedido_externo set pago = true, status_pagamento = 'aprovado', gateway_provider = 'mercadopago', gateway_payment_id = $2,
+                total = $3, valor_pago_cliente = $3, pagamentos = $4::jsonb where id = $1`,
+        [p.id, pagamento, total, JSON.stringify([{ rotulo: 'Pix', forma: 'pix', valor: total, prepago: true }])],
+      );
+      banco.pago = total;
+      const [xb] = await q(`select id from comanda_item where comanda_id = $1 and descricao like 'X-Bacon%'`, [p.comandaId]);
+      return { ...p, total, pagamento, xBacon: xb.id as string };
+    }
+    const valoresDe = async (id: string) =>
+      (await q(`select total::float8 as total, valor_pago_cliente::float8 as pago, pagamentos from pedido_externo where id = $1`, [id]))[0];
+
+    it('o atendente tira 1 dos 2 X-Bacon do pedido com cupom: confere R$ 28,80, tira, a fila nasce na gravação e o banco devolve só R$ 28,80, uma vez', async () => {
+      const l = await loja();
+      await ligar(l);
+      const p = await pedidoPagoNoPix(l);
+      const c = await l.ctx();
+
+      // O atendente vê como mudar o pedido pago: tirar pela devolução.
+      const v: any = await roboDev.ver(c);
+      expect(v.pedidoFeito.podeMudar).toBe(true);
+
+      let r: any = await roboDev.mexerNosItens(c, { acao: 'pedido_tirar', produto: 'x-bacon', quantidade: 1 });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Tirar e devolver', 'Deixar como estava'] } });
+      // 7,10 de cupom em R$ 71: a parte dos R$ 32 que saem é R$ 3,20 → voltam R$ 28,80; o total cai de 63,90 para 35,10.
+      expect(ultimo().texto).toContain('💠 Volta para você no Pix: R$ 28,80');
+      expect(ultimo().texto).toContain('parte do cupom: − R$ 3,20');
+      expect(ultimo().texto).toContain('Total do pedido: R$ 63,90 → R$ 35,10');
+      expect(await alteracoes(p.id)).toHaveLength(0);
+      expect(pedidosAoBanco).toHaveLength(0);
+
+      r = await roboDev.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r.ok).toBe(true);
+      const [a] = await alteracoes(p.id);
+      expect(a).toMatchObject({ situacao: 'aplicada' });
+      expect(a.depois.devolucaoPix).toEqual(expect.objectContaining({ valor: 28.8, desconto: 3.2, descricao: '1x X-Bacon de teste' }));
+      // A fila, o pedido ao banco (só o valor do item com o desconto, com a chave da alteração) e o "devolvi" só depois.
+      expect(await filaDe(p.id)).toEqual([expect.objectContaining({ id: a.id, situacao: 'feito', valor: 28.8, desconto: 3.2, provedor: 'mercadopago' })]);
+      expect(pedidosAoBanco).toEqual([{ pagamento: p.pagamento, valor: 28.8, chave: `refund-${p.pagamento}-dev-${a.id}` }]);
+      const falado = [JSON.stringify(r), ...enviados.filter((e) => e.para === l.celular).map((e) => e.texto)].join('\n');
+      expect(falado).toContain('devolvi R$ 28,80');
+      // O pedido: R$ 35,10, a parcela do Pix junto; a venda com 1 X-Bacon e o Suco.
+      expect(await valoresDe(p.id)).toMatchObject({ total: 35.1, pago: 35.1, pagamentos: [expect.objectContaining({ valor: 35.1, prepago: true })] });
+      expect((await daVenda(p.comandaId)).map((i: any) => `${i.quantidade} ${i.descricao}`).sort()).toEqual(['1 Suco de teste', '1 X-Bacon de teste']);
+
+      // A rotina não pede de novo (feito) e o aviso ao cliente não repete.
+      const avisos = enviados.length;
+      await devolucoes.volta(l.t);
+      expect(pedidosAoBanco).toHaveLength(1);
+      expect(enviados.length).toBe(avisos);
+      // O painel lê a situação da devolução.
+      const h: any = await delivery.alteracoesDoPedido(l.t, p.id);
+      expect(h.devolucoes[a.id]).toMatchObject({ situacao: 'feito' });
+    });
+
+    it('a gravação refaz a conta com o pedido travado: um centavo a mais → 409 e nada muda; a certa grava uma vez, mesmo repetida', async () => {
+      const l = await loja();
+      await ligar(l);
+      const p = await pedidoPagoNoPix(l);
+      const user = { tenantId: l.t, colaboradorId: l.gestor };
+      // A linha inteira (2 X-Bacon = R$ 64): fica R$ 7; o cupom de R$ 7,10 rateado dá R$ 6,40 aos que saem → voltam R$ 57,60.
+      expect(await erroDe(delivery.alterar(user, p.id, { remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.61 }))).toBe('VALOR_DA_DEVOLUCAO');
+      expect(await erroDe(delivery.alterar(user, p.id, { remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 64 }))).toBe('VALOR_DA_DEVOLUCAO');
+      expect(await alteracoes(p.id)).toHaveLength(0);
+      expect(await filaDe(p.id)).toHaveLength(0);
+      expect((await daVenda(p.comandaId)).length).toBe(2);
+      // Pôr item junto com a devolução: a gravação recusa (só tirar vale) e desfaz tudo.
+      expect(await erroDe(delivery.alterar(user, p.id, { remover: [p.xBacon], adicionar: [{ produtoId: l.agua }], origem: 'equipe' }, { devolverNoPix: 57.6 }))).toBe('DEVOLUCAO_PIX');
+
+      const idAlteracao = randomUUID();
+      const r1: any = await delivery.alterar(user, p.id, { idAlteracao, remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      const r2: any = await delivery.alterar(user, p.id, { idAlteracao, remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      expect(r1.repetida).toBeFalsy();
+      expect(r2.repetida).toBe(true);
+      expect(await filaDe(p.id)).toEqual([expect.objectContaining({ id: idAlteracao, situacao: 'pendente', valor: 57.6, desconto: 6.4 })]);
+      expect(await valoresDe(p.id)).toMatchObject({ total: 6.3 });
+      // A rotina pede uma vez; a próxima volta não pede de novo.
+      await devolucoes.volta(l.t);
+      await devolucoes.volta(l.t);
+      expect(pedidosAoBanco).toEqual([{ pagamento: p.pagamento, valor: 57.6, chave: `refund-${p.pagamento}-dev-${idAlteracao}` }]);
+      // Tirar o último item: é cancelar (o Pix volta inteiro), não devolução.
+      const [suco] = await q(`select id from comanda_item where comanda_id = $1`, [p.comandaId]);
+      expect(await erroDe(delivery.alterar(user, p.id, { remover: [suco.id], origem: 'equipe' }, { devolverNoPix: 6.3 }))).toBe('DEVOLUCAO_PIX');
+    });
+
+    it('a equipe tira e devolve com a senha do gerente (EP-9); a prévia é a mesma conta; desligado ou com cashback, não vale', async () => {
+      const l = await loja();
+      await q(`update colaborador set senha_hash = $1 where id = $2`, [await bcrypt.hash('4321', 4), l.gestor]);
+      const p = await pedidoPagoNoPix(l);
+      const quem = { tenantId: l.t, colaboradorId: l.gestor, categoria: 'gerente' };
+      // Desligado (EP-10, o padrão): a tela salva como sempre (a equipe devolve pelo app do banco).
+      expect(await delivery.previaDaDevolucaoPelaEquipe(l.t, p.id, [p.xBacon])).toEqual({ aplica: false });
+      await ligar(l);
+      const previa: any = await delivery.previaDaDevolucaoPelaEquipe(l.t, p.id, [p.xBacon]);
+      expect(previa).toEqual({ aplica: true, ok: true, valor: 57.6, desconto: 6.4, provedor: 'mercadopago', totalDepois: 6.3 });
+      // Senha errada: nada muda.
+      await expect(delivery.alterarComDevolucaoPelaEquipe(quem, p.id, { remover: [p.xBacon], devolverNoPix: 57.6, senha: 'errada' })).rejects.toThrow(
+        'Senha de gestor inválida.',
+      );
+      expect(await alteracoes(p.id)).toHaveLength(0);
+      const r: any = await delivery.alterarComDevolucaoPelaEquipe(quem, p.id, { remover: [p.xBacon], devolverNoPix: previa.valor, senha: '4321' });
+      expect(r.alteracao?.situacao ?? 'aplicada').toBe('aplicada');
+      expect(await filaDe(p.id)).toEqual([expect.objectContaining({ situacao: 'pendente', valor: 57.6 })]);
+
+      // Com cashback no pedido: a prévia manda à equipe e a gravação recusa (o Pix pagou menos que os itens).
+      const l2 = await loja();
+      await ligar(l2);
+      const p2 = await pedidoPagoNoPix(l2, { cupom: 0, descontos: [{ origem: 'cashback', valor: 5 }] });
+      expect(await delivery.previaDaDevolucaoPelaEquipe(l2.t, p2.id, [p2.xBacon])).toMatchObject({ aplica: true, ok: false, motivo: 'devolucao_beneficio' });
+      expect(await erroDe(delivery.alterar({ tenantId: l2.t, colaboradorId: l2.gestor }, p2.id, { remover: [p2.xBacon], origem: 'equipe' }, { devolverNoPix: 64 }))).toBe(
+        'DEVOLUCAO_PIX',
+      );
+      expect(await filaDe(p2.id)).toHaveLength(0);
+    });
+
+    it('o banco recusa 3 vezes: caso urgente com o valor e o cliente sabe que a equipe devolve; nunca "devolvi"', async () => {
+      const l = await loja();
+      await ligar(l);
+      const p = await pedidoPagoNoPix(l);
+      const user = { tenantId: l.t, colaboradorId: l.gestor };
+      await delivery.alterar(user, p.id, { remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      banco.situacao = 'erro';
+      for (let i = 0; i < 3; i++) {
+        await devolucoes.volta(l.t);
+        // A espera entre as tentativas: o teste a encurta.
+        await q(`update pedido_devolucao_pix set atualizado_em = now() - interval '10 minutes' where pedido_id = $1 and situacao = 'pendente'`, [p.id]);
+      }
+      expect(pedidosAoBanco.map((x) => x.valor)).toEqual([57.6, 57.6, 57.6]);
+      const [d] = await filaDe(p.id);
+      expect(d).toMatchObject({ situacao: 'falhou', tentativas: 3 });
+      const casos = await q(`select tipo, prioridade, mensagem from atendimento_chamado where tenant_id = $1 and pedido_id = $2`, [l.t, p.id]);
+      expect(casos).toHaveLength(1);
+      expect(casos[0].mensagem).toContain('R$ 57,60');
+      const doCliente = enviados.filter((e) => e.para.endsWith(l.celular.slice(2))).map((e) => e.texto).join('\n');
+      expect(doCliente).toContain('não saiu pelo sistema');
+      expect(doCliente).not.toMatch(/devolvi/);
+    });
+
+    it('cancelar depois (EP-7): o estorno total espera a devolução aberta e depois pede só o resto', async () => {
+      const l = await loja();
+      await ligar(l);
+      const p = await pedidoPagoNoPix(l);
+      await delivery.alterar({ tenantId: l.t, colaboradorId: l.gestor }, p.id, { remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      // O pedido cancelado com o estorno total na fila (o que o cancelamento grava), com a devolução parcial ainda pendente.
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [p.id]);
+      await q(`insert into pedido_estorno (tenant_id, pedido_id, provedor, valor) values ($1, $2, 'mercadopago', 6.3)`, [l.t, p.id]);
+      await estornos.volta(l.t);
+      expect(estornosPedidos).toHaveLength(0);
+      // A parcial sai; o estorno total pede, dizendo quanto já voltou (a Rede pede só o resto; os outros leem no banco).
+      await devolucoes.volta(l.t);
+      expect((await filaDe(p.id))[0].situacao).toBe('feito');
+      await estornos.volta(l.t);
+      expect(estornosPedidos).toEqual([{ pagamento: p.pagamento, jaDevolvido: 57.6 }]);
+    });
+
+    it('o servidor da loja aplicou (sem a fila, que é só da nuvem): a alteração sobe e a nuvem enfileira uma vez; com o estorno do cancelamento, não', async () => {
+      const l = await loja();
+      await ligar(l);
+      const p = await pedidoPagoNoPix(l);
+      const user = { tenantId: l.t, colaboradorId: l.gestor };
+      // A gravação é a mesma nos dois lados; no servidor da loja (`ehServidorLocal`) ela só não insere na fila — o que se
+      // reproduz tirando a linha: fica a alteração aplicada com `devolverNoPix` e `devolucaoPix`, como sobe pelo sync.
+      const idAlteracao = randomUUID();
+      await delivery.alterar(user, p.id, { idAlteracao, remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      await q(`delete from pedido_devolucao_pix where id = $1`, [idAlteracao]);
+      const r1: any = await devolucoes.volta(l.t);
+      const r2: any = await devolucoes.volta(l.t);
+      expect([r1.enfileirados, r2.enfileirados]).toEqual([1, 0]);
+      expect(await filaDe(p.id)).toEqual([
+        expect.objectContaining({ id: idAlteracao, situacao: 'feito', valor: 57.6, desconto: 6.4, provedor: 'mercadopago', descricao: '2x X-Bacon de teste' }),
+      ]);
+      expect(pedidosAoBanco).toEqual([{ pagamento: p.pagamento, valor: 57.6, chave: `refund-${p.pagamento}-dev-${idAlteracao}` }]);
+
+      // O pedido cancelado com o estorno total na fila: o estorno pede tudo o que falta — a devolução não entra.
+      const p2 = await pedidoPagoNoPix(l);
+      const id2 = randomUUID();
+      await delivery.alterar(user, p2.id, { idAlteracao: id2, remover: [p2.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+      await q(`delete from pedido_devolucao_pix where id = $1`, [id2]);
+      await q(`insert into pedido_estorno (tenant_id, pedido_id, provedor, valor) values ($1, $2, 'mercadopago', 6.3)`, [l.t, p2.id]);
+      expect(((await devolucoes.volta(l.t)) as any).enfileirados).toBe(0);
+      expect(await filaDe(p2.id)).toHaveLength(0);
     });
   });
 });

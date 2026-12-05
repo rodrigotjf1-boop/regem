@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
@@ -60,6 +60,17 @@ export type EntradaDoAviso = {
   soNovo?: boolean;
 };
 
+/** De quanto em quanto tempo a gravação do aviso que foi às telas SEM ficar guardado se repete (KDS-R1-47). */
+export const REGRAVAR_A_CADA_MS = 15_000;
+/**
+ * Quantos avisos sem gravar ficam na memória esperando a gravação. É só a proteção da memória (o banco fora por horas): ao
+ * passar, o mais antigo sai com o motivo no log — a janela de 12 h (`HORAS_DO_PENDENTE`) é o que vale no dia a dia.
+ */
+export const MAX_NAO_GUARDADOS = 1000;
+
+/** A linha do aviso como `guardarEMostrar` a monta (o que se grava, e se grava de novo). */
+type LinhaDoAviso = typeof alertaKds.$inferInsert & { id: string; tenantId: string };
+
 /** Servidor da loja: onde fica o "já mostrei" dos avisos da nuvem (KDS-R2-10) — a `sync_state` local, que não sincroniza. */
 const CHAVE_MOSTRADOS = 'kds_avisos_da_nuvem_mostrados';
 /** Quanto o "já mostrei" é lembrado: bem mais que a janela de 3 min em que o aviso que desce ainda vai às telas. */
@@ -73,7 +84,8 @@ const LEMBRA_MOSTRADO_MS = 10 * 60_000;
  *  • O histórico de 90 dias (`historico`) é o do LADO da tela: os dois lados rodam o motor dos alertas cadastrados, e cada
  *    um guarda o seu — sem nada em dobro. No servidor da loja entram também os avisos que a nuvem marcou para a loja.
  *  • No servidor da loja, o aviso da nuvem marcado para a loja (o Farol) é mostrado quando a linha desce pelo sync.
- * Guardar nunca impede o aviso de aparecer: sem o banco, ele vai às telas do mesmo jeito (com o motivo no log).
+ * Guardar nunca impede o aviso de aparecer: sem o banco, ele vai às telas do mesmo jeito (com o motivo no log), e a gravação
+ * se repete — de tempo em tempo e no "Ciente", que só responde "feito" com a confirmação gravada (KDS-R1-47).
  */
 @Injectable()
 export class AlertaKdsService {
@@ -88,6 +100,15 @@ export class AlertaKdsService {
   /** O "já mostrei" mudou e ainda não ficou no banco (a gravação falhou): a volta seguinte grava de novo (KDS-R2-10, rodada 3). */
   private gravacaoPendente = false;
   private conferindo = false;
+  /**
+   * Os avisos que foram às telas SEM ficar guardados (a gravação falhou — auditoria do KDS, rodada 1 de 03/12/2026,
+   * KDS-R1-47): a gravação se repete de tempo em tempo (`regravarNaoGuardados`) e no "Ciente" (`ciente`) — antes o Ciente
+   * respondia 404, uma tela dizia "Ciente" e as outras seguiam com o aviso, sem confirmação gravada. Só na memória deste
+   * processo porque o que falhou foi justamente o banco; o reinício a perde, e aí o Ciente diz 404 (a tela avisa que não foi
+   * registrado).
+   */
+  private naoGuardados = new Map<string, { linha: LinhaDoAviso; criadoEm: Date }>();
+  private regravando = false;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -153,13 +174,67 @@ export class AlertaKdsService {
       else situacao = 'repetido';
     } catch (e: any) {
       situacao = 'sem_gravar';
-      this.logger.warn(`aviso do KDS "${linha.titulo}" vai às telas SEM ficar guardado (histórico e "Ciente" dele não valem): ${e?.message ?? e}`);
+      this.logger.warn(
+        `aviso do KDS "${linha.titulo}" vai às telas SEM ficar guardado — a gravação se repete a cada ${REGRAVAR_A_CADA_MS / 1000} s e no "Ciente": ${e?.message ?? e}`,
+      );
     }
     const aviso = avisoDaLinha({ ...linha, criadoEm });
     if (situacao === 'repetido' && o.soNovo) return { aviso, situacao };
     if (situacao === 'sem_gravar' && o.soGravado) return { aviso, situacao };
+    // KDS-R1-47: o aviso vai às telas mesmo sem o banco, e a gravação dele fica para depois (o "Ciente" só vale gravado).
+    if (situacao === 'sem_gravar') this.guardarDepois(linha, criadoEm);
     this.mostrar(linha.tenantId, linha.unidadeId, aviso);
     return { aviso, situacao };
+  }
+
+  /** O aviso que foi às telas sem ficar guardado espera a gravação na memória (KDS-R1-47). */
+  private guardarDepois(linha: LinhaDoAviso, criadoEm: Date) {
+    this.naoGuardados.set(linha.id, { linha, criadoEm });
+    while (this.naoGuardados.size > MAX_NAO_GUARDADOS) {
+      const [maisAntigo] = this.naoGuardados.keys();
+      this.naoGuardados.delete(maisAntigo);
+      this.logger.warn(`aviso do KDS ${maisAntigo} saiu da espera da gravação (mais de ${MAX_NAO_GUARDADOS} sem gravar): o "Ciente" dele não vai valer`);
+    }
+  }
+
+  /** Grava a linha de um aviso que foi às telas sem ficar guardado, com a hora em que ele foi (a janela e a ordem não mudam). */
+  private async gravarAvisoNaoGuardado(linha: LinhaDoAviso, criadoEm: Date) {
+    await this.db
+      .insert(alertaKds)
+      .values({ ...linha, criadoEm })
+      .onConflictDoNothing(); // a gravação de antes entrou, mas a resposta se perdeu: já está lá
+  }
+
+  /**
+   * A gravação dos avisos que foram às telas sem ficar guardados, de novo (KDS-R1-47): o aviso guardado volta à tela
+   * recarregada (pendentes), entra no histórico e o "Ciente" dele grava e vale nas outras telas. Só deixa a espera quando o
+   * banco CONFIRMOU (V142); o banco ainda fora → para a volta (os outros falhariam igual) e tenta na seguinte. Depois das 12 h
+   * da janela dos pendentes, sai da espera.
+   * ONDE RODA: nos dois lados de propósito — a espera é a memória DESTE processo: cada lado (a nuvem ou o servidor da loja)
+   * regrava só os avisos que ELE mandou às telas dele sem conseguir gravar.
+   */
+  @Interval(REGRAVAR_A_CADA_MS)
+  async regravarNaoGuardados() {
+    if (this.regravando || !this.naoGuardados.size) return;
+    this.regravando = true;
+    try {
+      const agora = Date.now();
+      for (const [id, x] of this.naoGuardados) {
+        if (agora - x.criadoEm.getTime() > HORAS_DO_PENDENTE * 3600_000) {
+          this.naoGuardados.delete(id);
+          continue;
+        }
+        try {
+          await this.gravarAvisoNaoGuardado(x.linha, x.criadoEm);
+          this.naoGuardados.delete(id);
+        } catch (e: any) {
+          this.logger.warn(`${this.naoGuardados.size} aviso(s) do KDS ainda sem ficar guardado(s) — tenta de novo: ${e?.message ?? e}`);
+          return;
+        }
+      }
+    } finally {
+      this.regravando = false;
+    }
   }
 
   /** Manda às telas da loja (ou da empresa, sem loja) pelo gateway. */
@@ -191,7 +266,21 @@ export class AlertaKdsService {
     const j: any = await this.db.execute(sql`
       select ciente_em, ciente_por_nome from alerta_kds where id = ${id}::uuid and tenant_id = ${tenantId}::uuid ${daLoja}`);
     const ja = (j.rows ?? j)[0];
-    if (!ja) throw new NotFoundException('Aviso não encontrado.');
+    if (!ja) {
+      // KDS-R1-47: o aviso foi às telas mas a gravação dele falhou — o Ciente grava o aviso AGORA e então registra a
+      // confirmação pelo mesmo caminho (que avisa as outras telas). Antes respondia 404: uma tela dizia "Ciente", as outras
+      // seguiam com o aviso e nada ficava gravado. O banco ainda fora → 503: nada foi registrado e a tela mantém o aviso.
+      const pendente = this.naoGuardados.get(String(id));
+      if (!pendente || pendente.linha.tenantId !== tenantId) throw new NotFoundException('Aviso não encontrado.');
+      try {
+        await this.gravarAvisoNaoGuardado(pendente.linha, pendente.criadoEm);
+      } catch (e: any) {
+        this.logger.warn(`"Ciente" no aviso do KDS ${id} não registrado: o aviso ainda não ficou guardado — ${e?.message ?? e}`);
+        throw new ServiceUnavailableException('O aviso ainda não ficou guardado no servidor.');
+      }
+      this.naoGuardados.delete(String(id));
+      return this.ciente(tenantId, id, ator, kdsId, unidadeId); // a linha existe agora: grava a confirmação e avisa as telas
+    }
     return { ok: true, id, cienteEm: new Date(ja.ciente_em).toISOString(), por: ja.ciente_por_nome ?? null, jaEstava: true };
   }
 

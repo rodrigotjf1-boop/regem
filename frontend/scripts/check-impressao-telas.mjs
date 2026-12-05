@@ -245,6 +245,61 @@ try {
     assert.match(tela, /e\.status === 409 && e\.code === 'IMPRESSORA_NAO_SERVE'/);
   });
 
+  // ===== Rodada 6 (01/12/2026) =====
+  // IMP-R6-07: a impressora da etapa do KDS (o ticket = a via de produção) era escolhida entre TODAS as da loja — a etiquetadora
+  // ZPL/EPL recebia a ficha em ESC/POS. A tela oferece só as que servem (o servidor recusa as outras com a mesma regra).
+  caso('IMP-R6-07: o "Impressora de destino" do KDS só oferece as que imprimem a via de produção', () => {
+    const tela = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
+    assert.match(tela, /import \{ impressoraServeAoDocumento \} from '@\/lib\/documento-da-impressora';/);
+    assert.match(tela, /const impressoras = ativos\.filter\(\(e\) => e\.tipo === 'impressora' && daUnidade\(e\) && impressoraServeAoDocumento\('producao', e\.linguagemEtiqueta\)\);/);
+    const { impressoraServeAoDocumento: serve } = docImp;
+    assert.deepEqual(['escpos', 'zpl', 'epl', null].map((l) => serve('producao', l)), [true, false, false, true]);
+  });
+
+  // IMP-R6-08: duas abas editando perfis personalizados diferentes — a tela relia a lista e mandava a lista INTEIRA (a 2ª aba
+  // devolvia o perfil da 1ª como era; a lista lida antes de uma exclusão recriava o excluído). Agora vai a OPERAÇÃO deste perfil.
+  caso('IMP-R6-08: o perfil personalizado é gravado pela operação dele (salvar/excluir pelo id), nunca a lista inteira', () => {
+    const tela = readFileSync(join(src, 'components', 'impressao', 'perfis-cupom.tsx'), 'utf8');
+    const gravar = tela.slice(tela.indexOf('async function gravarPerfil('), tela.indexOf('export function PerfisCupom('));
+    assert.match(gravar, /cupomPerfilPersonalizado: excluir \? \{ acao: 'excluir', id: p\.id \} : \{ acao: 'salvar', novo: !!p\._novo, perfil: customParaSalvar\(p\) \}/);
+    assert.doesNotMatch(gravar, /_custom:/);
+    assert.doesNotMatch(gravar, /api\.cupomPerfis\(\)/);
+  });
+
+  // IMP-R6-09: "Duplicar" perdia o aumento do cupom inteiro — a cópia de "Produção – balcão" (2 passos) reabria com aumento zero.
+  const { copiaDoPerfil } = await carregar(join(src, 'lib', 'copia-do-perfil.ts'), 'copia-do-perfil.mjs');
+  caso('IMP-R6-09: a cópia leva o aumento (0, 1 e 2) e é NOVA; a tela usa a cópia da lib e salva o aumento', () => {
+    for (const aumento of [0, 1, 2]) {
+      const copia = copiaDoPerfil({ nome: 'Produção – balcão', descricao: 'x', grupo: 'producao', aumento, campos: [{ key: 'itens', fixo: true }] }, 'custom_c');
+      assert.equal(copia.aumento, aumento);
+      assert.equal(copia._novo, true);
+      assert.equal(copia.campos[0].fixo, false);
+    }
+    assert.equal('aumento' in copiaDoPerfil({ nome: 'A', campos: [] }, 'custom_c'), false); // sem aumento na origem: nada inventado
+    const tela = readFileSync(join(src, 'components', 'impressao', 'perfis-cupom.tsx'), 'utf8');
+    assert.match(tela, /const copia = copiaDoPerfil\(p, novoId\(\)\);/);
+    assert.match(tela, /\.\.\.\(Number\.isFinite\(Number\(p\.aumento\)\) \? \{ aumento: aumentoDe\(p\) \} : \{\}\),/);
+  });
+  let perfisDoServidor = null;
+  try {
+    perfisDoServidor = await carregar(join(aqui, '..', '..', 'backend', 'src', 'modules', 'delivery', 'cupom-perfis.ts'), 'cupom-perfis.mjs');
+  } catch {
+    // Imagem só do frontend (Docker): o arquivo do servidor não está aqui; o CI (repositório inteiro) confere.
+  }
+  if (perfisDoServidor) {
+    caso('IMP-R6-09: a cópia de "Produção – balcão" reabre no servidor com a MESMA escala de impressão da origem (0, 1 e 2 passos)', () => {
+      const { perfilEfetivo, perfilCustom, subirNivelDaFonte } = perfisDoServidor;
+      const escalas = (p) => p.campos.map((c) => subirNivelDaFonte(!!c.mini, c.escala ?? 1, Number(p.aumento) || 0));
+      for (const aumento of [0, 1, 2]) {
+        const origem = perfilEfetivo('producao_balcao', { aumento });
+        const copia = copiaDoPerfil(origem, 'custom_copia');
+        // como a tela salva (`customParaSalvar`) e o servidor reabre (`perfilCustom`)
+        const reaberta = perfilCustom({ id: copia.id, nome: copia.nome, descricao: copia.descricao, grupo: copia.grupo, campos: copia.campos, aumento: copia.aumento });
+        assert.deepEqual(escalas(reaberta), escalas(origem), `aumento ${aumento}`);
+      }
+    });
+  }
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

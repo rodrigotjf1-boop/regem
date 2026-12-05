@@ -1,8 +1,11 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { and, desc, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
+import { noPeriodoDeDias } from '../../common/fuso-sql';
+import { periodoDaConsulta } from '../../common/periodo';
+import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
 import {
   cashbackMovimento,
   cashbackPlano,
@@ -12,6 +15,7 @@ import {
   produto,
 } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
+import { exigirBooleano } from '../../common/exigir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
@@ -49,7 +53,13 @@ export class CashbackService {
    * `tenantId`: só para os testes (a rotina roda para todas as empresas).
    */
   async expirarVencidos(tenantId?: string): Promise<number> {
-    const r: any = await this.db.execute(sql`
+    const r: any = await this.db.execute(CashbackService.lancarVencidos(tenantId ? sql`and s.tenant_id = ${tenantId}::uuid` : sql``));
+    return (r.rows ?? r).length;
+  }
+
+  /** O "venceu" de cada saldo com a data passada (`filtro` recorta) — a MESMA gravação da rotina e do crédito (abaixo). */
+  private static lancarVencidos(filtro: SQL): SQL {
+    return sql`
       insert into cashback_movimento (id, tenant_id, telefone, cliente_id, tipo, delta, origem)
       select md5('cashback-expiracao' || s.tenant_id::text || s.telefone || s.tipo || u.id::text)::uuid,
              s.tenant_id, s.telefone, s.cliente_id, s.tipo, -s.saldo, 'expiracao'
@@ -58,10 +68,23 @@ export class CashbackService {
                              where m.tenant_id = s.tenant_id and m.telefone = s.telefone and m.tipo = s.tipo and m.delta > 0
                              order by m.criado_em desc, m.id desc limit 1) u
        where s.expira_em < now() and s.saldo > 0
-         ${tenantId ? sql`and s.tenant_id = ${tenantId}::uuid` : sql``}
+         ${filtro}
       on conflict (id) do nothing
-      returning id`);
-    return (r.rows ?? r).length;
+      returning id`;
+  }
+
+  /**
+   * ANTES DE UM CRÉDITO, na transação dele (PROMO-R1-07): trava o saldo do telefone (a mesma trava do consumo) e, se a data
+   * dele já passou, lança o "venceu" — o mesmo da rotina, com o mesmo id. Antes o crédito entrava em cima do saldo vencido e,
+   * como o crédito RENOVA a data (mig 355), os R$ 20 que tinham vencido voltavam a valer: R$ 30 disponíveis se o crédito
+   * chegava antes da rotina, R$ 10 se depois. A renovação continua para o saldo AINDA válido (decisão 2B: cada crédito renova).
+   */
+  private async expirarAntesDoCredito(q: any, tenantId: string, tel: string, tipo: string): Promise<void> {
+    await q.execute(sql`
+      select id from cashback_saldo where tenant_id = ${tenantId} and telefone = ${tel} and tipo = ${tipo} for update`);
+    await q.execute(
+      CashbackService.lancarVencidos(sql`and s.tenant_id = ${tenantId}::uuid and s.telefone = ${tel} and s.tipo = ${tipo}`),
+    );
   }
 
   /** O id do "venceu" deste ciclo: a chave do último lançamento positivo (a mesma conta da rotina, em SQL). */
@@ -84,12 +107,20 @@ export class CashbackService {
 
   // Pontos por gasto: aplica a faixa que dá MAIS pontos (pacotes completos).
   static pontosPorGasto(regras: any[], total: number): number {
+    return CashbackService.pontosPorGastoCentavos(regras, paraCentavos(total));
+  }
+
+  /**
+   * A mesma conta, com o gasto em CENTAVOS: a faixa também vira centavos e a divisão é de inteiros (PROMO-R1-08, V157). Em
+   * float, R$ 23,70 ÷ R$ 7,90 = 2,9999999999999996 e o `Math.floor` dava 2 pontos — 23,70 são três faixas completas.
+   */
+  private static pontosPorGastoCentavos(regras: any[], totalCent: number): number {
     let best = 0;
     for (const r of regras ?? []) {
-      const reais = Number(r.reais) || 0;
+      const faixaCent = paraCentavos(Number(r.reais) || 0);
       const pontos = Number(r.pontos) || 0;
-      if (reais <= 0) continue;
-      const p = Math.floor(total / reais) * pontos;
+      if (faixaCent <= 0) continue;
+      const p = Math.floor(Math.max(0, totalCent) / faixaCent) * pontos;
       if (p > best) best = p;
     }
     return best;
@@ -121,7 +152,7 @@ export class CashbackService {
     const tipo = dto.tipo === 'pontos' ? 'pontos' : 'valor';
     const vals = {
       tipo,
-      ativo: dto.ativo != null ? !!dto.ativo : true,
+      ativo: dto.ativo != null ? exigirBooleano(dto.ativo, 'ativo') : true, // V15: "false" em texto não liga o plano
       percentual: tipo === 'valor' ? String(Number(dto.percentual) || 0) : null,
       base: dto.base === 'sem_frete' ? 'sem_frete' : 'total',
       regras: tipo === 'pontos' && Array.isArray(dto.regras)
@@ -138,37 +169,72 @@ export class CashbackService {
       throw new BadRequestException(
         tipo === 'valor' ? 'Informe o percentual do cashback.' : 'Informe as regras de pontos ou os pontos por produto.',
       );
-    let planoId = dto.id;
-    if (planoId) {
-      const [row] = await this.db
-        .update(cashbackPlano)
-        .set(vals)
-        .where(and(eq(cashbackPlano.id, planoId), eq(cashbackPlano.tenantId, tenantId)))
-        .returning();
-      if (!row) throw new NotFoundException('Plano não encontrado.');
-    } else {
-      const [row] = await this.db
-        .insert(cashbackPlano)
-        .values({ tenantId, unidadeId, status: 'ativo', ...vals })
-        .returning();
-      planoId = row.id;
-    }
-    // Valores em pontos por produto (tipo pontos).
-    if (tipo === 'pontos') {
-      await this.db.delete(cashbackProdutoValor).where(eq(cashbackProdutoValor.planoId, planoId));
-      const produtos = (dto.produtos ?? []).filter((p: any) => p.produtoId && Number(p.pontos) > 0);
-      if (produtos.length) {
-        await this.db.insert(cashbackProdutoValor).values(
-          produtos.map((p: any) => ({
-            tenantId,
-            planoId,
-            produtoId: p.produtoId,
-            pontos: Number(p.pontos),
-          })),
-        );
+    // UM plano valendo por tipo (PROMO-R1-10; decisão do dono, 04/12/2026): ligar um segundo plano do mesmo tipo é recusado com
+    // o motivo — a tela avisa antes (`cashback-panel.tsx`). "Valendo" = ativo e na situação 'ativo', a mesma régua do crédito.
+    // A trava da empresa serializa dois salvamentos juntos; o que já estiver duplicado (sync, cadastro antigo) não quebra nada:
+    // o crédito e a previsão escolhem um só pelo `planosQueValem`.
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from empresa where id = ${tenantId} for update`);
+      let planoId = dto.id;
+      let status = 'ativo';
+      if (planoId) {
+        const [atual] = await tx
+          .select({ status: cashbackPlano.status })
+          .from(cashbackPlano)
+          .where(and(eq(cashbackPlano.id, planoId), eq(cashbackPlano.tenantId, tenantId)));
+        if (!atual) throw new NotFoundException('Plano não encontrado.');
+        status = atual.status;
       }
-    }
-    return { ok: true, id: planoId };
+      if (vals.ativo && status === 'ativo') {
+        const [outro] = await tx
+          .select({ id: cashbackPlano.id })
+          .from(cashbackPlano)
+          .where(
+            and(
+              eq(cashbackPlano.tenantId, tenantId),
+              eq(cashbackPlano.tipo, tipo),
+              eq(cashbackPlano.ativo, true),
+              eq(cashbackPlano.status, 'ativo'),
+              ...(planoId ? [ne(cashbackPlano.id, planoId)] : []),
+            ),
+          )
+          .limit(1);
+        if (outro) throw new ConflictException(CashbackService.mensagemDoSegundoPlano(tipo));
+      }
+      if (planoId) {
+        await tx
+          .update(cashbackPlano)
+          .set(vals)
+          .where(and(eq(cashbackPlano.id, planoId), eq(cashbackPlano.tenantId, tenantId)));
+      } else {
+        const [row] = await tx
+          .insert(cashbackPlano)
+          .values({ tenantId, unidadeId, status: 'ativo', ...vals })
+          .returning();
+        planoId = row.id;
+      }
+      // Valores em pontos por produto (tipo pontos).
+      if (tipo === 'pontos') {
+        await tx.delete(cashbackProdutoValor).where(eq(cashbackProdutoValor.planoId, planoId));
+        const produtos = (dto.produtos ?? []).filter((p: any) => p.produtoId && Number(p.pontos) > 0);
+        if (produtos.length) {
+          await tx.insert(cashbackProdutoValor).values(
+            produtos.map((p: any) => ({
+              tenantId,
+              planoId,
+              produtoId: p.produtoId,
+              pontos: Number(p.pontos),
+            })),
+          );
+        }
+      }
+      return { ok: true, id: planoId };
+    });
+  }
+
+  /** O motivo da recusa do segundo plano valendo do mesmo tipo (a tela mostra o mesmo texto antes de salvar). */
+  static mensagemDoSegundoPlano(tipo: string): string {
+    return `Já existe um plano de cashback ${tipo === 'pontos' ? 'em pontos' : 'em valor (R$)'} ativo. Vale um plano de cada tipo por vez: desative ou finalize o outro antes de ativar este.`;
   }
 
   async removerPlano(tenantId: string, id: string) {
@@ -194,9 +260,13 @@ export class CashbackService {
   // Relatório de resgates (uso de saldo/pontos/vale) por período + cliente.
   async relatorioResgates(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
     const tel = soDigitos(telefone);
-    const cond = [eq(cashbackMovimento.tenantId, tenantId), eq(cashbackMovimento.origem, 'resgate')];
-    if (inicio) cond.push(gte(cashbackMovimento.criadoEm, new Date(inicio)));
-    if (fim) cond.push(lte(cashbackMovimento.criadoEm, new Date(fim + 'T23:59:59')));
+    // O período é de DIAS da operação (PROMO-R1-12, V46): da meia-noite de Brasília do início à do dia seguinte ao fim.
+    const periodo = periodoDaConsulta(inicio, fim);
+    const cond = [
+      eq(cashbackMovimento.tenantId, tenantId),
+      eq(cashbackMovimento.origem, 'resgate'),
+      noPeriodoDeDias(cashbackMovimento.criadoEm, periodo.inicio, periodo.fim),
+    ];
     if (tel) cond.push(sql`${cashbackMovimento.telefone} like ${'%' + tel + '%'}`);
     const movs = await this.db
       .select()
@@ -216,26 +286,65 @@ export class CashbackService {
 
   // ===== Motor: crédito na confirmação, estorno no cancelamento =====
 
+  /**
+   * A BASE do cashback de um pedido, em centavos — a mesma na previsão, no crédito e no recálculo do pedido alterado: o total
+   * SEM a gorjeta (PROMO-R1-09: a gorjeta é repasse ao funcionário, não venda — `common/faturamento.ts`) e, no plano "sem a
+   * taxa de entrega", também sem o frete. Antes a gorjeta entrava: R$ 100 de produtos, R$ 10 de frete e R$ 20 de gorjeta
+   * davam R$ 13 (e R$ 12 sem frete) num plano de 10%, em vez de R$ 11 (e R$ 10).
+   */
+  static baseDoCashbackCentavos(plano: any, total: unknown, taxaEntrega?: unknown, gorjeta?: unknown): number {
+    const semGorjeta = Math.max(0, paraCentavos(Number(total) || 0) - Math.max(0, paraCentavos(Number(gorjeta) || 0)));
+    if (plano.base !== 'sem_frete') return semGorjeta;
+    return Math.max(0, semGorjeta - Math.max(0, paraCentavos(Number(taxaEntrega) || 0)));
+  }
+
   /** Quanto um plano credita por um pedido (valor em reais ou pontos) — a MESMA conta do crédito e da previsão. */
-  static creditoDoPlano(plano: any, total: unknown, taxaEntrega?: unknown): number {
-    const bruto = Number(total) || 0;
-    const baseValor = plano.base === 'sem_frete' ? Math.max(0, bruto - (Number(taxaEntrega) || 0)) : bruto;
-    if (plano.tipo === 'valor') return Number(((baseValor * (Number(plano.percentual) || 0)) / 100).toFixed(2));
-    return CashbackService.pontosPorGasto(plano.regras as any[], baseValor);
+  static creditoDoPlano(plano: any, total: unknown, taxaEntrega?: unknown, gorjeta?: unknown): number {
+    const baseCent = CashbackService.baseDoCashbackCentavos(plano, total, taxaEntrega, gorjeta);
+    if (plano.tipo === 'valor') return paraReais(percentualCentavos(baseCent, Number(plano.percentual) || 0));
+    return CashbackService.pontosPorGastoCentavos(plano.regras as any[], baseCent);
+  }
+
+  /**
+   * Os planos que VALEM num pedido: UM por tipo (PROMO-R1-10; decisão do dono de 04/12/2026, a recomendada) — no "em valor",
+   * o de MAIOR percentual; no "em pontos", o que dá mais pontos a este pedido; empate, o mais antigo (e depois o id). A
+   * previsão, o crédito e o recálculo do pedido alterado escolhem por aqui. Antes a previsão SOMAVA os planos (5% + 10% =
+   * R$ 15 num pedido de R$ 100) e o crédito lançava o primeiro que o banco devolvesse (R$ 5): o cliente via um número e
+   * recebia outro. A idempotência continua por tipo e pedido (um crédito de cada tipo por pedido).
+   */
+  static planosQueValem(planos: any[], total: unknown, taxaEntrega?: unknown, gorjeta?: unknown): any[] {
+    const antes = (a: any, b: any) => {
+      const ta = new Date(a.criadoEm ?? 0).getTime() || 0;
+      const tb = new Date(b.criadoEm ?? 0).getTime() || 0;
+      return ta !== tb ? ta < tb : String(a.id) < String(b.id);
+    };
+    const melhor = new Map<string, { plano: any; peso: number }>();
+    for (const plano of planos ?? []) {
+      const tipo = plano.tipo === 'pontos' ? 'pontos' : 'valor';
+      const peso =
+        tipo === 'valor' ? Number(plano.percentual) || 0 : CashbackService.creditoDoPlano(plano, total, taxaEntrega, gorjeta);
+      const atual = melhor.get(tipo);
+      if (!atual || peso > atual.peso || (peso === atual.peso && antes(plano, atual.plano))) melhor.set(tipo, { plano, peso });
+    }
+    return [...melhor.values()].map((x) => x.plano);
+  }
+
+  /** Os planos valendo da empresa (ativos e na situação 'ativo') — a lista que o `planosQueValem` escolhe. */
+  private planosAtivos(tenantId: string, q: any = this.db): Promise<any[]> {
+    return q
+      .select()
+      .from(cashbackPlano)
+      .where(and(eq(cashbackPlano.tenantId, tenantId), eq(cashbackPlano.ativo, true), eq(cashbackPlano.status, 'ativo')));
   }
 
   /**
    * O que o pedido VAI creditar na confirmação (sem gravar nada): o resumo do robô diz "você ganha R$ X de cashback"
-   * (Bloco 1b do plano de 31/10/2026) pela mesma conta do `creditarPedido`.
+   * (Bloco 1b do plano de 31/10/2026) pela mesma conta do `creditarPedido` — a mesma base e o mesmo plano de cada tipo.
    */
-  async previsaoDoCredito(tenantId: string, total: number, taxaEntrega = 0): Promise<{ valor: number; pontos: number }> {
-    const planos = await this.db
-      .select()
-      .from(cashbackPlano)
-      .where(and(eq(cashbackPlano.tenantId, tenantId), eq(cashbackPlano.ativo, true), eq(cashbackPlano.status, 'ativo')));
+  async previsaoDoCredito(tenantId: string, total: number, taxaEntrega = 0, gorjeta = 0): Promise<{ valor: number; pontos: number }> {
     const r = { valor: 0, pontos: 0 };
-    for (const plano of planos) {
-      const delta = CashbackService.creditoDoPlano(plano, total, taxaEntrega);
+    for (const plano of CashbackService.planosQueValem(await this.planosAtivos(tenantId), total, taxaEntrega, gorjeta)) {
+      const delta = CashbackService.creditoDoPlano(plano, total, taxaEntrega, gorjeta);
       if (delta > 0) r[plano.tipo === 'valor' ? 'valor' : 'pontos'] += delta;
     }
     return { valor: Number(r.valor.toFixed(2)), pontos: r.pontos };
@@ -249,44 +358,40 @@ export class CashbackService {
       pedidoId: string;
       total: number;
       taxaEntrega?: number;
+      /** A gorjeta do pedido (fora da base — PROMO-R1-09): `gorjetaDoDetalhe(pedido.taxasExtrasDetalhe)`. */
+      gorjeta?: number;
       desconto?: number;
     },
   ) {
     const tel = soDigitos(dados.telefone);
     if (!tel) return;
-    const planos = await this.db
-      .select()
-      .from(cashbackPlano)
-      .where(
-        and(
-          eq(cashbackPlano.tenantId, tenantId),
-          eq(cashbackPlano.ativo, true),
-          eq(cashbackPlano.status, 'ativo'),
-        ),
-      );
+    const planos = CashbackService.planosQueValem(await this.planosAtivos(tenantId), dados.total, dados.taxaEntrega, dados.gorjeta);
     for (const plano of planos) {
-      // Idempotência: não credita 2x o mesmo pedido no mesmo tipo.
-      const [ja] = await this.db
-        .select({ id: cashbackMovimento.id })
-        .from(cashbackMovimento)
-        .where(
-          and(
-            eq(cashbackMovimento.tenantId, tenantId),
-            eq(cashbackMovimento.pedidoId, dados.pedidoId),
-            eq(cashbackMovimento.tipo, plano.tipo),
-            eq(cashbackMovimento.origem, 'credito'),
-          ),
-        );
-      if (ja) continue;
-      const delta = CashbackService.creditoDoPlano(plano, dados.total, dados.taxaEntrega);
+      const delta = CashbackService.creditoDoPlano(plano, dados.total, dados.taxaEntrega, dados.gorjeta);
       if (delta <= 0) continue;
-      const expiraEm = plano.prazoResgateDias
-        ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000)
-        : null;
-      await this.ajustarSaldo(tenantId, tel, dados.clienteId, plano.tipo, delta, 'credito', {
-        planoId: plano.id,
-        pedidoId: dados.pedidoId,
-        expiraEm,
+      // Um crédito por tipo, numa transação: a trava do saldo, o "venceu" do saldo que já passou da data (PROMO-R1-07) e o
+      // crédito entram juntos — nenhum consumo vê o saldo vencido somado ao crédito novo.
+      await this.db.transaction(async (tx: any) => {
+        await this.expirarAntesDoCredito(tx, tenantId, tel, plano.tipo);
+        // Idempotência: não credita 2x o mesmo pedido no mesmo tipo (conferida já com a trava do saldo).
+        const [ja] = await tx
+          .select({ id: cashbackMovimento.id })
+          .from(cashbackMovimento)
+          .where(
+            and(
+              eq(cashbackMovimento.tenantId, tenantId),
+              eq(cashbackMovimento.pedidoId, dados.pedidoId),
+              eq(cashbackMovimento.tipo, plano.tipo),
+              eq(cashbackMovimento.origem, 'credito'),
+            ),
+          );
+        if (ja) return;
+        const expiraEm = plano.prazoResgateDias ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000) : null;
+        await this.ajustarSaldo(tenantId, tel, dados.clienteId, plano.tipo, delta, 'credito', {
+          planoId: plano.id,
+          pedidoId: dados.pedidoId,
+          expiraEm,
+        }, tx);
       });
     }
   }
@@ -404,7 +509,16 @@ export class CashbackService {
   async ajustarPedidoAlterado(
     q: any,
     tenantId: string,
-    d: { pedidoId: string; alteracaoId: string; total: number; taxaEntrega: number; telefone?: string | null; clienteId?: string | null },
+    d: {
+      pedidoId: string;
+      alteracaoId: string;
+      total: number;
+      taxaEntrega: number;
+      /** A gorjeta do pedido (fora da base, como no crédito — PROMO-R1-09). */
+      gorjeta?: number;
+      telefone?: string | null;
+      clienteId?: string | null;
+    },
   ): Promise<{ antes: number; depois: number }> {
     const movs: any[] = await q
       .select()
@@ -416,18 +530,15 @@ export class CashbackService {
     const antes = Number((atual.get('valor') ?? 0).toFixed(2));
     const tel = movs.find((m) => m.origem === 'credito')?.telefone ?? soDigitos(d.telefone ?? undefined);
     if (!tel) return { antes, depois: antes };
-    const planos: any[] = await q
-      .select()
-      .from(cashbackPlano)
-      .where(and(eq(cashbackPlano.tenantId, tenantId), eq(cashbackPlano.ativo, true), eq(cashbackPlano.status, 'ativo')));
-    const feito = new Set<string>();
+    // Um plano por tipo, o MESMO critério do crédito e da previsão (`planosQueValem`), sobre a mesma base (sem gorjeta).
+    const planos = CashbackService.planosQueValem(await this.planosAtivos(tenantId, q), d.total, d.taxaEntrega, d.gorjeta);
     let depois = antes;
     for (const plano of planos) {
-      if (feito.has(plano.tipo)) continue; // um crédito por tipo, como `creditarPedido`
-      feito.add(plano.tipo);
-      const alvo = CashbackService.creditoDoPlano(plano, d.total, d.taxaEntrega);
+      const alvo = CashbackService.creditoDoPlano(plano, d.total, d.taxaEntrega, d.gorjeta);
       const delta = plano.tipo === 'valor' ? Number((alvo - (atual.get('valor') ?? 0)).toFixed(2)) : Math.round(alvo - (atual.get(plano.tipo) ?? 0));
       if (delta === 0) continue;
+      // O crédito a mais também não ressuscita o saldo vencido (PROMO-R1-07): o "venceu" primeiro, sob a trava, na transação.
+      if (delta > 0) await this.expirarAntesDoCredito(q, tenantId, tel, plano.tipo);
       const expiraEm = delta > 0 && plano.prazoResgateDias ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000) : null;
       const entrou = await this.ajustarSaldo(tenantId, tel, d.clienteId ?? undefined, plano.tipo, delta, delta > 0 ? 'credito' : 'estorno', {
         planoId: plano.id,

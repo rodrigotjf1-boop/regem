@@ -7,9 +7,50 @@ import { agendamentoIfood } from '../../delivery/adapters';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { lerDisputa } from './ifood-disputa';
 import { aplicarDesfechoAntesDoPedido, DesfechoDoCanal, desfechoDoCanal } from '../cancel-pendente';
+import { aceiteDoCanal, aplicarAceiteAntesDoPedido, textoDoAceiteGuardado } from './ifood-aceite-antes';
 import { deveAnotar } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * Quantas EMPRESAS o poller atende ao mesmo tempo (DES-R1-14, auditoria de Desempenho R1). Antes era uma integração por vez:
+ * a consulta lenta de uma loja segurava o início de todas as outras. Limitado porque as cotas do aplicativo no iFood são
+ * compartilhadas entre as lojas.
+ */
+export const EMPRESAS_EM_PARALELO = 3;
+
+/**
+ * Faz `fazer` para cada item com até `limite` EMPRESAS em andamento e NUNCA duas da mesma empresa juntas: os itens de uma
+ * empresa vão em sequência, na ordem da lista; as empresas entram na ordem em que aparecem. Só termina quando TODOS
+ * terminaram (a proteção contra voltas sobrepostas depende disso). Um item que lança não para os outros: o primeiro erro é
+ * relançado no fim.
+ */
+export async function porEmpresaComLimite<T extends { tenantId: string }>(itens: T[], limite: number, fazer: (item: T) => Promise<void>): Promise<void> {
+  const daEmpresa = new Map<string, T[]>();
+  for (const it of itens) {
+    const lista = daEmpresa.get(it.tenantId);
+    if (lista) lista.push(it);
+    else daEmpresa.set(it.tenantId, [it]);
+  }
+  const fila = [...daEmpresa.values()];
+  let proxima = 0;
+  const erros: unknown[] = [];
+  const trabalhador = async () => {
+    while (proxima < fila.length) {
+      const empresa = fila[proxima++];
+      for (const it of empresa) {
+        try {
+          await fazer(it);
+        } catch (e) {
+          erros.push(e);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, Math.floor(limite) || 1), fila.length) }, trabalhador));
+  if (erros.length) throw erros[0];
+}
+
 // Poller da nuvem: a cada 30s consulta os eventos de cada loja iFood ativa,
 // ingere os pedidos novos (código PLC) e reconhece TODOS os eventos (senão o
 // iFood repete). Não roda no EDGE. Idempotente por externalId no delivery.ingest.
@@ -35,10 +76,15 @@ export class IfoodPoller {
     this.rodando = true;
     try {
       const integs = await this.ifood.integracoesAtivas();
-      for (const ig of integs) {
+      // Até 3 empresas ao mesmo tempo; dentro da empresa, uma integração por vez e na ordem de sempre (DES-R1-14). Cada
+      // integração segue com a sua espera do 429, a sua sequência de falhas e a confirmação só depois de gravar (V20).
+      await porEmpresaComLimite(integs, EMPRESAS_EM_PARALELO, async (ig) => {
         const espera = this.esperaAte.get(ig.id);
         if (espera != null && espera > agora) {
-          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo).
+          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo). Mas a idade da
+          // sequência de falhas é conferida (INT-R4-09): a espera de 300 s pedida aos 4 min de falhas calava o erro dos 5 min
+          // até a consulta do 9º minuto. Sem chamar o iFood antes da hora e sem contar tentativa.
+          this.falhas.semConsultar(ig.id, `poller iFood loja ${ig.tenantId}`, agora);
         } else {
           this.esperaAte.delete(ig.id);
           try {
@@ -57,7 +103,7 @@ export class IfoodPoller {
         } catch (e: any) {
           this.logger.warn(`loja ${ig.tenantId} reconciliarCancels: ${e?.message ?? e}`);
         }
-      }
+      });
     } finally {
       this.rodando = false;
     }
@@ -90,39 +136,57 @@ export class IfoodPoller {
     if (!eventos.length) return;
     const lidos = Date.now();
     const processados: any[] = [];
+    // O aceite do iFood no pedido, pelo MESMO serviço em todo caminho (o CFM e o aceite guardado que o PLC aplica — INT-R1-44).
+    const materializar = (orderId: string) => this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', orderId);
     for (const ev of eventos) {
       const code = String(ev.code ?? ev.fullCode ?? '').toUpperCase();
       try {
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
           // O confirm no iFood sai do fluxo do Regem (delivery.aceitar → statusBack).
-          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? Entra SEM o aceite automático e
-          // recebe o desfecho logo depois de gravado, pelo caminho de sempre (o concluído com a venda — INT-R1-02).
+          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? A guarda é conferida DEPOIS de gravar
+          // e ANTES do aceite automático (`antesDoAceite`, INT-R4-01): antes ela era lida ANTES do detalhe, e o CAN que outra
+          // instância guardou e confirmou enquanto este detalhe demorava não era visto — o aceite abria a venda e mandava à
+          // cozinha um pedido já cancelado. O desfecho vai pelo caminho de sempre (o concluído com a venda — INT-R1-02).
           const orderId = String(ev.orderId);
           const pendencias = this.ifood.desfechosAntesDoPedido(ig);
-          const jaEncerrado = await pendencias.tem(orderId);
+          const aplicar = (id: string, desfecho: DesfechoDoCanal) => this.aplicarDesfecho(ig, id, desfecho);
           const raw = await this.ifood.pedido(ig, ev.orderId);
           if (!raw) {
             this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível — sem ACK, volta no próximo polling`);
             continue;
           }
+          let encerrado = false;
           await this.delivery.ingest(ig.tenantId, ig.unidadeId, 'ifood', raw, {
             taxaEntrega: Number(raw?.total?.deliveryFee ?? raw?.deliveryFee) || 0,
             // Pedido agendado: guarda a janela p/ não despachar antes da hora.
             agendamento: agendamentoIfood(raw) ?? undefined,
-            ...(jaEncerrado ? { naoAutoAceitar: true } : {}),
+            antesDoAceite: async () => (encerrado = await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId)),
           });
-          // A guarda conferida DEPOIS de gravar (o CAN/CON pode ter sido guardado no meio). Não aplicou → lança: sem ACK, volta.
-          if (await aplicarDesfechoAntesDoPedido(pendencias, (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho), orderId))
-            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha encerrado — gravado e encerrado no Regem`);
+          // O pedido que JÁ existia (a repetição do PLC) não passa pelo `antesDoAceite`: a guarda é conferida aqui. Não aplicou →
+          // lança: sem ACK, volta.
+          const encerradoAgora = encerrado || (await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId));
+          if (encerradoAgora) this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha encerrado — gravado e encerrado no Regem`);
+          // O iFood já o tinha ACEITADO (o CFM chegou antes, com o detalhe ainda indisponível — INT-R1-44)? DEPOIS do desfecho
+          // (o pedido cancelado não é aceito — o serviço só aceita o 'novo'; a guarda só sai): o aceite guardado vai pelo
+          // MESMO serviço do CFM. A venda que não nasceu lança: a guarda fica, sem ACK, o PLC volta.
+          // O registro diz o que o serviço FEZ (INT-R1-69): o aceite aqui, ou o aceite que fica com o servidor da loja — antes
+          // dizia "gravado e aceito no Regem" também com o pedido seguindo "novo" na loja com servidor ligado.
+          const aceiteGuardado = textoDoAceiteGuardado(await aplicarAceiteAntesDoPedido(this.ifood.aceitesAntesDoPedido(ig), materializar, orderId));
+          if (aceiteGuardado && !encerradoAgora) this.logger.warn(`pedido ${orderId.slice(0, 8)}: ${aceiteGuardado}`);
         } else if (code === 'CFM' || code === 'CONFIRMED') {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
           // Regem) → materializa localmente, senão o pedido não vira produção/KDS. Com o
           // servidor da loja ligado, quem aceita é ele (o pedido segue 'novo' até lá).
           // A venda não nasceu (falha passageira): SEM confirmação de leitura — o evento volta e o aceite é repetido; o pedido
           // fica "novo" em destaque no painel (INT-R1-02).
-          const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
-          if (m === 'falhou') continue;
+          // O pedido ainda FORA do Regem (o detalhe do PLC falhou nesta volta — INT-R1-44): antes o CFM era reconhecido sem
+          // efeito e o PLC de depois entrava "novo", com o canal já aceito. Agora o aceite fica GUARDADO antes da confirmação de
+          // leitura (não gravou → lança: sem ACK, volta) e o PLC o aplica quando o pedido chegar.
+          const r = await aceiteDoCanal(() => this.ifood.aceitesAntesDoPedido(ig), materializar, String(ev.orderId), ev.id != null ? String(ev.id) : null);
+          if (r === 'falhou') continue;
+          if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: aceito pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
+          else if (r === 'adiado') this.logger.log(`pedido ${String(ev.orderId).slice(0, 8)}: aceito pelo iFood — o aceite no Regem fica com o servidor da loja`);
         } else if (code === 'RTP' || code === 'READY_TO_PICKUP' || code === 'DSP' || code === 'DISPATCHED' || code === 'CON' || code === 'CONCLUDED') {
           // iFood marcou pronto p/ retirada (RTP), despachou (DSP) ou concluiu (CON) → garante
           // a produção e move o pedido. Pedido ainda 'novo' numa loja com servidor local ligado:

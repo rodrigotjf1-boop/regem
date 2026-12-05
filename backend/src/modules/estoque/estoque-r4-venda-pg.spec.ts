@@ -108,7 +108,7 @@ descrever('estoque, rodada 4, frente A: venda, baixa e cancelamento (Postgres re
     (cashback as any).estornarPedido = async () => undefined;
     const s = new (DeliveryService as any)(
       db, comFalha, producao, cashback, beneficio, eventos, flash,
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     s.logger = log;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi', 'reconciliarDinheiro'])

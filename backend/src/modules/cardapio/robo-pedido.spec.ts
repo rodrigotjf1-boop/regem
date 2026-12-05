@@ -12,7 +12,9 @@ import {
   escolhasQueFaltam,
   faltaDaLinha,
   formasDoRobo,
+  formasDePagarPorTipo,
   formasSoPeloLink,
+  itemQueCompletaOMinimo,
   montarEscolhas,
   nomeDoCliente,
   opcoesDePagamento,
@@ -31,7 +33,7 @@ import {
   ditoNaFerramenta,
   primeiroDito,
 } from './robo-pedido';
-import { comoFalarDoUltimo, estavel, formasDaChave, respostaNegativa } from './robo-pedido.service';
+import { comoFalarDoUltimo, estavel, formasDaChave, pareceHorarioDoPedido, respostaNegativa } from './robo-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -351,6 +353,16 @@ describe('o pagamento', () => {
     expect(acharForma(m, 'entrega', 'Vale-refeição')).toEqual({ ok: true, forma: 'vr', porCartao: false, meio: 'cartao' });
     expect(acharForma(m, 'entrega', 'Dinheiro')).toMatchObject({ forma: 'entrega', meio: 'dinheiro' });
   });
+  it('B2 da 3ª rodada (02/12): as formas de pagar de cada tipo para o atendente, como saem no fechamento, com o detalhe', () => {
+    // O consultar_loja trazia só os códigos ("entrega", "vr") e o atendente dizia "não consigo confirmar o cartão na retirada".
+    const m: any = { loja: { pagamentos: ['entrega', 'vr'] } };
+    expect(formasDePagarPorTipo(m)).toEqual({
+      entrega: ['Dinheiro — pago na entrega', 'Cartão na entrega — débito ou crédito na maquininha', 'Vale-refeição — na maquininha'],
+      retirada: ['Dinheiro — pago na retirada', 'Cartão na retirada — débito ou crédito na maquininha', 'Vale-refeição — na maquininha'],
+    });
+    // O cartão online fica de fora (só pelo link) e sem forma nenhuma a lista vem vazia.
+    expect(formasDePagarPorTipo({ loja: { pagamentos: [] } })).toEqual({ entrega: [], retirada: [] });
+  });
   it('formas com nome da loja: pelo nome; "cartão" entre débito e crédito pergunta qual', () => {
     const m: any = { loja: { pagamentos: ['Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Pix'] } };
     expect(acharForma(m, 'entrega', 'pix')).toEqual({ ok: true, forma: 'Pix', porCartao: false, meio: null });
@@ -477,6 +489,21 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
   it('completo: nada falta', () => {
     expect(conducaoDoPedido(base)).toEqual([]);
   });
+
+  // A 25ª rodada da avaliação (05/12/2026). B11 (ERR-1458): o atendente chamou a cliente pelo nome do WhatsApp e na vez do nome
+  // perguntou "preciso do seu nome para o pedido" — a pergunta daqui não trazia a confirmação da instrução. F3: "só o X-Bacon mesmo" e
+  // o Trio oferecido na vez seguinte.
+  it('25ª rodada: o nome já usado vira "O pedido sai no nome de…?"; o "só isso" já dito fecha sem a oferta', () => {
+    const nome = conducaoDoPedido({ ...base, nome: null }).find((f) => f.campo === 'nome')!;
+    expect(nome.pergunta).toContain('O pedido sai no nome de');
+    expect(nome.pergunta).toContain('Sim | Outro nome');
+    expect(nome.pergunta).toContain('Sem nome conhecido, pergunte');
+    const maisAlgo = conducaoDoPedido({ ...base, itensFechados: false, trocaPorTrio: { linha: 1, opcao: 'Trocar pelo Trio X-Bacon — +R$ 9,00' } })[0];
+    expect(maisAlgo.campo).toBe('mais_algo');
+    expect(maisAlgo.pergunta).toContain('ofereça trocar o lanche pelo trio, uma vez só');
+    expect(maisAlgo.pergunta).toContain('Se ele já disse que quer só isso');
+    expect(maisAlgo.pergunta).toContain('acao = fechar');
+  });
   it('a ordem do dono: escolha obrigatória → extras do item → mais alguma coisa → entrega → referência → mínimo → nome → pagamento → troco', () => {
     const tudo = campos({
       linhas: [linha({ faltaEscolher: [{ grupo: 'Escolha o refri', opcoes: ['Coca-Cola', 'Guaraná'] }], extrasPendentes: true }), linha({ linha: 2, extrasPendentes: true })],
@@ -510,6 +537,31 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(m.pergunta).toContain('uma bebida');
     expect(m.comoResponder).toContain('acao = fechar');
   });
+  it('B10 da 15ª rodada (.f72): com o mínimo da entrega em aberto, o "mais alguma coisa?" oferece o item que COMPLETA, não a sugestão que não cobre', () => {
+    const minimo = {
+      itensFechados: false,
+      subtotal: 6,
+      sugestao: { papel: 'porcao' as const, opcoes: ['Batata — R$ 9,90'] },
+      completaOMinimo: 'X-Salada — R$ 22,90 (o pedido fica R$ 28,90)',
+      completaOMinimoOpcao: 'X-Salada — R$ 22,90',
+    };
+    // O tipo ainda não dito, com a entrega aberta (o caso do B10: "quero só uma coca lata pra entregar").
+    const [m] = conducaoDoPedido({ ...base, ...minimo, tipo: null, entrega: null });
+    expect(m).toMatchObject({ campo: 'mais_algo', opcoes: ['X-Salada — R$ 22,90', 'Não, só isso'] });
+    expect(m.pergunta).toContain('faltam R$ 14,00 do pedido mínimo');
+    expect(m.pergunta).toContain('X-Salada — R$ 22,90 (o pedido fica R$ 28,90)');
+    expect(m.pergunta).toContain('a retirada não tem mínimo');
+    expect(m.opcoes).not.toContain('Batata — R$ 9,90');
+    // Já com a entrega: o mesmo.
+    expect(conducaoDoPedido({ ...base, ...minimo })[0].opcoes).toEqual(['X-Salada — R$ 22,90', 'Não, só isso']);
+    // Na retirada (sem mínimo), ou com o mínimo coberto, ou sem item que complete: a sugestão de sempre.
+    expect(conducaoDoPedido({ ...base, ...minimo, tipo: 'retirada', entrega: { tipo: 'retirada' } as any })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    expect(conducaoDoPedido({ ...base, ...minimo, subtotal: 25 })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    expect(conducaoDoPedido({ ...base, ...minimo, completaOMinimo: null, completaOMinimoOpcao: null })[0].opcoes).toEqual(['Batata — R$ 9,90', 'Não, só isso']);
+    // A troca pelo trio continua na frente.
+    const comTrio = conducaoDoPedido({ ...base, ...minimo, trocaPorTrio: { linha: 1, opcao: 'Trocar pelo TRIO 08 — +R$ 11,00' } })[0];
+    expect(comTrio.opcoes).toEqual(['Trocar pelo TRIO 08 — +R$ 11,00', 'X-Salada — R$ 22,90', 'Não, só isso']);
+  });
   it('a entrega numa pergunta: o ÚLTIMO endereço, outro ou retirada (decisão do dono); sem endereço salvo, entrega ou retirada', () => {
     const sem = { tipo: null, entrega: null } as const;
     const [e] = conducaoDoPedido({ ...base, ...sem, ultimoEndereco: { n: 2, texto: 'Av. N. Sra. da Penha, 400 · Penha' }, enderecosSalvos: 3 });
@@ -531,6 +583,38 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(conducaoDoPedido({ ...base, entrega: { ...(base.entrega as any), referencia: null } })[0].pergunta).toMatch(/complemento \(apto, bloco, casa, fundos\)/);
     expect(campos({ tipo: 'retirada', entrega: { tipo: 'retirada' }, subtotal: 5 })).toEqual([]);
     expect(conducaoDoPedido({ ...base, subtotal: 15 })[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00).');
+    // B10 da 14ª rodada (.f70): o item que completa o valor vai junto, achado pelo Regem.
+    // B10 da 23ª rodada (.f80): uma vez só — a quem já recusou, a retirada (quando a loja tem) ou deixar para depois.
+    expect(conducaoDoPedido({ ...base, subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta).toBe(
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor, uma vez só: Batata P — R$ 9,00 (o pedido fica R$ 24,00). ' +
+        'Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça a retirada na loja, que não tem mínimo, ou deixar para depois.',
+    );
+    const soEntrega = conducaoDoPedido({ ...base, tiposAbertos: ['entrega'], subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta;
+    expect(soEntrega).toContain('não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça deixar para depois.');
+    expect(soEntrega).not.toContain('retirada');
+  });
+  it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
+    const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });
+    const cardapio = [
+      p('Coca lata', 6, 'bebida'),
+      p('Água', 4, 'bebida'),
+      p('Batata P', 9, 'porcao'),
+      p('Batata G', 16, 'porcao'),
+      p('Brownie', 12, 'sobremesa'),
+      p('X-Burguer', 22, null),
+    ];
+    // Faltam R$ 8,50: a Batata P (R$ 9,00) é a porção mais barata que cobre — a Coca (R$ 6,00) não cobre.
+    expect(itemQueCompletaOMinimo(cardapio, 850)).toEqual({ nome: 'Batata P', preco: 9 });
+    // Esgotada, vai o próximo que cobre (o Brownie de R$ 12,00, antes da Batata G de R$ 16,00).
+    expect(itemQueCompletaOMinimo(cardapio.map((x) => (x.nome === 'Batata P' ? { ...x, esgotado: true } : x)), 850)).toEqual({ nome: 'Brownie', preco: 12 });
+    // Nenhuma porção ou sobremesa cobre: o mais barato de qualquer tipo que cobre.
+    expect(itemQueCompletaOMinimo(cardapio, 2000)).toEqual({ nome: 'X-Burguer', preco: 22 });
+    // Empate no preço: o destaque primeiro.
+    expect(itemQueCompletaOMinimo([p('Onion', 10, 'porcao'), p('Mandioca', 10, 'porcao', { destaque: true })], 500)).toEqual({ nome: 'Mandioca', preco: 10 });
+    // Nada cobre, nada falta ou preço em texto: nada / o número.
+    expect(itemQueCompletaOMinimo(cardapio, 5000)).toBeNull();
+    expect(itemQueCompletaOMinimo(cardapio, 0)).toBeNull();
+    expect(itemQueCompletaOMinimo([p('Batata P', '9.00' as any, 'porcao')], 850)).toEqual({ nome: 'Batata P', preco: 9 });
   });
   it('D4c (G4): a loja fechada que aceita agendamento pergunta o horário com os livres — também na loja de um tipo só', () => {
     const horarios = ['Hoje 19:00', 'Hoje 19:15', 'Amanhã 12:00'];
@@ -560,6 +644,35 @@ describe('F5: a resposta negativa à pergunta dos extras ("Não, obrigado") — 
     for (const t of ['Não, obrigado', 'nao obrigada', 'nada', 'Nenhum', 'sem adicional', 'só isso', 'Tá ótimo!', 'não precisa'])
       expect(respostaNegativa(t)).toBe(true);
     for (const t of ['sem cebola', 'não colocar picles', 'bem passado', 'Bacon', '']) expect(respostaNegativa(t)).toBe(false);
+  });
+});
+
+describe('B11 da 11ª rodada (ERR-1269): o horário do pedido escrito como observação', () => {
+  it('o que começa por "agend…" ou é "para <dia> <hora>" é horário; observação de verdade não', () => {
+    for (const t of [
+      'agendar: sexta 10:00',
+      'Agendado para sexta às 10h',
+      'agendamento sexta 10:45',
+      'para sexta 10:00',
+      'Para amanhã às 19h',
+      'para sexta-feira, 10h30',
+      'para hoje 20:00',
+      'Para amanhã às 19 horas',
+      'para sábado 20hs',
+    ])
+      expect([t, pareceHorarioDoPedido(t)]).toEqual([t, true]);
+    for (const t of [
+      'sem cebola',
+      'bem passado',
+      'para viagem',
+      'para hoje sem maionese',
+      'para hoje 2 hambúrgueres bem passados',
+      'cortar ao meio para as 2 crianças',
+      'ponto da carne: mal passado',
+      '',
+      null,
+    ])
+      expect([t, pareceHorarioDoPedido(t)]).toEqual([t, false]);
   });
 });
 

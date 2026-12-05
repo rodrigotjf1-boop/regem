@@ -40,8 +40,12 @@ function oggDeSegundos(s: number): Buffer {
 }
 const usar = (name: string, input: any = {}) => r([{ type: 'tool_use', id: `id-${name}`, name, input }], 'tool_use');
 
-function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string } = {}) {
+function montar(
+  respostas: Array<RespostaDaIa | Error>,
+  extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string; dados?: (nome: string) => any } = {},
+) {
   const executadas: string[] = [];
+  const encerradas: any[] = [];
   let i = 0;
   const perguntas: any[] = [];
   const respondidos: any[] = [];
@@ -77,8 +81,10 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     executar: async (nome: string) => {
       executadas.push(nome);
-      return { ok: true, dados: { de: nome } };
+      return { ok: true, dados: extra.dados?.(nome) ?? { de: nome } };
     },
+    // Q3: a vez que termina sem mensagem (o Regem já mandou a do passo).
+    encerrarSemTexto: async (corpo: any) => void encerradas.push(corpo),
   };
   const memoria: any = {
     ler: async () => extra.memoria ?? [],
@@ -101,7 +107,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     pegarAsParadas: async () => registro.paradas.splice(0),
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas };
+  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas, encerradas };
 }
 
 describe('o atendente dentro do Regem', () => {
@@ -129,6 +135,21 @@ describe('o atendente dentro do Regem', () => {
     expect(conversa).toBe(`${EMPRESA}:${msg.de}`);
     expect(vez).toEqual({ pergunta: 'tem coca?', resposta: 'Temos sim! *Coca 2L* R$ 12\nOPCOES: Quero | Não', consultas: ['buscar_no_cardapio'] });
     expect(trilha).toMatchObject({ chamadas: 2, trava: null, falha: null, falou: false });
+  });
+
+  it('Q1 (a avaliação): a IA da resposta pode vir de fora — a chave da distribuição, sem passar pela IA da empresa', async () => {
+    const m = montar([]); // a IA da empresa não tem resposta nenhuma: se fosse chamada, lançaria
+    const pedidas: any[] = [];
+    const trilha = await m.servico.responder(msg, {
+      pedir: async (p: any) => {
+        pedidas.push(p);
+        return texto('Temos sim!');
+      },
+    });
+    expect(pedidas).toHaveLength(1);
+    expect(m.perguntas).toHaveLength(0);
+    expect(m.respondidos).toEqual([expect.objectContaining({ texto: 'Temos sim!' })]);
+    expect(trilha).toMatchObject({ chamadas: 1, falha: null });
   });
 
   it('a trava do 2.9.2: pedido aberto e resposta sem ferramenta → 2ª tentativa com o aviso; sai a 2ª', async () => {
@@ -216,6 +237,165 @@ describe('o atendente dentro do Regem', () => {
     expect(ms[0].content[0].text).toBe('[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem coca?');
     expect(ms[1].content[0].text).toBe('Tem!');
     expect(ms[2].content[0].text).toBe('quero');
+  });
+});
+
+describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rodada da avaliação, 02/12/2026', () => {
+  const REGISTRO = '✅ *Pedido nº 21 registrado!*\nObrigado, Roberto!\n\n*1x X-Bacon* — R$ 25,90\n💰 *Total: R$ 25,90*\n\n👨‍🍳 *Seu pedido foi aceito e já está em produção!*';
+  const comRegistro = (nome: string) => (nome === 'registrar_pedido' ? { ok: true, numero: '21', resumoEnviado: true, jaMandou: REGISTRO } : { de: nome });
+  const pediu = { ...msg, texto: 'Pode registrar' };
+
+  it('a resposta que só repete o registro NÃO sai: a vez encerra sem texto e a memória guarda "👆"', async () => {
+    const m = montar([usar('registrar_pedido'), texto('Pronto! Pedido nº 21 registrado 🎉 Ele já foi aceito e está em produção. Obrigado, Roberto!')], { dados: comRegistro });
+    const trilha = await m.servico.responder(pediu);
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(m.chamados).toEqual([]);
+    expect(trilha.falha).toBeNull();
+    expect(m.guardados[0][2]).toEqual({ pergunta: 'Pode registrar', resposta: '👆', consultas: ['registrar_pedido'] });
+  });
+
+  it('a IA que termina SEM texto depois do passo não tenta de novo nem cai no caminho de falha', async () => {
+    const m = montar([usar('registrar_pedido'), texto('')], { dados: comRegistro });
+    const trilha = await m.servico.responder(pediu);
+    expect(m.perguntas).toHaveLength(2); // a ferramenta e o fim — nenhuma 2ª tentativa
+    expect(trilha.trava).toBeNull();
+    expect(trilha.falha).toBeNull();
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toHaveLength(1);
+  });
+
+  it('o que a resposta tem de novo sai sozinho (o eco cai); sem a marca do passo, a resposta vai inteira', async () => {
+    const m = montar([usar('registrar_pedido'), texto('Pronto! Pedido nº 21 registrado 🎉 Bom lanche! 🍔')], { dados: comRegistro });
+    await m.servico.responder(pediu);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Bom lanche! 🍔']);
+    expect(m.guardados[0][2].resposta).toBe('Bom lanche! 🍔');
+
+    const sem = montar([usar('buscar_no_cardapio'), texto('Pronto! Temos Coca por R$ 6,00.')]);
+    await sem.servico.responder(msg);
+    expect(sem.respondidos.map((d: any) => d.texto)).toEqual(['Pronto! Temos Coca por R$ 6,00.']);
+    expect(sem.encerradas).toEqual([]);
+  });
+});
+
+describe('o menu repetido não sai de novo (6ª rodada, 03/12/2026)', () => {
+  it('a mesma linha OPCOES da resposta anterior sai do envio; a memória guarda o menu (o número seguinte ainda acha a opção)', async () => {
+    const memoria = [{ pergunta: 'vocês tão abertos?', resposta: 'Sim, até as 23:59.\nOPCOES: Ver o cardápio | Não, obrigada', consultas: ['consultar_loja'], hora: '03:18', em: new Date(Date.now() - 60_000) }];
+    const m = montar([usar('consultar_loja'), texto('Isso, até as 23:59 mesmo.\nOPCOES: Ver o cardápio | Não, obrigada')], { memoria });
+    await m.servico.responder({ ...msg, texto: 'fecham 23:59 né?' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Isso, até as 23:59 mesmo.', opcoes: [] });
+    expect(m.guardados[0][2].resposta).toBe('Isso, até as 23:59 mesmo.\nOPCOES: Ver o cardápio | Não, obrigada');
+  });
+});
+
+describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
+  const LINK = 'https://app.dmsregem.com/c/tok?u=EtQR100y';
+  const comLink = (nome: string) =>
+    nome === 'link_personalizado' ? { slug: 'EtQR100y', url: LINK } : nome === 'consultar_loja' ? { linkCardapio: 'https://app.dmsregem.com/c/tok' } : { de: nome };
+
+  it('ERR-1252: a IA buscou o link e escreveu "por este link 👇" sem ele — o link sai junto, e a memória guarda o que saiu', async () => {
+    const m = montar([usar('link_personalizado'), texto('Combinado! Pode montar por este link 👇\nOPCOES: Ver no cardápio | Prefiro falar com alguém')], { dados: comLink });
+    const trilha = await m.servico.responder({ ...msg, texto: 'pode seguir comigo' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe(`Combinado! Pode montar por este link 👇\n${LINK}`);
+    expect(m.guardados[0][2].resposta).toBe(`Combinado! Pode montar por este link 👇\n${LINK}\nOPCOES: Ver no cardápio | Prefiro falar com alguém`);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('o link do cliente vale mais que o da loja; sem link buscado nesta resposta, nada entra', async () => {
+    const m = montar([usar('consultar_loja'), usar('link_personalizado'), texto('Aqui está o cardápio com os seus dados 👇')], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(m.respondidos[0].texto).toBe(`Aqui está o cardápio com os seus dados 👇\n${LINK}`);
+    const sem = montar([usar('buscar_no_cardapio'), texto('Pode montar por este link 👇')]);
+    await sem.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(sem.respondidos[0].texto).toBe('Pode montar por este link 👇');
+  });
+
+  it('F6 da 15ª rodada: o link de acompanhamento do pedidos_do_cliente entra onde a resposta o anuncia, e a opção que só o abre sai', async () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-35';
+    const pedidos = (nome: string) =>
+      nome === 'pedidos_do_cliente'
+        ? [
+            { numero: 36, status: 'entregue' },
+            { numero: 35, status: 'despachado', acompanhar: { linkAcompanhar: ACOMPANHAR } },
+          ]
+        : { de: nome };
+    const ia = 'Pelo link de acompanhamento você vê a posição do pedido: 👇\n\nVale descer quando ele estiver perto.\nOPCOES: Ver acompanhamento do pedido';
+    const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados: pedidos });
+    await m.servico.responder({ ...msg, texto: 'e se eu não puder descer na hora?' });
+    expect(m.respondidos[0].texto).toBe(`Pelo link de acompanhamento você vê a posição do pedido: 👇\n${ACOMPANHAR}\n\nVale descer quando ele estiver perto.`);
+    expect(m.respondidos[0].opcoes ?? []).toEqual([]);
+  });
+
+  it('C12 da 15ª rodada: a frase que desdiz o valor já dito, sem o certo no lugar, não chega ao cliente nem à memória', async () => {
+    const ia =
+      'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Também corrijo o que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei. Quando quiser, é só me chamar.';
+    const m = montar([usar('mexer_no_pedido'), texto(ia)]);
+    await m.servico.responder({ ...msg, texto: 'Sim, cancelar' });
+    const esperado = 'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Quando quiser, é só me chamar.';
+    expect(m.respondidos[0].texto).toBe(esperado);
+    expect(m.guardados[0][2].resposta).toBe(esperado);
+  });
+
+  it('A10 da 16ª rodada: o link do cardápio anunciado sem ferramenta de link nesta resposta — o Regem busca o do cliente e ele vai junto', async () => {
+    const ia = 'O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\nOPCOES: Quero o X-Bacon | Quero o trio';
+    const m = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'qual o que mais sai na sexta?' });
+    expect(m.executadas).toEqual(['buscar_no_cardapio', 'link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(`O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\n${LINK}`);
+    // Sem anúncio, nenhuma busca a mais; e o link que já veio nesta resposta não é buscado de novo.
+    const semAnuncio = montar([usar('buscar_no_cardapio'), texto('O X-Bacon custa R$ 25,90.')], { dados: comLink });
+    await semAnuncio.servico.responder({ ...msg, texto: 'quanto é o x-bacon?' });
+    expect(semAnuncio.executadas).toEqual(['buscar_no_cardapio']);
+    const jaVeio = montar([usar('link_personalizado'), texto('Pode montar por este link 👇')], { dados: comLink });
+    await jaVeio.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(jaVeio.executadas).toEqual(['link_personalizado']);
+    // No chat da plataforma a ferramenta não funciona: nada é buscado.
+    const noChat = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await noChat.servico.responder({ ...msg, provedor: 'interno', instancia: 'chat:ifood:abc', texto: 'qual o que mais sai?' }).catch(() => null);
+    expect(noChat.executadas).not.toContain('link_personalizado');
+  });
+
+  it('ERR-1254: o link que já saiu nesta conversa não sai de novo sem o cliente pedir; pedindo, sai', async () => {
+    const memoria = [{ pergunta: 'qual o mais pedido?', resposta: `Temos X-Bacon e X-Salada.\nPara pedir: ${LINK}`, consultas: ['link_personalizado'], hora: '10:00', em: new Date(Date.now() - 60_000) }];
+    const ia = `Eu ficaria com o X-Bacon 🍔.\n\nPelo cardápio online você fecha o pedido: https://app.dmsregem.com/c/tok`;
+    const m = montar([usar('buscar_no_cardapio'), texto(ia)], { memoria });
+    await m.servico.responder({ ...msg, texto: 'qual vocês recomendam?' });
+    expect(m.respondidos[0].texto).toBe('Eu ficaria com o X-Bacon 🍔.');
+    expect(m.guardados[0][2].resposta).toBe('Eu ficaria com o X-Bacon 🍔.');
+    const pediu = montar([usar('buscar_no_cardapio'), texto(ia)], { memoria });
+    await pediu.servico.responder({ ...msg, texto: 'cadê o link?' });
+    expect(pediu.respondidos[0].texto).toBe(ia);
+  });
+});
+
+describe('a opção escolhida pelo número no serviço (10ª rodada, 03/12/2026)', () => {
+  const LINK = 'https://app.dmsregem.com/c/tok?u=EtQR100y';
+  const antes = (resposta: string, min = 1) => ({ pergunta: 'x', resposta, consultas: [], hora: '10:00', em: new Date(Date.now() - min * 60_000) });
+
+  it('B11 e A8: o "1" chega ao mexer_no_pedido com o horário como o Regem ofereceu, e o menu que sobrou do anterior não sai', async () => {
+    const memoria = [antes('Para quando?\nOPCOES: Amanhã 10:45 da manhã | Amanhã 11:00 da manhã')];
+    const m = montar([usar('mexer_no_pedido', { acao: 'agendar', observacao: 'amanhã 10:45' }), texto('Combinado, fica para amanhã.\nOPCOES: Amanhã 11:00 da manhã')], { memoria });
+    const entradas: any[] = [];
+    m.ferramentas.executar = async (nome: string, entrada: any) => {
+      entradas.push([nome, entrada]);
+      return { ok: true, dados: {} };
+    };
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(entradas).toEqual([['mexer_no_pedido', { acao: 'agendar', observacao: 'Amanhã 10:45 da manhã' }]]);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Combinado, fica para amanhã.', opcoes: [] });
+  });
+
+  it('A11: o "1" de "Ver cardápio" pede o link — o link já mandado fica; "ok" não pede, e ele sai', async () => {
+    const memoria = [antes(`Aqui está: ${LINK}`, 3), antes('A loja fica na Avenida das Palmeiras, 500.\nOPCOES: Ver cardápio | Só queria o endereço')];
+    const ia = `Aqui está o cardápio de novo 👇\n${LINK}`;
+    const m = montar([usar('link_personalizado'), texto(ia)], { memoria, dados: () => ({ slug: 'EtQR100y', url: LINK }) });
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(m.respondidos[0].texto).toBe(ia);
+    const ok = montar([usar('buscar_no_cardapio'), texto(`Perfeito!\nPara pedir: ${LINK}`)], { memoria });
+    await ok.servico.responder({ ...msg, texto: 'ok' });
+    expect(ok.respondidos[0].texto).toBe('Perfeito!');
   });
 });
 

@@ -188,7 +188,7 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     (cashback as any).estornarPedido = async () => undefined;
     const s = new (DeliveryService as any)(
       db, vendas, producao, cashback, beneficio, eventos, flash,
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     s.logger = log;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi', 'reconciliarDinheiro'])

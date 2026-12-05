@@ -3,20 +3,28 @@
 //
 // UMA regra para os dois lugares que mostram isso (V74): o ícone do servidor na bandeja (`bandeja.service.ts`) e a faixa
 // "sem conexão com a nuvem" nas telas do servidor (a presença do PC, `EdgeService.conexaoComANuvem`). A fonte é a anotação
-// que o sync-daemon faz a CADA BATIDA com a nuvem (`sync_state.nuvem_contato` = { okEm, falhandoDesde }): é o contato com
-// a nuvem — o que decide se os pedidos do iFood, da 99 e do cardápio chegam —, não o ciclo de sincronismo.
+// que o sync-daemon faz a CADA BATIDA com a nuvem (`sync_state.nuvem_contato`, montada por `edge/contato-nuvem.mjs`): é o
+// contato com a nuvem — o que decide se os pedidos do iFood, da 99 e do cardápio chegam —, não o ciclo de sincronismo.
 // A venda local continua; o que para é o que vem pela nuvem e os avisos do Mister.
+//
+// EDGE-R1-34: a anotação nova traz as DURAÇÕES medidas pelo relógio monotônico do daemon (`falhandoHaMs`, `semContatoHaMs`) e o
+// instante da gravação (`anotadoEm`). Aqui só se soma o tempo desde a gravação, nunca negativo — o acerto da hora do Windows não
+// esconde mais uma queda real (o "ok" de antes ficava no futuro e valia por mais de uma hora). A anotação ANTIGA (daemon de antes,
+// só `okEm` e `falhandoDesde`) segue pela regra de antes, com uma guarda: instante no FUTURO é de antes de o relógio voltar —
+// o "ok" no futuro não vale, e a falha no futuro é falha de duração desconhecida (aparece já).
 
 /** Falhando há este tempo = sem conexão (uma batida ruim é um piscar da rede). */
 export const SEM_NUVEM_APOS_MS = 2 * 60_000;
 /** Nenhum contato certo há este tempo = sem conexão, mesmo sem a falha anotada (o daemon caiu ou travou). */
 export const ENVIO_PARADO_APOS_MS = 5 * 60_000;
+/** Diferença de relógio que ainda não é "no futuro" (a gravação e a leitura no mesmo PC, em processos diferentes). */
+const FOLGA_DO_RELOGIO_MS = 5_000;
 
 export type SituacaoDaNuvem = {
   situacao: 'ok' | 'falhando' | 'sem_informacao';
   /** falhando: 'falha' (a batida falha) ou 'sem_noticia' (nenhum contato certo há 5 min). */
   motivo: 'falha' | 'sem_noticia' | null;
-  /** ok: o último contato certo; falhando: desde quando (ms desde 1970). */
+  /** ok: o último contato certo; falhando: desde quando (ms desde 1970, no relógio de agora). */
   desde: number | null;
   /** O que a faixa da tela usa: desde quando está sem conexão (ISO), ou null. */
   semConexaoDesde: string | null;
@@ -27,10 +35,11 @@ const instante = (v: unknown): number | null => {
   const t = new Date(String(v)).getTime();
   return Number.isNaN(t) ? null : t;
 };
+const duracao = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
 /** Lê a anotação (o texto do `sync_state` ou o objeto já lido). Ilegível = sem informação. */
-function contatoDe(v: unknown): { okEm?: unknown; falhandoDesde?: unknown } | null {
-  if (v && typeof v === 'object') return v as any;
+function contatoDe(v: unknown): Record<string, unknown> | null {
+  if (v && typeof v === 'object') return v as Record<string, unknown>;
   if (typeof v !== 'string' || !v.trim()) return null;
   try {
     const o = JSON.parse(v);
@@ -40,14 +49,42 @@ function contatoDe(v: unknown): { okEm?: unknown; falhandoDesde?: unknown } | nu
   }
 }
 
+const falhando = (motivo: 'falha' | 'sem_noticia', desde: number): SituacaoDaNuvem => ({
+  situacao: 'falhando',
+  motivo,
+  desde,
+  semConexaoDesde: new Date(desde).toISOString(),
+});
+const certo = (desde: number): SituacaoDaNuvem => ({ situacao: 'ok', motivo: null, desde, semConexaoDesde: null });
+const SEM_INFORMACAO: SituacaoDaNuvem = { situacao: 'sem_informacao', motivo: null, desde: null, semConexaoDesde: null };
+
 /** A situação do contato com a nuvem — a MESMA para o ícone e para a faixa. */
 export function situacaoDaNuvem(nuvemContato: unknown, agora = Date.now()): SituacaoDaNuvem {
   const c = contatoDe(nuvemContato);
-  const ok = instante(c?.okEm);
-  const falha = instante(c?.falhandoDesde);
+  if (!c) return SEM_INFORMACAO;
+
+  // A anotação nova: as durações do relógio monotônico + o tempo desde a gravação (nunca negativo).
+  const anotado = instante(c.anotadoEm);
+  const falhaMs = duracao(c.falhandoHaMs);
+  const semContatoMs = duracao(c.semContatoHaMs);
+  if (anotado !== null && (falhaMs !== null || semContatoMs !== null)) {
+    const desdeAGravacao = Math.max(0, agora - anotado);
+    if (falhaMs !== null && falhaMs + desdeAGravacao >= SEM_NUVEM_APOS_MS) return falhando('falha', agora - (falhaMs + desdeAGravacao));
+    if (semContatoMs !== null) {
+      const ms = semContatoMs + desdeAGravacao;
+      return ms >= ENVIO_PARADO_APOS_MS ? falhando('sem_noticia', agora - ms) : certo(agora - ms);
+    }
+    return SEM_INFORMACAO; // falhando há pouco e nenhum contato certo desde que o processo começou
+  }
+
+  // A anotação antiga (o daemon de antes): a regra de antes, sem confiar em instante no futuro.
+  let ok = instante(c.okEm);
+  const falha = instante(c.falhandoDesde);
+  if (ok !== null && ok > agora + FOLGA_DO_RELOGIO_MS) ok = null; // gravado antes de o relógio voltar
+  if (falha !== null && falha > agora + FOLGA_DO_RELOGIO_MS) return falhando('falha', agora); // falha de duração desconhecida
   const falhaAtual = falha !== null && (ok === null || falha > ok);
-  if (falhaAtual && agora - falha! >= SEM_NUVEM_APOS_MS) return { situacao: 'falhando', motivo: 'falha', desde: falha, semConexaoDesde: new Date(falha!).toISOString() };
-  if (ok !== null && agora - ok >= ENVIO_PARADO_APOS_MS) return { situacao: 'falhando', motivo: 'sem_noticia', desde: ok, semConexaoDesde: new Date(ok).toISOString() };
-  if (ok !== null) return { situacao: 'ok', motivo: null, desde: ok, semConexaoDesde: null };
-  return { situacao: 'sem_informacao', motivo: null, desde: null, semConexaoDesde: null };
+  if (falhaAtual && agora - falha! >= SEM_NUVEM_APOS_MS) return falhando('falha', falha!);
+  if (ok !== null && agora - ok >= ENVIO_PARADO_APOS_MS) return falhando('sem_noticia', ok);
+  if (ok !== null) return certo(ok);
+  return SEM_INFORMACAO;
 }

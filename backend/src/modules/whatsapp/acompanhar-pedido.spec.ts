@@ -41,13 +41,37 @@ describe('o acompanhamento do pedido para o atendente', () => {
       atrasadoMin: null,
       chamarAEquipe: false,
       lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false,
+      // Sem a leitura do aviso "chegando" (não veio): null — o atendente não promete.
+      avisoDeChegada: null,
     });
+  });
+
+  // F6 da 10ª rodada (03/12/2026): o aviso "chegando" só na entrega da LOJA e só se bate com a situação de agora.
+  it('o aviso "chegando": só na entrega da loja; "vai avisar"/"já avisado" só no que saiu, "quando sair" só no que não saiu', () => {
+    const vai = { situacao: 'vaiAvisar' as const, minutosAntes: 3 };
+    const quando = { situacao: 'quandoSair' as const, minutosAntes: null };
+    const sem = { situacao: 'semAviso' as const, minutosAntes: null };
+    const saiu = { status: 'despachado', tipo: 'entrega', canal: 'cardapio' };
+    const cozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio' };
+    const aviso = (p: any, a: any) => acompanharPedido(p, { basePublica: BASE, avisoDeChegada: a })!.avisoDeChegada;
+    expect(aviso(saiu, vai)).toEqual(vai);
+    expect(aviso(saiu, { situacao: 'jaAvisado', minutosAntes: null })).toEqual({ situacao: 'jaAvisado', minutosAntes: null });
+    expect(aviso(cozinha, quando)).toEqual(quando);
+    expect(aviso(saiu, sem)).toEqual(sem);
+    expect(aviso(cozinha, sem)).toEqual(sem);
+    // não bate com a situação de agora (a leitura é de um instante antes): não promete
+    expect(aviso(cozinha, vai)).toBeNull();
+    expect(aviso(saiu, quando)).toBeNull();
+    // retirada e a entrega da plataforma: nunca, mesmo que venha
+    expect(aviso({ status: 'despachado', tipo: 'retirada', canal: 'cardapio' }, vai)).toBeNull();
+    expect(aviso({ status: 'despachado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } }, vai)).toBeNull();
   });
 
   // Q3 / C3 (30/11/2026 — "cadê meu pedido?" com o pedido ainda na loja): até quando a loja prometeu, quanto passou e quando
   // chamar a equipe sem perguntar. A conta é a do aviso automático de atraso (mig 347): entrada + prometido (+ tolerância).
   describe('o prazo da loja e o atraso (C3)', () => {
-    const prazo = { prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false };
+    const prazo = { prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
     const naCozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40') };
 
     it('dentro do prazo: a previsão, sem atraso e sem chamar ninguém', () => {
@@ -60,6 +84,15 @@ describe('o acompanhamento do pedido para o atendente', () => {
       expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: 7, chamarAEquipe: false });
       // Exatamente no limite (entrada + prometido + tolerância) ainda não passou — a régua do aviso é "<" agora.
       expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:30') })!.chamarAEquipe).toBe(false);
+    });
+
+    // C2 da 4ª rodada (02/12/2026): o atendente só promete "eu aviso se atrasar" quando o Regem avisa sozinho — e o aviso
+    // sai uma vez: depois de avisado, não há outro a prometer.
+    it('o aviso automático que VAI sair, e que não sai de novo depois de avisado', () => {
+      const liga = { ...prazo, avisaSozinhoSeAtrasar: true };
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: liga, agora: as('20:05') })!.avisaSozinhoSeAtrasar).toBe(true);
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: { ...liga, lojaAvisouOAtraso: true }, agora: as('20:31') })!.avisaSozinhoSeAtrasar).toBe(false);
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:05') })!.avisaSozinhoSeAtrasar).toBe(false);
     });
 
     it('passou da tolerância na cozinha: chama a equipe direto; o aviso automático que já saiu vem junto', () => {
@@ -78,7 +111,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
 
     it('retirada: atrasa enquanto está na cozinha; pronta para buscar não está atrasada', () => {
       const retirada = { status: 'confirmado', tipo: 'retirada', canal: 'cardapio', criadoEm: as('19:40') };
-      const p20 = { prometidoMin: 20, toleranciaMin: 10, lojaAvisouOAtraso: false };
+      const p20 = { prometidoMin: 20, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
       expect(acompanharPedido(retirada, { basePublica: BASE, prazo: p20, agora: as('20:15') })!).toMatchObject({
         previstoAte: '20h00',
         atrasadoMin: 15,

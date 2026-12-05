@@ -22,8 +22,42 @@ export type PausaDoCanal = {
 
 export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro: string | null };
 
-/** `motivo`: por que não dá para pausar daqui agora (o iFood e a 99: "escolha a loja", "sem conexão com a nuvem"). */
-export type CanalNoPainel = { canal: string; nome: string; disponivel: boolean; motivo?: string | null; pausa: PausaDoCanal | null };
+/**
+ * A reabertura no iFood e na 99 depois que a pausa acabou (INT-R4-07): pedida ao canal, recusada por ele (a pausa do Regem
+ * continua lá) ou recém-confirmada. Ausente = nada a dizer.
+ */
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+
+/**
+ * `motivo`: por que não dá para pausar daqui agora (o iFood e a 99: "escolha a loja", "sem conexão com a nuvem").
+ * `naoLido` (INT-R1-55): a conexão do canal NÃO FOI CONFERIDA agora (a leitura falhou, ou o servidor da loja está sem a
+ * nuvem) — não é "desligado": o diálogo mostra o motivo com "Tentar de novo".
+ */
+export type CanalNoPainel = {
+  canal: string;
+  nome: string;
+  disponivel: boolean;
+  motivo?: string | null;
+  naoLido?: boolean;
+  pausa: PausaDoCanal | null;
+  reabertura?: ReaberturaNoCanal;
+};
+
+/**
+ * Os canais que o "⏸ Pausar" mostra apagados (INT-R1-55): o iFood ou a 99 que a empresa tem mas não dá para pausar daqui
+ * (com o porquê) e o que não foi conferido agora (`naoLido`, com "Tentar de novo"). O canal sem integração — nem motivo,
+ * nem "não li" — não aparece (antes a falha da leitura caía aqui e o canal sumia sem aviso).
+ */
+export function canaisSemPoder(canais: CanalNoPainel[]): { canal: string; nome: string; motivo: string; naoLido: boolean }[] {
+  return canais
+    .filter((c) => !c.disponivel && c.canal !== 'cardapio' && (c.naoLido === true || !!c.motivo))
+    .map((c) => ({
+      canal: c.canal,
+      nome: c.nome,
+      naoLido: c.naoLido === true,
+      motivo: c.motivo || `Não deu para conferir ${c.canal === 'food99' ? 'a 99' : 'o iFood'} desta loja agora.`,
+    }));
+}
 
 export type EstadoDasPausas = {
   canais: CanalNoPainel[];
@@ -51,6 +85,18 @@ export function situacaoNoCanal(canal: string, e: ExternoDaPausa): { texto: stri
     return { texto: canal === 'food99' ? 'Pausada na 99 pelo Regem (a 99 confirma em instantes)' : 'Pausado no iFood pelo Regem', tom: 'ok' };
   if (e.situacao === 'erro') return { texto: `Não pausou ${no}: ${e.erro ?? 'o canal recusou.'}`, tom: 'erro' };
   return { texto: `Pedindo a pausa ${ao}…${e.erro ? ` (${e.erro})` : ''}`, tom: 'espera' };
+}
+
+/**
+ * A reabertura no canal (INT-R4-07), como a faixa diz depois que a pausa acabou: pedindo ao canal, ou a recusa dele (a loja
+ * continua fechada lá). A confirmação não ganha faixa (o canal voltou: some como a pausa). `null` = nada a mostrar.
+ */
+export function situacaoDaReabertura(canal: string, r: ReaberturaNoCanal | undefined): { texto: string; tom: 'espera' | 'erro' } | null {
+  if (!r || r.situacao === 'reaberta') return null;
+  const ao = canal === 'food99' ? 'à 99' : 'ao iFood';
+  const no = canal === 'food99' ? 'na 99' : 'no iFood';
+  if (r.situacao === 'erro') return { texto: `Não reabriu ${no}: ${r.erro ?? 'o canal recusou.'}`, tom: 'erro' };
+  return { texto: `Pedindo a reabertura ${ao}…${r.erro ? ` (${r.erro})` : ''}`, tom: 'espera' };
 }
 
 /**

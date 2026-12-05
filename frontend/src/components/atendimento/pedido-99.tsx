@@ -8,6 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { hora, tempoAte, type CasoDaFila } from '@/lib/atendimento';
+import { brl } from '@/components/ui/lista';
 
 // O PEDIDO DE CANCELAMENTO OU DE REEMBOLSO DO CLIENTE DA 99 no caso da central (Onda 1, PR 3 — protótipo v2 aprovado em
 // 02/11/2026). Mostra o que o cliente escreveu à 99 (e as fotos, no reembolso), o relógio e o que acontece sem resposta, e
@@ -209,6 +210,12 @@ function ComoFicou({ caso: c, pedido: p, prazoVenceu }: { caso: CasoDaFila; pedi
   else if (c.decisao === 'aceito_automatico') texto = 'O Regem aceitou o cancelamento na hora: o ajuste "decidir na fila" está desligado.';
   else if (encerramento?.status === 'RECUSADO_PELA_99' || (cancelamento && prazoVenceu))
     texto = 'Ninguém respondeu em 5 min: a 99 recusou o cancelamento sozinha. O pedido segue.';
+  // A 99 respondeu "O pedido foi processado" (ERR-1218): ela já tinha decidido, e o detalhe do pedido mostrou como ficou.
+  else if (encerramento?.motivo === 'ja_processado')
+    texto =
+      Number(encerramento.reembolsoCentavos) > 0
+        ? `Quando o Regem foi responder, a 99 já tinha resolvido este pedido: o cliente recebeu ${brl(Number(encerramento.reembolsoCentavos) / 100)} de reembolso (pela 99 ou por quem respondeu no app 99Food Parceiros). Para contestar, fale com o suporte da 99.`
+        : 'Quando o Regem foi responder, a 99 já tinha resolvido este pedido, e ele está sem reembolso (respondido pelo app 99Food Parceiros ou pela 99).';
   else if (encerramento?.status === 'REEMBOLSADO_PELA_99' || (c.detalhe?.semMotivoParaRecusar && prazoVenceu))
     texto = 'Ninguém respondeu nas 24 h da 99: ela reembolsou o cliente sozinha.';
   else if (encerramento?.status === 'ENCERRADO_NA_99')

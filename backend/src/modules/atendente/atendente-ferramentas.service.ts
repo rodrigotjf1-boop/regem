@@ -126,6 +126,11 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
     return this.resposta.responder(this.segredo(), dto as any);
   }
 
+  /** Q3: a vez que termina sem mensagem (o Regem já mandou a do passo) — para o "digitando" e solta a fila. Nunca lança. */
+  async encerrarSemTexto(corpo: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown }): Promise<void> {
+    await this.resposta?.encerrarSemTexto(corpo);
+  }
+
   /** O chamado do caminho de falha (o nó "Falha: chama a equipe"). */
   chamarAEquipe(c: ConversaDaFerramenta, corpo: Record<string, unknown>) {
     return this.cardapioPublico.atendimento(c.cardapioToken, corpo, this.segredo(), c.ficha || undefined);
@@ -147,7 +152,7 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
       let dados: unknown;
       switch (p.rota) {
         case 'loja':
-          dados = await this.consultas.loja(p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s);
+          dados = await this.consultas.loja(p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s, p.query.bandeira || undefined);
           break;
         case 'cardapio':
           dados = await this.consultas.cardapioBusca(p.query.busca, p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s);

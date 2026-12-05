@@ -59,9 +59,11 @@ export class CardapioWebController {
       unidadeId?: string;
     },
   ) {
+    // INT-R1-64 (auditoria de Integrações R2): a loja ESCOLHIDA (o campo do corpo) e a do topo vão separadas — na edição, a
+    // ausente mantém a loja já ligada (V16); antes o topo entrava no lugar e a entrada dos pedidos mudava de loja.
     return this.service.salvarChave(
       user.tenantId,
-      (dto?.unidadeId ?? atual) || null,
+      { escolhida: typeof dto?.unidadeId === 'string' && dto.unidadeId.trim() ? dto.unidadeId.trim() : null, atual: atual || null },
       (dto?.apiKey ?? dto?.chave ?? '').trim(),
       (dto?.codigoLoja ?? dto?.merchantId ?? '').trim() || null,
       dto?.ambiente,
@@ -81,7 +83,8 @@ export class CardapioWebController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('presidente', 'gerente')
   importarCatalogo(@CurrentUser() user: AuthUser) {
-    return this.service.importarCatalogo(user.tenantId);
+    // Quem importou vai à trilha da troca de código das opções (V57).
+    return this.service.importarCatalogo(user.tenantId, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
   }
 
   @Get('status')

@@ -15,6 +15,7 @@ import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
 import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
+import { aceitesAntesDoPedido, AceitesAntesDoPedido } from './ifood-aceite-antes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API do iFood (merchant-api.ifood.com.br). Guardamos por integração
@@ -139,6 +140,10 @@ export class IfoodService {
   // falha no meio também devolve o cursor (`motivo: 'falha'`). A continuação começa UMA página antes da primeira não lida:
   // se a janela perdeu avaliações (descartadas), as páginas sobem e a sobreposição não deixa nenhuma para trás — ler de novo
   // não abre caso repetido.
+  // A falha de TRANSPORTE também é por página (INT-R4-11, rodada 4): o tempo esgotado ou a conexão caída na página 2 LANÇAVA
+  // e descartava as 50 da página 1 (a nota 1 que pedia caso não virava caso, e o cursor não era gravado). Agora vale o mesmo
+  // da resposta recusada: as já lidas voltam `incompleto` (`status` 0 e o `erro`) com o cursor. Na 1ª página, antes de haver
+  // conteúdo, a falha continua LANÇANDO (nada a tratar; o cursor de antes fica para a volta seguinte).
   async avaliacoes(
     ig: IntegIfood,
     o: { desde: Date; paginas?: number; cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number } | null },
@@ -146,7 +151,7 @@ export class IfoodService {
     ok: boolean;
     status: number;
     itens: any[];
-    incompleto?: { pagina: number; status: number; motivo: 'falha' | 'teto' };
+    incompleto?: { pagina: number; status: number; motivo: 'falha' | 'teto'; erro?: string };
     cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number };
   }> {
     const itens: any[] = [];
@@ -166,7 +171,14 @@ export class IfoodService {
         sort: 'DESC',
         sortBy: 'CREATED_AT',
       });
-      const res = await this.req(ig, `/review/v2.0/merchants/${encodeURIComponent(ig.merchantId)}/reviews?${q}`, { method: 'GET' });
+      let res: Response;
+      try {
+        res = await this.req(ig, `/review/v2.0/merchants/${encodeURIComponent(ig.merchantId)}/reviews?${q}`, { method: 'GET' });
+      } catch (e: any) {
+        if (page === inicio) throw e;
+        const erro = String(e?.message ?? e).slice(0, 160);
+        return { ok: true, status: 0, itens, incompleto: { pagina: page, status: 0, motivo: 'falha', erro }, cursor: daqui(page) };
+      }
       if (!res.ok) {
         if (page === inicio) return { ok: false, status: res.status, itens: [] };
         return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status, motivo: 'falha' }, cursor: daqui(page) };
@@ -639,6 +651,11 @@ export class IfoodService {
   /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
   desfechosAntesDoPedido(ig: IntegIfood): DesfechosAntesDoPedido {
     return desfechosAntesDoPedido(this.db, ig.id);
+  }
+
+  /** O aceite (CFM) que o iFood mandou ANTES do pedido chegar (INT-R1-44): guardado por pedido (V82). */
+  aceitesAntesDoPedido(ig: IntegIfood): AceitesAntesDoPedido {
+    return aceitesAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro

@@ -1,6 +1,7 @@
 import {
   type OperacaoDoRobo,
   type PedidoFeito,
+  entregadorLevaAMaquininha,
   OPCOES_DE_AJUDA,
   TEXTO_DA_PEDIDA,
   contaDaMudanca,
@@ -35,7 +36,12 @@ import {
   textoDaRecusaDaForma,
   textoDoFeitoDaForma,
   textoDoRecadoDaForma,
+  textoDoPixNaTroca,
   motivoDoPixAgora,
+  ACOES_COM_ABERTURA,
+  MAX_LETRAS_DA_ABERTURA,
+  aberturaDaConferencia,
+  comAbertura,
 } from './robo-mudanca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -647,6 +653,20 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(textoDaRecusaDaForma('57', 'SOMA_DAS_FORMAS', 'A soma das formas (R$ 40,00) não fecha')).toBe('A soma das formas (R$ 40,00) não fecha');
   });
 
+  // ERR-1460 (a 27ª rodada da avaliação do atendente, B15): na retirada não há entregador.
+  it('ERR-1460: na retirada, nenhum texto da forma diz "o entregador leva a maquininha"; o Pix cancelado diz "na retirada"', () => {
+    const naLoja = forma({ retirada: true });
+    expect(entregadorLevaAMaquininha(forma())).toBe(true);
+    expect(entregadorLevaAMaquininha(naLoja)).toBe(false);
+    const conf = textoDaConferenciaDaForma('5', naLoja, 31.9, { naRua: false });
+    expect(conf).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+    expect(conf).not.toContain('entregador');
+    expect(textoDoFeitoDaForma('5', naLoja)).toBe('✅ Pronto! O pagamento do pedido nº 5 agora é Cartão (maquininha).');
+    expect(textoDaDecisao('5', 'aplicada', { op: naLoja })).toBe('✅ A loja confirmou: o pagamento do pedido nº 5 agora é Cartão (maquininha).');
+    const doPix = forma({ retirada: true, doPix: true, de: 'Pix' });
+    expect(textoDoFeitoDaForma('5', doPix)).toBe('✅ Pronto! Cancelei o Pix do pedido nº 5: o pagamento agora é Cartão (maquininha), na retirada, e o pedido já foi para a loja.');
+  });
+
   it('P1b: o Pix agora — só na loja, com "O robô cobra no Pix" e sem outro Pix esperando; a conferência com "Mando o Pix?"', () => {
     expect(motivoDoPixAgora(pedido({ cobraNoPix: true }))).toBeNull();
     expect(motivoDoPixAgora(pedido({ cobraNoPix: false }))).toMatchObject({ motivo: 'pix_agora', chamaEquipe: true });
@@ -664,8 +684,87 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect((visaoDoPedidoFeito(pedido({ cobraNoPix: false }), 'em produção', null) as any).comoMudarPagamento).toContain('O Pix agora é com a equipe.');
   });
 
+  it('P1b-2 (FP-3): o Pix ainda não pago vira pagamento na entrega — só com o Pix cancelável; outra mudança espera o Pix', () => {
+    const noPix = (o: Partial<PedidoFeito> = {}) => pedido({ status: 'novo', pixAguardando: true, pixCancelavel: true, quitado: true, ...o });
+    // a forma: muda (mesmo "novo" e com o Pix pré-pago nas parcelas, que pareceria quitado)
+    expect(motivoParaNaoMudar(noPix(), null, 'forma')).toBeNull();
+    // o banco que não deixa cancelar (PagBank, Rede): a equipe — o Pix antigo pago depois cobraria em dobro
+    expect(motivoParaNaoMudar(noPix({ pixCancelavel: false }), null, 'forma')).toMatchObject({ motivo: 'pix_sem_cancelar', chamaEquipe: true });
+    // o ajuste desligado e dois pedidos continuam valendo
+    expect(motivoParaNaoMudar(noPix({ mudaForma: false }), null, 'forma')).toMatchObject({ motivo: 'forma_desligado' });
+    expect(motivoParaNaoMudar(noPix({ outroEmAndamento: true }), null, 'forma')).toMatchObject({ motivo: 'dois_pedidos' });
+    // os itens: não está "chegando" — espera o Pix
+    expect(motivoParaNaoMudar(noPix())).toMatchObject({ motivo: 'pix_esperando', chamaEquipe: false });
+    expect(motivoParaNaoMudar(noPix())!.mensagem).toContain('está esperando o pagamento do Pix');
+    expect(motivoParaNaoMudar(pedido({ status: 'novo' }))).toMatchObject({ motivo: 'chegando' });
+    // o que a IA vê
+    const v: any = visaoDoPedidoFeito(noPix(), 'esperando o pagamento', null);
+    expect(v.podeMudarPagamento).toBe(true);
+    expect(v.comoMudarPagamento).toContain('ainda NÃO FOI PAGO');
+    expect(v.comoMudarPagamento).toContain('cancela o Pix no banco');
+    // os textos
+    const op = forma({ de: 'Pix', para: 'Dinheiro (troco para R$ 100,00)', partes: [{ forma: 'entrega', meio: 'dinheiro', valor: 45 }], maquininha: false, doPix: true });
+    const conf = textoDaConferenciaDaForma('57', op, 45, { naRua: false });
+    expect(conf).toContain('💳 Pagamento: Pix → Dinheiro (troco para R$ 100,00)');
+    expect(conf).toContain('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
+    expect(conf.endsWith('Confere a mudança 👇')).toBe(true);
+    expect(textoDoFeitoDaForma('57', op)).toBe(
+      '✅ Pronto! Cancelei o Pix do pedido nº 57: o pagamento agora é Dinheiro (troco para R$ 100,00), na entrega, e o pedido já foi para a loja.',
+    );
+    expect(textoDoFeitoDaForma('57', { ...op, maquininha: true } as OperacaoDoRobo)).toContain('O entregador leva a maquininha.');
+    expect(textoDoPixNaTroca('57', 'ja_pago')).toBe('O Pix do pedido nº 57 já caiu ✅ Não precisa pagar na entrega: o pedido já foi para a loja.');
+    expect(textoDoPixNaTroca('57', 'cancelado')).toContain('foi cancelado porque o Pix não foi pago a tempo');
+    expect(textoDoPixNaTroca('57', 'sem_resposta')).toContain('nada mudou: o Pix continua valendo');
+  });
+
   it('a mudança da conversa com a forma (lerMudanca) volta como foi gravada', () => {
     const m = { id: 'm1', pedidoId: 'p1', numero: '57', op: forma(), trocoPara: 50, criadaEm: '2026-12-01T22:00:00.000Z' };
     expect(lerMudanca(JSON.parse(JSON.stringify(m)))).toEqual(m);
+  });
+});
+
+// A linha da IA antes da conferência da mudança (aprovada pelo dono em 03/12/2026 — "cara de formulário", C4/C5/C6/C14).
+describe('a frase da IA antes da conferência da mudança (abertura)', () => {
+  it('só as mudanças que mandam a conferência na hora; endereço e virar entrega pedem o endereço antes', () => {
+    // As seis que a ferramenta e as instruções nomeiam, com os outros nomes que a IA usa para elas (ACOES_DA_MUDANCA).
+    for (const dentro of ['pedido_por', 'pedido_tirar', 'pedido_trocar', 'pedido_observacao', 'pedido_pagamento', 'pedido_virar_retirada', 'virar_retirada', 'pedido_adicionar'])
+      expect(ACOES_COM_ABERTURA).toContain(dentro);
+    for (const fora of [...ACOES_DA_MUDANCA.endereco, ...ACOES_DA_MUDANCA.entrega, ...ACOES_DA_MUDANCA.troco, ...ACOES_DA_MUDANCA.confirmar, ...ACOES_DA_MUDANCA.desistir, 'adicionar', 'cancelar_pedido_feito'])
+      expect(ACOES_COM_ABERTURA).not.toContain(fora);
+  });
+
+  it('a frase curta passa como veio; espaços e quebras viram um espaço só', () => {
+    expect(aberturaDaConferencia('Claro, Marina! Com o bebê dormindo, o entregador não buzina')).toBe('Claro, Marina! Com o bebê dormindo, o entregador não buzina');
+    expect(aberturaDaConferencia('  Claro!\n\nVou ajustar   para você 😊 ')).toBe('Claro! Vou ajustar para você 😊');
+  });
+
+  it('o que a conferência já mostra ou não cabe na frase: nada sai (o bloco vai sozinho, como antes)', () => {
+    for (const v of [
+      undefined,
+      null,
+      '',
+      '   ',
+      'a',
+      42,
+      { texto: 'Claro!' },
+      'Claro! Fica R$ 57,00 agora', // valor
+      'Pus 2 batatas', // número
+      'Quer mais alguma coisa?', // pergunta
+      'Veja em https://exemplo.com.br', // link
+      'Veja em www.exemplo.com.br',
+      'Pedi para a cozinha segurar', // a cozinha: a linha da trava já fala dela
+      'Claro! OPCOES: Pode alterar | Deixar como estava', // botões
+      'x'.repeat(MAX_LETRAS_DA_ABERTURA + 1),
+    ])
+      expect(aberturaDaConferencia(v)).toBeNull();
+    expect(aberturaDaConferencia('x'.repeat(MAX_LETRAS_DA_ABERTURA))).toBe('x'.repeat(MAX_LETRAS_DA_ABERTURA));
+  });
+
+  it('a frase vai em cima do bloco, com uma linha em branco; sem frase, o bloco fica igual', () => {
+    const bloco = ['Mudança no pedido nº 57', '➕ 1 Batata — R$ 12,00', 'Total: R$ 45,00 → R$ 57,00', '', 'Confere a mudança 👇'].join('\n');
+    expect(comAbertura('Claro, Marina!', bloco)).toBe(`Claro, Marina!\n\n${bloco}`);
+    expect(comAbertura(null, bloco)).toBe(bloco);
+    expect(comAbertura(undefined, bloco)).toBe(bloco);
+    expect(comAbertura('', bloco)).toBe(bloco);
   });
 });

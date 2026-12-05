@@ -62,7 +62,7 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     else process.env.FOOD99_REQUIRE_SIGN = sign;
     if (senhaAntes === undefined) delete process.env.BOT_RESOLVER_SECRET;
     else process.env.BOT_RESOLVER_SECRET = senhaAntes;
-    for (const t of ['edge_status', 'pausa_canal', 'integracao', 'cardapio_config', 'unidade'])
+    for (const t of ['edge_status', 'pausa_canal', 'forma_pagamento', 'integracao', 'cardapio_config', 'unidade'])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -108,6 +108,50 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect(depois.proximaAbertura).toBeNull();
     expect(depois.situacaoConferida).toMatchObject({ veredito: 'fechada', canais: [{ nome: '99', situacao: 'fechada' }] });
     expect(depois.situacaoConferida.comoResponder).toContain('Nunca diga que estamos abertos');
+  });
+
+  // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o que a loja marca em Cadastros › Formas
+  // de pagamento chega ao consultar_loja em cada tipo de pedido — o vale alimentação junto do vale refeição (os dois do tipo Vale).
+  it('pela rota do consultar_loja: as bandeiras de cada forma e a resposta para a perguntada (cartão e os dois vales)', async () => {
+    const rota = new RoboConsultasController(cardapio);
+    const [{ pagamentos: pagamentosAntes }] = await q(`select pagamentos from cardapio_config where tenant_id = $1`, [T]);
+    await q(`update cardapio_config set pagamentos = '["entrega","vr"]'::jsonb where tenant_id = $1`, [T]);
+    const forma = (nome: string, tipo: string, ordem: number, bandeiras: string[], ativo = true) =>
+      q(`insert into forma_pagamento (tenant_id, nome, tipo, ativo, ordem, bandeiras) values ($1,$2,$3,$4,$5,$6::jsonb)`, [T, nome, tipo, ativo, ordem, JSON.stringify(bandeiras)]);
+    try {
+      await forma('Dinheiro', 'dinheiro', 1, []);
+      await forma('Crédito', 'credito', 2, ['Visa', 'Elo']);
+      await forma('Débito', 'debito', 3, []);
+      await forma('Vale refeição', 'vr', 4, ['Alelo', 'Pluxee (antiga Sodexo)']);
+      await forma('Vale alimentação', 'vr', 5, ['Ticket']);
+      await forma('Vale velho', 'vr', 6, ['Caju'], false); // inativa: fora
+      const sodexo: any = await rota.loja(undefined, PID, undefined, SENHA, 'Sodexo');
+      const r = sodexo.atende.entrega;
+      expect(r.bandeiras).toEqual([
+        { forma: 'Crédito', aceitas: ['Visa', 'Elo'] },
+        { forma: 'Débito', aceitas: 'não informado' },
+        { forma: 'Vale refeição', aceitas: ['Alelo', 'Pluxee (antiga Sodexo)'] },
+        { forma: 'Vale alimentação', aceitas: ['Ticket'] },
+      ]);
+      expect(r.bandeira).toEqual({
+        perguntada: 'Sodexo',
+        resultado: 'passa',
+        formas: [
+          { forma: 'Vale refeição', resultado: 'passa' },
+          { forma: 'Vale alimentação', resultado: 'naoPassa', aceitas: ['Ticket'] },
+        ],
+      });
+      expect(((await rota.loja(undefined, PID, undefined, SENHA, 'ticket alimentação')) as any).atende.entrega.bandeira.resultado).toBe('passa');
+      expect(((await rota.loja(undefined, PID, undefined, SENHA, 'Caju')) as any).atende.entrega.bandeira.resultado).toBe('naoPassa');
+      expect(((await rota.loja(undefined, PID, undefined, SENHA, 'Amex')) as any).atende.entrega.bandeira.resultado).toBe('naoInformado');
+      // Sem bandeira perguntada: só a lista (o "quais vales vocês aceitam?").
+      const sem: any = await rota.loja(undefined, PID, undefined, SENHA);
+      expect(sem.atende.entrega.bandeira).toBeUndefined();
+      expect(sem.atende.entrega.bandeiras).toHaveLength(4);
+    } finally {
+      await q(`delete from forma_pagamento where tenant_id = $1`, [T]);
+      await q(`update cardapio_config set pagamentos = $2::jsonb where tenant_id = $1`, [T, JSON.stringify(pagamentosAntes)]);
+    }
   });
 
   it('a 99 aberta: aberta; o cardápio fechado pelo horário não muda nada', async () => {

@@ -17,6 +17,8 @@ import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -36,7 +38,7 @@ const dataHora = (d?: string) =>
 
 const CANAL_LABEL: Record<string, string> = {
   ifood: 'iFood', cardapio: 'Cardápio', cardapio_web: 'Cardápio Web', anotaai: 'Anota Aí',
-  keeta: 'Keeta', rappi: 'Rappi', '99food': '99Food', delivery_direto: 'Delivery Direto',
+  keeta: 'Keeta', rappi: 'Rappi', '99food': '99Food',
   manual: 'Manual', n8n: 'WhatsApp',
 };
 const CANAL_COR: Record<string, string> = {
@@ -48,7 +50,7 @@ const CANAL_COR: Record<string, string> = {
 // (integração conectada) ou tem pedido — ver `gruposVisiveis`.
 const GRUPOS = [
   { key: 'regem', titulo: 'Cardápio Regem', dica: 'pedidos do seu cardápio', icone: '🟡' },
-  { key: 'integrado', titulo: 'Cardápio integrado', dica: 'Anota Aí · Cardápio Web · Delivery Direto · Rappi', icone: '🔗' },
+  { key: 'integrado', titulo: 'Cardápio integrado', dica: 'Anota Aí · Cardápio Web · Rappi', icone: '🔗' },
   { key: 'marketplace', titulo: 'Marketplaces', dica: 'iFood · 99Food · Keeta', icone: '🏬' },
   { key: 'totem', titulo: 'Totem GoGeM', dica: 'pedidos em dinheiro — cobrar no balcão', icone: '🕹️' },
 ] as const;
@@ -129,8 +131,9 @@ export default function RetiradaPage() {
   useEffect(() => {
     setCat(getCategoria());
     reload();
-    const t = setInterval(reload, 15000);
-    return () => clearInterval(t);
+    // A releitura de 15 s (três consultas) para com a aba oculta e, na volta, lê uma vez na hora (DES-R1-16). O aviso de
+    // "Cheguei" (Shell) e o pagamento em andamento têm ciclo próprio e não passam por aqui.
+    return lerComAbaVisivel(() => void reload(), 15000);
   }, [reload]);
 
   // Quem já chegou sobe para o topo da coluna (o que esperou mais primeiro); o resto fica na ordem de sempre, e o pedido
@@ -478,7 +481,7 @@ function PedidoCard({
           )}
           <p className="mt-1 truncate text-sm font-medium">{p.clienteNome || 'Cliente'}</p>
           {p.clienteTelefone && (
-            <p className="truncate text-xs text-muted-foreground">{p.clienteTelefone}</p>
+            <p className="break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>
           )}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">

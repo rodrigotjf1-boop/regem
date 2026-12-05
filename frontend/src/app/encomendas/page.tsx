@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
 import { aguardaAgendado, esperaPagamentoOnline, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -121,7 +122,7 @@ export default function EncomendasPage() {
                             <p className="text-xs text-muted-foreground">
                               {hora(p.agendamento) ? `⏰ ${hora(p.agendamento)} · ` : ''}
                               {p.tipo === 'entrega' ? '🛵 Entrega' : '🏪 Retirada'}
-                              {p.clienteTelefone ? ` · ${p.clienteTelefone}` : ''}
+                              {textoDoTelefone(p) ? ` · ${textoDoTelefone(p)}` : ''}
                             </p>
                           </div>
                           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}>

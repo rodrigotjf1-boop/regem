@@ -3,7 +3,7 @@
 // aplicativo do Regem (o mesmo do hub: `DMS_ID_EMISSOR`, `HUB_APLICATIVO`, `HUB_SEGREDO`) e o segredo da ligação da
 // loja no cabeçalho `DMS-Ligacao`. Contrato da porta: `docs/porta-mcp.md` do Orzuni.
 //
-// Tudo DESLIGADO por padrão, em três chaves: `ORZUNI_LIGADO` (a distribuição liga no EasyPanel), o direito
+// Tudo DESLIGADO por padrão, em três chaves: `ORZUNI_LIGADO` (a distribuição liga no Dokploy), o direito
 // `ifood_pelo_orzuni` da empresa e a ligação viva da loja. Sem as três, nada sai.
 
 import { ErroMcp, montarChaveIdempotencia } from '../../dms/integracao-dms';

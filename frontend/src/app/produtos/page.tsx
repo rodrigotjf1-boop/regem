@@ -46,7 +46,6 @@ const CANAL_LABEL: Record<string, string> = {
   ifood: 'iFood',
   '99food': '99food',
   anotaai: 'Anota Aí',
-  delivery_direto: 'Delivery Direto',
   cardapio_web: 'Cardápio Web',
   rappi: 'Rappi',
   keeta: 'Keeta',
@@ -268,6 +267,9 @@ export default function ProdutosPage() {
         // O banco devolve "34.90"; no campo, com vírgula (o servidor aceita as duas).
         precoIfood: p.precoIfood != null ? String(p.precoIfood).replace('.', ',') : '',
         noIfood: p.noIfood === true,
+        // A seção "99" do editar (MP-11): o preço só para ler (muda na Gestão do catálogo); a marca vai se mudou.
+        preco99: p.preco99 != null ? String(p.preco99).replace('.', ',') : '',
+        na99: p.na99 === true,
         sugestoes: p.sugestoes ?? [],
         duracaoMin: p.duracaoMin ?? '',
         vendaMultiplo: p.vendaMultiplo ?? '',
@@ -307,6 +309,11 @@ export default function ProdutosPage() {
     // senão o cardápio mostraria "de R$20 por R$30" (promoção mais cara).
     const pv = Number(String(f.precoVenda).replace(',', '.')) || 0;
     const pp = f.precoPromocional !== '' ? Number(String(f.precoPromocional).replace(',', '.')) : null;
+    // Zero ou negativo não é promoção (PROMO-R1-03): o −5 virava crédito no cardápio. O servidor confere de novo.
+    if (pp !== null && Number.isFinite(pp) && pp <= 0) {
+      setErro('O preço promocional tem de ser maior que zero. Para tirar a promoção, deixe o campo vazio.');
+      return;
+    }
     if (pp !== null && pp > 0 && pv > 0 && pp >= pv) {
       setErro('O preço promocional deve ser menor que o preço de venda.');
       return;
@@ -394,7 +401,7 @@ export default function ProdutosPage() {
         // "onde vende" vão só se a pessoa MUDOU (regravar o lido desfaria o que a Gestão ou o totem mudaram no meio), e os
         // canais da lista um por vez, pela pausa por canal (a lista nunca é regravada inteira).
         for (const k of ['precoVenda', 'precoIfood', 'disponivelBalcao', 'disponivelCardapio', 'noIfood', 'canaisPausados']) delete body[k];
-        const { patch, canais } = mudancasAoEditar(antesDeVenda ?? estadoDeVenda(f), estadoDeVenda(f), ifoodLigado);
+        const { patch, canais } = mudancasAoEditar(antesDeVenda ?? estadoDeVenda(f), estadoDeVenda(f), ifoodLigado, com99);
         Object.assign(body, patch);
         if (f.tipo === 'combo' && versaoLida.current) body.versao = versaoLida.current;
         await api.atualizarProduto(editId, body);

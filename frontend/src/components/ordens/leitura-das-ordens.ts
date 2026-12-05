@@ -12,6 +12,16 @@ export const TETO_DE_PAGINAS = 40;
 export type Leitura = { linhas: any[]; completo: boolean; apos: string };
 
 /**
+ * A resposta da lista de ordens é uma LISTA (EST-R6-04, "contrato de resposta das páginas"): um 2xx em outro formato (um objeto
+ * no lugar da página seguinte) virava "página vazia" — a leitura dizia que chegou ao fim com 500 de 501, sem aviso. Agora é erro:
+ * a tela mostra "não consegui ler" e oferece tentar de novo (não li ≠ vazio, V37).
+ */
+export function listaDaResposta(r: unknown): any[] {
+  if (!Array.isArray(r)) throw new Error('A lista de ordens chegou num formato inesperado. Tente de novo.');
+  return r;
+}
+
+/**
  * As páginas de uma leitura, pelo `cursor` da última linha (EST-R4-09): o servidor ordena por data, criação e id (as mais recentes
  * primeiro), e a página seguinte começa logo depois da última recebida — nada se repete nem fica de fora, mesmo com ordens mudando
  * de situação entre uma página e outra. Para no teto: `completo = false` e `apos` = de onde o "Mostrar mais" continua (rodada 5:
@@ -26,7 +36,7 @@ export async function lerPaginas(
   const linhas: any[] = [];
   for (let pagina = 0; pagina < teto; pagina++) {
     const r = await buscar(`${filtro}&limite=${LIMITE}${apos ? `&apos=${encodeURIComponent(apos)}` : ''}`);
-    const lote = Array.isArray(r) ? r : [];
+    const lote = listaDaResposta(r);
     linhas.push(...lote);
     const ultimo = lote[lote.length - 1];
     if (lote.length < LIMITE || !ultimo?.cursor) return { linhas, completo: true, apos: '' };

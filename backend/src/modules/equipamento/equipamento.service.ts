@@ -5,7 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { equipamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
-import { edgeAtivo } from '../../common/edge-ativo';
+import { edgeAtivo, lojasComEdgeAtivo } from '../../common/edge-ativo';
 import { conferirProximoKds, proximoEfetivo } from '../../common/fluxo-kds';
 import { correnteDosKds, empresaDeUmaLoja, temVaiDoKdsDaRede, tirarVaiDoKdsDaRede } from '../../common/vai-da-loja';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
@@ -21,6 +21,7 @@ import { mesmoLugarDeParear, ondeDigitar } from '../../common/onde-digitar';
 import { CANAIS, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata } from '../ponte-chat/lideranca';
 import { instanteDe } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
+import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -77,17 +78,38 @@ export class EquipamentoService {
 
   // F10 — com edge ATIVO, o servidor local é a fonte da verdade da config de
   // impressão: a nuvem não sobrescreve (impressora/roteamento/KDS). Edite no edge.
-  private async garantirConfigLocal(tenantId: string, tipo?: string) {
-    if (await edgeAtivo(this.db, tenantId)) {
+  // EDGE-R1-76 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a pergunta é pela LOJA DO EQUIPAMENTO
+  // (`unidadeId`) — antes era "a empresa tem algum servidor?", e o servidor da loja A recusava parear a TV da loja B, que
+  // não tem servidor. Sem loja no equipamento (ou sem saber qual), vale a empresa inteira, como sempre (V4/V53, `edgeAtivo`).
+  private async garantirConfigLocal(tenantId: string, tipo?: string, unidadeId: string | null = null) {
+    if (await edgeAtivo(this.db, tenantId, unidadeId)) {
       // A tela de senhas segue a mesma regra (ela mostra a cozinha do servidor da loja), com o nome dela no aviso.
       const oQue = tipo === 'tela_senhas' ? 'A tela de senhas desta loja é configurada' : 'Configuração de impressão gerenciada';
       throw new ForbiddenException(`${oQue} pelo servidor local (edge) desta loja. Edite direto no servidor local.`);
     }
   }
 
-  // Consulta simples p/ o front decidir se mostra a config em modo somente-leitura.
+  /**
+   * A mesma trava, pela loja do equipamento `id`. Sem servidor nenhum na empresa, nada a decidir nem a ler (a consulta de
+   * sempre). Com algum: a loja do equipamento decide; sem loja (ou sem achar — a rota diz "não encontrado"), a empresa inteira.
+   */
+  private async garantirConfigLocalDoEquipamento(tenantId: string, id: string, tipo?: string) {
+    if (!(await edgeAtivo(this.db, tenantId))) return;
+    let unidadeId: string | null = null;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id ?? ''))) {
+      const [row] = await this.db
+        .select({ unidadeId: equipamento.unidadeId })
+        .from(equipamento)
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id)));
+      unidadeId = row?.unidadeId ?? null;
+    }
+    await this.garantirConfigLocal(tenantId, tipo, unidadeId);
+  }
+
+  // Consulta para o front decidir, POR EQUIPAMENTO, se mostra a config em modo somente-leitura: `ativo` (algum servidor da
+  // empresa, a resposta de sempre) e as lojas com servidor — a tela aplica a regra do `edgeAtivo` com a loja (EDGE-R1-76).
   edgeAtivo(tenantId: string) {
-    return edgeAtivo(this.db, tenantId).then((ativo) => ({ ativo }));
+    return lojasComEdgeAtivo(this.db, tenantId);
   }
 
   private novoToken() {
@@ -174,12 +196,13 @@ export class EquipamentoService {
   // Código de 6 dígitos, fácil de ditar por telefone no suporte.
   async gerarCodigo(tenantId: string, id: string, atorId: string | null, atorPerfil: string | null, via?: ViaDaAcao) {
     const [alvo] = await this.db
-      .select({ id: equipamento.id, nome: equipamento.nome, tipo: equipamento.tipo })
+      .select({ id: equipamento.id, nome: equipamento.nome, tipo: equipamento.tipo, unidadeId: equipamento.unidadeId })
       .from(equipamento)
       .where(and(eq(equipamento.id, id), eq(equipamento.tenantId, tenantId)));
     if (!alvo) throw new NotFoundException('Equipamento não encontrado.');
-    // A estação e a tela de senhas pareiam no servidor da loja: o código gerado na nuvem não chega a ele a tempo.
-    if (alvo.tipo === 'estacao_impressao' || alvo.tipo === 'tela_senhas') await this.garantirConfigLocal(tenantId, alvo.tipo);
+    // A estação e a tela de senhas pareiam no servidor DA LOJA DELAS: o código gerado na nuvem não chega a ele a tempo. A loja
+    // sem servidor pareia pela nuvem, mesmo com outra loja da empresa com o dela (EDGE-R1-76).
+    if (alvo.tipo === 'estacao_impressao' || alvo.tipo === 'tela_senhas') await this.garantirConfigLocal(tenantId, alvo.tipo, alvo.unidadeId ?? null);
     this.recusarAppNaLoja(alvo.tipo);
 
     // Evita 0 à esquerda sumindo e colisão com código já pendente de outro PC.
@@ -532,12 +555,21 @@ export class EquipamentoService {
     // F10 — impressora/KDS são config de impressão: com edge ativo, cria no edge. A estação de
     // impressão também: ela pareia e imprime pelo servidor da loja (mig 324).
     // A tela de senhas também (mig 337): ela mostra a cozinha do servidor da loja e pareia nele.
-    if (['impressora', 'kds', 'estacao_impressao', 'tela_senhas'].includes(dto.tipo)) await this.garantirConfigLocal(tenantId, dto.tipo);
+    // A loja do equipamento novo decide (EDGE-R1-76); sem loja, a empresa inteira.
+    if (['impressora', 'kds', 'estacao_impressao', 'tela_senhas'].includes(dto.tipo)) await this.garantirConfigLocal(tenantId, dto.tipo, dto.unidadeId ?? null);
     this.recusarAppNaLoja(dto.tipo);
     if (dto.tipo === 'pdv')
       await garantirImpressoraDaLoja(this.db, tenantId, dto.impressoraPadraoId ?? null, dto.unidadeId ?? null);
     // "Ligada em" (mig 324): a mesma conferência do salvar impressora.
     if (dto.tipo === 'impressora' && dto.estacaoId) await this.conferirEstacao(tenantId, dto.estacaoId, dto.unidadeId ?? null);
+    // O KDS novo já com a impressora do ticket (IMP-R6-07): a etiquetadora ZPL/EPL não imprime a via de produção.
+    if (dto.tipo === 'kds' && dto.impressoraDestinoId) {
+      const [imp] = await this.db
+        .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+        .from(equipamento)
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, dto.impressoraDestinoId), eq(equipamento.tipo, 'impressora')));
+      if (imp) this.exigirQueImprimaAFicha(imp);
+    }
     const token = this.novoToken();
     const [row] = await this.db
       .insert(equipamento)
@@ -897,7 +929,7 @@ export class EquipamentoService {
     if (!atual) throw new NotFoundException('Equipamento não encontrado');
     if (!atual.ativo) throw new BadRequestException('Equipamento revogado não é editado.');
     // Com servidor local ativo, impressora, KDS e tela de senhas são configurados nele (mesma trava do cadastro).
-    if (atual.tipo === 'impressora' || atual.tipo === 'kds' || atual.tipo === 'tela_senhas') await this.garantirConfigLocal(tenantId, atual.tipo);
+    if (atual.tipo === 'impressora' || atual.tipo === 'kds' || atual.tipo === 'tela_senhas') await this.garantirConfigLocal(tenantId, atual.tipo, atual.unidadeId ?? null);
     this.recusarAppNaLoja(atual.tipo);
 
     const set: { nome?: string; escopo?: string; setorId?: string | null; pdvMainId?: string; proximoKdsId?: null } = {};
@@ -1043,7 +1075,7 @@ export class EquipamentoService {
     if (row.ativo) throw new BadRequestException('Este equipamento já está em uso.');
     if (row.revogadoEm && Date.now() - new Date(row.revogadoEm).getTime() > DIAS_PARA_REATIVAR * 86400000)
       throw new BadRequestException(`Revogado há mais de ${DIAS_PARA_REATIVAR} dias: cadastre o equipamento de novo.`);
-    if (['impressora', 'kds', 'estacao_impressao', 'tela_senhas'].includes(row.tipo)) await this.garantirConfigLocal(tenantId, row.tipo);
+    if (['impressora', 'kds', 'estacao_impressao', 'tela_senhas'].includes(row.tipo)) await this.garantirConfigLocal(tenantId, row.tipo, row.unidadeId ?? null);
     this.recusarAppNaLoja(row.tipo);
     if (row.tipo === 'servidor_local' && !row.integrador) {
       let outro: { nome: string } | undefined;
@@ -1307,7 +1339,7 @@ export class EquipamentoService {
     dto: { imprimeAoAvancar?: boolean; imprimeNoStatus?: string; impressoraDestinoId?: string | null },
     ator?: AtorEquipamento,
   ) {
-    await this.garantirConfigLocal(tenantId);
+    await this.garantirConfigLocalDoEquipamento(tenantId, id); // a loja DESTE KDS decide (EDGE-R1-76)
     const status = ['recebido', 'preparo', 'pronto', 'entregue'].includes(dto?.imprimeNoStatus ?? '')
       ? (dto.imprimeNoStatus as string)
       : 'pronto';
@@ -1323,12 +1355,13 @@ export class EquipamentoService {
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id), eq(equipamento.tipo, 'kds')));
       if (!kds) throw new NotFoundException('KDS não encontrado.');
       const [imp] = await this.db
-        .select({ ativo: equipamento.ativo })
+        .select({ ativo: equipamento.ativo, nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
         .from(equipamento)
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, impressoraId), eq(equipamento.tipo, 'impressora')));
       if (!imp) throw new BadRequestException('Impressora não encontrada.');
       if (!imp.ativo) throw new BadRequestException('Esta impressora está desligada — escolha uma impressora ligada.');
       await garantirImpressoraDaLoja(this.db, tenantId, impressoraId, kds.unidadeId ?? null);
+      this.exigirQueImprimaAFicha(imp);
     }
     const [row] = await this.db
       .update(equipamento)
@@ -1355,11 +1388,26 @@ export class EquipamentoService {
     return this.publico(row);
   }
 
+  /**
+   * IMP-R6-07 (auditoria da Impressão, rodada 6, 01/12/2026): a impressora do ticket do KDS imprime a VIA DE PRODUÇÃO — texto em
+   * ESC/POS. O cadastro aceitava a etiquetadora ZPL ou EPL: o despacho confirmava a etapa, gravava a ficha nela e o PC mandava
+   * ESC/POS à Zebra/Argox (nada saía). Agora a MESMA matriz documento × linguagem da reimpressão (`documento-da-impressora.ts`):
+   * a que não serve é recusada aqui, com o motivo e o que escolher.
+   */
+  private exigirQueImprimaAFicha(imp: { nome: string | null; linguagemEtiqueta: string | null }) {
+    if (impressoraServeAoDocumento('producao', imp.linguagemEtiqueta)) return;
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'IMPRESSORA_NAO_SERVE',
+      message: motivoDaImpressoraQueNaoServe('producao', imp.nome, imp.linguagemEtiqueta),
+    });
+  }
+
   // Fase E — próximo KDS da cadeia: quando o cartão fica PRONTO, passa para ele (Cozinha em estações, entrega 2). null =
   // termina aqui. As mesmas regras da gaveta "Configurar este KDS" (`common/fluxo-kds`): KDS ligado da mesma loja, sem
   // círculo, e o despacho não manda para outro KDS. Antes só se recusava o "aponta para si mesmo".
   async setProximoKds(tenantId: string, id: string, proximoKdsId: string | null, ator?: AtorEquipamento) {
-    await this.garantirConfigLocal(tenantId);
+    await this.garantirConfigLocalDoEquipamento(tenantId, id); // a loja DESTE KDS decide (EDGE-R1-76)
     if (proximoKdsId === id) throw new BadRequestException('Um KDS não pode apontar para si mesmo.');
     if (proximoKdsId) {
       const [kds] = await this.db
@@ -1397,7 +1445,7 @@ export class EquipamentoService {
     dto: { fazCupom?: boolean; fazProducao?: boolean },
     ator?: AtorEquipamento,
   ) {
-    await this.garantirConfigLocal(tenantId);
+    await this.garantirConfigLocalDoEquipamento(tenantId, id); // a loja DESTA impressora decide (EDGE-R1-76)
     const set: { fazCupom?: boolean; fazProducao?: boolean } = {};
     if (dto.fazCupom != null) set.fazCupom = !!dto.fazCupom;
     if (dto.fazProducao != null) set.fazProducao = !!dto.fazProducao;
@@ -1494,7 +1542,9 @@ export class EquipamentoService {
   // imprime) e "Impressoras e cupons" (direcionamento, conexão, vias). Antes cada salvar regravava
   // TODOS os campos — o de uma tela zerava, com os valores padrão, o que a outra tinha configurado.
   async salvarImpressora(tenantId: string, dto: any, ator?: AtorEquipamento) {
-    await this.garantirConfigLocal(tenantId);
+    // A loja DESTA impressora decide (EDGE-R1-76): a gravada na edição; a do pedido no cadastro (sem loja, a empresa inteira).
+    if (dto?.id) await this.garantirConfigLocalDoEquipamento(tenantId, dto.id);
+    else await this.garantirConfigLocal(tenantId, undefined, typeof dto?.unidadeId === 'string' && dto.unidadeId ? dto.unidadeId : null);
     let atual: any = null;
     if (dto.id) {
       [atual] = await this.db
@@ -1618,7 +1668,7 @@ export class EquipamentoService {
   }
 
   async removerImpressora(tenantId: string, id: string, ator?: AtorEquipamento) {
-    await this.garantirConfigLocal(tenantId);
+    await this.garantirConfigLocalDoEquipamento(tenantId, id); // a loja DESTA impressora decide (EDGE-R1-76)
     const [row] = await this.db
       .delete(equipamento)
       .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id), eq(equipamento.tipo, 'impressora')))

@@ -22,9 +22,10 @@ const ferramenta = (name: string, description: string, params: Param[] = []) => 
 export const FERRAMENTAS_DO_ATENDENTE = [
   ferramenta(
     'consultar_loja',
-    'Informações da loja AGORA: aberta, horário, quando abre, pagamentos, endereço, pedido mínimo, tempo de entrega, link do cardápio, taxas por bairro, mensagem de ausência, respostas prontas e base de conhecimento.',
+    'Informações da loja AGORA: aberta, horário, quando abre, pagamentos (com as bandeiras de cartão e de vale de cada forma), endereço, pedido mínimo, tempo de entrega, link do cardápio, taxas por bairro, mensagem de ausência, respostas prontas e base de conhecimento.',
+    [['bandeira', 'A bandeira de cartão ou de vale que o cliente perguntou (ex.: Alelo, Sodexo, Amex), como ele escreveu: a resposta diz se passa. Vazio se ele não perguntou por bandeira', 'string']],
   ),
-  ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens.', [
+  ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens. Traz também os mais pedidos da loja nos últimos 30 dias (maisPedidos), quando a loja tem esse dado.', [
     ['busca', 'O produto ou palavra que o cliente procura (ex.: x-bacon, pizza, coca). Vazio para ver o cardápio todo.', 'string'],
   ]),
   ferramenta(
@@ -67,7 +68,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     [
       [
         'acao',
-        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao), cancelar_agendado ou cancelar_pedido_feito (o pedido já feito: "Sim, cancelar" ou "Não vou receber" em observacao)',
+        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao), cpf_na_nota (o CPF em observacao — só quando o cliente pedir; sem pedido em montagem, vale para o já feito) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao), pedido_cpf (o CPF da nota do pedido já feito em observacao), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao), cancelar_agendado ou cancelar_pedido_feito (o pedido já feito: "Sim, cancelar" ou "Não vou receber" em observacao)',
         'string',
       ],
       ['produto', 'adicionar: o nome do produto como o cliente disse ou como veio da busca (ex.: x-bacon, trio x-bacon). Vazio nas outras ações', 'string'],
@@ -77,10 +78,15 @@ export const FERRAMENTAS_DO_ATENDENTE = [
       ['quantidade', 'Quantas unidades (1 se o cliente não disse). Em alterar: a nova quantidade, ou 0 para não mudar', 'number'],
       [
         'observacao',
-        'Observação do item (ex.: sem cebola, bem passado). Em usar_cupom: o código do cupom. Em observacao_do_pedido: o texto. Em troco_da_mudanca: o valor ou não preciso. Em pedido_pagamento: a forma (ex.: cartão, dinheiro troco 100, cartão 30 + dinheiro). Em agendar e pedido_horario: o dia e a hora (ex.: hoje 19:30). Em cancelar_agendado: "Sim, cancelar" só depois que o cliente tocar nele. Vazio se nenhuma',
+        'Observação do item (ex.: sem cebola, bem passado). Em usar_cupom: o código do cupom. Em observacao_do_pedido: o texto. Em troco_da_mudanca: o valor ou não preciso. Em pedido_pagamento: a forma (ex.: cartão, dinheiro troco 100, cartão 30 + dinheiro). Em cpf_na_nota e pedido_cpf: o CPF como o cliente mandou. Em agendar e pedido_horario: o dia e a hora (ex.: hoje 19:30). Em cancelar_agendado: "Sim, cancelar" só depois que o cliente tocar nele. Vazio se nenhuma',
         'string',
       ],
       ['linha', 'alterar ou remover: o número do item no pedido (campo linha). 0 em adicionar', 'number'],
+      [
+        'abertura',
+        'Só em pedido_por, pedido_tirar, pedido_trocar, pedido_observacao, pedido_pagamento e pedido_virar_retirada: UMA frase curta e calorosa, com as suas palavras, que acolhe o que o cliente pediu, chamando pelo nome quando souber (ex.: o cliente pede para não buzinar porque o bebê dorme → Claro! Com o bebê dormindo, o entregador não buzina). O Regem põe essa frase em cima da conferência da mudança: nada de número, valor, item, pergunta ou link nela — isso a conferência já mostra. Vazio nas outras ações',
+        'string',
+      ],
     ],
   ),
   ferramenta(
@@ -110,7 +116,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ]),
   ferramenta(
     'promocoes_da_loja',
-    'Os cupons que ESTE cliente pode usar agora (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
+    'As promoções da loja agora: os produtos com preço de promoção (o preço de agora e o de antes), as chamadas dos banners do cardápio, os cupons que ESTE cliente pode usar (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
     [['motivo', 'Em poucas palavras, o que o cliente perguntou (ex.: tem cupom?)', 'string']],
   ),
 ];
@@ -177,7 +183,7 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
   const loja = { instancia: c.instancia, phoneNumberId: c.phoneNumberId };
   switch (nome) {
     case 'consultar_loja':
-      return { rota: 'loja', query: loja };
+      return { rota: 'loja', query: { ...loja, bandeira: texto(i.bandeira).trim().slice(0, 40) } };
     case 'buscar_no_cardapio':
       return { rota: 'cardapio', query: { ...loja, busca: texto(i.busca) } };
     case 'taxa_de_entrega':
@@ -217,6 +223,8 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
           quantidade: numero(i.quantidade),
           observacao: texto(i.observacao),
           linha: numero(i.linha),
+          // A linha da IA antes da conferência da mudança (aprovada pelo dono em 03/12/2026); o Regem confere e corta.
+          abertura: texto(i.abertura),
         },
       };
     case 'definir_entrega':

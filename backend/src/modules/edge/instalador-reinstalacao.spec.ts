@@ -17,7 +17,8 @@ describe('instalador: reinstalação na mesma máquina herda a configuração', 
 
   it('lê a configuração anterior ANTES do -Limpar apagar o .env.local, e só usa depois', () => {
     const leitura = fonte.indexOf('$envHerdado = Ler-EnvLocal $envAntigo');
-    const apaga = fonte.indexOf('Remove-Item $envAntigo');
+    // O -Limpar apaga o .env.local na Remover-BancoEConfiguracaoAnterior, depois de afastar o banco inteiro (EDGE-R1-74).
+    const apaga = fonte.indexOf('$restos = @(Remover-BancoEConfiguracaoAnterior $base $root $envAntigo)');
     expect(leitura).toBeGreaterThan(-1);
     expect(apaga).toBeGreaterThan(leitura);
     for (const uso of ['$jwt = $envHerdado.JWT_SECRET', '$OtpWebhookUrl = $envHerdado.OTP_WEBHOOK_URL']) {

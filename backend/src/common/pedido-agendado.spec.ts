@@ -14,7 +14,9 @@ import {
   janelasDoDia,
   janelasMaisPerto,
   preparoDoTipo,
+  quandoDaCozinha,
   quandoDoAgendado,
+  situacaoDoAgendadoParaOAtendente,
   trechosContinuos,
   trechosDoDia,
 } from './pedido-agendado';
@@ -136,11 +138,28 @@ describe('pedido agendado: preparo e o texto ao cliente', () => {
     expect(emSaoPaulo(inicioDoPreparo(sp('2026-11-18T19:30'), 40)).hora).toBe('18:50');
   });
 
-  it('"hoje, 19:30", "amanhã, 20:00" e "sáb 21/11, 19:00", com o fim da janela', () => {
-    const agora = sp('2026-11-18T16:10');
+  it('"hoje, 19:30", "amanhã (quinta), 20:00" e "sáb 21/11, 19:00", com o fim da janela', () => {
+    const agora = sp('2026-11-18T16:10'); // quarta
     expect(quandoDoAgendado(sp('2026-11-18T19:30'), agora)).toEqual({ texto: 'hoje, 19:30', hora: '19:30', ate: '19:45' });
-    expect(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto).toBe('amanhã, 20:00');
+    // O "amanhã" leva o dia da semana (o dono, 03/12/2026 — B11 da 11ª rodada: "amanhã" sozinho confundia quem disse "sexta").
+    expect(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto).toBe('amanhã (quinta), 20:00');
     expect(quandoDoAgendado(sp('2026-11-21T19:00'), agora).texto).toBe('sáb 21/11, 19:00');
+    // Sábado → domingo, com o acento e sem "-feira".
+    expect(quandoDoAgendado(sp('2026-11-22T12:00'), sp('2026-11-21T09:00')).texto).toBe('amanhã (domingo), 12:00');
+    expect(quandoDoAgendado(sp('2026-11-21T12:00'), sp('2026-11-20T09:00')).texto).toBe('amanhã (sábado), 12:00');
+  });
+
+  it('a hora da cozinha logo depois do horário do pedido: sem repetir o dia da semana', () => {
+    const agora = sp('2026-11-18T16:10');
+    expect(quandoDaCozinha(sp('2026-11-18T18:50'), agora)).toBe('hoje às 18:50');
+    expect(quandoDaCozinha(sp('2026-11-19T11:20'), agora)).toBe('amanhã às 11:20');
+    expect(quandoDaCozinha(sp('2026-11-21T18:30'), agora)).toBe('sáb 21/11 às 18:30');
+  });
+
+  it('o texto do agendado lido de volta (a IA repete o que o Regem disse): "amanhã" vence o dia da semana', () => {
+    const agora = sp('2026-11-18T16:10');
+    expect(horarioDoTexto(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto, agora)).toEqual({ valor: '2026-11-19T20:00' });
+    expect(horarioDoTexto('amanhã (quinta), 20:00', agora)).toEqual({ valor: '2026-11-19T20:00' });
   });
 });
 
@@ -158,6 +177,24 @@ describe('pedido agendado pelo atendente (D4c): o horário que o cliente disse',
     expect(horarioDoTexto('22/11 12:00', agora)).toEqual({ valor: '2026-11-22T12:00' });
     // dd/mm que já passou é do ano que vem.
     expect(horarioDoTexto('05/01 12:00', agora)).toEqual({ valor: '2027-01-05T12:00' });
+  });
+
+  it('lê o DIA DA SEMANA: o próximo a partir de hoje (B11 da avaliação: "quinta 10:00" virava hoje 10:00 e depois 22:00)', () => {
+    // Hoje é quarta, 18/11.
+    expect(horarioDoTexto('quinta 10:00', agora)).toEqual({ valor: '2026-11-19T10:00' });
+    expect(horarioDoTexto('Quinta-feira às 10h30', agora)).toEqual({ valor: '2026-11-19T10:30' });
+    expect(horarioDoTexto('sábado 19:30', agora)).toEqual({ valor: '2026-11-21T19:30' });
+    expect(horarioDoTexto('na segunda feira 12:00', agora)).toEqual({ valor: '2026-11-23T12:00' });
+    expect(horarioDoTexto('terça às oito da noite', agora)).toEqual({ valor: '2026-11-24T20:00' });
+    expect(horarioDoTexto('domingo onze e meia', agora)).toEqual({ valor: '2026-11-22T11:30' });
+    // O dia de hoje vale hoje; "que vem" no mesmo dia, a semana seguinte.
+    expect(horarioDoTexto('quarta 20:00', agora)).toEqual({ valor: '2026-11-18T20:00' });
+    expect(horarioDoTexto('quarta que vem 20:00', agora)).toEqual({ valor: '2026-11-25T20:00' });
+    // O dia escrito e o "amanhã" vencem o dia da semana.
+    expect(horarioDoTexto('amanhã, quinta, 10:00', agora)).toEqual({ valor: '2026-11-19T10:00' });
+    expect(horarioDoTexto('sexta 27/11 12:00', agora)).toEqual({ valor: '2026-11-27T12:00' });
+    // As leituras pelo atendimento seguem o dia lido ("quinta às 8" → 08:00 e 20:00 de quinta).
+    expect(leiturasDoHorario('quinta às 8', agora)).toEqual({ leituras: ['2026-11-19T08:00', '2026-11-19T20:00'], preferePrimeira: false });
   });
 
   it('"o quanto antes" tira o agendamento; sem hora (ou hora impossível) não se entende', () => {
@@ -241,6 +278,39 @@ describe('pedido agendado: "8 horas" pelo horário de atendimento da loja (regra
     expect(escolher('amanhã 8 horas', diaTodo)).toEqual({ duvida: ['2026-11-19T08:00', '2026-11-19T20:00'] });
     expect(escolher('Amanhã 08:00', diaTodo)).toEqual({ valor: '2026-11-19T08:00', deOutroJeito: false });
     expect(escolher('amanhã 8 da noite', diaTodo)).toEqual({ valor: '2026-11-19T20:00', deOutroJeito: false });
+  });
+
+  it('as duas no atendimento e só uma com vaga: PERGUNTA — nunca troca calado para 12 h depois (B11 da 2ª rodada, 02/12)', () => {
+    // Quinta 19/11 a loja abre às 10:00; com 40 min de preparo, as 10:00 não têm vaga (a cozinha começaria antes de abrir).
+    const quinta = [{ dia: 4, ativo: true, abre: '10:00', fecha: '23:59' }];
+    expect(conferir(quinta, '2026-11-19T10:00').ok).toBe(false);
+    expect(conferir(quinta, '2026-11-19T22:00').ok).toBe(true);
+    // Antes: ficava 22:00 ("o sistema não aceitou as 10:00, agendou para as 22:00"). Agora: "10 da manhã ou 22:00?".
+    expect(escolher('quinta 10:00', quinta)).toEqual({ duvida: ['2026-11-19T10:00', '2026-11-19T22:00'] });
+    // Respondida a dúvida, a manhã fica 10:00 — é dela a recusa, com os horários livres mais perto da manhã.
+    expect(escolher('Amanhã 10:00 da manhã', quinta)).toEqual({ valor: '2026-11-19T10:00', deOutroJeito: false });
+    const c = conferir(quinta, '2026-11-19T10:00');
+    expect(c.ok === false && c.sugestoes.map((j) => j.valor)[0]).toBe('2026-11-19T10:45');
+  });
+
+  // ERR-1249 (a 8ª rodada, 03/12/2026 — B11): o rótulo "Amanhã 10:45" que o Regem ofereceu voltava como "10:45 ou 22:45?".
+  it('o rótulo da manhã leva "da manhã" e volta com UMA leitura — o horário que o Regem ofereceu nunca vira a dúvida', () => {
+    const quinta = [{ dia: 4, ativo: true, abre: '10:00', fecha: '23:59' }];
+    for (const [valor, rotulo] of [
+      ['2026-11-19T10:45', 'Amanhã 10:45 da manhã'],
+      ['2026-11-18T08:00', 'Hoje 08:00 da manhã'],
+      ['2026-11-22T11:30', '22/11 11:30 da manhã'],
+      ['2026-11-19T12:00', 'Amanhã 12:00'],
+      ['2026-11-19T22:45', 'Amanhã 22:45'],
+      ['2026-11-19T00:30', 'Amanhã 00:30'],
+    ] as const) {
+      expect(rotuloDaJanela(valor, agora)).toBe(rotulo);
+      expect(leiturasDoHorario(rotulo, agora)).toMatchObject({ leituras: [valor] });
+      expect(horarioDoTexto(rotulo, agora)).toEqual({ valor });
+    }
+    expect(escolher(rotuloDaJanela('2026-11-19T10:45', agora), quinta)).toEqual({ valor: '2026-11-19T10:45', deOutroJeito: false });
+    // Sem o período, a hora dita pelo cliente continua perguntando (a regra da 2ª rodada).
+    expect(escolher('amanhã 10:45', quinta)).toEqual({ duvida: ['2026-11-19T10:45', '2026-11-19T22:45'] });
   });
 
   it('as 8 da manhã de HOJE já passaram (16:10): "8 horas" é 20:00, sem perguntar', () => {
@@ -349,5 +419,42 @@ describe('pedido agendado: o atendimento que atravessa a meia-noite (ERR-552)', 
     const j = janelasDoDia({ horarios: [], dia: '2026-11-21', agora: sp('2026-11-20T12:00'), antecedenciaMin: 45, preparoMin: 30, limite: null });
     expect(j[0].valor).toBe('2026-11-21T00:00');
     expect(j).toHaveLength(96); // as 96 janelas de 15 min do dia
+  });
+});
+
+describe('o pedido agendado na consulta do atendente (C11 da avaliação, 02/12/2026)', () => {
+  const agora = sp('2026-11-18T14:05'); // quarta
+  const cfg = { tempoEntregaMin: 40, tempoRetiradaMin: 20 };
+  const base = { status: 'confirmado', statusPagamento: null, tipo: 'retirada', retiradaTipo: 'agendado' };
+
+  it('aceito e longe do preparo: AGENDADO, quando a cozinha começa e que o horário ainda muda — nunca "EM PRODUÇÃO"', () => {
+    const t = situacaoDoAgendadoParaOAtendente({ ...base, agendamento: sp('2026-11-18T17:15') }, cfg, agora)!;
+    expect(t).toBe(
+      'Seu pedido está AGENDADO para hoje, 17:15 e a loja já aceitou. Ainda não está em produção: a cozinha começa hoje às 16:55, e até lá o horário pode mudar.',
+    );
+    expect(t).not.toContain('EM PRODUÇÃO');
+    // A entrega usa o preparo da entrega (40 min); o de amanhã diz "amanhã".
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, tipo: 'entrega', agendamento: sp('2026-11-19T12:00') }, cfg, agora)).toContain(
+      'a cozinha começa amanhã às 11:20',
+    );
+    // Recebido e ainda não aceito.
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, status: 'novo', agendamento: sp('2026-11-18T17:15') }, cfg, agora)).toBe(
+      'Seu pedido está AGENDADO para hoje, 17:15. Ainda não está em produção: a cozinha começa hoje às 16:55, e até lá o horário pode mudar.',
+    );
+  });
+
+  it('depois que a cozinha começa (a mesma conta do cardápio: horário − preparo do tipo), em produção', () => {
+    const ag = sp('2026-11-18T14:20'); // começa 14:00 (retirada, 20 min)
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, agendamento: ag }, cfg, agora)).toBe('Seu pedido agendado para hoje, 14:20 está EM PRODUÇÃO. 👨‍🍳');
+    expect(inicioDoPreparo(ag, preparoDoTipo(cfg, 'retirada')).getTime()).toBeLessThanOrEqual(agora.getTime());
+  });
+
+  it('não é agendado por acontecer (ou espera o Pix): null — vale o texto de sempre', () => {
+    const ag = sp('2026-11-18T17:15');
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, retiradaTipo: null, agendamento: ag }, cfg, agora)).toBeNull();
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, agendamento: null }, cfg, agora)).toBeNull();
+    for (const status of ['pronto', 'despachado', 'concluido', 'cancelado'])
+      expect(situacaoDoAgendadoParaOAtendente({ ...base, status, agendamento: ag }, cfg, agora)).toBeNull();
+    expect(situacaoDoAgendadoParaOAtendente({ ...base, status: 'novo', statusPagamento: 'aguardando', agendamento: ag }, cfg, agora)).toBeNull();
   });
 });

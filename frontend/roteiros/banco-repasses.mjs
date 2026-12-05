@@ -1,8 +1,12 @@
 // Roteiro de tela de FINANCEIRO › BANCO E REPASSES (R1 da versão 8 do Mister; protótipo `mockups/regem-mister-v8.html`, aba
 // "Na loja"; mig 499). A API simulada, com dados inventados. Confere:
-//  • em cada largura: nenhuma barra para o lado nem texto esmagado na lista, com a gaveta do lançamento aberta e com a
-//    importação aberta em cada passo e em cada um dos casos do passo 2;
-//  • a faixa das fontes (o Banco real; as outras "ainda não ligado", sem botão), as 5 situações, Casado e Esperado em 0;
+//  • em cada largura: nenhuma barra para o lado nem texto esmagado na lista, com a gaveta do lançamento aberta, com a
+//    importação aberta em cada passo e em cada um dos casos do passo 2, e com a gaveta do repasse da 99 (R4a) aberta;
+//  • a faixa das fontes (o Banco real; a 99 automática com a situação da leitura; as outras "ainda não ligado", sem botão),
+//    as 5 situações, Casado e Esperado em 0;
+//  • a 99 pela Financial API (R4a, mig 549): o "Esperado" com o dia que a 99 informou ou "não apareceu no extrato", o par
+//    "Casado" com o apoio em verde e a gaveta de classificar, a gaveta do esperado só de leitura (as partes, só "Fechar",
+//    nenhum PATCH), o erro com "Tentar de novo" e o repasse sem as linhas por pedido;
 //  • os filtros indo ao servidor, a fonte só com o que tem dado, o seletor nativo de data, "Mostrar mais";
 //  • classificar e "Lembrar para os próximos" (o corpo que sai), importar em 3 passos (o passo 2 não grava);
 //  • vazio, erro com "Tentar de novo", e o gerente, que nem chama a rota.
@@ -38,6 +42,43 @@ const BASE = [
 ].map(([data, valor, descricao, fonte, situacao, tipo], i) => ({ id: `0000000${i.toString(16)}-0000-4000-8000-000000000000`, data, valor, descricao, fonte, situacao, tipo }));
 
 const novaBase = () => BASE.map((l) => ({ ...l }));
+
+// A 99 pela Financial API (R4a, mig 549): dois repasses que ainda não caíram (um para depois do extrato, outro que já devia ter
+// aparecido) e o crédito do banco que casou com um repasse. Só entram nos blocos da 99 — as contagens da BASE não mudam.
+const REPASSE_ID = 'aaaaaaaa-9999-4999-8999-000000000001';
+const REPASSE_ATRASADO_ID = 'aaaaaaaa-9999-4999-8999-000000000002';
+const DA_99 = [
+  {
+    id: REPASSE_ID, data: '2026-11-25', valor: 318744, descricao: 'Repasse da 99 · vendas de 16/11 a 22/11', fonte: '99', situacao: 'esperado', tipo: 'venda_99',
+    repasse99: { id: REPASSE_ID, saqueEm: '2026-11-25', periodoDe: '2026-11-16', periodoAte: '2026-11-22' },
+  },
+  {
+    id: REPASSE_ATRASADO_ID, data: '2026-11-18', valor: 201500, descricao: 'Repasse da 99 · vendas de 09/11 a 15/11', fonte: '99', situacao: 'esperado', tipo: 'venda_99',
+    repasse99: { id: REPASSE_ATRASADO_ID, saqueEm: '2026-11-18', periodoDe: '2026-11-09', periodoAte: '2026-11-15' },
+  },
+  {
+    id: 'bbbbbbbb-9999-4999-8999-000000000003', data: '2026-11-11', valor: 187230, descricao: 'TED RECEBIDA 99 TECNOLOGIA LTDA', fonte: '99', situacao: 'casado', tipo: 'venda_99',
+    repasse99: { id: 'aaaaaaaa-9999-4999-8999-000000000004', saqueEm: '2026-11-11', periodoDe: '2026-11-02', periodoAte: '2026-11-08' },
+  },
+];
+const comA99 = () => [...DA_99.map((l) => ({ ...l, repasse99: { ...l.repasse99 } })), ...novaBase()];
+
+// O detalhe que a rota GET /banco-repasses/repasses-99/:id devolve (as partes já somadas no servidor, com o sinal da 99).
+const DETALHE_99 = {
+  id: REPASSE_ID, valor: 318744, saqueEm: '2026-11-25', periodoDe: '2026-11-16', periodoAte: '2026-11-22', situacao: 'esperado', credito: null,
+  partes: [
+    { chave: 'vendas', rotulo: 'Vendas (itens)', valor: 412500 },
+    { chave: 'entrega_cliente', rotulo: 'Taxa de entrega paga pelo cliente', valor: 38000 },
+    { chave: 'promocao_loja', rotulo: 'Promoções pagas pela loja', valor: -21000 },
+    { chave: 'entrega_gratis_loja', rotulo: 'Campanha de entrega grátis, paga pela loja', valor: -19800 },
+    { chave: 'entrega_gratis_99', rotulo: 'Campanha de entrega grátis, devolvida pela 99', valor: 9900 },
+    { chave: 'comissao', rotulo: 'Comissão da 99', valor: -61875 },
+    { chave: 'logistica', rotulo: 'Entrega feita pela 99', valor: -38000 },
+    { chave: 'taxa_pagamento', rotulo: 'Taxa do pagamento online', valor: -980 },
+    { chave: 'outros', rotulo: 'Outros ajustes da 99 (o repasse menos as partes acima)', valor: -1 },
+  ],
+  pedidos: 57, estornos: 2, lidoEm: '2026-11-22T09:10:00.000Z',
+};
 
 // A loja que a prévia conferiu e o vínculo dela (FIN-R9-01, rodada 9): a tela mostra a loja e manda os dois na gravação.
 const DA_LOJA = { loja: { id: '11111111-1111-4111-8111-111111111111', nome: 'Loja Centro' }, vinculo: 'a'.repeat(64) };
@@ -89,7 +130,7 @@ const CONFERENCIAS = {
 };
 
 // A API de mentira: os filtros e as contas no "servidor", como na rota de verdade.
-function resposta(linhas, q) {
+function resposta(linhas, q, n99 = { situacao: 'em_dia', lidoEm: '2026-11-22T09:10:00.000Z' }) {
   let de = q.get('de');
   let ate = q.get('ate');
   if (q.get('periodo') === 'ultimo') {
@@ -101,21 +142,25 @@ function resposta(linhas, q) {
     (l) => (!de || l.data >= de) && (!ate || l.data <= ate) && (!q.get('fonte') || l.fonte === q.get('fonte')) && (!busca || l.descricao.includes(busca) || (TIPOS.find((t) => t.chave === l.tipo)?.rotulo ?? '').toUpperCase().includes(busca)),
   );
   const sit = q.get('situacao');
-  const filtrados = sit ? base.filter((l) => l.situacao === sit) : base;
+  // Do mais novo ao mais velho, como a rota (a ordem da BASE já é essa; o sort é estável).
+  const filtrados = (sit ? base.filter((l) => l.situacao === sit) : base).slice().sort((a, b) => b.data.localeCompare(a.data));
   const conta = (s) => base.filter((l) => l.situacao === s).length;
-  const entrou = filtrados.filter((l) => l.valor > 0).reduce((s, l) => s + l.valor, 0);
-  const saiu = -filtrados.filter((l) => l.valor < 0).reduce((s, l) => s + l.valor, 0);
+  // O "Esperado" não está no banco: fica fora do que entrou e saiu e vai para o total próprio, como no servidor.
+  const noBanco = filtrados.filter((l) => l.situacao !== 'esperado');
+  const entrou = noBanco.filter((l) => l.valor > 0).reduce((s, l) => s + l.valor, 0);
+  const saiu = -noBanco.filter((l) => l.valor < 0).reduce((s, l) => s + l.valor, 0);
+  const esperado = filtrados.filter((l) => l.situacao === 'esperado').reduce((s, l) => s + l.valor, 0);
   const limite = Number(q.get('limite') ?? 12);
   const desl = Number(q.get('deslocamento') ?? 0);
   return {
     periodo: { de, ate },
     contas: linhas.length ? [{ banco: '341', final: '4821', unidadeId: 'u1', lidoAte: '2026-11-22', importadoEm: '2026-11-22T15:00:00.000Z' }] : [],
-    fontes: { banco: { situacao: linhas.length ? 'em_dia' : 'nunca', lidoAte: linhas.length ? '2026-11-22' : null }, comDado: [...new Set(linhas.map((l) => l.fonte))] },
+    fontes: { banco: { situacao: linhas.length ? 'em_dia' : 'nunca', lidoAte: linhas.length ? '2026-11-22' : null }, '99': n99, comDado: [...new Set(linhas.map((l) => l.fonte))] },
     total: linhas.length,
     base: base.length,
     filtrados: filtrados.length,
     contagem: { casado: conta('casado'), a_conferir: conta('a_conferir'), so_no_banco: conta('so_no_banco'), esperado: conta('esperado'), nao_e_da_loja: conta('nao_e_da_loja') },
-    totais: { entrou, saiu, diferenca: entrou - saiu, esperado: 0 },
+    totais: { entrou, saiu, diferenca: entrou - saiu, esperado },
     lista: filtrados.slice(desl, desl + limite),
     tipos: TIPOS,
   };
@@ -156,7 +201,12 @@ const arquivoDe = (nome = 'extrato.ofx') => ({ name: nome, mimeType: 'applicatio
 
 export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquivoFoto, larguras }) {
   async function abrir(w, h, o = {}) {
-    const estado = { linhas: o.vazio ? [] : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0, corpoDaImportacao: '', recusarImportacao: false, telaAntiga: false };
+    const estado = {
+      linhas: o.vazio ? [] : o.com99 ? comA99() : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0,
+      corpoDaImportacao: '', recusarImportacao: false, telaAntiga: false,
+      // A 99 (R4a): a situação da leitura na faixa, o detalhe do repasse, e as leituras do detalhe (falhar = 500).
+      n99: { situacao: 'em_dia', lidoEm: '2026-11-22T09:10:00.000Z' }, detalhe99: DETALHE_99, falhar99: false, leituras99: [],
+    };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? PRESIDENTE);
     const page = await ctx.newPage();
@@ -171,7 +221,12 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
         estado.chamadas++;
         estado.consultas.push(u.search);
         if (estado.falhar) return responder(route, { message: 'erro' }, 500);
-        return responder(route, resposta(estado.linhas, u.searchParams));
+        return responder(route, resposta(estado.linhas, u.searchParams, estado.n99));
+      }
+      if (p.startsWith('/banco-repasses/repasses-99/') && m === 'GET') {
+        estado.leituras99.push(decodeURIComponent(p.split('/').pop()));
+        if (estado.falhar99) return responder(route, { message: 'Não consegui ler o repasse. Tente de novo.' }, 500);
+        return responder(route, estado.detalhe99);
       }
       if (p === '/banco-repasses/importar/conferir' && m === 'POST') {
         estado.conferiu++;
@@ -271,6 +326,20 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
       await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     }
     ok(estado.importou === 0, `${w}px: conferir não grava nada (${estado.conferiu} conferências, ${estado.importou} gravações)`);
+
+    // A 99 pela Financial API (R4a): a lista com o "Esperado" no topo e a gaveta do repasse aberta, medidas inteiras.
+    estado.linhas = comA99();
+    await page.reload();
+    await page.waitForSelector('text=Repasse da 99 · vendas de 16/11 a 22/11');
+    a = await medir(page);
+    ok(a.length === 0, `${w}px: a lista com os repasses da 99${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
+    await page.getByRole('button', { name: /Abrir o lançamento de 25\/11/ }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Comissão da 99');
+    a = await medir(page);
+    ok(a.length === 0, `${w}px: a gaveta do repasse da 99 inteira${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
+    if (w === 390 || w === 1440) await page.locator('[role="dialog"]').screenshot({ path: arquivoFoto(`${w}-gaveta-99.png`) });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     ok(erros.length === 0, `${w}px: nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     await ctx.close();
   }
@@ -282,7 +351,8 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     const faixa = page.getByRole('group', { name: 'Fontes dos dados' });
     const tf = (await faixa.innerText()).replace(/\s+/g, ' ');
     ok(tf.includes('Banco') && tf.includes('Em dia') && tf.includes('Lido até 22/11'), 'a faixa: o Banco com a situação real e a data do último extrato');
-    ok((tf.match(/Ainda não ligado/g) ?? []).length === 4 && ['iFood', 'iFood Pago / Anota Aí', '99', 'Maquininha'].every((x) => tf.includes(x)), 'a faixa: iFood, iFood Pago, 99 e Maquininha dizem que ainda não estão ligados');
+    ok((tf.match(/Ainda não ligado/g) ?? []).length === 3 && ['iFood', 'iFood Pago / Anota Aí', 'Maquininha'].every((x) => tf.includes(x)), 'a faixa: iFood, iFood Pago e Maquininha dizem que ainda não estão ligados');
+    ok(/99 Automático Em dia Lido em 22\/11, 06:10/.test(tf), `a faixa: a 99 automática, em dia, com a hora da leitura no fuso da loja (${tf})`);
     ok((await faixa.getByRole('button').count()) === 0, 'a faixa: nenhum botão que não funciona');
     const sits = page.getByRole('group', { name: 'Filtrar por situação' });
     const ts = (await sits.innerText()).replace(/\s+/g, ' ');
@@ -498,6 +568,78 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     await page.waitForSelector('text=fica marcado como incompleto');
     ok(true, 'buraco: o passo 3 diz que o período fica marcado');
     ok(erros.length === 0, 'importar: nenhum erro de script');
+    await ctx.close();
+  }
+
+  // ── A 99 pela Financial API (R4a, mig 549) ──
+  {
+    const { ctx, page, estado, erros } = await abrir(1440, 900, { com99: true });
+    await page.waitForSelector('button:has-text("Abrir")');
+    await page.selectOption('#banco-fonte', { label: '99' });
+    await page.waitForFunction(() => /4 de 19 lançamentos/.test(document.querySelector('main')?.innerText ?? ''));
+    ok(estado.consultas.at(-1).includes('fonte=99'), 'a fonte 99 vai na consulta');
+    const t = await textoDe(page);
+    ok(t.includes('Repasse da 99 · vendas de 16/11 a 22/11') && t.includes('A 99 informa este depósito para 25/11'), 'o esperado depois do extrato diz o dia que a 99 informou');
+    ok(t.includes('Repasse da 99 · vendas de 09/11 a 15/11') && t.includes('Não apareceu no extrato até 22/11'), 'o esperado que já devia ter caído diz que não apareceu no extrato');
+    ok(t.includes('Bateu com o repasse que a 99 informou'), 'o crédito casado diz que bateu com o repasse da 99');
+    ok(t.includes('Ainda sem repasse da 99 com este valor e data'), 'o crédito da 99 sem par diz que ainda não há repasse com esse valor e data');
+    // O que ainda não caiu fica fora do que entrou: entrou = o casado + o "a conferir"; o esperado tem o total próprio.
+    ok(/Entrou no banco R\$\s4\.178,70/.test(t) && /Esperado, ainda não caiu R\$\s5\.202,44/.test(t), `os totais: o esperado fora do que entrou (${umaLinha(t.slice(0, 400))})`);
+    const ts = (await page.getByRole('group', { name: 'Filtrar por situação' }).innerText()).replace(/\s+/g, ' ');
+    ok(/Casado 1/.test(ts) && /Esperado 2/.test(ts) && /A conferir 1/.test(ts), `as situações da 99 (${ts})`);
+
+    // O crédito casado abre a gaveta de classificar, com o apoio em verde.
+    await page.getByRole('button', { name: /Abrir o lançamento de 11\/11/ }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Isso é o quê?');
+    ok((await page.locator('[role="dialog"] p.border-ok').innerText()).includes('Bateu com o repasse que a 99 informou'), 'a gaveta do casado: o apoio em verde');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+
+    // O esperado abre o que a plataforma informou, só leitura.
+    await page.getByRole('button', { name: /Abrir o lançamento de 25\/11/ }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Comissão da 99');
+    const g = await textoDe(page, '[role="dialog"]');
+    ok(g.includes('Repasse da 99 de 25/11') && g.includes('Depósito informado para') && g.includes('Vendas de 16/11 a 22/11') && g.includes('99, automático'), 'a gaveta do esperado: o dia, o período e a fonte');
+    ok(
+      ['O que a plataforma informou', 'Vendas (itens)', 'Campanha de entrega grátis, paga pela loja', 'Campanha de entrega grátis, devolvida pela 99', 'Entrega feita pela 99', 'Outros ajustes da 99 (o repasse menos as partes acima)'].every((x) => g.includes(x)),
+      'a gaveta do esperado: as partes que a 99 informou, com a campanha de entrega grátis dos dois lados',
+    );
+    ok(g.includes('57 pedidos e 2 estornos') && g.includes('Lido em 22/11, 06:10'), 'a gaveta do esperado: os pedidos, os estornos e a hora da leitura');
+    ok(g.includes('Este valor ainda não está no banco') && g.includes('O Regem não calcula: mostra o que a plataforma disse'), 'a gaveta do esperado: não entra no saldo e não é conta do Regem');
+    const dialogo = page.locator('[role="dialog"]');
+    ok((await dialogo.getByRole('button', { name: 'Salvar' }).count()) === 0 && (await dialogo.locator('select').count()) === 0, 'a gaveta do esperado: nada para classificar nem salvar');
+    ok(estado.leituras99.at(-1) === REPASSE_ID, `a gaveta leu o repasse pelo id da semana (${estado.leituras99.join(', ')})`);
+    await dialogo.getByRole('button', { name: 'Fechar', exact: true }).last().click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    ok(estado.patches.length === 0, 'abrir o esperado e o casado não grava nada');
+
+    // O detalhe que falha mostra o erro e "Tentar de novo"; o repasse sem as linhas por pedido diz isso.
+    estado.falhar99 = true;
+    await page.getByRole('button', { name: /Abrir o lançamento de 18\/11, \+R\$\s2\.015,00/ }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Não consegui ler o repasse. Tente de novo.');
+    estado.falhar99 = false;
+    estado.detalhe99 = { ...DETALHE_99, id: REPASSE_ATRASADO_ID, valor: 201500, saqueEm: '2026-11-18', periodoDe: '2026-11-09', periodoAte: '2026-11-15', partes: [], pedidos: 0, estornos: 0 };
+    await dialogo.getByRole('button', { name: 'Tentar de novo' }).click();
+    await page.waitForSelector('[role="dialog"] >> text=A 99 informou só o valor deste repasse');
+    ok((await textoDe(page, '[role="dialog"]')).includes('As linhas por pedido ela mostra só dos últimos 3 meses'), 'o erro com "Tentar de novo", e o repasse sem as linhas por pedido');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+
+    // A situação da leitura na faixa: não ligada (com o caminho do menu), lendo, antiga e com erro — sempre sem botão.
+    const faixa = page.getByRole('group', { name: 'Fontes dos dados' });
+    for (const [n99, esperado] of [
+      [{ situacao: 'sem_integracao', lidoEm: null }, /99 Automático 99 não ligada Liga em Delivery › Configurações › Integrações/],
+      [{ situacao: 'nunca', lidoEm: null }, /99 Automático Lendo Primeira leitura em até 5 minutos/],
+      [{ situacao: 'antigo', lidoEm: '2026-11-20T09:10:00.000Z' }, /99 Automático Leitura antiga Lido em 20\/11, 06:10/],
+      [{ situacao: 'erro', lidoEm: '2026-11-22T09:10:00.000Z' }, /99 Automático A 99 não respondeu Lido em 22\/11, 06:10\. O Regem tenta de novo sozinho/],
+    ]) {
+      estado.n99 = n99;
+      await page.reload();
+      await page.waitForSelector('button:has-text("Abrir")');
+      const tf = (await faixa.innerText()).replace(/\s+/g, ' ');
+      ok(esperado.test(tf) && (await faixa.getByRole('button').count()) === 0, `a faixa da 99 (${n99.situacao}): ${tf}`);
+    }
+    ok(erros.length === 0, `a 99: nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     await ctx.close();
   }
 

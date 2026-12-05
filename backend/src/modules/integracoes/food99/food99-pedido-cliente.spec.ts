@@ -1,5 +1,41 @@
-import { ajusteDa99, AJUSTE_99_PADRAO, lerPedidoDoCliente, motivoDaRecusaAutomatica } from './food99-pedido-cliente';
-import { montarRespostaAo99 } from '../../atendimento/pedido-99.service';
+import {
+  ajusteDa99,
+  AJUSTE_99_PADRAO,
+  codigoDaRecusa99,
+  JA_PROCESSADO_NA_99,
+  lerPedidoDoCliente,
+  motivoDaRecusaAutomatica,
+  reembolsoNoDetalhe,
+} from './food99-pedido-cliente';
+import { montarRespostaAo99, textoDoJaProcessado } from '../../atendimento/pedido-99.service';
+
+// ERR-1218: a 99 recusou a recusa do Regem com `errno` 10001 e o motivo real dentro do texto ("errno is 12202, errmsg is O
+// pedido foi processado, atualize a página" — o que voltou na nuvem em 02/12/2026). O detalhe do pedido diz como ficou.
+describe('o pedido que a 99 já processou', () => {
+  it('o código de dentro da recusa (o 12202 embrulhado no 10001); sem ele, o de fora', () => {
+    expect(codigoDaRecusa99({ errno: 10001, errmsg: 'errno is 12202, errmsg is O pedido foi processado, atualize a página' })).toBe(JA_PROCESSADO_NA_99);
+    expect(codigoDaRecusa99({ errno: 10002, errmsg: 'param error' })).toBe(10002);
+    expect(codigoDaRecusa99({ errno: 1 })).toBe(1);
+    expect(codigoDaRecusa99({ errno: -1, errmsg: null })).toBe(-1);
+  });
+
+  it('o reembolso do detalhe: com ou sem o order_info, zero conhecido; ausente ou torto = null (ERR-748)', () => {
+    expect(reembolsoNoDetalhe({ order_id: 1, order_info: { price: { refund_price: 2500 } } })).toBe(2500);
+    expect(reembolsoNoDetalhe({ price: { refund_price: 0 } })).toBe(0);
+    expect(reembolsoNoDetalhe({ order_info: { price: { refund_price: '1990' } } })).toBe(1990);
+    expect(reembolsoNoDetalhe({ order_info: { price: {} } })).toBeNull();
+    expect(reembolsoNoDetalhe({ order_info: { price: { refund_price: null } } })).toBeNull();
+    expect(reembolsoNoDetalhe({ order_info: { price: { refund_price: -5 } } })).toBeNull();
+    expect(reembolsoNoDetalhe({ order_info: { price: { refund_price: 12.5 } } })).toBeNull();
+    expect(reembolsoNoDetalhe(null)).toBeNull();
+  });
+
+  it('o texto para a pessoa: o valor reembolsado, ou "sem reembolso"', () => {
+    expect(textoDoJaProcessado(2500)).toMatch(/o cliente recebeu R\$\s25,00 de reembolso/);
+    expect(textoDoJaProcessado(2500)).toMatch(/suporte da 99/);
+    expect(textoDoJaProcessado(0)).toMatch(/está sem reembolso/);
+  });
+});
 
 // O PEDIDO DO CLIENTE DA 99 lido como a documentação manda (Order Webhooks, conferida em 02/11/2026) e a resposta conferida
 // antes de ir à 99. Os corpos abaixo são os exemplos da própria documentação (Event7 e Event8).

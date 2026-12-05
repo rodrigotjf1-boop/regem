@@ -26,6 +26,10 @@ descrever('o destino e o período do banner (Postgres)', () => {
   const empresas: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const IMG = 'https://exemplo.com/banner.jpg';
+  /** Os ids da lista gravada agora, na ordem — o que a tela leu (PROMO-R1-20/21). */
+  const lidosDe = async (t: string) => (await q(`select id from banner where tenant_id = $1 order by ordem`, [t])).map((r: any) => r.id as string);
+  /** O salvar da tela que acabou de ler a lista (o caminho comum). */
+  const salvar = async (t: string, u: string | null, lista: any[]) => cardapio.setBanners(t, u, lista, await lidosDe(t));
 
   beforeAll(async () => {
     for (const t of ['edge_status', 'edge_heartbeat'])
@@ -55,14 +59,14 @@ descrever('o destino e o período do banner (Postgres)', () => {
 
   it('toda recusa antes de apagar: o destino e o período errados não mexem nos banners de hoje', async () => {
     const l = await loja();
-    await cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, link: 'clube:premios' }]);
+    await salvar(l.t, l.u,[{ imagemRef: IMG, link: 'clube:premios' }]);
     await expect(
-      cardapio.setBanners(l.t, l.u, [
+      salvar(l.t, l.u,[
         { imagemRef: IMG, link: 'vagas' },
         { imagemRef: IMG, link: 'http://sem-https.com' },
       ]),
     ).rejects.toThrow('Banner 2: o link externo precisa começar com https://.');
-    await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, apareceDe: '2026-12-10', apareceAte: '2026-12-01' }])).rejects.toThrow(
+    await expect(salvar(l.t, l.u,[{ imagemRef: IMG, apareceDe: '2026-12-10', apareceAte: '2026-12-01' }])).rejects.toThrow(
       'Banner 1: "até" vem antes de "aparece de".',
     );
     const ficou = await q(`select link from banner where tenant_id = $1`, [l.t]);
@@ -72,7 +76,7 @@ descrever('o destino e o período do banner (Postgres)', () => {
   it('o cardápio público só mostra o banner no período; "vagas" vira o endereço da página de vagas da loja', async () => {
     const l = await loja();
     const hoje = hojeISO();
-    const lista = await cardapio.setBanners(l.t, l.u, [
+    const lista = await salvar(l.t, l.u,[
       { imagemRef: IMG, titulo: 'Clube', link: 'clube:premios', apareceDe: somarDias(hoje, -1), apareceAte: somarDias(hoje, 5) },
       { imagemRef: IMG, titulo: 'Vagas', link: 'vagas' },
       { imagemRef: IMG, titulo: 'Futuro', link: 'https://exemplo.com/promo', apareceDe: somarDias(hoje, 2) },
@@ -101,7 +105,7 @@ descrever('o destino e o período do banner (Postgres)', () => {
 
   it('B2 (mig 485): o texto por cima e a descrição gravam, voltam na lista e chegam ao cardápio; vazio não vai', async () => {
     const l = await loja();
-    const lista = await cardapio.setBanners(l.t, l.u, [
+    const lista = await salvar(l.t, l.u,[
       { imagemRef: IMG, textoTitulo: '  Sextou   com bacon ', textoChamada: 'Duplo bacon', descricao: 'Hambúrguer duplo', feitoComIa: true },
       { imagemRef: IMG, titulo: 'Sem texto', textoTitulo: '   ' },
     ]);
@@ -119,7 +123,7 @@ descrever('o destino e o período do banner (Postgres)', () => {
   it('mig 487: o GIF grava, volta na lista e chega ao cardápio ao lado da imagem parada; sem GIF, o campo não vai', async () => {
     const l = await loja();
     const GIF_DO_BANNER = 'https://midia.exemplo.test/storage/v1/object/public/midia/t/b.gif';
-    const lista = await cardapio.setBanners(l.t, l.u, [
+    const lista = await salvar(l.t, l.u,[
       { imagemRef: IMG, imagemAnimadaRef: ` ${GIF_DO_BANNER} ` },
       { imagemRef: IMG, imagemAnimadaRef: '' },
     ]);
@@ -131,25 +135,25 @@ descrever('o destino e o período do banner (Postgres)', () => {
 
   it('mig 487: o que não é um GIF por https é recusado antes de apagar os banners de hoje', async () => {
     const l = await loja();
-    await cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, textoTitulo: 'Fica' }]);
+    await salvar(l.t, l.u,[{ imagemRef: IMG, textoTitulo: 'Fica' }]);
     for (const torto of ['http://midia.exemplo.test/b.gif', 'https://midia.exemplo.test/b.png', 'javascript:alert(1)//.gif', `https://m.test/${'x'.repeat(500)}.gif`]) {
-      await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, imagemAnimadaRef: torto }])).rejects.toThrow('Banner 1: a animação precisa ser um GIF');
+      await expect(salvar(l.t, l.u,[{ imagemRef: IMG, imagemAnimadaRef: torto }])).rejects.toThrow('Banner 1: a animação precisa ser um GIF');
     }
     expect(await q(`select texto_titulo from banner where tenant_id = $1`, [l.t])).toEqual([{ texto_titulo: 'Fica' }]);
   });
 
   it('B2: o texto longo demais é recusado antes de apagar os banners de hoje', async () => {
     const l = await loja();
-    await cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, textoTitulo: 'Fica' }]);
-    await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, textoTitulo: 'x'.repeat(61) }])).rejects.toThrow('Banner 1: o título passa de 60 letras.');
-    await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, descricao: 'x'.repeat(201) }])).rejects.toThrow('Banner 1: o texto para leitor de tela passa de 200 letras.');
+    await salvar(l.t, l.u,[{ imagemRef: IMG, textoTitulo: 'Fica' }]);
+    await expect(salvar(l.t, l.u,[{ imagemRef: IMG, textoTitulo: 'x'.repeat(61) }])).rejects.toThrow('Banner 1: o título passa de 60 letras.');
+    await expect(salvar(l.t, l.u,[{ imagemRef: IMG, descricao: 'x'.repeat(201) }])).rejects.toThrow('Banner 1: o texto para leitor de tela passa de 200 letras.');
     expect(await q(`select texto_titulo from banner where tenant_id = $1`, [l.t])).toEqual([{ texto_titulo: 'Fica' }]);
   });
 
   it('o período que já passou some do cardápio; o banner desligado também', async () => {
     const l = await loja();
     const hoje = hojeISO();
-    await cardapio.setBanners(l.t, l.u, [
+    await salvar(l.t, l.u,[
       { imagemRef: IMG, titulo: 'Passou', apareceAte: somarDias(hoje, -1) },
       { imagemRef: IMG, titulo: 'Desligado', ativo: false },
       { imagemRef: IMG, titulo: 'Hoje', apareceDe: hoje, apareceAte: hoje },
@@ -162,12 +166,85 @@ descrever('o destino e o período do banner (Postgres)', () => {
     const l = await loja();
     const varios = (n: number) => Array.from({ length: n }, (_, i) => ({ imagemRef: IMG, titulo: `B${i + 1}` }));
     const seis = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'];
-    const lista = await cardapio.setBanners(l.t, l.u, varios(6));
+    const lista = await salvar(l.t, l.u,varios(6));
     expect(lista.map((b: any) => [b.titulo, b.ordem])).toEqual(seis.map((t, i) => [t, i]));
     const m: any = await cardapio.menu(l.token);
     expect(m.banners.map((b: any) => b.titulo)).toEqual(seis);
-    const comSete = await cardapio.setBanners(l.t, l.u, varios(7));
+    const comSete = await salvar(l.t, l.u,varios(7));
     expect(comSete.map((b: any) => b.titulo)).toEqual(seis);
     expect(await q(`select count(*)::int as n from banner where tenant_id = $1`, [l.t])).toEqual([{ n: 6 }]);
+  });
+
+  // ───── auditoria de Promoções R1 (04/12/2026): o salvar troca a lista inteira, então confere a lista que a tela LEU ─────
+  const titulos = async (t: string) => (await q(`select titulo from banner where tenant_id = $1 order by ordem`, [t])).map((r: any) => r.titulo);
+
+  it('PROMO-R1-21: duas pessoas editam a partir da mesma leitura — a segunda recebe 409 e a alteração da primeira fica', async () => {
+    const l = await loja();
+    await salvar(l.t, l.u, [
+      { imagemRef: IMG, titulo: 'A' },
+      { imagemRef: IMG, titulo: 'B' },
+    ]);
+    // As duas sessões leem a mesma lista.
+    const sessao1 = await cardapio.listarBanners(l.t);
+    const sessao2 = await cardapio.listarBanners(l.t);
+    // A primeira muda o banner A e salva.
+    await cardapio.setBanners(l.t, l.u, sessao1.map((b: any) => (b.titulo === 'A' ? { ...b, titulo: 'A editado' } : b)), sessao1.map((b: any) => b.id));
+    // A segunda muda só o B, a partir do que estava na tela: antes, A voltava ao conteúdo de antes.
+    await expect(
+      cardapio.setBanners(l.t, l.u, sessao2.map((b: any) => (b.titulo === 'B' ? { ...b, titulo: 'B editado' } : b)), sessao2.map((b: any) => b.id)),
+    ).rejects.toMatchObject({ status: 409, response: { code: 'BANNERS_MUDARAM' } });
+    expect(await titulos(l.t)).toEqual(['A editado', 'B']);
+    // Recarregada a lista, a segunda refaz a sua alteração e as duas ficam.
+    const recarregada = await cardapio.listarBanners(l.t);
+    await cardapio.setBanners(l.t, l.u, recarregada.map((b: any) => (b.titulo === 'B' ? { ...b, titulo: 'B editado' } : b)), recarregada.map((b: any) => b.id));
+    expect(await titulos(l.t)).toEqual(['A editado', 'B editado']);
+  });
+
+  it('PROMO-R1-20: a tela que não conseguiu ler a lista (lista vazia) não apaga os banners de hoje', async () => {
+    const l = await loja();
+    await salvar(l.t, l.u, [
+      { imagemRef: IMG, titulo: 'Um' },
+      { imagemRef: IMG, titulo: 'Dois' },
+    ]);
+    // A leitura falhou: a tela ficou com a lista vazia e o salvar mandava essa lista como a nova.
+    await expect(cardapio.setBanners(l.t, l.u, [], [])).rejects.toMatchObject({ status: 409 });
+    expect(await titulos(l.t)).toEqual(['Um', 'Dois']);
+  });
+
+  it('sem a lista lida (a tela antiga) ou com ela fora do formato: 400 antes de mexer em qualquer coisa', async () => {
+    const l = await loja();
+    await salvar(l.t, l.u, [{ imagemRef: IMG, titulo: 'Fica' }]);
+    for (const torto of [undefined, null, 'abc', [123], ['nao-e-uuid'], Array.from({ length: 51 }, () => randomUUID())])
+      await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, titulo: 'Novo' }], torto)).rejects.toMatchObject({ status: 400 });
+    expect(await titulos(l.t)).toEqual(['Fica']);
+  });
+
+  it('dois salvar ao mesmo tempo, da mesma leitura: um grava, o outro recebe 409 (a trava por empresa e a releitura depois dela)', async () => {
+    const l = await loja();
+    await salvar(l.t, l.u, [{ imagemRef: IMG, titulo: 'Base' }]);
+    const lidos = await lidosDe(l.t);
+    // Uma conexão segura a trava dos banners desta empresa: os dois salvar ficam esperando atrás dela.
+    const aux = await pool.connect();
+    try {
+      await aux.query('begin');
+      await aux.query(`select pg_advisory_xact_lock(hashtext($1), 0)`, [`banners:${l.t}`]);
+      const [{ pid }] = (await aux.query('select pg_backend_pid() as pid')).rows;
+      const um = cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, titulo: 'Um' }], lidos).then(() => 'ok', (e: any) => e?.status);
+      const outro = cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, titulo: 'Outro' }], lidos).then(() => 'ok', (e: any) => e?.status);
+      for (let i = 0; i < 200; i++) {
+        const [{ n }] = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid])) as any[];
+        if (n >= 2) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect((await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]))[0].n).toBe(2);
+      await aux.query('commit');
+      const resultados = (await Promise.all([um, outro])).sort();
+      expect(resultados).toEqual([409, 'ok']);
+    } finally {
+      aux.release();
+    }
+    const ficou = await titulos(l.t);
+    expect(ficou.length).toBe(1);
+    expect(['Um', 'Outro']).toContain(ficou[0]);
   });
 });

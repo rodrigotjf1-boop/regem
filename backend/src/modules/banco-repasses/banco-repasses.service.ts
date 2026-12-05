@@ -9,6 +9,7 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { AuthUser } from '../../auth/auth-user';
 import { normalizarTexto, resumoComSal, type Fonte } from './mascara';
 import { ArquivoRecusado, lerOfx, type ExtratoOfx } from './ofx';
+import { PARTES_DO_REPASSE, partesDoRepasse } from '../integracoes/food99/food99-repasses.regras';
 import {
   CHAVES_DE_TIPO,
   FONTES,
@@ -70,6 +71,8 @@ const inteiroOu = (v: unknown, padrao: number) => {
 };
 /** Sem extrato há mais que isto, o Banco deixa de estar "Em dia" na faixa das fontes. */
 const DIAS_EM_DIA = 7;
+/** A leitura automática da 99 volta de 6 em 6 h: passou de 24 h sem leitura inteira, "antiga". */
+const HORAS_DA_99_EM_DIA = 24;
 const NOVOS_NA_CONFERENCIA = 20;
 
 export type CasoDoArquivo = 'ok' | 'repetido' | 'outra_conta' | 'nao_abre' | 'buraco';
@@ -846,9 +849,28 @@ export class BancoRepassesService {
     const deslocamento = Math.min(inteiroOu(f.deslocamento, 0), TETO_DO_DESLOCAMENTO);
 
     // A linha trocada ou excluída por uma retificação do banco (FIN-R3-08) sai da lista, dos totais e das contagens.
-    const escopo: SQL = atual
-      ? sql`l.tenant_id = ${tenantId} and l.unidade_id = ${atual} and l.retificado_em is null`
-      : sql`l.tenant_id = ${tenantId} and l.retificado_em is null`;
+    // Os REPASSES DA 99 pela Financial API (R4a, mig 549) entram como linhas "Esperado" até casarem com o crédito do extrato —
+    // a 99 informou, o banco ainda não mostrou. O repasse sem loja aparece em qualquer loja da empresa (V4). Casado, some daqui
+    // e o crédito do extrato traz o par (`repasse_id`).
+    const itens: SQL = sql`(
+      select l.id, l.data, l.valor_centavos, l.descricao, l.fonte, l.situacao, l.tipo, l.criado_em,
+             r.id as repasse_id, r.saque_em as repasse_saque, r.periodo_de as repasse_de, r.periodo_ate as repasse_ate
+        from banco_lancamento l
+        left join repasse_99_semana r on r.lancamento_id = l.id
+       where l.tenant_id = ${tenantId} ${atual ? sql`and l.unidade_id = ${atual}` : sql``} and l.retificado_em is null
+      union all
+      select s.id, s.saque_em, s.valor_centavos,
+             case when s.periodo_de is not null and s.periodo_ate is not null
+                  then 'Repasse da 99 · vendas de ' || to_char(s.periodo_de, 'DD/MM') || ' a ' || to_char(s.periodo_ate, 'DD/MM')
+                  else 'Repasse da 99' end,
+             '99', 'esperado', 'venda_99', s.lido_em, s.id, s.saque_em, s.periodo_de, s.periodo_ate
+        from repasse_99_semana s
+       where s.tenant_id = ${tenantId} ${atual ? sql`and (s.unidade_id = ${atual} or s.unidade_id is null)` : sql``}
+         and s.valor_centavos > 0 and s.saque_em is not null
+         and not exists (select 1 from banco_lancamento x
+                          where x.id = s.lancamento_id and x.retificado_em is null and x.situacao = 'casado')
+    )`;
+    const escopo: SQL = sql`true`;
     const condicoes: SQL[] = [escopo];
     if (de) condicoes.push(sql`l.data >= ${de}::date`);
     if (ate) condicoes.push(sql`l.data <= ${ate}::date`);
@@ -865,7 +887,7 @@ export class BancoRepassesService {
 
     const noBanco = sql`l.situacao <> 'esperado'`;
     const naSituacao = situacao ? sql`l.situacao = ${situacao}` : sql`true`;
-    const [resumo, linhas, geral, contas, fontes] = await Promise.all([
+    const [resumo, linhas, geral, contas, fontes, da99] = await Promise.all([
       ex.execute(sql`
         select count(*)::int as base,
                count(*) filter (where ${naSituacao})::int as filtrados,
@@ -877,15 +899,16 @@ export class BancoRepassesService {
                coalesce(sum(l.valor_centavos) filter (where ${naSituacao} and ${noBanco} and l.valor_centavos > 0), 0)::bigint as entrou,
                coalesce(-sum(l.valor_centavos) filter (where ${naSituacao} and ${noBanco} and l.valor_centavos < 0), 0)::bigint as saiu,
                coalesce(sum(l.valor_centavos) filter (where ${naSituacao} and l.situacao = 'esperado'), 0)::bigint as valor_esperado
-          from banco_lancamento l
+          from ${itens} l
          where ${base}`),
       ex.execute(sql`
-        select l.id, l.data::text as data, l.valor_centavos, l.descricao, l.fonte, l.situacao, l.tipo
-          from banco_lancamento l
+        select l.id, l.data::text as data, l.valor_centavos, l.descricao, l.fonte, l.situacao, l.tipo,
+               l.repasse_id, l.repasse_saque::text as repasse_saque, l.repasse_de::text as repasse_de, l.repasse_ate::text as repasse_ate
+          from ${itens} l
          where ${comSituacao}
          order by l.data desc, l.criado_em desc, l.id
          limit ${limite} offset ${deslocamento}`),
-      ex.execute(sql`select count(*)::int as n from banco_lancamento l where ${escopo}`),
+      ex.execute(sql`select count(*)::int as n from ${itens} l where ${escopo}`),
       ex.execute(sql`
         select c.banco, c.final, c.unidade_id,
                coalesce((select max(i.periodo_ate) from banco_importacao i where i.conta_id = c.id),
@@ -894,7 +917,16 @@ export class BancoRepassesService {
           from banco_conta c
          where c.tenant_id = ${tenantId} ${atual ? sql`and c.unidade_id = ${atual}` : sql``}
          order by c.criado_em`),
-      ex.execute(sql`select distinct l.fonte from banco_lancamento l where ${escopo}`),
+      ex.execute(sql`select distinct l.fonte from ${itens} l where ${escopo}`),
+      // A leitura automática da 99 (R4a): a integração ativa da loja (ou sem loja) e a situação da leitura dela.
+      ex.execute(sql`
+        select count(i.id)::int as integracoes,
+               max(r.lido_em) as lido_em,
+               coalesce(bool_or(r.erro_em is not null and (r.lido_em is null or r.erro_em > r.lido_em)), false) as com_erro
+          from integracao i
+          left join repasse_99_leitura r on r.integracao_id = i.id
+         where i.tenant_id = ${tenantId} and i.canal = '99food' and i.ativo and coalesce(i.merchant_id, '') <> ''
+           ${atual ? sql`and (i.unidade_id = ${atual} or i.unidade_id is null)` : sql``}`),
     ]);
 
     const s = rows(resumo)[0] ?? {};
@@ -907,12 +939,29 @@ export class BancoRepassesService {
     }));
     const ultimo = quantas.reduce<string | null>((m, c) => (c.lidoAte && (!m || c.lidoAte > m) ? c.lidoAte : m), null);
     const emDia = !!ultimo && ultimo >= somarDias(hojeISO(), -DIAS_EM_DIA);
+    const f99 = rows(da99)[0] ?? {};
+    const lido99 = f99.lido_em ? new Date(f99.lido_em as string).toISOString() : null;
 
     return {
       periodo: { de, ate },
       contas: quantas,
       fontes: {
         banco: { situacao: ultimo ? (emDia ? 'em_dia' : 'antigo') : 'nunca', lidoAte: ultimo },
+        // A 99 pela Financial API: sem integração, nunca lida (a primeira leitura vem em até 5 min), com erro (a última tentativa
+        // falhou — a volta tenta de novo sozinha; o motivo é da distribuição e não vem para cá), em dia (lida nas últimas 24 h)
+        // ou antiga.
+        '99': {
+          situacao: !Number(f99.integracoes ?? 0)
+            ? 'sem_integracao'
+            : f99.com_erro
+              ? 'erro'
+              : !lido99
+                ? 'nunca'
+                : Date.parse(lido99) >= Date.now() - HORAS_DA_99_EM_DIA * 3_600_000
+                  ? 'em_dia'
+                  : 'antigo',
+          lidoEm: lido99,
+        },
         comDado: rows(fontes).map((x) => x.fonte as string).filter((x) => FONTES.includes(x as Fonte)),
       },
       total: Number(rows(geral)[0]?.n ?? 0),
@@ -939,8 +988,83 @@ export class BancoRepassesService {
         fonte: l.fonte as string,
         situacao: l.situacao as Situacao,
         tipo: (l.tipo as string | null) ?? null,
+        // O repasse da 99 da linha: o próprio (Esperado) ou o que casou com este crédito (Casado). Nulo nas outras.
+        repasse99: l.repasse_id
+          ? {
+              id: l.repasse_id as string,
+              saqueEm: (l.repasse_saque as string | null) ?? null,
+              periodoDe: (l.repasse_de as string | null) ?? null,
+              periodoAte: (l.repasse_ate as string | null) ?? null,
+            }
+          : null,
       })),
       tipos: TIPOS,
+    };
+  }
+
+  // ── o repasse da 99 (R4a, mig 549) ──────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * O que a 99 informou de um repasse semanal: o valor, o dia do depósito, o período de vendas e as partes — a soma, linha a
+   * linha, do que a fatura de cada pedido dos dias que ele paga informou. O Regem não calcula comissão nem taxa; a diferença
+   * entre as partes e o repasse aparece como "Outros ajustes". Só da loja em uso (ou sem loja, V4).
+   */
+  async repasseDa99(tenantId: string, atual: string | null, id: string) {
+    const s = rows(
+      await this.db.execute(sql`
+        select s.id, s.valor_centavos, s.saque_em::text as saque_em, s.periodo_de::text as periodo_de,
+               s.periodo_ate::text as periodo_ate, s.lido_em, s.dias,
+               l.data::text as credito_data, l.valor_centavos as credito_valor,
+               (l.id is not null and l.situacao = 'casado' and l.retificado_em is null) as casado
+          from repasse_99_semana s
+          left join banco_lancamento l on l.id = s.lancamento_id
+         where s.id = ${id} and s.tenant_id = ${tenantId}
+           ${atual ? sql`and (s.unidade_id = ${atual} or s.unidade_id is null)` : sql``}`),
+    )[0];
+    if (!s) throw new NotFoundException('Repasse da 99 não encontrado.');
+    const valor = Number(s.valor_centavos);
+    const ids = (Array.isArray(s.dias) ? (s.dias as any[]) : [])
+      .map((d) => (typeof d?.id === 'string' ? d.id : ''))
+      .filter((d) => d)
+      .slice(0, 31);
+    const soma = ids.length
+      ? (rows(
+          await this.db.execute(sql`
+            select coalesce(sum(p.refeicao_centavos), 0)::bigint as vendas,
+                   coalesce(sum(p.entrega_loja_centavos), 0)::bigint as entrega_cliente,
+                   coalesce(sum(p.gorjeta_centavos), 0)::bigint as gorjeta,
+                   coalesce(sum(p.promocao_loja_centavos), 0)::bigint as promocao_loja,
+                   coalesce(sum(p.promocao_99_centavos), 0)::bigint as promocao_99,
+                   coalesce(sum(p.entrega_gratis_loja_centavos), 0)::bigint as entrega_gratis_loja,
+                   coalesce(sum(p.entrega_gratis_99_centavos), 0)::bigint as entrega_gratis_99,
+                   coalesce(sum(p.comissao_centavos), 0)::bigint as comissao,
+                   coalesce(sum(p.logistica_centavos), 0)::bigint as logistica,
+                   coalesce(sum(p.taxa_pagamento_centavos), 0)::bigint as taxa_pagamento,
+                   coalesce(sum(p.pedido_minimo_centavos), 0)::bigint as pedido_minimo,
+                   count(*)::int as linhas,
+                   count(distinct p.pedido_99) filter (where p.tipo = 1)::int as pedidos,
+                   count(*) filter (where p.tipo in (2, 3, 4))::int as estornos
+              from repasse_99_pedido p
+             where p.tenant_id = ${tenantId}
+               and p.dia_pagamento_id in (${sql.join(ids.map((d) => sql`${d}`), sql`, `)})`),
+        )[0] ?? {})
+      : {};
+    const linhas = Number(soma.linhas ?? 0);
+    const somas: Record<string, number> = {};
+    for (const p of PARTES_DO_REPASSE) somas[p.chave] = Number(soma[p.chave] ?? 0);
+    return {
+      id: s.id as string,
+      valor,
+      saqueEm: (s.saque_em as string | null) ?? null,
+      periodoDe: (s.periodo_de as string | null) ?? null,
+      periodoAte: (s.periodo_ate as string | null) ?? null,
+      situacao: s.casado ? ('casado' as const) : ('esperado' as const),
+      credito: s.casado ? { data: s.credito_data as string, valor: Number(s.credito_valor) } : null,
+      // Sem as linhas (repasse de mais de 3 meses, que a 99 não informa mais por pedido): só o valor, sem partes.
+      partes: linhas ? partesDoRepasse(somas, valor) : [],
+      pedidos: Number(soma.pedidos ?? 0),
+      estornos: Number(soma.estornos ?? 0),
+      lidoEm: s.lido_em ? new Date(s.lido_em as string).toISOString() : null,
     };
   }
 

@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
 import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { mudancasDaForma } from '@/lib/forma-pagamento';
+import { BANDEIRA_MAX_LETRAS, bandeirasDoTipo, chaveDaBandeira, porOutraBandeira, textoDasBandeiras } from '@/lib/bandeiras';
 import { uuid } from '@/lib/uuid';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -31,7 +32,6 @@ const TIPOS_PEDIDO = [
   { v: 'retirada', l: 'Retirada', icon: Footprints },
   { v: 'balcao', l: 'Balcão', icon: Store },
 ];
-const BANDEIRAS = ['Visa', 'Mastercard', 'Elo', 'Amex', 'Hipercard'];
 const brl = (n: any) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -295,7 +295,7 @@ export default function FormasPagamentoPage() {
                       <dt className="font-semibold text-muted-foreground">Obs.</dt>
                       <dd className="m-0 break-words text-muted-foreground">{f.obs || '—'}</dd>
                       <dt className="font-semibold text-muted-foreground">Bandeiras</dt>
-                      <dd className="m-0 break-words text-muted-foreground">{(f.bandeiras ?? []).length ? f.bandeiras.join(', ') : '—'}</dd>
+                      <dd className="m-0 break-words text-muted-foreground">{textoDasBandeiras(f)}</dd>
                     </dl>
                   </li>
                 ))}
@@ -328,7 +328,7 @@ export default function FormasPagamentoPage() {
                     <td className="px-3 py-2.5">{tiposDoPedido(f)}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{f.taxaExtra != null ? brl(f.taxaExtra) : '—'}</td>
                     <td className="px-3 py-2.5 max-w-[140px] truncate text-muted-foreground" title={f.obs ?? ''}>{f.obs || '—'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{(f.bandeiras ?? []).length ? f.bandeiras.join(', ') : '—'}</td>
+                    <td className="max-w-[220px] break-words px-3 py-2.5 text-muted-foreground">{textoDasBandeiras(f)}</td>
                     <td className="px-3 py-2.5 text-right">{editar(f)}</td>
                   </tr>
                 ))}
@@ -385,7 +385,30 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
   const set = (p: any) => setF((x: any) => ({ ...x, ...p }));
   const toggleArr = (campo: string, v: string) =>
     set({ [campo]: (f[campo] ?? []).includes(v) ? f[campo].filter((x: string) => x !== v) : [...(f[campo] ?? []), v] });
-  const ehCartao = f.tipo === 'credito' || f.tipo === 'debito';
+  // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o cartão (crédito e débito) e o Vale — o
+  // refeição e o alimentação, os dois do tipo "Vale" — com a lista do tipo, as outras que a loja escreveu e o "＋ Outra bandeira".
+  const oferecidas = bandeirasDoTipo(f.tipo);
+  const temBandeiras = oferecidas.length > 0;
+  const marcadas: string[] = Array.isArray(f.bandeiras) ? f.bandeiras : [];
+  const marcada = (b: string) => marcadas.some((x) => chaveDaBandeira(x) === chaveDaBandeira(b));
+  const alternarBandeira = (b: string) =>
+    set({ bandeiras: marcada(b) ? marcadas.filter((x) => chaveDaBandeira(x) !== chaveDaBandeira(b)) : [...marcadas, b] });
+  const outras = marcadas.filter((x) => !oferecidas.some((b) => chaveDaBandeira(b) === chaveDaBandeira(x)));
+  const [outra, setOutra] = useState('');
+  const [erroOutra, setErroOutra] = useState<string | null>(null);
+  const idBandeiras = useId();
+  const idOutra = useId();
+  const idErroOutra = useId();
+  const adicionarOutra = () => {
+    const r = porOutraBandeira(marcadas, outra, oferecidas);
+    if (!r.ok) {
+      setErroOutra(r.erro);
+      return;
+    }
+    set({ bandeiras: r.lista });
+    setOutra('');
+    setErroOutra(null);
+  };
 
   // A janela pela peça comum (FIN-R6-07 da auditoria de 30/11/2026): role="dialog" com rótulo, o foco no Nome ao abrir, o Tab
   // preso dentro, o Esc fecha e o foco volta para quem abriu. A janela de antes era um <div> solto: o Tab saía para o
@@ -450,20 +473,69 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
           </label>
         </div>
 
-        {ehCartao && (
-          <div className="space-y-1">
-            <span className="text-xs text-muted-foreground">Bandeiras aceitas</span>
-            <div className="flex flex-wrap gap-2">
-              {BANDEIRAS.map((b) => {
-                const on = (f.bandeiras ?? []).includes(b);
-                return (
-                  <button key={b} type="button" aria-pressed={on} onClick={() => toggleArr('bandeiras', b)}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'}`}>
-                    {b}
-                  </button>
-                );
-              })}
+        {temBandeiras && (
+          <div className="space-y-3">
+            <div role="group" aria-labelledby={idBandeiras} className="space-y-1">
+              <span id={idBandeiras} className="text-xs text-muted-foreground">Bandeiras aceitas</span>
+              <div className="flex flex-wrap gap-2">
+                {oferecidas.map((b) => {
+                  const on = marcada(b);
+                  return (
+                    <button key={b} type="button" aria-pressed={on} onClick={() => alternarBandeira(b)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'}`}>
+                      {b}
+                    </button>
+                  );
+                })}
+                {outras.map((b) => (
+                  <span key={`outra-${chaveDaBandeira(b)}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary bg-primary/10 py-1 pl-3 pr-1 text-xs font-medium text-primary">
+                    <span className="min-w-0 break-words">{b}</span>
+                    <button type="button" aria-label={`Tirar ${b}`} onClick={() => set({ bandeiras: marcadas.filter((x) => x !== b) })}
+                      className="inline-flex h-6 w-6 flex-none items-center justify-center rounded-full hover:bg-primary/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                      <span aria-hidden="true">✕</span>
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
+
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <label htmlFor={idOutra} className="block text-xs text-muted-foreground">＋ Outra bandeira</label>
+                <Input
+                  id={idOutra}
+                  value={outra}
+                  maxLength={BANDEIRA_MAX_LETRAS}
+                  placeholder={f.tipo === 'vr' ? 'Ex.: Up Brasil' : 'Ex.: Cabal'}
+                  aria-invalid={erroOutra ? true : undefined}
+                  aria-describedby={erroOutra ? idErroOutra : undefined}
+                  onChange={(e) => {
+                    setOutra(e.target.value);
+                    setErroOutra(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      adicionarOutra();
+                    }
+                  }}
+                />
+                <div className="flex items-start justify-between gap-2">
+                  {erroOutra ? <p id={idErroOutra} role="alert" className="text-xs text-destructive">{erroOutra}</p> : <span />}
+                  <span className="flex-none font-mono text-[11px] text-muted-foreground">{outra.length}/{BANDEIRA_MAX_LETRAS}</span>
+                </div>
+              </div>
+              <Button type="button" variant="outline" size="sm" className="mb-6" onClick={adicionarOutra} disabled={!outra.trim()}>Adicionar</Button>
+            </div>
+
+            <p className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+              <span aria-hidden="true">💬</span>
+              <span>
+                {marcadas.length
+                  ? 'O atendente do WhatsApp usa esta lista para responder se a bandeira passa.'
+                  : 'Sem nenhuma bandeira marcada, o atendente responde que não tem essa informação.'}
+              </span>
+            </p>
           </div>
         )}
       </div>

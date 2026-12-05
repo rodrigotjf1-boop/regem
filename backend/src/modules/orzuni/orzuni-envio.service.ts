@@ -208,8 +208,39 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
        where id = ${envio.id}`);
   }
 
+  /**
+   * O que este envio levava e o iFood NÃO confirmou (INT-R4-06, auditoria de Integrações R4). Com a linha "enviando", o
+   * gatilho da 400 troca os `dados` pelos da mudança nova (`excluded.dados`): o nome mudou, o envio do nome recebeu 503,
+   * a descrição mudou durante a nova tentativa — e a versão 2 levava SÓ a descrição; o Regem dizia "aplicado" e o iFood
+   * ficava com o nome antigo. Ao passar o trabalho para a versão nova SEM a confirmação desta, o que ela levava volta
+   * para a linha: no cadastro, os campos (a linha antiga sem a lista = só o nome) SE SOMAM aos da mudança nova; na troca
+   * do código, o `de` volta a ser o que o iFood ainda tem (12 → 20 sem confirmação e 20 → 21 no meio = 12 → 21). Só a
+   * confirmação (`finalizar` com a mesma versão) limpa os campos. `null` = nada a devolver (preço, situação).
+   */
+  private emVooSemConfirmacao(envio: Envio): Record<string, unknown> | null {
+    if (envio.tipo === 'cadastro_item') {
+      const d = envio.dados ?? {};
+      return Object.keys(d).length ? d : { nome: true };
+    }
+    if (envio.tipo === 'codigo_item') {
+      const de = String(envio.dados?.de ?? '').trim();
+      return de ? { de } : null;
+    }
+    return null;
+  }
+
+  /** Os `dados` da linha ao voltar à fila sem a confirmação desta versão (veja `emVooSemConfirmacao`), em SQL. */
+  private dadosSemConfirmacao(versao: unknown, emVoo: unknown) {
+    return sql`case
+      when orzuni_envio.versao = ${versao} or ${emVoo}::jsonb is null then orzuni_envio.dados
+      when orzuni_envio.tipo = 'codigo_item' then ${emVoo}::jsonb
+      else (case when orzuni_envio.dados is null or orzuni_envio.dados = '{}'::jsonb then '{"nome": true}'::jsonb
+                 else orzuni_envio.dados end) || ${emVoo}::jsonb end`;
+  }
+
   /** Tenta de novo mais tarde (a MESMA chave). Passou do prazo desde a mudança: desiste, com o motivo. */
   private async adiar(envio: Envio, minutos: number, erro: string): Promise<'adiados' | 'desistidos'> {
+    const emVoo = this.emVooSemConfirmacao(envio);
     const r: any = await this.db.execute(sql`
       update orzuni_envio
          set situacao = case
@@ -221,6 +252,8 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
              resultado = case when versao = ${envio.versao}
                                 and marcado_em < now() - make_interval(hours => ${DESISTIR_DEPOIS_HORAS})
                               then 'erro' else resultado end,
+             -- INT-R4-06: sem a confirmação desta versão, o que ela levava não se perde na versão nova.
+             dados = ${this.dadosSemConfirmacao(envio.versao, emVoo ? JSON.stringify(emVoo) : null)},
              reservado_ate = null,
              ultimo_erro = ${erro.slice(0, 300)}
        where id = ${envio.id}
@@ -228,14 +261,20 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
     return (r.rows ?? r)[0]?.situacao === 'desistiu' ? 'desistidos' : 'adiados';
   }
 
-  /** Devolve à fila sem gastar a tentativa (a volta parou antes de chegar neles). */
+  /** Devolve à fila sem gastar a tentativa (a volta parou antes de chegar neles). Sem confirmação: INT-R4-06 também. */
   private async devolver(lote: Envio[]) {
     if (!lote.length) return;
+    const linhasDoLote = lote.map((e) => {
+      const emVoo = this.emVooSemConfirmacao(e);
+      return sql`(${e.id}::uuid, ${e.versao}::int, ${emVoo ? JSON.stringify(emVoo) : null}::jsonb)`;
+    });
     await this.db.execute(sql`
       update orzuni_envio
-         set situacao = 'pendente', reservado_ate = null, tentativas = greatest(0, tentativas - 1),
-             proxima_em = now() + make_interval(mins => 1)
-       where id in (${sql.join(lote.map((e) => sql`${e.id}::uuid`), sql`, `)}) and situacao = 'enviando'`);
+         set situacao = 'pendente', reservado_ate = null, tentativas = greatest(0, orzuni_envio.tentativas - 1),
+             proxima_em = now() + make_interval(mins => 1),
+             dados = ${this.dadosSemConfirmacao(sql`v.versao`, sql`v.em_voo`)}
+        from (values ${sql.join(linhasDoLote, sql`, `)}) as v(id, versao, em_voo)
+       where orzuni_envio.id = v.id and orzuni_envio.situacao = 'enviando'`);
   }
 
   // ── um envio ──────────────────────────────────────────────────────────────────────────────────────────────────

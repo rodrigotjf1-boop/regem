@@ -10,6 +10,7 @@ import * as geocodeMod from '../../common/geocode';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { rotuloDoAviso } from '../../common/aviso-ao-entregador';
 import { sinaisConferidosPeloRegem } from '../atendimento/sinais-do-caso';
+import { avisoDeChegadaDaLoja, avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -60,7 +61,8 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     osrmAntes = process.env.OSRM_URL;
     delete process.env.OSRM_URL; // sem o OSRM: o aviso da portaria vai pela distância em linha reta
     // 208 (o "compartilhar contato" que o aviso lê), 391 (o aviso ao entregador) e 527 (o aviso da portaria).
-    for (const arq of ['201_entregador_chegada.sql', '222_entregador_posicao_latest.sql', '208_entregador_preferencia.sql', '391_avisos_ao_entregador.sql', '527_aviso_portaria.sql'])
+    // + 202 (`entregador_config`, os minutos da portaria que o atendente lê — F6 da 10ª rodada), antes da 527 que a acrescenta.
+    for (const arq of ['201_entregador_chegada.sql', '222_entregador_posicao_latest.sql', '208_entregador_preferencia.sql', '391_avisos_ao_entregador.sql', '202_entregador_pagamento.sql', '527_aviso_portaria.sql'])
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8'))));
     await q(`insert into empresa (id, nome) values ($1, 'teste contato do entregador')`, [T]);
     [{ id: carlos }] = await q(`insert into colaborador (tenant_id, nome, status) values ($1, 'Carlos Moto', 'ativo') returning id`, [T]);
@@ -80,7 +82,7 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
   afterAll(async () => {
     jest.restoreAllMocks();
     if (osrmAntes !== undefined) process.env.OSRM_URL = osrmAntes;
-    for (const tab of ['entregador_aviso', 'entregador_chegada', 'entregador_posicao', 'pedido_externo', 'cardapio_config', 'colaborador'])
+    for (const tab of ['entregador_aviso', 'entregador_chegada', 'entregador_posicao', 'entregador_config', 'pedido_externo', 'cardapio_config', 'colaborador'])
       await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -296,5 +298,83 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     expect(await portaoDaPortaria(db, { tenantId: T, telefone: '5521911112222', texto: 'Aguardo na portaria' })).toEqual({ tratou: false, pedidoId: null });
     await q(`update entregador_chegada set portaria_avisada_em = now() - interval '31 minutes' where pedido_id = $1`, [predio]);
     expect(await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: 'Aguardo na portaria' })).toEqual({ tratou: false, pedidoId: null });
+  });
+
+  // F6 da 10ª rodada da avaliação (03/12/2026 — o dono: "detectar quando um pedido está com um entregador; se não estiver
+  // ligado, não tem aviso; ligado e em rota, pela lógica o app está em uso"): o que o ATENDENTE sabe do aviso "chegando", pelas
+  // MESMAS condições da cerca (`checarChegada`): o entregador da loja no pedido, a posição dos últimos 10 min, o destino com
+  // coordenadas, o aviso ainda não dado, e a loja com por onde mandar (oficial ou n8n).
+  it('o atendente sabe do aviso "chegando": app ligado e em rota avisa; GPS parado, sem destino, sem entregador ou sem por onde mandar, não', async () => {
+    const webhookAntes = process.env.OTP_WEBHOOK_URL;
+    delete process.env.OTP_WEBHOOK_URL;
+    try {
+      await q(`delete from cardapio_config where tenant_id = $1`, [T]);
+      await q(`delete from entregador_posicao where tenant_id = $1`, [T]);
+      await q(`delete from entregador_config where tenant_id = $1`, [T]);
+      await q(`insert into cardapio_config (tenant_id, token, ativo, provedor) values ($1,$2,true,'evolution')`, [T, `tk-${randomUUID()}`]);
+      await q(`insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1,$2,-22.84,-43.29, now())`, [carlos, T]);
+      const casa = await pedido({ canal: 'cardapio', tel: '21987654321', raw: {}, rua: 'Rua A', numero: '12', referencia: 'casa 2' });
+      const predio = await pedido({ canal: 'cardapio', tel: '21987650000', raw: {}, rua: 'Rua A', numero: '10', referencia: 'apto 302, bloco B' });
+      const jaAvisado = await pedido({ canal: 'cardapio', tel: '21987651111', raw: {}, rua: 'Rua B', numero: '1' });
+      const semDestino = await pedido({ canal: 'cardapio', tel: '21987652222', raw: {}, rua: 'Rua C', numero: '2' });
+      const semEntregador = await pedido({ canal: 'cardapio', tel: '21987653333', raw: {}, rua: 'Rua D', numero: '3' });
+      const naCozinha = await pedido({ canal: 'cardapio', tel: '21987654444', raw: {}, rua: 'Rua E', numero: '4' });
+      const ifood = await pedido({ canal: 'ifood', tel: '08007050000', raw: { delivery: { deliveredBy: 'MERCHANT' } }, rua: 'Rua F', numero: '5' });
+      await q(`update pedido_externo set entregador_id = null where id = $1`, [semEntregador]);
+      await q(`update pedido_externo set status = 'confirmado', entregador_id = null, despachado_em = null where id = $1`, [naCozinha]);
+      for (const [id, lat, avisada] of [
+        [casa, -22.83, false],
+        [predio, -22.83, false],
+        [jaAvisado, -22.83, true],
+        [semDestino, null, false],
+      ] as const)
+        await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng, avisada) values ($1,$2,$3,$4,$5)`, [T, id, lat, lat == null ? null : -43.28, avisada]);
+      const lista = [
+        { id: casa, status: 'despachado', tipo: 'entrega', canal: 'cardapio', enderecoReferencia: 'casa 2' },
+        { id: predio, status: 'despachado', tipo: 'entrega', canal: 'cardapio', enderecoReferencia: 'apto 302, bloco B' },
+        { id: jaAvisado, status: 'despachado', tipo: 'entrega', canal: 'cardapio' },
+        { id: semDestino, status: 'despachado', tipo: 'entrega', canal: 'cardapio' },
+        { id: semEntregador, status: 'despachado', tipo: 'entrega', canal: 'cardapio' },
+        { id: naCozinha, status: 'confirmado', tipo: 'entrega', canal: 'cardapio', enderecoReferencia: 'apto 101' },
+        { id: ifood, status: 'despachado', tipo: 'entrega', canal: 'ifood' },
+      ];
+      const situacoes = async () => Object.fromEntries([...(await avisoDeChegadaDosPedidos(db, T, lista)).entries()]);
+
+      // A loja por QR sem o n8n (nem o global): o aviso não tem por onde sair — nunca promete. O iFood avisa pelo app dele.
+      const semPorOnde = await situacoes();
+      expect(Object.keys(semPorOnde).sort()).toEqual([casa, predio, jaAvisado, semDestino, semEntregador, naCozinha].sort());
+      expect(new Set(Object.values(semPorOnde).map((a: any) => a.situacao))).toEqual(new Set(['semAviso']));
+      expect(await avisoDeChegadaDaLoja(db, T, null)).toEqual({ lojaAvisaQuandoChega: false, minutosAntesNoPredio: null });
+
+      // A API oficial, com a portaria de 3 min: o app ligado e em rota avisa (o prédio, 3 min antes); já dado; sem destino e sem
+      // entregador no pedido, nada; ainda na cozinha, "quando sair" (a loja usa o app).
+      await q(`update cardapio_config set provedor = 'cloud' where tenant_id = $1`, [T]);
+      await q(`insert into entregador_config (tenant_id, aviso_portaria_min) values ($1, 3)`, [T]);
+      expect(await situacoes()).toEqual({
+        [casa]: { situacao: 'vaiAvisar', minutosAntes: null },
+        [predio]: { situacao: 'vaiAvisar', minutosAntes: 3 },
+        [jaAvisado]: { situacao: 'jaAvisado', minutosAntes: null },
+        [semDestino]: { situacao: 'semAviso', minutosAntes: null },
+        [semEntregador]: { situacao: 'semAviso', minutosAntes: null },
+        [naCozinha]: { situacao: 'quandoSair', minutosAntes: 3 },
+      });
+      expect(await avisoDeChegadaDaLoja(db, T, null)).toEqual({ lojaAvisaQuandoChega: true, minutosAntesNoPredio: 3 });
+
+      // O app parou de mandar a posição há 15 min (desligado): quem está na rua fica sem aviso; o já dado continua dado.
+      await q(`update entregador_posicao set atualizado_em = now() - interval '15 minutes' where colaborador_id = $1`, [carlos]);
+      const parado = await situacoes();
+      expect([parado[casa].situacao, parado[predio].situacao, parado[jaAvisado].situacao]).toEqual(['semAviso', 'semAviso', 'jaAvisado']);
+      expect(parado[naCozinha].situacao).toBe('quandoSair'); // usou o app nos últimos 7 dias
+
+      // Ninguém usa o app há mais de 7 dias: antes de sair, também não promete.
+      await q(`update entregador_posicao set atualizado_em = now() - interval '8 days' where colaborador_id = $1`, [carlos]);
+      expect((await situacoes())[naCozinha].situacao).toBe('semAviso');
+      expect(await avisoDeChegadaDaLoja(db, T, null)).toEqual({ lojaAvisaQuandoChega: false, minutosAntesNoPredio: null });
+    } finally {
+      if (webhookAntes !== undefined) process.env.OTP_WEBHOOK_URL = webhookAntes;
+      await q(`delete from entregador_posicao where tenant_id = $1`, [T]);
+      await q(`delete from entregador_config where tenant_id = $1`, [T]);
+      await q(`delete from cardapio_config where tenant_id = $1`, [T]);
+    }
   });
 });

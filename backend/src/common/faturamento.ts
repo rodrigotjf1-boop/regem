@@ -30,8 +30,8 @@ function alias(a: string): SQL {
   return sql.raw(a);
 }
 
-// Tipos de taxa que são GORJETA. Cobre os códigos crus dos 5 canais: 'TIP' (iFood,
-// Open Delivery), 'total_tip_money' (99food), 'waiter_tip' (Anota Aí) e os em pt-BR.
+// Tipos de taxa que são GORJETA. Cobre os códigos crus dos canais: 'TIP' (iFood),
+// 'total_tip_money' (99food), 'waiter_tip' (Anota Aí) e os em pt-BR.
 // Ancorado em `_`/início/fim para não pegar 'meal_top_up_price' e afins por acidente.
 const RE_GORJETA = String.raw`(^|_)tips?(_|$)|gorjeta`;
 
@@ -41,6 +41,23 @@ const RE_GORJETA = String.raw`(^|_)tips?(_|$)|gorjeta`;
 // o pedido perde o detalhe, mas o relatório continua de pé para todos os outros.
 function comoArray(expr: SQL): SQL {
   return sql`(case when jsonb_typeof(${expr}) = 'array' then ${expr} else '[]'::jsonb end)`;
+}
+
+/**
+ * A MESMA gorjeta de `gorjetaPedido`, em reais, a partir do `taxas_extras_detalhe` já lido (PROMO-R1-09: a base do cashback —
+ * a previsão, o crédito e o recálculo do pedido alterado — exclui a gorjeta como o faturamento exclui). O mesmo padrão
+ * (`~*` = sem diferença de maiúscula) e a mesma tolerância: o detalhe que não é lista vale zero. Soma em centavos.
+ */
+export function gorjetaDoDetalhe(taxasExtrasDetalhe: unknown): number {
+  if (!Array.isArray(taxasExtrasDetalhe)) return 0;
+  const re = new RegExp(RE_GORJETA, 'i');
+  let cent = 0;
+  for (const x of taxasExtrasDetalhe as Array<{ tipo?: unknown; valor?: unknown } | null>) {
+    if (!x || !re.test(String(x.tipo ?? ''))) continue;
+    const v = Number(x.valor);
+    if (Number.isFinite(v)) cent += Math.round(v * 100);
+  }
+  return cent / 100;
 }
 
 /** Soma das taxas extras do pedido que são gorjeta (repasse ao funcionário). */

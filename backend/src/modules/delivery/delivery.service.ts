@@ -29,9 +29,13 @@ import { serieDaSenha } from './serie-da-senha';
 import { retidosVencidos } from './totem-retido.query';
 import { MINUTOS_ALERTA_TOTEM, totemDinheiroAPagar } from './totem-a-pagar.query';
 import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { documentoUtilizavel } from '../fiscal/destinatario';
+import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } from './cpf-na-nota';
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
+import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
@@ -44,6 +48,7 @@ import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
 import { telefoneE164 } from '../../common/telefone-e164';
+import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
 
 // Documento do cliente: guardamos só os dígitos, como a NFC-e exige. Formato inválido não é
@@ -114,7 +119,9 @@ import { VERSAO_MINIMA_DA_TRAVA } from '../pedido-trava/pedido-trava';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { validarTokenMP } from '../../common/mercadopago';
 import { validarTokenPagBank } from '../../common/pagbank';
-import { perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom } from './cupom-perfis';
+import {
+  perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
+} from './cupom-perfis';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
 import { pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
@@ -132,6 +139,7 @@ import {
   itensDoPedidoDepois,
   linhasDoAlteradoNaCozinha,
   linhasDoAlteradoNoEntregador,
+  avisaOStatusDepoisDaAlteracao,
   mudaACozinha,
   pedidaVencida,
   podeAlterarNoCanal,
@@ -147,18 +155,39 @@ import {
   lerTipoDaAlteracao,
   observacaoDepois,
   pagamentoNaPorta,
+  pagoAntes,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
+import {
+  VERSAO_QUE_DEVOLVE_NO_PIX,
+  descricaoDoQueSai,
+  devolucaoDaSaida,
+  lerDescontos,
+  reaisDe,
+  soTiraItem,
+  textoDaEquipeSemDevolucao,
+  valorDaDevolucao,
+} from '../pedido-alterado/devolucao-pix';
+import { descontoRestanteCent, devolveItemNoPix, lerBaseDaDevolucao, temAdicionalPix } from '../pedido-alterado/devolucao-pix-base';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
 import { type ItemDaPerda, VendasService } from '../vendas/vendas.service';
 import { PEDIDO_EXTERNO, SO_INGREDIENTES } from '../../common/embalagem-da-ficha';
+import { gorjetaDoDetalhe } from '../../common/faturamento';
+import {
+  BENEFICIOS_DO_ESTORNO,
+  type BeneficioDoEstorno,
+  estornosAbertos,
+  guardarEstornosPendentes,
+  guardarFalhaDoEstorno,
+  NOME_DO_BENEFICIO,
+  resolverEstornoPendente,
+} from './estorno-beneficio-pendente';
 import { lerItensDaPerda } from '../vendas/itens-da-perda';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
-import { OpenDeliveryService } from '../integracoes/open-delivery/open-delivery.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
 import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
@@ -171,6 +200,7 @@ import { guardarBaixaPendente } from './baixa-pendente';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
 import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
+import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
 import {
   ACOES_DO_CANAL,
   enviadoHaPouco,
@@ -197,6 +227,14 @@ export function proximaEtapa(etapa: string, tipo: string | null | undefined): st
 /** O aviso do código de entrega ao cliente (não é aviso de status). */
 const EVENTO_CODIGO = 'codigo_entrega';
 
+/**
+ * Opções do aceite. `avisoNoResumo`: o pedido que o ATENDENTE registrou (`robo-pedido.service`) e que a loja aceita na
+ * hora já foi avisado ao cliente pelo resumo do registro, com a situação e o código de entrega — UM AVISO SÓ NO ACEITE
+ * (regra do dono, 05/12/2026): o aceite não manda o "em produção" nem o código pelo WhatsApp; fica só a notificação do
+ * cardápio online.
+ */
+export type OpcoesDoAceite = { avisoNoResumo?: boolean };
+
 @Injectable()
 export class DeliveryService {
   private readonly logger = new Logger('Delivery');
@@ -208,9 +246,6 @@ export class DeliveryService {
     private readonly fidelidade: FidelidadeService,
     private readonly events: EventEmitter2,
     private readonly flash: EdgeFlashSyncService,
-    @Optional()
-    @Inject(forwardRef(() => OpenDeliveryService))
-    private readonly openDelivery?: OpenDeliveryService,
     @Optional()
     @Inject(forwardRef(() => CardapioWebService))
     private readonly cardapioWeb?: CardapioWebService,
@@ -237,6 +272,9 @@ export class DeliveryService {
     // A trava do pedido enquanto o cliente altera (mig 517): "Pronto", "Despachar" e "Entregar" recusam com ela valendo.
     // Opcional: os testes que montam o serviço sem ela seguem como antes.
     @Optional() private readonly travas?: PedidoTravaService,
+    // C14/E4, P1c (o CPF na nota pelo atendente): a nota da venda e a troca dela. Opcional: sem ele, a loja conta como "não emite
+    // pelo Regem" (o CPF fica no pedido e a equipe é avisada).
+    @Optional() private readonly fiscal?: FiscalService,
   ) {}
 
   private chegadaLocal?: ChegadaService;
@@ -389,22 +427,8 @@ export class DeliveryService {
       case '99food': return this.statusBackFood99(tenantId, row, acao as any);
       case 'anotaai': return this.statusBackAnotaAi(tenantId, row, acao as any);
       case 'cardapio_web': return this.statusBackCw(tenantId, row, acao as any);
-      default: return this.statusBack(tenantId, row, acao as any);
+      default: return Promise.resolve(null);
     }
-  }
-
-  // Status back para marketplaces (hoje: Open Delivery). Best-effort.
-  private async statusBack(tenantId: string, row: any, acao: 'dispatch' | 'cancel'): Promise<ResumoEnvio | null> {
-    if (!['open_delivery', 'delivery_direto'].includes(row?.canal) || !row?.externalId) return null;
-    const od = this.openDelivery;
-    return this.enviarAoCanal(tenantId, row, acao, async () => {
-      if (!od) return SEM_CREDENCIAL();
-      const ig = await od.integracaoDoTenant(tenantId, row.canal);
-      if (!ig) return SEM_CREDENCIAL();
-      if (acao === 'dispatch') await od.despachar(ig, row.externalId);
-      else await od.cancelar(ig, row.externalId, row.motivoCancelamento ?? undefined);
-      return undefined;
-    });
   }
 
   // Status back para o Cardápio Web (API Aberta) — confirm/ready/dispatch/delivered/
@@ -522,7 +546,7 @@ export class DeliveryService {
   // confirma o evento, e ele volta no próximo polling; o que relê a lista (Anota Aí) aplica depois.
   // Devolve 'nao-encontrado' quando o pedido ainda NÃO está no Regem (INT-R2-02, auditoria de Integrações, 30/11/2026): antes
   // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
-  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood e o Open Delivery guardam o cancelamento
+  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood guarda o cancelamento
   // para o pedido que vai chegar; a 99 pede o reenvio).
   async refletirStatusExterno(
     tenantId: string,
@@ -733,21 +757,21 @@ export class DeliveryService {
   // o ponto é perda fixa (com o prêmio que ele gerou) e o prêmio usado volta. O CUPOM SE PERDE (decisão do dono, 28/10/2026,
   // a mesma de julho): o uso fica gravado — cancelar não devolve a cota, para ninguém cancelar de propósito e reusar.
   // Cada estorno é idempotente, roda em segundo plano com nova tentativa e nenhum derruba o cancelamento. Nunca rejeita.
-  private async estornarBeneficiosDoCancelado(tenantId: string, ped: { id: string; clienteTelefone?: string | null }) {
-    try {
-      const [cfgLoja] = await this.db
-        .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
-        .from(cardapioConfig)
-        .where(eq(cardapioConfig.tenantId, tenantId))
-        .limit(1);
-      const devolverGasto = cfgLoja?.estorna !== false;
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'cashback', () =>
-        this.cashback.estornarPedido(tenantId, ped.id, ped.clienteTelefone ?? undefined, devolverGasto),
-      );
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'pontos de fidelidade', () => this.fidelidade.estornarPedido(tenantId, ped.id));
-    } catch (e: any) {
-      this.logger.error(`pedido ${ped.id} cancelado: cashback e pontos NÃO estornados: ${e?.message ?? e}`);
-    }
+  //
+  // PROMO-R1-02 (V147, V118): cada benefício vira uma PENDÊNCIA durável (`estorno-beneficio-pendente.ts`) ANTES de qualquer
+  // leitura — antes a opção "devolver o gasto" era lida aqui, fora das tentativas: falhando uma vez, nenhum estorno era chamado,
+  // o cancelamento respondia sucesso e repeti-lo devolvia "já cancelado". Agora a opção é lida DENTRO de cada tentativa do
+  // cashback, os pontos andam sozinhos, e o que não sair na hora a rotina `EstornoBeneficioProcessor` retoma até o desfecho.
+  // `soOsAbertos`: o cancelamento REPETIDO de um pedido já cancelado retoma só o benefício cuja pendência ainda está aberta (o
+  // cancelado por um caminho que não estornou ganha as pendências agora; o que já terminou não é chamado de novo).
+  private async estornarBeneficiosDoCancelado(
+    tenantId: string,
+    ped: { id: string; clienteTelefone?: string | null },
+    soOsAbertos = false,
+  ) {
+    await guardarEstornosPendentes(this.db, tenantId, ped.id);
+    const quais = soOsAbertos ? await estornosAbertos(this.db, tenantId, ped.id) : BENEFICIOS_DO_ESTORNO;
+    for (const beneficio of quais) void this.estornarComNovaTentativa(tenantId, ped.id, beneficio);
   }
 
   /**
@@ -760,27 +784,53 @@ export class DeliveryService {
     for (const ped of p?.pedidos ?? []) await this.estornarBeneficiosDoCancelado(p.tenantId, ped);
   }
 
+  /**
+   * UMA tentativa do estorno de um benefício do pedido cancelado — a mesma na hora e na rotina (`EstornoBeneficioProcessor`).
+   * O cashback lê a opção da loja a CADA tentativa (a leitura que falha é uma tentativa que falhou). Lança se não terminou.
+   */
+  async tentarEstornoDoBeneficio(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    if (beneficio === 'fidelidade') {
+      await this.fidelidade.estornarPedido(tenantId, pedidoId);
+      return;
+    }
+    if (beneficio !== 'cashback') throw new Error(`benefício desconhecido no estorno: ${beneficio}`);
+    const [cfgLoja] = await this.db
+      .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.tenantId, tenantId))
+      .limit(1);
+    const devolverGasto = cfgLoja?.estorna !== false;
+    // O estorno do cashback acha o telefone pelo extrato do pedido (o parâmetro do telefone não entra na conta).
+    await this.cashback.estornarPedido(tenantId, pedidoId, undefined, devolverGasto);
+  }
+
   /** Esperas entre as tentativas de um estorno de benefício (o serviço é idempotente: repetir não estorna em dobro). */
   private esperasDoEstorno = [0, 2_000, 10_000];
 
   /**
    * Um estorno de benefício com nova tentativa. Antes era `void … .catch(() => {})`: uma falha (banco ocupado, queda de
-   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Esgotadas as tentativas, fica
-   * ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
+   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Feito, a pendência fecha; esgotadas
+   * as tentativas na hora, a falha fica na pendência (a rotina retoma) e o ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
    */
-  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, oQue: string, fazer: () => Promise<unknown>): Promise<void> {
+  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    const oQue = NOME_DO_BENEFICIO[beneficio];
     let ultimo = '';
     for (const ms of this.esperasDoEstorno) {
       if (ms) await new Promise((r) => setTimeout(r, ms));
       try {
-        await fazer();
+        await this.tentarEstornoDoBeneficio(tenantId, pedidoId, beneficio);
+        await resolverEstornoPendente(this.db, tenantId, pedidoId, beneficio);
         return;
       } catch (e: any) {
         ultimo = e?.message ?? String(e);
         this.logger.warn(`pedido ${pedidoId} cancelado: estorno de ${oQue} falhou (${ultimo}) — tentando de novo`);
       }
     }
-    this.logger.error(`pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}`);
+    const pendente = await guardarFalhaDoEstorno(this.db, { tenantId, pedidoId, beneficio, erro: ultimo });
+    this.logger.error(
+      `pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}` +
+        (pendente ? ' — fica pendente, a rotina tenta de novo' : ' — e a pendência não foi guardada'),
+    );
     await this.auditoria
       ?.registrar({
         tenantId,
@@ -789,7 +839,7 @@ export class DeliveryService {
         origem: 'sistema',
         entidadeTipo: 'pedido_externo',
         entidadeId: pedidoId,
-        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300) },
+        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300), pendente },
       })
       .catch(() => undefined);
   }
@@ -969,6 +1019,10 @@ export class DeliveryService {
       naoAutoAceitar?: boolean; // pula o aceite automático (ex.: totem "após pagamento")
       // Pedido IGUAL (mig 360): o cardápio online e o robô já perguntaram ao cliente — aqui não se marca.
       repetidoConferido?: boolean;
+      // O CANAL JÁ ENCERROU ESTE PEDIDO? (INT-R4-01, auditoria de Integrações, rodada 4.) Chamado só com o pedido RECÉM-GRAVADO,
+      // DEPOIS de gravar e ANTES do aceite automático; `true` = o desfecho guardado foi aplicado (o pedido não é aceito). Lança
+      // = o desfecho não foi aplicado agora: o pedido fica gravado e 'novo', sem aceite, e o evento volta ao canal.
+      antesDoAceite?: (row: typeof pedidoExterno.$inferSelect) => Promise<boolean>;
     },
   ) {
     const norm: PedidoNormalizado = adaptar(canal, raw);
@@ -1132,6 +1186,14 @@ export class DeliveryService {
     await this.vincularCliente(tenantId, row);
 
     if (extra?.naoAutoAceitar) return row;
+    // A conferência do desfecho do canal fica ENTRE a gravação e o aceite (INT-R4-01): o cancelamento que outra instância
+    // guardou e confirmou enquanto este pedido esperava o detalhe é visto aqui — antes a guarda era lida ANTES do detalhe,
+    // o aceite abria a venda e mandava à cozinha, e só depois o cancelamento a desfazia. O cancelamento que chega DEPOIS desta
+    // conferência acha o pedido gravado e cancela pelo caminho de sempre; o aceite reserva só o pedido ainda 'novo'.
+    if (extra?.antesDoAceite && (await extra.antesDoAceite(row))) {
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
+      return agora ?? row;
+    }
     return this.aceitarSeAutomatico(tenantId, unidadeId, row);
   }
 
@@ -1142,22 +1204,25 @@ export class DeliveryService {
    * pagar (aoConfirmarPagamento). Público para quem grava com `naoAutoAceitar` e só depois decide: o pedido agendado do
    * cardápio (mig 455) confere o limite da janela ANTES do aceite — com o aceite dentro do `ingest`, o pedido que estourou
    * a janela já estava `confirmado`, o "desfazer" (só `status = 'novo'`) não o achava e o cliente recebia "encheu" com o
-   * pedido indo à cozinha (achado do vigia de código, 19/11/2026).
+   * pedido indo à cozinha (achado do vigia de código, 19/11/2026). `opcoes` vai ao `aceitar` (o pedido do atendente).
    */
-  async aceitarSeAutomatico(tenantId: string, unidadeId: string | null, row: any): Promise<any> {
+  async aceitarSeAutomatico(tenantId: string, unidadeId: string | null, row: any, opcoes: OpcoesDoAceite = {}): Promise<any> {
     const cfg = await this.configRaw(tenantId, unidadeId);
     if (!cfg?.autoAceitar || DeliveryService.aguardandoPagamentoOnline(row) || (await this.deferirParaEdge(tenantId, unidadeId))) return row;
     try {
-      return await this.aceitar(tenantId, null, row.id);
+      return await this.aceitar(tenantId, null, row.id, opcoes);
     } catch {
       // Aceite automático falhou (ex.: produto sem cadastro): mantém 'novo',
-      // mas sinaliza para aparecer em destaque na coluna Chegada.
+      // mas sinaliza para aparecer em destaque na coluna Chegada. Só o pedido AINDA 'novo' (INT-R4-01): o que o canal
+      // cancelou no meio do aceite perdeu a reserva e não é "aceite que falhou".
       const [flag] = await this.db
         .update(pedidoExterno)
         .set({ autoAceiteFalhou: true })
-        .where(eq(pedidoExterno.id, row.id))
+        .where(and(eq(pedidoExterno.id, row.id), eq(pedidoExterno.status, 'novo')))
         .returning();
-      return flag ?? row;
+      if (flag) return flag;
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
+      return agora ?? row;
     }
   }
 
@@ -1316,6 +1381,12 @@ export class DeliveryService {
       }
       return c?.id ?? null;
     }
+    // 99 SEM o celular (desde 01/12/2026 a 99 manda o número VIRTUAL no lugar — `common/telefone-da-99.ts`): o número virtual
+    // não é do cliente e a 99 o reaproveita entre clientes — virar cadastro por ele criava um cliente novo a cada pedido e,
+    // na volta do número, juntava clientes diferentes. A identidade passa a ser o `uid` da 99 (estável: 725 uids × 727
+    // celulares em 1.026 pedidos): o cadastro que um pedido anterior do mesmo uid já usava (o da época do celular) ou o
+    // cadastro do canal por (origem, origem_id), como o iFood; sem uid, não vincula.
+    if (canal === '99food' && semCelularDa99(row.raw)) return this.clienteDa99PeloUid(tenantId, row);
     // Canais de número real: identidade por telefone.
     const tel = DeliveryService.normTel(row.clienteTelefone);
     if (tel.length < 10) return null;
@@ -1338,6 +1409,89 @@ export class DeliveryService {
       }
     }
     return c?.id ?? null;
+  }
+
+  /**
+   * O cliente da 99 pelo `uid` (o pedido sem o celular — ver `resolverCliente`): (1) o cadastro do canal por (origem
+   * '99food', origem_id = uid); (2) o cadastro que o pedido mais recente do MESMO uid já usava (os pedidos antigos, com o
+   * celular, estão ligados ao cadastro por telefone — o histórico continua num lugar só); (3) um cadastro novo do canal, sem
+   * telefone. O índice único (tenant, origem, origem_id) segura a corrida de dois pedidos do mesmo cliente.
+   */
+  private async clienteDa99PeloUid(tenantId: string, row: typeof pedidoExterno.$inferSelect): Promise<string | null> {
+    const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
+    if (!uid) return null;
+    const pelaOrigem = async () =>
+      (
+        await this.db
+          .select({ id: cliente.id })
+          .from(cliente)
+          .where(and(eq(cliente.tenantId, tenantId), eq(cliente.origem, '99food'), eq(cliente.origemId, uid)))
+      )[0]?.id ?? null;
+    const daOrigem = await pelaOrigem();
+    if (daOrigem) return daOrigem;
+    const r: any = await this.db.execute(sql`
+      select p.cliente_id::text as id
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid and p.canal = '99food' and p.id <> ${row.id}::uuid
+         and p.cliente_id is not null
+         and p.raw->'receive_address'->>'uid' = ${uid}
+         and not ${sqlSemCelularDa99(sql`p.raw`)}
+       order by p.criado_em desc
+       limit 1`);
+    const anterior = ((r?.rows ?? r ?? [])[0]?.id as string | undefined) ?? null;
+    if (anterior) return anterior;
+    try {
+      const [c] = await this.db
+        .insert(cliente)
+        .values({ tenantId, telefone: null, nome: row.clienteNome ?? null, origem: '99food', origemId: uid })
+        .returning({ id: cliente.id });
+      return c?.id ?? null;
+    } catch {
+      // Corrida: outro pedido do mesmo cliente criou o cadastro agora (índice único por origem) — rebusca.
+      return pelaOrigem();
+    }
+  }
+
+  /**
+   * O telefone em que o cashback do pedido entra (o extrato é por telefone). É o do pedido — menos na 99 sem o celular
+   * (ERR-1200): o número virtual não é do cliente, a 99 o reaproveita entre clientes e ninguém entra no cardápio com ele —
+   * o cashback ficava preso nele. Ali vale o celular do pedido mais recente do MESMO uid que ainda trazia o celular (o
+   * mesmo cliente de `clienteDa99PeloUid`, com o telefone escrito como aquele pedido gravou — é a chave do extrato dele);
+   * sem pedido assim, o pedido não credita (um cliente sem telefone não teria como usar). A migration 546 passou o que
+   * entrou no número virtual de 01/12 até aqui.
+   */
+  async telefoneDoCashback(tenantId: string, row: { id: string; canal?: string | null; raw?: unknown; clienteTelefone?: string | null }): Promise<string | null> {
+    if (String(row.canal ?? '') !== '99food' || !semCelularDa99(row.raw)) return row.clienteTelefone ?? null;
+    const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
+    if (!uid) return null;
+    const r: any = await this.db.execute(sql`
+      select p.cliente_telefone
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid and p.canal = '99food' and p.id <> ${row.id}::uuid
+         and p.raw->'receive_address'->>'uid' = ${uid}
+         and coalesce(p.cliente_telefone, '') <> ''
+         and not ${sqlSemCelularDa99(sql`p.raw`)}
+       order by p.criado_em desc
+       limit 1`);
+    return ((r?.rows ?? r ?? [])[0]?.cliente_telefone as string | undefined) ?? null;
+  }
+
+  /** O cashback do pedido aceito, no telefone de `telefoneDoCashback`. Não rejeita: a falha fica no log (V3). */
+  private async creditarCashbackDoPedido(tenantId: string, row: typeof pedidoExterno.$inferSelect): Promise<void> {
+    try {
+      const telefone = await this.telefoneDoCashback(tenantId, row);
+      if (!telefone) return;
+      await this.cashback.creditarPedido(tenantId, {
+        telefone,
+        clienteId: row.clienteId ?? undefined,
+        pedidoId: row.id,
+        total: Number(row.total),
+        taxaEntrega: Number(row.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(row.taxasExtrasDetalhe), // fora da base do cashback (PROMO-R1-09)
+      });
+    } catch (e: any) {
+      this.logger.warn(`pedido ${row.id}: o cashback não foi creditado (${e?.message ?? e})`);
+    }
   }
 
   private async vincularCliente(tenantId: string, row: typeof pedidoExterno.$inferSelect) {
@@ -1412,7 +1566,7 @@ export class DeliveryService {
   async listar(
     tenantId: string,
     atual: string | null = null,
-    opts?: { excluirRetirada?: boolean; soEncomendas?: boolean },
+    opts?: { excluirRetirada?: boolean; soEncomendas?: boolean; soRetiradaOuAgendada?: boolean },
   ) {
     // Janela de retenção dos finalizados (concluído/cancelado) no quadro — horas
     // configuráveis (padrão 5h). Só afeta a coluna "Finalizado"; os ativos sempre aparecem.
@@ -1431,6 +1585,11 @@ export class DeliveryService {
           condUnidadeOuRede(pedidoExterno.unidadeId, atual),
           // A agenda das encomendas filtra AQUI, antes do limite de 200: filtrada depois, a encomenda sumia num dia cheio.
           opts?.soEncomendas ? isNotNull(pedidoExterno.agendamento) : undefined,
+          // O hub de Retirada (só retirada ou com horário) e o painel do Delivery (sem a retirada) também filtram AQUI (DES-R1-13,
+          // a mesma classe do ERR-605): filtrados depois do limite, 200 entregas mais novas escondiam as retiradas mais antigas
+          // do hub — e 200 retiradas do totem escondiam as entregas do painel.
+          opts?.soRetiradaOuAgendada ? or(eq(pedidoExterno.tipo, 'retirada'), isNotNull(pedidoExterno.agendamento)) : undefined,
+          opts?.excluirRetirada ? ne(pedidoExterno.tipo, 'retirada') : undefined,
           or(
             inArray(pedidoExterno.status, [
               'novo',
@@ -1448,21 +1607,28 @@ export class DeliveryService {
       )
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(200);
-    // Total de pedidos (histórico completo) por telefone — ícone no card do kanban.
+    // Painel de Delivery: retirada (imediata) tem hub próprio ("Balcão retirada /
+    // encomendas") — não deve aparecer aqui. Encomenda de ENTREGA continua no painel.
+    const base = opts?.excluirRetirada ? rows.filter((r) => r.tipo !== 'retirada') : rows;
+    // Total de pedidos (histórico completo) por telefone — ícone no card do kanban. Só dos telefones DOS CARTÕES (DES-R1-02):
+    // antes agregava o histórico de todos os telefones da empresa (milhares de grupos para 200 cartões). Sem telefone nos
+    // cartões, nem consulta; o cartão sem telefone (nulo ou vazio) e o telefone sem histórico seguem com 1, como antes.
     const counts = new Map<string, number>();
-    if (rows.length) {
+    const telefones = [...new Set(base.map((r) => r.clienteTelefone).filter((t): t is string => !!t))];
+    if (telefones.length) {
       const c: any = await this.db.execute(sql`
         select cliente_telefone as tel, count(*)::int as n
         from pedido_externo
         where tenant_id = ${tenantId} and cliente_telefone is not null and cliente_telefone <> ''
+          and cliente_telefone in (${sql.join(
+            telefones.map((t) => sql`${t}`),
+            sql`, `,
+          )})
           ${atual ? sql`and unidade_id = ${atual}` : sql``}
         group by 1
       `);
       for (const x of c?.rows ?? c) counts.set(String(x.tel), Number(x.n));
     }
-    // Painel de Delivery: retirada (imediata) tem hub próprio ("Balcão retirada /
-    // encomendas") — não deve aparecer aqui. Encomenda de ENTREGA continua no painel.
-    const base = opts?.excluirRetirada ? rows.filter((r) => r.tipo !== 'retirada') : rows;
     // O entregador do pedido de marketplace como o canal vê (mig 294): o da 99 e onde ele está.
     const logistica = await logisticaDosPedidos(
       this.db,
@@ -1621,7 +1787,7 @@ export class DeliveryService {
   }
 
   // Aceita: mapeia itens → produtos (por código/SKU) e cria a venda externa.
-  async aceitar(tenantId: string, atorId: string | null, id: string) {
+  async aceitar(tenantId: string, atorId: string | null, id: string, opcoes: OpcoesDoAceite = {}) {
     const ped = await this.carregar(tenantId, id);
     if (ped.status !== 'novo')
       throw new BadRequestException('Pedido já foi aceito.');
@@ -1756,22 +1922,17 @@ export class DeliveryService {
     }
     if (!row || row.comandaId !== venda.comandaId)
       throw new ConflictException('O pedido mudou enquanto era aceito. A tela vai atualizar.');
-    void this.dispararWebhook(tenantId, row);
-    // Código de entrega própria: avisa o cliente por WhatsApp que ele precisará informar o código ao entregador.
-    void this.avisarCodigoDeEntrega(tenantId, row);
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): na API oficial o código de entrega vai DENTRO do aviso de pedido
+    // aceito (`textoNotificacao`) — antes eram duas mensagens, com 1 s entre elas. O pedido que o ATENDENTE registrou e a loja
+    // aceitou na hora já foi avisado pelo resumo dele (com o código): aqui só fica a notificação do cardápio online.
+    void this.dispararWebhook(tenantId, row, 'status', { soNoCardapio: opcoes.avisoNoResumo === true });
+    // Código de entrega própria (a loja do n8n recebe à parte; a da API oficial, dentro do aviso acima).
+    if (opcoes.avisoNoResumo !== true) void this.avisarCodigoDeEntrega(tenantId, row);
     void this.statusBackCw(tenantId, row, 'confirm');
     void this.statusBackIfood(tenantId, row, 'confirm');
     void this.statusBackFood99(tenantId, row, 'confirm');
-    // Cashback: credita o retorno no saldo do cliente após a confirmação.
-    void this.cashback
-      .creditarPedido(tenantId, {
-        telefone: row.clienteTelefone ?? undefined,
-        clienteId: row.clienteId ?? undefined,
-        pedidoId: row.id,
-        total: Number(row.total),
-        taxaEntrega: Number(row.taxaEntrega),
-      })
-      .catch(() => {});
+    // Cashback: credita o retorno no saldo do cliente após a confirmação (na 99 sem o celular, no celular do cliente — ERR-1200).
+    void this.creditarCashbackDoPedido(tenantId, row);
     // No EDGE, o pedido externo entra em "pendentes" e já imprime 1 via do caixa na
     // impressora LOCAL (a nuvem não alcança a térmica). Delivery leva o QR de despacho
     // direto na comanda quando a loja mantém 'imprimir_qr_comanda' ligado.
@@ -2015,7 +2176,6 @@ export class DeliveryService {
     // Multi-parada passa skipRastreio (envia por parada ativa, não de uma vez só).
     if (novo === 'despachado' && !dados?.skipRastreio)
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    if (novo === 'despachado') void this.statusBack(tenantId, row, 'dispatch');
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
     // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
@@ -2074,7 +2234,6 @@ export class DeliveryService {
     // Despacho direto do painel → link de rastreio+código ao cliente (evento ouvido
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    void this.statusBack(tenantId, row, 'dispatch');
     // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
     void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
     void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -2331,12 +2490,9 @@ export class DeliveryService {
 
   // ===== Hub "Retirada / Encomendas" (Fase 1, mig 132) =====
   // Grupo de origem do pedido: 'regem' (cardápio próprio) | 'integrado' | 'marketplace'.
-  private static grupoCanal(canal: string): 'regem' | 'integrado' | 'marketplace' | 'totem' {
-    const c = String(canal || '').toLowerCase();
-    if (c === 'totem' || c === 'gogem') return 'totem'; // pedido do totem (GoGeM)
-    if (['ifood', '99food', 'keeta'].includes(c)) return 'marketplace';
-    if (['anotaai', 'cardapio_web', 'delivery_direto', 'rappi'].includes(c)) return 'integrado';
-    return 'regem'; // cardapio, manual, balcao, n8n…
+  // A regra mora em `common/grupo-do-canal.ts` (o atendente usa a mesma sem importar o Delivery — 03/12/2026).
+  private static grupoCanal(canal: string): GrupoDoCanal {
+    return grupoDoCanal(canal);
   }
 
   /**
@@ -2344,7 +2500,7 @@ export class DeliveryService {
    * integrados têm o próprio contato com o cliente e não podem receber por aqui (o mesmo motivo do #391).
    */
   static podeAvisarPeloWhatsapp(canal: unknown): boolean {
-    return DeliveryService.grupoCanal(String(canal ?? '')) === 'regem';
+    return canalAvisaPeloWhatsapp(canal);
   }
 
   /**
@@ -2356,7 +2512,14 @@ export class DeliveryService {
    */
   static podeFalarPeloWhatsapp(ped: { canal?: unknown; tipo?: unknown; raw?: unknown }, cliente99Ligado: boolean): boolean {
     if (DeliveryService.podeAvisarPeloWhatsapp(ped?.canal)) return true;
-    return cliente99Ligado && String(ped?.canal ?? '') === '99food' && modoEntrega(ped ?? {}) === 'propria_canal';
+    // Só com o CELULAR do cliente (o dono, 02/12/2026): desde 01/12 a 99 pode mandar só o número virtual — ele não é do
+    // cliente nem tem WhatsApp, e o "saiu" ia para ele (`common/telefone-da-99.ts`). Sem o celular, o chat da 99.
+    return (
+      cliente99Ligado &&
+      String(ped?.canal ?? '') === '99food' &&
+      modoEntrega(ped ?? {}) === 'propria_canal' &&
+      !semCelularDa99(ped?.raw)
+    );
   }
 
   /**
@@ -2425,7 +2588,9 @@ export class DeliveryService {
   // Lista só os pedidos de RETIRADA e ENCOMENDA, com o grupo de origem e o tipo
   // (retirada = imediata; encomenda = agendada). O front agrupa pelos 3 grupos.
   async listarRetirada(tenantId: string, atual: string | null = null) {
-    const rows = await this.listar(tenantId, atual);
+    // O filtro do hub vai na consulta, antes do limite de 200 (DES-R1-13): pegando os 200 mais novos de qualquer tipo e filtrando
+    // depois, as entregas do dia escondiam as retiradas mais antigas (ainda abertas). O `filter` abaixo fica como garantia.
+    const rows = await this.listar(tenantId, atual, { soRetiradaOuAgendada: true });
     // "Cheguei" (mig 354): a chegada do cliente de cada pedido e o ajuste da loja (o quadro "Clientes esperando" e o
     // "avisar de novo"). Nunca derruba a lista: sem a chegada, a tela segue como antes.
     const [chegadas, ajusteCheguei] = await Promise.all([
@@ -2678,7 +2843,7 @@ export class DeliveryService {
     }, false);
     return {
       regem,
-      integrado: ['anotaai', 'cardapio_web', 'delivery_direto', 'rappi'].some((c) => ativos.has(c)),
+      integrado: ['anotaai', 'cardapio_web', 'rappi'].some((c) => ativos.has(c)),
       marketplace: ['ifood', '99food', 'keeta'].some((c) => ativos.has(c)),
       totem,
     };
@@ -3080,7 +3245,6 @@ export class DeliveryService {
     // Integridade: o cashback e os pontos do pedido voltam (o mesmo estorno dos outros caminhos); o cupom se perde.
     await this.estornarBeneficiosDoCancelado(tenantId, row);
     this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: row.id }); // sai do roteiro do entregador (ERR-338)
-    void this.statusBack(tenantId, row, 'cancel'); // avisa o marketplace
     // O operador vê o resultado do estorno se o GoGeM responder a tempo; senão, que ele sai sozinho.
     const estornoGogem = await resultadoDoAviso(
       aviso,
@@ -3202,6 +3366,9 @@ export class DeliveryService {
       .select({ status: pedidoExterno.status })
       .from(pedidoExterno)
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)));
+    // Já cancelado: a repetição não cancela de novo, mas RETOMA o estorno dos benefícios (PROMO-R1-02) — guarda a pendência se
+    // faltar e tenta; o estorno é idempotente (o que já voltou não volta duas vezes).
+    if (ped?.status === 'cancelado') await this.estornarBeneficiosDoCancelado(tenantId, { id }, true);
     if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { ok: false };
     const [row] = await this.db.transaction(async (tx: any) => {
       const linhas = await tx
@@ -3573,10 +3740,31 @@ export class DeliveryService {
     // `pagoNaHora` (mig 373): a diferença que o cliente ACABOU de pagar no Pix do adicional (o robô) — entra como mais um
     // pagamento já feito (`valoresDepois`); sem ele, o pedido pago antes que mudaria de valor é recusado. Só por chamada
     // interna; viaja na "pedida" ao servidor da loja como o preço informado.
-    opts: { aplicandoPedida?: boolean; precoInformado?: boolean; depoisQueSaiu?: boolean; chamadoId?: string | null; pagoNaHora?: number | null } = {},
+    // `devolverNoPix` (mig 557, EP-1/EP-4 — `mockups/regem-estorno-parcial-pix.html`): o item sai do pedido PAGO NO PIX e este
+    // valor (em reais: o preço do que sai menos a parte dele no cupom) volta ao cliente. Quem chama informa o valor que MOSTROU (o
+    // atendente na conferência, a equipe no diálogo com a senha do gerente); a gravação refaz a conta com o pedido travado e,
+    // diferente, recusa com 409 — nada sai. `contatoDaDevolucao`: o telefone e a via da conversa (o aviso "caiu"). Só por chamada
+    // interna; viaja na "pedida" ao servidor da loja (que aplica igual) e a fila durável nasce na nuvem.
+    opts: {
+      aplicandoPedida?: boolean;
+      precoInformado?: boolean;
+      depoisQueSaiu?: boolean;
+      chamadoId?: string | null;
+      pagoNaHora?: number | null;
+      devolverNoPix?: number | null;
+      contatoDaDevolucao?: { telefone?: string | null; via?: string | null } | null;
+    } = {},
   ) {
     const tenantId = user.tenantId;
     const pagoNaHora = opts.pagoNaHora != null && Number(opts.pagoNaHora) > 0 ? Math.round(Number(opts.pagoNaHora) * 100) / 100 : null;
+    const devolverCent = opts.devolverNoPix != null && Number(opts.devolverNoPix) > 0 ? Math.round(Number(opts.devolverNoPix) * 100) : null;
+    const contatoDaDevolucao =
+      devolverCent != null && opts.contatoDaDevolucao
+        ? {
+            telefone: String(opts.contatoDaDevolucao.telefone ?? '').replace(/\D/g, '').slice(0, 20) || null,
+            via: opts.contatoDaDevolucao.via === 'cloud' || opts.contatoDaDevolucao.via === 'evolution' ? opts.contatoDaDevolucao.via : null,
+          }
+        : null;
     const podeNoStatus = (s: string) => STATUS_ALTERAVEL.includes(s) || (!!opts.depoisQueSaiu && s === 'despachado');
     const idAlteracao = UUID_ALTERACAO.test(String(dto.idAlteracao ?? '')) ? String(dto.idAlteracao) : randomUUID();
     const ja = await this.alteracaoJaFeita(tenantId, idAlteracao);
@@ -3643,6 +3831,33 @@ export class DeliveryService {
     // A taxa informada da área nova também só vale com `precoInformado` (o robô: a conta do cardápio — o bairro, a
     // distância e o frete grátis — que o cliente conferiu, V74); da tela, sai — a taxa é a do bairro do cadastro.
     const enderecoPedido = dto.endereco ? (opts.precoInformado ? dto.endereco : { ...dto.endereco, taxa: undefined }) : undefined;
+    // Mig 557 (EP-1): a devolução no Pix vale só para TIRAR item do pedido do cardápio pago no Pix online, ainda em produção
+    // ("confirmado" — o pronto vai à equipe), dentro do prazo do Pix. A mesma regra antes (aqui) e na linha presa (na gravação).
+    const recusaDaDevolucao = (p: any): string | null => {
+      if (String(p?.canal ?? '').toLowerCase() !== 'cardapio' || !pagoNoPixOnline(p)) return 'Este pedido não foi pago no Pix online: a devolução é com a equipe.';
+      if (p.status !== 'confirmado') return 'O pedido já está pronto: a devolução é com a equipe.';
+      if (!podeCancelarPagoNoPix(p.criadoEm ?? new Date())) return MENSAGEM_PRAZO_DO_PIX;
+      return null;
+    };
+    if (devolverCent != null) {
+      if (
+        !remover.length ||
+        tipoPedido !== undefined ||
+        dto.endereco ||
+        obsNova !== undefined ||
+        pagamentoPedido ||
+        dto.trocoPara !== undefined ||
+        pagoNaHora != null ||
+        opts.depoisQueSaiu
+      )
+        throw new BadRequestException('A devolução no Pix vale só para tirar item do pedido (sem endereço, tipo, observação, pagamento ou troco).');
+      const recusa = recusaDaDevolucao(ped);
+      if (recusa) throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: recusa });
+      // EP-6: o pedido com um Pix de item novo (mig 373, só nuvem) tem o dinheiro em dois pagamentos — a equipe. Conferido aqui,
+      // antes da pedida ao servidor da loja (ele não tem a tabela); na nuvem, de novo na linha presa.
+      if (!ehServidorLocal() && (await temAdicionalPix(this.db, tenantId, ped.id)))
+        throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido foi pago em dois Pix: a devolução é com a equipe.' });
+    }
 
     // Os campos do endereço que a alteração pede e a taxa da área nova, quando o bairro é do cadastro. O "de antes", a taxa
     // que fica e o troco de antes saem da linha PRESA, dentro da gravação: lidos aqui, uma alteração que começou antes de
@@ -3697,6 +3912,9 @@ export class DeliveryService {
           // filtrados aqui) e o "depois que saiu" (com o caso).
           ...(opts.precoInformado ? { precoInformado: true } : {}),
           ...(pagoNaHora != null ? { pagoNaHora } : {}),
+          // Mig 557: o valor que o cliente conferiu e o contato da conversa — o servidor da loja refaz a conta e aplica igual; a
+          // devolução entra na fila da nuvem quando a aplicada sobe.
+          ...(devolverCent != null ? { devolverNoPix: devolverCent / 100, ...(contatoDaDevolucao ? { contatoDaDevolucao } : {}) } : {}),
           ...marcaDoSaiu,
         },
         {
@@ -3739,8 +3957,42 @@ export class DeliveryService {
       const valorDe = (p: { precoUnitario: number; quantidade: number }) => Math.round(Number(p.precoUnitario) * Number(p.quantidade) * 100) / 100;
       const deltaItens = Math.round((postos.reduce((s, p) => s + valorDe(p), 0) - tirados.reduce((s, t) => s + valorDe(t), 0)) * 100) / 100;
 
+      // Mig 557 (EP-2, V74): a devolução refeita com a linha PRESA — o que sai de verdade (pela venda), a parte no cupom que
+      // ainda não ficou com a loja (as devoluções anteriores) — e comparada centavo a centavo com o que o cliente conferiu.
+      let devolucao: { valorCent: number; descontoCent: number; descricao: string } | null = null;
+      if (devolverCent != null) {
+        const recusa = recusaDaDevolucao(atual);
+        if (recusa) throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: recusa });
+        if (!soTiraItem(tirados, postos))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'A devolução no Pix vale só para tirar item (ou deixar o mesmo item com menos).' });
+        if (!(Number(itensDaVenda.total) > 0))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'Sem itens, o caminho é cancelar o pedido — o Pix volta inteiro.' });
+        // V136: tudo pelo `tx`, em sequência. A tabela do Pix do item novo só existe na nuvem.
+        if (!ehServidorLocal() && (await temAdicionalPix(tx, tenantId, id)))
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido foi pago em dois Pix: a devolução é com a equipe.' });
+        // EP-3: com cashback ou resgate da fidelidade o Pix pagou menos que os itens — a conta do item não vale (a equipe confere).
+        if (lerDescontos(atual.descontos).beneficios.length)
+          throw new ConflictException({ statusCode: 409, code: 'DEVOLUCAO_PIX', message: 'O pedido usou cashback ou fidelidade: a devolução é com a equipe.' });
+        const removidoCent = -Math.round(deltaItens * 100);
+        const itensAntesCent = Math.round(Number(itensDaVenda.total) * 100) + removidoCent;
+        const conta = valorDaDevolucao({ itensAntesCent, removidoCent, descontoRestanteCent: await descontoRestanteCent(tx, tenantId, id, atual.descontos) });
+        if (!(conta.valorCent > 0) || conta.valorCent !== devolverCent)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'VALOR_DA_DEVOLUCAO',
+            message: `O valor a devolver mudou (agora ${reaisDe(conta.valorCent)}, não ${reaisDe(devolverCent)}): confira a mudança de novo.`,
+          });
+        devolucao = { ...conta, descricao: descricaoDoQueSai(tirados, postos) };
+      }
+
       // P1b: o Pix da FORMA não é a diferença de valor (que é zero): ele entra pela forma, logo abaixo.
-      const v = valoresDepois(atual, { deltaItens, taxaNova, trocoPara: trocoPedido, pagoNaHora: pixDaForma != null ? null : pagoNaHora });
+      const v = valoresDepois(atual, {
+        deltaItens,
+        taxaNova,
+        trocoPara: trocoPedido,
+        pagoNaHora: pixDaForma != null ? null : pagoNaHora,
+        devolvidoNoPix: devolucao ? devolucao.valorCent / 100 : null,
+      });
       if (!v.ok) throw new ConflictException({ statusCode: 409, code: v.recusa.code, message: v.recusa.message });
       // C14: a forma na porta pela linha PRESA (o que falta pagar agora — outra alteração pode ter mudado o total antes).
       const pg = pagamentoDe(atual);
@@ -3828,6 +4080,7 @@ export class DeliveryService {
         alteracaoId: idAlteracao,
         total: Number(v.valores.total),
         taxaEntrega: Number(v.valores.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(atual.taxasExtrasDetalhe), // a gorjeta segue no total alterado e fica fora da base (PROMO-R1-09)
         telefone: atual.clienteTelefone,
         clienteId: atual.clienteId,
       })) ?? { antes: 0, depois: 0 };
@@ -3847,6 +4100,8 @@ export class DeliveryService {
             ? { de: (String(atual.observacao ?? '').trim() || null) as string | null, nova: obsNova, para: observacaoDepois(atual.observacao, obsNova) }
             : null,
         pagamento: formaNova ? formaNova.mudanca : null,
+        // Mig 557: "Devolver R$ X no Pix" (o painel, a via e a linha do tempo).
+        ...(devolucao ? { devolucaoPix: { valor: devolucao.valorCent / 100, desconto: devolucao.descontoCent / 100 } } : {}),
       };
       const historico = {
         mudanca,
@@ -3861,6 +4116,11 @@ export class DeliveryService {
           status: row.status,
           // A cozinha recebeu a mudança (algum cartão dela mexeu): o painel mostra se ela já tocou em "Visto".
           cozinha: cozinha.cartoes.length > 0,
+          // Mig 557: o que volta, a parte no cupom (a próxima devolução do pedido rateia só o resto) e o que saiu — a fila da
+          // nuvem nasce daqui quando a alteração foi aplicada pelo servidor da loja.
+          ...(devolucao
+            ? { devolucaoPix: { valor: devolucao.valorCent / 100, desconto: devolucao.descontoCent / 100, descricao: devolucao.descricao } }
+            : {}),
         },
       };
       // A "pedida" pela nuvem vira "aplicada" (a mesma linha); a da equipe daqui nasce aplicada.
@@ -3891,6 +4151,7 @@ export class DeliveryService {
                 ...(pagamentoPedido ? { pagamento: { parcelas: pagamentoPedido } } : {}),
                 trocoPara: dto.trocoPara,
                 ...(pagoNaHora != null ? { pagoNaHora } : {}),
+                ...(devolucao ? { devolverNoPix: devolucao.valorCent / 100, ...(contatoDaDevolucao ? { contatoDaDevolucao } : {}) } : {}),
                 ...marcaDoSaiu,
               },
               ...historico,
@@ -3898,6 +4159,17 @@ export class DeliveryService {
             })
             .returning();
       if (!alteracao) throw new ConflictException({ statusCode: 409, code: 'ALTERACAO_DECIDIDA', message: 'Esta alteração já foi decidida.' });
+      // Mig 557 (EP-4): na NUVEM, a devolução entra na fila durável na MESMA transação do item que sai — ou os dois, ou nenhum. No
+      // servidor da loja (sem a tabela), a rotina da nuvem a enfileira quando esta alteração aplicada subir.
+      if (devolucao && !ehServidorLocal()) {
+        await tx.execute(sql`
+          insert into pedido_devolucao_pix (id, tenant_id, unidade_id, pedido_id, telefone, via, descricao, valor, desconto, provedor)
+          values (${idAlteracao}::uuid, ${tenantId}::uuid, ${atual.unidadeId ?? null}::uuid, ${id}::uuid,
+                  ${contatoDaDevolucao?.telefone ?? atual.clienteTelefone ?? null}, ${contatoDaDevolucao?.via ?? null},
+                  ${devolucao.descricao.slice(0, 300)}, ${(devolucao.valorCent / 100).toFixed(2)}::numeric,
+                  ${(devolucao.descontoCent / 100).toFixed(2)}::numeric, ${String(atual.gatewayProvider)})
+          on conflict (id) do nothing`);
+      }
       return {
         row,
         alteracao,
@@ -3942,7 +4214,9 @@ export class DeliveryService {
       },
       origem: dto.origem === 'robo' ? 'robo' : 'web',
     });
-    void this.dispararWebhook(tenantId, r.row);
+    // ERR-1460: o aviso de STATUS só quando a troca de tipo muda o aviso do status atual — senão ele repetia "Recebemos seu
+    // pedido e ele já está em produção" ao cliente a cada alteração (o robô e a equipe já dizem o que mudou).
+    if (avisaOStatusDepoisDaAlteracao(r.mudanca, r.row.status)) void this.dispararWebhook(tenantId, r.row);
     return { ...r.row, alteracao: { ...r.alteracao, vias }, repetida: false };
   }
 
@@ -3966,6 +4240,8 @@ export class DeliveryService {
       trocoPara?: number | null;
       precoInformado?: boolean;
       pagoNaHora?: number;
+      devolverNoPix?: number;
+      contatoDaDevolucao?: { telefone: string | null; via: string | null };
       depoisQueSaiu?: boolean;
       chamadoId?: string;
     },
@@ -4005,6 +4281,15 @@ export class DeliveryService {
         statusCode: 409,
         code: 'LOJA_COM_SERVIDOR',
         message: 'O servidor desta loja ainda não muda a forma de pagamento pela nuvem: atualize o servidor da loja.',
+      });
+    }
+    // Mig 557: a devolução no Pix pede a versão que a aplica — a mais antiga recusaria o pedido pago com "já pago" (ou, pior,
+    // ignoraria o valor). O robô confere a mesma regra antes da conferência (`quemAplicaAlteracao` com `devolveNoPix`).
+    if (pedido.devolverNoPix && !versaoQueAplica(versao, VERSAO_QUE_DEVOLVE_NO_PIX)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LOJA_COM_SERVIDOR',
+        message: 'O servidor desta loja ainda não devolve no Pix o item tirado pela nuvem: atualize o servidor da loja.',
       });
     }
     const linha = {
@@ -4051,11 +4336,12 @@ export class DeliveryService {
   async quemAplicaAlteracao(
     tenantId: string,
     unidadeId: string | null,
-    o: { trocaOTipo?: boolean } = {},
+    o: { trocaOTipo?: boolean; devolveNoPix?: boolean } = {},
   ): Promise<'nuvem' | 'servidor' | 'servidor_antigo'> {
     if (!(await edgeAtivo(this.db, tenantId, unidadeId))) return 'nuvem';
-    // C9: a troca de tipo pede a versão que a conhece (a MESMA regra do `pedirAoServidorDaLoja`).
-    const minima = o.trocaOTipo ? VERSAO_QUE_TROCA_O_TIPO : VERSAO_QUE_APLICA_ALTERACAO;
+    // C9: a troca de tipo pede a versão que a conhece (a MESMA regra do `pedirAoServidorDaLoja`); a devolução no Pix (mig 557), a
+    // dela.
+    const minima = o.devolveNoPix ? VERSAO_QUE_DEVOLVE_NO_PIX : o.trocaOTipo ? VERSAO_QUE_TROCA_O_TIPO : VERSAO_QUE_APLICA_ALTERACAO;
     return versaoQueAplica(await this.versaoDoServidorDaLoja(tenantId, unidadeId), minima) ? 'servidor' : 'servidor_antigo';
   }
 
@@ -4069,6 +4355,123 @@ export class DeliveryService {
     if (!(await edgeAtivo(this.db, tenantId, unidadeId))) return true;
     const versao = await this.versaoDoServidorDaLoja(tenantId, unidadeId);
     return !!versao && compararVersao(versao, VERSAO_MINIMA_DA_TRAVA) >= 0;
+  }
+
+  /** Esta loja emite NFC-e pelo Regem agora? (CPF-5 — sem o serviço fiscal, não.) */
+  async lojaEmiteNota(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    return this.fiscal ? this.fiscal.emiteNotaNaLoja(tenantId, unidadeId) : false;
+  }
+
+  /**
+   * C14/E4, P1c — O CPF NA NOTA do pedido já feito, pedido pelo cliente ao atendente (CPF-1 a CPF-5 do
+   * `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026; a regra sem banco em `cpf-na-nota.ts`):
+   *  • o cadastro do cliente recebe o documento sempre (o próximo pedido já leva — como o checkout do cardápio);
+   *  • a loja que não emite pelo Regem: o documento fica no pedido e a equipe é avisada (CPF-5 — quem avisa é quem chama);
+   *  • a venda ainda sem nota: o documento fica no pedido e a nota que sair o leva (a emissão lê o pedido NAQUELA hora). A nota
+   *    pode sair no meio (o aceite emite): confere de novo pela nota que vale depois de gravar;
+   *  • a nota autorizada sem ele, até 30 minutos e com `trocarANota` (o ajuste da loja): cancela e emite de novo
+   *    (`FiscalService.trocarNotaPeloCpf`); depois do prazo, fica como está (CPF-4); a SEFAZ recusou ou calou, a equipe;
+   *  • a loja com o servidor ligado (V53): a nota é emitida lá e a cópia do pedido daqui é sobrescrita pela dele — nada se grava
+   *    no pedido desta cópia; com nota pelo Regem, a troca fica com a equipe até a fase seguinte (a troca no servidor da loja).
+   * Nunca troca a nota de pedido cancelado nem de canal que tem a própria nota (iFood, 99). Auditoria com o documento escondido.
+   */
+  async cpfNaNota(
+    tenantId: string,
+    pedidoId: string,
+    dto: { documento: string; trocarANota: boolean; origem: 'robo' | 'equipe'; atorId?: string | null },
+  ): Promise<CpfNaNota> {
+    const documento = soDigitos(dto?.documento);
+    if (!documentoUtilizavel(documento))
+      throw new BadRequestException({ statusCode: 400, code: 'DOCUMENTO_INVALIDO', message: 'CPF ou CNPJ inválido: confira os números.' });
+    const ped = await this.carregar(tenantId, pedidoId);
+    if (!podeAlterarNoCanal(ped.canal))
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CANAL_SEM_ALTERACAO',
+        message: `Pedido do ${ROTULO_DO_CANAL[String(ped.canal).toLowerCase()] ?? ped.canal}: a nota é com a plataforma.`,
+      });
+    if (ped.status === 'cancelado') throw new ConflictException({ statusCode: 409, code: 'PEDIDO_CANCELADO', message: 'O pedido foi cancelado: não tem nota.' });
+
+    const escondido = documentoEscondido(documento);
+    const base = { numero: ped.numero != null ? String(ped.numero) : null, escondido };
+    if (ped.clienteId)
+      await this.db.update(cliente).set({ cpf: documento }).where(and(eq(cliente.id, ped.clienteId), eq(cliente.tenantId, tenantId)));
+    const gravarNoPedido = () =>
+      this.db
+        .update(pedidoExterno)
+        .set({ documentoCliente: documento, updatedAt: new Date() })
+        .where(and(eq(pedidoExterno.id, ped.id), eq(pedidoExterno.tenantId, tenantId)));
+    const equipe = (motivo: MotivoDaEquipe, detalhe: string): CpfNaNota => ({ ...base, situacao: 'equipe', motivo, detalhe });
+
+    const emite = this.fiscal ? await this.fiscal.emiteNotaNaLoja(tenantId, ped.unidadeId ?? null) : false;
+    const comServidor = !ehServidorLocal() && (await edgeAtivo(this.db, tenantId, ped.unidadeId ?? null));
+    let r: CpfNaNota;
+    if (comServidor) {
+      r = emite
+        ? equipe('servidor', 'A nota é emitida pelo servidor da loja: até 30 minutos depois de emitida, cancele em Fiscal › Notas e emita de novo (o CPF já está no cadastro do cliente).')
+        : { ...base, situacao: 'sem_nota_regem' };
+    } else if (!emite || !this.fiscal) {
+      await gravarNoPedido();
+      r = { ...base, situacao: 'sem_nota_regem' };
+    } else {
+      const fiscal = this.fiscal;
+      const notaDe = async (comandaId: string | null) => (comandaId ? fiscal.notaVigenteDaVenda(tenantId, comandaId) : null);
+      const opts = { trocar: dto.trocarANota === true, agora: new Date() };
+      let comandaId: string | null = ped.comandaId ?? null;
+      let nota = await notaDe(comandaId);
+      let passo = passoDaNota(nota, documento, opts);
+      if (passo === 'gravar') {
+        await gravarNoPedido();
+        // A nota pode ter saído enquanto gravava (o aceite emite e lê o pedido): vale a que existe agora.
+        comandaId = comandaId ?? (await this.carregar(tenantId, ped.id)).comandaId ?? null;
+        nota = await notaDe(comandaId);
+        passo = passoDaNota(nota, documento, { ...opts, agora: new Date() });
+        if (passo === 'ja_estava') passo = 'gravar';
+      }
+      if (passo === 'gravar') r = { ...base, situacao: 'gravado' };
+      else if (passo === 'ja_estava') {
+        await gravarNoPedido();
+        r = { ...base, situacao: 'ja_estava' };
+      } else if (passo === 'prazo') r = { ...base, situacao: 'prazo', emitidaEm: (nota as any).emitidaEm.toISOString() };
+      else {
+        await gravarNoPedido();
+        if (passo === 'andamento')
+          r = equipe('nota_em_andamento', `A NFC-e nº ${nota!.numero} está ${nota!.status === 'contingencia' ? 'em contingência' : 'sem resposta da SEFAZ'}: confira em Fiscal › Notas antes de trocar.`);
+        else if (passo === 'desligada')
+          r = equipe('troca_desligada', `O atendente não troca a nota (ajuste desligado): até 30 minutos depois de emitida, cancele a NFC-e nº ${nota!.numero} em Fiscal › Notas e emita de novo.`);
+        else {
+          const t = await fiscal.trocarNotaPeloCpf(tenantId, dto.atorId ?? null, comandaId as string, nota!.id, { prazoMs: 20_000 });
+          if (t.situacao === 'trocada')
+            r = { ...base, situacao: 'trocada', cancelada: t.cancelada, nova: { numero: t.nova.numero, serie: t.nova.serie, qrcode: t.nova.qrcode } };
+          else if (t.situacao === 'sem_nota_nova')
+            r = equipe('sem_nota_nova', `A NFC-e nº ${t.cancelada.numero} foi cancelada e a nova não saiu (${t.motivo}): emita a nota de novo em Fiscal › Notas — a venda está sem nota.`);
+          else if (t.semResposta)
+            r = equipe('sefaz_sem_resposta', `A SEFAZ não respondeu ao cancelamento da NFC-e nº ${nota!.numero}: o sistema confere sozinho. Se ela ficar cancelada, emita a nota de novo em Fiscal › Notas.`);
+          else r = equipe('sefaz_recusou', `A SEFAZ não cancelou a NFC-e nº ${nota!.numero} (${t.motivo}): a nota de antes continua valendo.`);
+        }
+      }
+    }
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: ped.unidadeId ?? null,
+        atorId: dto.atorId ?? null,
+        atorPerfil: null,
+        tipo: 'delivery',
+        acao: 'cpf_na_nota',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: ped.id,
+        detalhe: {
+          pedido: ped.numero ?? null,
+          documento: escondido,
+          situacao: r.situacao,
+          ...(r.situacao === 'equipe' ? { motivo: r.motivo } : {}),
+          ...(r.situacao === 'trocada' ? { notaCancelada: r.cancelada.numero, notaNova: r.nova.numero } : {}),
+        },
+        origem: dto.origem === 'robo' ? 'robo' : 'web',
+      })
+      .catch((e: any) => this.logger.warn(`auditoria do CPF na nota (pedido ${ped.id}): ${e?.message ?? e}`));
+    return r;
   }
 
   /**
@@ -4143,6 +4546,10 @@ export class DeliveryService {
           precoInformado: a.origem === 'robo' || p.precoInformado === true,
           // O Pix do adicional que o cliente pagou (mig 373): só na pedida do robô.
           pagoNaHora: a.origem === 'robo' && Number(p.pagoNaHora) > 0 ? Number(p.pagoNaHora) : null,
+          // Mig 557: o valor da devolução que o cliente (ou a equipe) conferiu — o `alterar` refaz a conta aqui, com o pedido
+          // travado, e recusa se não bater.
+          devolverNoPix: Number(p.devolverNoPix) > 0 ? Number(p.devolverNoPix) : null,
+          contatoDaDevolucao: p.contatoDaDevolucao && typeof p.contatoDaDevolucao === 'object' ? p.contatoDaDevolucao : null,
           depoisQueSaiu: p.depoisQueSaiu === true,
           chamadoId: typeof p.chamadoId === 'string' ? p.chamadoId : null,
         },
@@ -4158,6 +4565,83 @@ export class DeliveryService {
       this.logger.warn(`alteração ${a.id} do pedido ${a.pedidoId}: falhou agora, tento no próximo ciclo (${e?.message ?? e})`);
       return { aplicada: false, motivo: null };
     }
+  }
+
+  /**
+   * EP-9 (mig 557 — `mockups/regem-estorno-parcial-pix.html`, "A equipe também tira e devolve"): a prévia do diálogo da equipe
+   * para os itens marcados — o MESMO valor do atendente (`devolucaoDaSaida` sobre a base lida agora, V74). `aplica: false` = a
+   * devolução automática não vale para este pedido (não pago no Pix online, ou o ajuste desligado — EP-10, o padrão): a tela
+   * salva como hoje e a equipe devolve pelo app do banco. A gravação refaz a conta com o pedido travado (`alterar`).
+   */
+  async previaDaDevolucaoPelaEquipe(tenantId: string, id: string, remover: string[]) {
+    const ped: any = await this.carregar(tenantId, id);
+    if (!pagoAntes(ped) || !pagoNoPixOnline(ped)) return { aplica: false as const };
+    const [ligado, quem] = await Promise.all([
+      devolveItemNoPix(this.db, tenantId),
+      this.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { devolveNoPix: true }),
+    ]);
+    if (!ligado) return { aplica: false as const };
+    const ids = [...new Set(remover.filter((x) => typeof x === 'string' && UUID_ALTERACAO.test(x)))];
+    if (!ids.length || ids.length !== remover.length) throw new BadRequestException('Marque os itens a tirar.');
+    if (!ped.comandaId) throw new BadRequestException('Pedido sem venda vinculada.');
+    const linhas: any[] = await this.db
+      .select({ precoUnitario: comandaItem.precoUnitario, quantidade: comandaItem.quantidade })
+      .from(comandaItem)
+      .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, ped.comandaId), inArray(comandaItem.id, ids)));
+    if (linhas.length !== ids.length) throw new BadRequestException('Um dos itens a tirar não é deste pedido (a lista mudou — abra o pedido de novo).');
+    // O valor cheio do que sai, item a item como a gravação (`valorDe` do `alterar`: preço × quantidade, em centavos).
+    const removidoCent = linhas.reduce((s, it) => s + Math.round(Number(it.precoUnitario) * Number(it.quantidade) * 100), 0);
+    const comNota = await this.temNotaFiscal(this.db, tenantId, ped.comandaId);
+    const base = await lerBaseDaDevolucao(this.db, ped, { ligado, temNota: comNota, lojaSemVersao: quem === 'servidor_antigo' });
+    const r = devolucaoDaSaida(base, ped.displayId ?? null, removidoCent);
+    if (!r.ok) return { aplica: true as const, ok: false as const, motivo: r.motivo.motivo, mensagem: textoDaEquipeSemDevolucao(r.motivo.motivo) };
+    return {
+      aplica: true as const,
+      ok: true as const,
+      valor: r.valorCent / 100,
+      desconto: r.descontoCent / 100,
+      provedor: base.provedor,
+      // O total cai pelo que VOLTA (o desconto do item fica com a loja junto com ele) — `valoresComDevolucao`.
+      totalDepois: Math.round(Number(ped.total) * 100 - r.valorCent) / 100,
+    };
+  }
+
+  /**
+   * EP-9: a equipe tira o item e devolve no Pix — a senha do gerente (o portão do cancelamento) e depois a MESMA alteração do
+   * atendente, com o valor que o diálogo mostrou (`devolverNoPix`): a gravação confere centavo a centavo (409 se mudou).
+   */
+  async alterarComDevolucaoPelaEquipe(
+    user: Pick<AuthUser, 'tenantId' | 'colaboradorId'> & Partial<Pick<AuthUser, 'nome' | 'categoria'>>,
+    id: string,
+    dto: { idAlteracao?: string | null; remover: string[]; devolverNoPix: number; senha?: string },
+  ) {
+    const valor = Number(dto.devolverNoPix);
+    if (!Number.isFinite(valor) || !(valor > 0)) throw new BadRequestException('Informe o valor a devolver que o diálogo mostrou.');
+    if (!Array.isArray(dto.remover) || !dto.remover.length) throw new BadRequestException('Marque os itens a tirar.');
+    const autorizou = await this.autorizarPorSenha(user.tenantId, dto.senha);
+    const r: any = await this.alterar(
+      user,
+      id,
+      { idAlteracao: dto.idAlteracao ?? null, remover: dto.remover, adicionar: [], origem: 'equipe' },
+      { devolverNoPix: valor },
+    );
+    // Quem autorizou fica na auditoria (a repetição do mesmo "Tirar e devolver" não registra de novo).
+    if (!r?.repetida)
+      await this.auditoria
+        ?.registrar({
+          tenantId: user.tenantId,
+          unidadeId: r?.unidadeId ?? null,
+          atorId: user.colaboradorId,
+          atorPerfil: user.categoria,
+          tipo: 'delivery',
+          acao: 'tirou_item_e_devolve_no_pix',
+          entidadeTipo: 'pedido_externo',
+          entidadeId: id,
+          detalhe: { itens: dto.remover.length, devolver: valor, autorizouId: autorizou.id, autorizouNome: autorizou.nome, pedida: !!r?.pedida },
+          origem: 'web',
+        })
+        .catch(() => undefined);
+    return r;
   }
 
   /**
@@ -4192,7 +4676,52 @@ export class DeliveryService {
     }
     // A "pedida" que passou da validade: a tela diz "a loja não respondeu" — a regra é a do servidor (V80).
     const comPrazo = alteracoes.map((a) => ({ ...a, vencida: a.situacao === 'pedida' && pedidaVencida(a.createdAt) }));
-    return { alteracoes: comPrazo, impressoras: Object.fromEntries(nomes.map((n) => [n.id, n.nome])), cozinha };
+    return {
+      alteracoes: comPrazo,
+      impressoras: Object.fromEntries(nomes.map((n) => [n.id, n.nome])),
+      cozinha,
+      devolucoes: await this.devolucoesDasAlteracoes(tenantId, alteracoes),
+    };
+  }
+
+  /**
+   * Mig 557: a situação de cada devolução no Pix das alterações (o "Devolver R$ X no Pix" do painel — feita, em processamento,
+   * pedida ao banco, não saiu). A fila mora só na NUVEM: no servidor da loja (ou se a leitura falhar) volta `null` e a tela diz
+   * que não leu (V37) — nunca "pendente" sem ter lido.
+   */
+  private async devolucoesDasAlteracoes(
+    tenantId: string,
+    alteracoes: { id: string; depois: unknown }[],
+  ): Promise<Record<string, { situacao: string; devolvido: number | null; feitoEm: string | null }> | null> {
+    const ids = alteracoes.filter((a) => Number((a.depois as any)?.devolucaoPix?.valor) > 0).map((a) => a.id);
+    if (!ids.length) return {};
+    if (ehServidorLocal()) return null;
+    try {
+      const r: any = await this.db.execute(sql`
+        select id, situacao, estorno_id, devolvido, feito_em from pedido_devolucao_pix
+         where tenant_id = ${tenantId}::uuid and id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+      const out: Record<string, { situacao: string; devolvido: number | null; feitoEm: string | null }> = {};
+      for (const x of (r.rows ?? r) as any[])
+        out[String(x.id)] = {
+          // A pendente com protocolo está no banco (o gateway disse "em processamento").
+          situacao: x.situacao === 'pendente' && x.estorno_id ? 'processando' : String(x.situacao),
+          devolvido: x.devolvido != null ? Number(x.devolvido) : null,
+          feitoEm: x.feito_em ? new Date(x.feito_em).toISOString() : null,
+        };
+      // A alteração aplicada pelo servidor da loja ainda não subiu para a fila: "na fila" (a rotina a põe na próxima volta). O
+      // pedido cancelado antes disso tem o estorno do cancelamento, que devolve o resto inteiro: "no cancelamento".
+      if (ids.some((id) => !out[id])) {
+        const c: any = await this.db.execute(sql`
+          select 1 from pedido_estorno e join pedido_alteracao a on a.pedido_id = e.pedido_id and a.tenant_id = e.tenant_id
+           where a.tenant_id = ${tenantId}::uuid and a.id = ${ids[0]}::uuid limit 1`);
+        const noCancelamento = ((c.rows ?? c) as any[]).length > 0;
+        for (const id of ids) if (!out[id]) out[id] = { situacao: noCancelamento ? 'no_cancelamento' : 'na_fila', devolvido: null, feitoEm: null };
+      }
+      return out;
+    } catch (e: any) {
+      this.logger.warn(`pedido: as devoluções do Pix não foram lidas (${e?.message ?? e})`);
+      return null;
+    }
   }
 
   /** A alteração com este id já entrou? (a mesma mandada duas vezes devolve a primeira) */
@@ -4329,7 +4858,7 @@ export class DeliveryService {
 
   // ===== Integrações (credenciais de apps externos) =====
   // Delivery/marketplaces + integração + gateways de PIX (mercadopago/pagseguro/rede no fim).
-  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'delivery_direto', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
+  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
   // Gateways de PIX do cardápio online, na ordem em que aparecem; o primário é escolhido entre os configurados.
   private static readonly GATEWAYS_PIX = ['mercadopago', 'pagseguro', CANAL_REDE] as const;
 
@@ -4374,7 +4903,7 @@ export class DeliveryService {
     await this.dispararWebhook(tenantId, ped);
   }
 
-  private async dispararWebhook(tenantId: string, ped: any, evento = 'status') {
+  private async dispararWebhook(tenantId: string, ped: any, evento = 'status', opcoes: { soNoCardapio?: boolean } = {}) {
     try {
       // O AVISO DE STATUS ao cliente (WhatsApp pelo bot Regem) é SÓ para o Cardápio Regem.
       // Marketplace/integrado (Anota Aí, iFood, Cardápio Web…) notificam o próprio cliente —
@@ -4382,10 +4911,13 @@ export class DeliveryService {
       // O status-back para o canal (statusBackAnotaAi/CW/Food99) é chamado à parte e segue.
       if (DeliveryService.grupoCanal(ped.canal) !== 'regem') return;
       if (ehServidorLocal()) {
+        // `soNoCardapio` (o pedido do atendente, já avisado pelo resumo): a notificação do cardápio online é só da nuvem — a
+        // loja não pede nada a ela (pedir mandaria o WhatsApp que o resumo já fez).
+        if (opcoes.soNoCardapio) return;
         await this.encaminharAvisoParaNuvem(tenantId, ped, evento);
         return;
       }
-      await this.enviarAvisoStatus(tenantId, ped, evento);
+      await this.enviarAvisoStatus(tenantId, ped, evento, opcoes);
     } catch (e: any) {
       this.logger.warn(`[aviso-status] pedido ${ped?.id ?? '?'} evento=${evento}: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
     }
@@ -4444,6 +4976,8 @@ export class DeliveryService {
           if (res.ok) {
             // A nuvem diz quando o aviso NÃO saiu de lá (ex.: a loja não tem robô de WhatsApp) — fica o motivo.
             const j: any = await res.json().catch(() => null);
+            // O código de entrega foi DENTRO do aviso de pedido aceito (um aviso só, 05/12/2026): o registro é o daquele aviso.
+            if (j?.junto) return;
             if (j?.resultado === 'nao_enviado') {
               this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'nao_enviado', j?.motivo ? String(j.motivo).slice(0, 200) : null, res.status);
               return;
@@ -4522,48 +5056,24 @@ export class DeliveryService {
     return codigo;
   }
 
-  /** O texto do código de entrega: o MESMO número do pedido que o cliente vê no acompanhamento e no resumo do robô. */
-  static textoDoCodigo(row: any): string {
-    const numero = row?.displayId ?? row?.numero ?? '';
-    return `🔑 Guarde o código de entrega do seu pedido nº ${numero}: *${row?.codigoEntrega}*\nInforme este código ao entregador quando ele chegar.`;
-  }
-
   /**
-   * O código de entrega ao cliente (na NUVEM). Loja na API OFICIAL: o próprio Regem manda, pelo número oficial, dentro
-   * da janela de 24 h (decisão do dono, 31/10/2026) — pelo n8n ele saía pela Evolution, o eco voltava pela coexistência e
-   * PAUSAVA o robô logo depois do pedido (ERR-332). Fora da janela não sai por WhatsApp: o cliente vê o código no
-   * acompanhamento do pedido (como os avisos de status de quem não conversou). Outras lojas: o n8n, como sempre.
+   * O código de entrega ao cliente (na NUVEM). Loja na API OFICIAL: o código vai DENTRO do aviso de pedido aceito (o "em
+   * produção" ou o "agendado", `textoNotificacao`) — UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026; antes saía aqui uma
+   * segunda mensagem, 1 s depois do aviso). `junto: true` = nada sai à parte e nada se registra: o registro é o do aviso de
+   * status. Fora da janela de 24 h o aviso vai pelo modelo da Meta, que não aceita código (o cliente vê no acompanhamento),
+   * como já era. Outras lojas: o n8n, como sempre (o fluxo de fora monta as mensagens dele).
    */
-  private async enviarCodigoDeEntrega(tenantId: string, row: any, aviso: Record<string, unknown>): Promise<{ saiu: boolean; motivo?: string }> {
+  private async enviarCodigoDeEntrega(
+    tenantId: string,
+    _row: any,
+    aviso: Record<string, unknown>,
+  ): Promise<{ saiu: boolean; motivo?: string; junto?: boolean }> {
     const [cfg] = await this.db
-      .select({ provedor: cardapioConfig.provedor, waCloudPhoneId: cardapioConfig.waCloudPhoneId })
+      .select({ provedor: cardapioConfig.provedor })
       .from(cardapioConfig)
       .where(eq(cardapioConfig.tenantId, tenantId));
     if ((cfg?.provedor ?? 'evolution') !== 'cloud' || !this.whatsappOficial) return this.notificarN8n(tenantId, aviso);
-    const nao = (motivo: string, resultado: 'nao_enviado' | 'falhou' = 'nao_enviado') => {
-      this.registrarAviso(tenantId, row.id, 'cliente_whatsapp', EVENTO_CODIGO, resultado, motivo);
-      return { saiu: false, motivo };
-    };
-    const formas = formasDaChaveTelefone(chaveTelefone(row.clienteTelefone));
-    if (!formas.length) return nao('o pedido não tem o telefone do cliente');
-    // A janela de 24 h: a última mensagem DO CLIENTE na conversa (o telefone do pedido vem sem o 55; o da conversa, com).
-    const [ultima] = await this.db
-      .select({ telefone: whatsappMensagem.telefone, criadoEm: whatsappMensagem.criadoEm })
-      .from(whatsappMensagem)
-      .where(and(eq(whatsappMensagem.tenantId, tenantId), inArray(whatsappMensagem.telefone, formas), eq(whatsappMensagem.direcao, 'entrada')))
-      .orderBy(desc(whatsappMensagem.criadoEm))
-      .limit(1);
-    if (!ultima?.criadoEm || Date.now() - new Date(ultima.criadoEm as any).getTime() >= 24 * 60 * 60 * 1000)
-      return nao('fora da janela de 24 h do WhatsApp oficial: o cliente vê o código no acompanhamento do pedido');
-    try {
-      // Para o número em que o cliente conversa (como a Meta mandou), não para o do cadastro.
-      await this.whatsappOficial.enviarTexto(tenantId, String(ultima.telefone), DeliveryService.textoDoCodigo(row));
-      this.registrarAviso(tenantId, row.id, 'cliente_whatsapp', EVENTO_CODIGO, 'enviado');
-      return { saiu: true };
-    } catch (e: any) {
-      this.logger.warn(`[aviso-codigo] pedido ${row?.id ?? '?'}: o WhatsApp oficial recusou — ${e?.message ?? e}`);
-      return nao(`o WhatsApp oficial recusou: ${String(e?.message ?? e).slice(0, 160)}`, 'falhou');
-    }
+    return { saiu: false, junto: true };
   }
 
   // NUVEM ← SERVIDOR LOCAL: a loja pede o aviso de um pedido dela. Só pedido que a nuvem CONHECE
@@ -4604,6 +5114,8 @@ export class DeliveryService {
       const aviso = DeliveryService.avisoDoCodigo(ped);
       if (!aviso) return { ok: true, ignorado: 'sem_codigo' };
       const r = await this.enviarCodigoDeEntrega(tenantId, ped, aviso);
+      // Na API oficial o código vai dentro do aviso de pedido aceito (um aviso só, 05/12/2026): a loja não registra nada dele.
+      if (r.junto) return { ok: true, junto: 'aviso_de_status' };
       // Não saiu (loja sem robô de WhatsApp, endereço bloqueado): a loja registra o MOTIVO, não "enviado".
       return r.saiu ? { ok: true } : { ok: true, resultado: 'nao_enviado', motivo: r.motivo ?? null };
     }
@@ -4611,8 +5123,9 @@ export class DeliveryService {
     return { ok: true };
   }
 
-  // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio).
-  private async enviarAvisoStatus(tenantId: string, ped: any, evento = 'status') {
+  // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio). `soNoCardapio`: só a notificação do cardápio
+  // online — o cliente já foi avisado por outra mensagem (o resumo do atendente: um aviso só no aceite, 05/12/2026).
+  private async enviarAvisoStatus(tenantId: string, ped: any, evento = 'status', opcoes: { soNoCardapio?: boolean } = {}) {
     // Cancelamento vira evento dedicado 'cancelado' e leva o MOTIVO — o cliente
     // precisa saber por que o pedido foi cancelado (o fluxo n8n trata esse ramo).
     const cancelado = ped.status === 'cancelado';
@@ -4630,6 +5143,11 @@ export class DeliveryService {
       }
     }
     const eventoStatus = DeliveryService.eventoDeStatus(ped.status, ped.tipo, eventoFinal);
+    // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.
+    if (opcoes.soNoCardapio) {
+      if (eventoStatus) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
+      return;
+    }
     // O "saiu para entrega" diz quando chega (Onda 0, 01/11/2026): a mesma conta do rastreio, na hora do aviso.
     if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
     // "Cheguei" (mig 354): com o ajuste ligado, o aviso de pronto da retirada ensina o cliente a avisar que chegou.
@@ -4991,6 +5509,8 @@ export class DeliveryService {
         .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
       if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
       if (ped.status !== 'despachado') return { saiu: false, motivo: 'o pedido já não está a caminho' };
+      // Só para o CELULAR do cliente: o número virtual da 99 não é dele nem tem WhatsApp (`common/telefone-da-99.ts`).
+      if (semCelularDa99(ped.raw)) return { saiu: false, motivo: 'a 99 não mandou o celular do cliente (só o número virtual)' };
       const p = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
       const link = ped.rastreioToken ? { url: `${this.basePublica()}/r/${ped.rastreioToken}`, rotulo: 'Acompanhar entrega' } : null;
       return await this.enviarPeloWhatsappDaLoja(tenantId, p, 'saiu_entrega', link);
@@ -5204,7 +5724,9 @@ export class DeliveryService {
 
   // Texto pt-BR do aviso in-app por evento. #NNN = displayId do pedido quando houver.
   private static textoNotificacao(evento: string, ped: any): { titulo: string; texto: string } {
-    const ref = ped.displayId ? ` #${ped.displayId}` : '';
+    // O número que já vem com "#" (o `#${numero}` do ingest sem número do canal) não ganha outro: "pedido ##23" (C10 da 16ª rodada).
+    const numeroDoPedido = String(ped.displayId ?? '').replace(/^#+/, '').trim();
+    const ref = numeroDoPedido ? ` #${numeroDoPedido}` : '';
     // Quem autorizou (o gestor, pela senha) é da loja: não vai para o cliente.
     const motivoLimpo = String(ped.motivoCancelamento ?? '')
       .replace(/\s*\(?autorizado por [^)]*\)?\s*$/i, '')
@@ -5218,8 +5740,11 @@ export class DeliveryService {
     const lembrete99 = String(ped.canal ?? '') === '99food' ? '\n🔑 Na entrega, informe ao entregador o código que aparece no app da 99.' : '';
     // Pela via por QR o link vai escrito no fim (não há botão).
     const abaixo = ped.semBotao ? 'pelo link abaixo' : 'pelo botão abaixo';
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o código de entrega vai no próprio aviso de pedido aceito ("em
+    // produção" ou "agendado") — antes ia numa segunda mensagem, 1 s depois (`enviarCodigoDeEntrega`).
+    const guardeOCodigo = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador quando ele chegar.` : '';
     switch (evento) {
-      case 'confirmado': return { titulo: 'Pedido em produção', texto: `Recebemos seu pedido${ref} e ele já está em produção. 👨‍🍳` };
+      case 'confirmado': return { titulo: 'Pedido em produção', texto: `Recebemos seu pedido${ref} e ele já está em produção. 👨‍🍳${guardeOCodigo}` };
       // O pedido agendado (mig 455): a confirmação no aceite — o horário, o começo do preparo e como mudar.
       case 'agendado': {
         const quando = ped.agendamento ? quandoDoAgendado(new Date(ped.agendamento)) : null;
@@ -5228,7 +5753,8 @@ export class DeliveryService {
           titulo: 'Pedido agendado 🗓️',
           texto:
             `Seu pedido${ref} está agendado${quando ? ` para ${quando.texto} (chega entre ${quando.hora} e ${quando.ate})` : ''}.` +
-            `${comeca ? ` A cozinha começa às ${comeca} e avisamos quando entrar em preparo.` : ''} Para mudar o horário ou cancelar, fale com a gente por aqui.`,
+            `${comeca ? ` A cozinha começa às ${comeca} e avisamos quando entrar em preparo.` : ''} Para mudar o horário ou cancelar, fale com a gente por aqui.` +
+            guardeOCodigo,
         };
       }
       // O horário do pedido agendado mudou (mig 455, G6).
@@ -5323,6 +5849,12 @@ export class DeliveryService {
     const registrar = (resultado: 'enviado' | 'falhou' | 'nao_enviado', motivo?: string | null, http?: number | null) => {
       if (!semAviso) this.registrarAviso(tenantId, payload?.pedidoId, 'cliente_whatsapp', String(payload?.eventoStatus ?? evento), resultado, motivo, http);
     };
+    // A AVALIAÇÃO DO ATENDENTE (Q1, `common/avaliacao-do-atendente.ts`): a empresa de avaliação não tem n8n — sem esta trava, o
+    // aviso cairia no webhook GLOBAL (`OTP_WEBHOOK_URL`) e iria ao telefone simulado. Nada sai.
+    if (ehEmpresaDeAvaliacao(tenantId)) {
+      registrar('nao_enviado', 'empresa de avaliação do atendente: nada sai');
+      return { saiu: false, motivo: 'avaliacao' };
+    }
     try {
       const [row] = await this.db
         .select()
@@ -5364,7 +5896,7 @@ export class DeliveryService {
       if (secret)
         headers['X-Regem-Signature'] = createHmac('sha256', secret).update(body).digest('hex');
       // Telemetria: loga pra ONDE foi (host + fonte) e o que o n8n RESPONDEU, sem
-      // bloquear o fluxo do pedido. Aparece no log do regem-api (EasyPanel).
+      // bloquear o fluxo do pedido. Aparece no log do regem-api (Dokploy → aba Logs).
       // `redirect: 'manual'`: a trava confere só o endereço cadastrado — um redirecionamento do destino
       // levaria o aviso para a rede interna sem passar por ela.
       fetchNoIpConferido(url, { method: 'POST', headers, body })
@@ -6159,6 +6691,13 @@ export class DeliveryService {
     // O assistente "Novo PC com impressora" manda só o que ACRESCENTA (IMP-R4-02): a união por id é feita sobre a regra travada.
     const acrescimo = dto.impressaoAcrescentar !== undefined ? lerAcrescimo(dto.impressaoAcrescentar) : null;
     if (acrescimo) await conferirRegras(this.db, tenantId, regrasDoAcrescimo(acrescimo));
+    // UM perfil personalizado pelo id (IMP-R6-08): conferido antes; aplicado sobre a lista da linha TRAVADA (`valoresDaConfig`).
+    let perfilOp: OperacaoNoPersonalizado | null = null;
+    if (dto.cupomPerfilPersonalizado !== undefined) {
+      const lida = lerOperacaoNoPersonalizado(dto.cupomPerfilPersonalizado);
+      if ('recusa' in lida) throw new BadRequestException(lida.recusa);
+      perfilOp = lida;
+    }
     const row = await this.configRaw(tenantId, unidadeId);
     // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — a linha da rede só muda na escolha da rede; para a loja,
     // nasce a linha DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
@@ -6174,7 +6713,7 @@ export class DeliveryService {
         // mesmo tempo (dois únicos — ERR-391): "não faz nada" e segue para a gravação sobre a linha travada.
         const criada = await tx
           .insert(deliveryConfig)
-          .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...this.valoresDaConfig(row, dto, regrasEnviadas, acrescimo) })
+          .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...this.valoresDaConfig(row, dto, regrasEnviadas, acrescimo, perfilOp) })
           .onConflictDoNothing()
           .returning({ id: deliveryConfig.id });
         if (criada.length) return;
@@ -6189,7 +6728,7 @@ export class DeliveryService {
       if (!atual) throw new ConflictException('A configuração mudou durante a gravação. Atualize a tela e tente de novo.');
       await tx
         .update(deliveryConfig)
-        .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo), updatedAt: new Date() })
+        .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo, perfilOp), updatedAt: new Date() })
         .where(eq(deliveryConfig.id, atual.id));
     });
     return this.getConfig(tenantId, unidadeId);
@@ -6201,6 +6740,7 @@ export class DeliveryService {
     dto: any,
     regrasEnviadas: { removidas: string[]; conferidas: Record<string, unknown> } | null,
     acrescimo: ReturnType<typeof lerAcrescimo> | null,
+    perfilOp: OperacaoNoPersonalizado | null = null,
   ) {
     // Colunas: mescla o que veio com o atual (ou o padrão), só chaves conhecidas.
     const colunasAtuais: any =
@@ -6253,6 +6793,14 @@ export class DeliveryService {
     // Perfis de cupom (Fase 1): mescla por perfil (caixa/entregador/producao).
     if (dto.cupomPerfis && typeof dto.cupomPerfis === 'object') {
       vals.cupomPerfis = { ...((row?.cupomPerfis as any) ?? {}), ...dto.cupomPerfis };
+    }
+    // UM perfil personalizado pelo id (IMP-R6-08), sobre a lista da linha travada: os outros ficam como estão; o excluído em
+    // outra tela não volta (409, nada gravado — a transação desfaz).
+    if (perfilOp) {
+      const perfis: any = { ...((vals.cupomPerfis ?? row?.cupomPerfis ?? {}) as any) };
+      const feito = aplicarNoPersonalizado(perfis._custom, perfilOp);
+      if ('conflito' in feito) throw new ConflictException(feito.conflito);
+      vals.cupomPerfis = { ...perfis, _custom: feito.lista };
     }
     // Onde cada documento sai: tira os documentos com `null` e põe só os enviados, sobre a regra da linha (IMP-R3-06: dois
     // salvamentos de documentos diferentes ao mesmo tempo ficam os dois — a linha é a travada); depois, o acréscimo (IMP-R4-02).

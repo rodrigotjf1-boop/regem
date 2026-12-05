@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { linhaDaForma } from '@/lib/forma-na-alteracao';
 import {
   antesAgora,
   brl,
   depoisQueSaiu,
+  faixaDaDevolucao,
   horaDaAlteracao,
   linhasDosItens,
   mudouACozinha,
@@ -62,10 +64,19 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
   if (!ultima) return aviso;
   const m = ultima.mudanca;
   const itens = linhasDosItens(m);
+  // C14 P2: a forma de pagar na porta (o servidor manda o "de" e o "para" prontos).
+  const forma = linhaDaForma(m.pagamento);
   const vias = textoDasVias(ultima, dados.impressoras);
   const saiu = depoisQueSaiu(ultima);
   const a = ultima.antes;
   const d = ultima.depois;
+  // Estorno parcial do Pix (mig 557; protótipo `regem-estorno-parcial-pix.html`, "Painel · o pedido"): o que volta ao
+  // cliente e a situação da devolução. `devolucoes` null = não deu para ler (servidor da loja) → "não li" (V37).
+  const devolucao = m.devolucaoPix && Number(m.devolucaoPix.valor) > 0 ? m.devolucaoPix : null;
+  const lidas = dados.devolucoes !== null;
+  const faixa = devolucao ? faixaDaDevolucao(dados.devolucoes?.[ultima.id], Number(devolucao.valor), lidas) : null;
+  const corDaFaixa = (tom: 'ok' | 'info' | 'crit') =>
+    tom === 'ok' ? 'bg-ok/10 text-ok' : tom === 'crit' ? 'bg-destructive/10 text-destructive' : 'bg-info/10 text-foreground';
 
   return (
     <>
@@ -77,7 +88,7 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
       </p>
       {ultima.pedidoDoCliente && <p className="mt-1 break-words text-xs text-muted-foreground">O cliente pediu: “{ultima.pedidoDoCliente}”</p>}
 
-      {(itens.length > 0 || m.endereco || m.tipo || m.observacao) && (
+      {(itens.length > 0 || m.endereco || m.tipo || m.observacao || forma) && (
         <div className="mt-2">
           <p className="text-xs font-semibold">O que mudou</p>
           <ul className="mt-1 space-y-0.5">
@@ -108,6 +119,13 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
                 📝 Para o entregador: <strong>{m.observacao.nova}</strong>
               </li>
             )}
+            {/* C14 P2 (protótipo `regem-forma-pagamento-cpf.html`, vista "Via, entregador e painel"): a forma de pagar. */}
+            {forma && (
+              <li className="break-words" data-alteracao-forma>
+                💳 Forma: {forma.de} → <strong>{forma.para}</strong>
+                {forma.detalhe ? <span className="block text-xs text-muted-foreground">{forma.detalhe}</span> : null}
+              </li>
+            )}
           </ul>
         </div>
       )}
@@ -127,6 +145,17 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
             </dd>
           </>
         )}
+        {devolucao && (
+          <>
+            <dt className="text-muted-foreground">Devolver</dt>
+            <dd data-alteracao-devolucao>
+              <strong className="font-mono">{brl(devolucao.valor)} no Pix</strong>
+              {Number(devolucao.desconto) > 0 ? (
+                <span className="text-muted-foreground"> (o item menos {brl(devolucao.desconto)} do cupom)</span>
+              ) : null}
+            </dd>
+          </>
+        )}
         {(a?.cashback || d?.cashback) ? (
           <>
             <dt className="text-muted-foreground">Cashback do pedido</dt>
@@ -136,7 +165,9 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
         <dt className="text-muted-foreground">Vias</dt>
         <dd>
           {saiu
-            ? 'nenhuma: o pedido já tinha saído (a equipe avisa o entregador pelo WhatsApp)'
+            ? forma
+              ? 'nenhuma: o pedido já tinha saído (o recado da forma vai ao app do entregador; sem o app, a equipe avisa)'
+              : 'nenhuma: o pedido já tinha saído (a equipe avisa o entregador pelo WhatsApp)'
             : vias
               ? `${vias} ✓`
               : 'nenhuma via saiu (confira as impressoras)'}
@@ -164,6 +195,17 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
           </>
         )}
       </dl>
+
+      {faixa && (
+        <p
+          role="status"
+          className={`mt-2 break-words rounded-lg px-3 py-2 text-xs ${corDaFaixa(faixa.tom)}`}
+          data-devolucao-situacao={lidas ? (dados.devolucoes?.[ultima.id]?.situacao ?? 'na_fila') : 'nao_li'}
+        >
+          <strong className="block">{faixa.titulo}</strong>
+          <span className="text-foreground">{faixa.detalhe}</span>
+        </p>
+      )}
 
       {antes.length > 0 && (
         <details className="mt-2 text-xs">

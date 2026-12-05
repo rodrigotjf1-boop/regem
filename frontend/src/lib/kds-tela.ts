@@ -5,6 +5,8 @@
 //  • KDS-R4-10: o histórico dos avisos — a contagem e a página que o servidor manda (servidor antigo: a conta é daqui).
 //  • KDS-R3-05: o "Ciente" que abre lugar numa leitura cheia de pendentes relê UMA vez depois da sequência de toques — o
 //    dado nesta tela e o que chega pelo tempo real (de outra tela).
+//  • KDS-R1-41 (rodada 1 do prompt único, 03/12/2026): as leituras sobrepostas da fila — compara com a última APLICADA, e a
+//    troca de escopo ou de credencial é uma barreira (também para a falha que chega atrasada).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -31,6 +33,65 @@ export function filaNaTela<T>(
 ): { lista: T[]; situacao: SituacaoDaFila } {
   if (escopoLido === escopoAtual) return { lista, situacao: 'ok' };
   return { lista: [], situacao: falha && falha.escopo === escopoAtual ? 'erro' : 'carregando' };
+}
+
+// ── As leituras sobrepostas da fila (KDS-R1-41, auditoria do KDS, rodada 1 de 03/12/2026) ────────────────────────────
+// A tela relê a fila por vários caminhos (cada aviso do tempo real, a reconexão, a volta de 30 s, o toque). Antes, a resposta
+// só valia se fosse a da ÚLTIMA leitura PEDIDA: com sempre uma leitura mais nova em voo (um aviso atrás do outro, sem falha de
+// rede), as primeiras 65 respostas válidas foram descartadas e a fila antiga ficou na tela sem aviso — só a 66ª, a do fim do
+// fluxo, pintou o cartão novo. Agora (V64, a mesma regra da TV de senhas — KDS-R2-08):
+//  · no MESMO escopo, a resposta entra se é mais nova que a última APLICADA (a velha que chega depois de uma mais nova já
+//    aplicada continua descartada);
+//  · trocar de escopo (estação, canal, setor, despacho) ou de credencial (pessoa logada × token do aparelho, outro token) é
+//    uma BARREIRA: nem a resposta nem a falha das leituras que já tinham saído mexem na tela — só as que saírem depois;
+//  · a FALHA também passa pela régua: a de uma leitura mais velha que a lista na tela, ou de antes da barreira, não acende a
+//    faixa "Não consegui ler a fila" (uma falha velha não diz nada da lista nova).
+
+export interface ControleDaFila {
+  ultima: number; // o número da leitura mais nova pedida
+  aplicada: number; // o número da leitura cuja resposta está na tela
+  barreira: number; // leituras até este número não valem mais (escopo ou credencial de antes)
+  chave: string | null; // o escopo + a credencial da última leitura pedida
+}
+
+export function novoControleDaFila(): ControleDaFila {
+  return { ultima: 0, aplicada: 0, barreira: 0, chave: null };
+}
+
+/**
+ * Uma leitura da fila vai sair, para `chave` (o escopo da leitura e a credencial que ela usa): devolve o número dela. Outra
+ * chave que a da leitura anterior = barreira — as leituras que já saíram deixam de valer, e as respostas e falhas delas,
+ * quando chegarem, não mexem na tela.
+ */
+export function pedirLeituraDaFila(c: ControleDaFila, chave: string): number {
+  if (c.chave !== null && c.chave !== chave) c.barreira = c.ultima;
+  c.chave = chave;
+  c.ultima += 1;
+  return c.ultima;
+}
+
+/** As leituras que já saíram deixam de valer (bloqueio, credencial nova): só uma leitura posterior pinta a tela. */
+export function invalidarLeiturasDaFila(c: ControleDaFila): void {
+  c.barreira = c.ultima;
+}
+
+/**
+ * A leitura `seq` voltou com uma resposta válida: pinta a tela? Sim se não ficou atrás de uma barreira e é mais nova que a
+ * já aplicada — mesmo com leituras mais novas ainda em voo (a que voltar depois a substitui, se for mais nova). Marca como
+ * aplicada.
+ */
+export function respostaDaFilaVale(c: ControleDaFila, seq: number): boolean {
+  if (seq <= c.barreira || seq <= c.aplicada) return false;
+  c.aplicada = seq;
+  return true;
+}
+
+/**
+ * A leitura `seq` falhou: a tela avisa que a fila pode estar velha? Só se a falha é de depois da barreira e de uma leitura
+ * mais nova que a lista que está na tela (a falha da leitura velha, quando uma mais nova já pintou, não diz nada dela).
+ */
+export function falhaDaFilaVale(c: ControleDaFila, seq: number): boolean {
+  return seq > c.barreira && seq > c.aplicada;
 }
 
 // ── O histórico dos avisos (KDS-R4-10) ───────────────────────────────────────────────────────────────────────────────

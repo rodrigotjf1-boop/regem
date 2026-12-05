@@ -686,8 +686,10 @@
   display: grid;
   gap: 1px;
   font-size: calc(16px * var(--esc));
-  font-weight: 600;
-  color: var(--k-ink);
+  /* Adicionais e observação em VERMELHO e NEGRITO (pedido do dono, 04/12/2026): o que muda o item salta aos olhos; o
+     nome do item segue na tinta. O tom é do tema (`destaque`, medido nos dois pelo check:kds). */
+  font-weight: 800;
+  color: var(--k-destaque);
   /* Adicionais, observação e detalhes do item em CAIXA ALTA (pedido do dono, 16/11/2026): a cozinha lê de longe. */
   text-transform: uppercase;
 }
@@ -699,10 +701,17 @@
   padding: 4px 8px;
   border-left: 4px solid currentColor;
   background: var(--k-panel-2);
+  color: var(--k-destaque);
   font-size: calc(16px * var(--esc));
   font-weight: 800;
   overflow-wrap: anywhere;
   text-transform: uppercase;
+}
+/* A etiqueta "OBS" acompanha: vermelha cheia, com o claro do cartão por cima. */
+.k-obs .k-tag.cheia {
+  background: var(--k-destaque);
+  border-color: var(--k-destaque);
+  color: var(--k-panel);
 }
 .k-mini {
   font-size: calc(15px * var(--esc));
@@ -1331,6 +1340,49 @@
 }
 .k-dcorpo p {
   margin: 0;
+}
+/* O diálogo que abre POR CIMA da gaveta ⚙ (a senha do gerente, mig 547): o fundo e o diálogo acima dela (50), para a gaveta
+   não ficar clicável atrás do diálogo. */
+.k-fundo.k-por-cima {
+  z-index: 55;
+}
+.k-dialogo.k-por-cima {
+  z-index: 60;
+}
+/* Como esta tela abre (mig 547): o campo da senha do gerente e a recusa, só com os tokens do tema (V62). */
+.k-campo {
+  min-height: 48px;
+  width: 100%;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--k-line);
+  background: var(--k-panel-2);
+  color: var(--k-ink);
+  font-size: 17px;
+}
+.k-erro-texto {
+  color: var(--k-erro);
+  font-weight: 800;
+}
+/* A faixa do ⚙ que diz de onde vem a configuração desta tela e o "Liberar com a senha do gerente". */
+.k-configurado {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--k-line);
+  border-left: 4px solid var(--k-ink);
+  background: var(--k-panel-2);
+  color: var(--k-ink);
+  font-size: 14.5px;
+}
+.k-configurado p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.k-configurado .k-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* os avisos desta tela (aba da gaveta) */

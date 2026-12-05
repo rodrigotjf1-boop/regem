@@ -154,3 +154,50 @@ describe('KDS-R1-31: o reenvio do Farol não mostra duas vezes o mesmo aviso', (
     expect(fonte).toMatch(/soNovo: true, soGravado: true/);
   });
 });
+
+// KDS-R1-54 (auditoria do KDS, prompt único, rodada 1): o 200 do Farol com um objeto SEM a lista `envios` passava como "nenhum
+// alerta" — três contagens zeradas, sem aviso nem espera (o 503 dá aviso e espera de 30 s). Formato inesperado é falha de
+// leitura (V37): log e a mesma espera. Só `{ envios: [] }` é a fila vazia.
+describe('KDS-R1-54: a resposta do Farol sem a lista "envios" é falha, não fila vazia', () => {
+  const antes = { url: process.env.FAROL_ALERTAS_URL, token: process.env.FAROL_ALERTAS_TOKEN };
+  beforeAll(() => {
+    process.env.FAROL_ALERTAS_URL = 'https://farol.teste';
+    process.env.FAROL_ALERTAS_TOKEN = 'fart_teste';
+  });
+  afterAll(() => {
+    if (antes.url === undefined) delete process.env.FAROL_ALERTAS_URL;
+    else process.env.FAROL_ALERTAS_URL = antes.url;
+    if (antes.token === undefined) delete process.env.FAROL_ALERTAS_TOKEN;
+    else process.env.FAROL_ALERTAS_TOKEN = antes.token;
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const comResposta = (corpo: string) => {
+    const farol = new FarolAlertasService({} as any, {} as any);
+    const avisos: string[] = [];
+    jest.spyOn((farol as any).logger, 'warn').mockImplementation((m: any) => void avisos.push(String(m)));
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(corpo, { status: 200 }));
+    return { farol, avisos };
+  };
+
+  it.each([
+    ['objeto sem "envios"', '{"ok":true}'],
+    ['"envios" que não é lista', '{"envios":{"id":"x"}}'],
+    ['corpo vazio', ''],
+    ['lista solta', '[]'],
+    ['null', 'null'],
+  ])('%s: não conta como consulta vazia — avisa e espera 30 s, como o 503', async (_nome, corpo) => {
+    const { farol, avisos } = comResposta(corpo);
+    const antesDaVolta = Date.now();
+    expect(await farol.umaVolta()).toBeNull(); // antes: { levados: 0, entregues: 0, recusados: 0 }
+    expect(avisos.join('\n')).toMatch(/buscar os alertas do Farol falhou \(tenta de novo em 30 s\): resposta sem a lista "envios"/);
+    expect((farol as any).esperarAte).toBeGreaterThanOrEqual(antesDaVolta + 29_000);
+  });
+
+  it('{ envios: [] } é a fila vazia de verdade: zero, sem aviso e sem espera', async () => {
+    const { farol, avisos } = comResposta('{"envios":[]}');
+    expect(await farol.umaVolta()).toEqual({ levados: 0, entregues: 0, recusados: 0 });
+    expect(avisos).toEqual([]);
+    expect((farol as any).esperarAte).toBe(0);
+  });
+});

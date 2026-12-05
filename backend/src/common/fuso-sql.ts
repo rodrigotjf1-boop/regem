@@ -1,4 +1,4 @@
-import { sql, type SQL } from 'drizzle-orm';
+import { sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { FUSO_OPERACAO } from './data';
 
 // DIA E HORA DE RELATÓRIO = os da OPERAÇÃO, sempre com o fuso escrito na consulta (ERR-120).
@@ -32,6 +32,20 @@ export function instanteDe(relogio: string): SQL {
 export function inicioDoPeriodo(unidade: 'day' | 'week' | 'month'): SQL {
   if (!['day', 'week', 'month'].includes(unidade)) throw new Error(`período inválido: ${unidade}`);
   return sql`(date_trunc(${sql.raw(`'${unidade}'`)}, now() at time zone ${FUSO_SQL}) at time zone ${FUSO_SQL})`;
+}
+
+/**
+ * `col` (instante) dentro de um período de DIAS da tela ('2026-12-04' a '2026-12-04'), no relógio da operação: da meia-noite
+ * do primeiro dia até a meia-noite do dia SEGUINTE ao último, fim exclusivo. Cada ponta é opcional (ausente = sem aquele
+ * limite). Antes, `new Date(inicio)` e `new Date(fim + 'T23:59:59')` liam o dia no fuso do SERVIDOR — na nuvem (UTC) o
+ * "04/12" ia das 21h do dia 03 às 20h59 do dia 04 em Brasília (PROMO-R1-12). Os dias já vêm conferidos
+ * (`periodoDaConsulta`); `col` é a coluna do drizzle ou um trecho SQL.
+ */
+export function noPeriodoDeDias(col: AnyColumn | SQL, inicio: string | null, fim: string | null): SQL {
+  const partes: SQL[] = [];
+  if (inicio) partes.push(sql`${col} >= (${inicio}::date::timestamp at time zone ${FUSO_SQL})`);
+  if (fim) partes.push(sql`${col} < ((${fim}::date + 1)::timestamp at time zone ${FUSO_SQL})`);
+  return partes.length ? sql.join(partes, sql` and `) : sql`true`;
 }
 
 /** `col` (instante) dentro do período escolhido na tela, que é hora de Brasília. */

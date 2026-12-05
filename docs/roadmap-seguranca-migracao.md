@@ -164,7 +164,7 @@ DPAPI (`proteger-env`/`decrypt-dpapi`) · cert local (`gen-cert`/`confiar-certif
 |---|---|
 | `distribuicao` (console, frota, telemetria, usuários dist) | Cross-tenant, realm próprio — nunca na máquina de um cliente. |
 | `licenca` | Emissão/validação de lease — a autoridade é a nuvem (senão o cliente forja licença). |
-| `integracoes/*` (ifood, anotaai, food99, cardapio-web, open-delivery) + **segredos de API** | Pollers e credenciais de marketplace. Pedidos **descem normalizados** pro edge; o segredo fica na nuvem. |
+| `integracoes/*` (ifood, anotaai, food99, cardapio-web) + **segredos de API** | Pollers e credenciais de marketplace. Pedidos **descem normalizados** pro edge; o segredo fica na nuvem. |
 | `bot`, `whatsapp` (Evolution/n8n) | Segredos `EVOLUTION_API_KEY`/`N8N_BOT_WEBHOOK`/`BOT_RESOLVER_SECRET` — regra já vigente: nunca no edge. |
 | `modulo` (ativação de módulos) | Controle central do presidente/distribuição. |
 | `planos` (assinatura/billing) | Financeiro de billing — nuvem. |

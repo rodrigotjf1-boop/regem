@@ -70,6 +70,35 @@ export function motivoDaRecusaAutomatica(lista: Array<{ id: string; motivo: stri
   return lista.find((m) => igual(m.motivo, ajuste.reembolsoMotivo)) ?? lista.find((m) => igual(m.motivo, 'Other')) ?? lista[lista.length - 1];
 }
 
+/**
+ * A 99 embrulha o motivo real da recusa no `errno` 10001: o `errmsg` vem "errno is 12202, errmsg is O pedido foi processado,
+ * atualize a página" (visto na nuvem em 02/12/2026; não está na documentação — conferida no portal em 02/12/2026, sem lista
+ * de códigos). O código de dentro, quando vem; senão, o de fora.
+ */
+export function codigoDaRecusa99(r: { errno: number; errmsg?: string | null }): number {
+  const m = /errno is (\d+)/i.exec(String(r?.errmsg ?? ''));
+  return m ? Number(m[1]) : Number(r?.errno);
+}
+
+/**
+ * "O pedido foi processado, atualize a página": a 99 já decidiu este pedido do cliente (alguém respondeu pelo app 99Food
+ * Parceiros, ou a 99 resolveu). Responder de novo não adianta — antes o Regem tentava a cada 10 min por 24 h (ERR-1218).
+ */
+export const JA_PROCESSADO_NA_99 = 12202;
+
+/**
+ * O reembolso que o DETALHE do pedido mostra, em centavos (Common › FAQ › Orders: "check the refund_price field to check the
+ * refund amount"; Order API › Get Order Details: `price.refund_price`), com ou sem o `order_info` em volta. Ausente, torto
+ * ou negativo = `null` — campo ausente nunca vale zero (ERR-748): sem ele, o Regem não conclui nada.
+ */
+export function reembolsoNoDetalhe(detalhe: any): number | null {
+  const o = detalhe?.order_info ?? detalhe ?? null;
+  const v = o?.price?.refund_price;
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 const texto = (v: unknown): string | null => (v == null || v === '' ? null : String(v));
 
 /**

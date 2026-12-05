@@ -65,7 +65,10 @@ namespace Regem.Servidor
         // abria). Vale: o Windows confiar, OU o certificado ter sido ASSINADO pela CA do arquivo edge\certs\ca.pem desta
         // instalacao, dentro da validade e com o nome pedido. Nao e desligar a conferencia: e conferir contra exatamente a
         // CA da loja, como a estacao de impressao faz com o arquivo dela.
-        bool ConferirCertificado(object remetente, X509Certificate cert, X509Chain cadeia, SslPolicyErrors erros)
+        // EDGE-R1-53: o certificado DA LOJA fora da validade (gerado com o relogio adiantado: so vale daqui a 2 dias) dizia
+        // "nao e o da loja" - e era. Agora a loja se confere primeiro (emissor e assinatura) e a validade depois, com a frase
+        // de cada caso em motivo[0] (um por chamada: o icone le de mais de um lugar).
+        bool ConferirCertificado(X509Certificate cert, SslPolicyErrors erros, string[] motivo)
         {
             if (erros == SslPolicyErrors.None) return true;
             if ((erros & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0) return false;
@@ -75,10 +78,24 @@ namespace Regem.Servidor
                 if (cert == null || !File.Exists(arq)) return false;
                 X509Certificate2 ca = new X509Certificate2(arq);
                 X509Certificate2 folha = new X509Certificate2(cert);
-                DateTime agora = DateTime.Now;
-                if (agora < folha.NotBefore || agora > folha.NotAfter || agora < ca.NotBefore || agora > ca.NotAfter) return false;
                 if (folha.Issuer != ca.Subject) return false;
-                return Assinatura.ConfereRsaSha256(folha.RawData, ca);
+                if (!Assinatura.ConfereRsaSha256(folha.RawData, ca)) return false;
+                DateTime agora = DateTime.Now;
+                DateTime inicio = folha.NotBefore > ca.NotBefore ? folha.NotBefore : ca.NotBefore;
+                DateTime fim = folha.NotAfter < ca.NotAfter ? folha.NotAfter : ca.NotAfter;
+                if (agora < inicio)
+                {
+                    motivo[0] = "o certificado do sistema deste servidor s\u00f3 vale a partir de " + inicio.ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) +
+                        ": confira a data e a hora deste computador e, com a hora certa, reinstale o servidor (ele gera um certificado que j\u00e1 vale)";
+                    return false;
+                }
+                if (agora > fim)
+                {
+                    motivo[0] = "o certificado do sistema deste servidor venceu em " + fim.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture) +
+                        ": confira a data e a hora deste computador e, com a hora certa, reinstale o servidor";
+                    return false;
+                }
+                return true;
             }
             catch { return false; }
         }
@@ -97,7 +114,11 @@ namespace Regem.Servidor
             req.Timeout = 15000;
             req.ReadWriteTimeout = 15000;
             req.Proxy = null;
-            req.ServerCertificateValidationCallback = ConferirCertificado;
+            string[] motivoCert = new string[1];
+            req.ServerCertificateValidationCallback = delegate (object remetente, X509Certificate cert, X509Chain cadeia, SslPolicyErrors erros)
+            {
+                return ConferirCertificado(cert, erros, motivoCert);
+            };
             req.Headers["x-bandeja-chave"] = Chave();
             if (corpo != null)
             {
@@ -119,7 +140,7 @@ namespace Regem.Servidor
                     // O certificado nao confere (TrustFailure) e a conexao segura que nao abre (SecureChannelFailure) sao
                     // coisas diferentes: so a primeira pede reinstalar o servidor.
                     if (we.Status == WebExceptionStatus.TrustFailure)
-                        throw new Exception("o certificado do sistema deste servidor n\u00e3o \u00e9 o da loja (reinstale o servidor)");
+                        throw new Exception(motivoCert[0] ?? "o certificado do sistema deste servidor n\u00e3o \u00e9 o da loja (reinstale o servidor)");
                     if (we.Status == WebExceptionStatus.SecureChannelFailure)
                         throw new Exception("o \u00edcone n\u00e3o conseguiu abrir a conex\u00e3o segura com o sistema deste servidor (" + we.Message + ")");
                     throw new Exception(NaoResponde);

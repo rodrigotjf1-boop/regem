@@ -29,6 +29,7 @@
   --k-sombra:0 18px 44px rgba(15,34,48,.28);
   /* versão 2 (pouca cor): a cor da prioridade vai só no TEXTO, sobre o claro (panel · panel-2 · bg) */
   --k-urg:#B4231C;   /* urgente, "Atrasado", "Sem conexão": 6,57 · 5,95 · 5,74 */
+  --k-destaque:#B4231C; /* adicionais e observação do item (dono, 04/12/2026): o mesmo tom, medido igual */
   --k-aten:#8A5A00;  /* atenção, contador nos 5 min finais: 5,93 · 5,37 · 5,19 */
   --k-info:#1F5F96;  /* aviso: 6,70 · 6,07 · 5,86 */
   --k-ok:#0B6654;    /* positivo: 6,90 · 6,25 · 6,04 */
@@ -81,6 +82,7 @@
   --k-inv-bg:#F1F5F8; --k-inv-fg:#151E27; /* 15,36 */
   --k-sombra:0 18px 44px rgba(0,0,0,.55);
   --k-urg:#FF5A4E;   /* 5,47 panel · 4,86 panel-2 · 6,17 bg */
+  --k-destaque:#FF5A4E; /* adicionais e observação do item (dono, 04/12/2026) */
   --k-aten:#F5C842;  /* 10,60 · 9,42 · 11,95 */
   --k-info:#6BB4E8;  /* 7,47 · 6,64 · 8,42 */
   --k-ok:#4CC9A0;    /* 8,16 · 7,25 · 9,19 */
@@ -234,9 +236,11 @@ button{cursor:pointer;border:0;background:none}
 .k-q{font-family:var(--fm);font-weight:700;min-width:2.4ch;text-align:right}
 .k-d{font-weight:800;overflow-wrap:anywhere}
 .k-it.tirar .k-d,.k-it.tirar .k-q{text-decoration:line-through}
-.k-comp{list-style:none;margin-top:2px;display:grid;gap:1px;font-size:calc(16px*var(--esc));font-weight:600;color:var(--k-ink)}
+/* Adicionais e observação em vermelho e negrito (pedido do dono, 04/12/2026): a exceção ao "cor só no selo do tempo". */
+.k-comp{list-style:none;margin-top:2px;display:grid;gap:1px;font-size:calc(16px*var(--esc));font-weight:800;color:var(--k-destaque)}
 .k-comp li{overflow-wrap:anywhere}
-.k-obs{margin-top:6px;padding:4px 8px;border-left:4px solid currentColor;background:var(--k-panel-2);font-size:calc(16px*var(--esc));font-weight:800;overflow-wrap:anywhere}
+.k-obs{margin-top:6px;padding:4px 8px;border-left:4px solid currentColor;background:var(--k-panel-2);color:var(--k-destaque);font-size:calc(16px*var(--esc));font-weight:800;overflow-wrap:anywhere}
+.k-obs .k-tag.cheia{background:var(--k-destaque);border-color:var(--k-destaque);color:var(--k-panel)}
 /* botão de avanço neutro: tinta navy sobre o claro, com contorno (14,73 claro · 13,65 escuro) */
 .k-avancar{width:100%;min-height:max(48px,calc(52px*var(--esc)));background:var(--k-panel-2);color:var(--k-ink);border:2px solid var(--k-ink);font:800 calc(16px*var(--esc)) var(--fd);letter-spacing:.08em;text-transform:uppercase}
 .k-avancar[aria-busy="true"]{opacity:.75;cursor:wait}

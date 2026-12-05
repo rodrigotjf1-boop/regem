@@ -124,6 +124,9 @@ export class EstornoPixService {
                         or (e.estorno_id is null and e.atualizado_em < now() - make_interval(mins => ${RELER_A_CONFIRMACAO_MIN}))
                         or e.atualizado_em < now() - interval '30 minutes'))
                or (e.situacao = 'processando' and e.atualizado_em < now() - interval '5 minutes'))
+             -- A devolução PARCIAL do mesmo pedido ainda aberta (o item tirado do pedido pago — mig 557, EP-7): o estorno total espera
+             -- o desfecho dela e depois pede só o resto (o gateway lê o já devolvido; na Rede, a soma das parciais feitas abaixo).
+             and not exists (select 1 from pedido_devolucao_pix d where d.pedido_id = e.pedido_id and d.situacao in ('pendente', 'processando'))
              ${daEmpresa(sql`e.tenant_id`, soDaEmpresa)}
            order by e.atualizado_em
            limit ${POR_VOLTA}
@@ -136,7 +139,9 @@ export class EstornoPixService {
         returning e.id, e.atualizado_em::text as "vez", e.tenant_id as "tenantId", e.pedido_id as "pedidoId", e.provedor, e.valor, e.tentativas,
                   e.estorno_id as "protocolo", e.protocolo_em as "protocoloEm", e.criado_em as "pedidoEm",
                   pe.gateway_payment_id as "pagamento", pe.unidade_id as "unidadeId", pe.display_id as "numero",
-                  pe.cliente_nome as "cliente", pe.cliente_telefone as "telefone", pe.criado_em as "criadoEm"`),
+                  pe.cliente_nome as "cliente", pe.cliente_telefone as "telefone", pe.criado_em as "criadoEm",
+                  (select coalesce(sum(d.valor), 0) from pedido_devolucao_pix d where d.pedido_id = e.pedido_id and d.situacao = 'feito')
+                    as "jaDevolvido"`),
     );
   }
 
@@ -327,7 +332,8 @@ export class EstornoPixService {
     }
     let r: Awaited<ReturnType<Reembolsador['reembolsarPagamentoTotal']>>;
     try {
-      r = await this.cardapio.reembolsarPagamentoTotal(e.tenantId, e.provedor, e.pagamento);
+      // `jaDevolvido`: as devoluções parciais feitas deste pedido (mig 557) — a Rede pede só o resto (EP-7).
+      r = await this.cardapio.reembolsarPagamentoTotal(e.tenantId, e.provedor, e.pagamento, Number(e.jaDevolvido) || 0);
     } catch (err: any) {
       return this.contarFalha(e, String(err?.message ?? err).slice(0, 300), placar);
     }

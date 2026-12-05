@@ -74,17 +74,29 @@ try {
 
   // Onda 2 da auditoria do KDS (T2): nenhuma senha some — a coluna cheia vira páginas, a primeira com as mais novas.
   caso('coluna cheia: páginas que cobrem TODAS as senhas, a primeira com as mais novas; a página dá a volta', () => {
-    const s = Array.from({ length: 60 }, (_, i) => `s${i}`);
-    assert.deepEqual(tela.paginaDaColuna(s, null, 3), { itens: s, paginas: 1, atual: 0 }, 'sem divisão: todas');
-    assert.deepEqual(tela.paginaDaColuna(s.slice(0, 8), 20, 1), { itens: s.slice(0, 8), paginas: 1, atual: 0 }, 'cabe numa página');
-    const p0 = tela.paginaDaColuna(s, 25, 0);
+    const s = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}` }));
+    const ids = (p) => p.itens.map((x) => x.id);
+    assert.deepEqual(tela.paginaDaColuna(s, null, tela.GIRO_INICIAL), { itens: s, paginas: 1, atual: 0 }, 'sem divisão: todas');
+    assert.deepEqual(tela.paginaDaColuna(s.slice(0, 8), 20), { itens: s.slice(0, 8), paginas: 1, atual: 0 }, 'cabe numa página');
+    // a coluna ganhou páginas: a 1ª é o alto (as mais novas); a cada 8 s o giro troca (o tempo na tela é contado)
+    let g = tela.GIRO_INICIAL;
+    const p0 = tela.paginaDaColuna(s, 25, g);
+    g = tela.contarTela(g, ids(p0), 0);
     assert.equal(p0.paginas, 3);
+    assert.equal(p0.atual, 0);
     assert.deepEqual(p0.itens, s.slice(0, 25), 'a primeira página tem as mais novas (a lista vem da mais nova)');
-    const vistas = [0, 1, 2].flatMap((p) => tela.paginaDaColuna(s, 25, p).itens);
-    assert.deepEqual(vistas, s, 'as 3 páginas juntas mostram as 60, sem repetir');
-    assert.equal(tela.paginaDaColuna(s, 25, 3).atual, 0, 'depois da última volta para a primeira');
-    assert.equal(tela.paginaDaColuna(s, 25, -1).atual, 2);
-    assert.equal(tela.paginaDaColuna(s, 0, 0).paginas, 1, 'por página inválido não divide');
+    const vistas = [...ids(p0)];
+    for (let k = 1; k <= 2; k++) {
+      g = tela.girarColuna(g, s, 25, k * tela.TROCA_DE_PAGINA_MS);
+      const p = tela.paginaDaColuna(s, 25, g);
+      assert.equal(p.atual, k, `página ${k + 1} de 3`);
+      vistas.push(...ids(p));
+    }
+    assert.deepEqual(vistas, s.map((x) => x.id), 'as 3 páginas juntas mostram as 60, sem repetir');
+    g = tela.girarColuna(g, s, 25, 3 * tela.TROCA_DE_PAGINA_MS);
+    assert.equal(tela.paginaDaColuna(s, 25, g).atual, 0, 'depois da última volta para a primeira');
+    assert.deepEqual(ids(tela.paginaDaColuna(s, 25, g)), s.slice(0, 25).map((x) => x.id));
+    assert.equal(tela.paginaDaColuna(s, 0).paginas, 1, 'por página inválido não divide');
     assert.equal(tela.LETRA_MINIMA, 0.6);
     assert.equal(tela.TROCA_DE_PAGINA_MS, 8000);
   });
@@ -204,14 +216,37 @@ try {
     const p1 = { ...base, agora: '2026-11-30T22:00:01Z', preparando: [], pronto: [p('r2', 2), p('r1', 1)], paginas: 2, pagina: 1 };
     assert.equal(tela.paginasDoQuadro(p0), 2);
     assert.equal(tela.paginasDoQuadro({}), 1, 'servidor antigo (sem páginas): só a 0');
-    assert.equal(tela.paginasDoQuadro({ paginas: 999 }), tela.MAX_PAGINAS_DO_QUADRO, 'teto de páginas');
+    // sem teto de páginas (KDS-R1-42): a TV lê todas as que o servidor anunciou
+    assert.equal(tela.paginasDoQuadro({ paginas: 21 }), 21);
+    assert.equal(tela.paginasDoQuadro({ paginas: 1.5 }), 1, 'número quebrado: só a 0');
     const j = tela.juntarPaginasDoQuadro([p0, p1]);
     assert.equal(j.pronto.length, 501, 'a r2 repetida (mudou de página no meio) conta uma vez');
     assert.equal(j.pronto[500].senha, 1, 'a B-1 (a mais antiga) no fim de Pronto');
     assert.equal(j.agora, p0.agora, 'a hora e o resto vêm da página 0');
-    // o teto do servidor e o da tela são o mesmo
-    assert.equal(tela.MAX_PAGINAS_DO_QUADRO, servidor.MAX_PAGINAS_DO_QUADRO);
     assert.equal(servidor.paginaDoQuadro([], new Date(), 0).paginas, 1);
+  });
+
+  // Rodada 1 do prompt único (03/12/2026), KDS-R1-42: 10.001 senhas em Preparando — o servidor anunciava 21 páginas e a TV
+  // montava só as 10.000 primeiras (o teto de 20 páginas aqui; no servidor a 21ª voltava como a 0). O servidor falso é a função
+  // REAL do servidor, com a página pedida pela regra real da rota (`paginaPedida`).
+  await casoAssincrono('KDS-R1-42: 10.001 em Preparando — a TV lê as 21 páginas (a mesma revisão) e mostra a 10.001ª', async () => {
+    const T0 = new Date('2026-12-03T20:00:00Z');
+    const prep = Array.from({ length: 10_001 }, (_, i) => ({
+      comandaId: `p-${i + 1}`, senha: i + 1, senhaPrefixo: 'B', status: 'preparo', criadoEm: new Date(T0.getTime() - (700 - i * 0.01) * 60_000), prontoEm: null,
+    }));
+    const base = { agora: T0.toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { tamanhos: {}, prontoMin: 10, som: true } };
+    const lidas = [];
+    const servidorFalso = async (p) => {
+      const pagina = servidor.paginaPedida(String(p));
+      lidas.push(pagina);
+      return { ...base, ...servidor.paginaDoQuadro(prep, T0, 10, pagina) };
+    };
+    const lida = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.equal(lidas.length, 21, 'leu as 21 páginas anunciadas');
+    assert.deepEqual(lidas, Array.from({ length: 21 }, (_, i) => i), 'cada uma pela página dela (a 21ª não volta como a 0)');
+    assert.equal(lida.r.preparando.length, 10_001, 'as 10.001 senhas no quadro');
+    assert.equal(lida.r.preparando[10_000].senha, 10_001, 'a 10.001ª (a mais nova de Preparando) no fim');
+    assert.equal(servidor.paginaPedida('20'), 20, 'a rota não troca a 21ª página pela 0');
   });
 
   // KDS-R4-08 (rodada 4): salvou Pronto 10→15 e, antes da resposta, desmarcou o som — a resposta religava o som.
@@ -290,31 +325,170 @@ try {
     let lista = Array.from({ length: 74 }, (_, i) => ({ id: `p${i}` })); // p0 = a mais nova, p73 = a 74ª
     const vistas = new Set();
     const vistasAntes = new Set();
+    let g = tela.GIRO_INICIAL;
     for (let k = 0; k < 25; k++) {
       const t = k * 4000;
       const nova = { id: `n${k}` };
       lista = [nova, ...lista];
       const chamam = new Set([nova.id, ...(k ? [`n${k - 1}`] : [])]); // a nova (e a anterior, ainda em destaque)
-      const p = tela.paginaDaColuna(lista, 25, Math.floor(t / tela.TROCA_DE_PAGINA_MS), chamam);
+      if (k && t % tela.TROCA_DE_PAGINA_MS === 0) g = tela.girarColuna(g, lista, 25, t, chamam);
+      const p = tela.paginaDaColuna(lista, 25, g, chamam);
+      g = tela.contarTela(g, p.itens.map((s) => s.id), t);
       assert.ok(p.itens.some((s) => s.id === nova.id), 'a que chama está na página que a TV mostra');
       assert.ok(p.itens.length <= 25);
       p.itens.forEach((s) => vistas.add(s.id));
       // o jeito antigo: cada senha nova voltava à página 1, sem fixar
-      tela.paginaDaColuna(lista, 25, 0).itens.forEach((s) => vistasAntes.add(s.id));
+      tela.paginaDaColuna(lista, 25, tela.GIRO_INICIAL).itens.forEach((s) => vistasAntes.add(s.id));
     }
     assert.ok(vistas.has('p73'), 'a 74ª senha aparece');
     assert.ok(!vistasAntes.has('p73'), 'no jeito antigo ela nunca aparecia (o defeito reproduzido)');
     // as fixas não repetem nas páginas do resto, e as páginas juntas cobrem todas
     const s = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}` }));
     const fixas = new Set(['s0']);
-    const todas = [0, 1, 2].flatMap((pg) => tela.paginaDaColuna(s, 25, pg, fixas).itens.map((x) => x.id));
+    let gf = tela.GIRO_INICIAL;
+    const todas = [];
+    for (let k = 0; k < 3; k++) {
+      if (k) gf = tela.girarColuna(gf, s, 25, k * tela.TROCA_DE_PAGINA_MS, fixas);
+      const p = tela.paginaDaColuna(s, 25, gf, fixas);
+      gf = tela.contarTela(gf, p.itens.map((x) => x.id), k * tela.TROCA_DE_PAGINA_MS);
+      todas.push(...p.itens.map((x) => x.id));
+    }
     assert.deepEqual(new Set(todas), new Set(s.map((x) => x.id)));
     assert.equal(todas.filter((x) => x === 's0').length, 3, 'a que chama aparece em cada página');
     // a coluna: "tem páginas" pela última medida; nada de voltar à página 1 a cada senha nova
     const quadro = readFileSync(join(aqui, '..', 'src', 'components', 'senhas', 'quadro-senhas.tsx'), 'utf8');
-    assert.match(quadro, /paginaDaColuna\(senhas, medindo \? null : m\.porPagina, pagina, novas\)/);
+    assert.match(quadro, /paginaDaColuna\(senhas, medindo \? null : m\.porPagina, giro, novas\)/);
     assert.match(quadro, /const temPaginas = !!m\.porPagina && senhas\.length > m\.porPagina/);
     assert.doesNotMatch(quadro, /chaveDasNovas/);
+  });
+
+  // Rodada 1 do prompt único (03/12/2026), KDS-R1-45: 12 senhas prontas, "Pronto" por 2 min, 4 lugares por página, uma senha nova
+  // a cada 4,03 s durante 2 min; a página troca a cada 8 s e a nova chama (fixa no alto) por 10 s. As páginas eram fatias da lista
+  // pelo NÚMERO da página — cada senha nova empurrava as outras uma posição e algumas nunca caíam na página da vez: a TV mostrou
+  // 34 de 42 e a B1 ficou 109 s válida sem aparecer. Agora o giro segue QUEM já apareceu nesta volta.
+  const paginaPeloNumero = (senhas, porPagina, pagina, fixas) => {
+    // o jeito antigo (até 03/12/2026), copiado para reproduzir o defeito
+    if (!porPagina || porPagina < 1 || senhas.length <= porPagina) return { itens: [...senhas] };
+    const presas = fixas?.size && porPagina > 1 ? senhas.filter((s) => fixas.has(s.id)).slice(0, porPagina - 1) : [];
+    const ids = new Set(presas.map((s) => s.id));
+    const resto = presas.length ? senhas.filter((s) => !ids.has(s.id)) : [...senhas];
+    const cabem = porPagina - presas.length;
+    const paginas = Math.max(1, Math.ceil(resto.length / cabem));
+    const atual = ((pagina % paginas) + paginas) % paginas;
+    return { itens: [...presas, ...resto.slice(atual * cabem, atual * cabem + cabem)] };
+  };
+  /**
+   * A TV ao longo do tempo, de 10 em 10 ms: a coluna Pronto (a mais nova primeiro) só com as válidas, as que chamam (10 s depois
+   * de ficar pronta; as 12 do começo não chamam — a TV acabou de ligar), a troca a cada 8 s e o tempo na tela de cada senha.
+   */
+  const tvAoLongoDoTempo = ({ vagas, intervalo = 4030, chegadas = true, jeito = 'giro', senhas: dadas, janela = 2 * 60_000, passo = 10, ate = 4 * 60_000 }) => {
+    const JANELA = janela;
+    const senhas = dadas ?? [];
+    if (!dadas) {
+      // as 12 do começo: a B1 ficou pronta 11 s antes (vale até 109 s), a B12 no instante 0
+      for (let i = 0; i < 12; i++) senhas.push({ id: `B${i + 1}`, pronto: -11_000 + i * 1000, chamaAte: -1 });
+      if (chegadas) for (let k = 0; k * intervalo < 120_000; k++) senhas.push({ id: `N${k + 1}`, pronto: k * intervalo, chamaAte: k * intervalo + 10_000 });
+    }
+    // como a TV recebe: a hora em que cada senha sai de Pronto
+    for (const s of senhas) s.saiEm = new Date(Date.UTC(2026, 11, 3, 20) + s.pronto + JANELA).toISOString();
+    const naTela = new Map();
+    let g = tela.GIRO_INICIAL;
+    let antes = '';
+    for (let t = 0; t <= ate; t += passo) {
+      const vivas = senhas.filter((s) => s.pronto <= t && t < s.pronto + JANELA).sort((a, b) => b.pronto - a.pronto);
+      const chamam = new Set(vivas.filter((s) => t < s.chamaAte).map((s) => s.id));
+      let itens;
+      if (jeito === 'antigo') itens = paginaPeloNumero(vivas, vagas, Math.floor(t / tela.TROCA_DE_PAGINA_MS), chamam).itens;
+      else {
+        if (t > 0 && t % tela.TROCA_DE_PAGINA_MS === 0) g = tela.girarColuna(g, vivas, vagas, t, chamam);
+        itens = tela.paginaDaColuna(vivas, vagas, g, chamam).itens;
+        const chave = itens.map((s) => s.id).join(',');
+        if (chave !== antes) {
+          g = tela.contarTela(g, itens.map((s) => s.id), t);
+          antes = chave;
+        }
+      }
+      assert.ok(itens.length <= vagas, 'nunca mais senhas que os lugares da página');
+      for (const s of itens) naTela.set(s.id, (naTela.get(s.id) ?? 0) + passo);
+    }
+    return { total: senhas.length, naTela, nunca: senhas.filter((s) => !naTela.has(s.id)).map((s) => s.id) };
+  };
+  caso('KDS-R1-45: uma senha nova a cada 4,03 s com 4 lugares — as 42 aparecem, cada uma ao menos meia vez (4 s) enquanto vale', () => {
+    // o defeito reproduzido (o giro pelo número da página)
+    const antigo = tvAoLongoDoTempo({ vagas: 4, jeito: 'antigo' });
+    assert.equal(antigo.total, 42);
+    assert.ok(antigo.nunca.includes('B1') && antigo.nunca.length >= 6, `o jeito antigo escondia ${antigo.nunca.length} (${antigo.nunca.join(', ')})`);
+    // agora: todas, cada uma pelo menos VISTA_MS na tela enquanto ainda vale
+    const agora = tvAoLongoDoTempo({ vagas: 4 });
+    assert.deepEqual(agora.nunca, [], 'nenhuma senha deixou de aparecer');
+    const pouco = [...agora.naTela].filter(([, ms]) => ms < tela.VISTA_MS);
+    assert.deepEqual(pouco, [], 'cada uma ficou ao menos 4 s na tela');
+    assert.ok((agora.naTela.get('B1') ?? 0) >= tela.VISTA_MS, 'a B1 aparece antes de vencer (109 s)');
+    // os controles do auditor: sem chegadas, as 12; com 5 lugares, as 42 (nos dois jeitos)
+    assert.deepEqual(tvAoLongoDoTempo({ vagas: 4, chegadas: false }).nunca, []);
+    assert.deepEqual(tvAoLongoDoTempo({ vagas: 5 }).nunca, []);
+    // mais apertado: uma nova a cada 3 s (52 senhas) e só 3 lugares
+    assert.deepEqual(tvAoLongoDoTempo({ vagas: 4, intervalo: 3000 }).nunca, []);
+    assert.deepEqual(tvAoLongoDoTempo({ vagas: 3 }).nunca, []);
+  });
+
+  caso('KDS-R1-45: carga aleatória (60 cozinhas: 2 a 6 lugares, 1 a 5 min em Pronto, uma senha a cada 1 a 10 s) — quase nenhuma vence sem aparecer', () => {
+    let total = 0;
+    let antigo = 0;
+    let agora = 0;
+    for (let rodada = 0; rodada < 60; rodada++) {
+      let semente = rodada + 1;
+      const rnd = () => ((semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const vagas = 2 + Math.floor(rnd() * 5);
+      const janela = (1 + Math.floor(rnd() * 5)) * 60_000;
+      const base = [];
+      const ini = Math.floor(rnd() * 30);
+      for (let i = 0; i < ini; i++) base.push({ id: `I${i}`, pronto: -Math.floor(rnd() * janela * 0.8), chamaAte: -1 });
+      for (let t = 0; t < 180_000; ) {
+        t += 1000 + Math.floor(rnd() * 9000);
+        base.push({ id: `R${t}`, pronto: t, chamaAte: t + 10_000 });
+      }
+      total += base.length;
+      const copia = () => base.map((s) => ({ ...s }));
+      antigo += tvAoLongoDoTempo({ vagas, janela, senhas: copia(), jeito: 'antigo', passo: 100, ate: 400_000 }).nunca.length;
+      agora += tvAoLongoDoTempo({ vagas, janela, senhas: copia(), passo: 100, ate: 400_000 }).nunca.length;
+    }
+    assert.ok(agora <= Math.ceil(total * 0.002), `pela identidade, com o prazo primeiro: ${agora} de ${total} nunca apareceram`);
+    assert.ok(antigo > 20 * Math.max(1, agora), `pelo número da página: ${antigo} de ${total} nunca apareceram (o defeito)`);
+  });
+
+  caso('KDS-R1-45: o giro pela identidade — a nova que chama não empurra as antigas; a escondida no meio da vez volta; a 1ª da vez fica inteira', () => {
+    const s = (n) => Array.from({ length: n }, (_, i) => ({ id: `s${i}` }));
+    const ids = (p) => p.itens.map((x) => x.id);
+    let lista = s(10);
+    let g = tela.contarTela(tela.GIRO_INICIAL, ids(tela.paginaDaColuna(lista, 4)), 0);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g)), ['s0', 's1', 's2', 's3']);
+    g = tela.girarColuna(g, lista, 4, 8000);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g)), ['s4', 's5', 's6', 's7'], 'a vez 2: as próximas que ainda não apareceram');
+    // uma nova entra no alto e CHAMA: fica fixa; a vez segue com as mesmas (a última cede o lugar), sem andar a fila
+    lista = [{ id: 'n1' }, ...lista];
+    const chamam = new Set(['n1']);
+    g = tela.contarTela(g, ids(tela.paginaDaColuna(lista, 4, g, chamam)), 9000);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g, chamam)), ['n1', 's4', 's5', 's6']);
+    // a vez 3: a s7 (escondida aos 9 s, 1 s na tela) volta primeiro; a n1, que chamou 7 s, já conta como vista
+    g = tela.girarColuna(g, lista, 4, 16000, chamam);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g, chamam)), ['n1', 's7', 's8', 's9']);
+    g = tela.contarTela(g, ids(tela.paginaDaColuna(lista, 4, g, chamam)), 16000);
+    // parou de chamar: a n1 não entra de novo nesta volta; a volta acaba (todas vistas) e a próxima começa pelo alto
+    g = tela.girarColuna(g, lista, 4, 24000);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g)), ['n1', 's0', 's1', 's2'], 'volta nova: o alto da coluna');
+    assert.equal(tela.paginaDaColuna(lista, 4, g).atual, 0);
+    // a que sai da coluna abre lugar para a próxima da fila, sem mexer nas outras
+    const semS1 = lista.filter((x) => x.id !== 's1');
+    assert.deepEqual(ids(tela.paginaDaColuna(semS1, 4, g)), ['n1', 's0', 's2', 's3']);
+    // com 3 fixas em 4 lugares, sobra 1 — e a 1ª da fila ocupa a vez inteira
+    const tres = new Set(['n1', 's0', 's1']);
+    assert.deepEqual(ids(tela.paginaDaColuna(lista, 4, g, tres)).length, 4);
+    // o componente usa o giro (nada de número de página)
+    const quadro = readFileSync(join(aqui, '..', 'src', 'components', 'senhas', 'quadro-senhas.tsx'), 'utf8');
+    assert.match(quadro, /girarColuna\(g, c\.senhas, c\.porPagina, relogioDaTv\(\), c\.novas\)/);
+    assert.match(quadro, /contarTela\(g, naTela \? naTela\.split\(','\) : \[\], relogioDaTv\(\)\)/);
+    assert.doesNotMatch(quadro, /setPagina\(/);
   });
 
   // Rodada 3 (KDS-R3-07): a novidade era calculada sobre a lista recebida ANTES da validade — a senha que venceu no
@@ -335,7 +509,8 @@ try {
     // na primeira leitura nenhuma chama (como antes)
     assert.deepEqual(tela.chamamAgora(null, recebidas, S, 0), []);
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
-    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, Date\.now\(\), desvio\.current\)/);
+    // o "agora" pelo relógio monotônico da página (rodada 6, KDS-R6-07)
+    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, relogioDaTv\(\), desvio\.current\)/);
     assert.doesNotMatch(pagina, /novasProntas\(/);
   });
 
@@ -552,6 +727,126 @@ try {
     assert.match(pagina, /\(e\) => \(e instanceof ApiError \? \{ status: e\.status, code: e\.code \} : \{ status: 0 \}\)/);
     assert.match(pagina, /guardarCredencial\(c\);\s*\/\/[^\n]*\n\s*invalidarLeiturasPendentes\(leituras\.current\);\s*cred\.current = c;/);
     assert.doesNotMatch(pagina, /leituraVoltou\(|leituraFalhou\(|depoisDaFalhaDaLeitura\(/, 'a decisão fica só na lerQuadroDaTv');
+  });
+
+  // Rodada 6 (KDS-R6-06): a TV abre com 501 senhas prontas e uma senha entra entre a página 0 e a 1 em cada uma das três
+  // tentativas; depois a fila fica estável com 504. A leitura voltava sem quadro e a TV, ainda sem lista, ficava em
+  // "Abrindo…" para sempre: zero senhas, zero leituras novas e zero tempo real (o descarte era o mesmo da credencial trocada).
+  await casoAssincrono('KDS-R6-06: quadro instável na 1ª leitura — a TV arma outra leitura (e ouve os avisos) e mostra as 504', async () => {
+    const T0 = new Date('2026-12-01T20:00:00Z');
+    const em = (s) => new Date(T0.getTime() + s * 1000);
+    const pronta = (i) => ({ comandaId: `b-${i}`, senha: i, senhaPrefixo: 'B', status: 'pronto', criadoEm: em(-3600), prontoEm: em(-3000 + i) });
+    let cartoes = Array.from({ length: 501 }, (_, i) => pronta(i + 1));
+    const base = { agora: T0.toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { tamanhos: {}, prontoMin: 0, som: true } };
+    const lidas = [];
+    let entram = 3; // uma senha entra logo depois da página 0 em cada uma das três tentativas
+    let aoLerPagina0 = null;
+    const servidorFalso = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0 && entram > 0) {
+        entram--;
+        cartoes = [...cartoes, pronta(cartoes.length + 1)];
+      }
+      if (p === 0 && aoLerPagina0) aoLerPagina0();
+      return r;
+    };
+    const motivo = (e) => ({ status: typeof e?.status === 'number' ? e.status : 0, code: e?.code });
+    const c = tela.novoControleDeLeituras();
+    const primeira = await tela.lerQuadroDaTv(c, servidorFalso, motivo, () => false);
+    assert.deepEqual(primeira, { acao: 'instavel' }, 'a leitura que ainda vale e não firmou o quadro (antes: "ignorar", igual à da credencial trocada)');
+    assert.deepEqual(lidas, [0, 1, 0, 1, 0, 1], 'as três tentativas (o limite segue)');
+    assert.equal(tela.depoisDaLeituraInstavel(false), 'tentar_de_novo', 'sem lista: arma outra leitura');
+    assert.equal(tela.depoisDaLeituraInstavel(true), 'manter', 'com lista: fica como está (o aviso traz outra leitura)');
+    // a leitura armada: a fila já está estável — as 504 aparecem
+    const armada = await tela.lerQuadroDaTv(c, servidorFalso, motivo, () => false);
+    assert.equal(armada.acao, 'aplicar');
+    assert.equal(armada.leitura.r.pronto.length, 504);
+    // a barreira continua valendo: a leitura que fica atrás dela no meio é 'ignorar' (não arma nada)
+    const c2 = tela.novoControleDeLeituras();
+    aoLerPagina0 = () => tela.invalidarLeiturasPendentes(c2);
+    assert.deepEqual(await tela.lerQuadroDaTv(c2, servidorFalso, motivo, () => false), { acao: 'ignorar' });
+    aoLerPagina0 = null;
+    // controle: a falha de rede na 1ª leitura segue em "reconectar" (5 s)
+    const c3 = tela.novoControleDeLeituras();
+    const rede = await tela.lerQuadroDaTv(c3, async () => { throw new TypeError('Failed to fetch'); }, motivo, () => false);
+    assert.equal(rede.acao, 'reconectar');
+    // a página: 'instavel' sem lista → espera o quadro: lê a cada 5 s e entra no tempo real
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /if \(r\.acao === 'instavel'\) \{\s*if \(depoisDaLeituraInstavel\(temQuadro\.current\) === 'tentar_de_novo'\) setEsperandoQuadro\(true\);/);
+    assert.match(pagina, /const abrindoInstavel = estado\.tipo === 'carregando' && esperandoQuadro;/);
+    assert.match(pagina, /if \(!reconectando && !abrindoInstavel\) return;\s*const t = setInterval\(\(\) => void ler\(\), RECONECTAR_MS\);/);
+    assert.match(pagina, /const pareada = [^;]*\|\| abrindoInstavel;/, 'a TV que espera o 1º quadro ouve o "senhas:mudou"');
+    assert.match(pagina, /setEsperandoQuadro\(false\);\s*setEstado\(\{ tipo: 'quadro' \}\);/, 'o quadro que chega encerra a espera');
+  });
+
+  // Rodada 6 (KDS-R6-07): a B-1 fica 2 min em Pronto; depois da 1ª leitura a rede cai e a hora CIVIL do aparelho pula 1 h para
+  // a frente (o tempo transcorrido e a validade do servidor continuam normais). A TV somava o desvio à hora civil nova e
+  // escondia a B-1 no 1º segundo; aos 30, 60 e 89 s o servidor ainda a mantinha; só voltava na reconexão (90 s).
+  await casoAssincrono('KDS-R6-07: a hora civil pula durante a queda — a senha válida fica até a hora do servidor (para a frente e para trás)', async () => {
+    const T0 = Date.parse('2026-12-01T20:00:00Z');
+    const b1 = { id: 'b-1', senha: 1, prefixo: 'B', prontoEm: new Date(T0).toISOString(), saiEm: new Date(T0 + 120_000).toISOString() };
+    let decorrido = 0; // ms desde a 1ª leitura (o tempo de verdade)
+    let salto = 0; // o pulo da hora civil do aparelho
+    const perfFalso = { timeOrigin: T0, now: () => decorrido }; // a página abriu na hora certa
+    const civil = () => T0 + decorrido + salto;
+    const monotonico = () => tela.relogioDaTv(perfFalso);
+    const quadro = (agoraServidor) => ({ agora: new Date(agoraServidor).toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { prontoMin: 2 }, preparando: [], pronto: [b1] });
+    const motivo = () => ({ status: 0 });
+    // uma leitura como a página faz: o envio e a chegada pelo relógio dado; devolve o desvio pelas amostras
+    const ler = async (relogio, amostras) => {
+      const c = tela.novoControleDeLeituras();
+      const r = await tela.lerQuadroDaTv(c, async () => quadro(T0 + decorrido), motivo, () => true, relogio);
+      const a = tela.amostraDoRelogio(r.leitura.r.agora, r.leitura.enviado, r.leitura.recebido);
+      amostras.push(a);
+      return tela.desvioPelasAmostras(amostras, r.leitura.recebido);
+    };
+    const visivel = (relogio, desvio) => tela.aindaNaTela(b1, relogio(), desvio);
+
+    for (const pulo of [3_600_000, -3_600_000]) {
+      // AGORA: o relógio monotônico da página
+      decorrido = 0;
+      salto = 0;
+      const am = [];
+      let desvio = await ler(monotonico, am);
+      salto = pulo; // a rede cai e a hora civil pula
+      for (const s of [1, 30, 60, 89]) {
+        decorrido = s * 1000;
+        assert.equal(visivel(monotonico, desvio), true, `pulo ${pulo / 60_000} min: a B-1 segue aos ${s} s`);
+      }
+      decorrido = 90_000; // reconexão antes do vencimento: a amostra nova recalibra
+      desvio = await ler(monotonico, am);
+      decorrido = 119_000;
+      assert.equal(visivel(monotonico, desvio), true, 'aos 119 s ainda');
+      decorrido = 120_000;
+      assert.equal(visivel(monotonico, desvio), false, 'vence aos 120 s, a hora do servidor');
+      decorrido = 121_000; // sem reconexão depois do vencimento: sai do mesmo jeito
+      assert.equal(visivel(monotonico, desvio), false);
+      decorrido = 125_000; // reconexão depois do vencimento: continua fora
+      desvio = await ler(monotonico, am);
+      assert.equal(visivel(monotonico, desvio), false);
+
+      // O DEFEITO, pelo relógio civil (o jeito antigo da página)
+      decorrido = 0;
+      salto = 0;
+      const ac = [];
+      const dCivil = await ler(civil, ac);
+      salto = pulo;
+      decorrido = 1000;
+      if (pulo > 0) assert.equal(visivel(civil, dCivil), false, 'o defeito: a B-1 sumia no 1º segundo');
+      decorrido = 121_000;
+      if (pulo < 0) assert.equal(visivel(civil, dCivil), true, 'o defeito: para trás, a B-1 ficava depois de vencer (até a reconexão)');
+    }
+    // sem `performance` (navegador antigo): a hora civil, como antes
+    assert.equal(typeof tela.relogioDaTv(undefined), 'number');
+    assert.ok(Math.abs(tela.relogioDaTv({}) - Date.now()) < 1000);
+    // a página mede tudo pelo relógio monotônico: o envio e a chegada, o "agora" da pintura e quem chama
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /\(\) => temQuadro\.current,\s*\/\/[^\n]*\n\s*relogioDaTv,\s*\);/, 'lerQuadroDaTv com o relógio monotônico');
+    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, relogioDaTv\(\), desvio\.current\)/);
+    assert.equal((pagina.match(/setAgora\(relogioDaTv\(\)\)/g) ?? []).length, 2, 'o relógio da tela a cada segundo');
+    assert.match(pagina, /const agoraLocal = agora \?\? relogioDaTv\(\);/);
+    assert.doesNotMatch(pagina, /Date\.now\(\)/, 'nada de hora civil na conta do tempo da TV');
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

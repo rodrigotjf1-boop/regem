@@ -33,6 +33,7 @@ import { MisterSentinelaService } from '../mister/mister-sentinela.service';
 import { MisterInstrucoesService } from '../mister/mister-instrucoes.service';
 import { MisterQrService } from '../mister/mister-qr.service';
 import { MisterVinculoSegurancaService } from '../mister/mister-vinculo-seguranca.service';
+import { AvaliacaoDoAtendenteService } from '../atendente/avaliacao/avaliacao-do-atendente.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -57,6 +58,7 @@ export class DistribuicaoController {
     private readonly instrucoesDoMister: MisterInstrucoesService,
     private readonly qrDoMister: MisterQrService,
     private readonly segurancaDoVinculo: MisterVinculoSegurancaService,
+    private readonly avaliacaoDoAtendente: AvaliacaoDoAtendenteService,
   ) {}
 
   // iFood pelo Orzuni (R2a; mig 370) — só Diretoria. A chave `orz_live_` da loja entra aqui UMA vez e é trocada
@@ -488,6 +490,41 @@ export class DistribuicaoController {
     return r;
   }
 
+  // A avaliação automática do atendente virtual (Q1, mig 543): o cliente simulado conversa com o atendente de verdade na empresa de
+  // avaliação (nada é enviado), e cada situação é conferida no banco e pela juíza — as três IAs pela chave da DMS. Só a Diretoria;
+  // rodar gasta a chave da DMS, então só pelo botão (AV-1), uma de cada vez e com limite.
+  @Get('atendente/avaliacoes')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  avaliacoesDoAtendente() {
+    return this.avaliacaoDoAtendente.lista();
+  }
+
+  // O uso do atendente por empresa (D3 do desempenho, DS-5): os últimos 7 ou 30 dias, só números — nunca o texto. Só a Diretoria.
+  @Get('atendente/uso')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  usoDoAtendente(@Query('dias') dias?: string) {
+    return this.avaliacaoDoAtendente.usoPorEmpresa(dias);
+  }
+
+  @Get('atendente/avaliacoes/:id')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  avaliacaoDoAtendenteDetalhe(@Param('id') id: string) {
+    return this.avaliacaoDoAtendente.detalhe(id);
+  }
+
+  @Post('atendente/avaliacoes')
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  async rodarAvaliacaoDoAtendente(@DistUser() u: DistCtx) {
+    const r = await this.avaliacaoDoAtendente.rodar(u?.nome ?? null);
+    await this.service.auditar(u, 'rodou_avaliacao_do_atendente', undefined, { avaliacao: r.id, situacoes: r.total, conversam: r.conversam });
+    return r;
+  }
+
   @Post('login')
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   login(@Body() dto: any, @Req() req: any) {
@@ -557,8 +594,9 @@ export class DistribuicaoController {
   @Post('licencas/:tenantId/liberar-maquina')
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria', 'tecnico')
-  liberarMaquina(@DistUser() u: DistCtx, @Param('tenantId') id: string) {
-    return this.service.liberarMaquina(id, u);
+  // Só a máquina pedida (`ativacaoId` no corpo); sem ela, a única vinculada — com mais de uma, 409 (lateral da frente C).
+  liberarMaquina(@DistUser() u: DistCtx, @Param('tenantId') id: string, @Body() dto: any) {
+    return this.service.liberarMaquina(id, u, dto ?? {});
   }
 
   // F9 — Acesso de SUPORTE a uma loja (Diretoria + Técnico). Emite um token curto,

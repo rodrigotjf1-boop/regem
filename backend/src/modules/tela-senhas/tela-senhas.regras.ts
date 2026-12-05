@@ -63,6 +63,8 @@ export interface CartaoDaTela {
   status: string; // recebido | preparo | pronto | entregue | cancelado
   criadoEm: Date | string;
   prontoEm: Date | string | null;
+  /** balcao | mesa | comanda | totem | delivery — a troca de tipo (RE-8) muda a dos cartões em andamento (KDS-R6-05). */
+  origem?: string | null;
 }
 
 /** O que a TV recebe de cada pedido: só o número e a origem (nada do cliente — LGPD). */
@@ -98,6 +100,25 @@ export function situacaoDoPedido(cartoes: CartaoDaTela[]): { situacao: 'preparan
   return { situacao: 'pronto', prontoEm: Number.isFinite(quando) ? quando : NaN };
 }
 
+const EM_ANDAMENTO = new Set(['recebido', 'preparo', 'pronto']);
+
+/**
+ * O pedido é de ENTREGA agora? (auditoria do KDS, rodada 6 — KDS-R6-05.) A TV é a do BALCÃO ("Retire no balcão…", a legenda
+ * "B balcão · D retirada"; decisão RE-8 de 01/12: "é a origem que separa o KDS do balcão e a TV de senhas do KDS do
+ * delivery"). A retirada B-123 que virou entrega continuava na TV — o quadro lia os cartões sem olhar a origem. Vale o TIPO
+ * VIGENTE: a origem do cartão em andamento mais antigo (a troca de tipo muda a origem só deles; o cancelado e o entregue
+ * guardam a de antes) — a mesma regra do cartão novo do adicional e do despacho (`producao-pedido/tipo-vigente.ts`), nunca a
+ * letra da senha (a B-123 convertida segue "B"; a D-17 de retirada do canal é do balcão). Sem cartão em andamento: não é.
+ */
+export function pedidoDeEntrega(cartoes: readonly CartaoDaTela[]): boolean {
+  let vigente: CartaoDaTela | null = null;
+  for (const c of cartoes) {
+    if (!EM_ANDAMENTO.has(c.status)) continue;
+    if (!vigente || ms(c.criadoEm) < ms(vigente.criadoEm)) vigente = c;
+  }
+  return vigente?.origem === 'delivery';
+}
+
 /**
  * As duas colunas da TV. Preparando: a ordem de chegada (o mais antigo primeiro). Pronto: o mais recente primeiro, e
  * a senha sai `prontoMin` minutos depois do pronto (0 = só quando o balcão entregar). Pedido sem senha (mesa, comanda)
@@ -122,6 +143,9 @@ export function montarQuadro(
   for (const [id, grupo] of porPedido) {
     const comSenha = grupo.find((c) => c.senha != null && Number.isFinite(Number(c.senha)));
     if (!comSenha) continue;
+    // O pedido que é de entrega AGORA não é da TV do balcão (KDS-R6-05; RE-8): a retirada que virou entrega sai; a que voltou
+    // a retirada volta.
+    if (pedidoDeEntrega(grupo)) continue;
     const s = situacaoDoPedido(grupo);
     if (!s) continue;
     const base = { id, senha: Number(comSenha.senha), prefixo: (comSenha.senhaPrefixo ?? '').trim() || null };
@@ -144,8 +168,15 @@ export function montarQuadro(
   };
 }
 
-/** Até quantas páginas do quadro a TV lê numa leitura (teto de segurança: 20 × 500 senhas por coluna). */
-export const MAX_PAGINAS_DO_QUADRO = 20;
+/**
+ * A página que a TV pediu (`?pagina=`): inteiro ≥ 0; o resto vale a 0. SEM teto (auditoria do KDS, rodada 1 do prompt único,
+ * KDS-R1-42): o teto de 20 páginas (`MAX_PAGINAS_DO_QUADRO`) fazia a 21ª voltar como a 0 — com 10.001 senhas em Preparando o
+ * servidor anunciava 21 páginas e a TV montava só as 10.000 primeiras. A página além da última volta vazia (`paginaDoQuadro`).
+ */
+export function paginaPedida(v: unknown): number {
+  const p = Number(v);
+  return Number.isSafeInteger(p) && p > 0 ? p : 0;
+}
 
 /** Resumo curto de um texto (cyrb53, 53 bits): sem import de propósito — o check da tela transpila este arquivo sozinho. */
 function resumoDoTexto(texto: string): string {

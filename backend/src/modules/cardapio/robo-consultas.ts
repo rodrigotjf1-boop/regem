@@ -82,6 +82,24 @@ function temCoordenadas(lat: unknown, lng: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
 }
 
+/**
+ * O PEDIDO DURANTE A PAUSA DA LOJA (teste do dono em 02/12/2026, a loja pausada por falta de energia): "Não monte pedido até lá"
+ * barrava também o AGENDADO — "amanhã às 23:00", dentro do horário, foi recusado "porque a loja está pausada". O sistema já aceita
+ * (o cardápio deixa o agendado passar na pausa e confere o horário depois da volta — `conferirHorario` com `pausaAte`). A regra do
+ * atendente, com o raciocínio do dono: para agora ou para HOJE, não (a volta é uma previsão — falta de luz não tem hora certa);
+ * para OUTRO DIA, dentro do horário daquele dia, sim, pela conversa como sempre. A mesma frase no `consultar_loja` e na situação
+ * de agora das instruções (`situacao-agora.ts`).
+ */
+export function regraDaPausa(agendadoAtivo: boolean): string {
+  return agendadoAtivo
+    ? 'Pedido para agora ou para HOJE: não monte até reabrirmos (a volta é uma previsão). Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode: monte pela conversa e marque o horário com mexer_no_pedido acao = agendar — o sistema confere. Nunca diga que não dá para agendar outro dia por causa da pausa.'
+    : 'Não monte pedido até lá.';
+}
+
+/** De quando conta o tempo de entrega e o de retirada (a mesma conta do `common/prazo-do-pedido.ts`). */
+export const CONTA_DA_ENTREGA = 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente';
+export const CONTA_DA_RETIRADA = 'da entrada do pedido (quando é registrado) até ficar pronto para retirar';
+
 export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new Date()) {
   const loja = menu?.loja ?? {};
   const tipos = menu?.tipos ?? {};
@@ -95,6 +113,15 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
     horario: menu?.horarioLabel ?? null,
     proximaAbertura: menu?.proximaAbertura ?? null,
     horariosDaSemana: horariosDaSemana(menu?.horarios),
+    // A retirada com horário próprio (03/12/2026, teste do dono — ERR-1245): o `horariosDaSemana` é o da ENTREGA e a hora em que
+    // a retirada fecha só chegava com ela aberta (a "situação agora"); fechada, o atendente dizia "também vai até 00:30, igual à
+    // entrega" — o cadastro dizia 03:00. `horariosValem` diz qual vale para quê.
+    horariosDaRetirada: tipos.retirada && Array.isArray(menu?.horariosRetirada) ? horariosDaSemana(menu.horariosRetirada) : null,
+    horariosValem: !tipos.retirada
+      ? 'horariosDaSemana é o horário da entrega'
+      : Array.isArray(menu?.horariosRetirada)
+        ? 'horariosDaSemana é o horário da ENTREGA; a retirada (e o consumo no local) tem horário próprio: horariosDaRetirada'
+        : 'horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)',
     // Os dias especiais dos próximos 30 dias (H1, mig 512): nestas datas vale este horário, não o da semana.
     diasEspeciais: (Array.isArray(menu?.diasEspeciais?.proximos) ? menu.diasEspeciais.proximos : []).map(linhaDoAtendente),
     // Fechada à mão OU com os pedidos pausados no painel do Delivery (mig 392).
@@ -110,16 +137,22 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
           volta: menu.pausa.volta?.texto ?? null,
           ate: menu.pausa.ate ?? null,
           mensagem: menu.pausa.mensagem ? String(menu.pausa.mensagem).replace(/\*/g, '') : null,
-          comoResponder:
-            'Os pedidos estão pausados agora. Lamente com gentileza, diga o motivo e a hora em que voltamos, e convide o cliente a pedir quando reabrirmos. Não monte pedido até lá.',
+          comoResponder: `Os pedidos estão pausados agora. Lamente com gentileza, diga o motivo e a hora em que voltamos, e convide o cliente a pedir quando reabrirmos. ${regraDaPausa(!!loja.agendado?.ativo)}`,
         }
       : null,
+    // De quando conta o tempo (a 3ª rodada da avaliação, 02/12/2026 — A4: "conta da confirmação ou da saída?" ia à equipe): a
+    // MESMA conta do prazo do pedido e do aviso de atraso (`common/prazo-do-pedido.ts`, mig 347) — da entrada do pedido; na
+    // entrega até chegar, na retirada até ficar pronto (o aviso para no "pronto").
     atende: {
-      entrega: tipos.delivery !== false ? { abertaAgora: !!porTipo.entrega, tempoMin: loja.tempoEntregaMin ?? null } : null,
-      retirada: tipos.retirada ? { abertaAgora: !!porTipo.retirada, tempoMin: loja.tempoRetiradaMin ?? null } : null,
+      entrega: tipos.delivery !== false ? { abertaAgora: !!porTipo.entrega, tempoMin: loja.tempoEntregaMin ?? null, contaDe: CONTA_DA_ENTREGA } : null,
+      retirada: tipos.retirada ? { abertaAgora: !!porTipo.retirada, tempoMin: loja.tempoRetiradaMin ?? null, contaDe: CONTA_DA_RETIRADA } : null,
       noLocal: tipos.local ? { abertaAgora: !!porTipo.local } : null,
     },
     pedidoMinimo: reais(loja.pedidoMinimo),
+    // O mínimo é só da ENTREGA (a 6ª rodada da avaliação, 03/12/2026 — A1 e B10: "o mínimo vale na retirada?" virava "não consigo
+    // confirmar" ou um "não há mínimo" sem saber). A loja o cadastra como "Pedido mínimo p/ delivery" (Delivery › Configurações) e o
+    // pedido pela conversa só o cobra na entrega (`conducaoDoPedido`).
+    ...(reais(loja.pedidoMinimo) ? { pedidoMinimoVale: 'só na entrega — a retirada não tem pedido mínimo' } : {}),
     freteGratisAcima: reais(loja.freteGratisAcima),
     pagamentos: Array.isArray(loja.pagamentos) ? loja.pagamentos : [],
     endereco: loja.endereco?.texto ?? null,
@@ -229,9 +262,51 @@ export function buscarNoCardapio(menu: any, busca: string, limite = 15) {
  * Regem já filtrou (`cuponsDisponiveis`: sem os pessoais e os "só aniversariantes", com as condições do cliente) — e os
  * planos da fidelidade. O robô só lista quando o cliente PERGUNTA (instruções).
  */
+/** O que o cardápio da loja mostra como promoção: os produtos com preço de promoção e os banners com texto. */
+export type VitrineDaLoja = {
+  produtosEmPromocao: { nome: string; preco: string; precoAntes: string }[];
+  banners: { chamada: string; abre?: string }[];
+};
+
+/**
+ * A VITRINE DO CARDÁPIO para o "tem promoção?" (pedido do dono, 04/12/2026 — "o cliente ao perguntar das promoções… o atendente
+ * já consegue consultar?"): o `promocoes_da_loja` só trazia cupons e fidelidade; o produto com preço de promoção e o banner do
+ * topo do cardápio ficavam de fora. Do menu público (o que o cliente vê): os produtos com `precoDe` (o preço cheio; o `precoVenda`
+ * já é o da promoção), sem os esgotados, até 10; os banners que o cardápio mostra (ativos, com imagem, no período) com algum texto
+ * — o título e as chamadas escritas na imagem — e o que o toque abre (o produto ou a categoria, pelo nome). A `descricao` do banner
+ * é o pedido feito à IA que criou a imagem: nunca vai ao cliente.
+ */
+export function vitrineDoCardapio(menu: any): VitrineDaLoja {
+  const produtos: any[] = Array.isArray(menu?.produtos) ? menu.produtos : [];
+  const categorias: any[] = Array.isArray(menu?.categorias) ? menu.categorias : [];
+  const nomeDoProduto = new Map(produtos.map((p) => [String(p.id), String(p.nome ?? '')]));
+  const nomeDaCategoria = new Map(categorias.map((c) => [String(c.id), String(c.nome ?? '')]));
+  const produtosEmPromocao = produtos
+    .filter((p) => p?.precoDe != null && Number(p.precoDe) > Number(p.precoVenda) && !p.esgotado)
+    .slice(0, 10)
+    .map((p) => ({ nome: String(p.nome), preco: reais(Number(p.precoVenda)) ?? '', precoAntes: reais(Number(p.precoDe)) ?? '' }));
+  const abreDoLink = (link: unknown): string | undefined => {
+    const m = /^(item|category):(.+)$/.exec(String(link ?? ''));
+    if (!m) return undefined;
+    const nome = m[1] === 'item' ? nomeDoProduto.get(m[2]) : nomeDaCategoria.get(m[2]);
+    return nome ? (m[1] === 'item' ? `o produto ${nome}` : `a categoria ${nome}`) : undefined;
+  };
+  const banners = (Array.isArray(menu?.banners) ? menu.banners : [])
+    .map((b: any) => {
+      const textos = [b?.textoTitulo, b?.textoChamada, b?.titulo].map((t) => String(t ?? '').trim()).filter(Boolean);
+      const chamada = [...new Set(textos)].join(' · ').slice(0, 160);
+      const abre = abreDoLink(b?.link);
+      return chamada ? { chamada, ...(abre ? { abre } : {}) } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 5) as VitrineDaLoja['banners'];
+  return { produtosEmPromocao, banners };
+}
+
 export function promocoesParaOCliente(
   cupons: { codigo: string; tipo: string; valor: number; tetoDesconto?: number | null; minimo?: number | null }[],
   fidelidade: { ativa: boolean; planos: { nome: string; pontosMeta?: number | null; recompensa?: string | null }[] },
+  vitrine: VitrineDaLoja = { produtosEmPromocao: [], banners: [] },
 ) {
   const desconto = (c: (typeof cupons)[number]) =>
     c.tipo === 'fretegratis'
@@ -239,21 +314,28 @@ export function promocoesParaOCliente(
       : c.tipo === 'percentual'
         ? `${Number(c.valor)}% de desconto${c.tetoDesconto ? ` (até ${reais(c.tetoDesconto)})` : ''}`
         : `${reais(c.valor)} de desconto`;
+  // A condição de cada um, escrita (a 5ª rodada da avaliação, 03/12/2026 — A7: "esse cupom vale pra qualquer pedido?" virou
+  // "não tenho essa informação, posso chamar a equipe"). A lista já vem conferida para ESTE cliente (`cuponsDisponiveis`: só novos,
+  // dias sem comprar, limite por cliente): o que sobra é o pedido mínimo.
   const lista = cupons.slice(0, 10).map((c) => ({
     codigo: c.codigo,
     desconto: desconto(c),
     ...(c.minimo ? { pedidoMinimo: reais(c.minimo) } : {}),
+    condicao: c.minimo ? `vale para este cliente em pedido a partir de ${reais(c.minimo)}` : 'vale para este cliente em qualquer pedido, sem pedido mínimo',
   }));
   const planos = fidelidade.ativa
     ? fidelidade.planos.slice(0, 5).map((p) => ({ nome: p.nome, ...(p.pontosMeta ? { pontosMeta: p.pontosMeta } : {}), ...(p.recompensa ? { recompensa: p.recompensa } : {}) }))
     : [];
+  const { produtosEmPromocao, banners } = vitrine;
+  const temAlgo = lista.length || planos.length || produtosEmPromocao.length || banners.length;
   return {
     cupons: lista,
+    ...(produtosEmPromocao.length ? { produtosEmPromocao } : {}),
+    ...(banners.length ? { banners } : {}),
     fidelidade: planos,
-    comoResponder:
-      lista.length || planos.length
-        ? 'Liste o que veio, com o código de cada cupom e o pedido mínimo quando houver. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Não invente outro desconto.'
-        : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
+    comoResponder: temAlgo
+      ? 'Liste o que veio: os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners (e o que cada um abre), os cupons com o código e o pedido mínimo quando houver, e os planos da fidelidade. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
+      : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
   };
 }
 

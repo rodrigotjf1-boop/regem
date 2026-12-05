@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, horaNoFuso, somarDias, FUSO_OPERACAO } from './data';
@@ -350,8 +351,70 @@ export function descricaoNoIfood(motivo: string | null | undefined, texto?: stri
 export const ehPausaDoRegemNoIfood = (descricao: unknown): boolean => String(descricao ?? '').trim().endsWith(MARCA_DO_REGEM_NO_IFOOD);
 
 /**
+ * O errno 58001 da doc 1949 ("Illegal business hours"): a loja está FORA do horário de funcionamento na 99. Ao REABRIR não
+ * é recusa: a pausa (`store_status` 3) guarda o horário e a 99 volta sozinha no próximo horário de funcionamento ("Scheduled
+ * hours are preserved; it auto-resumes the next business day"; `pause_time` 4: "auto-resume when the next scheduled business
+ * window begins") — fora do horário não há o que reabrir lá (ERR-1255; o caso de 03/12/2026: a pausa de 30 min acabou às
+ * 00:55, fora do horário, e o painel ficou com "Continua pausado no canal" até a manhã).
+ */
+export const ERRNO_FORA_DO_HORARIO_DA_99 = 58001;
+
+/**
+ * O VÍNCULO DA PAUSA NA 99 (INT-R1-45, auditoria de Integrações R1 de 03/12/2026). A 99 é UMA integração por empresa, e o
+ * gestor a liga a outra loja do Regem (o "Conectar com 99Food" ou as credenciais com a loja escolhida) — a rotina mandava a
+ * pausa e a reabertura à integração de AGORA: pausava a loja A e reabria a B, e dizia "reaberta" na linha da A. A linha da
+ * pausa já guarda a loja do Regem (`unidade_id` = a da integração quando o gestor pausou); a marca de que o Regem pausou lá
+ * (`externo_id`) guarda também a loja da 99 onde a pausa ficou — um resumo do `app_shop_id`, nunca o id. Antes de cada envio
+ * as duas se conferem com a integração lida para o envio (`Food99Service.situacaoDaLoja`).
+ */
+export function lojaDa99NaMarca(appShopId: string): string {
+  return createHash('sha256').update(`99:${String(appShopId).trim()}`).digest('hex').slice(0, 16);
+}
+
+/** A marca de que FOI o Regem que pausou a 99: o `pause_time` e a loja da 99 onde ficou (a marca antiga não tem a loja). */
+export const marcaDa99 = (pauseTime: number, loja99: string | null | undefined): string => `pause_time:${pauseTime}${loja99 ? `@${loja99}` : ''}`;
+
+/** A loja da 99 que a marca guarda — nula na marca antiga (`pause_time:N`), que só confere a loja do Regem. */
+export function lojaDaMarcaDa99(marca: string | null | undefined): string | null {
+  const m = /^pause_time:\d+@([0-9a-f]{16})$/.exec(String(marca ?? ''));
+  return m ? m[1] : null;
+}
+
+/** O resumo da loja da 99 como a nuvem o manda ao servidor da loja (só o formato de `lojaDa99NaMarca`; o resto é nulo). */
+export function lojaDa99Lida(x: unknown): string | null {
+  return typeof x === 'string' && /^[0-9a-f]{16}$/.test(x) ? x : null;
+}
+
+/**
+ * A loja da 99 da INTENÇÃO de pausa (INT-R1-45 da rodada 2, mig 551): a que estava ligada quando a pessoa pausou — antes
+ * da 1ª ida à 99 a marca ainda não existe, e a troca da loja da 99 nesse meio mandava a pausa (e depois a reabertura) à loja
+ * nova. Vale só amarrada ao `pausado_em` da intenção (`loja_externa_em`): a linha pausada de novo por um servidor de loja
+ * sem a 551 troca o `pausado_em` e deixa a loja velha — que então não vale. Nula = a regra de antes (a loja do Regem e a
+ * marca).
+ */
+export function lojaDaIntencao(row: any): string | null {
+  const loja = lojaDa99Lida(row?.loja_externa ?? row?.lojaExterna);
+  const em = row?.loja_externa_em ?? row?.lojaExternaEm;
+  const pausadoEm = row?.pausado_em ?? row?.pausadoEm;
+  if (!loja || em == null || pausadoEm == null) return null;
+  const a = new Date(em).getTime();
+  return Number.isFinite(a) && a === new Date(pausadoEm).getTime() ? loja : null;
+}
+
+/**
+ * O que a pausa diz quando a 99 foi ligada a OUTRA loja depois dela (INT-R1-45): nada saiu — nem para a loja de antes (a
+ * integração não fala mais por ela), nem para a de agora. A linha fica em erro com a marca: o painel da loja da pausa mostra
+ * isto, e o "Reabrir agora" tenta de novo (e diz o mesmo enquanto o vínculo não volta).
+ */
+export const VINCULO_DA_99_MUDOU_NA_PAUSA =
+  'A 99 desta empresa foi ligada a outra loja depois desta pausa: o Regem não manda a pausa para a loja errada. Pause de novo na loja que está ligada à 99.';
+export const VINCULO_DA_99_MUDOU_NA_REABERTURA =
+  'A 99 desta empresa foi ligada a outra loja depois desta pausa: o Regem não reabre a loja errada. A pausa termina sozinha na 99 no fim do tempo dela; para reabrir antes, abra a loja no app da 99.';
+
+/**
  * A recusa da 99 ao pausar ou reabrir (errno da doc 1949), em português, e se repetir mais tarde pode dar certo (rede,
- * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá.
+ * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá. Fora do horário
+ * (58001) é recusa só ao PAUSAR — ao reabrir, a rotina trata como reaberta (`ERRNO_FORA_DO_HORARIO_DA_99`).
  */
 export function recusaDa99(errno: number, errmsg?: string | null): { repetir: boolean; erro: string } {
   switch (errno) {
@@ -369,6 +432,8 @@ export function recusaDa99(errno: number, errmsg?: string | null): { repetir: bo
     case 90041:
     case 11053:
       return { repetir: false, erro: 'A 99 não achou esta loja — confira a integração em Delivery › Integrações.' };
+    case ERRNO_FORA_DO_HORARIO_DA_99:
+      return { repetir: false, erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).' };
     default:
       return { repetir: false, erro: `A 99 recusou (código ${errno})${errmsg ? `: ${String(errmsg).slice(0, 120)}` : ''}.` };
   }
@@ -384,6 +449,35 @@ export function externoDaLinha(row: any): ExternoDaPausa {
   if (s === 'aplicada') return { situacao: 'aplicada', erro: null };
   if (s === 'erro') return { situacao: 'erro', erro: erro ?? 'O canal não aceitou a pausa.' };
   return { situacao: 'pausando', erro };
+}
+
+/**
+ * A REABERTURA no canal (iFood e 99), depois que a pausa do painel acabou — reaberta à mão ou pelo fim do tempo (INT-R4-07,
+ * auditoria de Integrações, rodada 4): a linha com `ate` apagado sumia do painel, e a recusa da 99 ao reabrir (56101, a
+ * loja fechada no app) ficava só na linha — o painel dizia "disponível, sem pausa, sem erro" com a loja fechada lá.
+ *  • `reabrindo`: o canal ainda tem a pausa do Regem (`externo_id`) e a rotina vai pedir a reabertura (o erro, se veio, é de
+ *    uma tentativa que se repete);
+ *  • `erro`: o canal recusou a reabertura de vez — a pausa do Regem continua lá;
+ *  • `reaberta`: o canal confirmou (só nos primeiros minutos: depois é só "sem pausa").
+ * A pausa que o canal recusou (nunca pausou lá: sem `externo_id`) não tem reabertura a mostrar.
+ */
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+
+/** Por quanto tempo a confirmação da reabertura ainda aparece (o painel relê a cada 15 s). */
+export const CONFIRMACAO_DA_REABERTURA_MS = 10 * 60_000;
+
+export function reaberturaDaLinha(row: any, agora: Date = new Date()): ReaberturaNoCanal | null {
+  if (!row || (row.canal !== 'ifood' && row.canal !== 'food99') || linhaVigente(row, agora)) return null;
+  const s = row.externo_situacao ?? row.externoSituacao ?? null;
+  const id = row.externo_id ?? row.externoId ?? null;
+  const erro = row.externo_erro ?? row.externoErro ?? null;
+  if (s === 'reaberta') {
+    const em = new Date((row.updated_at ?? row.updatedAt ?? 0) as any).getTime();
+    return Number.isFinite(em) && agora.getTime() - em <= CONFIRMACAO_DA_REABERTURA_MS ? { situacao: 'reaberta', erro: null } : null;
+  }
+  if (!id) return null;
+  if (s === 'erro') return { situacao: 'erro', erro: erro ?? 'O canal não reabriu.' };
+  return { situacao: 'reabrindo', erro };
 }
 
 /** A pausa de um canal como a API devolve (só quando vale AGORA). */

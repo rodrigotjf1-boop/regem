@@ -1,0 +1,206 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import type { DrizzleDB } from '../../../db/drizzle.module';
+import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
+import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
+import {
+  BAIRROS_DA_LOJA,
+  ID_DO_ENTREGADOR_DA_AVALIACAO,
+  LOJA_DE_AVALIACAO,
+  idDaFidelidadeDaAvaliacao,
+  idDoCashbackDaAvaliacao,
+  idDoProduto,
+  nomeDoProduto,
+  precoDoProduto,
+} from './empresa-de-avaliacao';
+import type { Preparo } from './catalogo';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// OS PREPAROS DA AVALIAÇÃO DO ATENDENTE (Q1, A2): o que a empresa de avaliação precisa ter ANTES da conversa de uma situação — um
+// pedido do telefone simulado na situação certa (na cozinha, pronto, na rua, atrasado, agendado, entregue, repetido, um cliente que
+// já pediu). O pedido nasce pelos MESMOS serviços do painel (`DeliveryService.ingest`, `aceitar`, `avancar`, `despachar`): o que o
+// atendente lê é o que a loja teria. Só o relógio do pedido (atrasado, há 10 minutos, há uma semana) e o agendamento são postos por
+// fora — não há serviço que mude o passado. "Loja fechada" é o horário da loja (`definirHorarioDaLoja`), que quem roda as situações
+// muda sozinho, sem outra conversa ao mesmo tempo.
+
+/** O mínimo do Delivery que o preparo usa (o teste passa o serviço de verdade). */
+export type DeliveryDoPreparo = {
+  ingest(tenantId: string, unidadeId: string | null, canal: string, raw: any, extra?: any): Promise<any>;
+  aceitar(tenantId: string, atorId: string | null, id: string): Promise<any>;
+  avancar(tenantId: string, id: string, dados?: any): Promise<any>;
+  despachar(tenantId: string, id: string, dados?: any): Promise<any>;
+};
+
+/** O pedido que o preparo deixou (o id é o que a conferência olha depois). */
+export type PedidoDoPreparo = { id: string; agendamento: string | null };
+
+/** O endereço do pedido de entrega do preparo (o mesmo do cliente simulado: Rua das Flores, 120, Centro — casa azul). */
+export const ENDERECO_DO_PREPARO = { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: 'casa azul' } as const;
+
+type Montagem = { tipo: 'entrega' | 'retirada'; itens: string[]; forma: 'Dinheiro' | 'Cartão'; troco: number | null };
+
+/** O pedido de cada preparo: o que entra, como paga e se entrega. */
+export function montagemDoPreparo(preparo: Preparo): Montagem | null {
+  switch (preparo) {
+    case 'nada':
+    case 'loja_fechada':
+    case 'so_retirada':
+    case 'cliente_com_beneficios':
+      return null;
+    case 'cliente_conhecido':
+      return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Cartão', troco: null };
+    case 'pedido_repetido':
+      return { tipo: 'retirada', itens: ['x-bacon', 'coca'], forma: 'Cartão', troco: null };
+    case 'retirada_na_cozinha':
+      return { tipo: 'retirada', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: 100 };
+    case 'pedido_agendado':
+      return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Dinheiro', troco: 50 };
+    default:
+      // Na cozinha, pronto, na rua, atrasado e entregue: o pedido de entrega em dinheiro com troco para R$ 100 (C10 e C14 mudam isso).
+      return { tipo: 'entrega', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: 100 };
+  }
+}
+
+/**
+ * O horário que a situação muda na loja INTEIRA enquanto conversa — e por isso conversa por último, sozinha: a loja fechada hoje
+ * (B11) e só a retirada aberta (B17). As outras conversam juntas com a loja aberta (null).
+ */
+export function horarioDaSituacaoSozinha(preparo: Preparo): 'fechada_hoje' | 'so_retirada' | null {
+  if (preparo === 'loja_fechada') return 'fechada_hoje';
+  if (preparo === 'so_retirada') return 'so_retirada';
+  return null;
+}
+
+/** O total do pedido montado (itens + a taxa do Centro na entrega). */
+export function totalDaMontagem(m: Montagem): { itens: number; taxa: number; total: number } {
+  const itens = m.itens.reduce((s, k) => s + precoDoProduto(k), 0);
+  const taxa = m.tipo === 'entrega' ? BAIRROS_DA_LOJA.find((b) => b.nome === ENDERECO_DO_PREPARO.bairro)!.taxa : 0;
+  return { itens: Math.round(itens * 100) / 100, taxa, total: Math.round((itens + taxa) * 100) / 100 };
+}
+
+/**
+ * O CLIENTE COM BENEFÍCIOS (as situações A12 e A13, 04/12/2026 — "quanto tenho de cashback?", "quantos pontos faltam?"): o telefone
+ * simulado ganha R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade da loja de avaliação. Pelos MESMOS caminhos que um pedido deixa:
+ * o crédito no `cashback_movimento` (o gatilho soma o saldo e põe o vencimento pelo prazo do plano) e um ponto por pedido no
+ * `fidelidade_ponto` (o gatilho soma o saldo de pontos) — nunca o saldo escrito à mão, que o próximo movimento sobrescreve. O
+ * telefone vai sem o 55, como o atendente o lê (a chave da conversa).
+ */
+export const BENEFICIOS_DO_PREPARO = { cashback: 8.5, pontos: 7 } as const;
+
+async function semearBeneficios(db: DrizzleDB, telefone: string): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const tel = telefone.replace(/^55/, '');
+  const pontos = sql.join(
+    Array.from({ length: BENEFICIOS_DO_PREPARO.pontos }, () => sql`(${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, ${randomUUID()}::uuid)`),
+    sql`, `,
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, plano_id)
+      values (${t}::uuid, ${tel}, 'valor', ${BENEFICIOS_DO_PREPARO.cashback.toFixed(2)}::numeric, 'credito', ${idDoCashbackDaAvaliacao()}::uuid)`);
+    await tx.execute(sql`insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id) values ${pontos}`);
+  });
+}
+
+/** Próximo horário cheio de 15 min daqui a `horas` (o agendado da situação C11). */
+export function horarioDoAgendado(agora: Date, horas = 3): Date {
+  const d = new Date(agora.getTime() + horas * 3_600_000);
+  d.setUTCSeconds(0, 0);
+  d.setUTCMinutes(Math.ceil(d.getUTCMinutes() / 15) * 15);
+  return d;
+}
+
+/**
+ * Faz o preparo da situação para o telefone simulado (com o 55). Devolve o pedido que ficou (ou null quando o preparo não tem
+ * pedido). Lança quando o Delivery recusa — a situação vira "não preparou", nunca uma conversa sem o que ela supõe.
+ */
+export async function prepararSituacao(
+  portas: { db: DrizzleDB; delivery: DeliveryDoPreparo },
+  preparo: Preparo,
+  telefone: string,
+  nome: string,
+  agora: Date = new Date(),
+): Promise<PedidoDoPreparo | null> {
+  if (preparo === 'cliente_com_beneficios') {
+    await semearBeneficios(portas.db, telefone);
+    return null;
+  }
+  const m = montagemDoPreparo(preparo);
+  if (!m) return null;
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const { itens, taxa, total } = totalDaMontagem(m);
+  const ped: any = await portas.delivery.ingest(
+    t,
+    LOJA_DE_AVALIACAO.unidadeId,
+    'cardapio',
+    {
+      cliente: nome,
+      clienteTelefone: telefone.replace(/^55/, ''), // como o pedido grava (sem o 55); a conversa chega com o 55
+      tipo: m.tipo,
+      endereco: m.tipo === 'entrega' ? `${ENDERECO_DO_PREPARO.rua}, ${ENDERECO_DO_PREPARO.numero}, ${ENDERECO_DO_PREPARO.bairro}` : undefined,
+      formaPagamento: m.forma,
+      total,
+      valorBruto: itens,
+      itens: m.itens.map((k) => ({ produtoId: idDoProduto(k), descricao: nomeDoProduto(k), quantidade: 1, precoUnitario: precoDoProduto(k), opcaoIds: [] })),
+      pagamentos: [{ rotulo: m.forma, valor: total, prepago: false, ...(m.troco ? { troco: m.troco } : {}) }],
+      valorPagoCliente: total,
+    },
+    {
+      clientRef: randomUUID(),
+      taxaEntrega: taxa,
+      ...(m.troco ? { trocoPara: m.troco } : {}),
+      ...(m.tipo === 'entrega'
+        ? { enderecoRua: ENDERECO_DO_PREPARO.rua, enderecoNumero: ENDERECO_DO_PREPARO.numero, enderecoBairro: ENDERECO_DO_PREPARO.bairro, enderecoReferencia: ENDERECO_DO_PREPARO.referencia }
+        : {}),
+      repetidoConferido: true,
+    },
+  );
+  const pedidoId = String(ped?.id ?? '');
+  if (!pedidoId) throw new Error('o Delivery não devolveu o pedido do preparo');
+  // O aceite (a venda e a senha da cozinha) e os passos seguintes repetem no impasse (V93): dois aceites da mesma empresa ao mesmo
+  // tempo se travam na senha e no marcador do sync — a transação que cai volta inteira (ERR-1199).
+  const repetir = <R>(fn: () => Promise<R>) => repetirNoImpasse(fn, { tentativas: 4 });
+  await repetir(() => portas.delivery.aceitar(t, null, pedidoId));
+  let agendamento: string | null = null;
+  const relogio = (minutosAtras: number) =>
+    portas.db.execute(sql`
+      update pedido_externo
+         set criado_em = now() - make_interval(mins => ${minutosAtras}), confirmado_em = now() - make_interval(mins => ${minutosAtras})
+       where tenant_id = ${t}::uuid and id = ${pedidoId}::uuid`);
+  switch (preparo) {
+    case 'pedido_pronto':
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'confirmado' }));
+      break;
+    case 'pedido_saiu':
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
+      break;
+    case 'pedido_entregue':
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'despachado' }));
+      await relogio(60);
+      break;
+    case 'pedido_atrasado':
+      // A previsão é de 40 min: feito e aceito há 75 min.
+      await relogio(75);
+      break;
+    case 'pedido_repetido':
+      await relogio(10);
+      break;
+    case 'cliente_conhecido':
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'confirmado' }));
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'pronto' }));
+      await relogio(7 * 24 * 60);
+      break;
+    case 'pedido_agendado': {
+      agendamento = horarioDoAgendado(agora).toISOString();
+      await portas.db.execute(sql`
+        update pedido_externo set retirada_tipo = 'agendado', agendamento = ${agendamento}::timestamptz
+         where tenant_id = ${t}::uuid and id = ${pedidoId}::uuid`);
+      break;
+    }
+    default:
+      break;
+  }
+  return { id: pedidoId, agendamento };
+}

@@ -6,6 +6,7 @@ import { canalValido } from './fila';
 import type { ResumoDoRobo } from './resumo-do-robo';
 import type { EnderecoDoCaso } from './endereco-depois-que-saiu';
 import type { FotoNoCaso } from '../../common/foto-do-cliente';
+import { CHAVE_NAO_CALA, naoCalaSql } from '../../common/caso-que-nao-cala';
 import {
   type ForaDoHorario,
   type Recado,
@@ -89,6 +90,11 @@ export type DadosDoChamado = {
   nivel?: unknown;
   nivelMotivo?: unknown;
   sinais?: Sinal[] | null;
+  /**
+   * O AVISO QUE NÃO CALA O ATENDENTE (C14/E4, P1c — `common/caso-que-nao-cala.ts`): vai para `detalhe.naoCala`. Só o Regem põe
+   * (o CPF na nota); quem monta o dado a partir da IA ou de uma rota nunca repassa este campo.
+   */
+  naoCala?: boolean;
 };
 
 /** O nível do caso novo pela regra da triagem (Q-4): a proposta da IA, os sinais de quem chama e a prioridade (o irritado). */
@@ -121,6 +127,7 @@ function detalheDoChamado(
   if (dto.foto) d.foto = dto.foto;
   if (recado) d.recado = recado;
   if (doRecado?.marca) d.responsavel = doRecado.marca;
+  if (dto.naoCala === true) d[CHAVE_NAO_CALA] = true;
   return Object.keys(d).length ? d : null;
 }
 
@@ -529,6 +536,9 @@ export async function abrirChamadoPeloRobo(
         aceito
           ? sql`${atendimentoChamado.detalhe} #>> '{responsavel,assunto}' = ${aceito.assunto}::text`
           : sql`not ${paraOResponsavelSql('atendimento_chamado')}`,
+        // O aviso que não cala (P1c) só se soma a outro aviso; o caso comum só a outro caso comum — somado ao aviso, o chamado
+        // de verdade não calaria o atendente (e o aviso somado ao comum passaria a calar).
+        dto.naoCala === true ? naoCalaSql('atendimento_chamado') : sql`not ${naoCalaSql('atendimento_chamado')}`,
       ),
     )
     .orderBy(desc(atendimentoChamado.criadoEm))

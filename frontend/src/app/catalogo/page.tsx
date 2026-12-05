@@ -20,13 +20,14 @@ import { ConferirApps } from '@/components/catalogo/conferir-apps';
 import { TaxasEMargem } from '@/components/catalogo/taxas-e-margem';
 import { CalculadoraPreco, type ItemDaCalculadora } from '@/components/catalogo/calculadora-preco';
 import type { CanalCalc, RespostaDasTaxas } from '@/lib/calculadora-preco';
-import { fotosDoProduto, situacaoDaFoto, type FotosDaLoja } from '@/lib/conferencia-apps';
+import { APP, fotosDoProduto, quandoLido, situacaoDaFoto, type CanalConferido, type FotosDaLoja } from '@/lib/conferencia-apps';
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
-  agruparPorCategoria, esgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, semPrecoNa99, semPrecoNoIfood,
+  agruparPorCategoria, aplicarPausaDoCanal, avisoDoTodosSemLeitura, destinosDoTodos, esgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, semPrecoNa99, semPrecoNoIfood,
   type CanalDaGestao, type CategoriaDaGestao,
 } from '@/lib/catalogo-gestao';
+import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'catalogo-titulo';
@@ -41,8 +42,14 @@ export default function CatalogoPage() {
   const router = useRouter();
   const [produtos, setProdutos] = useState<any[] | null>(null);
   const [categorias, setCategorias] = useState<CategoriaDaGestao[]>([]);
-  const [comIfood, setComIfood] = useState(false);
-  const [com99, setCom99] = useState(false);
+  // INT-R1-54: o iFood, a 99 e a conferência pela ÚLTIMA leitura boa (`null` = nunca lido) — a falha da consulta não esconde
+  // as colunas nem a aba; a faixa diz o que não foi lido, com "Tentar de novo".
+  const [ligIfood, setLigIfood] = useState<boolean | null>(null);
+  const [lig99, setLig99] = useState<boolean | null>(null);
+  const [ligConferir, setLigConferir] = useState<boolean | null>(null);
+  const [naoLido, setNaoLido] = useState<OsTresApps>({ ifood: false, n99: false, conferir: false });
+  const comIfood = ligIfood === true;
+  const com99 = lig99 === true;
   const [podeMudarPreco, setPodeMudarPreco] = useState(false);
   const [erro, setErro] = useState('');
   const [busca, setBusca] = useState('');
@@ -52,7 +59,11 @@ export default function CatalogoPage() {
   const [vista, setVista] = useState<'produtos' | 'complementos'>('produtos');
   // As abas do protótipo: "Produtos e preços" | "Conferir com os apps" (R3 F4a; a 2ª só com o direito ligado na empresa).
   const [aba, setAba] = useState<'produtos' | 'conferir'>('produtos');
-  const [conferirLigada, setConferirLigada] = useState(false);
+  const conferirLigada = ligConferir === true;
+  // O aviso dos produtos que estão no app pelo código, mas sem a marca "Está no <app>" (MP-10; pela última leitura) e o
+  // app que o "Resolver em 'Conferir com os apps'" abre.
+  const [semMarca, setSemMarca] = useState<Record<CanalConferido, { semMarca: number; lidoEm: string } | null> | null>(null);
+  const [canalConferir, setCanalConferir] = useState<CanalConferido | undefined>(undefined);
   // A calculadora de preço e as taxas da loja (R3 F5).
   const [taxas, setTaxas] = useState<RespostaDasTaxas | null>(null);
   const [abrirTaxasGaveta, setAbrirTaxasGaveta] = useState(false);
@@ -64,27 +75,45 @@ export default function CatalogoPage() {
   const [enviados, setEnviados] = useState<Set<string>>(new Set()); // produtos com mudança ao iFood nesta visita
   const [enviados99, setEnviados99] = useState<Set<string>>(new Set()); // produtos com mudança à 99 nesta visita
   const leitura = useRef(0);
+  // Gravações confirmadas (pausa, preço): a leitura que saiu ANTES de uma delas não pinta por cima — relê (V64).
+  const escritas = useRef(0);
 
   const carregar = useCallback(async () => {
     const minha = ++leitura.current; // só a leitura mais nova vale (V64)
     setErro('');
     try {
-      const [ps, cs, ifood, n99, conferir, fts] = await Promise.all([
-        api.produtos(),
-        api.produtoCategorias(),
-        api.ifoodPeloOrzuni().catch(() => ({ ligado: false })),
-        api.precosNa99().catch(() => ({ ligado: false })),
-        api.conferenciaLigada().catch(() => ({ ligada: false })),
-        // As fotos dos apps pela última leitura da conferência (R3 F6): sem a conferência (ou sem acesso), nada.
-        api.conferenciaFotos().catch(() => null),
-      ]);
-      if (minha !== leitura.current) return;
+      let escritasAntes: number;
+      let lido: [unknown, unknown, Leitura<any>, Leitura<any>, Leitura<any>, Leitura<FotosDaLoja>, Leitura<any>];
+      // Uma gravação confirmada (pausa, preço) no meio da leitura: ela é velha para aquele produto — lê de novo (V64).
+      do {
+        escritasAntes = escritas.current;
+        lido = await Promise.all([
+          api.produtos(),
+          api.produtoCategorias(),
+          // INT-R1-54: a falha não é "desligado" — fica a última leitura boa e a faixa com "Tentar de novo".
+          lerComFalha(api.ifoodPeloOrzuni()),
+          lerComFalha(api.precosNa99()),
+          lerComFalha(api.conferenciaLigada()),
+          // As fotos dos apps pela última leitura da conferência (R3 F6): sem a conferência (ou sem acesso), nada.
+          lerComFalha(api.conferenciaFotos()),
+          // O aviso "sem a marca" (não lê o app): sem a conferência, sem leitura ou sem acesso, o aviso não aparece.
+          lerComFalha(api.conferenciaSemMarca()),
+        ]);
+        if (minha !== leitura.current) return;
+      } while (escritas.current !== escritasAntes);
+      const [ps, cs, ifood, n99, conferir, fts, sm] = lido;
       setProdutos(Array.isArray(ps) ? (ps as any[]) : []);
       setCategorias(Array.isArray(cs) ? (cs as CategoriaDaGestao[]) : []);
-      setComIfood(ifood?.ligado === true);
-      setCom99(n99?.ligado === true);
-      setConferirLigada(conferir?.ligada === true);
-      setFotos(fts);
+      const li = ligadoDaLeitura(ifood, 'ligado');
+      const l9 = ligadoDaLeitura(n99, 'ligado');
+      const lc = ligadoDaLeitura(conferir, 'ligada');
+      setLigIfood((a) => ligadoDepois(a, li));
+      setLig99((a) => ligadoDepois(a, l9));
+      setLigConferir((a) => ligadoDepois(a, lc));
+      setNaoLido({ ifood: li === null, n99: l9 === null, conferir: lc === null });
+      setFotos((a) => valorDepois(a, fts));
+      // A falha passageira mantém o aviso da última leitura; a recusa (sem acesso) o tira.
+      setSemMarca((a) => (sm.ok ? (sm.valor as any)?.canais ?? null : sm.recusada ? null : a));
     } catch (e) {
       if (minha !== leitura.current) return;
       // Erro não é "nenhum produto": a tela diz que não leu e oferece de novo.
@@ -143,6 +172,7 @@ export default function CatalogoPage() {
 
   async function salvarPreco(p: any, canal: Canal, valor: string | null) {
     const r = await api.precoDoCanal(p.id, canal, valor);
+    escritas.current += 1;
     trocar(p.id, canal === 'regem' ? { precoVenda: r.valor } : canal === 'ifood' ? { precoIfood: r.valor } : { preco99: r.valor });
     if (!r.mudou) return void toast.success('O preço já era esse.');
     if (canal === 'ifood' && ligaAoIfood(p)) marcarEnviado(p.id);
@@ -222,7 +252,10 @@ export default function CatalogoPage() {
     marcar(k, true);
     try {
       const r = await api.pausaDoCanal(p.id, canal, pausado);
-      trocar(p.id, { disponivelBalcao: r.disponivelBalcao, disponivelCardapio: r.disponivelCardapio, canaisPausados: r.canaisPausados });
+      escritas.current += 1;
+      // INT-R1-53: só o canal DESTA resposta — no "Pausar em todos" as respostas voltam em qualquer ordem, e a lista inteira
+      // da mais velha desfazia na tela a pausa que a mais nova tinha gravado.
+      setProdutos((l) => (l ?? []).map((x) => (x.id === p.id ? aplicarPausaDoCanal(x, canal, r) : x)));
       if (canal === 'ifood' && r.mudou && ligaAoIfood(p)) marcarEnviado(p.id);
       if (canal === '99food' && r.mudou && ligaA99(p)) marcarEnviado99(p.id);
       if (!calado)
@@ -242,15 +275,16 @@ export default function CatalogoPage() {
     }
   }
 
-  // "Pausar em todos" / "Reativar em todos": o Regem e, com eles ligados e o produto lá, o iFood e a 99.
-  const canaisDe = (p: any): Canal[] => [
-    'regem',
-    ...(comIfood && p.noIfood ? (['ifood'] as const) : []),
-    ...(com99 && p.na99 ? (['99food'] as const) : []),
-  ];
+  // "Pausar em todos" / "Reativar em todos": o Regem e, com eles ligados e o produto lá, o iFood e a 99. INT-R1-60: o canal
+  // do produto que não se sabe se está ligado (a leitura falhou) não fica de fora calado — o "em todos" espera a leitura e
+  // só vira "Reativar em todos" com o conjunto inteiro conhecido e pausado.
+  const destinos = (p: any) => destinosDoTodos(p, { ifood: ligIfood, n99: lig99 });
+  const canaisDe = (p: any): Canal[] => destinos(p).canais;
   const pausadoNo = (p: any, k: Canal) => (k === 'regem' ? pausaNoRegem(p).pausado : k === 'ifood' ? pausadoNoIfood(p) : pausadoNa99(p));
-  const tudoPausado = (p: any) => canaisDe(p).every((k) => pausadoNo(p, k));
+  const tudoPausado = (p: any) => !destinos(p).faltam.length && canaisDe(p).every((k) => pausadoNo(p, k));
   async function pausarTudo(p: any) {
+    const faltam = destinos(p).faltam;
+    if (faltam.length) return void toast.error(avisoDoTodosSemLeitura(p.nome, faltam));
     const pausado = !tudoPausado(p);
     const oks = await Promise.all(canaisDe(p).filter((k) => pausadoNo(p, k) !== pausado).map((k) => pausar(p, k, pausado, true)));
     if (oks.every(Boolean)) {
@@ -286,6 +320,9 @@ export default function CatalogoPage() {
   };
   const temSemCategoria = produtos.some((p) => !existeCat(p.categoriaId));
   const nPausados = produtos.filter((p) => pausadoEmAlgumCanal(p, comIfood, com99)).length;
+  const jaLido: OsTresApps = { ifood: ligIfood !== null, n99: lig99 !== null, conferir: ligConferir !== null };
+  const avisoDosApps = avisoDaLeituraDosApps(naoLido, jaLido);
+  const avisoSemAnterior = (['ifood', 'n99', 'conferir'] as const).some((k) => naoLido[k] && !jaLido[k]);
   const onde = ['no Regem', ...(comIfood ? ['no iFood'] : []), ...(com99 ? ['na 99'] : [])];
   const ondeTexto = onde.length > 1 ? `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}` : onde[0];
 
@@ -344,6 +381,18 @@ export default function CatalogoPage() {
       <div className="mb-4 empty:hidden">
         <AtalhoOrzuni />
       </div>
+      {/* INT-R1-54: a consulta do iFood, da 99 ou da conferência que falhou — a última leitura boa fica, com "Tentar de novo". */}
+      {avisoDosApps && (
+        <div
+          role={avisoSemAnterior ? 'alert' : 'status'}
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-72">{avisoDosApps}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void carregar()}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
       {conferirLigada && (
         <div role="tablist" aria-label="Gestão do catálogo" className="mb-4 flex flex-wrap gap-x-1 gap-y-2 border-b border-border">
           {(
@@ -361,6 +410,8 @@ export default function CatalogoPage() {
               aria-controls={`painel-${k}`}
               onClick={() => {
                 setAba(k);
+                // A aba pelo clique abre a conferência como sempre (o app escolhido pelo aviso vale só pelo aviso).
+                if (k === 'conferir') setCanalConferir(undefined);
                 // Voltar a "Produtos e preços" relê a lista: o que a conferência mudou (preço, código, fotos lidas) aparece.
                 if (k === 'produtos' && aba !== 'produtos') void carregar();
               }}
@@ -386,10 +437,43 @@ export default function CatalogoPage() {
             aoCalcular={(id, canal) => void abrirCalculadora(id, canal)}
             aoAbrirTaxas={() => void abrirTaxas()}
             versao={versaoConf}
+            canalInicial={canalConferir}
           />
         </div>
       ) : (
       <div role={conferirLigada ? 'tabpanel' : undefined} id="painel-produtos" aria-labelledby={conferirLigada ? 'aba-produtos' : undefined}>
+      {/* "Sem a marca" (protótipo `regem-conferir-marcar-pelo-codigo.html`, MP-10): a contagem da última leitura de cada app
+          e o caminho para resolver — a coluna do app diz "não está no …" e o dono lia que a tela só age no Regem. */}
+      {conferirLigada &&
+        semMarca &&
+        (['ifood', '99food'] as const).map((c) => {
+          const s = semMarca[c];
+          if (!s || s.semMarca <= 0) return null;
+          const a = APP[c];
+          return (
+            <div key={c} role="status" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1 basis-72 space-y-0.5">
+                <p>
+                  <b>
+                    {s.semMarca} {s.semMarca === 1 ? 'produto está' : 'produtos estão'} {a.no} pelo código PDV, mas sem a marca &quot;{a.marca}&quot;.
+                  </b>
+                </p>
+                <p>
+                  Sem a marca, o preço e a pausa que você muda aqui não vão {a.ao}. Leitura {a.do}: {quandoLido(s.lidoEm)}.
+                </p>
+              </div>
+              <Button
+                type="button"
+                onClick={() => {
+                  setCanalConferir(c);
+                  setAba('conferir');
+                }}
+              >
+                Resolver em &quot;Conferir com os apps&quot;
+              </Button>
+            </div>
+          );
+        })}
       {/* Produtos | Complementos (protótipo: o seletor acima da lista; R3 F3a). */}
       <div role="group" aria-label="O que mostrar" className="mb-3 flex flex-wrap gap-2">
         {(
@@ -440,8 +524,9 @@ export default function CatalogoPage() {
             Cadastros › Cardápio
           </button>
           .
-          {!comIfood && ' A coluna do iFood aparece quando o iFood pelo Orzuni está ligado na sua empresa (a ligação é feita pela distribuição Regem: fale com o suporte).'}
-          {!com99 && ' A coluna da 99 aparece quando o preço e a pausa na 99 estão ligados na sua empresa (quem liga é a distribuição Regem: fale com o suporte).'}
+          {/* Só com a leitura CONFIRMANDO desligado (INT-R1-54): sem leitura, a faixa do topo diz que não leu. */}
+          {ligIfood === false && ' A coluna do iFood aparece quando o iFood pelo Orzuni está ligado na sua empresa (a ligação é feita pela distribuição Regem: fale com o suporte).'}
+          {lig99 === false && ' A coluna da 99 aparece quando o preço e a pausa na 99 estão ligados na sua empresa (quem liga é a distribuição Regem: fale com o suporte).'}
         </p>
 
         {erro ? (

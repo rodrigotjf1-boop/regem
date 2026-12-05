@@ -354,7 +354,7 @@ descrever('fila e avisos (Postgres)', () => {
     expect([gravadosCheguei.length, gravadosSom]).toEqual([1, []]);
     const comSom: any = await rota.salvarAjustes(user, 'loja-x', { alterado: { som: 'uma' } });
     expect(gravadosSom).toEqual([{ loja: 'loja-x', som: 'uma' }]);
-    expect(comSom.alterado).toEqual({ som: '1min', sons: ['uma', '1min', '2min'], roboMuda: true, roboCobraPix: false, clienteCancela: true, roboMudaForma: true, roboTrocaNotaCpf: true });
+    expect(comSom.alterado).toEqual({ som: '1min', sons: ['uma', '1min', '2min'], roboMuda: true, roboCobraPix: false, clienteCancela: true, roboMudaForma: true, roboTrocaNotaCpf: true, roboDevolvePix: false });
     // "O robô faz mudanças simples" (mig 363), no mesmo grupo: nasce ligado; só verdadeiro/falso; o som não muda junto.
     auditados.length = 0;
     await expect(rota.salvarAjustes(user, null, { alterado: { roboMuda: 'sim' } })).rejects.toThrow('O robô faz mudanças simples');

@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './kds-tela.css';
-import { api, getToken, podePerm, type AparelhoDoKds } from '@/lib/api';
+import { api, getCategoria, getToken, podePerm, type AparelhoDoKds } from '@/lib/api';
+import { lerAbertura, type AberturaDoKds, type AberturaEscolhida } from '@/lib/abertura-do-kds';
+import { useAberturaDoKds } from '@/components/kds/use-abertura-do-kds';
+import { KdsLiberarTela } from '@/components/kds/kds-liberar-tela';
 import { rotuloSenha, senhaDoCampo } from '@/lib/senha';
 import { connectAsGestor, connectAsDevice, type Socket } from '@/lib/rt';
 import { KdsMapaEntregadores } from '@/components/kds/kds-mapa-entregadores';
@@ -16,6 +19,7 @@ import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho } from '@/components/kds/kds-despacho';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
 import {
   AVISOS_DA_TELA,
   COR_STATUS,
@@ -43,9 +47,17 @@ import {
   reabertosConferidos,
   resultadoDoCiente,
   avisoDoFinalizar,
+  cartaoVistoNoFinalizar,
+  emPartes,
+  LIMITE_DO_FINALIZAR,
+  somarFinalizar,
   leituraNoLimite,
-  destinoDoAlertaAoVivo,
+  avisosDaFilaDoAparelho,
+  decidirAvisoAoVivo,
+  semOsTiposDesligados,
   efeitoDoCiente,
+  efeitoDoCienteDoAviso,
+  textoDoCienteDoAviso,
   horaNaLoja,
   cartaoDaSenha,
   cartaoNaTela,
@@ -61,6 +73,7 @@ import {
   ordenarAlertas,
   passarUmSegundo,
   pedidoTemItem,
+  revisaoDoCartao,
   prioridadeDoRodape,
   rotuloDaPrioridade,
   somarItens,
@@ -72,7 +85,15 @@ import {
   type FormaUso,
   type PrioridadeKds,
 } from '@/lib/kds-fila';
-import { agendarReposicao, escopoDaFila, filaNaTela } from '@/lib/kds-tela';
+import {
+  agendarReposicao,
+  escopoDaFila,
+  falhaDaFilaVale,
+  filaNaTela,
+  novoControleDaFila,
+  pedirLeituraDaFila,
+  respostaDaFilaVale,
+} from '@/lib/kds-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -98,6 +119,8 @@ type Alerta = {
   cartaoId?: string; // o pedido alterado: o "Visto" do rodapé é o mesmo do cartão
   // Veio do servidor e está GUARDADO (mig 412): o "Ciente" daqui vai ao servidor e sai das outras telas também.
   servidor?: boolean;
+  // O tipo do aviso guardado (loja, farol, gestão…): a tela que deixou de receber o tipo o tira do rodapé (KDS-R1-49).
+  tipo?: string;
 };
 
 // ── Fase C: filtros ricos (aninhados por canal) ──────────────────────────────
@@ -179,6 +202,7 @@ function alertaDoServidor(a: any): Alerta {
     ciente: prioridade === 'danger' || a.fica === true,
     origem: ORIGEM_DO_AVISO[String(a.tipo)] ?? 'Alertas da loja',
     servidor: true,
+    tipo: typeof a.tipo === 'string' && a.tipo ? a.tipo : 'loja',
   };
 }
 
@@ -228,6 +252,15 @@ export default function KdsPage() {
   const [setores, setSetores] = useState<any[]>([]);
   const [setorSel, setSetorSel] = useState('');
   const [kdsList, setKdsList] = useState<any[]>([]); // Fase E — KDS da loja p/ o seletor
+  // A lista das telas já veio do servidor ao menos uma vez (antes disso, "não li" ≠ "sem configuração" — V37).
+  const [telasLidas, setTelasLidas] = useState(false);
+  // Como esta tela abre (mig 547), para o KDS físico: vem junto da fila do aparelho (`undefined` = a fila ainda não voltou).
+  const [aberturaDoAparelho, setAberturaDoAparelho] = useState<AberturaDoKds | null | undefined>(undefined);
+  // Os tipos de aviso que o KDS físico recebe (KDS-R1-49): vêm junto da fila do aparelho (null = servidor antigo, o padrão).
+  const [avisosDoAparelho, setAvisosDoAparelho] = useState<AvisosDoKds | null>(null);
+  // Quem está logado é gerente ou presidente: muda as opções configuradas sem pedir senha (lido depois de montar — V35).
+  const [souGestor, setSouGestor] = useState(false);
+  const [pedindoSenha, setPedindoSenha] = useState(false); // o diálogo "Liberar com a senha do gerente"
   const [produtosAberto, setProdutosAberto] = useState(false); // "Configurar este KDS" (Cozinha em estações)
   const [kdsSel, setKdsSel] = useState(''); // qual KDS este aparelho opera (cadeia)
   const [canal, setCanal] = useState<'balcao' | 'delivery' | 'todos'>('balcao');
@@ -365,7 +398,9 @@ export default function KdsPage() {
   const mudoRef = useRef(mudo);
   mudoRef.current = mudo;
   const pedidosRef = useRef<any[]>([]); // a lista desta tela (cartões ou, no despacho, pedidos) — atribuída abaixo
-  const filaSeq = useRef(0); // número da leitura mais nova da fila: resposta de leitura velha que chega depois não vale
+  // As leituras da fila (KDS-R1-41): a resposta entra se é mais nova que a última APLICADA no mesmo escopo; trocar de escopo
+  // ou de credencial é uma barreira (`lib/kds-tela.ts`).
+  const filaCtl = useRef(novoControleDaFila());
   const setorRef = useRef(setorSel);
   setorRef.current = setorSel;
   const canalRef = useRef(canal);
@@ -635,6 +670,9 @@ export default function KdsPage() {
   const recuperarPendentes = useCallback(async () => {
     const aparelho = getToken() ? null : tokenDoAparelho();
     if (!getToken() && !aparelho) return;
+    // KDS-R1-49: o KDS físico só sabe os TIPOS que recebe quando a 1ª leitura da fila volta — antes disso pedia os do padrão
+    // (o do Farol vinha numa estação que não o recebe; o de Gestão, ligado nela, não). A 1ª leitura chama esta de novo.
+    if (aparelho && !aparelhoIdentificadoRef.current) return;
     // KDS-R1-23: só a leitura mais nova vale, e ela CONCILIA o rodapé (`conciliarPendentes`): o aviso que levou "Ciente"
     // noutra tela sai, e a leitura antiga que volta depois do evento do Ciente não o traz de volta.
     const seq = ++pendentesSeq.current;
@@ -687,10 +725,12 @@ export default function KdsPage() {
     // token no servidor. Antes a fila exigia pessoa logada e a tela com o token ficava "online" e vazia para sempre.
     const aparelho = getToken() ? null : tokenDoAparelho();
     if (!getToken() && !aparelho) return null;
-    const seq = ++filaSeq.current;
     const despacho = !aparelho && despachoRef.current && !!kdsRef.current;
     // De QUAL escopo é esta leitura (KDS-R4-07): o mesmo cálculo que a tela usa para decidir se a lista vale.
     const escopo = escopoDaFila({ aparelho: !!aparelho, despacho, kds: kdsRef.current, setor: setorRef.current, canal: canalRef.current });
+    // KDS-R1-41: o número desta leitura; o escopo e a credencial dela formam a barreira (outra estação, outro canal, outro
+    // token: as leituras de antes não pintam mais nada, nem o erro).
+    const seq = pedirLeituraDaFila(filaCtl.current, `${escopo}#${aparelho ? `aparelho:${aparelho}` : 'sessao'}`);
     try {
       const enviadoEm = Date.now();
       // O despacho lê o pedido inteiro, com o andamento de cada estação; os outros KDS, os cartões deles.
@@ -701,9 +741,10 @@ export default function KdsPage() {
           : await api.producaoFila(setorRef.current || undefined, undefined, canalRef.current, kdsRef.current || undefined);
       // O relógio do servidor (KDS-R1-20): a amostra desta ida e volta, se for melhor que a guardada.
       relogioRef.current = melhorAmostra(relogioRef.current, amostraDoRelogio(r?.agora, enviadoEm, Date.now()));
-      // Uma leitura mais nova já saiu (trocou o KDS, o canal ou chegou outro aviso): esta resposta atrasada não vale —
-      // senão a fila de antes podia cobrir a de agora.
-      if (seq !== filaSeq.current) return null;
+      // A tela já mostra uma resposta mais nova (esta chegou atrasada) ou a estação/canal/credencial mudou depois que esta
+      // leitura saiu: não vale — senão a fila de antes cobria a de agora. Uma leitura mais nova ainda EM VOO não impede esta
+      // de entrar (KDS-R1-41: com um aviso atrás do outro, toda resposta tinha uma mais nova em voo e nenhuma pintava).
+      if (!respostaDaFilaVale(filaCtl.current, seq)) return null;
       const lista = r.pedidos ?? [];
       if (despacho) setPedidosDespacho(lista);
       else setPedidos(lista);
@@ -713,12 +754,29 @@ export default function KdsPage() {
       if (aparelho) {
         const a = r?.aparelho;
         if (typeof a?.id === 'string' && a.id) kdsAparelhoRef.current = a.id; // qual KDS é este aparelho (KDS-R1-11)
-        // A 1ª leitura voltou: os alertas direcionados que chegaram antes dela seguem agora a regra de sempre (rodada 3).
-        if (!aparelhoIdentificadoRef.current) {
+        // Como esta tela abre (mig 547): o servidor manda junto da fila (ausente = servidor de loja ainda sem a função).
+        const ab = lerAbertura(null, a?.abertura);
+        setAberturaDoAparelho((antes) => (antes !== undefined && JSON.stringify(antes) === JSON.stringify(ab) ? antes : ab));
+        // Os tipos de aviso DESTE KDS (KDS-R1-49), os mesmos da pessoa logada nesta estação: valem já (na ref, antes de soltar
+        // os avisos que esperavam) e no próximo desenho. Servidor antigo (sem o campo): o padrão, como antes.
+        const avisosLidos = avisosDaFilaDoAparelho(a?.avisos);
+        const tiposAgora = avisosLidos ?? avisosPadrao(null);
+        const primeira = !aparelhoIdentificadoRef.current;
+        const tiposMudaram = JSON.stringify(tiposAgora) !== JSON.stringify(avisosRef.current);
+        avisosRef.current = tiposAgora;
+        setAvisosDoAparelho((antes) => (JSON.stringify(antes) === JSON.stringify(avisosLidos) ? antes : avisosLidos));
+        // A 1ª leitura voltou: os avisos que chegaram antes dela seguem agora a regra de sempre, com os tipos desta estação.
+        if (primeira) {
           aparelhoIdentificadoRef.current = true;
           const esperando = alertasEsperandoRef.current;
           alertasEsperandoRef.current = [];
           for (const x of esperando) receberAlertaRef.current?.(x);
+        }
+        // Soube os tipos agora, ou a estação foi reconfigurada (`kds:telas` relê a fila): o rodapé larga o tipo que esta tela
+        // não recebe mais e os pendentes são lidos de novo com os tipos de agora.
+        if (primeira || tiposMudaram) {
+          setAlertas((prev) => semOsTiposDesligados(prev, tiposAgora));
+          void recuperarPendentes();
         }
         const novo: AparelhoDoKds | null =
           a && typeof a.nome === 'string' ? { nome: a.nome, ip: typeof a.ip === 'string' && a.ip ? a.ip : null } : null;
@@ -746,10 +804,21 @@ export default function KdsPage() {
       // Mantém a fila atual, mas a cozinha FICA SABENDO que ela pode estar velha (erro, limite de chamadas, módulo
       // desligado, rede): antes a falha sumia e a tela vazia dizia "Nenhum pedido" com o "online" aceso (auditoria do
       // KDS, 11/11/2026; V37: a tela separa "vazio" de "não li"). A releitura de 30 s tenta de novo.
-      if (seq === filaSeq.current) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120), escopo });
+      // A falha de uma leitura mais velha que a lista na tela, ou de antes de trocar a estação/credencial, não vale (KDS-R1-41).
+      if (falhaDaFilaVale(filaCtl.current, seq)) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120), escopo });
       return null;
     }
-  }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip]);
+  }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip, recuperarPendentes]);
+
+  // A chave da leitura da fila de AGORA — o escopo + a credencial, a MESMA conta do `carregarFila` para a barreira do
+  // KDS-R1-41 (o `check:leituras-da-tela` compara as duas): agrupa as releituras dos eventos de cartão por estação e sessão
+  // (DES-R1-05).
+  const chaveDaFilaAgora = useCallback(() => {
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    const despacho = !aparelho && despachoRef.current && !!kdsRef.current;
+    const escopo = escopoDaFila({ aparelho: !!aparelho, despacho, kds: kdsRef.current, setor: setorRef.current, canal: canalRef.current });
+    return `${escopo}#${aparelho ? `aparelho:${aparelho}` : 'sessao'}`;
+  }, []);
 
   useEffect(() => {
     setNow(new Date()); // só no cliente
@@ -796,6 +865,7 @@ export default function KdsPage() {
         if (seq !== telasSeq.current) return;
         const nova = Array.isArray(telas) ? telas : [];
         setKdsList((antes) => (JSON.stringify(antes) === JSON.stringify(nova) ? antes : nova));
+        setTelasLidas(true);
       })
       .catch(() => {});
   }, []);
@@ -874,9 +944,73 @@ export default function KdsPage() {
     if (params.get('full') === '1') setPedirTelaCheia(true);
   }, []);
   const kdsAtual = kdsList.find((k) => k.id === kdsSel) || null;
+
+  // ── Como esta tela abre (mig 547; pedido do dono, 02/12/2026) ──────────────────────────────────────────────────────────
+  // O que foi configurado em Configurações › Produção & KDS › Telas de KDS: aplicado ao abrir, ao vivo (`kds:telas`) e sem
+  // rede (a cópia do aparelho) — `useAberturaDoKds`. Na cozinha, as opções configuradas só mudam com a senha de um gerente
+  // ou do presidente (ou com um deles logado nesta tela), e a mudança vale até fechar a tela.
+  const aberturaDoServidor: AberturaDoKds | null | undefined = modoAparelho
+    ? aberturaDoAparelho
+    : !kdsSel
+      ? null
+      : telasLidas
+        ? lerAbertura(kdsAtual?.escopo ?? null, kdsAtual?.abertura)
+        : undefined;
+  const aplicarAbertura = (a: AberturaEscolhida) => {
+    if (a.canal) escolherCanal(a.canal);
+    if (a.filtroDelivery) setSubDelivery(a.filtroDelivery);
+    if (a.filtroBalcao) setSubBalcao(a.filtroBalcao);
+    if (a.etapa) setEtapaSel(a.etapa);
+    if (a.ver) escolherVer(a.ver);
+    const v: Partial<ViewCfg> = {};
+    if (a.itensIguais) v.agregar = a.itensIguais === 'somados';
+    if (a.letra) v.escala = Number(a.letra) / 100;
+    if (a.uso) v.uso = a.uso;
+    if (Object.keys(v).length) setViewCfg(v);
+    if (a.resumo) abrirResumo(a.resumo === 'aberto');
+    if (a.tema) escolherTema(a.tema === 'claro');
+    if (a.som) setMudo(a.som === 'desligado');
+  };
+  const { abertura, liberado, liberar, voltarAoConfigurado } = useAberturaDoKds({
+    chave: modoAparelho ? 'aparelho' : kdsSel || null,
+    doServidor: aberturaDoServidor,
+    aplicar: aplicarAbertura,
+    avisar: (texto) => mostrarToque(texto),
+  });
+  useEffect(() => {
+    setSouGestor(!!getToken() && ['presidente', 'gerente'].includes(getCategoria() ?? ''));
+  }, []);
+  const travado = !!abertura && !liberado && !souGestor;
+  /** Muda uma opção da tela — ou, travada pela configuração, diz como liberar (o toque não some calado). */
+  function livre(acao: () => void) {
+    if (travado) {
+      mostrarToque('Esta tela abre como o presidente configurou. Para mudar agora, um gerente libera no ⚙ com a senha.', true);
+      return;
+    }
+    acao();
+  }
+  async function liberarTela(senha: string): Promise<string | null> {
+    try {
+      const aparelho = getToken() ? null : tokenDoAparelho();
+      const r = aparelho ? await api.kdsAparelhoLiberarTela(aparelho, senha) : kdsSel ? await api.kdsLiberarTela(kdsSel, senha) : null;
+      if (!r) return 'Escolha antes qual KDS este aparelho opera.';
+      liberar(r.liberadoPor);
+      fecharPedidoDeSenha();
+      mostrarToque(`Liberado por ${r.liberadoPor} até fechar a tela.`);
+      return null;
+    } catch (e: any) {
+      if (e?.status === 403) return 'A senha não confere. Vale a senha de um gerente ou do presidente.';
+      if (e?.status === 429) return 'Tentativas demais. Espere um minuto e tente de novo.';
+      return e?.message || 'Não deu para conferir a senha. Tente de novo.';
+    }
+  }
+
   // Os avisos que esta tela recebe: os do KDS escolhido (o salvo por cima do padrão do tipo dele), ou o padrão da loja de
-  // um KDS só (sem os de gestão). Servidor da loja ainda sem a mig 408: o padrão do tipo.
-  const avisosDaTela = avisosDoKds(kdsAtual?.escopo ?? null, kdsAtual?.avisos);
+  // um KDS só (sem os de gestão). Servidor da loja ainda sem a mig 408: o padrão do tipo. O KDS físico (token do aparelho)
+  // não lê a lista das telas: os tipos do KDS dele vêm na fila (KDS-R1-49); servidor antigo, o padrão.
+  const avisosDaTela = modoAparelho
+    ? avisosDoAparelho ?? avisosPadrao(null)
+    : avisosDoKds(kdsAtual?.escopo ?? null, kdsAtual?.avisos);
   avisosRef.current = avisosDaTela;
   const modoEntrega = kdsAtual?.escopo === 'entrega'; // Fase E3 — board só-senha
   const modoDespacho = kdsAtual?.escopo === 'despacho'; // o pedido inteiro, com o andamento das estações
@@ -952,15 +1086,15 @@ export default function KdsPage() {
 
     // Aviso para o rodapé (alertas cadastrados, estoque, gestão, Farol), já guardado no servidor (mig 412).
     const receberAlerta = (a: any) => {
-      // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo.
-      if (!recebeAviso(avisosRef.current, a.tipo ?? 'loja')) return;
-      // O alerta cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui. O KDS físico que ainda
-      // não sabe qual KDS é (a 1ª leitura da fila não voltou) guarda o direcionado até saber (KDS-R1-11, rodada 3).
-      const destino = destinoDoAlertaAoVivo(
-        a,
-        kdsDestaTela(kdsRef.current, kdsAparelhoRef.current),
-        !!deviceToken && !aparelhoIdentificadoRef.current,
-      );
+      // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo. O alerta
+      // cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui. O KDS físico que ainda não sabe
+      // qual KDS é nem os TIPOS que recebe (os dois vêm na 1ª leitura da fila) guarda TODO aviso até saber (KDS-R1-11, rodada
+      // 3; KDS-R1-49: antes ele decidia pelo padrão — tocava o do Farol numa estação sem Farol e descartava o de Gestão).
+      const destino = decidirAvisoAoVivo(a, {
+        avisos: avisosRef.current,
+        kdsSel: kdsDestaTela(kdsRef.current, kdsAparelhoRef.current),
+        aguardandoIdentificacao: !!deviceToken && !aparelhoIdentificadoRef.current,
+      });
       if (destino === 'esperar') {
         alertasEsperandoRef.current = [...alertasEsperandoRef.current.filter((x) => x?.id !== a?.id), a].slice(-50);
         return;
@@ -992,6 +1126,9 @@ export default function KdsPage() {
       despachoRef.current
         ? pedidoDoDespachoNaTela(lista, cartaoId, canalRef.current, subAtivoRef.current)
         : cartaoNaTela(lista, cartaoId, canalRef.current, subAtivoRef.current);
+    // A releitura do evento de cartão se agrupa por estação e sessão (DES-R1-05): uma rajada de 20 cartões fazia 20 leituras
+    // da fila inteira ao mesmo tempo; agora, uma em curso e mais uma no fim se chegou evento no meio.
+    const releituraDoEvento = criarReleituraAgrupada();
     socket.on('producao:atualizado', (p: any) => {
       // Cancelamento: avisa a cozinha ANTES de sumir da fila (som + aviso) — se o cartão estava nesta tela. Fica no rodapé
       // até alguém tocar em "Ciente": a cozinha precisa saber para não fazer.
@@ -1025,20 +1162,26 @@ export default function KdsPage() {
       // Pedido novo: fica esperado até uma leitura boa o trazer — ESTA ou outra que chegue na frente (KDS-R1-24); o som sai
       // em `carregarFila`, uma vez.
       if (p?.tipo === 'novo' && p?.pedidoId) novosEsperadosRef.current.set(String(p.pedidoId), Date.now());
-      void carregarFila();
+      // Só a RELEITURA se agrupa (o aviso, o som e o esperado acima seguem por evento).
+      releituraDoEvento.pedir(chaveDaFilaAgora(), () => carregarFila());
     });
 
-    // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela: relê a lista das telas — a
-    // deste aparelho diz o que mostrar e o que recebe.
-    socket.on('kds:telas', () => relerTelas());
+    // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela, ou como ela abre (mig 547):
+    // relê a lista das telas — a deste aparelho diz o que mostrar e o que recebe. O KDS físico não lê a lista: a fila dele
+    // traz como a tela abre, então relê a fila.
+    socket.on('kds:telas', () => {
+      relerTelas();
+      if (!getToken() && deviceToken) void carregarFila();
+    });
     // Pausaram, reabriram ou estenderam um canal: a faixa relê na hora.
     socket.on('kds:pausa', () => relerPausasRef.current());
 
     return () => {
+      releituraDoEvento.encerrar();
       socket.close();
       socketRef.current = null;
     };
-  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado, reporPendentes]);
+  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado, reporPendentes, chaveDaFilaAgora]);
 
   // Sem conexão: avisa em faixa (a fila na tela pode estar velha). Espera 4 s para não piscar na abertura nem numa queda
   // momentânea.
@@ -1101,15 +1244,21 @@ export default function KdsPage() {
       } catch (e: any) {
         falha = e ?? {};
       }
-      const ef = efeitoDoCiente(falha);
-      if (!ef.tirar) {
-        mostrarToque(`Não confirmei o Ciente: ${ef.motivo}. Tente de novo.`, true);
+      // KDS-R1-47: "Ciente" só com a confirmação GRAVADA no servidor (que tira o aviso das outras telas). O 404 é o aviso que
+      // existe só nas telas (a gravação dele falhou): sai desta, mas a tela diz que o Ciente não foi registrado.
+      const ef = efeitoDoCienteDoAviso(falha);
+      const aviso = textoDoCienteDoAviso(nome, ef);
+      if (ef.resultado === 'fica') {
+        mostrarToque(aviso.texto, true);
         return; // o aviso fica na tela
       }
-      marcarConfirmado(a.id);
+      marcarConfirmado(a.id); // nesta tela ele não volta (nem pela leitura dos pendentes)
       // A leitura veio cheia (51 guardados, 50 lidos): cada Ciente confirmado abre lugar — relê os pendentes (uma vez depois
       // da sequência de toques), e o 51º aparece. Antes o rodapé ficava vazio com um urgente sem Ciente (KDS-R3-05).
-      reporPendentes();
+      if (ef.resultado === 'registrado') reporPendentes();
+      setAlertas((prev) => prev.filter((x) => x.id !== a.id));
+      mostrarToque(aviso.texto, aviso.erro);
+      return; // o aviso guardado não cai no "Ciente" genérico de baixo
     }
     setAlertas((prev) => prev.filter((x) => x.id !== a.id));
     mostrarToque(`Ciente: ${nome}`);
@@ -1127,9 +1276,11 @@ export default function KdsPage() {
     setAvancando(new Set(avancandoRef.current));
     try {
       const aparelho = getToken() ? null : tokenDoAparelho();
+      // E o CONTEÚDO que esta tela mostra (KDS-R6-01): a batata posta no cartão depois da leitura não sai pronta calada.
+      const revisao = revisaoDoCartao(p);
       const r: any = aparelho
-        ? await api.kdsAparelhoAvancar(aparelho, id, de)
-        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined);
+        ? await api.kdsAparelhoAvancar(aparelho, id, de, revisao)
+        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined, revisao);
       mostrarToque(textoDoToque(identPedido(p), r, nomeKds));
       await carregarFila();
     } catch (e: any) {
@@ -1147,7 +1298,9 @@ export default function KdsPage() {
   async function acaoDespacho(p: any, acao: 'pronto' | 'entregue', senha?: string): Promise<string | null> {
     if (!kdsSel) return 'Escolha qual KDS é este aparelho no ⚙.';
     try {
-      await api.kdsDespachoAcao(kdsSel, { comandaId: p.comandaId, acao, ...(senha ? { forcar: true, senha } : {}) });
+      // A revisão do pedido que esta tela mostra (KDS-R6-01): o pedido alterado depois da leitura não é confirmado calado.
+      const revisao = typeof p.revisao === 'string' && p.revisao ? { revisao: p.revisao } : {};
+      await api.kdsDespachoAcao(kdsSel, { comandaId: p.comandaId, acao, ...revisao, ...(senha ? { forcar: true, senha } : {}) });
       await carregarFila();
       return null;
     } catch (e: any) {
@@ -1341,6 +1494,20 @@ export default function KdsPage() {
   // A aba "Avisos": o rascunho nasce do que a tela recebe agora; fechar a gaveta descarta o que não foi salvo.
   const podeMudarAvisos = podePerm('producao_kds');
   const chaveDosAvisos = JSON.stringify(avisosDaTela);
+  // A estação desta tela mudou (outro "Este KDS") ou os tipos dela foram reconfigurados (KDS-R1-49): o rodapé larga o tipo
+  // que ela não recebe mais e os pendentes são lidos de novo para ESTE KDS, com os tipos de agora (antes ficavam os da
+  // abertura, lidos com o padrão antes de a lista das telas chegar). O KDS físico faz isso na leitura da fila, onde os tipos
+  // dele chegam. A 1ª vez é a abertura, que já lê os pendentes.
+  const estacaoDosAvisos = `${kdsSel}|${chaveDosAvisos}`;
+  const estacaoDosAvisosRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (modoAparelho) return;
+    const antes = estacaoDosAvisosRef.current;
+    estacaoDosAvisosRef.current = estacaoDosAvisos;
+    if (antes === null || antes === estacaoDosAvisos) return;
+    setAlertas((prev) => semOsTiposDesligados(prev, avisosRef.current));
+    void recuperarPendentes();
+  }, [estacaoDosAvisos, modoAparelho, recuperarPendentes]);
   useEffect(() => {
     if (gaveta !== 'avisos') {
       setRascunhoAvisos(null);
@@ -1371,6 +1538,12 @@ export default function KdsPage() {
     setDialogoFinalizar(false);
     setTimeout(() => fimBtRef.current?.focus({ preventScroll: true }), 0);
   }, []);
+  // O diálogo da senha do gerente fecha e o foco volta ao "Liberar" da gaveta (ou ao ⚙, se a gaveta já fechou).
+  const liberarBtRef = useRef<HTMLButtonElement | null>(null);
+  const fecharPedidoDeSenha = useCallback(() => {
+    setPedindoSenha(false);
+    setTimeout(() => (liberarBtRef.current ?? cfgBtRef.current)?.focus({ preventScroll: true }), 0);
+  }, []);
   // Gaveta e diálogo abertos: o foco entra neles (o fechar da gaveta; o "Cancelar" do diálogo, o lado seguro).
   useEffect(() => {
     if (gaveta) setTimeout(() => gavetaFecharRef.current?.focus({ preventScroll: true }), 0);
@@ -1385,10 +1558,12 @@ export default function KdsPage() {
   //    número só leva o foco para o campo.
   //  · forma de uso TOQUE — como sempre foi: número solto cai na senha; Enter num botão é do botão.
   // Esc fecha só o que está por cima: o diálogo, depois a lista de avisos, depois a gaveta.
-  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho;
+  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        // O diálogo da senha abre por cima da gaveta ⚙: o Esc fecha só ele (ERR-275).
+        if (pedindoSenha) return fecharPedidoDeSenha();
         if (dialogoFinalizar) return fecharDialogo();
         if (listaAberta) {
           setListaAberta(false);
@@ -1415,7 +1590,7 @@ export default function KdsPage() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta]);
+  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha]);
 
   // Forma de uso TECLADO: o campo da senha é o dono do foco — ao abrir a tela, ao fechar um
   // painel, ao voltar para a janela e depois de QUALQUER clique (botão, filtro, cartão, fundo).
@@ -1455,23 +1630,39 @@ export default function KdsPage() {
   // POST por cartão estourava o 429. Só os que a tela MOSTRA (sub-filtro e etapa): com "Totens" escolhido, antes finalizava
   // também o PDV e as mesas escondidos (auditoria do KDS, 11/11/2026). O servidor recebe os ids e confere que são da fila
   // deste KDS. A pergunta é um diálogo da própria tela (o `confirm` do navegador não seguia o tema nem a letra).
+  // Cada cartão vai com a etapa, a estação e a revisão que ESTA tela mostra (KDS-R1-43): o que outra tela iniciou depois da
+  // leitura fica onde está e volta como "parado". Em partes de até 500 (KDS-R1-51: o servidor cortava o 501º calado).
   async function finalizarTela() {
-    const ativos = finalizaveis;
+    const vistos = finalizaveis.map(cartaoVistoNoFinalizar);
     setDialogoFinalizar(false);
     setTimeout(() => fimBtRef.current?.focus({ preventScroll: true }), 0);
-    if (!ativos.length) return;
-    try {
-      const r: any = await api.producaoLimparFila({
-        canal,
-        setorId: setorSel || undefined,
-        equipamentoId: kdsSel || undefined,
-        ids: ativos.map((p) => p.id),
-      });
+    if (!vistos.length) return;
+    let r: any = null;
+    let falha = '';
+    let naoEnviados = 0;
+    const partes = emPartes(vistos, LIMITE_DO_FINALIZAR);
+    for (let i = 0; i < partes.length; i++) {
+      try {
+        const parte = await api.producaoLimparFila({
+          canal,
+          setorId: setorSel || undefined,
+          equipamentoId: kdsSel || undefined,
+          ids: partes[i].map((c) => c.id),
+          cartoes: partes[i],
+        });
+        r = somarFinalizar(r, parte);
+      } catch (e: any) {
+        falha = e?.message || 'tente de novo.';
+        naoEnviados = partes.slice(i).reduce((n, x) => n + x.length, 0);
+        break;
+      }
+    }
+    if (!r) mostrarToque(`Não finalizei os pedidos: ${falha || 'tente de novo.'}`, true);
+    else {
       // Por CARTÃO, não por etapa, e com o que ficou na tela e o porquê (KDS-R3-04).
       const aviso = avisoDoFinalizar(r);
-      mostrarToque(aviso.texto, aviso.erro);
-    } catch (e: any) {
-      mostrarToque(`Não finalizei os pedidos: ${e?.message || 'tente de novo.'}`, true);
+      if (falha) mostrarToque(`${aviso.texto} · ${naoEnviados} não ${naoEnviados === 1 ? 'foi enviado' : 'foram enviados'}: ${falha}`, true);
+      else mostrarToque(aviso.texto, aviso.erro);
     }
     await carregarFila();
   }
@@ -1529,7 +1720,7 @@ export default function KdsPage() {
               ['delivery', 'Delivery'],
               ['todos', 'Tudo'],
             ] as const).map(([c, rotulo]) => (
-              <button key={c} type="button" aria-pressed={canal === c} onClick={() => escolherCanal(c)}>
+              <button key={c} type="button" aria-pressed={canal === c} aria-disabled={travado || undefined} onClick={() => livre(() => escolherCanal(c))}>
                 {rotulo}
               </button>
             ))}
@@ -1577,7 +1768,16 @@ export default function KdsPage() {
         <span className="k-quebra" aria-hidden="true" />
         {!mostrarMapa && !modoEntrega && !modoDespacho && (
           <>
-            <select className="k-etapa-sel" aria-label="Filtrar por etapa" value={etapaSel} onChange={(e) => setEtapaSel(e.target.value as FiltroEtapa)}>
+            <select
+              className="k-etapa-sel"
+              aria-label="Filtrar por etapa"
+              aria-disabled={travado || undefined}
+              value={etapaSel}
+              onChange={(e) => {
+                const v = e.target.value as FiltroEtapa;
+                livre(() => setEtapaSel(v));
+              }}
+            >
               {FILTROS_ETAPA.map((f) => (
                 <option key={f.key} value={f.key}>
                   {f.label} ({contagem[f.key]})
@@ -1594,7 +1794,8 @@ export default function KdsPage() {
                     type="button"
                     className={`k-etapa${f.key === 'atrasados' && n > 0 ? ' atraso' : ''}`}
                     aria-pressed={etapaSel === f.key}
-                    onClick={() => setEtapaSel(f.key)}
+                    aria-disabled={travado || undefined}
+                    onClick={() => livre(() => setEtapaSel(f.key))}
                   >
                     {f.label} <b>{n}</b>
                   </button>
@@ -1609,7 +1810,7 @@ export default function KdsPage() {
             <button
               type="button"
               className="k-ib"
-              onClick={() => abrirResumo(!resumoAberto)}
+              onClick={() => livre(() => abrirResumo(!resumoAberto))}
               aria-pressed={resumoAberto}
               aria-expanded={resumoAberto}
               aria-controls="kds-resumo"
@@ -1637,7 +1838,7 @@ export default function KdsPage() {
           <button
             type="button"
             className="k-ib"
-            onClick={() => setMudo((m) => !m)}
+            onClick={() => livre(() => setMudo((m) => !m))}
             aria-pressed={mudo}
             aria-label={mudo ? 'Som dos avisos: desligado' : 'Som dos avisos: ligado'}
             title={mudo ? 'Som desligado' : 'Som ligado'}
@@ -2018,10 +2219,55 @@ export default function KdsPage() {
                 )
               ) : (
                 <>
+                  {/* Como esta tela abre (mig 547): de onde vem e como mudar agora. */}
+                  {abertura && (
+                    <div className="k-configurado" role="status">
+                      <p>
+                        <b>Esta tela abre como foi configurado</b> em Configurações › Produção &amp; KDS › Telas de KDS
+                        {abertura.por ? ` (por ${abertura.por})` : ''}.
+                      </p>
+                      {liberado ? (
+                        <p>Liberado por {liberado}: o que mudar aqui vale até fechar a tela.</p>
+                      ) : souGestor ? (
+                        <p>Você é da gerência: o que mudar aqui vale até fechar a tela. Para mudar de vez, use Telas de KDS.</p>
+                      ) : (
+                        <p>Para mudar agora, um gerente ou o presidente libera com a senha. Vale até fechar a tela.</p>
+                      )}
+                      <div className="k-acoes">
+                        {travado && (
+                          <button ref={liberarBtRef} type="button" className="k-bt pri" aria-haspopup="dialog" onClick={() => setPedindoSenha(true)}>
+                            Liberar com a senha do gerente
+                          </button>
+                        )}
+                        {!travado && (
+                          <button
+                            type="button"
+                            className="k-bt"
+                            onClick={() => {
+                              voltarAoConfigurado();
+                              mostrarToque('A tela voltou ao que foi configurado.');
+                            }}
+                          >
+                            Voltar ao configurado
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {kdsList.length > 0 && (
                     <div className="k-grupo">
                       <b>Este aparelho opera</b>
-                      <select className="k-sel" aria-label="Qual KDS este aparelho opera" value={kdsSel} onChange={(e) => escolherKds(e.target.value)}>
+                      {/* Trocar de KDS também trava (mig 547): senão a cozinha escaparia da configuração escolhendo outra tela. */}
+                      <select
+                        className="k-sel"
+                        aria-label="Qual KDS este aparelho opera"
+                        aria-disabled={travado || undefined}
+                        value={kdsSel}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          livre(() => escolherKds(id));
+                        }}
+                      >
                         <option value="">Todos os KDS da loja (por setor)</option>
                         {kdsList.map((k) => (
                           <option key={k.id} value={k.id}>
@@ -2067,7 +2313,7 @@ export default function KdsPage() {
                           ['pedido', 'Por pedido'],
                           ['item', 'Por item'],
                         ] as const).map(([v, rotulo]) => (
-                          <button key={v} type="button" aria-pressed={ver === v} onClick={() => escolherVer(v)}>
+                          <button key={v} type="button" aria-pressed={ver === v} aria-disabled={travado || undefined} onClick={() => livre(() => escolherVer(v))}>
                             {rotulo}
                           </button>
                         ))}
@@ -2078,7 +2324,13 @@ export default function KdsPage() {
                     <b>Tamanho da letra</b>
                     <div className="k-seg2" role="group" aria-label="Tamanho da letra">
                       {TAMANHOS.map((t) => (
-                        <button key={t} type="button" aria-pressed={Math.abs(esc - t) < 0.001} onClick={() => setViewCfg({ escala: t })}>
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={Math.abs(esc - t) < 0.001}
+                          aria-disabled={travado || undefined}
+                          onClick={() => livre(() => setViewCfg({ escala: t }))}
+                        >
                           {Math.round(t * 100)}%
                         </button>
                       ))}
@@ -2088,10 +2340,10 @@ export default function KdsPage() {
                   <div className="k-grupo">
                     <b>Tema</b>
                     <div className="k-seg2" role="group" aria-label="Tema">
-                      <button type="button" aria-pressed={claro} onClick={() => escolherTema(true)}>
+                      <button type="button" aria-pressed={claro} aria-disabled={travado || undefined} onClick={() => livre(() => escolherTema(true))}>
                         Claro
                       </button>
-                      <button type="button" aria-pressed={!claro} onClick={() => escolherTema(false)}>
+                      <button type="button" aria-pressed={!claro} aria-disabled={travado || undefined} onClick={() => livre(() => escolherTema(false))}>
                         Escuro
                       </button>
                     </div>
@@ -2103,7 +2355,7 @@ export default function KdsPage() {
                         ['toque', 'Toque'],
                         ['teclado', 'Teclado'],
                       ] as const).map(([v, rotulo]) => (
-                        <button key={v} type="button" aria-pressed={uso === v} onClick={() => setViewCfg({ uso: v })}>
+                        <button key={v} type="button" aria-pressed={uso === v} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ uso: v }))}>
                           {rotulo}
                         </button>
                       ))}
@@ -2117,10 +2369,10 @@ export default function KdsPage() {
                   <div className="k-grupo">
                     <b>Itens iguais</b>
                     <div className="k-seg2" role="group" aria-label="Itens iguais">
-                      <button type="button" aria-pressed={!view.agregar} onClick={() => setViewCfg({ agregar: false })}>
+                      <button type="button" aria-pressed={!view.agregar} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ agregar: false }))}>
                         Separados
                       </button>
-                      <button type="button" aria-pressed={view.agregar} onClick={() => setViewCfg({ agregar: true })}>
+                      <button type="button" aria-pressed={view.agregar} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ agregar: true }))}>
                         Somados
                       </button>
                     </div>
@@ -2158,7 +2410,7 @@ export default function KdsPage() {
                       <b>{rotulo}</b>
                       <div className="k-seg2" role="group" aria-label={rotulo}>
                         {SUBFILTROS[cnl].map((s) => (
-                          <button key={s.key} type="button" aria-pressed={valor === s.key} onClick={() => setar(s.key)}>
+                          <button key={s.key} type="button" aria-pressed={valor === s.key} aria-disabled={travado || undefined} onClick={() => livre(() => setar(s.key))}>
                             {s.label}
                           </button>
                         ))}
@@ -2172,16 +2424,21 @@ export default function KdsPage() {
                     </button>
                     <p className="k-nota">Baixa um atalho que abre este KDS já com estas configurações, em tela cheia.</p>
                   </div>
-                  <div className="k-grupo">
-                    <button type="button" className="k-bt" onClick={() => setViewCfg(VIEW_PADRAO)}>
-                      Restaurar o padrão desta tela
-                    </button>
-                  </div>
+                  {/* Com a tela configurada, o "padrão" é o configurado (o "Voltar ao configurado" lá em cima). */}
+                  {!abertura && (
+                    <div className="k-grupo">
+                      <button type="button" className="k-bt" onClick={() => setViewCfg(VIEW_PADRAO)}>
+                        Restaurar o padrão desta tela
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
             <div className="k-gpe">
-              {gaveta === 'tela' && <span className="k-nota">Guardado neste aparelho.</span>}
+              {gaveta === 'tela' && (
+                <span className="k-nota">{abertura ? 'Abre como foi configurado em Produção & KDS.' : 'Guardado neste aparelho.'}</span>
+              )}
               {gaveta === 'avisos' && kdsAtual ? (
                 <>
                   <span className="k-nota" role="status" style={erroAvisos ? { color: 'var(--k-erro)' } : undefined}>
@@ -2236,6 +2493,9 @@ export default function KdsPage() {
           </div>
         </>
       )}
+
+      {/* "Liberar com a senha do gerente" (mig 547): por cima da gaveta ⚙; o Esc fecha só ele. */}
+      {pedindoSenha && <KdsLiberarTela aoFechar={fecharPedidoDeSenha} aoLiberar={liberarTela} />}
 
       {/* Atalho abriu com ?full=1 → oferece tela cheia (o navegador exige um clique). */}
       {pedirTelaCheia && (

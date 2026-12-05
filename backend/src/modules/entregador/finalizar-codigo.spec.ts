@@ -61,6 +61,9 @@ describe('app do entregador — o que o pedido mostra (resumo)', () => {
     expect(resumo({ canal: '99food', tipo: 'entrega', raw: mascarado, clienteTelefone: '+55 21987654321' }).codigoOffline).toBeNull();
     expect(resumo({ canal: '99food', tipo: 'entrega', raw: DE99_LOJA, clienteTelefone: '1234' }).codigoOffline).toBeNull();
     expect(resumo({ canal: '99food', tipo: 'entrega', raw: DE99_LOJA, clienteTelefone: null })).toMatchObject({ conferencia: 'online', codigoOffline: null });
+    // Desde 01/12/2026 a 99 pode mandar só o número VIRTUAL no phone: os 4 últimos dele não são o código — só online.
+    const virtual = { ...DE99_LOJA, receive_address: { ...DE99_LOJA.receive_address, phone: '02133334444', virtual_phone_number: '02133334444' } };
+    expect(resumo({ canal: '99food', tipo: 'entrega', raw: virtual, clienteTelefone: '+55 2133334444' }).codigoOffline).toBeNull();
     // o iFood nunca tem conferência sem sinal (o código é do app do iFood)
     expect(resumo({ canal: 'ifood', tipo: 'entrega', raw: IFOOD_LOJA, clienteTelefone: '08007050000' }).codigoOffline).toBeNull();
   });

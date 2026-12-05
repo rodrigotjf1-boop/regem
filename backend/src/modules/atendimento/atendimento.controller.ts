@@ -380,6 +380,8 @@ export class AtendimentoController {
     const clienteCancela = await this.filaEAvisos.roboClienteCancela(user.tenantId);
     // C14/E4 (mig 539): a forma de pagamento e o CPF na nota pelo atendente; da empresa; nascem ligados.
     const formaECpf = await this.filaEAvisos.roboFormaECpf(user.tenantId);
+    // Mig 557: "O atendente devolve no Pix o item tirado de pedido pago"; da empresa; nasce desligado (EP-10).
+    const roboDevolvePix = await this.filaEAvisos.roboDevolvePix(user.tenantId);
     // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais — os da loja em uso.
     // (a leitura nunca falha — sem ajuste, os padrões; o `?.` é para os testes que montam a rota sem o serviço)
     const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
@@ -391,6 +393,7 @@ export class AtendimentoController {
       clienteCancela,
       roboMudaForma: formaECpf.mudaForma,
       roboTrocaNotaCpf: formaECpf.trocaNotaCpf,
+      roboDevolvePix,
     };
     return {
       ...da99,
@@ -485,6 +488,7 @@ export class AtendimentoController {
     if (alterado?.clienteCancela !== undefined) await this.filaEAvisos.salvarRoboClienteCancela(user, alterado.clienteCancela);
     if (alterado?.roboMudaForma !== undefined || alterado?.roboTrocaNotaCpf !== undefined)
       await this.filaEAvisos.salvarRoboFormaECpf(user, { mudaForma: alterado.roboMudaForma, trocaNotaCpf: alterado.roboTrocaNotaCpf });
+    if (alterado?.roboDevolvePix !== undefined) await this.filaEAvisos.salvarRoboDevolvePix(user, alterado.roboDevolvePix);
     if (gestorWa) await this.gestorWa?.salvar(user, gestorWa);
     if (dto?.copiloto !== undefined) await this.copiloto?.salvar(user, dto.copiloto.ligado);
     if (dto?.fotos !== undefined) await this.filaEAvisos.salvarFotosDoCliente(user, dto.fotos);

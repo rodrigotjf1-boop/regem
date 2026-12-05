@@ -249,15 +249,23 @@ export const SQL_ESTACOES = `
 // impressora: a que imprimiu o cupom desta venda; senão uma de cupom da loja (padrão primeiro).
 export const SQL_DANFE_JA_NA_FILA = `
   select 1 from impressao_job where comanda_id = $1 and via = 'fiscal' limit 1`;
+// IMP-R6-10 (auditoria da Impressão, rodada 6, 01/12/2026): a impressora que imprimiu o cupom da venda e DEPOIS passou a ser só
+// etiquetadora ZPL recebia a DANFE (o histórico vencia) e o PC mandava ESC/POS à Zebra. Agora vale a configuração de AGORA do
+// destino do cupom anterior — ativa, desta loja, que imprime cupom (nem ZPL/EPL, nem dedicada a etiquetas, como `ehDeEtiqueta`) —
+// e a reserva (a de cupom da loja) também não pode ser ZPL/EPL. Sem nenhuma que sirva, nenhuma (o comando espera, como sempre).
 //  $1 = comanda (ou null); $2 = loja deste servidor (ou null).
 export const SQL_DANFE_ALVO = `
   select coalesce(
     (select j.equipamento_id from impressao_job j
        join equipamento e on e.id = j.equipamento_id and e.ativo
       where j.comanda_id = $1::uuid and j.via = 'cliente'
+        and lower(coalesce(e.linguagem_etiqueta, '')) not in ('zpl', 'epl')
+        and not (coalesce(e.faz_etiqueta, false) and not coalesce(e.faz_cupom, false) and not coalesce(e.faz_producao, false))
+        and ($2::uuid is null or e.unidade_id = $2::uuid or e.unidade_id is null)
       order by j.criado_em desc limit 1),
     (select e.id from equipamento e
       where e.tipo = 'impressora' and e.ativo and e.faz_cupom
+        and lower(coalesce(e.linguagem_etiqueta, '')) not in ('zpl', 'epl')
         and ($2::uuid is null or e.unidade_id = $2::uuid or e.unidade_id is null)
       order by e.padrao desc, (e.unidade_id is null), e.created_at
       limit 1)) as id`;
@@ -294,16 +302,24 @@ export const SQL_IMPRESSORA_DO_COMANDO = `
 // Rodada 5 (IMP-R4-08): o id era comando + impressora, e a impressora da DANFE sem comanda é a PADRÃO DE AGORA: trocada a padrão
 // entre a 1ª entrega e a repetição, saíam duas DANFEs. Agora o id é só do comando (`idDaDanfeDoComando`) — o destino fica o do
 // 1º aceite. $6 = o id antigo (comando + esta impressora): a DANFE gravada pela versão anterior também segura a repetição.
-//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = id antigo.
+// Rodada 6 (IMP-R6-04): $6 é a LISTA dos ids antigos — comando + cada impressora que já tem DANFE aqui (`idsAntigosDaDanfe`), não
+// só a de agora: a DANFE da versão anterior na Caixa 1 segura a repetição com a padrão trocada para a Caixa 2.
+//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = ids antigos (uuid[]).
 export const SQL_DANFE_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo)
   select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e
    where e.id = $1::uuid
-     and not exists (select 1 from impressao_job j where j.id = $6::uuid)
+     and not exists (select 1 from impressao_job j where j.id = any($6::uuid[]))
   on conflict (id) do nothing
   returning id`;
 // O trabalho deste id já está na fila (impresso ou não)?  $1 = id do trabalho.
 export const SQL_JOB_EXISTE = `select 1 from impressao_job where id = $1::uuid`;
+// Algum destes ids já está na fila (impresso ou não)?  $1 = ids (uuid[]).
+export const SQL_ALGUM_JOB_EXISTE = `select 1 from impressao_job where id = any($1::uuid[]) limit 1`;
+// As impressoras que têm DANFE na fila deste servidor (IMP-R6-04): a versão anterior tirava o id da DANFE do comando + a impressora
+// (`impressao_job.equipamento_id` não tem chave estrangeira — fica o id mesmo da impressora apagada depois).
+export const SQL_IMPRESSORAS_COM_DANFE = `
+  select distinct equipamento_id::text as id from impressao_job where via = 'fiscal' and equipamento_id is not null`;
 
 // O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
 // para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).
@@ -395,3 +411,30 @@ export const SQL_ESTADO = `
      estado         = excluded.estado,
      estado_detalhe = excluded.estado_detalhe,
      atualizado_em  = now()`;
+
+// IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o cupom gravado em ESC/POS para a bobina e a impressora que DEPOIS
+// passou a ser etiquetadora ZPL/EPL — a reserva o entregava assim mesmo (ESC/POS na Zebra/Argox, nada sai). Roda antes de cada
+// reserva: o trabalho que a impressora de AGORA não imprime fica com ERRO e o motivo (o que fazer) — o "Reimprimir" do painel o
+// manda a uma que serve. A MESMA matriz da API (`documento-da-impressora.ts`: cupom e produção só em ESC/POS; a etiqueta — o
+// `@ETIQUETA` — em qualquer uma) e o MESMO texto do motivo (`motivoDaImpressoraQueNaoServe`); o `impressao-r6-edge.spec.ts`
+// compara os dois em todas as combinações. Os mesmos filtros de loja e de estação da reserva (`SQL_RESERVAR`).
+//  $1 = loja deste servidor (ou null).
+export const SQL_NAO_SERVE = `
+  update impressao_job j
+     set status = 'erro', claim_por = null, claim_ate = null,
+         erro = (case when coalesce(e.nome, '') = '' then 'Esta impressora' else 'A ' || e.nome end)
+                || ' é etiquetadora (' || upper(e.linguagem_etiqueta) || ') e não imprime '
+                || (case when j.via = 'producao' then 'a via de produção' else 'o cupom' end)
+                || '. Escolha '
+                || (case when j.via = 'producao' then 'uma impressora de produção ou de cupom (ESC/POS)' else 'uma impressora de cupom (ESC/POS)' end)
+                || ' da loja.'
+    from equipamento e
+   where e.id = j.equipamento_id
+     and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
+          or (j.status = 'enviando' and j.claim_ate < now()))
+     and ($1::uuid is null or j.unidade_id = $1::uuid or j.unidade_id is null)
+     and ($1::uuid is null or e.unidade_id is null or e.unidade_id = $1::uuid)
+     and e.estacao_id is null
+     and coalesce(j.conteudo, '') not like '@ETIQUETA%'
+     and lower(coalesce(e.linguagem_etiqueta, '')) in ('zpl', 'epl')
+  returning j.id`;

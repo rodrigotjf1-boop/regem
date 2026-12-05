@@ -9,6 +9,7 @@ import {
   Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Bonjour } from 'bonjour-service';
 import { hostname } from 'os';
@@ -16,7 +17,7 @@ import { sql } from 'drizzle-orm';
 import { comandosDoServidor } from '../../common/edge-comando';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -44,8 +45,42 @@ import {
   tarefasEmExecucao,
 } from './progresso-atualizacao';
 import { CHAVE_DA_RESERVA, ReservaAtualizacao, novaReserva, reservaDe, reservaVale } from './reserva-atualizacao';
+import { RespostaDaNuvem, Transporte, chamarANuvem, transportePadrao } from './chamada-a-nuvem';
+import { ArquivoDeLog, LIMITE_DO_DIAGNOSTICO, montarDiagnostico } from './diagnostico-logs';
 
 const pExecFile = promisify(execFile);
+
+/** O prazo TOTAL da verificação manual de atualização (todas as tentativas — V106; EDGE-R1-70). */
+const PRAZO_DA_VERIFICACAO_MS = 20_000;
+/** O prazo TOTAL do envio do diagnóstico ao suporte (EDGE-R1-67). */
+const PRAZO_DO_ENVIO_DE_LOGS_MS = 30_000;
+/** Quanto do fim de cada log é lido do disco (o diagnóstico inteiro cabe em 8.000 caracteres; 32 KB cobrem até 4 bytes por letra). */
+const BYTES_LIDOS_DO_FIM = 32 * 1024;
+
+/** As chaves do `sync_state` que dizem como está a restauração (gravadas pelo sync-daemon). */
+const CHAVES_DA_RESTAURACAO = ['restaurar_solicitado', 'restaurando', 'restaurado_em', 'restore_progresso', 'restore_erro'];
+
+/** O fim de um arquivo (até `bytes`), sem ler o arquivo inteiro para a memória. */
+function lerFimDoArquivo(caminho: string, bytes: number): { texto: string; maiorQueOLido: boolean; modificadoEm: number } {
+  const fd = openSync(caminho, 'r');
+  try {
+    const st = fstatSync(fd);
+    const tamanho = Number(st.size);
+    const quanto = Math.min(tamanho, bytes);
+    const buf = Buffer.alloc(quanto);
+    let lidos = 0;
+    while (lidos < quanto) {
+      const n = readSync(fd, buf, lidos, quanto - lidos, tamanho - quanto + lidos);
+      if (n <= 0) break;
+      lidos += n;
+    }
+    // Começou no meio de uma letra de vários bytes: o pedaço inválido do começo sai.
+    const texto = buf.subarray(0, lidos).toString('utf8').replace(/^�+/, '');
+    return { texto, maiorQueOLido: tamanho > quanto, modificadoEm: st.mtimeMs };
+  } finally {
+    closeSync(fd);
+  }
+}
 
 // LGPD: redige dados pessoais (e-mail/CPF/CNPJ/telefone) de textos de telemetria.
 function redigirPII(s: string | null): string | null {
@@ -192,11 +227,13 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // logs/update-pedido.json logo antes de disparar a tarefa; o atualizar.ps1/reverter.ps1 o lê no começo (e apaga) e o põe
   // em cada progresso — a tela aceita só o progresso DESTA tentativa (a hora do pedido com 2 s de folga ainda deixava passar o
   // resultado da anterior gravado 1,5 s antes). false = não conseguiu anotar: a tela usa a regra sem o id.
-  private gravarPedidoDaTentativa(tentativa: string, pedidoEm: string, tipo: 'instalar' | 'reverter'): boolean {
+  // EDGE-R6-02 (auditoria do edge, rodada 6): o pedido de instalar leva a VERSÃO autorizada (`versao`) — o atualizar.ps1 só
+  // instala essa (o canal promovido no meio não troca a versão depois do disparo).
+  private gravarPedidoDaTentativa(tentativa: string, pedidoEm: string, tipo: 'instalar' | 'reverter', versao?: string): boolean {
     try {
       const pasta = join(process.cwd(), 'logs');
       mkdirSync(pasta, { recursive: true });
-      writeFileSync(join(pasta, 'update-pedido.json'), JSON.stringify({ tentativa, em: pedidoEm, tipo }));
+      writeFileSync(join(pasta, 'update-pedido.json'), JSON.stringify({ tentativa, em: pedidoEm, tipo, ...(versao ? { versao } : {}) }));
       return true;
     } catch (e: any) {
       this.logger.warn(`não anotei o pedido da ${tipo === 'instalar' ? 'instalação' : 'reversão'}: ${e?.message ?? e}`);
@@ -440,8 +477,15 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     return { ok: true };
   }
 
+  /** Quem leva as chamadas do painel à nuvem e os prazos (o spec troca pelo transporte falso e prazos curtos). */
+  private transporteDaNuvem: Transporte = transportePadrao;
+  private prazoDaVerificacaoMs = PRAZO_DA_VERIFICACAO_MS;
+  private prazoDoEnvioDeLogsMs = PRAZO_DO_ENVIO_DE_LOGS_MS;
+
   // Verifica AO VIVO na nuvem agora (botão "Verificar atualização"). Manda o token do
   // servidor: a nuvem decide se ESTA loja já está na fatia do release (distribuição escalonada).
+  // EDGE-R1-70: com a política de rede do servidor da loja (`chamada-a-nuvem.ts` = `rede-regras.mjs` do daemon) — antes, UM
+  // fetch sem prazo: a primeira falha passageira de resolução do nome virava "falha, sem atualização".
   async verificarAtualizacao() {
     this.garanteEdge();
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
@@ -450,14 +494,27 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     const atual = process.env.APP_VERSION ?? '1';
     const token = process.env.SYNC_TOKEN ?? '';
     let info: any;
+    let res: RespostaDaNuvem;
     try {
-      const res = await fetch(`${cloud}/edge/update-check?versao=${encodeURIComponent(atual)}`, {
+      ({ resposta: res } = await chamarANuvem(`${cloud}/edge/update-check?versao=${encodeURIComponent(atual)}`, {
         headers: token ? { 'x-sync-token': token } : {},
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      info = await res.json();
+        prazoTotalMs: this.prazoDaVerificacaoMs,
+        transporte: this.transporteDaNuvem,
+      }));
     } catch (e: any) {
-      return { ok: false, atual, disponivel: false, erro: `Sem resposta da nuvem: ${e.message}` };
+      this.logger.warn(`verificar atualização: sem resposta da nuvem — ${e?.message ?? e}`);
+      return { ok: false, atual, disponivel: false, erro: `Sem resposta da nuvem: ${e?.message ?? e}` };
+    }
+    // A nuvem RESPONDEU, com erro: não é "sem resposta" (e nada muda no estado da atualização).
+    if (!res.ok) {
+      this.logger.warn(`verificar atualização: a nuvem respondeu HTTP ${res.status}`);
+      return { ok: false, atual, disponivel: false, erro: `A nuvem respondeu HTTP ${res.status}. Tente de novo em instantes.` };
+    }
+    try {
+      info = (await res.json()) ?? {};
+    } catch (e: any) {
+      this.logger.warn(`verificar atualização: resposta da nuvem ilegível — ${e?.message ?? e}`);
+      return { ok: false, atual, disponivel: false, erro: 'A resposta da nuvem veio ilegível. Tente de novo em instantes.' };
     }
     if (info.atualizar) {
       await this.setState('update_disponivel', info.ultima ?? '');
@@ -480,24 +537,55 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // ===== Restauração (voltar ao modo local após operar na nuvem) =====
   // Grava a flag; o sync-daemon executa os 2 tempos (empurra pendente → puxa a
   // nuvem) no próximo ciclo. Aditivo (upsert por id) — não apaga dado local.
+  // EDGE-R1-61 (auditoria do Edge, rodada 1 do prompt único): o estado da restauração era lido chave a chave pelo `getState`,
+  // que devolve null na falha — com o banco recusando as leituras, a tela recebia "nem pedida nem rodando, progresso 0, sem
+  // erro" e liberava "Restaurar agora" sem saber se havia uma restauração em curso. Agora as chaves vêm JUNTAS (uma consulta
+  // = o mesmo instante do banco) e a falha da leitura SOBE: a rota responde 503 e a tela mostra "não li" (V37, V153).
+  private async lerEstados(chaves: string[]): Promise<Map<string, string>> {
+    const r: any = await this.db.execute(
+      sql`select chave, valor from sync_state where chave in (${sql.join(chaves.map((c) => sql`${c}`), sql`, `)})`,
+    );
+    return new Map(((r.rows ?? r) as any[]).map((l) => [String(l.chave), l.valor == null ? '' : String(l.valor)]));
+  }
+
+  private async estadoDaRestauracao(): Promise<Map<string, string>> {
+    try {
+      return await this.lerEstados(CHAVES_DA_RESTAURACAO);
+    } catch (e: any) {
+      this.logger.error(`restauração: não li o estado no banco do servidor (${e?.message ?? e}) — sem a leitura, ela NÃO é dada como parada`);
+      // A tabela é do sincronizador (o sync-daemon a cria ao subir): sem ela, também não há como pedir a restauração.
+      const semTabela = (e?.code ?? e?.cause?.code) === '42P01';
+      throw new ServiceUnavailableException(
+        semTabela
+          ? 'O sincronizador do servidor da loja ainda não preparou o banco: confira se o serviço do sync está rodando e tente de novo.'
+          : 'Não consegui ler o estado da restauração no banco do servidor da loja. Tente de novo em instantes.',
+      );
+    }
+  }
+
   async solicitarRestauracao() {
     this.garanteEdge();
-    if ((await this.getState('restaurando')) === '1')
-      return { ok: true, jaEmAndamento: true };
+    // Sem saber se uma restauração está rodando, nada é pedido (EDGE-R1-61).
+    if ((await this.estadoDaRestauracao()).get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
     await this.setState('restaurar_solicitado', '1');
     return { ok: true };
   }
 
   async statusRestauracao() {
     this.garanteEdge();
+    const e = await this.estadoDaRestauracao();
+    const solicitado = e.get('restaurar_solicitado') === '1';
+    const restaurando = e.get('restaurando') === '1';
     return {
-      solicitado: (await this.getState('restaurar_solicitado')) === '1',
-      restaurando: (await this.getState('restaurando')) === '1',
-      restauradoEm: (await this.getState('restaurado_em')) || null,
+      solicitado,
+      restaurando,
+      // A decisão é uma só, aqui (V80): só com a leitura feita e nada pedido nem rodando a tela libera "Restaurar agora".
+      livre: !solicitado && !restaurando,
+      restauradoEm: e.get('restaurado_em') || null,
       // Progresso (linhas aplicadas até agora) + último erro — p/ a UI mostrar barra e
       // feedback em vez de ficar caixa-preta (o daemon grava restore_progresso/restore_erro).
-      progresso: Number((await this.getState('restore_progresso')) || 0),
-      erro: (await this.getState('restore_erro')) || null,
+      progresso: Number(e.get('restore_progresso') || 0),
+      erro: e.get('restore_erro') || null,
     };
   }
 
@@ -604,7 +692,10 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       }
       // A hora DESTE pedido (o relógio do servidor, o mesmo que o atualizar.ps1 grava no progresso) e o id da tentativa: a tela
       // só aceita o progresso dela — antes, o `ok` da instalação ANTERIOR encerrava o acompanhamento da nova (EDGE-R2-10).
-      anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'instalar');
+      // EDGE-R6-02 (rodada 6): e a VERSÃO autorizada — sem o pedido gravado, o script instalaria a que o canal oferecer na hora;
+      // então, sem ele, nada é disparado (a mesma regra do agendamento no sync-daemon).
+      anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'instalar', disp);
+      if (!anotou) throw new Error(`não consegui anotar o pedido com a versão ${disp} (logs/update-pedido.json) — nada foi disparado`);
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
     } catch (e: any) {
       await this.liberarVez(tentativa);
@@ -732,38 +823,63 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // Envia o log RECENTE do servidor local (arquivos ./logs/*.log, cauda) pra
   // distribuição, sob demanda do gestor. A PII é redigida na nuvem (registrarTelemetria).
-  async enviarLogs(): Promise<{ ok: boolean; tamanho: number }> {
+  // EDGE-R1-67: o texto cabe no que a nuvem guarda (8.000 caracteres), dividido entre os arquivos, cada um com o seu FIM (o mais
+  // recente); a resposta diz o tamanho QUE SAIU, os arquivos que entraram, os cortados e os que ficaram de fora
+  // (`diagnostico-logs.ts`). Antes: 10.000 do fim de cada um, juntados e cortados no COMEÇO — o fim de tudo ficava de fora e a
+  // tela dizia o tamanho de antes do corte.
+  async enviarLogs(): Promise<{
+    ok: boolean;
+    tamanho: number;
+    arquivos: string[];
+    cortados: string[];
+    omitidos: string[];
+    erro?: string;
+  }> {
     this.garanteEdge();
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
     if (!cloud || !token)
       throw new BadRequestException('Nuvem não configurada no servidor local (CLOUD_API/SYNC_TOKEN).');
     const dir = join(process.cwd(), 'logs');
-    const arquivos = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.log')) : [];
-    let dump = '';
-    // Prioriza os .err.log (erros). Cauda de ~10KB por arquivo.
-    for (const f of [...arquivos].sort((a) => (a.includes('.err.') ? -1 : 1)).slice(0, 6)) {
+    const nomes = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.log')) : [];
+    const lidos: ArquivoDeLog[] = [];
+    const ilegiveis: string[] = [];
+    for (const nome of nomes) {
       try {
-        const c = readFileSync(join(dir, f), 'utf8');
-        dump += `\n===== ${f} (fim) =====\n${c.slice(-10000)}`;
+        const f = lerFimDoArquivo(join(dir, nome), BYTES_LIDOS_DO_FIM);
+        lidos.push({ nome, fim: f.texto, maiorQueOLido: f.maiorQueOLido, modificadoEm: f.modificadoEm });
       } catch {
-        /* ignora arquivo ilegível */
+        ilegiveis.push(nome);
       }
     }
-    if (!dump.trim()) throw new BadRequestException('Nenhum log encontrado em ./logs.');
-    const res = await fetch(`${cloud}/edge/telemetria`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-sync-token': token },
-      body: JSON.stringify({
-        origem: 'logdump',
-        nivel: 'warn',
-        tipo: 'log_recente',
-        mensagem: 'Log recente enviado sob demanda pelo gestor',
-        stack: dump.slice(0, 8000),
-        versao: process.env.APP_VERSION ?? null,
-      }),
-    }).catch(() => null);
-    return { ok: !!res && res.ok, tamanho: dump.length };
+    const d = montarDiagnostico(lidos, ilegiveis, LIMITE_DO_DIAGNOSTICO);
+    if (!d.incluidos.length) throw new BadRequestException('Nenhum log encontrado em ./logs.');
+    const base = { tamanho: d.texto.length, arquivos: d.incluidos, cortados: d.cortados, omitidos: d.omitidos };
+    try {
+      const { resposta } = await chamarANuvem(`${cloud}/edge/telemetria`, {
+        metodo: 'POST',
+        headers: { 'content-type': 'application/json', 'x-sync-token': token },
+        corpo: JSON.stringify({
+          origem: 'logdump',
+          nivel: 'warn',
+          tipo: 'log_recente',
+          mensagem: 'Log recente enviado sob demanda pelo gestor',
+          stack: d.texto,
+          versao: process.env.APP_VERSION ?? null,
+          contexto: { arquivos: d.incluidos, cortados: d.cortados, omitidos: d.omitidos, tamanho: d.texto.length },
+        }),
+        prazoTotalMs: this.prazoDoEnvioDeLogsMs,
+        transporte: this.transporteDaNuvem,
+      });
+      if (!resposta.ok) {
+        this.logger.warn(`enviar logs: a nuvem recusou (HTTP ${resposta.status})`);
+        return { ok: false, ...base, erro: `a nuvem respondeu HTTP ${resposta.status}` };
+      }
+      return { ok: true, ...base };
+    } catch (e: any) {
+      this.logger.warn(`enviar logs: sem resposta da nuvem — ${e?.message ?? e}`);
+      return { ok: false, ...base, erro: `sem resposta da nuvem: ${e?.message ?? e}` };
+    }
   }
 
   // ===== Comandos remotos (Fase 4) — o edge busca e confirma =====

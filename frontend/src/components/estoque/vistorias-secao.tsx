@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Image as Foto, Plus } from 'lucide-react';
 import { api, podePerm } from '@/lib/api';
+import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { ImageUpload } from '@/components/ui/image-upload';
@@ -126,8 +127,21 @@ function VistoriaForm({ aoFechar, aoSalvar }: { aoFechar: () => void; aoSalvar: 
   const [observacao, setObservacao] = useState('');
   const [fotoRef, setFotoRef] = useState('');
   const [data, setData] = useState(hojeIso);
+  // A data só vai ao servidor se a pessoa a ESCOLHEU (EST-R1-34, auditoria do Estoque, prompt único — a régua da gaveta do
+  // desperdício, EST-R4-10): às 23h30 de 31/12 em Manaus a gaveta mostrava e MANDAVA 01/01 (o dia de São Paulo). O campo mostra o
+  // dia da loja que o servidor devolve; sem escolha, ele grava o dia da loja na hora de gravar.
+  const dataEscolhida = useRef(false);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  useEffect(() => {
+    api
+      .get('/vistorias/hoje')
+      .then((r: unknown) => {
+        const dia = diaDoServidor(r);
+        if (dia && !dataEscolhida.current) setData(dia);
+      })
+      .catch(() => {});
+  }, []);
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
@@ -135,7 +149,12 @@ function VistoriaForm({ aoFechar, aoSalvar }: { aoFechar: () => void; aoSalvar: 
     setErro('');
     setSalvando(true);
     try {
-      await api.post('/vistorias', { tipo, observacao: observacao.trim() || undefined, fotoRef: fotoRef || undefined, data: data || undefined });
+      await api.post('/vistorias', {
+        tipo,
+        observacao: observacao.trim() || undefined,
+        fotoRef: fotoRef || undefined,
+        data: dataParaEnviar(data, dataEscolhida.current),
+      });
       toast.success('Vistoria registrada.');
       aoSalvar();
     } catch (err) {
@@ -177,7 +196,7 @@ function VistoriaForm({ aoFechar, aoSalvar }: { aoFechar: () => void; aoSalvar: 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="vist-data">Data</Label>
-            <Input id="vist-data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+            <Input id="vist-data" type="date" value={data} onChange={(e) => { dataEscolhida.current = true; setData(e.target.value); }} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="vist-foto">Foto (opcional)</Label>

@@ -20,10 +20,13 @@ import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
 const CANAIS_SEM_ALTERACAO = ['ifood', '99food', 'keeta', 'rappi'];
+// O nome do banco do Pix no diálogo "Tirar e devolver" (EP-9) — os mesmos três gateways do estorno (`GATEWAYS_DO_PIX`).
+const NOME_DO_GATEWAY: Record<string, string> = { mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' };
 // O id de cada "Salvar alteração": a mesma alteração mandada duas vezes (clique duplo, rede que caiu) entra uma vez.
 const novoIdAlteracao = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -70,7 +73,7 @@ export function PedidoDetalhe({
   // C12: a pausa do cancelamento pedido pelo cliente (`mockups/regem-cancelamento-pelo-cliente.html`): a equipe cancela ou
   // segue com o pedido — o "Liberar" vira "Seguir com o pedido" e o motivo é a mensagem que o cliente recebe.
   const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
-  const [modo, setModo] = useState<'view' | 'cancelar' | 'alterar' | 'perda' | 'liberar'>(
+  const [modo, setModo] = useState<'view' | 'cancelar' | 'alterar' | 'perda' | 'liberar' | 'devolver'>(
     modoInicial === 'alterar' && editavel ? 'alterar' : modoInicial === 'liberar' && travado ? 'liberar' : 'view',
   );
   const [busy, setBusy] = useState(false);
@@ -109,6 +112,10 @@ export function PedidoDetalhe({
   const [troco, setTroco] = useState(p.trocoPara != null && Number(p.trocoPara) > 0 ? String(Number(p.trocoPara)) : '');
   const [trocoEditado, setTrocoEditado] = useState(false);
   const [idAlteracao, setIdAlteracao] = useState(novoIdAlteracao);
+  // EP-9 (mig 557 — `mockups/regem-estorno-parcial-pix.html`, "A equipe também tira e devolve"): a prévia do servidor (o
+  // valor que volta no Pix pelos itens marcados) e, quando a devolução automática não vale, o porquê (salvar sem devolver).
+  const [devolucao, setDevolucao] = useState<{ valor: number; desconto: number; provedor: string | null; totalDepois: number } | null>(null);
+  const [semDevolucao, setSemDevolucao] = useState<{ motivo: string; mensagem: string } | null>(null);
 
   // 99food/iFood NÃO podem ser alterados: o marketplace controla o pedido e alterar
   // localmente dessincroniza. Os demais (Regem / Anota Aí / Cardápio Web) podem. (= editavel)
@@ -179,7 +186,7 @@ export function PedidoDetalhe({
   // Bloco 3: o entregador ligou dizendo que não consegue falar com o cliente — o cliente recebe pelo WhatsApp que o
   // entregador está com o pedido, com o link de onde ele está (o contato do entregador só se ele autorizou no app).
   // Só no pedido de entrega a caminho, do canal do Regem: iFood, 99 e os integrados falam pelo app deles.
-  const canalDoRegem = !['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'delivery_direto', 'rappi', 'totem', 'gogem'].includes(
+  const canalDoRegem = !['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'rappi', 'totem', 'gogem'].includes(
     String(p.canal ?? '').toLowerCase(),
   );
   const podeSemContato = p.tipo === 'entrega' && p.status === 'despachado' && canalDoRegem && !!p.clienteTelefone;
@@ -251,6 +258,7 @@ export function PedidoDetalhe({
   }
 
   function toggleRemover(id: string) {
+    setSemDevolucao(null);
     setRemover((s) => {
       const n = new Set(s);
       n.has(id) ? n.delete(id) : n.add(id);
@@ -262,11 +270,38 @@ export function PedidoDetalhe({
     setAdicionar((a) => [...a, { produtoId: s.produtoId, label: s.label, observacao: s.observacao, variacaoId: s.variacaoId, complementos: s.complementos }]);
   }
 
-  async function salvarAlteracao() {
+  // EP-9: só tirar itens de pedido pago no Pix do cardápio → o servidor diz se a devolução automática vale e quanto volta.
+  const soTiraDoPagoNoPix = () =>
+    remover.size > 0 && adicionar.length === 0 && !endEditado && !trocoEditado && !!p.pago && String(p.canal ?? '').toLowerCase() === 'cardapio';
+
+  async function salvarAlteracao(o: { semDevolver?: boolean } = {}) {
     if (remover.size === 0 && adicionar.length === 0 && !endEditado && !trocoEditado)
       return toast.error('Nenhuma mudança para salvar.');
     const trocoNum = troco.trim() ? Number(troco.replace(',', '.')) : null;
     if (trocoEditado && trocoNum != null && !(trocoNum >= 0)) return toast.error('Informe o troco em reais (ex.: 50), ou deixe vazio para "sem troco".');
+    if (!o.semDevolver && soTiraDoPagoNoPix()) {
+      setBusy(true);
+      try {
+        const r = await api.previaDevolucaoPixDelivery(p.id, [...remover]);
+        if (r.aplica && r.ok) {
+          setSemDevolucao(null);
+          setDevolucao({ valor: r.valor, desconto: r.desconto, provedor: r.provedor, totalDepois: r.totalDepois });
+          setSenha('');
+          setModo('devolver');
+          return;
+        }
+        if (r.aplica && !r.ok) {
+          setSemDevolucao({ motivo: r.motivo, mensagem: r.mensagem });
+          return;
+        }
+      } catch (e) {
+        // Sem a prévia, não se salva calado: a equipe não saberia que o Pix ficou sem devolver.
+        toast.error(e instanceof Error ? `Não deu para conferir a devolução no Pix: ${e.message}` : 'Não deu para conferir a devolução no Pix. Tente de novo.');
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     setBusy(true);
     try {
       const r: any = await api.alterarDelivery(p.id, {
@@ -293,6 +328,32 @@ export function PedidoDetalhe({
       onClose();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao alterar');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // EP-9: "Tirar e devolver R$ X" — a senha do gerente e o valor que o diálogo mostrou; a gravação confere centavo a centavo.
+  async function tirarEDevolver() {
+    if (!devolucao) return;
+    if (!senha.trim()) return toast.error('Informe a senha do gerente.');
+    setBusy(true);
+    try {
+      const r: any = await api.alterarDelivery(p.id, { idAlteracao, remover: [...remover], devolverNoPix: devolucao.valor, senha });
+      toast.success(
+        r?.pedida
+          ? `Mudança enviada ao servidor da loja: quando ela aplicar, a devolução de ${brl(devolucao.valor)} sai pelo Regem.`
+          : `Item tirado. A devolução de ${brl(devolucao.valor)} no Pix está a caminho: a situação aparece no pedido.`,
+      );
+      setIdAlteracao(novoIdAlteracao());
+      setSenha('');
+      setDevolucao(null);
+      onChanged();
+      onClose();
+    } catch (e) {
+      // 409 VALOR_DA_DEVOLUCAO (o valor mudou) ou DEVOLUCAO_PIX (não vale mais): nada foi alterado — volta para conferir.
+      toast.error(e instanceof Error ? e.message : 'Não foi possível tirar o item.');
+      setModo('alterar');
     } finally {
       setBusy(false);
     }
@@ -407,7 +468,7 @@ export function PedidoDetalhe({
               </p>
               <p className="font-medium">
                 {p.clienteNome ?? 'Cliente'}
-                {p.clienteTelefone ? <span className="font-normal text-muted-foreground"> · 📞 {p.clienteTelefone}</span> : null}
+                {textoDoTelefone(p) ? <span className="font-normal text-muted-foreground"> · 📞 {textoDoTelefone(p)}</span> : null}
               </p>
               {enderecoFmt && <p className="text-muted-foreground">📍 {enderecoFmt}{p.enderecoReferencia ? ` (${p.enderecoReferencia})` : ''}</p>}
               {/* A observação GERAL do pedido (mig 346): o recado do cliente ("interfone ruim, ligar ao chegar"). */}
@@ -697,7 +758,47 @@ export function PedidoDetalhe({
 
             <div className="mt-4 flex gap-2">
               <Button type="button" variant="ghost" className="flex-1" onClick={() => setModo('view')}>Voltar</Button>
-              <Button type="button" className="flex-1" onClick={salvarAlteracao} disabled={busy}>{busy ? '…' : 'Salvar alteração'}</Button>
+              <Button type="button" className="flex-1" onClick={() => salvarAlteracao()} disabled={busy}>{busy ? '…' : 'Salvar alteração'}</Button>
+            </div>
+            {/* EP-9: pago no Pix, mas a devolução automática não vale para esta mudança — o porquê e o caminho de sempre. */}
+            {semDevolucao && (
+              <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-devolucao-sem={semDevolucao.motivo}>
+                <p className="font-bold text-warn">Este pedido está pago no Pix</p>
+                <p className="text-foreground">{semDevolucao.mensagem}</p>
+                {semDevolucao.motivo !== 'devolucao_ultimo_item' && semDevolucao.motivo !== 'nota' && (
+                  <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => salvarAlteracao({ semDevolver: true })} disabled={busy}>
+                    Salvar sem devolver
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===== TIRAR E DEVOLVER (EP-9) ===== */}
+        {modo === 'devolver' && devolucao && (
+          <div className="mt-3" role="group" aria-labelledby="pedido-devolver-titulo" data-devolver-pix>
+            <p id="pedido-devolver-titulo" className="font-display text-base font-bold">
+              Tirar {(itens ?? []).filter((it) => remover.has(it.id)).map((it) => `${Number(it.quantidade)} ${it.descricao}`).join(', ') || 'os itens marcados'} do pedido {p.displayId ?? ''}?
+            </p>
+            <p className="mt-2 text-sm">
+              Este pedido está <strong>pago no Pix</strong>. Ao confirmar, o item sai do pedido e <strong className="font-mono">{brl(devolucao.valor)}</strong> voltam para
+              a conta que pagou{devolucao.provedor ? ` (${NOME_DO_GATEWAY[devolucao.provedor] ?? devolucao.provedor})` : ''}. O total fica{' '}
+              <span className="font-mono">{brl(devolucao.totalDepois)}</span>.
+              {devolucao.desconto > 0 ? <> É o valor dos itens menos <span className="font-mono">{brl(devolucao.desconto)}</span> do cupom.</> : null}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              É o mesmo serviço do atendente: o mesmo valor, a mesma conferência no banco e o mesmo caso se a devolução não sair.
+            </p>
+            <div className="mt-3 space-y-1">
+              <Label htmlFor="pedido-devolver-senha" className="text-xs">Senha do gerente</Label>
+              <Input {...campoSenha} id="pedido-devolver-senha" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="senha de quem libera" />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button type="button" variant="ghost" className="flex-1" onClick={() => setModo('alterar')} disabled={busy}>Voltar</Button>
+              <Button type="button" className="flex-1" onClick={tirarEDevolver} disabled={busy}>
+                {busy ? '…' : `Tirar e devolver ${brl(devolucao.valor)}`}
+              </Button>
             </div>
           </div>
         )}

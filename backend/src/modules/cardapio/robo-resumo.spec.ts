@@ -26,8 +26,78 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
   });
 
+  // A 5ª rodada da avaliação (03/12/2026 — F3): o cliente idoso mandou "Pode registrar meu filho" três vezes e o atendente repetiu
+  // "Confere aí". O jeito de chamar quem atende é cortesia; confirmações seguidas valem juntas.
+  it('F3: o jeito de chamar ("meu filho", "querida") e as confirmações seguidas ("pode registrar, tá tudo certo") confirmam', () => {
+    for (const t of [
+      'Pode registrar meu filho',
+      'Pode registrar meu filho, tá tudo certo',
+      'pode registrar querida',
+      'sim senhor, pode mandar',
+      'ok, tudo certo, pode registrar',
+      'já falei, pode registrar!',
+      '1) Pode registrar',
+      '1 - Sim, quero os dois',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // A confirmação com algo que muda o pedido não confirma — vem outro resumo.
+    for (const t of ['pode registrar meu filho, mas sem cebola', 'pode registrar sem a coca', 'meu filho', 'sim, mas é pra entregar', '1 sem cebola', '2) Pôr observação'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 13ª rodada da avaliação (03/12/2026 — F3 de novo): "Ah meu filho, tá certinho sim. Pode registrar." não registrou — o "ah" ficava
+  // fora da cortesia e "tá certinho" fora das confirmações; o atendente repetiu "Confere aí". O limite de palavras conta sem a cortesia.
+  it('F3 (13ª rodada): a interjeição do começo, "tá certinho", "tá bom" e a cortesia comprida confirmam', () => {
+    for (const t of [
+      'Ah meu filho, tá certinho sim. Pode registrar.',
+      'ah, tá bom, pode registrar',
+      'Opa, tá certinho!',
+      'oi, pode registrar sim',
+      'aham',
+      'uhum, pode mandar',
+      'tá tudo certinho meu filho, pode registrar por favor viu',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // O que muda o pedido continua não confirmando, com ou sem a interjeição; e a mensagem comprida demais também não.
+    for (const t of [
+      'ah, tá certinho, mas tira a cebola',
+      'tá bom, mas é pra entregar',
+      'ah não',
+      'ah',
+      'opa, quero mudar',
+      'ah meu filho tá certinho sim pode registrar por favor viu obrigado meu querido amigo',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
   it('obrigado, emoji, figurinha (texto vazio), "não", a resposta que muda o pedido e o texto longo não confirmam', () => {
     for (const t of ['obrigado', 'valeu', '👍', '😊🙏', '', '   ', null, undefined, 'não', 'nao, quero mudar', 'sim, mas tira a cebola', 'pode tirar a cebola', '2', '3', 'Quero mudar algo', 'pode ser', 'manda o cardápio', 'sim sim sim sim sim sim sim sim sim'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  it('a opção 1 copiada inteira do menu numerado confirma; as outras opções copiadas, não (B2 da avaliação, 02/12)', () => {
+    for (const t of ['1) Pode registrar', '1 - Pode registrar', '1. pode registrar 👍', '1) Sim, quero os dois', '1 sim'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['2) Pôr observação', '3) Quero mudar algo', '2) Não, foi repetido', '1 sem cebola', '1 x-bacon', '2 pode registrar', '1) Pode registrar, mas tira a cebola'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 16ª rodada da avaliação (04/12/2026 — F3): "Pode registrar, meu filho. Opção 1" três vezes e o pedido não saiu — o "opção" ficava
+  // fora das confirmações. A opção 1 dita com a palavra confirma; outra opção, ou a 1 com mudança, não.
+  it('F3 (16ª rodada): "Opção 1", "a primeira" e "número 1" confirmam; a opção 2 e a 1 com mudança não', () => {
+    for (const t of ['Pode registrar, meu filho. Opção 1', 'opção 1', 'Opção um', 'a primeira opção', 'número 1', 'sim, a 1'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // "pode ser" SOZINHO continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
+    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser', 'Pode ser, meu filho'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 25ª rodada da avaliação (05/12/2026 — F3, ERR-1456): "Pode registrar meu filho, pode ser o número 1" duas vezes e o pedido não
+  // saiu — o "pode ser" sobrava fora da lista. Junto de um sim ele não atrapalha; sozinho, ou junto de uma mudança, nada confirma.
+  it('F3 (25ª rodada): o "pode ser" no meio de um sim confirma; sozinho, com a opção 2 ou com mudança, não', () => {
+    for (const t of ['Pode registrar meu filho, pode ser o número 1', 'pode ser o número 1', 'pode ser a primeira', 'Pode ser, sim', 'pode ser o número um'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['pode ser o número 2', 'pode ser sem cebola', 'pode ser a segunda', 'pode ser pode ser', 'pode registrar, pode ser sem a coca'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
@@ -111,11 +181,61 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(resumoDoPedido({ ...PED, taxaEntrega: '0' }).texto).toContain('Entrega: *grátis* 🎉');
   });
 
+  // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido do atendente aceito na hora é avisado por este resumo — o código
+  // de entrega vem aqui (o Delivery não manda o "em produção" nem o código à parte). Não aceito, o código vai no aviso do aceite.
+  it('aceito na hora, entrega: o código de entrega no fim do resumo (e o aviso que ele levou); não aceito ou retirada, sem código', () => {
+    const r = resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: '4821' });
+    expect(r.texto.split('\n').slice(-2)).toEqual([
+      '👨‍🍳 *Seu pedido foi aceito e já está em produção!*',
+      '🔑 Código de entrega: *4821*. Informe ao entregador quando ele chegar.',
+    ]);
+    expect(r.aviso).toBe('confirmado');
+    const novo = resumoDoPedido({ ...PED, status: 'novo', codigoEntrega: '4821' });
+    expect(novo.texto).not.toContain('4821');
+    expect(novo.aviso).toBeNull();
+    expect(resumoDoPedido({ ...PED, tipo: 'retirada', status: 'confirmado', codigoEntrega: '4821' }).texto).not.toContain('Código de entrega');
+    // A loja que desligou o código (mig 348): o pedido nasce sem ele.
+    expect(resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: null }).texto).not.toContain('Código de entrega');
+    // O agendado aceito: o aviso é o "agendado", com o código.
+    const agora = new Date('2026-12-03T08:57:00Z');
+    const ag = resumoDoPedido(
+      { ...PED, status: 'confirmado', codigoEntrega: '4821', retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') },
+      { tempoMin: 40, agora },
+    );
+    expect(ag.aviso).toBe('agendado');
+    expect(ag.texto).toContain('🔑 Código de entrega: *4821*.');
+  });
+
   it('F5: a observação GERAL do pedido sai num bloco próprio (a gravada; senão a do carrinho)', () => {
     const r = resumoDoPedido(PED, { observacao: 'interfone ruim, ligar ao chegar' });
     expect(r.texto).toContain('📝 *Observação do pedido*\ninterfone ruim, ligar ao chegar');
     expect(resumoDoPedido({ ...PED, observacao: 'não buzinar' }, { observacao: 'outra' }).texto).toContain('📝 *Observação do pedido*\nnão buzinar');
     expect(resumoDoPedido(PED).texto).not.toContain('Observação do pedido');
+  });
+
+  // ERR-1248 (a 8ª rodada da avaliação, 03/12/2026 — B11): o agendado aceito dizia "já está em produção", sem o horário.
+  it('o pedido AGENDADO: o horário, "a cozinha começa" e nunca "em produção" antes da hora; o Pix por cair; já começou = o de sempre', () => {
+    const agora = new Date('2026-12-03T08:57:00Z'); // quinta 05:57 em São Paulo
+    const AG = { ...PED, tipo: 'retirada', taxaEntrega: '0', trocoPara: null, retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') }; // sexta 10:45
+    const aceito = resumoDoPedido({ ...AG, status: 'confirmado' }, { tempoMin: 20, agora });
+    expect(aceito.texto).toContain('🕒 *Agendado para amanhã (sexta), 10:45*');
+    expect(aceito.texto).toContain('📅 *Seu pedido está agendado para amanhã (sexta), 10:45!* A loja já aceitou, e a cozinha começa a preparar amanhã às 10:25.');
+    expect(aceito.texto).not.toContain('em produção!');
+    expect(aceito.texto).not.toContain('Fica pronto em');
+    expect(aceito.situacao).toBe('aceito e AGENDADO para amanhã (sexta), 10:45 — ainda não está em produção: a cozinha começa amanhã às 10:25');
+    expect(aceito.aceito).toBe(true);
+    // Não aceito ainda; com o Pix por cair.
+    expect(resumoDoPedido({ ...AG, status: 'novo' }, { tempoMin: 20, agora }).texto).toContain(
+      '📩 *Recebemos seu pedido agendado para amanhã (sexta), 10:45!* Assim que a loja aceitar, ele fica garantido no horário.',
+    );
+    expect(resumoDoPedido({ ...AG, status: 'novo', statusPagamento: 'aguardando' }, { tempoMin: 20, agora }).texto).toContain(
+      'Assim que o Pix cair, ele fica garantido no horário.',
+    );
+    // A cozinha já começou (10:25 passou): o texto de sempre.
+    const depois = resumoDoPedido({ ...AG, status: 'confirmado' }, { tempoMin: 20, agora: new Date('2026-12-04T13:30:00Z') });
+    expect(depois.texto).toContain('👨‍🍳 *Seu pedido foi aceito e já está em produção!*');
+    // A encomenda e o pedido sem agendamento não mudam.
+    expect(resumoDoPedido({ ...PED, status: 'confirmado', retiradaTipo: 'encomenda', agendamento: AG.agendamento }, { agora }).texto).toContain('já está em produção!');
   });
 });
 

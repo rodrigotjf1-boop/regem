@@ -11,7 +11,15 @@ import { DeliveryService } from '../../delivery/delivery.service';
 import { Food99Service } from './food99.service';
 import { Food99CatalogoEnvioService } from './food99-catalogo-envio.service';
 import { Food99LojaController } from './food99-loja.controller';
-import { desfechoDoErrno, grupoParaAtualizar, gruposComOItem, itemParaAtualizar, recuoMinutos99 } from './food99-catalogo.regras';
+import { pegarPosseDaExportacao } from './food99-posse';
+import {
+  desfechoDoErrno,
+  grupoParaAtualizar,
+  gruposComOItem,
+  itemParaAtualizar,
+  motivoDaFotoQueA99NaoAceita,
+  recuoMinutos99,
+} from './food99-catalogo.regras';
 import { envioDa99ParaTela, enviosDa99 } from './food99-envios';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,6 +89,13 @@ describe('regras do envio à 99 (sem banco)', () => {
     const semDesc = itemParaAtualizar({ app_item_id: 7, item_name: 'A', price: 100, status: 1 }, { preco: 200 });
     expect(semDesc).toEqual({ app_item_id: '7', item_name: 'A', price: 200, status: 1, is_sold_separately: true });
   });
+  it('a foto que a 99 aceita (doc 1963/1967: JPEG, JPG ou PNG): o resto não vai, com o motivo; sem extensão passa', () => {
+    const base = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/';
+    for (const ok of ['a.jpg', 'a.JPEG', 'a.png', 'a.png?v=2', 'sem-extensao']) expect(motivoDaFotoQueA99NaoAceita(base + ok)).toBeNull();
+    expect(motivoDaFotoQueA99NaoAceita(base + 'a.webp')).toMatch(/só aceita foto JPG ou PNG, e esta é WEBP/);
+    expect(motivoDaFotoQueA99NaoAceita(base + 'a.GIF?x=1')).toMatch(/esta é GIF/);
+  });
+
   it('o errno da 99: 0 aplica; sem resposta, sem token, erro de sistema e autorização expirada tentam de novo; o resto é recusa', () => {
     expect(desfechoDoErrno(0, 'ok')).toMatchObject({ resultado: 'aplicado', repetir: false });
     for (const e of [-1, -2, -3, 10000, 10001, 10102]) expect(desfechoDoErrno(e, null).repetir).toBe(true);
@@ -451,6 +466,11 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
     expect((await fila(l.t)).find((x: any) => x.tipo === 'cadastro_item').resposta.motivo).toMatch(/ainda está só no servidor da loja/);
+    // WebP: a 99 aceita só JPG ou PNG e ignora a foto sem avisar (doc 1967; ERR-1228) — não vai, com o motivo.
+    await q(`update produto set imagem_ref = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/x.webp' where id = $1`, [p]);
+    await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
+    expect(await despachar(l)).toMatchObject({ dispensados: 1 });
+    expect((await fila(l.t)).find((x: any) => x.tipo === 'cadastro_item').resposta.motivo).toMatch(/só aceita foto JPG ou PNG, e esta é WEBP/);
     await q(`update produto set imagem_ref = null where id = $1`, [p]);
     await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
@@ -484,7 +504,10 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     expect(await despachar(l)).toMatchObject({ adiados: 1 });
     expect((await fila(l.t))[0]).toMatchObject({ situacao: 'pendente', adiado: true, tentativas: 1 });
     expect((await enviosDa99(db, l.t, p))[0]).toMatchObject({ situacao: 'na_fila', frase: /tenta de novo/ });
+    // Sem resposta DEPOIS de mandar = resultado incerto: a loja fica segura (o pedido pode chegar à 99 depois) — nada sai.
     await q(`update food99_envio set proxima_em = now() where tenant_id = $1`, [l.t]);
+    expect(await despachar(l)).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    await q(`update integracao set config = config - 'exportacao99' where tenant_id = $1`, [l.t]); // a espera venceu
     respostaDoItem = () => ({ errno: 10002, errmsg: 'Parameter error.' });
     expect(await despachar(l)).toMatchObject({ enviados: 1 });
     expect((await fila(l.t))[0]).toMatchObject({ situacao: 'feito', resultado: 'recusado' });
@@ -515,6 +538,31 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
       await q(`update entitlement set ativo = false where tenant_id = $1`, [l.t]);
       await svc.exportarCatalogo(l.t);
       expect(precos(1)).toEqual({ '2051': 3990, '5001': 700 });
+    } finally {
+      global.fetch = original;
+    }
+  });
+
+  it('"Exportar catálogo" da 99: o nome vai até 180 e a descrição até 1500, como no envio item a item (doc 1963; ERR-1226)', async () => {
+    const l = await loja({ lojas: 1 });
+    const nomeLongo = 'X-Bacon artesanal com cheddar inglês e cebola caramelizada no pão brioche da casa'; // 81: o Regem cortava em 50
+    const descricao = 'Pão brioche, hambúrguer de 180 g, '.repeat(12).trim(); // ~400: o Regem cortava em 300
+    await produto(l, { nome: nomeLongo, descricao });
+    await produto(l, { nome: 'Y'.repeat(200), codigo: '5002' });
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    const corpos: any[] = [];
+    global.fetch = (async (_url: any, init: any) => {
+      corpos.push(JSON.parse(String(init?.body ?? '{}')));
+      return new Response(JSON.stringify({ errno: 0, errmsg: 'ok' }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      await svc.exportarCatalogo(l.t);
+      const itens = Object.fromEntries(corpos[0].items.map((it: any) => [it.app_item_id, it]));
+      expect(itens['2051']).toMatchObject({ item_name: nomeLongo, short_desc: descricao });
+      expect(itens['5002'].item_name).toBe('Y'.repeat(180));
     } finally {
       global.fetch = original;
     }
@@ -790,6 +838,265 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     expect(finais).toEqual([certo('preco-primeiro'), certo('nome-primeiro')]);
   });
 
+  // ── INT-R4-05 (auditoria de Integrações R4): a reserva vence no meio do lote; a exportação da tela concorre ────────────
+  // Uma 99 falsa COM ESTADO (por código), duas instâncias da fila (A e B) e a exportação. O "tempo passando" no lote longo
+  // é simulado no banco: cada chamada do A recua o `reservado_ate` das linhas dele pelo tempo que a chamada "levou".
+  const SEGUNDOS_POR_CHAMADA = 7.32; // 17 × 7,32 = 124,44 s (o auditor: 124,456 s, cada chamada abaixo de 10 s)
+  async function cenarioDaPosse() {
+    const l = await loja({ lojas: 1 });
+    const ig = l.igs[0];
+    const x = await produto(l, { nome: 'X-Bacon', preco_99: 25 });
+    const intermediarios: string[] = [];
+    for (let n = 1; n <= 17; n++) intermediarios.push(await produto(l, { nome: `Item ${n}`, codigo: String(3000 + n), preco_99: 10 }));
+    await q(`delete from food99_envio where tenant_id = $1`, [l.t]); // já publicado: R$ 25 lá
+    const estado = new Map<string, any>([['2051', { app_item_id: '2051', item_name: 'X-Bacon', price: 2500, status: 1, is_sold_separately: true }]]);
+    for (let n = 1; n <= 17; n++) {
+      const c = String(3000 + n);
+      estado.set(c, { app_item_id: c, item_name: `Item ${n}`, price: 1000, status: 1, is_sold_separately: true });
+    }
+    const corpos: { quem: string; corpo: any }[] = [];
+    const instancia = (quem: string, durante?: (n: number) => Promise<void>) => {
+      const f = new Food99Service(db, null as any);
+      let n = 0;
+      f.itensDoCardapio = (async () => ({
+        errno: 0,
+        errmsg: 'ok',
+        itens: new Map([...estado].map(([k, v]) => [k, { ...v }])), // o que a 99 tem AGORA
+        grupos: [],
+      })) as any;
+      f.atualizarItem = (async (_ig: any, corpo: any) => {
+        n++;
+        if (durante) await durante(n);
+        corpos.push({ quem, corpo }); // a chamada CHEGA à 99 ao fim
+        estado.set(String(corpo.app_item_id), { ...corpo });
+        return { errno: 0, errmsg: 'ok' };
+      }) as any;
+      return new Food99CatalogoEnvioService(db, auditoria, f);
+    };
+    // A ordem do lote (por id): os 17 intermediários, depois o nome do X; o preço do X (marcado no meio) por último.
+    const prefixo = randomBytes(4).toString('hex');
+    const ordenar = async (ref: string, tipo: string, sufixo: string) =>
+      q(`update food99_envio set id = $1 where tenant_id = $2 and ref_id = $3 and tipo = $4`, [`${prefixo}-${sufixo}`, l.t, ref, tipo]);
+    for (let n = 1; n <= 17; n++) await q(`update produto set preco_99 = 12 where id = $1`, [intermediarios[n - 1]]);
+    await q(`update produto set nome = 'X-Bacon Grande' where id = $1`, [x]);
+    for (let n = 1; n <= 17; n++) await ordenar(intermediarios[n - 1], 'preco_item', `0000-4000-8000-${String(n).padStart(12, '0')}`);
+    await ordenar(x, 'cadastro_item', '0000-4000-8000-000000000018');
+    const mudarPrecoDoX = async () => {
+      await q(`update produto set preco_99 = 34 where id = $1`, [x]);
+      await ordenar(x, 'preco_item', 'ffff-4fff-8fff-ffffffffffff');
+    };
+    const passarTempo = (segundos: number) =>
+      q(`update food99_envio set reservado_ate = reservado_ate - make_interval(secs => $2) where integracao_id = $1 and situacao = 'enviando'`, [ig, segundos]);
+    const drenar = async (s: Food99CatalogoEnvioService) => {
+      for (let i = 0; i < 6; i++) {
+        await q(`update food99_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+        const r = await s.processar({ tenantIds: [l.t] });
+        if (!r.enviados && !r.adiados && !r.dispensados) return;
+      }
+    };
+    const situacoes = async () => [...new Set((await fila(l.t)).map((f: any) => `${f.situacao}/${f.resultado}`))];
+    return { l, ig, x, estado, corpos, instancia, mudarPrecoDoX, passarTempo, drenar, situacoes };
+  }
+
+  it('INT-R4-05: lote longo (124,44 s, 17 intermediários, cada chamada < 10 s) — a posse renovada; a outra instância não pega a loja; a 99 fica com R$ 34', async () => {
+    const c = await cenarioDaPosse();
+    let deB: any = null;
+    const B = c.instancia('B');
+    const A = c.instancia('A', async (n) => {
+      if (n === 1) await c.mudarPrecoDoX(); // o preço muda depois de o A ler o cardápio (R$ 25)
+      await c.passarTempo(SEGUNDOS_POR_CHAMADA);
+      // Na 17ª chamada o lote passou de 2 min: antes a reserva do A tinha vencido e o B pegava o que faltava da loja.
+      if (n === 17) deB = await B.processar({ tenantIds: [c.l.t] });
+    });
+    const r = await A.processar({ tenantIds: [c.l.t] });
+    // Antes: o B mandava o nome e o R$ 34; o A mandava depois o nome com o R$ 25 do cardápio lido no começo.
+    expect(deB).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    expect(r).toEqual({ enviados: 18, dispensados: 0, adiados: 0, desistidos: 0 });
+    await c.drenar(A); // o preço do X (marcado no meio) sai na volta seguinte, com o cardápio relido
+    expect([c.estado.get('2051').item_name, c.estado.get('2051').price]).toEqual(['X-Bacon Grande', 3400]);
+    expect(c.corpos.filter((k) => k.quem === 'B')).toEqual([]);
+    expect(await c.situacoes()).toEqual(['feito/aplicado']);
+    // Controle em série (sem tempo passando): o mesmo final.
+    const s = await cenarioDaPosse();
+    const So = s.instancia('A', async (n) => {
+      if (n === 1) await s.mudarPrecoDoX();
+    });
+    await So.processar({ tenantIds: [s.l.t] });
+    await s.drenar(So);
+    expect([s.estado.get('2051').item_name, s.estado.get('2051').price]).toEqual(['X-Bacon Grande', 3400]);
+  });
+
+  it('INT-R4-05: o processo PARA mais que o prazo (a posse vence de verdade) — o B manda o resto; o A não manda mais à loja e o item incerto volta à fila', async () => {
+    const c = await cenarioDaPosse();
+    let deB: any = null;
+    const B = c.instancia('B');
+    const A = c.instancia('A', async (n) => {
+      if (n === 1) await c.mudarPrecoDoX();
+      if (n === 5) {
+        await c.passarTempo(125); // a 5ª chamada "parou" 125 s: a reserva vence e o B pega a loja
+        deB = await B.processar({ tenantIds: [c.l.t] });
+      }
+    });
+    await A.processar({ tenantIds: [c.l.t] });
+    // O B pegou as linhas que faltavam (a 5ª, em voo, até o nome e o preço do X).
+    expect(deB.enviados).toBe(15);
+    // O A não manda mais nada à loja depois de perder a posse (antes: mandava o nome do X com o R$ 25).
+    expect(c.corpos.filter((k) => k.quem === 'A').map((k) => k.corpo.app_item_id)).toEqual(['3001', '3002', '3003', '3004', '3005']);
+    // A 5ª (resultado incerto: chegou à 99 sem o A ser mais o dono) volta à fila e sai de novo.
+    expect((await fila(c.l.t)).filter((f: any) => f.situacao === 'pendente').length).toBe(1);
+    await c.drenar(B);
+    expect([c.estado.get('2051').item_name, c.estado.get('2051').price]).toEqual(['X-Bacon Grande', 3400]);
+    expect(c.estado.get('3005').price).toBe(1200);
+    expect(await c.situacoes()).toEqual(['feito/aplicado']);
+  });
+
+  it('INT-R4-05: a exportação da tela termina DEPOIS da fila — a mesma posse por loja: a fila espera, o R$ 34 sai depois do upload', async () => {
+    const l = await loja({ lojas: 1 });
+    const x = await produto(l, { nome: 'X-Bacon', preco_99: 25 });
+    await q(`delete from food99_envio where tenant_id = $1`, [l.t]);
+    const estado = new Map<string, any>([['2051', { app_item_id: '2051', item_name: 'X-Bacon', price: 2500, status: 1, is_sold_separately: true }]]);
+    const eventos: string[] = [];
+    const filaF = new Food99Service(db, null as any);
+    filaF.itensDoCardapio = (async () => ({ errno: 0, errmsg: 'ok', itens: new Map([...estado].map(([k, v]) => [k, { ...v }])), grupos: [] })) as any;
+    filaF.atualizarItem = (async (_ig: any, corpo: any) => {
+      eventos.push(`fila:${corpo.app_item_id}:${corpo.price}`);
+      estado.set(String(corpo.app_item_id), { ...corpo });
+      return { errno: 0, errmsg: 'ok' };
+    }) as any;
+    const Q = new Food99CatalogoEnvioService(db, auditoria, filaF);
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    let daFila: any = null;
+    const original = global.fetch;
+    global.fetch = (async (url: any, init: any) => {
+      const corpo = JSON.parse(String(init?.body ?? '{}'));
+      if (String(url).includes('/item/item/upload')) {
+        // Enquanto o upload (lido a R$ 25) está a caminho: o preço muda para R$ 34 e a fila roda.
+        await q(`update produto set preco_99 = 34 where id = $1`, [x]);
+        daFila = await Q.processar({ tenantIds: [l.t] });
+        for (const it of corpo.items) estado.set(String(it.app_item_id), { ...estado.get(String(it.app_item_id)), ...it }); // o upload CHEGA
+        eventos.push(`upload:${corpo.items.map((it: any) => `${it.app_item_id}:${it.price}`).join(',')}`);
+      }
+      return new Response(JSON.stringify({ errno: 0, errmsg: 'ok', data: { success: corpo.app_item_ids ?? [], failed: [] } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const r = await svc.exportarCatalogo(l.t);
+      expect(r).toMatchObject({ produtos: 1 });
+    } finally {
+      global.fetch = original;
+    }
+    // Antes: a fila mandava o R$ 34 ("aplicado") e o upload chegava depois com o R$ 25 — a 99 ficava com R$ 25.
+    expect(daFila).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    expect((await fila(l.t)).map((f: any) => [f.tipo, f.situacao])).toEqual([['preco_item', 'pendente']]);
+    // Solta a posse: a fila manda o R$ 34 depois do upload.
+    await Q.processar({ tenantIds: [l.t] });
+    expect(eventos).toEqual(['upload:2051:2500', 'fila:2051:3400']);
+    expect(estado.get('2051').price).toBe(3400);
+    expect((await fila(l.t)).map((f: any) => [f.tipo, f.situacao, f.resultado])).toEqual([['preco_item', 'feito', 'aplicado']]);
+    expect((await q(`select config ? 'exportacao99' as tem from integracao where id = $1`, [l.igs[0]]))[0].tem).toBe(false);
+  });
+
+  it('INT-R4-05: a exportação espera o lote da fila que está saindo (e responde 409 se a loja não libera)', async () => {
+    const l = await loja({ lojas: 1 });
+    const ps: string[] = [];
+    for (const [i, c] of ['2051', '2052', '2053'].entries()) ps.push(await produto(l, { nome: `Lanche ${i}`, codigo: c, preco_99: 20 }));
+    await q(`delete from food99_envio where tenant_id = $1`, [l.t]);
+    const estado = new Map<string, any>(['2051', '2052', '2053'].map((c) => [c, { app_item_id: c, item_name: c, price: 2000, status: 1, is_sold_separately: true }]));
+    const eventos: string[] = [];
+    let comecou!: () => void;
+    const filaComecou = new Promise<void>((r) => (comecou = r));
+    const filaF = new Food99Service(db, null as any);
+    filaF.itensDoCardapio = (async () => ({ errno: 0, errmsg: 'ok', itens: new Map([...estado].map(([k, v]) => [k, { ...v }])), grupos: [] })) as any;
+    filaF.atualizarItem = (async (_ig: any, corpo: any) => {
+      comecou();
+      await new Promise((r) => setTimeout(r, 300));
+      eventos.push(`fila:${corpo.app_item_id}`);
+      estado.set(String(corpo.app_item_id), { ...corpo });
+      return { errno: 0, errmsg: 'ok' };
+    }) as any;
+    const Q = new Food99CatalogoEnvioService(db, auditoria, filaF);
+    for (const p of ps) await q(`update produto set preco_99 = 22 where id = $1`, [p]);
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    global.fetch = (async (url: any, init: any) => {
+      const corpo = JSON.parse(String(init?.body ?? '{}'));
+      if (String(url).includes('/item/item/upload')) eventos.push('upload');
+      return new Response(JSON.stringify({ errno: 0, errmsg: 'ok', data: { success: corpo.app_item_ids ?? [], failed: [] } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const lote = Q.processar({ tenantIds: [l.t] });
+      await filaComecou; // a fila reservou a loja e está mandando
+      await svc.exportarCatalogo(l.t);
+      await lote;
+      // Antes: o upload saía no meio do lote da fila (que ainda mandaria itens montados do cardápio lido antes). A ordem
+      // entre os três da fila segue o id da linha; o upload vem depois de TODOS.
+      expect([[...eventos.slice(0, 3)].sort(), eventos[3], eventos.length]).toEqual([['fila:2051', 'fila:2052', 'fila:2053'], 'upload', 4]);
+
+      // A loja que não libera no prazo: 409 com a frase, sem chamar a 99.
+      await q(`update food99_envio set situacao = 'enviando', reservado_ate = now() + interval '1 minute' where tenant_id = $1`, [l.t]);
+      eventos.length = 0;
+      await expect(pegarPosseDaExportacao(db, l.igs[0], { esperarMs: 400, intervaloMs: 100 })).rejects.toThrow(/recebendo as mudanças do cardápio agora/);
+      expect(eventos).toEqual([]);
+    } finally {
+      global.fetch = original;
+      await q(`update food99_envio set situacao = 'feito', reservado_ate = null where tenant_id = $1`, [l.t]);
+    }
+  });
+
+  it('INT-R4-05 (2ª parte): o envio do preço fica SEM RESPOSTA e a 99 o aplica depois; outro envio da mesma loja — nada se desfaz', async () => {
+    const l = await loja({ lojas: 1 });
+    const x = await produto(l, { nome: 'X-Bacon', preco_99: 25 });
+    await q(`delete from food99_envio where tenant_id = $1`, [l.t]); // já publicado: R$ 25 lá
+    const estado = new Map<string, any>([['2051', { app_item_id: '2051', item_name: 'X-Bacon', price: 2500, status: 1, is_sold_separately: true }]]);
+    let atrasado: any = null; // o pedido que ficou sem resposta (a 99 o aplica depois)
+    const instancia = (quem: string) => {
+      const f = new Food99Service(db, null as any);
+      f.itensDoCardapio = (async () => ({ errno: 0, errmsg: 'ok', itens: new Map([...estado].map(([k, v]) => [k, { ...v }])), grupos: [] })) as any;
+      f.atualizarItem = (async (_ig: any, corpo: any) => {
+        if (quem === 'A' && corpo.price === 3400 && !atrasado) {
+          atrasado = { ...corpo };
+          return { errno: -1, errmsg: null }; // tempo esgotado: o pedido saiu, a resposta não veio
+        }
+        estado.set(String(corpo.app_item_id), { ...corpo });
+        return { errno: 0, errmsg: 'ok' };
+      }) as any;
+      return new Food99CatalogoEnvioService(db, auditoria, f);
+    };
+    const A = instancia('A');
+    const B = instancia('B');
+    // O preço (R$ 34) e o nome do mesmo item, nessa ordem no lote.
+    const prefixo = randomBytes(4).toString('hex');
+    await q(`update produto set preco_99 = 34 where id = $1`, [x]);
+    await q(`update produto set nome = 'X-Bacon Grande' where id = $1`, [x]);
+    await q(`update food99_envio set id = $1 where tenant_id = $2 and tipo = 'preco_item'`, [`${prefixo}-0000-4000-8000-000000000001`, l.t]);
+    await q(`update food99_envio set id = $1 where tenant_id = $2 and tipo = 'cadastro_item'`, [`${prefixo}-0000-4000-8000-000000000002`, l.t]);
+
+    await A.processar({ tenantIds: [l.t] });
+    // Outro processo, logo depois (o que estava "tenta de novo" já poderia sair).
+    await q(`update food99_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+    const deB = await B.processar({ tenantIds: [l.t] });
+    // A 99 aplica AGORA o pedido que ficou sem resposta (o item inteiro, montado do cardápio lido pelo A).
+    estado.set('2051', { ...atrasado });
+    // Passada a espera, a fila anda.
+    await q(`update integracao set config = config - 'exportacao99' where tenant_id = $1`, [l.t]);
+    for (let i = 0; i < 4; i++) {
+      await q(`update food99_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+      const r = await B.processar({ tenantIds: [l.t] });
+      if (!r.enviados && !r.adiados && !r.dispensados) break;
+    }
+    // Antes: o A (ou o B) mandava o nome com o R$ 25 e o pedido sem resposta, chegando depois, devolvia o nome antigo — a
+    // linha do nome "aplicado" e a 99 com "X-Bacon".
+    expect(deB).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    expect([estado.get('2051').item_name, estado.get('2051').price]).toEqual(['X-Bacon Grande', 3400]);
+    expect([...new Set((await fila(l.t)).map((f: any) => `${f.tipo}:${f.situacao}/${f.resultado}`))].sort()).toEqual([
+      'cadastro_item:feito/aplicado',
+      'preco_item:feito/aplicado',
+    ]);
+  });
+
   it('o servidor da loja lê o último envio pela nuvem: a rota responde pela empresa do token', async () => {
     const l = await loja({ lojas: 1 });
     const p = await produto(l);
@@ -839,6 +1146,10 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
     expect((await q(`select resposta from food99_envio where ref_id = $1`, [o]))[0].resposta.motivo).toMatch(/ainda está só no servidor da loja/);
+    await q(`update opcao set imagem_ref = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/b.gif' where id = $1`, [o]);
+    await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
+    expect(await despachar(l)).toMatchObject({ dispensados: 1 });
+    expect((await q(`select resposta from food99_envio where ref_id = $1`, [o]))[0].resposta.motivo).toMatch(/JPG ou PNG, e esta é GIF/);
     await q(`update opcao set imagem_ref = null where id = $1`, [o]);
     await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
@@ -930,13 +1241,20 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
       ])
     )[0].id;
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao) values ($1, $2, $3, '1.30.12')`, [eq, l.t, l.lojas[0]]);
+    // A credencial do totem (GoGeM) nunca informa versão e não é servidor de loja: não trava nem aparece (V33, ERR-1234).
+    await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, integrador) values ($1, $2, 'servidor_local', 'Credencial do totem', $3, 'gogem')`, [
+      l.t,
+      l.lojas[0],
+      `teste-${randomBytes(12).toString('hex')}`,
+    ]);
     await expect(console_.liberacao({ tenantId: l.t, ligar: true }, { nome: 'Teste' })).rejects.toThrow(/precisa estar na 1\.30\.13/);
     await q(`update edge_status set versao = '1.30.13' where equipamento_id = $1`, [eq]);
     expect(await console_.liberacao({ tenantId: l.t, ligar: true }, { nome: 'Teste' })).toEqual({ tenantId: l.t, liberado: true });
     expect(auditados.some((a) => a.acao === 'ligou_precos_na_99')).toBe(true);
     await q(`update produto set preco_99 = 46 where id = $1`, [await produto(l)]);
     const painel = await console_.painel(l.t);
-    expect(painel).toMatchObject({ liberado: true, versaoMinima: '1.30.13', com99: true, servidores: [expect.objectContaining({ pronto: true })] });
+    expect(painel).toMatchObject({ liberado: true, versaoMinima: '1.30.13', com99: true });
+    expect(painel.servidores.map((s: any) => [s.nome, s.pronto])).toEqual([['Servidor da loja', true]]);
     expect(painel.envios).toEqual([expect.objectContaining({ tipo: 'preco_item', situacao: 'pendente', codigo: '2051', loja: 'Loja 1' })]);
     await expect(console_.liberacao({ tenantId: l.t, ligar: 'sim' }, {})).rejects.toThrow(/Informe "ligar"/);
   });

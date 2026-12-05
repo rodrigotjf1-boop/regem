@@ -16,11 +16,14 @@ export function GavetaDoLancamento({
   tipos,
   aoFechar,
   aoSalvar,
+  lidoAteDoBanco,
 }: {
   lancamento: Lancamento;
   tipos: readonly { chave: string; rotulo: string }[];
   aoFechar: () => void;
   aoSalvar: () => void;
+  /** Até onde o extrato do banco foi lido (o apoio do "Esperado" da 99 que já passou do dia). */
+  lidoAteDoBanco?: string | null;
 }) {
   const idTipo = useId();
   const [tipo, setTipo] = useState(l.tipo ?? '');
@@ -28,7 +31,7 @@ export function GavetaDoLancamento({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const s = situacaoDe(l.situacao);
-  const apoio = apoioDoLancamento(l);
+  const apoio = apoioDoLancamento(l, lidoAteDoBanco);
   const entrada = l.valor > 0;
 
   async function salvar() {
@@ -76,7 +79,7 @@ export function GavetaDoLancamento({
           <p className="rounded-md bg-secondary px-3 py-2 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">{l.descricao}</p>
           <p className={`mt-1 text-xs ${texto2}`}>Nomes e documentos ficam mascarados e nunca vão para a IA.</p>
         </div>
-        {apoio && <p className={`rounded-md border-l-4 px-3 py-2 ${l.situacao === 'a_conferir' ? 'border-warn bg-warn/10' : 'border-info bg-info/10'}`}>{apoio}.</p>}
+        {apoio && <p className={`rounded-md border-l-4 px-3 py-2 ${l.situacao === 'a_conferir' ? 'border-warn bg-warn/10' : l.situacao === 'casado' && l.repasse99 ? 'border-ok bg-ok/10' : 'border-info bg-info/10'}`}>{apoio}.</p>}
         <div className="space-y-1">
           <Label htmlFor={idTipo}>Isso é o quê?</Label>
           <Select id={idTipo} data-foco-inicial value={tipo} onChange={(e) => setTipo(e.target.value)}>

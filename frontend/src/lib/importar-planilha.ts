@@ -121,6 +121,26 @@ export function marcacaoInicial(linhas: LinhaDaPrevia[]): Set<number> {
   return new Set([...candidatos].filter((n) => classes.get(n)?.situacao === 'novo'));
 }
 
+/** A chave de um nome de categoria como o servidor compara (`chaveNome` de `estoque/produto-nome.ts`): sem acento, caixa, pontuação. */
+export function chaveDaCategoria(nome: string): string {
+  return nome
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * As categorias que a importação VAI criar (EST-R1-30): as novas da prévia (o servidor já tira as das linhas iguais a um
+ * cadastro) que alguma linha MARCADA usa — a desmarcada não cria nada. Servidor antigo manda as novas de todas as linhas: o
+ * filtro pelas marcadas corrige também ele.
+ */
+export function categoriasQueSeraoCriadas(categoriasNovas: string[], escolhidas: { categoria?: string | null }[]): string[] {
+  const usadas = new Set(escolhidas.map((l) => chaveDaCategoria(l.categoria ?? '')).filter(Boolean));
+  return categoriasNovas.filter((c) => usadas.has(chaveDaCategoria(c)));
+}
+
 /**
  * As unidades do arquivo que ainda pedem escolha (EST-R2-23): só as das linhas que VÃO entrar. A unidade antiga de um
  * produto que já existe (e fica de fora) travava o "Conferir" dos novos.

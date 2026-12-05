@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
@@ -20,6 +21,8 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { NIL_UUID, UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { lerRevisaoDoCartao } from './revisao-do-cartao';
+import { lerPedidoDoFinalizar } from './finalizar-todos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -80,7 +83,8 @@ export class ProducaoPedidoController {
   ) {
     const de = typeof dto?.de === 'string' ? dto.de : undefined;
     const equipamentoId = typeof dto?.equipamentoId === 'string' && dto.equipamentoId ? dto.equipamentoId : undefined;
-    return this.service.avancar(user.tenantId, user.colaboradorId, id, undefined, equipamentoId, de);
+    // `revisao` = o conteúdo que a tela mostrava (KDS-R6-01): o cartão alterado depois da leitura não avança calado.
+    return this.service.avancar(user.tenantId, user.colaboradorId, id, undefined, equipamentoId, de, lerRevisaoDoCartao(dto));
   }
 
   // Pedido ALTERADO (mig 362): a cozinha tocou em "Visto" no cartão — o aviso grande e o som param, o item tirado sai.
@@ -99,12 +103,16 @@ export class ProducaoPedidoController {
     @UnidadeAtual() unidadeAtual: string | null,
     @Body() dto: any,
   ) {
+    // Os cartões que a tela MOSTRA (sub-filtro e etapa): só eles saem (auditoria do KDS, 11/11/2026) — cada um com a etapa,
+    // a estação e a revisão que a tela viu (KDS-R1-43: o cartão que outra tela iniciou no meio fica e volta como parado).
+    // Acima do limite, 400 antes de avançar qualquer um (KDS-R1-51: antes a lista era cortada em 500, calada).
+    const { ids, cartoes } = lerPedidoDoFinalizar(dto);
     return this.service.limparFila(user.tenantId, user.colaboradorId, {
       canal: dto?.canal || undefined,
       setorId: dto?.setorId || undefined,
       equipamentoId: dto?.equipamentoId || undefined,
-      // Os cartões que a tela MOSTRA (sub-filtro e etapa): só eles saem (auditoria do KDS, 11/11/2026).
-      ids: Array.isArray(dto?.ids) ? dto.ids.filter((x: unknown) => typeof x === 'string').slice(0, 500) : undefined,
+      ids,
+      vistos: cartoes,
       unidadeId:
         (user.categoria === 'presidente' ? dto?.unidadeId || unidadeAtual : unidadeAtual) || undefined,
     }, user.categoria);
@@ -214,6 +222,26 @@ export class ProducaoPedidoController {
   @RequirePerm('producao_kds')
   setAvisosKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.service.salvarAvisosDoKds(user.tenantId, ator(user), id, dto, unidadeAtual);
+  }
+
+  // Como este KDS abre (mig 547; pedido do dono, 02/12/2026): Configurações › Produção & KDS › Telas de KDS. O presidente
+  // sempre; o gerente só com a permissão "Como cada KDS abre" liberada pelo presidente no perfil (o `@Roles` barra a
+  // supervisão e a execução mesmo com a chave ligada; o `PermissoesGuard` deixa o presidente passar sempre).
+  @Put('kds/:id/abertura')
+  @RequireModulo('kds')
+  @Roles('presidente', 'gerente')
+  @RequirePerm('kds_abertura')
+  setAberturaKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Param('id') id: string, @Body() dto: unknown) {
+    return this.service.salvarAberturaDoKds(user.tenantId, ator(user), user.nome ?? null, id, dto, unidadeAtual);
+  }
+
+  // "Liberar com a senha do gerente" na tela do KDS (quem está logado — o cozinheiro): a senha de um gerente ou do presidente
+  // libera, só naquela tela e até fechar, as opções que o presidente configurou. Tentativas apertadas como as do login.
+  @Post('kds/:id/liberar-tela')
+  @RequireModulo('kds')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  liberarTelaKds(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body('senha') senha: unknown) {
+    return this.service.liberarTelaDoKds(user.tenantId, id, senha, { id: user.colaboradorId, perfil: user.categoria, nome: user.nome ?? null });
   }
 
   // A fila do despacho: um cartão por pedido, com o andamento de cada estação. Mesmo acesso da fila do KDS; a loja de quem

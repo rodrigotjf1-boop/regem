@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { contatoDa99 } from '../../common/telefone-da-99';
 
 // COMO O ENTREGADOR LIGA PARA O CLIENTE (pedido do dono, 09/11/2026). Regra única do servidor; o app só disca:
 //  • iFood — o iFood não passa o celular do cliente: manda a CENTRAL (0800) e o LOCALIZADOR do pedido
@@ -55,6 +56,15 @@ export function ligacaoDoPedido(p: { canal?: unknown; clienteTelefone?: unknown;
         localizador,
         validoAte: ate && !Number.isNaN(ate.getTime()) ? ate.toISOString() : null,
       };
+    }
+  }
+  // 99 SEM o celular (desde 01/12/2026 — `common/telefone-da-99.ts`): o número VIRTUAL da 99 com o LOCALIZADOR, como a
+  // central do iFood ("tel:<número>;<localizador>" — o celular pergunta se manda os números quando a gravação pedir).
+  if (String(p.canal ?? '') === '99food') {
+    const c = contatoDa99(p.raw);
+    if (!c.celular && c.virtual && c.localizador) {
+      const numero = numeroParaDiscar(c.virtual);
+      if (numero) return { tipo: 'central', numero, localizador: c.localizador, validoAte: null };
     }
   }
   const numero = numeroParaDiscar(p.clienteTelefone);

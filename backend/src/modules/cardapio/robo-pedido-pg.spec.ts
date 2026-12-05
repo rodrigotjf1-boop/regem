@@ -15,6 +15,7 @@ import { ProdutoService } from '../produto/produto.service';
 import { VendasService } from '../vendas/vendas.service';
 import { CardapioService } from './cardapio.service';
 import { RoboPedidoService } from './robo-pedido.service';
+import { maisPedidosDoMenu } from './robo-mais-pedidos';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
 import { DiasEspeciaisService } from './dias-especiais.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -52,6 +53,11 @@ const MIGRATIONS = [
 ].map((m) => join(__dirname, '../../../../database/migrations', m));
 const SENHA = 'senha-do-robo-de-teste';
 const CELULAR = '5521987654321';
+// "amanhã (sexta)" como o `quandoDoAgendado` escreve (11ª rodada, 03/12/2026): estes testes rodam com o relógio de verdade, então
+// o dia da semana de amanhã sai do Intl, em São Paulo — conta independente da do Regem.
+const AMANHA = `amanhã (${new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'America/Sao_Paulo' })
+  .format(new Date(Date.now() + 24 * 60 * 60 * 1000))
+  .replace('-feira', '')})`;
 
 descrever('pedido pelo WhatsApp (Postgres)', () => {
   const pool = new Pool({ connectionString: URL_PG });
@@ -64,15 +70,17 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
   const vendas = new VendasService(db, auditoria, eventos, producao, fiscal, {} as any);
   const produtos = new (ProdutoService as any)(db, auditoria, { flashProdutos: async () => undefined }, fichas) as ProdutoService;
-  // A entrada do pedido de sempre, reduzida ao que o teste lê: grava a linha e o aceite muda a situação.
+  // A entrada do pedido de sempre, reduzida ao que o teste lê: grava a linha e o aceite muda a situação. As opções de cada
+  // aceite ficam anotadas (um aviso só no aceite, 05/12/2026: o pedido do robô vai com `avisoNoResumo`).
+  const opcoesDosAceites: any[] = [];
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any, x: any) =>
       (
         await q(
           `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, endereco,
              endereco_rua, endereco_numero, endereco_referencia, endereco_bairro, itens, total, forma_pagamento, taxa_entrega, desconto,
-             troco_para, valor_bruto, observacao, status, agendamento, retirada_tipo, status_pagamento)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,'novo',$22,$23,$24) returning *`,
+             troco_para, valor_bruto, observacao, status, agendamento, retirada_tipo, status_pagamento, documento_cliente)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,'novo',$22,$23,$24,$25) returning *`,
           [tenantId, unidadeId, canal, x.clientRef, n.displayId, n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
             x.enderecoNumero ?? null, x.enderecoReferencia ?? null, x.enderecoBairro ?? null, JSON.stringify(n.itens), n.total, n.formaPagamento,
             x.taxaEntrega ?? 0, x.desconto ?? 0, x.trocoPara ?? null, n.valorBruto ?? null, x.observacao ?? null,
@@ -80,10 +88,15 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
             x.agendamento ? new Date(x.agendamento) : null, x.retiradaTipo ?? null,
             // A situação do pagamento como o Delivery grava (`extra.statusPagamento`, senão "na entrega" — V108): o pedido no Pix
             // nasce "aguardando".
-            x.statusPagamento ?? 'na_entrega'],
+            x.statusPagamento ?? 'na_entrega',
+            // O CPF da nota (mig 285; C14/E4 P1c): o Delivery grava só os dígitos de `extra.documentoCliente` (V108).
+            String(x.documentoCliente ?? '').replace(/\D/g, '') || null],
         )
       ).map((r: any) => ({ ...r, id: r.id, displayId: r.display_id, status: r.status, unidadeId: r.unidade_id }))[0],
-    aceitar: async (_t: string, _u: any, id: string) => q(`update pedido_externo set status = 'confirmado' where id = $1`, [id]),
+    aceitar: async (_t: string, _u: any, id: string, opcoes?: any) => {
+      opcoesDosAceites.push(opcoes ?? null);
+      return q(`update pedido_externo set status = 'confirmado' where id = $1`, [id]);
+    },
     // O aceite automático do Delivery depois do limite da janela do agendado (este falso, como o `ingest` acima, não aceita
     // na entrada: o aceite que o teste lê é o do cardápio).
     aceitarSeAutomatico: async (_t: string, _u: any, row: any) => row,
@@ -321,6 +334,17 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(enviados[2].para).toBe(CELULAR);
     for (const pedaco of [`*Pedido nº ${ped.display_id} registrado!*`, '*1x X-Bacon* — R$ 29,90', '   + Bacon extra', '   + Guaraná', '💰 *Total: R$ 69,80*', 'Dinheiro (pago na entrega)', '*troco de R$ 30,20*', '📝 *Observação do pedido*', 'aceito e já está em produção'])
       expect(enviados[2].texto).toContain(pedaco);
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o aceite na hora vai com `avisoNoResumo` (o Delivery não manda o "em
+    // produção" nem o código à parte), o resumo leva o código de entrega e a linha do tempo do pedido registra o aviso.
+    expect(opcoesDosAceites.at(-1)).toEqual({ avisoNoResumo: true });
+    expect(ped.codigo_entrega).toMatch(/^\d{4}$/); // nasce com o pedido (mig 209/212)
+    expect(enviados[2].texto.split('\n').at(-1)).toBe(`🔑 Código de entrega: *${ped.codigo_entrega}*. Informe ao entregador quando ele chegar.`);
+    let registro: any[] = [];
+    for (let i = 0; i < 20 && !registro.length; i++) {
+      registro = await q(`select destino, acao, resultado, motivo from pedido_envio where pedido_id = $1`, [ped.id]);
+      if (!registro.length) await new Promise((ok) => setTimeout(ok, 50));
+    }
+    expect(registro).toEqual([{ destino: 'cliente_whatsapp', acao: 'confirmado', resultado: 'enviado', motivo: 'no resumo do pedido, pelo atendente' }]);
     // O cliente ficou no cadastro com o número com o nono dígito, e o endereço novo foi guardado.
     const clientes = await q(`select id, nome, telefone from cliente where tenant_id = $1`, [l.t]);
     expect(clientes).toEqual([expect.objectContaining({ nome: 'Ana Maria', telefone: '21987654321' })]);
@@ -362,6 +386,62 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Endereço novo continua pedindo rua E número: só o número (rua vazia) não vale.
     r = await robo.definirEntrega(c, corpo({ tipo: 'entrega', endereco: 0, rua: '', numero: '20', bairro: '', referencia: '', localizacao: '' }));
     expect(r).toMatchObject({ ok: false, motivo: 'endereco' });
+  });
+
+  // C14/E4, P1c (CPF-1, CPF-2, CPF-5 — `mockups/regem-forma-pagamento-cpf.html`): o CPF na nota no pedido em MONTAGEM. Anota no
+  // carrinho sem versão nova (o resumo que o cliente confere continua valendo), a forma que muda depois não o perde, e o registro o
+  // leva pelo MESMO campo do checkout do cardápio (pedido + cadastro). Na loja que não emite pelo Regem, o registro avisa a equipe
+  // pelo caso que não cala (o Delivery e o Atendimento aqui só dizem "não emite" e guardam o caso).
+  it('C14/E4 P1c — o CPF na nota no pedido em montagem: sem versão nova; o registro leva ao pedido e ao cadastro; a equipe avisada', async () => {
+    const avisos: any[] = [];
+    const roboDoCpf = new RoboPedidoService(
+      db, cardapio, whats, oficial,
+      { lojaEmiteNota: async () => false } as any,
+      { abrirPeloRobo: async (tenantId: string, unidadeId: string | null, d: any) => void avisos.push({ tenantId, unidadeId, ...d }) } as any,
+    );
+    const l = await loja();
+    const c = await l.ctx();
+    await roboDoCpf.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+    await roboDoCpf.mexerNosItens(c, { acao: 'fechar' });
+    await roboDoCpf.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
+    await roboDoCpf.definirEntrega(c, { referencia: 'casa 2' });
+    await roboDoCpf.definirNome(c, { nome: 'Ana Maria' });
+    let r: any = await roboDoCpf.definirPagamento(c, { forma: 'Dinheiro', troco: '100' });
+    expect(r.pedido).toMatchObject({ podeRegistrar: true, resumoEnviado: true });
+    const linha = async () => (await q(`select versao, resumo_versao, pagamento from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]))[0];
+    const antes = await linha();
+
+    // o dígito errado: pede de novo, nada anotado
+    r = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: '123.456.789-00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'cpf' });
+    expect(enviados[enviados.length - 1].texto).toBe('Esse CPF não confere 🤔 Pode mandar os 11 números de novo?');
+    expect((await linha()).pagamento.cpf).toBeUndefined();
+
+    r = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: 'coloca cpf 529.982.247-25 na nota' });
+    expect(r).toMatchObject({ ok: true, pedido: { cpfNaNota: '***.982.247-**', podeRegistrar: true } });
+    expect(enviados[enviados.length - 1].texto).toBe('Anotado! CPF na nota: ***.982.247-** ✅\nConfere o pedido aí em cima e toque em "Pode registrar".');
+    expect(enviados.some((e: any) => e.texto.includes('529.982.247-25'))).toBe(false);
+    const depois = await linha();
+    expect(depois.versao).toBe(antes.versao); // o resumo que o cliente confere continua valendo
+    expect(depois.resumo_versao).toBe(antes.resumo_versao);
+    expect(depois.pagamento).toMatchObject({ forma: antes.pagamento.forma, cpf: '52998224725' });
+
+    // a forma muda depois: o CPF fica
+    await roboDoCpf.definirPagamento(c, { forma: 'Dinheiro', troco: '50' });
+    expect((await linha()).pagamento.cpf).toBe('52998224725');
+
+    expect(await l.responder('Pode registrar')).toBe(true);
+    const reg: any = await roboDoCpf.registrar(c, {});
+    expect(reg).toMatchObject({ ok: true });
+    const [ped] = await q(`select id, documento_cliente, cliente_id, display_id from pedido_externo where tenant_id = $1`, [l.t]);
+    expect(ped.documento_cliente).toBe('52998224725');
+    const [cli] = await q(`select cpf from cliente where id = $1`, [ped.cliente_id]);
+    expect(cli.cpf).toBe('52998224725');
+    // CPF-5: a loja não emite pelo Regem — o aviso que não cala, Não urgente, com o CPF escondido na mensagem e por extenso no resumo
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ tipo: 'outro', pedidoId: ped.id, nivel: 5, naoCala: true, resumo: { quer: 'Pôr na nota o CPF 529.982.247-25' } });
+    expect(avisos[0].mensagem).toContain('***.982.247-**');
+    expect(avisos[0].mensagem).not.toContain('529.982.247-25');
   });
 
   it('registrar sem o cliente ter recebido o resumo desta versão: o Regem manda agora e espera a confirmação', async () => {
@@ -534,8 +614,18 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       [l.t, cli.id],
     );
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' });
-    // Bebida não pede adicional nem observação; e já tem bebida: nada a sugerir nesta loja.
-    expect(r.pedido.proximo).toMatchObject({ campo: 'mais_algo', opcoes: ['Não, só isso'] });
+    // Bebida não pede adicional nem observação; e já tem bebida: nada a sugerir nesta loja. B10 da 15ª rodada (.f72): com a entrega
+    // abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor (o mesmo do `minimoDaEntrega` abaixo).
+    expect(r.pedido.proximo).toMatchObject({ campo: 'mais_algo', opcoes: ['X-Bacon — R$ 25,90', 'Não, só isso'] });
+    expect(r.pedido.proximo.pergunta).toContain('faltam R$ 14,00 do pedido mínimo (a retirada não tem mínimo)');
+    // B10 da 14ª rodada (.f70): abaixo do mínimo da entrega já na primeira anotação, com o item que completa o valor — sem porção nem
+    // sobremesa nesta loja, o mais barato que cobre os R$ 14,00 (o X-Bacon; a Coca não cobre) — e a retirada sem mínimo.
+    expect(r.pedido.minimoDaEntrega).toEqual({
+      pedidoMinimo: 'R$ 20,00',
+      faltam: 'R$ 14,00',
+      completa: 'X-Bacon — R$ 25,90 (o pedido fica R$ 31,90)',
+      retiradaSemMinimo: true,
+    });
     r = await robo.mexerNosItens(c, { acao: 'fechar' });
     expect(r.pedido.proximo).toMatchObject({ campo: 'endereco', opcoes: ['Sim, nesse', 'Outro endereço', 'Retirar na loja'] });
     expect(r.pedido.proximo.pergunta).toContain('Rua C, 30');
@@ -549,8 +639,13 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.entrega).toMatchObject({ endereco: 'Rua C, 30 · Centro · ref: casa azul', taxa: 'R$ 5,00' });
     expect(r.pedido.nome).toBe('Bruno'); // do cadastro
     expect(r.pedido.falta.map((f: any) => f.campo)).toEqual(['minimo', 'pagamento']);
-    expect(r.pedido.falta[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00).');
+    expect(r.pedido.falta[0].pergunta).toBe(
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00). Sugira este item, que completa o valor, uma vez só: X-Bacon — R$ 25,90 (o pedido fica R$ 31,90). ' +
+        'Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça a retirada na loja, que não tem mínimo, ou deixar para depois.',
+    );
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    // Na retirada não há mínimo: o campo some.
+    expect(r.pedido.minimoDaEntrega).toBeUndefined();
     r = await robo.definirPagamento(c, { forma: 'cartão' });
     expect(r.pedido).toMatchObject({ entrega: { tipo: 'retirada' }, falta: [], podeRegistrar: true, pagamento: { forma: 'Cartão na retirada (maquininha)', troco: null } });
     expect((await robo.definirEntrega(c, { tipo: 'entrega', endereco: 7 })) as any).toMatchObject({ ok: false, motivo: 'endereco' });
@@ -636,7 +731,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo) values ($1,'DESLIGADO','valor',5,false)`, [l.t]);
     await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo, validade) values ($1,'VENCIDO','valor',5,true, current_date - 3)`, [l.t]);
     const r: any = await robo.promocoes(c);
-    expect(r.cupons).toEqual([{ codigo: 'ABERTO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 30,00' }]);
+    // A condição escrita (A7 da 5ª rodada, 03/12/2026): a lista já vem conferida para o cliente da conversa.
+    expect(r.cupons).toEqual([
+      { codigo: 'ABERTO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 30,00', condicao: 'vale para este cliente em pedido a partir de R$ 30,00' },
+    ]);
     expect(r.fidelidade).toEqual([]); // a loja sem fidelidade ligada
     expect(r.comoResponder).toContain('Liste o que veio');
   });
@@ -779,6 +877,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // "Quanto tenho de cashback?": ver_pedido traz o saldo (o robô não abre a conversa com isso).
     const v: any = await robo.ver(c);
     expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,00' });
+    expect(v.beneficios.cashbackVenceEm).toBeUndefined(); // o crédito sem plano não vence
+    // "Até quando vale?" (A12, 04/12/2026): com o vencimento, o dia em São Paulo (02h UTC do dia 16 ainda é dia 15 lá).
+    await q(`update cashback_saldo set expira_em = '2099-01-16 02:00:00+00' where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
+    expect(((await robo.ver(c)) as any).beneficios).toMatchObject({ saldoCashback: 'R$ 8,00', cashbackVenceEm: '15/01/2099' });
+    await q(`update cashback_saldo set expira_em = null where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
 
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] }); // R$ 29,90
     r = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' }); // + R$ 6,00
@@ -933,6 +1036,74 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(ultimos[1]).toMatchObject({ texto: 'Está tudo certo? 👇', opcoes: ['Pode registrar', 'Pôr observação', 'Quero mudar algo'] });
   });
 
+  // B11 da 11ª rodada (ERR-1269): a IA pôs "agendar: sexta 10:00" como observação do lanche — o resumo mostrou o horário no
+  // item, ao lado do "Agendado para amanhã, 10:45". O horário não entra como observação: o item fica sem ela e a IA recebe
+  // o aviso de marcar pelo agendar; na observação do pedido, recusa com o mesmo caminho.
+  it('o horário do pedido escrito como observação não entra: nem no item (com o aviso), nem no pedido (recusa)', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'x-bacon', observacao: 'agendar: sexta 10:00' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.itens[0].observacao).toBeNull();
+    expect(r.aviso).toContain('acao = agendar e observacao = o dia e a hora');
+    r = await robo.mexerNosItens(c, { acao: 'alterar', linha: 1, observacao: 'Agendado para sexta às 10h' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.itens[0].observacao).toBeNull();
+    expect(r.aviso).toContain('não entram na observação do item (ficou sem ela)');
+    // Observação de verdade continua entrando, sem aviso.
+    r = await robo.mexerNosItens(c, { acao: 'alterar', linha: 1, observacao: 'sem cebola' });
+    expect(r.pedido.itens[0].observacao).toBe('sem cebola');
+    expect(r.aviso).toBeUndefined();
+    r = await robo.mexerNosItens(c, { acao: 'observacao_do_pedido', observacao: 'para sexta 10:00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario_na_observacao' });
+    expect(r.mensagem).toContain('não entram na observação do pedido');
+    expect(r.pedido.observacao ?? null).toBeNull();
+    // E o "para viagem" do pedido continua sendo observação.
+    r = await robo.mexerNosItens(c, { acao: 'observacao_do_pedido', observacao: 'para viagem, sem talher' });
+    expect(r.pedido.observacao).toBe('para viagem, sem talher');
+  });
+
+  // Os mais pedidos da loja para o atendente (.f67, o "2 pode" do dono — B4 da 11ª rodada: "o mais pedido da casa" sem fonte): a
+  // regra do Relatórios › Ranking de produtos — comanda fechada, nos últimos 30 dias pela `fechada_em`, só a loja do cardápio —,
+  // por produto, para casar com o cardápio.
+  it('os mais vendidos da loja nos últimos 30 dias: só comanda fechada, só esta loja, por produto, guardados por uma hora', async () => {
+    const l = await loja();
+    const cadastrados: any[] = await q(`select id, nome from produto where tenant_id = $1`, [l.t]);
+    const id = (nome: string) => cadastrados.find((p) => p.nome === nome).id as string;
+    const outra = (await q(`insert into unidade (tenant_id, nome) values ($1,'Outra loja') returning id`, [l.t]))[0].id as string;
+    const comanda = async (unidade: string, status: string, fechadaHaDias: number, itens: [string, number][]) => {
+      const c = (
+        await q(
+          `insert into comanda (tenant_id, unidade_id, status, fechada_em) values ($1,$2,$3, now() - make_interval(days => $4::int)) returning id`,
+          [l.t, unidade, status, fechadaHaDias],
+        )
+      )[0].id as string;
+      for (const [nome, qtd] of itens)
+        await q(
+          `insert into comanda_item (tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario) values ($1,$2,$3,$4,$5,10)`,
+          [l.t, c, id(nome), nome, qtd],
+        );
+    };
+    await comanda(l.u, 'fechada', 1, [['X-Bacon', 6], ['Coca lata', 2]]);
+    await comanda(l.u, 'fechada', 10, [['Trio X-Bacon', 4], ['Coca lata', 3]]);
+    await comanda(l.u, 'cancelada', 2, [['Trio X-Bacon', 50]]); // cancelada: fora
+    await comanda(outra, 'fechada', 2, [['Coca lata', 70]]); // outra loja da empresa: fora
+    await comanda(l.u, 'fechada', 40, [['Trio X-Bacon', 80]]); // há 40 dias: fora
+    const vendidos = await cardapio.maisVendidosDoRobo(l.token);
+    expect(vendidos).toEqual([
+      { produtoId: id('X-Bacon'), qtd: 6 },
+      { produtoId: id('Coca lata'), qtd: 5 },
+      { produtoId: id('Trio X-Bacon'), qtd: 4 },
+    ]);
+    // Com o cardápio de agora: o trio (4) fica abaixo do mínimo de 5.
+    expect(maisPedidosDoMenu(await cardapio.menu(l.token), vendidos)).toEqual(['X-Bacon', 'Coca lata']);
+    // Guardado por uma hora: a venda de agora entra na próxima leitura, não nesta.
+    await comanda(l.u, 'fechada', 0, [['Trio X-Bacon', 30]]);
+    expect(await cardapio.maisVendidosDoRobo(l.token)).toEqual(vendidos);
+    // Token que não existe: lista vazia, sem erro (o atendente segue sem o dado).
+    expect(await cardapio.maisVendidosDoRobo(`tk-${randomUUID()}`)).toEqual([]);
+  });
+
   // A ferramenta do n8n descreve só adicionar/alterar/remover/limpar: a IA pode não usar as ações novas. Nada pode
   // ficar em ciclo por isso.
   it('a IA que não usa as ações novas: "Não, obrigado" como observação ou adicional conclui; a entrega fecha o "mais alguma coisa?"', async () => {
@@ -1066,7 +1237,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     const opcoes: string[] = r.pedido.proximo.opcoes;
     expect(opcoes.length).toBeGreaterThan(0);
     expect(opcoes.length).toBeLessThanOrEqual(9);
-    expect(opcoes.every((o) => /^Amanhã \d{2}:\d{2}$/.test(o))).toBe(true);
+    // A hora de 01 a 11 vem com "da manhã" (ERR-1249): o rótulo volta ao mesmo horário, sem a dúvida.
+    expect(opcoes.every((o) => /^Amanhã \d{2}:\d{2}( da manhã)?$/.test(o))).toBe(true);
+    const horaDe = (o: string) => (/\d{2}:\d{2}/.exec(o) as RegExpExecArray)[0];
     // Sem horário, a retirada fechada não passa; hoje não tem horário (a loja não abre).
     expect(await robo.definirEntrega(c, { tipo: 'retirada' })).toMatchObject({ ok: false, motivo: 'fechado' });
     expect(await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'hoje 20:00' })).toMatchObject({ ok: false, motivo: 'horario' });
@@ -1074,7 +1247,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // O toque na primeira opção marca; a retirada passa.
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: opcoes[0] });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe(`amanhã, ${opcoes[0].slice(-5)}`);
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, ${horaDe(opcoes[0])}`);
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r.ok).toBe(true);
     await robo.definirNome(c, { nome: 'Bia' });
@@ -1084,7 +1257,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.proximo).toMatchObject({ campo: 'pagamento', opcoes: ['Pix — pague agora, pelo código que mandamos'] });
     r = await robo.definirPagamento(c, { forma: 'Pix — pague agora, pelo código que mandamos' });
     expect(r.pedido).toMatchObject({ podeRegistrar: true, resumoEnviado: true });
-    expect(enviados[enviados.length - 1].texto).toContain(`🕒 *Agendado para amanhã, ${opcoes[0].slice(-5)}*`);
+    expect(enviados[enviados.length - 1].texto).toContain(`🕒 *Agendado para ${AMANHA}, ${horaDe(opcoes[0])}*`);
 
     // "Pode registrar": grava o agendamento e a marca; o Pix sai sozinho (texto e, numa mensagem só, o código).
     expect(await l.responder('Pode registrar')).toBe(true);
@@ -1098,7 +1271,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(reg.orientacao).toContain('O código Pix JÁ FOI ENVIADO');
     const [ped] = await q(`select * from pedido_externo where tenant_id = $1`, [l.t]);
     expect(ped).toMatchObject({ tipo: 'retirada', forma_pagamento: 'pix', retirada_tipo: 'agendado' });
-    expect(emSaoPaulo(new Date(ped.agendamento)).hora).toBe(opcoes[0].slice(-5));
+    expect(emSaoPaulo(new Date(ped.agendamento)).hora).toBe(horaDe(opcoes[0]));
     const depois = enviados.slice(antesDoRegistro).map((e) => e.texto);
     expect(depois).toHaveLength(3); // o resumo final, o texto do Pix e o código
     expect(depois[1]).toContain('Aqui está o Pix de R$ 24,00');
@@ -1109,9 +1282,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'no almoço' });
     expect(r).toMatchObject({ ok: false, motivo: 'horario' });
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: outro });
-    expect(r).toMatchObject({ ok: true, numero: String(ped.display_id), agendadoPara: `amanhã, ${outro.slice(-5)}` });
+    expect(r).toMatchObject({ ok: true, numero: String(ped.display_id), agendadoPara: `${AMANHA}, ${horaDe(outro)}` });
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
-    expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe(outro.slice(-5));
+    expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe(horaDe(outro));
     // Cancelar: sem o "Sim, cancelar" do cliente, só a pergunta com os botões; com ele, cancela pelo serviço da página.
     r = await robo.mexerNosItens(c, { acao: 'cancelar_agendado' });
     expect(r).toMatchObject({ ok: false, motivo: 'confirmar_cancelamento', opcoes: ['Sim, cancelar', 'Não, manter'] });
@@ -1139,13 +1312,13 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // "8 horas": a loja não atende às 08:00 → 20:00, e o atendente recebe o que o cliente disse e o que ficou.
     let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 8 horas' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 20:00`);
     expect(JSON.stringify(r)).toContain('O cliente disse 08:00; pelo horário de atendimento da loja, ficou 20:00');
     // "8 da manhã" dito com todas as letras: não vira 20:00 — a recusa da loja fechada, com os livres mais perto.
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã 8 da manhã' });
     expect(r).toMatchObject({ ok: false, motivo: 'horario' });
     expect(r.sugestoes?.length).toBeGreaterThan(0);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00'); // ficou como estava
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 20:00`); // ficou como estava
 
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r.ok).toBe(true);
@@ -1164,7 +1337,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
 
     // Mudar o horário do registrado: "9 horas" também é 21:00.
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'amanhã 9 horas' });
-    expect(r).toMatchObject({ ok: true, agendadoPara: 'amanhã, 21:00' });
+    expect(r).toMatchObject({ ok: true, agendadoPara: `${AMANHA}, 21:00` });
+    // C11 da 21ª rodada (ERR-1407): a hora em que a cozinha começa vem do Regem (a do aviso), antes das 21:00.
+    expect(r.cozinhaComecaAs).toMatch(/^\d{2}:\d{2}$/);
+    expect(r.cozinhaComecaAs < '21:00').toBe(true);
+    expect(r.orientacao).toContain('cozinhaComecaAs');
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
     expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe('21:00');
   });
@@ -1186,9 +1363,33 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // O toque em cada opção marca sem perguntar de novo.
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 08:00 da manhã' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 08:00');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 08:00`);
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 20:00' });
-    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 20:00`);
+  });
+
+  // ERR-1249 (a 8ª rodada da avaliação, 03/12/2026 — B11): "sexta às 10:00" numa loja que abre às 10:00 — a dúvida oferecia
+  // "10:00 da manhã" (sem vaga: a cozinha começaria antes de abrir), escolhida vinha "não está livre, 10:45 ou 11:00?", e o
+  // "Amanhã 10:45" escolhido voltava como "10:45 da manhã ou 22:45?".
+  it('a dúvida de manhã ou à noite oferece só horário com vaga, e a opção escolhida marca sem perguntar de novo', async () => {
+    const l = await loja();
+    const amanha = (emSaoPaulo(new Date()).semana + 1) % 7;
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, JSON.stringify([{ dia: amanha, ativo: true, abre: '10:00', fecha: '23:59' }])],
+    );
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 2 });
+    let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 10:00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario', sugestoes: ['Amanhã 10:45 da manhã', 'Amanhã 22:00'] });
+    expect(r.mensagem).toContain('às 10:00 não há vaga — o mais perto é 10:45');
+    expect(r.mensagem).not.toMatch(/^A loja atende às/);
+    expect(r.pedido.agendadoPara ?? null).toBeNull();
+    // A opção da manhã, como veio: marca de primeira — sem "10:45 da manhã ou 22:45?".
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 10:45 da manhã' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 10:45`);
   });
 
   // Teste do dono (29/11/2026): "amanhã às 19h30" dito ANTES de "entrega ou retirada", numa loja que abre às 19:00 — o
@@ -1205,10 +1406,13 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     const c = await l.ctx();
     // A consulta já diz ao atendente para passar a hora ao sistema (com a loja aceitando agendar e nada marcado).
     expect((await robo.ver(c)).comoAgendar).toContain('mexer_no_pedido com acao = agendar');
+    // LIC-758 (.f65): a orientação diz o que fazer, sem as frases proibidas escritas.
+    expect((await robo.ver(c)).comoAgendar).toContain('quem diz se o horário serve (e se é de dia ou de noite) é a resposta do sistema');
+    expect((await robo.ver(c)).comoAgendar).not.toMatch(/nunca diga/i);
     // A hora antes dos itens e do tipo: serve para a retirada, não para a entrega — fica, com o aviso e os da entrega.
     let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 19h30' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 19:30`);
     expect(JSON.stringify(r)).toContain('este horário serve só para RETIRAR na loja');
     expect(JSON.stringify(r)).toContain('para entrega, os mais perto são Amanhã 19:45');
     expect((await robo.ver(c)).comoAgendar).toBeUndefined(); // já marcado
@@ -1219,18 +1423,18 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.sugestoes).toContain('Amanhã 19:45');
     expect(r.comoResponder).toContain('(serve para retirada)');
     expect(r.comoResponder).toContain('retirar na loja no horário marcado');
-    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 19:30`);
     // A retirada passa no horário marcado.
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 19:30`);
     // Com o tipo escolhido, a hora que só serve para o outro tipo é recusada (não fica "só para retirar").
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 19h15' });
     expect(r).toMatchObject({ ok: false, motivo: 'horario' }); // a retirada começa às 19:00 + 20 min → 19:30
     // Por extenso: "onze e meia" numa loja da noite é 23:30.
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às onze e meia' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe('amanhã, 23:30');
+    expect(r.pedido.agendadoPara).toBe(`${AMANHA}, 23:30`);
   });
 
   // Q4 (30/11/2026 — o dono: "atendente entender localização e conseguir auxiliar cadastro de endereço através de

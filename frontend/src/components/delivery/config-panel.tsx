@@ -11,6 +11,8 @@ import { InputMoeda } from '@/components/ui/input-moeda';
 import { MapaAreaEntrega } from '@/components/delivery/mapa-area';
 import { AreasDesenhadas } from '@/components/delivery/area-entrega/areas-desenhadas';
 import { OrzuniIntegracao } from '@/components/integracoes/orzuni-clique';
+import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
+import { cartaoDoIfood, corpoDoSalvarCw } from '@/lib/cartoes-de-integracao';
 import { GraphIntegracao } from '@/components/integracoes/graph-clique';
 import { Label } from '@/components/ui/label';
 import { Chave } from '@/components/ui/chave';
@@ -34,6 +36,9 @@ import { PedidoAgendadoAjustes } from '@/components/delivery/pedido-agendado-aju
 import { DiasEspeciais } from '@/components/delivery/dias-especiais';
 import { GavetaDestinoDoBanner, resumoDoDestino } from '@/components/delivery/gaveta-destino-do-banner';
 import { GavetaBannerIa } from '@/components/delivery/gaveta-banner-ia';
+import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners } from '@/components/delivery/banners-salvar';
+import { ListasPorSecao, podeGravarLista, type EstadoDaLista, type ListaDaSecao } from '@/lib/leituras-por-secao';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -147,13 +152,48 @@ export function ConfigPanel({
     api.cardapioConfig().then(receberLoja).catch((e) => setErroLoja(e instanceof Error && e.message ? e.message : 'Não foi possível carregar a configuração.'));
   };
 
-  useEffect(() => {
-    lerLoja();
-    api.cardapioBairros().then((b: any) => setBairros((b as any[]) ?? [])).catch(() => {});
-    api.cardapioBanners().then((b: any) => setBanners((b as any[]) ?? [])).catch(() => {});
-    api.cardapioCupons().then((c: any) => setCupons((c as any[]) ?? [])).catch(() => {});
-    api.regrasSinalEncomenda()
-      .then((r: any) =>
+  // AS LEITURAS POR SEÇÃO (DES-R1-11): a configuração da loja uma vez ao abrir (todas as seções a usam); cada lista só
+  // quando a seção dela abre, uma vez — antes, as listas de quatro seções fechadas eram lidas ao abrir e tudo de novo quando
+  // a tela reconhecia o gestor (11 chamadas → 1 na primeira aba). `lib/leituras-por-secao.ts`.
+  const [listasPedidas] = useState(() => new ListasPorSecao());
+  // Bairros, cupons e regras do sinal: lendo / lida / falhou. A lista que se grava inteira só se grava LIDA (V16, ERR-1367).
+  const [estadoLista, setEstadoLista] = useState<Partial<Record<'bairros' | 'cupons' | 'regrasSinal', EstadoDaLista>>>({});
+  const marcarLista = (l: 'bairros' | 'cupons' | 'regrasSinal', e: EstadoDaLista) => setEstadoLista((m) => ({ ...m, [l]: e }));
+  // Só a leitura pedida por último pinta (V64): o "Tentar de novo" e a releitura depois de criar um cupom.
+  const leituraBairros = useRef(soAMaisNova()).current;
+  const leituraCupons = useRef(soAMaisNova()).current;
+  const leituraRegras = useRef(soAMaisNova()).current;
+  const falhaDaLista = (l: 'bairros' | 'cupons' | 'regrasSinal') => (e: unknown) => {
+    listasPedidas.falhou(l);
+    marcarLista(l, { situacao: 'falhou', erro: e instanceof Error && e.message ? e.message : undefined });
+  };
+  function lerBairros() {
+    marcarLista('bairros', { situacao: 'lendo' });
+    void leituraBairros(
+      () => api.cardapioBairros(),
+      (b: any) => {
+        setBairros((b as any[]) ?? []);
+        marcarLista('bairros', { situacao: 'ok' });
+      },
+      falhaDaLista('bairros'),
+    );
+  }
+  function lerCupons() {
+    marcarLista('cupons', { situacao: 'lendo' });
+    void leituraCupons(
+      () => api.cardapioCupons(),
+      (c: any) => {
+        setCupons((c as any[]) ?? []);
+        marcarLista('cupons', { situacao: 'ok' });
+      },
+      falhaDaLista('cupons'),
+    );
+  }
+  function lerRegrasSinal() {
+    marcarLista('regrasSinal', { situacao: 'lendo' });
+    void leituraRegras(
+      () => api.regrasSinalEncomenda(),
+      (r: any) => {
         setRegrasSinal(
           ((r as any[]) ?? []).map((x) => ({
             minItens: String(x.minItens ?? ''),
@@ -162,27 +202,96 @@ export function ConfigPanel({
             sinalPct: x.sinalPct != null ? String(x.sinalPct) : '',
             cancelHoras: x.cancelHoras != null ? String(x.cancelHoras) : '',
           })),
-        ),
-      )
-      .catch(() => {});
-    if (isGestor) {
-      api.integracoesDelivery().then((i: any) => setIntegracoes((i as any[]) ?? [])).catch(() => {});
+        );
+        marcarLista('regrasSinal', { situacao: 'ok' });
+      },
+      falhaDaLista('regrasSinal'),
+    );
+  }
+  const lerLista = (l: ListaDaSecao) => {
+    if (l === 'bairros') lerBairros();
+    else if (l === 'cupons') lerCupons();
+    else if (l === 'regrasSinal') lerRegrasSinal();
+    else if (l === 'banners') void lerBanners();
+    else void lerIntegracoes();
+  };
+
+  useEffect(() => {
+    lerLoja();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    for (const l of listasPedidas.abrir(sec, isGestor)) lerLista(l);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sec, isGestor]);
+
+  // A lista das integrações (INT-R1-54): a falha da leitura NÃO vira lista vazia — sem leitura boa, o erro com "Tentar de
+  // novo"; com ela, a última leitura fica e a faixa avisa. Só a resposta mais nova vale (V64).
+  const [falhaIntegracoes, setFalhaIntegracoes] = useState<{ erro: string; recusada: boolean } | null>(null);
+  const [integracoesLidas, setIntegracoesLidas] = useState(false);
+  const leituraIntegracoes = useRef(0);
+  async function lerIntegracoes() {
+    const minha = ++leituraIntegracoes.current;
+    const l = await lerComFalha(api.integracoesDelivery() as Promise<any[]>);
+    if (minha !== leituraIntegracoes.current) return;
+    if (l.ok) {
+      setIntegracoes(Array.isArray(l.valor) ? l.valor : []);
+      setIntegracoesLidas(true);
+      setFalhaIntegracoes(null);
+    } else {
+      // A recusa (403/404) invalida a lista guardada (INT-R1-54 da rodada 2): os cartões de antes não ficam como atuais.
+      if (l.recusada) {
+        setIntegracoes([]);
+        setIntegracoesLidas(false);
+      }
+      setFalhaIntegracoes({ erro: l.erro, recusada: l.recusada });
     }
-  }, [isGestor]);
+  }
+
+  // A lista dos BANNERS (PROMO-R1-20): a falha da leitura não vira lista vazia — sem leitura boa, o erro com "Tentar de
+  // novo" e a lista não se edita nem se grava (só o intervalo); com ela, a última leitura fica e a faixa avisa. Só a resposta
+  // mais nova vale (V64); a gravação confirmada também passa pelo número da leitura.
+  const [bannersLidos, setBannersLidos] = useState(false);
+  const [falhaBanners, setFalhaBanners] = useState<{ erro: string; recusada: boolean } | null>(null);
+  // PROMO-R1-21: outra pessoa salvou os banners depois da leitura desta tela (409) — pede para recarregar.
+  const [bannersMudaram, setBannersMudaram] = useState(false);
+  const leituraBanners = useRef(0);
+  async function lerBanners() {
+    const minha = ++leituraBanners.current;
+    const l = await lerComFalha(api.cardapioBanners() as Promise<any[]>);
+    if (minha !== leituraBanners.current) return;
+    if (l.ok) {
+      setBanners(Array.isArray(l.valor) ? l.valor : []);
+      setBannersLidos(true);
+      setFalhaBanners(null);
+      setBannersMudaram(false);
+    } else {
+      // A recusa (403/404) invalida a lista guardada; a falha passageira mantém a última leitura boa.
+      if (l.recusada) {
+        setBanners([]);
+        setBannersLidos(false);
+      }
+      setFalhaBanners({ erro: l.erro, recusada: l.recusada });
+    }
+  }
 
   async function salvarIntegracao(dto: any) {
     try {
       await api.salvarIntegracao(dto);
-      setIntegracoes(await api.integracoesDelivery() as any[]);
-      toast.success('Integração salva.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
+      return;
     }
+    toast.success('Integração salva.');
+    // A releitura que falha não desmente o salvar: a faixa da lista avisa e oferece "Tentar de novo".
+    await lerIntegracoes();
   }
 
   const up = (patch: any) => setLoja((l: any) => ({ ...(l ?? {}), ...patch }));
 
   async function salvarRegrasSinal() {
+    // A lista vai INTEIRA: sem a leitura feita, gravaria a vazia por cima das regras da loja (V16).
+    if (!podeGravarLista(estadoLista.regrasSinal)) return void toast.error('As regras do sinal ainda não foram lidas. Tente de novo.');
     try {
       const r = await api.setRegrasSinalEncomenda(
         regrasSinal
@@ -269,15 +378,33 @@ export function ConfigPanel({
     }
   }
 
-  async function salvarBanners(lista: any[], intervalo: number) {
+  // Grava só o que mudou (PROMO-R1-20): a lista — só se foi lida — com os ids lidos (PROMO-R1-21, 409 se mudou no meio);
+  // o intervalo, sozinho, quando é a única alteração.
+  async function salvarBanners(lista: any[], intervalo: number, plano: PlanoDosBanners) {
+    if (plano.recusa) {
+      toast.error(plano.recusa);
+      return;
+    }
+    if (!plano.lista && !plano.intervalo) {
+      toast.info('Nenhuma alteração para salvar.');
+      return;
+    }
     setSalvando(true);
     try {
-      const b = await api.setCardapioBanners(lista.filter((x) => x.imagemRef));
-      setBanners(b as any[]);
+      if (plano.lista) {
+        const b = await api.setCardapioBanners(comImagem(lista), idsDosBanners(banners));
+        leituraBanners.current++; // a leitura que saiu antes da gravação não pinta por cima dela (V64)
+        setBanners(Array.isArray(b) ? b : []);
+        setBannersLidos(true);
+        setFalhaBanners(null);
+        setBannersMudaram(false);
+      }
       // Intervalo do carrossel vive no tema_config da loja (o servidor mescla o tema por chave).
-      await gravarNaLoja({ temaConfig: { bannerIntervalo: intervalo } });
-      toast.success('Banners salvos.');
+      if (plano.intervalo) await gravarNaLoja({ temaConfig: { bannerIntervalo: intervalo } });
+      toast.success(plano.lista ? 'Banners salvos.' : 'Intervalo dos banners salvo.');
     } catch (e) {
+      const erro = e as { status?: number; code?: string } | null;
+      if (erro?.status === 409 && erro?.code === 'BANNERS_MUDARAM') setBannersMudaram(true);
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
     } finally {
       setSalvando(false);
@@ -347,6 +474,12 @@ export function ConfigPanel({
   async function addCupom() {
     if (!novoCupom.codigo.trim()) return;
     const n = (v: string) => (v ? Number(String(v).replace(',', '.')) : undefined);
+    // A mesma régua do servidor (PROMO-R1-05 — `regras-do-cupom.ts`, que confere de novo): o −10% aumentava o pedido.
+    const valorDigitado = n(novoCupom.valor);
+    if (novoCupom.tipo === 'percentual' && !(valorDigitado != null && valorDigitado > 0 && valorDigitado <= 100))
+      return void toast.error('O percentual do cupom tem de ser maior que 0 e até 100.');
+    if (novoCupom.tipo === 'valor' && !(valorDigitado != null && valorDigitado > 0))
+      return void toast.error('O valor do cupom tem de ser maior que zero.');
     try {
       await api.criarCupom({
         nome: novoCupom.nome.trim() || undefined,
@@ -365,14 +498,22 @@ export function ConfigPanel({
         maxUsos: novoCupom.maxUsos ? Number(novoCupom.maxUsos) : undefined,
       });
       setNovoCupom({ nome: '', codigo: '', tipo: novoCupom.tipo, valor: '', tetoDesconto: '', minimo: '', condicao: 'nenhuma', minDiasSemCompra: '', maxPorCliente: '', validoDe: '', validade: '', maxUsos: '' });
-      setCupons(await api.cardapioCupons());
+      receberCupons(await api.cardapioCupons());
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Erro'); }
   }
   async function delCupom(id: string) {
-    try { await api.removerCupom(id); setCupons(await api.cardapioCupons()); } catch { /* */ }
+    try { await api.removerCupom(id); receberCupons(await api.cardapioCupons()); } catch { /* */ }
+  }
+  // A lista relida depois de criar ou excluir: a leitura da seção que ainda está no caminho não pinta por cima (V64).
+  function receberCupons(c: any) {
+    leituraCupons.invalidar();
+    setCupons((c as any[]) ?? []);
+    marcarLista('cupons', { situacao: 'ok' });
   }
 
   async function salvarBairros(lista: any[]) {
+    // A lista vai INTEIRA: sem a leitura feita, gravaria só os digitados por cima dos bairros da loja (V16).
+    if (!podeGravarLista(estadoLista.bairros)) return void toast.error('Os bairros ainda não foram lidos. Tente de novo.');
     setSalvando(true);
     try {
       const b = await api.setCardapioBairros(lista.filter((x) => x.nome?.trim()));
@@ -578,7 +719,7 @@ export function ConfigPanel({
                           <div>
                             <label htmlFor="cupom-percentual" className="mb-1 block text-xs text-muted-foreground">% de desconto</label>
                             <div className="relative w-24">
-                              <Input id="cupom-percentual" type="number" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
+                              <Input id="cupom-percentual" type="number" min={0.01} max={100} step="any" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
                               <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                             </div>
                           </div>
@@ -646,7 +787,11 @@ export function ConfigPanel({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {cupons.length === 0 && <span className="text-sm text-muted-foreground">Nenhum cupom.</span>}
+                      {estadoLista.cupons?.situacao !== 'ok' ? (
+                        <ListaAindaNaoLida estado={estadoLista.cupons} oQue="os cupons" aoTentarDeNovo={lerCupons} />
+                      ) : (
+                        cupons.length === 0 && <span className="text-sm text-muted-foreground">Nenhum cupom.</span>
+                      )}
                       {cupons.map((c) => (
                         <span key={c.id} className="flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs">
                           <strong>{c.nome ? `${c.nome} · ${c.codigo}` : c.codigo}</strong> ·{' '}
@@ -833,6 +978,9 @@ export function ConfigPanel({
                         <p className="mb-2 text-xs text-muted-foreground">
                           Sobrepõem a base quando o pedido tem essa quantidade de itens. Ex.: 10–20 itens → sinal 50%, cancela até 48h.
                         </p>
+                        {estadoLista.regrasSinal?.situacao !== 'ok' ? (
+                          <ListaAindaNaoLida estado={estadoLista.regrasSinal} oQue="as regras por quantidade" aoTentarDeNovo={lerRegrasSinal} />
+                        ) : (<>
                         <div className="space-y-2">
                           {regrasSinal.map((r, i) => (
                             <div key={i} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-6">
@@ -872,6 +1020,7 @@ export function ConfigPanel({
                             <Button type="button" size="sm" onClick={salvarRegrasSinal}>Salvar regras</Button>
                           </div>
                         )}
+                        </>)}
                       </div>
                     )}
 
@@ -893,6 +1042,8 @@ export function ConfigPanel({
                     onRaios={(r) => up({ raios: r })}
                     onSalvarRaios={salvarLoja}
                     bairros={bairros}
+                    bairrosLidos={estadoLista.bairros}
+                    aoLerBairros={lerBairros}
                     onSalvarBairros={salvarBairros}
                     salvando={salvando}
                     pode={isGestor}
@@ -915,12 +1066,30 @@ export function ConfigPanel({
 
                 {/* BANNERS */}
                 {sec === 'banners' && (
-                  <Banners banners={banners} intervalo={loja?.temaConfig?.bannerIntervalo ?? 2} onSalvar={salvarBanners} salvando={salvando} pode={isGestor} />
+                  <Banners
+                    banners={banners}
+                    intervalo={loja?.temaConfig?.bannerIntervalo ?? 2}
+                    onSalvar={salvarBanners}
+                    salvando={salvando}
+                    pode={isGestor}
+                    lida={bannersLidos}
+                    falha={falhaBanners}
+                    mudou={bannersMudaram}
+                    aoTentarDeNovo={() => void lerBanners()}
+                  />
                 )}
 
                 {/* INTEGRAÇÕES */}
                 {sec === 'integracoes' && (
-                  <Integracoes lista={integracoes} onSalvar={salvarIntegracao} pode={isGestor} cardapioAtivo={!!loja?.ativo} />
+                  <Integracoes
+                    lista={integracoes}
+                    lida={integracoesLidas}
+                    falha={falhaIntegracoes}
+                    aoTentarDeNovo={() => void lerIntegracoes()}
+                    onSalvar={salvarIntegracao}
+                    pode={isGestor}
+                    cardapioAtivo={!!loja?.ativo}
+                  />
                 )}
 
                 {/* ROBÔ DE ATENDIMENTO */}
@@ -1160,7 +1329,7 @@ const MODOS_DA_AREA = [
 ] as const;
 
 function AreaAtendimento({
-  modo, onTrocarModo, lat, lng, raios, onRaios, onSalvarRaios, bairros, onSalvarBairros, salvando, pode,
+  modo, onTrocarModo, lat, lng, raios, onRaios, onSalvarRaios, bairros, bairrosLidos, aoLerBairros, onSalvarBairros, salvando, pode,
 }: {
   modo: string;
   onTrocarModo: (m: string) => Promise<boolean>;
@@ -1170,6 +1339,9 @@ function AreaAtendimento({
   onRaios: (r: any[]) => void;
   onSalvarRaios: () => void;
   bairros: any[];
+  /** A leitura dos bairros: só com ela feita a lista aparece e se grava (V16). */
+  bairrosLidos: EstadoDaLista | undefined;
+  aoLerBairros: () => void;
   onSalvarBairros: (l: any[]) => void;
   salvando: boolean;
   pode: boolean;
@@ -1214,9 +1386,26 @@ function AreaAtendimento({
         <AreasDesenhadas lat={lat} lng={lng} raios={raios} pode={pode} modoAtual={modo} aoUsarModo={() => onTrocarModo('mapa')} />
       ) : vista === 'raio' ? (
         <FaixasRaio raios={raios} onRaios={onRaios} onSalvar={onSalvarRaios} salvando={salvando} pode={pode} lat={lat} lng={lng} />
+      ) : bairrosLidos?.situacao !== 'ok' ? (
+        <ListaAindaNaoLida estado={bairrosLidos} oQue="os bairros" aoTentarDeNovo={aoLerBairros} />
       ) : (
         <ListaBairros bairros={bairros} onSalvar={onSalvarBairros} salvando={salvando} pode={pode} />
       )}
+    </div>
+  );
+}
+
+/** A lista da seção ainda não lida: "Lendo…" ou a falha com "Tentar de novo" — nunca a lista vazia que se grava (V16). */
+function ListaAindaNaoLida({ estado, oQue, aoTentarDeNovo }: { estado: EstadoDaLista | undefined; oQue: string; aoTentarDeNovo: () => void }) {
+  if (estado?.situacao !== 'falhou') return <p className="text-sm text-muted-foreground">Lendo {oQue}…</p>;
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+      <span>
+        Não deu para ler {oQue} agora{estado.erro ? ` (${estado.erro})` : ''}. A lista aparece quando a leitura der certo.
+      </span>
+      <Button type="button" variant="outline" size="sm" onClick={aoTentarDeNovo}>
+        Tentar de novo
+      </Button>
     </div>
   );
 }
@@ -1562,7 +1751,7 @@ function Robo({ loja, up, onSalvar, salvando, pode }: { loja: any; up: (p: any) 
   );
 }
 
-const CANAL_NOME: Record<string, string> = { ifood: 'iFood', rappi: 'Rappi', '99food': '99Food', anotaai: 'Anota Aí', keeta: 'Keeta', delivery_direto: 'Delivery Direto', open_delivery: 'Open Delivery (Abrasel)', cardapio_web: 'Cardápio Web', n8n: 'WhatsApp / n8n', mercadopago: 'Mercado Pago', pagseguro: 'PagBank / PagSeguro', rede: 'Rede (e.Rede)' };
+const CANAL_NOME: Record<string, string> = { ifood: 'iFood', rappi: 'Rappi', '99food': '99Food', anotaai: 'Anota Aí', keeta: 'Keeta', cardapio_web: 'Cardápio Web', n8n: 'WhatsApp / n8n', mercadopago: 'Mercado Pago', pagseguro: 'PagBank / PagSeguro', rede: 'Rede (e.Rede)' };
 
 // Gateways de PIX (Mercado Pago, PagBank, Rede) e WhatsApp/n8n são recursos do CARDÁPIO
 // DIGITAL do Regem — só aparecem quando ele está ativo (senão a loja usa cardápio
@@ -1579,7 +1768,6 @@ const gatewayConfigurado = (it: any) => (it.canal === 'rede' ? !!it.clientId && 
 const PLAT_META: Record<string, { cor: string; logo?: string }> = {
   ifood: { cor: '#EA1D2C', logo: '/integracoes/ifood.png' },
   '99food': { cor: '#FFC800', logo: '/integracoes/99food.png' },
-  delivery_direto: { cor: '#FF5A1F', logo: '/integracoes/delivery-direto.png' },
   cardapio_web: { cor: '#00A868', logo: '/integracoes/cardapio-web.png' },
   rappi: { cor: '#FF441F', logo: '/integracoes/rappi.png' },
   anotaai: { cor: '#6C2BD9', logo: '/integracoes/anotaai.png' },
@@ -1656,7 +1844,24 @@ function ModalIntegracao({ it, onClose, children }: { it: any; onClose: () => vo
   );
 }
 
-function Integracoes({ lista, onSalvar, pode, cardapioAtivo }: { lista: any[]; onSalvar: (dto: any) => void; pode: boolean; cardapioAtivo: boolean }) {
+function Integracoes({
+  lista,
+  lida,
+  falha,
+  aoTentarDeNovo,
+  onSalvar,
+  pode,
+  cardapioAtivo,
+}: {
+  lista: any[];
+  /** Já houve uma leitura boa da lista (INT-R1-54): sem ela, a falha não mostra "nenhuma integração". */
+  lida: boolean;
+  falha: { erro: string; recusada: boolean } | null;
+  aoTentarDeNovo: () => void;
+  onSalvar: (dto: any) => void;
+  pode: boolean;
+  cardapioAtivo: boolean;
+}) {
   // n8n é webhook puro (sem UI de card) — não precisa aparecer na lista de integrações.
   const visiveis = lista.filter(
     (it) => it.canal !== 'n8n' && (cardapioAtivo || !CANAIS_DO_CARDAPIO.includes(it.canal)),
@@ -1685,6 +1890,28 @@ function Integracoes({ lista, onSalvar, pode, cardapioAtivo }: { lista: any[]; o
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">Escolha uma plataforma para conectar. As chaves ficam guardadas com segurança e <strong>não são exibidas de volta</strong> — deixe o campo em branco para manter a atual.</p>
+      {/* INT-R1-54: a leitura da lista que falhou não esconde os cartões das integrações ativas. */}
+      {falha && falha.recusada && !lida && (
+        <p role="alert" className="rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+          Seu perfil não tem acesso às integrações desta loja ({falha.erro}).
+        </p>
+      )}
+      {falha && !falha.recusada && (
+        <div
+          role={lida ? 'status' : 'alert'}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60">
+            {lida
+              ? 'Não consegui atualizar as integrações agora — mostrando a última leitura.'
+              : `Não deu para ler as integrações agora (${falha.erro}). Os cartões aparecem quando a leitura der certo.`}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+      {!lida && !falha && <p className="text-sm text-muted-foreground">Lendo as integrações…</p>}
       {!cardapioAtivo && (
         <p className="rounded bg-secondary px-2 py-1 text-[11px] text-muted-foreground">Mercado Pago, PagBank, Rede e WhatsApp/n8n aparecem quando o <strong>cardápio digital do Regem</strong> está ativo — são recursos dele.</p>
       )}
@@ -1711,24 +1938,34 @@ function Integracoes({ lista, onSalvar, pode, cardapioAtivo }: { lista: any[]; o
       </div>
       {itemAberto && (
         <ModalIntegracao it={itemAberto} onClose={() => setAberto(null)}>
-          <IntegracaoCard it={itemAberto} onSalvar={onSalvar} pode={pode} />
+          <IntegracaoCard it={itemAberto} onSalvar={onSalvar} pode={pode} aoMudar={aoTentarDeNovo} />
         </ModalIntegracao>
       )}
     </div>
   );
 }
 
-function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) => void; pode: boolean }) {
+function IntegracaoCard({
+  it,
+  onSalvar,
+  pode,
+  aoMudar,
+}: {
+  it: any;
+  onSalvar: (dto: any) => void;
+  pode: boolean;
+  /** Relê a lista das integrações depois de uma ação que muda a situação do cartão (INT-R1-67). */
+  aoMudar?: () => void;
+}) {
   const [ativo, setAtivo] = useState(!!it.ativo);
   const [merchantId, setMerchantId] = useState(it.merchantId ?? '');
   const [clientId, setClientId] = useState(it.clientId ?? '');
   const [clientSecret, setClientSecret] = useState('');
   const [tokenV, setTokenV] = useState('');
   const [cor, setCor] = useState(it.cor ?? '');
-  // Delivery Direto tem URL base fixa — pré-preenche quando ainda não há merchantId.
   useEffect(() => {
     setAtivo(!!it.ativo);
-    setMerchantId(it.merchantId ?? (it.canal === 'delivery_direto' ? 'https://deliverydireto.com.br/open-delivery-api/v1' : ''));
+    setMerchantId(it.merchantId ?? '');
     setClientId(it.clientId ?? '');
     setCor(it.cor ?? '');
   }, [it]);
@@ -1741,23 +1978,25 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
   const ehGatewayPix = ehMp || ehPs || ehRede;
   const ehCw = it.canal === 'cardapio_web';
   const ehFood99 = it.canal === '99food';
-  const ehDD = it.canal === 'delivery_direto';
-  const ehOD = it.canal === 'open_delivery' || ehDD;
   const ehAnota = it.canal === 'anotaai';
   const ehIfood = it.canal === 'ifood';
-  const DD_BASE = 'https://deliverydireto.com.br/open-delivery-api/v1';
   const [ifoodMsg, setIfoodMsg] = useState('');
   const [ifoodBusy, setIfoodBusy] = useState(false);
-  // Estado do pedido de integração do iFood (vem do listarIntegracoes.pedidoStatus).
-  const ifoodStatus: string | null = it.pedidoStatus ?? null;
-  const ifoodPendente = ifoodStatus === 'pendente';
-  const ifoodConectado = !!it.ativo && ifoodStatus === 'conectado';
+  // Estado do pedido de integração do iFood (vem do listarIntegracoes.pedidoStatus). INT-R1-67: a situação que a ação
+  // acabou de gravar (`ifoodLocal`) vale até a lista relida trazer a dela — antes o cartão seguia "conectado" com
+  // "Desativar" habilitado depois de desativar.
+  const [ifoodLocal, setIfoodLocal] = useState<string | null>(null);
+  useEffect(() => setIfoodLocal(null), [it.pedidoStatus, it.ativo]);
+  const cartaoIfood = cartaoDoIfood(it, ifoodLocal);
+  const ifoodPendente = cartaoIfood.mostra === 'pendente';
+  const ifoodConectado = cartaoIfood.mostra === 'conectado';
   async function solicitarIfood() {
     setIfoodBusy(true);
     setIfoodMsg('');
     try {
       await api.ifoodSolicitar();
-      onSalvar({ canal: it.canal, cor: cor || '' }); // persiste só a cor (não mexe em credencial)
+      setIfoodLocal('pendente');
+      onSalvar({ canal: it.canal, cor: cor || '' }); // persiste só a cor (não mexe em credencial) e relê a lista
       setIfoodMsg('Solicitação enviada. A equipe Regem vai pedir a autorização da sua loja no iFood — autorize no seu Portal do Parceiro (Integrações) e ativamos.');
     } catch (e: any) {
       setIfoodMsg('Erro ao solicitar: ' + (e?.message ?? ''));
@@ -1771,6 +2010,9 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setIfoodMsg('');
     try {
       await api.ifoodDesativar();
+      // O serviço gravou a remoção pendente: o cartão mostra já, e a lista relida confirma.
+      setIfoodLocal('pendente_remocao');
+      aoMudar?.();
       setIfoodMsg('Desativação solicitada. Avisamos a distribuição para remover a loja do app no portal.');
     } catch (e: any) {
       setIfoodMsg('Erro ao desativar: ' + (e?.message ?? ''));
@@ -1795,7 +2037,7 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
       setPixTestBusy(false);
     }
   }
-  const [ambiente, setAmbiente] = useState('producao');
+  // O Cardápio Web: o cartão não tem campo de ambiente — na edição o servidor mantém o gravado (INT-R1-61, `corpoDoSalvarCw`).
   const [cwMsg, setCwMsg] = useState('');
   const [cwBusy, setCwBusy] = useState(false);
   const [f99Msg, setF99Msg] = useState('');
@@ -1832,9 +2074,24 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
   // PRODUÇÃO — onboarding self-service (sem credenciais digitadas pelo lojista).
   const [f99Status, setF99Status] = useState<any>(null);
   const [f99Lojas, setF99Lojas] = useState<any[]>([]);
+  // INT-R1-54: a situação da 99 que não foi lida não vira "desconectada" — sem ela o cartão não oferece "Conectar com
+  // 99Food" (a loja pode estar conectada); com uma leitura anterior, ela fica com o aviso. Só a resposta mais nova vale.
+  const [f99Falha, setF99Falha] = useState<{ erro: string; recusada: boolean } | null>(null);
+  const leituraF99 = useRef(0);
   async function carregarStatusF99() {
-    try { setF99Status(await api.food99Status()); } catch { /* ignore */ }
+    const minha = ++leituraF99.current;
+    const l = await lerComFalha(api.food99Status());
+    if (minha !== leituraF99.current) return;
+    if (l.ok) {
+      setF99Status(l.valor);
+      setF99Falha(null);
+    } else {
+      // A recusa (403/404) invalida a situação guardada (INT-R1-54 da rodada 2): não fica "Conectado" de antes como atual.
+      if (l.recusada) setF99Status(null);
+      setF99Falha({ erro: l.erro, recusada: l.recusada });
+    }
   }
+  const f99 = cartaoDa99(f99Status, f99Falha);
   useEffect(() => {
     if (ehFood99) carregarStatusF99();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1934,12 +2191,9 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setCwBusy(true);
     setCwMsg('');
     try {
-      await api.cardapioWebSalvarChave({
-        apiKey: tokenV,
-        codigoLoja: merchantId,
-        ambiente,
-        unidadeId: unidadeSel || undefined,
-      });
+      // INT-R1-61/64: na edição não vão a loja nem o ambiente (o servidor mantém os gravados); a ligação nova leva produção
+      // e a loja escolhida para ela, se a lista de lojas já chegou (sem ela, o servidor usa a do topo).
+      await api.cardapioWebSalvarChave(corpoDoSalvarCw(it, { apiKey: tokenV, codigoLoja: merchantId }, unidadeSel || null));
       // Persiste a cor do card (config.cor), sem tocar na chave/env.
       onSalvar({ canal: it.canal, cor: cor || '' });
       setCwMsg('Salvo. O Regem já puxa os pedidos do Cardápio Web.');
@@ -1979,13 +2233,13 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
             <p className="rounded bg-ok/10 px-2 py-1 text-[11px] font-semibold text-ok">✓ Conectado ao iFood — pedidos entram automaticamente.</p>
           ) : ifoodPendente ? (
             <p className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">⏳ Solicitação enviada — aguardando a equipe Regem finalizar a conexão (após você autorizar no Portal do Parceiro).</p>
-          ) : ifoodStatus === 'pendente_remocao' ? (
-            <p className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">Remoção solicitada — aguardando a distribuição tirar a loja do app.</p>
+          ) : cartaoIfood.mostra === 'remocao' ? (
+            <p role="status" className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">Remoção solicitada — aguardando a distribuição tirar a loja do app.</p>
           ) : null}
           {ifoodMsg && <p className="text-[11px] text-muted-foreground">{ifoodMsg}</p>}
           {pode && (
             <div className="flex flex-wrap justify-end gap-2">
-              {ifoodConectado || ifoodPendente ? (
+              {cartaoIfood.podeDesativar ? (
                 <Button type="button" size="sm" variant="outline" disabled={ifoodBusy} onClick={desativarIfood}>Desativar</Button>
               ) : (
                 <Button type="button" size="sm" disabled={ifoodBusy} onClick={solicitarIfood}>Solicitar integração</Button>
@@ -2073,7 +2327,24 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
           {f99Status?.configurado === false && (
             <p className="rounded bg-warn/10 px-2 py-1 text-[11px] text-warn">A integração ainda não foi habilitada no servidor. Fale com o suporte Regem.</p>
           )}
-          {f99Status?.conectado ? (
+          {f99.desatualizado && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[11px]">
+              <span className="min-w-0 flex-1">Não consegui atualizar a situação da 99 agora — mostrando a última leitura.</span>
+              <Button type="button" size="sm" variant="outline" disabled={f99Busy} onClick={() => void carregarStatusF99()}>Tentar de novo</Button>
+            </div>
+          )}
+          {f99.mostra === 'lendo' ? (
+            <p className="text-[11px] text-muted-foreground">Lendo a situação da 99…</p>
+          ) : f99.mostra === 'recusado' ? (
+            <p role="alert" className="rounded bg-secondary px-2 py-1 text-[11px]">Seu perfil não tem acesso à situação da 99 ({f99Falha?.erro}).</p>
+          ) : f99.mostra === 'nao_lido' ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn/40 bg-warn/10 px-3 py-2 text-[12px]">
+              <p className="min-w-0 flex-1 basis-48">
+                Não deu para ler a situação da 99 agora ({f99Falha?.erro}).{it.ativo ? ' A integração está ativa nesta loja.' : ''} Os botões aparecem quando a leitura der certo.
+              </p>
+              <Button type="button" size="sm" variant="outline" disabled={f99Busy} onClick={() => void carregarStatusF99()}>Tentar de novo</Button>
+            </div>
+          ) : f99Status?.conectado ? (
             <div className="rounded border border-ok/40 bg-ok/10 px-3 py-2 text-[12px]">
               <p className="font-medium text-ok">Conectado{f99Status?.shopName ? `: ${f99Status.shopName}` : ''}</p>
               <p className="text-[11px] text-muted-foreground">Loja vinculada. Os pedidos do 99Food chegam automaticamente por webhook.</p>
@@ -2113,7 +2384,8 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
               </div>
             )
           )}
-          {f99Status?.conectado && pode && (
+          {/* As ações pela situação VERIFICÁVEL (INT-R1-54): com a leitura recusada, o "Conectado" guardado não habilita nada. */}
+          {f99.mostra === 'conectado' && pode && (
             <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-2">
               <Button type="button" size="sm" variant="ghost" disabled={f99Busy} onClick={exportarCatalogoF99} title="Cria as categorias/itens do Regem no 99Food">Exportar catálogo</Button>
             </div>
@@ -2135,27 +2407,6 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
               <Button type="button" size="sm" disabled={anotaBusy} onClick={salvarAnota}>Salvar token</Button>
             </div>
           )}
-        </>
-      ) : ehOD ? (
-        <>
-          {ehDD ? (
-            <p className="text-[11px] text-muted-foreground">Integração oficial do <strong>Delivery Direto</strong> (padrão Open Delivery). No painel do Delivery Direto, gere as <strong>credenciais de API</strong> (Client ID e Secret) e cole aqui. O Regem puxa os pedidos e devolve o status automaticamente.</p>
-          ) : (
-            <p className="text-[11px] text-muted-foreground">Padrão aberto da Abrasel. Cole a <strong>URL base da API Open Delivery</strong> do marketplace e as credenciais OAuth. O Regem faz o polling dos pedidos e devolve o status automaticamente.</p>
-          )}
-          <div className="grid gap-2">
-            {ehDD ? (
-              <p className="rounded bg-secondary px-2 py-1 text-[11px] text-muted-foreground">Servidor: <code>{DD_BASE}</code> (padrão do Delivery Direto)</p>
-            ) : (
-              <Campo label="URL base da API Open Delivery"><Input value={merchantId} onChange={(e) => setMerchantId(e.target.value)} placeholder="https://.../open-delivery-api/v1" className="h-8" disabled={!pode} /></Campo>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Campo label="Client ID"><Input value={clientId} onChange={(e) => setClientId(e.target.value)} className="h-8" disabled={!pode} /></Campo>
-              <Campo label={`Client Secret${it.temSecret ? ' (salvo)' : ''}`}>
-                <Input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder={it.temSecret ? '•••••• (mantém)' : ''} className="h-8" disabled={!pode} />
-              </Campo>
-            </div>
-          </div>
         </>
       ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2206,7 +2457,29 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
 // O mesmo número de `MAX_BANNERS` do servidor (`cardapio/banner-destino.ts`).
 const MAX_BANNERS = 6;
 
-function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: any[]; intervalo: number; onSalvar: (l: any[], intervalo: number) => void; salvando: boolean; pode: boolean }) {
+function Banners({
+  banners,
+  intervalo,
+  onSalvar,
+  salvando,
+  pode,
+  lida,
+  falha,
+  mudou,
+  aoTentarDeNovo,
+}: {
+  banners: any[];
+  intervalo: number;
+  onSalvar: (l: any[], intervalo: number, plano: PlanoDosBanners) => void;
+  salvando: boolean;
+  pode: boolean;
+  /** Já houve uma leitura boa da lista (PROMO-R1-20): sem ela, a lista não aparece nem se grava — só o intervalo. */
+  lida: boolean;
+  falha: { erro: string; recusada: boolean } | null;
+  /** Outra pessoa salvou os banners depois da leitura desta tela (409, PROMO-R1-21). */
+  mudou: boolean;
+  aoTentarDeNovo: () => void;
+}) {
   const [lista, setLista] = useState<any[]>(banners);
   const [seg, setSeg] = useState<number>(intervalo);
   const [prods, setProds] = useState<any[]>([]);
@@ -2233,6 +2506,9 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
     setLista(cp);
   }
   const opcoesProd = prods.map((p) => ({ id: String(p.id), nome: String(p.nome) }));
+  // O que este "Salvar" grava: a lista só se mudou (e foi lida); o intervalo só se mudou (PROMO-R1-20).
+  const salvar = (l: any[], s: number) =>
+    onSalvar(l, s, planoDoSalvarDosBanners({ lista: l, lidos: banners, listaLida: lida, intervalo: s, intervaloLido: intervalo }));
 
   return (
     <div className="space-y-3">
@@ -2244,9 +2520,42 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
       <label className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Trocar de banner a cada</span>
         <Input type="number" min={1} value={seg} onChange={(e) => setSeg(Math.max(1, Number(e.target.value) || 2))} className="h-8 w-20" disabled={!pode} />
-        <span className="text-muted-foreground">segundos {lista.length < 2 && '(vale com 2+ banners)'}</span>
+        <span className="text-muted-foreground">segundos {lida && lista.length < 2 && '(vale com 2+ banners)'}</span>
       </label>
-      {lista.map((b, i) => {
+      {/* PROMO-R1-20: a leitura que falhou não vira "Nenhum banner ainda" — o erro, com "Tentar de novo". */}
+      {falha && falha.recusada && !lida && (
+        <p role="alert" className="rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+          Seu perfil não tem acesso aos banners desta loja ({falha.erro}).
+        </p>
+      )}
+      {falha && !falha.recusada && (
+        <div
+          role={lida ? 'status' : 'alert'}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60">
+            {lida
+              ? 'Não consegui atualizar os banners agora — mostrando a última leitura.'
+              : `Não deu para ler os banners agora (${falha.erro}). A lista aparece quando a leitura der certo; até lá, só o intervalo pode ser salvo.`}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+      {/* PROMO-R1-21: outra pessoa salvou no meio — a alteração desta tela não foi gravada. */}
+      {mudou && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 basis-60">
+            Outra pessoa salvou os banners depois que esta tela os leu. A sua alteração não foi gravada: recarregue para ver como estão agora e refaça.
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Recarregar os banners
+          </Button>
+        </div>
+      )}
+      {!lida && !falha && <p className="text-sm text-muted-foreground">Lendo os banners…</p>}
+      {lida && lista.map((b, i) => {
         const resumo = resumoDoDestino(b, opcoesProd, cats);
         return (
           <div key={i} className="flex flex-col gap-3 rounded-lg border border-border p-2.5 sm:flex-row sm:items-start">
@@ -2292,10 +2601,12 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
           </div>
         );
       })}
-      {lista.length === 0 && <p className="text-sm text-muted-foreground">Nenhum banner ainda.</p>}
+      {lida && lista.length === 0 && <p className="text-sm text-muted-foreground">Nenhum banner ainda.</p>}
       {pode && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {lista.length < MAX_BANNERS ? (
+          {!lida ? (
+            <span aria-hidden="true" />
+          ) : lista.length < MAX_BANNERS ? (
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => setLista((l) => [...l, { imagemRef: '', titulo: '', link: '', ativo: true }])}>＋ Banner</Button>
               <Button type="button" size="sm" variant="outline" onClick={() => setCriandoComIa(true)}>✨ Criar com IA</Button>
@@ -2303,7 +2614,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
           ) : (
             <span className="text-xs text-muted-foreground">Máximo de {MAX_BANNERS} banners.</span>
           )}
-          <Button type="button" onClick={() => onSalvar(lista, seg)} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
+          <Button type="button" onClick={() => salvar(lista, seg)} disabled={salvando}>{salvando ? 'Salvando…' : lida ? 'Salvar' : 'Salvar o intervalo'}</Button>
         </div>
       )}
       {criandoComIa && (
@@ -2315,7 +2626,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
             const nova = [...lista.filter((x) => x.imagemRef), { titulo: '', link: '', ativo: true, ...b }];
             setLista(nova);
             setCriandoComIa(false);
-            onSalvar(nova, seg);
+            salvar(nova, seg);
           }}
         />
       )}
@@ -2332,7 +2643,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
             const nova = lista.map((x, j) => (j === destinoDe ? { ...x, ...patch } : x));
             setLista(nova);
             setDestinoDe(null);
-            onSalvar(nova, seg);
+            salvar(nova, seg);
           }}
         />
       )}

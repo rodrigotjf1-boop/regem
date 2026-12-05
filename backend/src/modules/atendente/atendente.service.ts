@@ -3,7 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { comMemoDaResposta } from '../../common/memo-da-resposta';
 import { ehServidorLocal } from '../../common/modo';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
-import { IaEmpresaService } from '../ia/ia-empresa.service';
+import { IaEmpresaService, type PedidoDeIa, type RespostaDaIa } from '../ia/ia-empresa.service';
 import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
@@ -13,6 +13,7 @@ import {
   RECURSO_DO_ATENDENTE,
   TETOS,
   VERSAO_DO_FLUXO,
+  anunciaLinkDoCardapioSemEndereco,
   atendeNoRegem,
   canalDaMensagem,
   avisoParaTentarDeNovo,
@@ -22,15 +23,38 @@ import {
   esforcoDoAtendente,
   mensagemDeFalha,
   mensagensDaMemoria,
+  dicaDaConfirmacaoDaMudanca,
+  dicaDoNumeroDoMenu,
+  dicaDoSimDoMenu,
+  horarioComOPeriodoDoCliente,
+  horarioDaOpcaoEscolhida,
   modeloDoAtendente,
+  opcaoEscolhidaDoMenu,
   perguntaDoAudio,
+  perguntaDoNumeroDoMenu,
   perguntaDoTexto,
+  porOLinkAnunciado,
   prepararResposta,
   resumoDoCliente,
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
   SO_LEEM,
+  textoQueOSistemaMandou,
+  tirarAPromessaDeAviso,
+  tirarASaudacaoRepetida,
+  tirarLinkRepetido,
+  tirarMenuRepetido,
+  tirarODesdizer,
+  tirarOEcoDoPasso,
+  tirarOpcoesQuandoVaiVoltar,
+  tirarOpcoesSemSentido,
+  tirarOTropecoDesfeito,
+  tirarOJaRespondi,
+  tirarFalaDeBastidor,
+  tirarOSePassarRepetido,
+  tirarOConviteRepetido,
+  tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
@@ -73,6 +97,11 @@ export interface TrilhaDaResposta {
 export interface OpcoesDaResposta {
   antes?: string[];
   retomada?: boolean;
+  /**
+   * A AVALIAÇÃO DO ATENDENTE (Q1, AV-2/AV-7): a IA desta resposta — a chave da DISTRIBUIÇÃO, fora do medidor das lojas, com o uso
+   * somado na rodada (quem chama guarda). Sem ela, a IA da empresa (o caminho de sempre).
+   */
+  pedir?: (p: PedidoDeIa) => Promise<RespostaDaIa>;
 }
 
 /** O aviso da retomada: o mesmo do 2.4 para a resposta que falhou depois de usar ferramentas — não repetir nenhuma ação. */
@@ -272,11 +301,27 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const tom = lida.tom;
     // A3: o texto da resposta que morreu num reinício vai antes (o cliente não repete); na retomada, o aviso de não refazer nada.
     const pergunta = [...(opcoes.antes ?? []), lida.pergunta].join('\n');
-    const perguntaParaAIa = opcoes.retomada ? pergunta + AVISO_DA_RETOMADA : pergunta;
 
     // 2. A memória da conversa.
     const conversa = chaveDaMemoria(msg, contexto);
-    const memoria = mensagensDaMemoria(await this.memoria.ler(tenantId, conversa));
+    const vezes = await this.memoria.ler(tenantId, conversa);
+    const memoria = mensagensDaMemoria(vezes);
+    // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
+    const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    // A opção que o número escolhe (a 10ª rodada, 03/12/2026): o horário vai como o Regem ofereceu (B11), o "Ver cardápio" pede o
+    // link (A11) e o menu de uma opção que sobrou do anterior sai (A8).
+    const escolhida = veioDeAudio ? null : opcaoEscolhidaDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    // O "Pode registrar" (ou "sim", "1") com a conferência da MUDANÇA aberta é o "Pode alterar" (C7 da avaliação, 02/12/2026).
+    const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
+    // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
+    const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim].filter(Boolean).join('\n');
+    // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
+    // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
+    const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const perguntaDaIa = opcaoDoNumero ? [...(opcoes.antes ?? []), opcaoDoNumero].join('\n') : pergunta;
+    const comDica = dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa;
+    const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
     const emCurso = !!contexto?.emCurso;
@@ -289,12 +334,37 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
     let contextoVale = contexto != null;
+    // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
+    // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
+    const mandados: string[] = [];
+    // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
+    // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
+    let linkDaVez: string | null = null;
+    // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
+    let linkDeAcompanharDaVez: string | null = null;
+    // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
+    let semAvisoDaVez = false;
     const portas = {
-      pedir: (p: any) => this.ia.pedir(tenantId, p),
+      pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
-        return this.ferramentas.executar(nome, entrada, c);
+        // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
+        const daVez = nome === 'mexer_no_pedido' ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta) : entrada;
+        const feito = await this.ferramentas.executar(nome, daVez, c);
+        const mandado = textoQueOSistemaMandou(feito?.dados);
+        if (mandado) mandados.push(mandado);
+        const dados: any = feito?.ok ? feito.dados : null;
+        if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
+        else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
+        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
+          const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
+          if (doAcompanhar) {
+            linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
+            semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+          }
+        }
+        return feito;
       },
       modelo,
       esforco,
@@ -311,7 +381,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           }
         : {}),
     };
-    const textoDe = (r: FimDoLaco) => (r.motivo === null ? r.texto : '');
+    // C7 e C10 da 20ª rodada (ERR-1402): a fala de bastidor ("Sua resposta pode ficar vazia.", "Empty response since…") sai já
+    // aqui — antes do "Confere a resposta", para a resposta que era só isso contar como vazia.
+    const textoDe = (r: FimDoLaco) => (r.motivo === null ? tirarFalaDeBastidor(r.texto) : '');
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
     let consultas = [...r.consultas];
@@ -319,7 +391,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
     if (!falha) {
-      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0 });
+      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
         // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).
@@ -332,7 +404,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         r = r2;
         if (r2.motivo === 'falha_da_ia' || r2.motivo === 'nao_fechou' || r2.motivo === 'sem_prazo') falha = r2.motivo;
         // A segunda nunca tenta de novo: vazia → o caminho de falha; sem ferramenta → a resposta segue.
-        else if (conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1 }).vazia) falha = 'vazia';
+        else if (conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1, oSistemaMandou: mandados.length > 0 }).vazia) falha = 'vazia';
       } else if (conf.vazia) {
         falha = 'vazia';
       }
@@ -341,14 +413,65 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // 4. A resposta (UMA chamada ao `responder`). Com o que chegou no meio, a resposta cita a ÚLTIMA mensagem do cliente.
     const msgDaResposta = chegaram.ids.length ? { ...msg, mensagemIds: [...idsDaMensagem(msg), ...chegaram.ids] } : msg;
     const perguntaDaVez = [pergunta, ...chegaram.textos].join('\n');
+    // Q3: com a mensagem do passo já enviada, a resposta perde o que só a repete. Na conversa por áudio fica como veio (a voz
+    // diz que o resumo foi por escrito).
+    // C12 da 15ª rodada: a frase que desdiz um valor já dito sem pôr o certo no lugar sai (a 1ª tentativa pode já ter feito a ação).
+    // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
+    // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
+    // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
+    // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
+    // C16 da 24ª rodada (ERR-1453): o "Oi, Nome!" de novo no meio da conversa sai (a última resposta há menos de 1 hora).
+    // C12 da 25ª rodada (ERR-1457): o "é só me chamar 😊" já dito nesta conversa não se repete.
+    const semDesdizer = tirarASaudacaoRepetida(
+      tirarAPromessaDeAviso(
+        tirarOConviteRepetido(
+          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+          vezes.map((v) => v.resposta),
+        ),
+        semAvisoDaVez,
+      ),
+      vezes[vezes.length - 1],
+    );
+    const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
+    // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
+    // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
+    // A10 da 16ª rodada: o link do cardápio anunciado sem nenhuma ferramenta de link nesta resposta — o Regem busca o do cliente
+    // (link_personalizado, só leitura; só onde a ferramenta funciona) para ele ir junto, em vez da frase pendurada.
+    if (!falha && !linkDaVez && ['whatsapp', 'teste'].includes(String(canalDaMensagem(msg))) && anunciaLinkDoCardapioSemEndereco(semEco)) {
+      const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
+      if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+    }
+    const comOLink = porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
+    // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
+    // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
+    // na memória também, para o número seguinte achar a opção que o cliente viu.
+    const semLinkRepetido = tirarLinkRepetido(
+      comOLink,
+      vezes.map((v) => v.resposta),
+      escolhida ? `${perguntaDaVez}\n${escolhida}` : perguntaDaVez,
+      vezes.map((v) => v.pergunta),
+    );
+    // B4 da 17ª rodada: o cliente que vai ver e volta não recebe opções (os botões pediam a escolha que ele acabou de adiar).
+    const respostaDaIa = tirarSobraDoMenu(
+      tirarOpcoesSemSentido(tirarOpcoesQuandoVaiVoltar(semLinkRepetido, perguntaDaVez)),
+      vezes[vezes.length - 1],
+      escolhida,
+    );
+    const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
+    // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
+    // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).
+    const paraEnviar = veioDeAudio ? respostaDaIa : tirarMenuRepetido(respostaDaIa, vezes[vezes.length - 1]);
     let msVoz: number | null = null;
     let falou = false;
     const t4 = Date.now();
     try {
       if (falha) {
         await this.caminhoDeFalha(msgDaResposta);
+      } else if (soOPasso) {
+        // Nada de novo para dizer: o cliente já recebeu a mensagem do passo. Só encerra a vez (o "digitando" e o que chegou).
+        await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });
       } else {
-        const prep = prepararResposta({ bruto: textoDe(r), msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
+        const prep = prepararResposta({ bruto: paraEnviar, msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
         let audioBase64: string | null = null;
         if (prep.falar) {
           // "Gravando…" enquanto a voz sai (Q7, 30/11/2026 — na loja por QR; a API oficial só tem o "digitando").
@@ -394,13 +517,18 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       chegaramNoMeio: chegaram.textos.length,
       retomada: !!opcoes.retomada,
     };
-    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: textoDe(r), consultas }, trilha);
+    // A memória guarda o que o cliente VIU da IA (a frase que repetia o passo nunca saiu). Sem texto, "👆" — a mensagem do passo,
+    // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente).
+    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: soOPasso ? '👆' : respostaDaIa, consultas }, trilha);
     this.logger.log(
       `resposta em ${(trilha.ms / 1000).toFixed(1)} s (empresa ${tenantId.slice(0, 8)}; instruções ${msInstrucoes} ms, contexto ${msContexto} ms` +
         `${trilha.msAudio != null ? `, áudio ${trilha.msAudio} ms` : ''}; IA ${trilha.chamadas}× [${trilha.msDaIa.join(', ')}] ms, cache lido ${trilha.tokensCacheLeitura}/${trilha.tokensEntrada + trilha.tokensCacheEscrita + trilha.tokensCacheLeitura} tokens` +
         `; ferramentas ${trilha.ferramentas.map((f) => `${f.nome}${f.ok ? '' : '!'} ${f.ms}`).join(', ') || 'nenhuma'}` +
         `${msVoz != null ? `; voz ${msVoz} ms` : ''}${chegaram.textos.length ? `; chegaram no meio ${chegaram.textos.length}` : ''}` +
-        `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''})`,
+        `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''}` +
+        `${soOPasso ? '; só a mensagem do passo' : mandados.length && semEco !== textoDe(r) ? '; eco do passo tirado' : ''}` +
+        `${comOLink !== semEco ? '; link anunciado posto' : ''}${respostaDaIa !== comOLink ? '; link repetido tirado' : ''}` +
+        `${!soOPasso && paraEnviar !== respostaDaIa ? '; menu repetido tirado' : ''})`,
     );
     return trilha;
   }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
@@ -240,6 +240,45 @@ descrever('promoções pelo WhatsApp no cardápio (Postgres real)', () => {
 
     it('telefone que não é telefone: nada a registrar', async () => {
       expect(await escolhaNoCheckout(db, { tenantId: T, lojaNome: 'Cantina', telefone: '', clienteId: null, marcada: true })).toBe('sem_telefone');
+    });
+
+    it('PROMO-R1-25: dois primeiros pedidos juntos do mesmo telefone gravam UM aceite só (antes, dois)', async () => {
+      // Segura cada gravação do histórico até chegarem duas (as duas leram "nunca respondeu") ou até o tempo de espera — com
+      // a trava por empresa + número, a segunda nem chega a gravar antes de a primeira terminar.
+      const original = (Client.prototype as any).query;
+      let chegaram = 0;
+      let soltar!: () => void;
+      const solta = new Promise<void>((r) => (soltar = r));
+      const tempo = setTimeout(() => soltar(), 3_000);
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : args[0]?.text;
+        if (/insert\s+into\s+"?marketing_consentimento"?/i.test(String(texto ?? ''))) {
+          chegaram += 1;
+          if (chegaram >= 2) soltar();
+          const cb = args.find((a) => typeof a === 'function');
+          if (cb) {
+            solta.then(() => original.apply(this, args));
+            return undefined;
+          }
+          return solta.then(() => original.apply(this, args));
+        }
+        return original.apply(this, args);
+      };
+      const eli = await cliente(T, 'Eli', '21944443333');
+      const p = { tenantId: T, lojaNome: 'Cantina', telefone: '21944443333', clienteId: eli, marcada: true };
+      let r: string[];
+      try {
+        r = await Promise.all([escolhaNoCheckout(db, p), escolhaNoCheckout(db, { ...p, telefone: '(21) 94444-3333' })]);
+      } finally {
+        clearTimeout(tempo);
+        (Client.prototype as any).query = original;
+      }
+      expect(r.sort()).toEqual(['aceite', 'ja_respondido']);
+      expect((await eventos(T)).filter((e: any) => e.telefone_chave === '21944443333').map((e: any) => e.acao)).toEqual(['aceite']);
+      // O SAIR do WhatsApp continua gravando cada pedido, e o checkout seguinte respeita a saída.
+      await registrarSaida(db, { tenantId: T, telefone: '21944443333', origem: 'whatsapp', motivo: 'palavra_chave' });
+      expect(await escolhaNoCheckout(db, p)).toBe('continua_fora');
+      expect((await eventos(T)).filter((e: any) => e.telefone_chave === '21944443333').map((e: any) => e.acao)).toEqual(['aceite', 'saida']);
     });
   });
 

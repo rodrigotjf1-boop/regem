@@ -83,7 +83,10 @@ export function PublicarIntegracoes() {
       setSit({ linhas: r.linhas, podePublicar: r.podePublicar, semConexao: r.semConexao });
       setResumo(r.resumo);
       setErro(null);
-      if (r.linhas.some((l) => l.modo === 'ao_publicar' && l.tom === 'problema')) toast.error(r.resumo);
+      // INT-R4-13: pelo resultado de cada destino (`publicacao`) — o Farol que não recebeu o pedido também é erro; a
+      // resposta antiga (sem o campo) segue a regra de antes.
+      if (r.linhas.some((l) => (l.publicacao ? l.publicacao === 'falhou' : l.modo === 'ao_publicar' && l.tom === 'problema')))
+        toast.error(r.resumo);
       else toast.success(r.resumo);
     } catch (e) {
       toast.error(motivo(e, 'Não foi possível publicar agora.'));

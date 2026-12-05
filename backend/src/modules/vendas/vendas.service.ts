@@ -30,6 +30,7 @@ import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
 import { ehDoTotem } from '../../common/via-do-pedido';
+import { origemDaChaveCW } from '../integracoes/cardapio-web/catalogo-cw';
 import {
   mesa,
   comanda,
@@ -888,6 +889,35 @@ export class VendasService {
     return v;
   }
 
+  // As variações de TODAS as linhas de um pedido numa leitura só (DES-R1-08, auditoria de desempenho, rodada 1: o cardápio
+  // relia uma por linha). A função devolvida faz, por linha, a MESMA conferência do `variacaoDoProduto` — deste produto, desta
+  // empresa, não apagada; senão 400 "Variação inválida para este produto.". Id fora do formato canônico (maiúscula, sem hífen,
+  // texto qualquer) não entra no lote: a linha dele lê sozinha pelo `variacaoDoProduto`, como antes — o banco dá o mesmo
+  // resultado, ou o mesmo erro de formato, na mesma linha.
+  async variacoesDoPedido(
+    tx: any,
+    tenantId: string,
+    linhas: { produtoId: string; variacaoId?: string | null }[],
+  ): Promise<(produtoId: string, variacaoId: string | null | undefined) => Promise<any>> {
+    const canonico = (x: unknown): x is string =>
+      typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+    const ids = [...new Set(linhas.filter((l) => canonico(l.variacaoId) && canonico(l.produtoId)).map((l) => l.variacaoId as string))];
+    const lidas: any[] = ids.length
+      ? await tx
+          .select()
+          .from(produtoVariacao)
+          .where(and(eq(produtoVariacao.tenantId, tenantId), inArray(produtoVariacao.id, ids), isNull(produtoVariacao.deletedAt)))
+      : [];
+    const porId = new Map(lidas.map((v) => [v.id as string, v]));
+    return async (produtoId, variacaoId) => {
+      if (!variacaoId) return null;
+      if (!canonico(variacaoId) || !canonico(produtoId)) return this.variacaoDoProduto(tx, tenantId, produtoId, variacaoId);
+      const v = porId.get(variacaoId);
+      if (!v || v.produtoId !== produtoId) throw new BadRequestException('Variação inválida para este produto.');
+      return v;
+    };
+  }
+
   // Resolve os complementos de um pedido de canal EXTERNO pelo CÓDIGO PDV.
   //
   // Irmão do `resolverComplementos` (que casa por opcaoId, nosso id interno). Marketplace
@@ -904,11 +934,21 @@ export class VendasService {
     tx: any,
     tenantId: string,
     produtoId: string,
-    escolhidos: { nome: string; codigo?: string; quantidade: number }[],
+    escolhidos: { nome: string; codigo?: string; quantidade: number; origem?: string }[],
   ): Promise<{ snapshots: any[]; naoLigados: string[] }> {
     const naoLigados: string[] = []; // só código que NÃO casou (ver nota acima)
     const codigos = escolhidos.map((c) => c.codigo).filter(Boolean) as string[];
-    if (!codigos.length) return { snapshots: [], naoLigados };
+    // INT-R1-51 (auditoria de Integrações, rodada 2, 04/12/2026): a IDENTIDADE da opção no canal (mig 552, `origem_externa`) — a
+    // que o pedido trouxe (Cardápio Web: grupo + opção) e, como reserva, a escondida na chave estável do código do pedido
+    // recebido antes dela. O código PDV é do dono (V57) e pode estar diferente do que o canal manda agora (a loja preencheu,
+    // trocou ou tirou o `external_code` lá): sem a identidade, a venda não achava a opção.
+    const derivada = (c: { codigo?: string }) => origemDaChaveCW(c.codigo);
+    const origens = [...new Set(escolhidos.flatMap((c) => [c.origem, derivada(c)]).filter(Boolean) as string[])];
+    if (!codigos.length && !origens.length) return { snapshots: [], naoLigados };
+    const porQual = [
+      ...(codigos.length ? [inArray(complementoOpcao.codigoPdv, codigos)] : []),
+      ...(origens.length ? [inArray(complementoOpcao.origemExterna, origens)] : []),
+    ];
 
     const opcoes = await tx
       .select({
@@ -920,6 +960,7 @@ export class VendasService {
         produtoRefId: complementoOpcao.produtoRefId,
         quantidade: complementoOpcao.quantidade,
         codigoPdv: complementoOpcao.codigoPdv,
+        origemExterna: complementoOpcao.origemExterna,
         controlaEstoque: complementoOpcao.controlaEstoque,
         tipo: complementoGrupo.tipo,
       })
@@ -931,7 +972,7 @@ export class VendasService {
           // Escopo: só opção de um grupo DESTE produto — código repetido em outro
           // produto não pode baixar o insumo errado.
           eq(complementoGrupo.produtoId, produtoId),
-          inArray(complementoOpcao.codigoPdv, codigos),
+          porQual.length === 1 ? porQual[0] : or(...porQual),
           // Só a opção VIVA: salvar o catálogo recria as opções do produto e deixa as antigas
           // marcadas como apagadas, com o MESMO código — o pedido que chega agora vale pelo
           // cadastro de agora (vínculo, "Controlar estoque", quantidade).
@@ -939,11 +980,18 @@ export class VendasService {
           isNull(complementoGrupo.deletedAt),
         ),
       );
-    const porCodigo = new Map(opcoes.map((o: any) => [String(o.codigoPdv), o]));
+    const porCodigo = new Map(opcoes.filter((o: any) => o.codigoPdv != null).map((o: any) => [String(o.codigoPdv), o]));
+    const porOrigem = new Map(opcoes.filter((o: any) => o.origemExterna != null).map((o: any) => [String(o.origemExterna), o]));
 
     const snapshots: any[] = [];
     for (const esc of escolhidos) {
-      const o: any = esc.codigo ? porCodigo.get(String(esc.codigo)) : undefined;
+      // A identidade que o canal mandou vence (é a opção exata dele); depois o código; por fim a identidade da chave estável do
+      // pedido de antes da mig 552 — a reserva vem DEPOIS do código: um código de outro canal com a mesma forma nunca passa à frente.
+      const d = derivada(esc);
+      const o: any =
+        (esc.origem ? porOrigem.get(esc.origem) : undefined) ??
+        (esc.codigo ? porCodigo.get(String(esc.codigo)) : undefined) ??
+        (d ? porOrigem.get(d) : undefined);
       if (!o) {
         // Sem código = informativa (mig 126), silenciosa. Com código e sem par no
         // catálogo = adicional real não linkado, que é o que o lojista precisa ver.
@@ -1927,7 +1975,7 @@ export class VendasService {
         variacaoId?: string | null; // resolvida pelo CÓDIGO PDV no canal externo
         // Adicionais do canal externo, com código PDV. Resolvidos aqui contra
         // `complemento_opcao.codigo_pdv` — é o que permite o adicional baixar estoque.
-        complementosCanal?: { nome: string; codigo?: string; quantidade: number }[] | null;
+        complementosCanal?: { nome: string; codigo?: string; quantidade: number; origem?: string }[] | null;
       }[];
     },
   ) {
@@ -3118,7 +3166,8 @@ export class VendasService {
     },
   ): Promise<{
     total: number;
-    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number }[];
+    // `produtoId`/`variacaoId` (mig 557): a devolução do Pix confere que a linha que volta com menos é a MESMA coisa que saiu.
+    tirados: { comandaItemId: string; descricao: string; quantidade: number; precoUnitario: number; produtoId: string | null; variacaoId: string | null }[];
     postos: (ItemProducao & { precoUnitario: number; produtoId: string; variacaoId: string | null })[];
   }> {
     const [c] = await tx
@@ -3140,6 +3189,8 @@ export class VendasService {
       descricao: it.descricao as string,
       quantidade: Number(it.quantidade),
       precoUnitario: Number(it.precoUnitario),
+      produtoId: (it.produtoId as string | null) ?? null,
+      variacaoId: (it.variacaoId as string | null) ?? null,
     }));
     if (remover.length) {
       await tx.delete(comandaItemComplemento).where(inArray(comandaItemComplemento.comandaItemId, remover));
@@ -3421,17 +3472,23 @@ export class VendasService {
       .select()
       .from(comanda)
       .where(and(eq(comanda.mesaId, mesaId), eq(comanda.status, 'aberta')));
-    const comComItens = await Promise.all(
-      comandas.map(async (c) => {
-        const itens = await this.db
-          .select()
-          .from(comandaItem)
-          .where(eq(comandaItem.comandaId, c.id));
-        // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
-        const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
-        return { ...c, itens, total };
-      }),
-    );
+    // Os itens de TODAS as comandas numa consulta só (DES-R1-07, auditoria de desempenho, rodada 1): era uma consulta por
+    // comanda — a mesa de 80 comandas fazia 82 idas ao banco; agora são 3. Cada item vai para a sua comanda na ordem em que o
+    // banco o devolve (a mesma de antes: a consulta não tinha `order by`), e a comanda sem item fica com a lista vazia.
+    const itensDe = new Map<string, (typeof comandaItem.$inferSelect)[]>(comandas.map((c) => [c.id, []]));
+    if (comandas.length) {
+      const todos = await this.db
+        .select()
+        .from(comandaItem)
+        .where(inArray(comandaItem.comandaId, [...itensDe.keys()]));
+      for (const it of todos) itensDe.get(it.comandaId)?.push(it);
+    }
+    const comComItens = comandas.map((c) => {
+      const itens = itensDe.get(c.id) ?? [];
+      // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
+      const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
+      return { ...c, itens, total };
+    });
     return { ...m, comandas: comComItens };
   }
 
@@ -3731,7 +3788,9 @@ export class VendasService {
     if (!it) throw new NotFoundException('Item não encontrado');
     // Com a comanda travada e ainda aberta (B-01): o item tirado enquanto outra pessoa fecha a conta não some de uma venda
     // já cobrada — ou a remoção vem antes do fechamento, ou é recusada depois dele.
-    await this.db.transaction(async (tx: any) => {
+    // E a cozinha NA MESMA transação (auditoria do KDS, rodada 6 — KDS-R6-02): a linha apagada da venda e gravada, com o cartão
+    // mexido depois, deixava a linha viva no KDS se algo caísse no meio — e repetir dava 404. Os avisos às telas vão depois.
+    const avisosDaCozinha = await this.db.transaction(async (tx: any) => {
       const [c] = await tx
         .select({ status: comanda.status })
         .from(comanda)
@@ -3748,10 +3807,10 @@ export class VendasService {
       await tx
         .delete(comandaItem)
         .where(and(eq(comandaItem.id, itemId), eq(comandaItem.tenantId, tenantId)));
+      // Marca o item nos pedidos de produção como removido (cancela o pedido se vazio) — na mesma gravação.
+      return this.producao.removerItemComanda(tenantId, itemId, tx);
     });
-
-    // Marca o item nos pedidos de produção como removido (cancela o pedido se vazio).
-    await this.producao.removerItemComanda(tenantId, itemId);
+    this.producao.emitirNovos(avisosDaCozinha);
 
     await this.auditoria.registrar({
       tenantId,

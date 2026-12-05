@@ -92,6 +92,77 @@ try {
     assert.equal(semZerosFinais('abc'), 'abc');
   });
 
+  // ── EST-R1-39 (auditoria do Estoque): a sub-receita entra na ficha-mãe pelo custo dela NA MESMA VENDA ──
+  const { custoDaLinhaNoCanal } = tela;
+  // O que a lista de fichas devolve de cada sub-receita (`computarDois`): o custo de 1 unidade do rendimento em cada venda.
+  const daLista = (balcao, delivery, insumos) => ({ custoPorcao: balcao, custoPorcaoDelivery: delivery, custoPorcaoInsumos: insumos });
+  const naTela = (linhas, canal, mesma, subs) =>
+    Number(linhas.reduce((s, l) => s + custoDaLinhaNoCanal(l, canal, mesma, l.sub ? subs[l.sub] : null, l.fatorDaSub ?? 1), 0).toFixed(2));
+
+  caso('EST-R1-39: sub-receita com R$ 5 de ingrediente e R$ 4 de embalagem do delivery, produto a R$ 20 — balcão R$ 5 (25%), delivery R$ 9 (45%)', () => {
+    const subs = { molho: daLista(5, 9, 5) };
+    const mae = [{ sub: 'molho', quantidade: 1, fatorCorrecao: 1, custoUnitario: 5 }];
+    assert.equal(naTela(mae, 'balcao', false, subs), 5);
+    assert.equal(naTela(mae, 'delivery', false, subs), 9); // antes: 5 — o custo do balcão nas duas vendas
+    assert.equal((naTela(mae, 'balcao', false, subs) / 20) * 100, 25);
+    assert.equal((naTela(mae, 'delivery', false, subs) / 20) * 100, 45);
+    // A resposta antiga do servidor (sem o custo do delivery da sub-receita): o do balcão, como antes.
+    assert.equal(naTela(mae, 'delivery', false, { molho: { custoPorcao: 5 } }), 5);
+  });
+
+  if (servidor) {
+    // O servidor de verdade: `custoTotalFicha` (`backend/src/common/regras-negocio.ts`, que importa a regra de embalagem dele).
+    const origem = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'common', 'regras-negocio.ts'), 'utf8');
+    const js = ts
+      .transpileModule(origem, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } })
+      .outputText.replace(/from '\.\/embalagem-da-ficha'/g, "from './servidor.mjs'");
+    writeFileSync(join(tmp, 'regras.mjs'), js);
+    const regras = await import(pathToFileURL(join(tmp, 'regras.mjs')).href);
+    caso('EST-R1-39: a tela e o servidor dão o mesmo custo da ficha-mãe com sub-receita, em cada venda e com a chave da embalagem', () => {
+      const ing = (custoUnitario, extra = {}) => ({ quantidade: 1, fatorCorrecao: 1, custoUnitario, ...extra });
+      const MAPAS = {
+        'sub com embalagem do delivery (o caso do auditor)': {
+          molho: { rendimento: 1, ingredientes: [ing(5), ing(4, { somenteDelivery: true })] },
+          mae: { rendimento: 1, ingredientes: [{ ...ing(0), subFichaId: 'molho' }] },
+        },
+        'sub com as duas embalagens, margem de perda e 200 grama de um molho que rende 1 kg': {
+          molho: { rendimento: 1, margemPerda: 10, ingredientes: [ing(5), ing(0.5, { somenteBalcao: true }), ing(4, { somenteDelivery: true })] },
+          mae: { rendimento: 2, ingredientes: [{ ...ing(0), subFichaId: 'molho', quantidade: 0.2, fatorDaSub: 0.001, quantidadeNaTela: 200 }, ing(3), ing(1.5, { somenteDelivery: true })] },
+        },
+        'sub dentro de sub': {
+          base: { rendimento: 4, ingredientes: [ing(8), ing(2, { somenteDelivery: true })] },
+          molho: { rendimento: 1, ingredientes: [{ ...ing(0), subFichaId: 'base', quantidade: 2 }, ing(1)] },
+          mae: { rendimento: 1, ingredientes: [{ ...ing(0), subFichaId: 'molho', quantidade: 3 }] },
+        },
+      };
+      let comparados = 0;
+      for (const [nome, mapa] of Object.entries(MAPAS))
+        for (const mesma of [false, true])
+          for (const canal of CANAIS) {
+            const porUnidade = (id, c) => regras.custoTotalFicha(id, mapa, c, mesma) / (Number(mapa[id].rendimento) || 1);
+            const subs = Object.fromEntries(
+              Object.keys(mapa).map((id) => [id, daLista(porUnidade(id, 'balcao'), porUnidade(id, 'delivery'), porUnidade(id, 'nenhum'))]),
+            );
+            // A linha na tela: a quantidade como a pessoa digitou (200 grama) e o fator da unidade dela.
+            const linhasDaTela = mapa.mae.ingredientes.map((l) => ({ ...l, sub: l.subFichaId, quantidade: l.quantidadeNaTela ?? l.quantidade }));
+            const tela_ = naTela(linhasDaTela, canal, mesma, subs);
+            const servidor_ = Number(regras.custoTotalFicha('mae', mapa, canal, mesma).toFixed(2));
+            assert.equal(tela_, servidor_, `${nome} · ${canal} · mesma=${mesma}`);
+            comparados++;
+          }
+      assert.equal(comparados, 18);
+    });
+  }
+
+  caso('EST-R1-39: a ficha soma pelo canal e mostra os dois custos quando diferem (a tela das fichas)', () => {
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'fichas', 'page.tsx'), 'utf8');
+    const custoDe = pagina.slice(pagina.indexOf('const custoDe = '), pagina.indexOf('const custoInsumos'));
+    assert.match(custoDe, /custoDaLinhaNoCanal\(i, canal, mesmaEmbalagem, sub, fator\)/);
+    assert.match(custoDe, /fatorParaEstoque\(i\.unidade, sub\.rendimentoUnidade \|\| 'porção', sub\.conversoes \?\? \[\]\) \?\? 1/);
+    assert.match(pagina, /const doisCustos = \(!mesmaEmbalagem && \(temDelivery \|\| temBalcao\)\) \|\| Math\.abs\(custoTotalDelivery - custoTotal\) > 0\.0001;/);
+    assert.match(pagina, /\{extraDelivery && <Row label="\+ Custos delivery"/);
+  });
+
   console.log(`\ncheck:embalagem — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

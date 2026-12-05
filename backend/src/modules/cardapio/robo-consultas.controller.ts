@@ -5,6 +5,9 @@ import { CABECALHO_SEGREDO_ROBO, segredoDaChamada } from '../../common/segredo-r
 import { CardapioService } from './cardapio.service';
 import { buscarNoCardapio, pontoDaLocalizacao, resumoDaLoja, taxaDoBairro, taxaDoEndereco } from './robo-consultas';
 import { categoriasPorPapel, procurarNoCardapio } from './robo-busca';
+import { comMaisPedidos, maisPedidosDoMenu } from './robo-mais-pedidos';
+import { bandeirasDoTipo, pagamentosDoMenu } from './robo-bandeiras';
+import { formasDePagarPorTipo } from './robo-pedido';
 import { aplicarNoResumo } from './situacao-da-loja';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
 import { fluxoComFerramentas26, instrucoesDoChat, instrucoesDoDirect, instrucoesDoMessenger, instrucoesDosComentarios, instrucoesDoRobo } from './robo-instrucoes';
@@ -32,23 +35,48 @@ export class RoboConsultasController {
     @Query('phoneNumberId') phoneNumberId?: string,
     @Query('secret') secret?: string,
     @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string,
+    // A bandeira que o cliente perguntou (o `bandeira` do consultar_loja; vazio = não perguntou) — 03/12/2026.
+    @Query('bandeira') bandeira?: string,
   ) {
     const { token, menu } = await this.cardapio(segredoDaChamada(segredo, secret), instancia, phoneNumberId);
     const resumo = resumoDaLoja(menu, this.service.linkDoCardapio(token));
     // A loja está atendendo AGORA (15/11): o horário do cardápio é dado fixo — confere a 99, a pausa do Regem e o servidor
     // da loja; fechada pelos aplicativos dentro do horário = `abertaAgora` false (`situacao-da-loja.ts`).
-    const [conferida, agora] = await Promise.all([
+    const [conferida, agora, avisoDeChegada, formasDoCadastro] = await Promise.all([
       this.service.situacaoConferida(token, resumo.abertaAgora && !resumo.pausadaPelaLoja),
       // O tempo de espera AGORA (26/11, `tempo-de-espera.ts`): com a cozinha mais lenta que o normal, a faixa de agora junto
       // do tempo configurado; sem isso, nada (vale o configurado).
       this.service.tempoDeEsperaAgora(token),
+      // O aviso "chegando" (F6 da 10ª rodada, 03/12): a loja usa o app do entregador e tem por onde mandar. Falha: nada.
+      this.service.avisoDeChegadaDaLoja(token),
+      // As formas com as bandeiras marcadas (03/12/2026, `robo-bandeiras.ts`). Falha: null — sem as bandeiras.
+      this.service.formasDePagamentoDoRobo(token),
     ]);
+    // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
+    // avaliação, 02/12/2026), e as bandeiras de cada forma de cartão e de vale, com a resposta para a perguntada.
+    const formas = formasDePagarPorTipo(menu);
+    const bandeirasDe = (tipo: 'entrega' | 'retirada') => bandeirasDoTipo(formasDoCadastro, pagamentosDoMenu(menu), tipo, String(bandeira ?? '').slice(0, 40));
     const comAgora = {
       ...resumo,
       atende: {
         ...resumo.atende,
-        entrega: resumo.atende.entrega && agora.entrega ? { ...resumo.atende.entrega, tempoAgora: agora.entrega } : resumo.atende.entrega,
-        retirada: resumo.atende.retirada && agora.retirada ? { ...resumo.atende.retirada, tempoAgora: agora.retirada } : resumo.atende.retirada,
+        entrega: resumo.atende.entrega
+          ? {
+              ...resumo.atende.entrega,
+              formasDePagar: formas.entrega,
+              ...bandeirasDe('entrega'),
+              ...(agora.entrega ? { tempoAgora: agora.entrega } : {}),
+              ...(avisoDeChegada ? { avisoDeChegada } : {}),
+            }
+          : resumo.atende.entrega,
+        retirada: resumo.atende.retirada
+          ? {
+              ...resumo.atende.retirada,
+              formasDePagar: formas.retirada,
+              ...bandeirasDe('retirada'),
+              ...(agora.retirada ? { tempoAgora: agora.retirada } : {}),
+            }
+          : resumo.atende.retirada,
       },
     };
     // + as categorias por papel (bebidas, sobremesas, porções): o que oferecer no fim do pedido (F2).
@@ -57,6 +85,7 @@ export class RoboConsultasController {
 
   // Com texto: a busca da F2 (robo-busca.ts) — os que LEVAM (ficha > descrição > nome), onde entra como ADICIONAL (com o
   // preço), os combos e o link direto do produto. Sem texto: as categorias com os itens (o "o que tem aí?"), como antes.
+  // As duas levam os mais pedidos da loja nos últimos 30 dias, quando há o dado (`robo-mais-pedidos.ts` — 03/12/2026).
   @Get('cardapio')
   @Throttle({ default: { ttl: 60000, limit: 240 } })
   async cardapioBusca(
@@ -68,9 +97,13 @@ export class RoboConsultasController {
   ) {
     const { token, menu } = await this.cardapio(segredoDaChamada(segredo, secret), instancia, phoneNumberId);
     const texto = String(busca ?? '').slice(0, 80);
-    if (!texto.trim()) return buscarNoCardapio(menu, '');
+    const maisPedidos = this.service.maisVendidosDoRobo(token).then((v) => maisPedidosDoMenu(menu, v));
+    if (!texto.trim()) return comMaisPedidos(buscarNoCardapio(menu, ''), await maisPedidos);
     const dados = await this.service.dadosDaBuscaDoRobo(token);
-    return procurarNoCardapio(menu, texto, { ...dados, linkDoProduto: (id) => this.service.linkDoProduto(token, id) });
+    return comMaisPedidos(
+      procurarNoCardapio(menu, texto, { ...dados, linkDoProduto: (id) => this.service.linkDoProduto(token, id) }),
+      await maisPedidos,
+    );
   }
 
   @Get('taxa')

@@ -75,6 +75,11 @@ export interface Permissoes {
   // PERM_FALLBACK) — compat com perfis salvos antes destas chaves.
   impressoras?: boolean; // cadastro/edição de impressoras
   kds?: boolean; // cadastro/config de KDS (etapa, cadeia, cores)
+  // Como cada KDS abre (mig 547; pedido do dono, 02/12/2026): Configurações › Produção & KDS › Telas de KDS. O presidente
+  // sempre; o GERENTE só com esta chave liberada pelo presidente no perfil (nasce desligada, sem herança — fora do
+  // PERM_FALLBACK de propósito). A rota também confere o nível (presidente ou gerente): ligada num perfil de supervisão ou
+  // execução, não abre nada.
+  kds_abertura?: boolean;
   direcionamento_impressao?: boolean; // direcionar produtos/opções → KDS/impressora
   cupom_layout?: boolean; // editor de layout/perfis de cupom
   config_ramo?: boolean; // config por ramo (wizard)
@@ -123,7 +128,7 @@ export const PACOTE_SUPORTE_TOTAL: Permissoes = {
   cadastros: true, fichas: true, bot: true, desligamento: true, candidatos: true, loja: true, unidades: true,
   ponto_gerencial: true, producao_kds: true,
   // Config de impressão/KDS
-  impressoras: true, kds: true, direcionamento_impressao: true, cupom_layout: true,
+  impressoras: true, kds: true, kds_abertura: true, direcionamento_impressao: true, cupom_layout: true,
   config_ramo: true, planos: true, acessos: true, servidor: true,
   // Relatórios
   turnos: true, relatorios_vendas: true, cancelamentos: true, noticias_ramo: true,
@@ -246,6 +251,7 @@ export const CATALOGO_PERMISSOES: CatalogoItem[] = [
   { chave: 'producao_kds', rotulo: 'Produção & KDS', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'impressoras', rotulo: 'Impressoras (cadastro)', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'kds', rotulo: 'KDS (config)', grupo: 'Gestão', tipo: 'bool' },
+  { chave: 'kds_abertura', rotulo: 'Como cada KDS abre', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'direcionamento_impressao', rotulo: 'Direcionamento de impressão', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'cupom_layout', rotulo: 'Layout/perfis de cupom', grupo: 'Gestão', tipo: 'bool' },
   { chave: 'config_ramo', rotulo: 'Config. por ramo', grupo: 'Gestão', tipo: 'bool' },

@@ -68,7 +68,7 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
   // O GATEWAY de mentira (as quatro chamadas que o Pix do adicional faz).
@@ -174,6 +174,8 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     }
     if (!(await tem('pedido_alteracao'))) await aplicar('362_pedido_alteracao.sql');
     await aplicar('364_pedido_alteracao_aviso_do_endereco.sql');
+    // A 557 (só nuvem): o estorno do cancelamento espera a devolução parcial aberta do pedido (EP-7) — depois da 362 (ERR-273).
+    await aplicar('557_pedido_devolucao_pix.sql');
   });
   beforeEach(() => {
     enviados.length = 0;

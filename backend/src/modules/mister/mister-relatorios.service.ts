@@ -515,8 +515,10 @@ export class MisterRelatoriosService implements OnModuleInit {
     const escopo = await this.ferramentas.escopo(tenantId, colaboradorId, telefone);
     if (!escopo || escopo.semLoja) return null;
     if (escopo.nivel !== 'presidente' && !podeAcessar(escopo.permissoes, 'candidatos')) return null;
-    const lojas: Array<{ id: string; nome: string }> = [];
-    for (const l of escopo.lojas) if (await this.modulos.ativo(tenantId, l.id, 'vagas')) lojas.push(l);
+    // O módulo de vagas de TODAS as lojas da pessoa numa consulta só, pela regra do `ModuloService` (DES-R1-18: antes, 2 a 3
+    // consultas por loja). A ordem é a do escopo.
+    const ligado = await this.modulos.ativoNasLojas(tenantId, escopo.lojas.map((l) => l.id), 'vagas');
+    const lojas: Array<{ id: string; nome: string }> = escopo.lojas.filter((l) => ligado.get(l.id) === true);
     if (!lojas.length) return null;
     const ids = sql.join(
       lojas.map((l) => sql`${l.id}::uuid`),

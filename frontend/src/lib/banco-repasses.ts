@@ -14,12 +14,29 @@ export interface Lancamento {
   fonte: FonteDoLancamento;
   situacao: SituacaoDoLancamento;
   tipo: string | null;
+  /** O repasse da 99 da linha (R4a, mig 549): o próprio, na linha "Esperado"; o que casou, no crédito "Casado". */
+  repasse99?: RepasseDa99NaLinha | null;
 }
+
+export interface RepasseDa99NaLinha {
+  id: string;
+  saqueEm: string | null;
+  periodoDe: string | null;
+  periodoAte: string | null;
+}
+
+/** A leitura automática da 99 pela Financial API (R4a). */
+export type SituacaoDaFonte99 = 'sem_integracao' | 'nunca' | 'em_dia' | 'antigo' | 'erro';
 
 export interface RespostaDoBanco {
   periodo: { de: string | null; ate: string | null };
   contas: { banco: string; final: string; unidadeId: string; lidoAte: string | null; importadoEm: string | null }[];
-  fontes: { banco: { situacao: 'em_dia' | 'antigo' | 'nunca'; lidoAte: string | null }; comDado: string[] };
+  fontes: {
+    banco: { situacao: 'em_dia' | 'antigo' | 'nunca'; lidoAte: string | null };
+    /** Ausente numa resposta de antes do R4a: trata como sem integração. */
+    '99'?: { situacao: SituacaoDaFonte99; lidoEm: string | null };
+    comDado: string[];
+  };
   total: number;
   base: number;
   filtrados: number;
@@ -147,24 +164,49 @@ export const ORDEM_DAS_FONTES: FonteDoLancamento[] = ['banco', 'ifood', 'ifood_p
 export const FALTA_PARA_CONFERIR: Partial<Record<FonteDoLancamento, string>> = {
   ifood: 'Falta ligar o iFood para conferir',
   ifood_pago: 'Falta a planilha do iFood Pago para conferir',
-  '99': 'Falta a planilha da 99 para conferir',
   maquininha: 'Falta o arquivo da maquininha para conferir',
 };
 
-/** A linha de apoio embaixo da descrição, como no protótipo. */
-export function apoioDoLancamento(l: Pick<Lancamento, 'situacao' | 'fonte'>): string {
+/**
+ * A linha de apoio embaixo da descrição, como no protótipo. O repasse da 99 (R4a): casado, "Bateu com o repasse da 99";
+ * esperado, a data que a 99 informou — ou, se o extrato já passou dela, até quando ele não apareceu (`lidoAteDoBanco`).
+ */
+export function apoioDoLancamento(l: Pick<Lancamento, 'situacao' | 'fonte' | 'repasse99'>, lidoAteDoBanco?: string | null): string {
+  if (l.repasse99 && l.situacao === 'casado') return 'Bateu com o repasse que a 99 informou';
+  if (l.repasse99 && l.situacao === 'esperado') {
+    const dia = l.repasse99.saqueEm;
+    if (dia && lidoAteDoBanco && lidoAteDoBanco >= dia) return `Não apareceu no extrato até ${diaCurto(lidoAteDoBanco)}`;
+    return dia ? `A 99 informa este depósito para ${diaCurto(dia)}` : 'A 99 informou este repasse';
+  }
   if (l.situacao === 'nao_e_da_loja') return 'Você marcou: fica fora das contas da loja';
-  if (l.situacao === 'a_conferir') return FALTA_PARA_CONFERIR[l.fonte] ?? '';
+  if (l.situacao === 'a_conferir') {
+    if (l.fonte === '99') return 'Ainda sem repasse da 99 com este valor e data';
+    return FALTA_PARA_CONFERIR[l.fonte] ?? '';
+  }
   return '';
 }
 
-/** As fontes que ainda não estão ligadas: só dizem isso, sem botão (entram nas etapas R3 e R4). */
+/** As fontes que ainda não estão ligadas: só dizem isso, sem botão (o iFood entra na R3; a 99 já é automática — R4a). */
 export const FONTES_NAO_LIGADAS: { id: string; nome: string; como: string }[] = [
   { id: 'ifood', nome: 'iFood', como: 'Automático' },
   { id: 'pago', nome: 'iFood Pago / Anota Aí', como: 'Arquivo do portal' },
-  { id: 'n99', nome: '99', como: 'Arquivo do portal' },
   { id: 'maq', nome: 'Maquininha', como: 'Arquivo da operadora' },
 ];
+
+/** O que a 99 informou de um repasse semanal (GET /banco-repasses/repasses-99/:id). Centavos, com o sinal da 99. */
+export interface RepasseDa99 {
+  id: string;
+  valor: number;
+  saqueEm: string | null;
+  periodoDe: string | null;
+  periodoAte: string | null;
+  situacao: 'esperado' | 'casado';
+  credito: { data: string; valor: number } | null;
+  partes: { chave: string; rotulo: string; valor: number }[];
+  pedidos: number;
+  estornos: number;
+  lidoEm: string | null;
+}
 
 // ── dinheiro e datas, sem conta em ponto flutuante ──────────────────────────────────────────────────────────────────
 

@@ -147,6 +147,25 @@ export function estadoDaLista(
   return { estado: vazia ? 'vazia' : 'com_etiquetas', desatualizada: !!erro, orientarGerar: vazia && !erro };
 }
 
+/**
+ * O que a gaveta "Gerar etiqueta" mostra das FONTES de validade (EST-R1-47 da auditoria do Estoque do prompt único — V37: "não li"
+ * ≠ "vazio"): com 1 lote elegível, o 503 só na consulta das fontes virava "Nenhuma fonte com validade" e a ação de gerar sumia. Agora:
+ *  - `carregando`: a 1ª leitura ainda não voltou;
+ *  - `nao_li`: nenhuma leitura deu certo ainda (a 1ª falhou) — o erro e "Tentar de novo", sem o "nenhuma fonte";
+ *  - `vazia` / `com_fontes`: a última resposta VÁLIDA; `desatualizada` = a releitura seguinte falhou e a gaveta conserva as fontes
+ *    que tinha (gerar continua possível), com "Tentar de novo". "Nenhuma fonte com validade" (`orientarCadastro`) só com a resposta
+ *    vazia válida e sem erro depois dela.
+ */
+export function estadoDasFontes(
+  lidas: boolean,
+  quantas: number,
+  erro: string | null,
+): { estado: 'carregando' | 'nao_li' | 'vazia' | 'com_fontes'; desatualizada: boolean; orientarCadastro: boolean } {
+  if (!lidas) return { estado: erro ? 'nao_li' : 'carregando', desatualizada: false, orientarCadastro: false };
+  const vazia = !(quantas > 0);
+  return { estado: vazia ? 'vazia' : 'com_fontes', desatualizada: !!erro, orientarCadastro: vazia && !erro };
+}
+
 /** Junta a página seguinte à lista já mostrada, sem repetir a etiqueta que veio nas duas (a lista mudou entre as leituras). */
 export function juntarPagina<T extends { id: string }>(atual: T[], nova: T[]): T[] {
   const ja = new Set(atual.map((e) => e.id));

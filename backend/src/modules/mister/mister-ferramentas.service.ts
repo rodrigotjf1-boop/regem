@@ -367,7 +367,13 @@ const SITUACAO_DO_ESTORNO: Record<string, string> = {
   aguardando_banco: 'o estorno foi pedido e está aguardando o banco confirmar a devolução',
 };
 const SITUACAO_DA_NOTA: Record<string, string> = { rejeitada: 'recusada pela SEFAZ', denegada: 'denegada pela SEFAZ', pendente: 'sem resposta da SEFAZ' };
-const SITUACAO_NA_CONFERENCIA: Record<string, string> = { soApp: 'só no app', soRegem: 'só no Regem', preco: 'preço diferente', naoLiga: 'não liga pelo código PDV' };
+const SITUACAO_NA_CONFERENCIA: Record<string, string> = {
+  soApp: 'só no app',
+  semMarca: 'bate pelo código PDV, mas o produto não está marcado "Está no" app (o preço e a pausa do Regem não chegam lá)',
+  soRegem: 'só no Regem',
+  preco: 'preço diferente',
+  naoLiga: 'não liga pelo código PDV',
+};
 const MOTIVO_NA_CONFERENCIA: Record<string, string> = {
   semCodigo: 'sem código PDV no app',
   repetidoNoApp: 'código repetido no app',
@@ -378,6 +384,7 @@ const MOTIVO_NA_CONFERENCIA: Record<string, string> = {
   precosDiferentesNosGrupos: 'preços diferentes entre os grupos do app',
   semPrecoNoApp: 'o app não informou o preço',
   publicadoPeloId: 'na 99 com o id do produto, sem código PDV (preço e pausa não chegam lá)',
+  inativoNoRegem: 'o produto está inativo no Regem',
 };
 /** O estado da conexão do Evolution, em português (o `open` é o conectado). */
 const SITUACAO_DO_WHATSAPP: Record<string, string> = {

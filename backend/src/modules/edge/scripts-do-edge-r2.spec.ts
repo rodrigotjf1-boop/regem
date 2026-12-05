@@ -368,7 +368,8 @@ describe('EDGE-R2-13 e DP-5: o -ComBanco nos quatro casos, com uma pasta de back
 
   comPs('o pg_restore termina com erro (rc=1) → o motivo diz o rc; a cópia guardada', () => {
     const { r, desfeito } = caso('restore-rc1', { dump: true, pgRestoreRc: 1, url: true });
-    expect(r.falha).toBe('o pg_restore terminou com erro (rc=1)');
+    // EDGE-R6-01: o motivo diz também que a transação única não aplicou nada.
+    expect(r.falha).toBe('o pg_restore terminou com erro (rc=1); a restauracao roda numa transacao unica: nada foi aplicado e o banco ficou como estava');
     expect(r.tentou).toBe(true);
     expect(r.copia).toBe(join(desfeito, 'backup-db.dump.enc'));
     expect(r.orientacao).toMatch(/A copia do banco ficou guardada no servidor/);

@@ -21,6 +21,9 @@ export type TemaKds = {
   aten: string; // atenção, o contador da pausa nos 5 min finais
   info: string; // aviso
   ok: string; // positivo
+  // Os adicionais e a observação do item em vermelho e negrito (pedido do dono, 04/12/2026 — a exceção ao "cor só no
+  // selo do tempo": o que muda o item salta aos olhos). O nome do item segue na tinta.
+  destaque: string;
   invBg: string; // invertido (o aviso de cada toque)
   invFg: string;
 };
@@ -40,6 +43,7 @@ export const TEMAS_KDS: Record<'escuro' | 'claro', TemaKds> = {
     aten: '#F5C842',
     info: '#6BB4E8',
     ok: '#4CC9A0',
+    destaque: '#FF5A4E',
     invBg: '#F1F5F8',
     invFg: '#151E27',
   },
@@ -57,6 +61,7 @@ export const TEMAS_KDS: Record<'escuro' | 'claro', TemaKds> = {
     aten: '#8A5A00',
     info: '#1F5F96',
     ok: '#0B6654',
+    destaque: '#B4231C',
     invBg: '#0F2230',
     invFg: '#FFFFFF',
   },
@@ -88,6 +93,7 @@ export function variaveisDoKds(
     '--k-aten': t.aten,
     '--k-info': t.info,
     '--k-ok': t.ok,
+    '--k-destaque': t.destaque,
     '--k-inv-bg': t.invBg,
     '--k-inv-fg': t.invFg,
     '--s-ok': status.ok.fundo,

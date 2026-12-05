@@ -74,35 +74,47 @@ export class AuditoriaService {
     }
   }
 
-  private async gravarNaCadeia(e: AuditEntry) {
-    await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${e.tenantId}), 0)`);
-      const prevRes: any = await tx.execute(sql`
-        select seq, hash from audit_log
-        where tenant_id = ${e.tenantId} and seq is not null
-        order by seq desc limit 1`);
-      const prev = (prevRes.rows ?? prevRes)[0];
-      const seq = (Number(prev?.seq) || 0) + 1;
-      const prevHash: string = prev?.hash ?? '';
-      const hash = createHash('sha256')
-        .update(prevHash + '|' + canonico({ ...e, seq }))
-        .digest('hex');
-      await tx.insert(auditLog).values({
-        tenantId: e.tenantId,
-        unidadeId: e.unidadeId ?? undefined,
-        actorId: e.atorId ?? undefined,
-        actorPerfil: e.atorPerfil ?? undefined,
-        actorTipo: e.atorTipo ?? undefined, // default 'usuario' no schema (F9.0)
-        tipo: e.tipo,
-        acao: e.acao,
-        detalhe: e.detalhe ?? undefined,
-        entidadeTipo: e.entidadeTipo ?? undefined,
-        entidadeId: e.entidadeId ?? undefined,
-        origem: e.origem ?? 'web',
-        seq,
-        prevHash,
-        hash,
-      });
+  /**
+   * A linha da auditoria DENTRO da transação de quem chama (PROMO-R1-15): a mudança e a trilha dela entram juntas ou nenhuma
+   * entra — a falha aqui SOBE e desfaz a transação inteira (ao contrário do `registrar`, que nunca derruba a operação). A trava
+   * da cadeia é a mesma (da transação de quem chama, solta no commit); quem chama repete a transação no impasse (40P01).
+   */
+  async registrarNaTransacao(tx: any, e: AuditEntry) {
+    await this.gravarNaCadeia(e, tx);
+  }
+
+  private async gravarNaCadeia(e: AuditEntry, naTransacao?: any) {
+    if (naTransacao) return this.gravarLinha(naTransacao, e);
+    await this.db.transaction(async (tx) => this.gravarLinha(tx, e));
+  }
+
+  private async gravarLinha(tx: any, e: AuditEntry) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${e.tenantId}), 0)`);
+    const prevRes: any = await tx.execute(sql`
+      select seq, hash from audit_log
+      where tenant_id = ${e.tenantId} and seq is not null
+      order by seq desc limit 1`);
+    const prev = (prevRes.rows ?? prevRes)[0];
+    const seq = (Number(prev?.seq) || 0) + 1;
+    const prevHash: string = prev?.hash ?? '';
+    const hash = createHash('sha256')
+      .update(prevHash + '|' + canonico({ ...e, seq }))
+      .digest('hex');
+    await tx.insert(auditLog).values({
+      tenantId: e.tenantId,
+      unidadeId: e.unidadeId ?? undefined,
+      actorId: e.atorId ?? undefined,
+      actorPerfil: e.atorPerfil ?? undefined,
+      actorTipo: e.atorTipo ?? undefined, // default 'usuario' no schema (F9.0)
+      tipo: e.tipo,
+      acao: e.acao,
+      detalhe: e.detalhe ?? undefined,
+      entidadeTipo: e.entidadeTipo ?? undefined,
+      entidadeId: e.entidadeId ?? undefined,
+      origem: e.origem ?? 'web',
+      seq,
+      prevHash,
+      hash,
     });
   }
 

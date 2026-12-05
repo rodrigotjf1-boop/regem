@@ -19,7 +19,7 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('ficha-custo-por-permissao.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(60_000);
 
-const DE_CUSTO = ['custoTotal', 'custoPorcao', 'cmv', 'precoSugerido', 'markup', 'margem', 'custoTotalDelivery', 'custoPorcaoDelivery', 'cmvDelivery', 'margemDelivery'];
+const DE_CUSTO = ['custoTotal', 'custoPorcao', 'cmv', 'precoSugerido', 'markup', 'margem', 'custoTotalDelivery', 'custoPorcaoDelivery', 'cmvDelivery', 'margemDelivery', 'custoPorcaoInsumos'];
 
 descrever('custo da ficha técnica conforme a permissão (Postgres real)', () => {
   const empresas: string[] = [];

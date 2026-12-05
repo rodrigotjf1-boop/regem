@@ -30,7 +30,11 @@ export type LinhaProduto = {
   unidadeArquivo: string;
   /** Unidade da lista do Regem que corresponde; `null` = a pessoa escolhe. */
   unidade: UnidadeEstoque | null;
-  /** Primeira categoria da célula (a planilha pode trazer várias, separadas por vírgula). */
+  /**
+   * A categoria da linha. Na coluna "Categorias" (o relatório do Alô Chefia, que traz uma LISTA separada por vírgula), a
+   * primeira; na coluna "Categoria" (a exportação do Regem e a planilha comum), o texto inteiro — "Frios, queijos e
+   * laticínios" é UMA categoria (EST-R1-28).
+   */
   categoria: string;
   estoqueMinimo: number | null;
   custo: number | null;
@@ -197,8 +201,14 @@ export type PreviaPlanilha = {
   linhas: LinhaProduto[];
   /** Unidades do arquivo, com a sugestão e quantos produtos usam cada uma. */
   unidades: { noArquivo: string; sugestao: UnidadeEstoque | null; produtos: number }[];
-  /** Categorias do arquivo que ainda não existem no Regem. */
+  /**
+   * Categorias do arquivo que ainda não existem no Regem — só das linhas que podem entrar (EST-R1-30): a linha igual a um
+   * cadastro nunca é gravada, e a categoria dela não é criada. A repetida conta (desmarcada a que a bloqueia, ela entra); a tela
+   * mostra só as das linhas MARCADAS (`categoriasQueSeraoCriadas`).
+   */
   categoriasNovas: string[];
+  /** A coluna de categoria traz uma LISTA ("Categorias", separadas por vírgula) e a linha fica com a primeira (EST-R1-28). */
+  categoriaEmLista: boolean;
   resumo: { total: number; novos: number; parecidos: number; iguais: number; repetidos: number; semNome: number };
 };
 
@@ -234,6 +244,10 @@ export function montarPrevia(
   };
   const titulo = (i: number) => (i >= 0 ? (tabela[iCab][i] ?? '').trim() : null);
   const tem = (t: string) => cab.includes(t);
+  // Só a coluna "Categorias" (no plural — o título do relatório do Alô Chefia) é uma LISTA separada por vírgula. A
+  // "Categoria" da exportação do Regem e da planilha comum guarda o nome inteiro: cortar na vírgula fazia a categoria
+  // "Frios, queijos e laticínios" voltar como "Frios" ao importar o próprio arquivo do Regem (EST-R1-28).
+  const categoriaEmLista = idx.categoria >= 0 && cab[idx.categoria] === 'categorias';
   const formato: Formato =
     tem('produto') && tem('preco medio') && tem('ultimo preco') && tem('categorias')
       ? 'alochefia'
@@ -277,7 +291,9 @@ export function montarPrevia(
       return;
     }
     const unidadeArquivo = cel(idx.unidade);
-    const categoria = formatarTexto(cel(idx.categoria).split(',').map((c) => c.trim()).find(Boolean) ?? '');
+    const categoria = formatarTexto(
+      categoriaEmLista ? (cel(idx.categoria).split(',').map((c) => c.trim()).find(Boolean) ?? '') : cel(idx.categoria),
+    );
     const chave = chaveNome(nome);
     // O nome comercial da própria linha (planilha que traz a coluna) também acha o produto.
     const comercialDaLinha = limparNome(cel(idx.comercial));
@@ -307,7 +323,9 @@ export function montarPrevia(
       }
     }
     contUnidade.set(unidadeArquivo, (contUnidade.get(unidadeArquivo) ?? 0) + 1);
-    if (categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
+    // A categoria nova só da linha que pode entrar (EST-R1-30): a linha IGUAL a um cadastro é pulada na gravação, e a
+    // categoria dela nunca é criada — a prévia anunciava "Tempero" do produto que já existia e só criava "Frutas".
+    if (situacao !== 'igual' && categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
       novasCategorias.set(chaveNome(categoria), categoria);
     linhas.push({
       linha: numeroDaLinha,
@@ -344,6 +362,7 @@ export function montarPrevia(
       .map(([noArquivo, produtos]) => ({ noArquivo, sugestao: normalizarUnidade(noArquivo), produtos }))
       .sort((a, b) => b.produtos - a.produtos),
     categoriasNovas: [...novasCategorias.values()].sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    categoriaEmLista,
     resumo: {
       total: linhas.length,
       novos: conta('novo'),

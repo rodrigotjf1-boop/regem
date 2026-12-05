@@ -27,6 +27,13 @@ export class VistoriaController {
     return this.service.create(user.tenantId, dto, atual, user.colaboradorId);
   }
 
+  // O dia de hoje NA LOJA (o fuso gravado dela — EST-R1-34): a data que a gaveta mostra enquanto ninguém a escolhe. A gaveta não
+  // manda essa data: sem a escolhida, o servidor grava o dia da loja na hora de gravar (a mesma régua de `GET /desperdicios/hoje`).
+  @Get('hoje')
+  hoje(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
+  }
+
   // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` limita pela data da vistoria; sem eles, tudo.
   @Get()
   findAll(

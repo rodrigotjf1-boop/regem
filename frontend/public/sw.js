@@ -14,9 +14,16 @@
  * Rodada 5 (01/12/2026):
  *  • EDGE-R5-13 — a primeira visita não guardava nada (a tela chegou antes do worker): o componente pede "guardar-tela" e o
  *    worker guarda a página e os recursos dela, respondendo `ok` só com o conjunto conferido (ver `guardarTela`).
+ * Rodada 6 (02/12/2026):
+ *  • EDGE-R6-04 — o HTML NOVO virava a cópia offline na hora: com a v2 respondendo 200 e um script dela em 502, a LAN caindo
+ *    antes de completar abria offline a v2 sem o script (status 0), com a v1 inteira ainda no cache. Agora o HTML novo espera
+ *    no cache do PRÓXIMO conjunto e só vira a cópia offline (a "publicada") depois de os scripts e estilos que ele pede estarem
+ *    guardados; até lá, sem rede, vale a última cópia íntegra (ver `prepararTela`).
  * As regras são provadas em Node pelo `npm run check:servidor-local` (CacheStorage e fetch falsos).
  */
 const CACHE = 'regem-shell-v1';
+/** EDGE-R6-04: o HTML novo de cada tela espera AQUI até o conjunto dele estar guardado (nunca é aberto sem rede). */
+const CACHE_PROXIMO = 'regem-shell-proximo';
 
 /** O caminho da tela, sem a barra do fim ("/kds/" = "/kds"). */
 function caminhoDaTela(pathname) {
@@ -43,9 +50,23 @@ function erroDaOrigem(res) {
   return !!res && res.status >= 500;
 }
 
-/** A cópia offline DESTA tela: o pedido exato; senão o mesmo caminho com outros parâmetros. Nunca a de outra tela. */
+/**
+ * A cópia offline DESTA tela: o pedido exato; senão o mesmo caminho com outros parâmetros. Nunca a de outra tela — e só a
+ * PUBLICADA (EDGE-R6-04: o HTML que ainda espera os recursos dele nunca abre sem rede).
+ */
 async function copiaDaTela(req) {
-  return (await caches.match(req)) || (await caches.match(req, { ignoreSearch: true })) || null;
+  const c = await abrirCache(CACHE);
+  if (!c) return null;
+  return (await c.match(req)) || (await c.match(req, { ignoreSearch: true })) || null;
+}
+
+/** O cache pelo nome; indisponível (sem espaço, navegador recusou) = null. */
+async function abrirCache(nome) {
+  try {
+    return await caches.open(nome);
+  } catch {
+    return null;
+  }
 }
 
 function escapar(s) {
@@ -149,44 +170,74 @@ function urlDoShell(u) {
   }
 }
 
-async function guardarTela(pagina, recursos) {
-  let url;
-  try {
-    url = new URL(String(pagina), self.location.origin);
-  } catch {
-    return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [String(pagina).slice(0, 200)] };
-  }
-  if (url.origin !== self.location.origin) return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [] };
-  url.hash = '';
-  const tela = caminhoDaTela(url.pathname);
+/** O que bloqueia a troca do conjunto: sem o script ou o estilo, a página nova abre quebrada (imagem e fonte não). */
+function recursoNecessario(pathname) {
+  const d = destinoPeloCaminho(pathname);
+  return d === 'script' || d === 'style';
+}
+
+/**
+ * EDGE-R6-04 (auditoria do edge, rodada 6): PREPARA o conjunto de uma tela e só então PUBLICA o HTML dele (a cópia que a
+ * navegação sem rede abre). Antes, a navegação gravava o HTML novo direto na cópia offline e a preparação vinha depois: com o
+ * HTML da v2 em 200 e um script dela em 502, a LAN caindo no meio deixava offline a v2 sem o script (status 0), com a v1 inteira
+ * no cache. Agora:
+ *  1. o HTML novo (o da navegação, ou o que já espera, ou a rede) fica no cache do PRÓXIMO conjunto — sobrevive à queda e a
+ *     próxima tentativa continua dali;
+ *  2. os recursos dele (os que o HTML referencia + os que a página carregou) vão para o cache, com a regra da cópia válida;
+ *  3. só com TODOS os scripts e estilos guardados o HTML vira a cópia publicada — e só se ainda for o que espera (outra
+ *     navegação no meio pode ter trazido um mais novo, que se prepara sozinho).
+ * Até a publicação, sem rede, vale a última cópia íntegra (o HTML anterior e os recursos dele, que nunca saem do cache).
+ * `novo` = a resposta válida da navegação; null = o pedido "guardar-tela" (o que espera, senão o publicado, senão a rede).
+ * Devolve { html, publicado (a cópia offline É este HTML), guardados, faltam }.
+ */
+async function prepararTela(href, novo, extras) {
+  const url = new URL(href);
   const faltam = [];
   let guardados = 0;
-  // 1) A página: a cópia que já existe (a navegação mantém a mais nova) ou a rede agora.
+  const publicados = await abrirCache(CACHE);
+  const proximos = await abrirCache(CACHE_PROXIMO);
+  // 1) O HTML do conjunto.
+  let candidato = novo; // o que espera a publicação (null = o publicado já é este conjunto)
   let html = null;
-  const ja = await caches.match(url.href);
-  if (ja && respostaGuardavel(ja, true, 'document')) {
-    html = await ja.text();
-    guardados++;
-  } else {
-    let res = null;
-    try {
-      res = await fetch(url.href, { credentials: 'same-origin' });
-    } catch {
-      res = null;
+  if (!candidato) {
+    const esperando = proximos ? await proximos.match(href) : null;
+    if (esperando && respostaGuardavel(esperando, true, 'document')) candidato = esperando;
+    else {
+      const publicado = publicados ? await publicados.match(href) : null;
+      if (publicado && respostaGuardavel(publicado, true, 'document')) html = await publicado.text();
+      else {
+        let res = null;
+        try {
+          res = await fetch(href, { credentials: 'same-origin' });
+        } catch {
+          res = null;
+        }
+        if (res && respostaGuardavel(res, true, 'document')) candidato = res;
+      }
     }
-    if (res && respostaGuardavel(res, true, 'document')) {
-      html = await res.clone().text();
-      if (await guardar(url.href, res)) guardados++;
-      else faltam.push(url.pathname);
-    } else faltam.push(url.pathname);
   }
+  let cabecalhos = null;
+  if (candidato) {
+    html = await candidato.clone().text();
+    cabecalhos = candidato.headers;
+    if (proximos) {
+      try {
+        await proximos.put(href, new Response(html, { status: 200, headers: cabecalhos }));
+      } catch {
+        /* sem espaço: a publicação ainda acontece se o conjunto fechar agora */
+      }
+    }
+  }
+  if (html === null) return { html: null, publicado: false, guardados, faltam: [url.pathname] };
+  guardados++;
   // 2) Os recursos DA MESMA versão: os que este HTML referencia + os que a página carregou (blocos carregados depois).
   const lista = new Map();
-  for (const u of [...(html ? recursosDoHtml(html) : []), ...(Array.isArray(recursos) ? recursos.slice(0, MAX_RECURSOS) : [])]) {
+  for (const u of [...recursosDoHtml(html), ...(Array.isArray(extras) ? extras.slice(0, MAX_RECURSOS) : [])]) {
     const r = urlDoShell(u);
     if (r && !lista.has(r.href) && lista.size < MAX_RECURSOS) lista.set(r.href, r);
   }
   const itens = [...lista.values()];
+  let faltaNecessario = false;
   for (let i = 0; i < itens.length; i += 6) {
     await Promise.all(
       itens.slice(i, i + 6).map(async (r) => {
@@ -201,14 +252,53 @@ async function guardarTela(pagina, recursos) {
           res = null;
         }
         if (res && respostaGuardavel(res, false, destinoPeloCaminho(r.pathname)) && (await guardar(r.href, res))) guardados++;
-        else faltam.push(r.pathname + r.search);
+        else {
+          faltam.push(r.pathname + r.search);
+          if (recursoNecessario(r.pathname)) faltaNecessario = true;
+        }
       }),
     );
   }
-  return { tipo: 'tela-guardada', ok: html !== null && faltam.length === 0, tela, guardados, faltam: faltam.slice(0, 20) };
+  // 3) A publicação: o conjunto fechou e o HTML ainda é o que espera.
+  if (candidato && !faltaNecessario) {
+    let aindaEste = !proximos;
+    if (proximos) {
+      const espera = await proximos.match(href);
+      aindaEste = !!espera && (await espera.text()) === html;
+    }
+    if (aindaEste && (await guardar(href, new Response(html, { status: 200, headers: cabecalhos })))) {
+      try {
+        if (proximos) await proximos.delete(href);
+      } catch {
+        /* fica no próximo: a próxima preparação publica de novo o mesmo HTML */
+      }
+    }
+  }
+  // A verdade é o que está publicado agora (outra preparação pode ter publicado este mesmo HTML no meio).
+  const agora = publicados ? await publicados.match(href) : null;
+  const publicado = !!agora && (await agora.text()) === html;
+  return { html, publicado, guardados, faltam };
 }
 
-/** Navegação: a rede primeiro (o mais novo online); sem rede ou com erro da origem, a cópia boa DESTA tela. */
+async function guardarTela(pagina, recursos) {
+  let url;
+  try {
+    url = new URL(String(pagina), self.location.origin);
+  } catch {
+    return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [String(pagina).slice(0, 200)] };
+  }
+  if (url.origin !== self.location.origin) return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [] };
+  url.hash = '';
+  const tela = caminhoDaTela(url.pathname);
+  const r = await prepararTela(url.href, null, recursos);
+  // `ok` = a cópia offline É esta tela e nada ficou faltando (EDGE-R5-13 e EDGE-R6-04).
+  return { tipo: 'tela-guardada', ok: r.publicado && r.faltam.length === 0, tela, guardados: r.guardados, faltam: r.faltam.slice(0, 20) };
+}
+
+/**
+ * Navegação: a rede primeiro (o mais novo online); sem rede ou com erro da origem, a cópia boa DESTA tela. O HTML novo vai
+ * para a preparação (EDGE-R6-04) — vira a cópia offline só com o conjunto dele guardado.
+ */
 async function navegar(e, req) {
   let res = null;
   try {
@@ -218,7 +308,7 @@ async function navegar(e, req) {
   }
   if (res && respostaGuardavel(res, true, 'document')) {
     const copia = res.clone(); // ANTES de devolver: o consumidor lê o corpo
-    e.waitUntil(guardar(req, copia));
+    e.waitUntil(prepararTela(req.url, copia, []).catch(() => undefined));
     return res;
   }
   if (res && !erroDaOrigem(res)) return res; // 404, redirecionamento…: a resposta de verdade, sem guardar
@@ -267,7 +357,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k !== CACHE && k !== CACHE_PROXIMO).map((k) => caches.delete(k)));
       await limparCopiasRuins();
       await self.clients.claim();
     })(),

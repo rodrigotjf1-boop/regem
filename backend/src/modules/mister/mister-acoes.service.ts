@@ -1946,7 +1946,8 @@ export class MisterAcoesService implements OnModuleInit {
         p.unidadeId,
         { colaboradorId: user.colaboradorId, categoria: user.categoria },
       );
-      if (r?.semMudanca) return { feita: true, texto: `o saldo de "${nome}" já era esse. Nada foi lançado.` };
+      // O saldo não muda, mas a conferência fica gravada (ajuste 0 `saldo_contado` — EST-R1-22): a contagem antiga não a desfaz.
+      if (r?.semMudanca) return { feita: true, texto: `o saldo de "${nome}" já era esse. A conferência ficou registrada.` };
       const [gravado] = r?.id
         ? linhas(await this.db.execute(sql`select 1 as ok from movimento_estoque where id = ${r.id}::uuid and tenant_id = ${p.tenantId}::uuid`))
         : [];

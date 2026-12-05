@@ -5,7 +5,8 @@
 > Decisões do dono de 10/10/2026 (ver `docs/decisoes-design.md` §6).
 > **v1** (11/10/2026): o catálogo e as fichas. **v2** (11/10/2026): a fila de produção (§6) — só
 > acrescenta; nada da v1 mudou. **v2.1** (21/10/2026): §6 — na loja em estações, um pedido por KDS
-> (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram.
+> (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram. **03/12/2026**: §6 — o pedido numa
+> etapa que a loja desligou anda para a próxima ligada (antes ficava preso); os campos não mudaram.
 
 O Farol confere, pela câmera da bancada, se o lanche foi montado como a ficha manda. Para isso ele
 precisa saber **o que a loja vende, do que cada produto é feito e o que a cozinha tem para fazer
@@ -280,7 +281,9 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   os **concluídos** (`pronto` ou `entregue`) ou **cancelados** nas últimas 2 horas. Vêm na ordem em
   que entraram na fila. Pedido que sai da janela some do retrato — e a versão muda.
 - `status`: `recebido`, `preparo`, `pronto`, `entregue` ou `cancelado`. Cada loja usa as etapas que
-  quiser: há loja que vai de `recebido` direto a `pronto`, e loja que não usa `entregue`. Quem avança
+  quiser: há loja que vai de `recebido` direto a `pronto`, e loja que não usa `entregue`. **Desde 03/12/2026** (auditoria do
+  KDS, prompt único, KDS-R1-44): se a loja desliga uma etapa com pedidos nela (ex.: `preparo`), esses pedidos seguem para a
+  próxima etapa que ela usa (`preparo` → `pronto`) — antes ficavam presos em `preparo` até religar a etapa. Quem avança
   é o **pedido inteiro** (em estações, o pedido de cada KDS); o item não tem etapa.
 - **Cozinha em estações** (a loja escolhe os produtos de cada tela de KDS, desde 21/10/2026): uma venda
   vira **um pedido por KDS**, cada um com os itens daquele KDS e o **mesmo `numero`** — agrupe pelo
@@ -331,6 +334,12 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   troca também a `origem` dos pedidos ainda abertos da venda — `balcao` → `delivery` (virou entrega) ou `delivery` →
   `balcao` (virou retirada) —, com `alterado: true` até o "Visto". O mesmo `id` e o mesmo `numero`: só a `origem` muda (o
   pedido `entregue` ou `cancelado` fica como estava). Quem agrupa por `origem` deve ler a de agora. O formato do retrato não muda.
+- **Pedido alterado no meio do toque** (desde 02/12/2026, auditoria do KDS, rodada 6): o item que a alteração põe no MESMO
+  pedido da cozinha depois de a tela ler (mesma etapa, mesma estação) não fica `pronto` junto com o resto — o toque é recusado
+  e o pedido fica na etapa até a cozinha confirmar de novo (no KDS e no despacho; a ficha impressa sai com todos os itens).
+  O item tirado no PDV sai da venda e do pedido da cozinha na mesma gravação (antes uma queda no meio deixava o item vivo na
+  cozinha). O pedido novo que a alteração abre noutra estação traz a `origem` do tipo de agora (a do pedido ainda em
+  andamento), não a de um pedido cancelado antes da troca entre retirada e entrega. O formato do retrato não muda.
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de
   fora ("iFood", "Cardápio", "Totem"…), ou `null`. `consumo`: `local`, `viagem` ou `null`.
 - `numero`: o número do pedido na fila da loja, no dia.
@@ -444,7 +453,7 @@ empurra.
 
 - **Quem busca:** a nuvem do Regem (`backend/src/modules/kds/farol-alertas.service.ts`), a cada 10 s,
   `POST {FAROL_ALERTAS_URL}/v1/envios/reivindicar` com `Authorization: Bearer {FAROL_ALERTAS_TOKEN}` e
-  `{ "limite": 20, "tipos": ["kds"] }`. Desligado enquanto faltar uma das duas variáveis (EasyPanel, serviço `regem-api`).
+  `{ "limite": 20, "tipos": ["kds"] }`. Desligado enquanto faltar uma das duas variáveis (Dokploy, serviço `regem-api`).
   O token `fart_…` é emitido no Farol (`npm run provisionar -- transporte regem kds`) e não passa pelo chat.
 - **Para qual loja:** `alerta.loja.regem_loja_id`. Só entra se a loja está **viva e ligada ao Farol** — a mesma régua da
   porta (§1: um acesso do cliente `farol` para a loja ou para a empresa dela, não revogado, não vencido, a ligação não
@@ -453,7 +462,9 @@ empurra.
 - **O aviso na cozinha:** o título do Farol com o lugar (`onde`) entre parênteses e o detalhe; a cor pela severidade
   (emergência e crítico = urgente; atenção = alta; informação = info); fica até o "Ciente" a emergência e o que o Farol
   marcou como prioridade urgente, os outros correm 2 min na faixa. Em quais telas aparece decide cada KDS (o aviso
-  "Farol" na aba Avisos).
+  "Farol" na aba Avisos) — também no KDS aberto pelo token do aparelho (a TV box da cozinha): desde a auditoria do KDS de
+  03/12/2026 (KDS-R1-49) ele segue os tipos da estação dele; antes usava o padrão e mostrava o aviso do Farol mesmo com
+  "Farol" desligado na estação.
 - **Guardado:** cada envio vira uma linha de `alerta_kds` com o id tirado do id do envio (`uuidDeChave('farol-envio:',
   id)`): o reenvio do Farol (resultado perdido, 2 min) não aparece duas vezes. A loja com servidor recebe pela
   sincronização e o servidor da loja mostra o aviso quando a linha desce.

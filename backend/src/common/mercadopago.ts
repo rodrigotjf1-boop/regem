@@ -164,6 +164,11 @@ export async function reembolsarPagamentoMP(
   valor?: number,
   /** Outra chave de idempotência para OUTRO pedido de estorno do mesmo pagamento (a 2ª forma do `estornarTudoMP`). */
   chave = `refund-${paymentId}`,
+  /**
+   * `X-Render-In-Process-Refunds: true` (a doc do "Criar reembolso"): o reembolso que o Mercado Pago ainda processa volta como
+   * `in_process` com o id, em vez de erro — a devolução parcial do item (mig 557) confere o desfecho pelo id. Só quem pede.
+   */
+  emProcessamento = false,
 ): Promise<{ id: string; status: string; valor: number | null }> {
   const body = valor != null ? JSON.stringify({ amount: Math.round(Number(valor) * 100) / 100 }) : undefined;
   const res = await fetch(`${API}/v1/payments/${paymentId}/refunds`, {
@@ -172,6 +177,7 @@ export async function reembolsarPagamentoMP(
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
       'X-Idempotency-Key': chave,
+      ...(emProcessamento ? { 'X-Render-In-Process-Refunds': 'true' } : {}),
     },
     body,
     signal: AbortSignal.timeout(FIN_TIMEOUT_CRIAR_MS),

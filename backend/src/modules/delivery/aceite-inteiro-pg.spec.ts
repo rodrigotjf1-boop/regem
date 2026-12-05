@@ -43,7 +43,7 @@ descrever('o aceite do pedido entra inteiro ou não entra (Postgres)', () => {
     const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
     const s = new (DeliveryService as any)(
       o.banco ?? db, vendas, producao, new CashbackService(db), beneficio, eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
       s[k] = async () => undefined;
@@ -95,6 +95,22 @@ descrever('o aceite do pedido entra inteiro ou não entra (Postgres)', () => {
     const e = await estado(x);
     expect(e.comandas).toHaveLength(1);
     expect(e.pedido).toEqual({ status: 'confirmado', comanda: e.comandas[0] });
+  });
+
+  // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o aceite comum pede o aviso de status (na API oficial, com o código
+  // dentro) e o do código (que lá não manda nada à parte; na loja do n8n, o fluxo dela); o do ATENDENTE (`avisoNoResumo`), que
+  // já avisou pelo resumo com o código, pede só a notificação do cardápio online e nada do código.
+  it('o aceite comum pede o aviso e o código; o do atendente, só o cardápio online — nada pelo WhatsApp', async () => {
+    const chamadas = async (opcoes?: { avisoNoResumo?: boolean }) => {
+      const x = await pedidoNovo();
+      const s: any = servico();
+      s.dispararWebhook = jest.fn(async () => undefined);
+      s.avisarCodigoDeEntrega = jest.fn(async () => undefined);
+      await (opcoes ? s.aceitar(x.t, null, x.id, opcoes) : s.aceitar(x.t, null, x.id));
+      return { aviso: s.dispararWebhook.mock.calls.map((c: any[]) => [c[2], c[3]]), codigo: s.avisarCodigoDeEntrega.mock.calls.length };
+    };
+    expect(await chamadas()).toEqual({ aviso: [['status', { soNoCardapio: false }]], codigo: 1 });
+    expect(await chamadas({ avisoNoResumo: true })).toEqual({ aviso: [['status', { soNoCardapio: true }]], codigo: 0 });
   });
 
   it('dois aceites juntos: um aceita, o outro ouve "já foi aceito", e nasce UMA comanda', async () => {

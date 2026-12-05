@@ -15,11 +15,14 @@ import { NIVEIS, type Nivel } from '../../common/triagem';
 //    (`pedido_alteracao` origem "robo", aplicada — pelos campos do `mudanca`), os cancelamentos pelo cliente (o motivo
 //    "Cancelado pelo cliente (WhatsApp)"), o funil da conferência (`pedido_trava`, mig 517) e os casos que o atendente abriu
 //    (`atendimento_chamado` com o resumo do robô — `detalhe.robo`);
-//  • da EMPRESA e só dos últimos 30 dias (o que a nuvem guarda): as conversas e os clientes (`whatsapp_do_robo` — os dois
-//    provedores), os tempos, as falhas e os áudios (`atendente_resposta`, `atendente_turno` — o motor do Regem), os carrinhos;
+//  • D2 (mig 544): as RESPOSTAS — respondidas, falhas, o tempo e os áudios recebidos — em qualquer período e POR LOJA: a parte
+//    recente pela resposta (`atendente_resposta`, a loja pelo cardápio da conversa), a de antes do corte pelo contador diário
+//    (`atendente_dia`, gravado pela rotina `contador-do-atendente.ts`);
+//  • da EMPRESA e só dos últimos 30 dias (o que a nuvem guarda): as conversas e os clientes distintos (`whatsapp_do_robo` — os
+//    dois provedores; contar cliente distinto num período longo pediria guardar quem é o cliente, e a DS-4 pede "sem texto de
+//    cliente"), as respostas em áudio (`atendente_turno`), os carrinhos;
 //  • da empresa, qualquer período: o custo da IA do atendente (`ia_uso_dia`, recurso "atendente"); as fotos, 3 dias.
-// A D2 (uma migration só da nuvem: o contador diário por loja e a marca "pelo atendente") tira o limite de 30 dias e põe a loja
-// em tudo.
+// D3: o uso por empresa no Console da DMS (`usoDoAtendentePorEmpresa`), só números.
 
 /** O que a nuvem guarda das conversas e das respostas do atendente (`whatsapp_do_robo`, `atendente_resposta` — 30 dias). */
 export const DIAS_DAS_CONVERSAS = 30;
@@ -257,17 +260,46 @@ export async function conversasDoAtendente(db: any, tenantId: string, j: Janela)
 
 export type RespostasDoAtendente = { respondidas: number; falhas: number; segMediana: number | null; seg90: number | null; audiosRecebidos: number };
 
-/** Cada resposta do motor do Regem (`atendente_resposta`): respondidas, falhas, o tempo até responder e os áudios recebidos. */
-export async function respostasDoAtendente(db: any, tenantId: string, j: Janela): Promise<RespostasDoAtendente> {
-  const desde = sql`greatest(${j.de}::timestamptz, now() - make_interval(days => ${DIAS_DAS_CONVERSAS}))`;
+/**
+ * O corte entre as duas fontes das respostas (D2, mig 544): o começo do dia de 29 dias atrás, no fuso da operação. Daqui para a
+ * frente, cada resposta (`atendente_resposta`, que a nuvem guarda 30 dias — o dia do corte está inteiro); antes, o contador diário
+ * (`atendente_dia`, dias inteiros e já fechados: a rotina só recalcula hoje e ontem).
+ */
+export const corteDasRespostas = sql`(date_trunc('day', now() at time zone ${FUSO_SQL}) - make_interval(days => ${DIAS_DAS_CONVERSAS - 1})) at time zone ${FUSO_SQL}`;
+
+/**
+ * Cada resposta do motor do Regem: respondidas, falhas, o tempo até responder e os áudios recebidos — em QUALQUER período e POR LOJA
+ * (D2, DS-4): a parte recente pela resposta (a hora exata; a loja pelo cardápio da conversa), a parte de antes do corte pelo contador
+ * diário (dias inteiros). A loja escolhida vale "a da loja OU sem loja" (V4) nas duas fontes. A mediana e os 90% saem da lista inteira
+ * dos tempos das duas — exatos.
+ */
+export async function respostasDoAtendente(db: any, tenantId: string, unidade: string | null, j: Janela): Promise<RespostasDoAtendente> {
   const r: any = await db.execute(sql`
-    select count(*) filter (where r.situacao = 'respondida')::int as respondidas,
-           count(*) filter (where r.situacao = 'falhou')::int as falhas,
-           percentile_cont(0.5) within group (order by extract(epoch from (r.respondida_em - r.criado_em))) filter (where r.situacao = 'respondida' and r.respondida_em is not null) as mediana,
-           percentile_cont(0.9) within group (order by extract(epoch from (r.respondida_em - r.criado_em))) filter (where r.situacao = 'respondida' and r.respondida_em is not null) as p90,
-           count(*) filter (where r.msg ->> 'tipo' = 'audio')::int as audios
-      from atendente_resposta r
-     where r.tenant_id = ${tenantId}::uuid and r.criado_em >= ${desde} and r.criado_em < ${j.ate}::timestamptz`);
+    with recentes as (
+      select r.situacao, r.msg ->> 'tipo' as tipo,
+             case when r.situacao = 'respondida' and r.respondida_em is not null then extract(epoch from (r.respondida_em - r.criado_em)) end as seg
+        from atendente_resposta r
+        left join cardapio_config cc on cc.tenant_id = r.tenant_id and cc.token = r.msg ->> 'cardapioToken'
+       where r.tenant_id = ${tenantId}::uuid and r.criado_em >= greatest(${j.de}::timestamptz, ${corteDasRespostas}) and r.criado_em < ${j.ate}::timestamptz
+             ${sqlUnidadeOuRede('cc.unidade_id', unidade)}
+    ), antigos as (
+      select d.respondidas, d.falhas, d.audios_recebidos, d.segundos
+        from atendente_dia d
+       where d.tenant_id = ${tenantId}::uuid
+         and d.dia >= ((${j.de}::timestamptz) at time zone ${FUSO_SQL})::date
+         and d.dia < ((${corteDasRespostas}) at time zone ${FUSO_SQL})::date
+         and d.dia < ((${j.ate}::timestamptz) at time zone ${FUSO_SQL})::date + 1
+             ${sqlUnidadeOuRede('d.unidade_id', unidade)}
+    ), tempos as (
+      select seg from recentes where seg is not null
+      union all
+      select unnest(segundos)::float8 from antigos
+    )
+    select (select count(*) from recentes where situacao = 'respondida')::int + coalesce((select sum(respondidas) from antigos), 0)::int as respondidas,
+           (select count(*) from recentes where situacao = 'falhou')::int + coalesce((select sum(falhas) from antigos), 0)::int as falhas,
+           (select percentile_cont(0.5) within group (order by seg) from tempos) as mediana,
+           (select percentile_cont(0.9) within group (order by seg) from tempos) as p90,
+           (select count(*) from recentes where tipo = 'audio')::int + coalesce((select sum(audios_recebidos) from antigos), 0)::int as audios`);
   const l = linhas(r)[0] ?? {};
   return {
     respondidas: num(l.respondidas),
@@ -331,6 +363,90 @@ export async function custoDoAtendente(db: any, tenantId: string, j: Janela): Pr
     if (l.origem) origens.add(String(l.origem));
   }
   return { usd: Math.round(usd * 10_000) / 10_000, chamadas, origens: [...origens].sort() };
+}
+
+// ───────────────────────── o Console da DMS (D3) ─────────────────────────
+
+export type UsoDaEmpresa = {
+  tenantId: string;
+  empresa: string;
+  conversas: number;
+  /** As conversas do dia em que o atendente abriu caso para a equipe (DS-2). */
+  passaram: number;
+  /** % das conversas que ele resolveu sozinho (sem caso no dia) — null sem conversa. */
+  resolveuSozinhoPct: number | null;
+  falhas: number;
+  segMediana: number | null;
+  custoUsd: number;
+};
+
+/**
+ * O USO DO ATENDENTE POR EMPRESA (D3, DS-5 do `mockups/regem-desempenho-atendente.html`): os últimos `dias` dias (contando hoje, no fuso
+ * da operação), só números — nunca o texto. As conversas, as falhas e o tempo pelo contador diário (D2, mig 544); as que passaram à
+ * equipe pelos casos do atendente (o mesmo cliente com caso no mesmo dia); o custo pelo medidor de IA (recurso "atendente"). A
+ * empresa de avaliação do atendente (Q1) é da distribuição e fica de fora. Uma consulta por fonte, de todas as empresas (set-based).
+ */
+export async function usoDoAtendentePorEmpresa(db: any, dias: number, fora: string[] = []): Promise<UsoDaEmpresa[]> {
+  const desde = sql`(date_trunc('day', now() at time zone ${FUSO_SQL}) - make_interval(days => ${Math.max(1, dias) - 1}))`;
+  const semEssas = fora.length ? sql` and tenant_id <> all(${`{${fora.join(',')}}`}::uuid[])` : sql``;
+  const [cont, equipe, custo] = await Promise.all([
+    db.execute(sql`
+      select d.tenant_id::text as t, sum(d.conversas)::int as conversas, sum(d.falhas)::int as falhas,
+             (select percentile_cont(0.5) within group (order by s)
+                from atendente_dia d2, unnest(d2.segundos) s
+               where d2.tenant_id = d.tenant_id and d2.dia >= ${desde}::date) as mediana
+        from atendente_dia d
+       where d.dia >= ${desde}::date${semEssas}
+       group by d.tenant_id`),
+    // Os casos só nos dias que o contador tem (ERR-1211): o caso de um dia sem conversas contadas (antes do atendente do Regem, ou
+    // antes de o contador existir) somava contra as conversas de outros dias e o "resolveu sozinho" ia a 0%.
+    db.execute(sql`
+      select c.tenant_id::text as t, count(distinct (${sqlChaveTelefone(sql`c.telefone`)}, (c.criado_em at time zone ${FUSO_SQL})::date))::int as passaram
+        from atendimento_chamado c
+       where c.detalhe ? 'robo' and c.telefone is not null and c.criado_em >= (${desde} at time zone ${FUSO_SQL})${semEssas}
+         and exists (select 1 from atendente_dia d
+                      where d.tenant_id = c.tenant_id and d.dia = (c.criado_em at time zone ${FUSO_SQL})::date and d.conversas > 0)
+       group by c.tenant_id`),
+    db.execute(sql`
+      select tenant_id::text as t, modelo, sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
+             sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
+        from ia_uso_dia
+       where recurso = 'atendente' and dia >= ${desde}::date${semEssas}
+       group by tenant_id, modelo`),
+  ]);
+  const porEmpresa = new Map<string, UsoDaEmpresa>();
+  const da = (t: string) => {
+    let u = porEmpresa.get(t);
+    if (!u) {
+      u = { tenantId: t, empresa: '', conversas: 0, passaram: 0, resolveuSozinhoPct: null, falhas: 0, segMediana: null, custoUsd: 0 };
+      porEmpresa.set(t, u);
+    }
+    return u;
+  };
+  for (const l of linhas(cont)) {
+    const u = da(String(l.t));
+    u.conversas = num(l.conversas);
+    u.falhas = num(l.falhas);
+    u.segMediana = l.mediana == null ? null : Math.round(Number(l.mediana));
+  }
+  for (const l of linhas(equipe)) da(String(l.t)).passaram = num(l.passaram);
+  for (const l of linhas(custo)) {
+    const tokens: UsoDaChamada = { entrada: num(l.entrada), cacheEscrita: num(l.cacheEscrita), cacheLeitura: num(l.cacheLeitura), saida: num(l.saida) };
+    da(String(l.t)).custoUsd += custoEstimadoUsd(String(l.modelo), tokens) ?? custoEstimadoUsd(MODELO_MAIS_CARO, tokens) ?? 0;
+  }
+  const ids = [...porEmpresa.keys()];
+  if (ids.length) {
+    const nomes: any = await db.execute(sql`select id::text as id, nome from empresa where id = any(${`{${ids.join(',')}}`}::uuid[])`);
+    for (const l of linhas(nomes)) da(String(l.id)).empresa = String(l.nome ?? '');
+  }
+  return [...porEmpresa.values()]
+    .map((u) => ({
+      ...u,
+      // DS-2: "resolveu sozinho" é a conversa do dia sem caso aberto — as que passaram nunca passam das conversas.
+      resolveuSozinhoPct: u.conversas ? Math.round((Math.max(0, u.conversas - Math.min(u.passaram, u.conversas)) / u.conversas) * 100) : null,
+      custoUsd: Math.round(u.custoUsd * 10_000) / 10_000,
+    }))
+    .sort((a, b) => b.conversas - a.conversas || a.empresa.localeCompare(b.empresa, 'pt-BR'));
 }
 
 // ───────────────────────── as listas das gavetas ─────────────────────────

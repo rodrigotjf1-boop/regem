@@ -22,6 +22,13 @@ export type PrazoDoPedido = {
   toleranciaMin: number;
   /** O aviso automático de atraso (mig 347) já saiu para este pedido. */
   lojaAvisouOAtraso: boolean;
+  /**
+   * O aviso automático de atraso VAI sair para este pedido se ele passar do prometido + a tolerância (a 4ª rodada da avaliação,
+   * 02/12/2026 — C2: o atendente prometeu "se atrasar eu aviso por aqui" e depois desdisse). A MESMA condição do
+   * `delivery/aviso-de-atraso.processor.ts` (V74): a loja ligou o aviso (`robo_config.aviso_atraso`), está na API oficial
+   * (`provedor = 'cloud'`) e o pedido tem o telefone do cliente.
+   */
+  avisaSozinhoSeAtrasar: boolean;
 };
 
 /**
@@ -41,10 +48,12 @@ export async function prazoParaOAcompanhar(
     const r: any = await db.execute(sql`
       select p.id::text as id, cfg.prometido,
              coalesce(rc.aviso_atraso_tolerancia_min, ${TOLERANCIA_PADRAO_MIN}) as tolerancia,
-             exists (select 1 from pedido_aviso_atraso a where a.pedido_id = p.id) as avisado
+             exists (select 1 from pedido_aviso_atraso a where a.pedido_id = p.id) as avisado,
+             (coalesce(rc.aviso_atraso, false) and cfg.provedor = 'cloud' and p.cliente_telefone is not null) as avisa_sozinho
         from pedido_externo p
         join lateral (
-          select case when p.tipo = 'retirada' then c.tempo_retirada_min else c.tempo_entrega_min end as prometido
+          select c.provedor,
+                 case when p.tipo = 'retirada' then c.tempo_retirada_min else c.tempo_entrega_min end as prometido
             from cardapio_config c
            where c.tenant_id = p.tenant_id
              and (c.unidade_id is not distinct from p.unidade_id or c.unidade_id is null)
@@ -64,6 +73,7 @@ export async function prazoParaOAcompanhar(
         prometidoMin: prometido,
         toleranciaMin: Number.isFinite(tolerancia) && tolerancia >= 0 ? tolerancia : TOLERANCIA_PADRAO_MIN,
         lojaAvisouOAtraso: x.avisado === true,
+        avisaSozinhoSeAtrasar: x.avisa_sozinho === true,
       });
     }
   } catch {

@@ -181,11 +181,15 @@ export const TAMANHO_DO_NSU = 64;
  * = nulo. A MESMA nos dois lados da comparação (FIN-R14-02, V74): o reenvio do comprovante que a API ANTIGA gravou cru (espaços no fim,
  * 65 caracteres) é reconhecido como o mesmo — comparar o recebido normalizado com o gravado cru dava 400 e mandava a aprovação à
  * conciliação manual.
+ *
+ * E IDEMPOTENTE — normalizar o já normalizado dá o mesmo (FIN-R15-01): o corte vem DEPOIS de aparar, então pode deixar um espaço no
+ * fim (o 64º caractere de um NSU longo) — ele é aparado de novo. Sem isso a API GRAVAVA "…63 caracteres + espaço", o reenvio do mesmo
+ * comprovante normalizava o gravado para "…63 caracteres" e a comparação dava diferente: 400 e a aprovação ia à conciliação manual.
  */
 export function textoNormalizado(v: unknown, maximo: number): string | null {
   if (typeof v === 'number' && Number.isFinite(v)) v = String(v);
   if (typeof v !== 'string') return null;
-  const t = v.trim().slice(0, maximo);
+  const t = v.trim().slice(0, maximo).trimEnd();
   return t || null;
 }
 

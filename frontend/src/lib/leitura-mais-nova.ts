@@ -41,6 +41,97 @@ export function soAMaisNova() {
 }
 
 /**
+ * A LISTA QUE SE LÊ INTEIRA E CONTINUA POR PÁGINAS ("Mostrar mais") — EST-R6-04, auditoria do Estoque, rodada 6. A carga (a
+ * lista do filtro, ex.: as abertas e as encerradas do período) e a continuação (a página seguinte, pelo cursor) eram UMA fila de
+ * `soAMaisNova`: com 30 dias na tela, escolher 7 e tocar "Mostrar mais" antes da resposta fazia a continuação ser a leitura mais
+ * nova — a carga de 7 dias chegava e era descartada (e o erro dela também), e o quadro ficava com as encerradas de 30 dias sob o
+ * seletor em 7. Agora são DUAS filas: a continuação nunca descarta a carga; e cada continuação é PRESA à carga que gerou o cursor —
+ * se outra carga pintou a tela depois de ela sair, a página que chega (ou o erro dela) é descartada, sem misturar a lista nova
+ * com a continuação da velha.
+ *
+ * Uso: `const ler = useRef(cargaComContinuacao()).current;` — `ler.carregar(buscar, aplicar, falhar, fim)` para a lista do
+ * filtro e `ler.continuar(buscar, aplicar, falhar, fim)` para o "Mostrar mais".
+ */
+export function cargaComContinuacao() {
+  const carga = soAMaisNova();
+  const mais = soAMaisNova();
+  /** Quantas cargas já pintaram a tela: a continuação guarda a que estava na tela quando saiu. */
+  let pintadas = 0;
+  return {
+    carregar<T>(buscar: () => Promise<T>, aplicar: (valor: T) => void, falhar?: (erro: unknown) => void, fim?: () => void) {
+      return carga(
+        buscar,
+        (valor) => {
+          pintadas++;
+          aplicar(valor);
+        },
+        falhar,
+        fim,
+      );
+    },
+    continuar<T>(buscar: () => Promise<T>, aplicar: (valor: T) => void, falhar?: (erro: unknown) => void, fim?: () => void) {
+      const daCarga = pintadas;
+      return mais(
+        buscar,
+        (valor) => {
+          if (daCarga === pintadas) aplicar(valor);
+        },
+        (erro) => {
+          if (daCarga === pintadas) falhar?.(erro);
+        },
+        fim,
+      );
+    },
+    /** Nenhuma leitura em andamento (carga ou continuação) aplica mais nada. */
+    invalidar() {
+      carga.invalidar();
+      mais.invalidar();
+    },
+  };
+}
+
+/**
+ * A GRAVAÇÃO presa à seleção (loja) e à edição que a iniciaram — KDS-R1-46, auditoria do KDS, rodada 1 do prompt único
+ * (03/12/2026). Em Configurações › Rota da cozinha: salvar a rota da loja A, trocar para a B no topo e a leitura de B terminar;
+ * a resposta do salvamento de A chegava por último e a tela, com o seletor em B, passava a mostrar a rota de A — e dizia "Ordem
+ * da rota salva.". Agora a resposta (o sucesso, o erro e o "terminou") só mexe na tela se a loja e a edição ainda são as do
+ * clique; trocar de loja descarta o salvamento em curso (o "Salvando…" de A não desliga o de B).
+ *
+ * Uso: `const guarda = useRef(gravacaoDaSelecao()).current;` — `trocouSelecao()` na troca de loja, `novaEdicao()` ao começar
+ * ou cancelar uma edição, `const meu = comecar()` no clique, `vale(meu)` antes de aplicar a resposta e `terminou(meu)` no fim.
+ */
+export function gravacaoDaSelecao() {
+  let selecao = 0;
+  let edicao = 0;
+  let gravacao = 0;
+  return {
+    /** A loja (ou o escopo) mudou: nenhuma gravação em curso mexe mais na tela. */
+    trocouSelecao() {
+      selecao++;
+      edicao++;
+      gravacao++;
+    },
+    /** Começou (ou foi cancelada) uma edição: a resposta de uma gravação da edição anterior não fecha esta. */
+    novaEdicao() {
+      edicao++;
+    },
+    /** O clique em salvar: a marca desta gravação. */
+    comecar() {
+      gravacao++;
+      return { selecao, edicao, gravacao };
+    },
+    /** A resposta desta gravação ainda vale para a tela (mesma loja, mesma edição)? */
+    vale(m: { selecao: number; edicao: number }) {
+      return m.selecao === selecao && m.edicao === edicao;
+    },
+    /** Esta é a gravação mais nova (o "Salvando…" é dela)? */
+    terminou(m: { gravacao: number }) {
+      return m.gravacao === gravacao;
+    },
+  };
+}
+
+/**
  * O filtro que a tela mostra AGORA, para a releitura que nasce depois de uma espera (EST-R2-15, reteste da rodada 3): a função
  * guardada no clique ("Gerar snapshot") fecha sobre o período DAQUELE render — depois da resposta, ela relia outubro com a tela
  * já em novembro. `ref.current` é atualizado a cada render; quem relê depois de um `await` lê por aqui.

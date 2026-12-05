@@ -5,6 +5,7 @@ import type { RespostaDasTaxas } from './calculadora-preco';
 import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './vagas-ficha';
 import type { VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
+import type { RepasseDa99 } from './banco-repasses';
 
 // Base da API. Nuvem: NEXT_PUBLIC_API_URL (fixado no build). Edge
 // (NEXT_PUBLIC_EDGE=1): cada loja tem IP proprio, entao a API fica no MESMO host
@@ -256,6 +257,8 @@ export type LinhaIntegracao = {
   tom: 'ok' | 'atencao' | 'problema' | 'neutro';
   frase: string;
   detalhes?: string[];
+  /** Só na resposta do "Publicar": o que este clique fez naquele destino (INT-R4-13). */
+  publicacao?: 'feita' | 'falhou' | 'sem_confirmacao';
 };
 export type SituacaoIntegracoes = { linhas: LinhaIntegracao[]; podePublicar: boolean; semConexao: boolean };
 let suspensao: SuspensaoDoTerminal | null = null;
@@ -411,8 +414,11 @@ const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string })
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
-/** A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele. */
-export type AparelhoDaFila = AparelhoDoKds & { id?: string };
+/**
+ * A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele — e os tipos
+ * de aviso que esse KDS recebe (`avisos`, KDS-R1-49; ausente = servidor antigo).
+ */
+export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown; avisos?: unknown };
 
 // O KDS FÍSICO pelo token do aparelho (`/kds?token=…`, TV box da cozinha — 16/11/2026): sem pessoa logada, sem cookie, o
 // token em `X-Device-Token`. Fora do `req` de propósito: o 401 daqui é o aparelho revogado, não "sessão expirada" — não
@@ -721,6 +727,12 @@ export const distApi = {
   misterAvaliacoes: () => distReq('/distribuicao/mister/avaliacoes'),
   misterAvaliacao: (id: string) => distReq(`/distribuicao/mister/avaliacoes/${encodeURIComponent(id)}`),
   rodarAvaliacaoDoMister: () => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: '{}' }),
+  // A avaliação automática do atendente virtual (Q1; mig 543): as rodadas com o portão, uma com os casos e rodar (gasta a chave da DMS).
+  atendenteAvaliacoes: () => distReq('/distribuicao/atendente/avaliacoes'),
+  atendenteAvaliacao: (id: string) => distReq(`/distribuicao/atendente/avaliacoes/${encodeURIComponent(id)}`),
+  rodarAvaliacaoDoAtendente: () => distReq('/distribuicao/atendente/avaliacoes', { method: 'POST', body: '{}' }),
+  // O uso do atendente por empresa (D3 do desempenho): os últimos 7 ou 30 dias, só números.
+  usoDoAtendente: (dias: 7 | 30) => distReq(`/distribuicao/atendente/uso?dias=${dias}`),
   // M2b (mig 435): as instruções candidatas — o estado, pedir ao Mentor, a volta, avaliar, publicar e descartar.
   misterInstrucoes: () => distReq('/distribuicao/mister/instrucoes'),
   pedirCandidataAoMentor: () => distReq('/distribuicao/mister/instrucoes/candidata', { method: 'POST', body: '{}' }),
@@ -952,10 +964,14 @@ export const api = {
   conferenciaDesfazer: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string }) =>
     req('/catalogo/conferencia/desfazer', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean }>,
   // Usar o preço do app no Regem (uma linha ou várias; pede "Ver valores em R$"): o que não deu volta em `recusas`.
-  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; chaves: string[] }) =>
+  // INT-R1-59: cada linha leva o preço do app que a tela MOSTROU, e `lidoEm` a leitura dela; o servidor só grava o que a pessoa
+  // aprovou (o valor que mudou volta em `recusas` com `precoAgora`) e diz em `gravados` o que FOI gravado.
+  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; lidoEm: string | null; linhas: { chave: string; preco: number }[] }) =>
     req('/catalogo/conferencia/usar-preco-do-app', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{
       feitos: number;
-      recusas: { chave: string; motivo: string }[];
+      recusas: { chave: string; motivo: string; codigo?: 'PRECO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null }[];
+      gravados: { chave: string; regemId: string; nome: string; de: number | null; para: number }[];
+      leituraMudou?: boolean;
     }>,
   // Mandar o preço do Regem ao app: a linha volta à fila do envio daquele app nesta loja.
   conferenciaMandarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string }) =>
@@ -963,6 +979,19 @@ export const api = {
   // Tirar o "Está no <app>" do produto que o app não tem.
   conferenciaTirarDoApp: (dto: { canal: CanalConferido; chave: string }) =>
     req('/catalogo/conferencia/tirar-do-app', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean; mudou: boolean }>,
+  // "Marcar os que batem pelo código" (protótipo `regem-conferir-marcar-pelo-codigo.html`): o produto ganha o "Está no
+  // <app>", o preço do app só no campo do app que estava vazio e a pausa como o app está. Pede "Ver valores em R$"; o que
+  // não deu volta em `recusas` com o motivo.
+  conferenciaMarcarPeloCodigo: (dto: { canal: CanalConferido; chaves: string[] }) =>
+    req('/catalogo/conferencia/marcar-pelo-codigo', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{
+      feitos: number;
+      recusas: { chave: string; motivo: string }[];
+      marcados: { chave: string; regemId: string; nome: string; preco: { de: number | null; para: number | null }; pausado: { de: boolean; para: boolean } }[];
+    }>,
+  // O aviso de Produtos e preços: quantos produtos ativos batem pelo código e estão sem a marca, pela ÚLTIMA leitura (não
+  // lê o app). `null` = sem leitura, app desligado ou conferência desligada (o aviso não aparece).
+  conferenciaSemMarca: () =>
+    req('/catalogo/conferencia/sem-marca') as Promise<{ canais: Record<CanalConferido, { semMarca: number; lidoEm: string } | null> }>,
   // "Ligar a um produto" e "Corrigir o código" (R3 F4b): o produto ganha o código do item "só no app" e copia o preço e a
   // pausa de lá (nada muda no app; pede "Ver valores em R$").
   // "％ Taxas e margem" da loja do topo (R3 F5; mig 407): o que a calculadora de preço usa e os números das vendas (o
@@ -1166,6 +1195,18 @@ export const api = {
       avisos: Record<string, boolean>;
       mudou: boolean;
     }>,
+  // Como este KDS abre (mig 547): Configurações › Produção & KDS › Telas de KDS. Só as opções que mudaram (ausente fica);
+  // `null` = deixar o aparelho escolher. Presidente; gerente só com a permissão "Como cada KDS abre" (o servidor confere).
+  salvarKdsAbertura: (id: string, abertura: import('./abertura-do-kds').AberturaEscolhida | null) =>
+    req(`/producao/kds/${id}/abertura`, { method: 'PUT', body: JSON.stringify({ abertura }) }) as Promise<{
+      id: string;
+      abertura: import('./abertura-do-kds').AberturaDoKds | null;
+      mudou: boolean;
+    }>,
+  // "Liberar com a senha do gerente" na tela do KDS (quem está logado): a senha de um gerente ou do presidente libera as
+  // opções configuradas, só nesta tela e até fechar.
+  kdsLiberarTela: (id: string, senha: string) =>
+    req(`/producao/kds/${id}/liberar-tela`, { method: 'POST', body: JSON.stringify({ senha }) }) as Promise<{ liberadoPor: string }>,
   // A Rota da cozinha (onda 2 da auditoria do KDS, mig 410): a ordem das etapas e o "vai para" de cada KDS da loja.
   kdsRota: () => req('/producao/kds/rota') as Promise<import('./rota-cozinha').Rota>,
   // `base` = a rota como a tela a leu ao começar a edição: o servidor recusa (409) se ela mudou depois (KDS-R2-09).
@@ -1185,6 +1226,17 @@ export const api = {
       impressoras: { id: string; nome: string; padrao: boolean }[];
       /** A via de produção espera o KDS avançar (impressão adiada) — a mesma regra da venda (KDS-R1-30). Ausente = sai na venda. */
       papelEsperaOKds?: boolean;
+      /**
+       * O que cada opção do produto ACRESCENTA ao caminho (KDS-R1-50): os KDS que começam e o papel a mais, pelo mesmo roteamento
+       * da venda com a opção escolhida. Ausente (servidor antigo) ou vazio = nenhuma opção muda o caminho.
+       */
+      porOpcao?: {
+        opcao: { id: string; nome: string; grupo: string };
+        caminhos: { inicio: string; passos: string[] }[];
+        impressoras: { id: string; nome: string; padrao: boolean }[];
+      }[];
+      /** Opções do produto além das que o simulador confere (o limite dele). */
+      opcoesDeFora?: number;
     }>,
   // A faixa da pausa no KDS: os canais pausados agora na loja (onda 2 da auditoria do KDS).
   kdsPausas: () =>
@@ -1200,7 +1252,8 @@ export const api = {
     req(`/producao/kds/${id}/fluxo`, { method: 'PUT', body: JSON.stringify(body) }),
   kdsDespacho: (id: string, canal?: string) =>
     req(`/producao/kds/${id}/despacho${canal && canal !== 'todos' ? `?canal=${encodeURIComponent(canal)}` : ''}`),
-  kdsDespachoAcao: (id: string, body: { comandaId: string; acao: 'pronto' | 'entregue'; forcar?: boolean; senha?: string }) =>
+  // `revisao` = a do pedido que a tela mostrava (a da fila do despacho — KDS-R6-01): o pedido alterado depois da leitura volta 409.
+  kdsDespachoAcao: (id: string, body: { comandaId: string; acao: 'pronto' | 'entregue'; forcar?: boolean; senha?: string; revisao?: string }) =>
     req(`/producao/kds/${id}/despacho`, { method: 'POST', body: JSON.stringify(body) }),
   // Produção (Fase F1)
   producaoFila: (setorId?: string, unidadeId?: string, canal?: string, equipamentoId?: string) => {
@@ -1215,10 +1268,12 @@ export const api = {
   // `de` = a etapa que a tela viu (o servidor só avança se o cartão ainda está nela). Se a tela é o KDS de entrega quem diz
   // é o cadastro do `equipamentoId`, não a tela (auditoria do KDS, 11/11/2026). `escopo` só vai quando o KDS escolhido é o
   // de entrega — o servidor novo ignora; o servidor da loja ainda sem o `.zip` precisa dele para concluir.
-  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega') =>
+  // `revisao` = o conteúdo que a tela mostrava (o `alteradoEm` do cartão; null = sem alteração — KDS-R6-01): o cartão alterado
+  // depois da leitura volta 409 e a tela relê.
+  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega', revisao?: string | null) =>
     req(`/producao/pedidos/${id}/avancar`, {
       method: 'POST',
-      body: JSON.stringify({ equipamentoId, de, escopo }),
+      body: JSON.stringify({ equipamentoId, de, escopo, ...(revisao !== undefined ? { revisao } : {}) }),
     }),
   // Pedido alterado (mig 362): "Visto" no cartão — o aviso grande e o som param, o item tirado sai do cartão.
   producaoVisto: (id: string, evento?: string) =>
@@ -1227,20 +1282,31 @@ export const api = {
   // traz também `aparelho` (17/11/2026): o nome do cadastro e o IP com que o aparelho chegou ao servidor (cabeçalho).
   kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDaFila }> =>
     reqAparelho(`/producao/aparelho/fila${canal ? `?canal=${encodeURIComponent(canal)}` : ''}`, tokenAparelho),
-  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string) =>
+  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string, revisao?: string | null) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/avancar`, tokenAparelho, {
       method: 'POST',
-      body: JSON.stringify({ de }),
+      body: JSON.stringify({ de, ...(revisao !== undefined ? { revisao } : {}) }),
     }),
+  // "Liberar com a senha do gerente" no KDS físico (mig 547): o KDS sai do token.
+  kdsAparelhoLiberarTela: (tokenAparelho: string, senha: string) =>
+    reqAparelho('/producao/aparelho/liberar-tela', tokenAparelho, { method: 'POST', body: JSON.stringify({ senha }) }) as Promise<{
+      liberadoPor: string;
+    }>,
   kdsAparelhoVisto: (tokenAparelho: string, id: string, evento?: string) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/visto`, tokenAparelho, {
       method: 'POST',
       body: JSON.stringify(evento ? { evento } : {}),
     }),
   // Limpa a fila do KDS num só request (o servidor avança todos) — evita o 429.
-  // `ids` = os cartões que a tela mostra (só eles saem).
-  producaoLimparFila: (body: { canal?: string; setorId?: string; equipamentoId?: string; ids?: string[] }) =>
-    req('/producao/fila/limpar', { method: 'POST', body: JSON.stringify(body) }),
+  // `ids` = os cartões que a tela mostra (só eles saem). `cartoes` (KDS-R1-43) = cada um com a etapa, a estação e a revisão
+  // que a tela viu: o que mudou depois da leitura fica e volta como parado. Os dois juntos: a API antiga lê só `ids`.
+  producaoLimparFila: (body: {
+    canal?: string;
+    setorId?: string;
+    equipamentoId?: string;
+    ids?: string[];
+    cartoes?: { id: string; de: string; destino: string | null; revisao: string | null }[];
+  }) => req('/producao/fila/limpar', { method: 'POST', body: JSON.stringify(body) }),
   // Histórico do KDS (auditoria): quem limpou a fila, cancelou, mudou etapas/destinos/alertas.
   producaoHistorico: () => req('/producao/historico'),
   // Os avisos GUARDADOS do rodapé (onda 3 da auditoria do KDS, mig 412): o urgente que espera o "Ciente" (a tela
@@ -1510,6 +1576,14 @@ export const api = {
   // `trocoPara` ausente mantém o troco, null = sem troco.
   alterarDelivery: (id: string, body: Record<string, unknown>) =>
     req(`/delivery/pedidos/${id}/alterar`, { method: 'POST', body: JSON.stringify(body) }),
+  // EP-9 (mig 557): a prévia do "Tirar e devolver" da equipe — o valor que volta no Pix pelos itens marcados (a conta é do
+  // servidor, a mesma do atendente). `aplica: false` = a devolução automática não vale (salvar como sempre).
+  previaDevolucaoPixDelivery: (id: string, remover: string[]) =>
+    req(`/delivery/pedidos/${id}/devolucao-pix/previa`, { method: 'POST', body: JSON.stringify({ remover }) }) as Promise<
+      | { aplica: false }
+      | { aplica: true; ok: false; motivo: string; mensagem: string }
+      | { aplica: true; ok: true; valor: number; desconto: number; provedor: string | null; totalDepois: number }
+    >,
   // O histórico das alterações do pedido: o que mudou, antes → agora, as vias que saíram e se a cozinha viu.
   alteracoesDelivery: (id: string) => req(`/delivery/pedidos/${id}/alteracoes`),
   reimprimirDelivery: (id: string, equipamentoId?: string | null) =>
@@ -1687,7 +1761,16 @@ export const api = {
     cheguei?: Record<string, unknown>;
     repetido?: Record<string, unknown>; // pedido igual em até 30 min (mig 360)
     // o som do KDS (mig 362), "O robô faz mudanças simples" (mig 363) e "O robô cobra no Pix o item posto…" (mig 373)
-    alterado?: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean };
+    // + "O atendente devolve no Pix o item tirado de pedido pago" (mig 557; nasce desligado).
+    alterado?: {
+      som?: string;
+      roboMuda?: boolean;
+      roboCobraPix?: boolean;
+      clienteCancela?: boolean;
+      roboMudaForma?: boolean;
+      roboTrocaNotaCpf?: boolean;
+      roboDevolvePix?: boolean;
+    };
     // "Gerente no WhatsApp" (mig 375): os liga/desliga do grupo.
     gestorWa?: { ligado?: boolean; decisoes?: boolean; ninguemPegou?: boolean; limiteCentavos?: number | null };
     // "Copiloto" (mig 376): sugerir resposta no caso.
@@ -1854,6 +1937,8 @@ export const api = {
     }>,
   bancoClassificar: (id: string, body: { tipo?: string | null; lembrar?: boolean }) =>
     req(`/banco-repasses/lancamentos/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  // O que a 99 informou de um repasse semanal (R4a, mig 549): as partes somadas da fatura de cada pedido. Só o presidente.
+  bancoRepasse99: (id: string) => req(`/banco-repasses/repasses-99/${encodeURIComponent(id)}`) as Promise<RepasseDa99>,
   whatsappGasto: (q: Record<string, string>) => req(`/whatsapp/gasto${Object.keys(q).length ? `?${new URLSearchParams(q).toString()}` : ''}`),
   // "Tentar de novo": lê a Meta agora (não antes de 2 minutos da última tentativa) e devolve o resumo.
   // G3: o custo estimado de uma campanha antes de enviar (presidente e gerente; o mês e os alertas só ao presidente).
@@ -2465,8 +2550,9 @@ export const api = {
   areasEntrega: () => req('/cardapio/areas-entrega'),
   setAreasEntrega: (areas: unknown[]) => req('/cardapio/areas-entrega', { method: 'PUT', body: JSON.stringify({ areas }) }),
   cardapioBanners: () => req('/cardapio/banners'),
-  setCardapioBanners: (banners: unknown[]) =>
-    req('/cardapio/banners', { method: 'PUT', body: JSON.stringify({ banners }) }),
+  // `lidos`: os ids da lista que a tela leu (PROMO-R1-20/21) — se outra pessoa salvou no meio, o servidor responde 409.
+  setCardapioBanners: (banners: unknown[], lidos: string[]) =>
+    req('/cardapio/banners', { method: 'PUT', body: JSON.stringify({ banners, lidos }) }),
   // "Criar com IA" dos banners (B2, mig 485): criar gasta a franquia de imagem; a `chave` repete o pedido sem pagar de novo.
   bannerIaSituacao: () => req('/cardapio/banners/ia/situacao') as Promise<any>,
   bannerIaMelhorar: (pedido: string) =>
@@ -2962,6 +3048,9 @@ export const api = {
   // EDGE-R5-06: instalar ou agendar confirmando a VERSÃO revertida (a confirmação diz a versão a que se aplica).
   edgeAplicarAtualizacaoConfirmando: (opts: { forcar?: boolean; agendarPara?: string; versaoConfirmada: string }) =>
     req('/edge/atualizacao/aplicar', { method: 'POST', body: JSON.stringify(opts) }),
+  // EDGE-R1-60: a saúde do servidor (cópia, disco, dados) pela fonte do AMBIENTE — no servidor da loja, a última medição pela API
+  // local (`edge/saude`, funciona sem internet; `minha-loja/servidor` é só da nuvem e dava 404 ali); na nuvem, a última batida.
+  saudeDoServidor: () => req(ehEdge() ? '/edge/saude' : '/minha-loja/servidor'),
 };
 
 /**

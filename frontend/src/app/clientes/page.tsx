@@ -30,7 +30,6 @@ const CANAL_LABEL: Record<string, string> = {
   cardapio_web: 'Cardápio Web',
   '99food': '99Food',
   anotaai: 'Anota Aí',
-  delivery_direto: 'Open Delivery',
 };
 
 // Segmentos (a contagem vem do resumo, mapeada por `c`).
@@ -78,6 +77,8 @@ export default function ClientesPage() {
   // "Quando enviar" (F7 parte 4b): na hora habitual de cada cliente — com o perfil ligado (o servidor confere de novo).
   const [campHabitual, setCampHabitual] = useState(false);
   const [campPreviaHab, setCampPreviaHab] = useState<PreviaHabitual | null>(null);
+  // A prévia que FALHOU não é público zero (PROMO-R1-24, como no Marketing): o erro, com "Tentar de novo".
+  const [campErroPrevia, setCampErroPrevia] = useState<string | null>(null);
   const campLeitura = useRef(0);
   const [campanhas, setCampanhas] = useState<any[] | null>(null);
   const [funil, setFunil] = useState<any>(null);
@@ -362,13 +363,15 @@ export default function ClientesPage() {
     const minha = ++campLeitura.current;
     setCampPrevia(null);
     setCampPreviaHab(null);
+    setCampErroPrevia(null);
     try {
       const r: any = await api.crmCampanhaPrevia(seg, undefined, habitual ? {} : null);
       if (minha !== campLeitura.current) return;
       setCampPrevia(r?.total ?? 0);
       setCampPreviaHab(r?.habitual ?? null);
-    } catch {
-      if (minha === campLeitura.current) setCampPrevia(0);
+    } catch (e) {
+      // A falha NÃO é público zero (PROMO-R1-24): fica o erro; "Enviar" espera a prévia.
+      if (minha === campLeitura.current) setCampErroPrevia(e instanceof Error && e.message ? e.message : 'sem resposta do servidor');
     }
   }
 
@@ -599,7 +602,6 @@ export default function ClientesPage() {
           >
             <option value="">Todos os canais</option>
             {Object.entries(CANAL_LABEL)
-              .filter(([k]) => k !== 'delivery_direto') /* Open Delivery = integração, não canal */
               .map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
@@ -1038,7 +1040,9 @@ export default function ClientesPage() {
                 <p className="text-sm text-muted-foreground">
                   Segmento{' '}
                   <strong className="text-foreground">{[...SEGS, ...SEGS_IMPORT].find((s) => s.k === seg)?.t ?? nomeDoSegmentoDoPerfil(seg)}</strong> ·{' '}
-                  {campPrevia == null ? (
+                  {campErroPrevia ? (
+                    'público não calculado'
+                  ) : campPrevia == null ? (
                     'calculando público…'
                   ) : (
                     <>
@@ -1047,6 +1051,16 @@ export default function ClientesPage() {
                     </>
                   )}
                 </p>
+                {campErroPrevia && (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-2 py-1 text-xs">
+                    <span className="min-w-0 flex-1 basis-48">
+                      Não deu para calcular o público agora ({campErroPrevia}). A campanha só pode ser criada com o público calculado.
+                    </span>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void previaDaCampanha(campHabitual)}>
+                      Tentar de novo
+                    </Button>
+                  </div>
+                )}
                 <textarea
                   value={campMsg}
                   onChange={(e) => setCampMsg(e.target.value)}
@@ -1128,7 +1142,7 @@ export default function ClientesPage() {
                 <Button variant="outline" onClick={() => setCampModal(false)}>
                   Cancelar
                 </Button>
-                <Button onClick={enviarCampanha} disabled={campEnviando || !campPrevia}>
+                <Button onClick={enviarCampanha} disabled={campEnviando || !campPrevia || !!campErroPrevia}>
                   {campEnviando ? 'Criando…' : `Enviar p/ ${campPrevia ?? 0}`}
                 </Button>
               </div>

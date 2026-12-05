@@ -112,11 +112,12 @@ const TESTE_ISS = (include: string) =>
     "  Linha(saida, 'errada=' + SimNao(ok) + '|' + erro);",
     "  ok := ConsultarInstalacao('velha@teste', 'x', '', erro);",
     "  Linha(saida, 'velha=' + SimNao(ok) + '|' + gSituacao);",
-    "  ok := PedirCodigo('codigo@teste', 'x', 'email', destino, erro);",
+    "  ok := PedirCodigo('codigo@teste', 'x', 'email', 'u-2', destino, erro);",
     "  Linha(saida, 'pedir=' + SimNao(ok) + '|' + destino);",
-    "  ok := ConferirCodigo('codigo@teste', 'x', '111111', erro);",
+    "  ok := PedirCodigo('umaloja@teste', 'x', 'email', '', destino, erro);",
+    "  ok := ConferirCodigo('codigo@teste', 'x', '111111', 'u-2', erro);",
     "  Linha(saida, 'vencido=' + SimNao(ok) + '|' + erro);",
-    "  ok := ConferirCodigo('codigo@teste', 'x', '123456', erro);",
+    "  ok := ConferirCodigo('codigo@teste', 'x', '123456', 'u-2', erro);",
     "  Linha(saida, 'certo=' + SimNao(ok) + '|' + erro);",
     "  gApiNuvem := 'http://127.0.0.1:9/api/v1';",
     "  ok := ConsultarInstalacao('pronto@teste', 'x', '', erro);",
@@ -248,5 +249,15 @@ descrever('assistente do instalador: conversa com a nuvem (Pascal compilado de v
     expect(saida.certo).toBe('sim|');
     const conferidos = pedidos.filter((p) => p.rota.endsWith('/reautorizar/verificar')).map((p) => p.corpo.codigo);
     expect(conferidos).toEqual(['111111', '123456']);
+  });
+
+  it('pedir e conferir o código levam a loja escolhida (com servidor em duas lojas, é ela que diz qual muda); sem loja, não manda o campo', () => {
+    const pedir = pedidos.filter((p) => p.rota.endsWith('/reautorizar/solicitar'));
+    expect(pedir.map((p) => p.corpo)).toEqual([
+      { email: 'codigo@teste', senha: 'x', fingerprint: saida.fp, metodo: 'email', unidadeId: 'u-2' },
+      { email: 'umaloja@teste', senha: 'x', fingerprint: saida.fp, metodo: 'email' },
+    ]);
+    const conferir = pedidos.filter((p) => p.rota.endsWith('/reautorizar/verificar'));
+    expect(conferir.map((p) => p.corpo.unidadeId)).toEqual(['u-2', 'u-2']);
   });
 });

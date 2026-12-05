@@ -25,13 +25,16 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { useModoDaLista } from '@/components/ui/lista';
 import { ItensDoPedido } from '@/components/delivery/itens-do-pedido';
 import { repetidoAberto, textoDoOutroPedido } from '@/lib/pedido-repetido';
-import { connectAsGestor } from '@/lib/rt';
+import { ouvirComoGestor } from '@/lib/rt';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { LEITURAS_DO_EVENTO, leiturasDoPainel, lerPainel, veLoteDoEntregador } from '@/lib/leituras-do-painel';
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -64,7 +67,6 @@ const CANAL_LABEL: Record<string, string> = {
   keeta: 'Keeta',
   rappi: 'Rappi',
   '99food': '99Food',
-  delivery_direto: 'Delivery Direto',
   totem: 'Totem',
   whatsapp: 'WhatsApp',
   manual: 'Manual',
@@ -82,7 +84,6 @@ const CANAL_LOGO: Record<string, string> = {
   anotaai: '/integracoes/anotaai.png',
   '99food': '/integracoes/99food.png',
   cardapio_web: '/integracoes/cardapio-web.png',
-  delivery_direto: '/integracoes/delivery-direto.png',
   rappi: '/integracoes/rappi.jpg',
   keeta: '/integracoes/keeta.png',
 };
@@ -174,18 +175,16 @@ export default function DeliveryPage() {
     api.integracoesDelivery().then((list: any) => setIntegracoes((list as any[]) ?? [])).catch(() => {});
   }, [isGestor]);
 
+  // A fila de atendimento tem dois leitores (a reconciliação completa e o caso novo pelo tempo real): só a leitura pedida por
+  // último pinta (V64).
+  const lerAtendimentos = useRef(soAMaisNova()).current;
   const reload = useCallback(async () => {
     try {
-      const [ps, c, cx, ent, at, lc, ec, fl] = await Promise.all([
-        api.deliveryPedidos(),
-        api.deliveryConfig().catch(() => cfgRef.current),
-        api.caixaAberta('delivery').catch(() => null),
-        api.entregadoresDelivery().catch(() => []),
-        api.atendimentos().catch(() => []),
-        api.cardapioConfig().catch(() => null),
-        api.entregadorPagamentoConfig().catch(() => null),
-        api.filaEntregadores().catch(() => null),
-      ]);
+      // DES-R1-12: o ajuste do entregador só para quem o vê (a mesma regra do "Lote/entregador" abaixo e do servidor).
+      const leitura = lerPainel(api, leiturasDoPainel(getCategoria()), cfgRef.current);
+      void lerAtendimentos(() => leitura.then((r) => r.atendimentos), (at) => setAtendimentos(at as any[]));
+      const r = await leitura;
+      const [ps, c, cx, ent, lc, ec, fl] = [r.pedidos, r.config, r.caixa, r.entregadores, r.cardapio, r.configEntregador, r.fila];
       setPedidos(ps as any[]);
       setFila(fl?.entregadores ?? []);
       setFilaAviso(!fl ? 'fila indisponível' : fl.semConexao ? 'sem conexão com a nuvem' : null);
@@ -193,7 +192,6 @@ export default function DeliveryPage() {
       if (ec) setEntCfg(ec);
       setCaixa(cx);
       setEntregadores(ent as any[]);
-      setAtendimentos(at as any[]);
       if (lc) {
         setLojaCfg(lc);
         setRoboAtivo(!!(lc as any).roboAtivo);
@@ -205,7 +203,15 @@ export default function DeliveryPage() {
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar');
     }
-  }, []);
+  }, [lerAtendimentos]);
+  // O caso novo do Atendimento (DES-R1-10): relê só a fila de atendimento — o resto não muda com ele e vem na reconciliação
+  // completa (a cada 15 s, no botão e depois de cada ação).
+  const relerAtendimentos = useCallback(() => {
+    void lerAtendimentos(
+      () => lerPainel(api, LEITURAS_DO_EVENTO['atendimento:novo'], cfgRef.current).then((r) => r.atendimentos),
+      (at) => setAtendimentos(at as any[]),
+    );
+  }, [lerAtendimentos]);
 
   useEffect(() => {
     setCat(getCategoria());
@@ -595,22 +601,16 @@ export default function DeliveryPage() {
   const urgentesAbertos = (atendimentos ?? []).filter((c: any) => c.prioridade === 'urgente').length;
 
   // Tempo real (nuvem): chamado aberto pelo robô → relê na hora, sem esperar os 15 s.
+  // A conexão compartilhada da aba (DES-R1-15): o alerta e os avisos do Shell já a usam; aqui entra e sai só este ouvinte.
   useEffect(() => {
-    let s: any = null;
+    let sair: (() => void) | null = null;
     try {
-      s = connectAsGestor();
-      s.on('atendimento:novo', () => reload());
+      sair = ouvirComoGestor({ 'atendimento:novo': () => relerAtendimentos() });
     } catch {
       /* sem tempo real: segue a leitura a cada 15 s */
     }
-    return () => {
-      try {
-        s?.disconnect();
-      } catch {
-        /* nada */
-      }
-    };
-  }, [reload]);
+    return () => sair?.();
+  }, [relerAtendimentos]);
 
   const novosPendentes = (pedidos ?? []).filter((p) => p.status === 'novo').length;
   useEffect(() => {
@@ -725,7 +725,7 @@ export default function DeliveryPage() {
                 Aceitar automaticamente
               </label>
             )}
-            {isGestor && entCfg && (
+            {veLoteDoEntregador(cat) && entCfg && (
               <div className="flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-sm" title="Quantos pedidos saem por entregador (geral). Ajuste conforme a demanda: poucos pedidos = 1; muitos = aumente.">
                 <span className="text-xs font-semibold text-muted-foreground">Lote/entregador</span>
                 <button type="button" aria-label="Diminuir lote" onClick={() => salvarMaxLote((Number(entCfg.maxPedidosEntregador) || 1) - 1)} disabled={(Number(entCfg.maxPedidosEntregador) || 1) <= 1} className="grid h-6 w-6 place-items-center rounded border border-border disabled:opacity-40">−</button>
@@ -1006,6 +1006,7 @@ export default function DeliveryPage() {
       {pausarOpen && pausas.estado && (
         <DialogoPausa
           estado={pausas.estado}
+          aoTentarDeNovo={pausas.recarregar}
           aoFechar={() => setPausarOpen(false)}
           aoPausar={(novo) => {
             pausas.receber(novo);
@@ -1400,7 +1401,7 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
                 : <span title={`${p.clientePedidosCount} pedidos deste cliente`} className="ml-1.5 rounded-full bg-primary/15 px-1.5 align-middle text-[10px] font-bold text-primary">{p.clientePedidosCount}× pedidos</span>
             )}
           </p>
-          {p.clienteTelefone && <p className="text-xs text-muted-foreground">{p.clienteTelefone}</p>}
+          {textoDoTelefone(p) && <p className="break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground">{endereco}</p>
           {/* A observação GERAL do pedido (mig 346): o recado do cliente, em destaque. */}
           {p.observacao && (

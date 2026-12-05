@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Calculator, Check, EyeOff, Hash, HelpCircle, Link2, MinusCircle, Plus, RefreshCw, Send, Undo2 } from 'lucide-react';
+import { Calculator, Check, EyeOff, Hash, HelpCircle, Link2, MinusCircle, Plus, RefreshCw, Send, Tag, Undo2 } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -14,13 +14,14 @@ import { PrecoNoLugar } from '@/components/catalogo/preco-no-lugar';
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { ConferenciaComoCorrigir } from '@/components/catalogo/conferencia-como-corrigir';
 import { ConferenciaUsarPrecos } from '@/components/catalogo/conferencia-usar-precos';
+import { ConferenciaMarcar } from '@/components/catalogo/conferencia-marcar';
 import { ConferenciaLigar } from '@/components/catalogo/conferencia-ligar';
 import { ConferenciaCorrigirCodigo } from '@/components/catalogo/conferencia-corrigir-codigo';
 import { ConferenciaCriar } from '@/components/catalogo/conferencia-criar';
 import { ConferenciaCriarOpcao } from '@/components/catalogo/conferencia-criar-opcao';
 import type { CategoriaDaGestao } from '@/lib/catalogo-gestao';
 import {
-  APP, bateNaBusca, entraNoUsarEmMassa, pendente, precoNoApp, quandoLido, reais, seloDa, situacoesDa,
+  APP, bateNaBusca, entraNoMarcar, entraNoUsarEmMassa, pendente, precoAprovado, precoNoApp, quandoLido, reais, seloDa, situacoesDa,
   type CanalConferido, type LinhaConferida, type ProdutoParaLigar, type RespostaDaConferencia, type TipoConferido,
 } from '@/lib/conferencia-apps';
 
@@ -35,7 +36,8 @@ const contar = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 // aprovado em 11/11/2026): o cardápio do iFood (lido pelo Orzuni) ou da 99 desta loja × o Regem, pelo código PDV. Lê ao
 // abrir (no máximo uma leitura automática por dia) e pelo "Ler agora". Na linha: usar o preço do app, mandar o do Regem,
 // tirar o "Está no", ignorar e desfazer, "Como corrigir"; e (F4b) criar no Regem, ligar a um produto e corrigir o código.
-// "Criar a opção no Regem" do complemento (F4c). A calculadora chega na F5.
+// "Criar a opção no Regem" do complemento (F4c). A calculadora chega na F5. "Sem a marca" e o "Marcar os que batem pelo
+// código" (protótipo `mockups/regem-conferir-marcar-pelo-codigo.html`): a faixa, a ação na linha e o diálogo em massa.
 export function ConferirApps({
   podeMudarPreco,
   aoMudarRegem,
@@ -47,6 +49,7 @@ export function ConferirApps({
   aoCalcular,
   aoAbrirTaxas,
   versao = 0,
+  canalInicial,
 }: {
   podeMudarPreco: boolean;
   aoMudarRegem: () => void;
@@ -60,9 +63,11 @@ export function ConferirApps({
   aoAbrirTaxas?: () => void;
   /** Sobe quando um preço muda fora daqui (a calculadora): a conferência relê o Regem (sem ler o app). */
   versao?: number;
+  /** O app que abre primeiro (o aviso "sem a marca" de Produtos e preços leva ao app dele); vale como escolha da pessoa. */
+  canalInicial?: CanalConferido;
 }) {
-  const [canal, setCanal] = useState<CanalConferido>('ifood');
-  const [escolheuCanal, setEscolheuCanal] = useState(false);
+  const [canal, setCanal] = useState<CanalConferido>(canalInicial ?? 'ifood');
+  const [escolheuCanal, setEscolheuCanal] = useState(!!canalInicial);
   const [vista, setVista] = useState<TipoConferido>('item');
   const [dados, setDados] = useState<RespostaDaConferencia | null>(null);
   const [lendo, setLendo] = useState(false);
@@ -74,6 +79,7 @@ export function ConferirApps({
   const [enviados, setEnviados] = useState<Set<string>>(new Set()); // "<canal>|<tipo>|<id>" mandados ao app nesta visita
   const [corrigir, setCorrigir] = useState<LinhaConferida | null>(null);
   const [emMassa, setEmMassa] = useState(false);
+  const [marcarTodos, setMarcarTodos] = useState(false);
   const [criar, setCriar] = useState<LinhaConferida | null>(null);
   const [criarOpcao, setCriarOpcao] = useState<LinhaConferida | null>(null);
   const [ligarA, setLigarA] = useState<LinhaConferida | null>(null);
@@ -171,14 +177,20 @@ export function ConferirApps({
       await api.conferenciaDesfazer({ canal, tipo: l.tipo, chave: l.chave });
       return `"${l.nome}" volta às contagens.`;
     });
+  // INT-R1-59: manda o preço que a linha MOSTRA (e a leitura dela); a frase sai do que o servidor gravou. O valor que mudou volta
+  // recusado com o de agora: a lista relê para a pessoa conferir e confirmar de novo.
   const usarDoApp = (l: LinhaConferida) =>
     agir(
       l,
       `${l.chave}|usar`,
       async () => {
-        const r = await api.conferenciaUsarPreco({ canal, tipo: l.tipo, chaves: [l.chave] });
-        if (r.recusas.length) throw new Error(r.recusas[0].motivo);
-        return `Preço ${a.do} no Regem: ${precoNoApp(l)} (era ${reais(l.regem?.preco)}).`;
+        const r = await api.conferenciaUsarPreco({ canal, tipo: l.tipo, lidoEm: dados?.lidoEm ?? null, linhas: [precoAprovado(l)] });
+        const g = r.gravados[0];
+        if (!g) {
+          await carregar(canal, false);
+          throw new Error(r.recusas[0]?.motivo ?? `Não deu para usar o preço ${a.do} em "${l.nome}".`);
+        }
+        return `Preço ${a.do} no Regem: ${reais(g.para)} (era ${reais(g.de)}).`;
       },
       true,
     );
@@ -227,7 +239,7 @@ export function ConferirApps({
   }
   async function usarEmMassa(linhas: LinhaConferida[]) {
     try {
-      const r = await api.conferenciaUsarPreco({ canal, tipo: 'item', chaves: linhas.map((l) => l.chave) });
+      const r = await api.conferenciaUsarPreco({ canal, tipo: 'item', lidoEm: dados?.lidoEm ?? null, linhas: linhas.map(precoAprovado) });
       if (r.feitos) toast.success(`${r.feitos} preço${r.feitos === 1 ? '' : 's'} ${a.do} ${r.feitos === 1 ? 'passou' : 'passaram'} para o Regem.`);
       if (r.recusas.length) toast.error(`${r.recusas.length} ficou de fora: ${r.recusas[0].motivo}`, 9000);
       setEmMassa(false);
@@ -235,6 +247,39 @@ export function ConferirApps({
       await carregar(canal, false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível usar os preços.');
+    }
+  }
+  // "Marcar os que batem pelo código" (MP-2 a MP-7): o servidor relê a leitura guardada e o Regem de agora, marca "Está no
+  // <app>", copia o preço só onde estava em branco e a pausa como o app está; a frase diz o que FOI feito (a resposta).
+  const marcarUma = (l: LinhaConferida) =>
+    agir(
+      l,
+      `${l.chave}|marcar`,
+      async () => {
+        const r = await api.conferenciaMarcarPeloCodigo({ canal, chaves: [l.chave] });
+        const m = r.marcados[0];
+        if (!m) throw new Error(r.recusas[0]?.motivo ?? `Não deu para marcar "${l.nome}".`);
+        const preco =
+          m.preco.de == null && m.preco.para != null
+            ? `com o preço de lá (${reais(m.preco.para)})`
+            : m.preco.para != null
+              ? `com o preço do Regem (${reais(m.preco.para)})`
+              : 'com o preço em branco';
+        return `"${m.nome}" marcado "${a.marca}" ${preco}${m.pausado.para ? ` e pausado ${a.no}, como lá` : ''}. Nada mudou ${a.no}.`;
+      },
+      true,
+    );
+  async function marcarEmMassa(ls: LinhaConferida[]) {
+    try {
+      const r = await api.conferenciaMarcarPeloCodigo({ canal, chaves: ls.map((l) => l.chave) });
+      if (r.feitos) toast.success(`${contar(r.feitos, 'produto marcado', 'produtos marcados')} "${a.marca}". Nada mudou ${a.no}.`);
+      if (r.recusas.length) toast.error(`${r.recusas.length} ${r.recusas.length === 1 ? 'ficou' : 'ficaram'} de fora: ${r.recusas[0].motivo}`, 9000);
+      setMarcarTodos(false);
+      aoMudarRegem();
+      await carregar(canal, false);
+      document.getElementById(ID_TITULO)?.focus();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível marcar os produtos.');
     }
   }
 
@@ -313,6 +358,9 @@ export function ConferirApps({
   const situacoes: Situacao<LinhaConferida>[] = opcoesDeSit.map((s) => ({ rotulo: s.rotulo, filtro: (l) => l.situacao === s.k, tom: s.tom }));
   const linhas = sit < 0 || !situacoes[sit] ? base : base.filter(situacoes[sit].filtro);
   const paraUsar = dados.itens.filter(entraNoUsarEmMassa);
+  const semAMarca = dados.itens.filter((l) => l.situacao === 'semMarca');
+  const paraMarcar = semAMarca.filter(entraNoMarcar);
+  const marcarFora = semAMarca.filter((l) => !entraNoMarcar(l));
   const filtrando = !!(busca.trim() || grupo || sit >= 0);
   const limpar = () => {
     setBusca('');
@@ -363,8 +411,14 @@ export function ConferirApps({
           lista.push({ rotulo: `Mandar ${reais(l.regem.preco)} ${a.ao}`, icone: Send, tom: lista.length ? undefined : 'primaria', aoClicar: () => void mandarAoApp(l), ocupada });
         return [...lista, ...calcularA, ignorarA];
       }
+      case 'semMarca':
+        // Só o produto ativo e quem tem "Ver valores em R$" (marcar copia o preço do app — MP-5, MP-6).
+        return entraNoMarcar(l) && podeMudarPreco
+          ? [{ rotulo: `Marcar "${a.marca}"`, icone: Tag, tom: 'primaria', aoClicar: () => void marcarUma(l), ocupada }, ignorarA]
+          : [ignorarA];
       case 'naoLiga':
-        return [{ rotulo: 'Como corrigir', icone: HelpCircle, tom: 'primaria', aoClicar: () => setCorrigir(l), ocupada }, ignorarA];
+        // INT-R1-42: a linha ambígua (outra igual no app) não tem "Ignorar" — o servidor recusa; a frase do selo diz o porquê.
+        return [{ rotulo: 'Como corrigir', icone: HelpCircle, tom: 'primaria', aoClicar: () => setCorrigir(l), ocupada }, ...(l.ambigua ? [] : [ignorarA])];
       case 'ignorada':
         return [{ rotulo: 'Desfazer', icone: Undo2, aoClicar: () => void desfazer(l), ocupada }];
       default:
@@ -374,8 +428,9 @@ export function ConferirApps({
 
   const colunaDoApp = (l: LinhaConferida) => {
     if (l.situacao === 'soRegem') return <span className={`text-xs ${texto2}`}>não está</span>;
+    // Sem a marca, o preço do app no Regem não vai ao app (a frase do lápis diria "vai agora"): o caminho é marcar.
     const preco =
-      vista === 'item' && l.regem && podeMudarPreco && l.precos.length === 1 && l.situacao !== 'ignorada' ? (
+      vista === 'item' && l.regem && podeMudarPreco && l.precos.length === 1 && l.situacao !== 'ignorada' && l.situacao !== 'semMarca' ? (
         <PrecoNoLugar valor={l.precos[0]} qual={a.no} nome={l.regem.nome} podeEditar aoSalvar={(v) => salvarPrecoDoApp(l, v)} />
       ) : (
         <span className="font-mono">{precoNoApp(l)}</span>
@@ -435,6 +490,31 @@ export function ConferirApps({
         <p role="status" className="rounded-md border border-info/40 bg-info/10 px-3 py-2 text-sm">
           Outra tela está lendo {a.o} agora: esta lista é a leitura anterior. Toque em &quot;Ler {a.o} agora&quot; em instantes.
         </p>
+      )}
+      {vista === 'item' && semAMarca.length > 0 && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+          <div className="min-w-0 flex-1 basis-72 space-y-0.5">
+            <p>
+              <b>
+                {contar(semAMarca.length, `item ${a.do} bate`, `itens ${a.do} batem`)} pelo código PDV com {semAMarca.length === 1 ? 'um produto' : 'produtos'} do Regem
+                sem a marca &quot;{a.marca}&quot;.
+              </b>
+            </p>
+            <p>
+              Sem a marca, o preço e a pausa que você muda no Regem não vão {a.ao}.{' '}
+              {!podeMudarPreco
+                ? `Marcar copia o preço ${a.do} para o Regem: pede "Ver valores em R$". Quem tem (o presidente sempre) faz por aqui.`
+                : paraMarcar.length
+                  ? `Marcar copia ${a.do} o preço e a pausa de cada um — nada muda ${a.no}.${marcarFora.length ? ` ${contar(marcarFora.length, 'fica', 'ficam')} de fora: inativo no Regem.` : ''}`
+                  : `${marcarFora.length === 1 ? 'Ele está inativo' : 'Eles estão inativos'} no Regem: ative o produto antes de marcar.`}
+            </p>
+          </div>
+          {podeMudarPreco && paraMarcar.length > 0 && (
+            <Button type="button" onClick={() => setMarcarTodos(true)}>
+              Marcar os {paraMarcar.length} que batem pelo código
+            </Button>
+          )}
+        </div>
       )}
 
       <div role="group" aria-label="O que conferir" className="flex flex-wrap gap-2">
@@ -503,6 +583,7 @@ export function ConferirApps({
                     l.situacao === 'soRegem' ? 'no Regem' : l.grupos.join(' · '),
                     l.regem && l.regem.nome !== l.nome ? `no Regem: ${l.regem.nome}` : '',
                     l.regem && !l.regem.ativo ? 'inativo no Regem' : '',
+                    l.regem?.esgotado ? 'esgotado pelo estoque no Regem' : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -561,6 +642,9 @@ export function ConferirApps({
         />
       )}
       {emMassa && <ConferenciaUsarPrecos canal={canal} linhas={paraUsar} aoFechar={() => setEmMassa(false)} aoConfirmar={() => usarEmMassa(paraUsar)} />}
+      {marcarTodos && (
+        <ConferenciaMarcar canal={canal} linhas={paraMarcar} fora={marcarFora} aoFechar={() => setMarcarTodos(false)} aoConfirmar={() => marcarEmMassa(paraMarcar)} />
+      )}
       {criar && (
         <ConferenciaCriar
           linha={criar}

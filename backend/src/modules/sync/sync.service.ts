@@ -28,11 +28,12 @@ import {
   TABELAS_EXCLUIVEIS,
   TABELAS_EXCLUIVEIS_PELA_LOJA,
   TABELAS_CADASTRO_DA_LOJA,
+  PAR_UNICO_NO_ENVIO,
 } from './sync-config';
 import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
-import { assinarSync } from './sync-sig';
+import { assinarSync, ehSeqDoEnvioRapido } from './sync-sig';
 import type { SyncCtxData } from './sync-token.guard';
 
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
@@ -319,6 +320,10 @@ export class SyncService {
     if (sig.length !== esperado.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(esperado))) {
       throw new UnauthorizedException('Assinatura de push inválida.');
     }
+    // O envio rápido assinado (EDGE-R1-78) tem a sequência própria (`rapido-<ms>`): a assinatura e a janela valem para ele
+    // como para o ciclo, mas ele não anda nem confere a sequência numérica do daemon (`last_push_seq`/`last_push_ts`) — o
+    // texto viraria NaN na gravação, e cada envio rápido pareceria regressão ou reinstalação do ciclo.
+    if (ehSeqDoEnvioRapido(seq)) return;
     // Sequência monotônica + anti-rollback de relógio por dispositivo — só ALERTAM.
     const r: any = await this.db.execute(
       sql`select last_push_seq as s, last_push_ts as t from equipamento where id = ${ctx.equipamentoId}`,
@@ -1145,7 +1150,9 @@ export class SyncService {
         // Colunas do LOTE: do 1º registro (o edge manda `select *` → colunas consistentes). A OBSERVAÇÃO DO PEDIDO (mig 346)
         // nasce só aqui na nuvem (cardápio online e robô) e a loja não a edita: a cópia da loja não a sobrescreve — a loja
         // ainda sem a coluna (antes do .zip), ou com a linha ainda não reconciliada, mandaria nula e apagaria a daqui.
-        const soDaNuvem = (k: string) => lote.tabela === 'pedido_externo' && k === 'observacao';
+        // A IDENTIDADE DA OPÇÃO NO CANAL (mig 552, INT-R1-51) também: só o importador do catálogo (nuvem) grava.
+        const soDaNuvem = (k: string) =>
+          (lote.tabela === 'pedido_externo' && k === 'observacao') || (lote.tabela === 'complemento_opcao' && k === 'origem_externa');
         const cols = Object.keys(linhas[0] as any).filter(
           (k) => colunas.has(k) && k !== 'tenant_id' && !soDaNuvem(k),
         );
@@ -1288,6 +1295,11 @@ export class SyncService {
           // O "Visto" e o "Ciente" do KDS se MESCLAM, coluna a coluna (KDS-R1-18, KDS-R1-28): ver `valorMescladoDoKds`.
           const mesclado = valorMescladoDoKds(lote.tabela, c, colunas);
           if (mesclado) return mesclado;
+          // O CLIENTE DO PEDIDO NÃO SE APAGA PELO NULO DA LOJA (EDGE-R1-54, achado lateral, 04/12/2026): enquanto o vínculo espera
+          // na loja (o cliente ainda não chegou lá — `sync_fila` 'vinculo'), o pedido dela tem `cliente_id` nulo, e o aceite ou a
+          // situação que ela envia apagava aqui o cliente que o pedido tinha. A loja não desvincula de propósito (o "esquecer" da
+          // LGPD é só da nuvem e desce pelo recebimento): o nulo dela não apaga; o cliente que ela manda ainda troca.
+          if (lote.tabela === 'pedido_externo' && c === 'cliente_id') return sql`coalesce(${daLoja}, pedido_externo.cliente_id)`;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
           const maisVelho = sql`${aceiteDaLoja} and pedido_externo.${sql.identifier(lwwCol)} >= excluded.${sql.identifier(lwwCol)}`;
@@ -1434,6 +1446,29 @@ export class SyncService {
             // id diferente em cada lado) e 23503 (o pai não chegou). Eram contadas em silêncio e o servidor da
             // loja anda o cursor sem reenviar — agora ficam no log, com a regra que recusou.
             const recusadas: Record<string, { n: number; regra: string }> = {};
+            // ERR-1316: nas tabelas em que a identidade é o PAR, a linha recusada pelo par entra adotando-o — sai a cópia de
+            // mesmo par e outro id (a exclusão dela vem depois e não acha mais nada), entra a da loja. Num ponto de salvamento
+            // novo (o que falhou já foi desfeito); falhou de novo = segue como recusa, com o erro original.
+            const par = PAR_UNICO_NO_ENVIO[lote.tabela];
+            let adotadas = 0;
+            const entrarPeloPar = async (linha: any): Promise<boolean> => {
+              if (!par || !linha?.id || par.some((c) => linha[c] === undefined || linha[c] === null || !colunas.has(c))) return false;
+              try {
+                const r: any = await tx.transaction(async (sp) => {
+                  await sp.execute(
+                    sql`delete from ${sql.identifier(lote.tabela)} where tenant_id = ${tenantId} and ${sql.join(
+                      par.map((c) => sql`${sql.identifier(c)} = ${coagir(linha[c])}`),
+                      sql` and `,
+                    )} and id <> ${coagir(linha.id)}`,
+                  );
+                  return sp.execute(sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${linhaVals(linha)} ${conflito}${devolve}`);
+                });
+                anotar(r);
+                return (r?.rowCount ?? 0) > 0;
+              } catch {
+                return false;
+              }
+            };
             for (const linha of linhas) {
               try {
                 const r: any = await tx.transaction((sp) =>
@@ -1445,6 +1480,11 @@ export class SyncService {
                 if ((r?.rowCount ?? 0) > 0) aplicadas++;
                 else ignoradas++;
               } catch (e: any) {
+                if (e?.code === '23505' && (await entrarPeloPar(linha))) {
+                  aplicadas++;
+                  adotadas++;
+                  continue;
+                }
                 if (e?.code === '23505' || e?.code === '23503') {
                   ignoradas++;
                   if (e.code === '23503' && linha?.id) pendentes.push(String(linha.id)); // o pai ainda não chegou: volta depois
@@ -1457,6 +1497,7 @@ export class SyncService {
             }
             const resumo = Object.entries(recusadas).map(([cod, c]) => `${c.n}× ${cod}${c.regra ? ` (${c.regra})` : ''}`);
             if (resumo.length) this.logger.warn(`push ${lote.tabela}: linha(s) recusada(s) pelo banco — ${resumo.join(', ')}`);
+            if (adotadas) this.logger.log(`push ${lote.tabela}: ${adotadas} linha(s) com o mesmo par entraram com o id da loja (ERR-1316)`);
           }
           // Exclusões que vieram do edge (mig 262): apaga a mesma linha aqui, na MESMA
           // transação marcada — então não gera outro registro de exclusão (sem eco). Só em
@@ -1520,15 +1561,18 @@ export class SyncService {
 }
 
 // ENVIO RÁPIDO do servidor da loja (`EdgeFlashSyncService`): a cada mudança de situação de pedido, produto que esgota ou
-// pausa por estoque, ele manda NA HORA um lote só daquela tabela, sem assinatura. Ele não usa a trava do dispositivo: é
+// pausa por estoque, ele manda NA HORA um lote só daquela tabela (assinado desde o EDGE-R1-78, abaixo). Ele não usa a trava do dispositivo: é
 // pequeno, idempotente (última escrita vence) e, no pico, dispara toda hora. Com a trava, ele e o ciclo do daemon se
 // atropelavam — o ciclo levava 429, contava como falha, alongava o intervalo (até 5 min) e a nuvem deixava de ver o
 // servidor como vivo: pedido de canal levando de 2 a 5 minutos para descer (ERR-278, medido em 21/10/2026). O ciclo do
 // daemon (assinado, muitos lotes) continua com a trava — é dele a proteção contra ciclos sobrepostos.
 const TABELAS_DO_ENVIO_RAPIDO = new Set(['produto', 'produto_pausa_estoque', 'pedido_externo']);
 const LINHAS_DO_ENVIO_RAPIDO = 200;
+// EDGE-R1-78 (auditoria do Edge, 04/12/2026): sem assinatura, com `SYNC_REQUIRE_SIG=true` a nuvem recusava as três chamadas
+// rápidas (401). Agora ele vai ASSINADO, com a sequência própria (`rapido-<ms>`, `sync-sig.ts`) — é ela que o separa do ciclo.
+// Sem sequência e sem assinatura continua sendo o servidor da loja de antes do `.zip` (tolerado só se a nuvem não exige).
 export function ehEnvioRapido(lotes: unknown, assin: { seq?: string; ts?: string; sig?: string } = {}): boolean {
-  if (assin.sig || assin.seq) return false;
+  if (assin.seq ? !ehSeqDoEnvioRapido(assin.seq) : !!assin.sig) return false;
   if (!Array.isArray(lotes) || lotes.length !== 1) return false;
   const lote: any = lotes[0];
   return (

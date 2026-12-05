@@ -10,7 +10,8 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
-import { ESCOPOS, ETAPAS, TIPOS, daLoja, ehGogem } from './equipamento';
+import { ESCOPOS, ETAPAS, TIPOS, TIPOS_SO_DO_PRESIDENTE, daLoja, ehGogem, podeCadastrarTipo, servidorAtivoNaLoja, type ServidorAtivo } from './equipamento';
+import { impressoraServeAoDocumento } from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -43,15 +44,18 @@ const FORMAS_DA_VIA: { v: 'itens' | 'completo'; rotulo: string; exemplo: LinhaDe
 //    cadastro, a impressora de cupom do caixa, a impressão por etapa e o próximo KDS, a impressora);
 //    um só "Salvar alterações" chama as que mudaram, e só com o que mudou.
 export function EquipamentoForm({
-  item, todos, unidades, setores, peloServidorLocal, voltarPara, aoFechar, aoCadastrar, aoSalvar,
+  item, todos, unidades, setores, servidorAtivo, categoria, voltarPara, aoFechar, aoCadastrar, aoSalvar,
 }: {
   /** `null` = novo equipamento. */
   item: any | null;
   todos: any[];
   unidades: any[];
   setores: any[];
-  /** A loja tem servidor local ativo: impressora e KDS são cadastrados nele (a nuvem recusa). */
-  peloServidorLocal: boolean;
+  /** As lojas com servidor local ativo (`/equipamento/edge-ativo`): na loja escolhida, impressora, KDS, estação e tela de
+   *  senhas são cadastrados nele (a nuvem recusa — EDGE-R1-76). */
+  servidorAtivo: ServidorAtivo;
+  /** O perfil de quem está na tela: o tipo que o servidor recusa a este perfil não é oferecido (EDGE-R1-72). */
+  categoria: string | null;
   voltarPara: string;
   aoFechar: () => void;
   aoCadastrar: (novo: { id: string; tipo: string; nome: string; token: string }, aviso: string) => void;
@@ -97,7 +101,14 @@ export function EquipamentoForm({
   const ponteChat = f.tipo === 'ponte_chat'; // o programa da ponte do chat do iFood e da 99 (mig 366)
   const local = f.conexao === 'local';
   const etiqueta = !!item?.fazEtiqueta;
-  const travadoPeloServidor = novo && peloServidorLocal && (kds || imp || estacao);
+  // A loja ESCOLHIDA tem servidor ligado (a mesma regra do `edgeAtivo` com a loja; sem loja, qualquer servidor da empresa).
+  const travadoPeloServidor = novo && servidorAtivoNaLoja(servidorAtivo, f.unidadeId || null) && (kds || imp || estacao || f.tipo === 'tela_senhas');
+  // Os tipos que o servidor aceita deste perfil (o servidor da loja só pelo presidente); o já gravado aparece sempre.
+  const tiposOferecidos = TIPOS.filter(
+    (t) => !novo || (podeCadastrarTipo(t.value, categoria) && !(NO_SERVIDOR_DA_LOJA && (t.value === 'atendimento' || t.value === 'ponte_chat'))),
+  );
+  // O caminho do gerente para o servidor da loja: o instalador (o provisionamento aceita o presidente e o gerente da loja).
+  const semOServidor = novo && categoria === 'gerente' && TIPOS_SO_DO_PRESIDENTE.some((t) => !podeCadastrarTipo(t, categoria));
   const ativos = todos.filter((e) => e.ativo && e.id !== item?.id);
   const daUnidade = daLoja(f.unidadeId || null);
   // "Ligada em" (mig 324): as estações da mesma loja. O servidor confere a loja de novo ao salvar.
@@ -108,7 +119,9 @@ export function EquipamentoForm({
   const impressorasDeCupom = ativos.filter((e) => e.tipo === 'impressora' && e.fazCupom && daUnidade(e));
   const pdvs = ativos.filter((e) => e.tipo === 'pdv' && !ehGogem(e) && daUnidade(e));
   // Só as da loja deste KDS (ou da rede): a de outra loja recebia o ticket onde ninguém pega (auditoria do KDS, 11/11/2026).
-  const impressoras = ativos.filter((e) => e.tipo === 'impressora' && daUnidade(e));
+  // E só as que imprimem a via de produção (IMP-R6-07, rodada 6): a etiquetadora ZPL/EPL recebia a ficha em ESC/POS — o servidor
+  // recusa com a mesma regra (`documento-da-impressora.ts`); a já gravada que não serve aparece "fora da lista".
+  const impressoras = ativos.filter((e) => e.tipo === 'impressora' && daUnidade(e) && impressoraServeAoDocumento('producao', e.linguagemEtiqueta));
   // O KDS de entrega (só senhas) não recebe pedido em andamento — o servidor recusa (auditoria do KDS, 11/11/2026).
   const outrosKds = ativos.filter((e) => e.tipo === 'kds' && e.escopo !== 'entrega' && daUnidade(e));
   const alternarSetor = (id: string) => muda({ setoresAtendidos: f.setoresAtendidos.includes(id) ? f.setoresAtendidos.filter((s) => s !== id) : [...f.setoresAtendidos, id] });
@@ -244,15 +257,22 @@ export function EquipamentoForm({
         <div className="space-y-1.5">
           <Label htmlFor="eq-tipo">Tipo</Label>
           <Select id="eq-tipo" value={f.tipo} onChange={(e) => muda({ tipo: e.target.value })} disabled={!novo}>
-            {/* O app de atendimento (mig 353) e a ponte do chat (mig 366) se cadastram só pela nuvem: no servidor da loja não são oferecidos. */}
-            {TIPOS.filter((t) => !(novo && NO_SERVIDOR_DA_LOJA && (t.value === 'atendimento' || t.value === 'ponte_chat'))).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            {!TIPOS.some((t) => t.value === f.tipo) && <option value={f.tipo}>{f.tipo}</option>}
+            {/* O app de atendimento (mig 353) e a ponte do chat (mig 366) se cadastram só pela nuvem: no servidor da loja não são oferecidos.
+                O servidor da loja, só pelo presidente (a mesma regra do servidor — EDGE-R1-72). */}
+            {tiposOferecidos.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            {!tiposOferecidos.some((t) => t.value === f.tipo) && <option value={f.tipo}>{TIPOS.find((t) => t.value === f.tipo)?.label ?? f.tipo}</option>}
           </Select>
           {!novo && <p className={ajuda}>O tipo não muda depois do cadastro.</p>}
+          {semOServidor && (
+            <p className={ajuda}>
+              O servidor da loja não se cadastra por aqui: ele entra sozinho quando você instala o Regem no PC do servidor
+              (RegemEdgeSetup.exe, opção “Servidor (cérebro da loja)”) e entra com a sua conta. Por esta tela, só o presidente cadastra.
+            </p>
+          )}
         </div>
         {travadoPeloServidor && (
           <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
-            Esta loja tem servidor local ativo: impressora, KDS e estação de impressão são cadastrados nele, não aqui na nuvem.
+            Esta loja tem servidor local ativo: impressora, KDS, estação de impressão e tela de senhas são cadastrados nele, não aqui na nuvem.
           </p>
         )}
         <div className="space-y-1.5">

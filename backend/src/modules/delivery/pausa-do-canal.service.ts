@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
@@ -7,7 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idPausaDoCanal } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
 import { ehServidorLocal } from '../../common/modo';
-import { PausaNosCanaisService, type CanaisExternos, type CanalExterno } from './pausa-nos-canais.service';
+import { NAO_LI_A_99, NAO_LI_O_IFOOD, PausaNosCanaisService, type CanaisExternos, type CanalExterno } from './pausa-nos-canais.service';
 import {
   ateDa99,
   ateDoCardapio,
@@ -29,11 +29,14 @@ import {
   CANAIS_DA_PAUSA,
   ehCanalDaPausa,
   lerMotivo,
+  lojaDa99Lida,
   MOTIVOS,
   MOTIVOS_DA_PAUSA,
   MOTIVO_TEXTO_MAX,
   NOME_DO_CANAL,
   pausaDaLinha,
+  reaberturaDaLinha,
+  type ReaberturaNoCanal,
   TEMPOS_DO_CARDAPIO,
   type CanalDaPausa,
   type PausaVigente,
@@ -50,7 +53,14 @@ export type CanalNoPainel = {
   disponivel: boolean;
   /** Por que não dá (quando a tela tem o que dizer: "escolha a loja", "sem conexão com a nuvem"). */
   motivo?: string | null;
+  /** INT-R1-55: a conexão do canal não pôde ser conferida agora — a tela mostra o motivo com "Tentar de novo". */
+  naoLido?: true;
   pausa: PausaVigente | null;
+  /**
+   * Só no iFood e na 99, sem pausa vigente (INT-R4-07): a reabertura no canal pedida, recusada ou recém-confirmada. Ausente =
+   * nada a dizer (o canal não tem pausa do Regem).
+   */
+  reabertura?: ReaberturaNoCanal;
 };
 
 /** Quanto tempo o servidor da loja guarda a resposta da nuvem sobre o iFood e a 99 (e a falha, menos). */
@@ -104,7 +114,8 @@ export class PausaDoCanalService {
     this.cacheExternos.set(chave, item);
     dados.then(
       (d) => {
-        if (d.ifood.motivo === SEM_NUVEM) item.ate = Date.now() + CACHE_EXTERNOS_FALHA_MS;
+        // Sem a nuvem, ou a nuvem sem conseguir conferir um canal (INT-R1-55): guarda menos — o "Tentar de novo" relê logo.
+        if (d.ifood.naoLido || d.food99.naoLido) item.ate = Date.now() + CACHE_EXTERNOS_FALHA_MS;
       },
       () => undefined,
     );
@@ -117,7 +128,7 @@ export class PausaDoCanalService {
     const token = process.env.SYNC_TOKEN ?? '';
     if (!nuvem || !token) {
       this.log.warn('iFood e 99 no "Pausar": sem CLOUD_API/SYNC_TOKEN neste servidor da loja');
-      return semExternos(SEM_NUVEM);
+      return semExternos(SEM_NUVEM, true);
     }
     try {
       const q = unidadeAtual ? `?unidade=${encodeURIComponent(unidadeAtual)}` : '';
@@ -132,7 +143,7 @@ export class PausaDoCanalService {
       return { ifood: externoLido(j?.ifood), food99: externoLido(j?.food99) };
     } catch (e: any) {
       this.log.warn(`iFood e 99 no "Pausar" sem a nuvem (${e?.message ?? e}) — o diálogo mostra "sem conexão"`);
-      return semExternos(SEM_NUVEM);
+      return semExternos(SEM_NUVEM, true);
     }
   }
 
@@ -186,24 +197,45 @@ export class PausaDoCanalService {
        where tenant_id = ${tenantId}::uuid and ate > ${agora.toISOString()}::timestamptz
        order by ate desc`);
     const linhas: any[] = r.rows ?? r;
+    // As linhas do iFood e da 99 SEM pausa vigente: a reabertura no canal (INT-R4-07) — a pausa reaberta (`ate` apagado) ou
+    // vencida cuja volta o canal ainda não confirmou, ou recusou. Antes só as vigentes eram lidas e a recusa sumia do painel.
+    const rr: any = await this.db.execute(sql`
+      select canal, unidade_id, ate, updated_at, to_jsonb(p) ->> 'externo_situacao' as externo_situacao,
+             to_jsonb(p) ->> 'externo_erro' as externo_erro, to_jsonb(p) ->> 'externo_id' as externo_id
+        from pausa_canal p
+       where tenant_id = ${tenantId}::uuid and canal in ('ifood', 'food99')
+         and (ate is null or ate <= ${agora.toISOString()}::timestamptz)`);
+    const semPausa: any[] = rr.rows ?? rr;
     // A pausa que vale para a loja do canal: a dela ou a da empresa toda (a mesma regra de `pausaVigenteDoCanal`). A loja do
     // cardápio digital é a do cardápio; a do iFood e da 99, a da integração (sem ela, a loja em uso).
     const lojaDe = (canal: CanalDaPausa): string | null | undefined =>
       canal === 'cardapio' ? loja.unidadeId : externos[canal as 'ifood' | 'food99'].disponivel ? externos[canal as 'ifood' | 'food99'].unidadeId : unidadeAtual;
-    const daLoja = (canal: CanalDaPausa) => {
+    const daLojaDoCanal = (canal: CanalDaPausa) => (l: any) => {
       const u = lojaDe(canal);
-      return pausaDaLinha(
-        linhas.find((l) => l.canal === canal && (l.unidade_id == null || (u !== undefined && l.unidade_id === u))),
-        agora,
-      );
+      return l.canal === canal && (l.unidade_id == null || (u !== undefined && l.unidade_id === u));
     };
-    const canais: CanalNoPainel[] = CANAIS_DA_PAUSA.map((canal) => ({
-      canal,
-      nome: NOME_DO_CANAL[canal],
-      disponivel: canal === 'cardapio' ? loja.tem : externos[canal].disponivel,
-      ...(ehExterno(canal) && externos[canal].motivo ? { motivo: externos[canal].motivo } : {}),
-      pausa: daLoja(canal),
-    }));
+    const daLoja = (canal: CanalDaPausa) => pausaDaLinha(linhas.find(daLojaDoCanal(canal)), agora);
+    // A recusa vem antes da espera, e a espera antes da confirmação (a loja e a empresa toda podem ter linhas).
+    const PESO = { erro: 0, reabrindo: 1, reaberta: 2 } as const;
+    const reaberturaDe = (canal: CanalDaPausa): ReaberturaNoCanal | null =>
+      semPausa
+        .filter(daLojaDoCanal(canal))
+        .map((l) => reaberturaDaLinha(l, agora))
+        .filter((x): x is ReaberturaNoCanal => !!x)
+        .sort((a, b) => PESO[a.situacao] - PESO[b.situacao])[0] ?? null;
+    const canais: CanalNoPainel[] = CANAIS_DA_PAUSA.map((canal) => {
+      const pausa = daLoja(canal);
+      const reabertura = !pausa && ehExterno(canal) ? reaberturaDe(canal) : null;
+      return {
+        canal,
+        nome: NOME_DO_CANAL[canal],
+        disponivel: canal === 'cardapio' ? loja.tem : externos[canal].disponivel,
+        ...(ehExterno(canal) && externos[canal].motivo ? { motivo: externos[canal].motivo } : {}),
+        ...(ehExterno(canal) && externos[canal].naoLido ? { naoLido: true as const } : {}),
+        pausa,
+        ...(reabertura ? { reabertura } : {}),
+      };
+    });
     return {
       canais,
       // A frase pronta vai junto para a prévia do diálogo ("Outro" é o texto escrito: `frase` nula).
@@ -312,21 +344,40 @@ export class PausaDoCanalService {
     const externos = escolhidos.some(ehExterno) ? await this.canaisExternosDaLoja(user.tenantId, unidadeAtual) : undefined;
     // A 99 guarda a MODALIDADE escolhida com o fim (mig 540; INT-R1-22): é ela que diz à rotina "10 min" × "até o fim do
     // dia" — o fim sozinho não diz (10 min às 23:49:00 em ponto também termina às 23:59:00). Os outros canais: nula.
-    const alvos: { canal: CanalDaPausa; unidadeId: string | null; ate: Date; tempo: string; modalidade: ModalidadeDa99 | null }[] = [];
+    // A 99 guarda também a LOJA DA 99 ligada no clique (mig 551; INT-R1-45 da rodada 2): a rotina só pausa e reabre essa loja.
+    const alvos: {
+      canal: CanalDaPausa;
+      unidadeId: string | null;
+      ate: Date;
+      tempo: string;
+      modalidade: ModalidadeDa99 | null;
+      lojaExterna: string | null;
+    }[] = [];
     for (const canal of CANAIS_DA_PAUSA.filter((c) => escolhidos.includes(c))) {
       if (canal === 'cardapio') {
         const loja = await this.lojaDoCardapio(user.tenantId, unidadeAtual);
         if (!loja.tem) throw new BadRequestException('Esta loja não tem cardápio digital.');
-        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null });
+        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null, lojaExterna: null });
         continue;
       }
       const e = (externos as CanaisExternos)[canal];
+      // INT-R1-55: a conexão que não pôde ser conferida agora não vira "não está ligada" — 503 com o motivo, nada gravado, e
+      // a tela oferece "Tentar de novo" (a consulta se repete).
+      if (!e.disponivel && e.naoLido)
+        throw new ServiceUnavailableException(e.motivo ?? (canal === 'ifood' ? NAO_LI_O_IFOOD : NAO_LI_A_99));
       if (!e.disponivel)
         throw new BadRequestException(e.motivo ?? (canal === 'ifood' ? 'O iFood desta loja não está ligado para pausar pelo Regem.' : 'A 99 desta loja não está ligada para pausar pelo Regem.'));
       alvos.push(
         canal === 'food99'
-          ? { canal, unidadeId: e.unidadeId, ate: ate99 as Date, tempo: textoDoTempo99(dto?.tempo99), modalidade: modalidadeDoTempo99(dto?.tempo99) }
-          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null },
+          ? {
+              canal,
+              unidadeId: e.unidadeId,
+              ate: ate99 as Date,
+              tempo: textoDoTempo99(dto?.tempo99),
+              modalidade: modalidadeDoTempo99(dto?.tempo99),
+              lojaExterna: lojaDa99Lida(e.lojaExterna),
+            }
+          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null, lojaExterna: null },
       );
     }
 
@@ -337,15 +388,17 @@ export class PausaDoCanalService {
       for (const a of alvos)
         await tx.execute(sql`
           insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, motivo_texto, pausado_em, pausado_por, pausado_por_nome,
-                                   modalidade, modalidade_ate)
+                                   modalidade, modalidade_ate, loja_externa, loja_externa_em)
           values (${idPausaDoCanal(user.tenantId, a.unidadeId, a.canal)}::uuid, ${user.tenantId}::uuid, ${a.unidadeId}::uuid, ${a.canal},
                   ${a.ate.toISOString()}::timestamptz, ${m.motivo}, ${m.motivoTexto}, ${agora.toISOString()}::timestamptz,
                   ${user.colaboradorId ?? null}::uuid, ${nome},
-                  ${a.modalidade}, ${a.modalidade ? a.ate.toISOString() : null}::timestamptz)
+                  ${a.modalidade}, ${a.modalidade ? a.ate.toISOString() : null}::timestamptz,
+                  ${a.lojaExterna}, ${a.lojaExterna ? agora.toISOString() : null}::timestamptz)
           on conflict (id) do update set
             ate = excluded.ate, motivo = excluded.motivo, motivo_texto = excluded.motivo_texto, pausado_em = excluded.pausado_em,
             pausado_por = excluded.pausado_por, pausado_por_nome = excluded.pausado_por_nome,
             modalidade = excluded.modalidade, modalidade_ate = excluded.modalidade_ate,
+            loja_externa = excluded.loja_externa, loja_externa_em = excluded.loja_externa_em,
             externo_situacao = null, externo_erro = null`);
     });
     for (const a of alvos)
@@ -372,14 +425,17 @@ export class PausaDoCanalService {
     const id = idPausaDoCanal(user.tenantId, unidadeId, canal);
     // Gravação condicional: só a pausa que ainda vale é reaberta — duas pessoas no mesmo clique geram UM registro.
     // O `for update` espera quem está reabrindo junto e relê a linha depois: a segunda já a encontra aberta. No iFood e na
-    // 99, a situação no canal volta a "a fazer": a rotina reabre lá.
+    // 99, a situação no canal volta a "a fazer": a rotina reabre lá. A reabertura que o canal RECUSOU (INT-R4-07: a pausa do
+    // Regem continua lá, `externo_id`) também volta a "a fazer" — o mesmo "Reabrir agora" tenta de novo (a loja abriu no app).
     const r: any = await this.db.execute(sql`
       with antes as (
-        select id, ate, motivo, motivo_texto from pausa_canal
-         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and ate > ${agora.toISOString()}::timestamptz
+        select id, ate, motivo, motivo_texto, ate > ${agora.toISOString()}::timestamptz as vigente from pausa_canal
+         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid
+           and (ate > ${agora.toISOString()}::timestamptz
+                or (canal in ('ifood', 'food99') and externo_situacao = 'erro' and externo_id is not null))
          for update)
       update pausa_canal p set ate = null, externo_situacao = null, externo_erro = null from antes where p.id = antes.id
-      returning antes.ate as era_ate, antes.motivo, antes.motivo_texto`);
+      returning antes.ate as era_ate, antes.vigente, antes.motivo, antes.motivo_texto`);
     const antes = (r.rows ?? r)[0];
     if (antes) {
       await this.auditoria.registrar({
@@ -391,7 +447,13 @@ export class PausaDoCanalService {
         unidadeId,
         entidadeTipo: 'pausa_canal',
         entidadeId: id,
-        detalhe: { canal, eraAte: new Date(antes.era_ate).toISOString(), motivo: antes.motivo ?? null, motivoTexto: antes.motivo_texto ?? null },
+        detalhe: {
+          canal,
+          eraAte: antes.era_ate ? new Date(antes.era_ate).toISOString() : null,
+          motivo: antes.motivo ?? null,
+          motivoTexto: antes.motivo_texto ?? null,
+          ...(antes.vigente ? {} : { deNovoNoCanal: true }),
+        },
       });
       this.levarAosCanais([canal]);
     }
@@ -539,17 +601,21 @@ function textoDoTempo99(tempo: { minutos?: unknown; fimDoDia?: unknown } | undef
 /** O motivo quando o servidor da loja não falou com a nuvem (o diálogo diz isso, não "não tem iFood"). */
 const SEM_NUVEM = 'Sem conexão com a nuvem agora: o iFood e a 99 só pausam pelo Regem com internet.';
 
-function semExternos(motivo: string | null): CanaisExternos {
-  const nao: CanalExterno = { disponivel: false, unidadeId: null, motivo };
+/** Os dois canais sem poder pausar daqui; `naoLido` = a conexão não foi conferida (sem a nuvem), não "não tem". */
+function semExternos(motivo: string | null, naoLido = false): CanaisExternos {
+  const nao: CanalExterno = { disponivel: false, unidadeId: null, motivo, ...(naoLido ? { naoLido: true } : {}) };
   return { ifood: nao, food99: { ...nao } };
 }
 
-/** Um canal como a nuvem respondeu (só o que se espera; o resto vira "não dá"). */
+/** Um canal como a nuvem respondeu (só o que se espera; o resto vira "não dá"). O `naoLido` da nuvem vem junto (INT-R1-55). */
 function externoLido(x: any): CanalExterno {
   return {
     disponivel: x?.disponivel === true,
     unidadeId: typeof x?.unidadeId === 'string' ? x.unidadeId : null,
     motivo: typeof x?.motivo === 'string' ? x.motivo.slice(0, 200) : null,
+    ...(x?.disponivel !== true && x?.naoLido === true ? { naoLido: true } : {}),
+    // A loja da 99 de agora (INT-R1-45 da rodada 2): a intenção gravada aqui a leva; a nuvem antiga não manda (nula).
+    ...(x?.disponivel === true && lojaDa99Lida(x?.lojaExterna) ? { lojaExterna: lojaDa99Lida(x.lojaExterna) } : {}),
   };
 }
 

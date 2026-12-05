@@ -133,12 +133,16 @@ export interface QuadroTv {
   revisao?: string;
 }
 
-/** Até quantas páginas a TV lê numa leitura (o mesmo teto do servidor, `MAX_PAGINAS_DO_QUADRO`). */
-export const MAX_PAGINAS_DO_QUADRO = 20;
-/** Quantas páginas do quadro a TV ainda precisa ler depois da 0 (servidor antigo, sem `paginas`: nenhuma). */
+/**
+ * Quantas páginas tem o quadro que a página 0 anunciou (servidor antigo, sem `paginas`: uma). TODAS (auditoria do KDS, rodada
+ * 1 do prompt único, KDS-R1-42): havia um teto de 20 páginas aqui e no servidor — com 10.001 senhas em Preparando o servidor
+ * anunciava 21 e a TV montava só as 10.000 primeiras (e o servidor devolvia a página 0 de novo no lugar da 21ª). A TV lê até a
+ * última anunciada, na mesma leitura, e cada página confere a `revisao` da 0 (KDS-R5-01): a leitura segue para a página
+ * seguinte só enquanto o quadro é o mesmo.
+ */
 export function paginasDoQuadro(r: { paginas?: unknown } | null | undefined): number {
   const n = Number(r?.paginas);
-  return Number.isInteger(n) && n > 1 ? Math.min(n, MAX_PAGINAS_DO_QUADRO) : 1;
+  return Number.isSafeInteger(n) && n > 1 ? n : 1;
 }
 /**
  * As páginas do quadro numa leitura só (rodada 4, KDS-R1-13): a 0 manda o resto (a hora, a loja, os ajustes) e as colunas
@@ -237,6 +241,25 @@ export function desvioPelasAmostras(amostras: readonly AmostraDoRelogio[], agora
   const piso = Math.max(...vivas.map((a) => a.min));
   const teto = Math.min(...vivas.map((a) => a.max));
   return piso <= teto ? piso : vivas[vivas.length - 1].min;
+}
+
+/**
+ * O relógio que MEDE o tempo na TV (auditoria do KDS, rodada 6 — KDS-R6-07): monotônico. A B-1 ficava 2 min em Pronto; a
+ * rede caiu depois da 1ª leitura e a hora civil do aparelho pulou 1 h para a frente (acerto do relógio, NTP, fuso): a TV
+ * somava o desvio da última amostra à hora civil nova e escondia a B-1 no 1º segundo — o servidor ainda a mantinha aos 30,
+ * 60 e 89 s; só voltava na reconexão. Agora o envio, a chegada, o "agora" da pintura e o "quem chama" saem do relógio da
+ * página (`performance.timeOrigin + performance.now()`): a hora civil pode pular para a frente ou para trás e o tempo
+ * transcorrido desde a última amostra do servidor continua certo; a amostra nova recalibra o desvio. Sem `performance`
+ * (navegador antigo), a hora civil, como antes.
+ */
+export function relogioDaTv(
+  perf: { timeOrigin?: number; now?: () => number } | undefined = typeof performance !== 'undefined' ? performance : undefined,
+): number {
+  if (perf && typeof perf.now === 'function' && typeof perf.timeOrigin === 'number' && Number.isFinite(perf.timeOrigin)) {
+    const t = perf.timeOrigin + perf.now();
+    if (Number.isFinite(t)) return t;
+  }
+  return Date.now();
 }
 
 // ── Duas leituras sobrepostas (auditoria do KDS, rodada 2, KDS-R2-08). A TV descartava a resposta VÁLIDA de uma leitura
@@ -348,11 +371,28 @@ export function falhaDaLeitura<T>(
   return { acao: depoisDaFalhaDaLeitura(status, code, temQuadro || aplicar != null), aplicar };
 }
 
-/** O que a página faz com UMA leitura: pintar, nada, ou o caminho da falha (com a resposta guardada, se houver). */
+/**
+ * O que a página faz com UMA leitura: pintar, nada, o caminho da falha (com a resposta guardada, se houver) ou 'instavel' —
+ * a leitura ainda valia, mas o quadro mudou entre as páginas em todas as tentativas (KDS-R6-06, `depoisDaLeituraInstavel`).
+ */
 export type ResultadoDaLeitura =
   | { acao: 'aplicar'; leitura: RetratoDoQuadro }
   | { acao: 'ignorar' }
+  | { acao: 'instavel' }
   | { acao: DepoisDaFalha; erro: unknown; status: number; guardada: RetratoDoQuadro | null };
+
+/**
+ * Depois de uma leitura INSTÁVEL (auditoria do KDS, rodada 6 — KDS-R6-06): a TV abria com 501 senhas prontas e uma senha
+ * entrava entre a página 0 e a 1 nas três tentativas; a leitura voltava sem quadro e a TV, ainda sem lista, ficava em
+ * "Abrindo a tela de senhas…" para sempre — sem nova leitura e sem ouvir o tempo real (o descarte era tratado como o da
+ * credencial trocada). Com quadro na tela, fica como está (o aviso "senhas:mudou" e a leitura de segurança trazem outro);
+ * SEM quadro, a TV arma outra leitura e passa a ouvir os avisos. Os limites seguem: 3 tentativas por leitura, uma leitura a
+ * cada `RECONECTAR_MS` da página; a leitura atrás de uma barreira (revogada, desligado, outra credencial) é 'ignorar', nunca
+ * 'instavel'.
+ */
+export function depoisDaLeituraInstavel(temQuadro: boolean): 'manter' | 'tentar_de_novo' {
+  return temQuadro ? 'manter' : 'tentar_de_novo';
+}
 
 /**
  * UMA leitura da TV, inteira (auditoria do KDS, rodada 5, KDS-R5-02): pede o número, lê o retrato do quadro (KDS-R5-01) —
@@ -370,7 +410,10 @@ export async function lerQuadroDaTv(
   const minha = pedirLeitura(c);
   try {
     const lida = await lerRetratoDoQuadro(lerPagina, relogio, () => leituraAindaVale(c, minha));
-    const usar = lida ? leituraVoltou(c, minha, lida) : null;
+    // Sem retrato: atrás de uma barreira (a leitura deixou de valer) → 'ignorar'; ainda valendo → o quadro não parou de mudar
+    // nas tentativas → 'instavel' (KDS-R6-06): a página decide se arma outra leitura.
+    if (!lida) return leituraAindaVale(c, minha) ? { acao: 'instavel' } : { acao: 'ignorar' };
+    const usar = leituraVoltou(c, minha, lida);
     return usar ? { acao: 'aplicar', leitura: usar } : { acao: 'ignorar' };
   } catch (e) {
     const { status, code } = motivoDoErro(e);
@@ -443,28 +486,123 @@ export function tamanhosValidos(v: unknown): Tamanhos {
 export const LETRA_MINIMA = 0.6;
 export const TROCA_DE_PAGINA_MS = 8000;
 
+// ── O GIRO da coluna pela IDENTIDADE das senhas (auditoria do KDS, rodada 1 do prompt único, KDS-R1-45). As páginas eram
+// fatias da lista por NÚMERO de página: com 12 prontas, 4 lugares, uma senha nova a cada 4,03 s e a página trocando a cada
+// 8 s, cada senha nova entrava no alto e empurrava as outras uma posição — a fatia andava junto com as senhas e algumas
+// nunca caíam na página da vez (a TV mostrou 34 de 42; a B1 ficou 109 s válida sem aparecer). Agora o giro guarda QUEM já
+// apareceu nesta volta: a cada 8 s entram as próximas que ainda não apareceram — primeiro as que saem da TV antes (`saiEm`;
+// sem prazo, "até o balcão entregar" e Preparando, a ordem da coluna) — e a página as mostra na ordem da coluna; a senha nova
+// que chama fica fixa no alto (KDS-R1-13) e, ao parar de chamar, já conta como vista — não empurra de novo as antigas. Uma
+// senha só conta como vista depois de `VISTA_MS` na tela (a que a chamada nova escondeu no meio da vez volta na vez
+// seguinte); quando todas apareceram, começa outra volta. A 1ª da vez nunca é escondida (sempre sobra um lugar fora das
+// fixas): cada vez mostra ao menos uma senha antiga inteira. Medido sob carga aleatória (300 cozinhas, 14.310 senhas): pelo
+// número da página, 1.470 nunca apareceram; pela identidade na ordem da coluna, 931; pela identidade com o prazo primeiro, 3. ──
+
+/** Quanto tempo na tela conta como "apareceu" nesta volta do giro: metade de uma vez. */
+export const VISTA_MS = TROCA_DE_PAGINA_MS / 2;
+
+/** O estado do giro de uma coluna (só da tela; nada vai ao servidor). */
+export interface GiroDaColuna {
+  /**
+   * A ordem da vez: as que ainda não apareceram nesta volta, a que sai da TV antes primeiro (escolhida na troca de página).
+   * null = a coluna acabou de ganhar páginas: a 1ª página é o alto da coluna (as mais novas de Pronto).
+   */
+  fila: string[] | null;
+  /** Quanto tempo (ms) cada senha já ficou na tela nesta volta. */
+  tempo: Record<string, number>;
+  /** O que está na tela desde `desde` (relógio da TV). */
+  naTela: string[];
+  desde: number | null;
+  /** Quantas da coluna (fora as fixas) já tinham aparecido quando a vez começou — o "página X de Y". */
+  vistasNaVez: number;
+}
+export const GIRO_INICIAL: GiroDaColuna = { fila: null, tempo: {}, naTela: [], desde: null, vistasNaVez: 0 };
+
+const idDaSenha = (s: unknown) => String((s as { id?: unknown })?.id ?? '');
+/** Quando a senha sai da TV (ms); sem `saiEm` (até o balcão entregar, Preparando): nunca. */
+const prazoDaSenha = (s: unknown) => {
+  const v = (s as { saiEm?: unknown })?.saiEm;
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+};
+
+/** As fixas (as que chamam, no máximo `porPagina - 1`), o resto e quantos lugares do resto cabem na página. */
+function partesDaColuna<T>(senhas: readonly T[], porPagina: number, fixas?: ReadonlySet<string>) {
+  const presas = fixas?.size && porPagina > 1 ? senhas.filter((s) => fixas.has(idDaSenha(s))).slice(0, porPagina - 1) : [];
+  const ids = new Set(presas.map(idDaSenha));
+  const resto = presas.length ? senhas.filter((s) => !ids.has(idDaSenha(s))) : [...senhas];
+  return { presas, resto, cabem: porPagina - presas.length };
+}
+
 /**
- * A página `pagina` (que dá a volta) de uma coluna com `porPagina` senhas por página; sem divisão, todas.
- * `fixas` = as senhas que CHAMAM agora (auditoria do KDS, rodada 3, KDS-R1-13): ficam em TODAS as páginas, no alto, e as
- * páginas dividem o resto. Antes cada senha nova que chamava levava a coluna de volta à página 1 — com uma nova a cada 4 s
- * as páginas 2 em diante nunca apareciam e a 74ª senha não saía na TV. Agora quem chama aparece sem a coluna parar de girar.
- * No máximo `porPagina - 1` fixas (sobra lugar para a página andar).
+ * A página que a coluna mostra AGORA, pelo giro (KDS-R1-45); sem divisão, todas. `fixas` = as senhas que CHAMAM agora
+ * (KDS-R1-13): ficam no alto de todas as páginas, no máximo `porPagina - 1`. Os outros lugares são os primeiros da `fila` da
+ * vez que ainda estão na coluna, mostrados na ordem da coluna — a que sai abre lugar para a próxima da fila, sem mexer nas
+ * outras; a última página da volta pode ter menos. Sem fila (a coluna acabou de ganhar páginas) ou com a fila inteira já fora
+ * da coluna: o alto da coluna. Não depende do tempo contado: a página só muda quando a coluna muda ou a vez troca.
  */
 export function paginaDaColuna<T>(
   senhas: readonly T[],
   porPagina: number | null,
-  pagina: number,
+  giro: GiroDaColuna = GIRO_INICIAL,
   fixas?: ReadonlySet<string>,
 ): { itens: T[]; paginas: number; atual: number } {
   if (!porPagina || porPagina < 1 || senhas.length <= porPagina) return { itens: [...senhas], paginas: 1, atual: 0 };
-  const id = (s: T) => String((s as { id?: unknown })?.id ?? '');
-  const presas = fixas?.size && porPagina > 1 ? senhas.filter((s) => fixas.has(id(s))).slice(0, porPagina - 1) : [];
-  const ids = new Set(presas.map(id));
-  const resto = presas.length ? senhas.filter((s) => !ids.has(id(s))) : [...senhas];
-  const cabem = porPagina - presas.length;
+  const { presas, resto, cabem } = partesDaColuna(senhas, porPagina, fixas);
+  const porId = new Map(resto.map((s) => [idDaSenha(s), s] as const));
+  const daFila = (giro.fila ?? []).filter((i) => porId.has(i)).map((i) => porId.get(i) as T);
+  const vez = giro.fila && daFila.length ? daFila : resto;
+  const naColuna = new Map(resto.map((s, i) => [idDaSenha(s), i] as const));
+  const escolhidas = vez.slice(0, cabem).sort((a, b) => (naColuna.get(idDaSenha(a)) ?? 0) - (naColuna.get(idDaSenha(b)) ?? 0));
   const paginas = Math.max(1, Math.ceil(resto.length / cabem));
-  const atual = ((pagina % paginas) + paginas) % paginas;
-  return { itens: [...presas, ...resto.slice(atual * cabem, atual * cabem + cabem)], paginas, atual };
+  const atual = giro.fila && daFila.length ? Math.min(paginas - 1, Math.floor(giro.vistasNaVez / cabem)) : 0;
+  return { itens: [...presas, ...escolhidas], paginas, atual };
+}
+
+/** Soma o tempo na tela das senhas que estavam nela desde `desde` e passa a contar `naTela` a partir de `agora`. */
+export function contarTela(giro: GiroDaColuna, naTela: readonly string[], agora: number): GiroDaColuna {
+  const tempo = { ...giro.tempo };
+  if (giro.desde != null && Number.isFinite(agora) && agora > giro.desde)
+    for (const i of giro.naTela) tempo[i] = (tempo[i] ?? 0) + (agora - giro.desde);
+  return { ...giro, tempo, naTela: [...naTela], desde: Number.isFinite(agora) ? agora : giro.desde };
+}
+
+/**
+ * A troca de página (a cada `TROCA_DE_PAGINA_MS`): conta o tempo até agora, e a fila da vez nova são as da coluna (fora as
+ * fixas) que ainda não ficaram `VISTA_MS` na tela nesta volta — a que sai da TV antes primeiro; sem prazo (ou empate), a ordem
+ * da coluna. Todas já apareceram → outra volta (o tempo zera e a fila é a coluna inteira, na mesma ordem). Quem saiu da coluna
+ * sai da conta.
+ */
+export function girarColuna<T>(
+  giro: GiroDaColuna,
+  senhas: readonly T[],
+  porPagina: number | null,
+  agora: number,
+  fixas?: ReadonlySet<string>,
+): GiroDaColuna {
+  const contado = contarTela(giro, giro.naTela, agora);
+  if (!porPagina || porPagina < 1 || senhas.length <= porPagina) return { ...GIRO_INICIAL, desde: contado.desde };
+  const { resto } = partesDaColuna(senhas, porPagina, fixas);
+  const vivas = new Set(senhas.map(idDaSenha));
+  let tempo: Record<string, number> = {};
+  for (const [i, ms] of Object.entries(contado.tempo)) if (vivas.has(i)) tempo[i] = ms;
+  let pendentes = resto.filter((s) => (tempo[idDaSenha(s)] ?? 0) < VISTA_MS);
+  if (!pendentes.length) {
+    tempo = {};
+    pendentes = [...resto];
+  }
+  // A que sai da TV antes vem primeiro (quem espera há mais tempo não vence sem aparecer); empate: a ordem da coluna.
+  const ordem = pendentes.map((s, i) => ({ s, i, prazo: prazoDaSenha(s) })).sort((a, b) => a.prazo - b.prazo || a.i - b.i);
+  const prox: GiroDaColuna = {
+    fila: ordem.map((x) => idDaSenha(x.s)),
+    tempo,
+    naTela: [],
+    desde: contado.desde,
+    vistasNaVez: resto.length - pendentes.length,
+  };
+  // A contagem segue do que vai para a tela agora.
+  prox.naTela = paginaDaColuna(senhas, porPagina, prox, fixas).itens.map(idDaSenha);
+  return prox;
 }
 
 /** As iniciais da loja, para o círculo quando ela não tem logo (ou a imagem não carrega). */

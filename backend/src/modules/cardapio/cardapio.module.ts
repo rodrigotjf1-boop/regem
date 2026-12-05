@@ -25,6 +25,8 @@ import { EstornoPixService } from './estorno-pix.service';
 import { EstornoPixProcessor } from './estorno-pix.processor';
 import { AdicionalPixService } from './adicional-pix.service';
 import { AdicionalPixProcessor } from './adicional-pix.processor';
+import { DevolucaoPixService } from './devolucao-pix.service';
+import { DevolucaoPixProcessor } from './devolucao-pix.processor';
 import { ComprovanteDoClienteService } from './comprovante-do-cliente.service';
 import { FotoDoClienteService } from './foto-do-cliente.service';
 import { IaModule } from '../ia/ia.module';
@@ -75,6 +77,9 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     EstornoPixProcessor,
     AdicionalPixService,
     AdicionalPixProcessor,
+    // A devolução PARCIAL do Pix (mig 557): o item tirado do pedido pago volta ao cliente — a fila e a rotina (só nuvem).
+    DevolucaoPixService,
+    DevolucaoPixProcessor,
     // O comprovante que o cliente manda no WhatsApp (16/11/2026): o Regem confere o pedido e responde (só nuvem).
     ComprovanteDoClienteService,
     // A leitura da foto do cliente por IA (16/11/2026; nasce desligada — ROBO_FOTOS_IA=1): a descrição vai ao atendente.

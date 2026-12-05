@@ -50,6 +50,26 @@ writeFileSync(
   }).outputText,
 );
 const ex99 = await import(pathToFileURL(join(tmp, 'exportacao-99.mjs')).href);
+// INT-R1-54 (auditoria de Integrações R1): a leitura que falha não esconde o canal — o catálogo e as configurações.
+writeFileSync(
+  join(tmp, 'leitura-dos-apps.mjs'),
+  ts.transpileModule(readFileSync(join(raiz, 'leitura-dos-apps.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
+);
+const la = await import(pathToFileURL(join(tmp, 'leitura-dos-apps.mjs')).href);
+// O fonte das telas (a regra só vale se a tela a usa — o código antigo engolia a falha com `.catch(() => ({ ligado: false }))`).
+const fonteCatalogo = readFileSync(join(raiz, '..', 'app', 'catalogo', 'page.tsx'), 'utf8');
+const fonteConfig = readFileSync(join(raiz, '..', 'components', 'delivery', 'config-panel.tsx'), 'utf8');
+const comStatus = (status, msg) => Object.assign(new Error(msg), { status });
+const leituras = {
+  ok: await la.lerComFalha(Promise.resolve({ ligado: true })),
+  okLigada: await la.lerComFalha(Promise.resolve({ ligada: true })),
+  desligado: await la.lerComFalha(Promise.resolve({ ligado: false })),
+  caiu: await la.lerComFalha(Promise.reject(comStatus(503, 'Serviço indisponível'))),
+  semRede: await la.lerComFalha(Promise.reject(comStatus(0, 'Sem conexão com o servidor. Verifique a internet.'))),
+  recusada: await la.lerComFalha(Promise.reject(comStatus(403, 'Sem permissão'))),
+};
 const prototipo = (() => {
   const html = readFileSync(join(raiz, '..', '..', '..', 'mockups', 'regem-conciliacao-ifood.html'), 'utf8');
   const ini = html.indexOf('  const FAIXAS_SIMPLES = [');
@@ -418,6 +438,30 @@ try {
     assert.match(cf.seloDa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] }), 'ifood').frase, /^iFood não informou o preço deste item · Regem R\$\s32,90$/);
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] })), false);
   });
+  caso('conferência: "Sem a marca" — a frase, quem entra no "Marcar" e o que a marcação faz (protótipo regem-conferir-marcar-pelo-codigo)', () => {
+    const sem = (o) => L({ situacao: 'semMarca', regem: { id: 'p1', nome: 'X-Salada', preco: null, ativo: true }, ...o });
+    assert.equal(
+      cf.seloDa(sem({}), 'ifood').frase,
+      'Está no iFood com o código 2052, mas no Regem não está marcado "Está no iFood": o preço e a pausa que você muda no Regem não vão ao iFood.',
+    );
+    assert.equal(cf.seloDa(sem({ motivo: 'inativoNoRegem' }), '99food').frase, 'Está na 99 com o código 2052, mas o produto está inativo no Regem: ative o produto antes de marcar "Está na 99".');
+    assert.equal(cf.seloDa(sem({}), 'ifood').rotulo, 'Sem a marca');
+    // Entra: item "sem a marca" com produto ativo e código; o inativo, a opção e as outras situações não.
+    assert.equal(cf.entraNoMarcar(sem({})), true);
+    assert.equal(cf.entraNoMarcar(sem({ motivo: 'inativoNoRegem' })), false);
+    assert.equal(cf.entraNoMarcar(sem({ tipo: 'opcao' })), false);
+    assert.equal(cf.entraNoMarcar(sem({ pdv: null })), false);
+    assert.equal(cf.entraNoMarcar(L({ situacao: 'preco', motivo: 'precoDiferente' })), false);
+    assert.equal(cf.pendente(sem({})), true);
+    // O preço: em branco + um preço no app = vem; preenchido = fica (ou igual); vários preços no app = fica em branco.
+    assert.deepEqual(cf.efeitoDeMarcar(sem({ pausado: true })), { preco: 'vem', pausado: true, esgotadoNoAr: false });
+    assert.equal(cf.efeitoDeMarcar(sem({ precos: [22, 24] })).preco, 'branco');
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: 32.9, ativo: true } })).preco, 'fica');
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: 29.9, ativo: true } })).preco, 'igual');
+    // Esgotado no Regem e no ar no app: o diálogo avisa; pausado lá, não.
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: null, ativo: true, esgotado: true } })).esgotadoNoAr, true);
+    assert.equal(cf.efeitoDeMarcar(sem({ pausado: true, regem: { id: 'p1', nome: 'X', preco: null, ativo: true, esgotado: true } })).esgotadoNoAr, false);
+  });
   caso('conferência: "Usar os preços do app" só leva preço diferente, preenchido no Regem e um preço só no app; a busca e as fichas', () => {
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'precoDiferente' })), true);
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'semPrecoNoRegem', regem: { id: 'p1', nome: 'X', preco: null, ativo: true } })), false);
@@ -427,8 +471,8 @@ try {
     assert.equal(cf.bateNaBusca(L({}), '2052'), true);
     assert.equal(cf.bateNaBusca(L({ regem: { id: 'p', nome: 'Lanche da casa', preco: 1, ativo: true } }), 'casa'), true);
     assert.equal(cf.bateNaBusca(L({}), 'pizza'), false);
-    assert.deepEqual(cf.situacoesDa('ifood', 'item').map((s) => s.rotulo), ['Só no iFood', 'Só no Regem', 'Preço diferente', 'Não dá para ligar', 'Iguais', 'Ignoradas']);
-    assert.equal(cf.situacoesDa('99food', 'opcao').some((s) => s.k === 'soRegem'), false);
+    assert.deepEqual(cf.situacoesDa('ifood', 'item').map((s) => s.rotulo), ['Só no iFood', 'Sem a marca', 'Só no Regem', 'Preço diferente', 'Não dá para ligar', 'Iguais', 'Ignoradas']);
+    assert.equal(cf.situacoesDa('99food', 'opcao').some((s) => s.k === 'soRegem' || s.k === 'semMarca'), false);
     assert.equal(cf.pendente(L({ situacao: 'ignorada' })), false);
     assert.equal(cf.pendente(L({ situacao: 'soApp' })), true);
     assert.equal(cf.listaE(['A']), '"A"');
@@ -646,7 +690,7 @@ try {
   });
   caso('F7: ao editar, só o que a pessoa mudou — nada que a Gestão possa ter mudado no meio; os canais um por vez', () => {
     const lido = ov.estadoDeVenda({ disponivelBalcao: true, disponivelCardapio: false, noIfood: true, canaisPausados: ['gogem', 'ifood'] });
-    assert.deepEqual(lido, { disponivelBalcao: true, disponivelCardapio: false, noIfood: true, canaisPausados: ['gogem', 'ifood'] });
+    assert.deepEqual(lido, { disponivelBalcao: true, disponivelCardapio: false, noIfood: true, na99: false, canaisPausados: ['gogem', 'ifood'] });
     // Nada mexido: nada vai (nem a lista, nem os booleanos).
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido }, true), { patch: {}, canais: [] });
     // Despausou o iFood e pausou o Keeta; o totem (gogem) não aparece porque não mudou.
@@ -658,8 +702,13 @@ try {
     // "Está no iFood" mudado só vai com o iFood ligado.
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, noIfood: false }, true).patch, { noIfood: false });
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, noIfood: false }, false).patch, {});
+    // MP-11: "Está no cardápio da 99" mudado no editar só vai com a 99 ligada (o 4º argumento); sem mudar, nada vai.
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, na99: true }, true, true).patch, { na99: true });
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, na99: true }, true).patch, {});
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido }, true, true), { patch: {}, canais: [] });
+    assert.equal(ov.estadoDeVenda({ na99: true }).na99, true);
     // Ausente = disponível; lista ausente = vazia.
-    assert.deepEqual(ov.estadoDeVenda({}), { disponivelBalcao: true, disponivelCardapio: true, noIfood: false, canaisPausados: [] });
+    assert.deepEqual(ov.estadoDeVenda({}), { disponivelBalcao: true, disponivelCardapio: true, noIfood: false, na99: false, canaisPausados: [] });
   });
   caso('INT-R2-10: a 99 pausou 1 de 4 — a frase dá os totais e manda exportar de novo; 4 de 4 é outra frase', () => {
     const base = { categorias: 2, produtos: 5, deFora: { semCodigo: 0, foraDa99: 1, indisponiveis: 3 } };
@@ -706,6 +755,124 @@ try {
       }),
       'Nenhum produto disponível para enviar: o cardápio não foi enviado à 99. Ficaram de fora: 1 esgotados ou pausados na 99. 1 de 1 pausados na 99.',
     );
+  });
+
+  caso('INT-R1-53: as respostas do "Pausar em todos" em ordem INVERSA — a tela fica como o servidor (iFood e 99 pausados, Regem pausado)', () => {
+    // O cenário do auditor: pausar o produto no Regem, no iFood e na 99; as três gravações terminam e as respostas chegam
+    // na ordem inversa. Cada resposta traz a lista como estava quando ELA gravou.
+    const p0 = { id: 'p1', nome: 'X-Burger', disponivelBalcao: true, disponivelCardapio: true, canaisPausados: ['keeta'] };
+    const rRegem = { canal: 'regem', disponivelBalcao: false, disponivelCardapio: false, canaisPausados: ['keeta'] };
+    const rIfood = { canal: 'ifood', disponivelBalcao: false, disponivelCardapio: false, canaisPausados: ['keeta', 'ifood'] };
+    const r99 = { canal: '99food', disponivelBalcao: false, disponivelCardapio: false, canaisPausados: ['keeta', 'ifood', '99food'] };
+    const aplicar = (p, ordem) => ordem.reduce((x, r) => c.aplicarPausaDoCanal(x, r.canal, r), p);
+    for (const ordem of [[rRegem, rIfood, r99], [r99, rIfood, rRegem], [rIfood, rRegem, r99]]) {
+      const fim = aplicar(p0, ordem);
+      assert.equal(c.pausaNoRegem(fim).pausado, true);
+      assert.equal(c.pausadoNoIfood(fim), true);
+      assert.equal(c.pausadoNa99(fim), true);
+      assert.deepEqual([...c.canaisPausados(fim)].sort(), ['99food', 'ifood', 'keeta']); // o canal de fora (keeta) fica
+    }
+    // Reativar em todos, fora de ordem: tudo volta.
+    const tudo = aplicar(p0, [rRegem, rIfood, r99]);
+    const vRegem = { canal: 'regem', disponivelBalcao: true, disponivelCardapio: true, canaisPausados: ['keeta', 'ifood', '99food'] };
+    const vIfood = { canal: 'ifood', disponivelBalcao: true, disponivelCardapio: true, canaisPausados: ['keeta', '99food'] };
+    const v99 = { canal: '99food', disponivelBalcao: true, disponivelCardapio: true, canaisPausados: ['keeta'] };
+    const volta = aplicar(tudo, [v99, vRegem, vIfood]);
+    assert.equal(c.pausadoEmAlgumCanal({ ...volta, noIfood: true, na99: true }, true, true), false);
+    assert.deepEqual(c.canaisPausados(volta), ['keeta']);
+    // Servidor antigo (resposta sem a lista / sem os campos): nada muda.
+    assert.deepEqual(c.aplicarPausaDoCanal(p0, 'ifood', {}), p0);
+    assert.deepEqual(c.aplicarPausaDoCanal(p0, 'regem', {}), p0);
+    // A tela usa a regra (o código antigo aplicava a lista INTEIRA da resposta: `canaisPausados: r.canaisPausados`).
+    assert.match(fonteCatalogo, /aplicarPausaDoCanal\(x, canal, r\)/);
+    assert.doesNotMatch(fonteCatalogo, /canaisPausados:\s*r\.canaisPausados/);
+  });
+
+  caso('INT-R1-54: a consulta que falha (503, sem rede) é "não li" — vale a última leitura boa; a recusa (403) é "não"', () => {
+    assert.equal(la.ligadoDaLeitura(leituras.ok, 'ligado'), true);
+    assert.equal(la.ligadoDaLeitura(leituras.desligado, 'ligado'), false);
+    assert.equal(la.ligadoDaLeitura(leituras.caiu, 'ligado'), null);
+    assert.equal(la.ligadoDaLeitura(leituras.semRede, 'ligado'), null);
+    assert.equal(la.ligadoDaLeitura(leituras.recusada, 'ligado'), false);
+    assert.equal(la.ligadoDaLeitura(leituras.okLigada, 'ligada'), true);
+    // a última leitura boa fica; nunca lido segue nulo; a leitura nova vence
+    assert.equal(la.ligadoDepois(true, null), true);
+    assert.equal(la.ligadoDepois(null, null), null);
+    assert.equal(la.ligadoDepois(true, false), false);
+    // fotos/aviso: a falha passageira mantém, a recusa limpa
+    assert.deepEqual(la.valorDepois({ a: 1 }, leituras.caiu), { a: 1 });
+    assert.equal(la.valorDepois({ a: 1 }, leituras.recusada), null);
+    assert.deepEqual(la.valorDepois(null, leituras.ok), { ligado: true });
+    assert.equal(leituras.caiu.erro, 'Serviço indisponível');
+  });
+
+  caso('INT-R1-54: a faixa do catálogo diz o que não foi lido — com a última leitura, "mostrando a última leitura"; sem, o que não aparece', () => {
+    const nada = { ifood: false, n99: false, conferir: false };
+    assert.equal(la.avisoDaLeituraDosApps(nada, nada), null);
+    assert.equal(
+      la.avisoDaLeituraDosApps({ ifood: true, n99: true, conferir: true }, { ifood: true, n99: true, conferir: true }),
+      'Não consegui atualizar agora a situação do iFood pelo Orzuni, da 99 e da conferência com os apps — mostrando a última leitura.',
+    );
+    assert.equal(
+      la.avisoDaLeituraDosApps({ ifood: true, n99: true, conferir: true }, nada),
+      'Não deu para ler agora a situação do iFood pelo Orzuni, da 99 e da conferência com os apps: a coluna do iFood, a coluna da 99 e a aba "Conferir com os apps" só aparecem quando a leitura der certo.',
+    );
+    assert.equal(
+      la.avisoDaLeituraDosApps({ ifood: false, n99: true, conferir: false }, { ifood: true, n99: false, conferir: true }),
+      'Não deu para ler agora a situação da 99: a coluna da 99 só aparece quando a leitura der certo.',
+    );
+    // A tela não engole mais a falha nem diz "a coluna aparece quando está ligado" sem a leitura confirmar.
+    assert.doesNotMatch(fonteCatalogo, /\.catch\(\(\) => \(\{ ligad[oa]: false \}\)\)/);
+    assert.match(fonteCatalogo, /ligIfood === false && ' A coluna do iFood aparece/);
+    assert.match(fonteCatalogo, /lig99 === false && ' A coluna da 99 aparece/);
+  });
+
+  caso('INT-R1-54: o cartão da 99 sem a situação lida NUNCA oferece "Conectar com 99Food"; a lista de integrações não vira vazia', () => {
+    assert.deepEqual(la.cartaoDa99(null, null), { mostra: 'lendo', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99(null, { recusada: false }), { mostra: 'nao_lido', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99(null, { recusada: true }), { mostra: 'recusado', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, null), { mostra: 'conectado', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, { recusada: false }), { mostra: 'conectado', desatualizado: true });
+    assert.deepEqual(la.cartaoDa99({ conectado: false, pendingBind: { appShopId: 'x' } }, null), { mostra: 'confirmar', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99({ conectado: false }, null), { mostra: 'conectar', desatualizado: false });
+    // O painel usa as regras (antes: `catch { /* ignore */ }` na situação da 99 e `.catch(() => {})` na lista).
+    assert.match(fonteConfig, /cartaoDa99\(f99Status, f99Falha\)/);
+    assert.doesNotMatch(fonteConfig, /food99Status\(\)\); \} catch \{ \/\* ignore \*\/ \}/);
+    assert.doesNotMatch(fonteConfig, /integracoesDelivery\(\)\.then\([^)]*\)\)\.catch\(\(\) => \{\}\)/);
+    assert.match(fonteConfig, /lerComFalha\(api\.integracoesDelivery\(\)/);
+  });
+
+  caso('INT-R1-60 (rodada 2): "Pausar em todos" com a leitura do iFood/99 falhando não pausa só o Regem nem vira "Reativar em todos"', () => {
+    const p = { noIfood: true, na99: true };
+    // as duas leituras falharam (nunca houve uma boa): faltam as duas — o "em todos" não age
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: null, n99: null }), { canais: ['regem'], faltam: ['ifood', '99food'] });
+    // uma falhou: falta ela
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: true, n99: null }), { canais: ['regem', 'ifood'], faltam: ['99food'] });
+    // controle: as duas lidas e ligadas — os três
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: true, n99: true }), { canais: ['regem', 'ifood', '99food'], faltam: [] });
+    // desligado (lido) ou o produto fora do app: não é destino nem falta
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: false, n99: false }), { canais: ['regem'], faltam: [] });
+    assert.deepEqual(c.destinosDoTodos({ noIfood: false, na99: false }, { ifood: null, n99: null }), { canais: ['regem'], faltam: [] });
+    assert.equal(
+      c.avisoDoTodosSemLeitura('X-Burger', ['ifood', '99food']),
+      '"X-Burger": não deu para conferir agora o iFood e a 99 — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".',
+    );
+    // a tela usa a regra: o "em todos" para quando falta um canal, e o "Reativar" exige o conjunto inteiro conhecido
+    assert.match(fonteCatalogo, /destinosDoTodos\(p, \{ ifood: ligIfood, n99: lig99 \}\)/);
+    assert.match(fonteCatalogo, /if \(faltam\.length\) return void toast\.error\(avisoDoTodosSemLeitura\(p\.nome, faltam\)\)/);
+    assert.match(fonteCatalogo, /const tudoPausado = \(p: any\) => !destinos\(p\)\.faltam\.length &&/);
+  });
+
+  caso('INT-R1-54 (rodada 2): a RECUSA (403/404) depois de um 200 não deixa o "Conectado" (nem o "Conectar") de antes como atual', () => {
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, { recusada: true }), { mostra: 'recusado', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99({ conectado: false }, { recusada: true }), { mostra: 'recusado', desatualizado: false });
+    // o 503 depois do sucesso segue como antes: a última leitura, marcada como desatualizada
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, { recusada: false }), { mostra: 'conectado', desatualizado: true });
+    // o painel: a recusa limpa a situação e a lista guardadas, e o "Exportar catálogo" segue a situação verificável
+    assert.match(fonteConfig, /if \(l\.recusada\) setF99Status\(null\);/);
+    assert.match(fonteConfig, /if \(l\.recusada\) \{\s*setIntegracoes\(\[\]\);\s*setIntegracoesLidas\(false\);/);
+    assert.match(fonteConfig, /\{f99\.mostra === 'conectado' && pode && \(/);
+    assert.doesNotMatch(fonteConfig, /\{f99Status\?\.conectado && pode && \(/);
   });
 
   console.log(`\ncheck:catalogo — ${n} grupos de casos, todos certos.`);

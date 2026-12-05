@@ -27,8 +27,10 @@ import {
   comparar,
   ehCanalConferido,
   ehTipoConferido,
+  ignoradosAmbiguos,
   leituraDa99,
   leituraDoIfood,
+  paraMarcar,
   pendentes,
   precisaLer,
   precosParaUsar,
@@ -37,6 +39,7 @@ import {
   type DoRegem,
   type LeituraDoApp,
   type Linha,
+  type PrecoAprovado,
   type TipoConferido,
 } from './conferencia.regras';
 
@@ -83,7 +86,7 @@ export type ResumoDoApp = {
   ultimaLeituraFalhou: { erro: string; em: string | null } | null;
   /** `null` = nunca lida. */
   aResolver: number | null;
-  porSituacao: { soNoApp: number; soNoRegem: number; precoDiferente: number; naoLigaPeloCodigo: number } | null;
+  porSituacao: { soNoApp: number; semAMarca: number; soNoRegem: number; precoDiferente: number; naoLigaPeloCodigo: number } | null;
   exemplos: Array<{ tipo: string; nome: string; codigoPdv: string | null; situacao: string; motivo: string | null; precoNoApp: number[]; precoNoRegem: number | null }>;
 };
 export type ResumoDaConferenciaGuardada =
@@ -107,6 +110,8 @@ const numeroOuNulo = (v: unknown): number | null => (v == null || v === '' ? nul
 const brl = (n: number | null) => (n == null ? 'em branco' : `R$ ${n.toFixed(2).replace('.', ',')}`);
 const DO_APP: Record<CanalConferido, string> = { ifood: 'do iFood', '99food': 'da 99' };
 const AO_APP: Record<CanalConferido, string> = { ifood: 'ao iFood', '99food': 'à 99' };
+const O_APP: Record<CanalConferido, string> = { ifood: 'o iFood', '99food': 'a 99' };
+const MARCA_DO_APP: Record<CanalConferido, string> = { ifood: 'Está no iFood', '99food': 'Está na 99' };
 
 /**
  * "CONFERIR COM OS APPS" (R3 F4a; mig 405; protótipo `mockups/regem-conciliacao-ifood.html`): a última leitura do iFood
@@ -194,7 +199,12 @@ export class ConferenciaService {
     const [produtos, opcoes] = await Promise.all([
       this.rows(sql`
         select p.id, p.nome, p.codigo, p.preco_ifood::text as preco_ifood, p.preco_99::text as preco_99,
-               p.no_ifood, p.na_99, p.ativo
+               p.no_ifood, p.na_99, p.ativo,
+               -- Esgotado pelo estoque nesta loja: em todas (a coluna) ou só nesta (mig 260).
+               (coalesce(p.pausado_estoque, false) or exists (
+                  select 1 from produto_pausa_estoque pe
+                   where pe.tenant_id = p.tenant_id and pe.produto_id = p.id and pe.unidade_id = ${lojaId}
+                     and pe.pausado and pe.deleted_at is null)) as esgotado
           from produto p
          where p.tenant_id = ${tenantId} and p.deleted_at is null
            and (p.unidade_id = ${lojaId} or p.unidade_id is null)`),
@@ -212,6 +222,7 @@ export class ConferenciaService {
           preco: numeroOuNulo(canal === 'ifood' ? p.preco_ifood : p.preco_99),
           marcado: (canal === 'ifood' ? p.no_ifood : p.na_99) === true,
           ativo: p.ativo !== false,
+          esgotado: p.esgotado === true,
         }),
       ),
       opcoes: opcoes.map(
@@ -287,11 +298,42 @@ export class ConferenciaService {
     }
     try {
       if (resultado.ok) {
-        await this.db.execute(sql`
-          update conferencia_app_leitura
-             set lido_em = clock_timestamp(), itens = ${JSON.stringify(resultado.leitura.itens)}::jsonb,
-                 opcoes = ${JSON.stringify(resultado.leitura.opcoes)}::jsonb, lendo_desde = null, erro = null, erro_em = null
-           where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+        const leitura = resultado.leitura;
+        // INT-R1-42: a leitura nova e a saída dos "Ignorar" que ela tornou ambíguos, na MESMA transação (V118, V136: tudo pelo
+        // `tx`) — a tela nunca vê a leitura nova com um "Ignorar" que vale para um gêmeo qualquer.
+        const sairam = await this.db.transaction(async (tx: any) => {
+          await tx.execute(sql`
+            update conferencia_app_leitura
+               set lido_em = clock_timestamp(), itens = ${JSON.stringify(leitura.itens)}::jsonb,
+                   opcoes = ${JSON.stringify(leitura.opcoes)}::jsonb, lendo_desde = null, erro = null, erro_em = null
+             where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+          const g: any = await tx.execute(sql`
+            select tipo, chave from conferencia_app_ignorado
+             where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+          const gravadas = ((g?.rows ?? g) as any[]).filter((x) => ehTipoConferido(x.tipo));
+          const fora: { tipo: TipoConferido; chave: string }[] = [];
+          for (const tipo of ['item', 'opcao'] as const) {
+            const doTipo = gravadas.filter((x) => x.tipo === tipo).map((x) => String(x.chave));
+            if (!doTipo.length) continue;
+            for (const chave of ignoradosAmbiguos(tipo, tipo === 'item' ? leitura.itens : leitura.opcoes, doTipo)) fora.push({ tipo, chave });
+          }
+          if (!fora.length) return [] as { tipo: string; chave: string; nome: string | null }[];
+          const apagadas: any = await tx.execute(sql`
+            delete from conferencia_app_ignorado i
+             using (values ${sql.join(fora.map((f) => sql`(${f.tipo}::text, ${f.chave}::text)`), sql`, `)}) as v(tipo, chave)
+             where i.tenant_id = ${tenantId} and i.unidade_id = ${lojaId} and i.canal = ${canal}
+               and i.tipo = v.tipo and i.chave = v.chave
+            returning i.tipo, i.chave, i.nome`);
+          return (apagadas?.rows ?? apagadas) as { tipo: string; chave: string; nome: string | null }[];
+        });
+        if (sairam.length) {
+          const [u] = await this.rows(sql`select nome from unidade where id = ${lojaId} and tenant_id = ${tenantId}`);
+          await this.auditar(tenantId, { id: lojaId, nome: String(u?.nome ?? '') }, { id: null, perfil: null }, 'conferencia_ignorar_ambiguo_saiu', {
+            canal,
+            motivo: 'a leitura nova tem mais de uma linha que esta escolha não distingue — o "Ignorar" se refaz na linha certa',
+            itens: sairam.map((s) => ({ tipo: s.tipo, chave: s.chave, nome: s.nome ?? null })),
+          });
+        }
       } else {
         this.log.warn(`leitura ${canal} da loja ${lojaId} falhou: ${resultado.erro}`);
         await this.db.execute(sql`
@@ -366,7 +408,13 @@ export class ConferenciaService {
       canais[canal] = {
         ...base,
         aResolver: pendentes(todas),
-        porSituacao: { soNoApp: conta('soApp'), soNoRegem: conta('soRegem'), precoDiferente: conta('preco'), naoLigaPeloCodigo: conta('naoLiga') },
+        porSituacao: {
+          soNoApp: conta('soApp'),
+          semAMarca: conta('semMarca'),
+          soNoRegem: conta('soRegem'),
+          precoDiferente: conta('preco'),
+          naoLigaPeloCodigo: conta('naoLiga'),
+        },
         exemplos: todas
           .filter((x) => x.situacao !== 'igual' && x.situacao !== 'ignorada')
           .slice(0, EXEMPLOS_DO_RESUMO)
@@ -466,7 +514,8 @@ export class ConferenciaService {
     const guardada = await this.leituraGuardada(tenantId, loja.id, canal);
     if (!guardada?.lido_em) throw new ConflictException(`Leia ${canal === 'ifood' ? 'o iFood' : 'a 99'} antes ("Ler agora").`);
     const l = await this.linhas(tenantId, loja.id, canal, guardada);
-    return { canal, tipo, loja, linhas: tipo === 'item' ? l.itens : l.opcoes };
+    // `lidoEm`: a versão da leitura que decidiu (INT-R1-59 compara com a que a tela mostrou).
+    return { canal, tipo, loja, linhas: tipo === 'item' ? l.itens : l.opcoes, lidoEm: new Date(guardada.lido_em as any) };
   }
 
   private chaveDoPedido(v: unknown): string {
@@ -483,7 +532,17 @@ export class ConferenciaService {
     if (!ehTipoConferido(dto?.tipo)) throw new BadRequestException('Diga se é item ou opção.');
     const chave = this.chaveDoPedido(dto?.chave);
     const nome = typeof dto?.nome === 'string' ? dto.nome.trim().slice(0, 200) : null;
-    const loja = await this.loja(tenantId, unidade);
+    // INT-R1-42: a chave tem de ser de UMA linha da leitura guardada — a linha ambígua (a origem não deixa distinguir dos gêmeos
+    // dela) não se ignora: gravar faria o "Ignorar" valer para um deles, qualquer um, a cada leitura.
+    const { loja, linhas } = await this.contextoDaAcao(tenantId, unidade, dto);
+    const alvo = linhas.find((x) => x.chave === chave);
+    if (!alvo) throw new ConflictException('A linha não está na última leitura do app — leia de novo.');
+    if (alvo.ambigua)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LINHA_AMBIGUA',
+        message: `Há mais de um "${alvo.nome}" ${dto.canal === 'ifood' ? 'no iFood' : 'na 99'} que não dá para diferenciar (mesmo nome${alvo.pdv ? ', mesmo código' : ', sem código'} e mesma categoria). Dê um código PDV diferente a cada um lá e leia de novo para ignorar só um.`,
+      });
     const feito = await this.rows(sql`
       insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome, criado_por)
       values (${tenantId}, ${loja.id}, ${dto.canal}, ${dto.tipo}, ${chave}, ${nome}, ${ator.id})
@@ -521,12 +580,16 @@ export class ConferenciaService {
   async usarPrecoDoApp(tenantId: string, unidade: string | null, dto: any, ator: Ator) {
     await this.exigirLigada(tenantId);
     if (ehServidorLocal()) return this.agirPelaNuvem(tenantId, 'usar-preco-do-app', unidade, dto, ator);
-    const chaves: string[] = Array.isArray(dto?.chaves) ? dto.chaves.map((c: unknown) => this.chaveDoPedido(c)) : [];
-    if (!chaves.length) throw new BadRequestException('Escolha ao menos uma linha.');
-    if (chaves.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
-    const { canal, tipo, loja, linhas } = await this.contextoDaAcao(tenantId, unidade, dto);
-    const { usar, recusas } = precosParaUsar(linhas, chaves);
-    if (!usar.length) return { feitos: 0, recusas };
+    // INT-R1-59 (auditoria de Integrações, rodada 2, 04/12/2026): cada linha vem com o preço do app que a pessoa APROVOU (o que a
+    // tela mostrava) e a versão da leitura (`lidoEm`). Antes vinham só as chaves e o servidor gravava o preço da leitura de
+    // AGORA — outra sessão lia R$ 32, a tela confirmava os R$ 24 que mostrava, gravava R$ 32 e dizia R$ 24.
+    const aprovados = this.precosAprovados(dto);
+    const lidoEmDaTela = typeof dto?.lidoEm === 'string' && Number.isFinite(Date.parse(dto.lidoEm)) ? new Date(dto.lidoEm) : null;
+    if (!lidoEmDaTela) throw new BadRequestException('Falta a leitura que a tela mostrou — leia o app de novo.');
+    const { canal, tipo, loja, linhas, lidoEm } = await this.contextoDaAcao(tenantId, unidade, dto);
+    const leituraMudou = lidoEm.getTime() !== lidoEmDaTela.getTime();
+    const { usar, recusas } = precosParaUsar(linhas, aprovados);
+    if (!usar.length) return { feitos: 0, recusas, gravados: [], leituraMudou };
     const tabela = sql.raw(tipo === 'item' ? 'produto' : 'opcao');
     const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
     const valores = sql.join(
@@ -550,7 +613,47 @@ export class ConferenciaService {
         tipo,
         itens: gravados.map((u) => ({ id: u.regemId, nome: u.nome, de: u.de, para: u.para })),
       });
-    return { feitos: gravados.length, recusas, gravados: gravados.map((u) => ({ chave: u.chave, regemId: u.regemId, de: u.de, para: u.para })) };
+    return {
+      feitos: gravados.length,
+      recusas,
+      // O que FOI gravado (de → para): a tela escreve a frase com estes valores, nunca com os dela.
+      gravados: gravados.map((u) => ({ chave: u.chave, regemId: u.regemId, nome: u.nome, de: u.de, para: u.para })),
+      leituraMudou,
+    };
+  }
+
+  /**
+   * As linhas do "Usar o preço do app" (V158: só os campos que a tela manda, cada um com o valor exato). A tela de antes (o `.zip`
+   * da loja ainda sem esta versão) manda só `chaves`, sem o preço aprovado: não há como saber o que a pessoa viu — 409 pedindo
+   * para ler de novo, nunca o preço de agora calado.
+   */
+  private precosAprovados(dto: any): PrecoAprovado[] {
+    const brutas = dto?.linhas;
+    if (!Array.isArray(brutas)) {
+      if (Array.isArray(dto?.chaves))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'CONFIRME_O_PRECO',
+          message:
+            'Esta tela não mandou o preço que você confirmou: leia o app de novo e confirme. Se for o computador da loja, ele precisa da atualização do Regem.',
+        });
+      throw new BadRequestException('Escolha ao menos uma linha.');
+    }
+    if (!brutas.length) throw new BadRequestException('Escolha ao menos uma linha.');
+    if (brutas.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
+    const valor = (v: unknown, oQue: string): number => {
+      // O valor que a tela mostrou (em reais, até 2 casas): número de verdade, nunca texto nem "conserto" calado.
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 999_999.99 || Math.abs(v * 100 - Math.round(v * 100)) > 1e-6)
+        throw new BadRequestException(`O ${oQue} confirmado está inválido — leia o app de novo.`);
+      return Math.round(v * 100) / 100;
+    };
+    const vistas = new Set<string>();
+    return brutas.map((b: any) => {
+      const chave = this.chaveDoPedido(b?.chave);
+      if (vistas.has(chave)) throw new BadRequestException('A mesma linha veio duas vezes.');
+      vistas.add(chave);
+      return { chave, preco: valor(b?.preco, 'preço do app') };
+    });
   }
 
   /**
@@ -664,6 +767,134 @@ export class ConferenciaService {
       ok: true,
       frase: `"${antes.nome}" está ligado a "${l.nome}" ${canal === 'ifood' ? 'do iFood' : 'da 99'} (código ${l.pdv}). Nada mudou ${canal === 'ifood' ? 'no iFood' : 'na 99'}.`,
     };
+  }
+
+  /**
+   * "Marcar os que batem pelo código" (protótipo `mockups/regem-conferir-marcar-pelo-codigo.html`, MP-1 a MP-8): o produto
+   * da linha "sem a marca" passa a ser marcado "Está no <app>" e COPIA o que o app tem — a pausa daquele app e, só com o
+   * preço do canal em branco no Regem, o preço único de lá (o preço preenchido fica: depois a linha mostra "preço
+   * diferente"). Nada vai ao app: a transação leva `regem.ligando_ao_app` (mig 406), como o "Ligar a um produto"; o outro app
+   * não muda. Uma linha ou várias (até `MAX_EM_MASSA`), numa transação só: os produtos são travados ANTES de gravar (na
+   * ordem do id — V114/V148) e cada um só muda se ainda está sem a marca, ativo e com o código que a leitura casou; quem
+   * mudou no meio fica de fora com o motivo. A auditoria guarda o preço e a pausa de antes e de depois.
+   */
+  async marcarPeloCodigo(tenantId: string, unidade: string | null, dto: any, ator: Ator) {
+    await this.exigirLigada(tenantId);
+    if (ehServidorLocal()) return this.agirPelaNuvem(tenantId, 'marcar-pelo-codigo', unidade, dto, ator);
+    const chaves: string[] = Array.isArray(dto?.chaves) ? dto.chaves.map((c: unknown) => this.chaveDoPedido(c)) : [];
+    if (!chaves.length) throw new BadRequestException('Escolha ao menos uma linha.');
+    if (chaves.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
+    const { canal, loja, linhas } = await this.contextoDaAcao(tenantId, unidade, { ...dto, tipo: 'item' });
+    const { marcar, recusas } = paraMarcar(linhas, chaves);
+    if (!marcar.length) return { feitos: 0, recusas, marcados: [] };
+    const marca = sql.raw(canal === 'ifood' ? 'no_ifood' : 'na_99');
+    const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
+    const ids = [...new Set(marcar.map((m) => m.regemId))].sort();
+    const valores = sql.join(
+      marcar.map(
+        (m) =>
+          sql`(${m.regemId}::uuid, ${m.pdv}::text, ${m.precoDoApp == null ? null : m.precoDoApp.toFixed(2)}::numeric, ${m.pausadoNoApp}::boolean)`,
+      ),
+      sql`, `,
+    );
+    const { antes, feitos } = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select set_config('regem.ligando_ao_app', ${canal}, true)`);
+      const r1: any = await tx.execute(sql`
+        select id, nome, codigo, coalesce(ativo, true) as ativo, ${marca} as marcado, ${coluna}::text as preco,
+               jsonb_exists(coalesce(canais_pausados, '[]'::jsonb), ${canal}) as pausado
+          from produto
+         where tenant_id = ${tenantId} and deleted_at is null
+           and (unidade_id = ${loja.id} or unidade_id is null)
+           and id in (${sql.join(
+             ids.map((i) => sql`${i}::uuid`),
+             sql`, `,
+           )})
+         order by id
+           for update`);
+      // O código comparado como a conferência o lê (`codigoDe`: espaços juntados e aparados) — barra dobrada (V31).
+      const r2: any = await tx.execute(sql`
+        update produto t
+           set ${marca} = true,
+               ${coluna} = coalesce(t.${coluna}, v.preco),
+               canais_pausados = case
+                 when v.pausado is null then t.canais_pausados
+                 when not v.pausado then coalesce(t.canais_pausados, '[]'::jsonb) - ${canal}::text
+                 when jsonb_exists(coalesce(t.canais_pausados, '[]'::jsonb), ${canal}) then t.canais_pausados
+                 else coalesce(t.canais_pausados, '[]'::jsonb) || to_jsonb(${canal}::text) end,
+               updated_at = now()
+          from (values ${valores}) as v(id, pdv, preco, pausado)
+         where t.id = v.id and t.tenant_id = ${tenantId} and t.deleted_at is null
+           and (t.unidade_id = ${loja.id} or t.unidade_id is null)
+           and not t.${marca} and coalesce(t.ativo, true)
+           and regexp_replace(btrim(coalesce(t.codigo, '')), '\\s+', ' ', 'g') = v.pdv
+        returning t.id, t.${coluna}::text as preco, jsonb_exists(coalesce(t.canais_pausados, '[]'::jsonb), ${canal}) as pausado`);
+      return { antes: (r1.rows ?? r1) as any[], feitos: (r2.rows ?? r2) as any[] };
+    });
+    const antesPorId = new Map(antes.map((a) => [String(a.id), a]));
+    const depoisPorId = new Map(feitos.map((f) => [String(f.id), f]));
+    const marcados: Array<{ chave: string; regemId: string; nome: string; preco: { de: number | null; para: number | null }; pausado: { de: boolean; para: boolean } }> = [];
+    for (const m of marcar) {
+      const a = antesPorId.get(m.regemId);
+      const d = depoisPorId.get(m.regemId);
+      if (d && a) {
+        marcados.push({
+          chave: m.chave,
+          regemId: m.regemId,
+          nome: String(a.nome),
+          preco: { de: numeroOuNulo(a.preco), para: numeroOuNulo(d.preco) },
+          pausado: { de: a.pausado === true, para: d.pausado === true },
+        });
+        continue;
+      }
+      const motivo = !a
+        ? `"${m.nome}" não está mais nesta loja — leia de novo.`
+        : a.marcado === true
+          ? `"${a.nome}" já foi marcado "${MARCA_DO_APP[canal]}" por outra pessoa.`
+          : a.ativo !== true
+            ? `"${a.nome}" ficou inativo no Regem: ative o produto antes de marcar.`
+            : `O código de "${a.nome}" mudou no Regem depois da leitura — leia ${O_APP[canal]} de novo.`;
+      recusas.push({ chave: m.chave, motivo });
+    }
+    if (marcados.length)
+      await this.auditar(tenantId, loja, ator, 'conferencia_marcou_pelo_codigo', {
+        canal,
+        itens: marcados.map((x) => ({ id: x.regemId, nome: x.nome, preco: x.preco, pausado: x.pausado })),
+      });
+    return { feitos: marcados.length, recusas, marcados };
+  }
+
+  /**
+   * Quantos produtos "sem a marca" (e ativos — os que a marcação pega) cada app tem, pela ÚLTIMA leitura guardada (nunca
+   * lê o app): o aviso de Delivery › Gestão do catálogo › Produtos e preços (MP-10). Sem a conferência ligada, sem a loja
+   * ou sem leitura: nada (o aviso não aparece).
+   */
+  async semMarca(tenantId: string, unidade: string | null): Promise<{ canais: Record<CanalConferido, { semMarca: number; lidoEm: string } | null> }> {
+    const vazio = { canais: { ifood: null, '99food': null } as Record<CanalConferido, null> };
+    if (!(await conferirAppsLigado(this.db, tenantId))) return vazio;
+    if (ehServidorLocal()) {
+      const qs = new URLSearchParams(unidade ? { unidade } : {});
+      const r = await this.naNuvem('GET', `/catalogo/conferencia/loja/sem-marca?${qs.toString()}`);
+      if (r.ok && r.j?.tenantId === tenantId && r.j?.canais) return { canais: r.j.canais };
+      return vazio;
+    }
+    let loja: Loja;
+    try {
+      loja = await this.loja(tenantId, unidade);
+    } catch {
+      return vazio;
+    }
+    const lado = await this.regem(tenantId, loja.id);
+    const canais = {} as Record<CanalConferido, { semMarca: number; lidoEm: string } | null>;
+    for (const c of CANAIS_CONFERIDOS) {
+      const g = await this.leituraGuardada(tenantId, loja.id, c);
+      if (!g?.lido_em || !(await this.disponivel(tenantId, loja.id, c)).ok) {
+        canais[c] = null;
+        continue;
+      }
+      const { itens } = await this.linhas(tenantId, loja.id, c, g, lado);
+      canais[c] = { semMarca: itens.filter((l) => l.situacao === 'semMarca' && l.motivo === null).length, lidoEm: iso(g.lido_em)! };
+    }
+    return { canais };
   }
 
   // ── as fotos (R3 F6) ───────────────────────────────────────────────────────────────────────────────────────
@@ -853,6 +1084,10 @@ export class ConferenciaService {
     return { tenantId, ...(await this.fotos(tenantId, this.lojaDaLoja(lojaDoToken, unidade))) };
   }
 
+  async semMarcaVindoDaLoja(tenantId: string, lojaDoToken: string | null, unidade: unknown) {
+    return { tenantId, ...(await this.semMarca(tenantId, this.lojaDaLoja(lojaDoToken, unidade))) };
+  }
+
   async agirVindoDaLoja(tenantId: string, lojaDoToken: string | null, acao: string, dto: any) {
     const ator = await this.atorDaLoja(tenantId, dto?.atorId);
     const unidade = this.lojaDaLoja(lojaDoToken, dto?.unidade);
@@ -869,6 +1104,8 @@ export class ConferenciaService {
         return this.tirarDoApp(tenantId, unidade, dto, ator);
       case 'ligar':
         return this.ligar(tenantId, unidade, dto, ator);
+      case 'marcar-pelo-codigo':
+        return this.marcarPeloCodigo(tenantId, unidade, dto, ator);
       case 'foto-99':
         return this.mandarFotoA99(tenantId, unidade, dto, ator);
       case 'usar-foto':

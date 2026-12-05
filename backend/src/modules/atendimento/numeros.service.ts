@@ -98,7 +98,9 @@ export class NumerosDoAtendimentoService {
                'acao', ch.detalhe -> 'disputa' -> 'acao', 'tipo', ch.detalhe -> 'disputa' -> 'tipo',
                'acaoAutomatica', ch.detalhe -> 'disputa' -> 'acaoAutomatica', 'itens', ch.detalhe -> 'disputa' -> 'itens') end as disputa,
              case when ch.detalhe ? 'encerramento' then jsonb_build_object(
-               'status', ch.detalhe -> 'encerramento' -> 'status', 'proposta', ch.detalhe -> 'encerramento' -> 'proposta') end as encerramento,
+               'status', ch.detalhe -> 'encerramento' -> 'status', 'proposta', ch.detalhe -> 'encerramento' -> 'proposta',
+               -- o reembolso que o detalhe do pedido da 99 mostrou quando ela já tinha decidido (ERR-1218)
+               'reembolsoCentavos', ch.detalhe -> 'encerramento' -> 'reembolsoCentavos') end as encerramento,
              case when ch.detalhe ? 'resposta' then jsonb_build_object(
                'em', ch.detalhe -> 'resposta' -> 'em', 'automatico', ch.detalhe -> 'resposta' -> 'automatico',
                'via', ch.detalhe -> 'resposta' -> 'via') end as resposta,
@@ -306,7 +308,7 @@ export class NumerosDoAtendimentoService {
       medir('negocio', () => negocioDoAtendente(this.db, tenantId, unidade, j)),
       medir('equipe', () => equipeDoAtendente(this.db, tenantId, unidade, j)),
       medir('conversas', () => conversasDoAtendente(this.db, tenantId, j)),
-      medir('respostas', () => respostasDoAtendente(this.db, tenantId, j)),
+      medir('respostas', () => respostasDoAtendente(this.db, tenantId, unidade, j)),
       medir('emAudio', () => respostasEmAudio(this.db, tenantId, j)),
       medir('carrinhos', () => carrinhosDoAtendente(this.db, tenantId, j)),
       medir('fotos', () => fotosLidas(this.db, tenantId, j)),

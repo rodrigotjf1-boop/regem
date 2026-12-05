@@ -1,4 +1,4 @@
-import { pontoDaLocalizacao, promocoesParaOCliente, taxaDoEndereco } from './robo-consultas';
+import { pontoDaLocalizacao, promocoesParaOCliente, taxaDoEndereco, vitrineDoCardapio } from './robo-consultas';
 import { RoboConsultasController } from './robo-consultas.controller';
 import { fluxoComFerramentas26, instrucoesDoRobo } from './robo-instrucoes';
 
@@ -96,19 +96,63 @@ describe('as promoções quando o cliente pergunta (item 5)', () => {
       ],
       { ativa: true, planos: [{ nome: 'Cartão fidelidade', pontosMeta: 10, recompensa: '1 lanche grátis' }] },
     );
+    // A condição escrita (A7 da 5ª rodada, 03/12/2026): "vale pra qualquer pedido?" sem chamar a equipe.
     expect(r.cupons).toEqual([
-      { codigo: 'BEMVINDO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 40,00' },
-      { codigo: 'FRETE', desconto: 'frete grátis' },
-      { codigo: 'CINCO', desconto: 'R$ 5,00 de desconto' },
+      { codigo: 'BEMVINDO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 40,00', condicao: 'vale para este cliente em pedido a partir de R$ 40,00' },
+      { codigo: 'FRETE', desconto: 'frete grátis', condicao: 'vale para este cliente em qualquer pedido, sem pedido mínimo' },
+      { codigo: 'CINCO', desconto: 'R$ 5,00 de desconto', condicao: 'vale para este cliente em qualquer pedido, sem pedido mínimo' },
     ]);
     expect(r.fidelidade).toEqual([{ nome: 'Cartão fidelidade', pontosMeta: 10, recompensa: '1 lanche grátis' }]);
     expect(r.comoResponder).toContain('Não invente outro desconto');
+    expect(r.comoResponder).toContain('nunca chame a equipe para confirmar um cupom');
   });
 
   it('nada para este cliente: diz que não há, sem prometer; a fidelidade desligada não aparece', () => {
     const r = promocoesParaOCliente([], { ativa: false, planos: [{ nome: 'x' }] });
     expect(r).toMatchObject({ cupons: [], fidelidade: [] });
+    expect(r).not.toHaveProperty('produtosEmPromocao');
+    expect(r).not.toHaveProperty('banners');
     expect(r.comoResponder).toContain('Não há promoção');
+  });
+
+  // A loja de avaliação com o que a loja real tem (04/12/2026): "tem promoção hoje?" respondia só pelos cupons — o produto com o
+  // preço de promoção e os banners do cardápio ficavam de fora.
+  it('a vitrine do cardápio: o produto em promoção com o preço de antes, os banners com o que abrem; nunca a descrição', () => {
+    const menu = {
+      categorias: [{ id: 'cat-1', nome: 'Lanches' }],
+      produtos: [
+        { id: 'p-1', nome: 'Batata', precoVenda: 9.9, precoDe: 12 },
+        { id: 'p-2', nome: 'X-Bacon', precoVenda: 29.9, precoDe: null },
+        { id: 'p-3', nome: 'Onion', precoVenda: 10, precoDe: 15, esgotado: true }, // esgotado: não se oferece
+        { id: 'p-4', nome: 'Errado', precoVenda: 20, precoDe: 18 }, // "de" menor que o "por": não é promoção
+      ],
+      banners: [
+        { titulo: 'Batata em promoção', textoTitulo: 'Batata por R$ 9,90', textoChamada: 'Só no cardápio online', link: 'item:p-1', descricao: 'texto longo da loja' },
+        { titulo: 'Lanches', textoTitulo: 'Lanches', link: 'category:cat-1' }, // o repetido sai
+        { titulo: 'Vagas', link: 'vagas:abc' }, // destino sem nome: só a chamada
+        { titulo: '', imagemRef: 'x.png' }, // sem texto nenhum: fica de fora
+        { titulo: 'Sumiu', link: 'item:nao-existe' },
+      ],
+    };
+    const v = vitrineDoCardapio(menu);
+    expect(v.produtosEmPromocao).toEqual([{ nome: 'Batata', preco: 'R$ 9,90', precoAntes: 'R$ 12,00' }]);
+    expect(v.banners).toEqual([
+      { chamada: 'Batata por R$ 9,90 · Só no cardápio online · Batata em promoção', abre: 'o produto Batata' },
+      { chamada: 'Lanches', abre: 'a categoria Lanches' },
+      { chamada: 'Vagas' },
+      { chamada: 'Sumiu' },
+    ]);
+    expect(JSON.stringify(v)).not.toContain('texto longo da loja');
+    // Menu vazio ou estranho: nada, sem lançar.
+    expect(vitrineDoCardapio(null)).toEqual({ produtosEmPromocao: [], banners: [] });
+    expect(vitrineDoCardapio({ produtos: 'x', banners: {} })).toEqual({ produtosEmPromocao: [], banners: [] });
+
+    // Só a vitrine (sem cupom nem fidelidade) já é promoção: lista o que veio.
+    const r = promocoesParaOCliente([], { ativa: false, planos: [] }, v);
+    expect(r.produtosEmPromocao).toEqual(v.produtosEmPromocao);
+    expect(r.banners).toEqual(v.banners);
+    expect(r.comoResponder).toContain('os produtos em promoção com o preço de agora e o de antes');
+    expect(r.comoResponder).not.toContain('Não há promoção');
   });
 });
 

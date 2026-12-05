@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil } from 'lucide-react';
-import { api, getToken } from '@/lib/api';
+import { api, getCategoria, getToken, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -16,9 +16,10 @@ import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, Selo, Situacoes, TituloLista, Vazio, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
 import { destinosParaEscolher, foraDeUso } from '@/components/equipamentos/equipamento';
+import { TelasDeKds } from '@/components/producao/telas-de-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Parte = 'ajustes' | 'setores';
+type Parte = 'ajustes' | 'setores' | 'telas';
 const PERIODOS_SENHA = [
   { v: 'diario', rotulo: 'Diário' },
   { v: 'semanal', rotulo: 'Semanal' },
@@ -28,13 +29,21 @@ const CHAVES_DO_KDS = ['verdeAteMin', 'amareloAteMin', 'usaPreparo', 'usaEntregu
 const tipoDe = (e: any) => (e.tipo === 'impressora' ? 'Impressora' : 'KDS');
 const ID_SETORES = 'setores-titulo';
 
-// Configurações → Produção & KDS (mockup `mockups/regem-configuracoes.html`). Duas partes:
+// Configurações → Produção & KDS (mockup `mockups/regem-configuracoes.html`). Três partes:
 //  • Ajustes do KDS — cores por tempo, etapas, reinício da senha e momento da impressão. Um só
 //    "Salvar alterações": cada grupo grava na sua rota, e só o que mudou.
 //  • Destino por setor — para onde vai a produção de cada setor (lista; edição na gaveta).
+//  • Telas de KDS (mig 547; pedido do dono, 02/12/2026) — como cada KDS cadastrado abre. Só o presidente e o gerente com a
+//    permissão "Como cada KDS abre" (o servidor confere ao salvar; aqui só se esconde a parte).
 export default function ProducaoConfigPage() {
   const router = useRouter();
   const [parte, setParte] = useState<Parte>('ajustes');
+  // Lido depois da 1ª renderização (a sessão é do navegador — V35): o servidor não sabe quem está vendo.
+  const [podeTelas, setPodeTelas] = useState(false);
+  useEffect(() => {
+    const cat = getCategoria();
+    setPodeTelas(cat === 'presidente' || (cat === 'gerente' && podePerm('kds_abertura')));
+  }, []);
   const [setores, setSetores] = useState<any[] | null>(null);
   const [equipamentos, setEquipamentos] = useState<any[]>([]);
   const [destinosPorSetor, setDestinosPorSetor] = useState<Record<string, string[] | null>>({});
@@ -245,8 +254,11 @@ export default function ProducaoConfigPage() {
           partes={[
             { key: 'ajustes', label: 'Ajustes do KDS', conta: grupos.reduce((n, g) => n + g.itens.length, 0) },
             { key: 'setores', label: 'Destino por setor', conta: setores.length },
+            ...(podeTelas ? [{ key: 'telas' as const, label: 'Telas de KDS' }] : []),
           ]}
         />
+
+        {parte === 'telas' && podeTelas && <TelasDeKds />}
 
         {parte === 'ajustes' && (
           <Ajustes

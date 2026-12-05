@@ -272,7 +272,7 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
     } as any);
     delivery = new DeliveryService(
       db, {} as any, svc, {} as any, {} as any, { emit: () => true } as any, { flashPedidos: () => undefined } as any,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, travas,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, travas,
     );
     return { delivery, travas, fins };
   };

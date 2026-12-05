@@ -108,6 +108,20 @@ try {
     assert.deepEqual(p.situacaoNoCanal('ifood', { situacao: 'erro', erro: 'sem permissão' }), { texto: 'Não pausou no iFood: sem permissão', tom: 'erro' });
   });
 
+  caso('INT-R4-07: a reabertura no canal depois da pausa — pedindo, a recusa (a loja continua fechada lá); a confirmação não ganha faixa', () => {
+    assert.deepEqual(p.situacaoDaReabertura('food99', { situacao: 'reabrindo', erro: null }), { texto: 'Pedindo a reabertura à 99…', tom: 'espera' });
+    assert.deepEqual(p.situacaoDaReabertura('ifood', { situacao: 'reabrindo', erro: 'O Orzuni não respondeu agora.' }), {
+      texto: 'Pedindo a reabertura ao iFood… (O Orzuni não respondeu agora.)',
+      tom: 'espera',
+    });
+    assert.deepEqual(p.situacaoDaReabertura('food99', { situacao: 'erro', erro: 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.' }), {
+      texto: 'Não reabriu na 99: a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.',
+      tom: 'erro',
+    });
+    assert.equal(p.situacaoDaReabertura('food99', { situacao: 'reaberta', erro: null }), null);
+    assert.equal(p.situacaoDaReabertura('food99', undefined), null);
+  });
+
   caso('F5: a 99 "até o fim do dia" não estende (mais de 35 min); o resto estende; a prévia do fim do dia é 23:59', () => {
     assert.equal(p.daPraEstender('food99', 30 * 60), true);
     assert.equal(p.daPraEstender('food99', 36 * 60), false);
@@ -130,6 +144,29 @@ try {
     assert.equal(p.rotuloDoPausar(['cardapio', 'ifood'], ['cardapio', 'ifood']), '⏸ Pausar todos os canais');
     assert.equal(p.listaDeNomes(['Cardápio digital', 'iFood', '99']), 'Cardápio digital, iFood e 99');
     assert.equal(p.listaDeNomes(['Cardápio digital', '99']), 'Cardápio digital e 99');
+  });
+
+  caso('INT-R1-55: o canal NÃO CONFERIDO aparece no "⏸ Pausar" com o motivo e "Tentar de novo"; o sem integração não aparece', () => {
+    const canal = (c, x) => ({ canal: c, nome: c === 'food99' ? '99' : c === 'ifood' ? 'iFood' : 'Cardápio digital', pausa: null, ...x });
+    const NAO_LI = 'Não deu para conferir a 99 desta loja agora: toque em "Tentar de novo".';
+    const semPoder = p.canaisSemPoder([
+      canal('cardapio', { disponivel: true }),
+      canal('ifood', { disponivel: false, motivo: null }), // sem integração: não aparece
+      canal('food99', { disponivel: false, motivo: NAO_LI, naoLido: true }),
+    ]);
+    assert.deepEqual(semPoder, [{ canal: 'food99', nome: '99', motivo: NAO_LI, naoLido: true }]);
+    // o motivo que a empresa tem ("escolha a loja", "de outra loja"): aparece, sem "Tentar de novo"
+    assert.deepEqual(p.canaisSemPoder([canal('food99', { disponivel: false, motivo: 'A 99 desta empresa é de outra loja.' })]), [
+      { canal: 'food99', nome: '99', motivo: 'A 99 desta empresa é de outra loja.', naoLido: false },
+    ]);
+    // "não li" sem motivo (servidor que não mandou o texto): a frase padrão
+    assert.equal(p.canaisSemPoder([canal('ifood', { disponivel: false, naoLido: true })])[0].motivo, 'Não deu para conferir o iFood desta loja agora.');
+    // o diálogo usa a regra e o painel passa o "Tentar de novo" (antes: só o canal com motivo, sem como reler)
+    const dialogo = readFileSync(join(src, 'components', 'delivery', 'pausa', 'dialogo-pausa.tsx'), 'utf8');
+    const painel = readFileSync(join(src, 'app', 'delivery', 'page.tsx'), 'utf8');
+    assert.match(dialogo, /canaisSemPoder\(estado\.canais\)/);
+    assert.match(dialogo, /Tentar de novo/);
+    assert.match(painel, /aoTentarDeNovo=\{pausas\.recarregar\}/);
   });
 
   console.log(`\n${n} grupos de casos: tudo certo.`);

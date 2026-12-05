@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
+import { contatoDa99 } from '../../common/telefone-da-99';
+import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW, origemDaOpcaoCW } from '../integracoes/cardapio-web/catalogo-cw';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -69,6 +71,9 @@ export interface ComplementoCanal {
   nome: string;
   codigo?: string; // código PDV da opção no canal
   quantidade: number;
+  // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 552 — INT-R1-51).
+  // A venda casa por ela antes do código. Só o canal que a tem manda.
+  origem?: string;
 }
 
 // Texto para impressão/KDS, derivado da lista estruturada (fonte única).
@@ -390,43 +395,6 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
   };
 }
 
-/**
- * Taxa de ENTREGA de um pedido Open Delivery (INT-R1-05). No contrato (o do Delivery Direto e o da Abrasel) ela vem em
- * `otherFees[]` com `type: 'DELIVERY_FEE'` e o preço como objeto `{ value, currency }` — `total` não tem campo de frete. O poller
- * lia `total.deliveryFee` e a taxa de R$ 10,50 entrava como zero (o total do pedido chegava certo). Soma todas as DELIVERY_FEE
- * em reais (moeda ausente ou BRL); `total.deliveryFee` fica só como reserva para provedor fora do padrão.
- */
-export function taxaEntregaOpenDelivery(raw: any): number {
-  const fees: any[] = Array.isArray(raw?.otherFees) ? raw.otherFees : [];
-  const entrega = fees.filter((f) => String(f?.type ?? '').toUpperCase() === 'DELIVERY_FEE');
-  if (entrega.length) {
-    const centavos = entrega
-      .filter((f) => {
-        const moeda = String(f?.price?.currency ?? f?.currency ?? 'BRL').toUpperCase();
-        return moeda === 'BRL';
-      })
-      .reduce((s, f) => s + Math.max(0, Math.round((Number(f?.price?.value ?? f?.price) || 0) * 100)), 0);
-    return centavos / 100;
-  }
-  const reserva = Number(raw?.total?.deliveryFee?.value ?? raw?.total?.deliveryFee);
-  return Number.isFinite(reserva) && reserva > 0 ? reserva : 0;
-}
-
-/**
- * Início da janela de um pedido Open Delivery AGENDADO (`orderTiming: 'SCHEDULED'`, `schedule.scheduledDateTimeStart` /
- * `scheduledDateTimeEnd`); null se imediato. O poller não mandava a janela e o pedido agendado ia para a cozinha na hora
- * (INT-R1-12). Mesma regra do iFood e da Anota Aí: o Regem guarda o INÍCIO da janela em `pedido_externo.agendamento`.
- */
-export function agendamentoOpenDelivery(raw: any): Date | null {
-  const timing = String(raw?.orderTiming ?? raw?.timing ?? '').toUpperCase();
-  if (timing !== 'SCHEDULED') return null;
-  const s = raw?.schedule ?? raw?.scheduling ?? {};
-  const inicio = s?.scheduledDateTimeStart ?? s?.scheduledDateTime ?? s?.deliveryDateTimeStart ?? null;
-  if (!inicio) return null;
-  const d = new Date(inicio);
-  return isNaN(d.getTime()) ? null : d;
-}
-
 // Retorna o INÍCIO da janela de entrega quando o pedido do iFood é AGENDADO
 // (orderTiming === 'SCHEDULED'); null se for imediato. Usado para NÃO despachar
 // antes da hora marcada (regra do iFood p/ pedidos agendados). Lê os vários
@@ -494,169 +462,32 @@ export function adaptarGenerico(raw: any): PedidoNormalizado {
   };
 }
 
-// Open Delivery (Abrasel): mapeia o pedido do padrão aberto → modelo interno.
-// Cobre marketplaces que falam Open Delivery (ex.: Cardápio Web).
-export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
-  const itens = (raw?.items ?? []).map((it: any) => {
-    const compl: ComplementoCanal[] = (it.options ?? it.optionsGroups ?? [])
-      .flatMap((g: any) => (g?.options ? g.options : [g]))
-      .map((o: any) => complementoDe(o, ['externalCode', 'sku', 'id'], ['quantity']))
-      .filter(Boolean) as ComplementoCanal[];
-    return {
-      codigo: it.externalCode ?? it.sku ?? undefined,
-      descricao: it.name ?? 'Item',
-      quantidade: Number(it.quantity) || 1,
-      // Spec Open Delivery: totalPrice = quantity * (unitPrice + optionsPrice) — é a linha
-      // COM os adicionais, e é o que soma em total.itemsPrice. unitPrice sozinho perdia os
-      // complementos. A doc manda confiar no totalPrice recebido, não recalcular.
-      precoUnitario: (() => {
-        const qtd = Number(it.quantity) || 1;
-        const linha = Number(it.totalPrice?.value ?? it.totalPrice);
-        if (Number.isFinite(linha) && linha > 0) return unitarioDaLinha(linha, qtd);
-        const base = Number(it.unitPrice?.value ?? it.unitPrice ?? it.price) || 0;
-        const opc = Number(it.optionsPrice?.value ?? it.optionsPrice) || 0;
-        return Number((base + opc).toFixed(2));
-      })(),
-      observacao: (it.observation ?? it.observations) || undefined,
-      complementos: textoComplementos(compl),
-      complementosItens: compl.length ? compl : undefined,
-    };
-  });
-  const tipoRaw = String(raw?.type ?? raw?.orderType ?? 'DELIVERY').toUpperCase();
-  const tipo = tipoRaw === 'TAKEOUT' || tipoRaw === 'TAKEAWAY' ? 'retirada' : 'entrega';
-  const addr = raw?.delivery?.deliveryAddress ?? raw?.delivery?.address;
-  const endereco =
-    addr?.formattedAddress ||
-    [addr?.street, addr?.number, addr?.neighborhood, addr?.city].filter(Boolean).join(', ') ||
-    undefined;
-  // ===== Dinheiro detalhado (mig 241) — spec Open Delivery v1.7.1 (Abrasel) =====
-  // ARMADILHA do padrão: em `total.*`, `otherFees[].price` e `discounts[].amount` o valor é
-  // um OBJETO Price {value,currency}; já em `payments.methods[].value` é número puro.
-  const pv = (x: any) => Number(x?.value ?? x) || 0;
-
-  // discounts[].sponsorshipValues[] diz QUEM BANCA, com rateio explícito:
-  //   MERCHANT              → desconto da loja (sai do bolso dela)
-  //   MARKETPLACE / CHAIN   → bancado por terceiro (volta no acerto)
-  // O código do cupom vem em `discountCode` — é o único campo de rótulo que o padrão tem.
-  const descontosOD: DescontoCanal[] = [];
-  for (const d of raw?.discounts ?? []) {
-    const alvo = d?.target ? String(d.target) : undefined;
-    const patroc = Array.isArray(d?.sponsorshipValues) ? d.sponsorshipValues : [];
-    if (!patroc.length) {
-      const v = pv(d?.amount);
-      if (v > 0) descontosOD.push({ origem: 'promocao', rotulo: 'desconto', valor: v, alvo, quemBanca: 'indefinido' });
-      continue;
-    }
-    for (const s of patroc) {
-      const v = pv(s?.amount);
-      if (v <= 0) continue;
-      const quem = String(s?.name ?? '').toUpperCase();
-      const codigo = s?.discountCode ? String(s.discountCode) : undefined;
-      descontosOD.push({
-        origem: codigo ? 'cupom' : alvo === 'DELIVERY_FEE' ? 'frete' : 'promocao',
-        rotulo: `${quem || 'PATROCINADOR'}${codigo ? ` · ${codigo}` : ''}`,
-        valor: v,
-        alvo,
-        quemBanca: quem === 'MERCHANT' ? 'loja' : quem ? 'marketplace' : 'indefinido',
-        campanha: codigo,
-      });
-    }
-  }
-
-  // otherFees[]: a taxa de ENTREGA tem dono declarado em `receivedBy` — e a doc é explícita
-  // que é o destino ECONÔMICO final, não quem coletou o dinheiro. As demais (serviço,
-  // gorjeta, pedido mínimo) não são receita de produto.
-  const fees = raw?.otherFees ?? [];
-  const feeEntrega = fees.find((f: any) => String(f?.type ?? '').toUpperCase() === 'DELIVERY_FEE');
-  const recebedor = String(feeEntrega?.receivedBy ?? raw?.delivery?.deliveredBy ?? '').toUpperCase();
-  const taxasOD: TaxaExtraCanal[] = fees
-    .filter((f: any) => String(f?.type ?? '').toUpperCase() !== 'DELIVERY_FEE')
-    .map((f: any) => ({
-      tipo: String(f?.type ?? 'outro'),
-      rotulo: String(f?.name ?? f?.type ?? 'Taxa'),
-      valor: pv(f?.price),
-    }))
-    .filter((f: TaxaExtraCanal) => f.valor > 0);
-
-  const metodos = raw?.payments?.methods ?? (Array.isArray(raw?.payments) ? raw.payments : []);
-  const pagamentosOD: PagamentoCanal[] = metodos.map((m: any) => {
-    const t = String(m?.type ?? '').toUpperCase();
-    return {
-      codigo: m?.method ? String(m.method) : undefined,
-      rotulo: formaPtBr(m?.method),
-      valor: Number(m?.value) || 0, // número puro neste ponto do padrão
-      prepago: t === 'PREPAID' || t === 'ONLINE' || m?.prepaid === true,
-      // changeFor = a nota com que o cliente paga (o troco sai daí), não o troco.
-      troco: m?.changeFor != null && Number(m.changeFor) > 0 ? Number(m.changeFor) : null,
-      bandeira: m?.brand ?? m?.methodInfo ?? undefined,
-    };
-  });
-
-  const pagoClienteOD = pv(raw?.total?.orderAmount) || Number(raw?.totalAmount) || 0;
-  const itemsPrice = raw?.total?.itemsPrice != null ? pv(raw.total.itemsPrice) : undefined;
-
-  return {
-    externalId: raw?.id ? String(raw.id) : undefined,
-    displayId: raw?.displayId ? String(raw.displayId) : raw?.orderExternalCode,
-    clienteNome: raw?.customer?.name,
-    clienteTelefone: raw?.customer?.phone?.number ?? raw?.customer?.phoneNumber ?? raw?.customer?.phone,
-    documentoCliente: documentoDoCliente(raw),
-    tipo,
-    endereco,
-    enderecoFiscal: enderecoFiscalCanal(addr),
-    itens,
-    total: pagoClienteOD,
-    ...(() => {
-      // QUITADO só com o saldo zero (INT-R1-04, como o CAR-D-04 da Anota Aí): antes valia o tipo da PRIMEIRA parcela — Pix
-      // pré-pago de R$ 30 e R$ 20,50 em dinheiro na entrega entravam como pagos ou não conforme a ordem da lista, e o pago
-      // tirava o dinheiro da conferência da porta. O saldo é o total menos as parcelas pré-pagas; o `payments.pending` do
-      // contrato, quando vem, também tem de ser zero. A forma do pedido é a que se cobra na porta (a primeira a receber).
-      const temPendenteNoContrato = Number(raw?.payments?.pending?.value ?? raw?.payments?.pending) > 0;
-      const comValor = pagamentosOD.some((p) => p.valor > 0);
-      const pago = comValor
-        ? centavosDevidosNaPorta(pagoClienteOD, pagamentosOD) === 0 &&
-          !pagamentosOD.some((p) => !p.prepago && p.valor > 0) &&
-          !temPendenteNoContrato
-        : !temPendenteNoContrato &&
-          (() => {
-            // Parcela sem valor (fora do padrão): só o tipo da forma diz alguma coisa.
-            const m: any = metodos[0] ?? {};
-            const t = String(m?.type ?? m?.prepaid ?? '').toUpperCase();
-            return m?.prepaid === true || t === 'PREPAID' || t === 'ONLINE' || t === 'TRUE';
-          })();
-      const naPorta = pagamentosOD.findIndex((p) => !p.prepago && p.valor > 0);
-      const m: any = (naPorta >= 0 && !pago ? metodos[naPorta] : metodos[0]) ?? {};
-      return { formaPagamento: formaPtBr(m?.method ?? (pago ? 'online' : 'money')), pago };
-    })(),
-    valorBruto: itemsPrice,
-    descontos: descontosOD.length ? descontosOD : undefined,
-    pagamentos: pagamentosOD.length ? pagamentosOD : undefined,
-    taxaEntregaDono: recebedor === 'MERCHANT' ? 'loja' : recebedor ? 'marketplace' : undefined,
-    valorPagoCliente: pagoClienteOD,
-    taxasExtras: taxasOD.length ? taxasOD : undefined,
-  };
-}
-
 // Cardápio Web (API Aberta nativa): mapeia o objeto Order (docs.cardapioweb.com)
-// → modelo interno. De-para de item por CÓDIGO/SKU: usamos o código PDV que o
-// item carrega no CW (a confirmar o campo exato com um pedido real do Sandbox);
-// item_id é o id interno do CW e NÃO casa com o produto do Regem.
+// → modelo interno. De-para de item por CÓDIGO/SKU: o código PDV que o item
+// carrega no CW (`items[].external_code`, pode vir null — "Consultar detalhes do
+// pedido", conferido em 03/12/2026); sem ele, "cw" + `item_id`, a regra do importador.
 export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
   const itens = (raw?.items ?? []).map((it: any) => {
+    // De-para: código PDV (external_code) se a loja preencheu; senão o item_id do Cardápio Web prefixado com "cw" — a MESMA
+    // função do importador de catálogo (`codigoDoItemCW`), então o item casa com o produto do Regem sem cadastro manual.
+    const codigoItem = codigoDoItemCW(it?.external_code, it?.item_id);
     const compl: ComplementoCanal[] = (it.options ?? [])
       .map((o: any) => {
         const c = complementoDe(o, ['external_code'], ['quantity']);
-        // Mesma regra do item: sem código PDV, cai no id do CW prefixado — é o que o
-        // importador de catálogo grava, então casa sem cadastro manual.
-        if (c && !c.codigo && o?.item_id != null) c.codigo = 'cw' + o.item_id;
+        if (!c) return null;
+        // INT-R1-51: sem código PDV, a chave estável da opção — item + `option_group_id` + `option_id` (contrato: "Consultar
+        // detalhes do pedido") —, a mesma que o importador grava (`codigoDaOpcaoCW`). Antes procurava `o.item_id`, que a
+        // opção não tem: duas opções "Molho" de grupos diferentes chegavam iguais, sem código, e não ligavam a nada.
+        c.codigo = codigoExplicitoCW(o?.external_code) ?? codigoDaOpcaoCW(codigoItem, o?.option_group_id, o?.option_id) ?? undefined;
+        // INT-R1-51, rodada 2: a identidade da opção lá (grupo + opção), que não muda quando a loja preenche, troca ou tira o
+        // `external_code` — a venda casa por ela (`origem_externa`, mig 552) mesmo com o código do Regem diferente.
+        const origem = origemDaOpcaoCW(o?.option_group_id, o?.option_id);
+        if (origem) c.origem = origem;
         return c;
       })
       .filter(Boolean) as ComplementoCanal[];
     return {
-      // De-para: código PDV (external_code) se a loja preencheu; senão o item_id
-      // do Cardápio Web prefixado com "cw" — o importador de catálogo usa a mesma
-      // regra, então o item casa com o produto do Regem sem cadastro manual.
-      codigo: it.external_code ?? (it.item_id != null ? 'cw' + it.item_id : undefined),
+      codigo: codigoItem ?? undefined,
       descricao: it.name ?? 'Item',
       quantidade: Number(it.quantity) || 1,
       // `total_price` é a LINHA com os adicionais (exemplo oficial da API: Hamburguer unit_price 12,90, total_price 28,90 — e a
@@ -773,7 +604,7 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
  * ("o pedido deve ficar pronto apenas na data agendada, que é enviada no campo `schedule`") e
  * `schedule.scheduled_date_time_start` / `scheduled_date_time_end` em ISO 8601 COM o deslocamento ("2023-06-27T07:40:00-03:00").
  * Antes a consulta e o aviso gravavam `agendamento` nulo (a janela ficava só no bruto) e o pedido ia para a cozinha na hora —
- * a mesma regra do iFood, da Anota Aí e do Open Delivery: o Regem guarda o INÍCIO da janela. O texto sem deslocamento (fora
+ * a mesma regra do iFood e da Anota Aí: o Regem guarda o INÍCIO da janela. O texto sem deslocamento (fora
  * do contrato) é lido como o relógio de parede no fuso da operação, nunca no do servidor (a nuvem roda em UTC).
  */
 export function agendamentoCardapioWeb(raw: any, fuso = 'America/Sao_Paulo'): Date | null {
@@ -795,11 +626,15 @@ export function agendamentoCardapioWeb(raw: any, fuso = 'America/Sao_Paulo'): Da
 // O externalId vem como STRING (order_id 64-bit — nunca convertido a number).
 // Tabela oficial de `promo_type` do 99food. Sem ela, toda promoção virava "promoção" genérica
 // e o lojista não conseguia saber quanto gastou com cupom vs. clube vs. frete grátis.
-// (Quem BANCA não sai daqui — sai de `shop_subside_price`, por promoção.)
+// O NOME de cada código vem da coluna "Name" da tabela "Types of Promotions Supported" (Order API › Promotion), nunca da
+// descrição: o 3 é "Free Delivery Event" e virou "Frete grátis por valor" pela descrição ("quando o cliente atinge um valor").
+// Na Mister Burger, o 3 é a entrega grátis do 1º e do 2º pedido do cliente novo, do contrato da 99 (o dono, 03/12/2026), e
+// o nome "por valor" escondia isso (ERR-1233). Quem BANCA não sai daqui — sai de `shop_subside_price`, por promoção: a própria
+// doc avisa que o tipo não decide o que vale, e o exemplo dela tem um 3 pago pela 99.
 const PROMO_99: Record<number, { nome: string; origem: DescontoCanal['origem'] }> = {
   1: { nome: 'Desconto por pedido mínimo', origem: 'promocao' },
   2: { nome: 'Item em promoção', origem: 'promocao' },
-  3: { nome: 'Frete grátis por valor', origem: 'frete' },
+  3: { nome: 'Campanha de entrega grátis', origem: 'frete' },
   4: { nome: 'Leve X pague Y', origem: 'promocao' },
   10: { nome: 'Cupom no pedido', origem: 'cupom' },
   11: { nome: 'Cupom em item', origem: 'cupom' },
@@ -831,9 +666,12 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
   const addr = raw?.receive_address ?? {};
   const endereco =
     [addr.poi_address, addr.house_number, addr.city].filter(Boolean).join(', ') || undefined;
-  const tel = addr.phone
-    ? `${addr.calling_code ? '+' + addr.calling_code + ' ' : ''}${addr.phone}`
-    : undefined;
+  // O telefone do cliente (o dono, 02/12/2026): a 99 manda o `calling_code` JÁ com o "+" ("+55") e o pedido saía
+  // "++55 21…" desde agosto. E desde 01/12 o `phone` vem igual ao número virtual da 99 (`common/telefone-da-99.ts`): sem o
+  // celular, fica o número virtual (sem o 0 da frente) para a tela e a via — o localizador vai junto no `raw`, como a
+  // central do iFood. Quem precisa do CELULAR (cadastro, WhatsApp, código sem internet) usa `contatoDa99(raw).celular`.
+  const contato = contatoDa99(raw);
+  const tel = contato.celular ?? contato.virtual ?? undefined;
   const totalCents =
     Number(
       raw?.price?.customer_need_paying_money ??
@@ -841,10 +679,17 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
         raw?.price?.real_price ??
         raw?.price?.order_price,
     ) || 0;
-  // pay_type: 1 online · 2 dinheiro · 3 pos(cartão) · 4 wallet(online).
+  // pay_type: 1 online · 2 dinheiro · 3 pos(cartão) · 4 wallet(online) — LEGADO, diz a doc "Get Order Details" da 99 ("use
+  // pay_channel"). O dono, 02/12/2026: a maquininha da entrega (262 crédito, 263 débito, 264 vale-refeição) chega com
+  // pay_type 2 — o do dinheiro — e o pedido saía "Dinheiro" (133 pedidos desde agosto, nenhum de dinheiro de verdade). O
+  // `pay_channel` decide quando é um dos que se pagam NA ENTREGA; o resto (Pix, cartão online, vale online, carteira) é
+  // pago no app, como antes; sem o canal, o `pay_type`.
   const PAY: Record<number, string> = { 1: 'online', 2: 'money', 3: 'cartao', 4: 'online' };
+  const NA_ENTREGA_99: Record<number, string> = { 153: 'money', 154: 'pos', 262: 'credit', 263: 'debit', 264: 'meal_voucher' };
   const payType = Number(raw?.pay_type);
-  const pagoOnline = payType === 1 || payType === 4;
+  const formaNaEntrega = NA_ENTREGA_99[Number(raw?.pay_channel)];
+  const forma99 = formaNaEntrega ?? PAY[payType] ?? 'online';
+  const pagoOnline = formaNaEntrega ? false : payType === 1 || payType === 4;
   const p = raw?.price ?? {};
   const cent = (v: any) => (Number(v) || 0) / 100;
 
@@ -859,9 +704,14 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     const daLoja = Number(pr?.shop_subside_price) || 0;
     const doApp = total - daLoja;
     const t = Number(pr?.promo_type);
-    const nome = PROMO_99[t]?.nome ?? (pr?.promo_type != null ? `promo_type ${pr.promo_type}` : 'promoção');
+    // Código fora da tabela oficial (o 1000 chegou 7 vezes, pago pela 99, sobre os itens): diz que a 99 não o lista, com o
+    // número, em vez do "promo_type 1000" cru. Sem alvo, conta como desconto de produto — o que os 7 pedidos mostram.
+    const nome = PROMO_99[t]?.nome ?? (pr?.promo_type != null ? `Promoção não listada pela 99 (tipo ${pr.promo_type})` : 'promoção');
     const origem = PROMO_99[t]?.origem ?? 'promocao';
-    const alvo = origem === 'frete' ? 'DELIVERY_FEE' : undefined;
+    // O "Cupom de entrega" (12, "Coupon on the delivery fee" — Order API › Promotion) também é desconto da TAXA: a 99 o soma
+    // no `delivery_discount` e o `delivery_price` já vem sem ele (conferido em 139 de 139 pedidos da nuvem em 03/12/2026).
+    // Sem o alvo, entrava como desconto de produto — o da loja tiraria o mesmo dinheiro duas vezes (faturamento.ts).
+    const alvo = origem === 'frete' || t === 12 ? 'DELIVERY_FEE' : undefined;
     if (daLoja > 0)
       descontos.push({ origem, rotulo: `Loja · ${nome}`, valor: cent(daLoja), alvo, quemBanca: 'loja', campanha: nome });
     if (doApp > 0)
@@ -885,13 +735,24 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     { tipo: 'meal_top_up_price', rotulo: 'Complemento de pedido mínimo', valor: cent(of?.meal_top_up_price ?? p?.meal_top_up_price) },
   ].filter((f) => f.valor > 0);
 
+  // O TROCO (Order API › Get Order Details, conferida em 03/12/2026): `change_for` é a nota que o cliente informa no app para
+  // o entregador levar o troco — "Both platform delivery and merchant self-delivery require cash payment scenarios" —, e o
+  // Regem guarda em `troco` a nota (como o `changeFor` do iFood), não a diferença. O Regem dizia "o 99food não informa troco"
+  // (ERR-1227). A página põe todo PREÇO em inteiro na menor unidade (centavos); a unidade do `change_for` não vem escrita e a
+  // loja nunca teve pedido em dinheiro na 99 (0 de 1.038 até 03/12) — então só vale a nota que cobre o valor a pagar: uma
+  // nota menor que a conta não existe, e nada de troco errado na via. Só no pagamento na entrega em dinheiro.
+  const notaDoCliente = Number(raw?.change_for) / 100;
+  const troco99 =
+    forma99 === 'money' && Number.isFinite(notaDoCliente) && notaDoCliente > 0 && notaDoCliente >= totalCents / 100
+      ? notaDoCliente
+      : null;
   const pagamentos: PagamentoCanal[] = [
     {
-      codigo: payType ? `pay_type_${payType}` : undefined,
-      rotulo: formaPtBr(PAY[payType] ?? 'online'),
+      codigo: raw?.pay_channel != null ? `pay_channel_${raw.pay_channel}` : payType ? `pay_type_${payType}` : undefined,
+      rotulo: formaPtBr(forma99),
       valor: totalCents / 100,
       prepago: pagoOnline,
-      troco: null, // o 99food não informa troco; o entregador recolhe shop_paid_money
+      troco: troco99,
     },
   ];
 
@@ -913,7 +774,7 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     enderecoFiscal: enderecoFiscalCanal(addr),
     itens,
     total: totalCents / 100,
-    formaPagamento: formaPtBr(PAY[payType] ?? 'online'),
+    formaPagamento: formaPtBr(forma99),
     pago: pagoOnline, // online/wallet = pago; dinheiro/pos = na entrega
     // order_price = soma dos itens SEM promoção e SEM entrega: é o bruto do produto.
     valorBruto: p?.order_price != null ? cent(p.order_price) : undefined,
@@ -928,6 +789,18 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
 // Anota Aí (api-parceiros.anota.ai): mapeia o Order Model → modelo interno. O objeto
 // pode vir dentro de `info` (PING - GET ORDER: { success, info: {...} }) ou já ser o
 // pedido. Preços em REAIS (não centavos). De-para de item por `externalId` (código PDV).
+/**
+ * O id do pedido no detalhe do Anota Aí (`info._id`, ou `id`), como texto — o MESMO que o adaptador grava como `externalId`.
+ * O ciclo confere que é o id que a lista trouxe ANTES de gravar (INT-R1-65): o detalhe de outro pedido, ou sem id, não vale.
+ * Sem id (ausente, vazio, objeto) → `null`.
+ */
+export function idDoPedidoAnotaAi(raw: any): string | null {
+  const o = raw?.info ?? raw ?? {};
+  const id = o?._id ?? o?.id;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
 export function adaptarAnotaAi(raw: any): PedidoNormalizado {
   const o = raw?.info ?? raw ?? {};
   const itens = (o.items ?? []).map((it: any) => {
@@ -970,7 +843,7 @@ export function adaptarAnotaAi(raw: any): PedidoNormalizado {
     [a.streetName, a.streetNumber, a.neighborhood, a.city, a.state].filter(Boolean).join(', ') ||
     undefined;
   const pgto = (o.payments ?? [])[0] ?? {};
-  const eid = o._id ?? o.id;
+  const eid = idDoPedidoAnotaAi(raw) ?? undefined;
   // Anota Aí: pagamento online quando o pedido já vem pago (flag online/prepaid) ou
   // quando o método é PIX/cartão online. Dinheiro = na entrega.
   const online = Boolean(
@@ -1107,7 +980,6 @@ export function mapStatusExterno(
 export function adaptar(canal: string, raw: any): PedidoNormalizado {
   if (canal === 'ifood') return adaptarIfood(raw);
   if (canal === 'anotaai') return adaptarAnotaAi(raw);
-  if (canal === 'open_delivery' || canal === 'delivery_direto') return adaptarOpenDelivery(raw);
   if (canal === 'cardapio_web') return adaptarCardapioWeb(raw);
   if (canal === '99food') return adaptarDidiFood(raw);
   return adaptarGenerico(raw);

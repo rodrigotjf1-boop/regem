@@ -1,4 +1,4 @@
-import { buscarNoCardapio, normalizar, reais, resumoDaLoja, taxaDoBairro } from './robo-consultas';
+import { buscarNoCardapio, normalizar, reais, regraDaPausa, resumoDaLoja, taxaDoBairro } from './robo-consultas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,8 +62,15 @@ describe('consultas do robô — cardápio', () => {
       nome: 'Mister Burguer',
       abertaAgora: true,
       horario: 'Aberta até 23:00',
-      atende: { entrega: { abertaAgora: true, tempoMin: 40 }, retirada: { abertaAgora: true, tempoMin: 15 }, noLocal: null },
+      // De quando conta o tempo (A4 da 3ª rodada, 02/12): a mesma conta do prazo do pedido.
+      atende: {
+        entrega: { abertaAgora: true, tempoMin: 40, contaDe: 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente' },
+        retirada: { abertaAgora: true, tempoMin: 15, contaDe: 'da entrada do pedido (quando é registrado) até ficar pronto para retirar' },
+        noLocal: null,
+      },
       pedidoMinimo: 'R$ 20,00',
+      // A1/B10 da 6ª rodada (03/12): o mínimo é só da entrega.
+      pedidoMinimoVale: 'só na entrega — a retirada não tem pedido mínimo',
       pagamentos: ['Pix', 'Dinheiro'],
       linkCardapio: 'https://app.dmsregem.com/c/abc',
       taxaPor: 'bairro',
@@ -71,6 +78,21 @@ describe('consultas do robô — cardápio', () => {
     expect(r.bairros).toContainEqual({ nome: 'Copacabana', taxa: 'R$ 8,50' });
     expect(r.robo.baseDeConhecimento).toBe('Troca em 30 min');
     expect(r.robo.respostasProntas).toHaveLength(1);
+  });
+
+  // O teste do dono (02/12/2026, a loja pausada por falta de energia): "amanhã às 23:00", dentro do horário, foi recusado
+  // "porque a loja está pausada". Com o agendado ligado, a pausa barra só o pedido para agora ou para hoje.
+  it('a pausa: para agora e hoje, não; o agendado de OUTRO DIA segue (com o agendado ligado)', () => {
+    const pausa = { rotulo: 'Sem energia', volta: { texto: 'às 22:30' }, ate: '2026-12-03T01:30:00Z' };
+    const comAgendado = resumoDaLoja({ ...MENU, pausa, loja: { ...MENU.loja, agendado: { ativo: true, janelaMin: 15 } } }, 'https://x');
+    expect(comAgendado.pausa?.comoResponder).toContain('Pedido para agora ou para HOJE: não monte até reabrirmos');
+    expect(comAgendado.pausa?.comoResponder).toContain('Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode');
+    expect(comAgendado.pausa?.comoResponder).toContain('mexer_no_pedido acao = agendar');
+    expect(comAgendado.pausa?.comoResponder).not.toContain('Não monte pedido até lá.');
+    const semAgendado = resumoDaLoja({ ...MENU, pausa }, 'https://x');
+    expect(semAgendado.pausa?.comoResponder).toContain('Não monte pedido até lá.');
+    expect(semAgendado.pausa?.comoResponder).not.toContain('AGENDADO');
+    expect(regraDaPausa(false)).toBe('Não monte pedido até lá.');
   });
 
   it('D5: localizacaoNoMapa só com coordenadas que servem', () => {
@@ -148,6 +170,33 @@ describe('consultas do robô — o que faltava no teste de 29/10', () => {
       { dia: 'domingo', abre: '19:00', fecha: '03:00', fechaNoDiaSeguinte: true },
       { dia: 'sexta', abre: '19:00', fecha: '05:45', fechaNoDiaSeguinte: true },
     ]);
+  });
+
+  it('a retirada com horário próprio vai no resumo também com ela FECHADA (ERR-1245, o teste do dono de 03/12)', () => {
+    // A Mister Burger: entrega 19:00–00:30 e retirada 19:00–03:00. Às 04:39 (fechada) o atendente via só o da entrega e disse
+    // "pelo nosso cadastro, a retirada também vai até as 00:30, igual à entrega".
+    const dia = (d: number, fecha: string) => ({ dia: d, ativo: true, abre: '19:00', fecha });
+    const menu = (horariosRetirada: unknown, retirada = true) => ({
+      ...COM_DADOS,
+      tipos: { delivery: true, retirada },
+      abertaAgora: false,
+      abertoPorTipo: { entrega: false, retirada: false },
+      horarios: [dia(4, '00:30')],
+      horariosRetirada,
+    });
+    const agora = new Date('2026-12-03T07:39:00Z'); // quinta 03/12, 04:39 em São Paulo
+    const proprio: any = resumoDaLoja(menu([dia(4, '03:00')]), 'x', agora);
+    expect(proprio.horariosDaSemana).toEqual([{ dia: 'quinta', abre: '19:00', fecha: '00:30', fechaNoDiaSeguinte: true }]);
+    expect(proprio.horariosDaRetirada).toEqual([{ dia: 'quinta', abre: '19:00', fecha: '03:00', fechaNoDiaSeguinte: true }]);
+    expect(proprio.horariosValem).toBe('horariosDaSemana é o horário da ENTREGA; a retirada (e o consumo no local) tem horário próprio: horariosDaRetirada');
+    // Horário único (o cardápio manda null): o mesmo para os dois — e a frase diz isso, para o atendente não procurar outro.
+    const unico: any = resumoDaLoja(menu(null), 'x', agora);
+    expect(unico.horariosDaRetirada).toBeNull();
+    expect(unico.horariosValem).toBe('horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)');
+    // A loja sem retirada: nada de horário dela.
+    const semRetirada: any = resumoDaLoja(menu([dia(4, '03:00')], false), 'x', agora);
+    expect(semRetirada.horariosDaRetirada).toBeNull();
+    expect(semRetirada.horariosValem).toBe('horariosDaSemana é o horário da entrega');
   });
 
   it('entrega por distância: as faixas em ordem e como funciona, no resumo e na taxa', () => {
