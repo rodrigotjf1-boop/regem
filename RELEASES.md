@@ -17,7 +17,8 @@
   batida que conta só as impressões com erro e as que esperam) e o módulo novo `edge/sync-consultas.mjs` (o `package.mjs`
   copia a pasta `edge` inteira e o `.iss` leva `regem-edge-dist\*`, então ele entra sem mudar o empacotador). Nenhuma env
   nova. **No `.zip`**: a API (estoque por loja numa passada, painel e Retirada / Encomendas com o filtro antes do limite,
-  mesa e cardápio em lote, KDS com os itens agrupados) e as telas (tempo real com uma conexão por aba, releitura do KDS
+  mesa e cardápio em lote, KDS com os itens agrupados, o módulo de várias lojas numa consulta — `ModuloService.ativoNasLojas`)
+  e as telas (tempo real com uma conexão por aba, releitura do KDS
   agrupada, leitura que para com a aba oculta, Delivery › Configurações com a leitura por seção). **Migrations:** a 555
   (dois índices parciais) a loja aplica sozinha ao atualizar; a 556 (tira três índices repetidos) também. As 139, 218 e 274
   deixaram de criar a cópia, sem efeito numa loja que já as rodou (a 556 apaga). Não pede APK.
