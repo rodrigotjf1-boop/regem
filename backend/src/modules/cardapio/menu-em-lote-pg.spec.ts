@@ -184,7 +184,8 @@ descrever('a montagem do cardápio agrupa etapas, opções e variações uma vez
     expect(menu.produtos[0].grupos[1].opcoes.map((o: any) => o.nome)).toEqual(['Opção 5', 'Opção 4', 'Opção 3', 'Opção 2', 'Opção 1']);
     // Agrupar lê cada etapa, opção e variação uma vez (80 + 400 + 80 = 560); o antigo filtrava as listas inteiras por produto
     // (40 × 80 etapas, duas vezes; 40 × 80 variações; 80 etapas × 400 opções; …) — dezenas de milhares.
-    if (process.env.DES_MOSTRAR_CONTAGEM) console.log(`DES-R1-09: ${n} leituras de produtoId/grupoId na montagem`);
+    // Com DES_MOSTRAR_CONTAGEM=1 o número sai na saída (o `console.log` do jest só aparece em teste que falha).
+    if (process.env.DES_MOSTRAR_CONTAGEM) process.stdout.write(`DES-R1-09: ${n} leituras de produtoId/grupoId na montagem\n`);
     expect(n).toBeLessThanOrEqual(2 * (80 + 400 + 80));
   });
 
