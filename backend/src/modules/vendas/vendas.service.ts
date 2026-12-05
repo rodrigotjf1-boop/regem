@@ -92,7 +92,7 @@ import { OrdemProducaoService } from '../ordem-producao/ordem-producao.service';
 import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { VendaExternaPdvDto } from './dto/venda-externa-pdv.dto';
 import { VendaExternaFalhaDto } from './dto/venda-externa-falha.dto';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { paraCentavos } from '../../util/dinheiro';
 import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
 import { EVENTO_CANCELADOS_NA_BAIXA } from '../delivery/pendencias-turno';
@@ -750,6 +750,7 @@ export class VendasService {
   ) {
     let tentadas = 0;
     let novas = 0;
+    let dia: string | null = null; // o dia da venda na loja da comanda, lido na primeira saída (EST-R1-60)
     for (const [itemId, bruto] of consumo) {
       if (bruto <= 0) continue;
       tentadas++;
@@ -773,7 +774,9 @@ export class VendasService {
           motivo: 'venda',
           refTipo: 'venda',
           refId: comandaId,
-          data: hojeISO(),
+          // O dia NA LOJA da comanda (EST-R1-60): às 23h30 de 31/12 em Manaus (São Paulo já em 01/01) a baixa entrava em
+          // 01/01/2027 — no mês e no ano seguintes —, e o caixa da mesma venda em 31/12. Os 4 caminhos de venda passam aqui.
+          data: (dia ??= await this.diaDaVenda(tx, tenantId, comandaId)),
         })
         // Idempotência real: índice único parcial idx_movimento_ref
         // (tenant, ref_tipo, ref_id, item_id). Uma 2ª baixa do mesmo pedido
@@ -799,11 +802,25 @@ export class VendasService {
         await consumirLotes(tx, tenantId, itemId, qtd, mov.id);
       }
     }
-    if (tentadas > 0 && novas === tentadas) await this.gravarConsumoDasLinhas(tx, tenantId, linhas);
+    // Também com ZERO saídas (EST-R1-51): a venda que não baixou nada (produto sem ficha) grava `{}` em cada linha — é a marca de
+    // "a baixa desta comanda já aconteceu" que a entrega confere (`baixaDaComandaFeita`); a perda segue a regra de antes (sem
+    // saída registrada, `consumoRegistradoDaPerda` devolve nulo antes de ler o registro).
+    if (novas === tentadas) await this.gravarConsumoDasLinhas(tx, tenantId, linhas);
     // Avisa o cardápio para recomputar esgotados (auto-pausa por estoque). O
     // listener recomputa do ledger; se rodar antes do commit, o próximo movimento
     // ou o render do menu (que também computa) corrige — sem estado inconsistente.
     if (consumo.size) this.events.emit('estoque.baixado', { tenantId });
+  }
+
+  /**
+   * O DIA DE AGORA NA LOJA DA VENDA (YYYY-MM-DD) — EST-R1-60, auditoria do Estoque R1b: a data dos movimentos que a venda grava
+   * (a baixa, a devolução do estorno, a perda do cancelamento) é a do fuso da loja da comanda (`diaDaLojaDoEstoque`, a régua do
+   * estoque e do caixa), nunca o `hojeISO()` de São Paulo. Comanda sem loja: a única loja da empresa, senão o fuso da operação.
+   * `tx` = a transação de quem grava.
+   */
+  private async diaDaVenda(tx: any, tenantId: string, comandaId: string): Promise<string> {
+    const r: any = await tx.execute(sql`select unidade_id from comanda where id = ${comandaId} and tenant_id = ${tenantId}`);
+    return diaDaLojaDoEstoque(tx, tenantId, (r.rows ?? r)[0]?.unidade_id ?? null);
   }
 
   /**
@@ -2712,6 +2729,7 @@ export class VendasService {
       // Só devolve ao estoque se o insumo foi REUTILIZADO. Em caso de PERDA a saída
       // original permanece (o insumo realmente se perdeu) — nada a estornar.
       if (reaproveitado) {
+        const diaDoEstorno = saidas.length ? await this.diaDaVenda(tx, tenantId, comandaId) : null; // o dia na loja (EST-R1-60)
         for (const m of saidas) {
           const [volta] = await tx
             .insert(movimentoEstoque)
@@ -2724,7 +2742,7 @@ export class VendasService {
               motivo: 'estorno',
               refTipo: 'estorno',
               refId: comandaId,
-              data: hojeISO(),
+              data: diaDoEstorno!,
             })
             .returning({ id: movimentoEstoque.id });
           // Volta para o lote de ORIGEM (mig 248). Devolver só ao estoque geral
@@ -2793,19 +2811,26 @@ export class VendasService {
   // update` na comanda, como `cancelar` e `estornarVendaExterna`) e relê a situação na transação que grava as saídas:
   // cancelada → 'venda_desfeita', nada sai (o reaproveitamento ou a perda que o cancelamento registrou valem). Quem chegou
   // primeiro decide: o cancelamento que espera a baixa vê a saída e a devolve.
+  // A BAIXA DA COMANDA JÁ FEITA não se refaz (EST-R1-51, auditoria do Estoque R1b): a venda paga no totem baixa NA HORA (o pão e a
+  // embalagem do balcão, `venderTotem`), e a entrega do mesmo pedido (`entregarBalcao`, o pronto que conclui, o "Receber") chamava
+  // esta conta de novo — o índice da saída recusava o pão repetido, mas a embalagem do DELIVERY (outro insumo) entrava como saída
+  // nova, e a ficha trocada no meio fazia sair o pão novo junto do antigo. Agora, com a comanda travada, a baixa que já aconteceu
+  // decide (`baixaDaComandaFeita`: a saída de venda gravada, ou o consumo registrado em todas as linhas — também quando deu zero)
+  // e nada é recalculado: 'ja_baixada'. O pedido cobrado na entrega, que ainda não baixou nada, faz aqui a primeira baixa.
   async baixarEstoqueExterno(
     tenantId: string,
     comandaId: string,
     comEmbalagem = true,
     txDeQuemChama?: any,
-  ): Promise<'baixou' | 'venda_desfeita'> {
-    const baixar = async (tx: any): Promise<'baixou' | 'venda_desfeita'> => {
+  ): Promise<'baixou' | 'ja_baixada' | 'venda_desfeita'> {
+    const baixar = async (tx: any): Promise<'baixou' | 'ja_baixada' | 'venda_desfeita'> => {
       const [c] = await tx
         .select({ status: comanda.status })
         .from(comanda)
         .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)))
         .for('update');
       if (c?.status === 'cancelada') return 'venda_desfeita';
+      if (await this.baixaDaComandaFeita(tx, tenantId, comandaId)) return 'ja_baixada';
       const itens = await tx
         .select()
         .from(comandaItem)
@@ -2828,6 +2853,29 @@ export class VendasService {
     };
     if (txDeQuemChama) return baixar(txDeQuemChama);
     return this.db.transaction(baixar);
+  }
+
+  /**
+   * A baixa da comanda INTEIRA já aconteceu? (EST-R1-51) Decide pelo que está GRAVADO, nunca pela ficha de agora (V143): alguma
+   * saída de venda da comanda (`ref_tipo = 'venda'`) — a baixa é sempre da comanda inteira, numa transação (`lancarSaidas`) —, ou,
+   * sem saída nenhuma, o consumo registrado em TODAS as linhas (`comanda_item.consumo_registrado`, mig 536): é a marca da baixa que
+   * deu zero (`{}`), gravada pela própria `lancarSaidas`. Banco sem a coluna (servidor da loja sem a mig 536): só a saída decide.
+   * Roda na transação de quem chama, com a comanda já travada.
+   */
+  private async baixaDaComandaFeita(tx: any, tenantId: string, comandaId: string): Promise<boolean> {
+    const saida: any = await tx.execute(sql`
+      select exists (
+        select 1 from movimento_estoque
+         where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId} and tipo = 'saida'
+      ) as saiu`);
+    if ((saida.rows ?? saida)[0]?.saiu === true) return true;
+    if (!(await temConsumoPorLinha(tx))) return false;
+    const linhas: any = await tx.execute(sql`
+      select count(*)::int as linhas, count(*) filter (where consumo_registrado is null)::int as sem_registro
+        from comanda_item
+       where tenant_id = ${tenantId} and comanda_id = ${comandaId}`);
+    const l = (linhas.rows ?? linhas)[0];
+    return Number(l?.linhas) > 0 && Number(l?.sem_registro) === 0;
   }
 
   /**
