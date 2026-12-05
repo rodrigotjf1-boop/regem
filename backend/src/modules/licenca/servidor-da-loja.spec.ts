@@ -461,5 +461,68 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
         else process.env.EDGE_MODE = anterior;
       }
     });
+
+    // Lateral da frente C: a resposta HTTP de ERRO da nuvem (401 do token revogado ou girado pelo "mover", 5xx da nuvem
+    // fora) não passava por conferência nenhuma — só a queda da rede conferia a tolerância. Com o token revogado, a marca
+    // `lic_ativa = 1` de antes ficava valendo PARA SEMPRE. Agora é "sem renovação", como a queda da rede.
+    it('resposta de erro da nuvem (401, 500, 503) conta como sem renovação: vale a tolerância e corta no fim dela', async () => {
+      const DIA = 86_400_000;
+      for (const status of [401, 500, 503]) {
+        const estado = new Map<string, string>([
+          ['lic_ativa', '1'],
+          ['lic_grace_ate', String(Date.now() + 5 * DIA)],
+        ]);
+        const fetchT = async () => ({ ok: false, status, json: async () => ({ message: 'Token de sync inválido' }) });
+        const licenca = licencaDoDaemon({ fetchT, estado, token: 'token-revogado', fp: 'fp-x', nomeDoPc: 'PC-X' });
+
+        await licenca();
+        expect(estado.get('lic_ativa')).toBe('1'); // dentro da tolerância: a loja segue vendendo
+        expect(Number(estado.get('lic_grace_ate'))).toBeLessThan(Date.now() + 6 * DIA); // e o erro não estica a tolerância
+
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([status, estado.get('lic_ativa')]).toEqual([status, '0']); // antes: '1' para sempre
+      }
+    });
+
+    it('servidor que nunca renovou (sem a marca da tolerância): a resposta de erro e a queda da rede começam a contar — nunca ativo para sempre', async () => {
+      const DIA = 86_400_000;
+      for (const falha of ['401', 'sem-rede']) {
+        const estado = new Map<string, string>();
+        const fetchT = async () => {
+          if (falha === 'sem-rede') throw new Error('rede indisponível');
+          return { ok: false, status: 401, json: async () => ({}) };
+        };
+        const licenca = licencaDoDaemon({ fetchT, estado, token: 'token-revogado', fp: 'fp-x', nomeDoPc: 'PC-X' });
+
+        const antes = Date.now();
+        await licenca();
+        expect(estado.get('lic_ativa')).toBeUndefined(); // ainda não corta (a mesma liberação de antes do 1º ciclo)
+        const ate = Number(estado.get('lic_grace_ate'));
+        expect(ate).toBeGreaterThanOrEqual(antes + 30 * DIA);
+        await licenca();
+        expect(Number(estado.get('lic_grace_ate'))).toBe(ate); // conta da 1ª falha, não recomeça
+
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([falha, estado.get('lic_ativa')]).toEqual([falha, '0']);
+      }
+    });
+
+    it('a renovação que dá certo depois do erro estica a tolerância e volta a ativar', async () => {
+      const estado = new Map<string, string>([
+        ['lic_ativa', '0'],
+        ['lic_grace_ate', String(Date.now() - 1000)],
+      ]);
+      let resposta: any = { ok: false, status: 503, json: async () => ({}) };
+      const licenca = licencaDoDaemon({ fetchT: async () => resposta, estado, token: 't', fp: 'fp-x', nomeDoPc: 'PC-X' });
+      await licenca();
+      expect(estado.get('lic_ativa')).toBe('0');
+      resposta = { ok: true, status: 200, json: async () => ({ ativo: true, lease: 'a.e30.b' }) };
+      const antes = Date.now();
+      await licenca();
+      expect(estado.get('lic_ativa')).toBe('1');
+      expect(Number(estado.get('lic_grace_ate'))).toBeGreaterThanOrEqual(antes + 30 * 86_400_000);
+    });
   });
 });
