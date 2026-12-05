@@ -741,5 +741,34 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       const pior = await comEdge.vencimentoDoServidor(p.t);
       expect([pior.versao, dias(pior.validaAte)]).toEqual(['1.30.17', 90]);
     });
+
+    it('a frota: cada linha com o status e a loja DA MÁQUINA dela (antes, o último servidor da empresa em todas)', async () => {
+      const p = await duasLojas();
+      await status(p.t, p.u1, p.eA.id, 'fp-maquina-a', '1.30.10', 120);
+      await status(p.t, p.u2, p.eB.id, 'fp-maquina-b', '1.30.17', 0);
+      const [semMaquina] = await q(`insert into ativacao (tenant_id, token_hash, status) values ($1, $2, 'emitido') returning id`, [
+        p.t,
+        randomUUID(),
+      ]);
+      const porId = Object.fromEntries((await svc.frota()).map((l: any) => [l.id, l]));
+      expect(porId[p.aA]).toMatchObject({ versao: '1.30.10', unidadeId: p.u1, online: false, vinculado: true });
+      expect(porId[p.aB]).toMatchObject({ versao: '1.30.17', unidadeId: p.u2, online: true, vinculado: true });
+      // A ativação ainda sem máquina numa empresa com outras: sem status (nunca o servidor de outra loja).
+      expect(porId[semMaquina.id]).toMatchObject({ versao: null, heartbeatEm: null, online: false, vinculado: false });
+
+      // A empresa com UMA ativação segue vendo o servidor dela, mesmo com o vínculo antigo (o nome do PC) — a reserva.
+      const t1 = (await q(`insert into empresa (nome) values ('Teste uma ativacao') returning id`))[0].id as string;
+      empresas.push(t1);
+      const u = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja unica') returning id`, [t1]))[0].id as string;
+      const e = await servidor(t1, u, 'Servidor antigo', { pushDiasAtras: 0, criadoDiasAtras: 40 });
+      const [unica] = await q(
+        `insert into ativacao (tenant_id, token_hash, status, device_fingerprint) values ($1, $2, 'ativado', 'PC-DA-LOJA') returning id`,
+        [t1, randomUUID()],
+      );
+      await status(t1, u, e.id, 'fp-forte-da-loja', '1.30.16', 0);
+      const deNovo = Object.fromEntries((await svc.frota()).map((l: any) => [l.id, l]));
+      expect(deNovo[unica.id]).toMatchObject({ versao: '1.30.16', unidadeId: u, online: true });
+      expect(await lic.minhaLojaServidor(t1, null)).toMatchObject({ ativacaoId: unica.id, versao: '1.30.16', online: true });
+    });
   });
 });
