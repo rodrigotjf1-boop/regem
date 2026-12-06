@@ -42,6 +42,9 @@ import { BannerIaService } from './banner-ia.service';
 import { RoboVozController } from './robo-voz.controller';
 import { VozDoAtendenteService } from './voz-do-atendente.service';
 import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
+import { IntegracoesModule } from '../integracoes/integracoes.module';
+import { OrzuniModule } from '../orzuni/orzuni.module';
+import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 
 @Module({
   // WhatsappModule: o resumo do pedido feito pelo robô sai por escrito pela via da loja (robo-pedido.service.ts).
@@ -52,7 +55,9 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
   // ModuloModule (F3 de Vagas): o robô só manda o link da página de vagas com o módulo "vagas" ligado na loja.
   // IaModule: a leitura da foto do cliente fala com o modelo pela porta única da IA da empresa (o medidor de uso).
   // GraphModule (mig 450): a foto vai primeiro ao DMS Graph, com a ligação da empresa; a IA da empresa fica de reserva.
-  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule],
+  // IntegracoesModule e OrzuniModule (05/12/2026): o consultar_loja com aplicativo confere a 99 (Food99Service) e o iFood pelo
+  // Orzuni (OrzuniPausaService) na hora — SituacaoNoAplicativoService.
+  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule, IntegracoesModule, OrzuniModule],
   // DiasEspeciaisController (mig 512, H1): os dias especiais do horário da loja.
   // RoboVozController (27/11, fase A do "atendente com o jeito do Mister"): a voz do atendente pelo DMS Graph.
   controllers: [CardapioController, BannerIaController, CardapioPublicoController, EventosCardapioController, RoboConsultasController, RoboPedidoController, DiasEspeciaisController, RoboVozController],
@@ -63,6 +68,8 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
   // Central lê a tabela direto (`adicional-pix-alertas.ts`) — o Atendimento não importa este módulo (ele importa o dele).
   providers: [
     CardapioService,
+    // A loja no iFood ou na 99 conferida na hora, quando o cliente pergunta (05/12/2026).
+    SituacaoNoAplicativoService,
     // O "Criar com IA" dos banners (B2, mig 485): a imagem pelo DMS Graph, guardada na mídia da empresa.
     BannerIaService,
     OrigemPedidoService,
