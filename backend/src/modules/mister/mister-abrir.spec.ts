@@ -148,7 +148,10 @@ describe('o link para abrir no Regem — nasce desligado', () => {
   const antesDasTelas = process.env.MISTER_LER_TELAS;
   const antesDasTarefas = process.env.MISTER_FAZER_TAREFAS;
   const antesDoPin = process.env.MISTER_PIN_FALADO;
+  const antesDoMarketing = process.env.MISTER_MARKETING;
   afterEach(() => {
+    if (antesDoMarketing === undefined) delete process.env.MISTER_MARKETING;
+    else process.env.MISTER_MARKETING = antesDoMarketing;
     if (antesDoPin === undefined) delete process.env.MISTER_PIN_FALADO;
     else process.env.MISTER_PIN_FALADO = antesDoPin;
     if (antesDasTarefas === undefined) delete process.env.MISTER_FAZER_TAREFAS;
@@ -166,6 +169,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.MISTER_LER_TELAS = '1';
     process.env.MISTER_FAZER_TAREFAS = '1';
     process.env.MISTER_PIN_FALADO = '1';
+    process.env.MISTER_MARKETING = '1';
     delete process.env.MISTER_LINKS;
     expect(linksNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('abrir_no_regem');

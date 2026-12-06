@@ -27,6 +27,11 @@
   banco). **Da loja:** até o `.zip`, o app aberto pelo servidor da loja não tem as rotas nem as telas novas. **Migration 554 na
   nuvem antes do merge.**
 
+- **O Mister lê o marketing do Liame — PC11b (05/12; mig 558, SÓ NUVEM, sem `drop` — vai pelo MCP antes do merge).** A consulta
+  `marketing_da_loja` (desligada até `MISTER_MARKETING=1` na API da nuvem), a rota de leitura `GET /marketing/liame`, os dois
+  ajustes em `mister_conversa_config` e o bloco no resumo da semana. Tudo só da nuvem (o Mister e a rota são `@CloudOnly`): o
+  `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/` nem o sync — `mister_conversa_config` já é
+  `SO_NUVEM`).
 - **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
   migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
   devolver" (e o texto "devolva pelo app do banco") saiu: o servidor recusa a gravação do pedido pago que mudaria de valor

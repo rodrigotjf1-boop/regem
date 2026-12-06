@@ -199,11 +199,20 @@ export const nomeDoDia = (dia: string): string => NOME_DO_DIA[new Date(`${dia}T1
 /** 'AAAA-MM-DD' → '12/11'. */
 export const diaMesDoRelatorio = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 
+/** PC11b (D-PC-45): o bloco do marketing do Liame no fim do resumo da SEMANA. A IA escreve com os números da consulta e a data deles. */
+export const LINHA_DO_MARKETING_NO_RESUMO =
+  'No fim, um bloco curto "Marketing (Liame)": chame marketing_da_loja e traga o principal (os posts que saíram, o alcance, a meta do plano e, se vierem, os pedidos e a verba das campanhas), sempre com a data do resumo do Liame; se vier "velho", diga que os números podem estar velhos. Não repita as sugestões uma a uma.';
+
+/** O que entra além do pedido de sempre (o marketing só vale para o resumo da semana: o do dia nunca leva — D-PC-45). */
+export interface ExtrasDaPergunta {
+  marketing?: boolean;
+}
+
 /**
  * A "pergunta" que o agente recebe para escrever o relatório: a mesma porta das perguntas (as consultas, o filtro de
  * saída, o medidor), com o período escrito por extenso e o começo da mensagem fixo, como no protótipo.
  */
-export function perguntaDoRelatorio(tipo: RelatorioDaIa, d: RelatorioDevido): string {
+export function perguntaDoRelatorio(tipo: RelatorioDaIa, d: RelatorioDevido, extras: ExtrasDaPergunta = {}): string {
   if (tipo === 'resumo_dia') {
     const titulo = `*Resumo de ${nomeDoDia(d.referencia)}, ${diaMesDoRelatorio(d.referencia)}*`;
     return [
@@ -219,6 +228,7 @@ export function perguntaDoRelatorio(tipo: RelatorioDaIa, d: RelatorioDevido): st
   return [
     `Escreva o meu resumo da semana de ${diaMesDoRelatorio(d.referencia)} a ${diaMesDoRelatorio(d.ate)} (de ${d.referencia} até ${d.ate}).`,
     'Traga as vendas e o faturamento comparados com os 7 dias anteriores, os dias mais fortes e os mais fracos, os produtos que mais venderam, os cancelamentos e o que saiu do lugar.',
+    ...(extras.marketing ? [LINHA_DO_MARKETING_NO_RESUMO] : []),
     `Comece com "${titulo}". Sem pergunta no fim.`,
     'Não use mostrar_grafico: este resumo vai só por escrito.',
   ].join('\n');

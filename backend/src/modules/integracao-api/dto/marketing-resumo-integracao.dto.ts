@@ -62,8 +62,16 @@ const IsDataIso = criar('isDataIso', dataValida, 'data AAAA-MM-DD que existe');
 const IsInstanteIso = criar('isInstanteIso', (v) => instanteNormalizado(v) !== null, 'instante ISO 8601 com fuso (ex.: 2026-11-30T10:00:00Z)');
 
 const UM_BILHAO = 1_000_000_000;
+/**
+ * PC11b: o que o Liame ainda NÃO mede vai `null` ("não medido") — nunca zero (V117). Vale nos campos marcados `opcional`
+ * (a mudança é aditiva: o número de antes continua valendo). O Mister diz "não medido" no lugar do número.
+ */
+const NAO_MEDIDO = ' Ainda não medido pelo Liame: null (nunca zero).';
 /** Uma contagem (posts, alcance, pedidos…): inteiro de 0 a 1 bilhão. */
-const Contagem = (descricao: string) => applyDecorators(ApiProperty({ type: Number, minimum: 0, description: descricao }), IsInt(), Min(0), Max(UM_BILHAO));
+const Contagem = (descricao: string, opcional = false) =>
+  opcional
+    ? applyDecorators(ApiPropertyOptional({ type: Number, nullable: true, minimum: 0, description: descricao + NAO_MEDIDO }), IsOptional(), IsInt(), Min(0), Max(UM_BILHAO))
+    : applyDecorators(ApiProperty({ type: Number, minimum: 0, description: descricao }), IsInt(), Min(0), Max(UM_BILHAO));
 /** Dinheiro em centavos: inteiro de 0 a R$ 1 bilhão. */
 const Centavos = (descricao: string, opcional = false) =>
   opcional
@@ -167,12 +175,13 @@ export class ComparacaoDoDesempenho {
 
 export class BlocoDesempenho {
   @ListaDe(() => DesempenhoDoFormato, 10, 'Os números de cada formato.') formatos!: DesempenhoDoFormato[];
-  @ApiProperty({ type: Number, description: 'Seguidores ganhos no período (pode ser negativo).' })
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Seguidores ganhos no período (pode ser negativo).' + NAO_MEDIDO })
+  @IsOptional()
   @IsInt()
   @Min(-UM_BILHAO)
   @Max(UM_BILHAO)
-  seguidores_ganhos!: number;
-  @Contagem('Visitas ao perfil.') visitas_perfil!: number;
+  seguidores_ganhos?: number | null;
+  @Contagem('Visitas ao perfil.', true) visitas_perfil?: number | null;
   @ListaDe(() => PostDoResumo, 3, 'Os 3 melhores posts.') melhores!: PostDoResumo[];
   @ListaDe(() => PostDoResumo, 3, 'Os 3 piores posts.') piores!: PostDoResumo[];
   @ObjetoDe(() => ComparacaoDoDesempenho, 'A comparação com antes.', true) comparacao?: ComparacaoDoDesempenho | null;
@@ -213,8 +222,9 @@ export class CampanhaDoResumo {
   @ApiPropertyOptional({ type: String, nullable: true, description: 'O fim (AAAA-MM-DD).' }) @IsOptional() @IsDataIso() fim?: string | null;
   @Centavos('A verba gasta, em centavos.') verba_gasta_centavos!: number;
   @Centavos('A verba planejada, em centavos.') verba_planejada_centavos!: number;
-  @Contagem('Pedidos confirmados.') pedidos!: number;
-  @Centavos('A receita, em centavos.') receita_centavos!: number;
+  // PC11b: a campanha de alcance ou de seguidores não tem pedido atribuído no Liame (D-RG-52 de lá): pedidos e receita null.
+  @Contagem('Pedidos confirmados.', true) pedidos?: number | null;
+  @Centavos('A receita, em centavos.' + NAO_MEDIDO, true) receita_centavos?: number | null;
   @Chave('A situação da campanha.', 'ativa') situacao!: string;
   @Link('A campanha na tela do Liame.') link?: string | null;
 }
@@ -240,7 +250,7 @@ export const SITUACOES_DO_OBJETIVO = ['no_caminho', 'abaixo', 'acima'] as const;
 export class BlocoObjetivo {
   @Chave('A métrica da meta.', 'seguidores') metrica!: string;
   @Numero('A meta.') meta!: number;
-  @Numero('O realizado.') realizado!: number;
+  @Numero('O realizado.' + NAO_MEDIDO, true) realizado?: number | null;
   @ApiProperty({ enum: SITUACOES_DO_OBJETIVO, description: 'No caminho, abaixo ou acima.' }) @IsIn([...SITUACOES_DO_OBJETIVO]) situacao!: string;
 }
 

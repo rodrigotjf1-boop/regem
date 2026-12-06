@@ -3514,3 +3514,16 @@ Fase H2b do protótipo `mockups/regem-dias-especiais.html` (aba "No Mister"; dec
 - **O que ainda não é da C6a:**
   - "pedir ao presidente" (C6b);
   - "falta um dado: cadastro e termino a tarefa" usa as ações que já existem, e as que faltam entram na C4.
+
+### PC11b — o marketing do Liame (05/12/2026; mig 558, só nuvem; nasce DESLIGADA, `MISTER_MARKETING=1`)
+
+Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, `mockups/regem-mister-marketing.html`).
+
+- **Consulta nova `marketing_da_loja`:** o resumo que o Liame manda (PC11a), lido do que o Regem guardou, com a data de cada
+  resumo e "velho" (dia > 36 h, semana > 8 dias). O presidente vê as lojas somadas; o gerente, só a dele, com o ajuste "O gerente
+  vê o marketing da loja dele" e sem os blocos C e D (cortados no servidor). Sem o Liame, sem a permissão ou esperando o
+  primeiro resumo: diz qual. Os links do Liame vão em "abrir", depois do filtro de saída.
+- **A linha no mapa:** `GET /api/v1/marketing/liame` (`le`, com `valores`), a mesma régua da consulta.
+- **O resumo da semana** leva um bloco "Marketing (Liame)" no fim, com o ajuste "Marketing no resumo da semana" (ligado de
+  fábrica). O do dia não leva.
+- **A avaliação:** c141 a c148 (eram 140 casos; agora 148).
