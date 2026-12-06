@@ -231,11 +231,11 @@ export class CardapioPublicoController {
     return this.service.cashbackSaldoPublico(token, ct);
   }
 
-  // Troca pontos de cashback por um produto (gera vale).
+  // Troca pontos de cashback por um produto (gera vale). `chave` (opcional): a intenção do toque — o reenvio devolve o 1º vale.
   @Post(':token/cashback/resgatar')
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   cashbackResgatar(@Param('token') token: string, @Body() dto: any) {
-    return this.service.cashbackResgatarProduto(token, dto?.clienteToken, dto?.produtoId ?? '');
+    return this.service.cashbackResgatarProduto(token, dto?.clienteToken, dto?.produtoId ?? '', dto?.chave);
   }
 
   // Pedidos recentes do cliente (identificado pelo token do cliente).

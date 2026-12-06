@@ -6540,12 +6540,13 @@ export class CardapioService {
     return this.cashback.saldoCliente(cfg.tenantId, telefone);
   }
 
-  // Público: troca pontos de cashback por um produto — só o DONO do token.
-  async cashbackResgatarProduto(token: string, clienteToken: string | undefined, produtoId: string) {
+  // Público: troca pontos de cashback por um produto — só o DONO do token. `chave`: a intenção do toque (PROMO-R1-29, V149) —
+  // o reenvio da mesma devolve o vale da 1ª vez.
+  async cashbackResgatarProduto(token: string, clienteToken: string | undefined, produtoId: string, chave?: unknown) {
     const cfg = await this.resolver(token);
     const telefone = await this.telefoneDoTokenCliente(cfg.tenantId, clienteToken);
     if (!telefone) throw new BadRequestException('Identifique-se para resgatar.');
-    return this.cashback.resgatarProduto(cfg.tenantId, telefone, produtoId);
+    return this.cashback.resgatarProduto(cfg.tenantId, telefone, produtoId, chave);
   }
 
   // Acha (ou abre) a mesa pelo número e devolve a comanda ativa dela.
