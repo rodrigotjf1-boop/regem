@@ -63,3 +63,32 @@ export function semLinhasDaLista(lista: ListaLida<unknown>): 'vazio' | 'erro' | 
   if (lista.lida) return 'vazio';
   return lista.estado === 'ok' ? 'vazio' : lista.estado;
 }
+
+// O AJUSTE LIGA/DESLIGA LIDO DO SERVIDOR (EST-R1-46, variante — auditoria do Estoque R1b, V37): o interruptor da pausa automática
+// nascia "ligado" e a falha ao LER o ajuste não mudava nada — a tela dizia "ligado" sem o servidor ter dito. Agora o valor só existe
+// quando a leitura (ou a gravação) o CONFIRMA: lendo, `null`; falha passageira, `null` com o motivo ("Tentar de novo"); recusa
+// (403/404 — o perfil não vê o ajuste), `null` e silenciosa.
+
+/** Um ajuste liga/desliga: `valor` só quando o servidor o confirmou; `estado` como o da lista. */
+export type AjusteLido = { valor: boolean | null; estado: EstadoDaLista; motivo: string };
+
+/** O ajuste antes (ou durante) a leitura: nada confirmado. */
+export function ajusteNaoLido(): AjusteLido {
+  return { valor: null, estado: 'carregando', motivo: '' };
+}
+
+/** O valor que a gravação devolveu (o servidor confirmou). */
+export function ajusteGravado(valor: boolean): AjusteLido {
+  return { valor, estado: 'ok', motivo: '' };
+}
+
+/** O estado do ajuste com o resultado da leitura: o `campo` booleano da resposta, ou falha/recusa sem valor. */
+export function proximoAjuste(r: PromiseSettledResult<unknown>, campo = 'ativo'): AjusteLido {
+  if (r.status === 'fulfilled') {
+    const v = (r.value as Record<string, unknown> | null)?.[campo];
+    if (typeof v === 'boolean') return ajusteGravado(v);
+    return { valor: null, estado: 'erro', motivo: 'resposta fora do formato esperado' };
+  }
+  const caiu = proximaLista(listaNaoLida(), r);
+  return { valor: null, estado: caiu.estado, motivo: caiu.motivo };
+}

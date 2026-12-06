@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, brl, num, texto2 } from '@/components/ui/lista';
 import { marcasDe, nomeDeApoio, nomeDeCompra, quantoFaltou, textoDaMarcaPedida } from '@/lib/produto-compra';
-import { centavosDaLinha } from '@/lib/total-da-venda';
+import { custoDigitado, resumoDaConferencia } from '@/lib/conferencia-da-compra';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Conferência: o que de fato chegou, por linha da compra. `recebido` é o MARCADOR — sem ele o
@@ -81,21 +81,27 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
   const naoVieram = itens.length - marcados.length;
   const comFalta = marcados.filter((it) => conf[it.id].qtdRecebida !== '' && quantoFaltou(it.quantidade, conf[it.id].qtdRecebida) > 0).length;
   const todos = marcados.length === itens.length;
-  // O que a nota soma, pelos valores que estão na tela (o servidor refaz a conta com o que gravar).
-  // Em centavos, linha a linha, como o servidor grava a conta (EST-R4-01): 0,500 kg a R$ 19,99 = R$ 10,00, não R$ 9,99.
-  const totalConferido = marcados.reduce((s, it) => s + centavosDaLinha(Number(conf[it.id].custoUnitario) || 0, Number(conf[it.id].qtdRecebida) || 0), 0) / 100;
+  // O que a nota soma e as contas a pagar, pela REGRA DO SERVIDOR (EST-R1-62, V74): o valor digitado vale (R$ 0 também); em
+  // branco, o do pedido; em centavos, linha a linha (EST-R4-01: 0,500 kg a R$ 19,99 = R$ 10,00); uma conta por fornecedor com
+  // total positivo. Antes o campo vazio somava 0 (a tela dizia R$ 3 e o servidor gravava R$ 23) e a bonificação a R$ 0
+  // anunciava uma conta que o servidor não cria.
+  const resumo = resumoDaConferencia(
+    marcados.map((it) => ({
+      quantidade: conf[it.id].qtdRecebida,
+      custo: conf[it.id].custoUnitario,
+      custoDoPedido: it.custoUnitario,
+      temCustoNoPedido: !!it.temCustoNoPedido,
+      fornecedor: conf[it.id].deOnde,
+    })),
+  );
+  const totalConferido = resumo.totalCentavos / 100;
   const marcarTodos = (v: boolean) => setConf((c) => Object.fromEntries(Object.entries(c).map(([id, x]) => [id, { ...x, recebido: v }])));
   const nomeDoFornecedor = (id: string) => forns.find((f) => f.id === id)?.nome ?? 'Fornecedor';
-  // As contas a pagar que o recebimento vai gerar: uma por fornecedor dos itens marcados (o servidor só gera a que tem valor).
-  const porFornecedor = new Map<string, number>();
-  for (const it of marcados) {
-    const f = conf[it.id].deOnde;
-    if (f) porFornecedor.set(f, (porFornecedor.get(f) ?? 0) + 1);
-  }
-  const semFornecedor = marcados.filter((it) => !conf[it.id].deOnde).length;
-  const textoDasContas = [...porFornecedor.entries()]
-    .map(([f, n]) => `${nomeDoFornecedor(f)}${porFornecedor.size > 1 ? ` (${n} ${n === 1 ? 'item' : 'itens'})` : ''}`)
+  const semFornecedor = resumo.semFornecedor;
+  const textoDasContas = resumo.contas
+    .map((c) => `${nomeDoFornecedor(c.fornecedor)}${resumo.contas.length > 1 ? ` (${c.itens} ${c.itens === 1 ? 'item' : 'itens'})` : ''}`)
     .join(', ');
+  const comValorDoPedido = resumo.contas.some((c) => c.comValorDoPedido);
 
   // DP-13 da conferência da R2 (30/11/2026), o padrão do EST-R2-21: a criação em andamento trava na hora (ref, não estado — o
   // 2º clique chega antes de a tela redesenhar) e o pedido leva a chave da intenção, presa ao nome: a resposta perdida seguida
@@ -131,7 +137,7 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
       setErro(`Confira "${nomeDeCompra(semQtd)}": informe a quantidade que chegou — ou tire o marcador, se não veio.`);
       return;
     }
-    const valorRuim = marcados.find((it) => conf[it.id].custoUnitario !== '' && !(Number(conf[it.id].custoUnitario) >= 0));
+    const valorRuim = marcados.find((it) => conf[it.id].custoUnitario.trim() !== '' && !((custoDigitado(conf[it.id].custoUnitario) ?? -1) >= 0));
     if (valorRuim) {
       setErro(`Confira "${nomeDeCompra(valorRuim)}": o valor unitário não pode ser negativo.`);
       return;
@@ -154,7 +160,7 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
           return {
             compraItemId: it.id,
             qtdRecebida: Number(c.qtdRecebida),
-            custoUnitario: c.custoUnitario !== '' ? Number(c.custoUnitario) : undefined, // em branco, vale o do pedido
+            custoUnitario: custoDigitado(c.custoUnitario), // em branco, vale o do pedido (a mesma leitura do resumo)
             validade: c.indefinida || c.naoSei ? undefined : c.validade || undefined,
             validadeIndefinida: c.indefinida || undefined,
             validadePendente: (it.validadeObrigatoria && c.naoSei) || undefined,
@@ -182,10 +188,18 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
             {marcados.length === 0
               ? 'Marque o que chegou para confirmar.'
               : `${marcados.length} de ${itens.length} marcado(s)${comFalta ? ` · ${comFalta} com falta` : ''}${naoVieram ? ` · ${naoVieram} sem marcar (não veio)` : ''}`}
-            {totalConferido > 0 && <b className="block text-foreground">Total conferido: {brl(totalConferido)}</b>}
-            {porFornecedor.size > 0 && (
+            {(totalConferido > 0 || resumo.peloValorDoPedido > 0) && (
+              <b className="block text-foreground">
+                {totalConferido > 0 ? `Total conferido: ${brl(totalConferido)}` : 'Total conferido:'}
+                {resumo.peloValorDoPedido > 0
+                  ? `${totalConferido > 0 ? ' +' : ''} ${resumo.peloValorDoPedido} ${resumo.peloValorDoPedido === 1 ? 'item' : 'itens'} pelo valor do pedido`
+                  : ''}
+              </b>
+            )}
+            {resumo.contas.length > 0 && (
               <span className="block">
-                Contas a pagar: <b className="text-foreground">{porFornecedor.size}</b> — {textoDasContas}
+                Contas a pagar: <b className="text-foreground">{resumo.contas.length}</b> — {textoDasContas}
+                {comValorDoPedido ? ' (com o valor do pedido)' : ''}
                 {semFornecedor ? ` · ${semFornecedor} sem fornecedor (sem conta)` : ''}
               </span>
             )}

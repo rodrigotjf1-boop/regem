@@ -14,6 +14,7 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { hojeIso, num, texto2 } from '@/components/ui/lista';
 import { arredondarInformado, porcaoNoRendimento } from '@/lib/conversao-unidade';
+import { saidaAoTrocarFicha, saidasDaFicha } from '@/lib/saida-da-ficha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** Uma leitura do formulário: `null` = carregando; `erro` = não veio (e por quê). */
@@ -37,7 +38,11 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
   const [f, setF] = useState({
     fichaId: '', itemSaidaId: '', quantidadePlanejada: '1', unidade: 'unidade', dataProducao: hojeIso(), horaInicio: '', setorId: '',
     canais: ['linha_tempo'] as string[], impressoraId: '', recorrente: false,
+    // O "Insumo de saída" foi escolhido pelo gestor (e não posto pela ficha)? Decide o que fica ao trocar a ficha (EST-R1-52).
+    saidaEscolhida: false,
   });
+  // O produto de saída que deixou de valer ao trocar a ficha (EST-R1-52): a gaveta pede uma nova escolha.
+  const [saidaQueSaiu, setSaidaQueSaiu] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const muda = (campos: Partial<typeof f>) => setF((x) => ({ ...x, ...campos }));
@@ -147,9 +152,12 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
           <Label htmlFor="ordem-ficha">Ficha técnica</Label>
           <Select id="ordem-ficha" data-foco-inicial value={f.fichaId} onChange={(e) => {
             const fichaId = e.target.value;
-            // O produto do estoque feito por esta ficha (cadastro do produto — mig 314) já entra como insumo de saída.
-            const feitos = (insumos?.itens ?? []).filter((x) => x.fichaId === fichaId);
-            muda({ fichaId, ...(fichaId && feitos.length === 1 ? { itemSaidaId: feitos[0].id } : {}) });
+            // O produto do estoque feito por esta ficha (cadastro do produto — mig 314) já entra como insumo de saída. Trocar a
+            // ficha nunca leva o produto da anterior (EST-R1-52: a ordem de molho de tomate dava entrada de "Pesto pronto"): fica a
+            // escolha do gestor que ainda serve, ou o único produto desta ficha, ou nada — e a gaveta pede uma nova escolha.
+            const r = saidaAoTrocarFicha({ fichaId, saidaAtual: f.itemSaidaId, escolhidaPeloGestor: f.saidaEscolhida, itens: insumos?.itens ?? [] });
+            setSaidaQueSaiu(fichaId && r.saiu && !r.itemSaidaId ? r.saiu.nome || 'o produto escolhido antes' : '');
+            muda({ fichaId, itemSaidaId: r.itemSaidaId, saidaEscolhida: r.escolhidaPeloGestor });
           }} disabled={semLista(fichas)} aria-busy={!fichas}>
             <option value="">{fichas ? '— escolha —' : 'Carregando…'}</option>
             {fichas?.itens.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
@@ -189,12 +197,21 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
         {!semLista(insumos) ? (
           <div className="space-y-1.5">
             <Label htmlFor="ordem-saida">Insumo de saída (entra no estoque)</Label>
-            <Select id="ordem-saida" value={f.itemSaidaId} onChange={(e) => muda({ itemSaidaId: e.target.value })} disabled={!insumos}>
+            <Select id="ordem-saida" value={f.itemSaidaId} onChange={(e) => {
+              setSaidaQueSaiu('');
+              muda({ itemSaidaId: e.target.value, saidaEscolhida: true });
+            }} disabled={!insumos}>
               <option value="">{insumos ? '— nenhum (só baixa insumos) —' : 'Carregando…'}</option>
-              {insumos?.itens.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+              {/* Só os produtos que servem para a ficha: o feito por OUTRA ficha o servidor recusa (EST-R1-52). */}
+              {saidasDaFicha(insumos?.itens ?? [], f.fichaId).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
             </Select>
             {f.fichaId && f.itemSaidaId && insumos?.itens.find((x) => x.id === f.itemSaidaId)?.fichaId === f.fichaId && (
               <p className={`text-xs ${texto2}`}>Esta ficha produz este produto (ligação do cadastro do estoque).</p>
+            )}
+            {saidaQueSaiu && !f.itemSaidaId && (
+              <p role="status" data-aviso-saida="trocou-a-ficha" className="rounded-md border-l-4 border-warn bg-warn/10 px-2.5 py-1.5 text-xs text-foreground">
+                A ficha mudou: “{saidaQueSaiu}” não é feito por ela e saiu do insumo de saída. Escolha o produto que esta ficha produz, se houver.
+              </p>
             )}
           </div>
         ) : (

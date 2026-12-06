@@ -1022,9 +1022,11 @@ export class ProdutoService {
       for (const it of itens) itensPorComp.set(it.complementoId, [...(itensPorComp.get(it.complementoId) ?? []), it]);
       // Unidade e conversões dos insumos ligados: a quantidade que sai do estoque é gravada na
       // unidade DELE (mig 309) — 1 unidade de um bacon em kg (1 kg = 72) = 0,01389 kg.
+      // Pela conexão desta transação (`tx`), não por outra do pool — a mesma espera circular do EST-R1-64 (V136).
       const unidadesDosInsumos = await this.fichas.unidadesDosItens(
         tenantId,
         itens.map((it) => (it.tipo === 'insumo' ? it.itemId : null)),
+        tx,
       );
 
       // 3) Um grupo por etapa ativa (a ordem conta as etapas puladas, como sempre) e as opções dele.

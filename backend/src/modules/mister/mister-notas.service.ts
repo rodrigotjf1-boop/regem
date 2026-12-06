@@ -94,6 +94,17 @@ const MAX_INSUMOS = 3000;
 const unidadeImpressa = (u: string | null | undefined): string | null => (u ? (normalizarUnidade(u) ?? u) : (u ?? null));
 
 /**
+ * EST-R1-69 (auditoria do Estoque R1b): a memória do fornecedor guarda duas coisas diferentes — QUAL insumo é a linha (a chave
+ * pelo código ou pela descrição) e QUANTO do estoque vale 1 unidade impressa NAQUELA nota (o fator). O mesmo código vem em
+ * gramas numa nota e em quilos na outra: o fator lembrado só vale para a MESMA unidade impressa (pela mesma lista de apelidos
+ * do cadastro: "G" = "GR" = grama, "UN" = "UND"). Sem isso, 2 KG com o fator do grama (0,001) entravam como 0,002 kg a
+ * R$ 18.000/kg. A unidade gravada desconhecida (null) só casa com a linha também sem unidade.
+ */
+export function mesmaUnidadeDaNota(gravada: string | null | undefined, impressa: string | null | undefined): boolean {
+  return chaveUnidade(unidadeImpressa(gravada) ?? '') === chaveUnidade(unidadeImpressa(impressa) ?? '');
+}
+
+/**
  * O custo unitário de UMA linha da nota, na unidade do estoque (`quantidadeNoEstoque` = a quantidade da nota × o fator).
  * ZERO ≠ AUSENTE (EST-R2-03, auditoria do Estoque, 29/11/2026): a linha sem valor nenhum (o preço não foi lido) sai SEM custo
  * (`undefined`) — antes virava R$ 0,00 e baixava o custo médio; a bonificação (valor 0 escrito na nota) é um custo conhecido e
@@ -393,7 +404,10 @@ export class MisterNotasService implements OnModuleInit {
         const conv = conversoes.get(insumo.id) ?? [];
         // ERR-628: a memória que repete o conteúdo da embalagem ("1 UN = 24 caixas" com 1 caixa = 24 unidade) não vale: a conta
         // volta a ser a do cadastro, e a conferência da embalagem pergunta.
-        const lembrada = repeteOConteudo(it, insumo.unidadeMedida, lembrado!.fator, conteudosDaEmbalagem(insumo.unidadeMedida, conv)) ? null : lembrado!.fator;
+        // EST-R1-69: a memória diz QUAL insumo é; a conta lembrada vale só para a mesma unidade impressa (o código que veio em
+        // gramas e agora vem em quilos recalcula pelo cadastro, ou pergunta quando o cadastro não chega à unidade nova).
+        const daMesmaUnidade = mesmaUnidadeDaNota(lembrado!.unidadeNota, it.unidade) ? lembrado!.fator : null;
+        const lembrada = repeteOConteudo(it, insumo.unidadeMedida, daMesmaUnidade, conteudosDaEmbalagem(insumo.unidadeMedida, conv)) ? null : daMesmaUnidade;
         const fator = lembrada ?? fatorParaEstoque(unidadeImpressa(it.unidade), insumo.unidadeMedida, conv);
         return { ...it, insumoId: insumo.id, insumoNome: insumo.nome, unidadeDoEstoque: insumo.unidadeMedida, fator, estado: fator == null ? 'fator' : 'ligado', sugestoes: [] };
       }
@@ -821,7 +835,11 @@ export class MisterNotasService implements OnModuleInit {
       if (!d) continue;
       const limpa = { fatorProposto: null, sugestoes: [], pelaIa: false, propostaDaIa: false };
       if (d.estado === 'fora') Object.assign(it, { ...limpa, estado: 'fora', insumoId: null, insumoNome: null, unidadeDoEstoque: null, fator: null });
-      else Object.assign(it, { ...limpa, estado: 'ligado', insumoId: d.insumoId, insumoNome: d.insumoNome, unidadeDoEstoque: d.unidadeDoEstoque, fator: d.fator, fatorConfirmado: true });
+      else if (!mesmaUnidadeDaNota(d.unidade, it.unidade)) {
+        // EST-R1-69: a foto nova leu a linha noutra unidade — o insumo continua, a conta confirmada não (é a de outra unidade).
+        const fator = fatorParaEstoque(unidadeImpressa(it.unidade), d.unidadeDoEstoque ?? '', conv.get(d.insumoId ?? '') ?? []);
+        Object.assign(it, { ...limpa, insumoId: d.insumoId, insumoNome: d.insumoNome, unidadeDoEstoque: d.unidadeDoEstoque, fator, fatorConfirmado: false, estado: fator == null ? 'fator' : 'ligado' });
+      } else Object.assign(it, { ...limpa, estado: 'ligado', insumoId: d.insumoId, insumoNome: d.insumoNome, unidadeDoEstoque: d.unidadeDoEstoque, fator: d.fator, fatorConfirmado: true });
     }
     return anterior;
   }
@@ -1681,23 +1699,38 @@ export class MisterNotasService implements OnModuleInit {
   /** Guarda a resposta do item no de-para do fornecedor (a próxima nota já vem ligada). */
   private async lembrar(tx: any, tenantId: string, cnpj: string | null, it: ItemNoMister, atorId: string): Promise<void> {
     if (!cnpj || (it.estado !== 'ligado' && it.estado !== 'fora' && it.estado !== 'fator')) return;
+    const chave = chaveDoDePara(it);
+    // EST-R1-69: a linha ainda sem a conta mantém a conta de antes só se for do MESMO insumo e da MESMA unidade impressa — a
+    // unidade gravada passa a ser a desta nota, e o fator do grama ficaria valendo para o quilo. A linha travada (`for update`)
+    // faz duas gravações da mesma chave se esperarem, e a comparação é a mesma da leitura (`mesmaUnidadeDaNota`).
+    let fator: number | null = it.estado === 'ligado' ? (it.fator ?? null) : null;
+    if (fator == null && it.estado === 'fator') {
+      const [antes] = linhas(
+        await tx.execute(sql`
+          select item_id::text as "itemId", fator, unidade_nota as "unidadeNota" from mister_de_para
+           where tenant_id = ${tenantId}::uuid and fornecedor_cnpj = ${cnpj} and chave = ${chave}
+           for update`),
+      );
+      if (antes?.fator != null && (antes.itemId ?? null) === (it.insumoId ?? null) && mesmaUnidadeDaNota(antes.unidadeNota, it.unidade)) fator = Number(antes.fator);
+    }
     await tx.execute(sql`
       insert into mister_de_para (tenant_id, fornecedor_cnpj, chave, item_id, fator, unidade_nota, alterado_por, atualizado_em)
-      values (${tenantId}::uuid, ${cnpj}, ${chaveDoDePara(it)}, ${it.insumoId}::uuid, ${it.estado === 'ligado' ? it.fator : null}, ${it.unidade}, ${atorId}::uuid, now())
+      values (${tenantId}::uuid, ${cnpj}, ${chave}, ${it.insumoId}::uuid, ${fator}, ${it.unidade}, ${atorId}::uuid, now())
       on conflict (tenant_id, fornecedor_cnpj, chave) do update
-        set item_id = excluded.item_id, fator = coalesce(excluded.fator, case when mister_de_para.item_id is not distinct from excluded.item_id then mister_de_para.fator end),
+        set item_id = excluded.item_id, fator = excluded.fator,
             unidade_nota = excluded.unidade_nota, alterado_por = excluded.alterado_por, atualizado_em = now()`);
   }
 
-  private async memoria(tenantId: string, cnpj: string | null, chaves: string[]): Promise<Map<string, { itemId: string | null; fator: number | null }>> {
-    const m = new Map<string, { itemId: string | null; fator: number | null }>();
+  private async memoria(tenantId: string, cnpj: string | null, chaves: string[]): Promise<Map<string, { itemId: string | null; fator: number | null; unidadeNota: string | null }>> {
+    const m = new Map<string, { itemId: string | null; fator: number | null; unidadeNota: string | null }>();
     if (!cnpj || !chaves.length) return m;
+    // EST-R1-69: a unidade impressa na nota em que a conta foi lembrada (a conta só vale para ela).
     const lidas = linhas(
       await this.db.execute(sql`
-        select chave, item_id::text as "itemId", fator from mister_de_para
+        select chave, item_id::text as "itemId", fator, unidade_nota as "unidadeNota" from mister_de_para
          where tenant_id = ${tenantId}::uuid and fornecedor_cnpj = ${cnpj} and chave in (${sql.join(chaves.map((c) => sql`${c}`), sql`, `)})`),
     );
-    for (const l of lidas) m.set(l.chave, { itemId: l.itemId ?? null, fator: l.fator != null ? Number(l.fator) : null });
+    for (const l of lidas) m.set(l.chave, { itemId: l.itemId ?? null, fator: l.fator != null ? Number(l.fator) : null, unidadeNota: l.unidadeNota ?? null });
     return m;
   }
 

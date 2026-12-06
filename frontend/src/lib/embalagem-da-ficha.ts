@@ -50,8 +50,12 @@ export function custoDaLinhaNoCanal(
   fatorDaSub = 1,
 ): number {
   if (!linhaEntra(linha, canal, mesmaEmbalagem)) return 0;
-  const unitario = sub ? custoDaSubReceitaNoCanal(sub, canal) * fatorDaSub : Number(linha.custoUnitario) || 0;
-  return (Number(linha.quantidade) || 0) * (Number(linha.fatorCorrecao) || 1) * unitario;
+  // A linha que a produção não consome (quantidade × fator ≤ 0) não entra no custo — a mesma régua de `custoTotalFicha` no servidor
+  // (EST-R1-53). O fator vazio vale 1, como no salvar; o custo negativo vale zero ("sem custo").
+  const consumida = (Number(linha.quantidade) || 0) * (Number(linha.fatorCorrecao) || 1);
+  if (!(consumida > 0)) return 0;
+  const unitario = sub ? custoDaSubReceitaNoCanal(sub, canal) * fatorDaSub : Number(linha.custoUnitario) > 0 ? Number(linha.custoUnitario) : 0;
+  return consumida * unitario;
 }
 
 /** Número como a pessoa digitaria: sem os zeros que o banco devolve ("2.000" → "2", "1.250" → "1.25"). */

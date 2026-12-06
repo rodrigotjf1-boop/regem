@@ -16,6 +16,45 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Estoque — 2º PDF da rodada 1 (EST-R1-51 a 71 e as variantes 45 e 46) (06/12; PR #1675; sem migration).**
+  **Vai no `.zip`** (a API e as telas do servidor da loja):
+  - **Venda e baixa:**
+    - entregar o pedido já pago no totem não baixa o estoque de novo;
+    - a venda baixa no dia da loja (`diaDaLojaDoEstoque`), também no estorno, no cancelamento e na perda;
+    - a saída em lotes decimais não deixa resto de 0,0000000000000001 no último lote.
+  - **Ordens e fichas:**
+    - trocar a ficha na "Nova ordem" troca a saída; o produto de OUTRA ficha é recusado com 400 `SAIDA_DE_OUTRA_FICHA`;
+    - quantidade, fator ou custo negativo na ficha é recusado na porta, no serviço e na tela;
+    - a gravação da ficha lê pela conexão da transação, sem esgotar o pool.
+  - **Etiquetas e vistorias:**
+    - a etiqueta "Usado" vence pela mesma conta do "Novo → aberto", e a data inválida dá 400, não 500;
+    - a gaveta abre pelo dia do servidor e só manda a fabricação que a pessoa escolheu;
+    - a fonte excluída, desativada ou esgotada é recusada com 409 `FONTE_INDISPONIVEL`. **Contrato:** o lote excluído passa de 404 a 409;
+    - a vistoria leva a chave da intenção, então a repetida devolve a gravada e não grava a 2ª.
+  - **Contagem:**
+    - criar lista em "Todas as lojas" numa empresa de várias lojas devolve 400 `CONTAGEM_ESCOLHA_A_LOJA`;
+    - a lista antiga sem loja não inicia nem salva (400 `CONTAGEM_LISTA_SEM_LOJA`); o ajuste grava a loja da lista;
+    - a lista não nasce vazia quando o único produto foi excluído no meio;
+    - a chave reenviada em outra loja devolve 409 `LISTA_DE_OUTRA_LOJA`, sem os dados da outra;
+    - o Mister recusa a lista sem loja pela mesma regra.
+  - **Pausa por estoque e vitrine:**
+    - o recálculo que esperava a vez relê o ajuste e não pausa se o gestor desligou no meio;
+    - a vitrine do cardápio usa a regra do fechamento (`esgotadosAgora`), inclusive o produto de revenda.
+  - **Painel do Estoque:**
+    - o aviso de leitura some quando as leituras voltam;
+    - o interruptor "Pausar no cardápio ao esgotar o estoque" só aparece com o valor lido do servidor ("Lendo…", "Não consegui ler…" com "Tentar de novo").
+  - **Compras, recebimento, fornecedores e planilha:**
+    - a nota por foto do Mister do mesmo código em outra unidade (G → KG) não herda a conta da anterior;
+    - a conferência da compra soma e conta as contas a pagar pela regra do servidor (R$ 0 digitado vale; em branco = o do pedido);
+    - o pedido recebido sem conferência mostra "estimativa · recebido sem conferência";
+    - a chave do fornecedor reenviada com outros dados devolve 409 `FORNECEDOR_JA_CRIADO` com o gravado;
+    - o detalhe do recebimento mostra o nome comercial da compra;
+    - a marca com vírgula volta inteira do próprio arquivo do Regem (as marcas saem separadas por "; ").
+  **Não pede `.exe`**: nada do `sync`/`edge` mudou e não há tabela nova. Até o `.zip`, o servidor da loja segue com as regras antigas.
+  A tela nova que fala com ele:
+  - manda a `chave` da vistoria, que o DTO antigo descarta (`whitelist`) sem quebrar;
+  - mostra o rótulo antigo do pedido recebido, porque o servidor antigo não manda `conferida`.
+
 - **Tempo estimado automático — F1 (medir e guardar, em modo sombra) e F2a (o atendente com a promessa de cada canal e o
   motivo nas desculpas) (06/12; mig 560, só nuvem; plano `docs/plano-tempo-estimado.md`, aprovado pelo dono em 06/12).**
   A rotina e as cinco tabelas são **só da nuvem**: no servidor da loja a rotina sai na hora (`ehServidorLocal()`) e as

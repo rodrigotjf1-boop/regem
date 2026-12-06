@@ -152,6 +152,40 @@ try {
           }
       assert.equal(comparados, 18);
     });
+
+    // ── EST-R1-53: a linha gravada com quantidade negativa (antes da recusa) baixava o custo previsto; a produção a ignorava ──
+    caso('EST-R1-53: a linha que a produção não consome (quantidade × fator ≤ 0) fica fora do custo, na tela e no servidor', () => {
+      const linha = (quantidade, custoUnitario, extra = {}) => ({ quantidade, fatorCorrecao: 1, custoUnitario, ...extra });
+      // O cenário do auditor: 2 kg de carne a R$ 10 + −1 kg de molho a R$ 5. Antes: R$ 15; a produção consome só a carne = R$ 20.
+      const auditor = { ficha: { rendimento: 1, ingredientes: [linha(2, 10), linha(-1, 5)] } };
+      for (const canal of CANAIS)
+        for (const mesma of [false, true]) {
+          assert.equal(regras.custoTotalFicha('ficha', auditor, canal, mesma), 20, `servidor · ${canal} · mesma=${mesma}`);
+          assert.equal(naTela(auditor.ficha.ingredientes, canal, mesma, {}), 20, `tela · ${canal} · mesma=${mesma}`);
+        }
+      // Fator negativo, custo negativo e a sub-receita com quantidade negativa: as duas contas iguais em todas as vendas.
+      const MAPAS = {
+        'fator negativo': { mae: { rendimento: 1, ingredientes: [linha(2, 10), linha(1, 5, { fatorCorrecao: -1 })] } },
+        'custo negativo (zero é sem custo)': { mae: { rendimento: 2, ingredientes: [linha(2, 10), linha(1, -5)] } },
+        'sub-receita com quantidade negativa': {
+          molho: { rendimento: 1, ingredientes: [linha(1, 4)] },
+          mae: { rendimento: 1, ingredientes: [linha(1, 3), { ...linha(-2, 0), subFichaId: 'molho' }, linha(-1, 2, { somenteDelivery: true })] },
+        },
+      };
+      for (const [nome, mapa] of Object.entries(MAPAS))
+        for (const mesma of [false, true])
+          for (const canal of CANAIS) {
+            const porUnidade = (id, c) => regras.custoTotalFicha(id, mapa, c, mesma) / (Number(mapa[id].rendimento) || 1);
+            const subs = Object.fromEntries(
+              Object.keys(mapa).map((id) => [id, daLista(porUnidade(id, 'balcao'), porUnidade(id, 'delivery'), porUnidade(id, 'nenhum'))]),
+            );
+            const linhasDaTela = mapa.mae.ingredientes.map((l) => ({ ...l, sub: l.subFichaId }));
+            assert.equal(naTela(linhasDaTela, canal, mesma, subs), Number(regras.custoTotalFicha('mae', mapa, canal, mesma).toFixed(2)), `${nome} · ${canal} · mesma=${mesma}`);
+          }
+      assert.equal(regras.custoTotalFicha('mae', MAPAS['fator negativo'], 'nenhum'), 20);
+      assert.equal(regras.custoTotalFicha('mae', MAPAS['custo negativo (zero é sem custo)'], 'nenhum'), 20);
+      assert.equal(regras.custoTotalFicha('mae', MAPAS['sub-receita com quantidade negativa'], 'delivery'), 3);
+    });
   }
 
   caso('EST-R1-39: a ficha soma pelo canal e mostra os dois custos quando diferem (a tela das fichas)', () => {
