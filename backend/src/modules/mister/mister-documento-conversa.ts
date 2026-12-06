@@ -241,6 +241,16 @@ export function linhasParaOAgente(n: NotaNoMister, verValores: boolean, cadastro
       situacao: situacaoDaLinha(it),
       ...(c ? { estoqueContaEm: limpo(c.unidade, 20), ...(c.nomeComercial ? { nomeNaCompra: limpo(c.nomeComercial, 60) } : {}), ...(c.conversoes.length ? { noCadastro: c.conversoes.map((x) => limpo(x, 50)) } : {}) } : {}),
       ...(it.estado === 'item' && it.sugestoes?.length ? { insumosParecidos: it.sugestoes.map((s) => limpo(s.nome)) } : {}),
+      // ERR-1300: por que a conta voltou a perguntar (a descrição contra o cadastro) e o custo fora da faixa (MV-12) — o valor
+      // em R$ só para quem vê valores.
+      ...(it.estado !== 'ligado' && it.porQue ? { porQueDaConta: limpo(it.porQue, 140) } : {}),
+      ...(it.estado !== 'ligado' && it.custoFora
+        ? {
+            custoForaDaFaixa: verValores
+              ? { contaQueEstava: it.custoFora.fator, custoComEssaConta: it.custoFora.depois, custoMedioDeAgora: it.custoFora.antes }
+              : true,
+          }
+        : {}),
     };
   });
 }

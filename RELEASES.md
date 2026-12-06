@@ -10,7 +10,22 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.18)
+## Acumulado (NÃO empacotado) — próxima release (1.30.19)
+
+> O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
+> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o #1666 e a frente das
+> Movimentações (as duas primeiras entradas) não estão nele.
+
+- **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
+  item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
+  **Vai no `.zip`** (a API do servidor da loja: as rotas `/estoque/movimentacoes`, `/estoque/movimentos/:id/corrigir|desfazer`,
+  `/estoque/recebimento/{pedidos|notas}/:id/desfazer`, `/estoque/contagens/itens/:id/corrigir` e a leitura do documento; as telas
+  — a gaveta "Movimentações" em Estoque › Produtos, "Corrigir" em Estoque › Recebimento e "Abrir" no histórico da Contagem; e a
+  **mig 554**, que a loja aplica ao instalar: `corrige_id` e `autorizado_por` em `movimento_estoque`). **Não pede `.exe`**: o
+  `sync-daemon.mjs` não mudou — ele lê as colunas do banco da loja (`colunas()`), então as duas novas viajam como as outras; na
+  nuvem, a correção que sobe da loja refaz o custo dela pela mesma conta (`refazerCustoDasCorrecoesQueSubiram`, só com a 554 no
+  banco). **Da loja:** até o `.zip`, o app aberto pelo servidor da loja não tem as rotas nem as telas novas. **Migration 554 na
+  nuvem antes do merge.**
 
 - **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
   migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
@@ -215,7 +230,20 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
+## Última release: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 223.650.861 bytes, SHA-256 `50DAC72B1CB3D6F311970B7876116D7D0D57F7C92226F3E08AFAC17D9ADEE391`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; `VERSAO_QUE_DEVOLVE_NO_PIX` = 1.30.18) e Inno 7 (918 s), numa
+worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção (tirada antes de encerrar a pasta);
+entregue ao dono em `Documentos\Regem - release 1.30.18 (05-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no
+console. Pedido do dono de 04/12 à noite ("ao fim da auditoria do módulo edge… crie um novo .exe"). Substitui o da 1.30.17 em
+instalação nova (aquele tem o ERR-1268). **NÃO instalada** no servidor da loja (segue na 1.30.17, completo); o dono decide quando.
+**O que leva:** o que entrou na `main` desde a 1.30.17 até o #1665 — a correção do ERR-1268 (#1629), a auditoria do Edge R1, a de
+Desempenho R1 (migs 555 e 556), a devolução parcial no Pix (mig 557, só nuvem; o servidor da loja passa a aceitar), o KDS
+(vermelho, abertura, destino no sync), o Estoque R1 e o Pix das formas cadastradas; o resto (atendente, 99, Mister) é da nuvem.
+Os itens continuam no Acumulado acima porque o `.zip` não saiu. **NÃO entrou:** o #1666 (ERR-1473) e a frente das Movimentações.
+
+## Release anterior: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
 - **Auditoria de Promoções, rodada 1 — num PR só (04/12; mig 553 JÁ NA NUVEM; ERR-1358 a ERR-1375 e ERR-1382 a ERR-1389, LIC-785 a LIC-790).**

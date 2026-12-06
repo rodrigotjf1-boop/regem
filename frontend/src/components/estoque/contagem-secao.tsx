@@ -175,7 +175,7 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
         <ContarContagem lista={contando.lista} exec={contando.exec} aoFechar={() => setContando(null)}
           aoSalvar={() => { setContando(null); carregar(); aoMudarEstoque?.(); }} />
       )}
-      {historico && <HistoricoDaContagem lista={historico} aoFechar={() => setHistorico(null)} />}
+      {historico && <HistoricoDaContagem lista={historico} aoFechar={() => setHistorico(null)} aoMudarEstoque={() => { carregar(); aoMudarEstoque?.(); }} />}
       {excluir && (
         <Dialogo alerta titulo="Excluir lista de contagem" aoFechar={() => setExcluir(null)} voltarPara={ID_TITULO}
           rodape={
