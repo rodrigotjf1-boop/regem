@@ -1,7 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, getCategoria, getPermissoes } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, api, getCategoria, getColaboradorDaSessao, getPermissoes, getUnidadeAtual } from '@/lib/api';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -10,24 +12,29 @@ import { Button } from '@/components/ui/button';
 import { ModelosWhatsapp } from '@/components/delivery/modelos-whatsapp';
 import { Automaticas } from '@/components/marketing/automaticas';
 import { CustoDaCampanha } from '@/components/marketing/custo-da-campanha';
-import { ResultadoDoControle } from '@/components/marketing/resultado-do-controle';
 import { ClubeDeRecompra } from '@/components/marketing/clube/clube-de-recompra';
 import { PremioDaCampanha } from '@/components/marketing/premio-da-campanha';
 import { QuandoEnviar, type PreviaHabitual } from '@/components/marketing/quando-enviar';
+import { HistoricoDeCampanhas } from '@/components/marketing/historico-de-campanhas';
+import { ListaDeSaida } from '@/components/marketing/lista-de-saida';
 import {
+  avisoDoCupom,
+  codigoAoEscolherModelo,
   erroDaValidadeDoCupom,
   erroDoHorarioDaCampanha,
   erroDosDiasDeRecuperacao,
   faixaPassaDaMeiaNoite,
   validadeDoCupomNaLoja,
+  type ConferenciaDoCupom,
 } from '@/components/marketing/campanha-regras';
+
+/** O nome da intenção de criar campanha nesta tela (a chave da criação sobrevive ao recarregar — PROMO-R1-36, V149). */
+const INTENCAO_DA_CAMPANHA = 'campanha-marketing';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Delivery → Marketing: campanhas de WhatsApp (épico 2 provedores). Público segmentado,
 // conteúdo com imagem+link, prévia do balão, agendamento, tipos prontos, cupom automático
 // e lista de exclusão (opt-out). Disparo pelo número de marketing (anti-ban).
-
-const brl = (n: any) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 const SEGS = [
   { k: 'todos', t: 'Todos os clientes' },
@@ -54,7 +61,8 @@ const TIPOS: { k: string; t: string; seg?: string; cupom?: boolean; msg: string 
   { k: 'cupom', t: 'Cupom de desconto', cupom: true, seg: 'todos', msg: 'Presente pra você 🎁 {CUPOM} de desconto na [sua loja]. Peça: [link]' },
   { k: 'recuperacao', t: 'Recuperar cliente', seg: 'recuperacao', msg: 'Sentimos sua falta 😊 Que tal um pedido hoje? Veja as novidades: [link]' },
   { k: 'campeoes', t: 'Clientes campeões', seg: 'campeoes', msg: 'Você é cliente VIP! 🏆 Um mimo especial pra você: [link]' },
-  { k: 'aniversario', t: 'Aniversário', msg: 'Feliz aniversário! 🎉 Comemore com um presente da [sua loja]: [link]' },
+  // PROMO-R1-31: o Aniversário abre com os aniversariantes da semana (abria com o público que estava — "Todos os clientes").
+  { k: 'aniversario', t: 'Aniversário', seg: 'aniversario_semana', msg: 'Feliz aniversário! 🎉 Comemore com um presente da [sua loja]: [link]' },
   { k: 'peca_de_novo', t: 'Peça de novo', seg: '30d', msg: 'Bateu vontade? 😋 Seu preferido está te esperando: [link]' },
   { k: 'vip', t: 'VIP / fidelidade', seg: 'campeoes', msg: 'Oferta exclusiva pra você, cliente VIP 💛 [link]' },
   { k: 'fim_de_semana', t: 'Fim de semana', seg: 'todos', msg: 'Fim de semana pede [sua loja]! 🍔 Confira: [link]' },
@@ -89,11 +97,11 @@ async function comprimir(file: File): Promise<File> {
 export default function MarketingPage() {
   const [pode, setPode] = useState(false);
   const [podeExcluir, setPodeExcluir] = useState(false);
-  const [campanhas, setCampanhas] = useState<any[]>([]);
-  const [metricas, setMetricas] = useState<Record<string, any>>({});
+  // O histórico e a lista de SAIR moram nos componentes deles (em páginas, com erro próprio — PROMO-R1-55/56/40); a página só
+  // pede ao histórico para ler de novo depois de criar.
+  const [versaoHistorico, setVersaoHistorico] = useState(0);
   const [tplAnalytics, setTplAnalytics] = useState<Record<string, any>>({}); // desempenho Meta por modelo (por loja)
   const [novo, setNovo] = useState(false);
-  const [optoutLista, setOptoutLista] = useState<any[]>([]);
 
   // Builder
   const [tipo, setTipo] = useState('avulsa');
@@ -116,8 +124,14 @@ export default function MarketingPage() {
   const [horaFim, setHoraFim] = useState('');
   const [criarCupom, setCriarCupom] = useState(true);
   const [cupomCodigo, setCupomCodigo] = useState('');
+  // O código que a TELA gerou (PROMO-R1-32): trocar de modelo troca só esse; o que a pessoa digitou fica.
+  const [cupomGerado, setCupomGerado] = useState<string | null>(null);
   const [cupomValor, setCupomValor] = useState('10');
   const [cupomDuracao, setCupomDuracao] = useState('7');
+  // A conferência do cupom no servidor ANTES de criar (PROMO-R1-32/54): criar, usar o que existe ou a recusa com as diferenças.
+  const [cupomConferido, setCupomConferido] = useState<ConferenciaDoCupom | null>(null);
+  const [erroCupom, setErroCupom] = useState<string | null>(null);
+  const [tentativaCupom, setTentativaCupom] = useState(0);
   // O prêmio surpresa do Clube (A1d, mig 477): todos os destinatários ganham.
   const [clubePremioId, setClubePremioId] = useState('');
   const [previa, setPrevia] = useState<number | null>(null);
@@ -151,6 +165,11 @@ export default function MarketingPage() {
   const erroRecDias = seg === 'recuperacao' ? erroDosDiasDeRecuperacao(recDias) : null; // PROMO-R1-18
   const erroHorario = agendada ? erroDoHorarioDaCampanha(horaInicio, horaFim) : null; // PROMO-R1-17
   const erroCupomDuracao = ehCupom && criarCupom ? erroDaValidadeDoCupom(cupomDuracao) : null; // PROMO-R1-16
+  const codigoDoCupom = cupomCodigo.trim().toUpperCase();
+  const erroCupomCodigo = ehCupom && !codigoDoCupom ? 'Informe o código do cupom.' : null;
+  const avisoCupom = ehCupom ? avisoDoCupom(cupomConferido) : null;
+  // "Criar campanha" espera a conferência do cupom e trava na recusa (o servidor confere de novo, com a mesma decisão).
+  const cupomPendente = ehCupom && !!codigoDoCupom && !erroCupomDuracao && (!cupomConferido || !!erroCupom || !!avisoCupom?.bloqueia);
   // Provedor do número escolhido (marketing→papel marketing; loja→principal).
   const provedorAtual: 'evolution' | 'cloud' =
     numeros?.marketing?.provedor ?? 'evolution';
@@ -190,57 +209,6 @@ export default function MarketingPage() {
   const abas = temCloud ? (['modelos', 'campanhas', 'automaticas', 'clube'] as const) : (['campanhas', 'automaticas', 'clube'] as const);
   const semModeloAprovado = temCloud && templates.length === 0;
 
-  const carregar = useCallback(async () => {
-    try {
-      setCampanhas(await api.crmCampanhas());
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  // Métricas/ROI sob demanda (toggle por campanha).
-  async function verMetricas(id: string) {
-    if (metricas[id]) {
-      setMetricas((m) => {
-        const n = { ...m };
-        delete n[id];
-        return n;
-      });
-      return;
-    }
-    try {
-      const d: any = await api.crmCampanhaMetricas(id);
-      setMetricas((m) => ({ ...m, [id]: d }));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não consegui carregar as métricas.');
-    }
-  }
-
-  async function pausarCampanha(id: string, pausar: boolean) {
-    try {
-      await api.crmCampanhaPausar(id, pausar);
-      toast.success(pausar ? 'Campanha pausada.' : 'Campanha retomada.');
-      carregar();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível alterar a campanha.');
-    }
-  }
-
-  async function excluirCampanha(id: string) {
-    if (!confirm(
-      'Excluir esta campanha PERMANENTEMENTE?\n\n' +
-      '• A campanha e o histórico de envios dela serão apagados e NÃO há como desfazer.\n' +
-      '• Mensagens já enviadas aos clientes não são removidas.',
-    )) return;
-    try {
-      await api.crmCampanhaExcluir(id);
-      toast.success('Campanha excluída.');
-      carregar();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível excluir (sem permissão?).');
-    }
-  }
-
   useEffect(() => {
     const cat = getCategoria();
     const perms = getPermissoes(); // objeto { chave: true }, não array
@@ -248,13 +216,12 @@ export default function MarketingPage() {
     setPodeExcluir(cat === 'presidente' || !!perms?.campanha_excluir);
     if (cat === 'presidente' || cat === 'gerente')
       api.modulosMeus().then((m: any) => setPerfilOk(m?.perfil_cliente === true)).catch(() => setPerfilOk(false));
-    carregar();
     api.whatsappNumeros().then(setNumeros).catch(() => {});
     api
       .whatsappTemplatesLocais()
       .then((ts: any) => setTemplates((ts || []).filter((t: any) => t.status === 'aprovado')))
       .catch(() => {});
-  }, [carregar]);
+  }, []);
 
   // Abre em "Modelos" por padrão quando a loja é API oficial e ainda não tem modelo
   // aprovado (o modelo é pré-requisito p/ campanha). Roda uma vez, após carregar números.
@@ -264,12 +231,6 @@ export default function MarketingPage() {
     abaAjustada.current = true;
     if (temCloud && templates.length === 0) setAba('modelos');
   }, [numeros, temCloud, templates.length]);
-
-  // Lista de exclusão (só leitura) — carrega quando o gestor pode ver.
-  useEffect(() => {
-    if (!pode) return;
-    api.crmOptoutLista().then((r: any) => setOptoutLista((r as any[]) ?? [])).catch(() => setOptoutLista([]));
-  }, [pode]);
 
   // Desempenho dos modelos na Meta (só desta loja — backend filtra por tenant).
   useEffect(() => {
@@ -306,13 +267,60 @@ export default function MarketingPage() {
     };
   }, [novo, seg, recDias, naHora, janelaHabitual, tentativaPrevia]);
 
+  // O cupom conferido no servidor (PROMO-R1-32/54) — a mesma decisão do criar: o código que não existe (sem "Criar o cupom"), o
+  // que não vale (desativado, vencido, esgotado) e o de um cupom com outros dados aparecem ANTES de confirmar; a tela nunca troca o
+  // cupom calada. Espera a digitação parar; só a leitura mais nova vale (V64).
+  useEffect(() => {
+    setCupomConferido(null);
+    setErroCupom(null);
+    if (!novo || !ehCupom || !codigoDoCupom || erroCupomDuracao) return;
+    let vivo = true;
+    const t = setTimeout(() => {
+      api
+        .crmCampanhaCupom({
+          tipo,
+          codigo: codigoDoCupom,
+          criar: criarCupom,
+          valor: tipo !== 'frete_gratis' ? cupomValor : null,
+          duracao: cupomDuracao,
+        })
+        .then((r: any) => {
+          if (!vivo) return;
+          // Fora do formato é FALHA (V37): sem a decisão, a tela não diz "pode criar" — pede "Tentar de novo".
+          if (!r || !['nenhum', 'criar', 'usar', 'recusar'].includes(r.acao)) setErroCupom('resposta fora do formato esperado');
+          else setCupomConferido(r as ConferenciaDoCupom);
+        })
+        .catch((e) => {
+          if (!vivo) return;
+          // A recusa da conferência (400: o desconto fora da regra) é a resposta — mostra como recusa; a falha de rede pede "Tentar de novo".
+          if (respostaDecidiu(e)) setCupomConferido({ acao: 'recusar', cupom: null, recusa: { status: Number((e as ApiError).status), code: String((e as ApiError).code ?? ''), message: (e as Error).message, divergencias: [] } });
+          else setErroCupom(e instanceof Error && e.message ? e.message : 'sem resposta do servidor');
+        });
+    }, 400);
+    return () => {
+      vivo = false;
+      clearTimeout(t);
+    };
+  }, [novo, ehCupom, tipo, codigoDoCupom, criarCupom, cupomValor, cupomDuracao, erroCupomDuracao, tentativaCupom]);
+
   function aplicarTipo(k: string) {
     const t = TIPOS.find((x) => x.k === k);
     if (!t) return;
     setTipo(k);
     if (t.seg) setSeg(t.seg);
     if (t.msg) setMsg(t.msg);
-    if (t.cupom && !cupomCodigo) setCupomCodigo('PROMO' + Math.floor(1000 + Math.random() * 9000));
+    // PROMO-R1-32: o código gerado pela tela (ou vazio) vira um novo; o digitado pela pessoa fica.
+    if (t.cupom) {
+      const c = codigoAoEscolherModelo(cupomCodigo, cupomGerado);
+      setCupomCodigo(c.codigo);
+      setCupomGerado(c.gerado);
+    }
+  }
+
+  /** Abre "Nova campanha" sempre do começo (PROMO-R1-32: o código e o cupom da campanha anterior não ficam). */
+  function abrirNova() {
+    resetar();
+    setNovo(true);
   }
 
   async function subirImagem(f: File) {
@@ -342,50 +350,71 @@ export default function MarketingPage() {
       toast.error('Escreva a mensagem.');
       return;
     }
-    const erroDoCampo = erroRecDias ?? erroHorario?.texto ?? erroCupomDuracao;
+    const erroDoCampo = erroRecDias ?? erroHorario?.texto ?? erroCupomDuracao ?? erroCupomCodigo;
     if (erroDoCampo) {
       toast.error(erroDoCampo);
       return;
     }
+    if (cupomPendente) {
+      toast.error(avisoCupom?.bloqueia ? avisoCupom.texto : 'Espere a conferência do cupom.');
+      return;
+    }
+    const corpo = {
+      tipo,
+      segmento: seg,
+      recuperacaoDias: seg === 'recuperacao' ? Number(recDias) : undefined,
+      // Cloud: guarda o texto do modelo (só para exibir na lista; ≤900 p/ o backend); o envio usa o template.
+      mensagem: ehCloud ? (templateSel?.corpo ?? `[modelo ${templateNome}]`).slice(0, 900) : msg,
+      mensagemB: !ehCloud ? msgB.trim() || null : null,
+      link: link.trim() || null,
+      imagemRef,
+      instanciaTipo: 'marketing',
+      intervaloSeg: intervalo,
+      tetoDia: tetoDia ? Number(tetoDia) : null,
+      tetoSemana: tetoSemana ? Number(tetoSemana) : null,
+      tetoMes: tetoMes ? Number(tetoMes) : null,
+      agendada,
+      diasSemana: agendada && dias.length ? dias : null,
+      horaInicio: agendada ? horaInicio || null : null,
+      horaFim: agendada ? horaFim || null : null,
+      criarCupom: ehCupom ? criarCupom : false,
+      cupomCodigo: ehCupom ? codigoDoCupom : null,
+      clubePremioId: clubePremioId || null,
+      cupomTipo: tipo === 'frete_gratis' ? 'fretegratis' : 'percentual',
+      cupomValor: ehCupom && criarCupom ? Number(cupomValor) || 0 : 0,
+      cupomDuracaoDias: ehCupom && criarCupom && cupomDuracao ? Number(cupomDuracao) : null,
+      templateNome: ehCloud ? templateNome : null,
+      templateIdioma: ehCloud ? templateSel?.idioma || 'pt_BR' : null,
+      templateVars: ehCloud ? templateVars : null,
+      ...(naHora ? { envioHabitual: true } : {}),
+    };
+    // A CHAVE DA CRIAÇÃO (PROMO-R1-36, V149): a mesma até a resposta chegar, também depois de recarregar a página. O reenvio com
+    // ela devolve a campanha que a 1ª tentativa criou (a resposta se perdeu); com outro conteúdo, o servidor diz que já criou (409).
+    const armazem = sessaoDoNavegador();
+    const chave = chaveDaIntencao(armazem, INTENCAO_DA_CAMPANHA, donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, {
+      qualquerConteudo: true,
+    });
     setEnviando(true);
     try {
-      const r: any = await api.crmCampanhaCriar({
-        tipo,
-        segmento: seg,
-        recuperacaoDias: seg === 'recuperacao' ? Number(recDias) : undefined,
-        // Cloud: guarda o texto do modelo (só para exibir na lista; ≤900 p/ o backend); o envio usa o template.
-        mensagem: ehCloud ? (templateSel?.corpo ?? `[modelo ${templateNome}]`).slice(0, 900) : msg,
-        mensagemB: !ehCloud ? msgB.trim() || null : null,
-        link: link.trim() || null,
-        imagemRef,
-        instanciaTipo: 'marketing',
-        intervaloSeg: intervalo,
-        tetoDia: tetoDia ? Number(tetoDia) : null,
-        tetoSemana: tetoSemana ? Number(tetoSemana) : null,
-        tetoMes: tetoMes ? Number(tetoMes) : null,
-        agendada,
-        diasSemana: agendada && dias.length ? dias : null,
-        horaInicio: agendada ? horaInicio || null : null,
-        horaFim: agendada ? horaFim || null : null,
-        criarCupom: ehCupom ? criarCupom : false,
-        cupomCodigo: ehCupom ? cupomCodigo.trim().toUpperCase() : null,
-        clubePremioId: clubePremioId || null,
-        cupomTipo: tipo === 'frete_gratis' ? 'fretegratis' : 'percentual',
-        cupomValor: ehCupom ? Number(cupomValor) || 0 : 0,
-        cupomDuracaoDias: ehCupom && cupomDuracao ? Number(cupomDuracao) : null,
-        templateNome: ehCloud ? templateNome : null,
-        templateIdioma: ehCloud ? templateSel?.idioma || 'pt_BR' : null,
-        templateVars: ehCloud ? templateVars : null,
-        ...(naHora ? { envioHabitual: true } : {}),
-      });
+      const r: any = await api.crmCampanhaCriar({ ...corpo, chave });
+      liberarIntencao(armazem, INTENCAO_DA_CAMPANHA, chave);
       toast.success(
-        `Campanha criada para ${r?.total ?? 0} contato(s)${naHora ? ' — cada um recebe perto da hora em que costuma pedir' : ''}.`,
+        r?.repetida
+          ? `Esta campanha já tinha sido criada (a resposta anterior não chegou): ${r?.total ?? 0} contato(s). Nada foi criado de novo.`
+          : `Campanha criada para ${r?.total ?? 0} contato(s) — ${recorte}${naHora ? '; cada um recebe perto da hora em que costuma pedir' : ''}.`,
       );
       setNovo(false);
-      setClubePremioId('');
       resetar();
-      carregar();
+      setVersaoHistorico((v) => v + 1);
     } catch (e) {
+      if (respostaDecidiu(e)) liberarIntencao(armazem, INTENCAO_DA_CAMPANHA, chave);
+      const erro = e instanceof ApiError ? e : null;
+      // O cupom recusado no criar (outro o mudou desde a conferência): a tela mostra o gravado e as diferenças.
+      const det = (erro?.details ?? null) as { cupom?: any; divergencias?: any[]; campanha?: any } | null;
+      if (erro && String(erro.code ?? '').startsWith('CUPOM_'))
+        setCupomConferido({ acao: 'recusar', cupom: det?.cupom ?? null, recusa: { status: erro.status, code: String(erro.code), message: erro.message, divergencias: det?.divergencias ?? [] } });
+      // Já criada com esta chave (outro conteúdo): a lista mostra a gravada.
+      if (erro?.code === 'CAMPANHA_JA_CRIADA') setVersaoHistorico((v) => v + 1);
       toast.error(e instanceof Error ? e.message : 'Não foi possível criar.');
     } finally {
       setEnviando(false);
@@ -428,9 +457,12 @@ export default function MarketingPage() {
     }
   }
 
+  // O formulário do começo. PROMO-R1-32: o cupom também (o código, "Criar o cupom", o desconto e a validade) — antes ficavam os
+  // da campanha anterior, e a "Nova campanha" de 10% saía com o código do frete grátis; e os dias da Recuperação, o modelo e o prêmio.
   function resetar() {
     setTipo('avulsa');
     setSeg('todos');
+    setRecDias('45');
     setMsg('');
     setMsgB('');
     setLink('');
@@ -443,7 +475,21 @@ export default function MarketingPage() {
     setHoraInicio('');
     setHoraFim('');
     setHabitual(false);
+    setCriarCupom(true);
+    setCupomCodigo('');
+    setCupomGerado(null);
+    setCupomValor('10');
+    setCupomDuracao('7');
+    setCupomConferido(null);
+    setErroCupom(null);
+    setClubePremioId('');
+    setTemplateNome('');
+    setTemplateVars({});
   }
+
+  // PROMO-R1-31: o recorte que a campanha vai alcançar, escrito ao lado do "Criar" e no aviso de criada.
+  const rotuloDoPublico = SEGS.find((s) => s.k === seg)?.t ?? seg;
+  const recorte = seg === 'recuperacao' ? `Recuperação: sem pedir há mais de ${recDias} dias` : rotuloDoPublico;
 
   const captionPreview = [msg.replace('{CUPOM}', cupomCodigo || 'CUPOM'), link].filter(Boolean).join('\n');
 
@@ -453,7 +499,7 @@ export default function MarketingPage() {
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="font-display text-xl font-bold">Marketing</h1>
           {pode && aba === 'campanhas' && (
-            <Button className="ml-auto" disabled={!numeroConectado} onClick={() => setNovo((v) => !v)}>
+            <Button className="ml-auto" disabled={!numeroConectado} onClick={() => (novo ? setNovo(false) : abrirNova())}>
               {novo ? 'Fechar' : '＋ Nova campanha'}
             </Button>
           )}
@@ -727,32 +773,45 @@ export default function MarketingPage() {
               <div className="rounded-lg border border-dashed border-border p-3">
                 <label className="flex items-center gap-2 text-xs">
                   <input type="checkbox" checked={criarCupom} onChange={(e) => setCriarCupom(e.target.checked)} />
-                  Criar o cupom no Regem automaticamente (se não existir)
+                  Criar o cupom no Regem (se o código ainda não existir)
                 </label>
                 <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <label className="text-xs">
                     <span className="mb-0.5 block text-foreground/70">Código</span>
-                    <Input value={cupomCodigo} onChange={(e) => setCupomCodigo(e.target.value.toUpperCase())} placeholder="PROMO10" />
+                    <Input
+                      value={cupomCodigo}
+                      onChange={(e) => {
+                        setCupomCodigo(e.target.value.toUpperCase());
+                        setCupomGerado(null); // digitado pela pessoa: trocar de modelo não troca mais
+                      }}
+                      placeholder="PROMO10"
+                      maxLength={40}
+                      aria-invalid={!!erroCupomCodigo || !!avisoCupom?.bloqueia}
+                      aria-describedby="cupom-conferencia"
+                    />
                   </label>
-                  {tipo !== 'frete_gratis' && (
+                  {/* Sem "Criar o cupom", a campanha usa o cupom como ele está: o desconto e a validade são os dele. */}
+                  {criarCupom && tipo !== 'frete_gratis' && (
                     <label className="text-xs">
                       <span className="mb-0.5 block text-foreground/70">Desconto (%)</span>
                       <Input type="number" value={cupomValor} onChange={(e) => setCupomValor(e.target.value)} />
                     </label>
                   )}
-                  <label className="text-xs">
-                    <span className="mb-0.5 block text-foreground/70">Validade (dias)</span>
-                    <Input
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      value={cupomDuracao}
-                      onChange={(e) => setCupomDuracao(e.target.value)}
-                      aria-invalid={criarCupom && !!erroCupomDuracao}
-                      aria-describedby={criarCupom ? 'cupom-validade-ate' : undefined}
-                    />
-                  </label>
+                  {criarCupom && (
+                    <label className="text-xs">
+                      <span className="mb-0.5 block text-foreground/70">Validade (dias)</span>
+                      <Input
+                        type="number"
+                        min={1}
+                        step={1}
+                        inputMode="numeric"
+                        value={cupomDuracao}
+                        onChange={(e) => setCupomDuracao(e.target.value)}
+                        aria-invalid={!!erroCupomDuracao}
+                        aria-describedby="cupom-validade-ate"
+                      />
+                    </label>
+                  )}
                 </div>
                 {/* PROMO-R1-16: o último dia é contado do dia da loja (às 22h ainda é hoje), como o servidor grava. */}
                 {criarCupom && (
@@ -760,6 +819,32 @@ export default function MarketingPage() {
                     {erroCupomDuracao ?? `Criado agora, o cupom vale até ${validadeDoCupomNaLoja(Number(cupomDuracao))}.`}
                   </p>
                 )}
+                {/* PROMO-R1-32/54: o que acontece com o cupom, conferido no servidor ANTES de criar (a mesma decisão do criar). */}
+                <div id="cupom-conferencia" className="mt-1 text-[11px]" aria-live="polite">
+                  {erroCupomCodigo ? (
+                    <p role="alert" className="text-destructive">{erroCupomCodigo}</p>
+                  ) : erroCupom ? (
+                    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-2 py-1">
+                      <span className="min-w-0 flex-1 basis-48">Não deu para conferir o cupom agora ({erroCupom}). A campanha só pode ser criada com o cupom conferido.</span>
+                      <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => setTentativaCupom((n) => n + 1)}>
+                        Tentar de novo
+                      </Button>
+                    </div>
+                  ) : avisoCupom ? (
+                    <div role={avisoCupom.bloqueia ? 'alert' : undefined} className={avisoCupom.bloqueia ? 'rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-foreground' : 'text-foreground/70'}>
+                      <p>{avisoCupom.texto}</p>
+                      {avisoCupom.diferencas.length > 0 && (
+                        <ul className="mt-1 list-disc pl-4">
+                          {avisoCupom.diferencas.map((d) => (
+                            <li key={d}>{d}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ) : codigoDoCupom && !erroCupomDuracao ? (
+                    <p className="text-foreground/60">Conferindo o cupom…</p>
+                  ) : null}
+                </div>
               </div>
             )}
 
@@ -1011,11 +1096,17 @@ export default function MarketingPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* PROMO-R1-31: o recorte que vai receber, antes de confirmar. */}
+              {previa != null && !erroPrevia && !erroRecDias && (
+                <p className="mr-auto min-w-0 text-xs text-foreground/70" data-recorte>
+                  Vai para: <strong className="text-foreground">{recorte}</strong> · {previa} destinatário(s)
+                </p>
+              )}
               <Button variant="outline" onClick={() => setNovo(false)}>Cancelar</Button>
               <Button
                 onClick={criar}
-                disabled={enviando || !previa || !!erroPrevia || !!erroRecDias || !!erroHorario || !!erroCupomDuracao || tetoInvalido || (ehCloud && !templateNome)}
+                disabled={enviando || !previa || !!erroPrevia || !!erroRecDias || !!erroHorario || !!erroCupomDuracao || !!erroCupomCodigo || cupomPendente || tetoInvalido || (ehCloud && !templateNome)}
               >
                 {enviando ? 'Criando…' : `Criar campanha (${previa ?? 0})`}
               </Button>
@@ -1034,141 +1125,10 @@ export default function MarketingPage() {
             </button>
           </div>
         )}
-        {/* Lista de campanhas */}
-        <Card className="p-0">
-          <div className="border-b border-border px-4 py-3">
-            <p className="font-display font-bold">Campanhas</p>
-          </div>
-          {campanhas.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-foreground/70">Nenhuma campanha ainda.</p>
-          ) : (
-            <div className="divide-y divide-border">
-              {campanhas.map((c) => (
-                <div key={c.id} className="px-4 py-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-foreground/70">{c.tipo ?? 'avulsa'}</span>
-                    <span className="min-w-0 flex-1 truncate text-foreground">{c.mensagem}</span>
-                    <span className="text-xs text-foreground/70">{c.enviados}/{c.total} enviados{c.falhas ? ` · ${c.falhas} falhas` : ''}</span>
-                    {(() => {
-                      const est = c.estado ?? c.status;
-                      const cls =
-                        est === 'concluida' ? 'bg-emerald-500/10 text-emerald-600'
-                        : est === 'pausada' ? 'bg-slate-400/15 text-slate-500'
-                        : est === 'aguardando' ? 'bg-amber-500/10 text-amber-600'
-                        : 'bg-blue-500/10 text-blue-600'; // ativa
-                      const rot =
-                        est === 'concluida' ? 'concluída'
-                        : est === 'pausada' ? 'pausada'
-                        : est === 'aguardando' ? 'aguardando'
-                        : 'ativa';
-                      return <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${cls}`}>{rot}</span>;
-                    })()}
-                    {c.envio_habitual && (
-                      <span className="rounded-full border border-border px-2 py-0.5 text-[10px] text-foreground/70">na hora de cada cliente</span>
-                    )}
-                    <button type="button" className="text-[11px] font-semibold text-primary underline" onClick={() => verMetricas(c.id)}>
-                      {metricas[c.id] ? 'ocultar' : 'métricas'}
-                    </button>
-                    {pode && (c.estado ?? c.status) !== 'concluida' && (
-                      <button type="button" className="text-[11px] font-semibold text-foreground/70 underline"
-                        onClick={() => pausarCampanha(c.id, (c.estado ?? c.status) !== 'pausada')}>
-                        {(c.estado ?? c.status) === 'pausada' ? 'retomar' : 'pausar'}
-                      </button>
-                    )}
-                    {podeExcluir && (
-                      <button type="button" className="text-[11px] font-semibold text-destructive underline"
-                        onClick={() => excluirCampanha(c.id)}>
-                        excluir
-                      </button>
-                    )}
-                  </div>
-                  {metricas[c.id] && (
-                    <div className="mt-2 space-y-2">
-                      <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 p-2 text-xs sm:grid-cols-5">
-                        <div><span className="block text-foreground/60">Enviados</span><strong className="text-foreground">{metricas[c.id].enviados}/{metricas[c.id].total}</strong></div>
-                        <div><span className="block text-foreground/60">Cliques no link</span><strong className="text-foreground">{metricas[c.id].cliques}</strong></div>
-                        <div><span className="block text-foreground/60">Pedidos atribuídos (7d)</span><strong className="text-foreground">{metricas[c.id].pedidos}</strong></div>
-                        <div><span className="block text-foreground/60">Receita atribuída</span><strong className="text-foreground">{brl(metricas[c.id].valor)}</strong></div>
-                        <div><span className="block text-foreground/60">Cupons resgatados</span><strong className="text-foreground">{metricas[c.id].cupomCodigo ? metricas[c.id].cupomResgates : '—'}</strong></div>
-                      </div>
-                      {tplAnalytics[c.templateNome ?? c.template_nome]?.enviados > 0 && (
-                        <div className="rounded-lg border border-border p-2 text-xs">
-                          <p className="mb-1 font-semibold text-foreground">Desempenho na Meta (modelo · últimos 30 dias)</p>
-                          <div className="grid grid-cols-2 gap-2 text-foreground/70 sm:grid-cols-5">
-                            <div><span className="block text-foreground/60">Enviados</span><strong className="text-foreground">{tplAnalytics[c.templateNome ?? c.template_nome].enviados}</strong></div>
-                            <div><span className="block text-foreground/60">Entregues</span><strong className="text-foreground">{tplAnalytics[c.templateNome ?? c.template_nome].entregues}</strong></div>
-                            <div><span className="block text-foreground/60">Lidos</span><strong className="text-foreground">{tplAnalytics[c.templateNome ?? c.template_nome].lidos}</strong></div>
-                            <div><span className="block text-foreground/60">Cliques (botão)</span><strong className="text-foreground">{tplAnalytics[c.templateNome ?? c.template_nome].cliques}</strong></div>
-                            <div><span className="block text-foreground/60">Custo (Meta)</span><strong className="text-foreground">{tplAnalytics[c.templateNome ?? c.template_nome].custo > 0 ? brl(tplAnalytics[c.templateNome ?? c.template_nome].custo) : '—'}</strong></div>
-                          </div>
-                        </div>
-                      )}
-                      <ResultadoDoControle controle={metricas[c.id].controle} />
-                      {Array.isArray(metricas[c.id].ab) && metricas[c.id].ab.length > 0 && (
-                        <div className="rounded-lg border border-border p-2 text-xs">
-                          <p className="mb-1 font-semibold text-foreground">Teste A/B</p>
-                          {/* PROMO-R1-19: o mesmo critério do total — cada envio conta uma vez; o pedido só conta para envio que saiu. */}
-                          <p className="mb-1 text-[11px] text-foreground/60">
-                            Enviados = mensagens que saíram. Pedidos = de quem recebeu e pediu em até 7 dias depois (o envio que falhou não conta).
-                          </p>
-                          <div className="grid grid-cols-4 gap-1 text-foreground/70">
-                            <span className="font-semibold">Variante</span><span className="font-semibold">Enviados</span><span className="font-semibold">Cliques</span><span className="font-semibold">Pedidos</span>
-                            {metricas[c.id].ab.map((v: any) => (
-                              <div key={v.variante} className="contents">
-                                <span className="text-foreground">{v.variante}</span>
-                                <span>{v.enviados}</span>
-                                <span>{v.cliques}</span>
-                                <span>{v.pedidos}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        {/* Lista de exclusão — só leitura (cresce sozinha com o "SAIR" do cliente) */}
-        {pode && (
-          <Card className="space-y-2 p-4">
-            <p className="text-sm font-semibold text-foreground">Lista de exclusão (não receber marketing)</p>
-            <p className="text-[13px] text-foreground/70">
-              Preenchida <strong>automaticamente</strong> quando o cliente responde <strong>SAIR</strong> numa campanha (ele recebe a
-              confirmação de que não receberá mais ofertas). É só para <strong>controle</strong> — as campanhas nunca disparam para
-              estes números.
-            </p>
-            {optoutLista.length === 0 ? (
-              <p className="text-[13px] text-foreground/50">Ninguém saiu das campanhas ainda.</p>
-            ) : (
-              <div className="max-h-64 space-y-1 overflow-y-auto">
-                <p className="text-[11px] text-foreground/60">{optoutLista.length} número(s) na lista</p>
-                {optoutLista.map((o, i) => (
-                  <div key={`${o.telefone}-${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-1.5 text-[13px]">
-                    <span className="font-medium text-foreground">
-                      {o.nome || 'Cliente'} · <span className="font-mono text-foreground/70">{o.telefone}</span>
-                    </span>
-                    <span className="text-[11px] text-foreground/50">
-                      {o.motivo === 'palavra_chave'
-                        ? 'saiu por "SAIR"'
-                        : o.motivo === 'link'
-                          ? 'saiu por link'
-                          : o.motivo === 'cardapio_perfil'
-                            ? 'desligou no Perfil do cardápio'
-                            : o.motivo === 'cardapio_checkout'
-                              ? 'desmarcou no pedido do cardápio'
-                              : 'manual'}
-                      {o.criado_em ? ` · ${new Date(o.criado_em).toLocaleDateString('pt-BR')}` : ''}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        )}
+        {/* O histórico de campanhas e a lista de quem pediu SAIR: em páginas, com o total do servidor e erro próprio
+            (PROMO-R1-55, PROMO-R1-56, PROMO-R1-40). */}
+        <HistoricoDeCampanhas pode={pode} podeExcluir={podeExcluir} tplAnalytics={tplAnalytics} versao={versaoHistorico} />
+        {pode && <ListaDeSaida />}
         </>)}
       </div>
     </Shell>

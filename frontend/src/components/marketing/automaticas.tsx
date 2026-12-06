@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, getCategoria } from '@/lib/api';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -882,8 +883,13 @@ export function Automaticas() {
     setErro('');
     const corpo: Record<string, unknown> = {};
     for (const k of chaves) corpo[k] = NUMERICOS.includes(k) ? Number(valores[k]) : valores[k];
+    const enviados = valores; // os valores da tela neste envio
     try {
-      aplicar(await api.salvarMarketingAutomaticas(corpo));
+      const novo: Painel = await api.salvarMarketingAutomaticas(corpo);
+      // PROMO-R1-48: o que a pessoa mudou enquanto o salvar estava no caminho FICA (e segue pendente); o resto vem do servidor.
+      setPainel(novo);
+      setSalvos(paraValores(novo));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, paraValores(novo)));
       toast.success('Automáticas salvas.');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'tente de novo');
