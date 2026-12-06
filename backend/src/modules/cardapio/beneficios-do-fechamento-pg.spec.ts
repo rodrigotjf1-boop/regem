@@ -8,6 +8,7 @@ import { FiscalService } from '../fiscal/fiscal.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
+import { precoAnunciado } from '../../common/preco-promocional';
 import { CardapioService } from './cardapio.service';
 import { cupomDeFreteSemEfeito, freteDaConsulta } from './regras-do-cupom';
 
@@ -23,6 +24,9 @@ import { cupomDeFreteSemEfeito, freteDaConsulta } from './regras-do-cupom';
 // · PROMO-R1-45: a retirada com o cupom de frete grátis de uso único gastava o uso sem dar nada — a entrega seguinte ouvia
 //   "Este cupom esgotou". Agora o uso só é reservado quando o cupom tira uma taxa de entrega que existe; a prévia e a
 //   sugestão seguem a mesma régua.
+// · PROMO-R1-33: preço de R$ 30, promocional de R$ 20 e uma variação obrigatória de R$ 35 — o cardápio anunciava "de R$ 30 por
+//   R$ 20" e o fechamento cobrava R$ 35 (a promoção do produto não vale na variação). Agora o anúncio sai das variações: o
+//   menor preço delas, sem "de" — o mesmo que se cobra.
 //
 // As regras puras sem banco; o fechamento contra o Postgres (TEST_PG_URL), com os serviços de verdade.
 
@@ -96,6 +100,18 @@ describe('o cupom de frete sem efeito (sem banco) — PROMO-R1-45', () => {
   });
 });
 
+describe('o preço anunciado (sem banco) — PROMO-R1-33', () => {
+  it('com variação ativa: o menor preço dela, sem "de" (a promoção do produto não vale na variação)', () => {
+    expect(precoAnunciado('30', '20', ['35'])).toEqual({ preco: 35, precoDe: null });
+    expect(precoAnunciado('30', '20', ['40', '32.5', 'x'])).toEqual({ preco: 32.5, precoDe: null });
+  });
+  it('sem variação: a promoção que vale, como antes', () => {
+    expect(precoAnunciado('30', '20')).toEqual({ preco: 20, precoDe: 30 });
+    expect(precoAnunciado('30', '20', [])).toEqual({ preco: 20, precoDe: 30 });
+    expect(precoAnunciado('15', '20', [])).toEqual({ preco: 15, precoDe: null });
+  });
+});
+
 descrever('o motor de benefícios no fechamento (Postgres real)', () => {
   const pool = new Pool({ connectionString: URL_PG, max: 6 });
   const db = drizzle(pool, { schema }) as any;
@@ -144,7 +160,7 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
     if (empresas.length) {
       for (const t of [
         'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cupom_uso', 'cupom', 'pedido_externo', 'cliente', 'cardapio_bairro',
-        'cardapio_senha_seq', 'cardapio_config', 'produto', 'categoria_produto', 'unidade',
+        'cardapio_senha_seq', 'cardapio_config', 'produto_sugestao', 'produto_variacao', 'produto', 'categoria_produto', 'unidade',
       ])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -308,6 +324,51 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
       expect(robo.cup).toMatchObject({ valido: true, freteGratis: true });
       const naRetirada: any = await cardapio.descontosDoPedido(cfg, { cupom: 'FRETE', tipo: 'retirada', itensOut: [], totalCent: 2000 });
       expect(naRetirada.cup).toMatchObject({ valido: false, motivo: 'Este cupom é de frete grátis: vale só na entrega.' });
+    });
+  });
+
+  describe('PROMO-R1-33: a oferta anunciada é a que se cobra', () => {
+    it('R$ 30, promocional R$ 20 e uma variação obrigatória de R$ 35: o cardápio anuncia R$ 35 sem "de" e o fechamento cobra R$ 35', async () => {
+      const l = await loja({ preco: 30 });
+      await q(`update produto set preco_promocional = 20 where id = $1`, [l.lanche]);
+      const variacao = (await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda) values ($1,$2,'Única',35) returning id`, [l.t, l.lanche]))[0]
+        .id as string;
+      const cat = (await q(`select categoria_id from produto where id = $1`, [l.lanche]))[0].categoria_id as string;
+      const semVariacao = (await q(
+        `insert into produto (tenant_id, nome, categoria_id, preco_venda, preco_promocional, vai_para_producao, controla_estoque)
+         values ($1,'Refri em promoção',$2,30,20,false,false) returning id`,
+        [l.t, cat],
+      ))[0].id as string;
+      const menu: any = await cardapio.menu(l.token);
+      expect(menu.produtos.find((p: any) => p.id === l.lanche)).toMatchObject({ precoVenda: 35, precoDe: null, variacoes: [expect.objectContaining({ id: variacao, precoVenda: 35 })] });
+      // O controle sem variação segue "de R$ 30 por R$ 20".
+      expect(menu.produtos.find((p: any) => p.id === semVariacao)).toMatchObject({ precoVenda: 20, precoDe: 30 });
+      const r: any = await cardapio.receberPedido(
+        l.token,
+        {
+          tipo: 'retirada', cliente: 'Cliente de teste', telefone: telefone(), formaPagamento: 'entrega', confirmarRepetido: true,
+          itens: [{ produtoId: l.lanche, variacaoId: variacao, quantidade: 1 }],
+        } as any,
+      );
+      expect(r).toMatchObject({ ok: true, total: 35 });
+      // O "Peça também" anuncia com a mesma régua.
+      const outroCarrinho = (await q(
+        `insert into produto (tenant_id, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque) values ($1,'Batata',$2,10,false,false) returning id`,
+        [l.t, cat],
+      ))[0].id as string;
+      await q(`insert into produto_sugestao (tenant_id, produto_id, sugerido_id, ordem) values ($1,$2,$3,0), ($1,$2,$4,1)`, [l.t, outroCarrinho, l.lanche, semVariacao]);
+      const sugeridos: any[] = await cardapio.pecaTambem(l.token, outroCarrinho);
+      expect(sugeridos.find((p) => p.id === l.lanche)).toMatchObject({ preco: 35, precoDe: null });
+      expect(sugeridos.find((p) => p.id === semVariacao)).toMatchObject({ preco: 20, precoDe: 30 });
+    });
+
+    it('a variação inativa não entra no anúncio: sem nenhuma ativa, vale a promoção do produto', async () => {
+      const l = await loja({ preco: 30 });
+      await q(`update produto set preco_promocional = 20 where id = $1`, [l.lanche]);
+      await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda, ativo) values ($1,$2,'Grande',35,false)`, [l.t, l.lanche]);
+      const menu: any = await cardapio.menu(l.token);
+      expect(menu.produtos.find((p: any) => p.id === l.lanche)).toMatchObject({ precoVenda: 20, precoDe: 30, variacoes: [] });
+      await expect(cardapio.receberPedido(l.token, { tipo: 'retirada', cliente: 'Cliente', telefone: telefone(), formaPagamento: 'entrega', confirmarRepetido: true, itens: [{ produtoId: l.lanche, quantidade: 1 }] } as any)).resolves.toMatchObject({ total: 20 });
     });
   });
 });

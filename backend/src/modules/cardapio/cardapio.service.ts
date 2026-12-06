@@ -66,7 +66,7 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
-import { precoComPromocao } from '../../common/preco-promocional';
+import { precoAnunciado, precoComPromocao } from '../../common/preco-promocional';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, freteDaConsulta, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
@@ -3235,8 +3235,11 @@ export class CardapioService {
       // Banners ativos e no período (aparecem no topo do cardápio no lugar da busca; B3: o destino de vagas resolvido).
       banners: await this.bannersDoPublico(cfg.tenantId, cfg.unidadeId ?? null),
       produtos: lista.map((p: any) => {
-        // A promoção que vale (PROMO-R1-03/04): maior que zero e menor que o preço de venda — a mesma régua do checkout.
-        const { preco, precoDe } = precoComPromocao(p.precoVenda, p.precoPromocional);
+        const variacoesAtivas = (variacoesDoProduto.get(p.id) ?? []).filter((v) => v.ativo !== false);
+        // A promoção que vale (PROMO-R1-03/04): maior que zero e menor que o preço de venda — a mesma régua do checkout. Com
+        // variação ativa (escolha obrigatória na tela), o preço anunciado é o menor dela, sem "de": é o que o fechamento
+        // cobra (PROMO-R1-33 — o "de R$ 30 por R$ 20" saía por R$ 35).
+        const { preco, precoDe } = precoAnunciado(p.precoVenda, p.precoPromocional, variacoesAtivas.map((v) => v.precoVenda));
         return {
           id: p.id,
           nome: p.nome,
@@ -3265,8 +3268,7 @@ export class CardapioService {
               const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
               return doGrupo.length > 0 && !doGrupo.some(opcaoEmVenda);
             }),
-          variacoes: (variacoesDoProduto.get(p.id) ?? [])
-            .filter((v) => v.ativo !== false)
+          variacoes: variacoesAtivas
             .map((v) => ({
               id: v.id,
               nome: v.nome,
@@ -5277,11 +5279,12 @@ export class CardapioService {
     const carrinho = (produtosCsv ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const excluir = new Set(carrinho);
     const disp = (p: any) => p.ativo !== false && p.disponivelCardapio !== false && !excluir.has(p.id);
-    const mapProd = (p: any) => ({
+    const mapProd = (p: any, precosDasVariacoes: unknown[]) => ({
       id: p.id,
       nome: p.nome,
-      // A promoção que vale (PROMO-R1-03/04), a mesma régua do menu e do checkout.
-      ...precoComPromocao(p.precoVenda, p.precoPromocional),
+      // O preço anunciado, a mesma régua do menu e do checkout: a promoção que vale (PROMO-R1-03/04) e, com variação ativa, o
+      // menor preço dela, sem "de" (PROMO-R1-33).
+      ...precoAnunciado(p.precoVenda, p.precoPromocional, precosDasVariacoes),
       imagem: p.imagemRef ?? null,
     });
     const out: any[] = [];
@@ -5289,7 +5292,7 @@ export class CardapioService {
     const add = (p: any) => {
       if (disp(p) && !vistos.has(p.id)) {
         vistos.add(p.id);
-        out.push(mapProd(p));
+        out.push(p);
       }
     };
 
@@ -5333,7 +5336,24 @@ export class CardapioService {
         }
       }
     }
-    return out.slice(0, 6);
+    const escolhidos = out.slice(0, 6);
+    // As variações ativas dos escolhidos, numa leitura só (o preço anunciado — PROMO-R1-33).
+    const variacoes = escolhidos.length
+      ? await this.db
+          .select({ produtoId: produtoVariacao.produtoId, precoVenda: produtoVariacao.precoVenda })
+          .from(produtoVariacao)
+          .where(
+            and(
+              eq(produtoVariacao.tenantId, cfg.tenantId),
+              inArray(produtoVariacao.produtoId, escolhidos.map((p) => p.id)),
+              eq(produtoVariacao.ativo, true),
+              isNull(produtoVariacao.deletedAt),
+            ),
+          )
+      : [];
+    const precosPorProduto = new Map<string, unknown[]>();
+    for (const v of variacoes) precosPorProduto.set(v.produtoId, [...(precosPorProduto.get(v.produtoId) ?? []), v.precoVenda]);
+    return escolhidos.map((p) => mapProd(p, precosPorProduto.get(p.id) ?? []));
   }
 
   // Resposta de um pedido já existente (replay idempotente por client_ref):
