@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
@@ -6,6 +6,34 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
 
 const chaveValida = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
+
+/**
+ * O fornecedor já criado com a mesma chave (EST-R1-70, auditoria do Estoque R1b; V149): devolve se é a MESMA intenção — todo
+ * campo que as telas mandam (nome, CNPJ, contato, telefone, e-mail, observações), com a mesma leitura (espaços nas pontas e o
+ * vazio = não informado; CNPJ e telefone pelos dígitos; e-mail sem maiúsculas) —; senão 409 com o que foi gravado. Antes a chave
+ * reusada com outro nome e outro contato respondia sucesso com o cadastro ANTIGO, e a tela tratava "Atacado A" como o que pediu.
+ */
+function mesmoFornecedorOuConflito(ja: typeof fornecedor.$inferSelect | undefined, dto: CreateFornecedorDto) {
+  if (!ja) throw new ConflictException({ code: 'FORNECEDOR_JA_CRIADO', message: 'Esta chave já foi usada. Feche e confira o cadastro antes de criar de novo.' });
+  const texto = (v: unknown) => String(v ?? '').trim() || null;
+  const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '') || null;
+  const iguais =
+    !ja.deletedAt &&
+    texto(ja.nome) === texto(dto.nome) &&
+    digitos(ja.cnpj) === digitos(dto.cnpj) &&
+    texto(ja.contato) === texto(dto.contato) &&
+    digitos(ja.telefone) === digitos(dto.telefone) &&
+    texto(ja.email)?.toLowerCase() === texto(dto.email)?.toLowerCase() &&
+    texto(ja.obs) === texto(dto.obs);
+  if (iguais) return ja;
+  throw new ConflictException({
+    code: 'FORNECEDOR_JA_CRIADO',
+    message: ja.deletedAt
+      ? `Este fornecedor ("${ja.nome}") já foi criado e depois excluído. Feche e cadastre de novo se ainda precisar.`
+      : `Este fornecedor já foi criado com outros dados: "${ja.nome}". Feche e confira no cadastro antes de criar outro.`,
+    fornecedor: { id: ja.id, nome: ja.nome, cnpj: ja.cnpj, contato: ja.contato, telefone: ja.telefone, email: ja.email, obs: ja.obs, excluido: !!ja.deletedAt },
+  });
+}
 
 @Injectable()
 export class FornecedorService {
@@ -31,7 +59,7 @@ export class FornecedorService {
       .returning();
     if (row || !id) return row;
     const [ja] = await this.db.select().from(fornecedor).where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId)));
-    return ja;
+    return mesmoFornecedorOuConflito(ja, dto);
   }
 
   /**

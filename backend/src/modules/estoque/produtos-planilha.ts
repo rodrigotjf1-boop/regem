@@ -332,7 +332,7 @@ export function montarPrevia(
       nome,
       nomeFormatado: formatarTexto(nome),
       nomeComercial: comercialDaLinha, // como está na planilha (a padronização é só do nome)
-      marcas: limparMarcas(cel(idx.marcas)),
+      marcas: marcasDaCelula(cel(idx.marcas), formato),
       unidadeArquivo,
       unidade: normalizarUnidade(unidadeArquivo),
       categoria,
@@ -374,6 +374,36 @@ export function montarPrevia(
   };
 }
 
+// ── Marcas na célula ──────────────────────────────────────────────────────────────────────
+// EST-R1-61 (auditoria do Estoque R1b; V164, a mesma régua da categoria do ERR-1325): a importação dividia a célula de marcas em
+// ";", "," ou "|" em QUALQUER planilha — o próprio arquivo do Regem com a marca "Campo, Serra e Mar" voltava como "Campo" e
+// "Serra e Mar". No formato do Regem a lista é reversível: separada por "; " e, dentro de uma marca, o ";" dobrado (";;"). A
+// planilha de fora (Alô Chefia, a comum) segue a heurística de texto livre (`limparMarcas`).
+
+/** A célula de marcas da exportação do Regem: "; " entre as marcas, o ";" de dentro de uma marca dobrado. */
+export function celulaDasMarcas(marcas: unknown): string {
+  return (Array.isArray(marcas) ? marcas : []).map((m) => String(m ?? '').replace(/;/g, ';;')).join('; ');
+}
+
+/** As marcas de uma célula: no formato do Regem, a lista exata de `celulaDasMarcas`; nos outros, a heurística de texto livre. */
+export function marcasDaCelula(texto: string, formato: Formato): string[] {
+  if (formato !== 'regem') return limparMarcas(texto);
+  const marcas: string[] = [];
+  let atual = '';
+  for (let i = 0; i < texto.length; i++) {
+    if (texto[i] !== ';') atual += texto[i];
+    else if (texto[i + 1] === ';') {
+      atual += ';';
+      i++;
+    } else {
+      marcas.push(atual);
+      atual = '';
+    }
+  }
+  marcas.push(atual);
+  return limparMarcas(marcas);
+}
+
 // ── Exportação ────────────────────────────────────────────────────────────────────────────
 // Os títulos são os mesmos que a importação reconhece: o arquivo exportado entra de volta.
 export function tabelaDeExportacao(itens: any[], verFinanceiro: boolean): { linhas: (string | number | null)[][]; larguras: number[] } {
@@ -386,7 +416,7 @@ export function tabelaDeExportacao(itens: any[], verFinanceiro: boolean): { linh
   const linhas: (string | number | null)[][] = [cab];
   for (const i of itens) {
     const l: (string | number | null)[] = [
-      i.nome, i.nomeComercial ?? '', (Array.isArray(i.marcas) ? i.marcas : []).join('; '),
+      i.nome, i.nomeComercial ?? '', celulaDasMarcas(i.marcas),
       i.categoriaNome ?? '', i.unidadeLista ?? i.unidadeMedida, n(i.estoqueMinimo), n(i.saldo),
     ];
     if (verFinanceiro) l.push(n(i.custoMedio), n(i.valorEstoque));

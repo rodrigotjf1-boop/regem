@@ -312,6 +312,9 @@ export class ComprasService {
             comFalta: sql<number>`count(*) filter (where ${compraItem.qtdRecebida} is not null and ${compraItem.qtdRecebida} < ${compraItem.quantidade})`,
             // "Não sei" no recebimento (mig 504): a situação "Validade pendente" da lista.
             validadesPendentes: sql<number>`count(*) filter (where ${compraItem.validadePendente})`,
+            // As linhas sem quantidade AFERIDA (EST-R1-68): o pedido recebido pela nota do Mister com "Não" (`marcarRecebidoSemEstoque`)
+            // fica recebido com todas assim — o valor acima é o do pedido (estimativa), não o conferido.
+            semConferencia: sql<number>`count(*) filter (where ${compraItem.qtdRecebida} is null)`,
           })
           .from(compraItem)
           .where(inArray(compraItem.listaId, ids))
@@ -336,6 +339,9 @@ export class ComprasService {
       itensSemCusto: Number(por.get(l.id)?.semCusto ?? 0),
       itensComFalta: l.status === 'recebida' ? Number(por.get(l.id)?.comFalta ?? 0) : 0,
       validadesPendentes: Number(por.get(l.id)?.validadesPendentes ?? 0),
+      // EST-R1-68: a conferência EFETIVA — recebido e com a quantidade aferida em toda linha. Recebido sem conferência, o valor
+      // é a estimativa do pedido e a tela diz "estimativa" (antes dizia "conferido": R$ 60 de um pedido que ninguém contou).
+      conferida: l.status === 'recebida' && Number(por.get(l.id)?.n ?? 0) > 0 && Number(por.get(l.id)?.semConferencia ?? 0) === 0,
       temListaDoQueFaltou: comListaDoQueFaltou.has(l.id),
     }));
   }
@@ -414,6 +420,9 @@ export class ComprasService {
         ...i,
         custoUnitario: verFinanceiro ? i.custoUnitario : null,
         custoPedido: verFinanceiro ? i.custoPedido : null,
+        // EST-R1-62: SE o pedido tem valor nesta linha (nunca o valor) — a conferência de quem não vê R$ deixa o campo em
+        // branco e o `receber` usa o do pedido; a tela conta essa linha "pelo valor do pedido" e a conta a pagar que ela gera.
+        temCustoNoPedido: i.custoUnitario != null,
         sugestao: memoria.get(i.itemId) ?? null,
       })),
     };

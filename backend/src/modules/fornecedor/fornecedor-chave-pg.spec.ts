@@ -75,6 +75,47 @@ descrever('fornecedor: a mesma intenção cria um só (Postgres real)', () => {
     expect(b.nome).toBe('Da loja 2');
   });
 
+  // EST-R1-70 (auditoria do Estoque R1b; V149): a chave reusada com OUTRO conteúdo respondia sucesso com o cadastro antigo.
+  it('EST-R1-70: a mesma chave com outro nome e outro contato → 409 com o gravado; nada muda no banco', async () => {
+    const t = await empresa();
+    const chave = randomUUID();
+    const a: any = await s.create(t, { nome: 'Atacado A', contato: 'Joana', telefone: '(11) 98888-7777', chave } as any);
+    let erro: any = null;
+    await s.create(t, { nome: 'Atacado B', contato: 'Pedro', chave } as any).catch((e) => (erro = e));
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({
+      code: 'FORNECEDOR_JA_CRIADO',
+      fornecedor: { id: a.id, nome: 'Atacado A', contato: 'Joana', excluido: false },
+    });
+    expect(String(erro.getResponse().message)).toContain('"Atacado A"');
+    expect(await q(`select nome, contato from fornecedor where tenant_id = $1`, [t])).toEqual([{ nome: 'Atacado A', contato: 'Joana' }]);
+    // Um campo só diferente (o contato) também é outra intenção.
+    erro = null;
+    await s.create(t, { nome: 'Atacado A', contato: 'Pedro', telefone: '(11) 98888-7777', chave } as any).catch((e) => (erro = e));
+    expect(erro?.getStatus?.()).toBe(409);
+  });
+
+  it('EST-R1-70: o reenvio idêntico (espaços nas pontas, telefone em outra forma, vazio = ausente) continua sucesso com o mesmo id', async () => {
+    const t = await empresa();
+    const chave = randomUUID();
+    const a: any = await s.create(t, { nome: 'Atacado A', contato: 'Joana', telefone: '(11) 98888-7777', email: 'Compras@Atacado.com', chave } as any);
+    const b: any = await s.create(t, { nome: ' Atacado A ', contato: 'Joana ', telefone: '11988887777', email: 'compras@atacado.com', obs: '', chave } as any);
+    expect(b.id).toBe(a.id);
+    expect(await quantos(t)).toBe(1);
+  });
+
+  it('EST-R1-70: a chave de um fornecedor já excluído → 409 que diz "excluído" (não devolve o cadastro apagado como novo)', async () => {
+    const t = await empresa();
+    const chave = randomUUID();
+    const a: any = await s.create(t, { nome: 'Atacado C', chave } as any);
+    await q(`update fornecedor set deleted_at = now() where id = $1`, [a.id]);
+    let erro: any = null;
+    await s.create(t, { nome: 'Atacado C', chave } as any).catch((e) => (erro = e));
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({ fornecedor: { id: a.id, excluido: true } });
+    expect(String(erro.getResponse().message)).toContain('excluído');
+  });
+
   it('a chave passa pelo ValidationPipe da API (whitelist) e a inválida é recusada', async () => {
     const pipe = new ValidationPipe({ whitelist: true, transform: true });
     const chave = randomUUID();
