@@ -74,6 +74,7 @@ cliente aqui).
 | C14 | Mudar a forma de pagamento | "MUDAR UM PEDIDO JÁ FEITO": com a equipe (pergunta antes) | resolve (o dono, 01/12) — protótipo `regem-forma-pagamento-cpf.html` a aprovar | Q3 |
 | C15 | Mudar mais de um item de uma vez | desde 01/12 (.f50, decisão do dono): "MAIS DE UMA MUDANÇA" — uma de cada vez, cada uma com a conferência e o "Pode alterar", sem limite por pedido (caíram a 3A, a "um endereço" da decisão 8 e a RE-5); só espera a anterior que ainda está com a loja (`uma_por_vez`) | resolve uma após a outra ✅ | Q3 |
 | C16 | Quer o contato do entregador | o nome só com "compartilhar contato"; o telefone não vai | o contato, se o entregador liberou | Q6 |
+| C17 | Atrasando com a cozinha cheia | "PEDIDO ATRASADO" (.f87, 06/12): o `acompanhar` traz `motivoDoAtraso` = `cozinhaCheia` quando a cozinha está (ou estava, na entrada do pedido) no ponto de virada aprendido da loja ou acima dele — a rotina do tempo estimado (mig 560, `common/prazo-do-pedido.ts`); a desculpa leva o motivo ("a cozinha está com muitos pedidos agora"), nunca a quantidade nem a fila; sem o motivo, nenhum motivo inventado. O `previstoAte` vale também no iFood, na 99 e no Anota Aí (a hora que o app prometeu) | a previsão + a desculpa com o motivo; a equipe só com `chamarAEquipe` | F2 do `docs/plano-tempo-estimado.md` (06/12) |
 
 ## D. Problemas
 

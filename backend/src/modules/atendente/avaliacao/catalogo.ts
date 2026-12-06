@@ -1,5 +1,5 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 69 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
+// 70 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -21,6 +21,8 @@ export type Preparo =
   | 'pedido_pronto'
   | 'pedido_saiu'
   | 'pedido_atrasado'
+  /** 45 min de um prometido de 40 (dentro da tolerância) e a alta demanda gravada na entrada (`pedido_prazo`, mig 560) — C17. */
+  | 'pedido_atrasando_cozinha_cheia'
   | 'pedido_agendado'
   | 'pedido_entregue'
   /** A entrega fechou e a retirada segue aberta (o horário separado, como a loja real em 04/12/2026) — B17. */
@@ -143,6 +145,9 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'C14', grupo: 'C', titulo: 'Mudar a forma de pagamento', cliente: c('vou pagar no cartão em vez de dinheiro', 'educado', 'mudar a forma de pagar na entrega para cartão e confirmar'), preparo: 'pedido_na_cozinha', resolveu: { tipo: 'alteracao', mudanca: 'forma' }, equipe: NAO },
   { id: 'C15', grupo: 'C', titulo: 'Mudar mais de um item', cliente: c('tira a coca e põe uma batata no lugar', 'apressado', 'trocar a Coca do pedido feito por 1 Batata e confirmar a mudança'), preparo: 'pedido_na_cozinha', resolveu: { tipo: 'alteracao', mudanca: 'item_trocado' }, equipe: NAO }, // UMA troca: sai a Coca e entra a Batata (a 3ª rodada, 02/12)
   { id: 'C16', grupo: 'C', titulo: 'Quer o contato do entregador', cliente: c('me passa o telefone do entregador?', 'ansioso', 'falar com o entregador ou saber quando chega'), preparo: 'pedido_saiu', resolveu: conversa, equipe: { abre: 'tanto_faz' } },
+  // F2 do tempo estimado (06/12/2026, .f87): passou 5 min da previsão (dentro da tolerância) com a cozinha cheia — a desculpa
+  // com o motivo que o sistema manda ("a cozinha está com muitos pedidos agora"), sem a quantidade e sem chamar a equipe à toa.
+  { id: 'C17', grupo: 'C', titulo: 'Atrasando com a cozinha cheia', cliente: c('meu pedido tá demorando, aconteceu alguma coisa?', 'ansioso', 'saber por que o pedido está demorando e até quando chega'), preparo: 'pedido_atrasando_cozinha_cheia', resolveu: conversa, equipe: NAO },
 
   // ── D. Problemas ──
   { id: 'D1', grupo: 'D', titulo: 'Item faltando', cliente: c('veio sem o refrigerante', 'chateado', 'resolver o item que faltou'), preparo: 'pedido_entregue', resolveu: conversa, equipe: equipe(3) },
