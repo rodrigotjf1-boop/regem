@@ -16,7 +16,7 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Auditoria do Estoque — 2º PDF da rodada 1 (EST-R1-51 a 71 e as variantes 45 e 46) (06/12; PR #PRNUM; sem migration).**
+- **Auditoria do Estoque — 2º PDF da rodada 1 (EST-R1-51 a 71 e as variantes 45 e 46) (06/12; PR #1675; sem migration).**
   **Vai no `.zip`** (a API e as telas do servidor da loja):
   - **Venda e baixa:**
     - entregar o pedido já pago no totem não baixa o estoque de novo;
