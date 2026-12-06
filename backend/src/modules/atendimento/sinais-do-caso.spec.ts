@@ -65,6 +65,7 @@ describe('o pedido ligado ao caso', () => {
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
       cozinhaCheia: false,
+      chovendo: false,
     };
   };
   const sinais = (p: ReturnType<typeof pedido> | null, textos: string[]) => sinaisDoPedido(p, { prazo: prazoDo(p), textos, agora: t0 });

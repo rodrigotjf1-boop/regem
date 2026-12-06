@@ -3,7 +3,6 @@ import {
   DEMANDA,
   FAIXAS_DE_CARGA,
   FORA_DO_PADRAO,
-  PRAZO,
   REGUAS,
   SOMBRA,
   VIRADA,
@@ -13,6 +12,7 @@ import {
   type Medida,
 } from '../../common/tempo-estimado-niveis';
 import { modoEntrega } from '../entregador/modo-entrega';
+import { AJUSTES_DO_TEMPO_PADRAO, prazoDaConta, type AjustesDoTempo } from '../../common/tempo-estimado-ajustes';
 
 // AS REGRAS DO TEMPO ESTIMADO AUTOMÁTICO — F1, medir e guardar em modo sombra (`docs/plano-tempo-estimado.md`, seções 4.1 a
 // 4.5 e 4.9; mig 560). Tudo aqui é puro (sem banco): a rotina da nuvem (`tempo-estimado.service.ts`) lê os pedidos com as
@@ -41,7 +41,6 @@ export function percentil(valores: readonly number[], p: number): number | null 
 }
 
 export const mediana = (v: readonly number[]) => percentil(v, 0.5);
-const paraCima5 = (n: number) => Math.ceil(n / 5) * 5;
 
 // ── o pedido ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -464,6 +463,8 @@ export function calcularFoto(e: {
   agora: Date;
   fuso: string;
   chuva?: Chuva;
+  /** Os ajustes da loja (mig 561, F2b); sem eles, os padrões (D3: margem 15, mínimo do configurado, máximo 90, chuva +10). */
+  ajustes?: AjustesDoTempo;
 }): FotoDaLoja {
   const { medidas: m, aprendizado: a } = e;
   const pronta = (k: Parameters<typeof medidaPronta>[1]) => !!a && medidaPronta(a.medidas, k);
@@ -518,9 +519,7 @@ export function calcularFoto(e: {
 
   let calculado: number | null = null;
   if (recentePronta && usado != null && trajeto != null) {
-    const bruto = paraCima5(usado + trajeto + (chuva === 'sim' ? PRAZO.extraChuvaMin : 0) + PRAZO.margemMin);
-    const minimo = configurado != null ? Math.max(5, configurado - PRAZO.minimoAbaixoDoConfigurado) : PRAZO.minimoSemConfigurado;
-    calculado = Math.min(PRAZO.maximoMin, Math.max(minimo, bruto));
+    calculado = prazoDaConta({ preparoMin: usado, trajetoMin: trajeto, chovendo: chuva === 'sim', ajustes: e.ajustes ?? AJUSTES_DO_TEMPO_PADRAO, configuradoMin: configurado });
   }
 
   const regime: Regime = alta ? 'alta' : recentePronta ? 'normal' : 'sem_dados';

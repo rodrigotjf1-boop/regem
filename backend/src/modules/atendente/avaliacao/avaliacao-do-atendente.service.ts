@@ -40,12 +40,13 @@ import {
   cadastrarVitrineEBeneficiosDaAvaliacao,
   cadastrarHistoricoDeVendasDaAvaliacao,
   cardapioDaAvaliacao,
+  definirChuvaDaLoja,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   gravarFalaDoCliente,
   limparEmpresaDeAvaliacao,
 } from './empresa-de-avaliacao';
-import { PedidoDoPreparo, horarioDaSituacaoSozinha, prepararSituacao } from './preparos';
+import { PedidoDoPreparo, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, prepararSituacao, situacaoSozinha } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -251,9 +252,10 @@ export class AvaliacaoDoAtendenteService {
       if (!(await this.gravarCaso(id, casoFora(s)))) return void (await this.fechar(id, 'interrompida'));
     }
     const conversam = situacoes.filter((x) => !x.fora);
-    // A loja fechada hoje (B11) e só a retirada aberta (B17) mudam o horário da loja inteira: conversam por último, sozinhas.
-    const juntas = conversam.filter((s) => !horarioDaSituacaoSozinha(s.preparo));
-    const sozinhas = conversam.filter((s) => horarioDaSituacaoSozinha(s.preparo));
+    // A loja fechada hoje (B11) e só a retirada aberta (B17) mudam o horário da loja inteira, e a chuva (C18) o motivo de todo
+    // atraso dela: conversam por último, sozinhas.
+    const juntas = conversam.filter((s) => !situacaoSozinha(s.preparo));
+    const sozinhas = conversam.filter((s) => situacaoSozinha(s.preparo));
     let proxima = 0;
     const trabalhar = async () => {
       while (!parar && proxima < juntas.length) {
@@ -264,11 +266,15 @@ export class AvaliacaoDoAtendenteService {
     await Promise.all(Array.from({ length: Math.min(EM_PARALELO, juntas.length) }, trabalhar));
     for (const s of sozinhas) {
       if (parar) break;
-      await definirHorarioDaLoja(this.db, horarioDaSituacaoSozinha(s.preparo)!);
+      const horario = horarioDaSituacaoSozinha(s.preparo);
+      const chuva = chuvaDaSituacaoSozinha(s.preparo);
       try {
+        if (horario) await definirHorarioDaLoja(this.db, horario);
+        if (chuva) await definirChuvaDaLoja(this.db, true);
         parar = await this.conversarEGravar(id, s, indice.get(s.id) ?? 0);
       } finally {
-        await definirHorarioDaLoja(this.db, 'aberta').catch((e: any) => this.logger.error(`avaliação ${id}: a loja não voltou a abrir — ${e?.message ?? e}`));
+        if (horario) await definirHorarioDaLoja(this.db, 'aberta').catch((e: any) => this.logger.error(`avaliação ${id}: a loja não voltou a abrir — ${e?.message ?? e}`));
+        if (chuva) await definirChuvaDaLoja(this.db, false).catch((e: any) => this.logger.error(`avaliação ${id}: a chuva da loja de avaliação não fechou — ${e?.message ?? e}`));
       }
     }
     await this.fechar(id, parar);

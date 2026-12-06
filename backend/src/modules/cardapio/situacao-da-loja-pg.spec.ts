@@ -271,6 +271,23 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     }
   });
 
+  it('o "vendendo agora" usa a hora do BANCO: com o relógio da API 2 s atrás, o pedido aceito agora conta (ERR-1506)', async () => {
+    await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    await batida(1);
+    // Só o `Date` fica falso (2 s atrás do banco: a API e o banco em máquinas diferentes); os relógios do pg e do jest seguem.
+    jest.useFakeTimers({
+      now: Date.now() - 2000,
+      doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+    });
+    try {
+      await q(`insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status) values ($1, $2, 'anotaai', 'entrega', '[]'::jsonb, 10, 'confirmado')`, [T, U]);
+      // Antes: `criado_em <= <a hora da API>` deixava de fora o pedido gravado pelo relógio do banco — "fechada" com a loja vendendo.
+      expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('aberta');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('a rotina relê o detalhe só quando falta ou passou de 6 h; a falha não repete na volta seguinte', async () => {
     const ig: any = (await food99.integracoesAtivas()).find((x: any) => x.tenantId === T);
     let leituras = 0;

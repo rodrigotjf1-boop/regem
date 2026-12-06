@@ -4,7 +4,8 @@
 > Esta é a versão do repositório: **sem os números da loja real**. As medidas da loja piloto ficam fora do git (regra do
 > repositório: nada de dado de loja de verdade); os exemplos daqui são de uma loja inventada, a "Loja Exemplo".
 > No ar: a **F1** (medir e guardar, em modo sombra — mig 560) e a **F2a** (o atendente com a promessa de cada canal e o
-> motivo nas desculpas — instruções `.f87`). O resto da frente está na seção 5.
+> motivo nas desculpas — instruções `.f87`). Pronta no ramo, sem as telas: a **F2b do servidor** (mig 561, `.f88`). O
+> resto da frente está na seção 5.
 
 ## 0. O pedido do dono (06/12/2026)
 
@@ -221,11 +222,30 @@ de padrão, o atraso de verdade em dois canais e a medida suspeita num canal só
 | F0 · Conferências | iFood (o concluído é a entrega? como o prazo se compõe com o `myPreparationTime`?), portal da 99, suporte do Anota Aí, token do INMET, app do entregador na piloto | — | Com o dono |
 | **F1 · Medir e guardar (sombra)** | A rotina de 5 min, as cinco tabelas, a curva semanal, os níveis, os episódios, a promessa de cada pedido. **Não publica nada** (D4) | 560 | **No ar** |
 | **F2a · Atendente** | A promessa de todos os canais no `acompanhar`, o motivo nas desculpas (`.f87`), a C17 na avaliação | — | **No ar** |
-| F2b · Atendente e loja | Os ajustes (margem, mínimo, máximo, extra da chuva, aviso no início), o botão "Está chovendo", a faixa "Tempo agora", a causa do episódio, a chuva e o aviso no início no atendente, os casos de chuva na avaliação | 1 (os ajustes) | Espera o protótipo |
+| F2b · Atendente e loja | Os ajustes (margem, mínimo, máximo, extra da chuva, aviso no início), o botão "Está chovendo", a faixa "Tempo agora", a causa do episódio, a chuva e o aviso no início no atendente, os casos de chuva na avaliação | 561 (os ajustes e a chuva) | **Servidor pronto no ramo** (abaixo); as telas esperam o protótipo |
 | F3 · Publicar no cardápio e no robô | O prazo de agora no menu, no checkout, na confirmação e no resumo. Liga e desliga por loja; nasce desligado, quem liga é o dono | — | Depois de 2 a 4 semanas de sombra |
 | F4 · Aplicativos | O tempo de preparo no iFood pelo Orzuni; 99 e Anota Aí só se a F0 achar o caminho | Orzuni: a confirmar | Depois da F3 |
 | F5 · Chuva automática | O Pulso lê as estações do INMET; o extra da chuva aprendido | Talvez 1 | Espera o token |
 | F6 · Análises | Relatórios › Tempos, o Mister com os episódios, o resumo semanal | — | Com os dados |
+
+**A F2b no servidor (06/12/2026, ramo `feat/tempo-estimado-f2b` — sobe com as telas, numa PR só):**
+
+- **Mig 561 (só nuvem):** `tempo_loja_ajuste` (uma linha por loja; sem linha, o padrão — escrito no leitor,
+  `common/tempo-estimado-ajustes.ts`) e `tempo_chuva` (a marca do "Está chovendo": vale 2 h, uma aberta por loja pelo
+  índice único parcial; "Parou de chover" fecha com `parou`, a vencida fecha com `venceu`). Os "publicar" existem na
+  tabela, mas a rota recusa até a F3/F4.
+- **A conta da rotina** usa os ajustes da loja e a chuva valendo: preparo + trajeto + o extra da chuva + a margem, para
+  cima de 5 em 5, entre o mínimo e o máximo (`prazoDaConta`). A foto guarda `chuva_fonte` e `chuva_em`. Nada é publicado.
+- **As rotas** (`/tempo-estimado/…`): `GET agora` (o "tempo agora" do painel: a foto de até 12 min, a chuva, os
+  episódios abertos e os ajustes), `POST chuva` (`{ chovendo }`, supervisão para cima), `PUT episodios/:id/causa`
+  (supervisão para cima) — as três também no servidor da loja, que pede à nuvem com o token do sincronismo e mostra
+  "sem conexão" quando não alcança; e `GET`/`PUT ajustes` (só nuvem; salvar: presidente e gerente; salva só o que mudou).
+- **O atendente (`.f88`):** o `motivoDoAtraso` ganha `chuva` (com o pedido na rua, a chuva vem antes da cozinha cheia):
+  saiu = a pista molhada e "seu pedido já está a caminho", pedindo um pouco de paciência; na loja = "pode demorar um
+  pouco mais", sem "a caminho". O `consultar_loja` traz `avisoNoInicio` quando a loja ligou o aviso e a última foto
+  está na alta: uma vez, no começo do pedido, "a estimativa é ajustada automaticamente de acordo com a quantidade de
+  pedidos na cozinha" — sem quantidade e sem desculpa.
+- **A avaliação:** a C18 (atrasando com chuva, já saiu) conversa por último, sozinha — a marca vale para a loja inteira.
 
 **As PRs da frente:** a F1 e a F2a subiram juntas, antes do fim da frente, porque o modo sombra (D4) só tem valor com a
 F1 rodando em produção 2 a 4 semanas antes da F3. Daqui em diante, as fases acumulam num ramo e sobem numa PR só
