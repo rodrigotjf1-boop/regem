@@ -78,9 +78,18 @@ export function lerAjusteAlterado(dto: unknown): {
   clienteCancela?: boolean;
   roboMudaForma?: boolean;
   roboTrocaNotaCpf?: boolean;
+  roboDevolvePix?: boolean;
 } {
   const d = (dto ?? {}) as any;
-  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean } = {};
+  const r: {
+    som?: SomDoAlterado;
+    roboMuda?: boolean;
+    roboCobraPix?: boolean;
+    clienteCancela?: boolean;
+    roboMudaForma?: boolean;
+    roboTrocaNotaCpf?: boolean;
+    roboDevolvePix?: boolean;
+  } = {};
   if (d.som !== undefined) {
     if (!(SONS_DO_ALTERADO as readonly string[]).includes(d.som))
       throw new BadRequestException('Som do pedido alterado: escolha "uma vez", "a cada 1 minuto" ou "a cada 2 minutos".');
@@ -94,6 +103,8 @@ export function lerAjusteAlterado(dto: unknown): {
   // C14/E4 (mig 539; nascem ligados).
   if (d.roboMudaForma !== undefined) r.roboMudaForma = exigirBooleano(d.roboMudaForma, 'O cliente muda a forma de pagamento pelo atendente');
   if (d.roboTrocaNotaCpf !== undefined) r.roboTrocaNotaCpf = exigirBooleano(d.roboTrocaNotaCpf, 'O atendente troca a nota para pôr o CPF');
+  // Mig 557 (EP-10; nasce desligado).
+  if (d.roboDevolvePix !== undefined) r.roboDevolvePix = exigirBooleano(d.roboDevolvePix, 'O atendente devolve no Pix o item tirado de pedido pago');
   if (Object.values(r).every((v) => v === undefined))
     throw new BadRequestException('Pedido alterado: nada para salvar (o som do KDS ou os ajustes do robô).');
   return r;
@@ -121,6 +132,11 @@ export interface Mudanca {
    * P1b (FP-2, FP-7b): `pix` = o que foi pago agora no Pix; `nadaACobrar` = a porta ficou com zero.
    */
   pagamento?: { de: string; para: string; maquininha: boolean; pix?: number; nadaACobrar?: boolean } | null;
+  /**
+   * Mig 557 (EP-2): o item saiu do pedido pago no Pix e `valor` volta ao cliente no Pix (o preço cheio menos `desconto`, a parte
+   * dele no cupom). O painel, a via e a linha do tempo mostram "Devolver R$ X no Pix"; a devolução anda na fila da nuvem.
+   */
+  devolucaoPix?: { valor: number; desconto: number } | null;
 }
 
 // ===== C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma NA PORTA =====
@@ -268,6 +284,18 @@ function partesNaPortaDe(atual: any): { rotulo: string; forma: string; meio: Mei
   });
 }
 
+/** As formas gravadas CRUAS, sem o meio (o rótulo do pedido manual, o "pagar na entrega"), pela chave sem acento. */
+const FORMA_CRUA_DA_PORTA = new Set(['cartao', 'cartao (maquininha)', 'cartao na entrega', 'cartao na retirada', 'maquininha', 'dinheiro', 'entrega', 'na entrega']);
+
+/** O meio da parte gravada: o gravado; sem ele, pelo nome ("Cartão" = maquininha; "Dinheiro", ou o "pagar na entrega" com a nota). */
+function meioDaParteGravada(a: { forma: string; meio: MeioNaPorta | null; rotulo: string }): MeioNaPorta | null {
+  if (a.meio) return a.meio;
+  const t = chaveDoItem(`${a.forma} ${a.rotulo}`);
+  if (/cart|maquin|debito|credito/.test(t)) return 'cartao';
+  if (/dinheiro/.test(t)) return 'dinheiro';
+  return null;
+}
+
 export type PagamentoNaPorta = {
   pagamentos: any[];
   trocoPara: string | null;
@@ -288,7 +316,7 @@ export function pagamentoNaPorta(
   pedidas: ParcelaPedida[],
   devidoCent: number,
   o: { pixCent?: number | null } = {},
-): { ok: true; igual: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
+): { ok: true; igual: boolean; mesmoSentido: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
   // FIN-R14-01: quitado pelo SALDO reconciliado (o mesmo do recebimento — V74, V115): a encomenda antiga com o sinal numa
   // parcela só não é "já pago" — o resto continua em aberto. O pedido com o sinal que cobre o total segue recusado.
   if (quitadoNaPorta(atual, devidoCent)) {
@@ -359,9 +387,27 @@ export function pagamentoNaPorta(
         centavos(a.valor) === centavos(novas[i].valor) &&
         (a.troco ?? null) === (novas[i].troco ?? null),
     );
+  // A 27ª rodada da avaliação do atendente (ERR-1460): o pedido gravado com a forma CRUA ("Cartão", o pedido manual do painel
+  // com "cartao", o "pagar na entrega" com a nota) e a forma nova na porta com o meio ("Cartão (maquininha)") são o MESMO
+  // pagamento — o atendente mandava "Cartão → Cartão (maquininha)" para o cliente confirmar. Só o atendente usa (diz "já está
+  // assim"); o painel segue pelo `igual` e pode gravar o meio.
+  const mesmoSentido =
+    igual ||
+    (!pixCent &&
+      antes.length === novas.length &&
+      antes.every(
+        (a, i) =>
+          novas[i].forma === 'entrega' &&
+          novas[i].meio != null &&
+          FORMA_CRUA_DA_PORTA.has(chaveDoItem(a.forma)) &&
+          meioDaParteGravada(a) === novas[i].meio &&
+          centavos(a.valor) === centavos(novas[i].valor) &&
+          (a.troco ?? null) === (novas[i].troco ?? null),
+      ));
   return {
     ok: true,
     igual,
+    mesmoSentido,
     valores: {
       pagamentos: [...prepagas, ...doPix, ...novas],
       trocoPara: trocoDaParte != null ? trocoDaParte.toFixed(2) : null,
@@ -398,6 +444,15 @@ export const observacaoDepois = (antes: unknown, nova: string) =>
   [String(antes ?? '').trim(), nova].filter(Boolean).join(' · ');
 
 export const mudancaVazia = (): Mudanca => ({ itens: [], endereco: null, taxa: null, troco: null, tipo: null });
+
+/**
+ * O aviso de STATUS ao cliente depois de uma alteração (ERR-1460): só quando a troca de tipo muda o aviso do status em que o
+ * pedido está (o pronto: o da entrega não avisa; o da retirada é o "pronto para retirar"). Nos outros casos o status não mudou —
+ * o aviso repetia "Recebemos seu pedido e ele já está em produção" junto do "Pronto!" da mudança (a 27ª rodada da avaliação do
+ * atendente, B15; a C10 da 25ª), no WhatsApp e no cardápio online.
+ */
+export const avisaOStatusDepoisDaAlteracao = (m: Pick<Mudanca, 'tipo'> | null | undefined, status: unknown): boolean =>
+  !!m?.tipo && String(status ?? '') === 'pronto';
 
 /** A cozinha recebe aviso (via, KDS, som) só quando os ITENS mudam — endereço e troco não mudam nada para ela. */
 export const mudaACozinha = (m: Mudanca) => m.itens.length > 0;
@@ -454,7 +509,10 @@ export interface ValoresDoPedido {
   taxaEntrega: string;
 }
 
-export type RecusaDosValores = { code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX' | 'SOMA_DAS_FORMAS'; message: string };
+export type RecusaDosValores = {
+  code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX' | 'SOMA_DAS_FORMAS' | 'VALOR_DA_DEVOLUCAO';
+  message: string;
+};
 
 const brl = (n: number) => `R$ ${r2(n).toFixed(2).replace('.', ',')}`;
 
@@ -477,10 +535,13 @@ export function pagoAntes(ped: any): boolean {
  */
 export function valoresDepois(
   ped: any,
-  o: { deltaItens: number; taxaNova: number; trocoPara?: number | null; pagoNaHora?: number | null },
+  o: { deltaItens: number; taxaNova: number; trocoPara?: number | null; pagoNaHora?: number | null; devolvidoNoPix?: number | null },
 ): { ok: true; valores: ValoresDoPedido; aReceber: number } | { ok: false; recusa: RecusaDosValores } {
   const taxaAntes = r2(Number(ped?.taxaEntrega ?? 0));
   const taxaNova = r2(o.taxaNova);
+  // A DEVOLUÇÃO PARCIAL DO PIX (mig 557, EP-2): o item sai do pedido pago no Pix e volta ao cliente o valor dele MENOS a parte
+  // no cupom — o total cai pelo que volta, não pelo preço cheio (o desconto que fica com a loja some junto com o item).
+  if (o.devolvidoNoPix != null && Number(o.devolvidoNoPix) > 0) return valoresComDevolucao(ped, o, taxaAntes, taxaNova);
   const delta = r2(o.deltaItens + (taxaNova - taxaAntes));
   const pagoAgora = o.pagoNaHora != null && Number(o.pagoNaHora) > 0;
   if (pagoAgora && r2(Number(o.pagoNaHora)) !== delta) {
@@ -558,6 +619,56 @@ export function valoresDepois(
       valorPagoCliente: ped?.valorPagoCliente != null ? r2(Number(ped.valorPagoCliente) + delta).toFixed(2) : null,
       pagamentos,
       trocoPara: trocoPara != null ? trocoPara.toFixed(2) : null,
+      taxaEntrega: taxaNova.toFixed(2),
+    },
+  };
+}
+
+/**
+ * Os valores do pedido PAGO NO PIX depois que um item sai com a devolução (mig 557). Só a saída de itens (sem taxa nova, sem Pix
+ * de adicional); o que volta (`devolvidoNoPix`) é o valor cheio do que sai menos a parte dele no cupom — nunca mais que o valor
+ * cheio. O total e o valor pago pelo cliente caem pelo que volta; o bruto (itens a preço cheio) cai pelo preço cheio; a parcela
+ * do Pix (a pré-paga do pedido) cai pelo que volta — o pré-pago continua igual ao total e o entregador segue sem nada a receber.
+ */
+function valoresComDevolucao(
+  ped: any,
+  o: { deltaItens: number; trocoPara?: number | null; pagoNaHora?: number | null; devolvidoNoPix?: number | null },
+  taxaAntes: number,
+  taxaNova: number,
+): { ok: true; valores: ValoresDoPedido; aReceber: number } | { ok: false; recusa: RecusaDosValores } {
+  const recusa = (message: string) => ({ ok: false as const, recusa: { code: 'VALOR_DA_DEVOLUCAO' as const, message } });
+  const devolvidoCent = Math.round(Number(o.devolvidoNoPix) * 100);
+  const saiCent = -Math.round(Number(o.deltaItens) * 100);
+  if (!pagoAntes(ped)) return recusa('O pedido não está pago: não há o que devolver no Pix.');
+  if (o.pagoNaHora != null && Number(o.pagoNaHora) > 0) return recusa('A devolução não vai junto com um Pix de item novo.');
+  if (taxaNova !== taxaAntes) return recusa('A devolução vale só para a saída de itens (a taxa de entrega não muda).');
+  if (!(saiCent > 0)) return recusa('A mudança não tira valor do pedido: não há o que devolver.');
+  if (devolvidoCent > saiCent) return recusa(`A devolução (${brl(devolvidoCent / 100)}) passa do valor do que sai (${brl(saiCent / 100)}).`);
+  const totalCent = Math.round(Number(ped?.total ?? 0) * 100) - devolvidoCent;
+  if (totalCent <= 0) return { ok: false, recusa: { code: 'VALOR_NEGATIVO', message: 'O pedido ficaria sem valor: para tirar tudo, cancele o pedido.' } };
+  let pagamentos: any[] | null = Array.isArray(ped?.pagamentos) && ped.pagamentos.length ? ped.pagamentos.map((p: any) => ({ ...p })) : null;
+  if (pagamentos) {
+    const ix = pagamentos.findIndex((p) => p?.prepago && !p?.adicional && !p?.sinal);
+    if (ix >= 0) {
+      const novo = Math.round((Number(pagamentos[ix].valor) || 0) * 100) - devolvidoCent;
+      if (novo < 0) return { ok: false, recusa: { code: 'VALOR_NEGATIVO', message: 'A parcela do Pix ficaria com valor negativo.' } };
+      pagamentos[ix].valor = novo / 100;
+    }
+  }
+  const aReceber = pagamentos
+    ? r2(pagamentos.filter((p) => !p?.prepago).reduce((a, p) => a + (Number(p?.valor) || 0), 0))
+    : ped?.pago
+      ? 0
+      : r2(Number(ped?.valorPagoCliente ?? ped?.total ?? 0) - devolvidoCent / 100);
+  return {
+    ok: true,
+    aReceber,
+    valores: {
+      total: (totalCent / 100).toFixed(2),
+      valorBruto: ped?.valorBruto != null ? r2(Number(ped.valorBruto) + o.deltaItens).toFixed(2) : null,
+      valorPagoCliente: ped?.valorPagoCliente != null ? ((Math.round(Number(ped.valorPagoCliente) * 100) - devolvidoCent) / 100).toFixed(2) : null,
+      pagamentos,
+      trocoPara: ped?.trocoPara != null && Number(ped.trocoPara) > 0 ? r2(Number(ped.trocoPara)).toFixed(2) : null,
       taxaEntrega: taxaNova.toFixed(2),
     },
   };

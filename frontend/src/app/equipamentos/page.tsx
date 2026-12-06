@@ -24,7 +24,10 @@ import { NovoPcComImpressora } from '@/components/equipamentos/novo-pc-impressor
 import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
 import { FaixaDaPonteNosPcs } from '@/components/equipamentos/faixa-da-ponte-pcs';
 import { TelaSenhasGaveta } from '@/components/senhas/tela-senhas-gaveta';
-import { agruparPorPc, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, podeReativar, seloDe, situacaoDe, tipoDe } from '@/components/equipamentos/equipamento';
+import {
+  agruparPorPc, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, podeReativar, seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe,
+  TIPOS_DO_SERVIDOR_DA_LOJA, type ServidorAtivo,
+} from '@/components/equipamentos/equipamento';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -50,7 +53,9 @@ export default function EquipamentosPage() {
   const [erroEstado, setErroEstado] = useState(false);
   const [estadoLidoEm, setEstadoLidoEm] = useState<Date | null>(null);
   const [avisosRota, setAvisosRota] = useState<any[]>([]);
-  const [peloServidorLocal, setPeloServidorLocal] = useState(false);
+  // As lojas com servidor da loja ligado (EDGE-R1-76): cada equipamento decide pela loja DELE, não pela empresa.
+  const [servidorAtivo, setServidorAtivo] = useState<ServidorAtivo>(null);
+  const [categoria, setCategoria] = useState<string | null>(null);
   const [fila, setFila] = useState<any[] | null>(null);
   // Os totais REAIS da fila (IMP-R4-12): a lista traz o que pede ação inteiro e só o mais recente do histórico.
   const [totaisFila, setTotaisFila] = useState<TotaisDaFila | null>(null);
@@ -128,7 +133,7 @@ export default function EquipamentosPage() {
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
     api.unidades().then((u) => setUnidades((u as any[]) ?? [])).catch(() => setUnidades([]));
     api.setores().then((s) => setSetores((s as any[]) ?? [])).catch(() => setSetores([]));
-    api.edgeAtivo().then((r: any) => setPeloServidorLocal(!!r?.ativo)).catch(() => {});
+    api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
     api.avisosRoteamento().then((r: any) => setAvisosRota((r as any[]) ?? [])).catch(() => setAvisosRota([]));
     // No servidor da loja, o endereço dele para o grupo "Servidor da loja" (só gestão com a permissão).
     if (process.env.NEXT_PUBLIC_EDGE === '1') api.edgeRede().then((r: any) => setServidorRede(r ?? null)).catch(() => setServidorRede(null));
@@ -143,6 +148,7 @@ export default function EquipamentosPage() {
     }
     // O servidor só aceita presidente e gerente no cadastro de equipamentos (o suporte entra como eles).
     setPode(['presidente', 'gerente', 'suporte'].includes(getCategoria() ?? ''));
+    setCategoria(getCategoria()); // o formulário oferece só os tipos que o servidor aceita deste perfil (EDGE-R1-72)
     void reload();
   }, [reload, router]);
 
@@ -186,8 +192,9 @@ export default function EquipamentosPage() {
     );
 
   const est = estado ?? (erroEstado ? { [ESTADO_NAO_LIDO]: true } : {});
-  // Na nuvem, o endereço do servidor da loja vem da saúde da batida (`servidor.rede` na linha dele).
-  const servidorDaLista = lista.find((e) => e.tipo === 'servidor_local' && e.ativo && !ehGogem(e) && e.servidor?.rede)?.servidor?.rede ?? null;
+  // Na nuvem, o endereço de cada servidor da loja vem da saúde da batida (`servidor.rede` na linha dele) — o "Por PC" lê o do
+  // servidor de cada cartão, já filtrado (EDGE-R1-64); no servidor da loja, `servidorRede` é o desta máquina.
+  const nomeDaLoja = (u: string | null) => (u ? unidades.find((x) => x.id === u)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
   const unidadeDe = (e: any) => (e.unidadeId ? unidades.find((u) => u.id === e.unidadeId)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
   const setorDe = (e: any) => (e.setorId ? setores.find((s) => s.id === e.setorId)?.nome ?? 'Setor fora da lista' : '');
   const SITUACOES: Situacao<any>[] = [
@@ -221,9 +228,15 @@ export default function EquipamentosPage() {
     mudos ? `${mudos} ${mudos === 1 ? 'equipamento sem responder' : 'equipamentos sem responder'}` : estado ? 'nenhuma impressora sem responder' : '',
     !vendoRevogados && guardados ? `${guardados} ${guardados === 1 ? 'revogado guardado' : 'revogados guardados'} — veja em “Revogados”` : '',
   ].filter(Boolean).join(' · ');
-  // Com servidor local, impressora, KDS e estação de impressão são configurados nele: a nuvem recusa,
-  // então nem oferece (a estação pareia no servidor da loja — o código também sai lá).
-  const doServidorLocal = (e: any) => peloServidorLocal && ['impressora', 'kds', 'estacao_impressao', 'tela_senhas'].includes(e.tipo);
+  // Com servidor local NA LOJA DO EQUIPAMENTO, impressora, KDS, estação de impressão e tela de senhas são configurados nele: a
+  // nuvem recusa, então nem oferece (a estação pareia no servidor da loja — o código também sai lá). A loja sem servidor segue
+  // pela nuvem, mesmo que outra loja da empresa tenha o dela (EDGE-R1-76; a mesma regra do `edgeAtivo` com a loja).
+  const doServidorLocal = (e: any) => servidorAtivoNaLoja(servidorAtivo, e.unidadeId) && TIPOS_DO_SERVIDOR_DA_LOJA.includes(e.tipo);
+  // As lojas com servidor ligado, para a faixa (sem a lista por loja — servidor antigo ou batida sem loja —, a frase de sempre).
+  const lojasComServidor =
+    servidorAtivo?.ativo && Array.isArray(servidorAtivo.unidades) && !servidorAtivo.semUnidade && servidorAtivo.unidades.length
+      ? servidorAtivo.unidades.map((u) => nomeDaLoja(u))
+      : null;
   // O contrário: o celular do app de atendimento (mig 353) se cadastra, pareia e revoga só pela NUVEM (é com ela que o app
   // fala). No servidor da loja ele só aparece — o servidor recusa mexer, então a tela nem oferece.
   // A ponte do chat do iFood e da 99 (mig 366): o mesmo caminho do celular do app.
@@ -271,10 +284,22 @@ export default function EquipamentosPage() {
               Registre os apps satélites (KDS, Terminal de Ponto e o app de atendimento no celular) que se conectam ao Regem. Cada aparelho
               recebe um token ou um código único usado no pareamento.
             </p>
-            {peloServidorLocal && (
+            {servidorAtivo?.ativo && (
               <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
-                Esta loja tem <strong>servidor local (edge) ativo</strong> — a configuração de impressão é gerenciada por ele. Aqui na nuvem ela fica{' '}
-                <strong>somente leitura</strong>; edite as impressoras e os KDS, e teste, no servidor local da loja.
+                {lojasComServidor ? (
+                  <>
+                    {lojasComServidor.length === 1 ? 'A loja ' : 'As lojas '}
+                    <strong>{lojasComServidor.join(', ')}</strong> {lojasComServidor.length === 1 ? 'tem' : 'têm'}{' '}
+                    <strong>servidor local (edge) ativo</strong> — a configuração de impressão {lojasComServidor.length === 1 ? 'dela' : 'delas'} é
+                    gerenciada por ele. Aqui na nuvem ela fica <strong>somente leitura</strong>; edite as impressoras, os KDS e a tela de senhas{' '}
+                    {lojasComServidor.length === 1 ? 'dessa loja' : 'dessas lojas'}, e teste, no servidor local. As outras lojas seguem por aqui.
+                  </>
+                ) : (
+                  <>
+                    Esta loja tem <strong>servidor local (edge) ativo</strong> — a configuração de impressão é gerenciada por ele. Aqui na nuvem ela fica{' '}
+                    <strong>somente leitura</strong>; edite as impressoras e os KDS, e teste, no servidor local da loja.
+                  </>
+                )}
               </p>
             )}
             {NO_SERVIDOR_DA_LOJA && lista.some((e) => e.tipo === 'atendimento' || e.tipo === 'ponte_chat') && (
@@ -343,7 +368,7 @@ export default function EquipamentosPage() {
               <Vazio aoLimpar={limpar} />
             ) : vista === 'pc' ? (
               <EquipamentosPorPc
-                grupos={agruparPorPc(linhas, lista, servidorDaLista ?? servidorRede)}
+                grupos={agruparPorPc(linhas, lista, servidorRede, nomeDaLoja)}
                 estado={est}
                 todos={lista}
                 acoes={acoesDe}
@@ -390,7 +415,8 @@ export default function EquipamentosPage() {
           todos={lista}
           unidades={unidades}
           setores={setores}
-          peloServidorLocal={peloServidorLocal}
+          servidorAtivo={servidorAtivo}
+          categoria={categoria}
           voltarPara={ID_TITULO}
           aoFechar={() => setForm(null)}
           aoCadastrar={(novo, aviso) => {

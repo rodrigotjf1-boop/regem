@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { horasFaladas } from '../../common/hora-falada';
 import { EstiloDaVoz, TONS_DE_QUEM_FALA, TomDeQuemFala, estiloDaVoz } from '../mister/mister-midia.regras';
 
 // A VOZ DO ATENDENTE PELO DMS GRAPH (fase A do plano "o atendente com o jeito do Mister" — o dono, 27/11/2026: "a voz ainda
@@ -25,12 +26,14 @@ export const PRAZO_DA_VOZ_DO_ATENDENTE_MS = 20_000;
  * O texto da fala, limpo: sem as marcas do WhatsApp nem emoji; vazio = nada a falar. E escrito como se FALA (o dono,
  * 28/11/2026: a voz disse "o pedido tem 1 vezes número zero sete" — "podendo ser mais humano e dizer 'tem um número 7'"):
  * a quantidade "1x Número 07" vira "1 Número 7" (a voz lia o "x" como "vezes") e o zero na frente de um número some
- * ("Número 07" → "Número 7"), menos em hora ("07:30", "7h"), data ("07/12") e valor ("0,50").
+ * ("Número 07" → "Número 7"), menos em data ("07/12") e valor ("0,50"). A HORA vai por extenso (ERR-1461, o dono em 05/12:
+ * o texto dizia "00:30" e a voz disse "meia-noite"): "às 00:30" → "à meia-noite e meia", "às 19:00" → "às sete da noite".
  */
 export function textoDaFala(texto: unknown): string {
-  return String(texto ?? '')
+  const semMarcas = String(texto ?? '')
     .replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, '')
-    .replace(/[*_~`]/g, '')
+    .replace(/[*_~`]/g, '');
+  return horasFaladas(semMarcas)
     .replace(/(^|[^\p{L}\d])(\d{1,3}) ?[xX×](?=\s+[\p{L}\d])/gu, '$1$2')
     .replace(/(^|[^\d:,./])0(\d)(?!\d|[:/hH]|[.,]\d)/g, '$1$2')
     .replace(/[ \t]+/g, ' ')

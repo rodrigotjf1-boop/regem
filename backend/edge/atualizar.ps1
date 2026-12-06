@@ -137,6 +137,40 @@ function Conferir-ScriptsDoEdge($edgeBak, $edgeAqui, $novos) {
 # novo. Agora cada falha e anotada e o resto segue sendo devolvido; no fim, o CONJUNTO dos scripts e conferido (cada um igual
 # ao guardado, os novos fora). Devolve o que ficou fora do lugar - com algo na lista, quem chama NAO sobe os servicos (V19: o
 # conjunto inteiro ou nada).
+# O servico de impressao que um edge antigo nao tem. EDGE-R1-56 (auditoria do edge, R1 do prompt unico): a consulta era
+# "& nssm status RegemEdgeImpressao 2>$null" com o Stop do topo - no PowerShell 5.1 o stderr REDIRECIONADO de programa
+# nativo vira erro TERMINANTE (ERR-1268), e o NSSM escreve no stderr justamente quando o servico NAO existe (sai 3): a
+# atualizacao caia na reversao ANTES de registrar o servico que faltava. Agora o estado vem do Windows (Get-Service):
+# presente -> nada a fazer; ausente -> registra, conferindo o codigo de cada chamada do NSSM (com Continue: o stderr nao
+# derruba); a consulta que falha DE VERDADE -> para com o motivo, sem registrar as cegas. Devolve 'presente' ou 'registrado';
+# o resto LANCA com a frase para o log (a reversao segue a regra de sempre). Passo novo: so roda a partir da atualizacao
+# SEGUINTE a que trouxer este atualizar.ps1 (a tarefa roda o script ja instalado - ERR-253).
+function Estado-DoServico([string]$Nome) {
+  try { $null = Get-Service -Name $Nome -ErrorAction Stop; return 'presente' }
+  catch {
+    if ("$($_.FullyQualifiedErrorId)" -like 'NoServiceFoundForGivenName*') { return 'ausente' }
+    return ('falha: {0}' -f $_.Exception.Message)
+  }
+}
+function Garantir-ServicoImpressao([string]$Nssm, [string]$NodeExe, [string]$Raiz, [string]$Nome = 'RegemEdgeImpressao') {
+  $estado = Estado-DoServico $Nome
+  if ($estado -eq 'presente') { return 'presente' }
+  if ($estado -ne 'ausente') { throw ("nao consegui consultar o servico {0} no Windows ({1})" -f $Nome, $estado) }
+  # Relativo ao AppDirectory (a raiz): pasta com espaco nao parte o caminho (EDGE-R1-06).
+  $passos = @(
+    @('install', $Nome, $NodeExe),
+    @('set', $Nome, 'AppParameters', 'edge\impressao-daemon.mjs'),
+    @('set', $Nome, 'AppDirectory', $Raiz),
+    @('set', $Nome, 'Start', 'SERVICE_AUTO_START'))
+  foreach ($passo in $passos) {
+    $rc = -1
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $Nssm @passo 2>&1 | Out-Null; $rc = $LASTEXITCODE } catch { $rc = -1 } finally { $ErrorActionPreference = $ea }
+    if ($rc -ne 0) { throw ("nao consegui registrar o servico {0}: 'nssm {1} {2}' saiu com {3}" -f $Nome, $passo[0], $passo[2], $rc) }
+  }
+  return 'registrado'
+}
+
 function Desfazer-Troca($diario, $raiz, $bakDir, $stage, $edgeAtual, $envFile, $versaoAtual) {
   $falhas = @()
   for ($i = $diario.Count - 1; $i -ge 0; $i--) {
@@ -416,15 +450,9 @@ try {
   Remove-Item Env:\DATABASE_URL -ErrorAction SilentlyContinue
   if ($mg -ne 0) { throw "migrations falharam (rc=$mg) - veja logs\migrations.err.log." }
 
-  # Servicos/tarefas que um edge antigo pode nao ter (idempotente).
-  $status = (& $script:nssmExe status RegemEdgeImpressao 2>$null)
-  if (-not $status) {
-    Diga "Registrando servico faltante: RegemEdgeImpressao"
-    & $script:nssmExe install RegemEdgeImpressao $script:nodeExe | Out-Null
-    # Relativo ao AppDirectory (a raiz): pasta com espaco nao parte o caminho (EDGE-R1-06).
-    & $script:nssmExe set RegemEdgeImpressao AppParameters 'edge\impressao-daemon.mjs' | Out-Null
-    & $script:nssmExe set RegemEdgeImpressao AppDirectory $Raiz | Out-Null
-    & $script:nssmExe set RegemEdgeImpressao Start SERVICE_AUTO_START | Out-Null
+  # Servicos/tarefas que um edge antigo pode nao ter (idempotente). Pelo estado do Windows (EDGE-R1-56).
+  if ((Garantir-ServicoImpressao $script:nssmExe $script:nodeExe $Raiz) -eq 'registrado') {
+    Diga "Servico faltante registrado: RegemEdgeImpressao"
   }
   # EDGE-R2-18 (auditoria do edge, rodada 2): a MESMA politica do instalador novo nos servicos que ja existem - rotacao dos
   # logs a 10 MB com o servico rodando, reinicio controlado, o log do Postgres e as dependencias (o de impressao registrado

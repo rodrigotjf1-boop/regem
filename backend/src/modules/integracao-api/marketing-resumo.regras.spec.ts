@@ -99,6 +99,36 @@ describe('resumo do marketing — o formato (todo campo com decorador; o desconh
     }
   });
 
+  // PC11b (o achado da PC10 do Liame): o que o Liame ainda não mede vai null — "não medido", nunca zero (V117). Sem a regra, o
+  // bloco B e o E não saíam (o formato exigia o número) e a campanha de alcance ficava fora da lista do D.
+  it('o que o Liame ainda não mede vai null e vale: seguidores e visitas (B), o realizado da meta (E), pedidos e receita da campanha (D)', async () => {
+    const r = resumoCompleto();
+    r.blocos.desempenho.seguidores_ganhos = null;
+    r.blocos.desempenho.visitas_perfil = null;
+    r.blocos.objetivo.realizado = null;
+    r.blocos.campanhas.itens[0].pedidos = null;
+    r.blocos.campanhas.itens[0].receita_centavos = null;
+    expect(await conferirFormatoDoResumo(r)).toEqual([]);
+    // Ausente vale como null (não medido); o número de antes continua valendo (mudança aditiva).
+    const semOsCampos = resumoCompleto();
+    delete semOsCampos.blocos.desempenho.seguidores_ganhos;
+    delete semOsCampos.blocos.objetivo.realizado;
+    expect(await conferirFormatoDoResumo(semOsCampos)).toEqual([]);
+    expect(await conferirFormatoDoResumo(resumoCompleto())).toEqual([]);
+    // O resto continua obrigatório e número de verdade: null onde a medida existe sempre é recusado.
+    for (const [nome, mudar] of [
+      ['o alcance do formato', (x: any) => (x.blocos.desempenho.formatos[0].alcance = null)],
+      ['a meta', (x: any) => (x.blocos.objetivo.meta = null)],
+      ['a verba gasta da campanha', (x: any) => (x.blocos.campanhas.itens[0].verba_gasta_centavos = null)],
+      ['os pedidos pelo link (C)', (x: any) => (x.blocos.vendas.pedidos = null)],
+      ['texto no lugar do não medido', (x: any) => (x.blocos.desempenho.seguidores_ganhos = 'não medido')],
+    ] as [string, (x: any) => void][]) {
+      const x = resumoCompleto();
+      mudar(x);
+      expect([nome, (await conferirFormatoDoResumo(x)).length > 0]).toEqual([nome, true]);
+    }
+  });
+
   it('chave que mexe no protótipo do objeto e aninhamento fora do formato são recusados antes de conferir', async () => {
     const r = JSON.parse('{"formato":1,"tipo":"semana","__proto__":{"x":1}}');
     expect(await conferirFormatoDoResumo(r)).toEqual(['o campo "__proto__" não existe no formato']);

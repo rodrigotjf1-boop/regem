@@ -15,7 +15,7 @@ import { edgeAtivo } from '../../common/edge-ativo';
 import { PREFIXO_DA_MIDIA_LOCAL, esteLadoApaga, padraoDasFotosDoLado } from './expurgo-de-fotos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Agendador de jobs do backend. (Instância única no EasyPanel — sem lock distribuído.)
+// Agendador de jobs do backend. (Instância única no Dokploy — sem lock distribuído.)
 @Injectable()
 export class JobsService {
   private readonly log = new Logger('Jobs');

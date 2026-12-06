@@ -410,6 +410,8 @@ export type NomeDaFerramenta =
   | 'agenda_de_encomendas'
   | 'avaliacoes_dos_clientes'
   | 'campanhas_de_marketing'
+  // PC11b (`docs/plano-mister-marketing.md`, protótipo P49): o marketing do Liame, do resumo guardado (nasce desligada, `MISTER_MARKETING=1`).
+  | 'marketing_da_loja'
   | 'quem_mudou_o_que'
   | 'pedidos_de_manutencao'
   | 'ordens_de_producao'
@@ -953,6 +955,13 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    // PC11b (protótipo P49, D-PC-42 a D-PC-47): o resumo que o Liame manda, lido do que o Regem guardou.
+    name: 'marketing_da_loja',
+    description:
+      'O marketing da loja feito pelo Liame (a agência: o plano de conteúdo, as postagens no Instagram, as campanhas pagas), do resumo que o Liame manda ao Regem: o plano e o que saiu, o alcance e os envios de cada formato, os seguidores, a meta do plano, o material que falta, as datas que vêm aí, as sugestões com o número de cada uma e os avisos; o que virou venda e as campanhas, só para o presidente. Sempre com a data do resumo e se está velho. Diz também quando a loja não tem o Liame, quando a permissão do resumo não foi liberada ou quando o primeiro resumo ainda não chegou. Use para "como foram os posts da semana?", "e o Instagram?", "o que o Liame sugere?", "a campanha do Instagram deu pedido?". Não é a campanha de WhatsApp (essa é campanhas_de_marketing). Diga sempre de quando é o resumo; com "velho", que os números podem estar velhos. "não medido pelo Liame" nunca é zero. O que veio em "cortado" fica com o presidente: diga isso, sem estimar. O plano só muda no Liame (você não muda): o link do Liame vai sozinho no fim da resposta, nunca escreva endereço.',
+    input_schema: { type: 'object', properties: { loja: LOJA }, additionalProperties: false },
+  },
+  {
     name: 'quem_mudou_o_que',
     description:
       'Quem mudou o quê (o registro imutável de Configurações › Auditoria), SÓ para o presidente: os eventos do período (padrão os últimos 7 dias), com a busca no que foi feito, no nome de quem fez e no detalhe. Use para "quem mudou o preço do X-Bacon?", "o que a Bruna fez ontem no sistema?".',
@@ -1328,7 +1337,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   {
     name: 'documento_em_andamento',
     description:
-      'Não é consulta: VÊ, CORRIGE e ESQUECE o cupom, a nota, o boleto ou a conta por foto em aberto nesta conversa. Toda resposta da pessoa ao documento em aberto passa por aqui (não há leitor por trás de você): "o total é 1.240" = alterar com total; "faltou 2 cx de tomate, 49,80" = alterar com incluir; "lança assim mesmo" com a soma diferente = alterar com lancar_mesmo_sem_somar; o valor e o vencimento do boleto ou da conta = informar (valor em reais, vencimento AAAA-MM-DD; dia sem mês = o próximo daquele dia). "ver" sem nota em aberto mostra o boleto ou a conta que espera. Com a nota recebendo um pedido, "ver" traz diferencasDoPedido (o que veio menos, não veio ou veio a mais): o que a pessoa disser sobre elas ("o resto chega amanhã", "a cebola cancelei", "o nugget põe no pedido") = acao pedido, com faltas e a_mais. "esquecer" tira da conversa os em aberto que a pessoa mandou de novo (nada tinha sido lançado neles). "ver" traz as linhas numeradas, para onde cada uma vai e o que falta. "alterar" GRAVA o que a pessoa disse, várias linhas numa chamada: corrigir (produto, quantidade, valor_total da linha), ligar (insumo = o nome como está no estoque OU o nome comercial, o de compra; a resposta mostra o nome do cadastro, que pode ser diferente do que a pessoa disse e é o MESMO produto — "(o mesmo produto que na compra se chama …)": não desfaça nem diga que não conseguiu; "sim" a "falta confirmar: é o X?" é ligar ao X; se a pergunta trouxe a conta, "é o X (1 UN = 8 peça)?", o "sim" é ligar ao X e conversao 8 na mesma chamada), conversao (quanto entra no estoque por 1 unidade da nota: "cada UN é 1 caixa" com o estoque em caixa = quanto_no_estoque 1; o número dito em outra medida — "24 unidades", "6 discos", "1 kg" — vai com a medida, e o Regem converte pelo noCadastro da linha; "1 caixa = 24 unidades" descreve o que vem DENTRO da caixa, não são 24 caixas), fora (não entra no estoque) ou cadastrar (insumo novo no estoque, só quando a pessoa pedir; nome e unidade opcionais). NÃO lança: o lançamento é só no botão "Lançar", que chega quando tudo estiver resolvido.',
+      'Não é consulta: VÊ, CORRIGE e ESQUECE o cupom, a nota, o boleto ou a conta por foto em aberto nesta conversa. Toda resposta da pessoa ao documento em aberto passa por aqui (não há leitor por trás de você): "o total é 1.240" = alterar com total; "faltou 2 cx de tomate, 49,80" = alterar com incluir; "lança assim mesmo" com a soma diferente = alterar com lancar_mesmo_sem_somar; o valor e o vencimento do boleto ou da conta = informar (valor em reais, vencimento AAAA-MM-DD; dia sem mês = o próximo daquele dia). "ver" sem nota em aberto mostra o boleto ou a conta que espera. Com a nota recebendo um pedido, "ver" traz diferencasDoPedido (o que veio menos, não veio ou veio a mais): o que a pessoa disser sobre elas ("o resto chega amanhã", "a cebola cancelei", "o nugget põe no pedido") = acao pedido, com faltas e a_mais. "esquecer" tira da conversa os em aberto que a pessoa mandou de novo (nada tinha sido lançado neles). "ver" traz as linhas numeradas, para onde cada uma vai e o que falta. "alterar" GRAVA o que a pessoa disse, várias linhas numa chamada: corrigir (produto, quantidade, valor_total da linha), ligar (insumo = o nome como está no estoque OU o nome comercial, o de compra; a resposta mostra o nome do cadastro, que pode ser diferente do que a pessoa disse e é o MESMO produto — "(o mesmo produto que na compra se chama …)": não desfaça nem diga que não conseguiu; "sim" a "falta confirmar: é o X?" é ligar ao X; se a pergunta trouxe a conta, "é o X (1 UN = 8 peça)?", o "sim" é ligar ao X e conversao 8 na mesma chamada), conversao (quanto entra no estoque por 1 unidade da nota: "cada UN é 1 caixa" com o estoque em caixa = quanto_no_estoque 1; o número dito em outra medida — "24 unidades", "6 discos", "1 kg" — vai com a medida, e o Regem converte pelo noCadastro da linha; "1 caixa = 24 unidades" descreve o que vem DENTRO da caixa, não são 24 caixas), fora (não entra no estoque) ou cadastrar (insumo novo no estoque, só quando a pessoa pedir; nome e unidade opcionais). A linha com porQueDaConta tem a conta proposta pela descrição contra o cadastro ("a descrição diz 1 kg, e no cadastro 1 caixa = 6 kg"): diga o porquê junto da pergunta. A linha com custoForaDaFaixa: a conta que estava deixava o custo muito abaixo ou acima do custo médio — pergunte quanto entra por unidade da nota; nunca confirme essa conta sem a pessoa dizer. NÃO lança: o lançamento é só no botão "Lançar", que chega quando tudo estiver resolvido.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1575,10 +1584,13 @@ export const noticiasNoMister = (): boolean => process.env.MISTER_NOTICIAS_RAMO 
 export const linksNoMister = (): boolean => process.env.MISTER_LINKS === '1';
 /** Versão 10, C3: procurar no mapa e ler a tela também nascem desligados (`MISTER_LER_TELAS=1`), depois da avaliação. */
 export const telasNoMister = (): boolean => process.env.MISTER_LER_TELAS === '1';
+/** PC11b: o marketing do Liame (a consulta e o bloco no resumo da semana) nasce desligado: entra com `MISTER_MARKETING=1`, depois da avaliação. */
+export const marketingNoMister = (): boolean => process.env.MISTER_MARKETING === '1';
 /** O que o modelo recebe numa conversa de verdade; a avaliação recebe todas, para medir antes de ligar. */
 export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
   const fora = [
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
+    ...(marketingNoMister() ? [] : ['marketing_da_loja']),
     ...(linksNoMister() ? [] : [FERRAMENTA_DE_ABRIR]),
     ...(telasNoMister() ? [] : [FERRAMENTA_DE_PROCURAR, FERRAMENTA_DE_LER]),
     // C4: a tarefa pede a busca (que traz as tarefas): sem as telas ligadas, não entra.

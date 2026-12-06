@@ -5,6 +5,7 @@ import * as schema from '../../db/schema';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { CardapioService } from './cardapio.service';
 import { RoboConsultasController } from './robo-consultas.controller';
+import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,12 +63,13 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     else process.env.FOOD99_REQUIRE_SIGN = sign;
     if (senhaAntes === undefined) delete process.env.BOT_RESOLVER_SECRET;
     else process.env.BOT_RESOLVER_SECRET = senhaAntes;
-    for (const t of ['edge_status', 'pausa_canal', 'forma_pagamento', 'integracao', 'cardapio_config', 'unidade'])
+    for (const t of ['pedido_externo', 'edge_status', 'pausa_canal', 'forma_pagamento', 'integracao', 'cardapio_config', 'unidade'])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
   });
   beforeEach(async () => {
+    await q(`delete from pedido_externo where tenant_id = $1`, [T]);
     await q(`delete from pausa_canal where tenant_id = $1`, [T]);
     await q(`delete from edge_status where tenant_id = $1`, [T]);
     await q(`update integracao set config = '{"tokenExp":1}'::jsonb where tenant_id = $1`, [T]);
@@ -108,6 +110,40 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect(depois.proximaAbertura).toBeNull();
     expect(depois.situacaoConferida).toMatchObject({ veredito: 'fechada', canais: [{ nome: '99', situacao: 'fechada' }] });
     expect(depois.situacaoConferida.comoResponder).toContain('Nunca diga que estamos abertos');
+  });
+
+  // A loja no iFood ou na 99 (05/12/2026, pedido do dono): só com o aplicativo perguntado o consultar_loja traz o noAplicativo.
+  // Aqui a 99 não responde na hora (o detalhe da loja é de fora): vale o último aviso guardado; o iFood sem o Orzuni: a pausa
+  // do Regem. As consultas da 99 guardada e da pausa rodam contra o Postgres (V6).
+  it('pela rota do consultar_loja com o aplicativo: a 99 pelo aviso guardado, o iFood pela pausa do Regem, outro = não conferimos', async () => {
+    const naHora = { situacaoAgora: jest.fn(async () => null) };
+    const rota = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    const sem: any = await rota.loja(undefined, PID, undefined, SENHA);
+    expect(sem).not.toHaveProperty('noAplicativo');
+    expect(naHora.situacaoAgora).not.toHaveBeenCalled();
+
+    await food99.processarWebhook(aviso({ biz_status: 2, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    const na99: any = await rota.loja(undefined, PID, undefined, SENHA, '', '99 Food');
+    expect(naHora.situacaoAgora).toHaveBeenCalledWith(T, U, expect.any(Date));
+    expect(na99.noAplicativo).toMatchObject({ aplicativo: '99', situacao: 'pausada', conferidoAgora: false });
+    expect(na99.noAplicativo.comoResponder).toContain('A loja está pausada no 99 agora');
+
+    // O iFood: sem pausa e sem o Orzuni, não sei; com a pausa do Regem aplicada, pausada até o fim (a que falhou no canal não).
+    expect(((await rota.loja(undefined, PID, undefined, SENHA, '', 'iFood')) as any).noAplicativo.situacao).toBe('nao_sei');
+    const ate = new Date(Date.now() + 20 * 60_000);
+    await q(`insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao) values (gen_random_uuid(),$1,$2,'ifood',$3,'energia','erro')`, [T, U, ate.toISOString()]);
+    // Outra instância: a leitura de um minuto do iFood ("não sei" não fica guardada, mas a rota nova começa sem nada).
+    const rota2 = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    expect(((await rota2.loja(undefined, PID, undefined, SENHA, '', 'ifood')) as any).noAplicativo.situacao).toBe('nao_sei');
+    await q(`update pausa_canal set externo_situacao = 'aplicada' where tenant_id = $1`, [T]);
+    const rota3 = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    const noIfood: any = await rota3.loja(undefined, PID, undefined, SENHA, '', 'ifood');
+    expect(noIfood.noAplicativo).toMatchObject({ aplicativo: 'iFood', situacao: 'pausada', conferidoAgora: false });
+    expect(noIfood.noAplicativo.ate).toMatch(/^(amanhã )?às \d\d:\d\d$/);
+
+    expect(((await rota.loja(undefined, PID, undefined, SENHA, '', 'Rappi')) as any).noAplicativo).toMatchObject({ aplicativo: 'Rappi', situacao: 'nao_conferimos' });
+    // Sem o serviço (a rota montada só com o cardápio): "não deu para conferir", nunca derruba o consultar_loja.
+    expect(((await new RoboConsultasController(cardapio).loja(undefined, PID, undefined, SENHA, '', '99')) as any).noAplicativo.situacao).toBe('nao_sei');
   });
 
   // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o que a loja marca em Cadastros › Formas
@@ -182,6 +218,57 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 1 }, Math.floor(Date.now() / 1000)));
     s = await cardapio.situacaoConferida(token, true);
     expect(s.veredito).toBe('aberta');
+  });
+
+  // ERR-1476 (sábado 05/12, 21:16): a 99 pausada era o único aplicativo que diz a situação e fechava o veredito, com a loja
+  // vendendo pela Anota Aí e pelo iFood. O pedido ACEITO há pouco por outro canal diz que a loja está atendendo.
+  it('a 99 pausada e a loja vendendo por outro canal: aberta; o pedido novo, o cancelado, o velho e o da própria 99 não contam (ERR-1476)', async () => {
+    const pedido = (canal: string, status: string, minutosAtras: number, unidade: string | null = U) =>
+      q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, criado_em)
+         values ($1, $2, $3, 'entrega', '[]'::jsonb, 10, $4, now() - ($5 || ' minutes')::interval)`,
+        [T, unidade, canal, status, String(minutosAtras)],
+      );
+    await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    await batida(1);
+    // só a 99 pausada, nenhum pedido: fechada (como antes)
+    expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
+    // o que NÃO prova que a loja está atendendo: o pedido ainda "novo" (ninguém aceitou), o cancelado, o de 40 min e o da 99
+    await pedido('ifood', 'novo', 2);
+    await pedido('anotaai', 'cancelado', 3);
+    await pedido('anotaai', 'concluido', 40);
+    await pedido('99food', 'confirmado', 5);
+    expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
+    // o pedido da Anota Aí aceito há 4 min: a loja está vendendo — aberta, com a 99 pausada na lista
+    await pedido('anotaai', 'confirmado', 4);
+    const s = await cardapio.situacaoConferida(token, true);
+    expect(s.veredito).toBe('aberta');
+    expect(s.canais).toEqual([{ nome: '99', situacao: 'pausada' }]);
+    // o servidor da loja sem sinal (a quinta sem luz): o pedido de antes da queda não vale
+    await q(`delete from edge_status where tenant_id = $1`, [T]);
+    await batida(25);
+    expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
+  });
+
+  it('o "vendendo agora" é da empresa do cardápio e da loja dele (ou sem loja): o pedido de outra empresa ou de outra loja não abre (ERR-1476)', async () => {
+    await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    await batida(1);
+    const T2 = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, 'outra empresa')`, [T2]);
+    const [{ id: U2 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Outra loja') returning id`, [T]);
+    try {
+      await q(`insert into pedido_externo (tenant_id, canal, tipo, itens, total, status) values ($1, 'ifood', 'entrega', '[]'::jsonb, 10, 'confirmado')`, [T2]);
+      await q(`insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status) values ($1, $2, 'ifood', 'entrega', '[]'::jsonb, 10, 'confirmado')`, [T, U2]);
+      expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('fechada');
+      // sem loja (pedido da empresa): conta, como a regra "da loja OU sem loja" (V4)
+      await q(`insert into pedido_externo (tenant_id, canal, tipo, itens, total, status) values ($1, 'ifood', 'entrega', '[]'::jsonb, 10, 'despachado')`, [T]);
+      expect((await cardapio.situacaoConferida(token, true)).veredito).toBe('aberta');
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [T2]);
+      await q(`delete from empresa where id = $1`, [T2]).catch(() => {});
+      await q(`delete from pedido_externo where tenant_id = $1 and unidade_id = $2`, [T, U2]);
+      await q(`delete from unidade where id = $1`, [U2]);
+    }
   });
 
   it('a rotina relê o detalhe só quando falta ou passou de 6 h; a falha não repete na volta seguinte', async () => {

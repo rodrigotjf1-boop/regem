@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -323,6 +324,24 @@ export class DeliveryController {
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
   alterar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    // EP-9 (mig 557): "Tirar e devolver R$ X" — só tirar itens, com o valor que o diálogo mostrou e a senha do gerente; a gravação
+    // confere o valor centavo a centavo e recusa qualquer outra mudança junto (400).
+    if (dto && dto.devolverNoPix != null) {
+      // V158: a tela manda só `idAlteracao`, `remover`, `devolverNoPix` e `senha` — outra mudança junto é recusada, nunca ignorada.
+      const junto = ['adicionar', 'endereco', 'tipo', 'observacao', 'pagamento', 'trocoPara'].filter(
+        (k) => k in dto && !(Array.isArray(dto[k]) && dto[k].length === 0),
+      );
+      if (junto.length)
+        throw new BadRequestException(`Tirar e devolver no Pix vale só para tirar itens: salve a outra mudança separada (${junto.join(', ')}).`);
+      if (!Array.isArray(dto.remover) || !dto.remover.length || dto.remover.length > 50 || dto.remover.some((x: unknown) => typeof x !== 'string'))
+        throw new BadRequestException('Marque os itens a tirar.');
+      return this.service.alterarComDevolucaoPelaEquipe(user, id, {
+        idAlteracao: typeof dto.idAlteracao === 'string' ? dto.idAlteracao : null,
+        remover: dto.remover,
+        devolverNoPix: Number(dto.devolverNoPix),
+        senha: typeof dto.senha === 'string' ? dto.senha : undefined,
+      });
+    }
     // Pela tela a alteração é sempre da EQUIPE (o robô chega pelo caminho dele, no PR 3).
     return this.service.alterar(user, id, {
       idAlteracao: typeof dto?.idAlteracao === 'string' ? dto.idAlteracao : null,
@@ -339,6 +358,18 @@ export class DeliveryController {
       trocoPara: dto && 'trocoPara' in dto ? (dto.trocoPara == null ? null : Number(dto.trocoPara)) : undefined,
       origem: 'equipe',
     });
+  }
+
+  // EP-9 (mig 557): a prévia do "Tirar e devolver" da equipe — o valor que volta no Pix pelos itens marcados (a mesma conta do
+  // atendente), ou por que a devolução automática não vale. Corpo: { remover: string[] }. Só lê.
+  @Post('pedidos/:id/devolucao-pix/previa')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('delivery')
+  previaDaDevolucaoPix(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    const remover = Array.isArray(dto?.remover) ? dto.remover : null;
+    if (!remover || remover.length > 50 || remover.some((x: unknown) => typeof x !== 'string'))
+      throw new BadRequestException('Mande a lista dos itens a tirar (remover).');
+    return this.service.previaDaDevolucaoPelaEquipe(user.tenantId, id, remover);
   }
 
   // O histórico das alterações do pedido (mig 362): o que mudou, antes → agora, as vias e se a cozinha viu.
@@ -376,6 +407,14 @@ export class DeliveryController {
   @RequirePerm('delivery')
   itens(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.itensComanda(user.tenantId, id);
+  }
+
+  // As partes de cada item (o lanche, a batata, a bebida do trio) para a perda do cancelamento — pedido do dono, 06/12/2026.
+  @Get('pedidos/:id/perda/partes')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('delivery')
+  partesDaPerda(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.partesDaPerda(user.tenantId, id);
   }
 
   @Get('entregadores')

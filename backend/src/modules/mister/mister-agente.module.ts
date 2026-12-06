@@ -58,6 +58,7 @@ import { PerfilClienteModule } from '../perfil-cliente/perfil-cliente.module';
 import { MisterMidiaService } from './mister-midia.service';
 import { MisterResumoArquivoService } from './mister-resumo-arquivo.service';
 import { MisterRelatorioController } from './mister-relatorio.controller';
+import { MisterMarketingController } from './mister-marketing.controller';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -168,7 +169,7 @@ import { MisterModule } from './mister.module';
   // M3c (mig 443): as rotas públicas da página do link para encaminhar (`/m/r/<código>`).
   // Versão 6, M6f: a parte "Regras" do Mister na loja (a lista, pausar, retomar e apagar).
   // Versão 9, O2: a parte "Modelos de compra" do Mister na loja.
-  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController],
+  controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController],
   exports: [MisterAgenteService, MisterAvisosService],
 })
 export class MisterAgenteModule {}

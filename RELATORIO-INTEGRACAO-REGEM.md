@@ -24,7 +24,7 @@
 | **Organização** | Um módulo por domínio em `backend/src/modules/*` (controller + service + module + dto). Auth em `backend/src/auth/*`. |
 | **Rotas** | Declaradas por controller; sem JWT global — cada endpoint escolhe seu guard (ver seção 2). Único guard global é `ThrottlerGuard` (`backend/src/app.module.ts:144`). |
 | **Multi-tenant** | Tudo carrega `tenant_id` (tabela `empresa`) e, quando transacional, `unidade_id` (tabela `unidade` = "loja", `schema.ts:40`). Helpers de escopo em `backend/src/common/filtro-unidade.ts`. |
-| **Deploy** | EasyPanel (`regem-api`, `regem-web`) + Supabase; auto-deploy no push da `main`. Também roda **no edge** (mini-PC na loja) — relevante porque o Monitor também é on-premise. |
+| **Deploy** | EasyPanel (`regem-api`, `regem-web`) + Supabase; auto-deploy no push da `main` *(desde 04/12/2026 a hospedagem é o Dokploy)*. Também roda **no edge** (mini-PC na loja) — relevante porque o Monitor também é on-premise. |
 
 ---
 

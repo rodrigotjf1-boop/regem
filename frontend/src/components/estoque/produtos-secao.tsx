@@ -15,6 +15,7 @@ import { copiaParaDuplicar, marcasConhecidas, marcasDe, nomeDeApoio, nomeDeCompr
 import type { ListaDeUnidades } from '@/lib/unidade-da-lista';
 import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
+import { GavetaMovimentacoes } from './movimentacoes/gaveta-movimentacoes';
 import { fecharSeForADoEnvio } from '@/lib/importar-planilha';
 import { semLinhasDaLista, type ListaLida } from '@/lib/lista-lida';
 import { uuid } from '@/lib/uuid';
@@ -44,7 +45,8 @@ const conversoesDe = (i: any) =>
   }));
 
 // Aba "Produtos" do Estoque: o cadastro inteiro numa lista com busca e filtros; criar e editar
-// abrem numa gaveta ao lado (a lista continua à vista); movimentar e excluir, num diálogo;
+// abrem numa gaveta ao lado (a lista continua à vista); as movimentações do produto também (com o
+// lançamento de hoje, a correção e o desfazer em diálogo por cima); excluir, num diálogo;
 // importar e exportar por planilha. Abaixo de 1280 px a tabela vira cartões.
 export function ProdutosSecao({
   itens,
@@ -74,6 +76,11 @@ export function ProdutosSecao({
   // Fichas técnicas, para o campo "feito na loja" do cadastro; `null` = não carregou.
   const [fichas, setFichas] = useState<FichaDoProduto[] | null>(null);
   const [form, setForm] = useState<{ item?: any; chave?: string } | null>(null);
+  // MV-1 (frente "Movimentações do estoque"): o "Movimentações" da linha abre a gaveta do produto, que guarda só o ID e lê o
+  // produto da lista (saldo e custo de agora a cada leitura). O "＋ Lançar movimento" de dentro dela abre o diálogo de sempre por
+  // cima, com o produto como estava ao abrir (a unidade que a pessoa VÊ vai com o movimento, EST-R1-23).
+  const [movimentacoes, setMovimentacoes] = useState<string | null>(null);
+  const [versaoDasMovimentacoes, setVersaoDasMovimentacoes] = useState(0);
   const [movimentar, setMovimentar] = useState<any>(null);
   const [excluir, setExcluir] = useState<any>(null);
   // A importação aberta tem um NÚMERO por abertura (EST-R4-08, auditoria do Estoque, rodada 4): a resposta de uma planilha
@@ -116,6 +123,15 @@ export function ProdutosSecao({
   const podeEditar = podePerm('estoque', 'editar');
   const podeExcluir = gestor && podeEditar;
   const podeImportar = gestor && podeCriar;
+  // O produto da gaveta Movimentações sai da lista (a mais nova): some se o produto sair (excluído).
+  const itemDaGaveta = useMemo(() => (movimentacoes ? itens.find((x) => x.id === movimentacoes) ?? null : null), [itens, movimentacoes]);
+  const produtoDaGaveta = useMemo(
+    () =>
+      itemDaGaveta
+        ? { id: String(itemDaGaveta.id), nome: String(itemDaGaveta.nome), unidade: unidadeDe(itemDaGaveta), conversoes: conversoesDe(itemDaGaveta) }
+        : null,
+    [itemDaGaveta],
+  );
 
   const abaixo = (i: any) => i.abaixoMinimo ?? Number(i.saldo) < Number(i.estoqueMinimo);
   const lista = useMemo(() => {
@@ -209,6 +225,10 @@ export function ProdutosSecao({
         <span className={`block break-words text-xs ${texto2}`}>{marcasDe(i).length === 1 ? 'Marca' : 'Marcas'}: {marcasDe(i).join(', ')}</span>
       )}
       {i.validadeObrigatoria && <span className="block text-xs font-semibold">Validade obrigatória no recebimento</span>}
+      {/* MV-12: a última entrada com custo saiu da faixa da anterior (menos da metade ou mais do dobro). Só vem com "Ver valores em R$". */}
+      {i.custoForaDaFaixa && (
+        <span className="mt-1 inline-block rounded-full bg-warn/20 px-2 py-0.5 text-xs font-semibold">Entrada fora do custo</span>
+      )}
     </>
   );
   // `rotulo`: no cartão o botão mostra o texto; na tabela, só a partir da tela bem larga.
@@ -217,11 +237,10 @@ export function ProdutosSecao({
     const neutro = `${botao} border-transparent ${texto2} hover:border-input hover:bg-secondary hover:text-foreground`;
     return (
       <div className="flex gap-1">
-        {podeEditar && (
-          <button type="button" className={neutro} title="Movimentar" aria-label={`Movimentar ${i.nome}`} onClick={() => setMovimentar(i)}>
-            <ArrowUpDown className="h-4 w-4" aria-hidden="true" /><span className={rotulo}>Movimentar</span>
-          </button>
-        )}
+        {/* Ver as movimentações é de quem vê a lista (estoque.ver); corrigir e lançar pedem "editar" dentro da gaveta. */}
+        <button type="button" className={neutro} title="Movimentações" aria-label={`Movimentações de ${i.nome}`} onClick={() => setMovimentacoes(i.id)}>
+          <ArrowUpDown className="h-4 w-4" aria-hidden="true" /><span className={rotulo}>Movimentações</span>
+        </button>
         {podeEditar && (
           <button type="button" className={neutro} title="Editar" aria-label={`Editar ${i.nome}`} onClick={() => setForm({ item: i })}>
             <Pencil className="h-4 w-4" aria-hidden="true" /><span className={rotulo}>Editar</span>
@@ -377,9 +396,7 @@ export function ProdutosSecao({
                   <dt className={`text-xs font-bold ${texto2}`}>Mínimo</dt><dd className="text-right">{celMinimo(i)}</dd>
                   {verFin && (<><dt className={`text-xs font-bold ${texto2}`}>Custo médio</dt><dd className="text-right">{celCusto(i)}</dd></>)}
                 </dl>
-                {(podeEditar || podeExcluir) && (
-                  <div className="[&>div]:justify-between [&_button]:flex-1 [&_button]:border-input">{acoes(i, 'inline')}</div>
-                )}
+                <div className="[&>div]:flex-wrap [&>div]:justify-between [&_button]:flex-1 [&_button]:border-input">{acoes(i, 'inline')}</div>
               </Card>
             </li>
           ))}
@@ -403,8 +420,28 @@ export function ProdutosSecao({
           onSaved={() => { setForm(null); reload(); }}
         />
       )}
+      {produtoDaGaveta && (
+        <GavetaMovimentacoes
+          produto={produtoDaGaveta}
+          verValores={verFin}
+          podeEditar={podeEditar}
+          versao={versaoDasMovimentacoes}
+          aoFechar={() => setMovimentacoes(null)}
+          aoLancar={() => setMovimentar(itemDaGaveta)}
+          aoMudou={() => reload()}
+        />
+      )}
+      {/* Depois da gaveta: o diálogo fica por cima e o Esc fecha só ele (a pilha do `sobreposto`). */}
       {movimentar && (
-        <MovimentarDialogo item={movimentar} aoFechar={() => setMovimentar(null)} aoSalvar={() => { setMovimentar(null); reload(); }} />
+        <MovimentarDialogo
+          item={movimentar}
+          aoFechar={() => setMovimentar(null)}
+          aoSalvar={() => {
+            setMovimentar(null);
+            setVersaoDasMovimentacoes((v) => v + 1);
+            reload();
+          }}
+        />
       )}
       {excluir && (
         <ExcluirDialogo

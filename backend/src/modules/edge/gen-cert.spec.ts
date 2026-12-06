@@ -31,6 +31,31 @@ function gerar(dir: string, ...args: string[]): string {
   if (r.status !== 0) throw new Error(`gen-cert saiu com ${r.status}: ${r.stderr}`);
   return r.stdout;
 }
+/**
+ * O gen-cert com o relógio DESTA máquina deslocado (o PC da loja com a hora errada): um preload troca o `Date` do processo
+ * filho — o código do gerador roda como está, sem gancho de teste.
+ */
+function gerarComRelogio(dir: string, desvioMs: number, ...args: string[]): string {
+  const preload = join(pasta(), 'relogio.cjs');
+  writeFileSync(
+    preload,
+    [
+      'const Real = Date;',
+      `const desvio = ${desvioMs};`,
+      'class Desviado extends Real {',
+      '  constructor(...a) { if (a.length === 0) super(Real.now() + desvio); else super(...a); }',
+      '  static now() { return Real.now() + desvio; }',
+      '}',
+      'globalThis.Date = Desviado;',
+    ].join('\n'),
+  );
+  const r = spawnSync(process.execPath, ['--require', preload, join(EDGE, 'gen-cert.mjs'), ...args], {
+    env: { ...process.env, EDGE_CERT_DIR: dir },
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) throw new Error(`gen-cert (relógio deslocado) saiu com ${r.status}: ${r.stderr}`);
+  return r.stdout;
+}
 const conteudo = (dir: string) => ARQUIVOS.map((n) => readFileSync(join(dir, n), 'utf8')).join('\n');
 const ipsDoCert = (dir: string): string[] => {
   const crt = forge.pki.certificateFromPem(readFileSync(join(dir, 'server.crt'), 'utf8'));
@@ -180,6 +205,64 @@ describe('certificado do servidor da loja (edge/gen-cert.mjs)', () => {
     writeFileSync(join(d, 'server.crt'), forge.pki.certificateToPem(srv));
     writeFileSync(join(d, 'server.key'), forge.pki.privateKeyToPem(srvKeys.privateKey));
     expect(gerar(d)).toMatch(/Certificado NOVO .*o certificado vence em \d{4}-\d{2}-\d{2}/);
+  });
+
+  // EDGE-R1-53 (auditoria do edge, R1 do prompt único): gerado com o relógio 3 dias ADIANTADO e a hora corrigida, o
+  // gerador dizia "MANTIDO" — o certificado só valeria dali a 48 h e nenhum aparelho com a hora certa o aceitava.
+  it('EDGE-R1-53: gerado com o relógio 3 dias adiantado e a hora corrigida, troca — o conjunto novo já vale agora', () => {
+    const d = pasta();
+    const ler = (n: string) => forge.pki.certificateFromPem(readFileSync(join(d, n), 'utf8'));
+    expect(gerarComRelogio(d, 3 * 86_400_000)).toContain('Certificado NOVO');
+    // O cenário do auditor: com a hora certa, faltam ~48 h para o início da validade.
+    const faltam = ler('server.crt').validity.notBefore.getTime() - Date.now();
+    expect(faltam).toBeGreaterThan(47 * 3_600_000);
+    expect(faltam).toBeLessThan(49 * 3_600_000);
+    const antes = conteudo(d);
+
+    const saida = gerar(d); // a hora corrigida
+    expect(saida).toContain('Certificado NOVO');
+    expect(saida).not.toContain('Certificado MANTIDO');
+    expect(saida).toMatch(/CERT-TROCADO: o certificado so vale a partir de \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(foi gerado com o relogio adiantado\)/);
+    expect(saida).toContain('precisam confiar neste'); // a orientação aos aparelhos
+    const agora = Date.now();
+    for (const n of ['ca.pem', 'server.crt']) {
+      expect(ler(n).validity.notBefore.getTime()).toBeLessThanOrEqual(agora);
+      expect(ler(n).validity.notAfter.getTime()).toBeGreaterThan(agora + 60 * 86_400_000);
+    }
+    expect(ler('ca.pem').verify(ler('server.crt'))).toBe(true);
+    // O anterior fica guardado, e a próxima reinstalação com a hora certa MANTÉM o novo.
+    const guardada = readdirSync(d).find((n) => n.startsWith('anterior-'));
+    expect(guardada).toBeDefined();
+    expect(ARQUIVOS.map((n) => readFileSync(join(d, guardada!, n), 'utf8')).join('\n')).toBe(antes);
+    expect(gerar(d)).toContain('Certificado MANTIDO');
+  });
+
+  it('EDGE-R1-53: a CA que ainda não vale (o certificado do servidor, sim) também troca o conjunto', () => {
+    const d = pasta();
+    const caKeys = forge.pki.rsa.generateKeyPair(2048);
+    const ca = forge.pki.createCertificate();
+    ca.publicKey = caKeys.publicKey;
+    ca.serialNumber = '4a';
+    ca.validity.notBefore = new Date(Date.now() + 2 * 86_400_000); // só vale daqui a 2 dias
+    ca.validity.notAfter = new Date(Date.now() + 3650 * 86_400_000);
+    const nomeCa = [{ name: 'commonName', value: 'Regem Edge CA' }];
+    ca.setSubject(nomeCa);
+    ca.setIssuer(nomeCa);
+    ca.setExtensions([{ name: 'basicConstraints', cA: true }]);
+    ca.sign(caKeys.privateKey, forge.md.sha256.create());
+    const srvKeys = forge.pki.rsa.generateKeyPair(2048);
+    const srv = forge.pki.createCertificate();
+    srv.publicKey = srvKeys.publicKey;
+    srv.serialNumber = '4b';
+    srv.validity.notBefore = new Date(Date.now() - 86_400_000);
+    srv.validity.notAfter = new Date(Date.now() + 3650 * 86_400_000);
+    srv.setSubject([{ name: 'commonName', value: 'regem.local' }]);
+    srv.setIssuer(nomeCa);
+    srv.sign(caKeys.privateKey, forge.md.sha256.create());
+    writeFileSync(join(d, 'ca.pem'), forge.pki.certificateToPem(ca));
+    writeFileSync(join(d, 'server.crt'), forge.pki.certificateToPem(srv));
+    writeFileSync(join(d, 'server.key'), forge.pki.privateKeyToPem(srvKeys.privateKey));
+    expect(gerar(d)).toMatch(/CERT-TROCADO: a CA so vale a partir de \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
   });
 
   it('--novo troca o conjunto mesmo quando ele ainda serve', () => {

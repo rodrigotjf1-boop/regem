@@ -23,6 +23,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { EstoqueService } from './estoque.service';
 import { hojeISO } from '../../common/data';
 import { ProdutosPlanilhaService } from './produtos-planilha.service';
+import { MovimentacoesService } from './movimentacoes.service';
 import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
 
@@ -32,6 +33,7 @@ export class EstoqueController {
   constructor(
     private readonly service: EstoqueService,
     private readonly planilha: ProdutosPlanilhaService,
+    private readonly movimentacoesSvc: MovimentacoesService,
   ) {}
 
   // Lista FECHADA de unidades de medida (cadastro, conversões e importação escolhem daqui).
@@ -181,7 +183,100 @@ export class EstoqueController {
     @UnidadeAtual() atual: string | null,
     @Query('itemId') itemId: string,
   ) {
-    return this.service.listMovimentos(user.tenantId, itemId, atual);
+    return this.service.listMovimentos(user.tenantId, itemId, atual, !!user.permissoes?.ver_financeiro);
+  }
+
+  // MOVIMENTAÇÕES DO PRODUTO (frente "Movimentações do estoque", M1; protótipo `regem-estoque-movimentacoes.html`): a lista com o
+  // saldo e o custo médio depois de cada linha, as vendas por dia e a correção dobrada na linha original. Sem "Ver valores em R$",
+  // nenhum valor em R$ sai.
+  @Get('movimentacoes')
+  @RequirePerm('estoque', 'ver')
+  movimentacoes(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Query('itemId') itemId?: string,
+    @Query('dias') dias?: string,
+    @Query('tipo') tipo?: string,
+    @Query('antesDe') antesDe?: string,
+    @Query('limite') limite?: string,
+  ) {
+    return this.movimentacoesSvc.listar(user.tenantId, { itemId, dias, tipo, antesDe, limite }, atual, !!user.permissoes?.ver_financeiro);
+  }
+
+  // OS LANÇAMENTOS DE UM DOCUMENTO (M3, "Pela nota e pela contagem"): o pedido, a nota avulsa ou a contagem, item a item, cada um
+  // com a linha no formato da gaveta Movimentações (o que corrige e o que desfaz) e, no pedido e na nota, se o recebimento
+  // inteiro ainda se desfaz. Sem "Ver valores em R$", nenhum valor em R$ sai.
+  @Get('movimentacoes/documento')
+  @RequirePerm('estoque', 'ver')
+  movimentacoesDoDocumento(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Query('tipo') tipo?: string,
+    @Query('id') id?: string,
+  ) {
+    return this.movimentacoesSvc.lancamentosDoDocumento(user.tenantId, { tipo, id }, atual, !!user.permissoes?.ver_financeiro);
+  }
+
+  // CORRIGIR e DESFAZER um lançamento (MV-2 a MV-10): estorno + lançamento novo, com a senha de quem libera (presidente, gerente
+  // ou supervisão; 5 erros em 10 min travam a pessoa por 10 min), o motivo e a chave da intenção. `previa: true` só calcula.
+  // O corpo vai CRU ao serviço, que o confere por inteiro (campo desconhecido = 400; o pipe global o descartaria calado).
+  @Post('movimentos/:id/corrigir')
+  @RequirePerm('estoque', 'editar')
+  corrigirMovimento(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+  ) {
+    return this.movimentacoesSvc.corrigir(user.tenantId, id, corpo, atual, user);
+  }
+
+  @Post('movimentos/:id/desfazer')
+  @RequirePerm('estoque', 'editar')
+  desfazerMovimento(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+  ) {
+    return this.movimentacoesSvc.desfazer(user.tenantId, id, corpo, atual, user);
+  }
+
+  // DESFAZER O RECEBIMENTO INTEIRO (MV-9): cada entrada viva do pedido ou da nota ganha o estorno, o documento volta a receber
+  // (o novo recebimento entra na cadeia de cada linha) e a conta a pagar não muda. A mesma senha, chave e prévia da correção.
+  @Post('recebimento/pedidos/:id/desfazer')
+  @RequirePerm('estoque', 'editar')
+  desfazerRecebimentoDoPedido(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+  ) {
+    return this.movimentacoesSvc.desfazerRecebimento(user.tenantId, { tipo: 'pedido', id }, corpo, atual, user);
+  }
+
+  @Post('recebimento/notas/:id/desfazer')
+  @RequirePerm('estoque', 'editar')
+  desfazerRecebimentoDaNota(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+  ) {
+    return this.movimentacoesSvc.desfazerRecebimento(user.tenantId, { tipo: 'nota', id }, corpo, atual, user);
+  }
+
+  // CORRIGIR O CONTADO DE UM ITEM DA CONTAGEM (o lápis por item): com ajuste, pela cadeia dele; o que bateu (sem lançamento)
+  // ganha o ajuste agora, ligado ao item. A contagem depois trava (MV-6).
+  @Post('contagens/itens/:id/corrigir')
+  @RequirePerm('estoque', 'editar')
+  corrigirItemDaContagem(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() corpo: unknown,
+  ) {
+    return this.movimentacoesSvc.corrigirItemDaContagem(user.tenantId, id, corpo, atual, user);
   }
 
   // Inteligência de estoque: valorização + reposição (ROP) + curva ABC no período.

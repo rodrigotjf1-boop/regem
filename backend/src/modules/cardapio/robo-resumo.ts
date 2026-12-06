@@ -85,6 +85,8 @@ const CONFIRMACOES = new Set(
     // A OPÇÃO 1 dita com a palavra (a 16ª rodada da avaliação, 04/12/2026 — F3: "Pode registrar, meu filho. Opção 1" três vezes e o
     // pedido não saiu; o 1º botão da conferência é sempre o sim: "Pode registrar" ou "Sim, quero os dois").
     'opcao 1', 'opcao um', 'a opcao 1', 'opcao numero 1', 'numero 1', 'o numero 1', 'o 1', 'a 1', 'a primeira', 'primeira opcao', 'a primeira opcao',
+    // O "número um" por extenso (a 25ª rodada — ver o "pode ser" logo abaixo).
+    'numero um', 'o numero um', 'a opcao um',
   ].map(normalizarResposta),
 );
 // A cortesia e o jeito de chamar quem atende (a 5ª rodada da avaliação, 03/12/2026 — F3: o cliente idoso mandou "Pode registrar meu
@@ -130,7 +132,26 @@ export function ehConfirmacaoDoResumo(texto: unknown): boolean {
   if (!palavras.length || palavras.length > PALAVRAS_DA_MENSAGEM) return false;
   const semCortesia = palavras.filter((p) => !CORTESIA.has(p));
   if (semCortesia.length > PALAVRAS_SEM_CORTESIA) return false;
-  return soConfirmacoes(semCortesia);
+  const semPodeSer = semOPodeSer(semCortesia);
+  return soConfirmacoes(semPodeSer.length ? semPodeSer : semCortesia);
+}
+
+/**
+ * O "PODE SER" JUNTO DE UMA CONFIRMAÇÃO (a 25ª rodada da avaliação, 05/12/2026 — F3, ERR-1456: "Pode registrar meu filho, pode ser o
+ * número 1" duas vezes e o pedido não saiu). Sozinho ele continua fora — responde a qualquer pergunta, não é o sim do resumo (decisão
+ * da 16ª rodada) —, mas no meio de um sim ("pode registrar, pode ser o número 1", "pode ser a primeira") não atrapalha: sai antes da
+ * conferência, e o que sobra tem de ser confirmação.
+ */
+function semOPodeSer(palavras: readonly string[]): string[] {
+  const fica: string[] = [];
+  for (let i = 0; i < palavras.length; i++) {
+    if (palavras[i] === 'pode' && palavras[i + 1] === 'ser') {
+      i++;
+      continue;
+    }
+    fica.push(palavras[i]);
+  }
+  return fica;
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */
@@ -259,7 +280,7 @@ export function resumoDoPedido(
     ganho?: { valor: number; pontos: number } | null;
     agora?: Date;
   } = {},
-): { texto: string; situacao: string; aceito: boolean } {
+): { texto: string; situacao: string; aceito: boolean; aviso: 'confirmado' | 'agendado' | null } {
   const itens: any[] = Array.isArray(ped?.itens) ? ped.itens : [];
   const sit = SITUACAO[String(ped?.status ?? 'novo')] ?? SITUACAO.novo;
   const agendado = agendadoDoResumo(ped, opts.tempoMin, opts.agora ?? new Date());
@@ -319,5 +340,28 @@ export function resumoDoPedido(
   l.push('');
   if (agendado) l.push(agendado.linhaFinal);
   else l.push(sit.aceito ? '👨‍🍳 *Seu pedido foi aceito e já está em produção!*' : '📩 *Recebemos seu pedido!* Assim que a loja aceitar, ele entra em produção.');
-  return { texto: l.join('\n'), situacao: agendado?.situacao ?? sit.texto, aceito: sit.aceito };
+  // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido aceito na hora é avisado por ESTE resumo — o código de entrega
+  // vem aqui, e o Delivery não manda o "em produção" nem o código à parte (`OpcoesDoAceite.avisoNoResumo`). Ainda não aceito,
+  // o código vai no aviso do aceite.
+  const codigo = codigoDoResumo(ped, sit.aceito);
+  if (codigo) l.push(`🔑 Código de entrega: *${codigo}*. Informe ao entregador quando ele chegar.`);
+  return {
+    texto: l.join('\n'),
+    situacao: agendado?.situacao ?? sit.texto,
+    aceito: sit.aceito,
+    // O aviso de aceite que este resumo levou (para a linha do tempo do pedido): o "agendado" ou o "em produção".
+    aviso: sit.aceito ? (agendado ? 'agendado' : 'confirmado') : null,
+  };
+}
+
+/**
+ * O código de entrega que o resumo do registro mostra: o pedido de ENTREGA já aceito e ainda não entregue, com código (a loja
+ * pode ter desligado o código — mig 348). As mesmas condições do `DeliveryService.codigoParaLembrar` (o pedido do robô é
+ * sempre do canal do Regem). Null = nada a mostrar.
+ */
+export function codigoDoResumo(ped: any, aceito: boolean): string | null {
+  if (!aceito || ped?.tipo !== 'entrega') return null;
+  if (!['confirmado', 'pronto', 'despachado'].includes(String(ped?.status ?? ''))) return null;
+  const codigo = String(ped?.codigoEntrega ?? '').trim();
+  return codigo || null;
 }

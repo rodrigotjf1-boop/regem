@@ -13,7 +13,7 @@
 export type ItemDaVenda = { id: string; quantidade: number; teorico: Map<string, number> };
 
 /** Folga da comparação de quantidades (frações de quilo, de litro): relativa ao maior número. */
-const quase = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+export const quase =(a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 
 /**
  * O consumo registrado ATRIBUÍDO a cada item, com a certeza (EST-R3-02, reteste da rodada 4). O rateio proporcional acima erra

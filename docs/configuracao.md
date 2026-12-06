@@ -7,8 +7,8 @@
 
 | Onde | O quê | Como muda |
 |---|---|---|
-| **`regem-api`** (EasyPanel · nuvem) | backend da nuvem | variável de ambiente → **Restart** |
-| **`regem-web`** (EasyPanel · nuvem) | frontend Next.js | variável **`NEXT_PUBLIC_*`** → **REBUILD** (não basta restart!) |
+| **`regem-api`** (Dokploy · nuvem) | backend da nuvem | aba **Environment** → salvar → novo **Deploy** (sem ele não vale) |
+| **`regem-web`** (Dokploy · nuvem) | frontend Next.js | **`NEXT_PUBLIC_*`** no quadro **Build-time Arguments** da aba Environment → novo **Deploy** (é o rebuild; não basta reiniciar!) |
 | **`.env.local`** (PC da loja · edge) | servidor local | editar o arquivo → reiniciar serviços |
 
 > ⚠️ **Regra de ouro nº 1:** `NEXT_PUBLIC_*` é "assado" no **build** do frontend.
@@ -88,7 +88,7 @@
 2. **Chave PRIVADA da licença no edge** → falha de segurança grave. No edge vai **só a pública**.
 3. **OTP apontando pro workflow do bot** → o código não chega. Aponte pro workflow de **status**.
 4. **`BOT_RESOLVER_SECRET` diferente** entre a nuvem e o nó do n8n → resolver recusa.
-5. **Dois pushes seguidos na `main`** → o EasyPanel **cancela o build anterior** (`context canceled`). **Um push por vez**, deixe terminar.
+5. **Dois pushes seguidos na `main`** → no EasyPanel (a hospedagem até 04/12/2026) o segundo **cancelava o build anterior** (`context canceled`). No Dokploy, mantenha **um push por vez** e confira em **Deployments** que a implantação terminou.
 6. **Telefone com/sem `55`** no bot: o `remoteJid` vem `5521...`; o cardápio usa `21...`. O nó do n8n tira o `55` (`.replace(/^55/,'')`) — senão vira cliente duplicado.
 7. **Migration não aplicada** antes do deploy → erros de coluna inexistente. Aplique **antes** de mesclar/deploy.
 8. **Edge com `DATABASE_URL` da nuvem** → o edge vira um cliente da nuvem (perde o offline). Confira que aponta pro **localhost**.

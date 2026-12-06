@@ -19,9 +19,11 @@ create index if not exists ix_pedido_externo_com_comanda
   where comanda_id is not null;
 
 -- Comanda por status (o edge materializa a impressão das 'fechada'; o painel filtra por
--- status). Cobre tenant + status, o par mais consultado.
-create index if not exists ix_comanda_tenant_status
-  on comanda (tenant_id, status);
+-- status): o índice (tenant_id, status) JÁ EXISTE desde a 020 (`idx_comanda_tenant`). Esta
+-- migration criava uma CÓPIA dele (`ix_comanda_tenant_status`) — duas árvores iguais
+-- gravadas a cada comanda (DES-R1-22 da auditoria de Desempenho, 05/12/2026). Não cria mais
+-- (o servidor da loja reaplica todas as migrations a cada atualização — ERR-640); a 556 tira a
+-- cópia de quem já rodou esta.
 
 -- impressao_job é tabela LOCAL do edge (não sincroniza) — cria o índice SÓ onde a tabela
 -- existe, então roda no edge e é no-op silencioso na nuvem (sem @cloud-only, que pularia

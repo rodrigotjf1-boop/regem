@@ -31,6 +31,7 @@ import {
   modeloDoAtendente,
   opcaoEscolhidaDoMenu,
   perguntaDoAudio,
+  perguntaDoNumeroDoMenu,
   perguntaDoTexto,
   porOLinkAnunciado,
   prepararResposta,
@@ -40,6 +41,8 @@ import {
   sistemaDaConversa,
   SO_LEEM,
   textoQueOSistemaMandou,
+  tirarAPromessaDeAviso,
+  tirarASaudacaoRepetida,
   tirarLinkRepetido,
   tirarMenuRepetido,
   tirarODesdizer,
@@ -48,6 +51,9 @@ import {
   tirarOpcoesSemSentido,
   tirarOTropecoDesfeito,
   tirarOJaRespondi,
+  tirarFalaDeBastidor,
+  tirarOSePassarRepetido,
+  tirarOConviteRepetido,
   tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
@@ -310,7 +316,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim].filter(Boolean).join('\n');
-    const comDica = dicas ? `${pergunta}\n${dicas}` : pergunta;
+    // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
+    // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
+    const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const perguntaDaIa = opcaoDoNumero ? [...(opcoes.antes ?? []), opcaoDoNumero].join('\n') : pergunta;
+    const comDica = dicas ? `${perguntaDaIa}\n${dicas}` : perguntaDaIa;
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
@@ -332,6 +342,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDaVez: string | null = null;
     // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
     let linkDeAcompanharDaVez: string | null = null;
+    // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
+    let semAvisoDaVez = false;
     const portas = {
       pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
@@ -345,8 +357,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const dados: any = feito?.ok ? feito.dados : null;
         if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
         else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
-        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados))
-          linkDeAcompanharDaVez = dados.map((p: any) => p?.acompanhar?.linkAcompanhar).find((u: unknown) => typeof u === 'string' && !!u) ?? linkDeAcompanharDaVez;
+        else if (nome === 'pedidos_do_cliente' && Array.isArray(dados)) {
+          const doAcompanhar = dados.map((p: any) => p?.acompanhar).find((a: any) => typeof a?.linkAcompanhar === 'string' && !!a.linkAcompanhar);
+          if (doAcompanhar) {
+            linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
+            semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+          }
+        }
         return feito;
       },
       modelo,
@@ -364,7 +381,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           }
         : {}),
     };
-    const textoDe = (r: FimDoLaco) => (r.motivo === null ? r.texto : '');
+    // C7 e C10 da 20ª rodada (ERR-1402): a fala de bastidor ("Sua resposta pode ficar vazia.", "Empty response since…") sai já
+    // aqui — antes do "Confere a resposta", para a resposta que era só isso contar como vazia.
+    const textoDe = (r: FimDoLaco) => (r.motivo === null ? tirarFalaDeBastidor(r.texto) : '');
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
     let consultas = [...r.consultas];
@@ -399,7 +418,20 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // C12 da 15ª rodada: a frase que desdiz um valor já dito sem pôr o certo no lugar sai (a 1ª tentativa pode já ter feito a ação).
     // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
     // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
-    const semDesdizer = tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r))));
+    // C1 e C16 da 20ª rodada (ERR-1403): o "se passar das 22h54, é só me chamar" já dito nesta conversa não se repete sem o cliente falar disso.
+    // C16 da 22ª rodada (ERR-1444): com o pedido da vez sem aviso de chegada, "quando ele chegar, eu aviso por aqui" sai.
+    // C16 da 24ª rodada (ERR-1453): o "Oi, Nome!" de novo no meio da conversa sai (a última resposta há menos de 1 hora).
+    // C12 da 25ª rodada (ERR-1457): o "é só me chamar 😊" já dito nesta conversa não se repete.
+    const semDesdizer = tirarASaudacaoRepetida(
+      tirarAPromessaDeAviso(
+        tirarOConviteRepetido(
+          tirarOSePassarRepetido(tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)))), vezes.map((v) => v.resposta), perguntaDaVez),
+          vezes.map((v) => v.resposta),
+        ),
+        semAvisoDaVez,
+      ),
+      vezes[vezes.length - 1],
+    );
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.

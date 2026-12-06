@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from '@/lib/toast';
-import { connectAsGestor } from '@/lib/rt';
+import { ouvirComoGestor } from '@/lib/rt';
 import { getCategoria } from '@/lib/api';
 import {
   ROTULO_DO_TIPO,
@@ -134,11 +134,13 @@ export function AlertaDeAtendimento({ ativo }: { ativo: boolean }) {
     if (!ativo) return;
     void relerFila();
     const t = setInterval(() => void relerFila(), 15_000);
-    let s: any = null;
+    // A conexão compartilhada da aba (DES-R1-15): só os ouvintes deste alerta entram e saem.
+    let sair: (() => void) | null = null;
     try {
-      s = connectAsGestor();
-      s.on('atendimento:novo', () => void relerFila());
-      s.on('atendimento:mudou', () => void relerFila());
+      sair = ouvirComoGestor({
+        'atendimento:novo': () => void relerFila(),
+        'atendimento:mudou': () => void relerFila(),
+      });
     } catch {
       /* sem tempo real: fica a leitura a cada 15 s */
     }
@@ -148,11 +150,7 @@ export function AlertaDeAtendimento({ ativo }: { ativo: boolean }) {
     return () => {
       clearInterval(t);
       document.removeEventListener('pointerdown', liberar);
-      try {
-        s?.disconnect();
-      } catch {
-        /* nada */
-      }
+      sair?.();
     };
   }, [ativo]);
 

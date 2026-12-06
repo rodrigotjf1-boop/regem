@@ -24,7 +24,7 @@ RUN npm run build
 FROM node:24.22.1-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-# Necessário para o server standalone aceitar conexões do proxy do EasyPanel.
+# Necessário para o server standalone aceitar conexões do proxy do Dokploy.
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 # O servidor roda como o usuário sem privilégio da imagem (`node`), como o do backend: sem isto ele rodava como root
