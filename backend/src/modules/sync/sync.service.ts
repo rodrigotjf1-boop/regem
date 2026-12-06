@@ -31,6 +31,7 @@ import {
   PAR_UNICO_NO_ENVIO,
 } from './sync-config';
 import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
+import { refazerCustoDasCorrecoesQueSubiram } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
 import { assinarSync, ehSeqDoEnvioRapido } from './sync-sig';
@@ -1411,7 +1412,11 @@ export class SyncService {
           lote.tabela === 'item_estoque'
             ? sql` returning id, (xmax = 0) as novo`
             : lote.tabela === 'movimento_estoque'
-              ? sql` returning id, item_id, tipo, quantidade, custo_unitario, ref_tipo, created_at`
+              ? // + a loja e a linha corrigida (mig 554): a correção que subiu refaz o custo daqui (`refazerCustoDasCorrecoesQueSubiram`).
+                // Só com a coluna no banco — a nuvem sem a 554 segue gravando o razão como antes.
+                colunas.has('corrige_id')
+                ? sql` returning id, item_id, tipo, quantidade, custo_unitario, ref_tipo, created_at, unidade_id, corrige_id`
+                : sql` returning id, item_id, tipo, quantidade, custo_unitario, ref_tipo, created_at`
               : sql``;
         const entrou: any[] = [];
         const cartoesCancelados: any[] = []; // KDS-R4-03: os cancelados pela mescla, para o aviso depois do commit
@@ -1521,8 +1526,12 @@ export class SyncService {
           if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
           if (lote.tabela === 'item_estoque')
             for (const id of await retomarCustoDaLoja(tx, tenantId, linhas, itensComEntradaNoEnvio, itensNovosDoEnvio)) itensNovosDoEnvio.add(id);
-          if (lote.tabela === 'movimento_estoque' && entrou.length)
+          if (lote.tabela === 'movimento_estoque' && entrou.length) {
             await ponderarEntradasQueSubiram(tx, tenantId, entrou, itensNovosDoEnvio);
+            // A correção feita no servidor da loja (frente MV, mig 554): o custo daqui — o dono — refeito pela mesma conta, depois
+            // da ponderação das entradas novas do mesmo envio.
+            await refazerCustoDasCorrecoesQueSubiram(tx, tenantId, entrou);
+          }
         });
         // KDS-R4-03: depois do commit, as telas relêem o cartão cancelado pela mescla (uma vez: a repetição não cancela de novo).
         for (const c of cartoesCancelados.splice(0))

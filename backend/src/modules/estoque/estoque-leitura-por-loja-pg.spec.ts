@@ -130,6 +130,10 @@ descrever('a leitura do estoque por insumo e loja soma os movimentos uma vez (DE
     const lojaT2 = await loja(T2, 'Loja da outra');
     const farinhaT2 = await novoInsumo(T2, 'Farinha', null, 99, 0);
     await mov(T2, farinhaT2, lojaT2, 'entrada', 999, 'compra', DENTRO, 99);
+    // As estatísticas com os dados DESTA spec, como em produção (o autovacuum analisa): o banco do CI é dividido entre as specs,
+    // e com a tabela analisada antes (cheia de outras empresas) a loja nova fica fora dela — o plano estima 1 insumo e repete a
+    // soma por insumo (ERR-1477; reprovou o CI da PR das Movimentações). A forma antiga (lateral) continua uma volta por linha.
+    await q('analyze item_estoque, unidade, item_estoque_unidade, movimento_estoque, fornecedor');
   });
   afterAll(async () => {
     await q(`delete from empresa where id = any($1::uuid[])`, [[T, T2]]).catch(() => undefined);

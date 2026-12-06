@@ -342,6 +342,18 @@ export function sqlSaldoDaLoja(tenantId: string, atual: string | null) {
 }
 
 /**
+ * A ENTRADA DE COMPRA (a nota ou o pedido recebido) para o valor comprado e o CMV: o motivo 'compra'/'recebimento' — e as linhas
+ * da correção de uma delas (o estorno e o lançamento novo levam o MOTIVO DA CORREÇÃO, então são reconhecidas pela raiz). Somando
+ * a raiz, o estorno (quantidade negativa ao custo dela) e o novo, o valor comprado fica o do lançamento certo.
+ */
+export const sqlEntradaDeCompra = (alias = 'm') => {
+  const a = sql.raw(alias);
+  return sql`(${a}.tipo = 'entrada' and (${a}.motivo in ('recebimento', 'compra') or (${a}.corrige_id is not null and exists (
+    select 1 from movimento_estoque rc
+     where rc.id = ${a}.corrige_id and rc.tenant_id = ${a}.tenant_id and rc.motivo in ('recebimento', 'compra')))))`;
+};
+
+/**
  * Saldo, saída no período e compras no período de cada (insumo, loja) — a inteligência do estoque (`mv.saldo`, `mv.saida`,
  * `mv.compras`). A compra sem custo no movimento vale o custo DA LOJA (`sqlCustoDaLoja`), que é de cada linha `u` e não
  * existe dentro da soma única: a soma separa Σ quantidade × custo do movimento (os que têm custo) de Σ quantidade (os sem
@@ -349,7 +361,8 @@ export function sqlSaldoDaLoja(tenantId: string, atual: string | null) {
  * sem custo não conta (como o `null` que a soma antiga ignorava).
  */
 export function sqlSaldoEGiroDaLoja(tenantId: string, atual: string | null, inicio: string, fim: string) {
-  const compra = sql`m.tipo = 'entrada' and m.motivo in ('recebimento', 'compra') and m.data between ${inicio} and ${fim}`;
+  // A compra pela régua da entrada de compra: a correção de uma nota (o estorno e o lançamento novo) conta pela raiz (mig 554).
+  const compra = sql`${sqlEntradaDeCompra('m')} and m.data between ${inicio} and ${fim}`;
   return sqlMovimentosDaLoja(
     tenantId,
     atual,

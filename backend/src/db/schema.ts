@@ -872,8 +872,13 @@ export const movimentoEstoque = pgTable('movimento_estoque', {
   quantidade: numeric('quantidade').notNull(),
   custoUnitario: numeric('custo_unitario'),
   motivo: text('motivo'),
-  refTipo: text('ref_tipo'), // venda|producao|recebimento|desperdicio|ajuste|estorno
+  // venda|estorno|desperdicio|producao|compra_item|recebimento_item|contagem_item|saldo_contado|ajuste (planilha)|
+  // correcao_nota (migs 510/550)|correcao_estorno e correcao (mig 554: a correção pela tela — `ref_id` = a linha corrigida)
+  refTipo: text('ref_tipo'),
   refId: uuid('ref_id'),
+  // Correção pela tela (mig 554): a linha ORIGINAL que esta corrige (estorno ou lançamento novo) e quem liberou com a senha.
+  corrigeId: uuid('corrige_id'),
+  autorizadoPor: uuid('autorizado_por'),
   data: date('data').notNull().default(sql`current_date`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, dataBr, num, semAcento, texto2 } from '@/components/ui/lista';
+import { GavetaDoDocumento } from './movimentacoes/gaveta-do-documento';
 import { marcasDe, porMarcaParaEnviar, somaPorMarca, textoDeBusca, textoPorMarca } from '@/lib/produto-compra';
 import {
   avisoDaContagem, diferencaNoHistorico, erroDoContado, horaDaLeitura, intervaloDaLeitura, leiturasGuardadas, margemDoRelogio,
@@ -219,17 +220,20 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
   );
 }
 
-// Histórico das contagens feitas de uma lista, com o detalhe por marca de cada uma.
-export function HistoricoDaContagem({ lista, aoFechar }: { lista: any; aoFechar: () => void }) {
+// Histórico das contagens feitas de uma lista, com o detalhe por marca de cada uma. "Abrir" mostra a contagem item a item, com o
+// lápis (corrigir o contado) e a lixeira (desfazer o ajuste) — M3 das Movimentações do estoque.
+export function HistoricoDaContagem({ lista, aoFechar, aoMudarEstoque }: { lista: any; aoFechar: () => void; aoMudarEstoque?: () => void }) {
   const [linhas, setLinhas] = useState<any[] | null>(null);
   const [erro, setErro] = useState('');
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [versao, setVersao] = useState(0);
   useEffect(() => {
     let vivo = true;
     api.contagemHistorico(lista.id)
       .then((r: any) => { if (vivo) setLinhas(Array.isArray(r) ? r : []); })
       .catch((e: unknown) => { if (vivo) { setLinhas([]); setErro(e instanceof Error ? e.message : 'Não consegui abrir o histórico.'); } });
     return () => { vivo = false; };
-  }, [lista.id]);
+  }, [lista.id, versao]);
   return (
     <Dialogo largura="lg" titulo={`Histórico: ${lista.nome}`} aoFechar={aoFechar}
       rodape={<Button type="button" data-foco-inicial onClick={aoFechar}>Fechar</Button>}>
@@ -244,11 +248,12 @@ export function HistoricoDaContagem({ lista, aoFechar }: { lista: any; aoFechar:
               <caption className="sr-only">Contagens feitas desta lista</caption>
               <thead className="hidden sm:table-header-group">
                 <tr className={`border-b border-border bg-secondary text-left text-xs uppercase tracking-wide ${texto2}`}>
-                  <th scope="col" className="px-3 py-2">Data</th>
-                  <th scope="col" className="px-3 py-2">Quem abriu</th>
-                  <th scope="col" className="px-3 py-2">Contados</th>
-                  <th scope="col" className="px-3 py-2">Diferença</th>
-                  <th scope="col" className="px-3 py-2">Situação</th>
+                  <th scope="col" className="px-2 py-2">Data</th>
+                  <th scope="col" className="px-2 py-2">Quem abriu</th>
+                  <th scope="col" className="px-2 py-2">Contados</th>
+                  <th scope="col" className="px-2 py-2">Diferença</th>
+                  <th scope="col" className="px-2 py-2">Situação</th>
+                  <th scope="col" className="px-2 py-2"><span className="sr-only">Ações</span></th>
                 </tr>
               </thead>
               {linhas.map((h) => {
@@ -259,15 +264,18 @@ export function HistoricoDaContagem({ lista, aoFechar }: { lista: any; aoFechar:
                 return (
                   <tbody key={h.id} className="block border-b border-border last:border-b-0 sm:table-row-group">
                     <tr className="block space-y-1 p-3 sm:table-row sm:space-y-0 sm:p-0">
-                      <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Data</RotuloNaLinha>{dataBr(h.data)}</td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Quem abriu</RotuloNaLinha>{h.quemNome ?? <span className={texto2}>não identificado</span>}</td>
-                      <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Contados</RotuloNaLinha>{h.contados} de {h.itens}</td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Diferença</RotuloNaLinha>{dif ? <Selo tom={dif.tom}>{dif.texto}</Selo> : '—'}</td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Situação</RotuloNaLinha><Selo tom={sit.tom}>{sit.texto}</Selo></td>
+                      <td className="block font-mono sm:table-cell sm:px-2 sm:py-2"><RotuloNaLinha>Data</RotuloNaLinha>{dataBr(h.data)}</td>
+                      <td className="block sm:table-cell sm:px-2 sm:py-2"><RotuloNaLinha>Quem abriu</RotuloNaLinha>{h.quemNome ?? <span className={texto2}>não identificado</span>}</td>
+                      <td className="block font-mono sm:table-cell sm:px-2 sm:py-2"><RotuloNaLinha>Contados</RotuloNaLinha>{h.contados} de {h.itens}</td>
+                      <td className="block sm:table-cell sm:px-2 sm:py-2"><RotuloNaLinha>Diferença</RotuloNaLinha>{dif ? <Selo tom={dif.tom}>{dif.texto}</Selo> : '—'}</td>
+                      <td className="block sm:table-cell sm:px-2 sm:py-2"><RotuloNaLinha>Situação</RotuloNaLinha><Selo tom={sit.tom}>{sit.texto}</Selo></td>
+                      <td className="block sm:table-cell sm:px-2 sm:py-2 sm:text-right">
+                        <Button type="button" size="sm" variant="outline" onClick={() => setAberta(String(h.id))} aria-label={`Abrir a contagem de ${dataBr(h.data)}`}>Abrir</Button>
+                      </td>
                     </tr>
                     {marcas.length > 0 && (
                       <tr className="block px-3 pb-3 sm:table-row sm:p-0">
-                        <td colSpan={5} className="block sm:table-cell sm:px-3 sm:pb-2.5">
+                        <td colSpan={6} className="block sm:table-cell sm:px-3 sm:pb-2.5">
                           <span className={`block text-xs font-bold uppercase tracking-wide ${texto2}`}>Contado por marca</span>
                           <ul className="mt-0.5 space-y-0.5">
                             {marcas.map((p) => (
@@ -285,8 +293,13 @@ export function HistoricoDaContagem({ lista, aoFechar }: { lista: any; aoFechar:
             </table>
           </div>
         )}
-        <p className={texto2}>A diferença é contra o saldo que o sistema tinha quando a contagem abriu. Mostra as 30 contagens mais recentes.</p>
+        <p className={texto2}>A diferença é contra o saldo que o sistema tinha quando a contagem abriu. Mostra as 30 contagens mais recentes. "Abrir" mostra os itens, com a correção do contado.</p>
       </div>
+      {aberta && (
+        <GavetaDoDocumento tipo="contagem" id={aberta} verValores={podeVerFinanceiro()} podeEditar={podePerm('estoque', 'editar')}
+          aoFechar={() => setAberta(null)}
+          aoMudou={() => { setVersao((x) => x + 1); aoMudarEstoque?.(); }} />
+      )}
     </Dialogo>
   );
 }
