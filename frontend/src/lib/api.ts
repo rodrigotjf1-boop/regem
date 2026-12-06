@@ -2655,8 +2655,9 @@ export const api = {
   // Cashback (público, cardápio) — identificado pelo TOKEN do cliente.
   cardapioCashback: (token: string, clienteToken?: string) =>
     pub(`/publico/cardapio/${token}/cashback${clienteToken ? `?ct=${encodeURIComponent(clienteToken)}` : ''}`),
-  cardapioCashbackResgatar: (token: string, clienteToken: string | undefined, produtoId: string) =>
-    pub(`/publico/cardapio/${token}/cashback/resgatar`, { method: 'POST', body: JSON.stringify({ clienteToken, produtoId }) }),
+  // `chave`: a intenção do toque (PROMO-R1-29) — o reenvio da mesma devolve o vale da 1ª vez, sem gastar os pontos de novo.
+  cardapioCashbackResgatar: (token: string, clienteToken: string | undefined, produtoId: string, chave?: string) =>
+    pub(`/publico/cardapio/${token}/cashback/resgatar`, { method: 'POST', body: JSON.stringify({ clienteToken, produtoId, chave }) }),
   comandas: () => req('/vendas/comandas'),
   comanda: (id: string) => req(`/vendas/comandas/${id}`),
   abrirComanda: (body: Record<string, unknown>) =>

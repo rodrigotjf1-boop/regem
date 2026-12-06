@@ -1,29 +1,28 @@
 name: CI
 
-# Portão de qualidade: roda em todo push e PR. O merge em main só deve ocorrer
-# com este workflow verde (configurar branch protection em main — ver CLAUDE.md).
+# Portão de qualidade. O merge em main só ocorre com os checks obrigatórios verdes: a proteção da main exige
+# "build & test (backend)" e "build & test (frontend)", em modo estrito (o ramo em dia com a main). Com o repositório
+# público, o GitHub aplica a proteção. Por isso os dois nomes ficam, mesmo com os testes do backend divididos em partes.
+#
+# Só o push dispara (todo ramo). Até 06/12/2026 o pull_request disparava junto, e cada commit de PR rodava o CI duas
+# vezes, com os mesmos testes. Os checks do push valem para o PR (são do mesmo commit), e com a proteção estrita o
+# commit testado já contém a main.
 on:
   push:
-  pull_request:
+
+# Um commit novo no mesmo ramo cancela o CI do anterior (ninguém mescla o commit velho). Na main, nunca cancela.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  build:
-    name: build & test (${{ matrix.dir }})
+  # Até 06/12/2026 o backend era um job só, ~9,5 minutos, 8 deles nos testes (996 arquivos de spec em 3 processos).
+  # Agora: o build à parte, os testes em 3 partes paralelas (cada uma com o seu Postgres) e o "build & test (backend)",
+  # que só junta o resultado. O tempo do CI passa a ser o da parte mais lenta. As specs rodam pelo ts-jest, sem o dist.
+  backend-build:
+    name: build do backend
     runs-on: ubuntu-latest
-    # Postgres para os testes que precisam rodar SQL de verdade (ex.: fila de impressão —
-    # a 1.29.0 saiu com a consulta do worker quebrada e nenhum teste a executava).
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
-    strategy:
-      fail-fast: false
-      matrix:
-        dir: [backend, frontend]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -33,28 +32,61 @@ jobs:
         with:
           node-version: '24.22.1'
           cache: npm
-          cache-dependency-path: ${{ matrix.dir }}/package-lock.json
+          cache-dependency-path: backend/package-lock.json
 
       - name: Versão do Node
         run: node -v
 
       - name: Install
-        working-directory: ${{ matrix.dir }}
+        working-directory: backend
         run: npm ci
 
       - name: Build
-        working-directory: ${{ matrix.dir }}
+        working-directory: backend
         run: npm run build
+
+  backend-testes:
+    name: testes do backend (${{ matrix.parte }}/3)
+    runs-on: ubuntu-latest
+    # ~4 a 5 minutos cada. O arquivo mais pesado (sync/descarregar-credencial.spec.ts, ~200 s: sobe o programa de
+    # sincronização de verdade) é o piso da parte em que cair.
+    timeout-minutes: 30
+    # Postgres para os testes que precisam rodar SQL de verdade (ex.: fila de impressão —
+    # a 1.29.0 saiu com a consulta do worker quebrada e nenhum teste a executava). Um por parte.
+    services:
+      postgres:
+        image: postgres:16
         env:
-          # Necessário para o build do Next embutir a URL (valor placeholder no CI).
-          NEXT_PUBLIC_API_URL: https://api.example.com/api/v1
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    strategy:
+      # Uma parte vermelha não cancela as outras: o PR vê de uma vez todas as specs que falham.
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Versão do Node
+        run: node -v
+
+      - name: Install
+        working-directory: backend
+        run: npm ci
 
       # Banco COMPLETO como numa instalação nova do servidor local: todas as migrations num
       # Postgres vazio (o mesmo runner do instalador, EDGE_MODE=true). Também pega migration que
       # quebra instalação nova. Usado pelos testes que rodam SQL de verdade (fila e roteamento
       # da impressão).
       - name: Banco de teste (todas as migrations)
-        if: matrix.dir == 'backend'
         working-directory: backend
         run: |
           node -e "const pg=require('pg');(async()=>{const c=new pg.Client({connectionString:'postgresql://postgres:postgres@localhost:5432/postgres'});await c.connect();await c.query('create database regem_ci');await c.end()})()"
@@ -63,22 +95,72 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/regem_ci
           EDGE_MODE: 'true'
 
-      # O kit de conformidade do Padrão DMS (Hub DMS, em dms-id.http.spec.ts) roda direto no Node 24 (TypeScript sem
-      # compilar), dentro deste passo; com KIT_DMS_OBRIGATORIO, se ele fosse pulado, seria falha.
-      - name: Test (se existir)
-        working-directory: ${{ matrix.dir }}
-        run: npm test --if-present
+      # O jest reparte as specs pela quantidade, não pelo tempo: ~332 das 996 em cada parte, e as 3 juntas são a suíte
+      # inteira. O kit de conformidade do Padrão DMS (Hub DMS, em dms-id.http.spec.ts) roda direto no Node 24
+      # (TypeScript sem compilar), na parte em que cair; com KIT_DMS_OBRIGATORIO, se ele fosse pulado, seria falha.
+      - name: Test (parte ${{ matrix.parte }} de 3)
+        working-directory: backend
+        run: npm test -- --shard="$PARTE/3"
         env:
+          PARTE: ${{ matrix.parte }}
           TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/regem_ci
           KIT_DMS_OBRIGATORIO: 'true'
 
-      # Só quando o backend falha: o log do Postgres do serviço. Num impasse ("deadlock detected"), a spec que caiu só
+      # Só quando a parte falha: o log do Postgres do serviço. Num impasse ("deadlock detected"), a spec que caiu só
       # recebe a instrução DELA; o servidor registra as duas — é ali que se vê quem estava do outro lado (ERR-377).
       - name: Log do Postgres (quando falha)
-        if: failure() && matrix.dir == 'backend'
+        if: failure()
         run: |
           docker logs "${{ job.services.postgres.id }}" > pg.log 2>&1 || true
           if grep -q 'deadlock detected' pg.log; then grep -B 2 -A 14 'deadlock detected' pg.log | head -n 300; else tail -n 80 pg.log; fi
+
+  # O check obrigatório da proteção da main. Verde só com o build e as 3 partes verdes; parte vermelha, cancelada ou
+  # pulada reprova. "always()" para este job rodar (e reprovar) também nesses casos — um check obrigatório PULADO
+  # contaria como aprovado.
+  backend:
+    name: build & test (backend)
+    needs: [backend-build, backend-testes]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: O build e as 3 partes dos testes passaram
+        env:
+          RESULTADOS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTADOS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTADOS" | jq -e 'to_entries | all(.value.result == "success")' > /dev/null
+
+  frontend:
+    name: build & test (frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Versão do Node
+        run: node -v
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+        env:
+          # Necessário para o build do Next embutir a URL (valor placeholder no CI).
+          NEXT_PUBLIC_API_URL: https://api.example.com/api/v1
+
+      - name: Test (se existir)
+        working-directory: frontend
+        run: npm test --if-present
 
   # O programa da ponte do chat (ponte-chat/, Electron): os testes dos módulos que não dependem do Electron (o leitor do
   # chat, a fila, a nuvem, o diagnóstico, a configuração) — sem npm ci (não precisam de pacote; nada de baixar o Electron).
