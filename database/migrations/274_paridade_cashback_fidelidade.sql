@@ -118,11 +118,18 @@ create index if not exists idx_fidelidade_ajuste_sync on fidelidade_ajuste (tena
 create index if not exists idx_fidelidade_ajuste_saldo on fidelidade_ajuste (tenant_id, plano_id, telefone);
 
 -- ── 4) Pontos de fidelidade recalculados ──────────────────────────────────────────────
--- pontos válidos + ajustes manuais − (meta × prêmios já gerados). O extrato manda.
+-- pontos válidos + ajustes manuais − (o custo dos prêmios já gerados). O extrato manda.
+-- PROMO-R1-30 (06/12/2026): cada prêmio guarda o que CUSTOU quando saiu (`pontos_custo`, a migration
+-- `*_fidelidade_custo_do_premio.sql`); sem o custo, vale a meta do plano, como antes. A coluna e a conta entram
+-- TAMBÉM aqui porque o servidor da loja reaplica todas as migrations a cada atualização (ERR-640): esta função e
+-- a correção 4b abaixo rodam de novo, e com a conta antiga (meta de hoje × prêmios) a 4b criaria um lançamento
+-- de abertura falso para quem ganhou um prêmio antes de a meta mudar.
+alter table fidelidade_resgate add column if not exists pontos_custo integer;
+
 create or replace function fidelidade_pontos_do_extrato() returns trigger as $$
 declare
   v_tenant uuid; v_plano uuid; v_tel text; v_cliente uuid;
-  v_ganhos int; v_premios int; v_meta int; v_pontos int; v_ajustes int;
+  v_ganhos int; v_custo int; v_meta int; v_pontos int; v_ajustes int;
 begin
   -- Em DELETE não existe `new` (ler new.* ali é erro em tempo de execução), então a
   -- origem dos dados depende da operação.
@@ -146,12 +153,13 @@ begin
   select coalesce(pontos_meta, 0) into v_meta from fidelidade_plano where id = v_plano;
   select count(*) into v_ganhos from fidelidade_ponto
    where tenant_id = v_tenant and plano_id = v_plano and telefone = v_tel and estornado = false;
-  select count(*) into v_premios from fidelidade_resgate
+  -- PROMO-R1-30: cada prêmio desconta o que CUSTOU quando saiu (não a meta de hoje).
+  select coalesce(sum(coalesce(pontos_custo, v_meta, 0)), 0) into v_custo from fidelidade_resgate
    where tenant_id = v_tenant and plano_id = v_plano and telefone = v_tel;
   select coalesce(sum(delta), 0) into v_ajustes from fidelidade_ajuste
    where tenant_id = v_tenant and plano_id = v_plano and telefone = v_tel;
 
-  v_pontos := greatest(0, v_ganhos + v_ajustes - (coalesce(v_meta, 0) * v_premios));
+  v_pontos := greatest(0, v_ganhos + v_ajustes - v_custo);
 
   insert into fidelidade_cliente (tenant_id, plano_id, telefone, cliente_id, pontos)
   values (v_tenant, v_plano, v_tel, v_cliente, v_pontos)
@@ -201,16 +209,18 @@ update cashback_saldo s
 -- escrito direto no número e não deixava rastro nenhum — recalcular apagaria o que o
 -- gerente deu ou tirou na mão. Então a diferença de hoje vira um LANÇAMENTO de abertura,
 -- e o número atual fica preservado. Daqui em diante tudo tem extrato.
+-- O custo dos prêmios é o MESMO da função acima (PROMO-R1-30: o custo gravado em cada prêmio; sem ele, a meta do
+-- plano): esta correção roda de novo a cada atualização do servidor da loja (ERR-640).
 insert into fidelidade_ajuste (tenant_id, plano_id, telefone, cliente_id, delta, motivo)
 select c.tenant_id, c.plano_id, c.telefone, c.cliente_id,
        c.pontos - (
          coalesce((select count(*) from fidelidade_ponto p
                     where p.tenant_id = c.tenant_id and p.plano_id = c.plano_id
                       and p.telefone = c.telefone and p.estornado = false), 0)
-         - coalesce((select count(*) from fidelidade_resgate r
+         - coalesce((select sum(coalesce(r.pontos_custo, (select pontos_meta from fidelidade_plano where id = c.plano_id), 0))
+                       from fidelidade_resgate r
                       where r.tenant_id = c.tenant_id and r.plano_id = c.plano_id
                         and r.telefone = c.telefone), 0)
-           * coalesce((select pontos_meta from fidelidade_plano where id = c.plano_id), 0)
        ) as diferenca,
        'saldo anterior a mig 274 (ajustes manuais nao tinham registro)'
   from fidelidade_cliente c
@@ -219,10 +229,10 @@ select c.tenant_id, c.plano_id, c.telefone, c.cliente_id,
          coalesce((select count(*) from fidelidade_ponto p
                     where p.tenant_id = c.tenant_id and p.plano_id = c.plano_id
                       and p.telefone = c.telefone and p.estornado = false), 0)
-         - coalesce((select count(*) from fidelidade_resgate r
+         - coalesce((select sum(coalesce(r.pontos_custo, (select pontos_meta from fidelidade_plano where id = c.plano_id), 0))
+                       from fidelidade_resgate r
                       where r.tenant_id = c.tenant_id and r.plano_id = c.plano_id
                         and r.telefone = c.telefone), 0)
-           * coalesce((select pontos_meta from fidelidade_plano where id = c.plano_id), 0)
        )
    -- Idempotente: se já existe o lançamento de abertura deste cliente, não cria outro.
    and not exists (
