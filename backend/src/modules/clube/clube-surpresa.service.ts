@@ -71,7 +71,7 @@ export type NovoDireito = {
   ref: string;
   forma: FormaDoSurpresa | 'escolha';
   premio: { id: string; nome: string; tipo: TipoDePremio; valor: number; teto: number | null; minimo: number; validadeDias: number };
-  /** Só a meta (PROMO-R1-35, mig 9XX): a regra com que o cliente ganhou — a revogação conta os pedidos com ELA. */
+  /** Só a meta (PROMO-R1-35, mig 564): a regra com que o cliente ganhou — a revogação conta os pedidos com ELA. */
   metaRegra?: RegraDaMeta;
 };
 

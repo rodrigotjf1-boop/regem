@@ -1,5 +1,5 @@
 -- @cloud-only
--- 9XX (número provisório — o coordenador dá o final) · A CHAVE DA CRIAÇÃO DA CAMPANHA (auditoria de Promoções R1b, 06/12/2026 —
+-- 562 · A CHAVE DA CRIAÇÃO DA CAMPANHA (auditoria de Promoções R1b, 06/12/2026 —
 -- PROMO-R1-36, V149). Só NUVEM, como a 195 (SO_NUVEM no sync-daemon: nada a classificar, não pede `.exe`).
 --
 -- Delivery › Marketing › "Criar campanha" manda uma CHAVE por intenção (a mesma até a resposta chegar, também depois de

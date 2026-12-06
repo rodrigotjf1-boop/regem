@@ -1,4 +1,4 @@
--- 9XX — O CUSTO DO PRÊMIO DA FIDELIDADE GRAVADO NO PRÊMIO (PROMO-R1-30 da auditoria de Promoções, rodada 1 — 2º PDF, 06/12/2026).
+-- 563 — O CUSTO DO PRÊMIO DA FIDELIDADE GRAVADO NO PRÊMIO (PROMO-R1-30 da auditoria de Promoções, rodada 1 — 2º PDF, 06/12/2026).
 --
 -- ⚠️ NÃO é @cloud-only: a nuvem e o servidor da loja recalculam os pontos por gatilho (mig 274) e geram prêmios.
 -- ⚠️ Vai pelo MCP do Supabase: sem instrução destrutiva — a função é trocada por `create or replace`; os gatilhos (274, 341)

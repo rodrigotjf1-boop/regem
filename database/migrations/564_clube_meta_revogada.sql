@@ -1,5 +1,5 @@
 -- @cloud-only
--- 9XX · CLUBE — A META QUE CAIU COM O CANCELAMENTO (PROMO-R1-35 da auditoria de Promoções, rodada 1 — 2º PDF, 06/12/2026).
+-- 564 · CLUBE — A META QUE CAIU COM O CANCELAMENTO (PROMO-R1-35 da auditoria de Promoções, rodada 1 — 2º PDF, 06/12/2026).
 -- Só NUVEM, como a 474 e a 479: o clube roda na nuvem; a loja não tem a tabela.
 --
 -- POR QUE EXISTE
