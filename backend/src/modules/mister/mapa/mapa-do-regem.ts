@@ -433,6 +433,9 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/marketing/clube', marca: 'le', frase: 'Clube de recompra: a raspadinha, o álbum de selos e a meta do mês, ligados ou não' },
   { rota: 'GET /api/v1/marketing/clube/produtos', marca: 'le', frase: 'Os produtos que podem ser prêmio do clube' },
   { rota: 'GET /api/v1/marketing/clube/resultados', marca: 'le', frase: 'Resultados do clube no período: prêmios dados, revelados, usados, o desconto e o vendido', consulta: ['periodo'] },
+  // PC11b (protótipo P49, D-PC-43, V124): as vendas pelos posts (C) e as campanhas (D) são dinheiro — `valores`; o servidor já as corta
+  // para o gerente e para quem está com o PIN pendente. Sem dado de pessoa (o resumo do Liame só traz números agregados).
+  { rota: 'GET /api/v1/marketing/liame', marca: 'le', frase: 'Marketing do Liame: o plano, as postagens, o material, as sugestões e os avisos, com a data do resumo; as vendas pelos posts e as campanhas só para o presidente', consulta: ['loja'], valores: true },
   { rota: 'GET /api/v1/minha-loja/servidor', marca: 'interna', frase: 'licenca: meu servidor' },
   { rota: 'GET /api/v1/mister/aprendizados', marca: 'interna', frase: 'Mister › O que aprendi: listar' },
   { rota: 'GET /api/v1/mister/avisos', marca: 'interna', frase: 'mister: avisos da tela' },

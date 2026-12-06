@@ -1,5 +1,5 @@
 -- @cloud-only
--- 542 — MISTER: os dois ajustes do marketing do Liame por empresa (PC11b do `docs/plano-mister-marketing.md`, aprovado pelo
+-- 558 — MISTER: os dois ajustes do marketing do Liame por empresa (PC11b do `docs/plano-mister-marketing.md`, aprovado pelo
 -- dono em 28/11/2026 com o protótipo P49 `mockups/regem-mister-marketing.html` — "Mister na loja" › Avisos e relatórios ›
 -- Marketing (Liame) › "Quem mais vê e o resumo da semana"; decisões D-PC-43 e D-PC-45).
 --
@@ -19,17 +19,19 @@ set local lock_timeout = '5s';
 do $$
 begin
   if to_regclass(current_schema() || '.mister_conversa_config') is null then
-    raise exception 'A 542 depende da 440 (mister_conversa_config): aplique-a antes.';
+    raise exception 'A 558 depende da 440 (mister_conversa_config): aplique-a antes.';
   end if;
 end $$;
 
-alter table mister_conversa_config add column if not exists marketing_gerente boolean not null default false;
-alter table mister_conversa_config add column if not exists marketing_no_resumo boolean not null default true;
+-- Uma instrução só (a tabela travada uma vez — ERR-539).
+alter table mister_conversa_config
+  add column if not exists marketing_gerente boolean not null default false,
+  add column if not exists marketing_no_resumo boolean not null default true;
 
 comment on column mister_conversa_config.marketing_gerente is
-  'PC11b (mig 542, D-PC-43): o gerente vê o marketing do Liame da loja dele pelo Mister, sem os blocos C e D. Nasce desligado; só o presidente muda.';
+  'PC11b (mig 558, D-PC-43): o gerente vê o marketing do Liame da loja dele pelo Mister, sem os blocos C e D. Nasce desligado; só o presidente muda.';
 comment on column mister_conversa_config.marketing_no_resumo is
-  'PC11b (mig 542, D-PC-45): o bloco do marketing do Liame no fim do resumo da semana. Nasce ligado; só o presidente muda.';
+  'PC11b (mig 558, D-PC-45): o bloco do marketing do Liame no fim do resumo da semana. Nasce ligado; só o presidente muda.';
 
 -- Conferência no MESMO Run: as duas linhas têm de vir com `ok = true`.
 select 'marketing_gerente: boolean, não nulo, padrão false' as objeto,
