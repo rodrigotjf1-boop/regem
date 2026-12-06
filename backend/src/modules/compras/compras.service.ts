@@ -414,6 +414,9 @@ export class ComprasService {
         ...i,
         custoUnitario: verFinanceiro ? i.custoUnitario : null,
         custoPedido: verFinanceiro ? i.custoPedido : null,
+        // EST-R1-62: SE o pedido tem valor nesta linha (nunca o valor) — a conferência de quem não vê R$ deixa o campo em
+        // branco e o `receber` usa o do pedido; a tela conta essa linha "pelo valor do pedido" e a conta a pagar que ela gera.
+        temCustoNoPedido: i.custoUnitario != null,
         sugestao: memoria.get(i.itemId) ?? null,
       })),
     };
