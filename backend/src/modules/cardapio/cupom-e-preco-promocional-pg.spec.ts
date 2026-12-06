@@ -6,6 +6,7 @@ import * as schema from '../../db/schema';
 import { hojeISO, somarDias } from '../../common/data';
 import { precoComPromocao, precoPromocionalDoPedido, promocaoQueVale, recusaDoParDePrecos } from '../../common/preco-promocional';
 import { CampanhaService } from '../campanha/campanha.service';
+import { lerCupomDaCampanha } from '../campanha/regras-da-campanha';
 import { CashbackService } from '../cashback/cashback.service';
 import { FichasService } from '../fichas/fichas.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
@@ -103,32 +104,39 @@ describe('as regras do cupom do gestor (sem banco) — PROMO-R1-05', () => {
 });
 
 describe('o cupom criado pela campanha (sem banco) — PROMO-R1-05', () => {
+  // Desde a R1b (PROMO-R1-32/54) o cupom da campanha é lido e conferido em `lerCupomDaCampanha` (antes de qualquer gravação) e
+  // gravado por `garantirCupom` dentro da transação do criar (o `tx`), depois de ler que nenhum cupom tem o código.
+  const agora = new Date('2026-12-04T15:00:00Z');
   const montar = () => {
     const gravados: any[] = [];
-    const db = {
-      select: () => ({ from: () => ({ where: async () => [] }) }),
-      insert: () => ({ values: async (v: any) => void gravados.push(v) }),
+    const tx = {
+      execute: async () => ({ rows: [] }),
+      insert: () => ({ values: (v: any) => ({ onConflictDoNothing: () => ({ returning: async () => (gravados.push(v), [{ id: 'novo' }]) }) }) }),
     };
-    return { gravados, campanhas: new CampanhaService(db as any, {} as any, {} as any, {} as any) as any };
+    return { gravados, tx, campanhas: new CampanhaService({} as any, {} as any, {} as any, {} as any) as any };
+  };
+  const criar = async (m: ReturnType<typeof montar>, tipoCampanha: string, dto: any) => {
+    const pedido = lerCupomDaCampanha(tipoCampanha, dto, agora);
+    await m.campanhas.garantirCupom(m.tx, 't', null, pedido);
+    return pedido?.codigo;
   };
 
   it('a mesma régua do cadastro: −10% e valor zero são recusados antes de gravar', async () => {
-    const { gravados, campanhas } = montar();
-    await expect(campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'percentual', cupomValor: -10 })).rejects.toThrow(
+    const m = montar();
+    await expect(criar(m, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'percentual', cupomValor: -10 })).rejects.toThrow(
       /percentual do cupom tem de ser maior que 0 e até 100/,
     );
-    await expect(campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'valor', cupomValor: 0 })).rejects.toThrow(
+    await expect(criar(m, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'valor', cupomValor: 0 })).rejects.toThrow(
       /valor do cupom tem de ser maior que zero/,
     );
-    expect(gravados).toHaveLength(0);
+    expect(m.gravados).toHaveLength(0);
   });
 
   it('o que vale grava conferido; frete grátis sem valor', async () => {
-    const { gravados, campanhas } = montar();
-    expect(await campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta10', criarCupom: true, cupomTipo: 'percentual', cupomValor: '10', cupomMaxPorCliente: 1 })).toBe(
-      'VOLTA10',
-    );
-    expect(await campanhas.garantirCupom('t', null, 'frete_gratis', { cupomCodigo: 'frete', criarCupom: true })).toBe('FRETE');
+    const m = montar();
+    const { gravados } = m;
+    expect(await criar(m, 'cupom', { cupomCodigo: 'volta10', criarCupom: true, cupomTipo: 'percentual', cupomValor: '10', cupomMaxPorCliente: 1 })).toBe('VOLTA10');
+    expect(await criar(m, 'frete_gratis', { cupomCodigo: 'frete', criarCupom: true })).toBe('FRETE');
     expect(gravados).toEqual([
       expect.objectContaining({ codigo: 'VOLTA10', tipo: 'percentual', valor: '10', maxPorCliente: 1 }),
       expect.objectContaining({ codigo: 'FRETE', tipo: 'fretegratis', valor: '0', maxPorCliente: null }),
