@@ -67,7 +67,7 @@ import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { precoComPromocao } from '../../common/preco-promocional';
-import { conferirCupomDoGestor, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
+import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, freteDaConsulta, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
@@ -1753,13 +1753,21 @@ export class CardapioService {
 
   // Público: cupons que o cliente PODE usar agora (passa nos condicionais e no
   // mínimo). Usado para sugerir no checkout. Sem telefone, oculta os condicionais.
-  async cuponsDisponiveis(token: string, telefone: string | undefined, subtotal: number) {
+  // `frete` (o tipo e a taxa que a tela já sabe): o cupom de frete que não tiraria taxa nenhuma não é sugerido (PROMO-R1-45).
+  async cuponsDisponiveis(
+    token: string,
+    telefone: string | undefined,
+    subtotal: number,
+    frete: { tipo: 'entrega' | 'retirada' | null; taxa: number | null } = { tipo: null, taxa: null },
+  ) {
     const cfg = await this.resolver(token);
     const tel = (telefone ?? '').replace(/\D/g, '');
-    // Sem os cupons com regra (mig 357): o pessoal é de um cliente só e o "só aniversariantes" depende de quem entrou —
-    // a sugestão não sabe quem é.
+    // Sem os cupons com regra VIGENTE (mig 357): o pessoal é de um cliente só e o "só aniversariantes" depende de quem
+    // entrou — a sugestão não sabe quem é. A regra que ficou vazia (desmarcado o "só aniversariantes" na edição: a linha
+    // fica com os dois lados vazios) não restringe nada — o código digitado vale (`cupomValePara`), e a sugestão também
+    // (PROMO-R1-51, o mesmo critério dos dois caminhos — V74).
     const semRegra = (await this.aniversario.existe('cupom_regra'))
-      ? sql`not exists (select 1 from cupom_regra r where r.cupom_id = ${cupom.id})`
+      ? sql`not exists (select 1 from cupom_regra r where r.cupom_id = ${cupom.id} and (r.cliente_id is not null or r.so_aniversariantes))`
       : sql`true`;
     const todos = await this.db
       .select()
@@ -1773,6 +1781,7 @@ export class CardapioService {
     for (const c of lista) {
       const temCond = c.somenteNovos || c.minDiasSemCompra || c.maxPorCliente;
       if (temCond && !tel) continue; // condicional sem telefone: não sugere
+      if (c.tipo === 'fretegratis' && cupomDeFreteSemEfeito(frete.tipo, frete.taxa)) continue; // não tiraria taxa nenhuma
       const cond = await this.checarCondicoesCupom(cfg.tenantId, c, tel);
       if (!cond.ok) continue;
       out.push({
@@ -3415,14 +3424,19 @@ export class CardapioService {
     telefone?: string,
     // Quem usa (mig 357): o token de Sua conta (o cardápio) ou o número verificado (o robô — nunca vem do corpo público).
     quem: { clienteToken?: string; telefoneVerificado?: boolean } = {},
+    // O tipo e a taxa que a tela já sabe: o cupom de frete que não tiraria taxa nenhuma não aparece aplicado (PROMO-R1-45) — a
+    // mesma régua do fechamento, que só reserva o uso com efeito.
+    frete: { tipo: 'entrega' | 'retirada' | null; taxa: number | null } = { tipo: null, taxa: null },
   ) {
     const cfg = await this.resolver(token);
     const cli = verificarCliente(quem.clienteToken);
-    return this.avaliarCupom(cfg.tenantId, codigo, Number(subtotal) || 0, {
+    const r: any = await this.avaliarCupom(cfg.tenantId, codigo, Number(subtotal) || 0, {
       telefone,
       clienteId: cli && cli.tenant === cfg.tenantId ? cli.cli : null,
       telefoneVerificado: quem.telefoneVerificado === true,
     });
+    const semEfeito = r.valido && r.freteGratis ? cupomDeFreteSemEfeito(frete.tipo, frete.taxa) : null;
+    return semEfeito ? { valido: false, desconto: 0, freteGratis: false, motivo: semEfeito } : r;
   }
 
   // Público: status do pedido (timeline) por id.
@@ -5579,6 +5593,12 @@ export class CardapioService {
       /** Quem usa o cupom (mig 357): o cliente do token de Sua conta, ou o número verificado do robô. */
       clienteId?: string | null;
       telefoneVerificado?: boolean;
+      /**
+       * O que se sabe da entrega para o cupom de FRETE (PROMO-R1-45): o tipo escolhido e a taxa ANTES do cupom (já com o
+       * "frete grátis acima de" da loja ou da área). `null` = ainda não se sabe (o resumo do robô antes do tipo ou do
+       * endereço): o cupom de frete segue valendo até a conta que sabe. Ausente = o `tipo` acima, com a taxa desconhecida.
+       */
+      frete?: { tipo: 'entrega' | 'retirada' | null; taxa: number | null };
     },
   ) {
     const avisos: string[] = [];
@@ -5600,15 +5620,17 @@ export class CardapioService {
       }
     }
     const temResgate = (premio.desconto || 0) > 0;
+    const premioCent = paraCentavos(premio.desconto || 0);
 
-    // ── Cashback (PREVIEW) sobre o que sobra após o prêmio — base p/ a regra do cupom.
-    const baseCashbackPrev = Math.max(0, paraReais(somarCentavos(totalCent, -paraCentavos(premio.desconto || 0))));
     // De quem é o saldo: de quem PROVOU quem é (a credencial de Sua conta ou o número da conversa do robô). Só digitar o
     // telefone de alguém gastava o cashback e os vales dessa pessoa (S1-02, V79).
     const telefoneDoSaldo = e.usarCashback === false ? '' : await this.telefoneDoSaldo(cfg.tenantId, e);
-    const cbPrev =
-      e.usarCashback === false ? { saldoUsado: 0 } : await this.cashback.avaliarDescontos(cfg.tenantId, telefoneDoSaldo, baseCashbackPrev);
-    const cashbackUsadoCent = paraCentavos(cbPrev.saldoUsado || 0);
+    // O cashback (vales necessários + saldo em R$) sobre o que sobra depois do cupom e do prêmio — a MESMA conta na regra do
+    // cupom e no desconto final (V74). O cliente pode optar por NÃO usar o saldo (usarCashback=false).
+    const cashbackSobre = (cupomCent: number) =>
+      e.usarCashback === false
+        ? Promise.resolve({ saldoUsado: 0, vales: [] as any[], desconto: 0 })
+        : this.cashback.avaliarDescontos(cfg.tenantId, telefoneDoSaldo, paraReais(Math.max(0, somarCentavos(totalCent, -cupomCent, -premioCent))));
 
     // ── Cupom — com as regras configuráveis de empilhamento.
     let cup: any = await this.avaliarCupom(cfg.tenantId, e.cupom ?? '', total, {
@@ -5616,27 +5638,34 @@ export class CardapioService {
       clienteId: e.clienteId ?? null,
       telefoneVerificado: e.telefoneVerificado === true,
     });
+    // O cupom de FRETE só vale (e só gasta um uso) quando tira uma taxa de entrega que existe (PROMO-R1-45): na retirada, ou na
+    // entrega que já sai sem taxa, ele não dá nada — antes, o uso era reservado e o cupom de uso único "esgotava" assim.
+    const frete = e.frete ?? { tipo: e.tipo, taxa: null };
+    const semEfeito = cup.valido && cup.freteGratis ? cupomDeFreteSemEfeito(frete.tipo, frete.taxa) : null;
+    if (semEfeito) cup = { valido: false, desconto: 0, freteGratis: false, motivo: semEfeito };
     if (cup.valido && cfg.cupomBloqueiaComResgate && temResgate) {
       avisos.push('Cupom não pode ser usado em pedido com resgate de fidelidade.');
       cup = { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom não pode ser usado em pedido com resgate de fidelidade.' };
-    } else if (cup.valido && cfg.cupomMaxCashbackCent != null && cashbackUsadoCent > Number(cfg.cupomMaxCashbackCent)) {
+    }
+    const cupomCentDe = (c: any) => (c.valido ? paraCentavos(c.desconto || 0) : 0);
+    let cb = await cashbackSobre(cupomCentDe(cup));
+    if (cup.valido && cfg.cupomMaxCashbackCent != null && paraCentavos(cb.saldoUsado || 0) > Number(cfg.cupomMaxCashbackCent)) {
+      // O teto compara o cashback que o pedido USARIA com o cupom (depois do cupom e do prêmio — PROMO-R1-44), não o saldo
+      // inteiro: R$ 20 com cupom de R$ 15 usa só R$ 5 do saldo, e o limite de R$ 8 deixa o cupom passar.
+      const usadoCent = paraCentavos(cb.saldoUsado || 0);
       const msg =
-        `Cupom não permitido: o cashback usado (R$ ${(cashbackUsadoCent / 100).toFixed(2)}) passa do ` +
+        `Cupom não permitido: o cashback usado (R$ ${(usadoCent / 100).toFixed(2)}) passa do ` +
         `limite de R$ ${(Number(cfg.cupomMaxCashbackCent) / 100).toFixed(2)} definido pela loja.`;
       avisos.push(msg);
       cup = { valido: false, desconto: 0, freteGratis: false, motivo: msg };
+      cb = await cashbackSobre(0);
     }
 
     // ── Descontos acumulados em CENTAVOS: cupom → prêmio → cashback (sem drift).
-    let descontoCent = cup.valido ? paraCentavos(cup.desconto) : 0;
+    let descontoCent = cupomCentDe(cup);
     const freteGratis = !!(cup.valido && cup.freteGratis); // cupom de frete grátis zera a entrega
-    descontoCent = somarCentavos(descontoCent, paraCentavos(premio.desconto || 0));
-    // Cashback: aplica saldo (valor) + vales (produto) sobre o que restou.
-    // O cliente pode optar por NÃO usar o saldo (usarCashback=false).
-    const cb =
-      e.usarCashback === false
-        ? { saldoUsado: 0, vales: [] as any[], desconto: 0 }
-        : await this.cashback.avaliarDescontos(cfg.tenantId, telefoneDoSaldo, Math.max(0, paraReais(somarCentavos(totalCent, -descontoCent))));
+    descontoCent = somarCentavos(descontoCent, premioCent);
+    // Cashback: os vales necessários + o saldo sobre o que restou (os ids de `cb.vales` são os que o consumo marca).
     descontoCent = somarCentavos(descontoCent, paraCentavos(cb.desconto || 0));
     // Trava contábil: o desconto total fica entre zero e o subtotal dos itens — nunca aumenta o pedido (PROMO-R1-05, V109).
     if (descontoCent > totalCent) descontoCent = totalCent;
@@ -5684,7 +5713,9 @@ export class CardapioService {
       .map((r: any) => ({ id: r.id, nome: String(r.recompensa || r.plano || 'Prêmio'), plano: r.plano ?? null, prazoEm: r.prazoEm ?? null }));
     return {
       cashbackParaUsar: Number(usar.desconto) || 0,
-      vales: usar.vales ?? [],
+      // Com `saldo` ("o que eu tenho?"): TODOS os vales disponíveis do cliente. Sem: só os que entram no pedido sobre `base`,
+      // com o quanto cada um abate (PROMO-R1-28 — antes, todos entravam, inclusive os que não abatiam nada).
+      vales: opts.saldo ? ((saldo as any)?.vales ?? []) : (usar.vales ?? []),
       saldoCashback: saldo ? Number((saldo as any).valor) || 0 : null,
       // Quando o saldo em R$ vence (o mesmo "Vence em" da Sua conta do cardápio): "até quando vale?" (A12, 04/12/2026).
       cashbackVenceEm: saldo ? ((saldo as any).valorVenceEm as string | null) ?? null : null,
@@ -6020,6 +6051,8 @@ export class CardapioService {
       // Quem usa o cupom (mig 357): o cliente do token de Sua conta, ou o número verificado do robô.
       clienteId: clienteDoToken && clienteDoToken.tenant === cfg.tenantId ? clienteDoToken.cli : null,
       telefoneVerificado: interno.telefoneVerificado === true,
+      // O cupom de frete só reserva o uso quando tira esta taxa (já com o "frete grátis acima de"); na retirada, não (PROMO-R1-45).
+      frete: { tipo, taxa: tipo === 'entrega' ? taxa : null },
     });
     avisos.push(...d.avisos);
     const { premio, cup, cb, descontoCent } = d;
