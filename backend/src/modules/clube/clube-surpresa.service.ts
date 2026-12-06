@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { randomBytes } from 'crypto';
 import { sql } from 'drizzle-orm';
@@ -9,7 +9,7 @@ import { chaveTelefone, sqlChaveTelefone, telefoneCadastro } from '../../common/
 import { sqlPedidoDoRegem } from '../avaliacao-pedido/nota-do-pedido';
 import { validadeDoPresente } from '../aniversario/aniversario.service';
 import { codigoDoCupom } from '../relacionamento/relacionamento';
-import { descricaoDoPremio, type FormaDoSurpresa, regrasDoClube, type TipoDePremio } from './clube.regras';
+import { descricaoDoPremio, type FormaDoSurpresa, gatilhosDaLinha, regrasDoClube, type TipoDePremio } from './clube.regras';
 import { ClubeService } from './clube.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -71,6 +71,26 @@ export type NovoDireito = {
   ref: string;
   forma: FormaDoSurpresa | 'escolha';
   premio: { id: string; nome: string; tipo: TipoDePremio; valor: number; teto: number | null; minimo: number; validadeDias: number };
+  /** Só a meta (PROMO-R1-35, mig 9XX): a regra com que o cliente ganhou — a revogação conta os pedidos com ELA. */
+  metaRegra?: RegraDaMeta;
+};
+
+/** A regra da meta gravada no direito: os pedidos do nível, o pedido mínimo e desde quando a meta estava ligada. */
+export type RegraDaMeta = { pedidos: number; minimo: number; desde: string };
+
+/**
+ * A ferramenta (ou o gatilho) estava desligada no instante de conceder: nenhum direito novo (PROMO-R1-34). O direito já
+ * constituído antes do desligamento fica (vale até a validade). É um 400: nas rotas (desculpas, álbum, meta) a pessoa lê o
+ * motivo; nas rotinas e na campanha, o motivo vai ao log e ao envio.
+ */
+export class ConcessaoDesligada extends BadRequestException {}
+
+/** O nome do gatilho do prêmio surpresa no motivo da recusa. */
+const NOME_DO_GATILHO: Record<string, string> = {
+  entregue: 'Pedido entregue',
+  reclamacao: 'Depois de uma reclamação',
+  classificacao: 'Pela classificação do marketing',
+  campanha: 'Em disparo (campanha)',
 };
 
 // CLUBE — O PRÊMIO SURPRESA (fase A1, mig 474). Só NUVEM (CLOUD_ONLY em app.module; a rotina ainda confere o modo).
@@ -207,7 +227,7 @@ export class ClubeSurpresaService {
    * existir na empresa (`on conflict do nothing` no índice único do código — sem abortar a transação).
    */
   private async darDireito(c: any, gatilho: 'entregue' | 'classificacao' = 'entregue', ref: string = String(c.id)): Promise<boolean> {
-    const novo = await this.db.transaction((tx: any) =>
+    const dar = (tx: any) =>
       this.criarDireito(tx, {
         tenantId: String(c.tenant_id),
         clienteId: String(c.cliente_id),
@@ -224,9 +244,37 @@ export class ClubeSurpresaService {
           minimo: Number(c.minimo),
           validadeDias: Number(c.validade_dias),
         },
-      }),
+      });
+    try {
+      return !!(await this.db.transaction(dar));
+    } catch (e) {
+      // PROMO-R1-34: desligado entre a leitura dos candidatos e a concessão — esta passada não dá; a próxima nem o lista.
+      if (e instanceof ConcessaoDesligada) return false;
+      throw e;
+    }
+  }
+
+  /**
+   * A ferramenta e o gatilho do direito estão ligados AGORA? Lê a configuração travada para leitura (`for share`) na transação
+   * que concede: o desligar (a gravação na linha da configuração) espera a concessão em curso terminar, e a concessão que
+   * chega depois do desligar enxerga o desligado. Devolve o motivo da recusa, ou `null` (ligado). PROMO-R1-34.
+   */
+  private async motivoDoDesligado(tx: any, n: NovoDireito): Promise<string | null> {
+    const [l] = this.rows(
+      await tx.execute(sql`
+        select surpresa_ativo, surpresa_gatilhos, album_ativo, album_desde, meta_ativo, meta_desde
+          from clube_config where tenant_id = ${n.tenantId}::uuid
+           for share`),
     );
-    return !!novo;
+    const ferramenta = n.ferramenta ?? 'surpresa';
+    if (ferramenta === 'album')
+      return l?.album_ativo === true && l?.album_desde != null ? null : 'O álbum de selos está desligado nesta loja.';
+    if (ferramenta === 'meta') return l?.meta_ativo === true && l?.meta_desde != null ? null : 'A meta do mês está desligada nesta loja.';
+    if (l?.surpresa_ativo !== true) return 'O prêmio surpresa foi desligado nesta loja: nenhum prêmio novo.';
+    const g = gatilhosDaLinha(l?.surpresa_gatilhos) as Record<string, { ativo?: boolean } | undefined>;
+    if (g[n.gatilho]?.ativo !== true)
+      return `O gatilho "${NOME_DO_GATILHO[n.gatilho] ?? n.gatilho}" do prêmio surpresa foi desligado: nenhum prêmio novo.`;
+    return null;
   }
 
   /**
@@ -234,17 +282,31 @@ export class ClubeSurpresaService {
    * que também trava o cliente e confere o limite na mesma transação). `null` = a referência já tinha direito (`on conflict`
    * no índice único — a outra réplica, ou o mesmo caso de novo). O código do cupom é sorteado de novo se já existir na
    * empresa (`on conflict do nothing` no índice único do código — sem abortar a transação).
+   *
+   * PROMO-R1-34: a configuração de AGORA (a ferramenta e o gatilho) é conferida aqui, na transação que concede — desligada,
+   * `ConcessaoDesligada` e nada é gravado. Antes a campanha preparada (e a passada da rotina já lida) dava o direito e o cupom
+   * mesmo depois de desligar. O direito que JÁ existe para a referência fica (constituído antes do desligamento): `null`.
    */
   async criarDireito(tx: any, n: NovoDireito): Promise<{ id: string; codigo: string; validoAte: string } | null> {
     const p = { ...n.premio, tipo: n.premio.tipo as Exclude<TipoDePremio, 'produto'> };
+    const [ja] = this.rows(
+      await tx.execute(sql`
+        select 1 from clube_direito where tenant_id = ${n.tenantId}::uuid and gatilho = ${n.gatilho} and ref = ${n.ref}`),
+    );
+    if (ja) return null;
+    const motivo = await this.motivoDoDesligado(tx, n);
+    if (motivo) throw new ConcessaoDesligada(motivo);
     const validoAte = validadeDoPresente(p.validadeDias);
     const codigo = codigoDoDireito();
+    // A regra da meta (PROMO-R1-35) só entra no direito da meta: os outros caminhos não dependem da coluna.
+    const colunaDaRegra = n.metaRegra ? sql`, meta_regra` : sql``;
+    const valorDaRegra = n.metaRegra ? sql`, ${JSON.stringify(n.metaRegra)}::jsonb` : sql``;
     const [d] = this.rows(
       await tx.execute(sql`
         insert into clube_direito (tenant_id, cliente_id, chave_telefone, ferramenta, gatilho, ref, premio_id, premio_nome,
-                                   premio_descricao, forma, codigo, valido_ate)
+                                   premio_descricao, forma, codigo, valido_ate ${colunaDaRegra})
         values (${n.tenantId}::uuid, ${n.clienteId}::uuid, ${n.chave}, ${n.ferramenta ?? 'surpresa'}, ${n.gatilho}, ${n.ref},
-                ${p.id}::uuid, ${p.nome}, ${descricaoDoPremio(p)}, ${n.forma}, ${codigo}, ${validoAte}::date)
+                ${p.id}::uuid, ${p.nome}, ${descricaoDoPremio(p)}, ${n.forma}, ${codigo}, ${validoAte}::date ${valorDaRegra})
         on conflict (tenant_id, gatilho, ref) do nothing
         returning id`),
     );
