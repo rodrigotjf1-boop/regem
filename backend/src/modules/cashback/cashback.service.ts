@@ -16,6 +16,7 @@ import {
 } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
+import { cashbackDoPedido, type CashbackDoPedido } from './vales-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
@@ -736,11 +737,16 @@ export class CashbackService {
   }
 
   // ===== Checkout: aplica saldo (valor) + vales (produto) automaticamente =====
-  async avaliarDescontos(tenantId: string, telefone: string, subtotal: number) {
+  /**
+   * O cashback que entra num pedido de base `subtotal` (o que sobra depois do cupom e do prêmio): SÓ os vales necessários,
+   * com quanto cada um abateu, e o saldo em R$ — a conta e a ordem estão em `cashbackDoPedido` (PROMO-R1-28). Os ids de
+   * `vales` são exatamente os que o `consumir` marca como usados; vale que não abateu nada fica com o cliente.
+   */
+  async avaliarDescontos(tenantId: string, telefone: string, subtotal: number): Promise<CashbackDoPedido> {
     const tel = soDigitos(telefone);
     if (!tel) return { saldoUsado: 0, vales: [], desconto: 0 };
     const vales = await this.db
-      .select()
+      .select({ id: cashbackVale.id, descricao: cashbackVale.descricao, valor: cashbackVale.valor, criadoEm: cashbackVale.criadoEm })
       .from(cashbackVale)
       .where(
         and(
@@ -749,15 +755,8 @@ export class CashbackService {
           eq(cashbackVale.status, 'disponivel'),
         ),
       );
-    const descVales = vales.reduce((a, v) => a + Number(v.valor), 0);
-    const restante = Math.max(0, (Number(subtotal) || 0) - descVales);
     const saldo = await this.saldoTipo(tenantId, tel, 'valor');
-    const saldoUsado = Math.min(saldo, restante); // uso máximo automático
-    return {
-      saldoUsado: Number(saldoUsado.toFixed(2)),
-      vales: vales.map((v) => ({ id: v.id, descricao: v.descricao, valor: Number(v.valor) })),
-      desconto: Number((descVales + saldoUsado).toFixed(2)),
-    };
+    return cashbackDoPedido(paraCentavos(Number(subtotal) || 0), vales, paraCentavos(saldo));
   }
 
   // Consome saldo/vales após o pedido criado.

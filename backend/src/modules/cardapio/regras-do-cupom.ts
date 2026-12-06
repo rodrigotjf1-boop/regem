@@ -157,6 +157,30 @@ export function descontoDoCupomCent(c: { tipo?: unknown; valor?: unknown; tetoDe
   return Math.min(sub, Math.max(0, desconto));
 }
 
+/**
+ * O cupom de FRETE GRÁTIS não dá nada neste pedido? O motivo que o cliente lê, ou `null` (ele tira uma taxa, ou ainda não se
+ * sabe). PROMO-R1-45: na retirada ele era aceito com desconto zero e GASTAVA um uso — o de uso único "esgotava" para a entrega
+ * seguinte. A mesma régua no fechamento (que só reserva o uso com efeito), na prévia e na sugestão (V74).
+ * `tipo` null = o cliente ainda não escolheu; `taxa` = a taxa de entrega ANTES do cupom (com o "frete grátis acima de" já
+ * aplicado), null = ainda não se sabe (sem o endereço) — nos dois casos o cupom segue valendo até a conta que sabe.
+ */
+export function cupomDeFreteSemEfeito(tipo: 'entrega' | 'retirada' | null | undefined, taxa: number | null | undefined): string | null {
+  if (tipo == null) return null;
+  if (tipo !== 'entrega') return 'Este cupom é de frete grátis: vale só na entrega.';
+  if (taxa == null || !Number.isFinite(Number(taxa))) return null;
+  return paraCentavos(Number(taxa)) > 0 ? null : 'A entrega deste pedido já sai sem taxa: o cupom de frete grátis fica para outro pedido.';
+}
+
+/**
+ * O tipo e a taxa que a tela manda na prévia do cupom e na sugestão (PROMO-R1-45). Só leitura: o que não vier certo vira
+ * "não se sabe" (`null`) — a tela antiga, sem os campos, segue como antes; quem decide de verdade é o fechamento.
+ */
+export function freteDaConsulta(tipo: unknown, taxa: unknown): { tipo: 'entrega' | 'retirada' | null; taxa: number | null } {
+  const t = tipo === 'entrega' || tipo === 'retirada' ? tipo : null;
+  const n = typeof taxa === 'number' ? taxa : typeof taxa === 'string' && taxa.trim() !== '' ? Number(taxa.trim().replace(',', '.')) : NaN;
+  return { tipo: t, taxa: t === 'entrega' && Number.isFinite(n) && n >= 0 ? n : null };
+}
+
 /** Por que a reserva do uso não coube (PROMO-R1-01): a frase ao cliente, com o pedido já desfeito. */
 export function usoDoCupomNaoCabe(motivo: 'esgotou' | 'por_cliente' | 'indisponivel', codigo: string | null | undefined): string {
   const cod = String(codigo ?? '').trim();
