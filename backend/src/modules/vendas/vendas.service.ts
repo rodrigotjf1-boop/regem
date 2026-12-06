@@ -2948,6 +2948,8 @@ export class VendasService {
     // cancelado com 1 de 2 perdido, lançava 4 sucos como desperdício; agora, 3 latas. Sem saída registrada, a composição de agora.
     // A atribuição que não é certa (rodada 4) recusa com 409 — nada muda na transação de quem chama.
     const doRegistrado = await this.consumoRegistradoDaPerda(tx, tenantId, comandaId, escolhidos);
+    // O dia da perda na loja da venda (EST-R1-60): o desperdício e a saída dele, como a baixa da venda.
+    const diaDaPerda = escolhidos.length ? await diaDaLojaDoEstoque(tx, tenantId, c.unidadeId ?? null) : null;
     let n = 0;
     let custoTotal = 0;
     for (const { it, qtd } of escolhidos) {
@@ -2975,7 +2977,7 @@ export class VendasService {
           custoUnitario: consumo.length ? String(Number((custoDoItem / qtd).toFixed(4))) : null,
           motivo: MOTIVO_PERDA_CANCELAMENTO,
           registradoPorId: opts.atorId ?? null,
-          data: hojeISO(),
+          data: diaDaPerda!,
         })
         .onConflictDoNothing()
         .returning({ id: desperdicio.id });
@@ -2995,7 +2997,7 @@ export class VendasService {
             motivo: 'desperdicio',
             refTipo: 'desperdicio',
             refId: desperdicioId,
-            data: hojeISO(),
+            data: diaDaPerda!,
           })
           .onConflictDoNothing()
           .returning({ id: movimentoEstoque.id });
@@ -4477,6 +4479,7 @@ export class VendasService {
         );
       houveBaixa = saidas.length > 0;
       {
+        const diaDoEstorno = houveBaixa ? await diaDaLojaDoEstoque(tx, tenantId, c.unidadeId ?? null) : null; // na loja (EST-R1-60)
         for (const m of saidas) {
           const [volta] = await tx
             .insert(movimentoEstoque)
@@ -4489,7 +4492,7 @@ export class VendasService {
               motivo: 'estorno',
               refTipo: 'estorno',
               refId: comandaId,
-              data: hojeISO(),
+              data: diaDoEstorno!,
             })
             .returning({ id: movimentoEstoque.id });
           // Volta para o lote de ORIGEM (mig 248). Devolver só ao estoque geral
