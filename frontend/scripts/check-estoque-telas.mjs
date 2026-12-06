@@ -1400,6 +1400,82 @@ try {
     assert.match(g, /setErro\(\(atual\) => atual \|\| 'A fonte escolhida saiu da lista \(excluída, desativada ou esgotada\)\. Escolha de novo\.'\);/);
   });
 
+  // ── Auditoria do Estoque R1b (2º PDF), frente D: o painel da operação e a lista de contagem ───────────────────────────────
+  const LLd = await carregar(join(src, 'lib', 'lista-lida.ts'), 'lista-lida-d.mjs');
+  const paginaDoEstoque = ler(join('app', 'operacao', 'page.tsx'));
+
+  // EST-R1-45 (variante): as TRÊS leituras falham (falha geral) e depois voltam — o aviso antigo ficava (um `erro` à parte,
+  // ligado só na falha geral e nunca limpo). Agora o aviso sai do estado de cada leitura: some na recuperação; a falha guarda a
+  // última lista boa (V37).
+  await caso('EST-R1-45 (variante): falha geral e recuperação — o aviso some e a falha manteve a última leitura boa', async () => {
+    const ok = (value) => ({ status: 'fulfilled', value });
+    const caiu = { status: 'rejected', reason: Object.assign(new Error('Serviço indisponível'), { status: 503 }) };
+    const nomes = ['os produtos', 'as categorias', 'os fornecedores'];
+    const leituras = (ls) => ls.map((lista, i) => ({ nome: nomes[i], lista }));
+    let ls = [[{ id: 'q1', nome: 'Queijo' }], [{ id: 'c1' }], [{ id: 'f1' }]].map((v) => LLd.proximaLista(LLd.listaNaoLida(), ok(v)));
+    ls = ls.map((l) => LLd.proximaLista(l, caiu)); // a falha geral
+    assert.equal(
+      LLd.avisoDasLeituras(leituras(ls)),
+      'Não consegui ler os produtos, as categorias e os fornecedores agora (Serviço indisponível). A tela mostra a última leitura.',
+    );
+    assert.deepEqual(ls[0].linhas, [{ id: 'q1', nome: 'Queijo' }]); // o último carregamento válido fica
+    ls = ls.map((l, i) => LLd.proximaLista(l, ok([[{ id: 'q1', nome: 'Queijo' }, { id: 'q2', nome: 'Leite' }], [{ id: 'c1' }], [{ id: 'f1' }]][i])));
+    assert.equal(LLd.avisoDasLeituras(leituras(ls)), null); // a recuperação limpa o aviso
+    assert.equal(ls[0].linhas.length, 2);
+    // A página: nenhum erro guardado à parte — o aviso é só o derivado das leituras, com "Tentar de novo".
+    assert.doesNotMatch(paginaDoEstoque, /setErro\(/);
+    assert.doesNotMatch(paginaDoEstoque, /const \[erro, setErro\]/);
+    assert.match(paginaDoEstoque, /const avisoDaLeitura = avisoDasLeituras\(\[/);
+    assert.match(paginaDoEstoque, /onClick=\{\(\) => reload\(\)\}>Tentar de novo</);
+  });
+
+  // EST-R1-46 (variante): a falha ao LER a pausa automática deixava o interruptor "ligado" (nascia ligado e a falha não mudava
+  // nada). Agora só o valor confirmado pelo servidor aparece; a falha diz "Não consegui ler…" com "Tentar de novo"; a recusa some.
+  await caso('EST-R1-46 (variante): a pausa automática só aparece confirmada — falha mostra "não consegui ler" e "Tentar de novo"', async () => {
+    assert.deepEqual(LLd.ajusteNaoLido(), { valor: null, estado: 'carregando', motivo: '' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: { ativo: false } }), { valor: false, estado: 'ok', motivo: '' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: { ativo: true } }), { valor: true, estado: 'ok', motivo: '' });
+    const falha = LLd.proximoAjuste({ status: 'rejected', reason: Object.assign(new Error('Serviço indisponível'), { status: 503 }) });
+    assert.deepEqual(falha, { valor: null, estado: 'erro', motivo: 'Serviço indisponível' }); // antes: a tela seguia "ligada"
+    assert.deepEqual(LLd.proximoAjuste({ status: 'rejected', reason: new TypeError('Failed to fetch') }), { valor: null, estado: 'erro', motivo: 'Failed to fetch' });
+    assert.equal(LLd.proximoAjuste({ status: 'rejected', reason: Object.assign(new Error('Sem permissão'), { status: 403 }) }).estado, 'recusada');
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: {} }), { valor: null, estado: 'erro', motivo: 'resposta fora do formato esperado' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: null }).valor, null);
+    assert.deepEqual(LLd.ajusteGravado(false), { valor: false, estado: 'ok', motivo: '' });
+    // A página: nasce sem valor, a leitura trata a falha, o interruptor só com valor confirmado, o aviso com "Tentar de novo".
+    assert.doesNotMatch(paginaDoEstoque, /useState\(true\)/);
+    assert.match(paginaDoEstoque, /useState<AjusteLido>\(ajusteNaoLido\)/);
+    assert.match(paginaDoEstoque, /\(e\) => setPausaLida\(proximoAjuste\(\{ status: 'rejected', reason: e \}\)\)/);
+    assert.match(paginaDoEstoque, /\{autoPausa === null \? \(/);
+    assert.match(paginaDoEstoque, /pausaLida\.estado !== 'recusada' && \(/);
+    assert.match(paginaDoEstoque, /Não consegui ler esta configuração agora \(\{pausaLida\.motivo\}\)\./);
+    assert.match(paginaDoEstoque, /onClick=\{\(\) => lerAutoPausa\(\)\}>Tentar de novo</);
+    assert.match(paginaDoEstoque, /const setAutoPausa = \(v: boolean\) => setPausaLida\(ajusteGravado\(v\)\);/);
+  });
+
+  // EST-R1-65: a lista de contagem é de UMA loja — em "Todas as lojas" numa empresa de várias lojas (o servidor marca cada produto
+  // com `minimoPorLoja`), a gaveta "Nova lista" avisa e não deixa criar (o servidor recusa com "Escolha a loja…"); editar segue.
+  await caso('EST-R1-65: a gaveta "Nova lista" em "Todas as lojas" avisa para escolher a loja e não cria', async () => {
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.match(secao, /const todasAsLojas = itens\.some\(\(i\) => i\?\.minimoPorLoja === true\);/);
+    assert.match(secao, /todasAsLojas=\{todasAsLojas\}/);
+    assert.match(secao, /const pedeLoja = todasAsLojas && !idDaLista;/);
+    assert.match(secao, /const falta = nome\.trim\(\)\.length < 2 \|\| itemIds\.length === 0 \|\| pedeLoja;/);
+    assert.ok(secao.includes('Você está vendo todas as lojas. Escolha a loja no topo da tela para criar a lista de contagem — cada loja tem o próprio estoque.'));
+    assert.match(secao, /disabled=\{falta \|\| salvando\}/);
+  });
+
+  // EST-R1-58: a mesma chave reenviada com outra loja no topo — o servidor recusa com 409 `LISTA_DE_OUTRA_LOJA`, SEM os dados da lista
+  // da outra loja. A gaveta só mostra a mensagem (não passa a editar nada) e libera a chave: o próximo "Criar lista" cria nesta loja.
+  await caso('EST-R1-58: o 409 LISTA_DE_OUTRA_LOJA não reabre a gaveta com dados e libera a chave', async () => {
+    const outraLoja = { status: 409, code: 'LISTA_DE_OUTRA_LOJA', message: 'Esta lista já tinha sido criada em outra loja…' };
+    assert.equal(C.listaGravadaDoConflito(outraLoja), null);
+    assert.equal(P.respostaDecidiu(outraLoja), true);
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.ok(secao.includes(`respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LISTA, chave)`), 'a recusa (4xx) libera a chave');
+    assert.match(secao, /\{salvando \? 'Salvando…' : idDaLista \? 'Salvar alterações' : 'Criar lista'\}/); // o botão que a mensagem cita
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

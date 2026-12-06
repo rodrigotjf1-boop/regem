@@ -4,7 +4,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
-import { avisoDasLeituras, listaNaoLida, proximaLista, type ListaLida } from '@/lib/lista-lida';
+import {
+  ajusteGravado,
+  ajusteNaoLido,
+  avisoDasLeituras,
+  listaNaoLida,
+  proximaLista,
+  proximoAjuste,
+  type AjusteLido,
+  type ListaLida,
+} from '@/lib/lista-lida';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -69,12 +78,25 @@ export default function EstoquePage() {
   ]);
 
   // Pausar automaticamente o item no cardápio ao esgotar o estoque (config global).
-  const [autoPausa, setAutoPausa] = useState(true);
+  // Só o valor CONFIRMADO pelo servidor aparece (EST-R1-46, variante — auditoria do Estoque R1b, V37): o interruptor nascia "ligado"
+  // e a falha ao ler o ajuste deixava assim — a tela dizia "ligado" sem o servidor ter dito. Agora, lendo: "Lendo…"; falhou: "Não
+  // consegui ler esta configuração agora" com "Tentar de novo"; recusado (o perfil não vê o ajuste): o cartão não aparece.
+  const [pausaLida, setPausaLida] = useState<AjusteLido>(ajusteNaoLido);
+  const autoPausa = pausaLida.valor;
+  const setAutoPausa = (v: boolean) => setPausaLida(ajusteGravado(v));
   // Só a leitura mais nova pinta, e a GRAVAÇÃO descarta a que ainda está no caminho (EST-R1-46, auditoria do Estoque, prompt único
   // — V64): com a leitura inicial (ligada) em andamento, desligar e a gravação terminar, a resposta antiga chegava depois e a tela
   // voltava a "ligado" com o servidor desligado. O interruptor trava enquanto grava e mostra o que o servidor gravou.
   const lerPausa = useRef(soAMaisNova()).current;
   const [salvandoPausa, setSalvandoPausa] = useState(false);
+  const lerAutoPausa = useCallback(() => {
+    setPausaLida(ajusteNaoLido());
+    void lerPausa(
+      () => api.autoPausaCardapio() as Promise<any>,
+      (r) => setPausaLida(proximoAjuste({ status: 'fulfilled', value: r })),
+      (e) => setPausaLida(proximoAjuste({ status: 'rejected', reason: e })),
+    );
+  }, [lerPausa]);
   useEffect(() => {
     if (!getToken()) {
       router.replace('/entrar');
@@ -84,13 +106,8 @@ export default function EstoquePage() {
     const pedida = new URLSearchParams(window.location.search).get('aba');
     if (ehAbaEstoque(pedida) && pedida !== 'fichas') setSecao(pedida);
     reload();
-    lerPausa(
-      () => api.autoPausaCardapio() as Promise<any>,
-      (r) => {
-        if (r) setAutoPausa(!!r.ativo);
-      },
-    );
-  }, [reload, router, lerPausa]);
+    lerAutoPausa();
+  }, [reload, router, lerAutoPausa]);
 
   if (!pronto) {
     return (
@@ -124,15 +141,21 @@ export default function EstoquePage() {
       }
     >
       <div className="space-y-4">
-        {/* Config global: pausa automática no cardápio ao esgotar o estoque */}
+        {/* Config global: pausa automática no cardápio ao esgotar o estoque — só o valor confirmado pelo servidor (EST-R1-46) */}
+        {pausaLida.estado !== 'recusada' && (
         <Card className="p-3">
-          <label className="flex items-center justify-between gap-3">
-            <span className="text-sm">
+          <label className="flex flex-wrap items-center justify-between gap-3">
+            <span className="min-w-0 flex-1 text-sm">
               <span className="font-semibold">Pausar no cardápio ao esgotar o estoque</span>
               <span className="block text-xs text-secondary-foreground">
                 Produto com estoque controlado vira &quot;Esgotado&quot; no cardápio quando o insumo acaba; volta sozinho ao repor.
               </span>
             </span>
+            {autoPausa === null ? (
+              pausaLida.estado === 'erro' ? null : (
+                <span className="flex-none text-xs text-secondary-foreground" aria-live="polite">Lendo…</span>
+              )
+            ) : (
             <input
               type="checkbox"
               className="h-5 w-5 flex-none accent-primary"
@@ -157,8 +180,16 @@ export default function EstoquePage() {
                 }
               }}
             />
+            )}
           </label>
+          {pausaLida.estado === 'erro' && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">
+              <span className="min-w-0 flex-1">Não consegui ler esta configuração agora ({pausaLida.motivo}).</span>
+              <Button type="button" size="sm" variant="outline" onClick={() => lerAutoPausa()}>Tentar de novo</Button>
+            </div>
+          )}
         </Card>
+        )}
 
         <AbasEstoque ativa={secao} aoEscolher={(a) => (a === 'fichas' ? router.push('/fichas') : setSecao(a))} />
 

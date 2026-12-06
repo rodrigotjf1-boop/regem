@@ -14594,13 +14594,22 @@ export function testesDoMisterComPostgres(): void {
           [{ id: ids.bacon }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Bacon O3b', 'kg') returning id::text as id`, [A]);
           [{ id: ids.batata }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Batata O3b', 'caixa') returning id::text as id`, [A]);
           [{ id: ids.cebola }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Cebola O3b', 'kg') returning id::text as id`, [A]);
-          // V46: a data vem do serviço (o dia da loja), nunca do `current_date` do banco.
-          await q(`insert into movimento_estoque (tenant_id, item_id, tipo, quantidade, data) values ($1, $2, 'entrada', 10, $4::date), ($1, $3, 'entrada', 25, $4::date)`, [A, ids.bacon, ids.batata, hojeISO()]);
-          [{ id: ids.semanal }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Semanal O3b') returning id::text as id`, [A]);
-          [{ id: ids.mensal }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Mensal O3b') returning id::text as id`, [A]);
-          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $5, $3)`, [A, ids.semanal, ids.bacon, ids.batata, ids.mensal]);
+          // V46: a data vem do serviço (o dia da loja), nunca do `current_date` do banco. A contagem é de UMA loja (EST-R1-65): as
+          // entradas e as listas são da Loja Centro (a empresa A tem várias lojas).
+          await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, data) values ($1, $5, $2, 'entrada', 10, $4::date), ($1, $5, $3, 'entrada', 25, $4::date)`, [A, ids.bacon, ids.batata, hojeISO(), lojaDeA]);
+          [{ id: ids.semanal }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Semanal O3b') returning id::text as id`, [A, lojaDeA]);
+          [{ id: ids.mensal }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Mensal O3b') returning id::text as id`, [A, lojaDeA]);
+          // A lista antiga SEM loja (de antes da correção) numa empresa de várias lojas: não vira proposta — a prévia somaria as filiais.
+          // A 2ª loja nasce aqui (as outras lojas de A nascem em casos que podem não rodar junto).
+          [{ id: ids.lojaO3b }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja O3b') returning id::text as id`, [A]);
+          [{ id: ids.rede }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Rede O3b') returning id::text as id`, [A]);
+          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $5, $3), ($1, $6, $3)`, [A, ids.semanal, ids.bacon, ids.batata, ids.mensal, ids.rede]);
           const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
           const bacon12 = { insumo: 'bacon o3b', quantidade: 12, medida: 'kg' };
+          expect((await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'rede o3b', contados: [bacon12] })).dados.erro).toBe(
+            TEXTOS_DAS_ACOES.listaDeContagemSemLoja('Rede O3b'),
+          );
+          expect(await q(`select 1 from contagem_execucao where lista_id = $1`, [ids.rede])).toEqual([]);
           // Duas listas e nenhuma dita: a pergunta com os nomes; o que não está na lista e a medida errada param na pergunta.
           const qual = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', contados: [bacon12] });
           expect(qual.dados.erro).toContain('Qual lista de Estoque › Contagem é essa?');
@@ -14635,7 +14644,7 @@ export function testesDoMisterComPostgres(): void {
           ).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.semPermissaoEstoque } });
         } finally {
           delete (acoes as any).contagemDeTeste;
-          const listas = [ids.semanal, ids.mensal].filter(Boolean);
+          const listas = [ids.semanal, ids.mensal, ids.rede].filter(Boolean);
           await q(`delete from contagem_item where execucao_id in (select id from contagem_execucao where lista_id = any($1::uuid[]))`, [listas]);
           await q(`delete from contagem_execucao where lista_id = any($1::uuid[])`, [listas]);
           await q(`delete from contagem_lista_item where lista_id = any($1::uuid[])`, [listas]);
@@ -14644,6 +14653,7 @@ export function testesDoMisterComPostgres(): void {
           await q(`delete from lote where item_id = any($1::uuid[])`, [itens]).catch(() => undefined);
           await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
           await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
+          if (ids.lojaO3b) await q(`delete from unidade where id = $1`, [ids.lojaO3b]);
         }
       });
 

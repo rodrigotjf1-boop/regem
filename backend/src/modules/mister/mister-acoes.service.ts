@@ -1471,6 +1471,12 @@ export class MisterAcoesService implements OnModuleInit {
     } else {
       return { erro: listas.length ? TEXTOS_DAS_ACOES.qualListaDeContagem(listas.map((l) => `"${l.nome}"`).join(', ')) : TEXTOS_DAS_ACOES.semListaDeContagem };
     }
+    // A lista SEM loja numa empresa de várias lojas não conta (EST-R1-65 da auditoria do Estoque — a MESMA regra do serviço da
+    // contagem, V74): a prévia mostraria o saldo SOMADO das filiais e a execução seria recusada só depois do "Autorizar".
+    if (!lista.unidadeId) {
+      const [n] = linhas(await this.db.execute(sql`select count(*)::int as n from unidade where tenant_id = ${e.tenantId}::uuid and deleted_at is null`));
+      if (Number(n?.n ?? 0) > 1) return { erro: TEXTOS_DAS_ACOES.listaDeContagemSemLoja(lista.nome) };
+    }
     const daLista = linhas(
       await this.db.execute(sql`
         select i.id::text as id, i.nome, i.nome_comercial as "nomeComercial", i.unidade_medida as unidade

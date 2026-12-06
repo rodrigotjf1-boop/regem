@@ -95,6 +95,17 @@ export function margemDaLeitura(margemRelogioMs: unknown): number {
   return Math.min(600_000, Math.max(1_000, Math.round(m)));
 }
 
+/** Criar a lista em "Todas as lojas" numa empresa de várias lojas (EST-R1-65): a loja do topo é quem diz de qual estoque ela é. */
+export const MSG_CONTAGEM_ESCOLHA_A_LOJA = 'Escolha a loja no topo da tela para criar a lista de contagem — cada loja tem o próprio estoque.';
+/** Contar (ou salvar) a lista antiga SEM loja numa empresa de várias lojas (EST-R1-65): o saldo dela seria a soma das filiais. */
+export const MSG_CONTAGEM_LISTA_SEM_LOJA =
+  'Esta lista é de todas as lojas e cada loja tem o próprio estoque: escolha a loja no topo da tela e crie a lista de contagem nela.';
+/** Criar ou editar a lista sem nenhum produto que ainda vale (excluído, de outra loja): a lista nunca fica vazia (EST-R1-59). */
+export const MSG_CONTAGEM_SEM_PRODUTO = 'Escolha ao menos um produto desta loja.';
+/** A mesma chave de intenção reenviada com OUTRA loja no topo (EST-R1-58): a lista daquela loja não volta para esta. */
+export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
+  'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
+
 @Injectable()
 export class ContagemService {
   constructor(
@@ -114,6 +125,44 @@ export class ContagemService {
       .from(contagemLista)
       .where(and(eq(contagemLista.id, listaId), eq(contagemLista.tenantId, tenantId)));
     return l?.unidadeId ?? null;
+  }
+
+  // A CONTAGEM É DE UMA LOJA (EST-R1-65 da auditoria do Estoque, rodada 1 — V17, V86): numa empresa de VÁRIAS lojas, a lista criada
+  // em "Todas as lojas" ficava sem loja; a abertura somava o saldo das filiais (10 kg na A + 20 kg na B = 30 kg) e a contagem de
+  // 10 kg lançava −20 kg SEM loja — nenhuma filial era corrigida, a A seguia com 10 e a B com 20, e o total da rede caía para 10.
+  // Agora criar exige a loja (a do topo, conferida na empresa — ERR-428) e a lista antiga sem loja não abre nem salva contagem (a
+  // recusa antes de gravar qualquer coisa, de novo dentro da transação que grava). A loja da contagem continua em
+  // `contagem_lista.unidade_id` (é ela que o ajuste, o movimento durante a contagem e as Movimentações leem). Empresa de UMA loja: a
+  // sessão chega sem loja (o `UnidadeUnicaInterceptor` zera o filtro) e segue como antes — a lista sem loja é a da única loja e o
+  // gatilho da mig 253 grava a loja no ajuste. `db` = o banco ou a transação em curso (V136).
+  private async quantasLojas(db: any, tenantId: string): Promise<number> {
+    const r: any = await db.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId} and deleted_at is null`);
+    return Number((r.rows ?? r)[0]?.n ?? 0);
+  }
+
+  /** A lista SEM loja numa empresa de várias lojas não abre nem salva contagem (EST-R1-65): 400 com o motivo, nada gravado. */
+  private async recusarListaSemLoja(db: any, tenantId: string, unidadeId: string | null | undefined): Promise<void> {
+    if (unidadeId) return;
+    if ((await this.quantasLojas(db, tenantId)) > 1)
+      throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_LISTA_SEM_LOJA', message: MSG_CONTAGEM_LISTA_SEM_LOJA });
+  }
+
+  /**
+   * A loja em que a lista NOVA nasce (EST-R1-65): a do topo, se é desta empresa; sem ela, só a empresa de uma loja (a lista sem loja
+   * é a da única loja, como antes). "Todas as lojas" numa empresa de várias → 400 "Escolha a loja…".
+   */
+  private async lojaDaListaNova(tenantId: string, atual: string | null): Promise<string | null> {
+    if (atual) {
+      const r: any = await this.db.execute(
+        sql`select 1 from unidade where id::text = ${atual} and tenant_id = ${tenantId} and deleted_at is null`,
+      );
+      if (!(r.rows ?? r).length)
+        throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_ESCOLHA_A_LOJA', message: 'Loja não encontrada nesta empresa: escolha a loja no topo da tela.' });
+      return atual;
+    }
+    if ((await this.quantasLojas(this.db, tenantId)) > 1)
+      throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_ESCOLHA_A_LOJA', message: MSG_CONTAGEM_ESCOLHA_A_LOJA });
+    return null;
   }
 
   // `db` = o banco ou a TRANSAÇÃO em curso (V136): a abertura lê os saldos pela conexão que travou a lista.
@@ -137,31 +186,39 @@ export class ContagemService {
   // cabeçalho era gravado sozinho e a falha nos produtos deixava a lista vazia; o reenvio criava outra com o mesmo nome. Agora entra
   // tudo ou nada, e a mesma chave (uma por gaveta "Nova lista") devolve a lista já criada — com outro nome ou outros produtos, 409.
   async createLista(tenantId: string, dto: CreateContagemListaDto, atual: string | null = null) {
-    // Só itens do tenant (e da unidade atual, quando escopada).
-    const validos = (
-      await this.db
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(
-          and(
-            eq(itemEstoque.tenantId, tenantId),
-            // Insumo da loja OU compartilhado: com estoque por loja, a loja precisa poder
-            // contar o insumo de cadastro compartilhado (o saldo dele é dela).
-            condUnidadeOuRede(itemEstoque.unidadeId, atual),
-            inArray(itemEstoque.id, dto.itemIds),
-            isNull(itemEstoque.deletedAt),
-          ),
-        )
-    ).map((i) => i.id);
+    // A loja da lista, ANTES de qualquer gravação (EST-R1-65): em "Todas as lojas" numa empresa de várias, 400 "Escolha a loja…".
+    const loja = await this.lojaDaListaNova(tenantId, atual);
     const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
     const id = chave ? uuidDeChave('contagem-lista', tenantId, chave) : undefined;
     return this.db.transaction(async (tx) => {
+      // OS PRODUTOS QUE VALEM, LIDOS NA TRANSAÇÃO QUE GRAVA (EST-R1-59 da auditoria do Estoque, rodada 1): antes eram lidos pelo
+      // `this.db` ANTES da transação e a lista nova sem nenhum produto válido (o único escolhido excluído no meio, ou já excluído
+      // quando a gaveta mandou) era gravada VAZIA — os vínculos só entravam "se houvesse". Agora a leitura trava os produtos contra a
+      // exclusão até o fim (`for share`: a exclusão é um `update` — `for key share` não a seguraria; em ordem de id, como a
+      // `travarInsumos` — V114) e a lista nova sem produto é recusada como a edição já fazia (a transação desfaz o cabeçalho).
+      // Só itens do tenant (e da loja da lista): insumo da loja OU compartilhado — com estoque por loja, a loja precisa poder contar
+      // o insumo de cadastro compartilhado (o saldo dele é dela).
+      const validos = (
+        await tx
+          .select({ id: itemEstoque.id })
+          .from(itemEstoque)
+          .where(
+            and(
+              eq(itemEstoque.tenantId, tenantId),
+              condUnidadeOuRede(itemEstoque.unidadeId, loja),
+              inArray(itemEstoque.id, dto.itemIds),
+              isNull(itemEstoque.deletedAt),
+            ),
+          )
+          .orderBy(itemEstoque.id)
+          .for('share')
+      ).map((i) => i.id);
       const [lista] = await tx
         .insert(contagemLista)
         .values({
           ...(id ? { id } : {}),
           tenantId,
-          unidadeId: atual,
+          unidadeId: loja,
           nome: dto.nome,
           recorrencia: dto.recorrencia ?? 'semanal',
           diaSemana: dto.diaSemana,
@@ -176,6 +233,12 @@ export class ContagemService {
       if (!lista) {
         // A mesma intenção de novo (a resposta se perdeu): devolve a lista já criada, se é a mesma.
         const [ja] = await tx.select().from(contagemLista).where(and(eq(contagemLista.id, id!), eq(contagemLista.tenantId, tenantId)));
+        // A LOJA também é a intenção (EST-R1-58 da auditoria do Estoque, rodada 1 — V149): a chave não leva a loja, e a gaveta que
+        // ficou aberta enquanto a loja do topo mudou mandava a chave pendente da loja A com a sessão na B — a repetição devolvia a
+        // lista da A (e o 409 do conteúdo diferente, os dados dela) como se fosse desta loja. Agora a lista gravada em OUTRA loja
+        // recusa com 409 próprio, sem os dados dela; a tela libera a chave (4xx) e o próximo "Criar lista" nasce nesta loja.
+        if (ja && (ja.unidadeId ?? null) !== (loja ?? null))
+          throw new ConflictException({ statusCode: 409, code: 'LISTA_DE_OUTRA_LOJA', message: MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA });
         const itensJa = ja
           ? (await tx.select({ itemId: contagemListaItem.itemId }).from(contagemListaItem).where(eq(contagemListaItem.listaId, ja.id))).map((x) => x.itemId)
           : [];
@@ -197,8 +260,9 @@ export class ContagemService {
           });
         return { ...ja, itens: itensJa.length, repetida: true };
       }
-      if (validos.length)
-        await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: lista.id, itemId })));
+      // Lista NOVA sem nenhum produto que ainda vale (EST-R1-59): a mesma recusa da edição; o `throw` desfaz o cabeçalho gravado.
+      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
+      await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: lista.id, itemId })));
       return { ...lista, itens: validos.length };
     });
   }
@@ -281,22 +345,25 @@ export class ContagemService {
     );
     const [antes] = await this.db.select({ unidadeId: contagemLista.unidadeId }).from(contagemLista).where(daLista);
     if (!antes) throw new NotFoundException('Lista não encontrada');
-    // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação).
-    const validos = (
-      await this.db
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(
-          and(
-            eq(itemEstoque.tenantId, tenantId),
-            condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
-            inArray(itemEstoque.id, dto.itemIds),
-            isNull(itemEstoque.deletedAt),
-          ),
-        )
-    ).map((i) => i.id);
-    if (!validos.length) throw new BadRequestException('Escolha ao menos um produto desta loja.');
     return this.db.transaction(async (tx) => {
+      // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
+      // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
+      const validos = (
+        await tx
+          .select({ id: itemEstoque.id })
+          .from(itemEstoque)
+          .where(
+            and(
+              eq(itemEstoque.tenantId, tenantId),
+              condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
+              inArray(itemEstoque.id, dto.itemIds),
+              isNull(itemEstoque.deletedAt),
+            ),
+          )
+          .orderBy(itemEstoque.id)
+          .for('share')
+      ).map((i) => i.id);
+      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
       const [lista] = await tx
         .update(contagemLista)
         .set({
@@ -403,6 +470,8 @@ export class ContagemService {
         )
         .for('update');
       if (!lista) throw new NotFoundException('Lista não encontrada');
+      // A lista antiga SEM loja numa empresa de várias lojas não abre contagem (EST-R1-65): a abertura somaria o saldo das filiais.
+      await this.recusarListaSemLoja(tx, tenantId, lista.unidadeId);
       const dia = await diaDaLojaDoEstoque(tx, tenantId, lista.unidadeId ?? null);
       const [aberta] = await tx
         .select({ id: contagemExecucao.id })
@@ -662,6 +731,9 @@ export class ContagemService {
       // fica REGISTRADO: sem isso, um ajuste possivelmente errado some sem deixar pista.
       // Pela conexão da TRANSAÇÃO (V136): antes as duas leituras pediam outra conexão ao pool com esta presa.
       const lojaExec = await this.lojaDaLista(tenantId, exec.listaId, tx);
+      // De novo AQUI, com a contagem travada e antes da 1ª gravação (EST-R1-65): a contagem aberta antes da correção (ou a empresa
+      // que ganhou a 2ª loja depois da abertura) numa lista sem loja não grava leitura nem ajuste sem filial.
+      await this.recusarListaSemLoja(tx, tenantId, lojaExec);
       const mov = await this.movimentoDesde(tenantId, [...linhaDe.keys()], exec.createdAt, lojaExec, tx);
 
       // Hora de cada item, LIMITADA ao intervalo [abertura, agora]. O valor vem do
@@ -735,6 +807,9 @@ export class ContagemService {
               .insert(movimentoEstoque)
               .values({
                 tenantId,
+                // A LOJA DA LISTA vai explícita no ajuste (EST-R1-65, V17): nunca o gatilho "sem loja" e o `consumirLotes` sem
+                // filtro decidindo. Sem loja só na empresa de uma loja (o gatilho da mig 253 grava a única).
+                ...(lojaExec ? { unidadeId: lojaExec } : {}),
                 itemId: it.itemId,
                 tipo: 'ajuste',
                 quantidade: String(diff),
