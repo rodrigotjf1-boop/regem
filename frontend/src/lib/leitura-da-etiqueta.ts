@@ -108,6 +108,22 @@ export function hojeNoFusoDaLoja(fuso: string | null | undefined, agora: Date = 
   return agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 }
 
+/**
+ * A data de fabricação com que a gaveta ABRE (EST-R1-55 da auditoria do Estoque, 2º PDF da rodada 1): o dia da LOJA que o servidor
+ * devolveu com as fontes (`fontes.hoje`, pelo relógio dele e o fuso da loja); sem ele (servidor antigo, fontes ainda não lidas), o
+ * dia no fuso da loja pelo relógio do aparelho. Às 23h59min50s de 04/12 em São Paulo, o aparelho 20 s adiantado abria com 05/12 e
+ * MANDAVA 05/12 — a etiqueta de 5 dias vencia em 10/12, não 09/12. Só mostra: a gaveta manda a data apenas quando a pessoa a escolheu
+ * (`dataParaEnviar`, `dia-da-gaveta.ts`); sem escolha, o servidor grava o dia da loja na hora de gravar.
+ */
+export function fabricacaoInicial(
+  fontes: { hoje?: unknown; fuso?: string | null } | null | undefined,
+  agora: Date = new Date(),
+): string {
+  const d = fontes?.hoje;
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+  return hojeNoFusoDaLoja(fontes?.fuso, agora);
+}
+
 /** As situações da lista das vivas, na ordem das fichas da tela, com o nome que o servidor entende (`filtro`). */
 export const FILTROS_DAS_ETIQUETAS = ['vencidas', 'vencem_ate_amanha', 'em_uso', 'fechadas'] as const;
 export type ContagensDasEtiquetas = { todas: number; vencidas: number; vencemAteAmanha: number; emUso: number; fechadas: number };

@@ -7,9 +7,10 @@ import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import {
-  FILTROS_DAS_ETIQUETAS, TIPO_DA_LEITURA, avisoDaLeitura, estadoDaLista, estadoDasFontes, guardarTentativa, hojeNoFusoDaLoja, juntarPagina,
+  FILTROS_DAS_ETIQUETAS, TIPO_DA_LEITURA, avisoDaLeitura, estadoDaLista, estadoDasFontes, fabricacaoInicial, guardarTentativa, juntarPagina,
   paginaDasEtiquetas, sessaoDoNavegador, tentativaGuardada, type ContagensDasEtiquetas, type PaginaDeEtiquetas,
 } from '@/lib/leitura-da-etiqueta';
+import { dataParaEnviar } from '@/lib/dia-da-gaveta';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu } from '@/lib/intencao-pendente';
 import { ErroDeLeitura } from '@/components/relatorios/pecas';
 import { Card } from '@/components/ui/card';
@@ -423,8 +424,10 @@ function GerarEtiqueta({
   const [fonteKey, setFonteKey] = useState(() => (chaves.includes(fonteInicial) ? fonteInicial : ''));
   const [tipoUso, setTipoUso] = useState<'novo' | 'usado'>('novo');
   const [quantidade, setQuantidade] = useState('1');
-  // A data inicial no fuso da LOJA (EST-R1-09, rodada 4): às 23h30 de 31/12 em Manaus a gaveta abria com 01/01 (o dia de São Paulo).
-  const [fabricacao, setFabricacao] = useState(() => hojeNoFusoDaLoja(fontes.fuso));
+  // A data inicial é o dia DA LOJA que o servidor devolveu com as fontes (EST-R1-55, 2º PDF da rodada 1): o relógio do aparelho
+  // adiantado 20 s às 23h59min50s abria com o dia seguinte e o MANDAVA — a etiqueta vencia um dia depois. Sem o `hoje` (servidor
+  // antigo), o dia no fuso da loja (EST-R1-09, rodada 4). A gaveta só MANDA a data que a pessoa escolheu (`dataParaEnviar`).
+  const [fabricacao, setFabricacao] = useState(() => fabricacaoInicial(fontes));
   // As fontes que chegam DEPOIS de a gaveta abrir (a 1ª leitura ainda em voo, ou o "Tentar de novo" depois da falha — EST-R1-47):
   // a fonte pedida pela aba Validades e a data da loja passam a valer, sem desfazer o que a pessoa já escolheu ou digitou.
   const inicialAplicada = useRef(chaves.includes(fonteInicial));
@@ -436,11 +439,25 @@ function GerarEtiqueta({
     }
   }, [chaves, fonteInicial]);
   useEffect(() => {
-    if (!fabricacaoTocada.current) setFabricacao(hojeNoFusoDaLoja(fontes.fuso));
-  }, [fontes.fuso]);
+    if (!fabricacaoTocada.current) setFabricacao(fabricacaoInicial({ hoje: fontes.hoje, fuso: fontes.fuso }));
+  }, [fontes.hoje, fontes.fuso]);
+  // As fontes da página podem ter horas (a aba aberta desde a véspera): a gaveta relê ao abrir — o dia do servidor e as fontes
+  // vivas de agora (EST-R1-55 e EST-R1-56). Até a resposta, fica a última leitura boa.
+  useEffect(() => {
+    aoTentarFontes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const situacaoDasFontes = estadoDasFontes(fontesLidas, chaves.length, erroFontes); // EST-R1-47: "não li" ≠ "nenhuma fonte"
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
+  // A fonte escolhida que SAIU da lista relida (EST-R1-56 — excluída, desativada ou esgotada noutro terminal): o seletor volta a
+  // "— escolha —" com o aviso, em vez de manter um id que a lista já não mostra e o servidor recusa.
+  useEffect(() => {
+    if (!fontesLidas || !fonteKey || chaves.includes(fonteKey)) return;
+    setFonteKey('');
+    setErro((atual) => atual || 'A fonte escolhida saiu da lista (excluída, desativada ou esgotada). Escolha de novo.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaves, fontesLidas]);
   // A intenção desta gaveta (EST-R2-11): o "Gerar" repetido depois de um erro leva a MESMA chave — se a 1ª vez chegou a
   // gravar, o servidor devolve o conjunto já gerado em vez de criar e imprimir outro. A gaveta fecha ao gerar.
   // A intenção SEM RESPOSTA sobrevive ao RECARREGAR (EST-R2-11, rodada 5): fica na sessão da aba (`intencao-pendente.ts`), presa à
@@ -462,7 +479,8 @@ function GerarEtiqueta({
       loteId: tipo === 'lote' ? id : undefined,
       tipoUso,
       quantidade: Number(quantidade) || 1,
-      fabricacao,
+      // Só a data que a pessoa ESCOLHEU (EST-R1-55); sem escolha, o servidor grava o dia da loja na hora de gravar.
+      fabricacao: dataParaEnviar(fabricacao, fabricacaoTocada.current),
     };
     const armazem = sessaoDoNavegador();
     const chave = chaveDaIntencao(armazem, TIPO_DA_GERACAO, dono, corpo, uuid, { qualquerConteudo: true }); // ANTES do envio
@@ -477,6 +495,8 @@ function GerarEtiqueta({
       if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_GERACAO, chave); // recusada ou 409 com o gravado
       setErro(err?.message || 'Falha ao gerar etiqueta.');
       setBusy(false);
+      // A fonte saiu depois que a lista foi lida (EST-R1-56: excluída, desativada, esgotada): relê as fontes — a escolhida some.
+      if (err?.code === 'FONTE_INDISPONIVEL') aoTentarFontes();
     }
   }
   // O formulário só com fontes de uma leitura que deu certo; sem elas, "Fechar" (e o erro com "Tentar de novo", ou "nenhuma fonte").

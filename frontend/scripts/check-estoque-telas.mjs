@@ -600,8 +600,10 @@ try {
     assert.equal(R.hojeNoFusoDaLoja('America/Sao_Paulo', agora), '2027-01-01');
     assert.equal(R.hojeNoFusoDaLoja(null, agora), '2027-01-01'); // servidor antigo: o da operação
     assert.equal(R.hojeNoFusoDaLoja('Fuso/Inexistente', agora), '2027-01-01');
+    // A gaveta abre pelo dia que o SERVIDOR devolve (EST-R1-55, abaixo); sem ele (servidor antigo), pelo fuso da loja — esta regra.
+    assert.equal(R.fabricacaoInicial({ fuso: 'America/Manaus' }, agora), '2026-12-31');
     const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
-    assert.match(tela, /useState\(\(\) => hojeNoFusoDaLoja\(fontes\.fuso\)\)/);
+    assert.match(tela, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
     assert.doesNotMatch(tela, /useState\(hojeIso\)/);
   });
 
@@ -1290,6 +1292,39 @@ try {
     assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/);
     // A data continua só a ESCOLHIDA (EST-R1-34): a chave não muda essa regra.
     assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+  });
+
+  // EST-R1-55: às 23h59min50s de 04/12 em São Paulo, o aparelho 20 s adiantado abria a gaveta com 05/12 e MANDAVA 05/12 — a etiqueta
+  // de 5 dias vencia em 10/12, não 09/12. Agora a gaveta abre pelo dia que o servidor devolve com as fontes e só manda a data escolhida.
+  await caso('EST-R1-55: a gaveta abre com o dia do SERVIDOR (não o do aparelho) e só manda a fabricação que a pessoa escolheu', async () => {
+    const DG = await carregar(join(src, 'lib', 'dia-da-gaveta.ts'), 'dia-da-gaveta-c.mjs');
+    const adiantado = new Date('2026-12-05T03:00:10Z'); // o aparelho 20 s à frente: 00h00min10s de 05/12 em São Paulo
+    assert.equal(R.fabricacaoInicial({ hoje: '2026-12-04', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-04');
+    assert.equal(R.fabricacaoInicial({ hoje: 'amanhã', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-05'); // resposta estranha: o fuso
+    assert.equal(R.fabricacaoInicial(null, adiantado), '2026-12-05'); // sem fontes ainda: o da operação
+    // Sem escolha, nada vai (o servidor grava o dia da loja na hora de gravar); a escolhida vai como está.
+    assert.equal(DG.dataParaEnviar('2026-12-04', false), undefined);
+    assert.equal(DG.dataParaEnviar('2026-12-05', true), '2026-12-05');
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.match(g, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
+    assert.match(g, /if \(!fabricacaoTocada\.current\) setFabricacao\(fabricacaoInicial\(\{ hoje: fontes\.hoje, fuso: fontes\.fuso \}\)\);\s*\}, \[fontes\.hoje, fontes\.fuso\]\);/);
+    assert.match(g, /fabricacao: dataParaEnviar\(fabricacao, fabricacaoTocada\.current\),/);
+    assert.doesNotMatch(g, /^\s*fabricacao,\s*$/m, 'a data da tela não vai sem ter sido escolhida');
+    assert.doesNotMatch(g, /hojeNoFusoDaLoja\(/, 'a gaveta não abre pelo relógio do aparelho quando o servidor deu o dia');
+    // As fontes da página podem ter horas: a gaveta relê ao abrir (o dia do servidor e as fontes de agora).
+    assert.match(g, /useEffect\(\(\) => \{\s*aoTentarFontes\(\);\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[\]\);/);
+  });
+
+  // EST-R1-56: a gaveta aberta antes da exclusão gerava etiqueta do produto excluído. O servidor recusa com 409 `FONTE_INDISPONIVEL`
+  // (o motivo na mensagem); a gaveta relê as fontes e a escolhida, que saiu da lista, volta a "— escolha —" com o aviso.
+  await caso('EST-R1-56: a fonte que saiu — a gaveta relê as fontes no 409 FONTE_INDISPONIVEL e desmarca a escolhida que sumiu', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    const iCatch = g.indexOf('} catch (err: any) {');
+    assert.ok(iCatch > 0 && g.indexOf("if (err?.code === 'FONTE_INDISPONIVEL') aoTentarFontes();", iCatch) > iCatch, 'o 409 relê as fontes');
+    assert.match(g, /if \(!fontesLidas \|\| !fonteKey \|\| chaves\.includes\(fonteKey\)\) return;\s*setFonteKey\(''\);/);
+    assert.match(g, /setErro\(\(atual\) => atual \|\| 'A fonte escolhida saiu da lista \(excluída, desativada ou esgotada\)\. Escolha de novo\.'\);/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
