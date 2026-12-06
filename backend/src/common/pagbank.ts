@@ -146,7 +146,14 @@ export async function reembolsarPagamentoPagBank(
   }
   const charge = (oj?.charges ?? []).find((c: any) => String(c?.status).toUpperCase() === 'PAID');
   if (!charge?.id) throw new Error('PagBank: charge paga não encontrada para estorno.');
-  const body = valor != null ? JSON.stringify({ amount: { value: centavos(valor) } }) : undefined;
+  // O estorno TOTAL de uma cobrança que já teve devolução PARCIAL (o item tirado do pedido pago — mig 557, EP-7): pede o RESTO
+  // explícito (`amount.value` − `amount.summary.refunded`), nunca o corpo vazio — a doc ("Cancelar pagamento") só promete o
+  // cancelamento do valor informado; sem ele, o total da cobrança.
+  const jaVoltouCent = Number(charge?.amount?.summary?.refunded) || 0;
+  const cobradoCent = Number(charge?.amount?.value) || 0;
+  const restoCent = valor == null && jaVoltouCent > 0 && cobradoCent > jaVoltouCent ? cobradoCent - jaVoltouCent : 0;
+  const body =
+    valor != null ? JSON.stringify({ amount: { value: centavos(valor) } }) : restoCent > 0 ? JSON.stringify({ amount: { value: restoCent } }) : undefined;
   const res = await fetch(`${API}/charges/${charge.id}/cancel`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -180,6 +187,24 @@ export function situacaoDaCobrancaDevolvida(charge: any, total = true): 'feito' 
 export function devolvidoDaCobranca(charge: any): number | null {
   const c = Number(charge?.amount?.summary?.refunded);
   return Number.isFinite(c) && c > 0 ? c / 100 : null;
+}
+
+/**
+ * O valor pago e o quanto JÁ voltou da cobrança do pedido (`amount.value` e `amount.summary.refunded`, em centavos — a doc
+ * "Consultar pedido"), em reais. A devolução PARCIAL (mig 557) lê antes de pedir: o que já voltou além das devoluções conferidas
+ * é uma resposta que se perdeu — não se pede de novo. Sem cobrança paga ou devolvida, `null`. Lança em falha da consulta.
+ */
+export async function valoresDaCobrancaPagBank(token: string, orderId: string): Promise<{ total: number | null; devolvido: number } | null> {
+  const ord = await fetch(`${API}/orders/${orderId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
+  });
+  if (!ord.ok) throw new Error(`PagBank order ${ord.status}`);
+  const oj: any = await ord.json();
+  const c = (oj?.charges ?? []).find((x: any) => ['PAID', 'CANCELED'].includes(String(x?.status ?? '').toUpperCase()));
+  if (!c) return null;
+  const valor = Number(c?.amount?.value);
+  return { total: Number.isFinite(valor) && valor > 0 ? valor / 100 : null, devolvido: devolvidoDaCobranca(c) ?? 0 };
 }
 
 /**

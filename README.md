@@ -5,7 +5,7 @@ Plataforma de gestão administrativa e operacional **modular, configurável e re
 > **Fonte da verdade:** este README é um resumo de alto nível. As regras e o estado
 > atuais vivem em [`CLAUDE.md`](CLAUDE.md) e em [`docs/`](docs/) (especificação,
 > decisões de design, lógica de negócio). O deploy real está em
-> [`DEPLOY-EASYPANEL.md`](DEPLOY-EASYPANEL.md) (EasyPanel na VPS + Supabase).
+> [`DEPLOY-DOKPLOY.md`](DEPLOY-DOKPLOY.md) (Dokploy na VPS + Supabase).
 
 ## Arquitetura (resumo)
 

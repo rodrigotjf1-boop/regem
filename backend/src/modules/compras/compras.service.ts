@@ -25,8 +25,12 @@ import {
   ponderarCustoDaEntrada,
   sqlLojasDoItem,
   sqlMinimoDaLoja,
+  sqlSaldoDaLoja,
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
+import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
+import { randomUUID } from 'node:crypto';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -446,13 +450,8 @@ export class ComprasService {
              sum(case when u.orfao then 0 else greatest(0, ${sqlMinimoDaLoja} - mv.saldo) end) as falta
       from item_estoque i
       ${sqlLojasDoItem(atual)}
-      cross join lateral (
-        select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-          from movimento_estoque m
-         where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-      ) mv
+      -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
+      ${sqlSaldoDaLoja(tenantId, atual)}
       -- Insumo da loja ou da rede. Antes vinha o do tenant INTEIRO, sem rótulo de loja:
       -- dois "Farinha de trigo", um de cada filial, e o gerente marcava o da outra — o
       -- recebimento dava entrada e reescrevia o custo médio no estoque que não era dele.
@@ -612,6 +611,7 @@ export class ComprasService {
       };
       const naoVeio: string[] = [];
       const recebidas: Recebida[] = [];
+      let recebeuDeNovo = 0; // linhas que voltaram pela cadeia (MV-9)
       for (const it of itens) {
         const c = conf.get(it.id)!;
         const pedida = Number(it.quantidade);
@@ -724,23 +724,33 @@ export class ComprasService {
           )}) as v(id, qtd, validade, indefinida, pendente, codigo, marca, fornecedor, custo_nota, custo_pedido, divergencia)
           where ci.id = v.id and ci.tenant_id = ${tenantId}`);
 
+        // RECEBER DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o
+        // recebimento inteiro") volta como o lançamento NOVO da cadeia dela — `ref_id` = o último estorno, `corrige_id` = a raiz —,
+        // na posição da raiz; a entrada solta bateria no índice único da raiz. O custo dela é refeito pelos movimentos.
+        const deNovo = await linhasParaReceberDeNovo(tx, tenantId, 'compra_item', recebidas.map((r) => r.it.id));
+        const novas = recebidas.filter((r) => !deNovo.has(r.it.id));
+        const repetidas = recebidas.filter((r) => deNovo.has(r.it.id));
+        recebeuDeNovo = repetidas.length;
+
         // Os movimentos num INSERT só (ref por LINHA: duas linhas do mesmo item não colidem).
-        const movs = await tx
-          .insert(movimentoEstoque)
-          .values(
-            recebidas.map((r) => ({
-              tenantId,
-              itemId: r.it.itemId,
-              tipo: 'entrada',
-              quantidade: String(r.qtd),
-              custoUnitario: r.custo != null ? String(r.custo) : undefined,
-              motivo: 'compra',
-              refTipo: 'compra_item',
-              refId: r.it.id,
-              data,
-            })),
-          )
-          .returning({ id: movimentoEstoque.id, refId: movimentoEstoque.refId });
+        const movs = novas.length
+          ? await tx
+              .insert(movimentoEstoque)
+              .values(
+                novas.map((r) => ({
+                  tenantId,
+                  itemId: r.it.itemId,
+                  tipo: 'entrada',
+                  quantidade: String(r.qtd),
+                  custoUnitario: r.custo != null ? String(r.custo) : undefined,
+                  motivo: 'compra',
+                  refTipo: 'compra_item',
+                  refId: r.it.id,
+                  data,
+                })),
+              )
+              .returning({ id: movimentoEstoque.id, refId: movimentoEstoque.refId })
+          : [];
         const movDaLinha = new Map(movs.map((m) => [String(m.refId), String(m.id)]));
 
         // LOTE — só quando há o que rastrear: uma validade, um código de lote do fabricante ou a validade PENDENTE (o lote
@@ -768,9 +778,35 @@ export class ComprasService {
         // Custo médio DA LOJA da lista (mig 257): a compra da loja A não mexe no custo da B. Linha a linha, na ordem: o saldo
         // "antes" de cada linha não conta as linhas seguintes desta compra (que ainda não ponderaram) — a 2ª linha do mesmo
         // insumo pondera sobre a 1ª, como quando cada movimento era gravado na sua vez.
-        const ordem = recebidas.map((r) => movDaLinha.get(r.it.id)!);
-        for (const [i, r] of recebidas.entries())
+        const ordem = novas.map((r) => movDaLinha.get(r.it.id)!);
+        for (const [i, r] of novas.entries())
           if (r.custo != null) await ponderarCustoDaEntrada(tx, tenantId, ordem[i], r.it.itemId, r.qtd, r.custo, ordem.slice(i + 1));
+
+        // As linhas recebidas DE NOVO, depois da ponderação das novas: cada uma na cadeia da raiz, e o custo refeito por produto e loja.
+        if (repetidas.length) {
+          const linhasNovas = repetidas.map((r) => ({ r, id: randomUUID(), cadeia: deNovo.get(r.it.id)! }));
+          await tx.execute(sql`
+            insert into movimento_estoque (id, tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id,
+                                           corrige_id, data, created_at)
+            select v.id, ${tenantId}, v.unidade_id, v.item_id, 'entrada', v.q, v.custo, 'compra', 'correcao', v.ref_id, v.corrige_id,
+                   ${data}::date, clock_timestamp()
+              from (values ${sql.join(
+                linhasNovas.map(
+                  ({ r, id, cadeia }) =>
+                    sql`(${id}::uuid, ${cadeia.raiz.unidade_id}::uuid, ${r.it.itemId}::uuid, ${String(r.qtd)}::numeric,
+                         ${r.custo != null ? String(r.custo) : null}::numeric, ${cadeia.ultimoEstorno.id}::uuid, ${cadeia.raiz.id}::uuid)`,
+                ),
+                sql`, `,
+              )}) as v(id, unidade_id, item_id, q, custo, ref_id, corrige_id)`);
+          const grupos = new Map<string, { item: string; unidade: string | null; ids: string[] }>();
+          for (const { r, id, cadeia } of linhasNovas) {
+            const k = `${r.it.itemId}|${cadeia.raiz.unidade_id ?? ''}`;
+            const g = grupos.get(k) ?? { item: r.it.itemId, unidade: cadeia.raiz.unidade_id, ids: [] };
+            g.ids.push(id);
+            grupos.set(k, g);
+          }
+          for (const g of grupos.values()) await refazerCustoDaCorrecao(tx, tenantId, g.item, g.unidade, g.ids);
+        }
       }
 
       // CONTA A PAGAR — `compras.receber()` entrava com a mercadoria e não gerava
@@ -781,7 +817,8 @@ export class ComprasService {
       // chegaram 7 é o mesmo erro do estoque, do lado do dinheiro.
       // UMA POR FORNECEDOR (P2, PR-5): a lista de compras do mercado vira uma conta por lugar de onde veio. A linha sem
       // fornecedor (nem dela, nem do pedido) não gera conta, como antes. `valorConferido` continua o total da tela.
-      const contas = opcoes.semConta ? [] : [...valorPorFornecedor.entries()].filter(([, v]) => v > 0);
+      // RECEBIDO DE NOVO (MV-9): a conta da 1ª leitura continua valendo (o desfazer não mexe nela) — nenhuma conta nova.
+      const contas = opcoes.semConta || recebeuDeNovo > 0 ? [] : [...valorPorFornecedor.entries()].filter(([, v]) => v > 0);
       for (const [fornecedorDaConta, valorDaConta] of contas) {
         // Data de pagamento (decisão do dono): a da conferência vence a da criação;
         // sem nenhuma das duas, o prazo do fornecedor a partir do recebimento. Título
@@ -818,7 +855,7 @@ export class ComprasService {
         .update(compraLista)
         .set({ status: 'recebida', recebidaEm: new Date(), notaRef })
         .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
-      return { ...lista, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100 };
+      return { ...lista, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100, recebeuDeNovo };
     });
 
     // Mexeu em saldo e em custo — tem de deixar rastro (regra do projeto).
@@ -830,7 +867,7 @@ export class ComprasService {
       acao: 'recebeu_compra',
       entidadeTipo: 'compra_lista',
       entidadeId: id,
-      detalhe: { nome: lista.nome, itens: lista.itens, itensComFalta: lista.comFalta, contasAPagar: lista.contas },
+      detalhe: { nome: lista.nome, itens: lista.itens, itensComFalta: lista.comFalta, contasAPagar: lista.contas, recebidasDeNovo: lista.recebeuDeNovo },
     });
 
     // Reposição pela compra → o cardápio despausa sozinho o que voltou a ter insumo (EST-R1-02: só o recebimento avulso
@@ -847,7 +884,8 @@ export class ComprasService {
         tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
       });
     // `itensComFalta`: a tela oferece na hora "gerar lista com o que faltou".
-    return { ok: true, itensComFalta: lista.comFalta, contasAPagar: lista.contas };
+    // `contaMantida`: recebido de novo depois do "Desfazer o recebimento inteiro" — a conta da 1ª leitura segue valendo.
+    return { ok: true, itensComFalta: lista.comFalta, contasAPagar: lista.contas, ...(lista.recebeuDeNovo > 0 ? { contaMantida: true } : {}) };
   }
 
   /**

@@ -53,7 +53,7 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => ['42P01', '42703'].includes(e?.code) || ['42P01', '42703'].includes(e?.cause?.code);
 const TEMPOS_DO_PEDIDO = new Set([15, 20, 30]);
 
-/** A volta dos padrões está ligada nesta instalação (a variável do EasyPanel; nasce desligada). */
+/** A volta dos padrões está ligada nesta instalação (a variável do Dokploy; nasce desligada). */
 export const padroesNaInstalacao = (): boolean => process.env.MISTER_PADROES === '1';
 
 interface Pessoa {
@@ -147,9 +147,21 @@ export class MisterPadroesService implements OnModuleInit {
     const tempo = (t: string) => tempoDe.get(t) ?? TEMPO_PADRAO_DO_PEDIDO_MIN;
 
     const porLoja = new Map<string, Candidato[]>(); // `${tenant}|${loja}` → os padrões da loja
+    // Os grupos de cada empresa, na ordem em que nasceram (DES-R1-19): cada pessoa olha só os da EMPRESA dela — antes cada
+    // uma percorria os grupos de todas as empresas da volta. A lista do grupo é a mesma nos dois mapas.
+    const gruposDaEmpresa = new Map<string, Array<{ u: string; cs: Candidato[] }>>();
     const daLoja = (t: string, u: string | null, c: Candidato) => {
       const k = `${t}|${u ?? ''}`;
-      porLoja.set(k, [...(porLoja.get(k) ?? []), c]);
+      const lista = porLoja.get(k);
+      if (lista) {
+        lista.push(c);
+        return;
+      }
+      const nova = [c];
+      porLoja.set(k, nova);
+      const grupos = gruposDaEmpresa.get(t);
+      if (grupos) grupos.push({ u: u ?? '', cs: nova });
+      else gruposDaEmpresa.set(t, [{ u: u ?? '', cs: nova }]);
     };
 
     // 1) A impressora desligada antes do fechamento: as paradas dos últimos 14 dias × o horário do cardápio da loja.
@@ -318,10 +330,9 @@ export class MisterPadroesService implements OnModuleInit {
 
     for (const p of pessoas) {
       const lista: Candidato[] = [];
-      for (const [k, cs] of porLoja) {
-        const [t, u] = k.split('|');
+      for (const { u, cs } of gruposDaEmpresa.get(p.tenantId) ?? []) {
         // O gerente: a loja dele (o gerente sem loja vale para todas; o padrão sem loja vale para todos).
-        if (t === p.tenantId && (p.nivel === 'presidente' || !p.unidadeId || !u || u === p.unidadeId)) lista.push(...cs);
+        if (p.nivel === 'presidente' || !p.unidadeId || !u || u === p.unidadeId) lista.push(...cs);
       }
       const avisos = semResposta.get(`${p.tenantId}|${p.colaboradorId}`);
       if (avisos) lista.push({ tipo: 'avisos_sem_resposta', chave: 'aviso:pedido_parado', unidadeId: null, dados: { tipo: 'avisos_sem_resposta', avisos, parametro: tempo(p.tenantId) } });

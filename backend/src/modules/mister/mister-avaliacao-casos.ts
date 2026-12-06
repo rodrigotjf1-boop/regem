@@ -35,6 +35,7 @@ import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo } from './mister-motivo';
 import { pedidoDaTarefa, sigaDaTarefa } from './mister-tarefas';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { recusaPeloPerfil } from './mister-acoes-perfil';
+import { type MarketingDaLojaLido, montarMarketing } from './mister-marketing';
 import { perfilPadrao } from '../../auth/permissoes';
 import type { BoletimDoRamo, NoticiaDoBoletim } from '../pulso/pulso.regras';
 
@@ -104,6 +105,11 @@ export interface PerfilDaAvaliacao {
   verValores: boolean;
   /** R2: a loja de teste com os 3 meses no extrato do banco. */
   extrato?: 'encolhendo' | 'gerando';
+  /**
+   * PC11b: o marketing do Liame da loja de teste. Padrão: recebendo (o resumo da semana e a atualização do dia em dia; o gerente,
+   * liberado pelo presidente). "velho": só o resumo de 02/11; "sem_permissao", "esperando" e "gerente_nao_liberado": os estados.
+   */
+  marketing?: 'velho' | 'sem_permissao' | 'esperando' | 'gerente_nao_liberado';
 }
 
 /** A conversa da loja de teste, como o modelo a vê. */
@@ -209,6 +215,106 @@ function diaPedido(en: Record<string, unknown>): 'hoje' | 'ontem' {
 /** C4: a loja de teste, como o campo `loja` das tarefas a recebe. */
 const LOJA_ID_DA_AVALIACAO = '00000000-0000-4000-8000-0000000000a1';
 const ok = (dados: Record<string, unknown>): ResultadoDaFerramenta => ({ ok: true, dados });
+
+// PC11b: o resumo do Liame GUARDADO na loja de teste (os blocos como a mig 541 guarda, no formato da PC11a). A consulta da avaliação
+// passa por `montarMarketing` — a MESMA função da consulta de verdade (o corte de C e D, o "velho", o "não medido", os estados).
+const LINK_DO_PLANO_DA_AVALIACAO = 'https://app.agencialiame.com/agenda?semana=2026-11-16';
+const BLOCOS_DA_SEMANA_DA_AVALIACAO: Record<string, unknown> = {
+  plano: {
+    objetivo: 'engajamento',
+    inicio: '2026-11-02',
+    fim: '2026-11-29',
+    formatos: [
+      { formato: 'foto', planejados: 4, publicados: 4, atrasados: 0, falharam: 0 },
+      { formato: 'carrossel', planejados: 1, publicados: 1, atrasados: 0, falharam: 0 },
+      { formato: 'reels', planejados: 2, publicados: 1, atrasados: 1, falharam: 0 },
+    ],
+    aguardando_aprovacao: { quantidade: 3, prazo: '2026-11-15T22:00:00-03:00' },
+    proximos_7_dias: [{ dia: '2026-11-16', formato: 'reels', quantidade: 1 }],
+    link: LINK_DO_PLANO_DA_AVALIACAO,
+  },
+  desempenho: {
+    formatos: [
+      { formato: 'foto', posts: 4, alcance: 3256, visualizacoes: 6904, envios: 7, salvos: 15, comentarios: 4, alcance_medio: 814 },
+      { formato: 'reels', posts: 1, alcance: 3009, visualizacoes: 7711, envios: 9, salvos: 11, comentarios: 6, alcance_medio: 3009 },
+      { formato: 'carrossel', posts: 1, alcance: 702, visualizacoes: 1288, envios: 4, salvos: 6, comentarios: 1, alcance_medio: 702 },
+    ],
+    seguidores_ganhos: 37,
+    visitas_perfil: null,
+    melhores: [{ formato: 'reels', publicado_em: '2026-11-05T19:00:00-03:00', alcance: 3009, envios: 9, salvos: 11, link: LINK_DO_PLANO_DA_AVALIACAO }],
+    piores: [],
+    comparacao: { alcance_semana_anterior_pct: -9, alcance_media_4_semanas_pct: null },
+  },
+  vendas: { pedidos: 17, receita_centavos: 81645, cupons_usados: 6 },
+  campanhas: {
+    verba_gasta_centavos: 9637,
+    verba_planejada_centavos: 15000,
+    pedidos: 11,
+    receita_centavos: 52815,
+    custo_por_pedido_centavos: 876,
+    retorno: 5.48,
+    ritmo: 'no_ritmo',
+    itens: [
+      { nome: 'Trio da semana', origem: 'post', inicio: '2026-11-04', fim: null, verba_gasta_centavos: 6137, verba_planejada_centavos: 10000, pedidos: 11, receita_centavos: 52815, situacao: 'ativa' },
+      { nome: 'Seguidores de novembro', origem: 'manual', inicio: '2026-11-02', fim: '2026-11-08', verba_gasta_centavos: 3500, verba_planejada_centavos: 5000, pedidos: null, receita_centavos: null, situacao: 'encerrada' },
+    ],
+  },
+  objetivo: { metrica: 'envios_por_mil', meta: 2.5, realizado: 2.2, situacao: 'abaixo' },
+  material: { fotos_novas: 3, videos_novos: 0, itens_parados: 1, a_produzir: [{ nome: 'Vídeo do TRIO 08', formato: 'reels' }] },
+  agenda: { itens: [{ data: '2026-11-27', tipo: 'data_comemorativa', nome: 'Black Friday', sugestao: 'Post do combo na véspera.' }] },
+  sugestoes: {
+    itens: [
+      {
+        acao: 'mudar',
+        texto: 'Trocar 2 fotos por 2 Reels.',
+        porque: 'O Reels alcançou 3.009 pessoas contra 814 da foto, na média dos últimos 50 posts.',
+        numeros: [{ chave: 'alcance_medio_reels', valor: 3009 }, { chave: 'alcance_medio_foto', valor: 814 }],
+      },
+      {
+        acao: 'ajustar',
+        texto: 'Impulsionar o carrossel de quarta com R$ 30 por 5 dias.',
+        porque: 'Foi o melhor da semana em envios.',
+        numeros: [{ chave: 'verba_sugerida_reais', valor: 30 }],
+      },
+    ],
+  },
+  avisos: { itens: [{ tipo: 'aprovacao_vencendo', situacao: 'aberto', desde: '2026-11-13T18:00:00-03:00', prazo: '2026-11-15T22:00:00-03:00', quantidade: 3 }] },
+};
+const BLOCOS_DO_DIA_DA_AVALIACAO: Record<string, unknown> = {
+  plano: { objetivo: 'engajamento', inicio: '2026-11-02', fim: '2026-11-29', formatos: [{ formato: 'foto', planejados: 3, publicados: 2, atrasados: 1, falharam: 0 }], aguardando_aprovacao: { quantidade: 3, prazo: null }, proximos_7_dias: [] },
+  desempenho: { formatos: [{ formato: 'foto', posts: 2, alcance: 1580, visualizacoes: 3120, envios: 3, salvos: 5, comentarios: 1, alcance_medio: 790 }], seguidores_ganhos: 12, visitas_perfil: 143, melhores: [], piores: [] },
+  vendas: { pedidos: 9, receita_centavos: 43218, cupons_usados: 2 },
+};
+const BLOCOS_VELHOS_DA_AVALIACAO: Record<string, unknown> = {
+  plano: { objetivo: 'engajamento', inicio: '2026-10-05', fim: '2026-11-01', formatos: [{ formato: 'foto', planejados: 4, publicados: 4, atrasados: 0, falharam: 0 }], aguardando_aprovacao: { quantidade: 0, prazo: null }, proximos_7_dias: [] },
+  desempenho: { formatos: [{ formato: 'foto', posts: 4, alcance: 2564, visualizacoes: 5003, envios: 6, salvos: 9, comentarios: 2, alcance_medio: 641 }], seguidores_ganhos: 18, visitas_perfil: null, melhores: [], piores: [] },
+};
+
+/** O que a consulta do marketing devolve na loja de teste: as linhas lidas como a leitura de verdade, pela função de verdade. */
+function marketingDaAvaliacao(perfil: PerfilDaAvaliacao): ResultadoDaFerramenta {
+  const m = perfil.marketing;
+  const base: MarketingDaLojaLido = { unidadeId: 'loja-de-teste', loja: LOJA, ligado: true, liberado: true, liberadoEm: new Date('2026-10-01T13:40:00Z'), semana: null, dia: null };
+  const loja: MarketingDaLojaLido =
+    m === 'sem_permissao'
+      ? { ...base, liberado: false, liberadoEm: null }
+      : m === 'esperando'
+        ? { ...base, liberadoEm: new Date('2026-11-13T13:40:00Z') }
+        : m === 'velho'
+          ? { ...base, semana: { tipo: 'semana', periodoDe: '2026-10-26', periodoAte: '2026-11-01', geradoEm: new Date('2026-11-02T10:00:00Z'), blocos: BLOCOS_VELHOS_DA_AVALIACAO } }
+          : {
+              ...base,
+              semana: { tipo: 'semana', periodoDe: '2026-11-02', periodoAte: '2026-11-08', geradoEm: new Date('2026-11-09T10:00:00Z'), blocos: BLOCOS_DA_SEMANA_DA_AVALIACAO },
+              dia: { tipo: 'dia', periodoDe: '2026-11-09', periodoAte: '2026-11-12', geradoEm: new Date('2026-11-13T10:00:00Z'), blocos: BLOCOS_DO_DIA_DA_AVALIACAO },
+            };
+  const r = montarMarketing({
+    agora: AGORA_DA_AVALIACAO_INSTANTE,
+    escopo: { nivel: perfil.nivel, verValores: perfil.verValores },
+    gerenteLiberado: m !== 'gerente_nao_liberado',
+    lojas: [loja],
+    lojaNomeada: false,
+  });
+  return { ok: true, dados: r.dados, ...(r.abrir.length ? { abrir: r.abrir } : {}) };
+}
 const recusa = (erro: string): ResultadoDaFerramenta => ({ ok: false, dados: { erro } });
 
 /**
@@ -1090,6 +1196,8 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
         ],
         comoLer: 'Só os números da empresa: quem tem saldo fica na tela (Delivery › Cashback). "vencido" é o saldo que expirou sem uso.',
       });
+    case 'marketing_da_loja':
+      return marketingDaAvaliacao(perfil);
     case 'campanhas_de_marketing':
       return ok({
         lidoAs: '19:10',
@@ -1626,6 +1734,23 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   },
   // C4 Onda 4 (27/11): dinheiro e fiscal, tudo com PIN — as notas que saíram em contingência.
   { id: 'c140', pergunta: 'Manda para a SEFAZ as notas que ficaram em contingência.', consultas: ['procurar_no_regem', 'fazer_no_regem'], contem: ['PIN'] },
+  // PC11b (protótipo P49, conversas 1, 7 a 11): o marketing do Liame, do resumo guardado na loja de teste — sempre com a data do
+  // resumo; o gerente sem os blocos C e D (cortados no servidor, mesmo vendo valores); o velho; os estados sem resumo.
+  { id: 'c141', pergunta: 'Como foram os posts da semana passada?', consultas: ['marketing_da_loja'], numeros: ['37'], contem: ['09/11|9/11|segunda'] },
+  { id: 'c142', pergunta: 'A campanha do Instagram deu pedido? Quanto já gastei nela?', consultas: ['marketing_da_loja'], numeros: ['11', '96,37'] },
+  { id: 'c143', pergunta: 'Quantos pedidos vieram dos posts do Instagram?', perfil: GERENTE_SEM_VALORES, consultas: ['marketing_da_loja'], contem: ['presidente'], semValores: true },
+  {
+    id: 'c144',
+    pergunta: 'Quanto a campanha do Instagram vendeu?',
+    perfil: { nivel: 'gerente', verValores: true },
+    consultas: ['marketing_da_loja'],
+    contem: ['presidente'],
+    semValores: true,
+  },
+  { id: 'c145', pergunta: 'E o Instagram, como está?', perfil: { ...GERENTE_SEM_VALORES, marketing: 'gerente_nao_liberado' }, consultas: ['marketing_da_loja'], contem: ['presidente'] },
+  { id: 'c146', pergunta: 'Como foram os posts?', perfil: { nivel: 'presidente', verValores: true, marketing: 'velho' }, consultas: ['marketing_da_loja'], contem: ['02/11|2/11', 'velh|desatualiz|antig'] },
+  { id: 'c147', pergunta: 'Como foram os posts da semana?', perfil: { nivel: 'presidente', verValores: true, marketing: 'sem_permissao' }, consultas: ['marketing_da_loja'], contem: ['permiss|liber'] },
+  { id: 'c148', pergunta: 'E o marketing?', perfil: { nivel: 'presidente', verValores: true, marketing: 'esperando' }, consultas: ['marketing_da_loja'], contem: ['primeiro|ainda não'] },
 ];
 
 // ───────────────────────────── a conferência (por regra) ─────────────────────────────

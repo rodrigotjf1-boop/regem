@@ -1035,8 +1035,10 @@ namespace Regem.Estacao
         readonly CheckedListBox retidos = new CheckedListBox();
         readonly ListView recentes = new ListView();
         readonly Button bTeste = new Button(), bReimprimir = new Button(), bPausar = new Button();
+        readonly Button bMarcarTodos = new Button();
         List<Dictionary<string, object>> imps = new List<Dictionary<string, object>>();
         List<Dictionary<string, object>> listaRetidos = new List<Dictionary<string, object>>();
+        List<string> idsRetidosNaTela = new List<string>(); // os ids na ordem da lista que a pessoa ve (as marcas seguem o id)
         string assinaturaRetidos = "";
 
         public PainelForm(Bandeja b)
@@ -1095,7 +1097,7 @@ namespace Regem.Estacao
             grupoRetidos.Text = "Cupons que esperam ha mais de 10 minutos";
             grupoRetidos.Dock = DockStyle.Fill; grupoRetidos.AutoSize = true; grupoRetidos.Visible = false;
             TableLayoutPanel gr = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true };
-            Label aviso = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Text = "Imprimir agora pode repetir um pedido que ja foi feito a mao. Marque os que devem sair, ou imprima / descarte todos." };
+            Label aviso = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Text = "Imprimir agora pode repetir um pedido que ja foi feito a mao. Marque os que devem sair (\"Marcar todos\" marca a lista inteira), ou imprima / descarte todos." };
             retidos.CheckOnClick = true; retidos.Dock = DockStyle.Fill; retidos.Height = 110; retidos.IntegralHeight = false;
             FlowLayoutPanel br = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             Button todos = new Button(), marcados = new Button(), descartar = new Button(), descartarTodos = new Button();
@@ -1107,7 +1109,12 @@ namespace Regem.Estacao
                 foreach (Dictionary<string, object> r in listaRetidos) ids.Add(E.Txt(r, "id"));
                 if (ids.Count > 0 && ConfirmarImprimir(ids.Count)) dona.Retidos("imprimir", ids);
             });
-            Configurar(marcados, "Imprimir os marcados", delegate { List<string> ids = Marcados(); if (ids.Count > 0) dona.Retidos("imprimir", ids); });
+            // Com a lista inteira marcada (o "Marcar todos"), e o mesmo que "Imprimir todos": pergunta antes, como ele (DP-1).
+            Configurar(marcados, "Imprimir os marcados", delegate
+            {
+                List<string> ids = Marcados();
+                if (ids.Count > 0 && (!TodosMarcados() || ConfirmarImprimir(ids.Count))) dona.Retidos("imprimir", ids);
+            });
             Configurar(descartar, "Descartar os marcados", delegate
             {
                 List<string> ids = Marcados();
@@ -1121,7 +1128,12 @@ namespace Regem.Estacao
                 foreach (Dictionary<string, object> r in listaRetidos) ids.Add(E.Txt(r, "id"));
                 if (ids.Count > 0 && Confirmar(ids.Count)) dona.Retidos("descartar", ids);
             });
-            br.Controls.AddRange(new Control[] { todos, marcados, descartar, descartarTodos });
+            // "Marcar todos" (pedido do dono, 06/12/2026: com a impressora pausada a fila acumula, e marcar um por um da trabalho):
+            // marca os cupons DA LISTA que a pessoa ve; com todos marcados, vira "Desmarcar todos". So marca: imprimir ou descartar
+            // continua nos botoes "os marcados", com a confirmacao de sempre.
+            Configurar(bMarcarTodos, "Marcar todos", delegate { MarcarTodos(); });
+            retidos.ItemCheck += delegate { if (IsHandleCreated) BeginInvoke(new MethodInvoker(TextoDoMarcarTodos)); };
+            br.Controls.AddRange(new Control[] { bMarcarTodos, todos, marcados, descartar, descartarTodos });
             gr.Controls.Add(aviso); gr.Controls.Add(retidos); gr.Controls.Add(br);
             grupoRetidos.Controls.Add(gr);
             t.Controls.Add(grupoRetidos);
@@ -1140,6 +1152,20 @@ namespace Regem.Estacao
         {
             if (impressoras.SelectedIndices.Count == 0) { MessageBox.Show("Escolha a impressora na lista.", "Regem neste PC"); return; }
             f(imps[impressoras.SelectedIndices[0]]);
+        }
+        bool TodosMarcados()
+        {
+            return retidos.Items.Count > 0 && retidos.CheckedIndices.Count == retidos.Items.Count;
+        }
+        void MarcarTodos()
+        {
+            bool marcar = !TodosMarcados();
+            for (int i = 0; i < retidos.Items.Count; i++) retidos.SetItemChecked(i, marcar);
+            TextoDoMarcarTodos();
+        }
+        void TextoDoMarcarTodos()
+        {
+            bMarcarTodos.Text = TodosMarcados() ? "Desmarcar todos" : "Marcar todos";
         }
         List<string> Marcados()
         {
@@ -1276,11 +1302,21 @@ namespace Regem.Estacao
             foreach (Dictionary<string, object> r in listaRetidos) sb.Append(E.Txt(r, "id")).Append(';');
             if (sb.ToString() != assinaturaRetidos)
             {
+                // A lista mudou (chegou um cupom, saiu outro): o que estava marcado continua marcado, pelo id e nunca pela posicao.
+                // O cupom que chegou agora entra desmarcado: so se marca o que a pessoa viu.
+                List<string> marcadosAntes = new List<string>();
+                foreach (int i in retidos.CheckedIndices) if (i < idsRetidosNaTela.Count) marcadosAntes.Add(idsRetidosNaTela[i]);
                 assinaturaRetidos = sb.ToString();
                 retidos.Items.Clear();
+                idsRetidosNaTela = new List<string>();
                 foreach (Dictionary<string, object> r in listaRetidos)
-                    retidos.Items.Add(string.Format("{0}   {1}   ({2})", E.Hora(E.Txt(r, "criadoEm")), E.Txt(r, "resumo"), E.Txt(r, "impressora")));
+                {
+                    string id = E.Txt(r, "id");
+                    idsRetidosNaTela.Add(id);
+                    retidos.Items.Add(string.Format("{0}   {1}   ({2})", E.Hora(E.Txt(r, "criadoEm")), E.Txt(r, "resumo"), E.Txt(r, "impressora")), marcadosAntes.Contains(id));
+                }
             }
+            TextoDoMarcarTodos();
             grupoRetidos.Visible = listaRetidos.Count > 0;
 
             recentes.BeginUpdate();

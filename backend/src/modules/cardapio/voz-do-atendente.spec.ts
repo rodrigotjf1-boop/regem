@@ -23,15 +23,15 @@ describe('a voz do atendente pelo DMS Graph', () => {
     });
 
     // O dono (28/11/2026): a voz disse "o pedido tem 1 vezes número zero sete" — "podendo ser mais humano".
-    it('a fala como se fala: "1x Número 07" vira "1 Número 7"; hora, data e valor ficam como estão', () => {
+    it('a fala como se fala: "1x Número 07" vira "1 Número 7"; data e valor ficam como estão; a hora por extenso (ERR-1461)', () => {
       expect(textoDaFala('O pedido tem 1x Número 07 e 1x Coca Zero, agendado para hoje às 20h.')).toBe(
-        'O pedido tem 1 Número 7 e 1 Coca Zero, agendado para hoje às 20h.',
+        'O pedido tem 1 Número 7 e 1 Coca Zero, agendado para hoje às oito da noite.',
       );
       expect(textoDaFala('2x X-Bacon, 3 x Coca e 10× Pastel')).toBe('2 X-Bacon, 3 Coca e 10 Pastel');
       expect(textoDaFala('Seu pedido é o nº 07.')).toBe('Seu pedido é o nº 7.');
       expect(textoDaFala('Número 07')).toBe('Número 7');
-      // Fica como está: hora, data, valor, número de verdade e palavra com x.
-      expect(textoDaFala('Chega às 07:30, ou às 08h, no dia 07/12, por R$ 0,50.')).toBe('Chega às 07:30, ou às 08h, no dia 07/12, por R$ 0,50.');
+      // Fica como está: data, valor, número de verdade e palavra com x. A hora vai por extenso (ERR-1461).
+      expect(textoDaFala('Chega às 07:30, ou às 08h, no dia 07/12, por R$ 0,50.')).toBe('Chega às sete e meia da manhã, ou às oito da manhã, no dia 07/12, por R$ 0,50.');
       expect(textoDaFala('O pedido 2007 e o 100 estão prontos.')).toBe('O pedido 2007 e o 100 estão prontos.');
       expect(textoDaFala('X-Bacon, 1 Coca 2l e o xis')).toBe('X-Bacon, 1 Coca 2l e o xis');
       expect(textoDaFala('Ligue 0800 ou 9x')).toBe('Ligue 0800 ou 9x');
@@ -117,6 +117,20 @@ describe('a voz do atendente pelo DMS Graph', () => {
       expect(opcoes).toEqual({ voz: 'feminina' });
       expect(chave).toBe(chaveDaFalaDoAtendente('empresa-1', texto, estilo));
       expect(prazo).toBe(PRAZO_DA_VOZ_DO_ATENDENTE_MS);
+    });
+
+    // ERR-1461 (o dono, 05/12/2026): a resposta escrita dizia "00:30" e a voz disse "meia-noite" três vezes. A voz recebe a hora
+    // por extenso — a resposta da 3ª vez daquela conversa, como saiu.
+    it('ERR-1461: a hora vai à voz por extenso — "até as 00:30 (não às 00h)" é "até a meia-noite e meia (não à meia-noite)"', async () => {
+      const { servico, chamadas } = montar();
+      await servico.falar('token-1', {
+        texto: 'Rodrigo, entendo a confusão. O que eu disse está certo: a entrega vai até as 00:30 (não às 00h), de domingo a domingo. A retirada no balcão vai até as 02:30.',
+        tom: 'neutro',
+      });
+      expect(chamadas[0][2]).toBe(
+        'Rodrigo, entendo a confusão. O que eu disse está certo: a entrega vai até a meia-noite e meia (não à meia-noite), de domingo a domingo. A retirada no balcão vai até as duas e meia da madrugada.',
+      );
+      expect(chamadas[0][2]).not.toMatch(/\d/);
     });
 
     it('sem texto, sem o Graph ou sem a ligação da empresa: o motivo, sem chamar a voz', async () => {

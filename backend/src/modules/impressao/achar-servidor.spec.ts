@@ -110,6 +110,50 @@ describe('achar o servidor da loja (edge/achar-servidor.mjs)', () => {
       expect(r.passos.at(-1)).toMatchObject({ como: 'varredura', host: null, ok: false, procurados: 1 });
     });
 
+    // EDGE-R1-79 (lateral da Impressão na auditoria do edge, rodada 1 do prompt único, 04/12/2026): com 3 placas, a lista da rede
+    // parava em 512 endereços e a 3ª rede ficava inteira de fora — a busca desistia ANTES de chegar ao servidor nela.
+    it('EDGE-R1-79: três placas e o servidor só na 3ª rede — a varredura chega a ele', async () => {
+      const placas = {
+        Ethernet: [{ address: '192.168.0.10', family: 'IPv4', internal: false }],
+        'Wi-Fi': [{ address: '192.168.1.10', family: 'IPv4', internal: false }],
+        'vEthernet (Hyper-V)': [{ address: '10.20.30.10', family: 'IPv4', internal: false }],
+      };
+      const rede = m.enderecosDaRede(placas);
+      expect(rede).toHaveLength(253 * 3); // as três redes inteiras, sem o IP do próprio PC
+      expect(rede.slice(0, 3)).toEqual(['192.168.0.1', '192.168.1.1', '10.20.30.1']); // intercaladas: todas desde o começo
+      const t = testadorQueAceita(['10.20.30.200']);
+      const r = await m.acharServidor({ configurado: 'regem.local', nuvem: async () => null, testar: t.testar, rede, emParalelo: 32 });
+      expect(r).toMatchObject({ host: '10.20.30.200', como: 'varredura' });
+      // Uma placa só: a ordem de sempre (.1, .2, … da faixa).
+      expect(m.enderecosDaRede({ a: [{ address: '192.168.0.50', family: 'IPv4' }] }).slice(0, 3)).toEqual(['192.168.0.1', '192.168.0.2', '192.168.0.3']);
+    });
+
+    it('EDGE-R1-79: a varredura vai até o prazo TOTAL da busca e só então desiste, dizendo quantos procurou', async () => {
+      let agora = 0;
+      const rede = Array.from({ length: 254 * 3 }, (_, i) => `10.0.${Math.floor(i / 254)}.${(i % 254) + 1}`);
+      const testados: string[] = [];
+      const r = await m.acharServidor({
+        configurado: 'regem.local',
+        rede,
+        emParalelo: 32,
+        prazoMs: 10_000,
+        relogio: () => agora,
+        testar: async (h: string) => {
+          testados.push(h);
+          agora += h === 'regem.local' ? 3_000 : 1_500 / 32; // o nome que não resolve leva 3 s; cada lote de 32 IPs, 1,5 s
+          return false;
+        },
+      });
+      // Lotes de 32 que não respondem: 3 s do nome + 5 lotes = 10,5 s → o 6º lote não começa.
+      expect(r.host).toBeNull();
+      expect(r.passos.at(-1)).toMatchObject({ como: 'varredura', host: null, ok: false, procurados: 160, prazoEsgotado: true });
+      expect(testados.filter((h) => h.startsWith('10.0.'))).toHaveLength(160);
+      // Sem prazo estourado, o fim de sempre: todos os endereços procurados.
+      const semPrazo = await m.acharServidor({ configurado: 'regem.local', rede: rede.slice(0, 40), testar: async () => false, relogio: () => 0 });
+      expect(semPrazo.passos.at(-1)).toEqual({ como: 'varredura', host: null, ok: false, procurados: 40 });
+      expect(m.PRAZO_DA_BUSCA_MS).toBeLessThan(90_000); // cabe na espera do ícone ("Procurar de novo", 90 s)
+    });
+
     it('nunca rejeita: o teste que lança vale como "não respondeu"; os passos chegam ao vivo na lista', async () => {
       const passos: any[] = [];
       const r = await m.acharServidor({

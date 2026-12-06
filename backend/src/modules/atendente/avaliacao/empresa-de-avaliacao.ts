@@ -35,6 +35,10 @@ export const LOJA_DE_AVALIACAO = {
   token: `aval-${id('token-do-cardapio')}`,
   pedidoMinimo: 20,
   tempoEntregaMin: 40,
+  // O tempo da RETIRADA (a 19ª rodada, 04/12/2026 — C1, ERR-1399): sem ele, "meu pedido de retirada fica pronto quando?" não
+  // tinha prazo (o `prazoParaOAcompanhar` usa `tempo_retirada_min` na retirada) e o atendente só tinha "não consigo garantir".
+  // A loja real tem 20 min.
+  tempoRetiradaMin: 20,
   cupom: 'BEMVINDO10',
   // O endereço da loja (a 1ª rodada, 02/12/2026 — A8: sem ele, "onde fica a loja?" só tinha a equipe como resposta). Fictício,
   // no bairro Centro da própria área de entrega; sem coordenadas (o "onde fica" responde pelo texto).
@@ -155,10 +159,11 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     }
     await tx.execute(sql`
       insert into cardapio_config (id, tenant_id, unidade_id, token, ativo, aberto, modo, tipo_delivery, tipo_retirada, area_modo, pedido_minimo,
-                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, provedor, robo_ativo, nome_publico,
-                                   horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
+                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, tempo_retirada_min, provedor, robo_ativo,
+                                   nome_publico, horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
       values (${id('cardapio')}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${L.token}, true, true, 'retirada', true, true, 'bairro', ${L.pedidoMinimo},
-              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'cloud', true, ${L.nomePublico},
+              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, ${L.tempoRetiradaMin}, 'cloud', true,
+              ${L.nomePublico},
               ${JSON.stringify(horariosAbertos())}::jsonb, true, 45, 2)
       on conflict (id) do nothing`);
     for (const b of BAIRROS_DA_LOJA)
@@ -187,6 +192,10 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = ${PHONE_ID_DA_AVALIACAO}, updated_at = now()
      where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid
        and (provedor is distinct from 'cloud' or wa_cloud_phone_id is distinct from ${PHONE_ID_DA_AVALIACAO})`);
+  // O tempo da retirada (C1 da 19ª rodada) na loja criada antes dele: o `insert … on conflict do nothing` não o põe.
+  await db.execute(sql`
+    update cardapio_config set tempo_retirada_min = ${L.tempoRetiradaMin}, updated_at = now()
+     where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid and tempo_retirada_min is distinct from ${L.tempoRetiradaMin}`);
   await definirHorarioDaLoja(db, 'aberta');
 }
 
@@ -338,6 +347,52 @@ export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promis
     await tx.execute(sql`
       update produto set preco_promocional = null
        where tenant_id = ${t}::uuid and id = ${idDoProduto(VITRINE_DA_AVALIACAO.promocao.produto)}::uuid`);
+  });
+}
+
+/**
+ * O HISTÓRICO DE VENDAS DA LOJA DE AVALIAÇÃO (a 26ª rodada, 05/12/2026 — A10, nota 6, ERR-1459): "qual o lanche mais pedido?" três
+ * vezes e o atendente repetiu "não tenho o ranking" e a mesma comparação — a loja de avaliação começava cada rodada SEM vendas, e a
+ * busca do atendente vinha sem o `maisPedidos` que a loja real tem (`maisVendidosDoRobo`: comanda fechada nos últimos 30 dias, pelo
+ * menos 5 de cada). Seis comandas FECHADAS entre 2 e 12 dias atrás — X-Bacon 14, Trio X-Bacon 9, X-Salada 6 (as bebidas e a batata
+ * ficam abaixo do mínimo) —, sem cliente, telefone nem pedido do canal: não entram nos pedidos de nenhuma situação, no "pedido
+ * igual" nem nas conferências (que leem o `pedido_externo`). Ids fixos (de novo = nada); apagadas com o resto no começo da rodada
+ * seguinte (`comanda_item` e `comanda` estão em TABELAS_DA_RODADA).
+ */
+export const HISTORICO_DE_VENDAS_DA_AVALIACAO: ReadonlyArray<{ dias: number; itens: ReadonlyArray<readonly [string, number]> }> = [
+  { dias: 2, itens: [['x-bacon', 3], ['coca', 2]] },
+  { dias: 3, itens: [['trio', 2], ['x-salada', 1]] },
+  { dias: 5, itens: [['x-bacon', 4], ['batata', 1]] },
+  { dias: 7, itens: [['trio', 3], ['x-salada', 2], ['guarana', 1]] },
+  { dias: 9, itens: [['x-bacon', 4], ['trio', 2], ['x-salada', 1]] },
+  { dias: 12, itens: [['x-bacon', 3], ['trio', 2], ['x-salada', 2], ['coca', 1]] },
+];
+
+/** Grava o histórico de vendas da loja de avaliação (as comandas fechadas que dão o `maisPedidos`). Idempotente. */
+export async function cadastrarHistoricoDeVendasDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const u = LOJA_DE_AVALIACAO.unidadeId;
+  const comandas = HISTORICO_DE_VENDAS_DA_AVALIACAO.map((h, i) => {
+    const total = h.itens.reduce((s, [chave, qtd]) => s + Math.round(precoDoProduto(chave) * 100) * qtd, 0) / 100;
+    return sql`(${id('historico', 'comanda', String(i))}::uuid, ${t}::uuid, ${u}::uuid, 'fechada', ${total.toFixed(2)}::numeric,
+      now() - ${h.dias}::int * interval '1 day' - interval '30 minutes', now() - ${h.dias}::int * interval '1 day')`;
+  });
+  const itens = HISTORICO_DE_VENDAS_DA_AVALIACAO.flatMap((h, i) =>
+    h.itens.map(
+      ([chave, qtd], j) =>
+        sql`(${id('historico', 'item', String(i), String(j))}::uuid, ${t}::uuid, ${id('historico', 'comanda', String(i))}::uuid,
+          ${idDoProduto(chave)}::uuid, ${nomeDoProduto(chave)}, ${qtd}::numeric, ${precoDoProduto(chave).toFixed(2)}::numeric)`,
+    ),
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into comanda (id, tenant_id, unidade_id, status, total, aberta_em, fechada_em)
+      values ${sql.join(comandas, sql`, `)}
+      on conflict (id) do nothing`);
+    await tx.execute(sql`
+      insert into comanda_item (id, tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario)
+      values ${sql.join(itens, sql`, `)}
+      on conflict (id) do nothing`);
   });
 }
 

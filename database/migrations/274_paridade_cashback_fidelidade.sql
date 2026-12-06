@@ -266,7 +266,9 @@ create index if not exists idx_cashback_vale_sync on cashback_vale (tenant_id, a
 create index if not exists idx_fidelidade_plano_sync on fidelidade_plano (tenant_id, atualizado_em, id);
 create index if not exists idx_fidelidade_ponto_sync on fidelidade_ponto (tenant_id, atualizado_em, id);
 create index if not exists idx_fidelidade_resgate_sync on fidelidade_resgate (tenant_id, atualizado_em, id);
--- Usado pelo recálculo do saldo a cada movimento.
-create index if not exists idx_cashback_movimento_saldo on cashback_movimento (tenant_id, telefone, tipo);
+-- O recálculo do saldo a cada movimento usa (tenant_id, telefone, tipo), que JÁ EXISTE desde a
+-- 078 (`idx_cashback_mov_tel`). Aqui nascia uma CÓPIA (`idx_cashback_movimento_saldo`) — duas
+-- árvores iguais gravadas a cada movimento (DES-R1-22, 05/12/2026). Não cria mais (a loja
+-- reaplica todas as migrations — ERR-640); a 556 tira a cópia de quem já rodou esta.
 create index if not exists idx_fidelidade_ponto_saldo on fidelidade_ponto (tenant_id, plano_id, telefone) where estornado = false;
 create index if not exists idx_fidelidade_resgate_saldo on fidelidade_resgate (tenant_id, plano_id, telefone);

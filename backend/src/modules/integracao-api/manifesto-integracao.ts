@@ -402,7 +402,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     resumo:
       'Grava o resumo do marketing da loja para o Mister: um por tipo (semana, dia ou aviso) e referência, vencendo o mais novo ' +
       'pela hora de geração. Só números agregados, os links do Liame e as sugestões (campo fora do formato: 422 ' +
-      'formato-invalido); até 64 KB. Sem a permissão: 403 permissao-retirada.',
+      'formato-invalido); o que o Liame ainda não mede vai null, nunca zero; até 64 KB. Sem a permissão: 403 permissao-retirada.',
     permissao: 'marketing.resumo.enviar',
     // Repetir deixa o mesmo estado: o envio troca o resumo guardado daquela loja, tipo e referência (Padrão §5).
     escrita: 'substituicao',
@@ -421,6 +421,14 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
           aguardando_aprovacao: { quantidade: 0, prazo: null },
           proximos_7_dias: [{ dia: '2026-11-30', formato: 'reels', quantidade: 1 }],
           link: 'https://app.agencialiame.com/agenda?semana=2026-11-30',
+        },
+        // PC11b: o que o Liame ainda não mede vai `null` (o Mister diz "não medido", nunca zero).
+        desempenho: {
+          formatos: [{ formato: 'foto', posts: 4, alcance: 2360, visualizacoes: 5100, envios: 9, salvos: 14, comentarios: 3, alcance_medio: 590 }],
+          seguidores_ganhos: null,
+          visitas_perfil: null,
+          melhores: [],
+          piores: [],
         },
         sugestoes: {
           itens: [

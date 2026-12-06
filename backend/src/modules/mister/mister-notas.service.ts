@@ -8,6 +8,8 @@ import {
   ItemDaNota,
   ItemNoMister,
   NotaNoMister,
+  type CadastroDaConferencia,
+  type CadastrosDaConferencia,
   botoesDoComoLancar,
   cadastroDaEmbalagem,
   chaveDoDePara,
@@ -430,7 +432,9 @@ export class MisterNotasService implements OnModuleInit {
     // ERR-628: a mesma nota mandada de novo (outra foto) toma o lugar da que ainda esperava resposta, com o que a pessoa já
     // decidiu em cada linha (o insumo, a conta confirmada, o "fora").
     const anterior = await this.substituirAMesmaNota(quem, wamid, nota);
-    conferirEmbalagens(nota);
+    // ERR-1300: a conferência com o cadastro (a medida e o conteúdo da descrição contra as conversões; o custo contra o custo médio).
+    const cadastros = await this.cadastrosDaConferencia(quem.tenantId, quem.unidadeId ?? null, nota);
+    conferirEmbalagens(nota, cadastros);
     // P4 de "Pedidos e recebimento" (PR-7): o pedido aberto que bate com a nota pelos itens ligados. A pergunta vem depois das
     // dúvidas da leitura e antes do "Como deseja lançar?" do cupom.
     nota.pedido = await this.pedidoQueBateComANota(quem.tenantId, quem.unidadeId ?? null, nota, fornecedorId);
@@ -441,7 +445,7 @@ export class MisterNotasService implements OnModuleInit {
       if (anterior.comoLancar && (anterior.especie ?? 'nota') === (nota.especie ?? 'nota')) nota.comoLancar = anterior.comoLancar;
     }
     // ERR-628: com o pedido, a conta proposta das linhas em UN de um estoque em embalagem tem a primeira prova (pedido ÷ nota).
-    if (nota.pedido) conferirEmbalagens(nota);
+    if (nota.pedido) conferirEmbalagens(nota, cadastros);
     const daLeitura = pendenciaDaLeitura(nota);
     if (daLeitura) {
       const id = await this.gravar(quem, wamid, 'falta', daLeitura, nota, fornecedorId);
@@ -471,7 +475,7 @@ export class MisterNotasService implements OnModuleInit {
     const resultado = await this.db.transaction(async (tx: any) => {
       const [d] = linhas(
         await tx.execute(sql`
-          select id::text as id, tenant_id::text as "tenantId", situacao, tipo, fornecedor_id::text as "fornecedorId", dados
+          select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", situacao, tipo, fornecedor_id::text as "fornecedorId", dados
             from mister_documento
            where id = ${e.documentoId}::uuid and tenant_id in (${sql.join(empresas.map((t) => sql`${t}::uuid`), sql`, `)})
            for update`),
@@ -521,7 +525,7 @@ export class MisterNotasService implements OnModuleInit {
         const fator = fatorParaEstoque(unidadeImpressa(it.unidade), insumo!.unidadeMedida, conv);
         Object.assign(it, { insumoId: insumo!.id, insumoNome: insumo!.nome, unidadeDoEstoque: insumo!.unidadeMedida, fator, estado: fator == null ? 'fator' : 'ligado' });
       }
-      conferirEmbalagens(nota);
+      conferirEmbalagens(nota, await this.cadastrosDaConferencia(d.tenantId, d.unidadeId ?? null, nota, tx));
       await this.lembrar(tx, d.tenantId, nota.emitenteCnpj, it, v.colaboradorId);
       // ERR-628: o MESMO próximo passo das outras respostas (com o pedido, as diferenças vêm antes do "Lançar").
       const prox = this.proximoPasso(nota);
@@ -987,7 +991,9 @@ export class MisterNotasService implements OnModuleInit {
       estado: fator == null ? 'fator' : 'ligado',
       sugestoes: [],
     };
-    conferirEmbalagens({ itens: [teste] });
+    // ERR-1300: com as conversões do insumo, a descrição prova a conta (a medida "1KG", o "FD 6X350ML"). O custo fica para a
+    // conferência da nota inteira.
+    conferirEmbalagens({ itens: [teste] }, new Map([[insumo.id, { conversoes: conv, custo: null }]]));
     return teste.estado === 'ligado' ? teste.fator : typeof teste.fatorProposto === 'number' ? teste.fatorProposto : null;
   }
 
@@ -1073,7 +1079,7 @@ export class MisterNotasService implements OnModuleInit {
     const resultado = await this.db.transaction(async (tx: any) => {
       const [d] = linhas(
         await tx.execute(sql`
-          select id::text as id, tenant_id::text as "tenantId", situacao, tipo, dados
+          select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", situacao, tipo, dados
             from mister_documento
            where id = ${documentoId}::uuid and tenant_id in (${sql.join(empresas.map((t) => sql`${t}::uuid`), sql`, `)})
            for update`),
@@ -1120,7 +1126,7 @@ export class MisterNotasService implements OnModuleInit {
           mexidos.push(it);
         }
       }
-      conferirEmbalagens(nota);
+      conferirEmbalagens(nota, await this.cadastrosDaConferencia(d.tenantId, d.unidadeId ?? null, nota, tx));
       for (const it of mexidos) await this.lembrar(tx, d.tenantId, nota.emitenteCnpj, it, v.colaboradorId);
       const prox = this.proximoPasso(nota);
       await tx.execute(sql`
@@ -1217,7 +1223,9 @@ export class MisterNotasService implements OnModuleInit {
     if ('erro' in lidas) return recusa(lidas.erro);
     const insumos = await this.insumos(e.tenantId);
     const r = await this.db.transaction(async (tx: any): Promise<{ erro: string } | { id: string; nota: NotaNoMister; feito: string[]; motivo: string }> => {
-      const [d] = linhas(await tx.execute(sql`select id::text as id, dados, fornecedor_id::text as "fornecedorId" from mister_documento where ${aberto} order by atualizado_em desc limit 1 for update`));
+      const [d] = linhas(
+        await tx.execute(sql`select id::text as id, unidade_id::text as "unidadeId", dados, fornecedor_id::text as "fornecedorId" from mister_documento where ${aberto} order by atualizado_em desc limit 1 for update`),
+      );
       const nota: NotaNoMister | undefined = d?.dados?.nota;
       if (!d || !nota?.itens) return { erro: SEM_DOCUMENTO };
       for (const a of lidas.alteracoes) {
@@ -1275,7 +1283,7 @@ export class MisterNotasService implements OnModuleInit {
         nota.semSomar = true;
         feitoExtra.push('Segue mesmo com a soma das linhas diferente do total.');
       }
-      conferirEmbalagens(nota);
+      conferirEmbalagens(nota, await this.cadastrosDaConferencia(e.tenantId, d.unidadeId ?? null, nota, tx));
       // Tudo conferido: só agora grava. Corrigir o nome ou o valor não ensina nada à memória do fornecedor.
       for (const a of lidas.alteracoes) if (a.tipo !== 'corrigir') await this.lembrar(tx, e.tenantId, nota.emitenteCnpj, nota.itens[a.linha - 1], e.colaboradorId);
       const prox = this.proximoPasso(nota);
@@ -1726,9 +1734,37 @@ export class MisterNotasService implements OnModuleInit {
   }
 
   /** A empresa de uma loja só: a entrada vai para ela (o presidente sem loja escolhida). Mais de uma: a rede (null). */
-  private async lojaUnica(tenantId: string): Promise<string | null> {
-    const lojas = linhas(await this.db.execute(sql`select id::text as id from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null limit 2`));
+  private async lojaUnica(tenantId: string, tx: any = this.db): Promise<string | null> {
+    const lojas = linhas(await tx.execute(sql`select id::text as id from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null limit 2`));
     return lojas.length === 1 ? lojas[0].id : null;
+  }
+
+  /**
+   * ERR-1300: o que a conferência da embalagem lê do cadastro de cada insumo da nota (o ligado e o proposto pela IA): as
+   * conversões e o custo médio de agora — o da loja que vai receber (a mesma do `lancar`), ou o do cadastro. Dentro de uma
+   * transação, tudo pelo `tx` (V136); fora dela, a falha da leitura deixa a conferência só com a descrição, como antes.
+   */
+  private async cadastrosDaConferencia(tenantId: string, unidadeId: string | null, nota: Pick<NotaNoMister, 'itens'>, tx?: any): Promise<CadastrosDaConferencia> {
+    const ids = [
+      ...new Set(nota.itens.map((it) => it.insumoId ?? (it.estado === 'item' && it.propostaDaIa ? it.sugestoes?.[0]?.id : null)).filter((x): x is string => !!x && UUID.test(x))),
+    ];
+    const m = new Map<string, CadastroDaConferencia>();
+    if (!ids.length) return m;
+    const ler = async (db: any) => {
+      const conv = await this.conversoes(tenantId, ids, db);
+      const loja = unidadeId ?? (await this.lojaUnica(tenantId, db));
+      const custos = await custosMediosNaLoja(db, tenantId, ids, await lojaDeControle(db, tenantId, loja));
+      for (const id of ids) {
+        const c = custos.get(id);
+        m.set(id, { conversoes: conv.get(id) ?? [], custo: c != null && Number.isFinite(c) && c > 0 ? c : null });
+      }
+      return m;
+    };
+    if (tx) return ler(tx);
+    return ler(this.db).catch((e: any) => {
+      this.logger.warn(`nota de ${tenantId.slice(0, 8)}: sem o cadastro para conferir a embalagem — ${e?.message ?? e}`);
+      return new Map<string, CadastroDaConferencia>();
+    });
   }
 
   private async falar(telefone: string, r: Resposta): Promise<void> {

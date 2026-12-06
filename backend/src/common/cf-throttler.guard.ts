@@ -7,7 +7,7 @@ import { cabecalhoDoBilhete, espiarBilhete } from '../auth/bilhete-do-mister';
 
 /**
  * Rate limit contando pelo IP REAL do cliente quando a nuvem está atrás da
- * Cloudflare (cliente → Cloudflare → proxy do EasyPanel → API).
+ * Cloudflare (cliente → Cloudflare → proxy do Dokploy → API).
  *
  * Sem isto o `req.ip` vira o IP de saída da Cloudflare e a rede inteira divide
  * o mesmo balde de requisições — um cardápio movimentado derruba todo mundo com

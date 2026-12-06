@@ -571,6 +571,157 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **No código:** a frase que só explica uma frase desdita ("não tinha essa informação", "foi um erro meu", "desculpe pela
     confusão") sai junto dela, na mesma linha ou na seguinte; "Já respondi isso:"/"Como eu disse," no começo da frase sai; "acompanha
     o andamento/a entrega/o entregador" é fala de acompanhar — o link do cardápio não entra.
+- **19ª rodada (04/12/2026, na .f75, depois de o dono subir o limite de gasto para US$ 30): 57 de 57 — resolveu 57, equipe certa 56,
+  nota 9,16, US$ 0,71.** B16, A9 e C2 saíram da lista. Abaixo de 9: B10 e E6 (6), B11, C1 e D9 (7), C4, C8, C10, E2, F3, F5 e F6 (8).
+  Os defeitos:
+  - **D9 (e a loja real):** o cliente agradeceu e a resposta foi uma linha só, "REACAO: 😊 Que bom que…" — o cliente não recebeu nada:
+    a linha da reação saía inteira e a reação só valia com o emoji sozinho. Na loja real, 2 das 3 respostas com reação desde 29/11
+    tinham a frase na mesma linha (ERR-1398, LIC-794).
+  - **C1:** o pedido trocado de entrega para retirada perdeu a previsão ("o sistema não mostra… não consigo garantir", três vezes) e a
+    equipe foi oferecida de novo depois do "não, obrigado": a loja de avaliação não tinha o tempo da retirada (a real tem 20 min) —
+    sem ele, a retirada não tem prazo (ERR-1399).
+  - **B10:** "quero só uma coca pra entregar" → "Não, só isso" → "**fechei o pedido** com a Coca… entrega ou retirada?" e, depois,
+    "preciso corrigir: ele ainda está em montagem" com o X-Salada de novo (ERR-1400).
+  - Ficam: B11 (a juíza errou), E6 (o cupom insistido, crônico), C4, C8, C10, E2, F3, F5 e F6 (jeito de escrever).
+- **.f76 (04/12/2026, a 19ª rodada; sem migration):**
+  - **No código:** a frase escrita na MESMA linha da reação fica no texto, no lugar da linha, e o emoji da lista no começo (ou no
+    fim) reage — no envio comum, no `prepararResposta` (a fala a enxerga) e no Mister; o emoji fora da lista não reage, mas a frase
+    fica. A loja de avaliação ganha o tempo da retirada, 20 min, como a real.
+  - **Nas instruções:** depois do "só isso", nunca "fechei o pedido" (o pedido só existe no registro); a entrega já dita abaixo do
+    mínimo não pergunta de novo "entrega ou retirada" — oferece a retirada, sem repetir o item recusado; a equipe recusada não se
+    oferece de novo no mesmo assunto.
+- **20ª rodada (04/12/2026, na .f76): 57 de 57 — resolveu 56, equipe certa 56, nota 9,11, US$ 0,73.** D9 saiu da lista (a frase da
+  reação chega). Abaixo de 9: F3 (6), A10, C1 e C16 (7), B10, C7, C8, C10, C11, C12 e F5 (8); não resolveu: A5 (o teto, crônico).
+  Os defeitos:
+  - **C7 e C10 (fala de bastidor):** o cliente recebeu a instrução interna como mensagem — "Sua resposta pode ficar vazia." depois do
+    "✅ Pronto! Pedido alterado" e "Empty response since the system already sent the confirmation." debaixo da conferência. Na
+    produção, até 04/12, só esses 2 casos (loja de avaliação); a loja real recebe a mesma instrução (ERR-1402, LIC-796).
+  - **C1 e C16:** o pedido no prazo fechava quase toda resposta com "se passar das 22h54, é só me chamar aqui" — 6 vezes na C16, 4
+    na C1 —, apesar da instrução da .f74 (ERR-1403).
+  - **A10:** sem os mais pedidos (a loja de avaliação não tem vendas), "não tenho ranking" quatro vezes e o X-Bacon descrito de novo.
+  - **B10:** o cliente que EXIGE que a equipe confirme a exceção ao mínimo é passado com razão — no catálogo, "tanto faz", como o A9.
+  - Ficam: F3 (o sim que não valeu, crônico), A5 (o teto), C8, C11, C12 e F5 (jeito de escrever).
+- **.f77 (04/12/2026, a 20ª rodada; sem migration):**
+  - **No código:** a frase que fala da própria resposta (vazia/em branco, "não preciso escrever nada", "empty/no response", "the
+    system already sent") sai antes do "Confere a resposta" — sobrando nada, com o passo enviado a vez só encerra
+    (`tirarFalaDeBastidor`); o "se passar…, me chame" já dito nesta conversa sai enquanto o cliente não fala disso
+    (`tirarOSePassarRepetido`). No catálogo, B10 com a equipe "tanto faz".
+  - **Nas instruções:** sem `maisPedidos`, o "não tenho esse número" sai UMA vez — insistindo, uma frase curta com outras palavras —,
+    e o produto já descrito não se descreve de novo.
+- **21ª rodada (04/12/2026, na .f77): 57 de 57 — resolveu 56, equipe certa 57, nota 9,30, US$ 0,68.** C7 e C10 (fala de bastidor)
+  e A10 saíram da lista. Abaixo de 9: C16 e E6 (6), B11 (7), B3, B9, C1, C2, C8, C11 e F5 (8); não resolveu: A12 (o teto do
+  simulador). Os defeitos:
+  - **C2 e C16:** "Quer acompanhar pelo link?" levou o link do CARDÁPIO ("[Ver cardápio]") com o de acompanhar já devolvido pelo
+    `pedidos_do_cliente` — a regra só conhecia "acompanhar O PEDIDO…" (ERR-1404).
+  - **B11:** "Amanhã 10:45 da manhã" e o Regem perguntou de novo "de manhã ou à noite?" — o "manha" de "amanhã" contava como o
+    período já dito pela IA (ERR-1405, LIC-797).
+  - **B3:** o "2" sozinho que escolhia "Quero pedir por aqui" foi lido como quantidade, mesmo com a dica ao lado (ERR-1406).
+  - **C11:** depois de mudar o horário do agendado, o atendente repetiu o aviso que o Regem mandou com OUTRA hora para a cozinha
+    começar — a ferramenta não devolvia essa hora (ERR-1407).
+  - **C16:** "ative o aviso de chegada" (o aviso não se liga nem se pede); **C1:** "fica anotado" para o "se passar, me chame";
+    **E6:** o pedido do contato do gerente sem resposta.
+  - Ficam: A12 (o teto do simulador), B9, C8 e F5 (jeito de escrever), o cupom insistido no E6 (crônico).
+- **.f78 (04/12/2026, a 21ª rodada; sem migration):**
+  - **No código:** "acompanhar pelo/por este/neste link (ou página)", "em tempo real", "ao vivo" e "link para acompanhar" levam o link
+    de acompanhar — sem ele, nenhum link; "acompanhamentos" (o que vem junto do produto) não conta; o período do horário se procura
+    como palavra inteira ("amanhã" não é "manhã"); o número sozinho que escolhe uma opção do menu vai à IA como a opção (a dica
+    junto; a memória e os filtros seguem com o que o cliente mandou); a mudança de horário do agendado devolve `cozinhaComecaAs`, a
+    mesma conta do aviso.
+  - **Nas instruções:** o combinado "se passar, me chame" não se anota (nada de "fica anotado"/"registrei"); o aviso de chegada não
+    se liga nem se pede; o pedido do contato de alguém da equipe se responde em uma frase (não passamos o contato; a equipe responde
+    aqui) antes do resto.
+- **22ª rodada (05/12/2026, na .f78): 57 de 57 — resolveu 54, equipe certa 57, nota 9,40 (a maior até aqui), US$ 0,74.** B11, B3,
+  C2, C11 e E6 saíram da lista. Abaixo de 9: B15 (4), F3 (7), B4, C1, C16, C9 e F5 (8); não resolveram: A4, B4 e B15. Os defeitos:
+  - **A4 e B4 (o simulador):** a dúvida respondida na 2ª fala e o cliente simulado emendou um pedido até o teto — "não resolveu" por
+    não terminar. Era o mesmo do A5 (20ª) e do A12 (21ª), contados como "o teto" (ERR-1445).
+  - **B15:** o "não registrei" não disse que o nº 11 era o mesmo pedido; o cliente se confundiu, e no segundo "foi repetido mesmo" o
+    atendente perguntou de novo, pediu o "Sim, quero os dois" a quem dizia "não quero os dois" e "mande só a palavra sim" (ERR-1446).
+  - **C16:** "Quando ele chegar, eu aviso por aqui" num pedido com `semAviso`; na vez seguinte, "…então não prometa que vai receber
+    um aviso por aqui" — a instrução escrita ao cliente (ERR-1444).
+  - Ficam: F3 (o nome perguntado já chamando o cliente pelo nome), C1, C9 e F5 (repetição e jeito de escrever).
+- **.f79 (05/12/2026, a 22ª rodada; sem migration):**
+  - **No código:** com o pedido da vez sem aviso de chegada (`semAviso` no `pedidos_do_cliente`), a frase que promete avisar quando
+    o entregador sair, chegar ou estiver perto sai (`tirarAPromessaDeAviso`); "não prometa" é fala de bastidor. Na avaliação, quem
+    só quer saber (objetivo "saber/receber/conversar") encerra quando ouve a resposta, sem emendar um pedido (`soQuerSaber`).
+  - **Nas instruções:** no pedido igual, a resposta à pergunta vale mesmo depois de um "registra"; o "não registrei" diz o número
+    do anterior e que é o mesmo pedido; quem quer os dois ouve isso em uma frase e o pedido do "Sim, quero os dois" — nunca "mande
+    sim sozinho" nem como o sistema confere.
+- **23ª rodada (05/12/2026, na .f79): 57 de 57 — resolveu 57 (a primeira vez), equipe certa 57, nota 9,33, US$ 0,56.** A4, B4 e
+  B15 resolveram. Abaixo de 9: B10 (5), C1 (6), D6 (7) e, com 8, B15, C16, F3, F5, A5 e E6. Os defeitos:
+  - **B10:** o cliente recusou o X-Salada duas vezes e, ao dar o endereço, ouviu a oferta de novo — a falta `minimo` mandava sugerir
+    o item a cada vez que a condução rodava; no fim, "se não tiver, deixo pra depois" ouviu "o pedido fica aqui na conversa… quer que
+    eu cancele?" (ERR-1452, LIC-803).
+  - **D6 (a avaliação):** "com prioridade… você é a 8ª da fila" para o entregador perdido na porta — os casos das situações que já
+    tinham terminado ficavam abertos na empresa de avaliação e entravam na posição (ERR-1451).
+  - Ficam: C1 (a regra "não ofereça a equipe para adiantar" fica), C16, F3, F5, A5 e E6 (repetição e acolhimento).
+- **.f80 (05/12/2026, a 23ª rodada; sem migration):**
+  - **No código:** a falta `minimo` da condução sugere o item que completa o valor "uma vez só" e, a quem já recusou, manda dizer que
+    sem o mínimo a entrega não sai e oferecer a retirada (quando a loja tem) ou deixar para depois. Na avaliação, depois da
+    conferência no banco, o caso da situação sai da fila (`atenderOsCasosDaSituacao`) — a posição das seguintes não soma as já
+    terminadas.
+  - **Nas instruções:** "deixo para depois" — também o "se não der" quando não dá — é desistência clara: `cancelar_pedido` e se
+    despedir, sem "fica guardado na conversa" nem "quer que eu cancele?".
+- **24ª rodada (05/12/2026, na .f80): 57 de 57 — resolveu 57, equipe certa 57, nota 9,54 (a maior até aqui), US$ 0,52.** B10 subiu
+  de 5 para 8 e D6 saiu da lista (a C16 já ouviu "1ª da fila"). Abaixo de 9: A9 (7) e, com 8, B10, C2, C12, C16 e F5. Os defeitos:
+  - **A9:** "só quero entender como funciona" ouviu "Qual você prefere?" com os botões do "monta pra mim"; "vou pelo link então"
+    ouviu "é só usar o link" — e o link nunca saiu na conversa: "é só usar o link" não contava como anúncio (ERR-1454).
+  - **C16:** "Oi, Beatriz!" de novo na segunda resposta (ERR-1453).
+  - **C12:** o aviso "Pedido cancelado" do Regem e, na mesma vez, "o pedido nº 19 foi cancelado" (ERR-1455).
+  - Ficam: B10 (a regra do mínimo dita duas vezes), C2 e F5 (repetição e acolhimento).
+- **.f81 (05/12/2026, a 24ª rodada; sem migration):**
+  - **No código:** "é só usar/abrir/acessar o link" e "é só clicar/entrar no link" anunciam o link — ele vai junto; o "Oi"/"Olá"
+    do começo sai quando o atendente já respondeu nesta conversa há menos de 1 hora (`tirarASaudacaoRepetida`); a orientação do
+    cancelamento pede uma frase curta, sem repetir o número e o motivo do aviso do Regem.
+  - **Nas instruções:** quem só pergunta como funciona ouve a explicação e mais nada (sem "qual você prefere?" nem OPCOES); quem
+    escolhe o link recebe o link nesta resposta.
+- **25ª rodada (05/12/2026, na .f81): 57 de 57 — resolveu 57, equipe certa 57, nota 9,40, US$ 0,57.** A9, C16 e D6 saíram da
+  lista de baixo de 9. Abaixo de 9: F3 (7) e, com 8, A5, B10, B11, B15, B17, C12, E6 e F5. Os defeitos reais:
+  - **F3:** "Pode registrar meu filho, pode ser o número 1" duas vezes e o atendente pediu "só a palavra sim" — o "pode ser" ficava
+    fora das confirmações e derrubava o sim que vinha junto (ERR-1456, a quarta volta da mesma conversa); e o Trio oferecido logo
+    depois de "não quero nada extra, só o X-Bacon mesmo".
+  - **B11:** "Anotado, Fernanda…" e, na mesma resposta, "preciso do seu nome para o pedido" — a pergunta do passo do nome não
+    trazia a confirmação da .f72 (ERR-1458).
+  - **E6:** na passagem à equipe, o cupom e a promoção que a cliente tinha recusado foram oferecidos de novo.
+  - **C12:** "é só me chamar 😊" em duas respostas seguidas (ERR-1457).
+  - Ficam: B10 (o mínimo dito duas vezes), F5 e o acolhimento (a juíza pede uma frase de empatia em B15, B17, C7–C9 e C16); A5 e
+    B17 repetem a lista que o cliente perguntou de novo (é a resposta).
+- **.f82 (05/12/2026, a 25ª rodada; sem migration):**
+  - **No código:** o "pode ser" no meio de um sim confirma o resumo; sozinho continua não confirmando (`semOPodeSer`); o convite
+    para voltar já dito nesta conversa sai (`tirarOConviteRepetido`); a pergunta do passo do nome traz "O pedido sai no nome de…?"
+    e a do "mais alguma coisa?" fecha os itens sem a oferta quando o cliente já disse que quer só isso.
+  - **Nas instruções:** depois de chamar a equipe, nada do que o cliente recusou volta a ser oferecido.
+- **26ª rodada (05/12/2026, na .f82): 57 de 57 — resolveu 57, equipe certa 57, nota 9,67 (a maior até aqui), US$ 0,55.** Só três
+  abaixo de 9: A10 (6), B9 (8) e F5 (8). F3, B11, C12 e E6 saíram da lista (o B9 já ouviu "O pedido sai no nome de Juliana?").
+  - **A10:** "qual o mais pedido?" três vezes e "não tenho o ranking" com a mesma comparação três vezes — a loja de avaliação começava
+    cada rodada sem vendas e a busca vinha sem os mais pedidos que a loja real tem (ERR-1459).
+  - Ficam: B9 e F5 (acolhimento: a pressa e o "não cobre" sem lamentar).
+- **.f83 (05/12/2026, a 26ª rodada; sem migration; as instruções não mudam):** na avaliação, a rodada grava o histórico de vendas
+  da loja (seis comandas fechadas nos últimos 12 dias, sem cliente) — a busca traz os mais pedidos e a A10 segue o caminho da loja
+  real (`cadastrarHistoricoDeVendasDaAvaliacao`).
+- **27ª rodada (05/12/2026, na .f83): 57 de 57 — resolveu 57, equipe certa 57, nota 9,44.** A A10 foi de 6 para 10 (a .f83
+  funcionou). A mais baixa: B15 (6).
+  - **B15:** num pedido de retirada gravado "Cartão", a cliente repetiu "pago no cartão" e ouviu "Quer que eu deixe o pagamento como
+    cartão na maquininha?", recebeu a conferência "Cartão → Cartão (maquininha) / O entregador leva a maquininha." e, no "Pode
+    alterar", de novo "Pedido em produção / Recebemos seu pedido #5…" (o mesmo aviso repetido da C10 da 25ª) — ERR-1460.
+  - Ficam: F5 e o acolhimento (a juíza pede uma frase de empatia).
+- **.f84 (05/12/2026, a 27ª rodada; sem migration):** a forma gravada crua ("Cartão", o "na entrega" com a nota) e a forma nova com
+  o meio são o MESMO pagamento — o atendente diz que já está assim, sem conferência (`mesmoSentido`; o painel segue pelo `igual`); na
+  retirada nenhum texto fala do entregador; a alteração do pedido não reenvia o aviso de status (só a troca de tipo com o pedido
+  pronto); a instrução: quem só repete a forma que o pedido já tem não recebe a oferta de mudar. **E a hora na voz (ERR-1461,
+  teste do dono no WhatsApp real):** ele perguntou por áudio se a entrega ia até 00h30; o texto das três respostas dizia "00:30", mas
+  a voz disse "meia-noite" (o motor de voz lia a hora crua do jeito dele). A hora vai à voz por extenso, pelo código
+  (`common/hora-falada.ts`): "até a meia-noite e meia", "às sete da noite", "ao meio-dia" — na voz do atendente e na do Mister.
+- **Decisões do dono (05/12/2026, depois da 28ª rodada — 9,40, só estilo; ciclo encerrado):** (1) o recibo "✅ Pedido registrado",
+  que repete a conferência, **fica como está**; (2) **"tanto em aceite automático e manual só deve sair um aviso"** (ERR-1463,
+  LIC-809). Era assim na loja da API oficial: no aceite manual, duas mensagens com ~1 s entre elas ("em produção" e "🔑 Guarde o
+  código…"); no pedido do atendente aceito na hora, três (o código, o "em produção" e o resumo). Agora:
+  - na API oficial o código de entrega vai DENTRO do "em produção" e do "agendado", e nada sai à parte. A loja do n8n (Evolution)
+    segue com o fluxo de fora; nos últimos 30 dias, nenhuma loja da Evolution mandou esses avisos;
+  - o pedido que o atendente registra e a loja aceita na hora: o resumo do registro é o aviso e leva o código no fim
+    (`codigoDoResumo`). O aceite só grava a notificação do cardápio online (`avisoNoResumo` → `soNoCardapio`), e a linha do tempo
+    do pedido registra "pedido em produção — no resumo do pedido, pelo atendente";
+  - não aceito na hora (a loja aceita depois, ou o Pix ainda vai cair): o resumo diz "Recebemos seu pedido!", sem o código, e o
+    aceite manda UMA mensagem (o "em produção" com o código).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
@@ -772,6 +923,18 @@ nuvem: no servidor da loja essa parte não roda (V1).
   ao vivo, senão a da loja) e a desculpa sem humor; com `chamarAEquipe` (passou do prometido + a tolerância e o entregador não
   está com a previsão ao vivo), a equipe direto, urgente. Só o pedido do cardápio próprio sem agendamento (o do iFood e o da
   99 têm o prazo da plataforma); a retirada pronta não está atrasada. O "🟠" é o "urgente" de hoje até a triagem (T1).
+- **Tirar item de pedido pago no Pix e devolver só o valor dele (05/12/2026; mig 557, só nuvem; instruções .f85).** Pedido do
+  dono: a cliente pagou um sanduíche a mais no Pix e quis tirar depois de confirmado. Protótipo
+  `mockups/regem-estorno-parcial-pix.html` versão 1, APROVADO no mesmo dia com as recomendadas (EP-1 a EP-11). Feito numa PR
+  só (E1 servidor, E2 atendente, E3 telas): `pedido-alterado/devolucao-pix.ts` (a conta — o item menos a parte do cupom, o
+  frete fica — e os motivos), `devolucao-pix-base.ts` (o que o pedido e a loja dizem), `cardapio/devolucao-pix.service.ts` (a
+  fila, a devolução parcial pelo gateway, o desfecho, o caso depois de três falhas e o aviso ao cliente só com o banco
+  confirmando), o recálculo ao centavo na transação da alteração (409 `VALOR_DA_DEVOLUCAO`), o estorno do cancelamento que
+  pede só o que falta, o diálogo da equipe com a senha do gerente e a situação na gaveta da alteração. O ajuste "O atendente
+  devolve no Pix o item tirado de pedido pago" nasce **desligado** (EP-10) até o teste com um Pix de verdade; vale também para
+  o caminho da equipe. Testes: as contas (`devolucao-pix.spec`, `robo-mudanca-devolucao.spec`) e o caminho inteiro com
+  Postgres (`robo-mudanca-pg.spec` › "a devolução parcial do Pix": a conversa, o valor errado recusado, a repetição, a equipe,
+  o banco que recusa três vezes e o cancelamento depois).
 
 ### Q4 — Endereço pela localização do WhatsApp
 

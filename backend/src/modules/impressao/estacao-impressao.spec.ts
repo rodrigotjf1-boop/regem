@@ -536,6 +536,40 @@ descrever('estação de impressão (Postgres)', () => {
       expect(js).toMatch(/api\('POST', '\/impressao\/estacao\/retidos', \{ acao, ids: escolha\.ids \}, 15000\)/);
     });
 
+    // "Marcar todos" (pedido do dono, 06/12/2026: com a impressora pausada a fila antiga acumula, e marcar um por um dá trabalho).
+    // O botão SÓ marca: imprimir ou descartar continua nos botões "os marcados", com a pergunta. Com tudo marcado vira "Desmarcar
+    // todos". A lista refeita (chegou ou saiu um cupom) guarda as marcas pelo id, e o cupom novo entra desmarcado — só se marca o
+    // que a pessoa viu. Com a lista inteira marcada, "Imprimir os marcados" pergunta como o "Imprimir todos" (DP-1), senão o
+    // "Marcar todos" seria um "Imprimir todos" sem a pergunta. O clique de verdade no painel compilado (UI Automation, com o
+    // serviço falso) ficou registrado no PR.
+    it('"Marcar todos" no ícone: só marca a lista vista, alterna o texto, guarda as marcas pelo id e não pula a pergunta do imprimir', () => {
+      const cs = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'bandeja', 'RegemEstacao.cs'), 'utf8').replace(/\r\n/g, '\n');
+      const trecho = (de: string, ate: string) => {
+        const i = cs.indexOf(de);
+        expect(i).toBeGreaterThan(-1);
+        return cs.slice(i, cs.indexOf(ate, i));
+      };
+      expect(cs).toContain('Configurar(bMarcarTodos, "Marcar todos", delegate { MarcarTodos(); });');
+      expect(cs).toMatch(/br\.Controls\.AddRange\(new Control\[\] \{ bMarcarTodos, todos, marcados, descartar, descartarTodos \}\);/);
+      // Só marca (nenhuma chamada ao serviço) e alterna: tudo marcado → desmarca tudo.
+      const marcar = trecho('void MarcarTodos()', 'void TextoDoMarcarTodos()');
+      expect(marcar).toMatch(/bool marcar = !TodosMarcados\(\);\s*for \(int i = 0; i < retidos\.Items\.Count; i\+\+\) retidos\.SetItemChecked\(i, marcar\);/);
+      expect(marcar).not.toMatch(/Retidos\(|Executar\(/);
+      expect(cs).toMatch(/return retidos\.Items\.Count > 0 && retidos\.CheckedIndices\.Count == retidos\.Items\.Count;/);
+      expect(cs).toMatch(/bMarcarTodos\.Text = TodosMarcados\(\) \? "Desmarcar todos" : "Marcar todos";/);
+      // O texto acompanha a marca à mão (o ItemCheck vem ANTES da mudança: o texto se refaz depois) e cada leitura.
+      expect(cs).toMatch(/retidos\.ItemCheck \+= delegate \{ if \(IsHandleCreated\) BeginInvoke\(new MethodInvoker\(TextoDoMarcarTodos\)\); \};/);
+      // A lista refeita: as marcas seguem o id (nunca a posição) e o cupom novo entra desmarcado.
+      const refazer = trecho('if (sb.ToString() != assinaturaRetidos)', 'grupoRetidos.Visible');
+      expect(refazer).toMatch(/foreach \(int i in retidos\.CheckedIndices\) if \(i < idsRetidosNaTela\.Count\) marcadosAntes\.Add\(idsRetidosNaTela\[i\]\);/);
+      expect(refazer).toMatch(/idsRetidosNaTela\.Add\(id\);\s*retidos\.Items\.Add\([^\n]*, marcadosAntes\.Contains\(id\)\);/);
+      expect(refazer).toMatch(/\}\s*TextoDoMarcarTodos\(\);\s*$/);
+      // Imprimir os marcados com a lista inteira marcada pergunta; o descarte dos marcados pergunta sempre.
+      expect(trecho('Configurar(marcados, ', '});')).toMatch(/if \(ids\.Count > 0 && \(!TodosMarcados\(\) \|\| ConfirmarImprimir\(ids\.Count\)\)\) dona\.Retidos\("imprimir", ids\);/);
+      expect(trecho('Configurar(descartar, ', '});')).toMatch(/if \(ids\.Count > 0 && Confirmar\(ids\.Count\)\) dona\.Retidos\("descartar", ids\);/);
+      expect([...cs].filter((c) => c.charCodeAt(0) > 127)).toEqual([]); // o csc lê na página de código do Windows
+    });
+
     it('uma estação não decide a fila de outra; ação desconhecida é recusada', async () => {
       const daS1 = await antigo(IMP_S1, 30);
       expect(await fila.decidirRetidos(T, S2, { acao: 'descartar', ids: [daS1] })).toEqual({ feitos: 0 });

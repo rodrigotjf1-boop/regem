@@ -35,6 +35,22 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 function Log($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format HH:mm:ss), $m) }
 
+# O programa roda DENTRO da pasta da instalacao? EDGE-R1-57 (auditoria do edge, R1 do prompt unico): o filtro era "o caminho
+# COMECA com C:\regem-edge" e pegava tambem C:\regem-edge-homolog\node\node.exe (uma pasta IRMA de mesmo prefixo) - a parada
+# forcada a derrubava. Agora os dois caminhos absolutos, normalizados (.., barra), e o programa tem de estar na pasta ou
+# abaixo dela: a FRONTEIRA e a barra depois do nome. A raiz de um disco nunca conta como "a instalacao". E a regra UNICA:
+# o instalar-tudo.ps1 chama este script nos dois pontos da reinstalacao (a Fase 0 e o -Limpar).
+function Caminho-DentroDaPasta([string]$Caminho, [string]$Pasta) {
+  if (-not $Caminho -or -not $Pasta) { return $false }
+  try {
+    $c = [System.IO.Path]::GetFullPath($Caminho).TrimEnd('\', '/')
+    $p = [System.IO.Path]::GetFullPath($Pasta).TrimEnd('\', '/')
+  } catch { return $false }
+  if (-not $p -or [System.IO.Path]::GetPathRoot($p + '\') -eq ($p + '\')) { return $false }
+  if ($c.Equals($p, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  return $c.StartsWith($p + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
 $servicos = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb', 'RegemEdgePg')
 $nssm = Join-Path $Base 'nssm\nssm.exe'
 
@@ -54,9 +70,8 @@ foreach ($s in $servicos) {
 # 2) Mata processos node/postgres RESIDUAIS que rodam de dentro de C:\regem-edge
 #    (nao toca em node/postgres de outros programas da maquina).
 try {
-  $b = $Base.ToLower()
   Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='postgres.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith($b) } |
+    Where-Object { Caminho-DentroDaPasta $_.ExecutablePath $Base } |
     ForEach-Object {
       Log ("matando processo residual PID {0} ({1})" -f $_.ProcessId, $_.Name)
       Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue

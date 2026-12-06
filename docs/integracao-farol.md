@@ -453,7 +453,7 @@ empurra.
 
 - **Quem busca:** a nuvem do Regem (`backend/src/modules/kds/farol-alertas.service.ts`), a cada 10 s,
   `POST {FAROL_ALERTAS_URL}/v1/envios/reivindicar` com `Authorization: Bearer {FAROL_ALERTAS_TOKEN}` e
-  `{ "limite": 20, "tipos": ["kds"] }`. Desligado enquanto faltar uma das duas variáveis (EasyPanel, serviço `regem-api`).
+  `{ "limite": 20, "tipos": ["kds"] }`. Desligado enquanto faltar uma das duas variáveis (Dokploy, serviço `regem-api`).
   O token `fart_…` é emitido no Farol (`npm run provisionar -- transporte regem kds`) e não passa pelo chat.
 - **Para qual loja:** `alerta.loja.regem_loja_id`. Só entra se a loja está **viva e ligada ao Farol** — a mesma régua da
   porta (§1: um acesso do cliente `farol` para a loja ou para a empresa dela, não revogado, não vencido, a ligação não

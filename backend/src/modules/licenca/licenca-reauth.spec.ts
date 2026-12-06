@@ -41,6 +41,13 @@ function fakeDb(estado: any, caps: any[]) {
       caps.push({ op: 'execute', sql: q.sql, params: q.params });
       if (/^\s*select id, token, unidade_id from equipamento/.test(q.sql))
         return { rows: estado.servidor ? [estado.servidor] : [] };
+      // A ativação da loja do pedido (`ativacaoDaInstalacao` — a desta máquina ou a do servidor da loja): a do estado.
+      if (/^\s*select a\.id, a\.ativado_em, a\.device_fingerprint\s+from ativacao a/.test(q.sql))
+        return {
+          rows: estado.ativacao
+            ? [{ id: estado.ativacao.id, ativado_em: null, device_fingerprint: estado.ativacao.deviceFingerprint }]
+            : [],
+        };
       return { rows: [] };
     },
     select: () => chain((st) => rowsFor(st.t, estado)),

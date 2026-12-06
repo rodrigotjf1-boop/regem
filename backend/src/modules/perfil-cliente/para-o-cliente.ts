@@ -16,7 +16,7 @@ import { INTERESSE, sqlNaoPediuDesde, sqlPontosDoClique } from '../../common/int
 // Nada com o módulo desligado, com "não quero ser analisado", com token de outra empresa ou sem prova. Nunca devolve
 // dado pessoal: só ids de produto e de categoria (o nome do cliente o cardápio já tem). Nunca rejeita.
 // NASCE DESLIGADO (muda o que o cliente vê no cardápio — regra "nada muda para ninguém no deploy"): só com a variável
-// `PERFIL_CARDAPIO_PARA_VOCE=1` na API (o dono liga no EasyPanel, como as `MISTER_*`). Desligado = tudo vazio.
+// `PERFIL_CARDAPIO_PARA_VOCE=1` na API (o dono liga no Dokploy, como as `MISTER_*`). Desligado = tudo vazio.
 
 /** A F8 ligada na instalação (o dono liga; lida a cada chamada — vale sem reiniciar o código). */
 export const paraVoceLigado = (): boolean => String(process.env.PERFIL_CARDAPIO_PARA_VOCE ?? '').trim() === '1';

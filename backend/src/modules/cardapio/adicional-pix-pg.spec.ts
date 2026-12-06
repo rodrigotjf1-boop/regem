@@ -174,6 +174,8 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     }
     if (!(await tem('pedido_alteracao'))) await aplicar('362_pedido_alteracao.sql');
     await aplicar('364_pedido_alteracao_aviso_do_endereco.sql');
+    // A 557 (só nuvem): o estorno do cancelamento espera a devolução parcial aberta do pedido (EP-7) — depois da 362 (ERR-273).
+    await aplicar('557_pedido_devolucao_pix.sql');
   });
   beforeEach(() => {
     enviados.length = 0;

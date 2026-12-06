@@ -4,7 +4,7 @@
 
 ## 1. Estado atual — o que já está no ar
 
-Produção: `app.dmsregem.com` / `api.dmsregem.com` (EasyPanel + Supabase, auto-deploy em `main`).
+Produção: `app.dmsregem.com` / `api.dmsregem.com` (Dokploy + Supabase desde 04/12/2026; auto-deploy em `main` por Watch Paths).
 
 - **Auth**: senha + PIN, RBAC no servidor (`presidente>gerente>supervisao>execucao`), multi-tenant.
 - **Marketing/entrada**: landing pública (`/`), login split-screen (`/entrar`), criar conta, PIN (`/pin`).

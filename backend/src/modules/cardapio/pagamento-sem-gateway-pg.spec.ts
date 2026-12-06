@@ -69,7 +69,7 @@ descrever('pagamento online só com cobrança de verdade (Postgres real)', () =>
       else process.env[nome] = valor;
     }
     if (empresas.length) {
-      for (const t of ['pedido_externo', 'cliente', 'integracao', 'cardapio_config', 'produto', 'categoria_produto', 'unidade'])
+      for (const t of ['pedido_externo', 'cliente', 'integracao', 'forma_pagamento', 'cardapio_config', 'produto', 'categoria_produto', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -153,6 +153,52 @@ descrever('pagamento online só com cobrança de verdade (Postgres real)', () =>
     expect(((await cardapio.menu(l.token)) as any).loja.pagamentos).toEqual(['entrega']);
     await q(`insert into integracao (tenant_id, canal, ativo, token) values ($1,'mercadopago',true,'token-de-teste')`, [l.t]);
     expect(((await cardapio.menu(l.token)) as any).loja.pagamentos).toEqual(['pix', 'entrega']);
+  });
+
+  // ERR-1468 (loja real, 05/12/2026): as formas de Financeiro › Formas de pagamento marcadas "Mostrar no cardápio digital"
+  // trocam a lista antiga; o "Pix" do cadastro ia com o NOME, o cardápio o mostrava como pagar na entrega e o pedido nascia
+  // "na entrega" — o cliente escolhia Pix e não via o QR.
+  async function marcarFormasDoCadastro(t: string) {
+    await q(
+      `insert into forma_pagamento (tenant_id, nome, tipo, ordem, cardapio) values
+         ($1,'Pix','pix',1,true), ($1,'Dinheiro','dinheiro',2,true), ($1,'Cartão de crédito','credito',3,true), ($1,'Pix antigo','pix',4,false)`,
+      [t],
+    );
+  }
+  const situacaoDoPedido = async (id: string) =>
+    (await q(`select forma_pagamento, status_pagamento from pedido_externo where id = $1`, [id]))[0];
+
+  it('ERR-1468: o Pix do cadastro é o Pix ONLINE na loja que cobra — no menu, no fechamento e na página aberta antes', async () => {
+    const l = await loja();
+    await marcarFormasDoCadastro(l.t);
+    await q(`insert into integracao (tenant_id, canal, ativo, token) values ($1,'mercadopago',true,'token-de-teste')`, [l.t]);
+    // A lista do cardápio (e do atendente, que lê o mesmo menu): a chave do Pix online no lugar do nome, na ordem do cadastro.
+    expect(((await cardapio.menu(l.token)) as any).loja.pagamentos).toEqual(['pix', 'Dinheiro', 'Cartão de crédito']);
+    expect(await (cardapio as any).temPixOnlineNoCardapio({ tenantId: l.t, pagamentos: [] })).toBe(true);
+    // O fechamento com a chave: espera o pagamento online (antes: "na entrega").
+    const r1: any = await pedir(l, 'pix');
+    expect(r1).toMatchObject({ ok: true, pagamentoOnline: true });
+    expect(await situacaoDoPedido(r1.pedidoId)).toMatchObject({ status_pagamento: 'aguardando' });
+    // A página aberta antes da correção manda o nome "Pix": a mesma regra do menu, é o Pix online.
+    const r2: any = await pedir(l, 'Pix');
+    expect(r2).toMatchObject({ ok: true, pagamentoOnline: true });
+    expect(await situacaoDoPedido(r2.pedidoId)).toMatchObject({ status_pagamento: 'aguardando' });
+    // As outras formas do cadastro seguem como pagar na entrega.
+    const r3: any = await pedir(l, 'Dinheiro');
+    expect(r3).toMatchObject({ ok: true, pagamentoOnline: false });
+    expect(await situacaoDoPedido(r3.pedidoId)).toEqual({ forma_pagamento: 'Dinheiro', status_pagamento: 'na_entrega' });
+  });
+
+  it('ERR-1468: sem gateway, o Pix do cadastro continua como forma de pagar na entrega (como era) e o Pix online não aparece', async () => {
+    const l = await loja();
+    await marcarFormasDoCadastro(l.t);
+    expect(((await cardapio.menu(l.token)) as any).loja.pagamentos).toEqual(['Pix', 'Dinheiro', 'Cartão de crédito']);
+    expect(await (cardapio as any).temPixOnlineNoCardapio({ tenantId: l.t, pagamentos: [] })).toBe(false);
+    const r: any = await pedir(l, 'Pix');
+    expect(r).toMatchObject({ ok: true, pagamentoOnline: false });
+    expect(await situacaoDoPedido(r.pedidoId)).toEqual({ forma_pagamento: 'Pix', status_pagamento: 'na_entrega' });
+    // A chave do Pix online segue recusada antes de gravar (ERR-581).
+    await expect(pedir(l, 'pix')).rejects.toThrow('Escolha outra forma de pagamento');
   });
 
   it('CAR-B-06: com o provedor de Pix ligado, o pedido em "Cartão online" é recusado antes de gravar (antes virava um QR de Pix)', async () => {
