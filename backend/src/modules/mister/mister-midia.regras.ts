@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { horasFaladas } from '../../common/hora-falada';
 import { detectarImagem } from '../midia/midia.service';
 
 /**
@@ -314,18 +315,20 @@ export const PRAZO_DA_VOZ_MS = 20_000;
 /**
  * O principal da resposta para a voz: sem as linhas que o código escreve ("🎧 Entendi", "📷 Vi", "Ver no Regem", o link
  * para encaminhar), sem endereço, sem emoji e sem os marcadores do WhatsApp; até ~40 s, cortado no fim de uma frase (ou
- * de uma palavra, com reticências). Vazio = nada a falar.
+ * de uma palavra, com reticências). Vazio = nada a falar. A hora vai por extenso (ERR-1461: o motor de voz lia "00:30" como
+ * "meia-noite"): "às 21h" → "às nove da noite".
  */
 export function principalParaFalar(resposta: unknown): string {
   const linhas = String(resposta ?? '')
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l && !/^(🎧|📷)/u.test(l) && !/^(Ver no Regem|Link para encaminhar)\b/i.test(l));
-  const limpo = linhas
+  const semMarcas = linhas
     .join('\n')
     .replace(/https?:\/\/\S+/g, '')
     .replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, '')
-    .replace(/[*_~`]/g, '')
+    .replace(/[*_~`]/g, '');
+  const limpo = horasFaladas(semMarcas)
     .replace(/[ \t]+/g, ' ')
     .replace(/ +([,.;:!?])/g, '$1')
     .replace(/ *\n */g, '\n')

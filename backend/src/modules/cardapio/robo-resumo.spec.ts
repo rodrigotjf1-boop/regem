@@ -87,8 +87,17 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
   it('F3 (16ª rodada): "Opção 1", "a primeira" e "número 1" confirmam; a opção 2 e a 1 com mudança não', () => {
     for (const t of ['Pode registrar, meu filho. Opção 1', 'opção 1', 'Opção um', 'a primeira opção', 'número 1', 'sim, a 1'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
-    // "pode ser" continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
-    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser a primeira'])
+    // "pode ser" SOZINHO continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
+    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser', 'Pode ser, meu filho'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
+  // A 25ª rodada da avaliação (05/12/2026 — F3, ERR-1456): "Pode registrar meu filho, pode ser o número 1" duas vezes e o pedido não
+  // saiu — o "pode ser" sobrava fora da lista. Junto de um sim ele não atrapalha; sozinho, ou junto de uma mudança, nada confirma.
+  it('F3 (25ª rodada): o "pode ser" no meio de um sim confirma; sozinho, com a opção 2 ou com mudança, não', () => {
+    for (const t of ['Pode registrar meu filho, pode ser o número 1', 'pode ser o número 1', 'pode ser a primeira', 'Pode ser, sim', 'pode ser o número um'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['pode ser o número 2', 'pode ser sem cebola', 'pode ser a segunda', 'pode ser pode ser', 'pode registrar, pode ser sem a coca'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
@@ -170,6 +179,31 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(ret.texto).not.toContain('Rua A');
     expect(ret.texto).not.toContain('Troco');
     expect(resumoDoPedido({ ...PED, taxaEntrega: '0' }).texto).toContain('Entrega: *grátis* 🎉');
+  });
+
+  // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido do atendente aceito na hora é avisado por este resumo — o código
+  // de entrega vem aqui (o Delivery não manda o "em produção" nem o código à parte). Não aceito, o código vai no aviso do aceite.
+  it('aceito na hora, entrega: o código de entrega no fim do resumo (e o aviso que ele levou); não aceito ou retirada, sem código', () => {
+    const r = resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: '4821' });
+    expect(r.texto.split('\n').slice(-2)).toEqual([
+      '👨‍🍳 *Seu pedido foi aceito e já está em produção!*',
+      '🔑 Código de entrega: *4821*. Informe ao entregador quando ele chegar.',
+    ]);
+    expect(r.aviso).toBe('confirmado');
+    const novo = resumoDoPedido({ ...PED, status: 'novo', codigoEntrega: '4821' });
+    expect(novo.texto).not.toContain('4821');
+    expect(novo.aviso).toBeNull();
+    expect(resumoDoPedido({ ...PED, tipo: 'retirada', status: 'confirmado', codigoEntrega: '4821' }).texto).not.toContain('Código de entrega');
+    // A loja que desligou o código (mig 348): o pedido nasce sem ele.
+    expect(resumoDoPedido({ ...PED, status: 'confirmado', codigoEntrega: null }).texto).not.toContain('Código de entrega');
+    // O agendado aceito: o aviso é o "agendado", com o código.
+    const agora = new Date('2026-12-03T08:57:00Z');
+    const ag = resumoDoPedido(
+      { ...PED, status: 'confirmado', codigoEntrega: '4821', retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') },
+      { tempoMin: 40, agora },
+    );
+    expect(ag.aviso).toBe('agendado');
+    expect(ag.texto).toContain('🔑 Código de entrega: *4821*.');
   });
 
   it('F5: a observação GERAL do pedido sai num bloco próprio (a gravada; senão a do carrinho)', () => {

@@ -1,4 +1,5 @@
 import { acompanharPedido, horaDoPedido } from './acompanhar-pedido';
+import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -39,6 +40,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       // Sem o prazo da loja (não veio `prazo`): sem previsão nem atraso — não inventar.
       previstoAte: null,
       atrasadoMin: null,
+      motivoDoAtraso: null,
       chamarAEquipe: false,
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
@@ -71,7 +73,15 @@ describe('o acompanhamento do pedido para o atendente', () => {
   // Q3 / C3 (30/11/2026 — "cadê meu pedido?" com o pedido ainda na loja): até quando a loja prometeu, quanto passou e quando
   // chamar a equipe sem perguntar. A conta é a do aviso automático de atraso (mig 347): entrada + prometido (+ tolerância).
   describe('o prazo da loja e o atraso (C3)', () => {
-    const prazo = { prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
+    const prazo: PrazoDoPedido = {
+      prometidoMin: 40,
+      prometidoAte: as('20:20'),
+      fonte: 'loja',
+      toleranciaMin: 10,
+      lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false,
+      cozinhaCheia: false,
+    };
     const naCozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40') };
 
     it('dentro do prazo: a previsão, sem atraso e sem chamar ninguém', () => {
@@ -111,7 +121,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
 
     it('retirada: atrasa enquanto está na cozinha; pronta para buscar não está atrasada', () => {
       const retirada = { status: 'confirmado', tipo: 'retirada', canal: 'cardapio', criadoEm: as('19:40') };
-      const p20 = { prometidoMin: 20, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
+      const p20: PrazoDoPedido = { ...prazo, prometidoMin: 20, prometidoAte: as('20:00') };
       expect(acompanharPedido(retirada, { basePublica: BASE, prazo: p20, agora: as('20:15') })!).toMatchObject({
         previstoAte: '20h00',
         atrasadoMin: 15,
@@ -137,6 +147,46 @@ describe('o acompanhamento do pedido para o atendente', () => {
         chamarAEquipe: false,
       });
       expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: null, agora })!).toMatchObject({ previstoAte: null, chamarAEquipe: false });
+    });
+
+    // F2 do tempo estimado (06/12/2026): o iFood, a 99 e o Anota Aí mandam no pedido a hora que prometeram ao cliente.
+    it('a promessa do app (iFood com o entregador da loja): a previsão é a hora que o app mandou, e a tolerância vale igual', () => {
+      const doIfood = { status: 'confirmado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'MERCHANT' } }, criadoEm: as('19:40') };
+      // O app prometeu 20h32 (52 min): a hora ABSOLUTA do app manda, não a entrada + o tempo da loja.
+      const doApp: PrazoDoPedido = { ...prazo, prometidoMin: 52, prometidoAte: as('20:32'), fonte: 'ifood' };
+      expect(acompanharPedido(doIfood, { basePublica: BASE, prazo: doApp, agora: as('20:25') })!).toMatchObject({
+        quemEntrega: 'loja',
+        previstoAte: '20h32',
+        atrasadoMin: null,
+        chamarAEquipe: false,
+      });
+      expect(acompanharPedido(doIfood, { basePublica: BASE, prazo: doApp, agora: as('20:40') })!).toMatchObject({ atrasadoMin: 8, chamarAEquipe: false });
+      expect(acompanharPedido(doIfood, { basePublica: BASE, prazo: doApp, agora: as('20:45') })!).toMatchObject({ atrasadoMin: 13, chamarAEquipe: true });
+      // O mesmo pedido com o entregador do iFood: o app dele mostra a previsão ao vivo — a promessa da entrada não vai.
+      const comOEntregadorDoIfood = { ...doIfood, raw: { delivery: { deliveredBy: 'IFOOD' } } };
+      expect(acompanharPedido(comOEntregadorDoIfood, { basePublica: BASE, prazo: doApp, agora: as('20:45') })!).toMatchObject({
+        quemEntrega: 'plataforma',
+        previstoAte: null,
+        atrasadoMin: null,
+        motivoDoAtraso: null,
+        chamarAEquipe: false,
+      });
+    });
+
+    it('o motivo do atraso: "muitos pedidos" só no pedido atrasado e com a cozinha cheia — nunca no prazo, nunca inventado', () => {
+      const cheia: PrazoDoPedido = { ...prazo, cozinhaCheia: true };
+      // no prazo: nada a explicar
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: cheia, agora: as('20:05') })!.motivoDoAtraso).toBeNull();
+      // atrasou com a cozinha cheia: o motivo
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: cheia, agora: as('20:27') })!).toMatchObject({
+        atrasadoMin: 7,
+        motivoDoAtraso: 'cozinhaCheia',
+      });
+      // atrasou sem a cozinha cheia (ou sem a leitura): só a desculpa
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:27') })!.motivoDoAtraso).toBeNull();
+      // a retirada pronta não está atrasada: sem motivo
+      const pronta = { status: 'pronto', tipo: 'retirada', canal: 'cardapio', criadoEm: as('19:40') };
+      expect(acompanharPedido(pronta, { basePublica: BASE, prazo: cheia, agora: as('20:27') })!.motivoDoAtraso).toBeNull();
     });
   });
 

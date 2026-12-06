@@ -2,16 +2,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 69
-// situações, uma linha cada, com o cliente simulado de quem conversa e o motivo de quem fica fora.
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 70
+// situações (a C17, 06/12/2026: atrasando com a cozinha cheia), uma linha cada, com o cliente simulado de quem conversa e o
+// motivo de quem fica fora.
 describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-F]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 69 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 70 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(69);
-    expect(new Set(ids).size).toBe(69);
+    expect(ids).toHaveLength(70);
+    expect(new Set(ids).size).toBe(70);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -31,7 +32,7 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(57);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(58);
   });
 
   it('o que se espera é coerente: pedido feito no preparo quando a conversa muda um pedido; o nível da equipe de 1 a 5', () => {

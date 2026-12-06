@@ -31,13 +31,14 @@ import {
   telefoneDaSituacao,
   textoDasSaidas,
 } from './cliente-e-juiza';
-import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
+import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
 import {
   apagarBandeirasDaAvaliacao,
   apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
   cadastrarVitrineEBeneficiosDaAvaliacao,
+  cadastrarHistoricoDeVendasDaAvaliacao,
   cardapioDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
@@ -237,6 +238,8 @@ export class AvaliacaoDoAtendenteService {
       await definirHorarioDaLoja(this.db, 'aberta');
       await cadastrarBandeirasDaAvaliacao(this.db);
       await cadastrarVitrineEBeneficiosDaAvaliacao(this.db);
+      // A10 da 26ª rodada (ERR-1459): as vendas dos últimos dias, como a loja real tem — a busca traz os mais pedidos.
+      await cadastrarHistoricoDeVendasDaAvaliacao(this.db);
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);
@@ -478,6 +481,11 @@ export class AvaliacaoDoAtendenteService {
       resolveu = { ok: false, motivo: 'não conferiu o banco' };
       equipe = { ok: false, motivo: 'não conferiu o banco', abriu: 0, nivel: null };
     }
+    // A equipe "atende" o caso desta situação: ele sai da fila e não entra na posição das outras (D6 da 23ª rodada — ERR-1451).
+    // A falha aqui não é do atendente: só o log.
+    await atenderOsCasosDaSituacao(this.db, telefone, preparo).catch((e: any) =>
+      this.logger.warn(`avaliação ${rodadaId}: o caso de ${s.id} não saiu da fila — ${e?.message ?? e}`),
+    );
 
     // 4. A juíza.
     let nota: ReturnType<typeof lerNotaDaJuiza> = null;

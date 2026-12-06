@@ -22,6 +22,7 @@ import { MisterResumoArquivoService } from './mister-resumo-arquivo.service';
 import type { TipoDoResumo } from './grafico/plano-do-resumo';
 import {
   AgoraNaOperacao,
+  type ExtrasDaPergunta,
   FICHAS_NO_RESUMO_MAX,
   RECURSO_DO_RELATORIO,
   RELATORIO_INTERROMPIDO_MIN,
@@ -177,6 +178,14 @@ export class MisterRelatoriosService implements OnModuleInit {
     return fim;
   }
 
+  /**
+   * PC11b (D-PC-45): só o resumo da SEMANA pode levar o bloco do marketing do Liame — com a consulta ligada, o ajuste "Marketing no
+   * resumo da semana" e um resumo para esta pessoa (`marketingNoResumo`). O resumo do dia e as ideias nunca levam (nem leem o banco).
+   */
+  private async extrasDaPergunta(tipo: TipoDeRelatorio, escopo: EscopoDoMister): Promise<ExtrasDaPergunta> {
+    return tipo === 'resumo_semana' && (await this.ferramentas.marketingNoResumo(escopo)) ? { marketing: true } : {};
+  }
+
   /** O presidente e os gerentes ligados ao Mister, sem PARAR AVISOS (a mesma régua dos avisos). */
   private async quemRecebe(tenantId: string): Promise<Array<{ colaboradorId: string; telefone: string; ultimaEntrada: Date | null; empresa: string }>> {
     return linhas(
@@ -307,7 +316,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       if (!escopo || escopo.semLoja) return await naoSaiu('sem_acesso');
       // Rodada 7, MIS-H-08 (ERR-660): a trava de emergência das perguntas para também o relatório com IA.
       if (process.env.MISTER_PERGUNTAS_DESLIGADAS === '1') return await naoSaiu('manutencao');
-      const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido), { recurso: RECURSO_DO_RELATORIO[tipo] });
+      const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido, await this.extrasDaPergunta(tipo, escopo)), { recurso: RECURSO_DO_RELATORIO[tipo] });
       if (fim.motivo) return await naoSaiu(fim.motivo, { trilha: fim.trilha });
       const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores não recebe R$ no relatório.
@@ -466,7 +475,7 @@ export class MisterRelatoriosService implements OnModuleInit {
         return true;
       }
       if (quem.wamid) this.numero.mostrarDigitando(quem.wamid);
-      const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido), { recurso: RECURSO_DO_RELATORIO[tipo] });
+      const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido, await this.extrasDaPergunta(tipo, escopo)), { recurso: RECURSO_DO_RELATORIO[tipo] });
       if (fim.motivo) {
         await voltarAoConvite();
         await this.dizer(quem.telefone, fraseDoMotivo(fim.motivo, escopo.nivel) ?? TEXTOS_DO_AGENTE.passageira);
@@ -515,8 +524,10 @@ export class MisterRelatoriosService implements OnModuleInit {
     const escopo = await this.ferramentas.escopo(tenantId, colaboradorId, telefone);
     if (!escopo || escopo.semLoja) return null;
     if (escopo.nivel !== 'presidente' && !podeAcessar(escopo.permissoes, 'candidatos')) return null;
-    const lojas: Array<{ id: string; nome: string }> = [];
-    for (const l of escopo.lojas) if (await this.modulos.ativo(tenantId, l.id, 'vagas')) lojas.push(l);
+    // O módulo de vagas de TODAS as lojas da pessoa numa consulta só, pela regra do `ModuloService` (DES-R1-18: antes, 2 a 3
+    // consultas por loja). A ordem é a do escopo.
+    const ligado = await this.modulos.ativoNasLojas(tenantId, escopo.lojas.map((l) => l.id), 'vagas');
+    const lojas: Array<{ id: string; nome: string }> = escopo.lojas.filter((l) => ligado.get(l.id) === true);
     if (!lojas.length) return null;
     const ids = sql.join(
       lojas.map((l) => sql`${l.id}::uuid`),

@@ -129,6 +129,7 @@ export function BuscarCupom() {
                     <Input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo do cancelamento (opcional)" />
                     <DestinoDosInsumos
                       key={cupom.id}
+                      comandaId={cupom.id}
                       itens={cupom.itens ?? []}
                       reaproveitado={reaproveitado}
                       onReaproveitado={setReaproveitado}

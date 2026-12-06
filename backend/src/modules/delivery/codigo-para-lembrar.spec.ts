@@ -25,7 +25,7 @@ describe('código de entrega para lembrar nos avisos', () => {
     for (const status of ['entregue', 'concluido', 'cancelado']) expect(DeliveryService.codigoParaLembrar(pedido({ status }))).toBeNull();
   });
 
-  it('o texto do "saiu", do "chegando" e do "sem contato" leva o código; os outros avisos, não', () => {
+  it('o texto do aceite ("em produção"), do "saiu", do "chegando" e do "sem contato" leva o código; os outros avisos, não', () => {
     const texto = (evento: string, extra: Record<string, unknown> = {}) =>
       (DeliveryService as any).textoNotificacao(evento, { displayId: '81', ...pedido(extra) }).texto as string;
     expect(texto('saiu_entrega')).toBe(
@@ -35,8 +35,13 @@ describe('código de entrega para lembrar nos avisos', () => {
     expect(texto('sem_contato')).toBe(
       'O entregador está com o seu pedido #81 e não conseguiu falar com você. Responda esta mensagem para combinar a entrega.\n🔑 Não esqueça do código 4821 para liberar o pedido.',
     );
-    expect(texto('confirmado', { status: 'confirmado' })).not.toContain('4821');
+    // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026; ERR-1463): o código vai dentro do "em produção" — antes era uma segunda
+    // mensagem, 1 s depois.
+    expect(texto('confirmado', { status: 'confirmado' })).toBe(
+      'Recebemos seu pedido #81 e ele já está em produção. 👨‍🍳\n🔑 Código de entrega: 4821. Informe ao entregador quando ele chegar.',
+    );
     expect(texto('atrasado')).not.toContain('4821');
+    expect(texto('entregue', { status: 'despachado' })).not.toContain('4821');
     // Sem código (iFood, ou a loja que não usa o código): o texto de sempre.
     expect(texto('saiu_entrega', { canal: 'ifood' })).toBe('Seu pedido #81 saiu para entrega! 🛵 Acompanhe a chegada pelo botão abaixo.');
   });

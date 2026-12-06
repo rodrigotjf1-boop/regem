@@ -4,7 +4,10 @@
 -- valida em código; este índice é a garantia no banco (fecha corrida entre duas
 -- requisições simultâneas). Parcial: ignora as lojas ainda sem instância.
 -- Idempotente.
-
-create unique index if not exists cardapio_config_evolution_instancia_uidx
-  on cardapio_config (evolution_instancia)
-  where evolution_instancia is not null;
+--
+-- Essa garantia JÁ EXISTE desde a 081: `idx_cardapio_evolution_instancia` é o mesmo índice
+-- ÚNICO parcial (cardapio_config (evolution_instancia) where evolution_instancia is not null).
+-- Esta migration criava uma CÓPIA dele (`cardapio_config_evolution_instancia_uidx`) — duas
+-- árvores iguais conferidas a cada gravação (DES-R1-22 da auditoria de Desempenho, 05/12/2026).
+-- Não cria mais (o servidor da loja reaplica todas as migrations — ERR-640); a 556 tira a cópia
+-- de quem já rodou esta. O isolamento continua garantido pelo índice da 081.

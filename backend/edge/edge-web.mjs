@@ -13,6 +13,7 @@ import { readFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { criarLogComLimite } from './log-com-limite.mjs';
+import { encaminharAoApp } from './encaminhar-ao-app.mjs';
 
 // A falha do proxy vai ao log local (o .err.log do serviço), com limite de frequência (EDGE-R1-08).
 const registrarFalha = criarLogComLimite();
@@ -111,24 +112,9 @@ const encaminha = (req, res) => {
     }
     return;
   }
-  const inicio = Date.now();
-  const up = http.request(
-    { host: '127.0.0.1', port: INNER, method: req.method, path: req.url, headers: req.headers },
-    (upRes) => {
-      res.writeHead(upRes.statusCode || 502, upRes.headers);
-      upRes.pipe(res);
-    },
-  );
-  up.on('error', (e) => {
-    // EDGE-R1-08: a causa vai ao log (o código, a etapa e quanto durou) — antes o 502 saía calado. Só o caminho, sem a consulta.
-    registrarFalha(
-      `proxy ${e?.code ?? 'erro'}`,
-      `${res.headersSent ? 'no meio da resposta' : 'antes da resposta'} de ${req.method} ${url} (${Date.now() - inicio} ms; Next interno em 127.0.0.1:${INNER}): ${e?.message ?? e}`,
-    );
-    if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('App iniciando, tente de novo em instantes.');
-  });
-  req.pipe(up);
+  // A página vai ao Next interno pelo miolo testado (encaminhar-ao-app.mjs): a falha antes da resposta vira 502 com a causa no
+  // log (EDGE-R1-08); a resposta interrompida no meio encerra a do aparelho e também vai ao log (EDGE-R1-65).
+  encaminharAoApp(req, res, { http, host: '127.0.0.1', porta: INNER, registrarFalha });
 };
 
 const server = https.createServer({ cert, key }, encaminha);

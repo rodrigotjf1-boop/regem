@@ -489,6 +489,21 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
   it('completo: nada falta', () => {
     expect(conducaoDoPedido(base)).toEqual([]);
   });
+
+  // A 25ª rodada da avaliação (05/12/2026). B11 (ERR-1458): o atendente chamou a cliente pelo nome do WhatsApp e na vez do nome
+  // perguntou "preciso do seu nome para o pedido" — a pergunta daqui não trazia a confirmação da instrução. F3: "só o X-Bacon mesmo" e
+  // o Trio oferecido na vez seguinte.
+  it('25ª rodada: o nome já usado vira "O pedido sai no nome de…?"; o "só isso" já dito fecha sem a oferta', () => {
+    const nome = conducaoDoPedido({ ...base, nome: null }).find((f) => f.campo === 'nome')!;
+    expect(nome.pergunta).toContain('O pedido sai no nome de');
+    expect(nome.pergunta).toContain('Sim | Outro nome');
+    expect(nome.pergunta).toContain('Sem nome conhecido, pergunte');
+    const maisAlgo = conducaoDoPedido({ ...base, itensFechados: false, trocaPorTrio: { linha: 1, opcao: 'Trocar pelo Trio X-Bacon — +R$ 9,00' } })[0];
+    expect(maisAlgo.campo).toBe('mais_algo');
+    expect(maisAlgo.pergunta).toContain('ofereça trocar o lanche pelo trio, uma vez só');
+    expect(maisAlgo.pergunta).toContain('Se ele já disse que quer só isso');
+    expect(maisAlgo.pergunta).toContain('acao = fechar');
+  });
   it('a ordem do dono: escolha obrigatória → extras do item → mais alguma coisa → entrega → referência → mínimo → nome → pagamento → troco', () => {
     const tudo = campos({
       linhas: [linha({ faltaEscolher: [{ grupo: 'Escolha o refri', opcoes: ['Coca-Cola', 'Guaraná'] }], extrasPendentes: true }), linha({ linha: 2, extrasPendentes: true })],
@@ -569,9 +584,14 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(campos({ tipo: 'retirada', entrega: { tipo: 'retirada' }, subtotal: 5 })).toEqual([]);
     expect(conducaoDoPedido({ ...base, subtotal: 15 })[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00).');
     // B10 da 14ª rodada (.f70): o item que completa o valor vai junto, achado pelo Regem.
+    // B10 da 23ª rodada (.f80): uma vez só — a quem já recusou, a retirada (quando a loja tem) ou deixar para depois.
     expect(conducaoDoPedido({ ...base, subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta).toBe(
-      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor: Batata P — R$ 9,00 (o pedido fica R$ 24,00).',
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor, uma vez só: Batata P — R$ 9,00 (o pedido fica R$ 24,00). ' +
+        'Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça a retirada na loja, que não tem mínimo, ou deixar para depois.',
     );
+    const soEntrega = conducaoDoPedido({ ...base, tiposAbertos: ['entrega'], subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta;
+    expect(soEntrega).toContain('não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça deixar para depois.');
+    expect(soEntrega).not.toContain('retirada');
   });
   it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
     const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });

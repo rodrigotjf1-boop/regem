@@ -7,6 +7,7 @@ import {
   antesAgora,
   brl,
   depoisQueSaiu,
+  faixaDaDevolucao,
   horaDaAlteracao,
   linhasDosItens,
   mudouACozinha,
@@ -69,6 +70,13 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
   const saiu = depoisQueSaiu(ultima);
   const a = ultima.antes;
   const d = ultima.depois;
+  // Estorno parcial do Pix (mig 557; protótipo `regem-estorno-parcial-pix.html`, "Painel · o pedido"): o que volta ao
+  // cliente e a situação da devolução. `devolucoes` null = não deu para ler (servidor da loja) → "não li" (V37).
+  const devolucao = m.devolucaoPix && Number(m.devolucaoPix.valor) > 0 ? m.devolucaoPix : null;
+  const lidas = dados.devolucoes !== null;
+  const faixa = devolucao ? faixaDaDevolucao(dados.devolucoes?.[ultima.id], Number(devolucao.valor), lidas) : null;
+  const corDaFaixa = (tom: 'ok' | 'info' | 'crit') =>
+    tom === 'ok' ? 'bg-ok/10 text-ok' : tom === 'crit' ? 'bg-destructive/10 text-destructive' : 'bg-info/10 text-foreground';
 
   return (
     <>
@@ -137,6 +145,17 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
             </dd>
           </>
         )}
+        {devolucao && (
+          <>
+            <dt className="text-muted-foreground">Devolver</dt>
+            <dd data-alteracao-devolucao>
+              <strong className="font-mono">{brl(devolucao.valor)} no Pix</strong>
+              {Number(devolucao.desconto) > 0 ? (
+                <span className="text-muted-foreground"> (o item menos {brl(devolucao.desconto)} do cupom)</span>
+              ) : null}
+            </dd>
+          </>
+        )}
         {(a?.cashback || d?.cashback) ? (
           <>
             <dt className="text-muted-foreground">Cashback do pedido</dt>
@@ -176,6 +195,17 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
           </>
         )}
       </dl>
+
+      {faixa && (
+        <p
+          role="status"
+          className={`mt-2 break-words rounded-lg px-3 py-2 text-xs ${corDaFaixa(faixa.tom)}`}
+          data-devolucao-situacao={lidas ? (dados.devolucoes?.[ultima.id]?.situacao ?? 'na_fila') : 'nao_li'}
+        >
+          <strong className="block">{faixa.titulo}</strong>
+          <span className="text-foreground">{faixa.detalhe}</span>
+        </p>
+      )}
 
       {antes.length > 0 && (
         <details className="mt-2 text-xs">
