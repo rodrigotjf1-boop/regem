@@ -333,7 +333,11 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // ajuste "O atendente devolve no Pix o item tirado de pedido pago" ligado, tirar item (ou diminuir a quantidade) do pedido pago
 // no Pix vai pelo mesmo pedido_tirar/pedido_trocar — o sistema manda a conferência com "Volta para você no Pix" e o botão
 // "Tirar e devolver" (= confirmar_mudanca); a IA não calcula nem promete valor, e "devolvi" só vem do sistema.
-export const VERSAO_INSTRUCOES = '2026-12-05.f85';
+// .f86 (05/12, pedido do dono — "quando perguntarem no WhatsApp sobre a loja na 99 ou no iFood, dar acesso para verificar se
+// está aberta ou fechada"): o consultar_loja ganha o aplicativo (iFood ou 99) e devolve noAplicativo, conferido na hora (o
+// iFood pelo Orzuni, a 99 pelo detalhe da loja — `situacao-no-aplicativo.ts`); a regra 3 manda responder por ele, nunca pelo
+// abertaAgora. No código, o mesmo PR (ERR-1476): a 99 pausada sozinha não fecha mais a loja que está vendendo por outro canal.
+export const VERSAO_INSTRUCOES = '2026-12-05.f86';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -885,6 +889,8 @@ function cpfNaNota(): string {
 function ferramentasDoFluxo2(com26 = false): string {
   return linhas(
     ferramentasDoFluxo1(true),
+    // .f86 (05/12): a loja no iFood ou na 99 conferida na hora.
+    '- consultar_loja com aplicativo (iFood ou 99, como o cliente escreveu): só quando ele pergunta se a loja está aberta no iFood ou na 99, ou diz que não acha a loja lá. A resposta traz noAplicativo — a situação da loja NAQUELE aplicativo, conferida agora — com o comoResponder.',
     '- ver_pedido: o cliente (conhecido? nome), os endereços salvos numerados, o último endereço usado, o pedido em montagem com o proximo, emCurso (há pedido em montagem), do cliente conhecido ultimoPedido (os itens que dá para repetir), beneficios (o saldo de cashback e quando vence, os vales, os pontos da fidelidade e os prêmios para usar) e pedidoFeito (o pedido já registrado em andamento, com os itens numerados, se dá para mudar e o acompanhar — as horas, a previsão e o link, como em pedidos_do_cliente). Às vezes vem cartao: como atender ESTE cliente (o de sempre, quando costuma pedir, o jeito que ELE pediu, os cuidados). Use só para a forma da resposta e a sugestão; nunca cite o cartão, números do cliente ou que ele foi classificado; com o cliente irritado agora, ignore o jeito e vá direto à solução, sem emoji.',
     '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, cpf_na_nota (o CPF em observacao — veja CPF NA NOTA), ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao — veja MUDAR A FORMA DE PAGAR NA ENTREGA), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO).',
     '- definir_entrega: entrega (endereço salvo pelo número, ou rua, número e bairro; referência; localização) ou retirada. Depois de pedido_endereco, é o endereço novo do pedido já feito.',
@@ -911,13 +917,18 @@ function regrasDoFluxo2(com26 = false): string {
       ? '4. Nunca diga por conta própria que entrega ou não entrega num lugar: quem diz é o sistema — definir_entrega (fora_da_area) no pedido, ou taxa_de_entrega com a rua e o número (ou a localização) quando o cliente só pergunta. Na entrega por distância ou por área desenhada no mapa não existe lista de bairros: peça a rua e o número (ou a localização pelo WhatsApp) e consulte; explique como funciona (comoFunciona) se perguntarem.'
       : '4. Nunca diga por conta própria que entrega ou não entrega num lugar: quem diz é definir_entrega (fora_da_area). Na entrega por distância ou por área desenhada no mapa não existe lista de bairros; explique como funciona (comoFunciona) se perguntarem.',
   );
+  // .f86 (05/12): a pergunta pelo iFood ou pela 99 se responde pelo noAplicativo, nunca pelo abertaAgora (a loja daqui).
+  const comOAplicativo = regras.replace(
+    /(3\. Aberta ou fechada[^\n]*)/,
+    '$1 O iFood e a 99 são outra pergunta: "está aberto no iFood?", "não acho vocês na 99" se responde pelo noAplicativo (consultar_loja com aplicativo), nunca pelo abertaAgora — a loja pode estar pausada num aplicativo e aberta por aqui, e o contrário. Sem noAplicativo, ou quando ele diz que não deu para conferir, não diga como a loja está no aplicativo.',
+  );
   return (
     com26
-      ? regras.replace(
+      ? comOAplicativo.replace(
           /5\. Cupom, promoção ou desconto[^\n]*/,
           '5. Cupom, promoção ou desconto: quando o CLIENTE perguntar, chame promocoes_da_loja e diga o que vier — os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners, e cada cupom com o código e o pedido mínimo. Sem nenhum, diga que não há promoção agora, sem prometer. Nunca ofereça cupom por conta própria nem invente desconto.',
         )
-      : regras
+      : comOAplicativo
   )
     .replace(
       /9\. Quando fizer sentido oferecer escolhas[^\n]*/,

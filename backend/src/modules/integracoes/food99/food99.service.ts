@@ -353,6 +353,27 @@ export class Food99Service {
     }
   }
 
+  /**
+   * A situação da loja na 99 lida NA HORA (05/12/2026 — o `consultar_loja` com aplicativo = 99, quando o cliente pergunta se a
+   * loja está aberta na 99): o detalhe da loja, gravado como a releitura (só se for mais novo que o guardado). A integração
+   * vale só se for desta loja ou sem loja (V59: filtra, não só ordena). Nunca lança (V3): sem integração, sem resposta ou sem
+   * campo de situação reconhecível → `null` (quem chama usa o último aviso guardado).
+   */
+  async situacaoAgora(tenantId: string, unidadeId: string | null, agora = new Date()): Promise<SituacaoNoCanal | null> {
+    try {
+      const ig = await this.integracaoDoTenant(tenantId);
+      if (!ig?.appShopId) return null;
+      if (ig.unidadeId && unidadeId && ig.unidadeId !== unidadeId) return null;
+      const s = situacaoDa99(await this.shopDetail(ig.appShopId), agora, 'leitura');
+      if (!s) return null;
+      await this.gravarSituacao(ig, s).catch((e: any) => this.logger.warn(`situação da loja ${ig.appShopId} na 99 não gravou: ${e?.message ?? e}`));
+      return s;
+    } catch (e: any) {
+      this.logger.warn(`situação da loja na 99 (empresa ${tenantId}): ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
   // Gera o link de autorização (getUrl) p/ o lojista conectar a loja 99food dele ao
   // NOSSO app. Só precisa do app_id (global). Marca bindPending no tenant p/ atribuir
   // o shopBindStatus que vier a seguir.

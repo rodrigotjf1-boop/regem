@@ -72,7 +72,7 @@ export function sinalDoServidor(ultimaBatida: Date | string | null | undefined, 
 }
 
 /** A volta em palavras, no fuso da loja ("às 21:40", "amanhã às 00:30"); data inválida = null. */
-function voltaEmPalavras(iso: string | null, agora: Date): string | null {
+export function voltaEmPalavras(iso: string | null, agora: Date): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   return Number.isFinite(d.getTime()) ? voltaDaPausa(d, agora).texto : null;

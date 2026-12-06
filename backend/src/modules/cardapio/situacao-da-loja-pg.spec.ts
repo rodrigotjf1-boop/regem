@@ -5,6 +5,7 @@ import * as schema from '../../db/schema';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { CardapioService } from './cardapio.service';
 import { RoboConsultasController } from './robo-consultas.controller';
+import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -109,6 +110,40 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect(depois.proximaAbertura).toBeNull();
     expect(depois.situacaoConferida).toMatchObject({ veredito: 'fechada', canais: [{ nome: '99', situacao: 'fechada' }] });
     expect(depois.situacaoConferida.comoResponder).toContain('Nunca diga que estamos abertos');
+  });
+
+  // A loja no iFood ou na 99 (05/12/2026, pedido do dono): só com o aplicativo perguntado o consultar_loja traz o noAplicativo.
+  // Aqui a 99 não responde na hora (o detalhe da loja é de fora): vale o último aviso guardado; o iFood sem o Orzuni: a pausa
+  // do Regem. As consultas da 99 guardada e da pausa rodam contra o Postgres (V6).
+  it('pela rota do consultar_loja com o aplicativo: a 99 pelo aviso guardado, o iFood pela pausa do Regem, outro = não conferimos', async () => {
+    const naHora = { situacaoAgora: jest.fn(async () => null) };
+    const rota = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    const sem: any = await rota.loja(undefined, PID, undefined, SENHA);
+    expect(sem).not.toHaveProperty('noAplicativo');
+    expect(naHora.situacaoAgora).not.toHaveBeenCalled();
+
+    await food99.processarWebhook(aviso({ biz_status: 2, sub_biz_status: 2 }, Math.floor(Date.now() / 1000)));
+    const na99: any = await rota.loja(undefined, PID, undefined, SENHA, '', '99 Food');
+    expect(naHora.situacaoAgora).toHaveBeenCalledWith(T, U, expect.any(Date));
+    expect(na99.noAplicativo).toMatchObject({ aplicativo: '99', situacao: 'pausada', conferidoAgora: false });
+    expect(na99.noAplicativo.comoResponder).toContain('A loja está pausada no 99 agora');
+
+    // O iFood: sem pausa e sem o Orzuni, não sei; com a pausa do Regem aplicada, pausada até o fim (a que falhou no canal não).
+    expect(((await rota.loja(undefined, PID, undefined, SENHA, '', 'iFood')) as any).noAplicativo.situacao).toBe('nao_sei');
+    const ate = new Date(Date.now() + 20 * 60_000);
+    await q(`insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao) values (gen_random_uuid(),$1,$2,'ifood',$3,'energia','erro')`, [T, U, ate.toISOString()]);
+    // Outra instância: a leitura de um minuto do iFood ("não sei" não fica guardada, mas a rota nova começa sem nada).
+    const rota2 = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    expect(((await rota2.loja(undefined, PID, undefined, SENHA, '', 'ifood')) as any).noAplicativo.situacao).toBe('nao_sei');
+    await q(`update pausa_canal set externo_situacao = 'aplicada' where tenant_id = $1`, [T]);
+    const rota3 = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+    const noIfood: any = await rota3.loja(undefined, PID, undefined, SENHA, '', 'ifood');
+    expect(noIfood.noAplicativo).toMatchObject({ aplicativo: 'iFood', situacao: 'pausada', conferidoAgora: false });
+    expect(noIfood.noAplicativo.ate).toMatch(/^(amanhã )?às \d\d:\d\d$/);
+
+    expect(((await rota.loja(undefined, PID, undefined, SENHA, '', 'Rappi')) as any).noAplicativo).toMatchObject({ aplicativo: 'Rappi', situacao: 'nao_conferimos' });
+    // Sem o serviço (a rota montada só com o cardápio): "não deu para conferir", nunca derruba o consultar_loja.
+    expect(((await new RoboConsultasController(cardapio).loja(undefined, PID, undefined, SENHA, '', '99')) as any).noAplicativo.situacao).toBe('nao_sei');
   });
 
   // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o que a loja marca em Cadastros › Formas

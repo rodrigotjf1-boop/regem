@@ -1857,6 +1857,15 @@ export class CardapioService {
   }
 
   // ===== Público (por token) =====
+  /** A empresa e a loja do cardápio pelo token, sem montar nada (o `consultar_loja` com aplicativo, 05/12/2026). */
+  async lojaDoCardapio(token: string): Promise<{ tenantId: string; unidadeId: string | null } | null> {
+    const [cfg] = await this.db
+      .select({ tenantId: cardapioConfig.tenantId, unidadeId: cardapioConfig.unidadeId, ativo: cardapioConfig.ativo })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.token, token));
+    return cfg?.ativo ? { tenantId: cfg.tenantId, unidadeId: cfg.unidadeId ?? null } : null;
+  }
+
   // A loja do cardápio pelo token (o pedido pelo WhatsApp — robo-pedido.service.ts — também usa).
   async resolver(token: string) {
     const [cfg] = await this.db
