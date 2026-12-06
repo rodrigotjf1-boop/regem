@@ -64,9 +64,13 @@ import { precoComAtacado } from '../../common/preco-atacado';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
-import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
+import { lerItensDaPerda, type ItemDaPerda, type ParteDaPerda } from './itens-da-perda';
 import { atribuirConsumoRegistrado, consumoGravadoPorLinha, ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
+import { divisaoQueBateComARegistrada, perdaDasPartes, type ParteDoItem, type PerdaDaParte } from './partes-da-perda';
 export type { ItemDaPerda } from './itens-da-perda';
+
+/** Um item da venda escolhido para a perda: a linha, quanto dela (o item inteiro, quando vêm as partes) e as partes escolhidas. */
+type EscolhidoDaPerda = { it: any; qtd: number; partes: ParteDaPerda[] | null };
 import {
   adicionaisDoCanalPorItem,
   agruparEscolhas,
@@ -585,61 +589,8 @@ export class VendasService {
     if (p.controlaEstoque) {
       if (p.tipo === 'combo') {
         const abertos = new Set(combosEmCurso).add(p.id);
-        const comps = await tx
-          .select({
-            id: produto.id,
-            tipo: produto.tipo,
-            fichaId: produto.fichaId,
-            itemId: produto.itemId,
-            itemFator: produto.itemFator,
-            controla: produto.controlaEstoque,
-            q: produtoComboItem.quantidade,
-          })
-          .from(produtoComboItem)
-          .innerJoin(produto, eq(produto.id, produtoComboItem.componenteProdutoId))
-          .where(
-            and(
-              eq(produtoComboItem.tenantId, tenantId),
-              eq(produtoComboItem.comboProdutoId, p.id),
-              isNull(produtoComboItem.deletedAt), // componente retirado do combo (mig 242)
-            ),
-          );
-        for (const c of comps) {
-          // Combo DENTRO de combo (EST-R1-01, 28/11/2026): o de dentro não tem ficha nem item — baixa os produtos DELE, pela
-          // mesma regra (o custo já resolvia assim, `custo-do-combo.ts`). Antes, as latas do combo de dentro não saíam do
-          // estoque. Ciclo (A dentro de B dentro de A) para no combo já aberto.
-          if (c.tipo === 'combo') {
-            if (!abertos.has(c.id))
-              await this.acumularProduto(
-                tx,
-                tenantId,
-                { id: c.id, tipo: 'combo', controlaEstoque: c.controla },
-                1,
-                quantidade * fatorFicha * (Number(c.q) || 1),
-                [],
-                consumo,
-                venda,
-                abertos,
-              );
-            continue;
-          }
-          if (c.fichaId && c.controla)
-            await this.acumularFicha(
-              tx,
-              tenantId,
-              c.fichaId,
-              quantidade * fatorFicha * (Number(c.q) || 1),
-              consumo,
-              new Set(), // remoção não se aplica a itens de combo
-              venda,
-            );
-          // Componente de REVENDA (a lata do combo): baixa direta do item, como quando é vendido
-          // sozinho. Antes só o componente com ficha baixava — a lata do combo não saía do estoque.
-          else if (c.itemId && c.controla) {
-            const q = quantidade * fatorFicha * (Number(c.q) || 1) * (Number(c.itemFator) || 1);
-            if (q > 0) consumo.set(c.itemId, (consumo.get(c.itemId) ?? 0) + q);
-          }
-        }
+        for (const c of await this.componentesDoCombo(tx, tenantId, p.id))
+          await this.acumularComponenteDoCombo(tx, tenantId, c, quantidade, fatorFicha, consumo, venda, abertos);
       } else if (p.fichaId) {
         await this.acumularFicha(
           tx,
@@ -691,6 +642,82 @@ export class VendasService {
       if (!ref) continue;
       const q = (Number(c.quantidade) || 1) * quantidade;
       await this.acumularProduto(tx, tenantId, ref, 1, q, [], consumo, venda);
+    }
+  }
+
+  /** Os componentes vivos de um combo (`linhaId` = a linha de `produto_combo_item`, a chave da parte na perda). */
+  private async componentesDoCombo(tx: any, tenantId: string, comboId: string): Promise<any[]> {
+    return tx
+      .select({
+        linhaId: produtoComboItem.id,
+        id: produto.id,
+        nome: produto.nome,
+        tipo: produto.tipo,
+        fichaId: produto.fichaId,
+        itemId: produto.itemId,
+        itemFator: produto.itemFator,
+        controla: produto.controlaEstoque,
+        q: produtoComboItem.quantidade,
+      })
+      .from(produtoComboItem)
+      .innerJoin(produto, eq(produto.id, produtoComboItem.componenteProdutoId))
+      .where(
+        and(
+          eq(produtoComboItem.tenantId, tenantId),
+          eq(produtoComboItem.comboProdutoId, comboId),
+          isNull(produtoComboItem.deletedAt), // componente retirado do combo (mig 242)
+        ),
+      )
+      .orderBy(produtoComboItem.createdAt, produtoComboItem.id);
+  }
+
+  /**
+   * O consumo de UM componente do combo, para `quantidade` combos — a conta da baixa (`acumularProduto`) e a da parte do combo na
+   * perda do cancelamento (`partesDoItem`) passam por aqui, então as partes somam o que a venda baixou.
+   */
+  private async acumularComponenteDoCombo(
+    tx: any,
+    tenantId: string,
+    c: any,
+    quantidade: number,
+    fatorFicha: number,
+    consumo: Map<string, number>,
+    venda: VendaDaFicha,
+    abertos: ReadonlySet<string>,
+  ) {
+    // Combo DENTRO de combo (EST-R1-01, 28/11/2026): o de dentro não tem ficha nem item — baixa os produtos DELE, pela
+    // mesma regra (o custo já resolvia assim, `custo-do-combo.ts`). Antes, as latas do combo de dentro não saíam do
+    // estoque. Ciclo (A dentro de B dentro de A) para no combo já aberto.
+    if (c.tipo === 'combo') {
+      if (!abertos.has(c.id))
+        await this.acumularProduto(
+          tx,
+          tenantId,
+          { id: c.id, tipo: 'combo', controlaEstoque: c.controla },
+          1,
+          quantidade * fatorFicha * (Number(c.q) || 1),
+          [],
+          consumo,
+          venda,
+          abertos,
+        );
+      return;
+    }
+    if (c.fichaId && c.controla)
+      await this.acumularFicha(
+        tx,
+        tenantId,
+        c.fichaId,
+        quantidade * fatorFicha * (Number(c.q) || 1),
+        consumo,
+        new Set(), // remoção não se aplica a itens de combo
+        venda,
+      );
+    // Componente de REVENDA (a lata do combo): baixa direta do item, como quando é vendido
+    // sozinho. Antes só o componente com ficha baixava — a lata do combo não saía do estoque.
+    else if (c.itemId && c.controla) {
+      const q = quantidade * fatorFicha * (Number(c.q) || 1) * (Number(c.itemFator) || 1);
+      if (q > 0) consumo.set(c.itemId, (consumo.get(c.itemId) ?? 0) + q);
     }
   }
 
@@ -2874,30 +2901,86 @@ export class VendasService {
     // ANTES: passava `1` de fator e `[]` de complementos — literalmente descartando
     // a variação e TODOS os adicionais. Resultado: adicional vendido no canal saía
     // do estoque sem registro, e a variação de 1L baixava a mesma ficha da de 500ml.
-    let fatorFicha = 1;
-    if (it.variacaoId) {
-      const [v] = await tx
-        .select({ fatorFicha: produtoVariacao.fatorFicha })
-        .from(produtoVariacao)
-        .where(
-          and(
-            eq(produtoVariacao.id, it.variacaoId),
-            eq(produtoVariacao.tenantId, tenantId),
-          ),
-        );
-      if (v) fatorFicha = Number(v.fatorFicha) || 1;
-    }
-    const comps = await tx
-      .select()
-      .from(comandaItemComplemento)
-      .where(
-        and(
-          eq(comandaItemComplemento.comandaItemId, it.id),
-          eq(comandaItemComplemento.tenantId, tenantId),
-        ),
-      );
+    const fatorFicha = await this.fatorDaVariacao(tx, tenantId, it.variacaoId);
+    const comps = await this.escolhasDaLinha(tx, tenantId, it.id);
     await this.acumularProduto(tx, tenantId, p, fatorFicha, Number(it.quantidade) || 1, comps, consumo, venda);
     return consumo;
+  }
+
+  /** O fator da ficha da variação vendida (a de 1 L baixa o dobro da de 500 ml); sem variação, 1. */
+  private async fatorDaVariacao(tx: any, tenantId: string, variacaoId: string | null | undefined): Promise<number> {
+    if (!variacaoId) return 1;
+    const [v] = await tx
+      .select({ fatorFicha: produtoVariacao.fatorFicha })
+      .from(produtoVariacao)
+      .where(and(eq(produtoVariacao.id, variacaoId), eq(produtoVariacao.tenantId, tenantId)));
+    return v ? Number(v.fatorFicha) || 1 : 1;
+  }
+
+  /**
+   * As escolhas gravadas numa linha da venda (`comanda_item_complemento`). A ordem é a da lista na tela: a venda grava todas na
+   * mesma transação (o `created_at` empata, ERR-379), então o nome desempata — a lista sai sempre igual.
+   */
+  private async escolhasDaLinha(tx: any, tenantId: string, comandaItemId: string): Promise<any[]> {
+    return tx
+      .select()
+      .from(comandaItemComplemento)
+      .where(and(eq(comandaItemComplemento.comandaItemId, comandaItemId), eq(comandaItemComplemento.tenantId, tenantId)))
+      .orderBy(comandaItemComplemento.createdAt, comandaItemComplemento.nome, comandaItemComplemento.id);
+  }
+
+  /**
+   * As PARTES de uma linha da venda, para a perda do cancelamento (pedido do dono, 06/12/2026 — "a perda é somente a batata"): o
+   * próprio produto (`base`: a ficha, com o que foi tirado, ou o item de revenda; no combo, um `combo:` por componente) e cada
+   * escolha que não é "tirar" (`comp:`). O consumo de cada uma é o pedaço da MESMA conta da baixa (`acumularProduto`) — a soma
+   * das partes é o consumo da linha (`partes-da-perda.ts`). Parte que não baixa nada (sem ficha ligada, "Controlar estoque"
+   * desligado) também aparece: a linha de Desperdício é o registro do que se perdeu. Só lê.
+   */
+  private async partesDoItem(tx: any, tenantId: string, it: any, venda: VendaDaFicha): Promise<ParteDoItem[]> {
+    const partes: ParteDoItem[] = [];
+    if (!it.produtoId) return partes;
+    const [p] = await tx
+      .select()
+      .from(produto)
+      .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
+    if (!p) return partes;
+    const fatorFicha = await this.fatorDaVariacao(tx, tenantId, it.variacaoId);
+    const comps = await this.escolhasDaLinha(tx, tenantId, it.id);
+    const qtd = Number(it.quantidade) || 1;
+    const tirar = comps.filter((c: any) => c.tipo === 'remover');
+    if (p.tipo === 'combo') {
+      const abertos = new Set<string>([p.id]);
+      for (const c of await this.componentesDoCombo(tx, tenantId, p.id)) {
+        const consumo = new Map<string, number>();
+        if (p.controlaEstoque)
+          await this.acumularComponenteDoCombo(tx, tenantId, c, qtd, fatorFicha, consumo, venda, abertos);
+        partes.push({ chave: `combo:${c.linhaId}`, descricao: String(c.nome ?? 'Componente'), porUnidade: Number(c.q) || 1, consumo });
+      }
+      // O "tirar" não mexe no combo; o que ele leva por conta própria (nada, no cadastro de hoje) fica numa parte do combo.
+      const resto = new Map<string, number>();
+      await this.acumularProduto(tx, tenantId, { controlaEstoque: false }, 1, qtd, tirar, resto, venda);
+      if (resto.size) partes.push({ chave: 'base', descricao: String(p.nome), porUnidade: 1, consumo: resto });
+    } else {
+      // O produto com o que foi TIRADO dele ("sem cebola" não sai do estoque). No trio, é o lanche: o nome da ficha.
+      const consumo = new Map<string, number>();
+      await this.acumularProduto(tx, tenantId, p, fatorFicha, qtd, tirar, consumo, venda);
+      let descricao = String(p.nome);
+      if (p.fichaId) {
+        const [f] = await tx
+          .select({ nome: fichaTecnica.nome })
+          .from(fichaTecnica)
+          .where(and(eq(fichaTecnica.id, p.fichaId), eq(fichaTecnica.tenantId, tenantId)));
+        if (f?.nome) descricao = String(f.nome);
+      }
+      partes.push({ chave: 'base', descricao, porUnidade: 1, consumo });
+    }
+    for (const c of comps) {
+      if (c.tipo === 'remover') continue;
+      const consumo = new Map<string, number>();
+      await this.acumularProduto(tx, tenantId, { controlaEstoque: false }, 1, qtd, [c], consumo, venda);
+      partes.push({ chave: `comp:${c.id}`, descricao: String(c.nome ?? 'Escolha'), porUnidade: Number(c.quantidade) || 1, consumo });
+    }
+    return partes;
   }
 
   /**
@@ -2908,8 +2991,11 @@ export class VendasService {
    *  • a saída dos insumos dele como DESPERDÍCIO (`motivo`/`ref_tipo` 'desperdicio', ref = a linha acima): o CMV conta
    *    como perda, não como venda — antes a perda saía como "venda" e nunca aparecia em Desperdício.
    * `selecao`: os itens (e quanto de cada um; sem quantidade, o item inteiro) ou 'todos'. Item de outra venda = 400.
-   * Ids tirados do item (V42): registrar de novo — ou a outra ponta do sincronismo — não registra duas vezes.
-   * Roda na transação de quem chama. Devolve quantos itens entraram e o custo total.
+   * PARTES (pedido do dono, 06/12/2026 — "o trio: tem momentos que a perda é somente a batata"): o item com `partes` lança uma linha
+   * em Desperdício por parte marcada ("1× Batata Frita - Media (TRIO 07)"), com a saída só dos insumos dela; o resto do item volta
+   * ao estoque com o estorno da venda, como o item desmarcado. A parte sai do registrado da linha (`partes-da-perda.ts`).
+   * Ids tirados do item e da parte (V42): registrar de novo — ou a outra ponta do sincronismo — não registra duas vezes.
+   * Roda na transação de quem chama. Devolve quantos itens entraram (o item com partes conta uma vez) e o custo total.
    */
   async registrarPerdaDosItens(
     tx: any,
@@ -2929,76 +3015,121 @@ export class VendasService {
     // cancelado com 1 de 2 perdido, lançava 4 sucos como desperdício; agora, 3 latas. Sem saída registrada, a composição de agora.
     // A atribuição que não é certa (rodada 4) recusa com 409 — nada muda na transação de quem chama.
     const doRegistrado = await this.consumoRegistradoDaPerda(tx, tenantId, comandaId, escolhidos);
+    // As partes escolhidas, conferidas contra o registrado da linha (a composição que mudou depois da venda recusa com 409).
+    const dasPartes = await this.perdaDasPartesEscolhidas(tx, tenantId, comandaId, escolhidos, doRegistrado, opts.venda);
+    const unidadeId = c.unidadeId ?? null;
     let n = 0;
     let custoTotal = 0;
-    for (const { it, qtd } of escolhidos) {
+    for (const { it, qtd, partes } of escolhidos) {
+      if (partes) {
+        let entrou = false;
+        for (const pp of dasPartes.get(it.id) ?? []) {
+          const qtdDaParte = Number((pp.qtd * pp.parte.porUnidade).toFixed(4));
+          const custo = await this.lancarPerda(tx, tenantId, unidadeId, opts.atorId, {
+            id: uuidDeChave('perda-cancelamento', tenantId, it.id, pp.parte.chave),
+            descricao: `Cancelamento · ${opts.rotulo} · ${qtdDaParte}× ${pp.parte.descricao} (${it.descricao})`,
+            quantidade: qtdDaParte,
+            consumo: pp.consumo,
+          });
+          if (custo == null) continue; // já registrada (aqui ou do outro lado do sync)
+          entrou = true;
+          custoTotal += custo;
+        }
+        if (entrou) n++;
+        continue;
+      }
       const inteiro = doRegistrado ? (doRegistrado.get(it.id) ?? new Map<string, number>()) : await this.consumoDoItem(tx, tenantId, it, opts.venda);
       const fracao = qtd / (Number(it.quantidade) || 1);
-      const consumo: { insumo: string; q: number; custo: number | null }[] = [];
-      let custoDoItem = 0;
-      for (const [insumo, q] of inteiro) {
-        const qPerda = q * fracao;
-        if (qPerda <= 0) continue;
-        const custo = await custoMedioDaSaida(tx, tenantId, insumo, c.unidadeId ?? null);
-        if (custo != null) custoDoItem += Number(custo) * qPerda;
-        consumo.push({ insumo, q: qPerda, custo: custo != null ? Number(custo) : null });
-      }
-      const desperdicioId = uuidDeChave('perda-cancelamento', tenantId, it.id);
-      const [d] = await tx
-        .insert(desperdicio)
-        .values({
-          id: desperdicioId,
-          tenantId,
-          unidadeId: c.unidadeId ?? null,
-          descricao: `Cancelamento · ${opts.rotulo} · ${qtd}× ${it.descricao}`.slice(0, 300),
-          quantidade: String(qtd),
-          unidadeMedida: 'un',
-          custoUnitario: consumo.length ? String(Number((custoDoItem / qtd).toFixed(4))) : null,
-          motivo: MOTIVO_PERDA_CANCELAMENTO,
-          registradoPorId: opts.atorId ?? null,
-          data: hojeISO(),
-        })
-        .onConflictDoNothing()
-        .returning({ id: desperdicio.id });
-      if (!d) continue; // já registrado (aqui ou do outro lado do sync)
+      const consumo = new Map<string, number>();
+      for (const [insumo, q] of inteiro) if (q * fracao > 0) consumo.set(insumo, q * fracao);
+      const custo = await this.lancarPerda(tx, tenantId, unidadeId, opts.atorId, {
+        id: uuidDeChave('perda-cancelamento', tenantId, it.id),
+        descricao: `Cancelamento · ${opts.rotulo} · ${qtd}× ${it.descricao}`,
+        quantidade: qtd,
+        consumo,
+      });
+      if (custo == null) continue; // já registrado (aqui ou do outro lado do sync)
       n++;
-      custoTotal += custoDoItem;
-      for (const m of consumo) {
-        const [mov] = await tx
-          .insert(movimentoEstoque)
-          .values({
-            id: uuidDeChave('perda-cancelamento-mov', desperdicioId, m.insumo),
-            tenantId,
-            itemId: m.insumo,
-            tipo: 'saida',
-            quantidade: String(m.q),
-            custoUnitario: m.custo != null ? String(m.custo) : undefined,
-            motivo: 'desperdicio',
-            refTipo: 'desperdicio',
-            refId: desperdicioId,
-            data: hojeISO(),
-          })
-          .onConflictDoNothing()
-          .returning({ id: movimentoEstoque.id });
-        if (mov) await consumirLotes(tx, tenantId, m.insumo, m.q, mov.id);
-      }
+      custoTotal += custo;
     }
     if (n) this.events.emit('estoque.baixado', { tenantId });
     return { itens: n, custo: Number(custoTotal.toFixed(2)) };
   }
 
-  /** Os itens da perda, conferidos contra a venda: item de outra venda ou quantidade fora do item = 400. */
+  /**
+   * UMA linha da perda: a linha em `desperdicio` (o que aparece em Estoque › Desperdício, com o custo médio dos insumos na loja da
+   * venda) e a saída de cada insumo como DESPERDÍCIO (ref = a linha), com os lotes. Devolve o custo, ou `null` se a linha já
+   * existia (o id é da chave: nada se repete).
+   */
+  private async lancarPerda(
+    tx: any,
+    tenantId: string,
+    unidadeId: string | null,
+    atorId: string | null,
+    l: { id: string; descricao: string; quantidade: number; consumo: Map<string, number> },
+  ): Promise<number | null> {
+    const consumo: { insumo: string; q: number; custo: number | null }[] = [];
+    let custoTotal = 0;
+    for (const [insumo, q] of l.consumo) {
+      if (q <= 0) continue;
+      const custo = await custoMedioDaSaida(tx, tenantId, insumo, unidadeId);
+      if (custo != null) custoTotal += Number(custo) * q;
+      consumo.push({ insumo, q, custo: custo != null ? Number(custo) : null });
+    }
+    const [d] = await tx
+      .insert(desperdicio)
+      .values({
+        id: l.id,
+        tenantId,
+        unidadeId,
+        descricao: l.descricao.slice(0, 300),
+        quantidade: String(l.quantidade),
+        unidadeMedida: 'un',
+        custoUnitario: consumo.length ? String(Number((custoTotal / l.quantidade).toFixed(4))) : null,
+        motivo: MOTIVO_PERDA_CANCELAMENTO,
+        registradoPorId: atorId ?? null,
+        data: hojeISO(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: desperdicio.id });
+    if (!d) return null;
+    for (const m of consumo) {
+      const [mov] = await tx
+        .insert(movimentoEstoque)
+        .values({
+          id: uuidDeChave('perda-cancelamento-mov', l.id, m.insumo),
+          tenantId,
+          itemId: m.insumo,
+          tipo: 'saida',
+          quantidade: String(m.q),
+          custoUnitario: m.custo != null ? String(m.custo) : undefined,
+          motivo: 'desperdicio',
+          refTipo: 'desperdicio',
+          refId: l.id,
+          data: hojeISO(),
+        })
+        .onConflictDoNothing()
+        .returning({ id: movimentoEstoque.id });
+      if (mov) await consumirLotes(tx, tenantId, m.insumo, m.q, mov.id);
+    }
+    return custoTotal;
+  }
+
+  /**
+   * Os itens da perda, conferidos contra a venda: item de outra venda ou quantidade fora do item = 400. O item com `partes` segue
+   * com elas (`qtd` = o item inteiro; quem confere cada parte é `perdaDasPartesEscolhidas`).
+   */
   private async itensDaPerda(
     db: any,
     tenantId: string,
     comandaId: string,
     selecao: ItemDaPerda[] | 'todos',
-  ): Promise<{ it: any; qtd: number }[]> {
+  ): Promise<EscolhidoDaPerda[]> {
     const itens = await db
       .select()
       .from(comandaItem)
       .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)));
-    if (selecao === 'todos') return itens.map((it: any) => ({ it, qtd: Number(it.quantidade) || 1 }));
+    if (selecao === 'todos') return itens.map((it: any) => ({ it, qtd: Number(it.quantidade) || 1, partes: null }));
     if (!Array.isArray(selecao)) throw new BadRequestException('Mande a lista dos itens que se perderam.');
     const porId = new Map<string, any>(itens.map((it: any) => [it.id, it]));
     const vistos = new Set<string>();
@@ -3008,11 +3139,148 @@ export class VendasService {
       if (vistos.has(it.id)) throw new BadRequestException(`"${it.descricao}" veio duas vezes na lista da perda.`);
       vistos.add(it.id);
       const total = Number(it.quantidade) || 1;
+      if (s.partes != null) {
+        if (s.quantidade != null)
+          throw new BadRequestException(`"${it.descricao}" veio com a quantidade e as partes: mande só as partes que se perderam.`);
+        if (!Array.isArray(s.partes) || !s.partes.length)
+          throw new BadRequestException(`Marque ao menos uma parte de "${it.descricao}".`);
+        return { it, qtd: total, partes: s.partes };
+      }
       const qtd = s.quantidade == null ? total : Number(s.quantidade);
       if (!Number.isFinite(qtd) || qtd <= 0 || qtd > total)
         throw new BadRequestException(`A quantidade perdida de "${it.descricao}" vai de 1 a ${total}.`);
-      return { it, qtd };
+      return { it, qtd, partes: null };
     });
+  }
+
+  /**
+   * A perda das PARTES escolhidas (pedido do dono, 06/12/2026): cada item com `partes` é dividido nas partes da baixa
+   * (`partesDoItem`) e cada escolha conferida (400: a parte não é do item, quantidade fora). Com a venda tendo baixado, a divisão
+   * só vale se reproduzir o que a LINHA baixou (V143) — conferida em cada forma possível da baixa; nenhuma bate (a composição
+   * mudou depois da venda) = 409, e nada muda. Sem baixa nenhuma, a composição de agora pela forma de quem chama.
+   */
+  private async perdaDasPartesEscolhidas(
+    db: any,
+    tenantId: string,
+    comandaId: string,
+    escolhidos: EscolhidoDaPerda[],
+    doRegistrado: Map<string, Map<string, number>> | null,
+    venda: VendaDaFicha,
+  ): Promise<Map<string, PerdaDaParte[]>> {
+    const fora = new Map<string, PerdaDaParte[]>();
+    const comPartes = escolhidos.filter((e) => e.partes);
+    if (!comPartes.length) return fora;
+    const formas = doRegistrado ? await this.formasDaBaixa(db, tenantId, comandaId) : [venda];
+    for (const e of comPartes) {
+      const registradoDaLinha = doRegistrado ? (doRegistrado.get(e.it.id) ?? new Map<string, number>()) : null;
+      const { primeira, valida } = await this.divisaoDoItem(db, tenantId, e.it, formas, registradoDaLinha);
+      const args = { descricaoDoItem: String(e.it.descricao), quantidadeDoItem: Number(e.it.quantidade) || 1, escolhidas: e.partes! };
+      perdaDasPartes({ ...args, partes: primeira }); // a escolha errada é 400 antes do 409: as chaves são as mesmas em toda forma
+      if (!valida)
+        throw new ConflictException({
+          code: 'PERDA_AMBIGUA',
+          message:
+            `A composição de "${e.it.descricao}" mudou depois da venda, e não dá para saber quanto de cada parte saiu do estoque. ` +
+            'Marque o item inteiro, ou cancele com os insumos reaproveitados e lance a perda em Estoque › Desperdício.',
+        });
+      fora.set(e.it.id, perdaDasPartes({ ...args, partes: valida }));
+    }
+    return fora;
+  }
+
+  /**
+   * As partes de um item calculadas pela forma mais provável da baixa (`primeira`) e a divisão que VALE para a perda (`valida`):
+   * a primeira forma cuja soma reproduz o que a linha baixou (`null` = nenhuma; sem registro, a primeira). Calcula as outras
+   * formas só quando a primeira não bate.
+   */
+  private async divisaoDoItem(
+    db: any,
+    tenantId: string,
+    it: any,
+    formas: VendaDaFicha[],
+    registradoDaLinha: Map<string, number> | null,
+  ): Promise<{ primeira: ParteDoItem[]; valida: ParteDoItem[] | null }> {
+    const primeira = await this.partesDoItem(db, tenantId, it, formas[0]);
+    if (divisaoQueBateComARegistrada(registradoDaLinha, [primeira])) return { primeira, valida: primeira };
+    for (const v of formas.slice(1)) {
+      const outra = await this.partesDoItem(db, tenantId, it, v);
+      if (divisaoQueBateComARegistrada(registradoDaLinha, [outra])) return { primeira, valida: outra };
+    }
+    return { primeira, valida: null };
+  }
+
+  /** A forma da baixa que gerou as saídas desta venda: o pedido de canal baixa como pedido externo (com a embalagem do delivery). */
+  private async vendaDaBaixaDe(db: any, tenantId: string, comandaId: string): Promise<VendaDaFicha> {
+    const externo: any = await db.execute(sql`
+      select 1 from pedido_externo where tenant_id = ${tenantId} and comanda_id = ${comandaId} limit 1`);
+    return (externo.rows ?? externo).length ? PEDIDO_EXTERNO : await this.vendaDeBalcao(db, tenantId);
+  }
+
+  /**
+   * Todas as formas com que a baixa desta venda pode ter saído, a mais provável primeiro: o pedido de canal cancelado como perda
+   * ainda na cozinha baixou só os ingredientes (`baixarEstoqueExterno(…, false)`), e a comanda do salão, como balcão (V133: conferir
+   * pelos possíveis, nunca pelo padrão calado).
+   */
+  private async formasDaBaixa(db: any, tenantId: string, comandaId: string): Promise<VendaDaFicha[]> {
+    const todas = [await this.vendaDaBaixaDe(db, tenantId, comandaId), SO_INGREDIENTES, PEDIDO_EXTERNO, await this.vendaDeBalcao(db, tenantId)];
+    const vistas = new Set<string>();
+    return todas.filter((v) => {
+      const k = `${v.canal}|${v.mesmaEmbalagem}`;
+      if (vistas.has(k)) return false;
+      vistas.add(k);
+      return true;
+    });
+  }
+
+  /**
+   * Os itens de uma venda com as PARTES de cada um, para a lista "O que se perdeu?" do cancelamento (pedido do dono, 06/12/2026:
+   * marcar o trio inteiro, como sempre, ou abrir e marcar só a batata). Cada parte com a quantidade por unidade do item e se ela
+   * sai do estoque (`baixa`). `soInteiro`: o motivo quando as partes deste item não podem ser marcadas (a composição mudou depois
+   * da venda) — a tela mostra o item sem "Escolher as partes". Só lê.
+   */
+  async partesDaPerda(tenantId: string, comandaId: string) {
+    const db = this.db;
+    const [c] = await db
+      .select({ id: comanda.id })
+      .from(comanda)
+      .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
+    if (!c) throw new NotFoundException('Venda não encontrada.');
+    const itens = await db
+      .select()
+      .from(comandaItem)
+      .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)))
+      .orderBy(comandaItem.createdAt, comandaItem.descricao, comandaItem.id); // a mesma transação empata o horário (ERR-379)
+    const a = await this.atribuicaoDoRegistrado(db, tenantId, comandaId);
+    const formas = a ? await this.formasDaBaixa(db, tenantId, comandaId) : [await this.vendaDaBaixaDe(db, tenantId, comandaId)];
+    const fora: {
+      id: string;
+      descricao: string;
+      quantidade: number;
+      partes: { chave: string; descricao: string; quantidade: number; baixa: boolean }[];
+      soInteiro: string | null;
+    }[] = [];
+    for (const it of itens) {
+      const registradoDaLinha = a ? (a.porItem.get(it.id) ?? new Map<string, number>()) : null;
+      const { primeira, valida } = await this.divisaoDoItem(db, tenantId, it, formas, registradoDaLinha);
+      const partes = valida ?? primeira;
+      const dividir = !a || (a.certo && !!valida);
+      fora.push({
+        id: it.id,
+        descricao: it.descricao,
+        quantidade: Number(it.quantidade) || 1,
+        partes: partes.map((p) => ({
+          chave: p.chave,
+          descricao: p.descricao,
+          quantidade: p.porUnidade,
+          baixa: [...p.consumo.values()].some((q) => q > 0),
+        })),
+        soInteiro:
+          dividir || partes.length < 2
+            ? null
+            : 'A composição deste item mudou depois da venda: só dá para marcar o item inteiro.',
+      });
+    }
+    return fora;
   }
 
   /**
@@ -3029,8 +3297,43 @@ export class VendasService {
     db: any,
     tenantId: string,
     comandaId: string,
-    escolhidos: { it: any; qtd: number }[],
+    escolhidos: EscolhidoDaPerda[],
   ): Promise<Map<string, Map<string, number>> | null> {
+    const a = await this.atribuicaoDoRegistrado(db, tenantId, comandaId);
+    if (!a) return null;
+    if (!a.comTeorico) return a.porItem; // o gravado por linha (mig 536)
+    const teoricoDe = new Map(a.comTeorico.map((i) => [i.id, i.teorico]));
+    const zerado = escolhidos.some(({ it }) => !(a.porItem.get(it.id)?.size) && [...(teoricoDe.get(it.id) ?? new Map()).values()].some((q) => q > 0));
+    if (a.certo && !zerado) return a.porItem;
+    // A venda inteira perdida: a soma é o que ela baixou — a divisão entre os itens só muda a descrição de cada linha. O item com
+    // PARTES nunca é "inteiro" aqui: a parte precisa do que a linha dela baixou.
+    const inteira =
+      escolhidos.length === a.comTeorico.length &&
+      escolhidos.every(({ it, qtd, partes }) => !partes && qtd >= (Number(it.quantidade) || 1));
+    if (inteira) return ratearConsumoRegistrado(a.registrado, a.comTeorico);
+    throw new ConflictException({
+      code: 'PERDA_AMBIGUA',
+      message:
+        'A composição de um produto desta venda mudou depois dela, e não dá para saber quanto deste item saiu do estoque. ' +
+        'Marque a venda inteira como perdida, ou cancele com os insumos reaproveitados e lance a perda em Estoque › Desperdício.',
+    });
+  }
+
+  /**
+   * O que a venda baixou (as saídas `ref_tipo = 'venda'`), atribuído a cada linha: pelo gravado por linha (mig 536 — `comTeorico`
+   * nulo, `certo`) ou, na venda antiga, pela composição de agora (`atribuirConsumoRegistrado`, com a certeza). `null` = a venda
+   * não baixou nada.
+   */
+  private async atribuicaoDoRegistrado(
+    db: any,
+    tenantId: string,
+    comandaId: string,
+  ): Promise<{
+    registrado: Map<string, number>;
+    porItem: Map<string, Map<string, number>>;
+    certo: boolean;
+    comTeorico: ItemDaVenda[] | null;
+  } | null> {
     const saidas: any = await db.execute(sql`
       select item_id as "itemId", coalesce(sum(quantidade), 0)::float8 as q
         from movimento_estoque
@@ -3050,38 +3353,28 @@ export class VendasService {
       registrado,
       (gravado.rows ?? gravado).map((x: any) => ({ id: String(x.id), gravado: x.gravado })),
     );
-    if (porLinha) return porLinha;
+    if (porLinha) return { registrado, porItem: porLinha, certo: true, comTeorico: null };
     const todos = await db
       .select()
       .from(comandaItem)
       .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)));
-    const externo: any = await db.execute(sql`
-      select 1 from pedido_externo where tenant_id = ${tenantId} and comanda_id = ${comandaId} limit 1`);
-    const vendaDaBaixa = (externo.rows ?? externo).length ? PEDIDO_EXTERNO : await this.vendaDeBalcao(db, tenantId);
+    const vendaDaBaixa = await this.vendaDaBaixaDe(db, tenantId, comandaId);
     const comTeorico: ItemDaVenda[] = [];
     for (const x of todos)
       comTeorico.push({ id: x.id, quantidade: Number(x.quantidade) || 1, teorico: await this.consumoDoItem(db, tenantId, x, vendaDaBaixa) });
     const { porItem, certo } = atribuirConsumoRegistrado(registrado, comTeorico);
-    const teoricoDe = new Map(comTeorico.map((i) => [i.id, i.teorico]));
-    const zerado = escolhidos.some(({ it }) => !(porItem.get(it.id)?.size) && [...(teoricoDe.get(it.id) ?? new Map()).values()].some((q) => q > 0));
-    if (certo && !zerado) return porItem;
-    // A venda inteira perdida: a soma é o que ela baixou — a divisão entre os itens só muda a descrição de cada linha.
-    const inteira =
-      escolhidos.length === todos.length &&
-      escolhidos.every(({ it, qtd }) => qtd >= (Number(it.quantidade) || 1));
-    if (inteira) return ratearConsumoRegistrado(registrado, comTeorico);
-    throw new ConflictException({
-      code: 'PERDA_AMBIGUA',
-      message:
-        'A composição de um produto desta venda mudou depois dela, e não dá para saber quanto deste item saiu do estoque. ' +
-        'Marque a venda inteira como perdida, ou cancele com os insumos reaproveitados e lance a perda em Estoque › Desperdício.',
-    });
+    return { registrado, porItem, certo, comTeorico };
   }
 
-  /** Confere a lista da perda ANTES de desfazer a venda (o cancelamento não pode parar no meio) — a composição ambígua também. */
-  async conferirItensDaPerda(tenantId: string, comandaId: string, selecao: ItemDaPerda[]): Promise<void> {
+  /**
+   * Confere a lista da perda ANTES de desfazer a venda (o cancelamento não pode parar no meio) — a composição ambígua e as partes
+   * (a parte que não é do item, a composição que mudou depois da venda) também. `venda`: a forma de quem vai registrar (vale só
+   * quando a venda não baixou nada).
+   */
+  async conferirItensDaPerda(tenantId: string, comandaId: string, selecao: ItemDaPerda[], venda: VendaDaFicha = SO_INGREDIENTES): Promise<void> {
     const escolhidos = await this.itensDaPerda(this.db, tenantId, comandaId, selecao);
-    await this.consumoRegistradoDaPerda(this.db, tenantId, comandaId, escolhidos);
+    const doRegistrado = await this.consumoRegistradoDaPerda(this.db, tenantId, comandaId, escolhidos);
+    await this.perdaDasPartesEscolhidas(this.db, tenantId, comandaId, escolhidos, doRegistrado, venda);
   }
 
   /** `registrarPerdaDosItens` na sua própria transação. */

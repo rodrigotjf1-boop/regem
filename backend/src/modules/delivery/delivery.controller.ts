@@ -409,6 +409,14 @@ export class DeliveryController {
     return this.service.itensComanda(user.tenantId, id);
   }
 
+  // As partes de cada item (o lanche, a batata, a bebida do trio) para a perda do cancelamento — pedido do dono, 06/12/2026.
+  @Get('pedidos/:id/perda/partes')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('delivery')
+  partesDaPerda(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.partesDaPerda(user.tenantId, id);
+  }
+
   @Get('entregadores')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
