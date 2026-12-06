@@ -10,8 +10,88 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.18)
+## Acumulado (NÃO empacotado) — próxima release (1.30.19)
 
+> O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
+> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o #1666 e a frente das
+> Movimentações (as duas primeiras entradas) não estão nele.
+
+- **Estação de impressão — "Marcar todos" na fila antiga (06/12; sem migration; pedido do dono).** No painel do ícone "Regem
+  neste PC", a faixa "Cupons que esperam há mais de 10 minutos" ganha **"Marcar todos"** (com tudo marcado vira "Desmarcar
+  todos"; só marca — imprimir e descartar seguem nos botões dos marcados, com a pergunta); a lista refeita a cada leitura
+  **guarda as marcas pelo id** (antes as apagava) e o cupom novo entra desmarcado; com a lista inteira marcada, "Imprimir os
+  marcados" **pergunta** como o "Imprimir todos". **Vai no `.zip`** (muda a `RegemEstacao.cs`: a atualização troca o ícone do
+  servidor da loja, que vale no próximo login) e **PEDE `.exe`** nos PCs com impressora (estação): neles o ícone só muda
+  reinstalando.
+
+- **Perda por PARTE no cancelamento: o combo, o trio e o item com opções (06/12; sem migration).** **Vai no `.zip`** (a API do
+  servidor da loja: as rotas `GET /delivery/pedidos/:id/perda/partes` e `GET /vendas/cupons/:id/perda/partes`, o corpo da perda
+  com `partes` e a conta por parte no `vendas.service`; a tela "O que se perdeu?" com "Escolher as partes"). **Não pede `.exe`**:
+  nada do `sync`/`edge` mudou, as linhas de Desperdício e os movimentos são os de sempre (ids por `uuidDeChave`). Até o `.zip`, a
+  tela nova que fala com um servidor de loja antigo não acha a rota das partes e volta à lista de antes (só o item inteiro).
+
+- **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
+  item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
+  **Vai no `.zip`** (a API do servidor da loja: as rotas `/estoque/movimentacoes`, `/estoque/movimentos/:id/corrigir|desfazer`,
+  `/estoque/recebimento/{pedidos|notas}/:id/desfazer`, `/estoque/contagens/itens/:id/corrigir` e a leitura do documento; as telas
+  — a gaveta "Movimentações" em Estoque › Produtos, "Corrigir" em Estoque › Recebimento e "Abrir" no histórico da Contagem; e a
+  **mig 554**, que a loja aplica ao instalar: `corrige_id` e `autorizado_por` em `movimento_estoque`). **Não pede `.exe`**: o
+  `sync-daemon.mjs` não mudou — ele lê as colunas do banco da loja (`colunas()`), então as duas novas viajam como as outras; na
+  nuvem, a correção que sobe da loja refaz o custo dela pela mesma conta (`refazerCustoDasCorrecoesQueSubiram`, só com a 554 no
+  banco). **Da loja:** até o `.zip`, o app aberto pelo servidor da loja não tem as rotas nem as telas novas. **Migration 554 na
+  nuvem antes do merge.**
+
+- **O Mister lê o marketing do Liame — PC11b (05/12; mig 558, SÓ NUVEM, sem `drop` — vai pelo MCP antes do merge).** A consulta
+  `marketing_da_loja` (desligada até `MISTER_MARKETING=1` na API da nuvem), a rota de leitura `GET /marketing/liame`, os dois
+  ajustes em `mister_conversa_config` e o bloco no resumo da semana. Tudo só da nuvem (o Mister e a rota são `@CloudOnly`): o
+  `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/` nem o sync — `mister_conversa_config` já é
+  `SO_NUVEM`).
+- **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
+  migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
+  devolver" (e o texto "devolva pelo app do banco") saiu: o servidor recusa a gravação do pedido pago que mudaria de valor
+  (PAGO_ONLINE). No lugar, "Cancelar o pedido" (o Pix volta inteiro) e o texto que manda refazer só com os itens que ficam;
+  o item de R$ 0,00 salva como sempre. Na nuvem, vale com o merge.
+
+- **O Pix das formas cadastradas é o Pix online no cardápio (05/12; sem migration; ERR-1468).** **Vai no `.zip`** (a API do
+  servidor da loja com a mesma regra — o cardápio do cliente e o atendente leem a nuvem, então na nuvem vale com o merge);
+  **não pede `.exe`**. A forma de Financeiro › Formas de pagamento do tipo Pix, marcada "Mostrar no cardápio digital", vira o
+  Pix online (o QR na hora) na loja que cobra online; antes ia com o nome e o pedido nascia "na entrega".
+
+- **Tirar item de pedido pago no Pix e devolver só o valor dele (05/12; mig 557, só nuvem; instruções do atendente .f85).**
+  **PEDE `.zip` E `.exe`.** **No `.zip`**: a API do servidor da loja (o `alterar` do `delivery.service` que aceita
+  `devolverNoPix`, confere ao centavo e grava `devolucaoPix` na alteração; a pedida da nuvem com a devolução só vai ao servidor
+  na versão `VERSAO_QUE_DEVOLVE_NO_PIX = '1.30.18'` — **se a release sair com outro número, mudar a constante em
+  `pedido-alterado/devolucao-pix.ts` antes**; abaixo dela a devolução fica com a equipe) e as telas (o diálogo "Tirar e
+  devolver" no detalhe do pedido, a situação da devolução na gaveta da alteração — no servidor da loja, "não li a situação",
+  porque a fila mora na nuvem). **No `.exe`**: o `sync-daemon.mjs` com `pedido_devolucao_pix` em `SO_NUVEM`. Na nuvem,
+  tudo no ar com o merge; a loja com servidor fica com a equipe até o `.zip`.
+
+- **Desempenho — auditoria R1 (05/12; migs 555 e 556; DES-R1-01 a 23).** **PEDE `.exe` E `.zip`.** **No `.exe`** (só ele
+  troca): o `sync-daemon.mjs` (o reenvio da `sync_fila` com uma escrita por grupo; as buscas por id pela chave primária; a
+  batida que conta só as impressões com erro e as que esperam) e o módulo novo `edge/sync-consultas.mjs` (o `package.mjs`
+  copia a pasta `edge` inteira e o `.iss` leva `regem-edge-dist\*`, então ele entra sem mudar o empacotador). Nenhuma env
+  nova. **No `.zip`**: a API (estoque por loja numa passada, painel e Retirada / Encomendas com o filtro antes do limite,
+  mesa e cardápio em lote, KDS com os itens agrupados, o módulo de várias lojas numa consulta — `ModuloService.ativoNasLojas`)
+  e as telas (tempo real com uma conexão por aba, releitura do KDS
+  agrupada, leitura que para com a aba oculta, Delivery › Configurações com a leitura por seção). **Migrations:** a 555
+  (três índices parciais — o da batida, `idx_impressao_situacao_viva`, é o que faz a contagem das impressões valer no Postgres 17
+  da loja) a loja aplica sozinha ao atualizar; a 556 (tira três índices repetidos) também. As 139, 218 e 274
+  deixaram de criar a cópia, sem efeito numa loja que já as rodou (a 556 apaga). Não pede APK.
+- **Edge — auditoria R1 do prompt único (04–05/12; sem migration; ERR-1408 a ERR-1443 e ERR-1447 a ERR-1450; EDGE-R1-51 a 79).** **PEDE `.exe` E
+  `.zip`** — e o dono pediu o `.exe` novo ao fim desta auditoria (memória `pedido-exe-fim-auditoria-edge`). **No `.exe`** (só ele
+  troca): o `sync-daemon.mjs` (conferência por id contínua do dinheiro — envs novas `SYNC_CONFERENCIA_CONTINUA_MS` (0 desliga),
+  `_MARGEM_S`, `_LIMITE_MS`, com padrão; o fim da reconciliação na transação; a fila ilegível ≠ vazia; o vínculo do cliente na
+  `sync_fila`; a licença sem renovação com a tolerância; a ordem da restauração; a saúde para o painel), o
+  `sync-reconciliacao.mjs`, o `contato-nuvem.mjs`, o `marcador-backup.mjs`, o `gen-cert.mjs`, o `RegemServidor.cs` (o ícone), o
+  `backup.ps1`, o `instalar-tudo.ps1` (também o `Reautorizar-Edge` com a loja), o `parar-servicos.ps1`, o `assistente-nuvem.iss` e o `regem-edge.iss` (o instalador manda a
+  loja), o `edge-web.mjs` e o `encaminhar-ao-app.mjs` (novo), e o `achar-servidor.mjs` da ESTAÇÃO DE IMPRESSÃO (a estação só troca
+  com o `.exe`). **O `atualizar.ps1` novo (EDGE-R1-56: registrar o serviço de impressão que falta) só roda na atualização
+  SEGUINTE** — a tarefa roda o script instalado (V52). **No `.zip`**: a API e as telas do servidor da loja (o envio imediato
+  assinado com `rapido-<ms>`, a rota local `GET edge/saude`, o painel do servidor, Equipamentos, Impressoras, o "Lugar no fluxo"
+  do KDS). **ORDEM (EDGE-R1-78): a nuvem com este código ANTES de a loja receber o `.zip`** — o envio imediato assinado só é
+  reconhecido pela nuvem nova (o merge implanta a nuvem; o `.zip` vem depois, como sempre). **Licença:** a `ativacao` passa a
+  ser uma por servidor de loja; a 1ª instalação do servidor de uma loja NOVA não pede o código da trava (decisão a confirmar
+  com o dono). Não pede APK.
 - **Estoque — auditoria R1 do prompt único (04/12; sem migration; ERR-1323 a ERR-1354; 30 achados).** O movimento à mão com a
   chave da intenção, a unidade vista e o dia da loja (rota nova `GET /estoque/hoje`); a conferência que bate grava o ajuste 0
   `saldo_contado` e a contagem antiga não a desfaz; o histórico pela loja do movimento; o insumo sem ficha viva se exclui; a
@@ -61,6 +141,53 @@
   cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
   primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
   loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 20ª rodada (04/12; sem migration; instruções .f77; ERR-1402 e ERR-1403).** A frase em que a IA fala da própria
+  resposta ("Sua resposta pode ficar vazia.", "Empty response since the system already sent…") sai antes de ir ao cliente — vazou
+  2 vezes na loja de avaliação, nenhuma na loja real até 04/12; o "se passar das 22h54, é só me chamar" já dito na conversa não se
+  repete. Nas instruções: sem os mais pedidos, o "não tenho esse número" uma vez só. Vai no `.zip` sem efeito na loja (o motor do
+  atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 21ª rodada (04/12; sem migration; instruções .f78; ERR-1404 a ERR-1407).** "Quer acompanhar pelo link?" leva o
+  link de acompanhar, nunca o do cardápio; "amanhã" não conta como "manhã" no horário; o "2" sozinho que escolhe uma opção do menu
+  vai à IA como a opção; a mudança de horário do agendado devolve a hora em que a cozinha começa (o `mudarHorarioDoAgendado` do
+  cardápio devolve `comeca` a mais — campo novo, nada some). Nas instruções: nada de "fica anotado", nada de "ative o aviso de
+  chegada" e o contato da equipe respondido. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja).
+  **Não pede `.exe` nem APK.**
+- **Um aviso só no aceite do pedido (05/12; sem migration; ERR-1463; regra do dono).** Na loja da API oficial, o aceite manda UMA
+  mensagem ao cliente: o "em produção" (ou o "agendado") com o código de entrega dentro. O código não sai mais à parte, e o pedido
+  que o atendente registra e a loja aceita na hora é avisado só pelo resumo dele, com o código. Vai no `.zip`: no servidor da loja,
+  a resposta "foi junto do aviso" da nuvem não vira registro de "código de entrega", e o aceite ganha as opções novas. A loja de
+  versão antiga já recebe uma mensagem só, porque quem decide é a nuvem. **Não pede `.exe` nem APK.**
+- **Atendente — a 27ª rodada (05/12; sem migration; instruções .f84; ERR-1460).** A troca da forma de pagamento para a MESMA forma
+  ("Cartão" gravado cru → "Cartão (maquininha)") vira "já está assim", sem conferência; na retirada, nenhum texto diz "o entregador
+  leva a maquininha"; a alteração do pedido (pela equipe ou pelo atendente) não reenvia mais o aviso de status "Recebemos seu
+  pedido… em produção" ao cliente — só a troca de tipo com o pedido pronto. Vai no `.zip`: no servidor da loja, a alteração aplicada
+  ali para de encaminhar o aviso repetido à nuvem. A hora por extenso na resposta em áudio (ERR-1461) é só da nuvem: a voz sai pelo
+  DMS Graph, que o servidor da loja não chama. **Não pede `.exe` nem APK.**
+- **Avaliação do atendente — a 26ª rodada (05/12; sem migration; versão .f83; ERR-1459).** A loja de avaliação ganha o histórico de
+  vendas a cada rodada (a busca traz os mais pedidos, como a loja real). Só a avaliação na nuvem muda — nada vai à loja. **Não pede
+  `.exe`, `.zip` nem APK.**
+- **Atendente — a 25ª rodada (05/12; sem migration; instruções .f82; ERR-1456 a ERR-1458).** "Pode registrar, pode ser o número 1"
+  confirma o resumo ("pode ser" sozinho continua não confirmando); o "é só me chamar" já dito não se repete; a vez do nome confirma o
+  nome do WhatsApp já usado; o "só o X mesmo" fecha os itens sem a oferta do trio; na passagem à equipe, o que o cliente recusou não
+  volta. Vai no `.zip` sem efeito na loja (o atendente e a confirmação do resumo só rodam na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 24ª rodada (05/12; sem migration; instruções .f81; ERR-1453 a ERR-1455).** "É só usar o link" leva o link; o
+  "Oi, Nome!" de novo no meio da conversa sai; o cancelamento confirma curto, sem repetir o aviso do Regem. Nas instruções: quem só
+  quer entender ouve a explicação sem "qual você prefere?". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 23ª rodada (05/12; sem migration; instruções .f80; ERR-1451 e ERR-1452).** O item que completa o mínimo da
+  entrega é oferecido uma vez só (a quem recusou, a retirada ou deixar para depois); na avaliação, o caso de cada situação sai da
+  fila quando ela termina. Nas instruções: "deixo para depois" cancela e se despede, sem "quer que eu cancele?". Vai no `.zip` sem
+  efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 22ª rodada (05/12; sem migration; instruções .f79; ERR-1444 a ERR-1446).** "Quando ele chegar, eu aviso por aqui"
+  sai quando o pedido não tem aviso de chegada, e "não prometa" escrito ao cliente sai; na avaliação, quem só quer saber encerra sem
+  emendar um pedido. Nas instruções: no pedido igual, "foi repetido" cancela direto e o anterior é dito como o mesmo pedido, nunca
+  "mande sim sozinho". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
+- **Atendente — a 19ª rodada (04/12; sem migration; instruções .f76; ERR-1398 a ERR-1400).** A frase escrita na mesma linha da
+  reação ("REACAO: 😊 Que bom!") fica no texto — antes o cliente não recebia nada, também na loja real (2 das 3 reações desde 29/11);
+  vale para o Mister também. A loja de avaliação ganha o tempo da retirada. Nas instruções: nada de "fechei o pedido" depois do
+  "só isso", a entrega já dita abaixo do mínimo oferece a retirada sem perguntar o tipo de novo, e a equipe recusada não volta. Vai no
+  `.zip` sem efeito na loja (o motor do atendente e o Mister não ligam no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a 18ª rodada (04/12; sem migration; instruções .f75; ERR-1394 a ERR-1396).** A frase solta que só explicava uma
   correção tirada sai junto; "Já respondi isso:" sai do começo da frase; "acompanha o andamento" não leva o link do cardápio. Nas
   instruções: o "desisti" logo depois do pedido registrado cancela o pedido já feito, "é só mandar aqui no zap?" recebe o sim e a
@@ -122,7 +249,20 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
+## Última release: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 223.650.861 bytes, SHA-256 `50DAC72B1CB3D6F311970B7876116D7D0D57F7C92226F3E08AFAC17D9ADEE391`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; `VERSAO_QUE_DEVOLVE_NO_PIX` = 1.30.18) e Inno 7 (918 s), numa
+worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção (tirada antes de encerrar a pasta);
+entregue ao dono em `Documentos\Regem - release 1.30.18 (05-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no
+console. Pedido do dono de 04/12 à noite ("ao fim da auditoria do módulo edge… crie um novo .exe"). Substitui o da 1.30.17 em
+instalação nova (aquele tem o ERR-1268). **NÃO instalada** no servidor da loja (segue na 1.30.17, completo); o dono decide quando.
+**O que leva:** o que entrou na `main` desde a 1.30.17 até o #1665 — a correção do ERR-1268 (#1629), a auditoria do Edge R1, a de
+Desempenho R1 (migs 555 e 556), a devolução parcial no Pix (mig 557, só nuvem; o servidor da loja passa a aceitar), o KDS
+(vermelho, abertura, destino no sync), o Estoque R1 e o Pix das formas cadastradas; o resto (atendente, 99, Mister) é da nuvem.
+Os itens continuam no Acumulado acima porque o `.zip` não saiu. **NÃO entrou:** o #1666 (ERR-1473) e a frente das Movimentações.
+
+## Release anterior: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
 - **Auditoria de Promoções, rodada 1 — num PR só (04/12; mig 553 JÁ NA NUVEM; ERR-1358 a ERR-1375 e ERR-1382 a ERR-1389, LIC-785 a LIC-790).**
@@ -2438,7 +2578,7 @@
 
 - **O vigia do servidor da loja — incidentes por episódio (12/11, F1.1 do plano do Mister; mig 414 `@cloud-only` — tabela
   nova `vigia_incidente`, só nuvem; no `sync-daemon` entra SÓ o nome dela na lista `SO_NUVEM`).** Na NUVEM com o merge:
-  nada muda até o dono ligar `VIGIA_LIGADO=1` no EasyPanel (a rotina nasce desligada); ligada, a cada minuto a nuvem lê
+  nada muda até o dono ligar `VIGIA_LIGADO=1` no Dokploy (a rotina nasce desligada); ligada, a cada minuto a nuvem lê
   o sinal dos servidores (`edge_status`) e guarda os episódios, sem avisar ninguém. **No `.zip`/`.exe`:** nada a fazer
   pela loja (a tabela e a rotina não existem lá); o nome na lista do `sync-daemon` vai junto no próximo corte, sem
   pressa.
@@ -2467,7 +2607,7 @@
   sincroniza nos dois sentidos; MEXE no `sync-daemon` → pede o `.exe`).** Na NUVEM com o merge: todo aviso do rodapé do
   KDS fica guardado 90 dias (rotas `GET /kds/avisos/pendentes`, `GET /kds/avisos/historico`, `POST /kds/avisos/:id/ciente`)
   e a nuvem busca os alertas do Farol (`FarolAlertasService`, a cada 10 s, desligado enquanto faltar `FAROL_ALERTAS_URL` e
-  `FAROL_ALERTAS_TOKEN` no EasyPanel). **No `.zip` 1.30.13:** a migration 412 no banco da loja e o código — o servidor da
+  `FAROL_ALERTAS_TOKEN` no Dokploy). **No `.zip` 1.30.13:** a migration 412 no banco da loja e o código — o servidor da
   loja guarda os avisos dele e mostra os da nuvem marcados para a loja (o Farol, o "Testar" feito na nuvem) quando descem.
   **No `.exe`:** o `sync-daemon` sobe as linhas da loja e não desfaz o "Ciente" dado na nuvem (sem o `.exe`, o histórico
   da loja não sobe e o "Ciente" da nuvem pode não descer; o Farol desce do mesmo jeito).
@@ -2802,7 +2942,7 @@
 
 - **Instagram Direct na fila (06/11; mig 377 `@cloud-only`; toca `backend/edge/sync-daemon.mjs` — só a lista SO_NUVEM).**
   Na NUVEM com o merge, mas só funciona depois que a distribuição configurar o app na Meta (`INSTAGRAM_APP_ID`,
-  `INSTAGRAM_APP_SECRET`, `INSTAGRAM_VERIFY_TOKEN` no `regem-api` do EasyPanel; sem elas o grupo diz "A Regem está
+  `INSTAGRAM_APP_SECRET`, `INSTAGRAM_VERIFY_TOKEN` no `regem-api` do Dokploy; sem elas o grupo diz "A Regem está
   liberando o Instagram com a Meta"): Delivery › Configurações › Atendimento, grupo "Instagram Direct" (conectar a conta
   profissional da loja); a conversa do Direct vira caso e a gestão responde pelo Regem. **No `.zip`/`.exe` 1.30.13:** a lista
   das tabelas só da nuvem no `sync-daemon` e, no servidor da loja, a conversa e a resposta do caso pedem à nuvem.
@@ -2816,7 +2956,7 @@
 
 - **Copiloto do atendimento (06/11; mig 376 `@cloud-only`; dependência nova `@anthropic-ai/sdk` 1.1.0 no backend; sem
   `edge/`).** Na NUVEM com o merge (nasce DESLIGADO — Delivery › Configurações › Atendimento, grupo "Copiloto"; e só
-  aparece com `ANTHROPIC_API_KEY` no serviço `regem-api` do EasyPanel, a chave da DISTRIBUIÇÃO): o botão "✨ Sugerir
+  aparece com `ANTHROPIC_API_KEY` no serviço `regem-api` do Dokploy, a chave da DISTRIBUIÇÃO): o botão "✨ Sugerir
   resposta" no caso do WhatsApp e no chat do iFood/99 põe uma sugestão na caixa de escrever; nada é enviado sozinho. **No
   `.zip` 1.30.13:** só a dependência nova no `node_modules` do backend (a rota é só da nuvem; no servidor da loja o
   botão não aparece).
@@ -4310,7 +4450,7 @@ Mudanças **do edge** que entraram na 1.30.0:
   ⚠️ **Ordem de deploy:** **262 ANTES do merge** (tabela `sync_exclusao` lida pelo push/pull). Depende da 259 (já aplicada).
 
 - 🔴 **Sync: carga inicial sem perda e rápida + relógio vigiado:** **sem migration**. Tocou **`sync-daemon.mjs`** (pull em conexão reservada e em lote, fila de órfãos, push da instalação nova, medição do relógio) e a nuvem (registro aberto fora da janela; selo no console) → **`.zip` e `.exe`**.
-  ℹ️ **Depois que TODAS as lojas estiverem no pacote novo:** ligar `SYNC_REQUIRE_SIG=true` no serviço `regem-api` do EasyPanel (push sem assinatura passa a ser recusado — item da auditoria de segurança). Antes disso, uma loja antiga que não assina pararia de subir dados.
+  ℹ️ **Depois que TODAS as lojas estiverem no pacote novo:** ligar `SYNC_REQUIRE_SIG=true` no serviço `regem-api` do Dokploy (aba Environment e um novo Deploy; push sem assinatura passa a ser recusado — item da auditoria de segurança). Antes disso, uma loja antiga que não assina pararia de subir dados.
 
 - **Pull por loja (CLOUD-ONLY, sem migration):** o servidor local de uma empresa com MAIS DE UMA loja passa a baixar só o transacional da própria loja (cadastro e configuração continuam inteiros). É tudo no backend da nuvem (`sync-config.ts`/`sync.service.ts`) → **autodeploy, sem `.zip`/`.exe`**. O daemon não muda.
   ℹ️ O que já foi baixado antes fica no banco da loja (não é apagado); é inofensivo e some numa reinstalação limpa. Empresa de uma loja: nada muda.

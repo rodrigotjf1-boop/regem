@@ -5,7 +5,7 @@
 
 ## Nuvem e servidor local: o mesmo código, entregues separados
 
-- **Nuvem** (`api`/`app.dmsregem.com`): atualiza sozinha a cada merge na `main` (EasyPanel).
+- **Nuvem** (`api`/`app.dmsregem.com`): atualiza sozinha a cada merge na `main` que toca `backend/` ou `frontend/` (Dokploy, pelos Watch Paths).
 - **Servidor local** (PC da loja): cópia empacotada do mesmo backend. Só muda quando a
   distribuição **publica um pacote** (`.zip`) e o gestor **instala** (ou agenda).
 

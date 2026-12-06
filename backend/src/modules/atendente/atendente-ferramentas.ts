@@ -23,7 +23,15 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ferramenta(
     'consultar_loja',
     'Informações da loja AGORA: aberta, horário, quando abre, pagamentos (com as bandeiras de cartão e de vale de cada forma), endereço, pedido mínimo, tempo de entrega, link do cardápio, taxas por bairro, mensagem de ausência, respostas prontas e base de conhecimento.',
-    [['bandeira', 'A bandeira de cartão ou de vale que o cliente perguntou (ex.: Alelo, Sodexo, Amex), como ele escreveu: a resposta diz se passa. Vazio se ele não perguntou por bandeira', 'string']],
+    [
+      ['bandeira', 'A bandeira de cartão ou de vale que o cliente perguntou (ex.: Alelo, Sodexo, Amex), como ele escreveu: a resposta diz se passa. Vazio se ele não perguntou por bandeira', 'string'],
+      // 05/12/2026 (pedido do dono): a loja no iFood ou na 99 conferida na hora — volta em `noAplicativo`.
+      [
+        'aplicativo',
+        'O aplicativo de delivery que o cliente perguntou se a loja está aberta, ou onde não acha a loja (iFood ou 99), como ele escreveu: a resposta traz noAplicativo, conferido agora. Vazio se ele não perguntou de aplicativo',
+        'string',
+      ],
+    ],
   ),
   ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens. Traz também os mais pedidos da loja nos últimos 30 dias (maisPedidos), quando a loja tem esse dado.', [
     ['busca', 'O produto ou palavra que o cliente procura (ex.: x-bacon, pizza, coca). Vazio para ver o cardápio todo.', 'string'],
@@ -183,7 +191,7 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
   const loja = { instancia: c.instancia, phoneNumberId: c.phoneNumberId };
   switch (nome) {
     case 'consultar_loja':
-      return { rota: 'loja', query: { ...loja, bandeira: texto(i.bandeira).trim().slice(0, 40) } };
+      return { rota: 'loja', query: { ...loja, bandeira: texto(i.bandeira).trim().slice(0, 40), aplicativo: texto(i.aplicativo).trim().slice(0, 30) } };
     case 'buscar_no_cardapio':
       return { rota: 'cardapio', query: { ...loja, busca: texto(i.busca) } };
     case 'taxa_de_entrega':

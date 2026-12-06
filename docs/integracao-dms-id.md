@@ -87,7 +87,7 @@ Todas em `application/problem+json` (`type` = `https://api.dmsregem.com/problema
 
 ## 5. Configuração (distribuição)
 
-Variáveis do serviço da API, no EasyPanel — nada disso é da loja:
+Variáveis do serviço da API (`regem-api`), no Dokploy — nada disso é da loja:
 
 | Variável | Valor |
 | --- | --- |
@@ -314,7 +314,7 @@ ID e o hub de mentira; as ligações de parceiro preparadas no banco), que roda 
 credenciais de parceiro: a classe, a ligação suspensa e a parada passam.
 
 **Para ligar (distribuição):** no hub, o papel do Regem com `aplicativos.ler` (feito em 24/10/2026); a migration 340 na
-nuvem (seção 11); no EasyPanel do `regem-api`, `PARCEIROS_LIGADOS=true` e reiniciar. A autorização por clique também
+nuvem (seção 11); no Dokploy, serviço `regem-api`, `PARCEIROS_LIGADOS=true` e um novo Deploy. A autorização por clique também
 precisa estar ligada (`AUTORIZACAO_POR_CLIQUE`, seção 9).
 
 ## 11. A autorização por clique do parceiro (F4, parte F, PR R1b; migration 340)
@@ -437,8 +437,8 @@ autorizou com um clique, e a recusa por falta de aprovação não se contorna pe
 **Para ligar (distribuição):** quando o Liame já grava pela ligação (`REGEM_PELA_LIGACAO=true` no `liame-api` e no
 `liame-worker`), cada loja que cria cupom pelo Liame tem a ligação com a permissão de criar cupom, e um cupom de teste
 criado pelo Liame JÁ SAIU pela ligação (no `audit_log`, `integracao.cupom_criado` com o prefixo `dms_lg_regem_`; até
-11/11/2026, o único cupom por integração saiu pelo `rgm_it_`): no EasyPanel do `regem-api`,
-`LIAME_ESCRITA_SO_PELA_LIGACAO=true` e reiniciar. Loja sem a ligação continua lendo pelo token, mas o
+11/11/2026, o único cupom por integração saiu pelo `rgm_it_`): no Dokploy, serviço `regem-api`,
+`LIAME_ESCRITA_SO_PELA_LIGACAO=true` e um novo Deploy. Loja sem a ligação continua lendo pelo token, mas o
 cupom pelo Liame só volta a sair depois do clique de autorização com "Criar cupom" marcado.
 
 ## 14. O anúncio da retirada da credencial antiga (F6, plano "Fim das portas antigas", P-3 — sem migration, nasce desligado)
@@ -460,7 +460,7 @@ No dia do anúncio, **toda resposta** a elas passa a levar:
   `CredencialDoTotemGuard` (o `rgm_it_` e o caminho antigo nas cinco rotas do totem). Testes:
   `common/retirada-credencial.spec.ts` e `credencial-totem.spec.ts` ("o anúncio da retirada").
 
-**Configuração (distribuição, EasyPanel do `regem-api`):**
+**Configuração (distribuição, Dokploy, serviço `regem-api`):**
 
 | Variável | O que é | Sem ela |
 |---|---|---|
@@ -475,7 +475,7 @@ aos parceiros sai NO ANÚNCIO, não no dia de tirar.
 
 ## 15. O desligamento da credencial antiga (F6, P-4 — sem migration, nasce desligado)
 
-Com `INTEGRACAO_ANTIGA_DESLIGADA=true` no EasyPanel do `regem-api` (só esse valor liga), a credencial antiga deixa de
+Com `INTEGRACAO_ANTIGA_DESLIGADA=true` no Dokploy, serviço `regem-api` (só esse valor liga), a credencial antiga deixa de
 valer na nuvem:
 
 | O que | Antes | Desligada |

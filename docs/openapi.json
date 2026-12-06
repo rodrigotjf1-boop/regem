@@ -25105,6 +25105,38 @@
         }
       }
     },
+    "/api/v1/marketing/liame": {
+      "get": {
+        "operationId": "MisterMarketingController_ler",
+        "summary": "O marketing do Liame da loja (do resumo que o Liame manda): o plano, as postagens, o material, as sugestões e os avisos, com a data do resumo e se está velho; o que virou venda e as campanhas só para o presidente. Sem o Liame, sem a permissão ou esperando o primeiro resumo, diz qual dos três.",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": false,
+            "in": "query",
+            "description": "O nome da loja (só o presidente escolhe; o gerente vê a dele).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Mister"
+        ]
+      }
+    },
     "/api/v1/publico/mister/relatorio/{codigo}": {
       "get": {
         "operationId": "MisterLinkPublicoController_ver",
@@ -30430,12 +30462,14 @@
           },
           "seguidores_ganhos": {
             "type": "number",
-            "description": "Seguidores ganhos no período (pode ser negativo)."
+            "nullable": true,
+            "description": "Seguidores ganhos no período (pode ser negativo). Ainda não medido pelo Liame: null (nunca zero)."
           },
           "visitas_perfil": {
             "type": "number",
+            "nullable": true,
             "minimum": 0,
-            "description": "Visitas ao perfil."
+            "description": "Visitas ao perfil. Ainda não medido pelo Liame: null (nunca zero)."
           },
           "melhores": {
             "maxItems": 3,
@@ -30465,8 +30499,6 @@
         },
         "required": [
           "formatos",
-          "seguidores_ganhos",
-          "visitas_perfil",
           "melhores",
           "piores"
         ]
@@ -30596,13 +30628,15 @@
           },
           "pedidos": {
             "type": "number",
+            "nullable": true,
             "minimum": 0,
-            "description": "Pedidos confirmados."
+            "description": "Pedidos confirmados. Ainda não medido pelo Liame: null (nunca zero)."
           },
           "receita_centavos": {
             "type": "number",
+            "nullable": true,
             "minimum": 0,
-            "description": "A receita, em centavos."
+            "description": "A receita, em centavos. Ainda não medido pelo Liame: null (nunca zero)."
           },
           "situacao": {
             "type": "string",
@@ -30621,8 +30655,6 @@
           "inicio",
           "verba_gasta_centavos",
           "verba_planejada_centavos",
-          "pedidos",
-          "receita_centavos",
           "situacao"
         ]
       },
@@ -30697,7 +30729,8 @@
           },
           "realizado": {
             "type": "number",
-            "description": "O realizado."
+            "nullable": true,
+            "description": "O realizado. Ainda não medido pelo Liame: null (nunca zero)."
           },
           "situacao": {
             "type": "string",
@@ -30712,7 +30745,6 @@
         "required": [
           "metrica",
           "meta",
-          "realizado",
           "situacao"
         ]
       },

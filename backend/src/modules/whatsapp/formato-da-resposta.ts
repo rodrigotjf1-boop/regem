@@ -156,17 +156,60 @@ function normalizarEmoji(e: string): string {
   return t === '❤' ? '❤️' : t;
 }
 
+// As reações na ordem de procura: o "❤" sem o seletor depois do "❤️" (senão o seletor sobraria no texto).
+const REACOES_NA_PROCURA: readonly string[] = [...REACOES, '❤'];
+const EMOJI_NO_COMECO = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u{FE0F}|\u{200D}|\u{20E3})+/u;
+// O que gruda num emoji e faz dele outro ("👍🏽", "❤️‍🔥"): a reação só vale inteira, sem isso colado.
+const COLA_DEPOIS = /^[\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}]/u;
+const COLA_ANTES = /\u{200D}$/u;
+
+/** O que sobra da linha da reação: sem o separador que o modelo põe entre o emoji e a frase ("😊 — Que bom!"). */
+function arrumarResto(resto: string): string {
+  return resto.replace(/^[\s\-–—:|,.]+/, '').replace(/[\s\-–—:|]+$/, '').trim();
+}
+
+/**
+ * O que vem depois de `REACAO:` (19ª rodada da avaliação, D9 — ERR-1398): o modelo às vezes escreve a frase na MESMA
+ * linha ("REACAO: 😊 Que bom que gostou!"). Antes a linha inteira saía e nada reagia (o emoji não era só um dos
+ * permitidos): o cliente ficava sem resposta nenhuma — na loja real, 2 das 3 reações desde 29/11. Agora:
+ *  • a reação permitida no começo (ou, se não houver, no fim) da linha vira a reação, e o resto é texto;
+ *  • um emoji fora da lista no começo não reage, e a frase depois dele fica;
+ *  • sem emoji no começo nem reação no fim ("REACAO: nenhuma"), a linha sai inteira, como sempre.
+ */
+export function partirAReacao(conteudo: unknown): { reacao: Reacao | null; resto: string } {
+  const c = String(conteudo ?? '').trim();
+  for (const r of REACOES_NA_PROCURA) {
+    const depois = c.slice(r.length);
+    if (c.startsWith(r) && !COLA_DEPOIS.test(depois)) return { reacao: normalizarEmoji(r) as Reacao, resto: arrumarResto(depois) };
+  }
+  for (const r of REACOES_NA_PROCURA) {
+    const antes = c.slice(0, c.length - r.length);
+    if (c.endsWith(r) && !COLA_ANTES.test(antes)) return { reacao: normalizarEmoji(r) as Reacao, resto: arrumarResto(antes) };
+  }
+  const emoji = EMOJI_NO_COMECO.exec(c);
+  if (emoji) return { reacao: null, resto: arrumarResto(c.slice(emoji[0].length)) };
+  return { reacao: null, resto: '' };
+}
+
 /**
  * A linha `REACAO: ❤️` que o modelo escreve: sai do texto (o cliente nunca a vê, em canal nenhum) e, se o emoji é um
- * dos permitidos, vira a reação. Mais de uma linha: vale a primeira que serve.
+ * dos permitidos, vira a reação. Mais de uma linha: vale a primeira que serve. A frase escrita na mesma linha
+ * ("REACAO: 😊 Que bom!") fica no texto, no lugar da linha (`partirAReacao`).
  */
 export function separarReacao(texto: unknown): { texto: string; reacao: Reacao | null } {
   let reacao: Reacao | null = null;
-  const t = tirarLinhas(texto, LINHA_DA_REACAO, (m) => {
-    const e = normalizarEmoji(m[1]);
-    if (!reacao && (REACOES as readonly string[]).includes(e)) reacao = e as Reacao;
-  });
-  return { texto: t, reacao };
+  const linhas: string[] = [];
+  for (const l of String(texto ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    const m = LINHA_DA_REACAO.exec(l);
+    if (!m) {
+      linhas.push(l);
+      continue;
+    }
+    const partida = partirAReacao(m[1]);
+    if (!reacao && partida.reacao) reacao = partida.reacao;
+    if (partida.resto) linhas.push(partida.resto);
+  }
+  return { texto: linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim(), reacao };
 }
 
 /**

@@ -587,6 +587,42 @@ export class FilaEAvisosService {
   }
 
   /**
+   * "O atendente devolve no Pix o item tirado de pedido pago" (mig 557; grupo "Pedido alterado"): nasce DESLIGADO (EP-10) — o dono
+   * liga depois do teste com um Pix de verdade. Sem linha (ou banco sem a 557), desligado. Vale para a empresa toda.
+   */
+  async roboDevolvePix(tenantId: string): Promise<boolean> {
+    try {
+      const r: any = await this.db.execute(sql`select devolve_item_pix from robo_config where tenant_id = ${tenantId}::uuid`);
+      return (r.rows ?? r)[0]?.devolve_item_pix === true;
+    } catch (e: any) {
+      if (e?.code === '42703' || e?.code === '42P01') return false; // banco sem a 557
+      throw e;
+    }
+  }
+
+  /** Grava SÓ a coluna dele (`devolve_item_pix` — V82); a mudança vai à auditoria. */
+  async salvarRoboDevolvePix(user: AuthUser, ligado: boolean): Promise<boolean> {
+    const antes = await this.roboDevolvePix(user.tenantId);
+    if (antes === ligado) return antes;
+    await this.db.execute(sql`
+      insert into robo_config (tenant_id, devolve_item_pix, atualizado_por)
+      values (${user.tenantId}::uuid, ${ligado}, ${user.colaboradorId}::uuid)
+      on conflict (tenant_id) do update
+         set devolve_item_pix = excluded.devolve_item_pix, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'config',
+      acao: ligado ? 'robo_devolve_item_pix_ligado' : 'robo_devolve_item_pix_desligado',
+      entidadeTipo: 'robo_config',
+      entidadeId: user.tenantId,
+      detalhe: {},
+    });
+    return this.roboDevolvePix(user.tenantId);
+  }
+
+  /**
    * O robô diz ao cliente o lugar dele na fila? Na dúvida (leitura falhou), diz — é o padrão e o que ele sempre fez.
    * No servidor da loja não há robô nem a tabela: diz.
    */

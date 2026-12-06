@@ -934,7 +934,7 @@
     "/api/v1/integracao/marketing/resumo": {
       "post": {
         "operationId": "post_api_v1_integracao_marketing_resumo",
-        "summary": "Grava o resumo do marketing da loja para o Mister: um por tipo (semana, dia ou aviso) e referência, vencendo o mais novo pela hora de geração. Só números agregados, os links do Liame e as sugestões (campo fora do formato: 422 formato-invalido); até 64 KB. Sem a permissão: 403 permissao-retirada.",
+        "summary": "Grava o resumo do marketing da loja para o Mister: um por tipo (semana, dia ou aviso) e referência, vencendo o mais novo pela hora de geração. Só números agregados, os links do Liame e as sugestões (campo fora do formato: 422 formato-invalido); o que o Liame ainda não mede vai null, nunca zero; até 64 KB. Sem a permissão: 403 permissao-retirada.",
         "x-dms-permissao": "marketing.resumo.enviar",
         "x-dms-escrita": "substituicao",
         "requestBody": {
@@ -976,6 +976,24 @@
                       }
                     ],
                     "link": "https://app.agencialiame.com/agenda?semana=2026-11-30"
+                  },
+                  "desempenho": {
+                    "formatos": [
+                      {
+                        "formato": "foto",
+                        "posts": 4,
+                        "alcance": 2360,
+                        "visualizacoes": 5100,
+                        "envios": 9,
+                        "salvos": 14,
+                        "comentarios": 3,
+                        "alcance_medio": 590
+                      }
+                    ],
+                    "seguidores_ganhos": null,
+                    "visitas_perfil": null,
+                    "melhores": [],
+                    "piores": []
                   },
                   "sugestoes": {
                     "itens": [

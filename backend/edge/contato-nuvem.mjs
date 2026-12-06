@@ -21,6 +21,20 @@ const instante = (v) => {
   const t = new Date(String(v)).getTime();
   return Number.isNaN(t) ? null : t;
 };
+const duracao = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+// EDGE-R1-66 (auditoria do Edge, 04/12/2026): o processo que recomeça (o serviço reiniciou, o PC voltou) parte da DURAÇÃO que a
+// anotação gravada já confirmou (`falhandoHaMs`, `semContatoHaMs`, medidas pelo monotônico do processo de antes) + o tempo desde
+// a gravação (`anotadoEm`). Só esse intervalo, se negativo (o relógio voltou depois da gravação), vira zero — a duração confirmada
+// fica. Antes partia dos instantes de parede (`falhandoDesde`, `okEm`): com o relógio acertado −1 h no meio da falha, os dois
+// ficavam no futuro, a falha recomeçava do zero e o "sem conexão" sumia por 2 min sem contato novo nenhum.
+// null = a anotação de antes não traz a duração (daemon anterior, ou ilegível): segue a regra pelos instantes.
+function duracaoConfirmada(ms, antes, agora) {
+  const d = duracao(ms);
+  const anotado = instante(antes.anotadoEm);
+  if (d === null || anotado === null) return null;
+  return d + Math.max(0, agora - anotado);
+}
 
 /**
  * A anotação desta batida. `ok` = a nuvem respondeu a batida (2xx). `atual` = a anotação gravada antes (pode ser de antes de o
@@ -35,15 +49,24 @@ export function proximaAnotacao({ ok, atual, agora, mono, memoria }) {
     memoria.falhaMono = null;
     return { okEm: agoraIso, falhandoDesde: null, anotadoEm: agoraIso, semContatoHaMs: 0, falhandoHaMs: null };
   }
-  // O processo começou no meio de uma falha (ou depois de um contato certo): a duração parte do que a anotação de antes diz, pelo
-  // relógio de parede, só se ela é coerente com agora (nunca no futuro). Depois disso, só o monotônico conta.
+  // O processo começou no meio de uma falha (ou depois de um contato certo): a duração parte do que a anotação de antes diz — a
+  // duração já confirmada (EDGE-R1-66) ou, na anotação antiga, o instante de parede, só se coerente com agora (nunca no futuro).
+  // Depois disso, só o monotônico conta.
   if (memoria.falhaMono === null) {
-    const desde = instante(antes.falhandoDesde);
-    memoria.falhaMono = desde !== null && desde <= agora ? mono - (agora - desde) : mono;
+    const jaFalhava = duracaoConfirmada(antes.falhandoHaMs, antes, agora);
+    if (jaFalhava !== null) memoria.falhaMono = mono - jaFalhava;
+    else {
+      const desde = instante(antes.falhandoDesde);
+      memoria.falhaMono = desde !== null && desde <= agora ? mono - (agora - desde) : mono;
+    }
   }
   if (memoria.okMono === null) {
-    const okEm = instante(antes.okEm);
-    if (okEm !== null && okEm <= agora) memoria.okMono = mono - (agora - okEm);
+    const semContato = duracaoConfirmada(antes.semContatoHaMs, antes, agora);
+    if (semContato !== null) memoria.okMono = mono - semContato;
+    else {
+      const okEm = instante(antes.okEm);
+      if (okEm !== null && okEm <= agora) memoria.okMono = mono - (agora - okEm);
+    }
   }
   return {
     okEm: antes.okEm ?? null,

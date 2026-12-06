@@ -26,9 +26,10 @@ import { ProducaoPedidoService } from '../../producao-pedido/producao-pedido.ser
 import { VendasService } from '../../vendas/vendas.service';
 import { CardapioService } from '../../cardapio/cardapio.service';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
+import { maisPedidosDoMenu } from '../../cardapio/robo-mais-pedidos';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
-import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
+import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import {
   FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
   ID_DO_ENTREGADOR_DA_AVALIACAO,
@@ -39,6 +40,7 @@ import {
   apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
   cadastrarVitrineEBeneficiosDaAvaliacao,
+  cadastrarHistoricoDeVendasDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   gravarFalaDoCliente,
@@ -167,7 +169,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const lerCfg = async () =>
       (
         await q(
-          `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_id, wa_cloud_waba_id
+          `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_id, wa_cloud_waba_id,
+                  tempo_entrega_min, tempo_retirada_min
              from cardapio_config where tenant_id = $1`,
           [T],
         )
@@ -182,11 +185,14 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       agendado_ativo: true,
       pagamentos: ['entrega', 'vr'],
       dias: 7,
+      // C1 da 19ª rodada (ERR-1399): o tempo da retirada, como a loja real (sem ele, a retirada não tinha prazo para acompanhar).
+      tempo_entrega_min: 40,
+      tempo_retirada_min: 20,
     });
-    // A loja criada antes, na Evolution: passa à API oficial ao garantir de novo.
-    await q(`update cardapio_config set provedor = 'evolution', wa_cloud_phone_id = null where tenant_id = $1`, [T]);
+    // A loja criada antes, na Evolution e sem o tempo da retirada: passa à API oficial e ganha o tempo ao garantir de novo.
+    await q(`update cardapio_config set provedor = 'evolution', wa_cloud_phone_id = null, tempo_retirada_min = null where tenant_id = $1`, [T]);
     await garantirEmpresaDeAvaliacao(db);
-    expect(await lerCfg()).toMatchObject({ provedor: 'cloud', wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO });
+    expect(await lerCfg()).toMatchObject({ provedor: 'cloud', wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO, tempo_retirada_min: 20 });
     await definirHorarioDaLoja(db, 'fechada_hoje');
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(6);
     await definirHorarioDaLoja(db, 'aberta');
@@ -255,6 +261,34 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // Outro telefone não entra.
     const outro = await lerFatosDoBanco(db, telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000002', 2), desde, null);
     expect(outro).toMatchObject({ pedidosNovos: [], chamados: [] });
+  });
+
+  it('a equipe atende o caso da situação depois da conferência: sai da fila, a conferência segue lendo, o de outra situação fica (D6 da 23ª rodada)', async () => {
+    // Índices que nenhum outro teste usa: o telefone sai do começo do id da rodada e do índice (o caso do teste anterior, no
+    // índice 1, segue aberto com o mesmo telefone).
+    const rodada = 'aaaa0000-0000-4000-8000-000000000003';
+    const tel = telefoneDaSituacao(rodada, 41);
+    const telOutro = telefoneDaSituacao(rodada, 42);
+    const prep = await prepararSituacao({ db, delivery }, 'pedido_na_cozinha', tel, 'Juliana');
+    const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
+    // Um caso pelo telefone (com o 55), um só pelo pedido do preparo (sem telefone) e um de outra situação.
+    await q(`insert into atendimento_chamado (tenant_id, tipo, telefone, nivel) values ($1, 'humano', $2, 2)`, [T, tel]);
+    await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id, nivel) values ($1, 'humano', $2, 2)`, [T, prep!.id]);
+    await q(`insert into atendimento_chamado (tenant_id, tipo, telefone, nivel) values ($1, 'humano', $2, 2)`, [T, telOutro]);
+    expect(await passouAEquipe(db, tel, desde)).toBe(true);
+    expect(await atenderOsCasosDaSituacao(db, tel, prep)).toBe(2);
+    // Saiu da fila (não cala mais nada) e a conferência ainda vê os dois casos com o nível.
+    expect(await passouAEquipe(db, tel, desde)).toBe(false);
+    const f = await lerFatosDoBanco(db, tel, desde, prep);
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, f)).toMatchObject({ ok: true, abriu: 2, nivel: 2 });
+    const linhasDela = await q(`select status, resolvido_em is not null as resolvido from atendimento_chamado where tenant_id = $1 and (telefone = $2 or pedido_id = $3)`, [T, tel, prep!.id]);
+    expect(linhasDela).toEqual([
+      { status: 'resolvido', resolvido: true },
+      { status: 'resolvido', resolvido: true },
+    ]);
+    // O de outra situação segue na fila; atender de novo não fecha nada.
+    expect(await passouAEquipe(db, telOutro, desde)).toBe(true);
+    expect(await atenderOsCasosDaSituacao(db, tel, prep)).toBe(0);
   });
 
   it('a API oficial de verdade (o transporte do Regem): o atendente "manda" pelo número da avaliação, nada chega à Meta, e os botões da vez seguinte não somem', async () => {
@@ -387,6 +421,27 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // O movimento do cashback fica até a limpeza da rodada seguinte.
     expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
     expect([await conta('cashback_movimento'), await conta('cashback_saldo')]).toEqual([0, 0]);
+  });
+
+  // A10 da 26ª rodada (05/12/2026, ERR-1459): a loja de avaliação começava sem vendas e a busca do atendente vinha sem os mais
+  // pedidos que a loja real tem. O histórico dá os três pela MESMA conta da busca (`maisVendidosDoRobo` + `maisPedidosDoMenu`).
+  it('o histórico de vendas: os mais pedidos pela conta da busca; de novo não duplica; sem cliente nem pedido do canal; a limpeza tira', async () => {
+    await limparEmpresaDeAvaliacao(db);
+    await cadastrarHistoricoDeVendasDaAvaliacao(db);
+    await cadastrarHistoricoDeVendasDaAvaliacao(db);
+    expect([await conta('comanda'), await conta('comanda', "and status = 'fechada' and cliente is null"), await conta('pedido_externo')]).toEqual([6, 6, 0]);
+    // Uma instância nova: o cache dos mais pedidos é por instância (10 min).
+    const nova = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
+    const vendidos = await nova.maisVendidosDoRobo(LOJA_DE_AVALIACAO.token);
+    expect(vendidos.slice(0, 3)).toEqual([
+      { produtoId: idDoProduto('x-bacon'), qtd: 14 },
+      { produtoId: idDoProduto('trio'), qtd: 9 },
+      { produtoId: idDoProduto('x-salada'), qtd: 6 },
+    ]);
+    const menu = await nova.menu(LOJA_DE_AVALIACAO.token);
+    expect(maisPedidosDoMenu(menu, vendidos)).toEqual(['X-Bacon', 'Trio X-Bacon', 'X-Salada']);
+    expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+    expect(await conta('comanda')).toBe(0);
   });
 
   // ── a rodada, com o atendente e as IAs de mentira ──

@@ -9,7 +9,7 @@ import {
   gorjetaPedido,
   pedidoVale,
 } from '../../common/faturamento';
-import { sqlLojasDoItem, sqlMinimoDaLoja } from '../../common/custo-loja';
+import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 
 @Injectable()
 export class DashboardService {
@@ -59,13 +59,8 @@ export class DashboardService {
       select count(*) as total
         from item_estoque i
         ${sqlLojasDoItem(unidadeId ?? null)}
-        cross join lateral (
-          select coalesce(sum(case m.tipo when 'entrada' then m.quantidade
-                                  when 'saida'   then -m.quantidade
-                                  else m.quantidade end), 0) as saldo
-            from movimento_estoque m
-           where m.item_id = i.id and m.unidade_id is not distinct from u.uid
-        ) mv
+        -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
+        ${sqlSaldoDaLoja(tenantId, unidadeId ?? null)}
        where i.tenant_id = ${tenantId} and i.deleted_at is null
          ${unidadeId ? sql`and (i.unidade_id = ${unidadeId} or i.unidade_id is null)` : sql``}
          and not u.orfao and mv.saldo < ${sqlMinimoDaLoja}`);

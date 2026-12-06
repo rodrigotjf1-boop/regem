@@ -41,7 +41,8 @@ describe('ícone do servidor: conversa com o sistema da loja por TLS 1.2 (ERR-30
   it('o fonte força o TLS 1.2 e separa "certificado" de "conexão segura" (só o primeiro manda reinstalar)', () => {
     const cs = readFileSync(join(EDGE, 'bandeja', 'RegemServidor.cs'), 'utf8');
     expect(cs).toMatch(/static Api\(\)\s*\{\s*ServicePointManager\.SecurityProtocol = SecurityProtocolType\.Tls12;/);
-    expect(cs).toMatch(/if \(we\.Status == WebExceptionStatus\.TrustFailure\)\s*throw new Exception\("o certificado/);
+    // EDGE-R1-53: a frase da validade (quando o certificado É da loja) vem do motivo da conferência; sem ele, a de antes.
+    expect(cs).toMatch(/if \(we\.Status == WebExceptionStatus\.TrustFailure\)\s*throw new Exception\(motivoCert\[0\] \?\? "o certificado/);
     expect(cs).toMatch(/if \(we\.Status == WebExceptionStatus\.SecureChannelFailure\)\s*throw new Exception\("o \\u00edcone n\\u00e3o conseguiu abrir a conex\\u00e3o segura/);
     expect([...cs].filter((c) => c.charCodeAt(0) > 127)).toEqual([]); // o csc lê na página de código do Windows
   });
@@ -111,12 +112,13 @@ function caDaLoja() {
   c.sign(k.privada, forge.md.sha256.create());
   return { k, c, pem: forge.pki.certificateToPem(c) };
 }
-function doServidor(ca: ReturnType<typeof caDaLoja>, o: { nomes?: any[]; vencido?: boolean } = {}): Par {
+function doServidor(ca: ReturnType<typeof caDaLoja>, o: { nomes?: any[]; vencido?: boolean; futuro?: boolean } = {}): Par {
   const k = chaves();
   const c = forge.pki.createCertificate();
   c.publicKey = k.publica;
   c.serialNumber = '02';
-  c.validity.notBefore = new Date(Date.now() - (o.vencido ? 10 : 1) * 86_400_000);
+  // futuro: gerado com o relógio 3 dias adiantado (o gen-cert põe o início em "ontem") — só vale daqui a 2 dias (EDGE-R1-53).
+  c.validity.notBefore = o.futuro ? new Date(Date.now() + 2 * 86_400_000) : new Date(Date.now() - (o.vencido ? 10 : 1) * 86_400_000);
   c.validity.notAfter = new Date(Date.now() + (o.vencido ? -86_400_000 : 3650 * 86_400_000));
   c.setSubject([{ name: 'commonName', value: 'regem.local' }]);
   c.setIssuer(ca.c.subject.attributes);
@@ -188,9 +190,22 @@ const cscCa = process.env.SystemRoot ? join(process.env.SystemRoot, 'Microsoft.N
     expect(await diagnostico(doServidor(ca), null)).toMatch(/^erro=o certificado/);
   });
 
+  // EDGE-R1-53: o certificado DA LOJA que ainda não vale (gerado com o relógio adiantado) dizia "não é o da loja
+  // (reinstale o servidor)" — e reinstalar o mantinha. Agora a frase diz a data e o que fazer; o de outra CA segue "não é".
+  it('EDGE-R1-53: o certificado da loja que só vale daqui a 2 dias diz a data e manda conferir a hora (não "não é o da loja")', async () => {
+    const ca = caDaLoja();
+    const saida = await diagnostico(doServidor(ca, { futuro: true }), ca.pem);
+    expect(saida).toMatch(/^erro=o certificado do sistema deste servidor só vale a partir de \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}: confira a data e a hora deste computador/m);
+    expect(saida).not.toContain('não é o da loja');
+    const vencido = await diagnostico(doServidor(ca, { vencido: true }), ca.pem);
+    expect(vencido).toMatch(/^erro=o certificado do sistema deste servidor venceu em \d{2}\/\d{2}\/\d{4}/m);
+    // De outra CA (mesmo nome), mesmo fora da validade: "não é o da loja" — a data só se diz do certificado que É da loja.
+    expect(await diagnostico(doServidor(caDaLoja(), { futuro: true }), ca.pem)).toContain('erro=o certificado do sistema deste servidor não é o da loja');
+  });
+
   it('o fonte usa a conferência na chamada e confere a assinatura com a chave da CA (sha256WithRSA)', () => {
     const cs = readFileSync(join(EDGE, 'bandeja', 'RegemServidor.cs'), 'utf8');
-    expect(cs).toContain('req.ServerCertificateValidationCallback = ConferirCertificado;');
+    expect(cs).toMatch(/req\.ServerCertificateValidationCallback = delegate \(object remetente, X509Certificate cert, X509Chain cadeia, SslPolicyErrors erros\)\s*\{\s*return ConferirCertificado\(cert, erros, motivoCert\);/);
     expect(cs).toMatch(/if \(erros == SslPolicyErrors\.None\) return true;/);
     expect(cs).toMatch(/RemoteCertificateNameMismatch \| SslPolicyErrors\.RemoteCertificateNotAvailable\)\) != 0\) return false;/);
     expect(cs).toContain('rsa.VerifyData(tbs, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)');

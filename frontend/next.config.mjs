@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // 'standalone' gera um server.js autossuficiente para rodar em container (EasyPanel/Docker).
+  // 'standalone' gera um server.js autossuficiente para rodar em container (Dokploy/Docker).
   output: 'standalone',
   // Não falhar o build por lint (checagem de tipos continua ativa).
   eslint: { ignoreDuringBuilds: true },

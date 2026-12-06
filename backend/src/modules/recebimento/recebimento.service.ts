@@ -20,6 +20,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
+import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
+import { randomUUID } from 'node:crypto';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { sqlUnidade, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
@@ -330,6 +333,11 @@ export class RecebimentoService {
       // Os insumos da nota TRAVADOS de uma vez, em ordem (EST-D-01): o custo médio de cada um é lido e gravado com
       // ninguém mais dando entrada nele; duas notas com os mesmos insumos em outra ordem não ficam esperando uma a outra.
       await travarInsumos(tx, tenantId, itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId));
+      // CONFIRMAR DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o recebimento
+      // inteiro") volta como o lançamento NOVO da cadeia dela (`ref_id` = o último estorno, `corrige_id` = a raiz), na posição da
+      // raiz — a entrada solta bateria no índice único. O custo dela é refeito pelos movimentos e nenhuma conta nova nasce.
+      const deNovo = await linhasParaReceberDeNovo(tx, tenantId, 'recebimento_item', itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.id));
+      const refazer = new Map<string, { item: string; unidade: string | null; ids: string[] }>();
 
       let entradas = 0;
       // A CONTA A PAGAR EM CENTAVOS (EST-R4-01, auditoria do Estoque, rodada 4): somava `qtd × custo` em ponto flutuante e
@@ -349,17 +357,33 @@ export class RecebimentoService {
           // é (tenant, ref_tipo, ref_id, item_id): usando o id do documento, duas linhas
           // do MESMO item na mesma nota colidiriam. Com o id da linha, a idempotência
           // fica garantida pelo banco, não só pela trava acima.
-          const [mov] = await tx.insert(movimentoEstoque).values({
-            tenantId,
-            itemId: it.itemId,
-            tipo: 'entrada',
-            quantidade: String(qtd),
-            custoUnitario: custo != null ? String(custo) : undefined,
-            motivo: 'recebimento',
-            refTipo: 'recebimento_item',
-            refId: it.id,
-            data: rec.data,
-          }).returning({ id: movimentoEstoque.id });
+          const cadeia = deNovo.get(it.id);
+          let mov: { id: string };
+          if (cadeia) {
+            mov = { id: randomUUID() };
+            await tx.execute(sql`
+              insert into movimento_estoque (id, tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id,
+                                             corrige_id, data, created_at)
+              values (${mov.id}, ${tenantId}, ${cadeia.raiz.unidade_id}::uuid, ${it.itemId}, 'entrada', ${String(qtd)}::numeric,
+                      ${custo != null ? String(custo) : null}::numeric, 'recebimento', 'correcao', ${cadeia.ultimoEstorno.id},
+                      ${cadeia.raiz.id}, ${rec.data}::date, clock_timestamp())`);
+            const k = `${it.itemId}|${cadeia.raiz.unidade_id ?? ''}`;
+            const g = refazer.get(k) ?? { item: it.itemId, unidade: cadeia.raiz.unidade_id, ids: [] };
+            g.ids.push(mov.id);
+            refazer.set(k, g);
+          } else {
+            [mov] = await tx.insert(movimentoEstoque).values({
+              tenantId,
+              itemId: it.itemId,
+              tipo: 'entrada',
+              quantidade: String(qtd),
+              custoUnitario: custo != null ? String(custo) : undefined,
+              motivo: 'recebimento',
+              refTipo: 'recebimento_item',
+              refId: it.id,
+              data: rec.data,
+            }).returning({ id: movimentoEstoque.id });
+          }
           entradas++;
 
           // O lote também nasce com a validade PENDENTE ("não sei", EST-R3-01): ele recebe a data quando alguém informar.
@@ -386,13 +410,16 @@ export class RecebimentoService {
 
           // Custo médio ponderado móvel DA LOJA da nota (mig 257):
           // novo = (saldoAntes×custoMédioAtual + qtd×custoEntrada) / (saldoAntes + qtd)
-          if (custo != null)
+          // (a linha recebida de novo não pondera aqui: o custo dela é refeito pela cadeia, depois do laço)
+          if (custo != null && !cadeia)
             await ponderarCustoDaEntrada(tx, tenantId, mov.id, it.itemId, qtd, custo);
         }
       }
+      for (const g of refazer.values()) await refazerCustoDaCorrecao(tx, tenantId, g.item, g.unidade, g.ids);
+      const contaMantida = deNovo.size > 0;
 
-      // Contas a pagar nascem do recebimento (fornecedor + valor).
-      if (!opcoes.semConta && rec.fornecedorId && valorCentavos > 0) {
+      // Contas a pagar nascem do recebimento (fornecedor + valor) — menos na nota confirmada de novo (a conta da 1ª vale).
+      if (!opcoes.semConta && !contaMantida && rec.fornecedorId && valorCentavos > 0) {
         await tx.insert(tituloFinanceiro).values({
           tenantId,
           unidadeId: rec.unidadeId,
@@ -417,7 +444,7 @@ export class RecebimentoService {
         })
         .where(eq(recebimento.id, id));
 
-      return { ok: true, entradas };
+      return { ok: true, entradas, ...(contaMantida ? { contaMantida: true } : {}) };
     });
 
     await this.auditoria.registrar({

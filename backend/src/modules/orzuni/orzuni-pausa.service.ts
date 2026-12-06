@@ -61,20 +61,53 @@ export class OrzuniPausaService {
     return ligacaoDaLoja(this.db, tenantId, unidadeId, this.log);
   }
 
-  private cliente(cfg: ConfigOrzuni, segredo: string): ClienteMcp {
+  private cliente(
+    cfg: ConfigOrzuni,
+    segredo: string,
+    o: { permissoes?: readonly string[]; tentativas?: number; tempoLimiteMs?: number } = {},
+  ): ClienteMcp {
     const chave = `${cfg.emissor}|${cfg.aplicativo}`;
     if (!this.dmsId || this.dmsId.chave !== chave)
       this.dmsId = { chave, cliente: new ClienteDmsId({ emissor: cfg.emissor, aplicativo: cfg.aplicativo, segredo: cfg.segredo, buscar: this.buscar }) };
     return new ClienteMcp({
       endereco: cfg.endereco,
       recurso: cfg.recurso,
-      permissoes: PERMISSOES_DA_PAUSA,
+      permissoes: o.permissoes ?? PERMISSOES_DA_PAUSA,
       dmsId: this.dmsId.cliente,
       ligacao: segredo,
       cliente: { nome: 'regem', versao: versaoNoAr() },
       buscar: this.buscar,
-      tentativas: 2,
+      tentativas: o.tentativas ?? 2,
+      ...(o.tempoLimiteMs ? { tempoLimiteMs: o.tempoLimiteMs } : {}),
     });
+  }
+
+  /**
+   * A LOJA NO iFOOD AGORA (05/12/2026 — o `consultar_loja` com aplicativo = iFood, quando o cliente pergunta se a loja está
+   * aberta no iFood): `loja_status_ler` (o painel: `status.aberta` é o `available` do iFood) e `interrupcoes_listar` (as pausas
+   * com início e fim), juntas, com a ligação da loja lida na hora (V75) e só `loja.ler` no token. Tem gente esperando: uma
+   * tentativa e 4 s por chamada (V106; o prazo total fica com quem chama). Nunca rejeita: sem ligação ou sem o painel → null;
+   * as pausas que não vieram → `pausas: null` (a leitura fala só do aberta/fechada).
+   */
+  async situacaoAgora(tenantId: string, unidadeId: string): Promise<{ painel: unknown; pausas: unknown[] | null } | null> {
+    const cfg = lerConfigOrzuni();
+    if (ehServidorLocal() || !cfg.envioLigado) return null;
+    try {
+      const lig = await this.ligacao(tenantId, unidadeId);
+      if ('motivo' in lig) return null;
+      const c = this.cliente(cfg, lig.segredo, { permissoes: ['loja.ler'], tentativas: 1, tempoLimiteMs: 4000 });
+      const [painel, pausas] = await Promise.all([
+        c.chamar('loja_status_ler', {}, { leitura: true }),
+        c.chamar('interrupcoes_listar', {}, { leitura: true }).then(
+          (v: any) => (Array.isArray(v) ? v : Array.isArray(v?.interrupcoes) ? v.interrupcoes : null),
+          () => null,
+        ),
+      ]);
+      return painel && typeof painel === 'object' ? { painel, pausas } : null;
+    } catch (e: any) {
+      this.log.warn(`situação da loja no iFood (loja ${unidadeId}): ${e?.message ?? e}`);
+      return null;
+    }
   }
 
   /**

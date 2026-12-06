@@ -127,7 +127,8 @@ describe('EDGE-R1-34 — o contato com a nuvem pelo relógio que não volta', ()
     p.passar(31_000);
     p.bater(false);
     expect(situacaoDaNuvem(p.anotacao, p.parede)).toMatchObject({ situacao: 'falhando', motivo: 'falha' });
-    // A anotação gravada no FUTURO (antes de o relógio voltar) não serve de ponto de partida: conta do zero.
+    // A anotação gravada no FUTURO (antes de o relógio voltar): o tempo desde a gravação não conta (nunca negativo) — aqui a
+    // duração que ela confirmou era zero, então segue zero (EDGE-R1-66: a duração confirmada fica, ver abaixo).
     const q = processo(T);
     q.bater(false);
     q.acertarRelogio(-60 * 60_000);
@@ -141,6 +142,81 @@ describe('EDGE-R1-34 — o contato com a nuvem pelo relógio que não volta', ()
     expect(daemon).not.toMatch(/anotarContatoNuvem\(res\.ok && !erro\)/);
     expect(daemon).toMatch(/proximaAnotacao\(\{ ok, atual, agora: Date\.now\(\), mono: performance\.now\(\), memoria: memoriaDoContato \}\)/);
     expect(daemon).toMatch(/from '\.\/contato-nuvem\.mjs'/);
+  });
+
+  // EDGE-R1-66 (auditoria do Edge, Rodada 1 do prompt único, 04/12/2026): batida boa; a rede cai; o relógio é acertado −1 h no
+  // meio da queda; 181 s sem a nuvem; o serviço do sync reinicia (a memória some, a anotação gravada fica). Antes: "falhando" antes
+  // do reinício e "sem informação" logo depois, sem contato novo nenhum — o aviso só voltava 120 s depois (os instantes de parede
+  // gravados ficaram no futuro e a falha recomeçava do zero).
+  it('EDGE-R1-66: o reinício do sync depois do acerto de −1 h não apaga o aviso de 181 s de queda; ele fica até a batida boa', () => {
+    const p = processo(T);
+    p.bater(true);
+    p.passar(10_000);
+    p.bater(false); // a rede caiu
+    p.acertarRelogio(-60 * 60_000);
+    for (let s = 30; s <= 180; s += 30) {
+      p.passar(30_000);
+      p.bater(false);
+    }
+    p.passar(1_000); // 181 s de queda
+    p.bater(false);
+    const antesDoReinicio = situacaoDaNuvem(p.anotacao, p.parede);
+    expect(antesDoReinicio).toMatchObject({ situacao: 'falhando', motivo: 'falha' });
+    expect(p.anotacao.falhandoHaMs).toBe(181_000);
+    const semContatoAntes = p.anotacao.semContatoHaMs;
+
+    p.reiniciar(); // o processo recomeça; a anotação gravada fica
+    p.bater(false); // a primeira batida do processo novo, ainda sem rede
+    const depois = situacaoDaNuvem(p.anotacao, p.parede);
+    expect(depois.situacao).toBe('falhando'); // antes: 'sem_informacao'
+    expect(depois.motivo).toBe('falha');
+    expect(p.anotacao.falhandoHaMs).toBeGreaterThanOrEqual(181_000); // antes: 0
+    expect(p.anotacao.semContatoHaMs).toBeGreaterThanOrEqual(semContatoAntes); // antes: null
+    // A faixa diz desde quando: os mesmos 181 s (o reinício não "rejuvenesce" a queda).
+    expect(p.parede - depois.desde!).toBe(181_000);
+
+    // Segue falhando a cada batida ruim do processo novo, e só a batida boa tira o aviso.
+    p.passar(30_000);
+    p.bater(false);
+    expect(situacaoDaNuvem(p.anotacao, p.parede)).toMatchObject({ situacao: 'falhando', motivo: 'falha' });
+    expect(p.anotacao.falhandoHaMs).toBe(211_000);
+    p.passar(5_000);
+    p.bater(true);
+    expect(situacaoDaNuvem(p.anotacao, p.parede)).toMatchObject({ situacao: 'ok', semConexaoDesde: null });
+  });
+
+  it('EDGE-R1-66: só o intervalo NEGATIVO desde a gravação vira zero; o processo parado conta o tempo parado', () => {
+    // O relógio voltou DEPOIS da gravação: o intervalo seria negativo → zero, e a duração confirmada (150 s) fica.
+    const a = processo(T);
+    a.bater(false);
+    a.passar(150_000);
+    a.bater(false);
+    a.acertarRelogio(-60 * 60_000);
+    a.reiniciar();
+    a.bater(false);
+    expect(a.anotacao.falhandoHaMs).toBe(150_000);
+    expect(situacaoDaNuvem(a.anotacao, a.parede)).toMatchObject({ situacao: 'falhando', motivo: 'falha' });
+    // O serviço ficou parado 90 s (o PC reiniciou) no meio de uma queda de 60 s: 150 s ao voltar, sem esperar mais 2 min.
+    const b = processo(T);
+    b.bater(true);
+    b.passar(5_000);
+    b.bater(false);
+    b.passar(60_000);
+    b.bater(false);
+    b.reiniciar();
+    b.passar(90_000);
+    b.bater(false);
+    expect(b.anotacao.falhandoHaMs).toBe(150_000);
+    expect(b.anotacao.semContatoHaMs).toBe(155_000);
+    expect(situacaoDaNuvem(b.anotacao, b.parede)).toMatchObject({ situacao: 'falhando', motivo: 'falha' });
+    // Depois de um contato certo, a falha que começa no processo novo começa do zero (a duração confirmada era "nenhuma").
+    const c = processo(T);
+    c.bater(true);
+    c.reiniciar();
+    c.passar(10_000);
+    c.bater(false);
+    expect(c.anotacao.falhandoHaMs).toBe(0);
+    expect(c.anotacao.semContatoHaMs).toBe(10_000);
   });
 
   it('a anotação ANTIGA segue valendo como antes (a loja tem o daemon de antes até o próximo .exe)', () => {

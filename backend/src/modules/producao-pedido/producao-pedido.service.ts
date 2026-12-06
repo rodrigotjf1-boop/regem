@@ -3261,10 +3261,18 @@ export class ProducaoPedidoService {
     // é o que diz à cozinha o que parar (auditoria do KDS, 20/10/2026).
     // No KDS (`tirados`), o item TIRADO numa alteração do pedido (mig 362) fica no cartão, riscado ("Tirar"), até a
     // cozinha tocar em "Visto" — quem já começou a fazer precisa ver o que parar. O tirado pelo PDV (sem `mudouEm`) sai.
+    // Os itens se agrupam pelo pedido numa passada (DES-R1-06): antes cada cartão filtrava a lista inteira (300 cartões × 1.500
+    // itens = 450.000 leituras a cada leitura da fila). Dentro do cartão, a ordem é a do resultado do banco, como no filtro.
+    const porPedido = new Map<string, (typeof itens)[number][]>();
+    for (const i of itens) {
+      const doPedido = porPedido.get(i.pedidoId);
+      if (doPedido) doPedido.push(i);
+      else porPedido.set(i.pedidoId, [i]);
+    }
     return pedidos.map((p) => ({
       ...p,
-      itens: itens.filter(
-        (i) => i.pedidoId === p.id && (p.status === 'cancelado' || i.status !== 'removido' || (!!opts.tirados && tiradoAindaNaoVisto(p, i))),
+      itens: (porPedido.get(p.id) ?? []).filter(
+        (i) => p.status === 'cancelado' || i.status !== 'removido' || (!!opts.tirados && tiradoAindaNaoVisto(p, i)),
       ),
     }));
   }
@@ -5683,7 +5691,9 @@ export class ProducaoPedidoService {
   async setFluxoDoKds(tenantId: string, equipamentoId: string, dto: any, ator?: AtorKds, unidadeAtual: string | null = null) {
     const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
     if (!k.ativo) throw new BadRequestException('Este KDS está desligado. Ligue-o em Configurações › Equipamentos antes de ajustar o fluxo.');
-    if (await edgeAtivo(this.db, tenantId)) {
+    // A loja DESTE KDS decide (auditoria do edge R1, lateral do EDGE-R1-76): o servidor da loja A não trava o fluxo do KDS da
+    // loja B. O KDS sem loja (da rede) continua pela empresa inteira (V4/V53).
+    if (await edgeAtivo(this.db, tenantId, k.unidadeId ?? null)) {
       throw new ForbiddenException(
         'Com o servidor da loja ligado, o lugar do KDS no fluxo se ajusta no próprio servidor (abra este KDS pela rede da loja).',
       );
