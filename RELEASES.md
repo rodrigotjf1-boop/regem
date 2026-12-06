@@ -12,6 +12,18 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Desempenho — auditoria R2 (05/12; mig 558; DES-R1-24 a 39 e os laterais; ERR-1470 a 1472, 1474, 1475).** **PEDE `.exe` E
+  `.zip`.** **No `.exe`** (só ele troca): o `sync-daemon.mjs` — a descarga explícita pela chave primária, os avisos da
+  telemetria do recebimento e da conferência rápida dos pedidos depois do commit (ERR-1470) e a deduplicação da telemetria
+  que esquece a chave vencida. Nenhuma env nova. **No `.zip`**: a API (Curva ABC e ranking com os descontos só do período e
+  com desempate; o Painel pelo intervalo do dia; a regra do canal pela comanda com a empresa — no servidor da loja era ela que
+  lia a `pedido_externo` inteira, ERR-1474; a rota da venda só com equipamento da própria empresa, ERR-1471; a venda e a
+  alteração do pedido lendo o módulo KDS pela própria transação, ERR-1472; destinos, opções, etiquetas e o contexto da venda
+  em lote; o aviso do ponto por empresa; comanda, escolhas do checkout, ponderação das entradas e a memória das sessões) e as
+  telas (WhatsApp, Painel de produção, Encomendas e Frota param de ler com a aba oculta; o resumo do KDS; a vitrine do
+  cardápio; Delivery › Configurações carrega o painel de Atendimento sob demanda). **Migration:** a 558 (dois índices de
+  período, sem `@cloud-only`) a loja aplica sozinha ao atualizar. Não pede APK.
+
 - **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
   migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
   devolver" (e o texto "devolva pelo app do banco") saiu: o servidor recusa a gravação do pedido pago que mudaria de valor
