@@ -396,6 +396,24 @@ descrever('aniversário — regra, proteção, cupom e automática (Postgres)', 
     expect((await aniversario.regraDoCupom(novo.id))?.soAniversariantes).toBe(true);
   });
 
+  it('PROMO-R1-51: desmarcar o "só aniversariantes" devolve o cupom às sugestões — o mesmo critério do código digitado', async () => {
+    const { t, token } = await empresa();
+    const marina = await cliente(t, 'Marina Lopes', '21987650011', null);
+    const cardapio = new (CardapioService as any)(db, {}, {}, {}, {}, {}, { emit: () => true }, {}, undefined, undefined, new AniversarioService(db)) as CardapioService;
+    const sugeridos = async () => ((await cardapio.cuponsDisponiveis(token, undefined, 100)) as any[]).map((c) => c.codigo).sort();
+    const criado: any = await cardapio.criarCupom(t, null, { codigo: 'NIVER10', tipo: 'valor', valor: 10, soAniversariantes: true });
+    // O presente pessoal de outra pessoa nunca é sugerido (a regra dele continua valendo).
+    const [pessoal] = await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo) values ($1,'PRESENTEMARINA','valor','10',true) returning id`, [t]);
+    await q(`insert into cupom_regra (cupom_id, tenant_id, cliente_id, chave_telefone, origem) values ($1,$2,$3,'21987650011','aniversario')`, [pessoal.id, t, marina]);
+    expect(await sugeridos()).toEqual([]);
+    // A edição desmarca: a linha da regra fica, vazia (sem cliente e sem "só aniversariantes").
+    await cardapio.criarCupom(t, null, { codigo: 'NIVER10', tipo: 'valor', valor: 10, soAniversariantes: false });
+    expect(await q(`select so_aniversariantes, cliente_id from cupom_regra where cupom_id = $1`, [criado.id])).toEqual([{ so_aniversariantes: false, cliente_id: null }]);
+    // O código digitado concede os R$ 10 numa sacola de R$ 100 — e a sugestão agora mostra o mesmo cupom (antes, lista vazia).
+    expect(await cardapio.validarCupomPublico(token, 'NIVER10', 100)).toMatchObject({ valido: true, desconto: 10 });
+    expect(await sugeridos()).toEqual(['NIVER10']);
+  });
+
   it('a automática: quem ganha passa pela proteção; o cupom pessoal nasce na hora de mandar; o clique já aplica o cupom', async () => {
     const { t, token } = await empresa();
     const hoje = hojeISO();
