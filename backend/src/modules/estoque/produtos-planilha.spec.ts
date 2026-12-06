@@ -356,6 +356,36 @@ describe('planilha de produtos — exportação', () => {
     }
   });
 
+  // EST-R1-61 (auditoria do Estoque R1b; V164, ERR-1325 da categoria): a marca com vírgula voltava dividida ao importar o
+  // próprio arquivo do Regem ("Campo, Serra e Mar" + "Boa Mesa" viravam 3 marcas). No formato do Regem a lista é reversível.
+  it('EST-R1-61: marcas com vírgula (e com ";") voltam literais do próprio arquivo, em CSV e em Excel; saldo, mínimo e custo preservados', () => {
+    const marcas = ['Campo, Serra e Mar', 'Boa Mesa', 'Sabor; Raiz', 'Fim;'];
+    const item = {
+      id: 'm1', nome: 'Arroz de marca', nomeComercial: 'Arroz tipo 1, pacote 5 kg', marcas, categoriaNome: 'Grãos, cereais e farinhas',
+      unidadeMedida: 'kg', estoqueMinimo: '1.25', saldo: '3.125', custoMedio: 5.49, valorEstoque: 17.16, fornecedorNomes: [], setorNomes: [], conversoes: [], validadeAbertoDias: null,
+    };
+    const { linhas } = tabelaDeExportacao([item], true);
+    expect(linhas[1][2]).toBe('Campo, Serra e Mar; Boa Mesa; Sabor;; Raiz; Fim;;');
+    for (const [nome, arquivo] of [['p.xlsx', escreverXlsx(linhas)], ['p.csv', escreverCsv(linhas)]] as [string, Buffer][]) {
+      const { tabela, decimalPonto } = lerTabela(arquivo, nome);
+      const p = montarPrevia(tabela, decimalPonto, [], []);
+      expect([nome, p.formato]).toEqual([nome, 'regem']);
+      expect([nome, p.linhas[0]]).toEqual([
+        nome,
+        expect.objectContaining({
+          nome: 'Arroz de marca', nomeComercial: 'Arroz tipo 1, pacote 5 kg', marcas, categoria: 'Grãos, cereais e farinhas',
+          quantidade: 3.125, estoqueMinimo: 1.25, custo: 5.49,
+        }),
+      ]);
+    }
+  });
+
+  it('EST-R1-61: a planilha de FORA (genérica) segue a heurística de texto livre — vírgula, ";" e "|" separam marcas', () => {
+    const p = montarPrevia([['Produto', 'Marcas'], ['Feijão de teste', 'Marca A, Marca B; Marca C | Marca D']], false, [], []);
+    expect(p.formato).toBe('generico');
+    expect(p.linhas[0].marcas).toEqual(['Marca A', 'Marca B', 'Marca C', 'Marca D']);
+  });
+
   it('reimportar na mesma empresa não traz nada de novo: tudo "igual"', () => {
     const { linhas } = tabelaDeExportacao(ITENS, false);
     const { tabela, decimalPonto } = lerTabela(escreverXlsx(linhas), 'p.xlsx');
