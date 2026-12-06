@@ -15,6 +15,7 @@ import {
 } from '@/components/loja/tipos';
 import { distanciaKm, taxaPorRaio, geocodificar } from '@/lib/geo';
 import { areaDoPonto, type AreaNoMapa } from '@/lib/area-entrega';
+import { secoesDoCardapio } from '@/lib/secoes-do-cardapio';
 import { capturarOrigem, desfazerRecusa, origemParaPedido, origemRecusada, recusarOrigem } from '@/components/loja/origem-clique';
 import type { OrigemClique } from '@/components/loja/origem-clique-regras';
 import { etapasAtivas, falta as faltaDaEtapa, foraDaAreaDoRaio, type Etapa, type EstadoFalta, type Falta } from './etapas';
@@ -452,16 +453,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     [produtos],
   );
   const produtosPromo = useMemo(() => produtos.filter((p) => p.precoDe != null && !p.esgotado), [produtos]);
-  /** Seções da vitrine: produtos sem categoria primeiro (sem título), depois cada categoria com produto. */
-  const secoes = useMemo(() => {
-    const cats: any[] = menu?.categorias ?? [];
-    const ids = new Set(cats.map((c) => c.id));
-    const soltos = produtos.filter((p) => !p.categoriaId || !ids.has(p.categoriaId));
-    const lista = cats
-      .map((c) => ({ id: String(c.id), nome: String(c.nome ?? ''), descricao: c.descricao ?? null, imagemRef: c.imagemRef ?? null, itens: produtos.filter((p) => p.categoriaId === c.id) }))
-      .filter((s) => s.itens.length > 0);
-    return soltos.length ? [{ id: '_outros', nome: cats.length ? 'Outros' : 'Cardápio', descricao: null, imagemRef: null, itens: soltos }, ...lista] : lista;
-  }, [menu, produtos]);
+  /** Seções da vitrine: produtos sem categoria primeiro (sem título), depois cada categoria com produto (numa passagem: DES-R1-33). */
+  const secoes = useMemo(() => secoesDoCardapio(menu?.categorias ?? [], produtos), [menu, produtos]);
   const resultadosBusca = useMemo(() => {
     const q = busca.trim().toLowerCase();
     if (!q) return [];

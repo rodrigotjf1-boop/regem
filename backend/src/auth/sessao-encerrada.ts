@@ -26,9 +26,18 @@ import type { DrizzleDB } from '../db/drizzle.module';
 const JTI_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONFERIDA_MS = 30_000;
 const LIMPAR_ACIMA_DE = 5_000;
+// A varredura COLETIVA das vencidas (só acima de 5 mil sessões) roda no máximo uma vez a cada 30 s em cada memória
+// (DES-R1-38, auditoria de Desempenho R2): antes, acima do limite, CADA inclusão revisitava todas as entradas — 6 mil sessões
+// numa janela de 30 s = 5,5 milhões de visitas. Nenhuma resposta depende dela: cada consulta confere o vencimento da PRÓPRIA
+// entrada (a sessão encerrada segue recusada na hora, no guarda e no tempo real — V97); a varredura só devolve a memória.
+const VARRER_A_CADA_MS = CONFERIDA_MS;
 
 const encerradas = new Map<string, number>(); // jti → quando o token vence (ms)
 const conferidas = new Map<string, number>(); // jti → até quando vale o "não estava encerrada" (ms)
+let varreuEncerradasEm = -Infinity;
+let varreuConferidasEm = -Infinity;
+// Passou o intervalo desde a última varredura (ou o relógio voltou: varre e recomeça a contar).
+const daParaVarrer = (ultima: number, agora: number) => agora - ultima >= VARRER_A_CADA_MS || agora < ultima;
 
 /** O `jti` do token, quando é um dos nossos (uuid); senão, `null` (token antigo, sem número). */
 export function jtiDoToken(payload: any): string | null {
@@ -37,8 +46,14 @@ export function jtiDoToken(payload: any): string | null {
 }
 
 function limparVencidas(agora: number) {
-  if (encerradas.size > LIMPAR_ACIMA_DE) for (const [j, vence] of encerradas) if (vence <= agora) encerradas.delete(j);
-  if (conferidas.size > LIMPAR_ACIMA_DE) for (const [j, ate] of conferidas) if (ate <= agora) conferidas.delete(j);
+  if (encerradas.size > LIMPAR_ACIMA_DE && daParaVarrer(varreuEncerradasEm, agora)) {
+    varreuEncerradasEm = agora;
+    for (const [j, vence] of encerradas) if (vence <= agora) encerradas.delete(j);
+  }
+  if (conferidas.size > LIMPAR_ACIMA_DE && daParaVarrer(varreuConferidasEm, agora)) {
+    varreuConferidasEm = agora;
+    for (const [j, ate] of conferidas) if (ate <= agora) conferidas.delete(j);
+  }
 }
 
 /** Anota na memória deste processo que a sessão foi encerrada (vale até o token vencer). */
@@ -102,4 +117,6 @@ export async function encerrarSessao(db: DrizzleDB, payload: any): Promise<boole
 export function esquecerMemoriaDasSessoes() {
   encerradas.clear();
   conferidas.clear();
+  varreuEncerradasEm = -Infinity;
+  varreuConferidasEm = -Infinity;
 }

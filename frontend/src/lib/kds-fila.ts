@@ -595,6 +595,9 @@ const aProduzir = (p: any, agoraMs = 0) =>
 export type LinhaDoItem = { pedido: any; item: any; min: number };
 export type GrupoDeItem = { descricao: string; quantidade: number; minMaisAntigo: number; linhas: LinhaDoItem[] };
 
+// O grupo do item entre pedidos (a visão por item e o resumo): a descrição sem os espaços das pontas.
+const descricaoDoGrupo = (it: any): string => String(it.descricao ?? '').trim() || 'Item sem nome';
+
 // ENTRE pedidos: um grupo por item (pela descrição), com a soma e os pedidos que o levam.
 // Ordem: o item cujo pedido espera há mais tempo vem primeiro; depois a maior quantidade.
 export function agruparPorItem(pedidos: any[], agoraMs: number): GrupoDeItem[] {
@@ -603,7 +606,7 @@ export function agruparPorItem(pedidos: any[], agoraMs: number): GrupoDeItem[] {
     if (!aProduzir(p, agoraMs)) continue;
     const min = minutosDoCartao(p, agoraMs);
     for (const it of agregarItens(p.itens ?? [])) {
-      const descricao = String(it.descricao ?? '').trim() || 'Item sem nome';
+      const descricao = descricaoDoGrupo(it);
       const g = mapa.get(descricao) ?? { descricao, quantidade: 0, minMaisAntigo: 0, linhas: [] };
       // O tirado aparece (riscado) na visão por item, mas não soma o que se produz.
       if (!itemTirado(it)) g.quantidade += Number(it.quantidade) || 0;
@@ -619,16 +622,35 @@ export function agruparPorItem(pedidos: any[], agoraMs: number): GrupoDeItem[] {
 
 export type ItemDoResumo = { descricao: string; quantidade: number; pedidos: number };
 
-// Resumo lateral: a mesma soma, da maior quantidade para a menor. Com a hora, a encomenda que ainda aguarda fica de fora.
+/**
+ * Resumo lateral: a mesma soma da visão por item, da maior quantidade para a menor. Com a hora, a encomenda que ainda aguarda
+ * fica de fora.
+ * DES-R1-32 (auditoria de Desempenho, rodada 2): o resumo se recalcula a cada segundo (o relógio da tela) e passava pela visão
+ * por item, que ordena as linhas de cada grupo e os grupos — com 100 pedidos e 25 descrições, 27 ordenações por cálculo, todas
+ * descartadas. Agora as MESMAS regras (`aProduzir`, `agregarItens` com as cópias juntas, `descricaoDoGrupo`, o tirado não soma
+ * nem conta o pedido) numa passagem, os pedidos distintos contados por descrição e UMA ordenação, a das linhas que o resumo
+ * mostra. Empate na quantidade e no nome (nomes que o português ordena juntos, como "Açaí" escrito de dois jeitos): o do pedido
+ * mais antigo primeiro, a ordem que saía da visão por item.
+ */
 export function somarItens(pedidos: any[], agoraMs = 0): ItemDoResumo[] {
-  return agruparPorItem(pedidos, agoraMs)
+  const mapa = new Map<string, { descricao: string; quantidade: number; minMaisAntigo: number; pedidos: Set<unknown> }>();
+  for (const p of pedidos ?? []) {
+    if (!aProduzir(p, agoraMs)) continue;
+    const min = minutosDoCartao(p, agoraMs);
+    for (const it of agregarItens(p.itens ?? [])) {
+      const descricao = descricaoDoGrupo(it);
+      let g = mapa.get(descricao);
+      if (!g) mapa.set(descricao, (g = { descricao, quantidade: 0, minMaisAntigo: 0, pedidos: new Set() }));
+      g.minMaisAntigo = Math.max(g.minMaisAntigo, min);
+      if (itemTirado(it)) continue;
+      g.quantidade += Number(it.quantidade) || 0;
+      g.pedidos.add(p.id);
+    }
+  }
+  return [...mapa.values()]
     .filter((g) => g.quantidade > 0) // só o tirado: nada a produzir
-    .map((g) => ({
-      descricao: g.descricao,
-      quantidade: g.quantidade,
-      pedidos: new Set(g.linhas.filter((l) => !itemTirado(l.item)).map((l) => l.pedido.id)).size,
-    }))
-    .sort((a, b) => b.quantidade - a.quantidade || a.descricao.localeCompare(b.descricao, 'pt-BR'));
+    .sort((a, b) => b.quantidade - a.quantidade || a.descricao.localeCompare(b.descricao, 'pt-BR') || b.minMaisAntigo - a.minMaisAntigo)
+    .map((g) => ({ descricao: g.descricao, quantidade: g.quantidade, pedidos: g.pedidos.size }));
 }
 
 /**
