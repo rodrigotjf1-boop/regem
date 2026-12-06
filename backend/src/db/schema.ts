@@ -3778,6 +3778,9 @@ export const fidelidadeResgate = pgTable('fidelidade_resgate', {
   pedidoId: uuid('pedido_id'), // pedido em que o prêmio foi USADO
   geradoPorPedidoId: uuid('gerado_por_pedido_id'), // pedido que GEROU o prêmio (rollback no cancelamento, mig 125)
   status: text('status').notNull().default('disponivel'), // disponivel | resgatado | usado | expirado
+  // Quantos pontos o prêmio CUSTOU — a meta do plano quando ele foi gerado (PROMO-R1-30, mig 9XX). O saldo desconta este
+  // número, não a meta de hoje: editar a meta vale só para os próximos prêmios. Nulo = linha antiga (vale a meta do plano).
+  pontosCusto: integer('pontos_custo'),
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 

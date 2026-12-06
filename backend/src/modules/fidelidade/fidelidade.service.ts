@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
 import { periodoDaConsulta } from '../../common/periodo';
+import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
 import {
   categoriaProduto,
   fidelidadeAjuste,
@@ -24,6 +25,15 @@ function descreverRecompensa(p: any): string {
   if (p.recompensaTipo === 'valor_fixo') return `R$ ${v.toFixed(2)} de desconto no próximo pedido`;
   if (p.recompensaTipo === 'percentual_produtos') return `${v}% OFF em produtos selecionados`;
   return `${v}% OFF no próximo pedido`;
+}
+
+/**
+ * O plano VALE — pontua e aparece na vitrine: ligado E na situação 'ativo' (PROMO-R1-37). A MESMA régua na pontuação, na
+ * vitrine e no estado do cliente (V74): antes a vitrine olhava só o "ligado" e a pontuação, os dois — o plano finalizado e
+ * reativado voltava à vitrine e o pedido ganhava zero ponto.
+ */
+export function planoValendo(p: { ativo?: boolean | null; status?: string | null }): boolean {
+  return p.ativo === true && p.status === 'ativo';
 }
 
 @Injectable()
@@ -65,9 +75,12 @@ export class FidelidadeService {
       prazoResgateDias: dto.prazoResgateDias ? Number(dto.prazoResgateDias) || null : null,
     };
     if (dto.id) {
+      // PROMO-R1-37: "ligado" e a situação mudam JUNTOS. Reativar (marcar Ativo) o plano finalizado o devolve à situação
+      // 'ativo' — antes ficava ligado e 'finalizando': a vitrine o mostrava e o pedido ganhava zero ponto. Desligar mantém a
+      // situação (o finalizado segue finalizado; o ativo desligado fica pausado).
       const [row] = await this.db
         .update(fidelidadePlano)
-        .set(vals)
+        .set(vals.ativo ? { ...vals, status: 'ativo' } : vals)
         .where(and(eq(fidelidadePlano.id, dto.id), eq(fidelidadePlano.tenantId, tenantId)))
         .returning();
       if (!row) throw new NotFoundException('Plano não encontrado.');
@@ -121,41 +134,57 @@ export class FidelidadeService {
   }
 
   // Ajuste manual de pontos (adicionar/retirar) buscando pelo telefone.
+  //
+  // PROMO-R1-38: a retirada acima do saldo é RECUSADA (400 com o saldo que dá para retirar) e o saldo da resposta é o GRAVADO,
+  // lido na mesma transação depois do recálculo. Antes o extrato gravava a retirada inteira (−3 com saldo 1), o gatilho
+  // segurava o saldo em zero e a resposta fazia a conta à parte: o acréscimo seguinte "informava" 1 e o banco tinha 0 (os −3
+  // ainda pesavam no extrato). Um ajuste por vez no saldo deste telefone neste plano (a trava da transação).
   async ajustarPontos(tenantId: string, planoId: string, dto: any) {
     const tel = soDigitos(dto?.telefone);
     if (!tel) throw new BadRequestException('Informe o telefone.');
     const delta = Math.trunc(Number(dto?.delta) || 0);
     if (!delta) throw new BadRequestException('Informe quantos pontos adicionar ou retirar.');
-    const [plano] = await this.db
-      .select()
-      .from(fidelidadePlano)
-      .where(and(eq(fidelidadePlano.id, planoId), eq(fidelidadePlano.tenantId, tenantId)));
-    if (!plano) throw new NotFoundException('Plano não encontrado.');
-    // O ajuste manual virou LANÇAMENTO (mig 274). Antes era escrito direto no número do
-    // saldo — não aparecia em lugar nenhum, não sincronizava e, com o saldo passando a ser
-    // recalculado do extrato, sumiria no ponto seguinte. O gatilho recalcula o saldo a
-    // partir daqui; este método não escreve mais o número.
-    const saldo = await this.saldo(tenantId, planoId, tel);
-    await this.db.insert(fidelidadeAjuste).values({
-      tenantId,
-      planoId,
-      telefone: tel,
-      clienteId: dto.clienteId ?? null,
-      delta,
-      motivo: typeof dto?.motivo === 'string' ? dto.motivo.slice(0, 200) : null,
+    return this.db.transaction(async (tx: any) => {
+      const [plano] = await tx
+        .select()
+        .from(fidelidadePlano)
+        .where(and(eq(fidelidadePlano.id, planoId), eq(fidelidadePlano.tenantId, tenantId)));
+      if (!plano) throw new NotFoundException('Plano não encontrado.');
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fidelidade-saldo:${tenantId}`}), hashtext(${`${planoId}:${tel}`}))`);
+      // O ajuste manual virou LANÇAMENTO (mig 274). Antes era escrito direto no número do
+      // saldo — não aparecia em lugar nenhum, não sincronizava e, com o saldo passando a ser
+      // recalculado do extrato, sumiria no ponto seguinte. O gatilho recalcula o saldo a
+      // partir daqui; este método não escreve o número.
+      const saldo = await this.saldo(tenantId, planoId, tel, tx);
+      if (saldo + delta < 0)
+        throw new BadRequestException(
+          saldo > 0
+            ? `O cliente tem ${saldo} ponto(s) neste plano: dá para retirar até ${saldo}.`
+            : 'O cliente não tem pontos neste plano para retirar.',
+        );
+      await tx.insert(fidelidadeAjuste).values({
+        tenantId,
+        planoId,
+        telefone: tel,
+        clienteId: dto.clienteId ?? null,
+        delta,
+        motivo: typeof dto?.motivo === 'string' ? dto.motivo.slice(0, 200) : null,
+      });
+      let premios = 0;
+      // Crédito manual pode cruzar a meta (gera prêmio) uma ou mais vezes — cada prêmio gerado desconta o custo dele no
+      // recálculo do gatilho; o saldo de cada volta é o gravado.
+      let novo = await this.saldo(tenantId, planoId, tel, tx);
+      while (plano.pontosMeta >= 1 && novo >= plano.pontosMeta) {
+        await this.gerarResgate(tenantId, plano, tel, dto.clienteId, undefined, tx);
+        premios++;
+        const depois = await this.saldo(tenantId, planoId, tel, tx);
+        if (depois >= novo) break; // o recálculo não descontou: não gera outro (nunca um laço sem fim)
+        novo = depois;
+      }
+      // Só o cadastro (nome/cliente) — o número vem do recálculo.
+      await this.marcarCliente(tenantId, planoId, tel, dto.nome, dto.clienteId, tx);
+      return { ok: true, saldo: await this.saldo(tenantId, planoId, tel, tx), premiosGerados: premios };
     });
-    let novo = Math.max(0, saldo + delta);
-    let premios = 0;
-    // Crédito manual pode cruzar a meta (gera prêmio) uma ou mais vezes — cada prêmio
-    // gerado desconta a meta no recálculo do gatilho.
-    while (novo >= plano.pontosMeta) {
-      novo -= plano.pontosMeta;
-      premios++;
-      await this.gerarResgate(tenantId, plano, tel, dto.clienteId);
-    }
-    // Só o cadastro (nome/cliente) — o número vem do recálculo.
-    await this.marcarCliente(tenantId, planoId, tel, dto.nome, dto.clienteId);
-    return { ok: true, saldo: novo, premiosGerados: premios };
   }
 
   // Relatório de prêmios resgatados por dia/semana/mês.
@@ -213,16 +242,7 @@ export class FidelidadeService {
   ) {
     const tel = soDigitos(dados.telefone);
     if (!tel) return { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: false };
-    const planos = await this.db
-      .select()
-      .from(fidelidadePlano)
-      .where(
-        and(
-          eq(fidelidadePlano.tenantId, tenantId),
-          eq(fidelidadePlano.ativo, true),
-          eq(fidelidadePlano.status, 'ativo'),
-        ),
-      );
+    const planos = await this.planosQueValem(tenantId);
     if (!planos.length) return { pontosGanhos: 0, premios: [] as any[], aguardeIntervalo: false };
 
     // Anti-abuso: exige um intervalo mínimo entre pedidos que pontuam (o lojista
@@ -379,12 +399,18 @@ export class FidelidadeService {
     };
   }
 
-  // ===== Público (por token, via CardapioService) =====
-  async planosPublicos(tenantId: string) {
-    const planos = await this.db
+  /** Os planos que VALEM (pontuam e aparecem na vitrine) — a régua do `planoValendo`, no banco (PROMO-R1-37, V74). */
+  private planosQueValem(tenantId: string) {
+    return this.db
       .select()
       .from(fidelidadePlano)
-      .where(and(eq(fidelidadePlano.tenantId, tenantId), eq(fidelidadePlano.ativo, true)));
+      .where(and(eq(fidelidadePlano.tenantId, tenantId), eq(fidelidadePlano.ativo, true), eq(fidelidadePlano.status, 'ativo')));
+  }
+
+  // ===== Público (por token, via CardapioService) =====
+  async planosPublicos(tenantId: string) {
+    // A MESMA régua da pontuação (PROMO-R1-37): antes só o "ligado" — o plano ligado e 'finalizando' aparecia e não pontuava.
+    const planos = await this.planosQueValem(tenantId);
     return planos.map((p) => ({
       id: p.id,
       nome: p.nome,
@@ -420,14 +446,15 @@ export class FidelidadeService {
     const planoById = new Map(planos.map((p) => [p.id, p]));
     return {
       planos: planos
-        .filter((p) => p.ativo || (saldoPorPlano.get(p.id) ?? 0) > 0)
+        .filter((p) => planoValendo(p) || (saldoPorPlano.get(p.id) ?? 0) > 0)
         .map((p) => ({
           id: p.id,
           nome: p.nome,
           pontos: saldoPorPlano.get(p.id) ?? 0,
           pontosMeta: p.pontosMeta,
           recompensa: descreverRecompensa(p),
-          ativo: p.ativo,
+          // "Ativo" = pontua agora: a régua da pontuação e da vitrine (PROMO-R1-37).
+          ativo: planoValendo(p),
         })),
       resgates: resgates.map((r) => ({
         id: r.id,
@@ -482,6 +509,8 @@ export class FidelidadeService {
   }
 
   // Calcula o desconto de um prêmio para um carrinho (não muta nada).
+  // PROMO-R1-39: em CENTAVOS, com um arredondamento só (`percentualCentavos`, como os cupons — ERR-1374). Antes `toFixed(2)` em
+  // ponto flutuante: 10% de R$ 10,05 dava R$ 1,00 (1,005 é 1,00499…) e de R$ 10,15, R$ 1,01 — o certo é R$ 1,01 e R$ 1,02.
   static descontoPremio(
     recompensaTipo: string,
     recompensaValor: number,
@@ -490,15 +519,16 @@ export class FidelidadeService {
     subtotal: number,
   ): number {
     const v = Number(recompensaValor) || 0;
-    if (recompensaTipo === 'valor_fixo') return Math.min(subtotal, v);
+    const subtotalCent = paraCentavos(subtotal);
+    if (recompensaTipo === 'valor_fixo') return paraReais(Math.min(subtotalCent, paraCentavos(v)));
     if (recompensaTipo === 'percentual_produtos') {
       const sel = new Set(recompensaProdutos ?? []);
-      const base = itens
+      const baseCent = itens
         .filter((i) => sel.has(i.produtoId))
-        .reduce((a, i) => a + Number(i.precoUnitario) * Number(i.quantidade), 0);
-      return Number(((base * v) / 100).toFixed(2));
+        .reduce((a, i) => a + Math.round(paraCentavos(i.precoUnitario) * (Number(i.quantidade) || 0)), 0);
+      return paraReais(percentualCentavos(baseCent, v));
     }
-    return Number(((subtotal * v) / 100).toFixed(2)); // percentual_proximo
+    return paraReais(percentualCentavos(subtotalCent, v)); // percentual_proximo
   }
 
   // Avalia o prêmio no checkout: valida posse/estado e devolve o desconto.
@@ -572,8 +602,9 @@ export class FidelidadeService {
   }
 
   // ===== Helpers de saldo/resgate =====
-  private async saldo(tenantId: string, planoId: string, tel: string): Promise<number> {
-    const [row] = await this.db
+  /** O saldo GRAVADO (o gatilho recalcula do extrato). `executor`: a transação de quem chama (V136). */
+  private async saldo(tenantId: string, planoId: string, tel: string, executor: any = this.db): Promise<number> {
+    const [row] = await executor
       .select({ pontos: fidelidadeCliente.pontos })
       .from(fidelidadeCliente)
       .where(
@@ -596,9 +627,10 @@ export class FidelidadeService {
     tel: string,
     nome?: string,
     clienteId?: string,
+    executor: any = this.db,
   ) {
     if (!nome && !clienteId) return;
-    const [ja] = await this.db
+    const [ja] = await executor
       .select({ id: fidelidadeCliente.id })
       .from(fidelidadeCliente)
       .where(
@@ -609,28 +641,34 @@ export class FidelidadeService {
         ),
       );
     if (ja) {
-      await this.db
+      await executor
         .update(fidelidadeCliente)
         .set({ nome: nome ?? undefined, clienteId: clienteId ?? undefined })
         .where(eq(fidelidadeCliente.id, ja.id));
       return;
     }
-    await this.db
+    await executor
       .insert(fidelidadeCliente)
       .values({ tenantId, planoId, telefone: tel, nome: nome ?? null, clienteId: clienteId ?? null, pontos: 0 });
   }
 
+  /**
+   * Gera o prêmio que completou a meta. PROMO-R1-30: o prêmio GUARDA quanto custou (`pontos_custo` = a meta de AGORA) e o
+   * recálculo do saldo desconta esse número — editar a meta depois vale só para os próximos prêmios. Antes o gatilho
+   * descontava a meta de hoje de cada prêmio já ganho: a cartela de 3 que virou 5 tirava 5 do prêmio que custou 3.
+   */
   private async gerarResgate(
     tenantId: string,
     plano: any,
     tel: string,
     clienteId?: string,
     geradoPorPedidoId?: string,
+    executor: any = this.db,
   ) {
     const prazoEm = plano.prazoResgateDias
       ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000)
       : null;
-    const [row] = await this.db
+    const [row] = await executor
       .insert(fidelidadeResgate)
       .values({
         tenantId,
@@ -639,6 +677,7 @@ export class FidelidadeService {
         clienteId: clienteId ?? null,
         prazoEm,
         geradoPorPedidoId: geradoPorPedidoId ?? null,
+        pontosCusto: Number(plano.pontosMeta) || null,
       })
       .returning({ id: fidelidadeResgate.id });
     return row;
