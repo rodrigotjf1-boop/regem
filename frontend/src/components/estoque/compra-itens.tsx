@@ -31,6 +31,8 @@ export function VerItensDaCompra({ lista, verFin, podeGerar, aoFechar, aoGerar }
   const itens: any[] = lista.itens ?? [];
   const foiRecebida = recebida(lista);
   const faltas = itensQueFaltaram(lista);
+  // EST-R1-68: recebido SEM conferência (a nota do Mister com "Não" — nada entrou no estoque): ninguém aferiu as quantidades.
+  const semConferencia = foiRecebida ? itens.filter((it) => it.qtdRecebida == null).length : 0;
   return (
     <Dialogo largura="lg" titulo={`${lista.nome} · ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}`} aoFechar={aoFechar}
       rodape={
@@ -44,6 +46,12 @@ export function VerItensDaCompra({ lista, verFin, podeGerar, aoFechar, aoGerar }
       <div className="space-y-3 text-sm">
         {lista.origem && <p className={texto2}>Pedido gerado com o que faltou de <b className="text-foreground">{lista.origem.nome}</b>.</p>}
         {lista.notaRef && <p className={texto2}>Nota que veio com a entrega: <b className="text-foreground">{lista.notaRef}</b>.</p>}
+        {semConferencia > 0 && (
+          <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2" role="status">
+            <b>{semConferencia === itens.length ? 'Recebido sem conferência' : `${semConferencia} de ${itens.length} itens sem conferência`}:</b>{' '}
+            ninguém contou o que chegou{semConferencia === itens.length ? '' : ' nesses itens'}. As quantidades e o valor são os do pedido — estimativa.
+          </p>
+        )}
         {faltas.length > 0 && (
           <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2" role="status">
             <b>{faltas.length} {faltas.length === 1 ? 'item veio' : 'itens vieram'} a menos do que o pedido.</b>{' '}

@@ -167,6 +167,17 @@ try {
     assert.match(tela, /temCustoNoPedido: !!it\.temCustoNoPedido/);
     assert.doesNotMatch(tela, /Number\(conf\[it\.id\]\.custoUnitario\) \|\| 0/);
   });
+  // EST-R1-68: o pedido recebido sem conferência (a nota do Mister com "Não") não diz "conferido" — o servidor manda `conferida`
+  // (toda linha aferida) e o valor sem conferência é a estimativa; o detalhe avisa quantos itens ninguém contou.
+  caso('EST-R1-68: recebido sem conferência mostra "estimativa", e o detalhe avisa', () => {
+    const lista = readFileSync(join(src, 'components', 'estoque', 'compras-secao.tsx'), 'utf8');
+    assert.match(lista, /l\.conferida === false \? 'estimativa · recebido sem conferência' : 'conferido'/);
+    assert.match(lista, /\{rotuloDoValor\(l\)\}/);
+    assert.doesNotMatch(lista, /recebida\(l\) \? 'conferido' : 'estimado'/);
+    const detalhe = readFileSync(join(src, 'components', 'estoque', 'compra-itens.tsx'), 'utf8');
+    assert.match(detalhe, /itens\.filter\(\(it\) => it\.qtdRecebida == null\)\.length/);
+    assert.match(detalhe, /Recebido sem conferência/);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
