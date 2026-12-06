@@ -12,6 +12,12 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **O Mister lê o marketing do Liame — PC11b (05/12; mig 558, SÓ NUVEM, sem `drop` — vai pelo MCP antes do merge).** A consulta
+  `marketing_da_loja` (desligada até `MISTER_MARKETING=1` na API da nuvem), a rota de leitura `GET /marketing/liame`, os dois
+  ajustes em `mister_conversa_config` e o bloco no resumo da semana. Tudo só da nuvem (o Mister e a rota são `@CloudOnly`): o
+  `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/` nem o sync — `mister_conversa_config` já é
+  `SO_NUVEM`).
+
 - **O Pix das formas cadastradas é o Pix online no cardápio (05/12; sem migration; ERR-1468).** **Vai no `.zip`** (a API do
   servidor da loja com a mesma regra — o cardápio do cliente e o atendente leem a nuvem, então na nuvem vale com o merge);
   **não pede `.exe`**. A forma de Financeiro › Formas de pagamento do tipo Pix, marcada "Mostrar no cardápio digital", vira o
