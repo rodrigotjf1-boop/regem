@@ -3176,7 +3176,8 @@ export class DeliveryService {
         !reaproveitado &&
         (marcados != null || saiuDaCozinha || (await this.producao.producaoIniciada(tenantId, ped.comandaId)));
       // A lista é conferida ANTES de desfazer a venda: item que não é do pedido = 400, e nada muda.
-      if (marcados) await this.vendas.conferirItensDaPerda(tenantId, ped.comandaId, marcados);
+      if (marcados)
+        await this.vendas.conferirItensDaPerda(tenantId, ped.comandaId, marcados, saiuDaCozinha ? PEDIDO_EXTERNO : SO_INGREDIENTES);
       // A venda é desfeita por inteiro (o que tinha saído como venda volta — o pedido concluído que voltou); a perda
       // entra à parte, abaixo. Antes a perda ficava como saída de VENDA e nunca aparecia em Desperdício.
       const r = await this.vendas.estornarVendaExterna(tenantId, atorId, atorPerfil, ped.comandaId, motivo, true);
@@ -3297,8 +3298,8 @@ export class DeliveryService {
     if (!selecao) throw new BadRequestException('Mande a lista dos itens que se perderam.');
     const autorizou = await this.autorizarPorSenha(tenantId, senha);
     const comandaId = ped.comandaId;
-    await this.vendas.conferirItensDaPerda(tenantId, comandaId, selecao);
     const usouEmbalagem = !!(ped.prontoEm || ped.despachadoEm);
+    await this.vendas.conferirItensDaPerda(tenantId, comandaId, selecao, usouEmbalagem ? PEDIDO_EXTERNO : SO_INGREDIENTES);
     const r = await this.db.transaction(async (tx) => {
       const [trava] = await tx
         .update(pedidoExterno)
@@ -4849,6 +4850,16 @@ export class DeliveryService {
           eq(comandaItem.comandaId, ped.comandaId),
         ),
       );
+  }
+
+  /**
+   * Os itens do pedido com as PARTES de cada um, para a lista "O que se perdeu?" do cancelamento (pedido do dono, 06/12/2026: o
+   * trio inteiro ou só a batata). Pedido que não virou venda: nada a perder.
+   */
+  async partesDaPerda(tenantId: string, id: string) {
+    const ped = await this.carregar(tenantId, id);
+    if (!ped.comandaId) return [];
+    return this.vendas.partesDaPerda(tenantId, ped.comandaId);
   }
 
   async reimprimir(tenantId: string, atorId: string, id: string, alvoPreferido?: string | null, terminalId?: string | null) {

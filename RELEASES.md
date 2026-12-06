@@ -31,6 +31,12 @@
   servidor da loja, que vale no próximo login) e **PEDE `.exe`** nos PCs com impressora (estação): neles o ícone só muda
   reinstalando.
 
+- **Perda por PARTE no cancelamento: o combo, o trio e o item com opções (06/12; sem migration).** **Vai no `.zip`** (a API do
+  servidor da loja: as rotas `GET /delivery/pedidos/:id/perda/partes` e `GET /vendas/cupons/:id/perda/partes`, o corpo da perda
+  com `partes` e a conta por parte no `vendas.service`; a tela "O que se perdeu?" com "Escolher as partes"). **Não pede `.exe`**:
+  nada do `sync`/`edge` mudou, as linhas de Desperdício e os movimentos são os de sempre (ids por `uuidDeChave`). Até o `.zip`, a
+  tela nova que fala com um servidor de loja antigo não acha a rota das partes e volta à lista de antes (só o item inteiro).
+
 - **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
   item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
   **Vai no `.zip`** (a API do servidor da loja: as rotas `/estoque/movimentacoes`, `/estoque/movimentos/:id/corrigir|desfazer`,

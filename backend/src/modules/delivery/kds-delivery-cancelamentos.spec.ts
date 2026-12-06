@@ -10,6 +10,7 @@ import { DeliveryService } from './delivery.service';
 import { EdgePedidosProcessor } from './edge-pedidos.processor';
 import { SO_INGREDIENTES } from '../../common/embalagem-da-ficha';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
+import { lerItensDaPerda } from '../vendas/itens-da-perda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -84,7 +85,7 @@ descrever('KDS × delivery: cancelamentos, pronto parcial, voltar e perda (Postg
     if (edgeOriginal !== undefined) process.env.EDGE_MODE = edgeOriginal;
     if (empresas.length) {
       // movimento_lote e as tabelas-filhas saem pela cascata; a ordem abaixo respeita as referências
-      for (const t of ['pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'pedido_externo', 'lancamento_caixa', 'caixa_sessao', 'movimento_estoque', 'desperdicio', 'comanda', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_estoque', 'colaborador', 'funcao', 'unidade'])
+      for (const t of ['pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'pedido_externo', 'lancamento_caixa', 'caixa_sessao', 'movimento_estoque', 'desperdicio', 'comanda', 'produto_combo_item', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_estoque', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -163,6 +164,7 @@ descrever('KDS × delivery: cancelamentos, pronto parcial, voltar e perda (Postg
   const lancamentos = (comandaId: string) => q(`select tipo, categoria, valor::float as valor, estorno_de from lancamento_caixa where comanda_id = $1 order by created_at, id`, [comandaId]);
   const saldoDe = async (l: Loja, itemId: string) => Number((await q(`select coalesce(sum(case when tipo = 'entrada' then quantidade else -quantidade end), 0)::float as s from movimento_estoque where tenant_id = $1 and item_id = $2`, [l.t, itemId]))[0].s);
   const saldo = (l: Loja) => saldoDe(l, l.item);
+  const UM_ITEM_PERDIDO = '1 item lançado como PERDA em Estoque › Desperdício: os insumos saíram do estoque.';
   const cancelouNaCozinha = () => emitidos.filter((e) => e.nome === 'producao.evento' && e.dado?.tipo === 'cancelado').length;
   const avancarCard = (l: Loja, cardId: string) => producao.avancar(l.t, l.gestor, cardId);
   const cancelarNoPainel = (l: Loja, id: string, reaproveitado: boolean, perdaItens: any[] | null = null) =>
@@ -637,6 +639,129 @@ descrever('KDS × delivery: cancelamentos, pronto parcial, voltar e perda (Postg
       const semVenda = await chegou(l);
       await delivery.refletirStatusExterno(l.t, 'ifood', semVenda.externalId, 'cancelado');
       await expect(delivery.registrarPerdaDepois(l.t, l.gestor, 'gerente', semVenda.id, [], SENHA_GESTOR)).rejects.toThrow(/não chegou a virar venda/);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════════════════
+  // PERDA POR PARTE (dono, 06/12/2026: "o trio [burguer + batata + refri]: tem momentos que a perda é somente a batata…
+  // ter a opção de selecionar o combo todo e a opção de expandir e selecionar somente a batata"). O trio com as opções está
+  // em `vendas/perda-por-parte-pg.spec.ts`; aqui, o caminho do Delivery: a lista pela rota do pedido, o cancelar no painel
+  // (a forma da baixa: só a receita em preparo, com a embalagem depois que saiu da cozinha) e o "Registrar perda" depois.
+  describe('perda por parte no Delivery: o combo e a marmita', () => {
+    /** O "Combo de teste" (XT4): 1 lanche e 2 porções (produtos de revenda, 1 pão cada). */
+    async function combo(l: Loja) {
+      const id = (await q(
+        `insert into produto (tenant_id, codigo, nome, preco_venda, tipo, vai_para_producao, controla_estoque)
+         values ($1,'XT4','Combo de teste','30.00','combo',true,true) returning id`,
+        [l.t],
+      ))[0].id as string;
+      const componente = async (produtoId: string, quantidade: number) =>
+        (await q(
+          `insert into produto_combo_item (tenant_id, combo_produto_id, componente_produto_id, quantidade) values ($1,$2,$3,$4) returning id`,
+          [l.t, id, produtoId, quantidade],
+        ))[0].id as string;
+      return { lanche: await componente(l.produtoId, 1), porcoes: await componente(l.extraId, 2) };
+    }
+    const doCombo = { codigo: 'XT4', descricao: 'Combo de teste' };
+    const marmita = { codigo: 'XT3', descricao: 'Marmita de teste' };
+    /** Como a rota manda: o corpo passa pela mesma leitura do controlador. */
+    const cancelarComPartes = (l: Loja, id: string, corpo: unknown) => cancelarNoPainel(l, id, false, lerItensDaPerda(corpo));
+
+    it('o combo em preparo: a lista das partes pela rota do pedido; só as porções saem, como desperdício', async () => {
+      const l = await loja();
+      const c = await combo(l);
+      const p = await aceito(l, doCombo);
+      await avancarCard(l, p.card);
+      const [linha] = await itensDaVenda(p.comandaId);
+      expect(await delivery.partesDaPerda(l.t, p.id)).toEqual([
+        {
+          id: linha.id,
+          descricao: linha.descricao,
+          quantidade: 1,
+          soInteiro: null,
+          partes: [
+            { chave: `combo:${c.lanche}`, descricao: 'Lanche de teste', quantidade: 1, baixa: true },
+            { chave: `combo:${c.porcoes}`, descricao: 'Porção de teste', quantidade: 2, baixa: true },
+          ],
+        },
+      ]);
+      const r = await cancelarComPartes(l, p.id, [{ comandaItemId: linha.id, partes: [{ chave: `combo:${c.porcoes}` }] }]);
+      expect(r.perda).toEqual({ itens: 1, custo: 4 });
+      expect(r.estoqueAviso).toBe(UM_ITEM_PERDIDO);
+      expect(await saldo(l)).toBe(98); // as 2 porções; o lanche se aproveitou
+      expect(await desperdicios(l)).toEqual([
+        {
+          descricao: expect.stringMatching(/^Cancelamento · Pedido #\d+ · 2× Porção de teste \(.+\)$/),
+          motivo: 'Cancelamento',
+          quantidade: 2,
+          custo: 2,
+          movs: [{ motivo: 'desperdicio', item: l.item, q: 2 }],
+        },
+      ]);
+      expect(await pedido(p.id)).toMatchObject({ status: 'cancelado', estoque_reaproveitado: false });
+    });
+
+    it('parte que não é do item: 400 e nada muda (o pedido segue de pé, a venda também)', async () => {
+      const l = await loja();
+      await combo(l);
+      const p = await aceito(l, doCombo);
+      await avancarCard(l, p.card);
+      const [linha] = await itensDaVenda(p.comandaId);
+      await expect(cancelarComPartes(l, p.id, [{ comandaItemId: linha.id, partes: [{ chave: `combo:${randomUUID()}` }] }])).rejects.toThrow(/não é de "/);
+      await expect(cancelarComPartes(l, p.id, [{ comandaItemId: linha.id, partes: [{ chave: 'base', quantidade: 2 }] }])).rejects.toThrow(/não é de "|vai de 1 a 1/);
+      expect(await pedido(p.id)).toMatchObject({ status: 'confirmado' });
+      expect(await comanda(p.comandaId)).toMatchObject({ status: 'fechada' });
+      expect((await lancamentos(p.comandaId)).filter((x) => x.categoria === 'estorno')).toEqual([]);
+      expect(await saldo(l)).toBe(100);
+      expect(await desperdicios(l)).toEqual([]);
+    });
+
+    it('a marmita em preparo: a receita só (a embalagem nem foi usada); a que voltou do concluído: a receita e a embalagem que a venda baixou', async () => {
+      const l = await loja();
+      const emPreparo = await aceito(l, marmita);
+      await avancarCard(l, emPreparo.card);
+      const [m1] = await itensDaVenda(emPreparo.comandaId);
+      expect((await delivery.partesDaPerda(l.t, emPreparo.id))[0].partes).toEqual([
+        { chave: 'base', descricao: 'Ficha de teste', quantidade: 1, baixa: true },
+      ]);
+      await cancelarComPartes(l, emPreparo.id, [{ comandaItemId: m1.id, partes: [{ chave: 'base' }] }]);
+      expect(await saldo(l)).toBe(99);
+      expect(await saldoDe(l, l.emb)).toBe(50);
+
+      // O concluído que voltou: a venda baixou o pão E a embalagem (PEDIDO_EXTERNO). A parte confere com o que a LINHA baixou.
+      const voltou = await aceito(l, marmita);
+      await vendas.baixarEstoqueExterno(l.t, voltou.comandaId);
+      await q(`update pedido_externo set status = 'despachado' where id = $1`, [voltou.id]);
+      expect(await saldo(l)).toBe(98);
+      expect(await saldoDe(l, l.emb)).toBe(49);
+      const [m2] = await itensDaVenda(voltou.comandaId);
+      const r = await cancelarComPartes(l, voltou.id, [{ comandaItemId: m2.id, partes: [{ chave: 'base' }] }]);
+      expect(r.perda).toEqual({ itens: 1, custo: 3 }); // o pão (2) e a embalagem (1)
+      expect(await saldo(l)).toBe(98); // a venda voltou (+1) e a perda saiu (−1)
+      expect(await saldoDe(l, l.emb)).toBe(49);
+    });
+
+    it('"Registrar perda" depois que o canal cancelou: só o lanche do combo', async () => {
+      const l = await loja();
+      const c = await combo(l);
+      const p = await aceito(l, doCombo);
+      await avancarCard(l, p.card);
+      await delivery.refletirStatusExterno(l.t, 'ifood', p.externalId, 'cancelado');
+      const [linha] = await itensDaVenda(p.comandaId);
+      const r: any = await delivery.registrarPerdaDepois(
+        l.t, l.gestor, 'gerente', p.id, [{ comandaItemId: linha.id, partes: [{ chave: `combo:${c.lanche}` }] }], SENHA_GESTOR,
+      );
+      expect(r).toMatchObject({ ok: true, itens: 1, custo: 2 });
+      expect(await saldo(l)).toBe(99);
+      expect(await desperdicios(l)).toEqual([expect.objectContaining({ descricao: expect.stringMatching(/ · 1× Lanche de teste \(.+\)$/), quantidade: 1 })]);
+    });
+
+    it('pedido sem venda (não aceito): a lista das partes vem vazia; pedido de outra empresa: não encontrado', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      expect(await delivery.partesDaPerda(l.t, p.id)).toEqual([]);
+      const outra = await loja();
+      await expect(delivery.partesDaPerda(outra.t, p.id)).rejects.toThrow(/não encontrado/i);
     });
   });
 

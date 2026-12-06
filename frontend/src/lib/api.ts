@@ -413,6 +413,27 @@ const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string })
 };
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
+/**
+ * A lista da PERDA no cancelamento, como a API recebe (`perdaItens`, `itens`): o item da venda inteiro (`quantidade`, ou
+ * nada = todas as unidades) ou só PARTES dele (pedido do dono, 06/12/2026: "o trio: tem momentos que a perda é somente a
+ * batata"). Na parte, `quantidade` = em quantas unidades do item ela se perdeu. Nunca as duas coisas no mesmo item.
+ */
+export type ItemDaPerdaMarcado = {
+  comandaItemId: string;
+  quantidade?: number;
+  partes?: { chave: string; quantidade?: number }[];
+};
+/** Uma parte do item (o lanche, a batata, a bebida do trio): `quantidade` = o total da linha; `baixa` = sai do estoque. */
+export type ParteDoItemDaPerda = { chave: string; descricao: string; quantidade: number; baixa: boolean };
+/** Um item da venda com as partes; `soInteiro` = o motivo de só dar para marcar o item inteiro. */
+export type ItemComPartesDaPerda = {
+  id: string;
+  descricao: string;
+  quantidade: number;
+  partes: ParteDoItemDaPerda[];
+  soInteiro: string | null;
+};
+
 export type AparelhoDoKds = { nome: string; ip: string | null };
 /**
  * A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele — e os tipos
@@ -1422,6 +1443,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // As partes de cada item da venda do balcão, para marcar a perda do cancelamento (o lanche, a batata, a bebida do trio).
+  partesDaPerdaVenda: (id: string): Promise<ItemComPartesDaPerda[]> => req(`/vendas/cupons/${id}/perda/partes`),
   // Mesas (Fase F2)
   mesas: (unidadeId?: string) =>
     req(`/vendas/mesas${unidadeId ? `?unidadeId=${unidadeId}` : ''}`),
@@ -1466,14 +1489,14 @@ export const api = {
     motivo?: string,
     senha?: string,
     reaproveitado?: boolean,
-    perdaItens?: { comandaItemId: string; quantidade: number }[] | null,
+    perdaItens?: ItemDaPerdaMarcado[] | null,
   ) =>
     req(`/delivery/pedidos/${id}/cancelar`, {
       method: 'POST',
       body: JSON.stringify({ motivo, senha, reaproveitado, ...(perdaItens ? { perdaItens } : {}) }),
     }),
   // "Registrar perda" do pedido que o canal, o cliente ou o sistema cancelou.
-  registrarPerdaDelivery: (id: string, itens: { comandaItemId: string; quantidade: number }[], senha: string) =>
+  registrarPerdaDelivery: (id: string, itens: ItemDaPerdaMarcado[], senha: string) =>
     req(`/delivery/pedidos/${id}/perda`, { method: 'POST', body: JSON.stringify({ itens, senha }) }),
   retornarDelivery: (id: string) =>
     req(`/delivery/pedidos/${id}/retornar`, { method: 'POST', body: '{}' }),
@@ -1604,6 +1627,9 @@ export const api = {
   confirmarCodigoDelivery: (id: string, codigo: string) =>
     req(`/delivery/pedidos/${id}/confirmar-codigo`, { method: 'POST', body: JSON.stringify({ codigo }) }),
   itensDelivery: (id: string) => req(`/delivery/pedidos/${id}/itens`),
+  // As partes de cada item do pedido, para marcar a perda do cancelamento (o servidor da loja de versão antiga não tem a
+  // rota: quem chama volta à lista de `itensDelivery`, só com o item inteiro).
+  partesDaPerdaDelivery: (id: string): Promise<ItemComPartesDaPerda[]> => req(`/delivery/pedidos/${id}/perda/partes`),
   entregadoresDelivery: () => req('/delivery/entregadores'),
   bairrosDelivery: () => req('/delivery/bairros'),
   deliveryMapaCalor: (dias: number, todas?: boolean) => req(`/delivery/mapa-calor?dias=${dias}`, daRede(todas)),
@@ -1790,7 +1816,7 @@ export const api = {
     req(`/atendimento/${id}/resolver`, { method: 'POST', body: JSON.stringify(oQueAconteceu ? { oQueAconteceu } : {}) }),
   decidirCancelamento: (
     id: string,
-    body: { aceita: boolean; senha?: string; motivo?: string; reaproveitado?: boolean; perdaItens?: { comandaItemId: string; quantidade: number }[] | null },
+    body: { aceita: boolean; senha?: string; motivo?: string; reaproveitado?: boolean; perdaItens?: ItemDaPerdaMarcado[] | null },
   ) => req(`/atendimento/${id}/cancelamento`, { method: 'POST', body: JSON.stringify(body) }),
   // "Mudar o endereço e avisar o entregador" (PR 3b-2): o caso urgente do pedido que já saiu. `taxa`: a do pedido
   // ('manter') ou a da área nova que o Regem calculou ('nova') — nunca um valor digitado.
