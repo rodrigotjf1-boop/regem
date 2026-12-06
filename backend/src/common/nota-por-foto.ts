@@ -10,7 +10,8 @@
 // Quem lança (o recebimento e a conta a pagar, pelo serviço da tela) e quem pergunta é o serviço, na parte 2.
 
 import { dvModulo11 } from '../modules/fiscal/chave';
-import { chaveUnidade, proporcaoFixa, unidadesDoProduto, type Conversao } from './conversao-unidade';
+import { chaveUnidade, fatorParaEstoque, proporcaoFixa, unidadesDoProduto, type Conversao } from './conversao-unidade';
+import { custoForaDaFaixa } from './custo-fora-da-faixa';
 
 const soDigitos = (s: unknown) => String(s ?? '').replace(/\D/g, '');
 
@@ -343,7 +344,27 @@ export interface ItemNoMister extends ItemDaNota {
   estado: 'ligado' | 'fora' | 'item' | 'fator';
   /** `unidade`: a unidade do estoque do insumo sugerido (ERR-628: para mostrar a conta junto da proposta da IA). */
   sugestoes: { id: string; nome: string; unidade?: string | null }[];
+  /**
+   * ERR-1300: por que a conta voltou a perguntar, pela descrição contra o cadastro ("a descrição diz 1 kg, e no cadastro 1 caixa
+   * = 6 kg"). Sem valor em R$ (vai também a quem não vê valores). Refeito a cada conferência com o cadastro.
+   */
+  porQue?: string | null;
+  /**
+   * ERR-1300 / MV-12: com a conta da linha (`fator`), o custo da entrada sai abaixo da metade ou acima do dobro do custo médio de
+   * agora (`antes`), em R$ por unidade do estoque. A linha espera a pessoa dizer a conta; nada é proposto.
+   */
+  custoFora?: { antes: number; depois: number; fator: number } | null;
 }
+
+/**
+ * ERR-1300: o que a conferência da embalagem lê do cadastro de cada insumo ligado (ou proposto): as conversões e o custo médio de
+ * agora (o da loja da nota, ou o do cadastro), em R$ por unidade do estoque. Sem ele, a conferência fica só com a descrição.
+ */
+export interface CadastroDaConferencia {
+  conversoes: Conversao[];
+  custo: number | null;
+}
+export type CadastrosDaConferencia = ReadonlyMap<string, CadastroDaConferencia>;
 
 export interface NotaNoMister {
   chave: string | null;
@@ -571,13 +592,128 @@ function descricaoChamaAEmbalagem(descricao: unknown, unidadeDoEstoque: string |
   return (!!pelaTabela && pelaTabela.test(t)) || (u.length >= 3 && new RegExp(`\\b${u.replace(/[^a-z]/g, '')}\\b`).test(t));
 }
 
+/** A unidade da LINHA é a embalagem do estoque: "FD" num estoque em fardo, "CX" num em caixa (ou o mesmo nome). */
+function linhaEmEmbalagemDoEstoque(unidadeDaLinha: unknown, unidadeDoEstoque: string | null | undefined): boolean {
+  const u = chaveUnidade(unidadeDoEstoque);
+  const l = chaveUnidade(unidadeDaLinha);
+  if (!u || !l) return false;
+  return l === u || !!NOME_DA_EMBALAGEM[u]?.test(semAcento(unidadeDaLinha));
+}
+
+/** As medidas que a descrição traz, com o nome da medida fixa (`conversao-unidade.ts`) e o valor na menor (grama, ml). */
+const MEDIDA_DA_DESCRICAO: Record<string, { unidade: 'kg' | 'grama' | 'litro' | 'ml'; base: number; colada?: boolean }> = {
+  kg: { unidade: 'kg', base: 1000 },
+  kgs: { unidade: 'kg', base: 1000 },
+  kilo: { unidade: 'kg', base: 1000 },
+  kilos: { unidade: 'kg', base: 1000 },
+  quilo: { unidade: 'kg', base: 1000 },
+  quilos: { unidade: 'kg', base: 1000 },
+  g: { unidade: 'grama', base: 1 },
+  gr: { unidade: 'grama', base: 1 },
+  grs: { unidade: 'grama', base: 1 },
+  grama: { unidade: 'grama', base: 1 },
+  gramas: { unidade: 'grama', base: 1 },
+  ml: { unidade: 'ml', base: 1 },
+  // "L" e "LT" só colados ao número ("2LT"): "12 LT" pode ser 12 latas.
+  l: { unidade: 'litro', base: 1000, colada: true },
+  lt: { unidade: 'litro', base: 1000, colada: true },
+  lts: { unidade: 'litro', base: 1000, colada: true },
+  litro: { unidade: 'litro', base: 1000 },
+  litros: { unidade: 'litro', base: 1000 },
+};
+const familiaDaMedida = (u: string) => (u === 'kg' || u === 'grama' ? 'massa' : 'volume');
+const numeroDaDescricao = (s: string) => Number(s.replace(',', '.'));
+
+/**
+ * ERR-1300: a MEDIDA que a descrição diz que cada unidade da linha tem. Duas formas:
+ *   · "6X350ML", "2270gx8": `pecas` × a medida de cada uma (a embalagem com as peças);
+ *   · "MAIONESE ... VIGOR 1KG", "BATATA 2,5 KG": uma medida só, sem contagem de peças.
+ * A contagem solta com outra medida ("CARNE 56G 36un": 56 g é a peça ou a caixa?) e duas medidas diferentes ("PAO 50G 1KG") não
+ * provam nada: null.
+ */
+export function medidaDaDescricao(descricao: unknown): { quantidade: number; unidade: 'kg' | 'grama' | 'litro' | 'ml'; pecas: number | null } | null {
+  const t = semAcento(descricao);
+  const vezes =
+    /(?:^|[\s/])(\d{1,4})\s*x\s*(\d+(?:[.,]\d+)?)\s*(kg|grs?|g|ml|l|lt)\b/.exec(t) ?? null;
+  const vezesDepois = vezes ? null : /(\d+(?:[.,]\d+)?)\s*(kg|grs?|g|ml|l)\s*x\s*(\d{1,4})\b/.exec(t);
+  if (vezes || vezesDepois) {
+    const pecas = Number(vezes ? vezes[1] : vezesDepois![3]);
+    const md = MEDIDA_DA_DESCRICAO[vezes ? vezes[3] : vezesDepois![2]];
+    const q = numeroDaDescricao(vezes ? vezes[2] : vezesDepois![1]);
+    return md && pecas >= 2 && pecas <= 2000 && q > 0 ? { quantidade: q, unidade: md.unidade, pecas } : null;
+  }
+  if (embalagemDaDescricao(descricao) != null) return null;
+  const achadas: Array<{ quantidade: number; unidade: 'kg' | 'grama' | 'litro' | 'ml'; chave: string }> = [];
+  for (const m of t.matchAll(/(?<![a-z0-9.,])(\d{1,4}(?:[.,]\d{1,3})?)(\s*)([a-z]+)(?![a-z0-9])/g)) {
+    const md = MEDIDA_DA_DESCRICAO[m[3]];
+    const q = numeroDaDescricao(m[1]);
+    if (!md || (md.colada && m[2]) || !(q > 0)) continue;
+    achadas.push({ quantidade: q, unidade: md.unidade, chave: `${familiaDaMedida(md.unidade)}:${q * md.base}` });
+  }
+  if (!achadas.length || new Set(achadas.map((a) => a.chave)).size !== 1) return null;
+  return { quantidade: achadas[0].quantidade, unidade: achadas[0].unidade, pecas: null };
+}
+
+const n3 = (v: number) => (Math.round(v * 1000) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+
+/**
+ * ERR-1300: a conta que a DESCRIÇÃO da linha prova contra o cadastro do insumo, com o porquê — ou null quando ela não prova nada.
+ * Na ordem:
+ *   1. o CONTEÚDO da embalagem nomeada: a linha em "FD" (ou "UN" com "FD" na descrição) num estoque em fardo, a descrição com
+ *      as peças ("6X350ML") e o cadastro com o que vem dentro ("1 fardo = 12 unidade") → 6 ÷ 12 = 0,5 fardo por FD (o fardinho
+ *      de 6 que às vezes vem no lugar do de 12);
+ *   2. a MEDIDA: "1KG" numa linha em UN e o cadastro "1 caixa = 6 kg" → 1/6 de caixa por UN. A medida solta numa linha que já é a
+ *      embalagem ("CX MAIONESE 1KG") é a da peça de dentro, não prova. A linha em kg, g, litro ou ml já é a conta.
+ */
+/** A conta em ponto flutuante com 12 algarismos (V157): 3.600 × (1/900) dá 4, não 3,9999… */
+const doze = (x: number) => Number(x.toPrecision(12));
+
+export function contaPelaDescricao(
+  it: Pick<ItemNoMister, 'descricao' | 'unidade'>,
+  unidadeDoEstoque: string | null | undefined,
+  conversoes: Conversao[],
+): { fator: number; porQue: string } | null {
+  if (!unidadeDoEstoque || ehUnidadeSolta(unidadeDoEstoque) || ehMedidaFixa(it.unidade)) return null;
+  const nomeia = linhaEmEmbalagemDoEstoque(it.unidade, unidadeDoEstoque) || (ehUnidadeSolta(it.unidade) && descricaoChamaAEmbalagem(it.descricao, unidadeDoEstoque));
+  const pecas = embalagemDaDescricao(it.descricao);
+  if (nomeia && pecas && !ehMedidaFixa(unidadeDoEstoque)) {
+    const conteudos = [...new Set(conteudosDaEmbalagem(unidadeDoEstoque, conversoes))];
+    if (conteudos.length === 1) {
+      const c = conteudos[0];
+      const dentro = unidadesDoProduto(unidadeDoEstoque, conversoes).find((u) => Math.abs(1 / u.fator - c) < 0.001)?.unidade ?? 'unidade';
+      return { fator: Math.abs(pecas - c) < 0.001 ? 1 : doze(pecas / c), porQue:`a descrição diz ${n3(pecas)} por embalagem, e no cadastro 1 ${unidadeDoEstoque} = ${n3(c)} ${dentro}` };
+    }
+  }
+  const m = medidaDaDescricao(it.descricao);
+  if (!m || (nomeia && !m.pecas)) return null;
+  const porMedida = fatorParaEstoque(m.unidade, unidadeDoEstoque, conversoes);
+  if (porMedida == null || !(porMedida > 0)) return null;
+  const total = m.quantidade * (m.pecas ?? 1);
+  const fator = doze(total * porMedida);
+  const diz = m.pecas ? `${n3(m.pecas)} × ${n3(m.quantidade)} ${m.unidade}` : `${n3(m.quantidade)} ${m.unidade}`;
+  const cadastro = ehMedidaFixa(unidadeDoEstoque) ? '' : `, e no cadastro 1 ${unidadeDoEstoque} = ${n3(1 / porMedida)} ${m.unidade}`;
+  return { fator, porQue: `a descrição diz ${diz}${cadastro}` };
+}
+
+/** A mesma conta, com a folga do arredondamento (1/6 gravado com 15 algarismos). */
+const mesmaConta = (a: number | null | undefined, b: number) => typeof a === 'number' && Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 0.005);
+
+/** O custo da entrada em R$ por unidade do estoque, com a conta `fator`; null sem valor lido (a bonificação, R$ 0, também). */
+export function custoDaEntrada(it: Pick<ItemNoMister, 'quantidade' | 'valorTotalCentavos' | 'valorUnitarioCentavos'>, fator: number): number | null {
+  const total = it.valorTotalCentavos ?? (it.valorUnitarioCentavos != null ? Math.round(it.valorUnitarioCentavos * it.quantidade) : null);
+  const noEstoque = it.quantidade * fator;
+  if (total == null || !(total > 0) || !(noEstoque > 0)) return null;
+  return Math.round((total / 100 / noEstoque) * 10000) / 10000;
+}
+
 /**
  * Quanto do estoque o pedido de compra esperava por UN desta linha: a quantidade pedida do insumo ÷ a soma da nota nele. Null
  * sem pedido (ou com "Não é deste pedido").
  */
 export function razaoDoPedido(n: Partial<Pick<NotaNoMister, 'itens' | 'pedido'>>, insumoId: string | null | undefined, quantidadeNaNota?: number): number | null {
   const p = n.pedido;
-  if (!insumoId || !p?.itensDoPedido?.length || p.resposta === 'nao') return null;
+  // ERR-1300: o pedido que NASCEU da própria nota repete a conta da nota — não prova nada.
+  if (!insumoId || !p?.itensDoPedido?.length || p.resposta === 'nao' || p.criadoPelaNota) return null;
   const pedida = p.itensDoPedido.filter((x) => x.itemId === insumoId).reduce((s, x) => s + (Number(x.quantidade) || 0), 0);
   const naNota = quantidadeNaNota ?? (n.itens ?? []).filter((x) => x.insumoId === insumoId).reduce((s, x) => s + (Number(x.quantidade) || 0), 0);
   return pedida > 0 && naNota > 0 ? pedida / naNota : null;
@@ -589,7 +725,16 @@ export function razaoDoPedido(n: Partial<Pick<NotaNoMister, 'itens' | 'pedido'>>
  * peças pedidas); sem ele, 1 embalagem por UN quando a descrição não diz quantas peças vêm, ou quando ela chama a embalagem
  * pelo nome do estoque ("CX 24" com o estoque em caixa). Fora disso, nenhuma: a pessoa diz.
  */
-export function propostaDaEmbalagem(it: Pick<ItemNoMister, 'descricao'>, unidadeDoEstoque: string | null | undefined, peloPedido?: number | null): number | null {
+export function propostaDaEmbalagem(
+  it: Pick<ItemNoMister, 'descricao'> & Partial<Pick<ItemNoMister, 'unidade'>>,
+  unidadeDoEstoque: string | null | undefined,
+  peloPedido?: number | null,
+  conversoes?: Conversao[],
+): number | null {
+  // ERR-1300: a descrição contra o cadastro (a medida, o conteúdo da embalagem nomeada) vem antes de tudo — "sem número de peças"
+  // não prova "1 embalagem" quando a descrição traz a medida ("MAIONESE 1KG" numa caixa de 6 kg é 1/6 de caixa).
+  const pelaDescricao = conversoes ? contaPelaDescricao({ descricao: it.descricao, unidade: it.unidade ?? 'UN' }, unidadeDoEstoque, conversoes) : null;
+  if (pelaDescricao) return pelaDescricao.fator;
   const n = embalagemDaDescricao(it.descricao);
   if (typeof peloPedido === 'number' && peloPedido > 0) {
     if (Math.abs(peloPedido - 1) < 0.001) return 1;
@@ -604,27 +749,78 @@ export function propostaDaEmbalagem(it: Pick<ItemNoMister, 'descricao'>, unidade
  * ERR-628: a FRAÇÃO de embalagem também (com a conta proposta), e a linha que espera a conta em UN de um estoque em embalagem
  * ganha a proposta — o "Aceitar as sugestões" resolve. Com o pedido de compra na nota, ele é a primeira prova.
  */
-export function conferirEmbalagens(n: Pick<NotaNoMister, 'itens'> & Partial<Pick<NotaNoMister, 'pedido'>>): void {
+export function conferirEmbalagens(n: Pick<NotaNoMister, 'itens'> & Partial<Pick<NotaNoMister, 'pedido'>>, cadastros?: CadastrosDaConferencia): void {
   for (const it of n.itens) {
-    const proposto = fatorDaEmbalagem(it);
-    if (proposto != null) {
-      Object.assign(it, { estado: 'fator', fator: null, fatorProposto: proposto });
-      continue;
+    // ERR-1300: com o cadastro, o porquê e o custo se refazem a cada conferência (a linha pode ter mudado de insumo ou de conta).
+    if (cadastros) {
+      it.porQue = null;
+      it.custoFora = null;
     }
-    if (it.estado === 'ligado' && !it.fatorConfirmado && ehFracaoDeEmbalagem(it, it.unidadeDoEstoque, it.fator)) {
-      Object.assign(it, { estado: 'fator', fator: null, fatorProposto: propostaDaEmbalagem(it, it.unidadeDoEstoque, razaoDoPedido(n, it.insumoId)) });
-      continue;
-    }
-    if (it.estado === 'fator' && !it.fatorConfirmado && typeof it.fatorProposto !== 'number' && it.insumoId && emUnDeEmbalagem(it, it.unidadeDoEstoque)) {
-      it.fatorProposto = propostaDaEmbalagem(it, it.unidadeDoEstoque, razaoDoPedido(n, it.insumoId));
-      continue;
-    }
-    // A linha que espera o insumo, com a proposta da IA: a conta que valeria com ela (o pedido decide entre 1 e a embalagem).
-    const s = it.estado === 'item' && it.propostaDaIa ? it.sugestoes?.[0] : undefined;
-    if (s?.unidade && typeof it.fatorProposto !== 'number' && emUnDeEmbalagem(it, s.unidade)) {
-      it.fatorProposto = propostaDaEmbalagem(it, s.unidade, razaoDoPedido(n, s.id, it.quantidade));
+    conferirAEmbalagem(n, it, cadastros);
+    if (cadastros) conferirOCusto(it, cadastros);
+  }
+}
+
+/** O insumo cuja conta a linha usa: o ligado, ou a proposta da IA na linha que ainda espera o insumo. */
+const insumoDaConta = (it: ItemNoMister): { id: string; unidade: string | null } | null =>
+  it.insumoId
+    ? { id: it.insumoId, unidade: it.unidadeDoEstoque }
+    : it.estado === 'item' && it.propostaDaIa && it.sugestoes?.[0]
+      ? { id: it.sugestoes[0].id, unidade: it.sugestoes[0].unidade ?? null }
+      : null;
+
+function conferirAEmbalagem(n: Pick<NotaNoMister, 'itens'> & Partial<Pick<NotaNoMister, 'pedido'>>, it: ItemNoMister, cadastros?: CadastrosDaConferencia): void {
+  // ERR-1300: a descrição contra o cadastro primeiro — a MEDIDA ("1KG" numa caixa de 6 kg) e o CONTEÚDO da embalagem nomeada
+  // ("FD 6X350ML" num fardo de 12). A prova vale mais que a conta do cadastro, a da memória do fornecedor e a proposta da IA.
+  const daConta = insumoDaConta(it);
+  const conv = daConta ? cadastros?.get(daConta.id)?.conversoes : undefined;
+  if (conv && daConta && !it.fatorConfirmado && it.estado !== 'fora') {
+    const pela = contaPelaDescricao(it, daConta.unidade, conv);
+    if (pela) {
+      if (it.estado === 'ligado' ? !mesmaConta(it.fator, pela.fator) : !mesmaConta(it.fatorProposto, pela.fator)) {
+        if (it.estado === 'ligado') Object.assign(it, { estado: 'fator', fator: null });
+        it.fatorProposto = pela.fator;
+      }
+      if (it.estado !== 'ligado') it.porQue = pela.porQue;
+      return;
     }
   }
+  const proposto = fatorDaEmbalagem(it);
+  if (proposto != null) {
+    Object.assign(it, { estado: 'fator', fator: null, fatorProposto: proposto });
+    return;
+  }
+  if (it.estado === 'ligado' && !it.fatorConfirmado && ehFracaoDeEmbalagem(it, it.unidadeDoEstoque, it.fator)) {
+    Object.assign(it, { estado: 'fator', fator: null, fatorProposto: propostaDaEmbalagem(it, it.unidadeDoEstoque, razaoDoPedido(n, it.insumoId), conv) });
+    return;
+  }
+  if (it.estado === 'fator' && !it.fatorConfirmado && typeof it.fatorProposto !== 'number' && it.insumoId && emUnDeEmbalagem(it, it.unidadeDoEstoque)) {
+    it.fatorProposto = propostaDaEmbalagem(it, it.unidadeDoEstoque, razaoDoPedido(n, it.insumoId), conv);
+    return;
+  }
+  // A linha que espera o insumo, com a proposta da IA: a conta que valeria com ela (o pedido decide entre 1 e a embalagem).
+  const s = it.estado === 'item' && it.propostaDaIa ? it.sugestoes?.[0] : undefined;
+  if (s?.unidade && typeof it.fatorProposto !== 'number' && emUnDeEmbalagem(it, s.unidade)) {
+    it.fatorProposto = propostaDaEmbalagem(it, s.unidade, razaoDoPedido(n, s.id, it.quantidade), conv);
+  }
+}
+
+/**
+ * ERR-1300 / MV-12: a conta que deixa o custo da entrada abaixo da metade ou acima do dobro do custo médio de agora não entra
+ * sem a pessoa: a linha volta a perguntar SEM proposta (o "Aceitar as sugestões" não confirma) e mostra o custo de antes e o
+ * de agora. A conta que a pessoa disse nesta nota (`fatorConfirmado`) vale.
+ */
+function conferirOCusto(it: ItemNoMister, cadastros: CadastrosDaConferencia): void {
+  if (it.fatorConfirmado || it.estado === 'fora') return;
+  const daConta = insumoDaConta(it);
+  const antes = daConta ? cadastros.get(daConta.id)?.custo : null;
+  const fator = it.estado === 'ligado' ? it.fator : it.fatorProposto;
+  if (antes == null || typeof fator !== 'number' || !(fator > 0)) return;
+  const depois = custoDaEntrada(it, fator);
+  if (depois == null || !custoForaDaFaixa(antes, depois)) return;
+  it.custoFora = { antes, depois, fator };
+  if (it.estado === 'ligado') Object.assign(it, { estado: 'fator', fator: null });
+  it.fatorProposto = null;
 }
 
 /**
@@ -641,6 +837,23 @@ const qtd = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 
 const dataCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 /** "120 caixas", "1 caixa", "2,5 kg". */
 const comUnidade = (q: number, u: string | null | undefined) => `${qtd(q)} ${u ?? 'unidade'}${q !== 1 && /^[a-zç]{3,}[aeo]$/i.test(u ?? 'unidade') ? 's' : ''}`;
+const reaisDoCusto = (v: number) => reaisDe(Math.round(v * 100));
+
+/** ERR-1300: o porquê da conta proposta, entre parênteses (vazio sem ele). */
+const comPorQue = (it: Pick<ItemNoMister, 'porQue'>) => (it.porQue ? ` (${it.porQue})` : '');
+/** ERR-1300 / MV-12: o custo que sairia com a conta da linha, contra o custo médio de agora (vazio sem o aviso). */
+function avisoDoCusto(it: Pick<ItemNoMister, 'custoFora' | 'unidade' | 'unidadeDoEstoque'>): string {
+  const c = it.custoFora;
+  if (!c) return '';
+  const ue = it.unidadeDoEstoque ?? 'unidade';
+  return `Com cada ${it.unidade ?? 'unidade'} = ${qtd(c.fator)} ${ue}, cada ${ue} sairia a R$ ${reaisDoCusto(c.depois)}, e o custo médio é R$ ${reaisDoCusto(c.antes)}.`;
+}
+/** A conta proposta com o que entra no estoque e quanto custa cada unidade do estoque: "entram 4 caixas a R$ 62,34". */
+function entramComCusto(it: ItemNoMister, fator: number): string {
+  const total = Math.round(it.quantidade * fator * 1000) / 1000;
+  const custo = custoDaEntrada(it, fator);
+  return `entram ${comUnidade(total, it.unidadeDoEstoque)}${custo != null ? ` a R$ ${reaisDoCusto(custo)}` : ''}`;
+}
 
 export const FRASES_DA_NOTA = {
   problema: (p: ProblemaDaNota[]): string =>
@@ -661,6 +874,8 @@ export const FRASES_DA_NOTA = {
   },
   perguntaFator: (it: ItemNoMister): string =>
     `Na nota, o "${it.descricao}" vem em ${it.unidade ?? 'unidade'}, e o "${it.insumoNome}" do estoque é contado em ${it.unidadeDoEstoque}. ` +
+    // ERR-1300 / MV-12: a conta que a linha tinha deixava o custo fora da faixa.
+    (it.custoFora ? `${avisoDoCusto(it)} ` : '') +
     // "1 UN tem quantos caixa?" não se responde: a UN do fornecedor pode ser a caixa inteira.
     (ehUnidadeSolta(it.unidade) && !ehUnidadeSolta(it.unidadeDoEstoque)
       ? `Se cada ${it.unidade} da nota for 1 ${it.unidadeDoEstoque} inteira, responda 1. Se forem peças soltas, me diga assim: 1 ${it.unidadeDoEstoque} tem 36 ${it.unidade}.`
@@ -678,7 +893,10 @@ export const FRASES_DA_NOTA = {
   },
   /** A frase virou uma conta: mostra antes de valer (ERR-588). */
   confirmarFator: (it: ItemNoMister, fator: number): string =>
-    `Então 1 ${it.unidade ?? 'unidade'} de "${it.descricao}" = ${qtd(fator)} ${it.unidadeDoEstoque}. Certo? Responda sim ou não.`,
+    it.porQue
+      ? // ERR-1300: a conta que a descrição prova contra o cadastro, com o porquê e o que entra.
+        `Confere o "${it.descricao}": ${it.porQue}. Então 1 ${it.unidade ?? 'unidade'} = ${qtd(fator)} ${it.unidadeDoEstoque}, e ${entramComCusto(it, fator)}. Certo? Responda sim ou não.`
+      : `Então 1 ${it.unidade ?? 'unidade'} de "${it.descricao}" = ${qtd(fator)} ${it.unidadeDoEstoque}. Certo? Responda sim ou não.`,
   duvidaDoFator: (it: ItemNoMister): string =>
     `Não consegui saber quantos ${it.unidadeDoEstoque} tem 1 ${it.unidade ?? 'unidade'} de "${it.descricao}". Me diga assim: 1 ${it.unidadeDoEstoque} tem 8 ${it.unidade ?? 'unidades'}, ou só o número.`,
   /** O resumo antes de lançar (conversa 12): cada item, para onde vai, e a pergunta. */
@@ -734,10 +952,12 @@ export const FRASES_DA_NOTA = {
       const nome = `Linha ${i + 1} · ${it.descricao} (${quanto})`;
       if (it.estado === 'fator') {
         if (typeof it.fatorProposto === 'number') {
-          const total = Math.round(it.quantidade * it.fatorProposto * 1000) / 1000;
-          return `• ${nome}: é o *${it.insumoNome}*. Cada ${it.unidade ?? 'unidade'} = ${qtd(it.fatorProposto)} ${it.unidadeDoEstoque}, entram ${comUnidade(total, it.unidadeDoEstoque)}?`;
+          // ERR-1300: com o porquê, o custo de cada unidade do estoque vai junto ("entram 4 caixas a R$ 62,34?").
+          const entram = it.porQue ? entramComCusto(it, it.fatorProposto) : `entram ${comUnidade(Math.round(it.quantidade * it.fatorProposto * 1000) / 1000, it.unidadeDoEstoque)}`;
+          return `• ${nome}: é o *${it.insumoNome}*. Cada ${it.unidade ?? 'unidade'} = ${qtd(it.fatorProposto)} ${it.unidadeDoEstoque}, ${entram}?${comPorQue(it)}`;
         }
-        return `• ${nome}: é o *${it.insumoNome}*, contado em ${it.unidadeDoEstoque}. Cada ${it.unidade ?? 'unidade'} da nota é quanto do estoque?`;
+        const aviso = avisoDoCusto(it);
+        return `• ${nome}: é o *${it.insumoNome}*, contado em ${it.unidadeDoEstoque}.${aviso ? ` ⚠️ ${aviso}` : ''} Cada ${it.unidade ?? 'unidade'} da nota é quanto do estoque?`;
       }
       const s = it.sugestoes ?? [];
       if (it.propostaDaIa && s[0]) {
@@ -746,9 +966,11 @@ export const FRASES_DA_NOTA = {
         const trivial = it.fatorProposto === 1 && ehUnidadeSolta(it.unidade) && ehUnidadeSolta(s[0].unidade);
         const conta =
           typeof it.fatorProposto === 'number' && s[0].unidade && !trivial
-            ? ` (cada ${it.unidade ?? 'unidade'} = ${qtd(it.fatorProposto)} ${s[0].unidade}: entram ${comUnidade(Math.round(it.quantidade * it.fatorProposto * 1000) / 1000, s[0].unidade)})`
+            ? ` (cada ${it.unidade ?? 'unidade'} = ${qtd(it.fatorProposto)} ${s[0].unidade}: entram ${comUnidade(Math.round(it.quantidade * it.fatorProposto * 1000) / 1000, s[0].unidade)}${it.porQue ? `; ${it.porQue}` : ''})`
             : '';
-        return `• ${nome}: é o *${s[0].nome}*${conta}?${s[1] ? ` Ou o ${s[1].nome}?` : ''}`;
+        // ERR-1300 / MV-12: a conta da IA deixava o custo fora da faixa — sem proposta, a pessoa diz.
+        const aviso = it.custoFora ? ` ⚠️ ${avisoDoCusto({ ...it, unidadeDoEstoque: s[0].unidade ?? null })}` : '';
+        return `• ${nome}: é o *${s[0].nome}*${conta}?${s[1] ? ` Ou o ${s[1].nome}?` : ''}${aviso}`;
       }
       if (s[0]) return `• ${nome}: não tenho certeza. Pode ser o *${s[0].nome}*${s[1] ? ` ou o ${s[1].nome}` : ''}${it.nomeNovo ? `, ou cadastro *${it.nomeNovo}*` : ''}.`;
       return `• ${nome}: não achei no estoque. ${it.nomeNovo ? `Cadastro *${it.nomeNovo}*, ou é outro nome?` : 'Cadastro um novo, ou é outro nome?'}`;

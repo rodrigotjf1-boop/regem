@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Movimentações do produto e correção de lançamentos (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Movimentações do produto e correção de lançamentos" (pedido do dono em 03/12/2026: "através do Mister lancei
+   uma nota no estoque… depois percebi que tem erro no cadastro, porém não tem como editar ou reparar. Em movimentações só tem
+   ajustes adicionar ou retirar. Ideal era como no Alô Chefia: em movimentações aparece a lista de movimentações do produto
+   selecionado e seus lançamentos podendo ser editados"; o print da contagem antiga do Alô Chefia com o lápis e a lixeira em
+   cada item; e "porém algo que só com senha administrativa para não gerar furos no estoque").
+   O que define: (1) o "Movimentar" da linha vira "Movimentações" e abre uma GAVETA com a lista do produto (o lançamento de
+   hoje fica dentro dela); (2) "Corrigir" e "Desfazer" em cada lançamento que veio de documento ou de mão — por baixo, sempre
+   ESTORNO + LANÇAMENTO NOVO ligados ao original, nunca o número editado por cima; (3) toda correção pede a SENHA de quem
+   libera (presidente, gerente ou supervisão — a regra da sangria e do cancelamento), com o motivo e a prévia do saldo, do
+   custo médio, do lote e da conta antes de gravar; (4) a mesma correção pela origem: a nota em Recebimento e a contagem em
+   Contagem, com o lápis e a lixeira por item, como no Alô Chefia; (5) o selo de "custo fora da faixa" e a pergunta do Mister
+   antes de receber. Dados de EXEMPLO a partir do caso de 03/12 (a Maionese e a Fanta); nada aqui fala com o Regem. Tokens do
+   Regem (.app-light). As listas viram cartões pelo ESPAÇO delas (@container) — nenhuma barra de rolagem horizontal. As
+   decisões estão no fim (MV-1 a MV-14). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --radius:12px;
+  --soft:#F7F9FB; --chip:#EEF2F6; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A6A12}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.partes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--navy);border-radius:12px;padding:8px;margin-bottom:16px}
+.partes b{color:#F2C277;font-family:var(--display);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:0 6px}
+.partes button{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;font-weight:600;font-size:13.5px}
+.partes button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+.prot .sep{width:1px;align-self:stretch;background:#E6C88C;margin:0 4px}
+
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px;white-space:nowrap}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.barra h2{font-family:var(--display);font-size:20px;margin:0}
+.barra .resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt.perigo{background:var(--crit);border-color:var(--crit);color:#fff;font-weight:700}
+.bt.perigo-leve{color:var(--crit);border-color:#E7B4B4}
+.bt.perigo-leve:hover{background:var(--crit-bg);border-color:var(--crit)}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.bt.peq{min-height:36px;padding:0 10px;font-size:13.5px}
+
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.sit{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2)}
+.sit b{font-family:var(--mono);font-size:13px;background:var(--chip);color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+.sit.warn b{background:var(--warn-bg);color:var(--warn)}
+.sit[aria-pressed="true"].warn b{background:rgba(255,255,255,.18);color:#fff}
+
+.filtros{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label,.campo .rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select,.campo textarea{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:var(--card);width:100%;min-width:0}
+.campo textarea{padding:8px 12px;min-height:64px}
+.campo .ajuda{font-size:12.5px;color:var(--ink-2)}
+.erro-campo{font-size:13px;color:var(--crit);font-weight:700}
+.senha{-webkit-text-security:disc;letter-spacing:.12em}
+
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px}
+.aviso p{margin:0}
+.aviso p + p,.aviso p + .bt{margin-top:6px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.ok{border-color:var(--ok);background:var(--ok-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--soft);padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.nome{font-weight:700}
+.sub{font-size:12.5px;color:var(--ink-2)}
+.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:12.5px;white-space:nowrap}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--chip);color:var(--ink-2)} .selo.info{background:var(--info-bg);color:var(--info)}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.vazio{padding:32px 16px;text-align:center;color:var(--ink)}
+.vazio p{margin:6px 0 0;color:var(--ink-2)}
+
+/* gaveta e diálogos */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40}
+.fundo.de-cima{z-index:55}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:var(--card);z-index:50;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18)}
+.gaveta header,.dialogo header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.gaveta h3,.dialogo h3{font-family:var(--display);font-size:19px;margin:0;min-width:0;text-wrap:balance}
+.gaveta header .sub{margin-top:2px}
+.gaveta .corpo{flex:1;overflow-y:auto;padding:16px 20px;display:grid;gap:12px;align-content:start;container-type:inline-size;container-name:corpo}
+.gaveta footer,.dialogo footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--soft)}
+.gaveta footer .esq{margin-right:auto}
+.dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,calc(100% - 24px));max-height:calc(100% - 24px);background:var(--card);z-index:60;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(15,34,48,.3)}
+.dialogo .corpo{padding:16px 20px;overflow-y:auto;display:grid;gap:12px;container-type:inline-size;container-name:dlg}
+.dialogo footer .bt{flex:1 1 170px}
+.ic{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:16px;color:var(--ink-2);flex:none}
+.ic:hover{background:var(--chip)}
+
+.topo-prod{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+.topo-prod div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--soft);min-width:0}
+.topo-prod b{display:block;font-family:var(--mono);font-size:18px}
+.topo-prod span{font-size:12.5px;color:var(--ink-2)}
+.filtros-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.fichas{display:flex;flex-wrap:wrap;gap:6px}
+.ficha{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 11px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;color:var(--ink-2)}
+.ficha b{font-family:var(--mono);font-size:12px}
+.ficha[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+.movs{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.mv{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:4px 12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}
+.mv.corrigida{border-color:#BFD9CB;background:#FBFEFC}
+.mv.desfeita{background:var(--soft)}
+.mv .ico{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:16px;background:var(--chip)}
+.mv.entrada .ico{background:var(--ok-bg)} .mv.venda .ico{background:var(--info-bg)} .mv.contagem .ico{background:#FFF4DF}
+.mv .txt{min-width:0;display:grid;gap:2px}
+.mv .l1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.mv .l1 b{font-weight:700}
+.mv .nums{display:grid;gap:1px;text-align:right;align-content:start}
+.mv .q{font-family:var(--mono);font-size:15px;font-weight:700;white-space:nowrap}
+.mv .q.pos{color:var(--ok)} .mv .q.neg{color:var(--crit)}
+.mv .nums .num{font-size:12.5px}
+.mv .acoes{grid-column:2 / -1;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.mv .nota-linha{font-size:12.5px;color:var(--ink-2);margin-top:4px}
+.mv .alerta{margin-top:4px;font-size:13px;border-left:3px solid var(--warn);background:var(--warn-bg);padding:5px 8px;border-radius:6px}
+.mv .corr{margin-top:6px;font-size:13px;border-left:3px solid var(--ok);background:var(--ok-bg);padding:6px 8px;border-radius:6px;display:grid;gap:2px}
+.mv .corr s{color:var(--ink-3)}
+.risco{text-decoration:line-through;color:var(--ink-3)}
+@container corpo (max-width:520px){
+  .mv{grid-template-columns:34px minmax(0,1fr)}
+  .mv .nums{grid-column:2;text-align:left;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:2px 10px}
+  .mv .nums .num{white-space:normal;overflow-wrap:anywhere}
+  .mv .acoes .bt{flex:1 1 130px}
+  .filtros-g{grid-template-columns:1fr}
+}
+.esqueleto{height:74px;border-radius:12px;background:linear-gradient(90deg,#EEF2F6 0%,#F7F9FB 50%,#EEF2F6 100%);background-size:200% 100%;animation:brilho 1.4s infinite}
+@keyframes brilho{to{background-position:-200% 0}}
+
+.orig{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--soft);font-size:14px}
+.orig b{display:block;font-family:var(--display);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin-bottom:2px}
+.grade3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr);gap:10px}
+@container dlg (max-width:480px){ .grade3{grid-template-columns:1fr} }
+.previa{border:1px solid var(--navy);border-radius:12px;padding:10px 12px;display:grid;gap:6px}
+.previa h4{margin:0;font-family:var(--display);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.pv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;border-top:1px solid var(--line);padding-top:6px}
+.pv:first-of-type{border-top:none;padding-top:0}
+.pv .de-para{font-family:var(--mono);font-size:13.5px;text-align:right;overflow-wrap:anywhere}
+.pv .de-para s{color:var(--ink-3)}
+.pv .obs{grid-column:1 / -1;font-size:12.5px;color:var(--ink-2)}
+.pv .obs.warn{color:var(--warn);font-weight:600}
+@container dlg (max-width:420px){ .pv{grid-template-columns:1fr} .pv .de-para{text-align:left} }
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line-2);border-radius:10px;overflow:hidden}
+.seg button{min-height:40px;border:none;background:var(--card);font-weight:600;border-right:1px solid var(--line-2)}
+.seg button:last-child{border-right:none}
+.seg button[aria-pressed="true"]{background:var(--navy);color:#fff}
+
+.nota-cab{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+.nota-cab div{min-width:0}
+.nota-cab .rot{display:block;font-size:12px;font-weight:700;color:var(--ink-2)}
+.itens{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.item .acoes-i{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px}
+.item .direita{text-align:right}
+.item .alerta{grid-column:1 / -1;font-size:13px;border-left:3px solid var(--warn);background:var(--warn-bg);padding:5px 8px;border-radius:6px}
+.item.bloq .acoes-i .bt{opacity:.55}
+.lapis{min-width:40px;min-height:40px;border-radius:10px;border:1px solid #E2C27A;background:#FFF4DF;color:#6B4505;font-weight:700}
+.lixeira{min-width:40px;min-height:40px;border-radius:10px;border:1px solid #E7B4B4;background:var(--card);color:var(--crit);font-weight:700}
+.lapis[disabled],.lixeira[disabled]{opacity:.45;cursor:not-allowed}
+@container corpo (max-width:460px){ .item{grid-template-columns:1fr} .item .direita{text-align:left} .item .acoes-i .bt{flex:1 1 130px} }
+
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:70;box-shadow:0 10px 26px rgba(0,0,0,.25);max-width:calc(100% - 24px)}
+
+/* partes estáticas */
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:12px;margin-bottom:16px}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro h3{font-family:var(--display);font-size:15px;margin:4px 0 0}
+.quadro p{margin:0;max-width:80ch}
+.duas-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.cartao-estado{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px;align-content:start;background:var(--soft);min-width:0}
+.cartao-estado > b{font-family:var(--display);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.trilha-lista{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.trilha-lista li{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);font-size:14px}
+.trilha-lista li .sub{display:block}
+.cel{max-width:400px;width:100%;background:#E9EEE7;border-radius:18px;padding:12px;display:grid;gap:8px;justify-self:start}
+.bal{max-width:88%;padding:8px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bal.eu{justify-self:end;background:#D9F5C8}
+.bal.ele{justify-self:start;background:#fff}
+.bal .h{display:block;text-align:right;font-size:11px;color:var(--ink-3);margin-top:2px}
+.bal a{color:var(--info);font-weight:600}
+.notas{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.notas h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.notas h3{font-family:var(--display);font-size:15px;margin:16px 0 4px}
+.notas ol,.notas ul{margin:4px 0;padding-left:20px;display:grid;gap:8px}
+.notas p{margin:4px 0;max-width:80ch}
+.notas li{max-width:90ch}
+.notas .rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.notas code{font-family:var(--mono);font-size:12.5px;background:var(--chip);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+.notas a{color:var(--info);overflow-wrap:anywhere}
+
+@media (max-width:1000px){ .app{grid-template-columns:1fr} .lado{display:none} main{padding:16px 16px 80px} }
+@container (max-width:900px){
+  main .tabela{border:none;background:none} main thead{display:none}
+  main tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main td{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border:none;padding:4px 0}
+  main td::before{content:attr(data-rot);flex:none;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  main td .v{text-align:right;min-width:0}
+  main td.c-item{display:block} main td.c-item::before,main td.c-acoes::before{content:none}
+  main td.c-acoes{display:block;margin-top:8px} main .linha-acoes{justify-content:stretch} main .linha-acoes .bt{flex:1 1 150px}
+}
+@container (max-width:560px){ .filtros{grid-template-columns:1fr} }
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto!important;transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>Regem</div>
+    <a href="#">Dashboard</a><a href="#">PDV · Balcão</a><a href="#">Delivery</a><a href="#">Atendimento</a>
+    <a href="#" aria-current="page">Estoque</a>
+    <a href="#">Cadastros</a><a href="#">Financeiro</a><a href="#">Mister</a>
+  </nav>
+
+  <main>
+    <div class="trilha">Estoque</div>
+    <h1>Movimentações do produto e correção de lançamentos</h1>
+
+    <div class="partes" role="group" aria-label="Partes do protótipo">
+      <b>Partes</b>
+      <button type="button" data-parte="mov" aria-pressed="true">Movimentações do produto</button>
+      <button type="button" data-parte="origem" aria-pressed="false">Pela nota e pela contagem</button>
+      <button type="button" data-parte="senha" aria-pressed="false">Senha, histórico e Mister</button>
+      <button type="button" data-parte="notas" aria-pressed="false">Notas e decisões</button>
+    </div>
+
+    <!-- ============ PARTE 1 ============ -->
+    <section id="parteMov" aria-label="Movimentações do produto">
+      <div class="prot" role="group" aria-label="Simular estados">
+        <b>Simular:</b>
+        <button type="button" data-estado="normal" aria-pressed="true">Normal</button>
+        <button type="button" data-estado="carregando" aria-pressed="false">Carregando</button>
+        <button type="button" data-estado="erro" aria-pressed="false">Erro ao ler</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" id="protValores" aria-pressed="false">Sem "Ver valores em R$"</button>
+        <button type="button" id="protLojas" aria-pressed="false">Todas as lojas</button>
+        <span class="sep" aria-hidden="true"></span>
+        <span>Senha de exemplo: qualquer uma; <b>0000</b> simula a errada.</span>
+      </div>
+      <div class="abas" role="tablist" aria-label="Abas do Estoque">
+        <button class="aba" role="tab" aria-selected="true">Produtos</button><button class="aba" role="tab" aria-selected="false">Fichas técnicas</button>
+        <button class="aba" role="tab" aria-selected="false">Contagem</button><button class="aba" role="tab" aria-selected="false">Pedidos</button>
+        <button class="aba" role="tab" aria-selected="false">Recebimento</button><button class="aba" role="tab" aria-selected="false">Validades</button>
+        <button class="aba" role="tab" aria-selected="false">Etiquetas</button><button class="aba" role="tab" aria-selected="false">Desperdício</button>
+      </div>
+      <div class="barra">
+        <div><h2>Produtos · 5</h2><p class="resumo">Exemplo curto da lista. O que muda é o botão da linha: <b>Movimentações</b> (era "Movimentar").</p></div>
+        <div class="acoes"><button class="bt" type="button">Importar</button><button class="bt" type="button">Exportar</button><button class="bt pri" type="button">＋ Novo produto</button></div>
+      </div>
+      <div class="sits" role="group" aria-label="Situações">
+        <button class="sit" type="button" aria-pressed="true">Todos <b>5</b></button>
+        <button class="sit" type="button" aria-pressed="false">Abaixo do mínimo <b>1</b></button>
+        <button class="sit warn" type="button" aria-pressed="false">Entrada fora do custo <b>2</b></button>
+      </div>
+      <div class="tabela">
+        <table>
+          <caption class="sr">Produtos do estoque</caption>
+          <thead><tr><th>Produto</th><th>Unidade</th><th>Saldo</th><th>Custo médio</th><th><span class="sr">Ações</span></th></tr></thead>
+          <tbody id="corpoProdutos"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ PARTE 2 ============ -->
+    <section id="parteOrigem" aria-label="Pela nota e pela contagem" hidden>
+      <div class="abas" role="tablist" aria-label="Abas do Estoque">
+        <button class="aba" role="tab" aria-selected="false">Produtos</button><button class="aba" role="tab" aria-selected="false">Fichas técnicas</button>
+        <button class="aba" role="tab" data-aba-origem="contagem" aria-selected="false">Contagem</button><button class="aba" role="tab" aria-selected="false">Pedidos</button>
+        <button class="aba" role="tab" data-aba-origem="recebimento" aria-selected="true">Recebimento</button><button class="aba" role="tab" aria-selected="false">Validades</button>
+      </div>
+      <div id="origemConteudo"></div>
+    </section>
+
+    <!-- ============ PARTE 3 ============ -->
+    <section id="parteSenha" aria-label="Senha, histórico e Mister" hidden>
+      <div class="quadro">
+        <h2>A senha de quem libera</h2>
+        <p>Toda correção e todo desfazer pedem a senha de <b>presidente, gerente ou supervisão</b>: a mesma regra da sangria e do cancelamento, conferida no servidor. Vale também para quem já é gestor e está logado, porque o PC da loja é compartilhado e a senha prova que é ele agora. A senha não fica guardada no navegador. Quem pediu e quem autorizou ficam no histórico.</p>
+        <div class="duas-col">
+          <div class="cartao-estado"><b>Senha certa</b>
+            <div class="aviso ok"><p>Entrada corrigida. Saldo 18,3 cx · custo médio R$ 54,42 · autorizada por Diego (gerente).</p></div></div>
+          <div class="cartao-estado"><b>Senha errada ou de quem não libera</b>
+            <div class="campo"><label for="exS1">Senha de quem autoriza</label><input id="exS1" class="senha" value="xxxxxx" readonly aria-describedby="exS1e"><span class="erro-campo" id="exS1e">Senha de gestor inválida.</span></div>
+            <p class="sub">A mesma frase nos dois casos: a tela não diz se a senha existe e é de quem não libera.</p></div>
+          <div class="cartao-estado"><b>5 erradas em 10 minutos</b>
+            <div class="aviso crit"><p>Muitas tentativas com a senha errada. Espere 10 minutos ou chame outro gestor.</p></div>
+            <p class="sub">O limite é por pessoa logada, contado no servidor na mesma gravação que confere (V98).</p></div>
+          <div class="cartao-estado"><b>Sem internet (loja com servidor)</b>
+            <div class="aviso info"><p>A correção é feita pelo servidor da loja, que confere a senha e grava. Sem o servidor da loja e sem a nuvem, o botão fica apagado: "Sem conexão: a correção espera a conexão voltar".</p></div></div>
+        </div>
+      </div>
+      <div class="quadro">
+        <h2>O histórico da correção</h2>
+        <p>A linha corrigida continua na lista com o selo <b>Corrigida</b>, o antes riscado e o que entrou no lugar. A correção também aparece em <b>Configurações › Auditoria</b>.</p>
+        <ul class="trilha-lista">
+          <li><b>Corrigiu a entrada · Maionese</b> <span class="selo ok">Corrigida</span>
+            <span class="sub">03/12 22:58 · pedida por Carla (gerente) · autorizada por Diego (gerente)</span>
+            <span class="sub">NF 001.234 · <s>24 cx × R$ 10,39</s> → 24 kg = 4 cx × R$ 62,34 · motivo: "A nota veio em outra embalagem"</span>
+            <span class="sub">Saldo 38,3 → 18,3 cx · custo médio R$ 26,00 → R$ 54,42 · conta a pagar não mudou (R$ 249,36 no item)</span></li>
+          <li><b>Corrigiu o contado · Alho</b>
+            <span class="sub">02/12 10:14 · pedida e autorizada por Diego (gerente)</span>
+            <span class="sub">Contagem semanal de insumos de 25/11 · <s>1,078 kg</s> → 1,780 kg · motivo: "Quantidade digitada errada"</span></li>
+        </ul>
+        <p class="sub">Por baixo: a correção grava um <b>estorno</b> do lançamento original e um <b>lançamento novo</b>, os dois ligados a ele. Nada é apagado nem editado por cima. É assim que o servidor da loja e a nuvem continuam iguais, porque o sync só acrescenta.</p>
+      </div>
+      <div class="quadro">
+        <h2>O Mister</h2>
+        <p>O Mister continua sem corrigir o estoque pela conversa (decisão V6-8: o "Desfazer" dele vale só para a conta). Quando alguém pede a correção, ele explica e manda o caminho da tela. E passa a perguntar <b>antes</b> de receber quando a embalagem ou o custo não batem com o cadastro.</p>
+        <div class="duas-col">
+          <div class="cel" aria-label="Conversa: pedir a correção">
+            <div class="bal eu">a maionese da nota entrou errada, eram 4 caixas<span class="h">22:41</span></div>
+            <div class="bal ele">Entrou como 24 caixas a R$ 10,39 (NF 001.234, hoje 21:05). Se a nota é de 24 kg, são 4 caixas a R$ 62,34.<br><br>A correção mexe no saldo e no custo, então é feita na tela com a senha de um gestor: <b>Estoque › Produtos › Maionese › Movimentações › Corrigir</b>.<br><a href="#">Abrir as movimentações da Maionese</a><span class="h">22:41</span></div>
+          </div>
+          <div class="cel" aria-label="Conversa: a pergunta antes de receber">
+            <div class="bal ele">Antes de receber a NF 001.234, confira 2 itens:<br><br><b>1.</b> "Maionese 1 kg": 24 a R$ 10,39. No cadastro a Maionese é por <b>caixa de 6 kg</b>. Entram <b>4 caixas a R$ 62,34</b>?<br><b>2.</b> "Fanta Uva lata": 28 a R$ 20,34. No cadastro o fardo tem <b>12 latas</b>, o que dá R$ 1,70 por lata. O fardo da nota tem 6 latas?<br><br>Responda, por exemplo: "1 sim, 2 fardo de 6".<span class="h">21:03</span></div>
+            <div class="bal eu">1 sim 2 fardo de 6<span class="h">21:04</span></div>
+            <div class="bal ele">Certo: Maionese 4 caixas a R$ 62,34; Fanta 14 fardos de 12 a R$ 40,68 (168 latas). Recebo a nota assim?<span class="h">21:04</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PARTE 4 ============ -->
+    <section id="parteNotas" class="notas" aria-labelledby="tNotas" hidden>
+      <h2 id="tNotas">Notas e decisões</h2>
+      <h3>O que achei (03/12/2026)</h3>
+      <ul>
+        <li>Hoje o diálogo <b>Movimentar</b> (Estoque › Produtos) só lança Entrada, Saída e Ajuste. A API já devolve a lista do produto (<code>GET /estoque/movimentos?itemId=</code>), mas nenhuma tela usa. Não existe rota para corrigir nem para desfazer um recebimento ou uma contagem. O "Desfazer" do Mister desfaz só a conta a pagar (V6-8).</li>
+        <li><b>O caso de 03/12:</b> a nota recebida pelo Mister lançou "Maionese vigor 1 kg" × 24 a R$ 10,39 num produto que é por <b>caixa de 6 kg</b>. Entraram 24 caixas quando eram 4 caixas a R$ 62,34, e o custo médio caiu à metade. A Fanta Uva entrou como 28 fardos a R$ 20,34 num fardo de 12 latas (R$ 1,70 por lata): falta o dono confirmar pela nota se o fardo era de 6.</li>
+        <li>Em <b>27/11</b> o mesmo erro (embalagem da nota × unidade do cadastro) foi corrigido à mão, por migration, na nota da Rucas (ERR-628, V110). É a segunda vez. Por isso a correção na tela e a pergunta do Mister antes de receber andam juntas.</li>
+        <li>Uma entrada de nota grava quatro coisas: o movimento (com o custo), o lote (validade), o custo médio da loja (cache que soma entrada a entrada, <code>common/custo-loja.ts</code>) e a conta a pagar. Um ajuste de contagem grava o movimento e, se for negativo, consome o lote (FEFO). A correção trata as quatro.</li>
+        <li>A senha do gestor já tem regra única no servidor: <code>autorizarPorSenhaDeGestor</code> (presidente, gerente e supervisão, só quem ainda tem acesso), usada no cancelamento, no despacho sem estações e na sangria. Na tela: <code>useSenhaSemSalvar</code> (V54).</li>
+      </ul>
+      <h3>Como o mercado faz</h3>
+      <ul>
+        <li><b>Alô Chefia</b> (print do dono, 03/12/2026): a contagem antiga abre com o saldo de cada produto, o lápis e a lixeira em cada linha. Pelo print não dá para saber se pede senha nem como refaz o custo.</li>
+        <li><b>Nuvemshop:</b> o histórico do produto mostra quando, como e quem mexeu no estoque (<a href="https://atendimento.nuvemshop.com.br/pt_BR/gestao-inventario/como-visualizar-o-historico-de-estoque-dos-meus-produtos">central de ajuda</a>).</li>
+        <li><b>Aegro:</b> as movimentações em ordem de data, a mais nova em cima (<a href="https://aegro.com.br/suporte/estoque/como-funciona-a-aba-movimentacoes/">ajuda</a>).</li>
+        <li><b>Alterdata:</b> histórico do produto por período (<a href="https://ajuda.alterdata.com.br/interodoc/estoque/historico-de-produto">ajuda</a>) e cancelar ou excluir a nota de entrada lançada errada (<a href="https://ajuda.alterdata.com.br/shopbase/cancelar-excluir-nota-de-compra-ou-entrada-no-movimento-de-estoque-86688231.html">ajuda</a>). Ela também documenta o caso do custo médio que <b>não volta</b> depois de excluir a nota (<a href="https://ajuda.alterdata.com.br/prosofterp/e953-como-proceder-quando-o-valor-do-custo-medio-nao-ser-alterado-apos-a-exclusao-de-uma-nfe-149128482.html">E953</a>). Por isso aqui o custo é refeito pelos movimentos.</li>
+        <li><b>Senior:</b> estorno de nota de entrada, inclusive a digitada à mão (<a href="https://documentacao.senior.com.br/goup/5.10.4/menu_controladoria/f660eli">F660ELI</a>).</li>
+      </ul>
+      <h3>Decisões (a recomendada primeiro)</h3>
+      <ol>
+        <li><b>MV-1 · Onde fica.</b> O "Movimentar" da linha vira <b>Movimentações</b> e abre a gaveta com a lista do produto. O lançamento de hoje fica dentro dela, em "＋ Lançar movimento". <span class="rec">recomendada</span> · Outra: manter "Movimentar" e criar um segundo botão.</li>
+        <li><b>MV-2 · Corrigir = estorno + lançamento novo</b>, ligados ao original, nunca o número editado por cima. Na tela, a linha mostra o certo com "Corrigida" e o antes riscado. <span class="rec">recomendada</span> · Outra: editar por cima, como parece no Alô Chefia. Perde a trilha e quebra o sync, que só acrescenta.</li>
+        <li><b>MV-3 · A senha.</b> Toda correção e todo desfazer pedem a senha de quem libera: presidente, gerente ou supervisão, a mesma da sangria e do cancelamento (decisão de 23/10: "em tudo"). Vale até para o gestor logado. <span class="rec">recomendada</span> · Outra: só presidente e gerente.</li>
+        <li><b>MV-4 · Tentativas.</b> 5 senhas erradas em 10 minutos, por pessoa logada, travam por 10 minutos. <span class="rec">recomendada</span></li>
+        <li><b>MV-5 · O que se corrige.</b> A entrada de nota ou pedido, a entrada, saída e ajuste manuais e o contado da contagem. Venda, produção e desperdício não se corrigem aqui: corrige-se cancelando a venda, a produção ou o registro de desperdício, que já desfazem a baixa pelos movimentos gravados (V143). <span class="rec">recomendada</span></li>
+        <li><b>MV-6 · Contagem depois.</b> Se houve contagem do mesmo produto depois do lançamento, a <b>quantidade</b> não se corrige, porque a contagem já acertou o saldo. O custo pode ser corrigido. E só a <b>última</b> contagem de cada produto se corrige. <span class="rec">recomendada</span> · Outra: deixar corrigir e recalcular a contagem seguinte (confuso e abre furo).</li>
+        <li><b>MV-7 · Custo médio refeito pelos movimentos</b> desde o lançamento corrigido, na mesma transação, com os produtos travados (V114, V143). A prova é que refazer sem correção nenhuma dá o custo de hoje. <span class="rec">recomendada</span></li>
+        <li><b>MV-8 · Conta a pagar.</b> A correção não mexe sozinha na conta: a conta é o que o fornecedor cobrou, e a correção muda como o estoque leu a nota. Quando o total do item muda, a prévia avisa e aponta Financeiro › Contas a pagar. <span class="rec">recomendada</span> · Outra: ajustar a conta junto quando ainda não paga.</li>
+        <li><b>MV-9 · Desfazer o recebimento inteiro.</b> Os itens saem do estoque, os lotes zeram e o pedido volta para "A receber", para receber de novo conferindo item a item. A conta não muda. <span class="rec">recomendada</span> · Outra: cancelar o pedido.</li>
+        <li><b>MV-10 · Saldo negativo.</b> A correção que deixa o saldo negativo (a mercadoria já saiu nas vendas) é permitida, com o aviso na prévia. A próxima contagem acerta o saldo. <span class="rec">recomendada</span> · Outra: recusar.</li>
+        <li><b>MV-11 · Lançamento manual.</b> "＋ Lançar movimento" continua com a permissão de hoje (Estoque · editar), sem senha. A senha fica para o que muda o passado. <span class="rec">recomendada</span> · Outra: pedir a senha também.</li>
+        <li><b>MV-12 · Selo "custo fora da faixa".</b> A entrada com custo abaixo da metade ou acima do dobro da anterior ganha o selo na linha, no recebimento e na lista de produtos. <span class="rec">recomendada</span></li>
+        <li><b>MV-13 · Mister.</b> Continua sem corrigir pela conversa (V6-8). Quando pedem, explica e manda o caminho da tela. Antes de receber, pergunta quando a embalagem da nota não bate com o cadastro (a regra do ERR-628, que falhou de novo em 03/12) ou o custo sai da faixa. <span class="rec">recomendada</span></li>
+        <li><b>MV-14 · Vendas por dia.</b> As saídas das vendas aparecem numa linha por dia, com a quantidade de vendas, para a lista não virar mil linhas. Tocar abre as vendas do dia. <span class="rec">recomendada</span></li>
+      </ol>
+      <h3>Fases (uma PR só, regra de 02/12)</h3>
+      <ul>
+        <li><b>M0 · Mister</b> (sem migration): achar por que a regra do ERR-628 não pegou "Maionese vigor 1 kg" × caixa de 6 kg; fazer a pergunta da embalagem e a do custo fora da faixa antes de receber; registrar o ERR novo.</li>
+        <li><b>M1 · Servidor</b> (1 migration, a próxima livre na <code>origin/main</code> — hoje seria a 550): <code>movimento_estoque.corrige_id</code> e <code>autorizado_por</code>. Inclui:
+          <ul>
+            <li>a lista das movimentações com o saldo e o custo depois de cada linha (paginada, por período e tipo, vendas por dia);</li>
+            <li>corrigir e desfazer, com senha, motivo, chave de intenção (V149), produtos travados, custo refeito, lote, a trava da contagem posterior e a auditoria;</li>
+            <li>corrigir e desfazer o item da contagem, e desfazer o recebimento;</li>
+            <li>antes do código, conferir no sync quem é dono do custo médio (nuvem × servidor da loja) e onde a correção grava (V21, V60, V66);</li>
+            <li>testes com Postgres.</li>
+          </ul></li>
+        <li><b>M2 · Telas:</b> a gaveta Movimentações, os diálogos Corrigir, Desfazer e Lançar, e o selo.</li>
+        <li><b>M3 · Pela origem:</b> Recebimento (corrigir o item, desfazer a nota inteira) e Contagem (o lápis e a lixeira por item).</li>
+        <li>Distribuível: <code>.zip</code> do servidor da loja (registrar em <code>RELEASES.md</code>).</li>
+      </ul>
+      <h3>O caso de hoje, até a tela ficar pronta</h3>
+      <p>Não lançar um ajuste à mão: um ajuste de −20 caixas acerta o saldo, mas deixa o custo médio em R$ 26,00 e o histórico confuso. O caminho é o de 27/11: uma migration de correção da Maionese (e da Fanta, se o fardo for de 6), testada no local e aplicada com o clique do dono.</p>
+    </section>
+  </main>
+</div>
+
+<div id="sobre"></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+// ---------- dados de exemplo (a partir do caso de 03/12) ----------
+const PRODS = {
+  mai: { id:'mai', nome:'Maionese', com:'Maionese 1 kg (caixa com 6)', un:'cx', unNome:'caixa', conv:'1 caixa = 6 kg', fora:true,
+    base:{ saldo:0, medio:52.20 },
+    unidades:[ { id:'cx', rot:'caixa (6 kg)', curta:'cx', f:1 }, { id:'kg', rot:'kg', curta:'kg', f:1/6 }, { id:'po', rot:'porção (30 g)', curta:'porção', f:0.005 } ],
+    movs:[
+      { id:'m5', data:'25/11 18:40', tipo:'contagem', tit:'Ajuste pela contagem', doc:'Contagem semanal de insumos', quem:'Carla (gerente)', tinha:0, contado:5.5, q:5.5 },
+      { id:'m4', data:'27/11 00:54', tipo:'entrada', tit:'Entrada', doc:'Pedido "Compras da semana" · NF 1.832 · Distribuidora Sul', quem:'recebido por Diego (gerente)', q:10, c:52.20, lote:'validade 20/02/2027' },
+      { id:'m3', data:'30/11', tipo:'venda', tit:'Saídas pelas vendas', doc:'18 vendas · pela ficha técnica', q:-0.6 },
+      { id:'m2', data:'02/12', tipo:'venda', tit:'Saídas pelas vendas', doc:'21 vendas · pela ficha técnica', q:-0.6 },
+      { id:'m1', data:'03/12 21:05', tipo:'entrada', tit:'Entrada', doc:'NF 001.234 · Atacado Central', quem:'pelo Mister (foto da nota) · recebido por Carla (gerente)', q:24, c:10.39, lote:'validade 10/03/2027',
+        alerta:'Custo 80% abaixo da entrada anterior (R$ 52,20 a caixa).',
+        dica:{ texto:'Na nota: "Maionese 1 kg", 24 a R$ 10,39. No cadastro, 1 caixa = 6 kg: foram 24 kg = 4 caixas a R$ 62,34.', bt:'Usar 24 kg a R$ 10,39', un:'kg', q:24, c:10.39 } },
+    ] },
+  fan: { id:'fan', nome:'Fanta Uva lata 350 ml', com:'Fanta Uva lata 350 ml', un:'fd', unNome:'fardo', conv:'1 fardo = 12 latas', fora:true,
+    base:{ saldo:3, medio:38.90 },
+    unidades:[ { id:'fd', rot:'fardo (12 latas)', curta:'fd', f:1 }, { id:'un', rot:'lata', curta:'latas', f:1/12 } ],
+    movs:[
+      { id:'f2', data:'01/12', tipo:'venda', tit:'Saídas pelas vendas', doc:'34 vendas · produto de revenda', q:-2 },
+      { id:'f1', data:'03/12 21:05', tipo:'entrada', tit:'Entrada', doc:'NF 001.234 · Atacado Central', quem:'pelo Mister (foto da nota) · recebido por Carla (gerente)', q:28, c:20.34,
+        alerta:'Confira a embalagem: no cadastro 1 fardo = 12 latas, e R$ 20,34 o fardo dá R$ 1,70 por lata.',
+        dica:{ texto:'A nota é de fardo com 6 latas? Então são 168 latas = 14 fardos de 12, a R$ 40,68 o fardo.', bt:'Usar 168 latas a R$ 3,39', un:'un', q:168, c:3.39 } },
+    ] },
+  bac: { id:'bac', nome:'Bacon em cubos 1 kg', un:'cx', unNome:'caixa', conv:'1 caixa = 1 kg', base:{ saldo:2, medio:255.90 }, unidades:[{ id:'cx', rot:'caixa (1 kg)', curta:'cx', f:1 }], movs:[] },
+  cre: { id:'cre', nome:'Cream cheese', com:'Cream cheese bisnaga', un:'bisn', unNome:'bisnaga', conv:'1 bisnaga = 1,5 kg', minimo:true, base:{ saldo:1, medio:60.69 }, unidades:[{ id:'b', rot:'bisnaga (1,5 kg)', curta:'bisn', f:1 }], movs:[] },
+  sho: { id:'sho', nome:'Molho shoyu', com:'Bombona molho shoyu', un:'gal', unNome:'galão', conv:'1 galão = 3,5 litros', base:{ saldo:1.5, medio:33.29 }, unidades:[{ id:'g', rot:'galão (3,5 l)', curta:'gal', f:1 }], movs:[] },
+};
+const NOTA_ITENS = [
+  { nome:'Álcool Liquino neutro', q:'12 un', c:6.99, total:83.88 },
+  { nome:'Bacon em cubos 1 kg', q:'4 cx', c:255.90, total:1023.60 },
+  { nome:'Barbecue sachê', q:'144 un', c:0.1173, total:16.89 },
+  { nome:'Cream cheese bisnaga', q:'4 bisn', c:60.69, total:242.76 },
+  { nome:'Fanta Uva lata 350 ml', q:'28 fd', c:20.34, total:569.52, prod:'fan', mov:'f1' },
+  { nome:'Maionese', q:'24 cx', c:10.39, total:249.36, prod:'mai', mov:'m1' },
+  { nome:'Maionese sachê', q:'1 cx', c:26.29, total:26.29 },
+  { nome:'Molho shoyu', q:'1 gal', c:33.29, total:33.29 },
+];
+const CONTAGEM_ITENS = [
+  { nome:'Alho', un:'kg', tinha:1.2, contado:1.078 },
+  { nome:'Bacon em cubos 1 kg', un:'cx', tinha:3, contado:2, bloq:'Contado de novo em 01/12: corrija naquela contagem.' },
+  { nome:'Cream cheese', un:'bisn', tinha:2, contado:2 },
+  { nome:'Fanta Uva lata 350 ml', un:'fd', tinha:5, contado:3 },
+  { nome:'Maionese', un:'cx', tinha:0, contado:5.5, prod:'mai', mov:'m5' },
+  { nome:'Molho shoyu', un:'gal', tinha:0, contado:0.5 },
+];
+
+// ---------- estado ----------
+const est = { parte:'mov', estado:'normal', semValores:false, todasLojas:false, gaveta:null, prod:null, filtro:'todas', periodo:'30',
+  dialogo:null, alvo:null, corr:{}, origemAba:'recebimento', seg:'entrada' };
+const SING = { cx:'caixa', kg:'kg', 'porção':'porção', fd:'fardo', latas:'lata' };
+
+// ---------- formatos ----------
+const nf = (n, d) => n.toLocaleString('pt-BR', { minimumFractionDigits:d, maximumFractionDigits:d });
+const R = (n) => est.semValores ? '—' : 'R$ ' + nf(n, 2);
+const Q = (n) => (Math.round(n * 1000) / 1000).toLocaleString('pt-BR', { maximumFractionDigits:3 });
+const S = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Q(Math.abs(n));
+const lerNum = (v) => { const t = String(v || '').trim().replace(/\s/g, ''); if (!t) return NaN; return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
+const $ = (s) => document.querySelector(s);
+
+// ---------- o custo médio refeito pelos movimentos (a regra de MV-7, simplificada) ----------
+function corrDe(p, mv) { return est.corr[p.id + ':' + mv.id] || null; }
+function refazer(p, ov) {
+  let s = p.base.saldo, m = p.base.medio; const linhas = [];
+  for (const mv of p.movs) {
+    const cor = ov && ov.id === mv.id ? ov : corrDe(p, mv);
+    if (cor && cor.removido) { linhas.push({ mv, s, m, q:0, c:null, cor }); continue; }
+    const q = cor ? cor.qCx : mv.q; const c = cor && cor.cCx != null ? cor.cCx : mv.c;
+    if (mv.tipo === 'entrada' && c != null && Math.max(s, 0) + q > 0) m = (Math.max(s, 0) * m + q * c) / (Math.max(s, 0) + q);
+    s += q; linhas.push({ mv, s, m, q, c, cor });
+  }
+  return { linhas, saldo:s, medio:m };
+}
+
+// ---------- parte 1: a lista de produtos ----------
+function telaProdutos() {
+  $('#corpoProdutos').innerHTML = Object.values(PRODS).map((p) => {
+    const r = refazer(p);
+    const selos = (p.fora && !Object.keys(est.corr).some((k) => k.startsWith(p.id + ':')) ? '<span class="selo warn">Entrada fora do custo</span> ' : '') + (p.minimo ? '<span class="selo crit">Abaixo do mínimo</span>' : '');
+    return `<tr>
+      <td class="c-item"><div class="nome">${p.nome}</div><div class="sub">${p.com || ''}${p.com ? ' · ' : ''}${p.conv}</div>${selos ? '<div style="margin-top:4px">' + selos + '</div>' : ''}</td>
+      <td data-rot="Unidade"><span class="v">${p.unNome}</span></td>
+      <td data-rot="Saldo"><span class="v num">${Q(r.saldo)} ${p.un}</span></td>
+      <td data-rot="Custo médio"><span class="v num">${R(r.medio)}</span></td>
+      <td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button" data-abrir-mov="${p.id}">⇅ Movimentações</button><button class="bt peq" type="button" aria-label="Editar ${p.nome}">✎ Editar</button></div></td>
+    </tr>`;
+  }).join('');
+}
+
+// ---------- a gaveta Movimentações ----------
+function iconeDe(t) { return t === 'entrada' ? '⬇' : t === 'venda' ? '🧾' : t === 'contagem' ? '☰' : '±'; }
+function linhaMov(p, l) {
+  const mv = l.mv; const cor = l.cor; const u = p.un;
+  const desfeito = cor && cor.removido;
+  const qMostra = desfeito ? mv.q : l.q;
+  let corr = '';
+  if (cor && !desfeito) {
+    const antes = mv.tipo === 'contagem' ? `contado ${Q(mv.contado)} ${u}` : `${Q(mv.q)} ${u} × ${R(mv.c)}`;
+    const agora = mv.tipo === 'contagem' ? `contado ${Q(cor.contado)} ${u}` : `${Q(cor.q)} ${cor.unCurta}${cor.unCurta !== u ? ' (= ' + Q(cor.qCx) + ' ' + u + ')' : ''} × ${R(cor.c)} por ${SING[cor.unCurta] || cor.unCurta}`;
+    corr = `<div class="corr"><span><b>Corrigida</b> em ${cor.hora} · autorizada por ${cor.autor}</span><span><s>${antes}</s> → ${agora}</span><span class="sub">Motivo: ${cor.motivo}</span></div>`;
+  }
+  if (desfeito) corr = `<div class="corr"><span><b>Desfeita</b> em ${cor.hora} · autorizada por ${cor.autor}</span><span class="sub">Motivo: ${cor.motivo}</span></div>`;
+  let botoes = '';
+  if (mv.tipo === 'entrada' && !desfeito) botoes = `<button class="bt peq" type="button" data-corrigir="${mv.id}">✎ ${cor ? 'Corrigir de novo' : 'Corrigir'}</button><button class="bt peq perigo-leve" type="button" data-desfazer="${mv.id}">↶ Desfazer</button><button class="bt peq" type="button">Ver a nota</button>`;
+  if (mv.tipo === 'contagem' && !desfeito) botoes = `<button class="bt peq" type="button" data-contado="${mv.id}">✎ Corrigir o contado</button><button class="bt peq perigo-leve" type="button" data-desfazer="${mv.id}">↶ Desfazer o ajuste</button><button class="bt peq" type="button">Ver a contagem</button>`;
+  if (mv.tipo === 'venda') botoes = `<span class="nota-linha">Vem das vendas: para tirar, cancele a venda.</span><button class="bt peq" type="button">Ver as vendas do dia</button>`;
+  const detalhe = mv.tipo === 'contagem' ? `contou ${Q(cor && !desfeito ? cor.contado : mv.contado)} ${u} · o sistema tinha ${Q(mv.tinha)} ${u}` : mv.doc;
+  return `<li class="mv ${mv.tipo}${cor && !desfeito ? ' corrigida' : ''}${desfeito ? ' desfeita' : ''}">
+    <span class="ico" aria-hidden="true">${iconeDe(mv.tipo)}</span>
+    <div class="txt">
+      <div class="l1"><b>${mv.tit}</b><span class="sub">${mv.data}</span>${cor && !desfeito ? '<span class="selo ok">Corrigida</span>' : ''}${desfeito ? '<span class="selo neutro">Desfeita</span>' : ''}</div>
+      <div class="sub">${mv.tipo === 'contagem' ? mv.doc + ' · ' + detalhe : detalhe}</div>
+      ${mv.quem ? `<div class="sub">${mv.quem}</div>` : ''}
+      ${mv.alerta && !cor ? `<div class="alerta">⚠ ${mv.alerta}</div>` : ''}
+      ${corr}
+    </div>
+    <div class="nums">
+      <span class="q ${qMostra > 0 ? 'pos' : 'neg'}${desfeito ? ' risco' : ''}">${S(qMostra)} ${u}</span>
+      ${l.c != null && !desfeito ? `<span class="num">× ${R(l.c)}</span>` : ''}
+      <span class="num">saldo ${Q(l.s)} ${u}</span>
+      <span class="num">custo médio ${R(l.m)}</span>
+    </div>
+    <div class="acoes">${botoes}</div>
+  </li>`;
+}
+function gavetaMov() {
+  const p = PRODS[est.prod]; const r = refazer(p);
+  const tipos = { todas:() => true, entradas:(l) => l.mv.tipo === 'entrada', saidas:(l) => l.mv.tipo === 'venda', ajustes:(l) => l.mv.tipo === 'contagem', corrigidas:(l) => !!l.cor };
+  const conta = (k) => r.linhas.filter(tipos[k]).length;
+  const linhas = r.linhas.filter(tipos[est.filtro]).slice().reverse();
+  let lista;
+  if (est.todasLojas) lista = `<div class="aviso info"><p><b>Escolha uma loja.</b> O saldo e o custo médio são de cada loja, então a lista e a correção também são.</p><div class="campo" style="margin-top:8px;max-width:280px"><label for="gLoja">Loja</label><select id="gLoja"><option>Escolha a loja</option><option>Loja Centro</option><option>Loja Bairro</option></select></div></div>`;
+  else if (est.estado === 'carregando') lista = '<div class="esqueleto"></div><div class="esqueleto"></div><div class="esqueleto"></div><span class="sr">Carregando as movimentações</span>';
+  else if (est.estado === 'erro') lista = `<div class="aviso crit"><p><b>Não consegui ler as movimentações.</b> O saldo e o custo acima são os da lista de produtos.</p><button class="bt peq" type="button" data-estado="normal">Tentar de novo</button></div>`;
+  else if (!p.movs.length) lista = `<div class="vazio"><b>Nenhuma movimentação nos últimos ${est.periodo} dias.</b><p>Entradas, saídas pelas vendas, ajustes e contagens deste produto aparecem aqui.</p><button class="bt peq" type="button" data-periodo="90" style="margin-top:10px">Ver os últimos 90 dias</button></div>`;
+  else if (!linhas.length) lista = `<div class="vazio"><b>Nada nesta situação.</b><p><button class="bt peq" type="button" data-filtro="todas">Ver todas</button></p></div>`;
+  else lista = `<ul class="movs" aria-label="Movimentações de ${p.nome}, a mais nova primeiro">${linhas.map((l) => linhaMov(p, l)).join('')}</ul>`;
+  const fichas = [['todas', 'Todas'], ['entradas', 'Entradas'], ['saidas', 'Saídas'], ['ajustes', 'Ajustes e contagens'], ['corrigidas', 'Corrigidas']]
+    .map(([k, t]) => `<button class="ficha" type="button" data-filtro="${k}" aria-pressed="${est.filtro === k}">${t} <b>${conta(k)}</b></button>`).join('');
+  return `<div class="fundo" data-fechar-gaveta></div>
+  <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="tGav">
+    <header><div style="min-width:0"><h3 id="tGav">Movimentações · ${p.nome}</h3><div class="sub">${p.conv} · Loja Centro</div></div><button class="ic" type="button" data-fechar-gaveta aria-label="Fechar">✕</button></header>
+    <div class="corpo">
+      <div class="topo-prod"><div><b>${Q(r.saldo)} ${p.un}</b><span>saldo agora</span></div><div><b>${R(r.medio)}</b><span>custo médio por ${p.unNome}</span></div><div><b>${est.semValores ? '—' : R(r.saldo * r.medio)}</b><span>valor em estoque</span></div></div>
+      <div class="filtros-g">
+        <div class="campo"><label for="gPer">Período</label><select id="gPer"><option value="7"${est.periodo === '7' ? ' selected' : ''}>Últimos 7 dias</option><option value="30"${est.periodo === '30' ? ' selected' : ''}>Últimos 30 dias</option><option value="90"${est.periodo === '90' ? ' selected' : ''}>Últimos 90 dias</option><option value="p">Personalizar…</option></select></div>
+        <div class="campo"><label for="gBusca">Buscar</label><input id="gBusca" type="search" placeholder="Nota, contagem, pessoa"></div>
+      </div>
+      <div class="fichas" role="group" aria-label="Tipo de movimento">${fichas}</div>
+      ${lista}
+    </div>
+    <footer><button class="bt esq" type="button">Exportar planilha</button><button class="bt" type="button" data-fechar-gaveta>Fechar</button><button class="bt pri" type="button" data-lancar>＋ Lançar movimento</button></footer>
+  </aside>`;
+}
+
+// ---------- diálogos ----------
+function campoSenha(id) {
+  return `<div class="campo"><label for="${id}">Senha de quem autoriza</label><input id="${id}" class="senha" autocomplete="off" spellcheck="false" aria-describedby="${id}a ${id}e"><span class="ajuda" id="${id}a">Presidente, gerente ou supervisão. A senha não fica guardada; quem autorizou vai para o histórico.</span><span class="erro-campo" id="${id}e" hidden>Senha de gestor inválida.</span></div>`;
+}
+function campoMotivo(opcoes) {
+  return `<div class="campo"><label for="dMot">Motivo</label><select id="dMot"><option value="">Escolha o motivo</option>${opcoes.map((o) => `<option>${o}</option>`).join('')}<option value="outro">Outro (escrever)</option></select></div>
+  <div class="campo" id="dMotOutroBox" hidden><label for="dMotOutro">Escreva o motivo</label><input id="dMotOutro" maxlength="140"></div>`;
+}
+function motivoLido() { const v = $('#dMot').value; if (v === 'outro') return ($('#dMotOutro').value || '').trim(); return v; }
+function linhaPv(rot, antes, depois, obs, obsWarn) {
+  const igual = antes === depois;
+  return `<div class="pv"><span>${rot}</span><span class="de-para">${igual ? depois + ' <span class="sub">(igual)</span>' : `<s>${antes}</s> → <b>${depois}</b>`}</span>${obs ? `<span class="obs${obsWarn ? ' warn' : ''}">${obs}</span>` : ''}</div>`;
+}
+function dlgCorrigir() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo); const cor = corrDe(p, mv);
+  const ini = cor ? { q:cor.q, c:cor.c, un:cor.un } : { q:mv.q, c:mv.c, un:p.unidades[0].id };
+  return `<header><h3 id="tDlg">Corrigir a entrada · ${p.nome}</h3><button class="ic" type="button" data-fechar-dlg aria-label="Fechar">✕</button></header>
+  <div class="corpo">
+    <div class="orig"><b>Como entrou</b>${mv.data} · ${mv.doc}<br>${mv.quem}<br><span class="num">${Q(mv.q)} ${p.un} × ${R(mv.c)} = ${R(mv.q * mv.c)}</span></div>
+    ${mv.dica ? `<div class="aviso info"><p>${mv.dica.texto}</p><button class="bt peq" type="button" id="usarDica">${mv.dica.bt}</button></div>` : ''}
+    <div class="grade3">
+      <div class="campo"><label for="cQ">Quantidade certa</label><input id="cQ" inputmode="decimal" value="${Q(ini.q)}"></div>
+      <div class="campo"><label for="cU">Unidade</label><select id="cU">${p.unidades.map((u) => `<option value="${u.id}"${u.id === ini.un ? ' selected' : ''}>${u.rot}</option>`).join('')}</select></div>
+      <div class="campo"${est.semValores ? ' hidden' : ''}><label for="cC">Custo por unidade</label><input id="cC" inputmode="decimal" value="${nf(ini.c, ini.c < 1 ? 4 : 2)}"></div>
+    </div>
+    ${est.semValores ? '<p class="sub" style="margin:0">O custo só muda com quem vê valores em R$. A quantidade pode ser corrigida, e o custo por caixa acompanha a unidade.</p>' : ''}
+    ${campoMotivo(['A nota veio em outra embalagem', 'Quantidade digitada errada', 'Custo digitado errado', 'Lançada no produto errado'])}
+    <section class="previa" aria-live="polite" id="previa" aria-label="O que muda"></section>
+    ${campoSenha('dSen')}
+  </div>
+  <footer><button class="bt" type="button" data-fechar-dlg>Cancelar</button><button class="bt pri" type="button" id="dOk" disabled>Corrigir a entrada</button></footer>`;
+}
+function candidatoCorrigir() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo);
+  const u = p.unidades.find((x) => x.id === $('#cU').value);
+  const q = lerNum($('#cQ').value); const c = est.semValores ? mv.c * u.f : lerNum($('#cC').value);
+  if (!(q > 0) || !(c >= 0)) return null;
+  return { id:mv.id, q, c, un:u.id, unCurta:u.curta, qCx:q * u.f, cCx:c / u.f };
+}
+function previaCorrigir() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo);
+  const cand = candidatoCorrigir(); const atual = refazer(p);
+  if (!cand) { $('#previa').innerHTML = '<h4>O que muda</h4><p class="sub" style="margin:0">Informe uma quantidade maior que zero e o custo.</p>'; $('#dOk').disabled = true; return; }
+  const novo = refazer(p, cand);
+  const lAt = atual.linhas.find((l) => l.mv.id === mv.id); const lNo = novo.linhas.find((l) => l.mv.id === mv.id);
+  const totAntes = lAt.q * lAt.c; const totDepois = cand.q * cand.c;
+  const mudou = Math.abs(cand.qCx - lAt.q) > 1e-9 || Math.abs(cand.cCx - lAt.c) > 1e-6;
+  let html = '<h4>O que muda</h4>';
+  if (!mudou) html += '<p class="sub" style="margin:0">Nada mudou ainda: troque a quantidade, a unidade ou o custo.</p>';
+  else {
+    html += linhaPv('Esta entrada', `${Q(lAt.q)} ${p.un}`, `${Q(cand.qCx)} ${p.un}`);
+    html += linhaPv('Saldo de hoje', `${Q(atual.saldo)} ${p.un}`, `${Q(novo.saldo)} ${p.un}`, novo.saldo < 0 ? 'O saldo fica negativo: a mercadoria já saiu nas vendas. A próxima contagem acerta.' : '', novo.saldo < 0);
+    if (!est.semValores) {
+      html += linhaPv('Custo médio', R(atual.medio), R(novo.medio));
+      const igualTot = Math.abs(totAntes - totDepois) < 0.005;
+      html += linhaPv('Total do item na nota', R(totAntes), R(totDepois), igualTot ? 'A conta a pagar não muda.' : 'A conta a pagar da nota não muda sozinha. Se o fornecedor cobrou outro valor, acerte em Financeiro › Contas a pagar.', !igualTot);
+    }
+    if (mv.lote) html += linhaPv(`Lote (${mv.lote})`, `${Q(lAt.q)} ${p.un}`, `${Q(cand.qCx)} ${p.un}`);
+    if (lNo !== novo.linhas[novo.linhas.length - 1]) html += '<p class="sub" style="margin:0">As linhas depois desta mudam o saldo junto. O custo médio é refeito a partir desta entrada.</p>';
+  }
+  $('#previa').innerHTML = html;
+  $('#dOk').disabled = !(mudou && motivoLido() && $('#dSen').value.length > 0);
+}
+function dlgDesfazer() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo);
+  const atual = refazer(p); const novo = refazer(p, { id:mv.id, removido:true });
+  const eCont = mv.tipo === 'contagem';
+  const tit = eCont ? `Desfazer o ajuste da contagem · ${p.nome}` : `Desfazer a entrada · ${p.nome}`;
+  const orig = eCont ? `${mv.data} · ${mv.doc}<br>contou ${Q(mv.contado)} ${p.un} · o sistema tinha ${Q(mv.tinha)} ${p.un} · ajuste ${S(mv.q)} ${p.un}` : `${mv.data} · ${mv.doc}<br><span class="num">${Q(mv.q)} ${p.un} × ${R(mv.c)} = ${R(mv.q * mv.c)}</span>`;
+  let pv = '<h4>O que muda</h4>' + linhaPv('Saldo de hoje', `${Q(atual.saldo)} ${p.un}`, `${Q(novo.saldo)} ${p.un}`, novo.saldo < 0 ? 'O saldo fica negativo: a mercadoria já saiu nas vendas. A próxima contagem acerta.' : '', novo.saldo < 0);
+  if (!est.semValores && !eCont) pv += linhaPv('Custo médio', R(atual.medio), R(novo.medio));
+  if (mv.lote) pv += linhaPv(`Lote (${mv.lote})`, `${Q(mv.q)} ${p.un}`, `0 ${p.un}`);
+  if (!eCont && !est.semValores) pv += `<div class="pv"><span>Conta a pagar</span><span class="de-para">não muda</span><span class="obs">Se a nota não vale, cancele a conta em Financeiro › Contas a pagar.</span></div>`;
+  if (eCont) pv += `<div class="pv"><span>Na contagem</span><span class="de-para">o item fica "ajuste desfeito"</span><span class="obs">O contado continua no histórico da contagem.</span></div>`;
+  return `<header><h3 id="tDlg">${tit}</h3><button class="ic" type="button" data-fechar-dlg aria-label="Fechar">✕</button></header>
+  <div class="corpo">
+    <div class="orig"><b>${eCont ? 'O ajuste' : 'Como entrou'}</b>${orig}</div>
+    <div class="aviso"><p>${eCont ? 'Desfazer tira o ajuste inteiro. Para trocar o número contado, use "Corrigir o contado".' : 'Desfazer tira a entrada inteira do estoque. Para mudar só a quantidade ou o custo, use "Corrigir".'}</p></div>
+    <section class="previa" aria-label="O que muda">${pv}</section>
+    ${campoMotivo(eCont ? ['Produto contado no lugar errado', 'Contagem feita pela metade'] : ['Entrada lançada em dobro', 'Mercadoria devolvida ao fornecedor', 'Lançada no produto errado'])}
+    ${campoSenha('dSen')}
+  </div>
+  <footer><button class="bt" type="button" data-fechar-dlg>Cancelar</button><button class="bt perigo" type="button" id="dOk" disabled>${eCont ? 'Desfazer o ajuste' : 'Desfazer a entrada'}</button></footer>`;
+}
+function dlgContado() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo); const cor = corrDe(p, mv);
+  return `<header><h3 id="tDlg">Corrigir o contado · ${p.nome}</h3><button class="ic" type="button" data-fechar-dlg aria-label="Fechar">✕</button></header>
+  <div class="corpo">
+    <div class="orig"><b>Na contagem</b>${mv.doc} · ${mv.data} · ${mv.quem}<br>o sistema tinha ${Q(mv.tinha)} ${p.un} · contaram ${Q(cor ? cor.contado : mv.contado)} ${p.un} · ajuste ${S(cor ? cor.qCx : mv.q)} ${p.un}</div>
+    <div class="campo" style="max-width:260px"><label for="kQ">Contado certo (${p.unNome})</label><input id="kQ" inputmode="decimal" value="${Q(cor ? cor.contado : mv.contado)}"></div>
+    <p class="sub" style="margin:0">Esta é a última contagem da ${p.nome}, então dá para corrigir. Se ela tivesse sido contada de novo depois, a correção seria naquela contagem (MV-6).</p>
+    ${campoMotivo(['Quantidade digitada errada', 'Unidade errada (contou em kg, era caixa)', 'Esqueceram uma parte do estoque'])}
+    <section class="previa" aria-live="polite" id="previa" aria-label="O que muda"></section>
+    ${campoSenha('dSen')}
+  </div>
+  <footer><button class="bt" type="button" data-fechar-dlg>Cancelar</button><button class="bt pri" type="button" id="dOk" disabled>Corrigir o contado</button></footer>`;
+}
+function previaContado() {
+  const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo);
+  const k = lerNum($('#kQ').value); const atual = refazer(p); const lAt = atual.linhas.find((l) => l.mv.id === mv.id);
+  if (!(k >= 0)) { $('#previa').innerHTML = '<h4>O que muda</h4><p class="sub" style="margin:0">Informe o contado (zero vale).</p>'; $('#dOk').disabled = true; return; }
+  const cand = { id:mv.id, contado:k, qCx:k - mv.tinha, cCx:null };
+  const novo = refazer(p, cand); const mudou = Math.abs(cand.qCx - lAt.q) > 1e-9;
+  let html = '<h4>O que muda</h4>';
+  if (!mudou) html += '<p class="sub" style="margin:0">Nada mudou ainda.</p>';
+  else {
+    html += linhaPv('Ajuste da contagem', `${S(lAt.q)} ${p.un}`, `${S(cand.qCx)} ${p.un}`);
+    html += linhaPv('Saldo de hoje', `${Q(atual.saldo)} ${p.un}`, `${Q(novo.saldo)} ${p.un}`, novo.saldo < 0 ? 'O saldo fica negativo.' : '', novo.saldo < 0);
+    if (!est.semValores) html += linhaPv('Valor da contagem', R(3270.37), R(3270.37 + (cand.qCx - lAt.q) * 52.20), 'O custo médio não muda: o ajuste da contagem não tem custo (a regra de hoje).');
+  }
+  $('#previa').innerHTML = html;
+  $('#dOk').disabled = !(mudou && motivoLido() && $('#dSen').value.length > 0);
+}
+function dlgLancar() {
+  const p = PRODS[est.prod];
+  return `<header><h3 id="tDlg">Lançar movimento · ${p.nome}</h3><button class="ic" type="button" data-fechar-dlg aria-label="Fechar">✕</button></header>
+  <div class="corpo">
+    <div class="seg" role="group" aria-label="Tipo">${['entrada', 'saida', 'ajuste'].map((t) => `<button type="button" data-seg="${t}" aria-pressed="${est.seg === t}">${t === 'entrada' ? 'Entrada' : t === 'saida' ? 'Saída' : 'Ajuste'}</button>`).join('')}</div>
+    <div class="grade3">
+      <div class="campo"><label for="lQ">${est.seg === 'ajuste' ? 'Saldo contado' : 'Quantidade'} (${p.unNome})</label><input id="lQ" inputmode="decimal"></div>
+      <div class="campo"${est.seg !== 'entrada' || est.semValores ? ' hidden' : ''}><label for="lC">Custo por ${p.unNome}</label><input id="lC" inputmode="decimal"></div>
+      <div class="campo"><label for="lD">Data</label><input id="lD" type="date" value="2026-12-03"></div>
+    </div>
+    <div class="campo"><label for="lM">Motivo</label><input id="lM" placeholder="Ex.: troca com a outra loja"></div>
+    <p class="sub" style="margin:0">É o formulário de hoje, sem senha (MV-11). O que já foi lançado se corrige na lista, com a senha.</p>
+  </div>
+  <footer><button class="bt" type="button" data-fechar-dlg>Cancelar</button><button class="bt pri" type="button" data-lancar-ok>Lançar</button></footer>`;
+}
+
+// ---------- parte 2: pela nota e pela contagem ----------
+function telaOrigem() {
+  document.querySelectorAll('[data-aba-origem]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.abaOrigem === est.origemAba)));
+  const corrM = !!est.corr['mai:m1'];
+  if (est.origemAba === 'recebimento') {
+    $('#origemConteudo').innerHTML = `
+    <div class="barra"><div><h2>Recebimento · 3 notas</h2><p class="resumo">Cada nota recebida abre com os itens; cada item tem "Corrigir" e "Desfazer", com a senha.</p></div></div>
+    <div class="sits" role="group" aria-label="Situações"><button class="sit" type="button" aria-pressed="true">Todas <b>3</b></button><button class="sit" type="button" aria-pressed="false">Pelo Mister <b>1</b></button><button class="sit warn" type="button" aria-pressed="false">Item para conferir <b>${corrM ? 1 : 1}</b></button><button class="sit" type="button" aria-pressed="false">Com correção <b>${corrM ? 1 : 0}</b></button></div>
+    <div class="tabela"><table><caption class="sr">Notas recebidas</caption>
+      <thead><tr><th>Nota</th><th>Recebida em</th><th>Itens</th><th>Total</th><th><span class="sr">Ações</span></th></tr></thead>
+      <tbody>
+        <tr><td class="c-item"><div class="nome">NF 001.234 · Atacado Central</div><div style="margin-top:4px"><span class="selo info">Pelo Mister</span> <span class="selo warn">${corrM ? '1 item' : '2 itens'} para conferir</span>${corrM ? ' <span class="selo ok">1 correção</span>' : ''}</div></td><td data-rot="Recebida em"><span class="v num">03/12 21:05</span></td><td data-rot="Itens"><span class="v num">8</span></td><td data-rot="Total"><span class="v num">${R(2245.59)}</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button" data-abrir-nota>Abrir</button></div></td></tr>
+        <tr><td class="c-item"><div class="nome">NF 1.832 · Distribuidora Sul</div><div class="sub">Pedido "Compras da semana"</div></td><td data-rot="Recebida em"><span class="v num">27/11 00:54</span></td><td data-rot="Itens"><span class="v num">6</span></td><td data-rot="Total"><span class="v num">${R(1412.80)}</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button">Abrir</button></div></td></tr>
+        <tr><td class="c-item"><div class="nome">NF 998 · Hortifruti Bom Dia</div></td><td data-rot="Recebida em"><span class="v num">26/11 09:12</span></td><td data-rot="Itens"><span class="v num">9</span></td><td data-rot="Total"><span class="v num">${R(318.40)}</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button">Abrir</button></div></td></tr>
+      </tbody></table></div>`;
+  } else {
+    $('#origemConteudo').innerHTML = `
+    <div class="barra"><div><h2>Contagem · 3</h2><p class="resumo">A contagem concluída abre com o saldo de cada produto, o lápis e a lixeira, como no Alô Chefia, com a senha.</p></div><div class="acoes"><button class="bt pri" type="button">＋ Nova contagem</button></div></div>
+    <div class="tabela"><table><caption class="sr">Contagens</caption>
+      <thead><tr><th>Contagem</th><th>Situação</th><th>Itens</th><th>Valor</th><th><span class="sr">Ações</span></th></tr></thead>
+      <tbody>
+        <tr><td class="c-item"><div class="nome">Contagem semanal de insumos</div><div class="sub">25/11 18:40 · Carla (gerente)</div></td><td data-rot="Situação"><span class="v selo ok">Concluída</span></td><td data-rot="Itens"><span class="v num">24</span></td><td data-rot="Valor"><span class="v num">${R(3270.37)}</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button" data-abrir-contagem>Abrir</button></div></td></tr>
+        <tr><td class="c-item"><div class="nome">Contagem semanal de insumos</div><div class="sub">01/12 18:10 · Diego (gerente)</div></td><td data-rot="Situação"><span class="v selo ok">Concluída</span></td><td data-rot="Itens"><span class="v num">18</span></td><td data-rot="Valor"><span class="v num">${R(2984.10)}</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button">Abrir</button></div></td></tr>
+        <tr><td class="c-item"><div class="nome">Bebidas</div><div class="sub">aberta hoje 17:30</div></td><td data-rot="Situação"><span class="v selo warn">Em andamento</span></td><td data-rot="Itens"><span class="v num">12</span></td><td data-rot="Valor"><span class="v num">—</span></td><td class="c-acoes"><div class="linha-acoes"><button class="bt peq" type="button">Continuar</button></div></td></tr>
+      </tbody></table></div>`;
+  }
+}
+function gavetaNota() {
+  const itens = NOTA_ITENS.map((it) => {
+    const p = it.prod ? PRODS[it.prod] : null; const mv = p ? p.movs.find((m) => m.id === it.mov) : null; const cor = p ? corrDe(p, mv) : null;
+    const qtd = cor ? `<s class="risco">${it.q}</s> ${Q(cor.q)} ${cor.unCurta} (= ${Q(cor.qCx)} ${p.un})` : it.q;
+    const custo = cor ? `${R(cor.c)} por ${SING[cor.unCurta] || cor.unCurta}` : R(it.c);
+    return `<li class="item"><div><div class="nome">${it.nome}</div><div class="sub">${qtd} × ${custo}</div>${cor ? '<span class="selo ok">Corrigido</span>' : ''}</div>
+      <div class="direita"><span class="num">${R(it.total)}</span></div>
+      ${mv && mv.alerta && !cor ? `<div class="alerta">⚠ ${mv.alerta}</div>` : ''}
+      <div class="acoes-i"><button class="bt peq" type="button" data-corrigir-item="${it.prod || ''}" data-mov="${it.mov || ''}">✎ Corrigir</button><button class="bt peq perigo-leve" type="button" data-desfazer-item="${it.prod || ''}" data-mov="${it.mov || ''}">↶ Desfazer este item</button></div></li>`;
+  }).join('');
+  return `<div class="fundo" data-fechar-gaveta></div>
+  <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="tGav">
+    <header><div style="min-width:0"><h3 id="tGav">Recebimento · NF 001.234</h3><div class="sub">Atacado Central · recebida pelo Mister (foto da nota)</div></div><button class="ic" type="button" data-fechar-gaveta aria-label="Fechar">✕</button></header>
+    <div class="corpo">
+      <div class="nota-cab"><div><span class="rot">Recebida em</span>03/12 21:05 · Carla (gerente)</div><div><span class="rot">Total da nota</span><span class="num">${R(2245.59)}</span></div><div><span class="rot">Conta a pagar</span>${est.semValores ? '—' : 'R$ 2.245,59 · vence 10/12'}</div><div><span class="rot">Fornecedor</span>sem cadastro ligado · <a href="#">Ligar</a></div></div>
+      <ul class="itens" aria-label="Itens da nota">${itens}</ul>
+    </div>
+    <footer><button class="bt perigo-leve esq" type="button" data-desfazer-nota>↶ Desfazer o recebimento inteiro</button><button class="bt" type="button" data-fechar-gaveta>Fechar</button></footer>
+  </aside>`;
+}
+function dlgDesfazerNota() {
+  return `<header><h3 id="tDlg">Desfazer o recebimento · NF 001.234</h3><button class="ic" type="button" data-fechar-dlg aria-label="Fechar">✕</button></header>
+  <div class="corpo">
+    <div class="aviso"><p>Os 8 itens saem do estoque, os lotes desta nota zeram e o custo médio de cada um é refeito. O pedido volta para <b>A receber</b>: receba de novo em Estoque › Recebimento, conferindo item a item.</p></div>
+    <section class="previa" aria-label="O que muda"><h4>O que muda no saldo</h4>
+      ${linhaPv('Maionese', '38,3 cx', '14,3 cx')}${linhaPv('Fanta Uva lata 350 ml', '29 fd', '1 fd')}${linhaPv('Bacon em cubos 1 kg', '3 cx', '−1 cx', 'Fica negativo: já saiu nas vendas. A próxima contagem acerta.', true)}
+      <div class="pv"><span>e mais 5 itens</span><span class="de-para"><a href="#">ver todos</a></span></div>
+      <div class="pv"><span>Conta a pagar (R$ 2.245,59)</span><span class="de-para">não muda</span><span class="obs">Se a nota não vale, cancele a conta em Financeiro › Contas a pagar.</span></div>
+    </section>
+    ${campoMotivo(['Nota recebida no lugar errado', 'Vários itens com a embalagem errada', 'Nota lançada em dobro'])}
+    ${campoSenha('dSen')}
+  </div>
+  <footer><button class="bt" type="button" data-fechar-dlg>Cancelar</button><button class="bt perigo" type="button" id="dOk" disabled>Desfazer o recebimento</button></footer>`;
+}
+function gavetaContagem() {
+  const p = PRODS.mai; const cor = corrDe(p, p.movs[0]);
+  const itens = CONTAGEM_ITENS.map((it) => {
+    const c = it.prod && cor ? cor : null; const desf = c && c.removido;
+    const contado = c && !desf ? c.contado : it.contado; const aj = contado - it.tinha;
+    return `<li class="item${it.bloq ? ' bloq' : ''}"><div><div class="nome">${it.nome}</div><div class="sub">o sistema tinha ${Q(it.tinha)} ${it.un} · ajuste ${desf ? '<s>' + S(aj) + '</s> desfeito' : S(aj) + ' ' + it.un}</div>${c && !desf ? '<span class="selo ok">Corrigido</span>' : ''}${desf ? '<span class="selo neutro">Ajuste desfeito</span>' : ''}</div>
+      <div class="direita"><span class="sub">Contado</span><br><span class="num" style="font-size:15px;font-weight:700">${c && !desf ? '<s class="risco">' + Q(it.contado) + '</s> ' : ''}${Q(contado)} ${it.un}</span></div>
+      ${it.bloq ? `<div class="alerta">${it.bloq}</div>` : ''}
+      <div class="acoes-i"><button class="lapis" type="button" ${it.bloq || desf ? 'disabled' : ''} data-contado-item="${it.prod || ''}" aria-label="Corrigir o contado de ${it.nome}">✎</button><button class="lixeira" type="button" ${it.bloq || desf ? 'disabled' : ''} data-desfazer-cont="${it.prod || ''}" aria-label="Desfazer o ajuste de ${it.nome}">🗑</button></div></li>`;
+  }).join('');
+  return `<div class="fundo" data-fechar-gaveta></div>
+  <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="tGav">
+    <header><div style="min-width:0"><h3 id="tGav">Contagem semanal de insumos</h3><div class="sub">Concluída</div></div><button class="ic" type="button" data-fechar-gaveta aria-label="Fechar">✕</button></header>
+    <div class="corpo">
+      <div class="nota-cab"><div><span class="rot">Realizada em</span>25/11 18:40</div><div><span class="rot">Responsável</span>Carla (gerente)</div><div><span class="rot">Valor da contagem</span><span class="num">${R(3270.37 + (cor && !cor.removido ? (cor.qCx - 5.5) * 52.20 : 0))}</span></div></div>
+      <h4 style="margin:4px 0 0;font-family:var(--display)">Saldo da contagem · 6 de 24</h4>
+      <ul class="itens" aria-label="Itens da contagem">${itens}</ul>
+      <p class="sub" style="margin:0">O lápis corrige o número contado; a lixeira desfaz o ajuste que ele gerou. Os dois pedem a senha. O item contado de novo numa contagem depois desta fica travado (MV-6).</p>
+    </div>
+    <footer><button class="bt esq" type="button">Exportar</button><button class="bt" type="button" data-fechar-gaveta>Fechar</button></footer>
+  </aside>`;
+}
+
+// ---------- montar ----------
+function render() {
+  document.querySelectorAll('[data-parte]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.parte === est.parte)));
+  $('#parteMov').hidden = est.parte !== 'mov'; $('#parteOrigem').hidden = est.parte !== 'origem';
+  $('#parteSenha').hidden = est.parte !== 'senha'; $('#parteNotas').hidden = est.parte !== 'notas';
+  document.querySelectorAll('[data-estado]').forEach((b) => { if (b.closest('.prot')) b.setAttribute('aria-pressed', String(b.dataset.estado === est.estado)); });
+  $('#protValores').setAttribute('aria-pressed', String(est.semValores)); $('#protLojas').setAttribute('aria-pressed', String(est.todasLojas));
+  telaProdutos(); telaOrigem();
+  let h = '';
+  if (est.gaveta === 'mov') h += gavetaMov();
+  if (est.gaveta === 'nota') h += gavetaNota();
+  if (est.gaveta === 'contagem') h += gavetaContagem();
+  if (est.dialogo) {
+    const corpo = { corrigir:dlgCorrigir, desfazer:dlgDesfazer, contado:dlgContado, lancar:dlgLancar, desfazerNota:dlgDesfazerNota }[est.dialogo]();
+    h += `<div class="fundo de-cima" data-fechar-dlg></div><div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="tDlg">${corpo}</div>`;
+  }
+  $('#sobre').innerHTML = h;
+  if (est.dialogo === 'corrigir') previaCorrigir();
+  if (est.dialogo === 'contado') previaContado();
+}
+function abrirDialogo(d, prod, alvo) {
+  est.dialogo = d; if (prod) est.prod = prod; if (alvo) est.alvo = alvo; render();
+  const f = document.querySelector('.dialogo input:not([type=date]), .dialogo select, .dialogo button'); if (f) f.focus();
+}
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 4200); }
+function senhaConfere() {
+  const v = $('#dSen').value; if (v === '0000') { $('#dSene').hidden = false; $('#dSen').focus(); $('#dSen').select(); return false; }
+  return true;
+}
+const AUTOR = 'Diego (gerente)';
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button, [data-fechar-gaveta], [data-fechar-dlg]'); if (!b) return;
+  const d = b.dataset;
+  if (d.parte) { est.parte = d.parte; est.gaveta = null; est.dialogo = null; render(); return; }
+  if (d.estado) { est.estado = d.estado; render(); return; }
+  if (b.id === 'protValores') { est.semValores = !est.semValores; render(); return; }
+  if (b.id === 'protLojas') { est.todasLojas = !est.todasLojas; render(); return; }
+  if (d.abrirMov) { est.gaveta = 'mov'; est.prod = d.abrirMov; est.filtro = 'todas'; render(); $('.gaveta .ic').focus(); return; }
+  if ('fecharDlg' in d) { est.dialogo = null; render(); return; }
+  if ('fecharGaveta' in d) { est.gaveta = null; render(); return; }
+  if (d.filtro) { est.filtro = d.filtro; render(); return; }
+  if (d.periodo) { est.periodo = d.periodo; render(); return; }
+  if (d.corrigir) { abrirDialogo('corrigir', null, d.corrigir); return; }
+  if (d.contado) { abrirDialogo('contado', null, d.contado); return; }
+  if (d.desfazer) { abrirDialogo('desfazer', null, d.desfazer); return; }
+  if ('lancar' in d) { est.seg = 'entrada'; abrirDialogo('lancar'); return; }
+  if (d.seg) { est.seg = d.seg; render(); return; }
+  if ('lancarOk' in d) { est.dialogo = null; render(); toast('Movimento lançado. Ele aparece no topo da lista.'); return; }
+  if (d.abaOrigem) { est.origemAba = d.abaOrigem; render(); return; }
+  if ('abrirNota' in d) { est.gaveta = 'nota'; render(); return; }
+  if ('abrirContagem' in d) { est.gaveta = 'contagem'; render(); return; }
+  if ('corrigirItem' in d) { if (!d.corrigirItem) { toast('No protótipo, a correção completa está na Maionese e na Fanta.'); return; } abrirDialogo('corrigir', d.corrigirItem, d.mov); return; }
+  if ('desfazerItem' in d) { if (!d.desfazerItem) { toast('No protótipo, o desfazer completo está na Maionese e na Fanta.'); return; } abrirDialogo('desfazer', d.desfazerItem, d.mov); return; }
+  if ('desfazerNota' in d) { abrirDialogo('desfazerNota'); return; }
+  if ('contadoItem' in d) { if (!d.contadoItem) { toast('No protótipo, a correção do contado completa está na Maionese.'); return; } abrirDialogo('contado', 'mai', 'm5'); return; }
+  if ('desfazerCont' in d) { if (!d.desfazerCont) { toast('No protótipo, o desfazer completo está na Maionese.'); return; } abrirDialogo('desfazer', 'mai', 'm5'); return; }
+  if (b.id === 'usarDica') {
+    const mv = PRODS[est.prod].movs.find((m) => m.id === est.alvo);
+    $('#cU').value = mv.dica.un; $('#cQ').value = Q(mv.dica.q); if ($('#cC')) $('#cC').value = nf(mv.dica.c, 2);
+    if (!$('#dMot').value) $('#dMot').value = 'A nota veio em outra embalagem';
+    previaCorrigir(); return;
+  }
+  if (b.id === 'dOk') {
+    if (!senhaConfere()) return;
+    const motivo = motivoLido();
+    if (est.dialogo === 'corrigir') {
+      const cand = candidatoCorrigir(); const p = PRODS[est.prod];
+      est.corr[p.id + ':' + est.alvo] = { ...cand, motivo, hora:'03/12 22:58', autor:AUTOR };
+      const r = refazer(p); est.dialogo = null; render();
+      toast(`Entrada corrigida. Saldo ${Q(r.saldo)} ${p.un}${est.semValores ? '' : ' · custo médio ' + R(r.medio)} · autorizada por ${AUTOR}.`); return;
+    }
+    if (est.dialogo === 'contado') {
+      const p = PRODS[est.prod]; const mv = p.movs.find((m) => m.id === est.alvo); const k = lerNum($('#kQ').value);
+      est.corr[p.id + ':' + mv.id] = { id:mv.id, contado:k, qCx:k - mv.tinha, cCx:null, motivo, hora:'03/12 23:02', autor:AUTOR };
+      const r = refazer(p); est.dialogo = null; render(); toast(`Contado corrigido. Saldo de hoje ${Q(r.saldo)} ${p.un} · autorizado por ${AUTOR}.`); return;
+    }
+    if (est.dialogo === 'desfazer') {
+      const p = PRODS[est.prod]; est.corr[p.id + ':' + est.alvo] = { id:est.alvo, removido:true, motivo, hora:'03/12 23:05', autor:AUTOR };
+      const r = refazer(p); est.dialogo = null; render(); toast(`Desfeito. Saldo de hoje ${Q(r.saldo)} ${p.un} · autorizado por ${AUTOR}.`); return;
+    }
+    if (est.dialogo === 'desfazerNota') { est.dialogo = null; est.gaveta = null; render(); toast(`Recebimento desfeito. O pedido voltou para "A receber" · autorizado por ${AUTOR}.`); return; }
+  }
+});
+document.addEventListener('input', (e) => {
+  if (!est.dialogo) return;
+  if (e.target.id === 'dSen') $('#dSene').hidden = true;
+  if (e.target.id === 'dMot') $('#dMotOutroBox').hidden = e.target.value !== 'outro';
+  if (est.dialogo === 'corrigir') previaCorrigir();
+  else if (est.dialogo === 'contado') previaContado();
+  else { const ok = $('#dOk'); if (ok) ok.disabled = !(motivoLido() && $('#dSen').value.length > 0); }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'gPer' && e.target.value !== 'p') { est.periodo = e.target.value; render(); return; }
+  if (e.target.id === 'dMot') { $('#dMotOutroBox').hidden = e.target.value !== 'outro'; e.target.dispatchEvent(new Event('input', { bubbles:true })); }
+  if (e.target.id === 'cU') previaCorrigir();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (est.dialogo) { est.dialogo = null; render(); return; }
+  if (est.gaveta) { est.gaveta = null; render(); }
+});
+render();
+</script>
+</body>
+</html>

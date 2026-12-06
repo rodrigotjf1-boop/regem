@@ -2,7 +2,7 @@
 
 > O servidor edge **é o próprio backend do Regem** rodando **no PC da loja**, com
 > um **Postgres local** e o **daemon de sync**. É um **instalador à parte** (o app
-> da nuvem continua no EasyPanel). **Um PC = uma loja.**
+> da nuvem continua no Dokploy). **Um PC = uma loja.**
 >
 > **Como ler este guia:** cada passo tem **Ação** (o que fazer), **Onde** (o local
 > exato), **Como** (o comando/clique/valor) e **Confirmação** (o que prova que deu

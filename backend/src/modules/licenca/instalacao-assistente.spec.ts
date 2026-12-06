@@ -125,10 +125,10 @@ descrever('código da trava no assistente do instalador (ERR-124)', () => {
   const pedidosDe = async (t: string) =>
     q(`select * from reautorizacao_edge where tenant_id = $1 order by criado_em`, [t]);
 
-  /** Pede o código como o assistente e devolve o que o dono recebeu por e-mail. */
-  async function pedirCodigo(email: string, fingerprint: string): Promise<string> {
+  /** Pede o código como o assistente e devolve o que o dono recebeu por e-mail (`unidadeId`: a loja escolhida no assistente). */
+  async function pedirCodigo(email: string, fingerprint: string, unidadeId?: string): Promise<string> {
     const antes = codigosEnviados.length;
-    await svc.reautorizarSolicitar({ email, senha: SENHA, fingerprint, metodo: 'email' });
+    await svc.reautorizarSolicitar({ email, senha: SENHA, fingerprint, metodo: 'email', ...(unidadeId ? { unidadeId } : {}) } as any);
     expect(codigosEnviados.length).toBe(antes + 1);
     return codigosEnviados[codigosEnviados.length - 1];
   }
@@ -158,13 +158,22 @@ descrever('código da trava no assistente do instalador (ERR-124)', () => {
       { id: e.unidades[1], nome: 'Loja 2', matriz: false },
     ]);
 
+    // A Matriz tem servidor noutra máquina e a trava ligada: o código.
     const r2: any = await svc.verificarInstalacao({
+      email: e.email,
+      senha: SENHA,
+      fingerprint: 'fp-maquina-nova',
+      unidadeId: e.unidades[0],
+    });
+    expect(r2.situacao).toBe('codigo');
+    // A Loja 2 ainda não tem servidor: é a 1ª instalação DELA (antes pedia o código da Matriz e o move girava o token dela).
+    const r3: any = await svc.verificarInstalacao({
       email: e.email,
       senha: SENHA,
       fingerprint: 'fp-maquina-nova',
       unidadeId: e.unidades[1],
     });
-    expect(r2.situacao).toBe('codigo');
+    expect(r3).toEqual({ situacao: 'pronto' });
   });
 
   it('ERR-661 (rodada 7, MIS-I-01): o gerente de uma loja só instala e move o servidor DA LOJA DELE; sem loja, nenhuma', async () => {
@@ -177,8 +186,10 @@ descrever('código da trava no assistente do instalador (ERR-124)', () => {
     await expect(svc.verificarInstalacao({ ...dados, unidadeId: e.unidades[0] })).rejects.toThrow(ForbiddenException);
     // Sem dizer a loja: é a dele (não pergunta a lista).
     expect(((await svc.verificarInstalacao(dados)) as any).situacao).not.toBe('escolher_loja');
-    // Mover o servidor da Matriz (a ativação está na máquina dele): recusa antes de qualquer código.
-    await expect(svc.reautorizarSolicitar({ ...dados, metodo: 'email' })).rejects.toThrow(ForbiddenException);
+    // Mover o servidor da Matriz: recusa antes de qualquer código.
+    await expect(svc.reautorizarSolicitar({ ...dados, metodo: 'email', unidadeId: e.unidades[0] } as any)).rejects.toThrow(ForbiddenException);
+    // Sem dizer a loja, é a dele — que não tem servidor para mover: recusa, e a Matriz não entra.
+    await expect(svc.reautorizarSolicitar({ ...dados, metodo: 'email' })).rejects.toThrow();
     expect(await pedidosDe(e.t)).toHaveLength(0);
     // Sem loja nenhuma: não instala em loja nenhuma.
     await q(`update colaborador set unidade_id = null where email = $1`, [e.email]);
@@ -358,5 +369,121 @@ descrever('código da trava no assistente do instalador (ERR-124)', () => {
     expect(trava.getResponse()).toMatchObject({ reauthRequired: true, metodos: ['email'], metodoPreferido: 'email' });
     // A trava não mexe na máquina antiga.
     expect((await equipamentoDe(travada.servidor.id)).token).toBe(travada.servidor.token);
+  });
+
+  // ===== A 2ª LOJA (lateral da auditoria do Edge, rodada 1, frente C) =====
+  // A empresa tinha UMA ativação para todos os servidores: instalar o da Loja 2 noutra máquina re-vinculava a ativação da
+  // Matriz à máquina nova (trava desligada) — a renovação da Matriz passava a dar `fingerprint_divergente` e o servidor dela
+  // parava as gravações com 402 —, ou pedia o código da Matriz (trava ligada) e o "mover" girava o token do servidor da
+  // Matriz para a máquina da Loja 2 (a Matriz caía em 401 e a Loja 2 ficava com o servidor da Matriz).
+
+  const renova = (t: string, fp: string, equipamentoId: string) => svc.renovarLease(t, fp, '', equipamentoId);
+  const servidorDoToken = async (token: string) => (await q(`select * from equipamento where token = $1`, [token]))[0];
+  const ativacoesDe = (t: string) =>
+    q(`select device_fingerprint, status, reauth_ativo from ativacao where tenant_id = $1 order by criado_em, id`, [t]);
+
+  it('2ª loja com a trava DESLIGADA: o servidor da Loja 2 noutra máquina ganha a ativação dele; a Matriz segue renovando', async () => {
+    const e = await empresaComServidor({ trava: false, lojas: 2 });
+    const fp2 = `fp-loja2-${randomUUID()}`;
+    expect(await renova(e.t, e.fpAntiga, e.servidor.id)).toMatchObject({ ativo: true });
+
+    const r: any = await svc.instalarSelfService({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] });
+
+    expect(r.unidadeId).toBe(e.unidades[1]);
+    expect(r.syncToken).not.toBe(e.servidor.token);
+    const e2 = await servidorDoToken(r.syncToken);
+    expect([e2.unidade_id, e2.fingerprint]).toEqual([e.unidades[1], fp2]);
+    // A Matriz segue como estava — token, máquina e a licença dela.
+    const m = await equipamentoDe(e.servidor.id);
+    expect([m.token, m.fingerprint, m.ativo]).toEqual([e.servidor.token, e.fpAntiga, true]);
+    expect(await renova(e.t, e.fpAntiga, e.servidor.id)).toMatchObject({ ativo: true });
+    expect(await renova(e.t, fp2, e2.id)).toMatchObject({ ativo: true });
+    expect((await ativacoesDe(e.t)).map((a: any) => a.device_fingerprint)).toEqual([e.fpAntiga, fp2]);
+
+    // Reinstalar a Loja 2 na MESMA máquina: o mesmo servidor, nenhuma ativação nova.
+    const de_novo: any = await svc.instalarSelfService({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] });
+    expect(de_novo.syncToken).toBe(r.syncToken);
+    expect(await ativacoesDe(e.t)).toHaveLength(2);
+  });
+
+  it('2ª loja com a trava LIGADA: a 1ª instalação da Loja 2 não pede o código da Matriz nem gira o token dela; a Loja 2 nasce travada', async () => {
+    const e = await empresaComServidor({ trava: true, lojas: 2 });
+    const fp2 = `fp-loja2-${randomUUID()}`;
+
+    const v: any = await svc.verificarInstalacao({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] });
+    expect(v).toEqual({ situacao: 'pronto' });
+    const r: any = await svc.instalarSelfService({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] });
+
+    expect(r.unidadeId).toBe(e.unidades[1]);
+    const e2 = await servidorDoToken(r.syncToken);
+    expect(e2.id).not.toBe(e.servidor.id);
+    const m = await equipamentoDe(e.servidor.id);
+    expect([m.token, m.fingerprint]).toEqual([e.servidor.token, e.fpAntiga]);
+    expect(await renova(e.t, e.fpAntiga, e.servidor.id)).toMatchObject({ ativo: true });
+    expect(await renova(e.t, fp2, e2.id)).toMatchObject({ ativo: true });
+    // A ativação nova leva a trava da empresa: mover a Loja 2 depois também pede o código.
+    expect(await ativacoesDe(e.t)).toEqual([
+      { device_fingerprint: e.fpAntiga, status: 'ativado', reauth_ativo: true },
+      { device_fingerprint: fp2, status: 'ativado', reauth_ativo: true },
+    ]);
+    // Cada servidor reinstalando na própria máquina segue liso.
+    expect(await svc.verificarInstalacao({ email: e.email, senha: SENHA, fingerprint: e.fpAntiga, unidadeId: e.unidades[0] })).toEqual({
+      situacao: 'pronto',
+    });
+    expect(await svc.verificarInstalacao({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] })).toEqual({
+      situacao: 'pronto',
+    });
+  });
+
+  it('mover com a trava: o código da Loja 2 gira SÓ o servidor da Loja 2; o da Matriz, só o da Matriz', async () => {
+    const e = await empresaComServidor({ trava: true, lojas: 2 });
+    const fp2 = `fp-loja2-${randomUUID()}`;
+    const l2: any = await svc.instalarSelfService({ email: e.email, senha: SENHA, fingerprint: fp2, unidadeId: e.unidades[1] });
+    const e2 = await servidorDoToken(l2.syncToken);
+
+    // A Loja 2 muda de máquina.
+    const fp3 = `fp-loja2-nova-${randomUUID()}`;
+    expect(await svc.verificarInstalacao({ email: e.email, senha: SENHA, fingerprint: fp3, unidadeId: e.unidades[1] })).toMatchObject({
+      situacao: 'codigo',
+    });
+    const codigo = await pedirCodigo(e.email, fp3, e.unidades[1]);
+    expect((await pedidosDe(e.t))[0].unidade_id).toBe(e.unidades[1]);
+    const mov: any = await svc.reautorizarConfirmar({ email: e.email, senha: SENHA, fingerprint: fp3, codigo });
+    expect(mov.unidadeId).toBe(e.unidades[1]);
+    const e2Movido = await equipamentoDe(e2.id);
+    expect([e2Movido.token, e2Movido.fingerprint]).toEqual([mov.syncToken, fp3]);
+    const m = await equipamentoDe(e.servidor.id);
+    expect([m.token, m.fingerprint]).toEqual([e.servidor.token, e.fpAntiga]);
+    expect(await renova(e.t, e.fpAntiga, e.servidor.id)).toMatchObject({ ativo: true });
+    expect(await renova(e.t, fp3, e2.id)).toMatchObject({ ativo: true });
+    expect((await ativacoesDe(e.t)).map((a: any) => a.device_fingerprint)).toEqual([e.fpAntiga, fp3]);
+
+    // Sem dizer a loja, com servidor nas duas: não adivinha — 400 e nenhum pedido novo.
+    const antes = (await pedidosDe(e.t)).length;
+    await expect(
+      svc.reautorizarSolicitar({ email: e.email, senha: SENHA, fingerprint: `fp-x-${randomUUID()}`, metodo: 'email' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(await pedidosDe(e.t)).toHaveLength(antes);
+
+    // A Matriz muda de máquina: só o servidor da Matriz gira.
+    const fp4 = `fp-matriz-nova-${randomUUID()}`;
+    const codigoM = await pedirCodigo(e.email, fp4, e.unidades[0]);
+    const movM: any = await svc.reautorizarConfirmar({ email: e.email, senha: SENHA, fingerprint: fp4, codigo: codigoM });
+    expect(movM.unidadeId).toBe(e.unidades[0]);
+    expect((await equipamentoDe(e.servidor.id)).token).toBe(movM.syncToken);
+    expect((await equipamentoDe(e2.id)).token).toBe(mov.syncToken);
+    expect(await renova(e.t, fp4, e.servidor.id)).toMatchObject({ ativo: true });
+    expect(await renova(e.t, fp3, e2.id)).toMatchObject({ ativo: true });
+  });
+
+  it('empresa de duas lojas com servidor só na Matriz: o instalador que não manda a loja ainda move o servidor da Matriz', async () => {
+    const e = await empresaComServidor({ trava: true, lojas: 2 });
+    const fpNova = `fp-nova-${randomUUID()}`;
+    const codigo = await pedirCodigo(e.email, fpNova); // sem a loja: a única com servidor e trava
+    expect((await pedidosDe(e.t))[0].unidade_id).toBe(e.unidades[0]);
+    const mov: any = await svc.reautorizarConfirmar({ email: e.email, senha: SENHA, fingerprint: fpNova, codigo });
+    expect(mov.unidadeId).toBe(e.unidades[0]);
+    expect((await equipamentoDe(e.servidor.id)).token).toBe(mov.syncToken);
+    expect((await ativacoesDe(e.t)).map((a: any) => a.device_fingerprint)).toEqual([fpNova]);
   });
 });

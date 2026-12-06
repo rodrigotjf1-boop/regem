@@ -25,6 +25,8 @@ import { EstornoPixService } from './estorno-pix.service';
 import { EstornoPixProcessor } from './estorno-pix.processor';
 import { AdicionalPixService } from './adicional-pix.service';
 import { AdicionalPixProcessor } from './adicional-pix.processor';
+import { DevolucaoPixService } from './devolucao-pix.service';
+import { DevolucaoPixProcessor } from './devolucao-pix.processor';
 import { ComprovanteDoClienteService } from './comprovante-do-cliente.service';
 import { FotoDoClienteService } from './foto-do-cliente.service';
 import { IaModule } from '../ia/ia.module';
@@ -40,6 +42,9 @@ import { BannerIaService } from './banner-ia.service';
 import { RoboVozController } from './robo-voz.controller';
 import { VozDoAtendenteService } from './voz-do-atendente.service';
 import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
+import { IntegracoesModule } from '../integracoes/integracoes.module';
+import { OrzuniModule } from '../orzuni/orzuni.module';
+import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 
 @Module({
   // WhatsappModule: o resumo do pedido feito pelo robô sai por escrito pela via da loja (robo-pedido.service.ts).
@@ -50,7 +55,9 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
   // ModuloModule (F3 de Vagas): o robô só manda o link da página de vagas com o módulo "vagas" ligado na loja.
   // IaModule: a leitura da foto do cliente fala com o modelo pela porta única da IA da empresa (o medidor de uso).
   // GraphModule (mig 450): a foto vai primeiro ao DMS Graph, com a ligação da empresa; a IA da empresa fica de reserva.
-  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule],
+  // IntegracoesModule e OrzuniModule (05/12/2026): o consultar_loja com aplicativo confere a 99 (Food99Service) e o iFood pelo
+  // Orzuni (OrzuniPausaService) na hora — SituacaoNoAplicativoService.
+  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule, IntegracoesModule, OrzuniModule],
   // DiasEspeciaisController (mig 512, H1): os dias especiais do horário da loja.
   // RoboVozController (27/11, fase A do "atendente com o jeito do Mister"): a voz do atendente pelo DMS Graph.
   controllers: [CardapioController, BannerIaController, CardapioPublicoController, EventosCardapioController, RoboConsultasController, RoboPedidoController, DiasEspeciaisController, RoboVozController],
@@ -61,6 +68,8 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
   // Central lê a tabela direto (`adicional-pix-alertas.ts`) — o Atendimento não importa este módulo (ele importa o dele).
   providers: [
     CardapioService,
+    // A loja no iFood ou na 99 conferida na hora, quando o cliente pergunta (05/12/2026).
+    SituacaoNoAplicativoService,
     // O "Criar com IA" dos banners (B2, mig 485): a imagem pelo DMS Graph, guardada na mídia da empresa.
     BannerIaService,
     OrigemPedidoService,
@@ -75,6 +84,9 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     EstornoPixProcessor,
     AdicionalPixService,
     AdicionalPixProcessor,
+    // A devolução PARCIAL do Pix (mig 557): o item tirado do pedido pago volta ao cliente — a fila e a rotina (só nuvem).
+    DevolucaoPixService,
+    DevolucaoPixProcessor,
     // O comprovante que o cliente manda no WhatsApp (16/11/2026): o Regem confere o pedido e responde (só nuvem).
     ComprovanteDoClienteService,
     // A leitura da foto do cliente por IA (16/11/2026; nasce desligada — ROBO_FOTOS_IA=1): a descrição vai ao atendente.

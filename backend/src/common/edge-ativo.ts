@@ -40,3 +40,31 @@ export async function edgeAtivo(
     limit 1`);
   return (r.rows ?? r).length > 0;
 }
+
+/** As lojas com servidor da loja vivo agora — o que a tela de Equipamentos recebe para decidir por equipamento. */
+export type LojasComEdgeAtivo = { ativo: boolean; unidades: string[]; semUnidade: boolean };
+
+/**
+ * EDGE-R1-76 (auditoria do edge, rodada 1 do prompt único, 04/12/2026): a tela perguntava só "a EMPRESA tem servidor?" e
+ * escondia as ações de TODA loja — o servidor da loja A travava o parear da TV da loja B, que não tem servidor. Aqui, com as
+ * MESMAS duas fontes e a MESMA janela do `edgeAtivo`, as lojas com servidor vivo, para a tela aplicar a mesma regra por
+ * equipamento: com loja → `unidades.includes(loja) || semUnidade` (= `edgeAtivo(db, t, loja)`); sem loja → `ativo`
+ * (= `edgeAtivo(db, t)`, "da loja OU sem loja" — V4/V53). No próprio servidor da loja: nenhuma, como o `edgeAtivo`.
+ */
+export async function lojasComEdgeAtivo(db: any, tenantId: string, janelaMin = EDGE_JANELA_MIN): Promise<LojasComEdgeAtivo> {
+  if (ehServidorLocal() || !tenantId) return { ativo: false, unidades: [], semUnidade: false };
+  const r: any = await db.execute(sql`
+    select unidade_id from edge_status
+    where tenant_id = ${tenantId}
+      and recebido_em >= now() - make_interval(mins => ${janelaMin})
+    union
+    select unidade_id from edge_heartbeat
+    where tenant_id = ${tenantId}
+      and recebido_em >= now() - make_interval(mins => ${janelaMin})`);
+  const linhas: any[] = r.rows ?? r;
+  return {
+    ativo: linhas.length > 0,
+    unidades: [...new Set(linhas.map((x) => x.unidade_id).filter((u) => u != null).map(String))],
+    semUnidade: linhas.some((x) => x.unidade_id == null),
+  };
+}

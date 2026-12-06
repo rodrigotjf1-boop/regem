@@ -45,7 +45,7 @@ function enderecoDoLink(valor: string): string | null {
 }
 
 /**
- * A retirada, lida do ambiente (a distribuição configura no EasyPanel; nada disso é da loja):
+ * A retirada, lida do ambiente (a distribuição configura no Dokploy; nada disso é da loja):
  * - `INTEGRACAO_ANTIGA_ANUNCIO` = o dia A (`YYYY-MM-DD`); sem ele, desligado;
  * - `INTEGRACAO_ANTIGA_SUNSET` = o último dia (`YYYY-MM-DD`); vazio = A + 90 dias;
  * - `INTEGRACAO_ANTIGA_LINK` = a página que explica o caminho do clique (opcional, https).
@@ -109,7 +109,7 @@ export function esquecerRetiradaLida(): void {
 /**
  * O DESLIGAMENTO DA CREDENCIAL ANTIGA (Hub DMS F6, plano "Fim das portas antigas", decisão P-4).
  *
- * Com `INTEGRACAO_ANTIGA_DESLIGADA=true` no ambiente (a distribuição põe no EasyPanel; só esse valor liga), a credencial
+ * Com `INTEGRACAO_ANTIGA_DESLIGADA=true` no ambiente (a distribuição põe no Dokploy; só esse valor liga), a credencial
  * antiga deixa de valer: o token colado (`rgm_it_`), na nuvem o caminho antigo do totem (`X-Sync-Token` com
  * `X-Integrador`), e as saídas que ainda criavam ou trocavam token colado (a troca da página de 01/10, a troca
  * automática pela ligação e a emissão pelo console da distribuição). A recusa da credencial é a de token inválido do

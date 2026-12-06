@@ -320,6 +320,7 @@ export default function CuponsPage() {
                 </div>
                 <DestinoDosInsumos
                   key={sel.id}
+                  comandaId={sel.id}
                   itens={sel.itens ?? []}
                   reaproveitado={reaproveitado}
                   onReaproveitado={setReaproveitado}

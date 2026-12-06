@@ -205,22 +205,28 @@ begin
 end;
 
 // Pede o codigo da trava (e-mail: a nuvem manda; totp: o dono le do app). `destino` = e-mail mascarado.
-function PedirCodigo(const email, senha, metodo: string; var destino, erro: string): Boolean;
-var st: Integer; resp: string;
+// `unidadeId`: a loja escolhida no assistente ('' = a nuvem decide). Com servidor em mais de uma loja, e ela que diz
+// QUAL servidor muda de maquina (sem ela, a nuvem movia o servidor de outra loja).
+function PedirCodigo(const email, senha, metodo, unidadeId: string; var destino, erro: string): Boolean;
+var st: Integer; resp, extra: string;
 begin
   destino := '';
   erro := '';
-  st := PostNuvem('/provisionamento/reautorizar/solicitar', CorpoDaConta(email, senha, CampoJson('metodo', metodo)), resp);
+  extra := CampoJson('metodo', metodo);
+  if unidadeId <> '' then extra := extra + CampoJson('unidadeId', unidadeId);
+  st := PostNuvem('/provisionamento/reautorizar/solicitar', CorpoDaConta(email, senha, extra), resp);
   Result := (st >= 200) and (st < 300);
   if Result then destino := JsonTexto(resp, 'destino') else erro := MensagemDaNuvem(st, resp);
 end;
 
-// Confere o codigo SEM mover o servidor (o move e no fim da instalacao).
-function ConferirCodigo(const email, senha, codigo: string; var erro: string): Boolean;
-var st: Integer; resp: string;
+// Confere o codigo SEM mover o servidor (o move e no fim da instalacao). `unidadeId`: a mesma loja do pedido.
+function ConferirCodigo(const email, senha, codigo, unidadeId: string; var erro: string): Boolean;
+var st: Integer; resp, extra: string;
 begin
   erro := '';
-  st := PostNuvem('/provisionamento/reautorizar/verificar', CorpoDaConta(email, senha, CampoJson('codigo', codigo)), resp);
+  extra := CampoJson('codigo', codigo);
+  if unidadeId <> '' then extra := extra + CampoJson('unidadeId', unidadeId);
+  st := PostNuvem('/provisionamento/reautorizar/verificar', CorpoDaConta(email, senha, extra), resp);
   Result := (st >= 200) and (st < 300);
   if not Result then erro := MensagemDaNuvem(st, resp);
 end;

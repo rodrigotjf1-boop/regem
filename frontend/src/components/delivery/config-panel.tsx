@@ -37,6 +37,8 @@ import { DiasEspeciais } from '@/components/delivery/dias-especiais';
 import { GavetaDestinoDoBanner, resumoDoDestino } from '@/components/delivery/gaveta-destino-do-banner';
 import { GavetaBannerIa } from '@/components/delivery/gaveta-banner-ia';
 import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners } from '@/components/delivery/banners-salvar';
+import { ListasPorSecao, podeGravarLista, type EstadoDaLista, type ListaDaSecao } from '@/lib/leituras-por-secao';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -150,13 +152,48 @@ export function ConfigPanel({
     api.cardapioConfig().then(receberLoja).catch((e) => setErroLoja(e instanceof Error && e.message ? e.message : 'Não foi possível carregar a configuração.'));
   };
 
-  useEffect(() => {
-    lerLoja();
-    api.cardapioBairros().then((b: any) => setBairros((b as any[]) ?? [])).catch(() => {});
-    void lerBanners();
-    api.cardapioCupons().then((c: any) => setCupons((c as any[]) ?? [])).catch(() => {});
-    api.regrasSinalEncomenda()
-      .then((r: any) =>
+  // AS LEITURAS POR SEÇÃO (DES-R1-11): a configuração da loja uma vez ao abrir (todas as seções a usam); cada lista só
+  // quando a seção dela abre, uma vez — antes, as listas de quatro seções fechadas eram lidas ao abrir e tudo de novo quando
+  // a tela reconhecia o gestor (11 chamadas → 1 na primeira aba). `lib/leituras-por-secao.ts`.
+  const [listasPedidas] = useState(() => new ListasPorSecao());
+  // Bairros, cupons e regras do sinal: lendo / lida / falhou. A lista que se grava inteira só se grava LIDA (V16, ERR-1367).
+  const [estadoLista, setEstadoLista] = useState<Partial<Record<'bairros' | 'cupons' | 'regrasSinal', EstadoDaLista>>>({});
+  const marcarLista = (l: 'bairros' | 'cupons' | 'regrasSinal', e: EstadoDaLista) => setEstadoLista((m) => ({ ...m, [l]: e }));
+  // Só a leitura pedida por último pinta (V64): o "Tentar de novo" e a releitura depois de criar um cupom.
+  const leituraBairros = useRef(soAMaisNova()).current;
+  const leituraCupons = useRef(soAMaisNova()).current;
+  const leituraRegras = useRef(soAMaisNova()).current;
+  const falhaDaLista = (l: 'bairros' | 'cupons' | 'regrasSinal') => (e: unknown) => {
+    listasPedidas.falhou(l);
+    marcarLista(l, { situacao: 'falhou', erro: e instanceof Error && e.message ? e.message : undefined });
+  };
+  function lerBairros() {
+    marcarLista('bairros', { situacao: 'lendo' });
+    void leituraBairros(
+      () => api.cardapioBairros(),
+      (b: any) => {
+        setBairros((b as any[]) ?? []);
+        marcarLista('bairros', { situacao: 'ok' });
+      },
+      falhaDaLista('bairros'),
+    );
+  }
+  function lerCupons() {
+    marcarLista('cupons', { situacao: 'lendo' });
+    void leituraCupons(
+      () => api.cardapioCupons(),
+      (c: any) => {
+        setCupons((c as any[]) ?? []);
+        marcarLista('cupons', { situacao: 'ok' });
+      },
+      falhaDaLista('cupons'),
+    );
+  }
+  function lerRegrasSinal() {
+    marcarLista('regrasSinal', { situacao: 'lendo' });
+    void leituraRegras(
+      () => api.regrasSinalEncomenda(),
+      (r: any) => {
         setRegrasSinal(
           ((r as any[]) ?? []).map((x) => ({
             minItens: String(x.minItens ?? ''),
@@ -165,12 +202,28 @@ export function ConfigPanel({
             sinalPct: x.sinalPct != null ? String(x.sinalPct) : '',
             cancelHoras: x.cancelHoras != null ? String(x.cancelHoras) : '',
           })),
-        ),
-      )
-      .catch(() => {});
-    if (isGestor) void lerIntegracoes();
+        );
+        marcarLista('regrasSinal', { situacao: 'ok' });
+      },
+      falhaDaLista('regrasSinal'),
+    );
+  }
+  const lerLista = (l: ListaDaSecao) => {
+    if (l === 'bairros') lerBairros();
+    else if (l === 'cupons') lerCupons();
+    else if (l === 'regrasSinal') lerRegrasSinal();
+    else if (l === 'banners') void lerBanners();
+    else void lerIntegracoes();
+  };
+
+  useEffect(() => {
+    lerLoja();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isGestor]);
+  }, []);
+  useEffect(() => {
+    for (const l of listasPedidas.abrir(sec, isGestor)) lerLista(l);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sec, isGestor]);
 
   // A lista das integrações (INT-R1-54): a falha da leitura NÃO vira lista vazia — sem leitura boa, o erro com "Tentar de
   // novo"; com ela, a última leitura fica e a faixa avisa. Só a resposta mais nova vale (V64).
@@ -237,6 +290,8 @@ export function ConfigPanel({
   const up = (patch: any) => setLoja((l: any) => ({ ...(l ?? {}), ...patch }));
 
   async function salvarRegrasSinal() {
+    // A lista vai INTEIRA: sem a leitura feita, gravaria a vazia por cima das regras da loja (V16).
+    if (!podeGravarLista(estadoLista.regrasSinal)) return void toast.error('As regras do sinal ainda não foram lidas. Tente de novo.');
     try {
       const r = await api.setRegrasSinalEncomenda(
         regrasSinal
@@ -443,14 +498,22 @@ export function ConfigPanel({
         maxUsos: novoCupom.maxUsos ? Number(novoCupom.maxUsos) : undefined,
       });
       setNovoCupom({ nome: '', codigo: '', tipo: novoCupom.tipo, valor: '', tetoDesconto: '', minimo: '', condicao: 'nenhuma', minDiasSemCompra: '', maxPorCliente: '', validoDe: '', validade: '', maxUsos: '' });
-      setCupons(await api.cardapioCupons());
+      receberCupons(await api.cardapioCupons());
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Erro'); }
   }
   async function delCupom(id: string) {
-    try { await api.removerCupom(id); setCupons(await api.cardapioCupons()); } catch { /* */ }
+    try { await api.removerCupom(id); receberCupons(await api.cardapioCupons()); } catch { /* */ }
+  }
+  // A lista relida depois de criar ou excluir: a leitura da seção que ainda está no caminho não pinta por cima (V64).
+  function receberCupons(c: any) {
+    leituraCupons.invalidar();
+    setCupons((c as any[]) ?? []);
+    marcarLista('cupons', { situacao: 'ok' });
   }
 
   async function salvarBairros(lista: any[]) {
+    // A lista vai INTEIRA: sem a leitura feita, gravaria só os digitados por cima dos bairros da loja (V16).
+    if (!podeGravarLista(estadoLista.bairros)) return void toast.error('Os bairros ainda não foram lidos. Tente de novo.');
     setSalvando(true);
     try {
       const b = await api.setCardapioBairros(lista.filter((x) => x.nome?.trim()));
@@ -724,7 +787,11 @@ export function ConfigPanel({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {cupons.length === 0 && <span className="text-sm text-muted-foreground">Nenhum cupom.</span>}
+                      {estadoLista.cupons?.situacao !== 'ok' ? (
+                        <ListaAindaNaoLida estado={estadoLista.cupons} oQue="os cupons" aoTentarDeNovo={lerCupons} />
+                      ) : (
+                        cupons.length === 0 && <span className="text-sm text-muted-foreground">Nenhum cupom.</span>
+                      )}
                       {cupons.map((c) => (
                         <span key={c.id} className="flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs">
                           <strong>{c.nome ? `${c.nome} · ${c.codigo}` : c.codigo}</strong> ·{' '}
@@ -911,6 +978,9 @@ export function ConfigPanel({
                         <p className="mb-2 text-xs text-muted-foreground">
                           Sobrepõem a base quando o pedido tem essa quantidade de itens. Ex.: 10–20 itens → sinal 50%, cancela até 48h.
                         </p>
+                        {estadoLista.regrasSinal?.situacao !== 'ok' ? (
+                          <ListaAindaNaoLida estado={estadoLista.regrasSinal} oQue="as regras por quantidade" aoTentarDeNovo={lerRegrasSinal} />
+                        ) : (<>
                         <div className="space-y-2">
                           {regrasSinal.map((r, i) => (
                             <div key={i} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-6">
@@ -950,6 +1020,7 @@ export function ConfigPanel({
                             <Button type="button" size="sm" onClick={salvarRegrasSinal}>Salvar regras</Button>
                           </div>
                         )}
+                        </>)}
                       </div>
                     )}
 
@@ -971,6 +1042,8 @@ export function ConfigPanel({
                     onRaios={(r) => up({ raios: r })}
                     onSalvarRaios={salvarLoja}
                     bairros={bairros}
+                    bairrosLidos={estadoLista.bairros}
+                    aoLerBairros={lerBairros}
                     onSalvarBairros={salvarBairros}
                     salvando={salvando}
                     pode={isGestor}
@@ -1256,7 +1329,7 @@ const MODOS_DA_AREA = [
 ] as const;
 
 function AreaAtendimento({
-  modo, onTrocarModo, lat, lng, raios, onRaios, onSalvarRaios, bairros, onSalvarBairros, salvando, pode,
+  modo, onTrocarModo, lat, lng, raios, onRaios, onSalvarRaios, bairros, bairrosLidos, aoLerBairros, onSalvarBairros, salvando, pode,
 }: {
   modo: string;
   onTrocarModo: (m: string) => Promise<boolean>;
@@ -1266,6 +1339,9 @@ function AreaAtendimento({
   onRaios: (r: any[]) => void;
   onSalvarRaios: () => void;
   bairros: any[];
+  /** A leitura dos bairros: só com ela feita a lista aparece e se grava (V16). */
+  bairrosLidos: EstadoDaLista | undefined;
+  aoLerBairros: () => void;
   onSalvarBairros: (l: any[]) => void;
   salvando: boolean;
   pode: boolean;
@@ -1310,9 +1386,26 @@ function AreaAtendimento({
         <AreasDesenhadas lat={lat} lng={lng} raios={raios} pode={pode} modoAtual={modo} aoUsarModo={() => onTrocarModo('mapa')} />
       ) : vista === 'raio' ? (
         <FaixasRaio raios={raios} onRaios={onRaios} onSalvar={onSalvarRaios} salvando={salvando} pode={pode} lat={lat} lng={lng} />
+      ) : bairrosLidos?.situacao !== 'ok' ? (
+        <ListaAindaNaoLida estado={bairrosLidos} oQue="os bairros" aoTentarDeNovo={aoLerBairros} />
       ) : (
         <ListaBairros bairros={bairros} onSalvar={onSalvarBairros} salvando={salvando} pode={pode} />
       )}
+    </div>
+  );
+}
+
+/** A lista da seção ainda não lida: "Lendo…" ou a falha com "Tentar de novo" — nunca a lista vazia que se grava (V16). */
+function ListaAindaNaoLida({ estado, oQue, aoTentarDeNovo }: { estado: EstadoDaLista | undefined; oQue: string; aoTentarDeNovo: () => void }) {
+  if (estado?.situacao !== 'falhou') return <p className="text-sm text-muted-foreground">Lendo {oQue}…</p>;
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+      <span>
+        Não deu para ler {oQue} agora{estado.erro ? ` (${estado.erro})` : ''}. A lista aparece quando a leitura der certo.
+      </span>
+      <Button type="button" variant="outline" size="sm" onClick={aoTentarDeNovo}>
+        Tentar de novo
+      </Button>
     </div>
   );
 }

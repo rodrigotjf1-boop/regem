@@ -39,6 +39,7 @@
     "check:agendado": "node scripts/check-agendado.mjs",
     "check:telefone": "node scripts/check-telefone.mjs",
     "check:forma-alterada": "node scripts/check-forma-alterada.mjs",
+    "check:devolucao-pix": "node scripts/check-devolucao-pix.mjs",
     "check:total-venda": "node scripts/check-total-venda.mjs",
     "check:financeiro-telas": "node scripts/check-financeiro-telas.mjs",
     "check:estoque-telas": "node scripts/check-estoque-telas.mjs",
@@ -46,8 +47,10 @@
     "check:recebimento": "node scripts/check-recebimento.mjs",
     "check:impressao-telas": "node scripts/check-impressao-telas.mjs",
     "check:campanhas": "node scripts/check-campanhas.mjs",
+    "check:leituras-da-tela": "node scripts/check-leituras-da-tela.mjs",
+    "check:desempenho-delivery": "node scripts/check-desempenho-delivery.mjs",
     "roteiros": "node roteiros/rodar.mjs",
-    "test": "npm run check:etapas && npm run check:area && npm run check:eventos && npm run check:kds && npm run check:balcao && npm run check:atendimento && npm run check:unidades && npm run check:marcas && npm run check:conversao && npm run check:embalagem && npm run check:senhas && npm run check:tela-senhas && npm run check:painel && npm run check:vagas && npm run check:pausa && npm run check:catalogo && npm run check:rota-cozinha && npm run check:kds-alertas && npm run check:turno && npm run check:equipamentos && npm run check:hoje && npm run check:sem-nuvem && npm run check:landing && npm run check:csv && npm run check:rotulos && npm run check:valor && npm run check:dias-especiais && npm run check:agendado && npm run check:total-venda && npm run check:financeiro-telas && npm run check:integracoes && npm run check:recebimento && npm run check:impressao-telas && npm run check:estoque-telas && npm run check:servidor-local && npm run check:banco-extrato && npm run check:telefone && npm run check:forma-alterada && npm run check:campanhas"
+    "test": "npm run check:etapas && npm run check:area && npm run check:eventos && npm run check:kds && npm run check:balcao && npm run check:atendimento && npm run check:unidades && npm run check:marcas && npm run check:conversao && npm run check:embalagem && npm run check:senhas && npm run check:tela-senhas && npm run check:painel && npm run check:vagas && npm run check:pausa && npm run check:catalogo && npm run check:rota-cozinha && npm run check:kds-alertas && npm run check:turno && npm run check:equipamentos && npm run check:hoje && npm run check:sem-nuvem && npm run check:landing && npm run check:csv && npm run check:rotulos && npm run check:valor && npm run check:dias-especiais && npm run check:agendado && npm run check:total-venda && npm run check:financeiro-telas && npm run check:integracoes && npm run check:recebimento && npm run check:impressao-telas && npm run check:estoque-telas && npm run check:servidor-local && npm run check:banco-extrato && npm run check:telefone && npm run check:forma-alterada && npm run check:devolucao-pix && npm run check:campanhas && npm run check:leituras-da-tela && npm run check:desempenho-delivery"
   },
   "dependencies": {
     "@geoman-io/leaflet-geoman-free": "2.18.3",

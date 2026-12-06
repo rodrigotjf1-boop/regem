@@ -1,4 +1,5 @@
 import { TRIAGEM_PADRAO } from '../../common/triagem';
+import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 import {
   NA_PORTA_M,
   distanciaM,
@@ -53,30 +54,39 @@ describe('o pedido ligado ao caso', () => {
     criadoEm: new Date(t0.getTime() - 70 * 60_000),
     ...o,
   });
-  const prazo = { prometidoMin: 50, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
+  // O prazo é DE CADA pedido (o `prazoParaOAcompanhar` lê a entrada dele): a loja promete 50 min e tolera 10.
+  const prazoDo = (p: { criadoEm: unknown } | null): PrazoDoPedido => {
+    const entrou = p?.criadoEm instanceof Date ? p.criadoEm : t0;
+    return {
+      prometidoMin: 50,
+      prometidoAte: new Date(entrou.getTime() + 50 * 60_000),
+      fonte: 'loja',
+      toleranciaMin: 10,
+      lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false,
+      cozinhaCheia: false,
+    };
+  };
+  const sinais = (p: ReturnType<typeof pedido> | null, textos: string[]) => sinaisDoPedido(p, { prazo: prazoDo(p), textos, agora: t0 });
 
   it('passou da previsão + a tolerância (a régua do aviso automático): Muito urgente', () => {
     // entrou há 70 min, a loja promete 50 e tolera 10: passou 20 min
-    expect(sinaisDoPedido(pedido(), { prazo, textos: [], agora: t0 })).toEqual([
-      { codigo: 'pedido_atrasado', nivel: 2, texto: 'O pedido passou 20 min da previsão' },
-    ]);
+    expect(sinais(pedido(), [])).toEqual([{ codigo: 'pedido_atrasado', nivel: 2, texto: 'O pedido passou 20 min da previsão' }]);
     // dentro da tolerância, nada
-    expect(sinaisDoPedido(pedido({ criadoEm: new Date(t0.getTime() - 55 * 60_000) }), { prazo, textos: [], agora: t0 })).toEqual([]);
+    expect(sinais(pedido({ criadoEm: new Date(t0.getTime() - 55 * 60_000) }), [])).toEqual([]);
     // sem o tempo da loja, sem atraso (não inventar); o pedido que acabou, nada
     expect(sinaisDoPedido(pedido(), { prazo: null, textos: [], agora: t0 })).toEqual([]);
-    expect(sinaisDoPedido(pedido({ status: 'entregue' }), { prazo, textos: [], agora: t0 })).toEqual([]);
+    expect(sinais(pedido({ status: 'entregue' }), [])).toEqual([]);
   });
 
   it('a conversa fala de alergia com o pedido ainda na cozinha: Muito urgente; depois que saiu, não', () => {
     const textos = ['Motivo: a cliente avisou que o filho tem alergia a camarão'];
     const recente = { criadoEm: new Date(t0.getTime() - 5 * 60_000) };
-    expect(sinaisDoPedido(pedido(recente), { prazo, textos, agora: t0 }).map((s) => s.codigo)).toEqual(['alergia_com_pedido']);
-    expect(sinaisDoPedido(pedido({ ...recente, status: 'novo' }), { prazo, textos: ['ele é ALÉRGICO'], agora: t0 }).map((s) => s.codigo)).toEqual([
-      'alergia_com_pedido',
-    ]);
-    expect(sinaisDoPedido(pedido({ ...recente, status: 'despachado' }), { prazo, textos, agora: t0 })).toEqual([]);
-    expect(sinaisDoPedido(pedido(recente), { prazo, textos: ['quero trocar a bebida'], agora: t0 })).toEqual([]);
-    expect(sinaisDoPedido(null, { prazo, textos, agora: t0 })).toEqual([]);
+    expect(sinais(pedido(recente), textos).map((s) => s.codigo)).toEqual(['alergia_com_pedido']);
+    expect(sinais(pedido({ ...recente, status: 'novo' }), ['ele é ALÉRGICO']).map((s) => s.codigo)).toEqual(['alergia_com_pedido']);
+    expect(sinais(pedido({ ...recente, status: 'despachado' }), textos)).toEqual([]);
+    expect(sinais(pedido(recente), ['quero trocar a bebida'])).toEqual([]);
+    expect(sinais(null, textos)).toEqual([]);
   });
 });
 

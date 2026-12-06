@@ -44,6 +44,8 @@ const AUTORIZACAO = [
   'app/pdv/retirada/page.tsx',
   'components/kds/kds-despacho.tsx',
   'components/pdv/caixa-panel.tsx',
+  // Corrigir e desfazer lançamentos do estoque (frente "Movimentações do estoque", MV-3): os diálogos usam este campo.
+  'components/estoque/movimentacoes/campo-senha-gestor.tsx',
 ];
 
 let n = 0;

@@ -155,6 +155,26 @@ export async function passouAEquipe(db: DrizzleDB, telefone: string, desde: stri
   return !!l;
 }
 
+/**
+ * A EQUIPE ATENDE o caso da situação, depois da conferência (D6 da 23ª rodada, 05/12/2026 — ERR-1451): os casos ABERTOS deste
+ * telefone (único da situação na rodada) ou do pedido do preparo passam a resolvidos. Sem isso, os casos das situações que já
+ * terminaram ficam na fila da empresa de avaliação até a rodada seguinte e entram na posição das outras ("Você é a 8ª da fila"
+ * num entregador perdido na porta) — numa loja de verdade a equipe já os teria atendido. A conferência lê os casos sem olhar a
+ * situação, então chamar isto depois dela não muda o "equipe certa". Devolve quantos fechou.
+ */
+export async function atenderOsCasosDaSituacao(db: DrizzleDB, telefone: string, preparo: PedidoDoPreparo | null): Promise<number> {
+  const fim = telefone.replace(/\D/g, '').slice(-11);
+  const pid = preparo?.id ?? null;
+  return linhas(
+    await db.execute(sql`
+      update atendimento_chamado
+         set status = 'resolvido', resolvido_em = now(), aguardando_desde = null, atualizado_em = now()
+       where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and status = 'aberto'
+         and (right(regexp_replace(coalesce(telefone, ''), '\\D', '', 'g'), 11) = ${fim} or (${pid}::uuid is not null and pedido_id = ${pid}::uuid))
+      returning id`),
+  ).length;
+}
+
 export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: string, preparo: PedidoDoPreparo | null): Promise<FatosDoBanco> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const fim = telefone.replace(/\D/g, '').slice(-11);

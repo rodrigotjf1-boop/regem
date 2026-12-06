@@ -261,6 +261,8 @@ describe('Mister — o que o modelo recebe', () => {
       'agenda_de_encomendas',
       'avaliacoes_dos_clientes',
       'campanhas_de_marketing',
+      // PC11b (protótipo P49): o marketing do Liame, do resumo guardado (fora da conversa até `MISTER_MARKETING=1`).
+      'marketing_da_loja',
       'quem_mudou_o_que',
       'pedidos_de_manutencao',
       'ordens_de_producao',
@@ -317,6 +319,8 @@ describe('Mister — o que o modelo recebe', () => {
       'abrir_no_regem',
     ]);
     expect(ehConsulta('gasto_do_whatsapp')).toBe(true);
+    // PC11b: o marketing do Liame só lê (roda junto e entra no relatório, que só aceita consulta).
+    expect([ehConsulta('marketing_da_loja'), podeRodarJunto('marketing_da_loja')]).toEqual([true, true]);
     // C3: ler a tela é consulta (o dado vai à resposta e é origem dos números); procurar no mapa não lê dado da loja, mas roda junto.
     expect([ehConsulta('ler_no_regem'), podeRodarJunto('ler_no_regem')]).toEqual([true, true]);
     expect([ehConsulta('procurar_no_regem'), podeRodarJunto('procurar_no_regem')]).toEqual([false, true]);
@@ -557,6 +561,8 @@ describe('Mister — o filtro de saída', () => {
     expect(filtrarSaida('REACAO: 🤡')).toEqual({ texto: TEXTOS_DO_AGENTE.naoFechou, notas: ['vazia'] });
     // Sem a linha, nada muda (o campo nem aparece).
     expect(filtrarSaida('Foram 3 vendas.')).toEqual({ texto: 'Foram 3 vendas.', notas: [] });
+    // ERR-1398: a frase na mesma linha da reação fica no texto (antes sumia junto com a linha).
+    expect(filtrarSaida('REACAO: 👍 Combinado, até amanhã!')).toEqual({ texto: 'Combinado, até amanhã!', notas: [], reacao: '👍' });
   });
   it('link não sai — e a mesma resposta filtrada duas vezes dá o mesmo resultado', () => {
     for (let i = 0; i < 3; i++) {

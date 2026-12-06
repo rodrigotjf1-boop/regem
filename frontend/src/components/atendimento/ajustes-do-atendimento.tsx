@@ -241,7 +241,16 @@ type Resposta = {
   cheguei?: { ativo: boolean; perguntarOnde: boolean; todasTelas: boolean; deNovoMin: number; temCardapio: boolean };
   minutosDeNovoCheguei?: number[];
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
-  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean };
+  alterado?: {
+    som: string;
+    sons?: string[];
+    roboMuda?: boolean;
+    roboCobraPix?: boolean;
+    clienteCancela?: boolean;
+    roboMudaForma?: boolean;
+    roboTrocaNotaCpf?: boolean;
+    roboDevolvePix?: boolean;
+  };
   ponte?: AjusteDaPonte | null;
   gestorWa?: GrupoDoWhatsapp | null;
   // O copiloto (mig 376): ligado na empresa; disponível = a distribuição ligou o modelo.
@@ -333,6 +342,7 @@ const paraValores = (r: Resposta): Valores => ({
   ...(typeof r.alterado?.clienteCancela === 'boolean' ? { alteradoClienteCancela: r.alterado.clienteCancela } : {}),
   ...(typeof r.alterado?.roboMudaForma === 'boolean' ? { alteradoMudaForma: r.alterado.roboMudaForma } : {}),
   ...(typeof r.alterado?.roboTrocaNotaCpf === 'boolean' ? { alteradoTrocaNotaCpf: r.alterado.roboTrocaNotaCpf } : {}),
+  ...(typeof r.alterado?.roboDevolvePix === 'boolean' ? { alteradoDevolvePix: r.alterado.roboDevolvePix } : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -857,6 +867,19 @@ export function AjustesDoAtendimento() {
             },
           ]
         : []),
+      // Mig 557 (`mockups/regem-estorno-parcial-pix.html`, versão 1 aprovada em 05/12/2026, EP-10): nasce DESLIGADO.
+      ...(typeof resp?.alterado?.roboDevolvePix === 'boolean'
+        ? [
+            {
+              id: 'alteradoDevolvePix',
+              rotulo: 'O atendente devolve no Pix o item tirado de pedido pago',
+              tipo: 'chave' as const,
+              ajuda:
+                'No pedido pago no Pix e ainda não pronto: tira o item e devolve só o que o cliente pagou por ele, para a conta que pagou. Pedido mínimo, cupom com mínimo, frete grátis, cashback, fidelidade e nota emitida vão para a equipe.',
+              palavras: 'robô whatsapp pix devolver devolução estorno parcial tirar item pago reembolso atendente',
+            },
+          ]
+        : []),
       // C12 (mig 529; `mockups/regem-cancelamento-pelo-cliente.html`, aba "Ajuste"): nasce LIGADO, a pedido do dono.
       ...(typeof resp?.alterado?.clienteCancela === 'boolean'
         ? [
@@ -1343,7 +1366,15 @@ export function AjustesDoAtendimento() {
     const cheguei: Record<string, unknown> = {};
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
-    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean } | null = null;
+    let alterado: {
+      som?: string;
+      roboMuda?: boolean;
+      roboCobraPix?: boolean;
+      clienteCancela?: boolean;
+      roboMudaForma?: boolean;
+      roboTrocaNotaCpf?: boolean;
+      roboDevolvePix?: boolean;
+    } | null = null;
     const gestorWa: Record<string, boolean | number | null> = {};
     let copiloto: { ligado: boolean } | null = null;
     let fotos: { ler?: boolean; printAjuda?: boolean } | null = null;
@@ -1488,6 +1519,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'alteradoTrocaNotaCpf') {
         alterado = { ...(alterado ?? {}), roboTrocaNotaCpf: valores[k] === true };
+        continue;
+      }
+      if (k === 'alteradoDevolvePix') {
+        alterado = { ...(alterado ?? {}), roboDevolvePix: valores[k] === true };
         continue;
       }
       if (k === 'alteradoClienteCancela') {

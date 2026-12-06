@@ -11,6 +11,46 @@ import { aceiteDoCanal, aplicarAceiteAntesDoPedido, textoDoAceiteGuardado } from
 import { deveAnotar } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * Quantas EMPRESAS o poller atende ao mesmo tempo (DES-R1-14, auditoria de Desempenho R1). Antes era uma integração por vez:
+ * a consulta lenta de uma loja segurava o início de todas as outras. Limitado porque as cotas do aplicativo no iFood são
+ * compartilhadas entre as lojas.
+ */
+export const EMPRESAS_EM_PARALELO = 3;
+
+/**
+ * Faz `fazer` para cada item com até `limite` EMPRESAS em andamento e NUNCA duas da mesma empresa juntas: os itens de uma
+ * empresa vão em sequência, na ordem da lista; as empresas entram na ordem em que aparecem. Só termina quando TODOS
+ * terminaram (a proteção contra voltas sobrepostas depende disso). Um item que lança não para os outros: o primeiro erro é
+ * relançado no fim.
+ */
+export async function porEmpresaComLimite<T extends { tenantId: string }>(itens: T[], limite: number, fazer: (item: T) => Promise<void>): Promise<void> {
+  const daEmpresa = new Map<string, T[]>();
+  for (const it of itens) {
+    const lista = daEmpresa.get(it.tenantId);
+    if (lista) lista.push(it);
+    else daEmpresa.set(it.tenantId, [it]);
+  }
+  const fila = [...daEmpresa.values()];
+  let proxima = 0;
+  const erros: unknown[] = [];
+  const trabalhador = async () => {
+    while (proxima < fila.length) {
+      const empresa = fila[proxima++];
+      for (const it of empresa) {
+        try {
+          await fazer(it);
+        } catch (e) {
+          erros.push(e);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, Math.floor(limite) || 1), fila.length) }, trabalhador));
+  if (erros.length) throw erros[0];
+}
+
 // Poller da nuvem: a cada 30s consulta os eventos de cada loja iFood ativa,
 // ingere os pedidos novos (código PLC) e reconhece TODOS os eventos (senão o
 // iFood repete). Não roda no EDGE. Idempotente por externalId no delivery.ingest.
@@ -36,7 +76,9 @@ export class IfoodPoller {
     this.rodando = true;
     try {
       const integs = await this.ifood.integracoesAtivas();
-      for (const ig of integs) {
+      // Até 3 empresas ao mesmo tempo; dentro da empresa, uma integração por vez e na ordem de sempre (DES-R1-14). Cada
+      // integração segue com a sua espera do 429, a sua sequência de falhas e a confirmação só depois de gravar (V20).
+      await porEmpresaComLimite(integs, EMPRESAS_EM_PARALELO, async (ig) => {
         const espera = this.esperaAte.get(ig.id);
         if (espera != null && espera > agora) {
           // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo). Mas a idade da
@@ -61,7 +103,7 @@ export class IfoodPoller {
         } catch (e: any) {
           this.logger.warn(`loja ${ig.tenantId} reconciliarCancels: ${e?.message ?? e}`);
         }
-      }
+      });
     } finally {
       this.rodando = false;
     }

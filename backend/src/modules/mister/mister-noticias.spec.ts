@@ -26,7 +26,10 @@ describe('as notícias do ramo no Mister', () => {
   const antesDasTelas = process.env.MISTER_LER_TELAS;
   const antesDasTarefas = process.env.MISTER_FAZER_TAREFAS;
   const antesDoPin = process.env.MISTER_PIN_FALADO;
+  const antesDoMarketing = process.env.MISTER_MARKETING;
   afterEach(() => {
+    if (antesDoMarketing === undefined) delete process.env.MISTER_MARKETING;
+    else process.env.MISTER_MARKETING = antesDoMarketing;
     if (antesDoPin === undefined) delete process.env.MISTER_PIN_FALADO;
     else process.env.MISTER_PIN_FALADO = antesDoPin;
     if (antesDasTarefas === undefined) delete process.env.MISTER_FAZER_TAREFAS;
@@ -45,6 +48,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.MISTER_LER_TELAS = '1';
     process.env.MISTER_FAZER_TAREFAS = '1';
     process.env.MISTER_PIN_FALADO = '1';
+    process.env.MISTER_MARKETING = '1';
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');
     expect(FERRAMENTAS.map((f) => f.name)).toContain('noticias_do_ramo');
