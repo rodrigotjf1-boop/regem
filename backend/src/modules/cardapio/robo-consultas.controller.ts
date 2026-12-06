@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, Query } from '@nestjs/common';
+import { Controller, Get, Headers, Optional, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { CABECALHO_SEGREDO_ROBO, segredoDaChamada } from '../../common/segredo-robo';
@@ -9,6 +9,8 @@ import { comMaisPedidos, maisPedidosDoMenu } from './robo-mais-pedidos';
 import { bandeirasDoTipo, pagamentosDoMenu } from './robo-bandeiras';
 import { formasDePagarPorTipo } from './robo-pedido';
 import { aplicarNoResumo } from './situacao-da-loja';
+import { aplicativoPerguntado, respostaDoAplicativo, type AplicativoPerguntado, type NoAplicativo } from './situacao-no-aplicativo';
+import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
 import { fluxoComFerramentas26, instrucoesDoChat, instrucoesDoDirect, instrucoesDoMessenger, instrucoesDosComentarios, instrucoesDoRobo } from './robo-instrucoes';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
@@ -21,7 +23,11 @@ import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, eh
 @Controller('publico/bot')
 @CloudOnly()
 export class RoboConsultasController {
-  constructor(private readonly service: CardapioService) {}
+  constructor(
+    private readonly service: CardapioService,
+    // A loja no iFood ou na 99 conferida na hora (05/12/2026). Opcional: sem ela, o `noAplicativo` diz "não deu para conferir".
+    @Optional() private readonly situacaoNoAplicativo?: SituacaoNoAplicativoService,
+  ) {}
 
   private async cardapio(segredo: string, instancia?: string, phoneNumberId?: string) {
     const token = await this.service.tokenDaLojaDoRobo(segredo, instancia, phoneNumberId);
@@ -37,12 +43,16 @@ export class RoboConsultasController {
     @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string,
     // A bandeira que o cliente perguntou (o `bandeira` do consultar_loja; vazio = não perguntou) — 03/12/2026.
     @Query('bandeira') bandeira?: string,
+    // O aplicativo que o cliente perguntou se está aberto (o `aplicativo` do consultar_loja: iFood ou 99; vazio = não
+    // perguntou) — 05/12/2026, `situacao-no-aplicativo.ts`. Só com ele o Regem confere o aplicativo na hora.
+    @Query('aplicativo') aplicativo?: string,
   ) {
     const { token, menu } = await this.cardapio(segredoDaChamada(segredo, secret), instancia, phoneNumberId);
     const resumo = resumoDaLoja(menu, this.service.linkDoCardapio(token));
+    const perguntado = aplicativoPerguntado(aplicativo);
     // A loja está atendendo AGORA (15/11): o horário do cardápio é dado fixo — confere a 99, a pausa do Regem e o servidor
     // da loja; fechada pelos aplicativos dentro do horário = `abertaAgora` false (`situacao-da-loja.ts`).
-    const [conferida, agora, avisoDeChegada, formasDoCadastro] = await Promise.all([
+    const [conferida, agora, avisoDeChegada, formasDoCadastro, noAplicativo] = await Promise.all([
       this.service.situacaoConferida(token, resumo.abertaAgora && !resumo.pausadaPelaLoja),
       // O tempo de espera AGORA (26/11, `tempo-de-espera.ts`): com a cozinha mais lenta que o normal, a faixa de agora junto
       // do tempo configurado; sem isso, nada (vale o configurado).
@@ -51,6 +61,8 @@ export class RoboConsultasController {
       this.service.avisoDeChegadaDaLoja(token),
       // As formas com as bandeiras marcadas (03/12/2026, `robo-bandeiras.ts`). Falha: null — sem as bandeiras.
       this.service.formasDePagamentoDoRobo(token),
+      // A loja no aplicativo perguntado, conferida na hora (05/12/2026). Sem pergunta, nada; falha = "não deu para conferir".
+      perguntado ? this.noAplicativo(token, perguntado) : Promise.resolve(null),
     ]);
     // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
     // avaliação, 02/12/2026), e as bandeiras de cada forma de cartão e de vale, com a resposta para a perguntada.
@@ -80,7 +92,18 @@ export class RoboConsultasController {
       },
     };
     // + as categorias por papel (bebidas, sobremesas, porções): o que oferecer no fim do pedido (F2).
-    return { ...aplicarNoResumo(comAgora, conferida), categoriasParaOferecer: categoriasPorPapel(menu) };
+    return { ...aplicarNoResumo(comAgora, conferida), categoriasParaOferecer: categoriasPorPapel(menu), ...(noAplicativo ? { noAplicativo } : {}) };
+  }
+
+  /** O `noAplicativo`: a loja no iFood ou na 99 agora. Nunca derruba o `consultar_loja` — falhou, "não deu para conferir". */
+  private async noAplicativo(token: string, p: AplicativoPerguntado): Promise<NoAplicativo> {
+    try {
+      const loja = await this.service.lojaDoCardapio(token);
+      if (loja && this.situacaoNoAplicativo) return await this.situacaoNoAplicativo.responder(loja.tenantId, loja.unidadeId, p);
+    } catch {
+      /* cai no "não deu para conferir" */
+    }
+    return respostaDoAplicativo(p, null, new Date());
   }
 
   // Com texto: a busca da F2 (robo-busca.ts) — os que LEVAM (ficha > descrição > nome), onde entra como ADICIONAL (com o

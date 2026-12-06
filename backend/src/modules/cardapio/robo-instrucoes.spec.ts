@@ -78,6 +78,19 @@ describe('instruções do robô', () => {
     expect(f2).toContain('sem bandeiras também, responda como no naoInformado');
     // A frase de antes ("a loja não cadastra") saiu: agora a loja marca as bandeiras no cadastro.
     expect(f2).not.toContain('a loja não cadastra');
+  });
+
+  // .f86 (05/12/2026, pedido do dono): "está aberto no iFood?" vai ao consultar_loja com o aplicativo e se responde pelo
+  // noAplicativo — nunca pelo abertaAgora. Só no fluxo 2 (o atendente do Regem manda o campo; o fluxo 1 do n8n não tem).
+  it('.f86: a loja no iFood ou na 99 pelo noAplicativo, conferido na hora; nunca pelo abertaAgora', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-05.f86').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26: true }, '2').texto;
+    expect(f2).toContain('- consultar_loja com aplicativo (iFood ou 99, como o cliente escreveu)');
+    expect(f2).toContain('se responde pelo noAplicativo (consultar_loja com aplicativo), nunca pelo abertaAgora');
+    expect(f2).toContain('Sem noAplicativo, ou quando ele diz que não deu para conferir, não diga como a loja está no aplicativo.');
+    // Sem a 2.6 também (a regra 3 é a mesma), e o fluxo 1 não fala do campo que não tem.
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto).toContain('nunca pelo abertaAgora — a loja pode estar pausada num aplicativo');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('noAplicativo');
     // A bandeira continua sem a equipe e com o reconhecimento da .f66.
     expect(f2).toContain('sem chamar nem oferecer a equipe para isso');
     expect(f2).toContain('Se ele voltar à bandeira dizendo que PRECISA dela, comece reconhecendo isso com as suas palavras');
