@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
@@ -136,6 +138,45 @@ descrever('fidelidade — achados da auditoria de Promoções R1 (Postgres real)
     await q(`insert into fidelidade_resgate (tenant_id, plano_id, telefone, status) values ($1, $2, $3, 'disponivel')`, [t, plano.id, '21955550099']);
     await q(`insert into fidelidade_ajuste (tenant_id, plano_id, telefone, delta) values ($1, $2, $3, 7)`, [t, plano.id, '21955550099']);
     expect(await saldoGravado(plano.id, '21955550099')).toBe(2); // 7 − 5
+  });
+
+  // PROMO-R1-30, o servidor da loja: ele reaplica TODAS as migrations a cada atualização (ERR-640). A 274 recria a função do
+  // recálculo e roda de novo a correção 4b ("lançamento de abertura" para quem não fecha com o extrato) — com a conta antiga
+  // (meta de hoje × prêmios), quem ganhou um prêmio antes de a meta mudar recebia um lançamento falso e o saldo dobrava a
+  // diferença no pedido seguinte. A 274 e a migration nova têm de fazer a MESMA conta.
+  it('PROMO-R1-30: reaplicar a 274 (como a loja a cada atualização) não cria lançamento falso; a conta é a mesma da migration nova', async () => {
+    const pasta = join(__dirname, '../../../../database/migrations');
+    const m274 = readFileSync(join(pasta, '274_paridade_cashback_fidelidade.sql'), 'utf8');
+    const nova = readdirSync(pasta).find((a) => a.endsWith('_fidelidade_custo_do_premio.sql'));
+    expect(nova).toBeDefined();
+    const mNova = readFileSync(join(pasta, nova!), 'utf8');
+    const funcao = (s: string) => {
+      const ini = s.indexOf('create or replace function fidelidade_pontos_do_extrato()');
+      const fim = s.indexOf('$$ language plpgsql;', ini);
+      expect([ini >= 0, fim > ini]).toEqual([true, true]);
+      return s
+        .slice(ini, fim)
+        .split(/\r?\n/) // o checkout no Windows traz CRLF
+        .map((l) => l.replace(/--.*$/, '').trim())
+        .filter(Boolean)
+        .join(' ');
+    };
+
+    const t = await empresa('R1-30 loja');
+    const plano = await svc.salvarPlano(t, null, cartela(3));
+    for (let i = 0; i < 4; i++) await pedido(t);
+    await svc.salvarPlano(t, null, { ...cartela(5), id: plano.id });
+    expect(await saldoGravado(plano.id)).toBe(1);
+    // A correção 4b da fidelidade, o SQL REAL do arquivo, só nesta empresa (o banco do CI é dividido).
+    const bloco = m274.slice(m274.indexOf('insert into fidelidade_ajuste', m274.indexOf('-- ── 4b)')), m274.indexOf('-- ── 5) Marcador'));
+    const soEsta = bloco.replace('where c.plano_id is not null', 'where c.tenant_id = $1::uuid and c.plano_id is not null');
+    expect(soEsta).not.toBe(bloco);
+    await q(soEsta, [t]);
+    expect(await q(`select delta from fidelidade_ajuste where plano_id = $1`, [plano.id])).toEqual([]); // antes: +2 (1 − (4 − 5))
+    expect((await pedido(t)).pontosGanhos).toBe(1);
+    expect(await saldoGravado(plano.id)).toBe(2); // antes: 4
+    // E a função que a 274 recria (antes da migration nova, na mesma passada) faz a mesma conta que a da migration nova.
+    expect(funcao(m274)).toBe(funcao(mNova));
   });
 
   // PROMO-R1-37: finalizar e depois marcar Ativo deixava o plano ligado e "finalizando": a vitrine o mostrava e o pedido ganhava

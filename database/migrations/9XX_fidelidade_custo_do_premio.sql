@@ -27,8 +27,11 @@ update fidelidade_resgate r
   from fidelidade_plano p
  where p.id = r.plano_id and r.pontos_custo is null and p.pontos_meta is not null;
 
--- O recálculo (o mesmo da 274) com o custo de cada prêmio. O prêmio sem o custo (linha que chegou de uma loja que ainda
--- não tem a coluna) vale a meta do plano, como antes.
+-- O recálculo com o custo de cada prêmio. O prêmio sem o custo (linha que chegou de uma loja que ainda não tem a coluna)
+-- vale a meta do plano, como antes. A 274 traz a MESMA função, a coluna e a correção 4b com a mesma conta: o servidor da
+-- loja reaplica todas as migrations a cada atualização (ERR-640) e a 274 roda antes desta — com a conta antiga, a 4b
+-- criaria um lançamento de abertura falso para quem ganhou um prêmio antes de a meta mudar. Na NUVEM a 274 não roda de
+-- novo: basta esta. O `promo-r1-fidelidade-pg.spec` confere que as duas funções são iguais.
 create or replace function fidelidade_pontos_do_extrato() returns trigger as $$
 declare
   v_tenant uuid; v_plano uuid; v_tel text; v_cliente uuid;
