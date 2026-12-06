@@ -122,6 +122,24 @@ export class FichasService {
       if (!i.subFichaId && !i.itemId) unidadeOuPadrao(i.unidade, `Unidade de "${String(i.insumoNome ?? '').slice(0, 40)}"`);
   }
 
+  // Quantidade, fator de correção e custo de cada linha (EST-R1-53, V109): a quantidade negativa entrava, baixava o custo previsto
+  // da ficha e a produção a ignorava (`baixa <= 0`) — o custo mostrado não era o que a produção fazia. Conferidos ANTES de
+  // gravar qualquer coisa, em todo caminho que grava linha (criar, editar, acrescentar), também por quem chama o serviço sem
+  // passar pelo `ValidationPipe`. Ausente vale o padrão de `valoresDasLinhas` (quantidade 0, fator 1, custo 0).
+  private conferirNumerosDasLinhas(linhas: CreateIngredienteDto[] | undefined) {
+    for (const i of linhas ?? []) {
+      const nome = String(i.insumoNome ?? '').slice(0, 40);
+      const lido = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+      const numero = (v: unknown) => (Number.isFinite(lido(v)) ? lido(v) : NaN);
+      if (i.quantidade != null && !(numero(i.quantidade) >= 0))
+        throw new BadRequestException(`Quantidade de "${nome}": informe um número igual ou maior que zero.`);
+      if (i.fatorCorrecao != null && !(numero(i.fatorCorrecao) > 0))
+        throw new BadRequestException(`Fator de correção de "${nome}": informe um número maior que zero (1 = sem perda no preparo).`);
+      if (i.custoUnitario != null && !(numero(i.custoUnitario) >= 0))
+        throw new BadRequestException(`Custo de "${nome}": informe um valor igual ou maior que zero.`);
+    }
+  }
+
   // A linha de embalagem é de um canal só: balcão OU delivery. Conferida antes de gravar (400).
   private conferirCanais(linhas: CreateIngredienteDto[] | undefined) {
     for (const i of linhas ?? [])
@@ -170,6 +188,7 @@ export class FichasService {
   }
 
   async create(tenantId: string, dto: CreateFichaDto, unidadeAtual: string | null = null) {
+    this.conferirNumerosDasLinhas(dto.ingredientes);
     this.conferirUnidadesLivres(dto.ingredientes);
     this.conferirCanais(dto.ingredientes);
     // Tudo conferido e convertido ANTES de gravar (EST-C-01 da revisão de 25/11/2026): antes o cabeçalho entrava primeiro
@@ -415,6 +434,7 @@ export class FichasService {
 
   async update(tenantId: string, id: string, dto: UpdateFichaDto, unidadeAtual: string | null = null) {
     await this.getOne(tenantId, id);
+    this.conferirNumerosDasLinhas(dto.ingredientes);
     this.conferirUnidadesLivres(dto.ingredientes);
     this.conferirCanais(dto.ingredientes);
     if (dto.rendimentoUnidade !== undefined) unidadeOuPadrao(dto.rendimentoUnidade, 'Unidade do rendimento', 'porção');
@@ -668,6 +688,7 @@ export class FichasService {
     unidadeAtual: string | null = null,
   ) {
     await this.getOne(tenantId, fichaId);
+    this.conferirNumerosDasLinhas([dto]);
     this.conferirCanais([dto]);
     // Conferência de ciclo/profundidade e gravação na MESMA transação, com a estrutura travada (EST-R2-16).
     await this.db.transaction(async (tx: any) => {

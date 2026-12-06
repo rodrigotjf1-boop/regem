@@ -161,7 +161,12 @@ export function custoTotalFicha(
   for (const ing of ficha.ingredientes) {
     // Embalagem de outro canal não entra neste custo.
     if (!linhaEntra(ing, canal, mesmaEmbalagem)) continue;
-    let custoUnit = Number(ing.custoUnitario) || 0;
+    // A linha que a produção e a venda não consomem (quantidade × fator ≤ 0 — `qtdBaixaExplosao`, `acumularFicha`) também não entra
+    // no custo (EST-R1-53): a quantidade negativa gravada antes da recusa baixava o custo previsto e a produção a ignorava.
+    const consumida = Number(ing.quantidade) * Number(ing.fatorCorrecao);
+    if (!(consumida > 0)) continue;
+    // Custo negativo não existe: zero é "sem custo" (a mesma régua de `custoDaLinhaDaFicha`).
+    let custoUnit = Number(ing.custoUnitario) > 0 ? Number(ing.custoUnitario) : 0;
     if (ing.subFichaId) {
       const sub = mapa[ing.subFichaId];
       const rendSub = sub && Number(sub.rendimento) > 0 ? Number(sub.rendimento) : 1;
@@ -175,7 +180,7 @@ export function custoTotalFicha(
       const pelaFicha = custoTotalFicha(ing.fichaDoItemId, mapa, 'nenhum', false, proximos) / rendFeita;
       if (pelaFicha > 0) custoUnit = pelaFicha;
     }
-    total += Number(ing.quantidade) * Number(ing.fatorCorrecao) * custoUnit;
+    total += consumida * custoUnit;
   }
   // Margem de perda da ficha (pedido do dono, 14/10/2026: "levar em consideração a ficha completa").
   // A sub-receita já entrou acima com a margem DELA; esta vale sobre o total desta ficha.

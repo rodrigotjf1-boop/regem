@@ -1299,6 +1299,40 @@ try {
     assert.doesNotMatch(tela, /\.\.\.\(fichaId && feitos\.length === 1 \? \{ itemSaidaId: feitos\[0\]\.id \} : \{\}\)/); // antes: a ficha nova sem produto mantinha o da anterior
   });
 
+  // EST-R1-53: a ficha aceitava a quantidade negativa (2 kg de carne a R$ 10 + −1 kg de molho a R$ 5 = custo previsto R$ 15), e a
+  // produção ignorava a linha. A tela confere com a regra e a frase do servidor (`fichas.service › conferirNumerosDasLinhas`).
+  await caso('EST-R1-53: a linha com quantidade, fator ou custo negativo não sai da tela; zero e vazio seguem valendo', async () => {
+    const F = await carregar(join(src, 'lib', 'linha-da-ficha.ts'), 'linha-da-ficha.mjs');
+    // O cenário do auditor: −1 kg de molho.
+    assert.deepEqual(F.problemaDaLinha({ insumoNome: 'Molho', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '5' }, 2), {
+      campo: 'quantidade',
+      mensagem: 'Quantidade de "Molho": informe um número igual ou maior que zero.',
+    });
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Carne', quantidade: '2', fatorCorrecao: '1', custoUnitario: '10' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Sal', quantidade: '-0.5', fatorCorrecao: '1', custoUnitario: '' }, 3)?.campo, 'quantidade');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Batata', quantidade: '1', fatorCorrecao: '-1.2', custoUnitario: '3' }, 1)?.campo, 'fatorCorrecao');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Óleo', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1)?.campo, 'custoUnitario');
+    // Na linha ligada (estoque ou sub-receita) o custo é travado na tela: o negativo gravado antes não prende a pessoa e vai como zero.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Massa', subFichaId: 'm', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '4' }, 1)?.campo, 'quantidade');
+    assert.deepEqual(['-4', '', '0', '2.5', 'x'].map(F.custoParaSalvar), [0, 0, 0, 2.5, 0]);
+    // Vazio e zero valem o padrão do salvar (quantidade 0, fator 1, custo 0): a tela não os recusa.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '', fatorCorrecao: '', custoUnitario: '' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '0', fatorCorrecao: '0', custoUnitario: '0' }, 1), null);
+    // A linha sem nome é dita pela posição; o id do campo é o que a tela usa para focar.
+    assert.match(F.problemaDaLinha({ insumoNome: '', quantidade: '-1' }, 4).mensagem, /"ingrediente 4"/);
+    assert.equal(F.idDoCampoDaLinha('quantidade', 3), 'ing-quantidade-3');
+    // A tela: confere antes de montar o corpo, foca o campo recusado e o marca (`aria-invalid`).
+    const pagina = ler(join('app', 'fichas', 'page.tsx'));
+    const salvar = pagina.slice(pagina.indexOf('async function salvar()'), pagina.indexOf('const body = {'));
+    assert.match(salvar, /const problema = problemaDaLinha\(i, idx \+ 1\);/);
+    assert.match(salvar, /document\.getElementById\(campo\)\?\.focus\(\);\s+return;/);
+    assert.match(pagina, /custoUnitario: custoParaSalvar\(i\.custoUnitario\),/);
+    for (const campo of ['quantidade', 'fatorCorrecao', 'custoUnitario'])
+      assert.match(pagina, new RegExp(`<Input id=\\{idDoCampoDaLinha\\('${campo}', idx\\)\\}[^>]*aria-invalid=\\{campoInvalido === idDoCampoDaLinha\\('${campo}', idx\\) \\|\\| undefined\\}`));
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
