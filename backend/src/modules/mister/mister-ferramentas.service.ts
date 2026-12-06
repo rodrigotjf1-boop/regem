@@ -144,6 +144,7 @@ import {
   FERRAMENTA_DO_QUE_FALTA,
   FERRAMENTA_DE_ABRIR,
   linksNoMister,
+  marketingNoMister,
   noticiasNoMister,
   NivelDoMister,
   NomeDaFerramenta,
@@ -180,6 +181,8 @@ import { canceladoComVendaDePe, concluidoSemPagamento, pixSemEstorno, vendaComNo
 import { primeiroNome } from './mister.regras';
 import { diaCurto, montarAgenda, periodoDaAgenda } from './mister-clima-eventos';
 import { lerCalendarioDaLoja, lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCidade, lerEventosDaBase } from './mister-clima-eventos.leitura';
+import { type RespostaDoMarketing, montarMarketing, situacaoDaLoja } from './mister-marketing';
+import { lerAjustesDoMarketing, lerMarketingDasLojas, semTabelaDoMarketing } from './mister-marketing.leitura';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
 import {
@@ -666,6 +669,8 @@ export class MisterFerramentasService {
         return this.avaliacoesDosClientes(e, en, loja);
       case 'campanhas_de_marketing':
         return this.campanhasDeMarketing(e);
+      case 'marketing_da_loja':
+        return this.marketingDaLoja(e, loja);
       case 'quem_mudou_o_que':
         return this.quemMudouOQue(e, en);
       case 'pedidos_de_manutencao':
@@ -4085,6 +4090,53 @@ export class MisterFerramentasService {
       return this.moduleRef.get(CampanhaService, { strict: false }) as any;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * PC11b (`docs/plano-mister-marketing.md`, protótipo P49): o marketing do Liame — o resumo GUARDADO (nunca chama o Liame), com a
+   * data de cada resumo, pela régua de AGORA (o acesso do Liame vivo com a permissão, o ajuste do gerente lido a cada uso — V130).
+   * O presidente vê as lojas somadas; o gerente, só a dele, e sem os blocos C e D (cortados em `montarMarketing`, no servidor).
+   */
+  private async lerMarketing(e: EscopoDoMister, loja: { atual: string | null; nome: string }): Promise<RespostaDoMarketing> {
+    const gerenteLiberado = e.nivel === 'presidente' || (await lerAjustesDoMarketing(this.db, e.tenantId)).gerente;
+    const daConsulta = loja.atual ? e.lojas.filter((l) => l.id === loja.atual) : e.lojas;
+    const lojas = gerenteLiberado ? await lerMarketingDasLojas(this.db, e.tenantId, daConsulta) : [];
+    return montarMarketing({ agora: new Date(), escopo: e, gerenteLiberado, lojas, lojaNomeada: !!loja.atual && !e.presa });
+  }
+
+  private async marketingDaLoja(e: EscopoDoMister, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
+    const r = await this.lerMarketing(e, loja);
+    // Os links do Liame NÃO vão à IA: o agente os escreve no fim da resposta, depois do filtro de saída (D-PC-47).
+    return { ok: true, dados: r.dados, ...(r.abrir.length ? { abrir: r.abrir } : {}) };
+  }
+
+  /**
+   * A rota de leitura `GET /marketing/liame` (a linha do mapa do Regem; a tela é da PC11c): a MESMA régua e o MESMO corte da
+   * consulta, no escopo de quem abre. A loja pedida pelo nome segue a régua das consultas (o gerente, só a dele).
+   */
+  async marketingParaATela(e: EscopoDoMister, pedida: unknown): Promise<{ erro: string } | (RespostaDoMarketing['dados'] & { abrir: RespostaDoMarketing['abrir'] })> {
+    if (e.semLoja) return { erro: SEM_LOJA };
+    const loja = this.loja(e, pedida);
+    if ('erro' in loja) return loja;
+    const r = await this.lerMarketing(e, loja);
+    return { ...r.dados, abrir: r.abrir };
+  }
+
+  /**
+   * D-PC-45: o resumo da SEMANA leva o bloco do marketing? A consulta ligada nesta instalação (`MISTER_MARKETING=1`), o ajuste
+   * "Marketing no resumo da semana" da empresa (nasce ligado), o gerente só com o ajuste dele, e um resumo para mostrar a esta
+   * pessoa agora. Nunca lança: na dúvida, o resumo sai sem o bloco (e o motivo fica no log).
+   */
+  async marketingNoResumo(e: EscopoDoMister): Promise<boolean> {
+    if (!marketingNoMister() || e.semLoja) return false;
+    try {
+      const ajustes = await lerAjustesDoMarketing(this.db, e.tenantId);
+      if (!ajustes.noResumo || (e.nivel !== 'presidente' && !ajustes.gerente)) return false;
+      return (await lerMarketingDasLojas(this.db, e.tenantId, e.lojas)).some((l) => situacaoDaLoja(l) === 'recebendo');
+    } catch (err: any) {
+      if (!semTabelaDoMarketing(err)) this.logger.warn(`o marketing do resumo da semana não foi lido (empresa ${e.tenantId}): ${String(err?.message ?? err).slice(0, 200)}`);
+      return false;
     }
   }
 

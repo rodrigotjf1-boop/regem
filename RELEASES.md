@@ -14,7 +14,8 @@
 
 > O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; a frente das
-> Movimentações, a auditoria de Desempenho R2 e o #1666 (as três primeiras entradas) não estão nele.
+> Movimentações, o marketing do Liame no Mister, a auditoria de Desempenho R2 e o #1666 (as quatro primeiras entradas) não
+> estão nele.
 
 - **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
   item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
@@ -27,7 +28,12 @@
   banco). **Da loja:** até o `.zip`, o app aberto pelo servidor da loja não tem as rotas nem as telas novas. **Migration 554 na
   nuvem antes do merge.**
 
-- **Desempenho — auditoria R2 (05/12; mig 558; DES-R1-24 a 39 e os laterais; ERR-1470 a 1472, 1474, 1475).** **PEDE `.exe` E
+- **O Mister lê o marketing do Liame — PC11b (05/12; mig 558, SÓ NUVEM, sem `drop` — vai pelo MCP antes do merge).** A consulta
+  `marketing_da_loja` (desligada até `MISTER_MARKETING=1` na API da nuvem), a rota de leitura `GET /marketing/liame`, os dois
+  ajustes em `mister_conversa_config` e o bloco no resumo da semana. Tudo só da nuvem (o Mister e a rota são `@CloudOnly`): o
+  `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/` nem o sync — `mister_conversa_config` já é
+  `SO_NUVEM`).
+- **Desempenho — auditoria R2 (05/12; mig 559; DES-R1-24 a 39 e os laterais; ERR-1470 a 1472, 1474, 1475).** **PEDE `.exe` E
   `.zip`.** **No `.exe`** (só ele troca): o `sync-daemon.mjs` — a descarga explícita pela chave primária, os avisos da
   telemetria do recebimento e da conferência rápida dos pedidos depois do commit (ERR-1470) e a deduplicação da telemetria
   que esquece a chave vencida. Nenhuma env nova. **No `.zip`**: a API (Curva ABC e ranking com os descontos só do período e
@@ -36,7 +42,7 @@
   alteração do pedido lendo o módulo KDS pela própria transação, ERR-1472; destinos, opções, etiquetas e o contexto da venda
   em lote; o aviso do ponto por empresa; comanda, escolhas do checkout, ponderação das entradas e a memória das sessões) e as
   telas (WhatsApp, Painel de produção, Encomendas e Frota param de ler com a aba oculta; o resumo do KDS; a vitrine do
-  cardápio; Delivery › Configurações carrega o painel de Atendimento sob demanda). **Migration:** a 558 (dois índices de
+  cardápio; Delivery › Configurações carrega o painel de Atendimento sob demanda). **Migration:** a 559 (dois índices de
   período, sem `@cloud-only`) a loja aplica sozinha ao atualizar. Não pede APK.
 
 - **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem

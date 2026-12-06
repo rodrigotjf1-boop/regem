@@ -1,4 +1,4 @@
--- 558 — Os dois índices de PERÍODO da auditoria de Desempenho, rodada 2 (05/12/2026; frente A, laterais do DES-R1-25): a
+-- 559 — Os dois índices de PERÍODO da auditoria de Desempenho, rodada 2 (05/12/2026; frente A, laterais do DES-R1-25): a
 -- comanda FECHADA pelo fechamento (vendas e balcão do dia do Painel, os relatórios de venda por período) e o pedido de canal
 -- pela criação (o canal do dia do Painel e as leituras de delivery por período).
 --

@@ -410,6 +410,8 @@ export type NomeDaFerramenta =
   | 'agenda_de_encomendas'
   | 'avaliacoes_dos_clientes'
   | 'campanhas_de_marketing'
+  // PC11b (`docs/plano-mister-marketing.md`, protótipo P49): o marketing do Liame, do resumo guardado (nasce desligada, `MISTER_MARKETING=1`).
+  | 'marketing_da_loja'
   | 'quem_mudou_o_que'
   | 'pedidos_de_manutencao'
   | 'ordens_de_producao'
@@ -951,6 +953,13 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
     description:
       'As campanhas de Delivery › Marketing: a situação de cada uma (mandando, pausada, concluída) e, nas 5 mais novas, o público, as enviadas, as falhas, os cliques, os pedidos em até 7 dias e o quanto venderam (só com "Ver valores em R$"). Use para "como foi a campanha de ontem?", "tem campanha mandando agora?".',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    // PC11b (protótipo P49, D-PC-42 a D-PC-47): o resumo que o Liame manda, lido do que o Regem guardou.
+    name: 'marketing_da_loja',
+    description:
+      'O marketing da loja feito pelo Liame (a agência: o plano de conteúdo, as postagens no Instagram, as campanhas pagas), do resumo que o Liame manda ao Regem: o plano e o que saiu, o alcance e os envios de cada formato, os seguidores, a meta do plano, o material que falta, as datas que vêm aí, as sugestões com o número de cada uma e os avisos; o que virou venda e as campanhas, só para o presidente. Sempre com a data do resumo e se está velho. Diz também quando a loja não tem o Liame, quando a permissão do resumo não foi liberada ou quando o primeiro resumo ainda não chegou. Use para "como foram os posts da semana?", "e o Instagram?", "o que o Liame sugere?", "a campanha do Instagram deu pedido?". Não é a campanha de WhatsApp (essa é campanhas_de_marketing). Diga sempre de quando é o resumo; com "velho", que os números podem estar velhos. "não medido pelo Liame" nunca é zero. O que veio em "cortado" fica com o presidente: diga isso, sem estimar. O plano só muda no Liame (você não muda): o link do Liame vai sozinho no fim da resposta, nunca escreva endereço.',
+    input_schema: { type: 'object', properties: { loja: LOJA }, additionalProperties: false },
   },
   {
     name: 'quem_mudou_o_que',
@@ -1575,10 +1584,13 @@ export const noticiasNoMister = (): boolean => process.env.MISTER_NOTICIAS_RAMO 
 export const linksNoMister = (): boolean => process.env.MISTER_LINKS === '1';
 /** Versão 10, C3: procurar no mapa e ler a tela também nascem desligados (`MISTER_LER_TELAS=1`), depois da avaliação. */
 export const telasNoMister = (): boolean => process.env.MISTER_LER_TELAS === '1';
+/** PC11b: o marketing do Liame (a consulta e o bloco no resumo da semana) nasce desligado: entra com `MISTER_MARKETING=1`, depois da avaliação. */
+export const marketingNoMister = (): boolean => process.env.MISTER_MARKETING === '1';
 /** O que o modelo recebe numa conversa de verdade; a avaliação recebe todas, para medir antes de ligar. */
 export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
   const fora = [
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
+    ...(marketingNoMister() ? [] : ['marketing_da_loja']),
     ...(linksNoMister() ? [] : [FERRAMENTA_DE_ABRIR]),
     ...(telasNoMister() ? [] : [FERRAMENTA_DE_PROCURAR, FERRAMENTA_DE_LER]),
     // C4: a tarefa pede a busca (que traz as tarefas): sem as telas ligadas, não entra.

@@ -31,6 +31,9 @@ import { ROTAS_FORA_DO_PREFIXO } from './ligacao.regras';
 import { MarketingResumoIntegracaoService } from './marketing-resumo-integracao.service';
 import { avisoDoMarketing, resumoCompleto } from './marketing-resumo.teste-spec';
 import { BASE_TIPO_PROBLEMA } from './problema';
+import { type EscopoDoMister, MisterFerramentasService } from '../mister/mister-ferramentas.service';
+import { NAO_MEDIDO, situacaoDaLoja } from '../mister/mister-marketing';
+import { lerAjustesDoMarketing, lerMarketingDasLojas } from '../mister/mister-marketing.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -45,7 +48,8 @@ import { BASE_TIPO_PROBLEMA } from './problema';
 //
 // O que se prova: a permissão nasce desligada e sem ela a rota recusa com o código próprio; o "pede mais" da ligação que já
 // existe (o caso do piloto); a gravação, a repetição igual, o mais novo vence, a corrida; o tamanho; o formato (o campo
-// proibido e o link de fora, pelo pipe global); a régua de acesso (V75); o aviso; a rotina da guarda (D-PC-49).
+// proibido e o link de fora, pelo pipe global); a régua de acesso (V75); o aviso; a rotina da guarda (D-PC-49). E a PC11b: o Mister
+// lê o resumo guardado pela régua de agora (V130) — os quatro estados por loja, o gerente só com o ajuste e sem C e D, a mig 558.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -190,7 +194,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
   type Emp = Awaited<ReturnType<typeof empresa>>;
 
   /** O clique de ponta a ponta: o pedido do Liame, a tela, a senha do presidente e a troca. Devolve a tela e a ligação. */
-  async function clique(e: Emp, o: { escopo: string; opcionais: string[] }) {
+  async function clique(e: Emp, o: { escopo: string; opcionais: string[]; loja?: string }) {
     const verificador = randomBytes(48).toString('base64url');
     const corpoPedido = {
       response_type: 'code',
@@ -208,7 +212,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     const tela: any = await (await chamar(`/integracoes/autorizacao?${new URLSearchParams({ client_id: APP_LIAME, request_uri: numero })}`, { quem: e.pres })).json();
     const a = await chamar('/integracoes/autorizacao', {
       quem: e.pres,
-      corpo: { clientId: APP_LIAME, requestUri: numero, senha: SENHA, lojas: [e.lojas[0]], opcionais: o.opcionais, confirmoOutraEmpresa: true },
+      corpo: { clientId: APP_LIAME, requestUri: numero, senha: SENHA, lojas: [o.loja ?? e.lojas[0]], opcionais: o.opcionais, confirmoOutraEmpresa: true },
     });
     expect(a.status).toBe(200);
     const codigo = new URL(((await a.json()) as any).redirect).searchParams.get('code');
@@ -575,5 +579,171 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     expect(await linhas(e)).toEqual([]);
     // A outra empresa ficou como estava (a rotina do teste é só desta empresa — V32).
     expect(await linhas(C)).toHaveLength(1);
+  });
+
+  // ───────────────────────────── PC11b: o Mister lê o resumo guardado ─────────────────────────────
+  // Aqui, e não numa spec nova: as tabelas da porta e a `marketing_resumo` já vêm desta cadeia (ERR-451). A leitura do Mister, o
+  // ajuste do gerente (migs 440 e 558, também só da nuvem) e a consulta pelo serviço de verdade, com os resumos gravados pela porta.
+  describe('PC11b · o Mister lê o resumo guardado (a régua de agora, a loja do gerente, o corte de C e D)', () => {
+    let M: Emp;
+    const lig: Record<string, string> = {};
+    let ferramentas: MisterFerramentasService;
+    const lojasDe = (e: Emp, nomes: string[]) => e.lojas.map((id, i) => ({ id, nome: nomes[i] }));
+    const NOMES = ['M Bangu', 'M Centro', 'M Méier', 'M Penha', 'M Tijuca'];
+    const escopo = (o: Partial<EscopoDoMister>): EscopoDoMister => ({
+      tenantId: M.tenant,
+      colaboradorId: M.pres.id,
+      empresa: 'M',
+      nome: 'Pessoa Teste',
+      nivel: 'presidente',
+      lojas: lojasDe(M, NOMES),
+      lojaUnica: false,
+      presa: null,
+      semLoja: false,
+      permissoes: {} as any,
+      verValores: true,
+      ...o,
+    });
+    const ajuste = (gerente: boolean, noResumo = true) =>
+      q(
+        `insert into mister_conversa_config (tenant_id, marketing_gerente, marketing_no_resumo) values ($1, $2, $3)
+         on conflict (tenant_id) do update set marketing_gerente = excluded.marketing_gerente, marketing_no_resumo = excluded.marketing_no_resumo`,
+        [M.tenant, gerente, noResumo],
+      );
+
+    beforeAll(async () => {
+      await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(mig('440_mister_conversa_config.sql'))));
+      // As lojas em ordem de nome, como o escopo do Mister lista.
+      M = await empresa('Marketing', NOMES);
+      // Bangu: sem o Liame. Centro e Tijuca: com o resumo. Méier: o Liame sem a permissão. Penha: liberada, sem resumo ainda.
+      lig.centro = (await clique(M, { escopo: COM_O_RESUMO, opcionais: ['marketing.resumo.enviar'], loja: M.lojas[1] })).ligacao;
+      lig.meier = (await clique(M, { escopo: LEITURAS, opcionais: [], loja: M.lojas[2] })).ligacao;
+      lig.penha = (await clique(M, { escopo: COM_O_RESUMO, opcionais: ['marketing.resumo.enviar'], loja: M.lojas[3] })).ligacao;
+      lig.tijuca = (await clique(M, { escopo: COM_O_RESUMO, opcionais: ['marketing.resumo.enviar'], loja: M.lojas[4] })).ligacao;
+      // Centro: a semana de 23/11 e, gerada DEPOIS, a semana de 16/11 (o período mais novo vence, não a geração); a atualização do dia.
+      expect((await enviar(lig.centro, semana(120))).status).toBe(200);
+      const anterior = semana(60, (r) => {
+        r.referencia = '2026-11-16';
+        r.periodo = { de: '2026-11-16', ate: '2026-11-22' };
+      });
+      expect((await enviar(lig.centro, anterior)).status).toBe(200);
+      const dia = semana(30, (r) => {
+        r.tipo = 'dia';
+        r.referencia = '2026-11-30';
+        r.periodo = { de: '2026-11-30', ate: '2026-11-30' };
+        r.blocos.desempenho.seguidores_ganhos = null; // o Liame ainda não mediu: chega null e sai "não medido"
+      });
+      expect((await enviar(lig.centro, dia)).status).toBe(200);
+      expect((await enviar(lig.tijuca, semana(90))).status).toBe(200);
+      ferramentas = new (MisterFerramentasService as any)(db, null, null, null, null, null, null, null, null, null, null);
+    });
+
+    it('os ajustes (mig 558): sem as colunas, o padrão; a migration idempotente com a conferência; sem linha, o padrão; a linha vale', async () => {
+      // Sem a 558: o leitor cai no padrão (o gerente não vê; o resumo da semana leva), nunca no erro.
+      expect(await lerAjustesDoMarketing(db, M.tenant)).toEqual({ gerente: false, noResumo: true });
+      for (let vez = 0; vez < 2; vez++) {
+        const r = (await repetirNaCorridaDeCatalogo(() => pool.query(mig('558_mister_marketing_ajustes.sql')))) as unknown as any[];
+        const conferencia = r[r.length - 1].rows;
+        expect(conferencia).toHaveLength(2);
+        if (conferencia.some((l: any) => l.ok !== true)) throw new Error(`conferência da 558: ${JSON.stringify(conferencia)}`);
+      }
+      expect(await lerAjustesDoMarketing(db, M.tenant)).toEqual({ gerente: false, noResumo: true });
+      await ajuste(true, false);
+      expect(await lerAjustesDoMarketing(db, M.tenant)).toEqual({ gerente: true, noResumo: false });
+      await ajuste(false, true);
+      expect(await lerAjustesDoMarketing(db, M.tenant)).toEqual({ gerente: false, noResumo: true });
+    });
+
+    it('a leitura: os quatro estados por loja, o período mais novo de cada tipo, só das lojas liberadas', async () => {
+      const l = await lerMarketingDasLojas(db, M.tenant, lojasDe(M, NOMES));
+      expect(l.map((x) => [x.loja, situacaoDaLoja(x)])).toEqual([
+        ['M Bangu', 'sem_liame'],
+        ['M Centro', 'recebendo'],
+        ['M Méier', 'sem_permissao'],
+        ['M Penha', 'esperando_primeiro'],
+        ['M Tijuca', 'recebendo'],
+      ]);
+      const centro = l[1];
+      expect(centro.semana).toMatchObject({ tipo: 'semana', periodoDe: '2026-11-23', periodoAte: '2026-11-29' });
+      expect(centro.semana!.geradoEm).toBeInstanceOf(Date);
+      expect(centro.dia).toMatchObject({ tipo: 'dia', periodoDe: '2026-11-30', periodoAte: '2026-11-30' });
+      expect((centro.dia!.blocos as any).desempenho.seguidores_ganhos).toBeNull();
+      expect(l[3].liberadoEm).toBeInstanceOf(Date);
+      expect(l[2].liberadoEm).toBeNull();
+      // Outra empresa não aparece nem pela loja (o tenant vem do escopo).
+      expect(await lerMarketingDasLojas(db, C.tenant, lojasDe(M, NOMES))).toEqual([]);
+    });
+
+    it('a consulta do presidente: as lojas somadas, C e D em reais, o "não medido", a data e o link do Liame em "abrir"', async () => {
+      const r = await ferramentas.executar(escopo({}), 'marketing_da_loja', {});
+      expect(r.ok).toBe(true);
+      const lojas = r.dados.lojas as any[];
+      expect(lojas.map((x) => x.situacao)).toEqual(['sem_liame', 'recebendo', 'sem_permissao', 'esperando_primeiro', 'recebendo']);
+      expect(lojas[1].semana).toMatchObject({ periodo: '23/11 a 29/11', velho: false });
+      expect(lojas[1].semana.geradoPeloLiameEm).toMatch(/^\p{L}+, \d{2}\/\d{2}, \d{2}:\d{2}$/u);
+      expect(lojas[1].semana.vendas).toMatchObject({ pedidos: 14, receita: 672 });
+      expect(lojas[1].atualizacaoDoDia.desempenho.seguidoresGanhos).toBe(NAO_MEDIDO);
+      expect((r.dados.somado as any).semana).toMatchObject({ lojas: ['M Centro', 'M Tijuca'], vendas: { pedidos: 28, receita: 1344 } });
+      expect(r.abrir?.length).toBeGreaterThan(0);
+      expect(JSON.stringify(r.dados)).not.toMatch(/https?:\/\//);
+    });
+
+    it('a loja do gerente e o ajuste lido a cada uso (V130): não liberado → nada; liberado → só a loja dele, sem C e D', async () => {
+      const gerente = escopo({ nivel: 'gerente', lojas: [{ id: M.lojas[1], nome: 'M Centro' }], presa: M.lojas[1], verValores: true });
+      await ajuste(false);
+      expect((await ferramentas.executar(gerente, 'marketing_da_loja', {})).dados).toMatchObject({ situacao: 'gerente_nao_liberado' });
+      await ajuste(true);
+      const r = await ferramentas.executar(gerente, 'marketing_da_loja', {});
+      const lojas = r.dados.lojas as any[];
+      expect(lojas.map((x) => x.loja)).toEqual(['M Centro']);
+      expect(lojas[0].semana).not.toHaveProperty('vendas');
+      expect(lojas[0].semana).not.toHaveProperty('campanhas');
+      expect(JSON.stringify(r.dados)).not.toContain('672');
+      expect(r.dados.semDinheiro).toMatch(/presidente/);
+      // A outra loja, pedida pelo nome: recusa (a régua das consultas).
+      const outra = await ferramentas.executar(gerente, 'marketing_da_loja', { loja: 'M Tijuca' });
+      expect(outra).toEqual({ ok: false, dados: { erro: 'Esta pessoa só consulta a loja M Centro.' } });
+      // O presidente desliga de novo: a próxima pergunta já não vê (nada guardado entre as perguntas).
+      await ajuste(false);
+      expect((await ferramentas.executar(gerente, 'marketing_da_loja', {})).dados).toMatchObject({ situacao: 'gerente_nao_liberado' });
+    });
+
+    it('a régua de agora: a loja que perdeu a permissão ou a ligação não mostra o que ficou guardado', async () => {
+      const tijuca = (await q(`select id from integracao_token_loja where tenant_id = $1 and unidade_id = $2 and revogado_em is null`, [M.tenant, M.lojas[4]]))[0].id;
+      await q(`update integracao_token_loja set escopos = array_remove(escopos, 'marketing.resumo.enviar') where id = $1`, [tijuca]);
+      let l = await lerMarketingDasLojas(db, M.tenant, lojasDe(M, NOMES));
+      expect([situacaoDaLoja(l[4]), l[4].semana]).toEqual(['sem_permissao', null]);
+      await q(`update integracao_token_loja set escopos = array_append(escopos, 'marketing.resumo.enviar') where id = $1`, [tijuca]);
+      await q(`update integracao_ligacao set revogado_em = now() where id = $1`, [tijuca]);
+      l = await lerMarketingDasLojas(db, M.tenant, lojasDe(M, NOMES));
+      expect([situacaoDaLoja(l[4]), l[4].semana]).toEqual(['sem_liame', null]);
+      // A linha guardada continua lá (a rotina apaga em 30 dias, D-PC-49): é a leitura que não a mostra.
+      expect((await q(`select count(*)::int n from marketing_resumo where tenant_id = $1 and unidade_id = $2`, [M.tenant, M.lojas[4]]))[0].n).toBe(1);
+    });
+
+    it('o bloco do resumo da semana: só com a consulta ligada, o ajuste e um resumo para a pessoa', async () => {
+      const antes = process.env.MISTER_MARKETING;
+      try {
+        delete process.env.MISTER_MARKETING;
+        expect(await ferramentas.marketingNoResumo(escopo({}))).toBe(false);
+        process.env.MISTER_MARKETING = '1';
+        await ajuste(false, true);
+        expect(await ferramentas.marketingNoResumo(escopo({}))).toBe(true);
+        // O gerente sem o ajuste dele: sem bloco; com ele, a loja dele recebendo: com bloco.
+        const gerente = escopo({ nivel: 'gerente', lojas: [{ id: M.lojas[1], nome: 'M Centro' }], presa: M.lojas[1] });
+        expect(await ferramentas.marketingNoResumo(gerente)).toBe(false);
+        await ajuste(true, true);
+        expect(await ferramentas.marketingNoResumo(gerente)).toBe(true);
+        // "Marketing no resumo da semana" desligado: sem bloco para ninguém.
+        await ajuste(true, false);
+        expect(await ferramentas.marketingNoResumo(escopo({}))).toBe(false);
+        // Só lojas sem resumo para mostrar: sem bloco.
+        await ajuste(true, true);
+        expect(await ferramentas.marketingNoResumo(escopo({ lojas: [{ id: M.lojas[3], nome: 'M Penha' }] }))).toBe(false);
+      } finally {
+        if (antes === undefined) delete process.env.MISTER_MARKETING;
+        else process.env.MISTER_MARKETING = antes;
+      }
+    });
   });
 });

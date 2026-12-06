@@ -6,7 +6,7 @@ import { DashboardService } from './dashboard.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Migration 558 (auditoria de Desempenho, rodada 2, 05/12/2026 — frente A): os dois índices de período.
+// Migration 559 (auditoria de Desempenho, rodada 2, 05/12/2026 — frente A): os dois índices de período.
 //   (a) `idx_comanda_fechada_periodo` — comanda (tenant_id, fechada_em) where status = 'fechada';
 //   (b) `idx_pedido_externo_periodo` — pedido_externo (tenant_id, criado_em).
 // Sem eles, as vendas do dia do Painel liam TODAS as comandas fechadas da empresa (pelo (tenant_id, status)) e o canal do dia
@@ -60,7 +60,7 @@ function leituraDa(tabela: string, plano: any): Leitura {
   return { linhas, indices, condicoes };
 }
 
-descrever('Migration 558: as vendas e o canal do dia do Painel leem só o dia, pelos índices de período (Postgres)', () => {
+descrever('Migration 559: as vendas e o canal do dia do Painel leem só o dia, pelos índices de período (Postgres)', () => {
   // O paralelo desligado: as linhas de um plano paralelo se dividem entre os processos e a contagem deixaria de ser exata.
   const opcoes = (fuso: string, extra = '') => `-c timezone=${fuso} -c max_parallel_workers_per_gather=0${extra}`;
   const SEM_INDICE = ' -c enable_indexscan=off -c enable_bitmapscan=off -c enable_indexonlyscan=off';
@@ -112,7 +112,7 @@ descrever('Migration 558: as vendas e o canal do dia do Painel leem só o dia, p
   let lojaB = '';
 
   beforeAll(async () => {
-    await q(`insert into empresa (id, nome) values ($1, 'teste mig 558 (painel)'), ($2, 'teste mig 558 (outra)')`, [t, outra]);
+    await q(`insert into empresa (id, nome) values ($1, 'teste mig 559 (painel)'), ($2, 'teste mig 559 (outra)')`, [t, outra]);
     [{ id: lojaA }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [t]);
     [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [t]);
     const [{ id: lojaOutra }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja da outra') returning id`, [outra]);
