@@ -600,8 +600,10 @@ try {
     assert.equal(R.hojeNoFusoDaLoja('America/Sao_Paulo', agora), '2027-01-01');
     assert.equal(R.hojeNoFusoDaLoja(null, agora), '2027-01-01'); // servidor antigo: o da operação
     assert.equal(R.hojeNoFusoDaLoja('Fuso/Inexistente', agora), '2027-01-01');
+    // A gaveta abre pelo dia que o SERVIDOR devolve (EST-R1-55, abaixo); sem ele (servidor antigo), pelo fuso da loja — esta regra.
+    assert.equal(R.fabricacaoInicial({ fuso: 'America/Manaus' }, agora), '2026-12-31');
     const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
-    assert.match(tela, /useState\(\(\) => hojeNoFusoDaLoja\(fontes\.fuso\)\)/);
+    assert.match(tela, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
     assert.doesNotMatch(tela, /useState\(hojeIso\)/);
   });
 
@@ -823,6 +825,8 @@ try {
       [join('components', 'estoque', 'desperdicio-secao.tsx'), 'TIPO_DA_PERDA', "api.post('/desperdicios'"],
       [join('components', 'estoque', 'etiquetas-secao.tsx'), 'TIPO_DA_GERACAO', 'api.criarEtiqueta('],
       [join('components', 'estoque', 'contagem-secao.tsx'), 'TIPO_DA_LISTA', 'api.criarContagemLista('],
+      // EST-R1-57 (2º PDF da rodada 1): a gaveta da vistoria passou a mandar a chave — a mesma régua das outras.
+      [join('components', 'estoque', 'vistorias-secao.tsx'), 'TIPO_DA_VISTORIA', "api.post('/vistorias'"],
     ];
     for (const [arq, tipo, envio] of telas) {
       const tela = ler(arq);
@@ -958,6 +962,7 @@ try {
       ['ordem-producao', { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05' }, { qualquerConteudo: true }],
       ['etiquetas-gerar', { itemId: 'molho', quantidade: 6, loteId: 'L1' }, { qualquerConteudo: true }],
       ['contagem-lista', { nome: 'Fechamento', itemIds: ['a', 'b'] }, { qualquerConteudo: true }],
+      ['vistoria-registrar', { tipo: 'abertura', observacao: 'Câmara fria a 3 °C' }, { qualquerConteudo: true }],
       [R.TIPO_DA_LEITURA, { codigo: '111111111111' }, {}],
     ];
     for (const [tipo, corpo, opcoes] of fluxos) {
@@ -1331,6 +1336,68 @@ try {
     assert.match(pagina, /custoUnitario: custoParaSalvar\(i\.custoUnitario\),/);
     for (const campo of ['quantidade', 'fatorCorrecao', 'custoUnitario'])
       assert.match(pagina, new RegExp(`<Input id=\\{idDoCampoDaLinha\\('${campo}', idx\\)\\}[^>]*aria-invalid=\\{campoInvalido === idDoCampoDaLinha\\('${campo}', idx\\) \\|\\| undefined\\}`));
+  });
+
+  // ── Auditoria do Estoque, 2º PDF da rodada 1 (EST-R1-51..71), frente C: etiquetas de validade e vistorias ────────────────────────
+  // EST-R1-54: no "Usado" o campo de fabricação SAÍA da tela e a data continuava no envio — e o servidor ignorava a fabricação no
+  // usado. Agora o campo fica nos dois modos (o "Manipulado em" do mockup), com a explicação da validade aberta.
+  await caso('EST-R1-54: a data de fabricação aparece no "Novo" e no "Usado" — nada sai da tela e continua no envio', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.ok(g.length > 0, 'a gaveta Gerar existe');
+    assert.doesNotMatch(g, /\{tipoUso === 'novo' && \(\s*<div className="space-y-1\.5">\s*<Label htmlFor="etq-fab">/, 'o campo não depende do modo');
+    assert.match(g, /<Label htmlFor="etq-fab">Data de fabricação<\/Label>/);
+    assert.match(g, /aria-describedby=\{tipoUso === 'usado' \? 'etq-fab-ajuda' : undefined\}/);
+    assert.match(g, /id="etq-fab-ajuda"/);
+  });
+
+  // EST-R1-57: a resposta da vistoria se perdia e o "Registrar vistoria" de novo gravava a 2ª. A chave da intenção pelo helper, presa
+  // à pessoa e à loja, guardada ANTES do envio, liberada pela resposta ou pela recusa que decidiu (o 409 com o gravado).
+  await caso('EST-R1-57: a gaveta da vistoria manda a chave da intenção (sobrevive ao recarregar) e só a resposta a libera', async () => {
+    const tela = ler(join('components', 'estoque', 'vistorias-secao.tsx'));
+    assert.match(tela, /const TIPO_DA_VISTORIA = 'vistoria-registrar';/);
+    assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    const iChave = tela.indexOf('chaveDaIntencao(armazem, TIPO_DA_VISTORIA, dono, corpo, uuid, { qualquerConteudo: true })');
+    const iEnvio = tela.indexOf("api.post('/vistorias', { ...corpo, chave })");
+    assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
+    assert.ok(tela.indexOf('liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)') > iEnvio, 'só a resposta libera');
+    assert.ok(tela.includes('respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)'), 'a recusa (4xx) libera');
+    assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/);
+    // A data continua só a ESCOLHIDA (EST-R1-34): a chave não muda essa regra.
+    assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+  });
+
+  // EST-R1-55: às 23h59min50s de 04/12 em São Paulo, o aparelho 20 s adiantado abria a gaveta com 05/12 e MANDAVA 05/12 — a etiqueta
+  // de 5 dias vencia em 10/12, não 09/12. Agora a gaveta abre pelo dia que o servidor devolve com as fontes e só manda a data escolhida.
+  await caso('EST-R1-55: a gaveta abre com o dia do SERVIDOR (não o do aparelho) e só manda a fabricação que a pessoa escolheu', async () => {
+    const DG = await carregar(join(src, 'lib', 'dia-da-gaveta.ts'), 'dia-da-gaveta-c.mjs');
+    const adiantado = new Date('2026-12-05T03:00:10Z'); // o aparelho 20 s à frente: 00h00min10s de 05/12 em São Paulo
+    assert.equal(R.fabricacaoInicial({ hoje: '2026-12-04', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-04');
+    assert.equal(R.fabricacaoInicial({ hoje: 'amanhã', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-05'); // resposta estranha: o fuso
+    assert.equal(R.fabricacaoInicial(null, adiantado), '2026-12-05'); // sem fontes ainda: o da operação
+    // Sem escolha, nada vai (o servidor grava o dia da loja na hora de gravar); a escolhida vai como está.
+    assert.equal(DG.dataParaEnviar('2026-12-04', false), undefined);
+    assert.equal(DG.dataParaEnviar('2026-12-05', true), '2026-12-05');
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.match(g, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
+    assert.match(g, /if \(!fabricacaoTocada\.current\) setFabricacao\(fabricacaoInicial\(\{ hoje: fontes\.hoje, fuso: fontes\.fuso \}\)\);\s*\}, \[fontes\.hoje, fontes\.fuso\]\);/);
+    assert.match(g, /fabricacao: dataParaEnviar\(fabricacao, fabricacaoTocada\.current\),/);
+    assert.doesNotMatch(g, /^\s*fabricacao,\s*$/m, 'a data da tela não vai sem ter sido escolhida');
+    assert.doesNotMatch(g, /hojeNoFusoDaLoja\(/, 'a gaveta não abre pelo relógio do aparelho quando o servidor deu o dia');
+    // As fontes da página podem ter horas: a gaveta relê ao abrir (o dia do servidor e as fontes de agora).
+    assert.match(g, /useEffect\(\(\) => \{\s*aoTentarFontes\(\);\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[\]\);/);
+  });
+
+  // EST-R1-56: a gaveta aberta antes da exclusão gerava etiqueta do produto excluído. O servidor recusa com 409 `FONTE_INDISPONIVEL`
+  // (o motivo na mensagem); a gaveta relê as fontes e a escolhida, que saiu da lista, volta a "— escolha —" com o aviso.
+  await caso('EST-R1-56: a fonte que saiu — a gaveta relê as fontes no 409 FONTE_INDISPONIVEL e desmarca a escolhida que sumiu', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    const iCatch = g.indexOf('} catch (err: any) {');
+    assert.ok(iCatch > 0 && g.indexOf("if (err?.code === 'FONTE_INDISPONIVEL') aoTentarFontes();", iCatch) > iCatch, 'o 409 relê as fontes');
+    assert.match(g, /if \(!fontesLidas \|\| !fonteKey \|\| chaves\.includes\(fonteKey\)\) return;\s*setFonteKey\(''\);/);
+    assert.match(g, /setErro\(\(atual\) => atual \|\| 'A fonte escolhida saiu da lista \(excluída, desativada ou esgotada\)\. Escolha de novo\.'\);/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);

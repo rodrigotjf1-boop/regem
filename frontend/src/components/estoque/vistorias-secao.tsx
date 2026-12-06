@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Image as Foto, Plus } from 'lucide-react';
-import { api, podePerm } from '@/lib/api';
+import { api, getColaboradorDaSessao, getUnidadeAtual, podePerm } from '@/lib/api';
 import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { toast } from '@/lib/toast';
+import { uuid } from '@/lib/uuid';
 import { Button } from '@/components/ui/button';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { Input } from '@/components/ui/input';
@@ -23,6 +25,8 @@ const TIPOS = [
   { v: 'padrao', rotulo: 'Padrão' },
 ] as const;
 const tipoDe = (v: any) => TIPOS.find((t) => t.v === v.tipo)?.rotulo ?? v.tipo;
+/** A gaveta "Registrar vistoria" no helper da intenção pendente (EST-R1-57). */
+const TIPO_DA_VISTORIA = 'vistoria-registrar';
 const SITUACOES: Situacao<any>[] = [
   ...TIPOS.map((t) => ({ rotulo: t.rotulo, filtro: (v: any) => v.tipo === t.v })),
   { rotulo: 'Com foto', filtro: (v) => !!v.fotoRef },
@@ -143,21 +147,31 @@ function VistoriaForm({ aoFechar, aoSalvar }: { aoFechar: () => void; aoSalvar: 
       .catch(() => {});
   }, []);
 
+  // A intenção desta gaveta (EST-R1-57, auditoria do Estoque, 2º PDF da rodada 1 — V149): a resposta se perdia, o "Registrar" de novo
+  // gravava a 2ª vistoria. Agora a chave fica na sessão da aba (`intencao-pendente.ts`), presa à pessoa e à loja, e sobrevive ao
+  // recarregar; o servidor devolve a 1ª (a mesma chave e o mesmo conteúdo) ou 409 com o que ficou gravado. Só a resposta a libera.
+  const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
+
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (salvando) return;
     setErro('');
     setSalvando(true);
+    const corpo = {
+      tipo,
+      observacao: observacao.trim() || undefined,
+      fotoRef: fotoRef || undefined,
+      data: dataParaEnviar(data, dataEscolhida.current),
+    };
+    const armazem = sessaoDoNavegador();
+    const chave = chaveDaIntencao(armazem, TIPO_DA_VISTORIA, dono, corpo, uuid, { qualquerConteudo: true }); // ANTES do envio
     try {
-      await api.post('/vistorias', {
-        tipo,
-        observacao: observacao.trim() || undefined,
-        fotoRef: fotoRef || undefined,
-        data: dataParaEnviar(data, dataEscolhida.current),
-      });
+      await api.post('/vistorias', { ...corpo, chave });
+      liberarIntencao(armazem, TIPO_DA_VISTORIA, chave);
       toast.success('Vistoria registrada.');
       aoSalvar();
     } catch (err) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_VISTORIA, chave); // recusada ou 409 com o gravado
       setErro(err instanceof Error ? err.message : 'Erro ao registrar');
       setSalvando(false);
     }
