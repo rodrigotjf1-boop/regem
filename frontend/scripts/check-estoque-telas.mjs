@@ -823,6 +823,8 @@ try {
       [join('components', 'estoque', 'desperdicio-secao.tsx'), 'TIPO_DA_PERDA', "api.post('/desperdicios'"],
       [join('components', 'estoque', 'etiquetas-secao.tsx'), 'TIPO_DA_GERACAO', 'api.criarEtiqueta('],
       [join('components', 'estoque', 'contagem-secao.tsx'), 'TIPO_DA_LISTA', 'api.criarContagemLista('],
+      // EST-R1-57 (2º PDF da rodada 1): a gaveta da vistoria passou a mandar a chave — a mesma régua das outras.
+      [join('components', 'estoque', 'vistorias-secao.tsx'), 'TIPO_DA_VISTORIA', "api.post('/vistorias'"],
     ];
     for (const [arq, tipo, envio] of telas) {
       const tela = ler(arq);
@@ -958,6 +960,7 @@ try {
       ['ordem-producao', { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05' }, { qualquerConteudo: true }],
       ['etiquetas-gerar', { itemId: 'molho', quantidade: 6, loteId: 'L1' }, { qualquerConteudo: true }],
       ['contagem-lista', { nome: 'Fechamento', itemIds: ['a', 'b'] }, { qualquerConteudo: true }],
+      ['vistoria-registrar', { tipo: 'abertura', observacao: 'Câmara fria a 3 °C' }, { qualquerConteudo: true }],
       [R.TIPO_DA_LEITURA, { codigo: '111111111111' }, {}],
     ];
     for (const [tipo, corpo, opcoes] of fluxos) {
@@ -1258,6 +1261,35 @@ try {
     // As recusas que mudam o que a lista mostra (a unidade mudou; o movimento já tinha entrado): fechar relê a lista.
     assert.match(g, /codigo === 'UNIDADE_MUDOU' \|\| codigo === 'MOVIMENTO_JA_LANCADO'/);
     assert.match(g, /aoFechar=\{fechar\}/);
+  });
+
+  // ── Auditoria do Estoque, 2º PDF da rodada 1 (EST-R1-51..71), frente C: etiquetas de validade e vistorias ────────────────────────
+  // EST-R1-54: no "Usado" o campo de fabricação SAÍA da tela e a data continuava no envio — e o servidor ignorava a fabricação no
+  // usado. Agora o campo fica nos dois modos (o "Manipulado em" do mockup), com a explicação da validade aberta.
+  await caso('EST-R1-54: a data de fabricação aparece no "Novo" e no "Usado" — nada sai da tela e continua no envio', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.ok(g.length > 0, 'a gaveta Gerar existe');
+    assert.doesNotMatch(g, /\{tipoUso === 'novo' && \(\s*<div className="space-y-1\.5">\s*<Label htmlFor="etq-fab">/, 'o campo não depende do modo');
+    assert.match(g, /<Label htmlFor="etq-fab">Data de fabricação<\/Label>/);
+    assert.match(g, /aria-describedby=\{tipoUso === 'usado' \? 'etq-fab-ajuda' : undefined\}/);
+    assert.match(g, /id="etq-fab-ajuda"/);
+  });
+
+  // EST-R1-57: a resposta da vistoria se perdia e o "Registrar vistoria" de novo gravava a 2ª. A chave da intenção pelo helper, presa
+  // à pessoa e à loja, guardada ANTES do envio, liberada pela resposta ou pela recusa que decidiu (o 409 com o gravado).
+  await caso('EST-R1-57: a gaveta da vistoria manda a chave da intenção (sobrevive ao recarregar) e só a resposta a libera', async () => {
+    const tela = ler(join('components', 'estoque', 'vistorias-secao.tsx'));
+    assert.match(tela, /const TIPO_DA_VISTORIA = 'vistoria-registrar';/);
+    assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    const iChave = tela.indexOf('chaveDaIntencao(armazem, TIPO_DA_VISTORIA, dono, corpo, uuid, { qualquerConteudo: true })');
+    const iEnvio = tela.indexOf("api.post('/vistorias', { ...corpo, chave })");
+    assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
+    assert.ok(tela.indexOf('liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)') > iEnvio, 'só a resposta libera');
+    assert.ok(tela.includes('respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)'), 'a recusa (4xx) libera');
+    assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/);
+    // A data continua só a ESCOLHIDA (EST-R1-34): a chave não muda essa regra.
+    assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);

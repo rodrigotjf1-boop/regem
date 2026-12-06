@@ -364,7 +364,7 @@ export class EtiquetaValidadeService {
     const fuso = await fusoDaEtiqueta(this.db, tenantId, lojaDaEtiqueta);
     const hoje = hojeNoFuso(fuso);
     // A fabricação que a pessoa ESCOLHEU (a gaveta só manda a escolhida — EST-R1-55); sem ela, o dia da loja AGORA, na hora de gravar.
-    // Data que não existe (30/02, texto) → 400 antes de qualquer conta: antes virava um RangeError (500) no cálculo da validade.
+    // Data que não existe (30/02, texto) → 400 antes de qualquer conta: antes virava 500 (no cálculo da validade ou na gravação).
     if (dto.fabricacao != null && dto.fabricacao !== '' && !ehDia(dto.fabricacao))
       throw new BadRequestException('Data de fabricação inválida: use uma data do calendário (AAAA-MM-DD).');
     const fabricacao = dto.fabricacao || hoje;
