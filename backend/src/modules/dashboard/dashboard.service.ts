@@ -10,6 +10,8 @@ import {
   pedidoVale,
 } from '../../common/faturamento';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
+import { noPeriodoDeDias } from '../../common/fuso-sql';
+import { hojeISO } from '../../common/data';
 
 @Injectable()
 export class DashboardService {
@@ -66,11 +68,13 @@ export class DashboardService {
          and not u.orfao and mv.saldo < ${sqlMinimoDaLoja}`);
 
     // Comercial: vendas do dia (comandas fechadas, no fuso SP) + delivery ativo.
+    // O dia é o intervalo entre as duas meias-noites da operação sobre a PRÓPRIA coluna (V48), como a produção abaixo:
+    // a data convertida na coluna não desce índice nenhum pelo fechamento (lateral da auditoria de Desempenho, rodada 2).
     const vend = await this.row(sql`
       select count(*)::int as vendas
       from comanda
       where tenant_id = ${tenantId} and status = 'fechada' ${uni}
-        and (fechada_em at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+        and ${noPeriodoDeDias(sql`fechada_em`, data, data)}`);
 
     const deliv = await this.row(sql`
       select count(*)::int as pendentes from pedido_externo
@@ -78,13 +82,16 @@ export class DashboardService {
         and status in ('novo', 'confirmado', 'pronto', 'despachado')`);
 
     // Produção do dia (unidades = operacional; custo = financeiro).
+    // O dia é o intervalo entre as duas meias-noites da operação sobre a própria coluna (início incluso, fim de fora): a
+    // data convertida NA coluna não desce o índice e lia o histórico inteiro de produções da empresa a cada abertura do
+    // painel; assim a leitura fica no `idx_audit_producao_ficha` (mig 555) só com o dia (DES-R1-25).
     const prod = await this.row(sql`
       select count(*)::int as producoes,
              coalesce(sum((detalhe->>'quantidade')::numeric), 0) as unidades,
              coalesce(sum((detalhe->>'custoTotal')::numeric), 0) as custo
       from audit_log
       where tenant_id = ${tenantId} and acao = 'produziu_ficha' ${uni}
-        and (created_at at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+        and ${noPeriodoDeDias(sql`created_at`, data, data)}`);
 
     const total = Number(t.total);
     const feitas = Number(t.feitas);
@@ -124,7 +131,7 @@ export class DashboardService {
                coalesce(sum(${gorjetaComanda('c')}), 0) as gorjeta
         from comanda c
         where c.tenant_id = ${tenantId} and c.status = 'fechada' ${uni}
-          and (c.fechada_em at time zone 'America/Sao_Paulo')::date = ${data}::date
+          and ${noPeriodoDeDias(sql`c.fechada_em`, data, data)}
           and not ${comandaEhDeCanal('c')}`);
       const canal = await this.row(sql`
         select count(*)::int as pedidos,
@@ -132,7 +139,7 @@ export class DashboardService {
                coalesce(sum(${gorjetaPedido('pe')}), 0) as gorjeta
         from pedido_externo pe
         where pe.tenant_id = ${tenantId} and ${pedidoVale('pe')} ${uni}
-          and (pe.criado_em at time zone 'America/Sao_Paulo')::date = ${data}::date`);
+          and ${noPeriodoDeDias(sql`pe.criado_em`, data, data)}`);
       const n = (v: any) => Number(v) || 0;
       const faturado = n(balcao.faturado) + n(canal.faturado);
       const transacoes = n(balcao.vendas) + n(canal.pedidos);
@@ -205,8 +212,10 @@ export class DashboardService {
         )
       order by hora_inicio`);
 
+    // O marcador "agora" só no dia de hoje — e o "hoje" pela regra única (`hojeISO()`, V46), não pelo relógio do banco
+    // convertido na consulta. A hora do marcador continua a do banco, no fuso da operação.
     const nowRow: any = await this.db.execute(sql`
-      select case when (now() at time zone 'America/Sao_Paulo')::date = ${data}::date
+      select case when ${hojeISO()}::date = ${data}::date
         then extract(hour from now() at time zone 'America/Sao_Paulo')
            + extract(minute from now() at time zone 'America/Sao_Paulo') / 60.0
         else null end as agora`);

@@ -13,8 +13,8 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.19)
 
 > O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
-> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o #1666 e a frente das
-> Movimentações (as duas primeiras entradas) não estão nele.
+> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
+> não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Auditoria do Estoque — 2º PDF da rodada 1 (EST-R1-51 a 71 e as variantes 45 e 46) (06/12; PR #PRNUM; sem migration).**
   **Vai no `.zip`** (a API e as telas do servidor da loja):
@@ -92,6 +92,18 @@
   ajustes em `mister_conversa_config` e o bloco no resumo da semana. Tudo só da nuvem (o Mister e a rota são `@CloudOnly`): o
   `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/` nem o sync — `mister_conversa_config` já é
   `SO_NUVEM`).
+- **Desempenho — auditoria R2 (05/12; mig 559; DES-R1-24 a 39 e os laterais; ERR-1470 a 1472, 1474, 1475).** **PEDE `.exe` E
+  `.zip`.** **No `.exe`** (só ele troca): o `sync-daemon.mjs` — a descarga explícita pela chave primária, os avisos da
+  telemetria do recebimento e da conferência rápida dos pedidos depois do commit (ERR-1470) e a deduplicação da telemetria
+  que esquece a chave vencida. Nenhuma env nova. **No `.zip`**: a API (Curva ABC e ranking com os descontos só do período e
+  com desempate; o Painel pelo intervalo do dia; a regra do canal pela comanda com a empresa — no servidor da loja era ela que
+  lia a `pedido_externo` inteira, ERR-1474; a rota da venda só com equipamento da própria empresa, ERR-1471; a venda e a
+  alteração do pedido lendo o módulo KDS pela própria transação, ERR-1472; destinos, opções, etiquetas e o contexto da venda
+  em lote; o aviso do ponto por empresa; comanda, escolhas do checkout, ponderação das entradas e a memória das sessões) e as
+  telas (WhatsApp, Painel de produção, Encomendas e Frota param de ler com a aba oculta; o resumo do KDS; a vitrine do
+  cardápio; Delivery › Configurações carrega o painel de Atendimento sob demanda). **Migration:** a 559 (dois índices de
+  período, sem `@cloud-only`) a loja aplica sozinha ao atualizar. Não pede APK.
+
 - **O aviso do painel quando a devolução no Pix não vale manda cancelar e refazer, não "salvar sem devolver" (05/12; sem
   migration; ERR-1473).** **Vai no `.zip`** (a tela e a prévia do servidor da loja); **não pede `.exe`**. O botão "Salvar sem
   devolver" (e o texto "devolva pelo app do banco") saiu: o servidor recusa a gravação do pedido pago que mudaria de valor

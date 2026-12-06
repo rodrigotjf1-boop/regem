@@ -250,28 +250,42 @@ export class RelatoriosService {
   async produtos(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
+    // As comandas do relatório saem UMA vez (empresa, loja, fechada, período) e a soma dos descontos e os itens partem
+    // delas: antes a soma abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar
+    // só os das comandas do período — um relatório de uma hora lia milhares de pedidos (DES-R1-24). O resultado é o mesmo:
+    // a junção dos itens só usava as somas das comandas do período. `materialized`: a comanda não tem índice pelo
+    // fechamento, então é lida uma vez só para os dois lados; `pe.comanda_id is not null` fica escrito para o índice parcial.
     const rows = await this.rows(sql`
-      with pedido_desc as (
+      with periodo as materialized (
+        select c.id
+          from comanda c
+         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', ini, f)}
+      ),
+      pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
-          from pedido_externo pe
+          from periodo p
+          join pedido_externo pe on pe.comanda_id = p.id
          where pe.tenant_id = ${tenantId} and pe.comanda_id is not null and ${pedidoVale('pe')}
          group by pe.comanda_id
       ),
       linhas as (
         select ci.descricao, ci.produto_id, ci.quantidade,
                ci.quantidade * ci.preco_unitario as bruto,
-               sum(ci.quantidade * ci.preco_unitario) over (partition by c.id) as bruto_comanda,
+               sum(ci.quantidade * ci.preco_unitario) over (partition by p.id) as bruto_comanda,
                -- o desconto nunca pode passar do que foi vendido naquela comanda
                least(coalesce(pd.desc_loja, 0),
-                     sum(ci.quantidade * ci.preco_unitario) over (partition by c.id)) as desc_comanda
-          from comanda_item ci
-          join comanda c on c.id = ci.comanda_id
-          left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+                     sum(ci.quantidade * ci.preco_unitario) over (partition by p.id)) as desc_comanda
+          from periodo p
+          join comanda_item ci on ci.comanda_id = p.id
+          left join pedido_desc pd on pd.comanda_id = p.id
       )
       -- Uma linha por PRODUTO (PDV-G-02 da revisão de 25/11/2026): agrupar pela descrição juntava produtos diferentes com o
       -- mesmo nome histórico e aplicava a todos o custo de um só (max do id). A linha sem produto fica pela descrição.
+      -- A POSIÇÃO decide a classe (o acumulado antes do item): no empate de faturamento, o nome em ordem de bytes
+      -- (collate "C") e, com o mesmo nome, a chave do agrupamento — igual em qualquer plano e em qualquer banco. Sem isso o
+      -- empatado no limite de 80% ou 95% caía em A ou em B conforme a ordem que o plano deixava: a do hash, ou a da colação
+      -- do banco — bytes no servidor da loja (initdb --locale=C), ICU en_US na nuvem, que ignora o acento.
       select max(descricao) as descricao,
              max(produto_id::text) as produto_id,
              coalesce(sum(quantidade),0) as qtd,
@@ -283,7 +297,9 @@ export class RelatoriosService {
                                    then desc_comanda * bruto / bruto_comanda else 0 end),0) as faturamento
       from linhas
       group by coalesce(produto_id::text, 'sem-produto:' || descricao)
-      order by faturamento desc`);
+      order by faturamento desc,
+               max(descricao collate "C"),
+               coalesce(produto_id::text, 'sem-produto:' || descricao) collate "C"`);
     const total = rows.reduce((s, r) => s + Number(r.faturamento), 0) || 1;
     // Custo efetivo por produto (override → ficha → item de estoque) — só p/ quem vê
     // financeiro (evita expor custo/lucro e a explosão de ficha a perfis sem permissão).
@@ -486,13 +502,16 @@ export class RelatoriosService {
     const porHora = await this.rows(sql`
       select extract(hour from ${noFuso('c.fechada_em')})::int as hora, count(*)::int as qtd, coalesce(sum(${fat}),0) as total
       ${base} group by 1 order by 1`);
+    // O corte dos 20 mais vendidos tem ordem TOTAL: no empate de quantidade, a descrição — a chave do agrupamento — em ordem
+    // de bytes (`collate "C"`, igual em qualquer banco). Sem isso, quem entrava no empate do corte era o que o plano deixava:
+    // a ordem do hash, ou a da colação do banco (bytes no servidor da loja, ICU en_US na nuvem).
     const maisVendidos = await this.rows(sql`
       select ci.descricao, coalesce(sum(ci.quantidade),0) as qtd,
              coalesce(sum(ci.quantidade * ci.preco_unitario),0) as fat
       from comanda_item ci join comanda c on c.id = ci.comanda_id
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
         and ${noPeriodo('c.fechada_em', ini, f)} ${cond}
-      group by ci.descricao order by qtd desc limit 20`);
+      group by ci.descricao order by qtd desc, ci.descricao collate "C" limit 20`);
     let porRegiao: any[] = [];
     let porPlataforma: any[] = [];
     if (deliv) {
@@ -532,10 +551,22 @@ export class RelatoriosService {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
     // Faturamento por produto já LÍQUIDO do desconto rateado (mesma base da curva ABC).
+    // As comandas do relatório saem UMA vez e a soma dos descontos parte delas, como na Curva ABC (DES-R1-24): antes a soma
+    // abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar só os do período.
+    // Na junção a CTE se chama `c` porque o `comandaEhDeCanal('c')` lê a comanda por esse apelido (o id e a empresa).
+    // O corte dos 30 tem ordem TOTAL (como o dos mais vendidos do detalhe por canal): no empate de quantidade, a descrição —
+    // a chave do agrupamento — em ordem de bytes; quem entra no empate do corte não depende do plano nem da colação do banco.
     const rows = await this.rows(sql`
-      with pedido_desc as (
+      with periodo as materialized (
+        select c.id, c.tenant_id
+          from comanda c
+         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', ini, f)}
+      ),
+      pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
-          from pedido_externo pe
+          from periodo p
+          join pedido_externo pe on pe.comanda_id = p.id
          where pe.tenant_id = ${tenantId} and pe.comanda_id is not null and ${pedidoVale('pe')}
          group by pe.comanda_id
       ),
@@ -548,11 +579,9 @@ export class RelatoriosService {
                -- Coluna de balcão × delivery pela regra única: comanda de QUALQUER pedido
                -- (inclusive o cancelado pelo canal, cuja comanda segue fechada) não é balcão.
                ${comandaEhDeCanal('c')} as is_deliv
-          from comanda_item ci
-          join comanda c on c.id = ci.comanda_id
+          from periodo c
+          join comanda_item ci on ci.comanda_id = c.id
           left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
       )
       select descricao,
              coalesce(sum(quantidade),0) as qtd,
@@ -562,7 +591,7 @@ export class RelatoriosService {
              coalesce(sum(case when is_deliv then quantidade else 0 end),0) as qtd_delivery,
              coalesce(sum(case when is_deliv then 0 else quantidade end),0) as qtd_balcao
       from linhas
-      group by descricao order by qtd desc limit 30`);
+      group by descricao order by qtd desc, descricao collate "C" limit 30`);
     return {
       periodo: { inicio: ini, fim: f },
       verFinanceiro: verFin,

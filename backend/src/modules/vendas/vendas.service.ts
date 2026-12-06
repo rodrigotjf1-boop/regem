@@ -3952,8 +3952,17 @@ export class VendasService {
             ),
           )
       : [];
+    // Os adicionais agrupados por item UMA vez (DES-R1-34, auditoria de Desempenho R2): antes, cada item filtrava a lista
+    // inteira (40 itens × 120 adicionais = 4.800 leituras). Cada grupo fica na ordem em que o banco devolveu, como o `filter`.
+    const compsDoItem = new Map<string, (typeof comandaItemComplemento.$inferSelect)[]>();
+    for (const x of comps) {
+      const itemId = x.comandaItemId;
+      const grupo = compsDoItem.get(itemId);
+      if (grupo) grupo.push(x);
+      else compsDoItem.set(itemId, [x]);
+    }
     const itensCom = itens.map((i) => {
-      const complementos = comps.filter((x) => x.comandaItemId === i.id);
+      const complementos = compsDoItem.get(i.id) ?? [];
       return {
         ...i,
         complementos,

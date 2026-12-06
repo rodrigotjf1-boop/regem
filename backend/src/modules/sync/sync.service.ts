@@ -241,14 +241,26 @@ export async function ponderarEntradasQueSubiram(
   const aPonderar = new Set(candidatas.filter((m) => !novosFora.has(String(m.item_id))));
   if (!aPonderar.size) return 0;
   await travarInsumos(tx, tenantId, [...aPonderar].map((m) => String(m.item_id)));
+  // Os ids de cada insumo na ordem do lote, montados UMA vez, e um cursor por insumo que anda em TODO movimento dele (saída e
+  // entrada que não pondera também): o `aindaNaoContam` da entrada são os que vêm depois do cursor (DES-R1-36, auditoria de
+  // Desempenho R2 — antes, cada entrada varria o resto do lote inteiro, de todos os insumos: 200 movimentos de 40 insumos =
+  // 40.400 leituras do insumo dentro da transação).
+  const insumoDe = emOrdem.map((x) => String(x.item_id));
+  const idsDoInsumo = new Map<string, string[]>();
+  emOrdem.forEach((x, i) => {
+    const ids = idsDoInsumo.get(insumoDe[i]);
+    if (ids) ids.push(String(x.id));
+    else idsDoInsumo.set(insumoDe[i], [String(x.id)]);
+  });
+  const cursor = new Map<string, number>();
   for (let i = 0; i < emOrdem.length; i++) {
     const m = emOrdem[i];
+    const k = insumoDe[i];
+    const posicao = cursor.get(k) ?? 0;
+    cursor.set(k, posicao + 1);
     if (!aPonderar.has(m)) continue;
-    const depois = emOrdem
-      .slice(i + 1)
-      .filter((x) => String(x.item_id) === String(m.item_id))
-      .map((x) => String(x.id));
-    await ponderarCustoDaEntrada(tx, tenantId, String(m.id), String(m.item_id), Number(m.quantidade), Number(m.custo_unitario), depois);
+    const depois = idsDoInsumo.get(k)!.slice(posicao + 1);
+    await ponderarCustoDaEntrada(tx, tenantId, String(m.id), k, Number(m.quantidade), Number(m.custo_unitario), depois);
   }
   return aPonderar.size;
 }

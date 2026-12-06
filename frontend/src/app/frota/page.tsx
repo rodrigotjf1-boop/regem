@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -59,8 +60,8 @@ export default function FrotaPage() {
     setCat(getCategoria());
     if (!getToken()) { router.replace('/entrar'); return; }
     carregar();
-    const t = setInterval(carregar, 30000);
-    return () => clearInterval(t);
+    // A frota se relê a cada 30 s só com a aba à vista (DES-R1-31): oculta, para; na volta, lê uma vez na hora.
+    return lerComAbaVisivel(() => void carregar(), 30000);
   }, [carregar, router]);
 
   if (restrito || (cat && cat !== 'presidente')) {
