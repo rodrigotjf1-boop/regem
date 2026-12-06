@@ -16,6 +16,44 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria de Promoções — 2º PDF da rodada 1 (PROMO-R1-27 a 56) (06/12; PR #PRNUM; migrations 562, 563 e 564).**
+  **Vai no `.zip`** (a API e as telas do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou).
+  - **Migrations:**
+    - **562** `campanha.assinatura_da_criacao` — só nuvem; aplicada antes do merge;
+    - **563** `fidelidade_resgate.pontos_custo` + a função `fidelidade_pontos_do_extrato` com o custo de cada prêmio — **nuvem e loja**:
+      a nuvem antes do merge, a loja ao atualizar (a **274** mudou junto: a loja reaplica todas e a correção 4b dela usa a mesma conta);
+    - **564** `clube_direito.meta_regra` + `revogado_em` + o índice da fila — só nuvem; aplicada antes do merge.
+  - **Cashback, pontos e vales:**
+    - o cancelamento não desconta de novo a parte do cashback que já venceu (o estorno continua um só por pedido);
+    - trocar pontos por vale debita e emite na mesma transação; a chave da intenção (`chave`) devolve o mesmo vale na repetição;
+    - o crédito novo não encurta mais a validade do saldo que o cliente já ganhou (o gatilho do extrato é o único que grava a validade).
+  - **Fechamento do pedido no cardápio:**
+    - só os vales que abatem algo ficam usados (uma conta de benefícios para a prévia do robô e o fechamento);
+    - o teto de cupom + cashback compara o cashback realmente usado depois do cupom;
+    - o cupom de frete grátis não gasta o uso na retirada nem na entrega que já sai sem taxa;
+    - a sugestão de cupons volta a mostrar o cupom que perdeu a condição de aniversário;
+    - o preço anunciado com variação é o mesmo que o pedido cobra (o menor da variação ativa, sem "de").
+  - **Vitrine do cardápio e banners:**
+    - o cupom guardado pelo banner fica esperando o mínimo e entra quando os itens chegam lá; é conferido de novo antes de enviar;
+    - a validade aparece no dia certo (data civil) e a vitrine mostra o teto ("50% off (até R$ 5,00)");
+    - o seletor de cupons do banner separa "não li" de "vazio", com "Tentar de novo";
+    - o banner de vagas abre a página da própria loja; a de outra loja só se for a única ligada da empresa.
+  - **Fidelidade e clube:**
+    - mudar a meta não muda o custo do prêmio já ganho; reativar o plano volta a pontuar; retirar mais pontos que o saldo dá 400 com o
+      saldo; o desconto de % em centavos;
+    - o prêmio surpresa desligado não concede mais nada novo; o cupom da meta que caiu com o cancelamento é revogado se ainda não foi usado
+      (o usado fica — decisão adotada pela recomendada) por uma rotina da nuvem de 1 min; um mês dá selo em uma cartela só.
+  - **Campanhas (Delivery › Marketing):**
+    - criar campanha grava tudo numa transação com a chave da intenção (não monta duas filas);
+    - o modelo Aniversário abre com os aniversariantes da semana; "Nova campanha" começa com o código limpo; o código é conferido antes
+      de programar o envio (inexistente, vencido, esgotado, desligado ou com outro tipo/valor/validade);
+    - "Campeões (3+ no mês)" = mês civil; a prévia e a criação separam o público pela mesma expressão;
+    - o histórico e a lista de SAIR vão em páginas com o total real, "Em envio" para pausar, busca e "Tentar de novo";
+    - as automáticas não perdem o que a pessoa mexeu enquanto o salvar anterior está pendente.
+  - **Contratos que mudaram:** `GET /campanhas` e `GET /campanhas/optout` devolvem página (`{itens, total, …}`; a tela aceita o array
+    antigo); rota nova `GET /campanhas/cupom`; `POST /campanhas` aceita `chave`; `POST :token/cupom` e `GET :token/cupons-disponiveis`
+    aceitam `tipo` e `taxa`; `POST /publico/cardapio/:token/cashback/resgatar` aceita `chave`.
+
 - **Auditoria do Estoque — 2º PDF da rodada 1 (EST-R1-51 a 71 e as variantes 45 e 46) (06/12; PR #1675; sem migration).**
   **Vai no `.zip`** (a API e as telas do servidor da loja):
   - **Venda e baixa:**
