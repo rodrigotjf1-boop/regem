@@ -1260,6 +1260,79 @@ try {
     assert.match(g, /aoFechar=\{fechar\}/);
   });
 
+  // ── Auditoria do Estoque R1b (2º PDF, 04/12/2026), frente B: ordens de produção e fichas técnicas ─────────────────────────────
+  // EST-R1-52: na gaveta Nova ordem, a ficha do pesto punha o "Pesto pronto" como saída; trocar para a ficha do molho de tomate (sem
+  // produto ligado) mantinha o pesto e a ordem de 3 kg de molho dava entrada de 3 kg de "Pesto pronto". A régua da tela é a do servidor
+  // (`ProducaoService.exigirSaidaDaFicha`): o produto feito por OUTRA ficha não serve; o sem ficha ligada e o desta ficha servem.
+  await caso('EST-R1-52: trocar a ficha do pesto pela do molho tira o "Pesto pronto" e pede nova escolha; a escolha do gestor que serve fica', async () => {
+    const S = await carregar(join(src, 'lib', 'saida-da-ficha.ts'), 'saida-da-ficha.mjs');
+    const itens = [
+      { id: 'pesto-pronto', nome: 'Pesto pronto', fichaId: 'pesto' },
+      { id: 'molho-pronto', nome: 'Molho pronto', fichaId: null },
+      { id: 'massa-pronta', nome: 'Massa pronta', fichaId: 'massa' },
+    ];
+    // A ficha do pesto: o único produto dela entra sozinho.
+    const pesto = S.saidaAoTrocarFicha({ fichaId: 'pesto', saidaAtual: '', escolhidaPeloGestor: false, itens });
+    assert.deepEqual(pesto, { itemSaidaId: 'pesto-pronto', escolhidaPeloGestor: false, saiu: null });
+    // O cenário do auditor: troca para o molho de tomate (nenhum produto ligado) — antes ficava 'pesto-pronto'.
+    const molho = S.saidaAoTrocarFicha({ fichaId: 'tomate', saidaAtual: pesto.itemSaidaId, escolhidaPeloGestor: pesto.escolhidaPeloGestor, itens });
+    assert.equal(molho.itemSaidaId, '');
+    assert.equal(molho.saiu?.nome, 'Pesto pronto');
+    // Troca para a ficha da massa: o produto dela entra no lugar.
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'massa', saidaAtual: 'pesto-pronto', escolhidaPeloGestor: false, itens }).itemSaidaId, 'massa-pronta');
+    // A escolha EXPLÍCITA do gestor: o produto sem ficha ligada fica ao trocar a ficha (e "nenhum" escolhido também).
+    assert.deepEqual(S.saidaAoTrocarFicha({ fichaId: 'massa', saidaAtual: 'molho-pronto', escolhidaPeloGestor: true, itens }), { itemSaidaId: 'molho-pronto', escolhidaPeloGestor: true, saiu: null });
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'pesto', saidaAtual: '', escolhidaPeloGestor: true, itens }).itemSaidaId, '');
+    // ...mas a escolha explícita do produto de OUTRA ficha não passa para esta.
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'tomate', saidaAtual: 'pesto-pronto', escolhidaPeloGestor: true, itens }).itemSaidaId, '');
+    // A lista oferece só o que serve para a ficha (sem ficha escolhida, todos).
+    assert.deepEqual(S.saidasDaFicha(itens, 'tomate').map((x) => x.id), ['molho-pronto']);
+    assert.deepEqual(S.saidasDaFicha(itens, 'pesto').map((x) => x.id), ['pesto-pronto', 'molho-pronto']);
+    assert.equal(S.saidasDaFicha(itens, '').length, 3);
+    // A gaveta usa a régua: na troca da ficha, nas opções e na escolha do gestor; o aviso pede nova escolha.
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    assert.match(tela, /saidaAoTrocarFicha\(\{ fichaId, saidaAtual: f\.itemSaidaId, escolhidaPeloGestor: f\.saidaEscolhida, itens: insumos\?\.itens \?\? \[\] \}\)/);
+    assert.match(tela, /muda\(\{ fichaId, itemSaidaId: r\.itemSaidaId, saidaEscolhida: r\.escolhidaPeloGestor \}\)/);
+    assert.match(tela, /saidasDaFicha\(insumos\?\.itens \?\? \[\], f\.fichaId\)\.map/);
+    assert.match(tela, /muda\(\{ itemSaidaId: e\.target\.value, saidaEscolhida: true \}\)/);
+    assert.match(tela, /data-aviso-saida="trocou-a-ficha"/);
+    assert.doesNotMatch(tela, /\.\.\.\(fichaId && feitos\.length === 1 \? \{ itemSaidaId: feitos\[0\]\.id \} : \{\}\)/); // antes: a ficha nova sem produto mantinha o da anterior
+  });
+
+  // EST-R1-53: a ficha aceitava a quantidade negativa (2 kg de carne a R$ 10 + −1 kg de molho a R$ 5 = custo previsto R$ 15), e a
+  // produção ignorava a linha. A tela confere com a regra e a frase do servidor (`fichas.service › conferirNumerosDasLinhas`).
+  await caso('EST-R1-53: a linha com quantidade, fator ou custo negativo não sai da tela; zero e vazio seguem valendo', async () => {
+    const F = await carregar(join(src, 'lib', 'linha-da-ficha.ts'), 'linha-da-ficha.mjs');
+    // O cenário do auditor: −1 kg de molho.
+    assert.deepEqual(F.problemaDaLinha({ insumoNome: 'Molho', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '5' }, 2), {
+      campo: 'quantidade',
+      mensagem: 'Quantidade de "Molho": informe um número igual ou maior que zero.',
+    });
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Carne', quantidade: '2', fatorCorrecao: '1', custoUnitario: '10' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Sal', quantidade: '-0.5', fatorCorrecao: '1', custoUnitario: '' }, 3)?.campo, 'quantidade');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Batata', quantidade: '1', fatorCorrecao: '-1.2', custoUnitario: '3' }, 1)?.campo, 'fatorCorrecao');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Óleo', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1)?.campo, 'custoUnitario');
+    // Na linha ligada (estoque ou sub-receita) o custo é travado na tela: o negativo gravado antes não prende a pessoa e vai como zero.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Massa', subFichaId: 'm', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '4' }, 1)?.campo, 'quantidade');
+    assert.deepEqual(['-4', '', '0', '2.5', 'x'].map(F.custoParaSalvar), [0, 0, 0, 2.5, 0]);
+    // Vazio e zero valem o padrão do salvar (quantidade 0, fator 1, custo 0): a tela não os recusa.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '', fatorCorrecao: '', custoUnitario: '' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '0', fatorCorrecao: '0', custoUnitario: '0' }, 1), null);
+    // A linha sem nome é dita pela posição; o id do campo é o que a tela usa para focar.
+    assert.match(F.problemaDaLinha({ insumoNome: '', quantidade: '-1' }, 4).mensagem, /"ingrediente 4"/);
+    assert.equal(F.idDoCampoDaLinha('quantidade', 3), 'ing-quantidade-3');
+    // A tela: confere antes de montar o corpo, foca o campo recusado e o marca (`aria-invalid`).
+    const pagina = ler(join('app', 'fichas', 'page.tsx'));
+    const salvar = pagina.slice(pagina.indexOf('async function salvar()'), pagina.indexOf('const body = {'));
+    assert.match(salvar, /const problema = problemaDaLinha\(i, idx \+ 1\);/);
+    assert.match(salvar, /document\.getElementById\(campo\)\?\.focus\(\);\s+return;/);
+    assert.match(pagina, /custoUnitario: custoParaSalvar\(i\.custoUnitario\),/);
+    for (const campo of ['quantidade', 'fatorCorrecao', 'custoUnitario'])
+      assert.match(pagina, new RegExp(`<Input id=\\{idDoCampoDaLinha\\('${campo}', idx\\)\\}[^>]*aria-invalid=\\{campoInvalido === idDoCampoDaLinha\\('${campo}', idx\\) \\|\\| undefined\\}`));
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

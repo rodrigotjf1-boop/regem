@@ -122,6 +122,24 @@ export class FichasService {
       if (!i.subFichaId && !i.itemId) unidadeOuPadrao(i.unidade, `Unidade de "${String(i.insumoNome ?? '').slice(0, 40)}"`);
   }
 
+  // Quantidade, fator de correção e custo de cada linha (EST-R1-53, V109): a quantidade negativa entrava, baixava o custo previsto
+  // da ficha e a produção a ignorava (`baixa <= 0`) — o custo mostrado não era o que a produção fazia. Conferidos ANTES de
+  // gravar qualquer coisa, em todo caminho que grava linha (criar, editar, acrescentar), também por quem chama o serviço sem
+  // passar pelo `ValidationPipe`. Ausente vale o padrão de `valoresDasLinhas` (quantidade 0, fator 1, custo 0).
+  private conferirNumerosDasLinhas(linhas: CreateIngredienteDto[] | undefined) {
+    for (const i of linhas ?? []) {
+      const nome = String(i.insumoNome ?? '').slice(0, 40);
+      const lido = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+      const numero = (v: unknown) => (Number.isFinite(lido(v)) ? lido(v) : NaN);
+      if (i.quantidade != null && !(numero(i.quantidade) >= 0))
+        throw new BadRequestException(`Quantidade de "${nome}": informe um número igual ou maior que zero.`);
+      if (i.fatorCorrecao != null && !(numero(i.fatorCorrecao) > 0))
+        throw new BadRequestException(`Fator de correção de "${nome}": informe um número maior que zero (1 = sem perda no preparo).`);
+      if (i.custoUnitario != null && !(numero(i.custoUnitario) >= 0))
+        throw new BadRequestException(`Custo de "${nome}": informe um valor igual ou maior que zero.`);
+    }
+  }
+
   // A linha de embalagem é de um canal só: balcão OU delivery. Conferida antes de gravar (400).
   private conferirCanais(linhas: CreateIngredienteDto[] | undefined) {
     for (const i of linhas ?? [])
@@ -170,6 +188,7 @@ export class FichasService {
   }
 
   async create(tenantId: string, dto: CreateFichaDto, unidadeAtual: string | null = null) {
+    this.conferirNumerosDasLinhas(dto.ingredientes);
     this.conferirUnidadesLivres(dto.ingredientes);
     this.conferirCanais(dto.ingredientes);
     // Tudo conferido e convertido ANTES de gravar (EST-C-01 da revisão de 25/11/2026): antes o cabeçalho entrava primeiro
@@ -194,7 +213,7 @@ export class FichasService {
         }
         await this.validarProfundidade(tenantId, null, subs, tx);
       }
-      if (dto.ingredientes?.length) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
+      if (dto.ingredientes?.length) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes, tx);
       const [nova] = await tx
         .insert(fichaTecnica)
         .values({
@@ -229,17 +248,20 @@ export class FichasService {
 
   // Unidade de estoque e conversões dos produtos ligados às linhas (para converter a quantidade), e o
   // nome atual (o que a linha grava).
-  async unidadesDosItens(tenantId: string, itemIds: (string | null | undefined)[]) {
+  // `db`: a conexão de quem chama — DENTRO de uma transação, o `tx` dela (EST-R1-64, V136). Ler pelo `this.db` ali pedia outra
+  // conexão ao pool com a da transação presa: com o pool cheio de gravações de ficha, cada uma esperava uma conexão que só as outras
+  // liberariam, e todas caíam pelo tempo de espera do pool.
+  async unidadesDosItens(tenantId: string, itemIds: (string | null | undefined)[], db: any = this.db) {
     const ids = [...new Set(itemIds.filter((x): x is string => !!x))];
     const mapa = new Map<string, { unidade: string; conversoes: Conversao[]; nome: string }>();
     if (!ids.length) return mapa;
-    // As duas leituras ao mesmo tempo: uma ida ao banco a menos (cada uma custa ~115 ms — ERR-245).
-    const [itens, convs] = await Promise.all([
-      this.db
+    const lerItens = () =>
+      db
         .select({ id: itemEstoque.id, unidade: itemEstoque.unidadeMedida, nome: itemEstoque.nome })
         .from(itemEstoque)
-        .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, ids))),
-      this.db
+        .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, ids))) as Promise<{ id: string; unidade: string; nome: string }[]>;
+    const lerConversoes = () =>
+      db
         .select({
           itemId: itemConversao.itemId,
           unidadeDe: itemConversao.unidadeDe,
@@ -247,8 +269,10 @@ export class FichasService {
           unidadePara: itemConversao.unidadePara,
         })
         .from(itemConversao)
-        .where(and(eq(itemConversao.tenantId, tenantId), inArray(itemConversao.itemId, ids))),
-    ]);
+        .where(and(eq(itemConversao.tenantId, tenantId), inArray(itemConversao.itemId, ids))) as Promise<(Conversao & { itemId: string })[]>;
+    // Fora de transação, as duas leituras ao mesmo tempo pelo pool: uma ida ao banco a menos (cada uma custa ~115 ms — ERR-245).
+    // Na conexão de uma transação, uma depois da outra (V136).
+    const [itens, convs] = db === this.db ? await Promise.all([lerItens(), lerConversoes()]) : [await lerItens(), await lerConversoes()];
     for (const i of itens) mapa.set(i.id, { unidade: i.unidade, conversoes: [], nome: i.nome });
     for (const c of convs) mapa.get(c.itemId)?.conversoes.push(c);
     return mapa;
@@ -256,11 +280,12 @@ export class FichasService {
 
   // Unidade do rendimento, conversões e rendimento das fichas usadas como SUB-RECEITA: a linha que
   // usa uma delas é gravada na unidade em que ela rende (mig 319). E o nome atual (o que a linha grava).
-  async unidadesDasFichas(tenantId: string, fichaIds: (string | null | undefined)[]) {
+  // `db`: a conexão de quem chama — o `tx` dentro de uma transação (EST-R1-64, V136).
+  async unidadesDasFichas(tenantId: string, fichaIds: (string | null | undefined)[], db: any = this.db) {
     const ids = [...new Set(fichaIds.filter((x): x is string => !!x))];
     const mapa = new Map<string, Rendimento & { nome: string }>();
     if (!ids.length) return mapa;
-    const fichas = await this.db
+    const fichas: { id: string; nome: string; rendimentoUnidade: string | null; conversoes: unknown; rendimento: string }[] = await db
       .select({
         id: fichaTecnica.id,
         nome: fichaTecnica.nome,
@@ -283,12 +308,14 @@ export class FichasService {
   // O NOME gravado na linha ligada é o atual do produto (ou da sub-receita), não o texto que a tela
   // mandou: a ficha aberta antes de alguém renomear o produto mandaria o nome antigo (ERR-231). Quem
   // renomeia depois é coberto pelo gatilho da mig 322, na nuvem.
-  private async linhasParaGravar<T extends CreateIngredienteDto>(tenantId: string, linhas: T[]): Promise<T[]> {
+  // `tx`: a transação que vai gravar as linhas — as leituras saem pela conexão dela, em sequência (EST-R1-64, V136).
+  private async linhasParaGravar<T extends CreateIngredienteDto>(tenantId: string, linhas: T[], tx: any): Promise<T[]> {
     const unidades = await this.unidadesDosItens(
       tenantId,
       linhas.map((i) => (i.subFichaId ? null : i.itemId)),
+      tx,
     );
-    const subs = await this.unidadesDasFichas(tenantId, linhas.map((i) => i.subFichaId));
+    const subs = await this.unidadesDasFichas(tenantId, linhas.map((i) => i.subFichaId), tx);
     return linhas.map((i) => {
       // Insumo escrito à mão (sem produto do estoque nem sub-receita): a unidade é só rótulo, mas
       // sai da MESMA lista do estoque — "un" vira "unidade"; o que não existe é recusado (400).
@@ -415,6 +442,7 @@ export class FichasService {
 
   async update(tenantId: string, id: string, dto: UpdateFichaDto, unidadeAtual: string | null = null) {
     await this.getOne(tenantId, id);
+    this.conferirNumerosDasLinhas(dto.ingredientes);
     this.conferirUnidadesLivres(dto.ingredientes);
     this.conferirCanais(dto.ingredientes);
     if (dto.rendimentoUnidade !== undefined) unidadeOuPadrao(dto.rendimentoUnidade, 'Unidade do rendimento', 'porção');
@@ -487,7 +515,7 @@ export class FichasService {
           ),
         );
       await conferirEstrutura(tx);
-      if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
+      if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes, tx);
       let ajustadas = 0;
       if (Object.keys(patch).length) {
         // A unidade do rendimento ou as conversões mudaram: as linhas das fichas que usam esta como
@@ -668,6 +696,7 @@ export class FichasService {
     unidadeAtual: string | null = null,
   ) {
     await this.getOne(tenantId, fichaId);
+    this.conferirNumerosDasLinhas([dto]);
     this.conferirCanais([dto]);
     // Conferência de ciclo/profundidade e gravação na MESMA transação, com a estrutura travada (EST-R2-16).
     await this.db.transaction(async (tx: any) => {
@@ -681,7 +710,7 @@ export class FichasService {
         const subs = atuais.map((x: any) => x.sub).filter((x: any): x is string => !!x);
         await this.validarProfundidade(tenantId, fichaId, [...subs, dto.subFichaId], tx);
       } else if (dto.itemId) await this.validarProdutosFeitos(tenantId, fichaId, [dto.itemId], tx);
-      const [linha] = await this.linhasParaGravar(tenantId, [dto]);
+      const [linha] = await this.linhasParaGravar(tenantId, [dto], tx);
       await tx.insert(fichaIngrediente).values({
         tenantId,
         fichaId,
