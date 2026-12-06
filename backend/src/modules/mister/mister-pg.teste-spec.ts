@@ -10088,8 +10088,8 @@ export function testesDoMisterComPostgres(): void {
           expect((await q(`select situacao, motivo from mister_documento where id = $1`, [d3.id]))[0]).toEqual({ situacao: 'recusado', motivo: 'foto_nova' });
           expect(d3b.dados.nota.itens[0]).toMatchObject({ estado: 'ligado', insumoId: arroz, fator: 1, fatorConfirmado: false });
 
-          // A próxima nota em CX usa a conta lembrada da caixa.
-          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69004', { quantidade: '2', unidade: 'CX', valorTotal: '60,00' }, '60,00')];
+          // A próxima nota em CX usa a conta lembrada da caixa (2 CX = 10 kg por R$ 180: R$ 18/kg, dentro da faixa do custo médio).
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69004', { quantidade: '2', unidade: 'CX', valorTotal: '180,00' }, '180,00')];
           expect(await foto(telAna, novaMidia())).toBe('documento');
           expect((await ultimo()).dados.nota.itens[0]).toMatchObject({ estado: 'ligado', insumoId: arroz, fator: 5 });
         } finally {
