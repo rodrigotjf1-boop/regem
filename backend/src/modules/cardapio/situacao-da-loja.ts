@@ -14,10 +14,20 @@ import { voltaDaPausa } from '../../common/pausa-do-canal';
  * Regra — só REBAIXA, nunca promove (o "fechado pelo horário" continua como sempre foi):
  *  • cardápio fechado (horário, pausa, botão): nada muda — veredito null;
  *  • algum aplicativo conhecido ABERTO: aberta;
- *  • todos os aplicativos conhecidos fechados/pausados/desconectados (pelo menos um): FECHADA — mesmo dentro do horário;
+ *  • todos os aplicativos conhecidos fechados/pausados/desconectados (pelo menos um): FECHADA — mesmo dentro do horário —,
+ *    A NÃO SER que a loja esteja VENDENDO por outro canal agora (ERR-1476): um pedido aceito nos últimos 30 min por um canal
+ *    que não está entre os fechados (`vendendoAgora`), com o servidor da loja com sinal. Só a 99 diz a situação; o iFood e a
+ *    Anota Aí não dizem — a 99 pausada sozinha fechava o WhatsApp da loja com 84 pedidos em 2 h nos outros canais (sábado
+ *    05/12). A quinta sem luz (ERR-471) segue fechada: sem energia, o servidor fica sem sinal e nenhum pedido é aceito;
  *  • nenhum aplicativo conhecido e o servidor da loja sem sinal: INCERTA — o atendente não afirma, confere com a equipe;
  *  • senão: aberta (como hoje).
  */
+
+/** A janela do "vendendo agora": um pedido aceito por outro canal há até 30 min diz que a loja está atendendo (ERR-1476). */
+export const VENDENDO_AGORA_MIN = 30;
+
+/** O canal do pedido (`pedido_externo.canal`) de cada aplicativo que diz a situação — o fechado não conta como "vendendo". */
+const CANAIS_DO_APLICATIVO: Record<string, string[]> = { '99': ['99food', 'food99'], iFood: ['ifood'] };
 
 export type EstadoDoCanal = 'aberta' | 'pausada' | 'fechada' | 'desconectada' | 'fora_do_horario' | 'bloqueada' | 'sem_entregador';
 
@@ -72,6 +82,8 @@ export function vereditoDaLoja(e: {
   cardapioAberto: boolean;
   canais: SinalDoCanal[];
   servidor: 'ok' | 'sem_sinal' | null;
+  /** Os canais (`pedido_externo.canal`) com pedido ACEITO nos últimos `VENDENDO_AGORA_MIN` minutos (ERR-1476). */
+  vendendoAgora?: string[];
   agora?: Date;
 }): SituacaoConferida {
   const agora = e.agora ?? new Date();
@@ -89,6 +101,12 @@ export function vereditoDaLoja(e: {
   // contando (a quinta sem luz, ERR-471).
   const contam = e.canais.filter((c) => c.estado !== 'fora_do_horario');
   if (contam.some((c) => c.estado === 'aberta')) return { ...base, veredito: 'aberta' };
+  // ERR-1476: um aplicativo pausado não fecha a loja que está VENDENDO por outro canal agora — o pedido aceito há pouco por um
+  // canal que não está entre os fechados é o estado real (ERR-471: "do que o sistema já recebe"). Com o servidor da loja sem
+  // sinal não vale (a quinta sem luz): o pedido aceito antes da queda não diz que ela continua de pé.
+  const fechados = new Set(contam.flatMap((c) => CANAIS_DO_APLICATIVO[c.nome] ?? []));
+  const vendendo = (e.vendendoAgora ?? []).some((canal) => !fechados.has(canal));
+  if (contam.length && vendendo && e.servidor !== 'sem_sinal') return { ...base, veredito: 'aberta' };
   if (contam.length) {
     const motivo = contam.map((c) => c.motivo).find(Boolean) ?? (contam.some((c) => c.estado === 'desconectada') || e.servidor === 'sem_sinal' ? 'um imprevisto na loja' : null);
     // Só promete a volta se TODOS os fechados disserem até quando — a mais tarde delas, em palavras.
