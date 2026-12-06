@@ -1039,8 +1039,14 @@ describe('as ferramentas', () => {
     });
     expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({ rota: 'pedidos', query: { instancia: 'inst', phoneNumberId: '', telefone: c.de } });
     // A bandeira que o cliente perguntou vai à rota da loja (protótipo das bandeiras, 03/12/2026); vazia = não perguntou.
-    expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo' } });
-    expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '' } });
+    expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo', aplicativo: '' } });
+    expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '', aplicativo: '' } });
+    // O aplicativo que o cliente perguntou (05/12/2026): vai à rota como veio (até 30 letras); quem entende é o Regem.
+    expect(pedidoDaFerramenta('consultar_loja', { bandeira: '', aplicativo: ' iFood ' }, c)).toEqual({
+      rota: 'loja',
+      query: { instancia: 'inst', phoneNumberId: '', bandeira: '', aplicativo: 'iFood' },
+    });
+    expect((pedidoDaFerramenta('consultar_loja', { aplicativo: 'x'.repeat(50) }, c) as any).query.aplicativo).toHaveLength(30);
     expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
   });
 });

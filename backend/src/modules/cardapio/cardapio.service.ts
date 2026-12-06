@@ -167,7 +167,7 @@ import { MAX_BANNERS, bannerNoPeriodo, lerBannersLidos, lerDestinoDoBanner, lerP
 import { edgeAtivo } from '../../common/edge-ativo';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
 import { montarMensagemDaPausa, pausaVigenteDoCanal, rotuloDoMotivo, textoDaRecusa, type PausaVigente } from '../../common/pausa-do-canal';
-import { sinalDoServidor, vereditoDaLoja, type SinalDoCanal, type SituacaoConferida } from './situacao-da-loja';
+import { sinalDoServidor, VENDENDO_AGORA_MIN, vereditoDaLoja, type SinalDoCanal, type SituacaoConferida } from './situacao-da-loja';
 import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgora } from './tempo-de-espera';
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
@@ -783,7 +783,8 @@ export class CardapioService {
    * A LOJA ESTÁ ATENDENDO AGORA? (`situacao-da-loja.ts`, 15/11/2026) — para o `consultar_loja` do atendente virtual. Só lê
    * o que já está no banco, nada de consulta a aplicativo por mensagem: a situação da loja na 99 (o aviso `shopStatus`,
    * guardado em `integracao.config.situacaoDaLoja`; vale por 12 h), a pausa que o Regem pôs no iFood ou na 99 (a que
-   * falhou no canal não conta) e a última batida do servidor da loja. Falhou a leitura: o veredito do horário, como antes.
+   * falhou no canal não conta), a última batida do servidor da loja e os canais com pedido aceito nos últimos 30 min (o
+   * "vendendo agora", ERR-1476). Falhou a leitura: o veredito do horário, como antes.
    */
   async situacaoConferida(token: string, cardapioAberto: boolean, agora: Date = new Date()): Promise<SituacaoConferida> {
     try {
@@ -791,7 +792,7 @@ export class CardapioService {
       const t = cfg.tenantId;
       const u = cfg.unidadeId ?? null;
       const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
-      const [i99, pausas, edge] = await Promise.all([
+      const [i99, pausas, edge, vendas] = await Promise.all([
         this.db.execute(sql`
           select config #> '{situacaoDaLoja}' as s from integracao
            where tenant_id = ${t} and canal = '99food' and ativo = true and (unidade_id is null or unidade_id = ${u}::uuid)
@@ -811,6 +812,14 @@ export class CardapioService {
             if (e?.code === '42P01') return { rows: [] };
             throw e;
           }),
+        // ERR-1476: os canais com pedido ACEITO há pouco (nem "novo", nem cancelado) — a loja está vendendo por eles agora.
+        // Pelo índice `idx_pedido_externo_periodo` (tenant_id, criado_em); a loja do cardápio, ou todas se ele é da empresa.
+        this.db.execute(sql`
+          select distinct canal from pedido_externo
+           where tenant_id = ${t} and criado_em > ${new Date(agora.getTime() - VENDENDO_AGORA_MIN * 60_000).toISOString()}::timestamptz
+             and criado_em <= ${agora.toISOString()}::timestamptz
+             and status not in ('novo', 'cancelado') and deleted_at is null
+             and (${u}::uuid is null or unidade_id is null or unidade_id = ${u}::uuid)`),
       ]);
       const canais: SinalDoCanal[] = [];
       const s99 = linhas(i99)[0]?.s;
@@ -821,7 +830,8 @@ export class CardapioService {
         if (canais.some((c) => c.nome === nome)) continue; // a 99 já disse; a mais nova pausa por canal basta
         canais.push({ nome, estado: 'pausada', motivo: rotuloDoMotivo(p.motivo, p.motivo_texto), ate: new Date(p.ate).toISOString(), fonte: 'regem' });
       }
-      return vereditoDaLoja({ cardapioAberto, canais, servidor: sinalDoServidor(linhas(edge)[0]?.ultima ?? null, agora), agora });
+      const vendendoAgora = linhas(vendas).map((r) => String(r.canal ?? '')).filter(Boolean);
+      return vereditoDaLoja({ cardapioAberto, canais, servidor: sinalDoServidor(linhas(edge)[0]?.ultima ?? null, agora), vendendoAgora, agora });
     } catch (e: any) {
       this.logger.warn(`situação conferida da loja: ${e?.message ?? e} — segue o horário do cardápio`);
       return vereditoDaLoja({ cardapioAberto, canais: [], servidor: null, agora });
@@ -1847,6 +1857,15 @@ export class CardapioService {
   }
 
   // ===== Público (por token) =====
+  /** A empresa e a loja do cardápio pelo token, sem montar nada (o `consultar_loja` com aplicativo, 05/12/2026). */
+  async lojaDoCardapio(token: string): Promise<{ tenantId: string; unidadeId: string | null } | null> {
+    const [cfg] = await this.db
+      .select({ tenantId: cardapioConfig.tenantId, unidadeId: cardapioConfig.unidadeId, ativo: cardapioConfig.ativo })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.token, token));
+    return cfg?.ativo ? { tenantId: cfg.tenantId, unidadeId: cfg.unidadeId ?? null } : null;
+  }
+
   // A loja do cardápio pelo token (o pedido pelo WhatsApp — robo-pedido.service.ts — também usa).
   async resolver(token: string) {
     const [cfg] = await this.db
