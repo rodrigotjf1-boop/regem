@@ -2,7 +2,13 @@ import { BadRequestException } from '@nestjs/common';
 import {
   CUPOM_MAX_DIAS,
   RECUPERACAO_MAX_DIAS,
+  assinaturaDaCriacao,
+  decidirCupomDaCampanha,
   dentroDaJanelaDaCampanha,
+  lerChaveDaCriacao,
+  lerConsultaDaSaida,
+  lerConsultaDoHistorico,
+  lerCupomDaCampanha,
   lerDiasDeRecuperacao,
   lerDuracaoDoCupom,
   lerHorarioDaCampanha,
@@ -115,5 +121,86 @@ describe('PROMO-R1-16: a validade do cupom de N dias parte do dia da operação'
     expect(lerDuracaoDoCupom(null)).toBeNull();
     expect(lerDuracaoDoCupom('')).toBeNull();
     for (const torto of [0, -1, 1.5, 'x', CUPOM_MAX_DIAS + 1]) expect(() => lerDuracaoDoCupom(torto)).toThrow('A validade do cupom precisa ser');
+  });
+});
+
+// Auditoria de Promoções R1b (06/12/2026, frente E).
+describe('PROMO-R1-32/54: a decisão do cupom da campanha (a mesma na tela e no criar)', () => {
+  const HOJE = '2026-12-06';
+  const agora = SP('2026-12-06T10:00:00');
+  const gravado = (o: Record<string, unknown> = {}) => ({ codigo: 'BEMVINDO', tipo: 'percentual', valor: '10', validade: '2026-12-09', maxUsos: null, ativo: true, usos: 0, ...o });
+  const pede = (o: Record<string, unknown> = {}, tipoCampanha = 'cupom') =>
+    lerCupomDaCampanha(tipoCampanha, { cupomCodigo: 'bemvindo', criarCupom: true, cupomValor: 10, cupomDuracaoDias: 3, ...o }, agora);
+
+  it('sem código não há cupom; o código vai em maiúsculas', () => {
+    expect(lerCupomDaCampanha('cupom', { cupomCodigo: '  ' }, agora)).toBeNull();
+    expect(decidirCupomDaCampanha(null, null, HOJE)).toEqual({ acao: 'nenhum' });
+    expect(pede()).toMatchObject({ codigo: 'BEMVINDO', criar: true, tipo: 'percentual', valor: '10', validade: '2026-12-09' });
+  });
+
+  it('não existe: cria com "criar"; sem "criar", 400 CUPOM_NAO_EXISTE', () => {
+    expect(decidirCupomDaCampanha(pede(), null, HOJE)).toMatchObject({ acao: 'criar' });
+    expect(decidirCupomDaCampanha(pede({ criarCupom: false }), null, HOJE)).toMatchObject({ acao: 'recusar', status: 400, code: 'CUPOM_NAO_EXISTE' });
+  });
+
+  it('existe com os mesmos dados: usa; com outro tipo, valor ou validade: 409 com cada diferença', () => {
+    expect(decidirCupomDaCampanha(pede(), gravado(), HOJE)).toMatchObject({ acao: 'usar', cupom: { codigo: 'BEMVINDO' } });
+    const frete = decidirCupomDaCampanha(pede(), gravado({ tipo: 'fretegratis', valor: '0' }), HOJE);
+    expect(frete).toMatchObject({ acao: 'recusar', status: 409, code: 'CUPOM_DIFERENTE' });
+    expect((frete as any).divergencias).toEqual([{ campo: 'tipo', gravado: 'frete grátis', pedido: '10% de desconto' }]);
+    expect((decidirCupomDaCampanha(pede(), gravado({ valor: '15' }), HOJE) as any).divergencias.map((d: any) => d.campo)).toEqual(['valor']);
+    expect((decidirCupomDaCampanha(pede(), gravado({ validade: '2026-12-31' }), HOJE) as any).divergencias.map((d: any) => d.campo)).toEqual(['validade']);
+  });
+
+  it('sem "criar": só a família confere (desconto × frete grátis), não o valor nem a validade', () => {
+    expect(decidirCupomDaCampanha(pede({ criarCupom: false }), gravado({ valor: '50', validade: null }), HOJE)).toMatchObject({ acao: 'usar' });
+    expect(decidirCupomDaCampanha(pede({ criarCupom: false }, 'frete_gratis'), gravado(), HOJE)).toMatchObject({ status: 409, code: 'CUPOM_DIFERENTE' });
+  });
+
+  it('desativado, vencido ou esgotado: 400 com o motivo; "Válido de" no futuro não recusa (a campanha pode ser agendada)', () => {
+    const sem = pede({ criarCupom: false });
+    expect(decidirCupomDaCampanha(sem, gravado({ ativo: false }), HOJE)).toMatchObject({ status: 400, code: 'CUPOM_INATIVO' });
+    expect(decidirCupomDaCampanha(sem, gravado({ validade: '2026-12-05' }), HOJE)).toMatchObject({ status: 400, code: 'CUPOM_VENCIDO' });
+    expect(decidirCupomDaCampanha(sem, gravado({ validade: HOJE }), HOJE)).toMatchObject({ acao: 'usar' }); // vale até o fim de hoje
+    expect(decidirCupomDaCampanha(sem, gravado({ maxUsos: 2, usos: 2 }), HOJE)).toMatchObject({ status: 400, code: 'CUPOM_ESGOTADO' });
+    expect(decidirCupomDaCampanha(sem, gravado({ maxUsos: 2, usos: 1, validoDe: '2026-12-20' }), HOJE)).toMatchObject({ acao: 'usar' });
+  });
+});
+
+describe('PROMO-R1-36: a chave e a assinatura da criação', () => {
+  it('a chave: vazia = sem chave; fora do formato = 400', () => {
+    expect(lerChaveDaCriacao(undefined)).toBeNull();
+    expect(lerChaveDaCriacao('')).toBeNull();
+    expect(lerChaveDaCriacao(' abcdefgh-1234_XY ')).toBe('abcdefgh-1234_XY');
+    for (const torta of ['curta', 'com espaço no meio', 'a'.repeat(101), 123, {}]) expect(() => lerChaveDaCriacao(torta)).toThrow(BadRequestException);
+  });
+
+  it('a assinatura não depende da ordem das chaves nem dos campos ausentes; muda com qualquer valor', () => {
+    const a = assinaturaDaCriacao({ mensagem: 'Oi', segmento: 'todos', cupom: { codigo: 'X', valor: '10' }, link: undefined });
+    expect(assinaturaDaCriacao({ cupom: { valor: '10', codigo: 'X' }, segmento: 'todos', mensagem: 'Oi' })).toBe(a);
+    expect(assinaturaDaCriacao({ mensagem: 'Oi!', segmento: 'todos', cupom: { codigo: 'X', valor: '10' } })).not.toBe(a);
+    expect(assinaturaDaCriacao({ mensagem: 'Oi', segmento: 'todos', cupom: { codigo: 'X', valor: '10' }, link: null })).not.toBe(a);
+  });
+});
+
+describe('PROMO-R1-55/56: a consulta das listas em páginas (o resto é 400)', () => {
+  const POS = '2026-12-06T13:00:00.123456Z|0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  it('o histórico: situação da lista fechada, posição e tamanho', () => {
+    expect(lerConsultaDoHistorico({})).toEqual({ situacao: null, apos: null, limite: 20 });
+    expect(lerConsultaDoHistorico({ situacao: 'enviando', apos: POS, limite: '50' })).toEqual({
+      situacao: 'enviando',
+      apos: { criado: '2026-12-06T13:00:00.123456Z', id: '0f8fad5b-d9cb-469f-a165-70867728950e' },
+      limite: 50,
+    });
+    for (const q of [{ situacao: 'ativa' }, { apos: 'ontem' }, { apos: '2026-12-06T13:00:00Z|x' }, { limite: '0' }, { limite: '101' }, { limite: '2.5' }])
+      expect(() => lerConsultaDoHistorico(q)).toThrow(BadRequestException);
+  });
+
+  it('a lista de SAIR: a busca aparada, com teto', () => {
+    expect(lerConsultaDaSaida({ busca: '  Ana ' })).toEqual({ busca: 'Ana', apos: null, limite: 20 });
+    expect(lerConsultaDaSaida({ busca: '   ' }).busca).toBeNull();
+    expect(() => lerConsultaDaSaida({ busca: 'x'.repeat(61) })).toThrow(BadRequestException);
+    expect(() => lerConsultaDaSaida({ busca: ['a'] as any })).toThrow(BadRequestException);
   });
 });
