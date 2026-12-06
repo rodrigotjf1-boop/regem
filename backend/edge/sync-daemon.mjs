@@ -3737,6 +3737,14 @@ const SO_NUVEM = new Set([
   // da nuvem). A alteração aplicada na loja sobe pelo `pedido_alteracao` e a rotina da nuvem enfileira lá; a loja não tem
   // esta tabela.
   'pedido_devolucao_pix',
+  // O tempo estimado automático (mig 560, @cloud-only — F1, modo sombra): a rotina da nuvem mede cada loja de 5 em 5 min pelos
+  // pedidos que já sobem pelo envio; a foto, o resumo por hora, os níveis, os episódios e a promessa de cada pedido moram lá.
+  // A loja não tem estas tabelas.
+  'tempo_loja_foto',
+  'tempo_loja_hora',
+  'tempo_loja_aprendizado',
+  'tempo_episodio',
+  'pedido_prazo',
   // Vagas e candidatos (mig 389, @cloud-only): a página pública de vagas e as fichas que chegam por ela moram na nuvem;
   // a loja não tem estas tabelas (Pessoas › Candidatos é tela da nuvem).
   'vaga_pagina',

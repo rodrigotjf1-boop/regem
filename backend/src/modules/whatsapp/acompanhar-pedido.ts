@@ -56,13 +56,21 @@ export type Acompanhar = {
    */
   entregadorAvisado: boolean;
   /**
-   * Até quando a loja prometeu ("20h10"): a entrada do pedido + o tempo de entrega ou de retirada da loja (a mesma conta do
-   * aviso automático de atraso, `common/prazo-do-pedido.ts`). Só o pedido do cardápio próprio, sem agendamento, que ainda
-   * não está pronto para retirar; sem o tempo da loja, null (não inventar).
+   * Até quando o pedido foi prometido ("20h10" — `common/prazo-do-pedido.ts`): no cardápio próprio, a entrada + o tempo de
+   * entrega ou de retirada da loja (a mesma conta do aviso automático de atraso); no iFood, na 99 e no Anota Aí, a hora que o
+   * app prometeu ao cliente (F2 do tempo estimado, 06/12/2026). Sem agendamento, não pronto para retirar e não na entrega
+   * pelo entregador da plataforma (o app dela mostra a previsão ao vivo); sem a promessa, null (não inventar).
    */
   previstoAte: string | null;
   /** Quantos minutos já passou do `previstoAte` (null = não passou, ou não há prazo). */
   atrasadoMin: number | null;
+  /**
+   * O motivo provável do atraso, decidido pelo SERVIDOR (nunca pela IA) e só no pedido atrasado (`atrasadoMin`):
+   * `cozinhaCheia` = a cozinha está com muitos pedidos agora ou estava quando o pedido entrou (a rotina do tempo estimado,
+   * mig 560, contra o ponto de virada aprendido da loja). null = sem motivo conhecido — o atendente só pede desculpas. Uma
+   * palavra só, sem sublinhado, como os outros valores (`quemEntrega`): nas instruções, palavra com sublinhado é nome de ferramenta.
+   */
+  motivoDoAtraso: 'cozinhaCheia' | null;
   /**
    * Passou do prometido MAIS a tolerância da loja e o entregador não está com a previsão ao vivo (`chegaPorVoltaDe`): o
    * atendente chama a equipe direto, urgente, sem perguntar (C3 do catálogo).
@@ -157,6 +165,7 @@ export function acompanharPedido(
     entregadorAvisado: saiu && quemEntrega === 'loja' && extra.entregadorAvisado === true,
     previstoAte: prazo.previstoAte,
     atrasadoMin: prazo.atrasadoMin,
+    motivoDoAtraso: prazo.motivoDoAtraso,
     // Com a previsão ao vivo do entregador, a notícia é a chegada — a equipe não tem o que fazer além dele (o cliente que
     // pedir uma pessoa ou estiver chateado segue as regras de sempre).
     chamarAEquipe: prazo.passouDaTolerancia && !chegaPorVoltaDe,
@@ -175,9 +184,15 @@ function avisoDoAcompanhar(a: AvisoDeChegada | null, quemEntrega: Acompanhar['qu
   return deQuemSaiu === saiu ? a : null;
 }
 
+type PrazoNoAcompanhar = Pick<
+  Acompanhar,
+  'previstoAte' | 'atrasadoMin' | 'motivoDoAtraso' | 'lojaAvisouOAtraso' | 'avisaSozinhoSeAtrasar'
+> & { passouDaTolerancia: boolean };
+
 /**
  * O prazo e o atraso de um pedido em andamento (C3). Pronto para retirar não está atrasado (falta o cliente buscar — como o
- * aviso automático, que só conta a retirada `confirmado`); a entrega da plataforma tem o prazo do app dela.
+ * aviso automático, que só conta a retirada `confirmado`); a entrega pelo entregador da plataforma tem a previsão ao vivo
+ * no app dela (a promessa da entrada, ali, só confundiria).
  */
 function prazoDoAcompanhar(
   p: LinhaParaAcompanhar,
@@ -185,18 +200,28 @@ function prazoDoAcompanhar(
   quemEntrega: Acompanhar['quemEntrega'],
   prazo: PrazoDoPedido | null,
   agora: Date,
-): { previstoAte: string | null; atrasadoMin: number | null; passouDaTolerancia: boolean; lojaAvisouOAtraso: boolean; avisaSozinhoSeAtrasar: boolean } {
-  const nada = { previstoAte: null, atrasadoMin: null, passouDaTolerancia: false, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
+): PrazoNoAcompanhar {
+  const nada: PrazoNoAcompanhar = {
+    previstoAte: null,
+    atrasadoMin: null,
+    motivoDoAtraso: null,
+    passouDaTolerancia: false,
+    lojaAvisouOAtraso: false,
+    avisaSozinhoSeAtrasar: false,
+  };
   const entrou = data(p.criadoEm);
   if (!prazo || !entrou || !(prazo.prometidoMin > 0) || quemEntrega === 'plataforma') return nada;
   if (String(p.retiradaTipo ?? '') === 'agendado' || data(p.agendamento)) return nada;
   if (quemEntrega === 'retirada' && status === 'pronto') return nada;
-  const previsto = new Date(entrou.getTime() + prazo.prometidoMin * 60_000);
+  // A hora prometida (a do app, no iFood, na 99 e no Anota Aí); sem ela, a entrada + o tempo da loja.
+  const previsto = data(prazo.prometidoAte) ?? new Date(entrou.getTime() + prazo.prometidoMin * 60_000);
   const passouMs = agora.getTime() - previsto.getTime();
   const atrasadoMin = passouMs >= 60_000 ? Math.floor(passouMs / 60_000) : null;
   return {
     previstoAte: horaDoPedido(previsto),
     atrasadoMin,
+    // Só no pedido atrasado: no prazo, não há o que explicar (e "a cozinha está cheia" viraria desculpa antes da hora).
+    motivoDoAtraso: atrasadoMin != null && prazo.cozinhaCheia === true ? 'cozinhaCheia' : null,
     // A mesma régua do aviso automático: entrada + prometido + tolerância < agora.
     passouDaTolerancia: passouMs > Math.max(0, prazo.toleranciaMin) * 60_000,
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,

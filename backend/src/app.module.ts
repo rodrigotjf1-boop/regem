@@ -107,6 +107,7 @@ import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
+import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
 import { AuthModule } from './auth/auth.module';
 
 // Split de build (Fase 1.4): no EDGE_MODE, os módulos CLOUD_ONLY não são
@@ -154,6 +155,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // O atendente virtual dentro do Regem (mig 519, `docs/plano-atendente-no-regem.md`): sai do n8n, liga por empresa em
       // `ATENDENTE_NO_REGEM` (vazia = tudo no n8n, como antes). Só na nuvem.
       AtendenteModule,
+      // O tempo estimado automático (mig 560, `docs/plano-tempo-estimado.md`): a rotina mede cada loja de 5 em 5 min, em modo
+      // sombra (não publica nada). Tabelas só da nuvem.
+      TempoEstimadoModule,
     ];
 
 @Module({

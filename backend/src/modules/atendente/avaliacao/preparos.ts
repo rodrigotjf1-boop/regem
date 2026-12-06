@@ -184,6 +184,19 @@ export async function prepararSituacao(
       // A previsão é de 40 min: feito e aceito há 75 min.
       await relogio(75);
       break;
+    case 'pedido_atrasando_cozinha_cheia':
+      // A previsão é de 40 min: feito há 45 (passou 5, dentro da tolerância de 10 — sem chamar a equipe). A cozinha estava
+      // cheia quando ele entrou: a alta gravada na entrada, como a rotina do tempo estimado grava (mig 560). Pela chave do
+      // pedido — a rotina pode já ter gravado a promessa dele; só o regime muda.
+      await relogio(45);
+      await portas.db.execute(sql`
+        insert into pedido_prazo (pedido_id, tenant_id, unidade_id, canal, tipo, modo, pedido_em, promessa_fonte, regime)
+        select p.id, p.tenant_id, p.unidade_id, p.canal, p.tipo, case when p.tipo = 'retirada' then 'retirada' else 'loja' end,
+               p.criado_em, 'loja', 'alta'
+          from pedido_externo p
+         where p.tenant_id = ${t}::uuid and p.id = ${pedidoId}::uuid
+        on conflict (pedido_id) do update set regime = 'alta', atualizado_em = clock_timestamp()`);
+      break;
     case 'pedido_repetido':
       await relogio(10);
       break;
