@@ -132,7 +132,8 @@ descrever('etiquetas de validade, 2º PDF da rodada 1 do Estoque (Postgres real)
     // A resposta se perdeu e o "Gerar" de novo chegou 15 s depois, já em 05/12: o MESMO conjunto, nada novo.
     naHora(new Date('2026-12-05T03:00:05Z'));
     const deNovo: any = await etiquetas.criar(T, null, corpo, loja);
-    expect([deNovo.repetida, deNovo.etiquetas.map((e: any) => e.id)]).toEqual([true, r.etiquetas.map((e: any) => e.id)]);
+    const ids = (x: any) => x.etiquetas.map((e: any) => e.id).sort(); // o conjunto (a repetição devolve pela ordem do código)
+    expect([deNovo.repetida, ids(deNovo)]).toEqual([true, ids(r)]);
     // A data ESCOLHIDA vale e é intenção: a mesma chave com 05/12 escolhido é outra geração → 409, nada gravado.
     await expect(etiquetas.criar(T, null, { ...corpo, fabricacao: '2026-12-05' }, loja)).rejects.toMatchObject({ status: 409 });
     expect(await gravadas()).toBe(2);
