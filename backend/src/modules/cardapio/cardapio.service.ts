@@ -1547,7 +1547,8 @@ export class CardapioService {
 
   /**
    * Os banners que o cardápio público mostra: ativos, com imagem e dentro do período (dia da operação). O destino "vagas"
-   * vira o endereço da página de vagas da loja (`vagas:<código>`) — sem a página ligada, o banner fica sem ação.
+   * vira o endereço da página de vagas da loja do cardápio (`vagas:<código>`); sem a dela, a única ligada da empresa; sem
+   * nenhuma, ou com duas ou mais de outras lojas, o banner fica sem ação.
    */
   private async bannersDoPublico(tenantId: string, unidadeId: string | null) {
     const hoje = hojeISO();
@@ -1555,12 +1556,18 @@ export class CardapioService {
     let vagas: string | null = null;
     if (lista.some((b: any) => b.link === 'vagas')) {
       try {
-        // `vaga_pagina` é só da nuvem (mig 389): a da loja do cardápio, senão a única ligada da empresa.
+        // `vaga_pagina` é só da nuvem (mig 389): a da loja do cardápio; sem ela, a de outra loja SÓ se for a única página
+        // ligada da empresa — com duas ou mais, nenhuma (PROMO-R1-49: o banner da loja A, sem página, abria a da B, a
+        // primeira pelo código, com a C também ligada). Duas linhas bastam: a da loja vem primeiro (uma por loja, índice
+        // único) e a 2ª só diz que há alternativa. Ordem total (V168): o código é único.
         const r: any = await this.db.execute(sql`
-          select codigo from vaga_pagina
+          select codigo, coalesce(unidade_id = ${unidadeId}::uuid, false) as da_loja
+            from vaga_pagina
            where tenant_id = ${tenantId}::uuid and ligada
-           order by (unidade_id = ${unidadeId}::uuid) desc nulls last, codigo limit 1`);
-        vagas = ((r?.rows ?? r) as any[])[0]?.codigo ?? null;
+           order by coalesce(unidade_id = ${unidadeId}::uuid, false) desc, codigo collate "C"
+           limit 2`);
+        const ls = (r?.rows ?? r) as any[];
+        vagas = ls[0]?.da_loja === true || ls.length === 1 ? (ls[0]?.codigo ?? null) : null;
       } catch (e) {
         this.logger.warn(`banner de vagas sem a página de vagas (${e instanceof Error ? e.name : 'erro'})`);
       }
@@ -1724,8 +1731,10 @@ export class CardapioService {
     }
     const fora = cupomForaDeVigor(c, usos, hojeISO());
     if (fora) return { valido: false, desconto: 0, freteGratis: false, motivo: fora };
+    // O `minimo` vai junto (PROMO-R1-41): o cardápio guarda o cupom pedido abaixo do mínimo (o do banner com a sacola vazia) e
+    // diz quanto falta — sem ele, a tela só tinha a frase.
     if (c.minimo && subtotal < Number(c.minimo))
-      return { valido: false, desconto: 0, freteGratis: false, motivo: `Mínimo de R$ ${Number(c.minimo).toFixed(2)}.` };
+      return { valido: false, desconto: 0, freteGratis: false, motivo: `Mínimo de R$ ${Number(c.minimo).toFixed(2)}.`, minimo: Number(c.minimo) };
     const tel = (ctx.telefone ?? '').replace(/\D/g, '');
     const cond = await this.checarCondicoesCupom(tenantId, c, tel);
     if (!cond.ok) return { valido: false, desconto: 0, freteGratis: false, motivo: cond.motivo };
@@ -6525,6 +6534,8 @@ export class CardapioService {
         codigo: cupom.codigo,
         tipo: cupom.tipo,
         valor: cupom.valor,
+        // O teto do percentual (PROMO-R1-50): a vitrine dizia "50% off" e o fechamento abatia só R$ 5,00.
+        tetoDesconto: cupom.tetoDesconto,
         minimo: cupom.minimo,
         validade: cupom.validade,
         validoDe: cupom.validoDe,
@@ -6552,7 +6563,10 @@ export class CardapioService {
         codigo: c.codigo,
         tipo: c.tipo,
         valor: Number(c.valor),
+        // Como na sugestão do fechamento (`cuponsDisponiveis`): o mesmo rótulo nas duas telas ("50% off (até R$ 5,00)").
+        tetoDesconto: c.tetoDesconto != null ? Number(c.tetoDesconto) : null,
         minimo: c.minimo != null ? Number(c.minimo) : null,
+        // Data CIVIL "AAAA-MM-DD" (o último dia de uso, inteiro — PROMO-R1-42): a tela formata sem passar por `Date`.
         validade: c.validade,
       })),
     };

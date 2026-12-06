@@ -23,14 +23,16 @@ const caso = (nome, fn) => {
   console.log('  ✓', nome);
 };
 
-caso('a API manda o tipo no "Aplicar" e o tipo/taxa na sugestão', () => {
-  assert.match(api, /JSON\.stringify\(\{ codigo, subtotal, telefone, clienteToken, tipo \}\)/);
+caso('a API manda o tipo (e a taxa conhecida) no "Aplicar" e o tipo/taxa na sugestão', () => {
+  // Desde a PROMO-R1-41 (frente C) o "Aplicar" leva também a taxa SEM o cupom, como a sugestão.
+  assert.match(api, /JSON\.stringify\(\{ codigo, subtotal, telefone, clienteToken, tipo: frete\?\.tipo, \.\.\.\(frete\?\.taxa != null \? \{ taxa: frete\.taxa \} : \{\}\) \}\)/);
   assert.match(api, /&tipo=\$\{frete\.tipo\}\$\{frete\.taxa != null \? `&taxa=\$\{frete\.taxa\}` : ''\}/);
 });
 
-caso('o "Aplicar" leva o tipo escolhido (retirada = sem efeito para o cupom de frete)', () => {
-  assert.match(tela, /const tipo = entregaSel \? 'entrega' : 'retirada';/);
-  assert.match(tela, /cardapioCupomValidar\(token, cod, total, chk\.telefone, getClienteToken\(token\) \|\| undefined, tipo\)/);
+caso('o "Aplicar" leva o tipo escolhido (retirada = sem efeito para o cupom de frete) e a taxa sem o cupom', () => {
+  assert.match(tela, /const tipoDoCupom: 'entrega' \| 'retirada' = entregaSel \? 'entrega' : 'retirada';/);
+  assert.match(tela, /const taxaDoCupom = !entregaSel \|\| freteSemCupom\.pendente \? null : freteSemCupom\.taxa;/);
+  assert.match(tela, /cardapioCupomValidar\(token, cod, total, chk\.telefone, getClienteToken\(token\) \|\| undefined, \{\s*tipo: tipoDoCupom,\s*taxa: taxaDoCupom,\s*\}\)/);
 });
 
 caso('a sugestão leva a taxa SEM o cupom, e nenhuma enquanto não se conhece', () => {
