@@ -10,6 +10,7 @@ import { ContagemService } from './contagem.service';
 //  · EST-R1-65: em duas filiais, o insumo compartilhado com 10 kg na A e 20 kg na B; a lista aberta em "Todas as lojas" usava 30 kg
 //    como saldo da abertura e a contagem de 10 kg gravava −20 kg SEM filial — a A seguia com 10, a B com 20 e a rede caía para 10.
 //  · EST-R1-59: a lista com o único produto excluído no meio da criação nascia VAZIA (os produtos eram lidos fora da transação).
+//  · EST-R1-58: a chave da intenção da lista não levava a loja — reenviada com a loja B no topo, devolvia a lista da loja A.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('contagem-r1b-pg.spec: sem TEST_PG_URL — PULADA');
@@ -225,5 +226,49 @@ descrever('contagem, Estoque R1b: a contagem é de UMA loja (Postgres real)', ()
     expect(esperou).toBe(true);
     await expect(editar).rejects.toMatchObject({ response: { statusCode: 400, message: 'Escolha ao menos um produto desta loja.' } });
     expect(await q(`select item_id::text as i from contagem_lista_item where lista_id = $1`, [lista.id])).toEqual([{ i: feijao }]);
+  });
+
+  // ── EST-R1-58: a chave da intenção reenviada com OUTRA loja no topo ─────────────────────────────────────────────────────────────
+  const listaDoArroz = (c: { arroz: string }, chave: string, extra: Record<string, unknown> = {}) =>
+    ({ nome: 'Arroz semanal', recorrencia: 'semanal', diaSemana: 1, hora: '08:00', itemIds: [c.arroz], chave, ...extra }) as any;
+
+  it('EST-R1-58 (o cenário do PDF): a mesma chave reenviada na loja B não devolve a lista da A — 409 próprio, sem os dados dela', async () => {
+    const c = await empresa('chave em outra loja');
+    const chave = `r1b58-${c.t.slice(0, 8)}`;
+    const daA: any = await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.a);
+    expect(daA.unidadeId).toBe(c.a);
+    let recusa: any = null;
+    await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.b).then(
+      (r: any) => (recusa = { devolveu: r }),
+      (e: any) => (recusa = e.response),
+    );
+    // antes: devolvia { ...lista da A, repetida: true } — a sessão da B recebia a lista (id, nome, agenda) da loja A como "criada"
+    expect(recusa).toEqual({
+      statusCode: 409,
+      code: 'LISTA_DE_OUTRA_LOJA',
+      message: 'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.',
+    });
+    expect(await q(`select unidade_id::text as u from contagem_lista where tenant_id = $1`, [c.t])).toEqual([{ u: c.a }]);
+  });
+
+  it('EST-R1-58: com outro conteúdo, o 409 da loja B também não leva os dados da lista da A (antes: `LISTA_JA_CRIADA` com a lista)', async () => {
+    const c = await empresa('chave outro conteudo');
+    const chave = `r1b58b-${c.t.slice(0, 8)}`;
+    await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.a);
+    let recusa: any = null;
+    await c.contagem.createLista(c.t, listaDoArroz(c, chave, { nome: 'Arroz da B' }), c.b).catch((e: any) => (recusa = e.response));
+    expect(recusa).toMatchObject({ statusCode: 409, code: 'LISTA_DE_OUTRA_LOJA' });
+    expect(recusa).not.toHaveProperty('details');
+  });
+
+  it('EST-R1-58 (controle): na MESMA loja a repetição segue devolvendo a lista gravada; depois da recusa, a chave nova cria na B', async () => {
+    const c = await empresa('chave mesma loja');
+    const chave = `r1b58c-${c.t.slice(0, 8)}`;
+    const primeira: any = await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.a);
+    const repetida: any = await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.a);
+    expect(repetida).toMatchObject({ id: primeira.id, repetida: true, itens: 1 });
+    const naB: any = await c.contagem.createLista(c.t, listaDoArroz(c, `${chave}-nova`), c.b);
+    expect(naB.unidadeId).toBe(c.b);
+    expect(await q(`select unidade_id::text as u from contagem_lista where tenant_id = $1 order by unidade_id = $2 desc`, [c.t, c.a])).toEqual([{ u: c.a }, { u: c.b }]);
   });
 });

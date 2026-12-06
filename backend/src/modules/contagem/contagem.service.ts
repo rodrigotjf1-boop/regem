@@ -102,6 +102,9 @@ export const MSG_CONTAGEM_LISTA_SEM_LOJA =
   'Esta lista é de todas as lojas e cada loja tem o próprio estoque: escolha a loja no topo da tela e crie a lista de contagem nela.';
 /** Criar ou editar a lista sem nenhum produto que ainda vale (excluído, de outra loja): a lista nunca fica vazia (EST-R1-59). */
 export const MSG_CONTAGEM_SEM_PRODUTO = 'Escolha ao menos um produto desta loja.';
+/** A mesma chave de intenção reenviada com OUTRA loja no topo (EST-R1-58): a lista daquela loja não volta para esta. */
+export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
+  'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
 
 @Injectable()
 export class ContagemService {
@@ -230,6 +233,12 @@ export class ContagemService {
       if (!lista) {
         // A mesma intenção de novo (a resposta se perdeu): devolve a lista já criada, se é a mesma.
         const [ja] = await tx.select().from(contagemLista).where(and(eq(contagemLista.id, id!), eq(contagemLista.tenantId, tenantId)));
+        // A LOJA também é a intenção (EST-R1-58 da auditoria do Estoque, rodada 1 — V149): a chave não leva a loja, e a gaveta que
+        // ficou aberta enquanto a loja do topo mudou mandava a chave pendente da loja A com a sessão na B — a repetição devolvia a
+        // lista da A (e o 409 do conteúdo diferente, os dados dela) como se fosse desta loja. Agora a lista gravada em OUTRA loja
+        // recusa com 409 próprio, sem os dados dela; a tela libera a chave (4xx) e o próximo "Criar lista" nasce nesta loja.
+        if (ja && (ja.unidadeId ?? null) !== (loja ?? null))
+          throw new ConflictException({ statusCode: 409, code: 'LISTA_DE_OUTRA_LOJA', message: MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA });
         const itensJa = ja
           ? (await tx.select({ itemId: contagemListaItem.itemId }).from(contagemListaItem).where(eq(contagemListaItem.listaId, ja.id))).map((x) => x.itemId)
           : [];
