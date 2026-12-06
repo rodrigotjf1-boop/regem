@@ -79,8 +79,21 @@ export function minimoQueVale(aj: AjustesDoTempo, configuradoMin: number | null)
 const paraCima5 = (n: number) => Math.ceil(n / 5) * 5;
 
 /**
- * A conta do prazo (D1): preparo + trajeto + [o extra da chuva, só com a chuva confirmada] + a margem, arredondada para cima de
- * 5 em 5, nunca abaixo do mínimo nem acima do máximo (o máximo vence: acima dele vai a sugestão de pausar ao gerente — D8).
+ * O extra da chuva que entra na conta: só com a chuva confirmada, e só a parte que o trajeto ainda não mostra. Com o trajeto
+ * MEDIDO agora (as entregas recentes), a lentidão da chuva já está nele — `lentidaoNoTrajetoMin` (recente − o normal da hora)
+ * desconta do extra, para a chuva não contar duas vezes (dúvida do dono, 06/12). No começo da chuva as entregas recentes ainda
+ * são as do seco: o extra entra inteiro. Trajeto estimado ou do histórico: lentidão 0, o extra inteiro.
+ */
+export function extraDaChuvaQueEntra(chovendo: boolean, extraChuvaMin: number, lentidaoNoTrajetoMin = 0): number {
+  if (!chovendo) return 0;
+  const jaNoTrajeto = Number.isFinite(lentidaoNoTrajetoMin) ? Math.max(0, lentidaoNoTrajetoMin) : 0;
+  return Math.max(0, extraChuvaMin - jaNoTrajeto);
+}
+
+/**
+ * A conta do prazo (D1): preparo + trajeto + [o extra da chuva que entra — `extraDaChuvaQueEntra`] + a margem, arredondada para
+ * cima de 5 em 5, nunca abaixo do mínimo nem acima do máximo (o máximo vence: acima dele vai a sugestão de pausar ao gerente — D8).
+ * A demanda entra pelo preparo (com a cozinha cheia, o maior entre o medido e a curva) e SOMA com a chuva, até o máximo.
  */
 export function prazoDaConta(e: {
   preparoMin: number;
@@ -88,8 +101,11 @@ export function prazoDaConta(e: {
   chovendo: boolean;
   ajustes: AjustesDoTempo;
   configuradoMin: number | null;
+  /** Quanto o trajeto medido agora está acima do normal da hora (só com o trajeto recente; senão 0). */
+  lentidaoNoTrajetoMin?: number;
 }): number {
-  const bruto = paraCima5(e.preparoMin + e.trajetoMin + (e.chovendo ? e.ajustes.extraChuvaMin : 0) + e.ajustes.margemMin);
+  const chuva = extraDaChuvaQueEntra(e.chovendo, e.ajustes.extraChuvaMin, e.lentidaoNoTrajetoMin);
+  const bruto = paraCima5(e.preparoMin + e.trajetoMin + chuva + e.ajustes.margemMin);
   return Math.min(e.ajustes.maximoMin, Math.max(minimoQueVale(e.ajustes, e.configuradoMin), bruto));
 }
 

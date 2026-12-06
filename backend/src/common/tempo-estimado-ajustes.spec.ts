@@ -63,6 +63,13 @@ describe('os ajustes do tempo estimado (F2b)', () => {
     expect(conta(5, 5, false, { ...padrao(), minimoMin: 40 })).toBe(40);
     expect(conta(80, 30, true)).toBe(90); // 135 → o máximo vence
     expect(conta(80, 30, true, { ...padrao(), minimoMin: 100, maximoMin: 120 })).toBe(120);
+    // A lentidão que o trajeto medido já mostra desconta do extra da chuva (não conta duas vezes); nunca vira desconto no prazo.
+    const comLentidao = (lentidaoNoTrajetoMin: number) =>
+      prazoDaConta({ preparoMin: 18, trajetoMin: 13, chovendo: true, ajustes: padrao(), configuradoMin: 45, lentidaoNoTrajetoMin });
+    expect(comLentidao(0)).toBe(60); // 18 + 13 + 10 + 15 = 56 → 60
+    expect(comLentidao(6)).toBe(50); // + 4 = 50
+    expect(comLentidao(15)).toBe(50); // + 0 = 46 → 50 (o mesmo que sem chuva)
+    expect(comLentidao(-5)).toBe(60); // trajeto mais rápido que o normal: o extra inteiro, nunca mais que ele
     // O máximo vence o mínimo quando os dois se cruzam por um configurado alto (nunca acima do máximo).
     expect(conta(5, 5, false, { ...padrao(), maximoMin: 30 }, 60)).toBe(30);
   });

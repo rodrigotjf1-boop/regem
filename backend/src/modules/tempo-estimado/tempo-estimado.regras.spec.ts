@@ -349,6 +349,28 @@ describe('calcularFoto — o prazo de agora em modo sombra (4.3) e as regras (4.
     expect(lento.prazoCalculadoMin).toBe(90);
   });
 
+  it('chuva + trajeto medido: o extra da chuva só cobre o que as entregas recentes ainda não mostram (não conta duas vezes)', () => {
+    // 21h na loja: o normal da hora é 13 min de trajeto (trajetoPorHora). Preparo 12, margem 15, extra da chuva 10.
+    const foto = (trajeto: number[], chuva: 'sim' | 'nao') =>
+      calcularFoto({ medidas: medidas({ trajeto }), aprendizado: aprendizadoPronto(), configuradoMin: 40, anterior: null, agora: AGORA, fuso: FUSO, chuva });
+    // Começo da chuva: as entregas recentes ainda são as do seco (12 ≤ 13) — o extra entra inteiro: 12 + 12 + 10 + 15 = 49 → 50.
+    expect(foto([10, 12, 14], 'sim').prazoCalculadoMin).toBe(50);
+    expect(foto([10, 12, 14], 'nao').prazoCalculadoMin).toBe(40);
+    // As entregas já 7 min mais lentas (20 × 13): entram só 3 da chuva — 12 + 20 + 3 + 15 = 50 → 50 (antes: 57 → 60).
+    expect(foto([19, 20, 21], 'sim').prazoCalculadoMin).toBe(50);
+    // 12 min mais lentas (25 × 13): a medida já tem a chuva inteira — o mesmo prazo que sem a marca (52 → 55; antes: 62 → 65).
+    expect(foto([23, 25, 27], 'sim').prazoCalculadoMin).toBe(55);
+    expect(foto([23, 25, 27], 'sim').prazoCalculadoMin).toBe(foto([23, 25, 27], 'nao').prazoCalculadoMin);
+  });
+
+  it('chuva + cozinha cheia: a demanda e a chuva SOMAM, até o máximo', () => {
+    const foto = (carga: number, chuva: 'sim' | 'nao', preparo = [14, 15, 15, 16]) =>
+      calcularFoto({ medidas: medidas({ carga, preparoPorCanal: { cardapio: preparo } }), aprendizado: aprendizadoPronto(), configuradoMin: 40, anterior: null, agora: AGORA, fuso: FUSO, chuva });
+    expect(foto(22, 'nao').prazoCalculadoMin).toBe(60); // 32 (curva) + 12 + 15 = 59 → 60
+    expect(foto(22, 'sim').prazoCalculadoMin).toBe(70); // + 10 da chuva = 69 → 70
+    expect(foto(35, 'sim', [60, 62, 64, 66]).prazoCalculadoMin).toBe(90); // 63 + 12 + 10 + 15 = 100 → o máximo
+  });
+
   it('sem o trajeto medido: o estimado (configurado − preparo normal, no mínimo 10)', () => {
     const { medidas: semTrajeto } = medidasDaLoja({ semanas: 8, preparoN: 500, trajetoN: 3, curvaMenorFaixa: { n: 100, rotulo: '0 a 4' }, horariosComPadrao: 10, horasChuva: 0 });
     const f = calcularFoto({

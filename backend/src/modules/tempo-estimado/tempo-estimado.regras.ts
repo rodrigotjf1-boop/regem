@@ -501,14 +501,19 @@ export function calcularFoto(e: {
   // O trajeto: o recente e o histórico só com o trajeto medido (nível 2); antes, o estimado (configurado − preparo normal).
   let trajeto: number | null = null;
   let trajetoFonte: FotoDaLoja['trajetoFonte'] = null;
+  // Quanto o trajeto medido agora passa do normal da hora: a lentidão que a chuva já pôs nas entregas recentes (desconta do
+  // extra da chuva — `extraDaChuvaQueEntra`). Só existe com o trajeto recente.
+  let lentidaoNoTrajeto = 0;
   if (pronta('trajeto')) {
     const recenteT = m.trajeto.length >= REGUAS.trajetoRecente ? mediana(m.trajeto) : null;
+    const h = String(noRelogioDaLoja(e.agora, e.fuso).hora);
+    const doHistorico = a!.trajetoPorHora?.[h] ?? a!.trajetoNormalMin ?? null;
     if (recenteT != null) {
       trajeto = recenteT;
       trajetoFonte = 'recente';
+      if (doHistorico != null) lentidaoNoTrajeto = Math.max(0, recenteT - doHistorico);
     } else {
-      const h = String(noRelogioDaLoja(e.agora, e.fuso).hora);
-      trajeto = a!.trajetoPorHora?.[h] ?? a!.trajetoNormalMin ?? null;
+      trajeto = doHistorico;
       trajetoFonte = trajeto != null ? 'historico' : null;
     }
   }
@@ -519,7 +524,14 @@ export function calcularFoto(e: {
 
   let calculado: number | null = null;
   if (recentePronta && usado != null && trajeto != null) {
-    calculado = prazoDaConta({ preparoMin: usado, trajetoMin: trajeto, chovendo: chuva === 'sim', ajustes: e.ajustes ?? AJUSTES_DO_TEMPO_PADRAO, configuradoMin: configurado });
+    calculado = prazoDaConta({
+      preparoMin: usado,
+      trajetoMin: trajeto,
+      chovendo: chuva === 'sim',
+      ajustes: e.ajustes ?? AJUSTES_DO_TEMPO_PADRAO,
+      configuradoMin: configurado,
+      lentidaoNoTrajetoMin: lentidaoNoTrajeto,
+    });
   }
 
   const regime: Regime = alta ? 'alta' : recentePronta ? 'normal' : 'sem_dados';

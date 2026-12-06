@@ -107,6 +107,10 @@ prazo   = arredondado para cima de 5 em 5 ( preparo + trajeto + [extra da chuva]
 ```
 
 - **Margem** = os 15 min do dono (D3: ajuste da loja, de 5 a 30 — a tela vem na F2b).
+- **A chuva e a demanda SOMAM** (pergunta do dono, 06/12): a demanda entra pelo preparo, a chuva pelo extra, até o máximo.
+  O extra da chuva cobre só o que o trajeto ainda não mostra: com o trajeto **medido agora** (as entregas recentes), a
+  lentidão dele sobre o normal da hora desconta do extra — no começo da chuva entra inteiro; com as entregas já 6 min mais
+  lentas, entram 4; com 10 ou mais, nada (`extraDaChuvaQueEntra`). Trajeto estimado ou do histórico: o extra inteiro.
 - **Limites:** nunca abaixo do mínimo (o configurado − 10; sem configurado, 20) e nunca acima do máximo (90). Acima do
   máximo, a sugestão de pausar vai ao gerente; a pausa **nunca é automática** (D8).
 - **Sobe rápido, desce devagar (D9):** sobe na hora em que a conta passa 5 min do publicado; desce só com duas leituras
@@ -236,6 +240,7 @@ de padrão, o atraso de verdade em dois canais e a medida suspeita num canal só
   tabela, mas a rota recusa até a F3/F4.
 - **A conta da rotina** usa os ajustes da loja e a chuva valendo: preparo + trajeto + o extra da chuva + a margem, para
   cima de 5 em 5, entre o mínimo e o máximo (`prazoDaConta`). A foto guarda `chuva_fonte` e `chuva_em`. Nada é publicado.
+  O extra da chuva desconta a lentidão que o trajeto medido já mostra (a chuva não conta duas vezes — 4.3).
 - **As rotas** (`/tempo-estimado/…`): `GET agora` (o "tempo agora" do painel: a foto de até 12 min, a chuva, os
   episódios abertos e os ajustes), `POST chuva` (`{ chovendo }`, supervisão para cima), `PUT episodios/:id/causa`
   (supervisão para cima) — as três também no servidor da loja, que pede à nuvem com o token do sincronismo e mostra
