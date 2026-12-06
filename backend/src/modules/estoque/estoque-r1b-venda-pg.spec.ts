@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
 import * as schema from '../../db/schema';
+import { PEDIDO_EXTERNO } from '../../common/embalagem-da-ficha';
+import { consumirLotes } from '../../common/lotes';
 import { DeliveryService } from '../delivery/delivery.service';
 import { FichasService } from '../fichas/fichas.service';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -16,6 +19,12 @@ import { VendasService } from '../vendas/vendas.service';
 // pedido externo de novo — a embalagem do DELIVERY (outro insumo) entrava como saída nova, e a ficha trocada no meio fazia sair o
 // pão novo junto do antigo. A baixa que já aconteceu (a saída gravada, ou o consumo registrado em todas as linhas, também quando
 // deu zero) decide; o pedido cobrado na entrega, que ainda não baixou nada, faz a primeira baixa.
+//
+// EST-R1-60: às 23h30 de 31/12 em Manaus (São Paulo já em 01/01) a baixa da venda entrava em 01/01/2027 — e o caixa da mesma
+// venda em 31/12. Agora a baixa, a devolução do estorno e a perda do cancelamento usam o dia da loja da comanda.
+//
+// "A confirmar" do PDF (PVPS, V157): a saída de 0,9 kg em lotes de 0,3 e 0,6 fazia 0,9 − 0,3 = 0,6000000000000001 e o 3º lote
+// ganhava uma linha de 1,1e-16 no rastreio. Agora a conta tira o ruído e o 3º lote fica intocado.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -180,6 +189,86 @@ descrever('Estoque R1b — vendas e entrega (Postgres real)', () => {
       expect(await saiu(l, comandaId)).toEqual({ 'caixa do delivery': 1, pão: 1 });
       expect(await vendas.baixarEstoqueExterno(l.t, comandaId)).toBe('ja_baixada');
       expect(await saiu(l, comandaId)).toEqual({ 'caixa do delivery': 1, pão: 1 });
+    });
+  });
+
+  // ── EST-R1-60 ─────────────────────────────────────────────────────────────────────────────────
+  describe('EST-R1-60 — a baixa da venda entra no dia da loja da comanda', () => {
+    // Manaus, 23h30 de 31/12/2026 = 01/01/2027 03h30 UTC = 00h30 de 01/01 em São Paulo. Só o `Date` do Node é fixado.
+    const VIRADA = '2027-01-01T03:30:00Z';
+    const relogio = (iso: string) =>
+      jest.useFakeTimers({
+        now: new Date(iso),
+        doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'hrtime', 'performance'],
+      });
+    afterEach(() => jest.useRealTimers());
+    const dias = async (l: Loja, sqlDoFiltro: string, p: any[]) =>
+      (await q(`select distinct to_char(data, 'YYYY-MM-DD') as d from movimento_estoque where tenant_id = $1 and ${sqlDoFiltro} order by 1`, [l.t, ...p])).map((r: any) => r.d);
+    const externo = async (l: Loja) => {
+      const venda: any = await vendas.venderExterno(l.t, null, {
+        unidadeId: l.u, cliente: 'Cliente de teste', forma: 'online', origem: 'delivery', plataforma: 'Cardápio',
+        itens: [{ produtoId: l.lanche, descricao: 'Lanche de teste', quantidade: 1, precoUnitario: 20 }],
+      } as any);
+      return (venda.comandaId ?? venda.comanda?.id ?? venda.id) as string;
+    };
+
+    it('o totem em Manaus às 23h30 de 31/12: a baixa fica em 31/12 (no Rio, à mesma hora, já é 01/01)', async () => {
+      const manaus = await loja('America/Manaus');
+      const rio = await loja('America/Sao_Paulo');
+      relogio(VIRADA);
+      const vender = (l: Loja) =>
+        vendas.venderTotem(l.t, { unidadeId: l.u, equipamentoId: l.totem }, {
+          idempotencyKey: randomUUID(), itens: [{ codigoPdv: 'LT1', quantidade: 1 }], pagamentos: [{ forma: 'credito', valor: 20 }], plataforma: 'GoGeM Totem',
+        } as any) as Promise<any>;
+      const vm = await vender(manaus);
+      const vr = await vender(rio);
+      expect(await dias(manaus, `ref_tipo = 'venda' and ref_id = $2`, [vm.comandaId])).toEqual(['2026-12-31']);
+      expect(await dias(rio, `ref_tipo = 'venda' and ref_id = $2`, [vr.comandaId])).toEqual(['2027-01-01']);
+    });
+
+    it('o pedido de fora concluído em Manaus, o estorno dele e a perda do cancelamento: todos em 31/12', async () => {
+      const l = await loja('America/Manaus');
+      relogio(VIRADA);
+      // a baixa da conclusão e a devolução do estorno (reaproveitado)
+      const c1 = await externo(l);
+      expect(await vendas.baixarEstoqueExterno(l.t, c1)).toBe('baixou');
+      expect(await dias(l, `ref_tipo = 'venda' and ref_id = $2`, [c1])).toEqual(['2026-12-31']);
+      await vendas.estornarVendaExterna(l.t, null, 'servico', c1, 'teste', true);
+      expect(await dias(l, `ref_tipo = 'estorno' and ref_id = $2`, [c1])).toEqual(['2026-12-31']);
+      // a perda do cancelamento: a linha de Desperdício e a saída dela
+      const c2 = await externo(l);
+      await db.transaction((tx: any) => vendas.registrarPerdaDosItens(tx, l.t, c2, 'todos', { venda: PEDIDO_EXTERNO, atorId: null, rotulo: 'Pedido de teste' }));
+      const [d] = await q(`select id, to_char(data, 'YYYY-MM-DD') as d from desperdicio where tenant_id = $1 and descricao like '%Pedido de teste%'`, [l.t]);
+      expect(d.d).toBe('2026-12-31');
+      expect(await dias(l, `ref_tipo = 'desperdicio' and ref_id = $2`, [d.id])).toEqual(['2026-12-31']);
+    });
+  });
+
+  // ── PVPS: a saída de 0,9 kg em lotes de 0,3 e 0,6 (o "a confirmar" do PDF) ──────────────────────
+  describe('PVPS — a conta dos lotes sem o ruído do binário (V157)', () => {
+    it('0,9 kg em lotes de 0,3 e 0,6 kg: o 3º lote fica intocado e os dois primeiros esgotam exatos', async () => {
+      const l = await loja();
+      const queijo = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio) values ($1,'Queijo de teste','kg',40) returning id`, [l.t]))[0].id as string;
+      const lote = async (quantidade: string, validade: string) =>
+        (await q(`insert into lote (tenant_id, item_id, unidade_id, quantidade, validade) values ($1,$2,$3,$4,$5) returning id`, [l.t, queijo, l.u, quantidade, validade]))[0].id as string;
+      const a = await lote('0.3', '2030-01-10');
+      const b = await lote('0.6', '2030-01-20');
+      const c = await lote('1.0', '2030-01-30');
+      await q(`insert into movimento_estoque (tenant_id, item_id, unidade_id, tipo, quantidade) values ($1,$2,$3,'entrada',1.9)`, [l.t, queijo, l.u]);
+      const sobra = await db.transaction(async (tx: any) => {
+        const [mov] = (await tx.execute(
+          sql`insert into movimento_estoque (tenant_id, item_id, unidade_id, tipo, quantidade, motivo)
+              values (${l.t}, ${queijo}, ${l.u}, 'saida', 0.9, 'teste') returning id`,
+        )).rows;
+        return consumirLotes(tx, l.t, queijo, 0.9, mov.id);
+      });
+      expect(sobra).toBe(0);
+      const linhas = await q(`select lote_id, quantidade::text as q from movimento_lote where tenant_id = $1 order by quantidade`, [l.t]);
+      expect(linhas).toEqual([{ lote_id: a, q: '0.3' }, { lote_id: b, q: '0.6' }]);
+      expect(linhas.some((x: any) => x.lote_id === c)).toBe(false);
+      const saldo = async (id: string) =>
+        (await q(`select (l.quantidade - coalesce((select sum(quantidade) from movimento_lote where lote_id = l.id), 0))::text as s from lote l where id = $1`, [id]))[0].s;
+      expect([await saldo(a), await saldo(b), await saldo(c)]).toEqual(['0.0', '0.0', '1.0']);
     });
   });
 });
