@@ -312,10 +312,13 @@ descrever('cupom e preço promocional no fechamento, na vitrine e no cadastro (P
     return { t, u, token, lanche, produtoNovo };
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
-  const cupomNovo = async (l: Loja, c: { codigo: string; tipo?: string; valor: number; maxUsos?: number | null; maxPorCliente?: number | null; validoDe?: string | null }) =>
+  const cupomNovo = async (
+    l: Loja,
+    c: { codigo: string; tipo?: string; valor: number; maxUsos?: number | null; maxPorCliente?: number | null; validoDe?: string | null; validade?: string | null; tetoDesconto?: number | null; minimo?: number | null },
+  ) =>
     (await q(
-      `insert into cupom (tenant_id, codigo, tipo, valor, max_usos, max_por_cliente, valido_de) values ($1,$2,$3,$4,$5,$6,$7) returning id`,
-      [l.t, c.codigo, c.tipo ?? 'valor', c.valor, c.maxUsos ?? null, c.maxPorCliente ?? null, c.validoDe ?? null],
+      `insert into cupom (tenant_id, codigo, tipo, valor, max_usos, max_por_cliente, valido_de, validade, teto_desconto, minimo) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+      [l.t, c.codigo, c.tipo ?? 'valor', c.valor, c.maxUsos ?? null, c.maxPorCliente ?? null, c.validoDe ?? null, c.validade ?? null, c.tetoDesconto ?? null, c.minimo ?? null],
     ))[0].id as string;
   const telefone = () => `55219${Math.floor(10000000 + Math.random() * 89999999)}`;
   const pedir = (l: Loja, e: { cupom?: string; tel?: string; itens?: { produtoId: string; quantidade: number }[] } = {}) =>
@@ -520,10 +523,58 @@ descrever('cupom e preço promocional no fechamento, na vitrine e no cadastro (P
       expect(sugestao.map((c) => c.codigo).sort()).toEqual(['VALE']);
       const vitrine: any = await cardapio.promosPublico(l.token);
       expect(vitrine.cupons.map((c: any) => c.codigo).sort()).toEqual(['VALE']);
-      expect(Object.keys(vitrine.cupons[0]).sort()).toEqual(['codigo', 'minimo', 'tipo', 'validade', 'valor']);
+      expect(Object.keys(vitrine.cupons[0]).sort()).toEqual(['codigo', 'minimo', 'tetoDesconto', 'tipo', 'validade', 'valor']);
       // E o fechamento recusa os dois com a mesma regra.
       await expect(pedir(l, { cupom: 'AMANHA' })).resolves.toMatchObject({ desconto: 0, total: 20 });
       await expect(pedir(l, { cupom: 'ESGOTADO' })).resolves.toMatchObject({ desconto: 0, total: 20 });
+    });
+  });
+
+  // ───── auditoria de Promoções R1b (06/12/2026), frente C ─────
+  describe('PROMO-R1-50: a vitrine leva o teto do percentual, como a sugestão do fechamento', () => {
+    it('50% limitado a R$ 5,00: a vitrine e a sugestão mandam o teto; o fechamento de R$ 100 abate R$ 5,00', async () => {
+      const l = await loja(100);
+      await cupomNovo(l, { codigo: 'METADETETO', tipo: 'percentual', valor: 50, tetoDesconto: 5 });
+      await cupomNovo(l, { codigo: 'SEMTETO', tipo: 'percentual', valor: 10 });
+      const vitrine: any = await cardapio.promosPublico(l.token);
+      const daVitrine = Object.fromEntries(vitrine.cupons.map((c: any) => [c.codigo, c.tetoDesconto]));
+      // Antes: o campo não vinha e a vitrine dizia só "50% off".
+      expect(daVitrine).toEqual({ METADETETO: 5, SEMTETO: null });
+      const sugestao: any[] = await cardapio.cuponsDisponiveis(l.token, undefined, 100);
+      expect(Object.fromEntries(sugestao.map((c) => [c.codigo, c.tetoDesconto]))).toEqual(daVitrine);
+      await expect(pedir(l, { cupom: 'METADETETO' })).resolves.toMatchObject({ ok: true, desconto: 5, total: 95 });
+    });
+  });
+
+  describe('PROMO-R1-42: a validade da vitrine é a data civil gravada', () => {
+    it('31/12 volta "2026-12-31" (sem hora nem fuso — a tela formata sem `Date`), na sessão do banco em UTC também', async () => {
+      const l = await loja();
+      await cupomNovo(l, { codigo: 'ATEFIM', valor: 5, validade: '2099-12-31' });
+      const c = await pool.connect();
+      try {
+        await c.query(`set timezone = 'UTC'`);
+        const dbUtc = drizzle(c as any, { schema }) as any;
+        const cardapioUtc = new CardapioService(dbUtc, vendas, delivery, {} as any, new FidelidadeService(dbUtc), new CashbackService(dbUtc), eventos, {} as any, auditoria);
+        for (const s of [cardapio, cardapioUtc]) {
+          const vitrine: any = await s.promosPublico(l.token);
+          expect(vitrine.cupons.find((x: any) => x.codigo === 'ATEFIM').validade).toBe('2099-12-31');
+        }
+      } finally {
+        await c.query('reset timezone').catch(() => {});
+        c.release();
+      }
+    });
+  });
+
+  describe('PROMO-R1-41: o cupom abaixo do mínimo diz o mínimo (a tela o guarda e confere de novo)', () => {
+    it('R$ 10 com mínimo de R$ 50: com a sacola vazia volta "não vale" com o mínimo; aos R$ 60, vale — e o pedido de R$ 60 leva o desconto', async () => {
+      const l = await loja(30);
+      await cupomNovo(l, { codigo: 'BANNER10', valor: 10, minimo: 50 });
+      expect(await cardapio.validarCupomPublico(l.token, 'BANNER10', 0)).toMatchObject({ valido: false, desconto: 0, minimo: 50 });
+      expect(await cardapio.validarCupomPublico(l.token, 'banner10', 60)).toMatchObject({ valido: true, desconto: 10 });
+      await expect(pedir(l, { cupom: 'BANNER10', itens: [{ produtoId: l.lanche, quantidade: 2 }] })).resolves.toMatchObject({ ok: true, desconto: 10, total: 50 });
+      // Os outros motivos não mandam `minimo` (a tela só diz "faltam R$ X" no do mínimo).
+      expect((await cardapio.validarCupomPublico(l.token, 'NAOEXISTE', 60)).minimo).toBeUndefined();
     });
   });
 

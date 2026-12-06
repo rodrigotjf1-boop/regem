@@ -12,6 +12,7 @@ import { PrivacidadeNaConta } from './privacidade';
 import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
+import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -767,7 +768,6 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
   const naCarteira = (status?.resgates ?? []).filter((r: any) => r.status === 'resgatado');
   const cupons: any[] = data?.cupons ?? [];
   const ofertas: any[] = c.produtosPromo;
-  const rotuloCupom = (x: any) => (x.tipo === 'fretegratis' ? 'Frete grátis' : x.tipo === 'percentual' ? `${x.valor}% off` : `${brl(x.valor)} off`);
   const nada =
     data &&
     !data.fidelidadeAtiva &&
@@ -938,9 +938,11 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
               <div>
                 <b>{x.codigo}</b>
                 <small>
-                  {rotuloCupom(x)}
+                  {/* O mesmo rótulo do fechamento, com o teto (PROMO-R1-50); a validade é o último dia inteiro, data civil
+                      (PROMO-R1-42: `new Date('2026-12-31')` em São Paulo mostrava 30/12). */}
+                  {rotuloDoCupom(x)}
                   {x.minimo ? ` · mín. ${brl(x.minimo)}` : ''}
-                  {x.validade ? ` · até ${new Date(x.validade).toLocaleDateString('pt-BR')}` : ''}
+                  {dataCivil(x.validade) ? ` · até ${dataCivil(x.validade)}` : ''}
                 </small>
               </div>
               <button type="button" className="lk" onClick={() => void usarCupom(x.codigo)}>
