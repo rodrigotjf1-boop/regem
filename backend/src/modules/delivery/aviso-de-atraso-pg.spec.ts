@@ -205,7 +205,11 @@ descrever('aviso automático de atraso (Postgres)', () => {
   // Q3 / C3 (30/11/2026): o prazo que o ATENDENTE recebe no "cadê meu pedido?" sai da MESMA conta do aviso — o prometido da
   // loja (entrega 40, retirada 20), a tolerância dela e se o aviso já saiu. Fica nesta spec porque ela já monta as tabelas só
   // da nuvem (342, 347) — ERR-451.
-  it('o prazo para o atendente (C3): o prometido por tipo, a tolerância da loja, o aviso que já saiu; só o cardápio próprio sem agendamento', async () => {
+  /** A entrada gravada do pedido + `min` minutos — a hora prometida que o prazo devolve. */
+  const entradaMais = async (id: string, min: number) =>
+    new Date(new Date((await q(`select criado_em from pedido_externo where id = $1`, [id]))[0].criado_em).getTime() + min * 60_000);
+
+  it('o prazo para o atendente (C3): o prometido por tipo, a tolerância da loja, o aviso que já saiu; sem agendamento', async () => {
     const t = await loja('cloud', false); // o aviso automático desligado: o prazo do atendente vale do mesmo jeito
     await q(`update robo_config set aviso_atraso_tolerancia_min = 15 where tenant_id = $1`, [t]);
     const entrega = await pedido(t, 55);
@@ -214,9 +218,25 @@ descrever('aviso automático de atraso (Postgres)', () => {
     const agendado = await pedido(t, 55, { agendado: true });
     await q(`insert into pedido_aviso_atraso (pedido_id, tenant_id) values ($1,$2)`, [entrega, t]);
     const prazos = await prazoParaOAcompanhar(db, t, [{ id: entrega }, { id: retirada }, { id: ifood }, { id: agendado }, { id: 'nao-e-uuid' }]);
-    expect(prazos.get(entrega)).toEqual({ prometidoMin: 40, toleranciaMin: 15, lojaAvisouOAtraso: true, avisaSozinhoSeAtrasar: false });
-    expect(prazos.get(retirada)).toEqual({ prometidoMin: 20, toleranciaMin: 15, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false });
-    expect(prazos.has(ifood)).toBe(false); // o prazo do iFood é o do app dele
+    expect(prazos.get(entrega)).toEqual({
+      prometidoMin: 40,
+      prometidoAte: await entradaMais(entrega, 40),
+      fonte: 'loja',
+      toleranciaMin: 15,
+      lojaAvisouOAtraso: true,
+      avisaSozinhoSeAtrasar: false,
+      cozinhaCheia: false,
+    });
+    expect(prazos.get(retirada)).toEqual({
+      prometidoMin: 20,
+      prometidoAte: await entradaMais(retirada, 20),
+      fonte: 'loja',
+      toleranciaMin: 15,
+      lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false,
+      cozinhaCheia: false,
+    });
+    expect(prazos.has(ifood)).toBe(false); // o iFood sem a hora prometida no pedido: sem prazo (não inventar)
     expect(prazos.has(agendado)).toBe(false); // o agendado tem o horário dele
     expect(prazos.size).toBe(2);
 
@@ -228,9 +248,57 @@ descrever('aviso automático de atraso (Postgres)', () => {
     const semAjuste = await loja('cloud', false, '5521933334444');
     await q(`delete from robo_config where tenant_id = $1`, [semAjuste]);
     const p1 = await pedido(semAjuste, 30);
-    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).get(p1)).toEqual({ prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false });
+    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).get(p1)).toEqual({
+      prometidoMin: 40,
+      prometidoAte: await entradaMais(p1, 40),
+      fonte: 'loja',
+      toleranciaMin: 10,
+      lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false,
+      cozinhaCheia: false,
+    });
     await q(`update cardapio_config set tempo_entrega_min = 0 where tenant_id = $1`, [semAjuste]);
     expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).size).toBe(0);
+  });
+
+  // F2 do tempo estimado (06/12/2026): o iFood, a 99 e o Anota Aí mandam no pedido a hora que prometeram ao cliente (a
+  // regra única de `common/promessa-do-canal.ts`, a mesma da rotina). O aviso automático de atraso continua só do cardápio.
+  it('o prazo para o atendente (F2): a hora que o app prometeu — iFood, 99 e Anota Aí; o agendado, sem fuso ou fora de 5 a 240 min, não', async () => {
+    const t = await loja('cloud', true, '5521944445555'); // o aviso automático LIGADO: mesmo assim, no app quem avisa é o app
+    // A entrada em segundo cheio: a 99 manda a hora em segundos.
+    const entrou = new Date(Math.floor((Date.now() - 30 * 60_000) / 1000) * 1000);
+    const mais = (min: number) => new Date(entrou.getTime() + min * 60_000);
+    const doApp = async (canal: string, tipo: string, raw: unknown, display: string) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, criado_em, raw)
+           values ($1,$2,$3,'Ana Teste','21987654321',$4,'[]'::jsonb,30,'confirmado',$5,$6::jsonb) returning id`,
+          [t, canal, display, tipo, entrou, JSON.stringify(raw)],
+        )
+      )[0].id as string;
+    const ifood = await doApp('ifood', 'entrega', { delivery: { deliveredBy: 'MERCHANT', deliveryDateTime: mais(50).toISOString() } }, 'IF1');
+    const ifoodRetirada = await doApp('ifood', 'retirada', { takeout: { takeoutDateTime: mais(25).toISOString() } }, 'IF2');
+    const n99 = await doApp('99food', 'entrega', { delivery_type: 2, expected_arrived_eta: Math.floor(mais(45).getTime() / 1000) }, 'N1');
+    const anota = await doApp('anotaai', 'entrega', { time_max: mais(60).toISOString() }, 'AN1');
+    const agendadoIfood = await doApp('ifood', 'entrega', { orderTiming: 'SCHEDULED', delivery: { deliveryDateTime: mais(50).toISOString() } }, 'IF3');
+    const semFuso = await doApp('ifood', 'entrega', { delivery: { deliveryDateTime: mais(50).toISOString().replace(/\.\d{3}Z$/, '') } }, 'IF4');
+    const longe = await doApp('ifood', 'entrega', { delivery: { deliveryDateTime: mais(300).toISOString() } }, 'IF5');
+    const prazos = await prazoParaOAcompanhar(db, t, [ifood, ifoodRetirada, n99, anota, agendadoIfood, semFuso, longe].map((id) => ({ id })));
+    const doCanal = (fonte: string, min: number) => ({
+      prometidoMin: min,
+      prometidoAte: mais(min),
+      fonte,
+      toleranciaMin: 10,
+      lojaAvisouOAtraso: false,
+      avisaSozinhoSeAtrasar: false, // o aviso automático é do cardápio próprio
+      cozinhaCheia: false,
+    });
+    expect(prazos.get(ifood)).toEqual(doCanal('ifood', 50));
+    expect(prazos.get(ifoodRetirada)).toEqual(doCanal('ifood', 25));
+    expect(prazos.get(n99)).toEqual(doCanal('99food', 45));
+    expect(prazos.get(anota)).toEqual(doCanal('anotaai', 60));
+    expect([prazos.has(agendadoIfood), prazos.has(semFuso), prazos.has(longe)]).toEqual([false, false, false]);
+    expect(prazos.size).toBe(4);
   });
 
   // C2 da 4ª rodada da avaliação (02/12/2026): o atendente prometia "se atrasar eu aviso". Agora o prazo diz se o aviso automático

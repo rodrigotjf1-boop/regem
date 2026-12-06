@@ -80,6 +80,24 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('a loja não cadastra');
   });
 
+  // .f87 (06/12/2026, F2 do tempo estimado — "treinar atendente para desculpas em atrasos"): a previsão também do app (iFood,
+  // 99, Anota Aí) e o motivo do atraso que vem do servidor; sem ele, nenhum motivo; nunca a quantidade nem a fila. Nos dois fluxos.
+  it('.f87: a desculpa do atraso com o motivo do sistema (muitos pedidos), sem inventar motivo e sem a fila; a previsão do app', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-06.f87').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      const atrasado = t.slice(t.indexOf('- PEDIDO ATRASADO'), t.indexOf('\n', t.indexOf('- PEDIDO ATRASADO')));
+      expect(atrasado).toContain('O motivo do atraso só vem do sistema: com motivoDoAtraso = cozinhaCheia');
+      expect(atrasado).toContain('a cozinha está com muitos pedidos agora');
+      expect(atrasado).toContain('sem dizer quantos pedidos nem a posição na fila');
+      expect(atrasado).toContain('sem motivoDoAtraso, não dê motivo nenhum (nem trânsito, nem chuva, nem falta de entregador)');
+      expect(atrasado).toContain('a do cardápio da loja ou a do app onde o cliente pediu');
+      expect(t).toContain('previstoAte = até quando o pedido foi prometido, pela loja ou pelo app onde o cliente pediu');
+      expect(t).toContain('motivoDoAtraso = o motivo do atraso que o sistema conhece');
+      expect(t).not.toContain('a previsão da loja era');
+    }
+  });
+
   // .f86 (05/12/2026, pedido do dono): "está aberto no iFood?" vai ao consultar_loja com o aplicativo e se responde pelo
   // noAplicativo — nunca pelo abertaAgora. Só no fluxo 2 (o atendente do Regem manda o campo; o fluxo 1 do n8n não tem).
   it('.f86: a loja no iFood ou na 99 pelo noAplicativo, conferido na hora; nunca pelo abertaAgora', () => {
@@ -564,14 +582,15 @@ describe('instruções do robô', () => {
       const atrasado = t.slice(t.indexOf('- PEDIDO ATRASADO'), t.indexOf('\n', t.indexOf('- PEDIDO ATRASADO')));
       expect(atrasado.length).toBeGreaterThan(100);
       expect(atrasado).toContain('consulte pedidos_do_cliente ANTES de responder');
-      expect(atrasado).toContain('previstoAte ("a previsão da loja era até 20h10")');
+      // .f87: a previsão sem "da loja" — pode ser a do app onde o cliente pediu
+      expect(atrasado).toContain('previstoAte ("a previsão era até 20h10"');
       expect(atrasado).toContain('sem emoji e sem humor');
       expect(atrasado).toContain('sem prometer um horário que o sistema não deu');
       expect(atrasado).toContain('Com chamarAEquipe = true, chame a equipe NA MESMA VEZ, sem perguntar: chamar_atendente com urgente = true');
       expect(atrasado).toContain('Sem chamarAEquipe e com o cliente calmo, não chame ninguém');
       expect(atrasado).toContain('lojaAvisouOAtraso = true');
       // o "cadê meu pedido?" explica os dois campos novos e aponta a regra
-      expect(t).toContain('previstoAte = até quando a loja prometeu');
+      expect(t).toContain('previstoAte = até quando o pedido foi prometido');
       expect(t).toContain('atrasadoMin = quantos minutos já passou disso');
     }
   });

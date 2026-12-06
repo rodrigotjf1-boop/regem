@@ -16,6 +16,13 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o #1666 e a frente das
 > Movimentações (as duas primeiras entradas) não estão nele.
 
+- **Tempo estimado automático — F1 (medir e guardar, em modo sombra) e F2a (o atendente com a promessa de cada canal e o
+  motivo nas desculpas) (06/12; mig 560, só nuvem; plano `docs/plano-tempo-estimado.md`, aprovado pelo dono em 06/12).**
+  A rotina e as cinco tabelas são **só da nuvem**: no servidor da loja a rotina sai na hora (`ehServidorLocal()`) e as
+  tabelas não existem. **Vai no `.zip`** só por levar o código novo do servidor (sem efeito na loja) e **PEDE `.exe`**: o
+  `sync-daemon.mjs` classifica as cinco tabelas como SO_NUVEM (V21) — como elas não existem no banco da loja, o daemon antigo
+  segue igual até o próximo `.exe`.
+
 - **Estação de impressão — "Marcar todos" na fila antiga (06/12; sem migration; pedido do dono).** No painel do ícone "Regem
   neste PC", a faixa "Cupons que esperam há mais de 10 minutos" ganha **"Marcar todos"** (com tudo marcado vira "Desmarcar
   todos"; só marca — imprimir e descartar seguem nos botões dos marcados, com a pergunta); a lista refeita a cada leitura
