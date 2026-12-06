@@ -9,6 +9,7 @@ import { ContagemService } from './contagem.service';
 // AUDITORIA DO ESTOQUE, RODADA 1 (2º PDF, 04/12/2026) — a contagem, contra o Postgres (TEST_PG_URL), com os números do auditor:
 //  · EST-R1-65: em duas filiais, o insumo compartilhado com 10 kg na A e 20 kg na B; a lista aberta em "Todas as lojas" usava 30 kg
 //    como saldo da abertura e a contagem de 10 kg gravava −20 kg SEM filial — a A seguia com 10, a B com 20 e a rede caía para 10.
+//  · EST-R1-59: a lista com o único produto excluído no meio da criação nascia VAZIA (os produtos eram lidos fora da transação).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('contagem-r1b-pg.spec: sem TEST_PG_URL — PULADA');
@@ -143,5 +144,86 @@ descrever('contagem, Estoque R1b: a contagem é de UMA loja (Postgres real)', ()
     expect(await q(`select unidade_id::text as u, quantidade::float8 as q from movimento_estoque where item_id = $1 and tipo = 'ajuste'`, [c.arroz])).toEqual([
       { u: c.a, q: -3 },
     ]);
+  });
+
+  // ── EST-R1-59: a lista nunca nasce vazia ────────────────────────────────────────────────────────────────────────────────────────
+  /** A exclusão do produto aberta numa conexão À PARTE (sem commit): devolve o pid dela e o fim (commit). */
+  async function exclusaoEmCurso(itemId: string) {
+    const ex = await pool.connect();
+    await ex.query('begin');
+    await ex.query(`update item_estoque set deleted_at = now(), updated_at = now() where id = $1`, [itemId]);
+    const pid = (await ex.query('select pg_backend_pid() as p')).rows[0].p as number;
+    return {
+      pid,
+      confirmar: async () => {
+        await ex.query('commit');
+        ex.release();
+      },
+    };
+  }
+  /** Espera a sessão presa ATRÁS da conexão `pid` (V72), ou a promessa terminar sem esperar (o código antigo), até `ms`. */
+  async function esperarAtrasDe(pid: number, promessa: Promise<unknown>, ms = 10_000): Promise<boolean> {
+    let fim = false;
+    promessa.then(
+      () => (fim = true),
+      () => (fim = true),
+    );
+    const limite = Date.now() + ms;
+    while (!fim && Date.now() < limite) {
+      const [r] = await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]);
+      if (r.n > 0) return true;
+      await new Promise((res) => setTimeout(res, 40));
+    }
+    return false;
+  }
+  const listasDe = async (t: string) =>
+    q(
+      `select l.nome, count(li.item_id)::int as itens from contagem_lista l left join contagem_lista_item li on li.lista_id = l.id
+        where l.tenant_id = $1 group by l.id, l.nome order by l.nome`,
+      [t],
+    );
+
+  it('EST-R1-59: a lista NOVA com o único produto já excluído é recusada ("Escolha ao menos um produto desta loja.") e nada é gravado', async () => {
+    const c = await empresa('excluido antes');
+    await q(`update item_estoque set deleted_at = now() where id = $1`, [c.arroz]);
+    await expect(c.contagem.createLista(c.t, { nome: 'Só o arroz', recorrencia: 'avulsa', itemIds: [c.arroz] } as any, c.a)).rejects.toMatchObject({
+      response: { statusCode: 400, message: 'Escolha ao menos um produto desta loja.' },
+    }); // antes: gravava "Só o arroz" com 0 produtos
+    expect(await listasDe(c.t)).toEqual([]);
+  });
+
+  it('EST-R1-59 (o cenário do PDF): o único produto excluído NO MEIO da criação — a lista espera a exclusão e é recusada, sem lista vazia', async () => {
+    const c = await empresa('excluido no meio');
+    const exclusao = await exclusaoEmCurso(c.arroz);
+    const criar = c.contagem.createLista(c.t, { nome: 'Só o arroz', recorrencia: 'avulsa', itemIds: [c.arroz], chave: `r1b59-${c.t.slice(0, 8)}` } as any, c.a);
+    criar.catch(() => undefined);
+    const esperou = await esperarAtrasDe(exclusao.pid, criar);
+    await exclusao.confirmar();
+    expect(esperou).toBe(true); // antes: lia o produto (ainda sem exclusão confirmada) por fora da transação e não esperava
+    await expect(criar).rejects.toMatchObject({ response: { statusCode: 400, message: 'Escolha ao menos um produto desta loja.' } });
+    expect(await listasDe(c.t)).toEqual([]); // antes: "Só o arroz" com o produto excluído como o único da lista
+  });
+
+  it('EST-R1-59 (controle): com um produto válido e outro excluído, a lista nasce só com o válido', async () => {
+    const c = await empresa('um vale');
+    const feijao = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Feijão', 'kg') returning id`, [c.t]))[0].id;
+    await q(`update item_estoque set deleted_at = now() where id = $1`, [c.arroz]);
+    const lista: any = await c.contagem.createLista(c.t, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [c.arroz, feijao] } as any, c.a);
+    expect(lista.itens).toBe(1);
+    expect(await q(`select item_id::text as i from contagem_lista_item where lista_id = $1`, [lista.id])).toEqual([{ i: feijao }]);
+  });
+
+  it('EST-R1-59: EDITAR a lista para o único produto excluído no meio também espera a exclusão e recusa — os produtos de antes ficam', async () => {
+    const c = await empresa('editar no meio');
+    const feijao = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Feijão', 'kg') returning id`, [c.t]))[0].id;
+    const lista: any = await c.contagem.createLista(c.t, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [feijao] } as any, c.a);
+    const exclusao = await exclusaoEmCurso(c.arroz);
+    const editar = c.contagem.updateLista(c.t, lista.id, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [c.arroz] } as any, c.a);
+    editar.catch(() => undefined);
+    const esperou = await esperarAtrasDe(exclusao.pid, editar);
+    await exclusao.confirmar();
+    expect(esperou).toBe(true);
+    await expect(editar).rejects.toMatchObject({ response: { statusCode: 400, message: 'Escolha ao menos um produto desta loja.' } });
+    expect(await q(`select item_id::text as i from contagem_lista_item where lista_id = $1`, [lista.id])).toEqual([{ i: feijao }]);
   });
 });

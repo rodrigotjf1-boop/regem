@@ -100,6 +100,8 @@ export const MSG_CONTAGEM_ESCOLHA_A_LOJA = 'Escolha a loja no topo da tela para 
 /** Contar (ou salvar) a lista antiga SEM loja numa empresa de várias lojas (EST-R1-65): o saldo dela seria a soma das filiais. */
 export const MSG_CONTAGEM_LISTA_SEM_LOJA =
   'Esta lista é de todas as lojas e cada loja tem o próprio estoque: escolha a loja no topo da tela e crie a lista de contagem nela.';
+/** Criar ou editar a lista sem nenhum produto que ainda vale (excluído, de outra loja): a lista nunca fica vazia (EST-R1-59). */
+export const MSG_CONTAGEM_SEM_PRODUTO = 'Escolha ao menos um produto desta loja.';
 
 @Injectable()
 export class ContagemService {
@@ -183,25 +185,31 @@ export class ContagemService {
   async createLista(tenantId: string, dto: CreateContagemListaDto, atual: string | null = null) {
     // A loja da lista, ANTES de qualquer gravação (EST-R1-65): em "Todas as lojas" numa empresa de várias, 400 "Escolha a loja…".
     const loja = await this.lojaDaListaNova(tenantId, atual);
-    // Só itens do tenant (e da unidade atual, quando escopada).
-    const validos = (
-      await this.db
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(
-          and(
-            eq(itemEstoque.tenantId, tenantId),
-            // Insumo da loja OU compartilhado: com estoque por loja, a loja precisa poder
-            // contar o insumo de cadastro compartilhado (o saldo dele é dela).
-            condUnidadeOuRede(itemEstoque.unidadeId, loja),
-            inArray(itemEstoque.id, dto.itemIds),
-            isNull(itemEstoque.deletedAt),
-          ),
-        )
-    ).map((i) => i.id);
     const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
     const id = chave ? uuidDeChave('contagem-lista', tenantId, chave) : undefined;
     return this.db.transaction(async (tx) => {
+      // OS PRODUTOS QUE VALEM, LIDOS NA TRANSAÇÃO QUE GRAVA (EST-R1-59 da auditoria do Estoque, rodada 1): antes eram lidos pelo
+      // `this.db` ANTES da transação e a lista nova sem nenhum produto válido (o único escolhido excluído no meio, ou já excluído
+      // quando a gaveta mandou) era gravada VAZIA — os vínculos só entravam "se houvesse". Agora a leitura trava os produtos contra a
+      // exclusão até o fim (`for share`: a exclusão é um `update` — `for key share` não a seguraria; em ordem de id, como a
+      // `travarInsumos` — V114) e a lista nova sem produto é recusada como a edição já fazia (a transação desfaz o cabeçalho).
+      // Só itens do tenant (e da loja da lista): insumo da loja OU compartilhado — com estoque por loja, a loja precisa poder contar
+      // o insumo de cadastro compartilhado (o saldo dele é dela).
+      const validos = (
+        await tx
+          .select({ id: itemEstoque.id })
+          .from(itemEstoque)
+          .where(
+            and(
+              eq(itemEstoque.tenantId, tenantId),
+              condUnidadeOuRede(itemEstoque.unidadeId, loja),
+              inArray(itemEstoque.id, dto.itemIds),
+              isNull(itemEstoque.deletedAt),
+            ),
+          )
+          .orderBy(itemEstoque.id)
+          .for('share')
+      ).map((i) => i.id);
       const [lista] = await tx
         .insert(contagemLista)
         .values({
@@ -243,8 +251,9 @@ export class ContagemService {
           });
         return { ...ja, itens: itensJa.length, repetida: true };
       }
-      if (validos.length)
-        await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: lista.id, itemId })));
+      // Lista NOVA sem nenhum produto que ainda vale (EST-R1-59): a mesma recusa da edição; o `throw` desfaz o cabeçalho gravado.
+      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
+      await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: lista.id, itemId })));
       return { ...lista, itens: validos.length };
     });
   }
@@ -327,22 +336,25 @@ export class ContagemService {
     );
     const [antes] = await this.db.select({ unidadeId: contagemLista.unidadeId }).from(contagemLista).where(daLista);
     if (!antes) throw new NotFoundException('Lista não encontrada');
-    // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação).
-    const validos = (
-      await this.db
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(
-          and(
-            eq(itemEstoque.tenantId, tenantId),
-            condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
-            inArray(itemEstoque.id, dto.itemIds),
-            isNull(itemEstoque.deletedAt),
-          ),
-        )
-    ).map((i) => i.id);
-    if (!validos.length) throw new BadRequestException('Escolha ao menos um produto desta loja.');
     return this.db.transaction(async (tx) => {
+      // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
+      // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
+      const validos = (
+        await tx
+          .select({ id: itemEstoque.id })
+          .from(itemEstoque)
+          .where(
+            and(
+              eq(itemEstoque.tenantId, tenantId),
+              condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
+              inArray(itemEstoque.id, dto.itemIds),
+              isNull(itemEstoque.deletedAt),
+            ),
+          )
+          .orderBy(itemEstoque.id)
+          .for('share')
+      ).map((i) => i.id);
+      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
       const [lista] = await tx
         .update(contagemLista)
         .set({
