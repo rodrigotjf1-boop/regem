@@ -277,6 +277,14 @@ export class VendasController {
     return this.service.getCupom(user.tenantId, id);
   }
 
+  // As partes de cada item da venda (o lanche, a batata, a bebida do trio) para a perda do cancelamento — pedido do dono,
+  // 06/12/2026. A mesma permissão de quem cancela (`comandas/:id/cancelar`).
+  @Get('cupons/:id/perda/partes')
+  @RequirePerm('mesas')
+  partesDaPerda(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.partesDaPerda(user.tenantId, id);
+  }
+
   // Reimprime a 2ª via do comprovante (via do cliente) na impressora 'cupom'.
   @Post('cupons/:id/reimprimir')
   @RequirePerm('cupons')

@@ -10,11 +10,14 @@ import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-
  * do estoque, pela ficha técnica, e vai para Estoque › Desperdício.
  */
 export function DestinoDosInsumos({
+  comandaId,
   itens,
   reaproveitado,
   onReaproveitado,
   onPerda,
 }: {
+  /** A venda: com ela, a lista lê as partes de cada item (o lanche, a batata, a bebida do trio). */
+  comandaId?: string;
   itens: any[];
   reaproveitado: boolean;
   onReaproveitado: (v: boolean) => void;
@@ -43,6 +46,7 @@ export function DestinoDosInsumos({
       </div>
       {!reaproveitado && (
         <ItensDaPerda
+          comandaId={comandaId}
           itens={itens.map((it) => ({ id: it.id, descricao: it.descricao, quantidade: it.quantidade }))}
           onChange={onPerda}
         />
