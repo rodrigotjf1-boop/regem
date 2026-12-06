@@ -67,7 +67,7 @@ import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { precoAnunciado, precoComPromocao } from '../../common/preco-promocional';
-import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, freteDaConsulta, usoDoCupomNaoCabe } from './regras-do-cupom';
+import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
