@@ -16,6 +16,14 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o #1666 e a frente das
 > Movimentações (as duas primeiras entradas) não estão nele.
 
+- **Estação de impressão — "Marcar todos" na fila antiga (06/12; sem migration; pedido do dono).** No painel do ícone "Regem
+  neste PC", a faixa "Cupons que esperam há mais de 10 minutos" ganha **"Marcar todos"** (com tudo marcado vira "Desmarcar
+  todos"; só marca — imprimir e descartar seguem nos botões dos marcados, com a pergunta); a lista refeita a cada leitura
+  **guarda as marcas pelo id** (antes as apagava) e o cupom novo entra desmarcado; com a lista inteira marcada, "Imprimir os
+  marcados" **pergunta** como o "Imprimir todos". **Vai no `.zip`** (muda a `RegemEstacao.cs`: a atualização troca o ícone do
+  servidor da loja, que vale no próximo login) e **PEDE `.exe`** nos PCs com impressora (estação): neles o ícone só muda
+  reinstalando.
+
 - **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
   item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
   **Vai no `.zip`** (a API do servidor da loja: as rotas `/estoque/movimentacoes`, `/estoque/movimentos/:id/corrigir|desfazer`,
