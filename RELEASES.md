@@ -13,9 +13,23 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.19)
 
 > O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
-> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; a frente das
-> Movimentações, o marketing do Liame no Mister, a auditoria de Desempenho R2 e o #1666 (as quatro primeiras entradas) não
-> estão nele.
+> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
+> não está nele — as entradas acima do #1666, inclusive ele (em 06/12: a estação, a perda por parte, as Movimentações, o
+> marketing do Liame no Mister, a auditoria de Desempenho R2 e o próprio #1666).
+
+- **Estação de impressão — "Marcar todos" na fila antiga (06/12; sem migration; pedido do dono).** No painel do ícone "Regem
+  neste PC", a faixa "Cupons que esperam há mais de 10 minutos" ganha **"Marcar todos"** (com tudo marcado vira "Desmarcar
+  todos"; só marca — imprimir e descartar seguem nos botões dos marcados, com a pergunta); a lista refeita a cada leitura
+  **guarda as marcas pelo id** (antes as apagava) e o cupom novo entra desmarcado; com a lista inteira marcada, "Imprimir os
+  marcados" **pergunta** como o "Imprimir todos". **Vai no `.zip`** (muda a `RegemEstacao.cs`: a atualização troca o ícone do
+  servidor da loja, que vale no próximo login) e **PEDE `.exe`** nos PCs com impressora (estação): neles o ícone só muda
+  reinstalando.
+
+- **Perda por PARTE no cancelamento: o combo, o trio e o item com opções (06/12; sem migration).** **Vai no `.zip`** (a API do
+  servidor da loja: as rotas `GET /delivery/pedidos/:id/perda/partes` e `GET /vendas/cupons/:id/perda/partes`, o corpo da perda
+  com `partes` e a conta por parte no `vendas.service`; a tela "O que se perdeu?" com "Escolher as partes"). **Não pede `.exe`**:
+  nada do `sync`/`edge` mudou, as linhas de Desperdício e os movimentos são os de sempre (ids por `uuidDeChave`). Até o `.zip`, a
+  tela nova que fala com um servidor de loja antigo não acha a rota das partes e volta à lista de antes (só o item inteiro).
 
 - **Estoque — Movimentações do produto: corrigir e desfazer lançamentos, o recebimento inteiro, o contado por item e o documento
   item a item (04–05/12; mig 554; frente M0 a M3, protótipo `mockups/regem-estoque-movimentacoes.html` aprovado em 04/12).**
