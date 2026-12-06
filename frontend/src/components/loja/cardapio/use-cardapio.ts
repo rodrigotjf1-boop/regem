@@ -731,7 +731,9 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     if (codigo) setChk((s: any) => ({ ...s, cupom: cod.toUpperCase() }));
     try {
       // O token de Sua conta prova quem usa (o cupom pessoal e o "só aniversariantes" — Onda 3).
-      setCupomOk(await api.cardapioCupomValidar(token, cod, total, chk.telefone, getClienteToken(token) || undefined));
+      // O tipo (PROMO-R1-45): na retirada, o cupom de frete grátis volta "vale só na entrega" — nem aparece aplicado.
+      const tipo = entregaSel ? 'entrega' : 'retirada';
+      setCupomOk(await api.cardapioCupomValidar(token, cod, total, chk.telefone, getClienteToken(token) || undefined, tipo));
     } catch {
       setCupomOk({ valido: false });
     }
@@ -759,13 +761,21 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
 
   // Cupons que o cliente pode usar agora (sugestão no checkout).
   const [cuponsSugeridos, setCuponsSugeridos] = useState<any[]>([]);
+  // O tipo e a taxa SEM o cupom (PROMO-R1-45): o de frete grátis só aparece quando tira uma taxa — não na retirada, nem na
+  // entrega que já sai sem taxa. Taxa ainda não conhecida (sem bairro/localização, ou um cupom de frete já aplicado) não vai.
+  const tipoDaSugestao = entregaSel ? 'entrega' : 'retirada';
+  const taxaDaSugestao = !entregaSel || taxaPendente || (cupomOk?.valido && cupomOk.freteGratis) ? null : taxa;
   useEffect(() => {
     if (!checkoutAberto || !menu) return;
+    let vale = true; // só a resposta da leitura mais nova entra (V64) — a troca de bairro/tipo relê
     api
-      .cardapioCuponsDisponiveis(token, soNumeros(chk.telefone), Math.round(total))
-      .then((l: any) => setCuponsSugeridos(Array.isArray(l) ? l : []))
-      .catch(() => setCuponsSugeridos([]));
-  }, [checkoutAberto, menu, token, chk.telefone, total]);
+      .cardapioCuponsDisponiveis(token, soNumeros(chk.telefone), Math.round(total), { tipo: tipoDaSugestao, taxa: taxaDaSugestao })
+      .then((l: any) => vale && setCuponsSugeridos(Array.isArray(l) ? l : []))
+      .catch(() => vale && setCuponsSugeridos([]));
+    return () => {
+      vale = false;
+    };
+  }, [checkoutAberto, menu, token, chk.telefone, total, tipoDaSugestao, taxaDaSugestao]);
 
   // Saldo de cashback (valor) — opção de usar no pedido.
   const [cashbackSaldo, setCashbackSaldo] = useState(0);

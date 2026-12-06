@@ -2273,10 +2273,15 @@ export const api = {
   agendadoMudarHorario: (id: string, agendamento: string) =>
     req(`/cardapio/agendado/${id}/horario`, { method: 'PATCH', body: JSON.stringify({ agendamento }) }),
   // `clienteToken` (Sua conta) prova quem usa: o cupom pessoal e o "só aniversariantes" (Onda 3, mig 357) pedem.
-  cardapioCupomValidar: (token: string, codigo: string, subtotal: number, telefone?: string, clienteToken?: string) =>
-    pub(`/publico/cardapio/${token}/cupom`, { method: 'POST', body: JSON.stringify({ codigo, subtotal, telefone, clienteToken }) }),
-  cardapioCuponsDisponiveis: (token: string, telefone: string, subtotal: number) =>
-    pub(`/publico/cardapio/${token}/cupons-disponiveis?telefone=${encodeURIComponent(telefone)}&subtotal=${subtotal}`),
+  // `tipo` e `taxa` (PROMO-R1-45): o cupom de frete grátis só vale — e só aparece — quando tira uma taxa de entrega que existe;
+  // a taxa vai SEM o cupom e só quando já se conhece (sem ela, o servidor não recusa pelo frete).
+  cardapioCupomValidar: (token: string, codigo: string, subtotal: number, telefone?: string, clienteToken?: string, tipo?: 'entrega' | 'retirada') =>
+    pub(`/publico/cardapio/${token}/cupom`, { method: 'POST', body: JSON.stringify({ codigo, subtotal, telefone, clienteToken, tipo }) }),
+  cardapioCuponsDisponiveis: (token: string, telefone: string, subtotal: number, frete?: { tipo: 'entrega' | 'retirada'; taxa: number | null }) =>
+    pub(
+      `/publico/cardapio/${token}/cupons-disponiveis?telefone=${encodeURIComponent(telefone)}&subtotal=${subtotal}` +
+        (frete ? `&tipo=${frete.tipo}${frete.taxa != null ? `&taxa=${frete.taxa}` : ''}` : ''),
+    ),
   // Ações de PII do cliente: identificadas pelo TOKEN do cliente (não por telefone).
   cardapioFidelidadeResgatar: (token: string, resgateId: string, clienteToken?: string) =>
     pub(`/publico/cardapio/${token}/fidelidade/resgatar`, { method: 'POST', body: JSON.stringify({ resgateId, clienteToken }) }),
