@@ -178,6 +178,12 @@ try {
     assert.match(detalhe, /itens\.filter\(\(it\) => it\.qtdRecebida == null\)\.length/);
     assert.match(detalhe, /Recebido sem conferência/);
   });
+  // EST-R1-71 (V119): o detalhe da nota de recebimento mostra o nome de compra (o comercial) pela função das outras telas.
+  caso('EST-R1-71: o detalhe do recebimento mostra o nome comercial pelo nomeDeCompra', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /nomeDeCompra\(\{ nome: i\.itemNome, nomeComercial: i\.nomeComercial \}\)/);
+    assert.doesNotMatch(tela, />\{i\.itemNome\}</);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
