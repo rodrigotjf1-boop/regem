@@ -226,4 +226,41 @@ descrever('ordens de produção — auditoria do Estoque R1, frente E (78, 82, 9
       expect(l.saldo).toBeCloseTo(0.15, 9);
     });
   });
+
+  describe('EST-R1-98 — a pendência só vira crítica depois do fim do dia da PRÓPRIA loja', () => {
+    const situacao = async (id: string) => (await q(`select status from ordem_producao where id = $1`, [id]))[0].status as string;
+
+    it('ordens de 06/12 aguardando em Manaus e em São Paulo (mesma empresa): às 03h30 UTC de 07/12 só a de São Paulo fica crítica; às 04h30 UTC, a de Manaus também (antes: as duas às 03h30)', async () => {
+      const e = await empresa('critica dois fusos', 'America/Manaus');
+      const sp = (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Loja SP', 'America/Sao_Paulo') returning id`, [e.t]))[0].id as string;
+      const ficha = await fichaDaMassa(e);
+      const manaus = await ordem(e, ficha);
+      const saoPaulo = await ordem(e, ficha, { unidadeId: sp });
+      const semLoja = await ordem(e, ficha, { unidadeId: null }); // empresa de duas lojas: sem loja = o fuso da operação
+      for (const id of [manaus, saoPaulo, semLoja]) await e.svc.concluir(e.t, id, { tipo: 'total', viaImpressa: true });
+      as(NOITE_EM_MANAUS);
+      expect(await (e.svc as any).promoverPendenciasCriticas(e.t, NOITE_EM_MANAUS)).toBe(2);
+      expect([await situacao(manaus), await situacao(saoPaulo), await situacao(semLoja)]).toEqual([
+        'aguardando_lancamento', 'pendencia_critica', 'pendencia_critica',
+      ]);
+      const depois = new Date('2026-12-07T04:30:00Z'); // 00h30 de 07/12 em Manaus: o dia dela acabou
+      as(depois);
+      expect(await (e.svc as any).promoverPendenciasCriticas(e.t, depois)).toBe(1);
+      expect(await situacao(manaus)).toBe('pendencia_critica');
+    });
+
+    it('sem loja numa empresa de UMA loja (Manaus): vale o fuso dela; e a ordem do dia que ainda corre não muda', async () => {
+      const e = await empresa('critica sem loja', 'America/Manaus');
+      const ficha = await fichaDaMassa(e);
+      const semLoja = await ordem(e, ficha, { unidadeId: null });
+      const hoje = await ordem(e, ficha, { dataProducao: '2026-12-07' });
+      for (const id of [semLoja, hoje]) await e.svc.concluir(e.t, id, { tipo: 'total', viaImpressa: true });
+      as(NOITE_EM_MANAUS);
+      expect(await (e.svc as any).promoverPendenciasCriticas(e.t, NOITE_EM_MANAUS)).toBe(0);
+      const depois = new Date('2026-12-08T04:30:00Z');
+      as(depois);
+      expect(await (e.svc as any).promoverPendenciasCriticas(e.t, depois)).toBe(2);
+      expect([await situacao(semLoja), await situacao(hoje)]).toEqual(['pendencia_critica', 'pendencia_critica']);
+    });
+  });
 });

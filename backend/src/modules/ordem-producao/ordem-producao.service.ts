@@ -976,21 +976,40 @@ export class OrdemProducaoService {
     };
   }
 
-  // Job diário: ordens em aguardando_lancamento cuja data prevista passou de 1 dia
-  // viram pendencia_critica (sobem no painel do gerente/C&O; exigem desfecho).
-  async promoverPendenciasCriticas() {
-    const corte = dataNoFuso(new Date(Date.now() - 24 * 3600 * 1000));
-    const rows = await this.db
-      .update(ordemProducao)
-      .set({ status: 'pendencia_critica', updatedAt: new Date() })
-      .where(
-        and(
-          eq(ordemProducao.status, 'aguardando_lancamento'),
-          lte(ordemProducao.dataProducao, corte),
-          isNull(ordemProducao.deletedAt),
-        ),
-      )
-      .returning({ id: ordemProducao.id, tenantId: ordemProducao.tenantId });
-    return rows.length;
+  // Job diário: ordens em aguardando_lancamento cujo dia previsto JÁ ACABOU viram pendencia_critica (sobem no painel do
+  // gerente/C&O; exigem desfecho).
+  //
+  // O DIA QUE ACABOU É O DA PRÓPRIA LOJA (EST-R1-98 da auditoria do Estoque, PDF R1): o corte era "ontem em São Paulo" para todas
+  // as ordens — às 03h30 UTC de 07/12 (23h30 de 06/12 em Manaus) a ordem de 06/12 da loja de Manaus já virava pendência crítica,
+  // com o dia dela ainda aberto. Agora cada ordem compara a data dela com o HOJE do fuso gravado da sua loja (`unidade.timezone`;
+  // sem a loja, o da única loja da empresa — a régua do `fusoDaLojaDoEstoque`; fuso ausente ou inválido = o da operação): crítica
+  // só quando `data_producao < hoje da loja`. Uma leitura dos pares (empresa, loja, fuso) que têm ordem aguardando, o dia de cada
+  // par aqui (o `Intl` do Node, como o resto do projeto) e UMA gravação para todas (`from (values …)`) — nada de laço de N.
+  // `soTenant` = só a empresa do teste (V32); o job chama sem nada (todas).
+  async promoverPendenciasCriticas(soTenant?: string, agora: Date = new Date()) {
+    const r: any = await this.db.execute(sql`
+      select distinct o.tenant_id as "tenantId", o.unidade_id as "unidadeId",
+             case when o.unidade_id is not null then u.timezone
+                  else (select case when count(*) = 1 then min(x.timezone) end
+                          from unidade x where x.tenant_id = o.tenant_id and x.deleted_at is null) end as fuso
+        from ordem_producao o
+        left join unidade u on u.id = o.unidade_id and u.tenant_id = o.tenant_id
+       where o.status = 'aguardando_lancamento'
+         and o.deleted_at is null
+         ${soTenant ? sql`and o.tenant_id = ${soTenant}` : sql``}`);
+    const pares = (r.rows ?? r) as { tenantId: string; unidadeId: string | null; fuso: string | null }[];
+    if (!pares.length) return 0;
+    const dias = pares.map((p) => sql`(${p.tenantId}::uuid, ${p.unidadeId}::uuid, ${dataNoFusoDaLoja(agora, p.fuso)}::date)`);
+    const feito: any = await this.db.execute(sql`
+      update ordem_producao o
+         set status = 'pendencia_critica', updated_at = now()
+        from (values ${sql.join(dias, sql`, `)}) as v(tenant_id, unidade_id, hoje)
+       where o.tenant_id = v.tenant_id
+         and o.unidade_id is not distinct from v.unidade_id
+         and o.status = 'aguardando_lancamento'
+         and o.deleted_at is null
+         and o.data_producao < v.hoje
+      returning o.id`);
+    return ((feito.rows ?? feito) as any[]).length;
   }
 }
