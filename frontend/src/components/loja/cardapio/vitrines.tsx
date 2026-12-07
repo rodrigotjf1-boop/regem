@@ -7,6 +7,7 @@ import { EvFaixa, EvIcone, EvTopo } from '../eventos/contexto';
 import { avisoDaPausa } from '@/lib/pausa-dos-pedidos';
 import { fraseDaVolta, textosDoOutroHorario } from '@/lib/dia-especial';
 import { ComDestaque, ContadorDaPausa, MensagemComDestaque } from '@/components/delivery/pausa/aviso-da-pausa';
+import { rotuloDoCupom } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
 
@@ -326,13 +327,8 @@ function beneficiosDaLoja(c: Cardapio) {
   const plano = (c.fidStatus?.planos ?? []).find((p: any) => p.ativo !== false) ?? (c.promosLoja?.planos ?? [])[0] ?? null;
   const saldoCb = Number(c.cashbackInfo?.valor) || 0;
   const pctCb = (c.cashbackInfo?.planos ?? []).map((p: any) => Number(p.percentual) || 0).find((v: number) => v > 0) ?? 0;
-  const rotCupom = cupom
-    ? cupom.tipo === 'fretegratis'
-      ? 'frete grátis'
-      : cupom.tipo === 'percentual'
-        ? `${cupom.valor}% off`
-        : `${brl(cupom.valor)} off`
-    : '';
+  // O mesmo rótulo do fechamento, com o teto do percentual (PROMO-R1-50).
+  const rotCupom = cupom ? rotuloDoCupom(cupom, 'frete grátis') : '';
   return { cupom, rotCupom, plano: c.loja?.fidelidadeAtiva ? plano : null, saldoCb, pctCb, fidelidade: !!c.loja?.fidelidadeAtiva };
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from 'react';
 import { api } from '@/lib/api';
+import { listaNaoLida, proximaLista, semLinhasDaLista, type ListaLida } from '@/lib/lista-lida';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Gaveta } from '@/components/ui/sobreposto';
@@ -96,13 +97,32 @@ export function GavetaDestinoDoBanner({
   const [de, setDe] = useState(String(banner.apareceDe ?? '').slice(0, 10));
   const [ate, setAte] = useState(String(banner.apareceAte ?? '').slice(0, 10));
   const [erro, setErro] = useState('');
-  const [cupons, setCupons] = useState<string[] | null>(null);
+  // Os cupons para escolher (PROMO-R1-43, V37): a falha da leitura NÃO é lista vazia — antes, o 503 virava "Escolha o cupom…"
+  // sem nenhum cupom e sem aviso. Cada leitura tem o seu estado (`lista-lida.ts`): deu certo (a vazia também), falhou (fica a
+  // última lista boa, com "Tentar de novo") ou recusada (o perfil não vê). Ler de novo não mexe no que está sendo editado.
+  const [cupons, setCupons] = useState<ListaLida<string>>(listaNaoLida);
+  const [leituraCupons, setLeituraCupons] = useState(0);
   useEffect(() => {
+    let vale = true; // só a leitura mais nova entra (V64)
+    setCupons((l) => ({ ...l, estado: 'carregando', motivo: '' }));
     api
       .cardapioCupons()
-      .then((r: any) => setCupons((Array.isArray(r) ? r : []).filter((c: any) => c?.ativo !== false && c?.codigo).map((c: any) => String(c.codigo))))
-      .catch(() => setCupons([]));
-  }, []);
+      .then(
+        (r: any) => ({
+          status: 'fulfilled' as const,
+          // Fora do formato (não é lista) segue como veio: `proximaLista` trata como falha, nunca como "nenhum cupom".
+          value: Array.isArray(r) ? r.filter((c: any) => c?.ativo !== false && c?.codigo).map((c: any) => String(c.codigo)) : r,
+        }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
+      )
+      .then((res) => {
+        if (vale) setCupons((anterior) => proximaLista<string>(anterior, res));
+      });
+    return () => {
+      vale = false;
+    };
+  }, [leituraCupons]);
+  const semCupons = semLinhasDaLista(cupons); // 'vazio' | 'erro' | 'recusada' | 'carregando' | null (com lista)
 
   function escolher(g: Grupo) {
     setGrupo(g);
@@ -171,16 +191,46 @@ export function GavetaDestinoDoBanner({
         {grupo === 'coupon' && (
           <div className="space-y-1">
             <label htmlFor={`${id}-cup`} className="text-sm font-semibold">Cupom</label>
-            <select id={`${id}-cup`} className={sel} value={valor} onChange={(e) => setValor(e.target.value)} disabled={cupons === null}>
-              <option value="">{cupons === null ? 'Carregando os cupons…' : 'Escolha o cupom…'}</option>
-              {valor && cupons && !cupons.includes(valor) && <option value={valor}>{valor}</option>}
-              {(cupons ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+            {/* Sem lista confirmada (lendo, falhou, recusada) não se escolhe — o cupom já escolhido segue no campo. */}
+            <select id={`${id}-cup`} className={sel} value={valor} onChange={(e) => setValor(e.target.value)} disabled={!cupons.lida}>
+              <option value="">
+                {semCupons === 'carregando'
+                  ? 'Carregando os cupons…'
+                  : semCupons === 'erro' || semCupons === 'recusada'
+                    ? 'Cupons não lidos'
+                    : semCupons === 'vazio'
+                      ? 'Nenhum cupom ativo'
+                      : 'Escolha o cupom…'}
+              </option>
+              {valor && !cupons.linhas.includes(valor) && <option value={valor}>{valor}</option>}
+              {cupons.linhas.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
+            {cupons.estado === 'erro' && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold text-destructive">
+                  {cupons.lida
+                    ? `Não consegui atualizar os cupons (${cupons.motivo}). A lista é a da última leitura.`
+                    : `Não consegui ler os cupons (${cupons.motivo}).`}
+                </span>
+                <Button type="button" size="sm" variant="outline" onClick={() => setLeituraCupons((n) => n + 1)}>
+                  Tentar de novo
+                </Button>
+              </div>
+            )}
+            {cupons.estado === 'recusada' && <p className="text-sm text-secondary-foreground">Seu acesso não mostra a lista de cupons.</p>}
+            {semCupons === 'vazio' && <p className="text-sm text-secondary-foreground">Nenhum cupom ativo ainda: cadastre um para o banner abrir.</p>}
             <a href="/cupons" className="inline-block text-xs font-semibold underline underline-offset-2">＋ cadastrar novo cupom</a>
           </div>
         )}
         {grupo === 'vagas' && (
-          <p className="text-sm text-secondary-foreground">Abre a página de vagas da loja (a mesma do QR), com as vagas abertas. Sem a página ligada, o banner não abre nada.</p>
+          <div className="space-y-1.5 text-sm text-secondary-foreground">
+            <p>Abre a página de vagas da loja do cardápio (a mesma do QR), com as vagas abertas.</p>
+            {/* PROMO-R1-49: a regra do servidor (`bannersDoPublico`) — nunca a página de outra loja "escolhida" pela ordem. */}
+            <p>
+              Se essa loja não tiver a página ligada, abre a de outra loja só quando ela for a única página ligada da empresa. Com duas ou
+              mais páginas de outras lojas, ou nenhuma, o banner não abre nada.
+            </p>
+          </div>
         )}
         {grupo === 'clube' && (
           <div className="space-y-1">

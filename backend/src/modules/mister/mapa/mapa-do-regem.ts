@@ -184,6 +184,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/campanhas/{id}/metricas', marca: 'le', frase: 'Resultado de uma campanha: enviados, falhas, cupons usados e pedidos que vieram dela' },
   { rota: 'GET /api/v1/campanhas/optout', marca: 'le', frase: 'campanha: listar optout', pessoal: true },
   { rota: 'GET /api/v1/campanhas/previa', marca: 'le', frase: 'campanha: previa', pessoal: true },
+  { rota: 'GET /api/v1/campanhas/cupom', marca: 'le', frase: 'campanha: conferir o cupom antes de criar (se existe, se vale e se bate com o que a campanha pede)' },
   { rota: 'GET /api/v1/cardapio/agendado/janelas', marca: 'le', frase: 'Pedido agendado: as janelas de horário e o limite de pedidos de cada uma', consulta: ['dia', 'tipo', 'pedidoId'] },
   { rota: 'GET /api/v1/cardapio/areas-entrega', marca: 'le', frase: 'Área de entrega desenhada no mapa: cada área com a taxa, o tempo, o pedido mínimo e o frete grátis' },
   { rota: 'GET /api/v1/cardapio/auto-pausa', marca: 'le', frase: 'Pausa automática do cardápio digital: quando ele pausa e reabre sozinho' },

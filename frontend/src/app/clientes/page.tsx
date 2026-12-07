@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { api, getCategoria, getPermissoes } from '@/lib/api';
+import { api, getCategoria, getColaboradorDaSessao, getPermissoes, getUnidadeAtual } from '@/lib/api';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { uuid } from '@/lib/uuid';
+import { paginaDaResposta } from '@/components/marketing/campanha-regras';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
@@ -81,6 +84,7 @@ export default function ClientesPage() {
   const [campErroPrevia, setCampErroPrevia] = useState<string | null>(null);
   const campLeitura = useRef(0);
   const [campanhas, setCampanhas] = useState<any[] | null>(null);
+  const [campanhasTotal, setCampanhasTotal] = useState(0);
   const [funil, setFunil] = useState<any>(null);
   const [campInstancia, setCampInstancia] = useState<'loja' | 'marketing'>('loja');
   const [mktStatus, setMktStatus] = useState<any>(null);
@@ -382,36 +386,50 @@ export default function ClientesPage() {
 
   async function enviarCampanha() {
     if (campMsg.trim().length < 3) return toast.error('Escreva a mensagem da campanha.');
+    const corpo = {
+      segmento: seg,
+      mensagem: campMsg.trim(),
+      intervaloSeg: campIntervalo,
+      tetoDia: campTeto ? Number(campTeto) : null,
+      instanciaTipo: campInstancia,
+      ...(perfilLigado && campHabitual ? { envioHabitual: true } : {}),
+    };
+    // A chave da criação (PROMO-R1-36, V149): o reenvio depois de uma resposta perdida devolve a campanha já criada.
+    const armazem = sessaoDoNavegador();
+    const chave = chaveDaIntencao(armazem, 'campanha-clientes', donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, {
+      qualquerConteudo: true,
+    });
     setCampEnviando(true);
     try {
-      const r: any = await api.crmCampanhaCriar({
-        segmento: seg,
-        mensagem: campMsg.trim(),
-        intervaloSeg: campIntervalo,
-        tetoDia: campTeto ? Number(campTeto) : null,
-        instanciaTipo: campInstancia,
-        ...(perfilLigado && campHabitual ? { envioHabitual: true } : {}),
-      });
+      const r: any = await api.crmCampanhaCriar({ ...corpo, chave });
+      liberarIntencao(armazem, 'campanha-clientes', chave);
       toast.success(
-        `Campanha criada — ${r?.total ?? 0} destinatários. ` +
-          (perfilLigado && campHabitual ? 'Cada um recebe perto da hora em que costuma pedir.' : 'O envio começa pausado.'),
+        r?.repetida
+          ? `Esta campanha já tinha sido criada (a resposta anterior não chegou): ${r?.total ?? 0} destinatários. Nada foi criado de novo.`
+          : `Campanha criada — ${r?.total ?? 0} destinatários. ` +
+              (perfilLigado && campHabitual ? 'Cada um recebe perto da hora em que costuma pedir.' : 'O envio começa pausado.'),
       );
       setCampModal(false);
       setCampMsg('');
     } catch (e) {
+      if (respostaDecidiu(e)) liberarIntencao(armazem, 'campanha-clientes', chave);
       toast.error(e instanceof Error ? e.message : 'Erro ao criar campanha');
     } finally {
       setCampEnviando(false);
     }
   }
 
+  // As 50 campanhas mais novas (o histórico inteiro, em páginas, fica em Delivery › Marketing). A falha não vira "Nenhuma
+  // campanha ainda" (PROMO-R1-40): avisa e não abre a lista.
   async function abrirCampanhas() {
     setCampanhas(null);
     try {
-      const r: any = await api.crmCampanhas();
-      setCampanhas(Array.isArray(r) ? r : []);
-    } catch {
-      setCampanhas([]);
+      const p = paginaDaResposta<any>(await api.crmCampanhas({ limite: 50 }));
+      if (!p) throw new Error('resposta fora do formato esperado');
+      setCampanhas(p.itens);
+      setCampanhasTotal(p.total);
+    } catch (e) {
+      toast.error(`Não consegui ler as campanhas agora (${e instanceof Error && e.message ? e.message : 'sem resposta do servidor'}).`);
     }
   }
 
@@ -1176,6 +1194,11 @@ export default function ClientesPage() {
               <div className="scroll-fino max-h-[60vh] overflow-y-auto px-4 py-3">
                 {campanhas.length === 0 && (
                   <p className="text-sm text-muted-foreground">Nenhuma campanha ainda.</p>
+                )}
+                {campanhasTotal > campanhas.length && (
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    As {campanhas.length} mais novas de {campanhasTotal}. Todas em Delivery › Marketing.
+                  </p>
                 )}
                 <ul className="space-y-2">
                   {campanhas.map((k) => (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { getClienteToken, limparCliente, setClienteToken } from '@/components/loja/tipos';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import type { Cardapio } from './use-cardapio';
 import { brl, Ic } from './partes';
 import { AniversarioNoPerfil } from './aniversario-do-cliente';
@@ -11,6 +12,7 @@ import { PrivacidadeNaConta } from './privacidade';
 import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
+import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,6 +23,11 @@ import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 // fidelidade, cupons, ofertas) e perfil (endereços, promoções pelo WhatsApp, sair, excluir conta).
 
 type Aba = 'pedidos' | 'beneficios' | 'perfil';
+
+/** A intenção do "trocar pontos por produto" na sessão da aba (PROMO-R1-29). */
+const TIPO_DO_RESGATE = 'cashback-resgate';
+const novaChaveDoResgate = () =>
+  globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
 
 const hhmm = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null;
@@ -724,11 +731,20 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
   }, [carregarStatus]);
 
   async function resgatarProduto(produtoId: string) {
+    // A intenção deste toque (PROMO-R1-29, V149): se a resposta se perde e o cliente toca de novo (ou recarrega), vai a MESMA
+    // chave e o servidor devolve o vale da 1ª vez, sem gastar os pontos outra vez. Fica na sessão da aba, presa a este cliente
+    // e a esta loja, até a resposta (`intencao-pendente.ts`).
+    const clienteToken = getClienteToken(token) || undefined;
+    const armazem = sessaoDoNavegador();
+    const dono = donoDaIntencao((clienteToken ?? '').slice(-16), token);
+    const chave = chaveDaIntencao(armazem, TIPO_DO_RESGATE, dono, { produtoId }, novaChaveDoResgate);
     try {
-      await api.cardapioCashbackResgatar(token, getClienteToken(token) || undefined, produtoId);
+      await api.cardapioCashbackResgatar(token, clienteToken, produtoId, chave);
+      liberarIntencao(armazem, TIPO_DO_RESGATE, chave);
       c.avisar('Produto resgatado: o desconto entra no seu próximo pedido.');
       carregarStatus();
     } catch (e) {
+      if (respostaDecidiu(e)) liberarIntencao(armazem, TIPO_DO_RESGATE, chave);
       c.avisar(e instanceof Error ? e.message : 'Não foi possível resgatar.');
     }
   }
@@ -752,7 +768,6 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
   const naCarteira = (status?.resgates ?? []).filter((r: any) => r.status === 'resgatado');
   const cupons: any[] = data?.cupons ?? [];
   const ofertas: any[] = c.produtosPromo;
-  const rotuloCupom = (x: any) => (x.tipo === 'fretegratis' ? 'Frete grátis' : x.tipo === 'percentual' ? `${x.valor}% off` : `${brl(x.valor)} off`);
   const nada =
     data &&
     !data.fidelidadeAtiva &&
@@ -923,9 +938,11 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
               <div>
                 <b>{x.codigo}</b>
                 <small>
-                  {rotuloCupom(x)}
+                  {/* O mesmo rótulo do fechamento, com o teto (PROMO-R1-50); a validade é o último dia inteiro, data civil
+                      (PROMO-R1-42: `new Date('2026-12-31')` em São Paulo mostrava 30/12). */}
+                  {rotuloDoCupom(x)}
                   {x.minimo ? ` · mín. ${brl(x.minimo)}` : ''}
-                  {x.validade ? ` · até ${new Date(x.validade).toLocaleDateString('pt-BR')}` : ''}
+                  {dataCivil(x.validade) ? ` · até ${dataCivil(x.validade)}` : ''}
                 </small>
               </div>
               <button type="button" className="lk" onClick={() => void usarCupom(x.codigo)}>

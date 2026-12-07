@@ -185,6 +185,9 @@ descrever('descontos no cancelamento (Postgres real)', () => {
         }),
         insert: (...a: any[]) => db.insert(...a),
         update: (...a: any[]) => db.update(...a),
+        // O lançamento de cada tipo entra numa transação sob a trava do saldo (PROMO-R1-27): a leitura do pedido acima é a do
+        // portão; dentro da transação, o banco de verdade.
+        transaction: (fn: any) => db.transaction(fn),
       } as any);
     await Promise.all([servidor().estornarPedido(l.t, id, TEL, true), servidor().estornarPedido(l.t, id, TEL, true)]);
     expect(chegaram).toBe(2);
