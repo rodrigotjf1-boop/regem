@@ -251,4 +251,29 @@ descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgre
     // A busca conferida (V158): até 100 letras.
     await expect(ler(s, t, { itemId: papel, busca: 'x'.repeat(101) }, loja)).rejects.toMatchObject({ status: 400 });
   });
+
+  it('EST-R1-104: a planilha traz TODAS as linhas do conjunto escolhido, com os mesmos filtros, sem depender das páginas', async () => {
+    const { t, loja } = await empresa('Planilha');
+    const s = svc();
+    const copo = await insumo(t, 'Copo descartável');
+    await centoEUm(t, loja, copo);
+
+    // A 1ª página tem 100; a planilha (`todas=1`) leva as 101, na MESMA ordem e com as mesmas linhas das duas páginas.
+    const p1 = await ler(s, t, { itemId: copo }, loja);
+    const p2 = await ler(s, t, { itemId: copo, antesDe: p1.proximo }, loja);
+    const tudo = await ler(s, t, { itemId: copo, todas: '1' }, loja);
+    expect(tudo.linhas).toHaveLength(101); // antes: 100 (o `todas` não existia)
+    expect(tudo.proximo).toBeNull();
+    expect(tudo.linhas.map((l: any) => l.id)).toEqual([...p1.linhas, ...p2.linhas].map((l: any) => l.id));
+
+    // Os mesmos filtros da tela: a busca que deixa 1 linha → a planilha leva 1 (antes: as 101 das páginas abertas); o tipo.
+    const uma = await ler(s, t, { itemId: copo, todas: '1', busca: 'nota procurada' }, loja);
+    expect(uma.linhas.map((l: any) => l.motivo)).toEqual(['nota procurada']);
+    expect((await ler(s, t, { itemId: copo, todas: '1', tipo: 'saidas' }, loja)).linhas).toEqual([]);
+    expect((await ler(s, t, { itemId: copo, todas: '1', desde: somarDias(hojeNaLoja(), 1) }, loja).catch((e: any) => e.status))).toBe(400);
+
+    // O `todas` conferido (V158): só "1", e sem página.
+    for (const ruim of [{ todas: 'sim' }, { todas: '1', limite: '50' }, { todas: '1', antesDe: p1.proximo }])
+      await expect(ler(s, t, { itemId: copo, ...ruim }, loja)).rejects.toMatchObject({ status: 400 });
+  });
 });

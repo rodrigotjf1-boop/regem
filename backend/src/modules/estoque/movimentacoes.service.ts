@@ -234,7 +234,7 @@ export class MovimentacoesService {
    */
   async listar(
     tenantId: string,
-    q: { itemId?: string; dias?: string; desde?: string; tipo?: string; antesDe?: string; limite?: string; busca?: string },
+    q: { itemId?: string; dias?: string; desde?: string; tipo?: string; antesDe?: string; limite?: string; busca?: string; todas?: string },
     atual: string | null,
     verValores: boolean,
   ) {
@@ -263,6 +263,12 @@ export class MovimentacoesService {
     const busca = q.busca == null ? '' : String(q.busca).trim();
     if (busca.length > 100) throw new BadRequestException('A busca vai até 100 letras.');
     const termo = normalizarBusca(busca);
+    // A PLANILHA (EST-R1-104): `todas=1` devolve o conjunto escolhido inteiro (período, tipo e busca), sem página — a tela
+    // exportava só as páginas que a pessoa tinha aberto. Com `limite` ou `antesDe` não faz sentido: 400.
+    const todas = !(q.todas == null || q.todas === '');
+    if (todas && String(q.todas) !== '1') throw new BadRequestException('O parâmetro "todas" só aceita 1 (a planilha, o conjunto inteiro).');
+    if (todas && (q.antesDe || !(q.limite == null || q.limite === '')))
+      throw new BadRequestException('A planilha traz o conjunto inteiro: sem "limite" nem "antesDe".');
     let cursor: { us: bigint; id: string } | null = null;
     if (q.antesDe) {
       const m = /^(\d{1,20})\|([0-9a-f-]{36})$/i.exec(String(q.antesDe));
@@ -538,7 +544,7 @@ export class MovimentacoesService {
     );
     doTipo.reverse();
     const antes = cursor ? doTipo.filter((x) => x._us < cursor!.us || (x._us === cursor!.us && x._id < cursor!.id)) : doTipo;
-    const pagina = antes.slice(0, limite);
+    const pagina = todas ? antes : antes.slice(0, limite);
     const ultima = pagina[pagina.length - 1];
     const saldoAtual = await this.saldoNaLoja(this.db, tenantId, itemId, loja);
     return {
@@ -552,7 +558,7 @@ export class MovimentacoesService {
       tipo,
       contagens,
       linhas: pagina.map(({ _us, _id, ...resto }) => resto),
-      proximo: antes.length > limite && ultima ? `${ultima._us}|${ultima._id}` : null,
+      proximo: !todas && antes.length > limite && ultima ? `${ultima._us}|${ultima._id}` : null,
     };
   }
 
