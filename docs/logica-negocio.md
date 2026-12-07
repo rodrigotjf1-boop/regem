@@ -205,6 +205,20 @@ Alimenta o comparativo da Visão C&O. Enquanto não há PDV, `Receita` pode ser 
 
 Operador informa o contado SEM ver o esperado; sistema calcula `diferenca = contado − esperado` por meio de pagamento (dinheiro, cartão, Pix). Sangria/suprimento = lançamentos com motivo. Diferença acima do limite configurável → ocorrência automática (liga com a gamificação) + auditoria.
 
+**Apuração do turno — uma conta só (`backend/src/common/apuracao-do-caixa.ts`, REL-R1-02 da auditoria de Relatórios, 07/12/2026).** O fechamento, a reconciliação e o cupom do turno em Relatórios › Turnos leem a mesma função:
+
+```
+esperado[forma] = Σ (entrada − saída) de TODOS os lançamentos da sessão, pela chave formaDoCaixa (vazia = dinheiro;
+                  crédito e débito = cartão) + abertura (só no dinheiro)
+movimento[forma] = venda (as entradas) + estorno (lançamento com estorno_de, no turno em que foi FEITO, com a forma dele)
+                 + outras saídas (pagamento ao entregador…) + sangria + suprimento
+líquido[forma]  = venda + estorno + outras saídas          → o que o cupom mostra por forma
+líquido + sangria + suprimento + abertura (dinheiro) = esperado do fechamento
+composição      = de cada comanda, só o líquido dela NESTE turno, dividido pela regra de faturamento (common/faturamento.ts)
+```
+
+O turno é do dia em que ABRIU (D1 do dono): a lista de turnos e o cupom. Operações de caixa não agrupa por turno — lista cada operação no instante dela, pelo relógio da operação (`noPeriodo`): o cancelamento por `cancelada_em` (a régua de Vendas), a sangria e o suprimento por `created_at`.
+
 ### 2.6 Indicadores financeiros do Mister (versão 7, V7f)
 
 Regra geral: **sem dado, o indicador não aparece.** A resposta diz o que falta e o caminho do menu. Nunca R$ 0, nunca 100% de margem, nunca média do setor. A conta vive em `backend/src/modules/mister/mister-indicadores.ts`.

@@ -73,7 +73,8 @@ descrever('relatórios por loja, no dia e na hora da operação (sessão do banc
       [t, A, br(`${DIA} 22:50:00`)],
     );
     sessaoA = (await q(`insert into caixa_sessao (tenant_id, unidade_id, status, origem, valor_abertura, aberta_em, fechada_em) values ($1, $2, 'fechada', 'pdv', 0, $3::timestamptz, $3::timestamptz + interval '2 hours') returning id`, [t, A, br(`${DIA} 21:15:00`)]))[0].id;
-    await q(`insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, categoria, forma, data, sessao_id) values ($1, $2, 'saida', 50, 'sangria', 'dinheiro', $3, $4)`, [t, A, DIA, sessaoA]);
+    // A sangria no INSTANTE em que foi feita (REL-R1-09: Operações de caixa filtra pelo `created_at`, não pela data).
+    await q(`insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, categoria, forma, data, sessao_id, created_at) values ($1, $2, 'saida', 50, 'sangria', 'dinheiro', $3, $4, $5::timestamptz)`, [t, A, DIA, sessaoA, br(`${DIA} 22:00:00`)]);
     await retirada(t, a1, `${DIA} 22:40:00`, '1× Suco A de teste');
 
     // ── loja B ──
@@ -85,7 +86,7 @@ descrever('relatórios por loja, no dia e na hora da operação (sessão do banc
       [t, B, b2, br(`${DIA} 23:40:00`)],
     );
     sessaoB = (await q(`insert into caixa_sessao (tenant_id, unidade_id, status, origem, valor_abertura, aberta_em, fechada_em) values ($1, $2, 'fechada', 'pdv', 0, $3::timestamptz, $3::timestamptz + interval '2 hours') returning id`, [t, B, br(`${DIA} 10:00:00`)]))[0].id;
-    await q(`insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, categoria, forma, data, sessao_id) values ($1, $2, 'saida', 20, 'sangria', 'dinheiro', $3, $4)`, [t, B, DIA, sessaoB]);
+    await q(`insert into lancamento_caixa (tenant_id, unidade_id, tipo, valor, categoria, forma, data, sessao_id, created_at) values ($1, $2, 'saida', 20, 'sangria', 'dinheiro', $3, $4, $5::timestamptz)`, [t, B, DIA, sessaoB, br(`${DIA} 11:00:00`)]);
     await retirada(t, b1, `${DIA} 13:05:00`, '1× Suco B de teste');
 
     // ── vizinhos do dia: não são do dia 10 em Brasília (em UTC, o primeiro "seria") ──

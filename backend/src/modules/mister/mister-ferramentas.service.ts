@@ -3713,7 +3713,9 @@ export class MisterFerramentasService {
             }
           : { fechadoPor: String(t.fechadaPor ?? ''), fechadoEm: dataHoraCurta(t.fechadaEm) }),
         abertura: reais(t.abertura),
+        // A venda e o estorno do turno lado a lado (REL-R1-02): o Pix estornado no mesmo turno não fica como venda.
         vendas: reais(t.vendas),
+        estornos: reais(t.estornos),
         sangrias: reais(t.sangrias),
         suprimentos: reais(t.suprimentos),
         ...(aberto ? {} : { esperado: reais(t.esperado), informado: reais(t.informado), diferenca: reais(t.diferenca) }),

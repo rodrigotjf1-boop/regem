@@ -48,7 +48,24 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
       rodape={
         <>
           {formas.length > 0 && (
-            <Button type="button" variant="outline" onClick={() => baixarCsv(`turno-${String(turno.id).slice(0, 6)}-formas`, formas.map((f) => ({ forma: f.forma, vendas: f.qtd, total: f.total ?? '' })))}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                baixarCsv(
+                  `turno-${String(turno.id).slice(0, 6)}-formas`,
+                  formas.map((f) => ({
+                    forma: f.forma,
+                    vendas: f.qtd,
+                    'valor das vendas': f.vendas ?? '',
+                    estornos: f.qtdEstornos ?? 0,
+                    'valor dos estornos': f.estornos ?? '',
+                    'outras saídas': f.outrasSaidas ?? '',
+                    líquido: f.total ?? '',
+                  })),
+                )
+              }
+            >
               <Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV
             </Button>
           )}
@@ -85,11 +102,24 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
             {formas.length === 0 ? (
               <p className={`text-sm ${texto2}`}>Sem vendas neste turno.</p>
             ) : (
+              // Cada forma pela apuração do FECHAMENTO (REL-R1-02): a venda, o estorno feito neste turno e o líquido, que é o
+              // que a forma movimentou — o Pix vendido e estornado no mesmo turno fica em R$ 0,00, como no fechamento.
               <ul className="divide-y divide-border rounded-md border border-border">
                 {formas.map((f) => (
-                  <li key={f.forma} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
-                    <span className="min-w-0 break-words font-semibold capitalize">{f.forma}</span>
-                    <span className="font-mono">{rs(f.total)} <span className={`font-sans text-xs ${texto2}`}>({f.qtd})</span></span>
+                  <li key={f.chave ?? f.forma} className="space-y-1 px-3 py-2 text-sm">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                      <span className="min-w-0 break-words font-semibold capitalize">{f.forma}</span>
+                      <span className="font-mono"><span className={`font-sans text-xs ${texto2}`}>líquido</span> {rs(f.total)}</span>
+                    </div>
+                    <dl className={`flex flex-wrap gap-x-4 gap-y-0.5 text-xs ${texto2}`}>
+                      <div className="flex flex-wrap gap-x-1"><dt>Vendas ({f.qtd})</dt><dd className="font-mono">{rs(f.vendas)}</dd></div>
+                      {Number(f.qtdEstornos) > 0 && (
+                        <div className="flex flex-wrap gap-x-1"><dt>Estornos ({f.qtdEstornos})</dt><dd className="font-mono">{rs(f.estornos)}</dd></div>
+                      )}
+                      {Number(f.qtdOutrasSaidas) > 0 && (
+                        <div className="flex flex-wrap gap-x-1"><dt>Outras saídas ({f.qtdOutrasSaidas})</dt><dd className="font-mono">{rs(f.outrasSaidas)}</dd></div>
+                      )}
+                    </dl>
                   </li>
                 ))}
               </ul>
@@ -140,17 +170,19 @@ export function AbaTurnos({ leitura, verFin, todas }: { leitura: Leitura<any>; v
   const filtrando = !!(busca.trim() || origem || operador || sit >= 0);
   const limpar = () => { setBusca(''); setOrigem(''); setOperador(''); setSit(-1); };
   const totalVendas = linhas.reduce((s, t) => s + Number(t.vendas ?? 0), 0);
+  // Em centavos, para a soma dos estornos não sair com resto de ponto flutuante.
+  const totalEstornos = linhas.reduce((s, t) => s + Math.round(Number(t.estornos ?? 0) * 100), 0) / 100;
   const exportar = () =>
     baixarCsv('turnos-do-periodo', linhas.map((t) => ({
       origem: t.origem, 'abriu em': dataHora(t.abertaEm), 'quem abriu': t.abertaPor ?? '', 'fechou em': t.fechadaEm ? dataHora(t.fechadaEm) : 'aberto', 'quem fechou': t.fechadaPor ?? '',
-      ...(verFin ? { abertura: t.abertura, vendas: t.vendas, sangrias: t.sangrias, suprimentos: t.suprimentos, esperado: t.esperado ?? '', informado: t.informado ?? '', diferença: t.diferenca ?? '' } : {}),
+      ...(verFin ? { abertura: t.abertura, vendas: t.vendas, estornos: t.estornos ?? 0, líquido: t.liquido ?? '', sangrias: t.sangrias, suprimentos: t.suprimentos, esperado: t.esperado ?? '', informado: t.informado ?? '', diferença: t.diferenca ?? '' } : {}),
     })));
   const dinheiro = (titulo: string, campo: string, tracoNoZero = false) =>
     verFin ? [{ titulo, celula: (t: any) => (tracoNoZero && !Number(t[campo]) ? '—' : rs(t[campo])), classe: 'whitespace-nowrap font-mono' }] : [];
 
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
-      <TituloLista id={ID_TITULO} titulo="Turnos do período" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos" extra={verFin && linhas.length ? `vendas ${rs(totalVendas)}` : undefined}>
+      <TituloLista id={ID_TITULO} titulo="Turnos do período" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos" extra={verFin && linhas.length ? `vendas ${rs(totalVendas)}${totalEstornos ? ` · estornos ${rs(totalEstornos)}` : ''}` : undefined}>
         {linhas.length > 0 && <Button type="button" variant="outline" onClick={exportar}><Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV</Button>}
       </TituloLista>
       {!verFin && <AvisoSemValores />}
@@ -182,6 +214,8 @@ export function AbaTurnos({ leitura, verFin, todas }: { leitura: Leitura<any>; v
             },
             { titulo: 'Quem abriu', celula: (t) => quemAbriu(t) },
             ...dinheiro('Vendas', 'vendas'),
+            // O estorno feito no turno ao lado da venda (REL-R1-02): sem ele, o Pix estornado seguia como R$ 100 de venda.
+            ...dinheiro('Estornos', 'estornos', true),
             ...dinheiro('Sangrias', 'sangrias', true),
             ...dinheiro('Suprimentos', 'suprimentos', true),
             { titulo: 'Diferença', celula: (t) => <DiferencaDoTurno turno={t} /> },
