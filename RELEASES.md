@@ -374,7 +374,18 @@
 worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção (tirada antes de encerrar a pasta);
 entregue ao dono em `Documentos\Regem - release 1.30.18 (05-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no
 console. Pedido do dono de 04/12 à noite ("ao fim da auditoria do módulo edge… crie um novo .exe"). Substitui o da 1.30.17 em
-instalação nova (aquele tem o ERR-1268). **NÃO instalada** no servidor da loja (segue na 1.30.17, completo); o dono decide quando.
+instalação nova (aquele tem o ERR-1268). **INSTALADA no servidor da loja piloto em 07/12/2026 (06:02–06:27)**, com a loja
+fechada, de casa, a pedido do dono ("acesse o servidor através do i7 para instalarmos o novo .exe"): o instalador copiado pelo
+`scp` pelo i7 (SHA-256 conferido no servidor) e aberto na tela do servidor por uma tarefa agendada interativa (removida); o dono
+seguiu o assistente pela Área de Trabalho Remota por um túnel SSH pelo i7 — ligada só para o i7 (192.168.1.14) e com NLA; a conta
+do servidor não tem senha, então a proteção "senha em branco só no console" (`LimitBlankPasswordUse`) ficou desligada só durante a
+instalação, com o aval do dono — e no fim tudo voltou ao estado de antes (sessão devolvida à tela física pelo `tscon`, a proteção
+religada, a Área Remota desligada, a regra do firewall apagada). Reinstalação limpa: o envio à nuvem sem pendência, a cópia
+cifrada `pre-reinstalacao-20261207-060948`, o banco novo com as migrations 555 e 556 (a 557 pulada, só nuvem), e os serviços
+subiram SOZINHOS (o ERR-1268 corrigido de fato). A carga veio pela restauração do retrato (70.976 linhas em 06:12:35), o
+primeiro "sync ok" às 06:13:55. Conferido: o `/ping` na 1.30.18 com o banco e as rotinas, os 5 serviços de pé e automáticos, o
+app 200 na 3001, as tarefas `RegemEdgeUpdate`, `RegemEdgeRollback` e `RegemEdgeBackup` (SISTEMA), o ícone do servidor e a ponte
+do chat abertos na sessão do console, os 9 usuários da loja no banco local, e o `edge_status` na 1.30.18 em `sync_ok`.
 **O que leva:** o que entrou na `main` desde a 1.30.17 até o #1665 — a correção do ERR-1268 (#1629), a auditoria do Edge R1, a de
 Desempenho R1 (migs 555 e 556), a devolução parcial no Pix (mig 557, só nuvem; o servidor da loja passa a aceitar), o KDS
 (vermelho, abertura, destino no sync), o Estoque R1 e o Pix das formas cadastradas; o resto (atendente, 99, Mister) é da nuvem.
