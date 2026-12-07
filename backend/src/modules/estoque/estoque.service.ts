@@ -734,20 +734,44 @@ export class EstoqueService {
     const [ja] = await this.db.select().from(categoriaItem).where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId)));
     return ja;
   }
+  // Só sem produto ATIVO ligado (decisão do dono "Categoria excluída" da auditoria do Estoque de 06/12/2026 — a recomendada): o seletor
+  // tirava "Grãos" das categorias, mas o produto ligado continuava mostrando o nome, e ninguém sabia. Agora 409 com o motivo, quantos e
+  // até 5 nomes; nada se apaga em silêncio. A categoria TRAVADA (`for update`) antes de contar: o produto que está sendo ligado a ela
+  // agora (a chave estrangeira pega `for key share`) termina antes, e a contagem o vê.
   async removerCategoria(tenantId: string, id: string) {
-    const [row] = await this.db
-      .update(categoriaItem)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(categoriaItem.id, id),
-          eq(categoriaItem.tenantId, tenantId),
-          isNull(categoriaItem.deletedAt),
-        ),
-      )
-      .returning();
-    if (!row) throw new NotFoundException('Categoria não encontrada');
-    return { ok: true };
+    return this.db.transaction(async (tx) => {
+      const [cat] = await tx
+        .select({ id: categoriaItem.id, nome: categoriaItem.nome })
+        .from(categoriaItem)
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)))
+        .for('update');
+      if (!cat) throw new NotFoundException('Categoria não encontrada');
+      // Os nomes em ordem TOTAL (V168): o mesmo pedido mostra sempre os mesmos 5.
+      const res: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce((array_agg(i.nome order by i.nome collate "C", i.id))[1:5], '{}') as nomes
+          from item_estoque i
+         where i.tenant_id = ${tenantId} and i.categoria_item_id = ${id} and i.deleted_at is null`);
+      const r = (res.rows ?? res)[0] ?? {};
+      const n = Number(r.n ?? 0);
+      if (n > 0) {
+        const nomes: string[] = r.nomes ?? [];
+        const lista = nomes.map((x) => `"${x}"`).join(', ') + (n > nomes.length ? ` e mais ${n - nomes.length}` : '');
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'CATEGORIA_EM_USO',
+          message:
+            `A categoria "${cat.nome}" não pode ser excluída: ${n === 1 ? 'está em 1 produto ativo' : `está em ${n} produtos ativos`} ` +
+            `(${lista}). Mude a categoria destes produtos antes de excluir.`,
+          details: { produtos: n, nomes },
+        });
+      }
+      await tx
+        .update(categoriaItem)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)));
+      return { ok: true };
+    });
   }
 
   // Saldo derivado do ledger (entrada +, saida -, ajuste sinalizado).

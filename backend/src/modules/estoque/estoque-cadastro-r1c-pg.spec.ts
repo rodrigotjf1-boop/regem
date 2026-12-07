@@ -171,4 +171,72 @@ descrever('estoque, auditoria R1 de 06/12, frente B: exclusão, planilha, catego
     await expect(s.removerItem(t, sal, l, ator)).resolves.toEqual({ ok: true });
     expect(await excluido(sal)).toBe(true);
   });
+
+  // ── Decisão do dono "Categoria excluída" (PDF p.14; a recomendada) ─────────────────────────────────────────────────────────
+  const categoria = async (t: string, nome: string) =>
+    (await q(`insert into categoria_item (tenant_id, nome) values ($1, $2) returning id`, [t, nome]))[0].id as string;
+  const naCategoria = async (itemId: string, cat: string | null) => q(`update item_estoque set categoria_item_id = $2 where id = $1`, [itemId, cat]);
+  const categoriaAtiva = async (cat: string) => (await q(`select deleted_at is null as a from categoria_item where id = $1`, [cat]))[0].a as boolean;
+
+  it('Categoria excluída: "Grãos" com o produto ATIVO "Arroz" ligado → 409 com o motivo, quantos e o nome (antes: excluída e o produto seguia mostrando "Grãos")', async () => {
+    const t = await empresa('Categoria R1');
+    const s = estoque();
+    const graos = await categoria(t, 'Grãos');
+    const arroz = await insumo(t, 'Arroz R1-cat');
+    const feijaoVelho = await insumo(t, 'Feijão velho R1-cat');
+    await naCategoria(arroz, graos);
+    await naCategoria(feijaoVelho, graos);
+    await q(`update item_estoque set deleted_at = now() where id = $1`, [feijaoVelho]); // o EXCLUÍDO não segura a categoria
+    const e = await recusa(s.removerCategoria(t, graos));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'CATEGORIA_EM_USO', details: { produtos: 1, nomes: ['Arroz R1-cat'] } });
+    expect(e.message).toBe(
+      'A categoria "Grãos" não pode ser excluída: está em 1 produto ativo ("Arroz R1-cat"). Mude a categoria destes produtos antes de excluir.',
+    );
+    expect(await categoriaAtiva(graos)).toBe(true); // antes: excluída
+    // Mudada a categoria do Arroz, a exclusão passa (e some do seletor).
+    const cereais = await categoria(t, 'Cereais');
+    await naCategoria(arroz, cereais);
+    await expect(s.removerCategoria(t, graos)).resolves.toEqual({ ok: true });
+    expect(await categoriaAtiva(graos)).toBe(false);
+    expect((await s.listCategorias(t)).map((c: any) => c.nome)).toEqual(['Cereais']);
+    // A categoria de outra empresa: não encontrada (o filtro da empresa continua).
+    await expect(s.removerCategoria(await empresa('Categoria R1 outra'), cereais)).rejects.toThrow(/Categoria não encontrada/);
+  });
+
+  it('Categoria excluída: 7 produtos ativos → o motivo diz 7 e mostra 5 nomes, sempre os mesmos, e "e mais 2"', async () => {
+    const t = await empresa('Categoria R1 sete');
+    const s = estoque();
+    const frios = await categoria(t, 'Frios');
+    for (const nome of ['Queijo G', 'Queijo A', 'Presunto', 'Mortadela', 'Salame', 'Peito de peru', 'Blanquet'])
+      await naCategoria(await insumo(t, `${nome} R1-cat`), frios);
+    const e = await recusa(s.removerCategoria(t, frios));
+    expect(e.getResponse()).toMatchObject({
+      code: 'CATEGORIA_EM_USO',
+      details: { produtos: 7, nomes: ['Blanquet R1-cat', 'Mortadela R1-cat', 'Peito de peru R1-cat', 'Presunto R1-cat', 'Queijo A R1-cat'] },
+    });
+    expect(e.message).toMatch(/está em 7 produtos ativos \("Blanquet R1-cat", .*"Queijo A R1-cat" e mais 2\)\. Mude a categoria/);
+    expect(await categoriaAtiva(frios)).toBe(true);
+  });
+
+  it('Categoria excluída: o produto sendo LIGADO à categoria agora (transação aberta) → a exclusão espera, conta o produto e recusa', async () => {
+    const t = await empresa('Categoria R1 cruzada');
+    const s = estoque();
+    const graos = await categoria(t, 'Grãos');
+    const arroz = await insumo(t, 'Arroz R1-cat-x');
+    const { c, pid } = await conexaoComTransacao();
+    let exclusao!: Promise<unknown>;
+    try {
+      await c.query(`update item_estoque set categoria_item_id = $2 where id = $1`, [arroz, graos]); // a chave estrangeira pega `for key share`
+      exclusao = s.removerCategoria(t, graos);
+      exclusao.catch(() => undefined);
+      expect(await esperarPresas(pid, 1)).toBe(true); // antes: não esperava — excluía por baixo do produto que estava sendo ligado
+      await c.query('commit');
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    expect((await recusa(exclusao)).getResponse()).toMatchObject({ code: 'CATEGORIA_EM_USO', details: { produtos: 1 } });
+    expect(await categoriaAtiva(graos)).toBe(true);
+  });
 });
