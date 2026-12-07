@@ -10,6 +10,12 @@ import {
 } from 'class-validator';
 
 export class CreateIngredienteDto {
+  // A linha que a tela abriu (EST-R1-76): na EDIÇÃO da ficha, a linha com este id e o mesmo ingrediente é regravada no lugar — o id
+  // não muda e a opção "Sem pão" do cardápio, que aponta a linha, continua valendo. Na criação e no "acrescentar" não conta.
+  @IsOptional()
+  @IsUUID('loose')
+  id?: string;
+
   @IsString()
   @MinLength(1)
   insumoNome: string;
