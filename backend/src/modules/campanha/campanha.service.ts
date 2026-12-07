@@ -1,5 +1,5 @@
 import { ehServidorLocal } from '../../common/modo';
-import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -24,25 +24,56 @@ import {
 } from '../perfil-cliente/hora-habitual';
 import { sqlNoGrupoDeControle } from '../../common/grupo-de-controle';
 import { semanaDe, sqlAniversarioEntre } from '../../common/aniversario';
-import { hojeISO, somarDias } from '../../common/data';
+import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import {
+  assinaturaDaCriacao,
+  decidirCupomDaCampanha,
   dentroDaJanelaDaCampanha,
+  lerChaveDaCriacao,
+  lerCupomDaCampanha,
   lerDiasDeRecuperacao,
-  lerDuracaoDoCupom,
   lerHorarioDaCampanha,
-  validadeDoCupom,
+  type ConsultaDaSaida,
+  type ConsultaDoHistorico,
+  type CupomGravado,
+  type CupomPedido,
+  type DecisaoDoCupom,
+  PAGINA_DAS_LISTAS,
+  resumoDoCupom,
 } from './regras-da-campanha';
 import { inicioDoPeriodo } from '../../common/fuso-sql';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { ClubeService } from '../clube/clube.service';
 import { ClubeSurpresaService } from '../clube/clube-surpresa.service';
-import { conferirCupomDoGestor } from '../cardapio/regras-do-cupom';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Base pública p/ o link rastreado do clique (redireciona pro link real da campanha).
 const PUB = (process.env.PUBLIC_API_BASE || 'https://api.dmsregem.com/api/v1').replace(/\/+$/, '');
+
+/** Uma linha do histórico de campanhas, como a tela e o Mister leem. */
+type LinhaDoHistorico = Record<string, any> & { id: string; status: string; posicao: string };
+
+/**
+ * A SITUAÇÃO de cada cliente do público (`cliente c`) numa expressão só — PROMO-R1-53 (V74), auditoria de Promoções R1b: a
+ * prévia contava no grupo de controle quem tinha recebido uma oferta automática no intervalo, e o criar o tirava antes do
+ * sorteio (a prévia dizia 26 no controle e 0 de fora pela oferta; o criar gravava 25 e ninguém para essa pessoa). Agora a
+ * prévia, a prévia na hora habitual e o criar usam esta MESMA ordem:
+ *  1. `aceite` — na hora habitual, quem não aceitou as mensagens clicando (D4/D15) fica de fora;
+ *  2. `oferta` — quem recebeu oferta automática no intervalo das Automáticas fica de fora (decisão do dono 3B);
+ *  3. `controle` — do público que SOBRA, os 10% fixos do grupo de controle (o mesmo público que recebe: a comparação é justa);
+ *  4. `envio` — o resto recebe.
+ * O `when false` abre o `case` quando nenhuma das três se aplica (o Postgres não aceita `case else … end`).
+ */
+function sqlSituacaoNoPublico(o: { oferta: { expr: SQL } | null; controle: boolean; aceite: boolean }): SQL {
+  return sql`(case when false then 'envio'
+    ${o.aceite ? sql`when not ${sqlTemAceiteClicado()} then 'aceite'` : sql``}
+    ${o.oferta ? sql`when ${o.oferta.expr} then 'oferta'` : sql``}
+    ${o.controle ? sql`when ${sqlNoGrupoDeControle()} then 'controle'` : sql``}
+    else 'envio' end)`;
+}
 
 // Campanhas de WhatsApp por segmento (épico 2 provedores). USO INTERNO do lojista,
 // sempre por tenant. Envio pelo NÚMERO DE MARKETING (ou principal), resolvido pelo
@@ -108,7 +139,10 @@ export class CampanhaService {
       '30d': sql`and c.ultimo_pedido_em >= now() - interval '30 days'`,
       sem_30: sql`and c.ultimo_pedido_em < now() - interval '30 days'`,
       sem_60: sql`and c.ultimo_pedido_em < now() - interval '60 days'`,
-      campeoes: sql`and (select count(*) from pedido_externo p where p.cliente_id = c.id and p.status <> 'cancelado' and p.criado_em >= now() - interval '30 days') >= 3`,
+      // "Campeões (3+ no mês)" — PROMO-R1-52: 3 pedidos ou mais desde o 1º dia DESTE MÊS no fuso da operação (`inicioDoPeriodo`, a
+      // régua do "Pediram no mês"), a mesma janela na prévia e no criar (os dois passam por aqui). Era "nos últimos 30 dias": em
+      // 06/12, quem fez 3 pedidos em 30/11 e nenhum em dezembro entrava.
+      campeoes: sql`and (select count(*) from pedido_externo p where p.cliente_id = c.id and p.status <> 'cancelado' and p.criado_em >= ${inicioDoPeriodo('month')}) >= 3`,
       // Base importada (mig 271) — ex.: clientes exportados da Anota Aí, por segmento de lá.
       importados: sql`and c.importacao is not null`,
       anotaai_ativo: sql`and c.importacao->>'fonte' = 'anotaai' and c.importacao->>'segmento' = 'ativo'`,
@@ -203,11 +237,13 @@ export class CampanhaService {
     if (habitual) return this.previaNaHoraHabitual(tenantId, segmento, recuperacaoDias, habitual);
     const oferta = await this.ofertaAutomaticaRecente(tenantId);
     const controle = await this.controleLigado(tenantId);
+    // A situação de cada um pela MESMA expressão do criar (PROMO-R1-53): a oferta recente sai antes do sorteio do controle.
+    const situacao = sqlSituacaoNoPublico({ oferta, controle, aceite: false });
     const r: any = await this.db.execute(sql`
-      select count(*) filter (where not x.recente and not x.controle)::int as total,
-             count(*) filter (where x.recente and not x.controle)::int as fora,
-             count(*) filter (where x.controle)::int as fora_controle
-        from (select ${oferta ? oferta.expr : sql`false`} as recente, ${controle ? sqlNoGrupoDeControle() : sql`false`} as controle
+      select count(*) filter (where x.s = 'envio')::int as total,
+             count(*) filter (where x.s = 'oferta')::int as fora,
+             count(*) filter (where x.s = 'controle')::int as fora_controle
+        from (select ${situacao} as s
                 from cliente c
                where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}) x`);
     const l = (r.rows ?? r)[0] ?? {};
@@ -233,20 +269,21 @@ export class CampanhaService {
     const oferta = await this.ofertaAutomaticaRecente(tenantId);
     const controle = await this.controleLigado(tenantId);
     const { dia } = agoraDaOperacao(this.relogio());
+    // A mesma expressão do criar na hora habitual (PROMO-R1-53): aceite → oferta → controle → envio.
+    const situacao = sqlSituacaoNoPublico({ oferta, controle, aceite: true });
     const r: any = await this.db.execute(sql`${sqlPicoDaLoja(tenantId)},
       x as (
-        select ${oferta ? oferta.expr : sql`false`} as recente, ${controle ? sqlNoGrupoDeControle() : sql`false`} as controle,
-               ${sqlTemAceiteClicado()} as aceite, alvo.minutos[${dia}::int] as hoje
+        select ${situacao} as s, alvo.minutos[${dia}::int] as hoje
           from cliente c ${sqlJuntasDoAlvo(limitesDoEnvio(janela.horaInicio, janela.horaFim))}
          where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}
       )
-      select count(*) filter (where aceite and not recente and not controle)::int as total,
-             count(*) filter (where aceite and recente and not controle)::int as fora,
-             count(*) filter (where aceite and controle)::int as fora_controle,
-             count(*) filter (where not aceite)::int as fora_aceite,
+      select count(*) filter (where s = 'envio')::int as total,
+             count(*) filter (where s = 'oferta')::int as fora,
+             count(*) filter (where s = 'controle')::int as fora_controle,
+             count(*) filter (where s = 'aceite')::int as fora_aceite,
              (select coalesce(jsonb_object_agg(z.h, z.n), '{}'::jsonb)
                 from (select (hoje / 60) % 24 as h, count(*)::int as n from x
-                       where aceite and not recente and not controle group by 1) z) as por_hora
+                       where s = 'envio' group by 1) z) as por_hora
         from x`);
     const l = (r.rows ?? r)[0] ?? {};
     return {
@@ -258,17 +295,48 @@ export class CampanhaService {
     };
   }
 
+  /** As 50 campanhas mais novas (o que o Mister escolhe e confere). A tela lê o `historico`, em páginas. */
   async listar(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select id, segmento, tipo, mensagem, link, imagem_ref, intervalo_seg, teto_dia, teto_semana,
-             teto_mes, agendada, dias_semana, hora_inicio, hora_fim, inicia_em, termina_em, cupom_codigo,
-             total, enviados, falhas, status, criado_em, clube_premio_id,
-             (to_jsonb(campanha) ->> 'envio_habitual') = 'true' as envio_habitual
-      from campanha where tenant_id = ${tenantId} order by criado_em desc limit 50`);
-    const rows = (r.rows ?? r) as any[];
+    return (await this.historico(tenantId, { situacao: null, apos: null, limite: 50 })).itens;
+  }
+
+  /**
+   * O histórico de campanhas em PÁGINAS (PROMO-R1-55, V39): parava nas 50 mais novas — a campanha ainda em envio com 51
+   * concluídas depois dela sumia da lista que oferece "pausar". Agora a situação (em envio, pausada, concluída) filtra no
+   * `where`, a página segue a posição da última linha (criação + id, sem perder os microssegundos) e as contagens são do
+   * conjunto inteiro, no banco — lidas no MESMO retrato da página (uma transação REPEATABLE READ só de leitura, V64).
+   * `proxima` = a posição para o "Carregar mais" (null = acabou).
+   */
+  async historico(tenantId: string, consulta: ConsultaDoHistorico = { situacao: null, apos: null, limite: PAGINA_DAS_LISTAS }) {
+    const { situacao, apos, limite } = consulta;
+    const { linhas, conta } = await this.db.transaction(
+      async (tx) => {
+        const r: any = await tx.execute(sql`
+          select id, segmento, tipo, mensagem, link, imagem_ref, intervalo_seg, teto_dia, teto_semana,
+                 teto_mes, agendada, dias_semana, hora_inicio, hora_fim, inicia_em, termina_em, cupom_codigo,
+                 total, enviados, falhas, status, criado_em, clube_premio_id, template_nome,
+                 (to_jsonb(campanha) ->> 'envio_habitual') = 'true' as envio_habitual,
+                 to_char(criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || id::text as posicao
+            from campanha
+           where tenant_id = ${tenantId}
+             ${situacao ? sql`and status = ${situacao}` : sql``}
+             ${apos ? sql`and (criado_em, id) < (${apos.criado}::timestamptz, ${apos.id}::uuid)` : sql``}
+           order by criado_em desc, id desc
+           limit ${limite + 1}`);
+        const c: any = await tx.execute(sql`
+          select count(*)::int as todas,
+                 count(*) filter (where status = 'enviando')::int as enviando,
+                 count(*) filter (where status = 'pausada')::int as pausada,
+                 count(*) filter (where status = 'concluida')::int as concluida
+            from campanha where tenant_id = ${tenantId}`);
+        return { linhas: (r.rows ?? r) as LinhaDoHistorico[], conta: ((c.rows ?? c)[0] ?? {}) as Record<string, number> };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    const pagina = linhas.slice(0, limite);
     // `estado` = status amigável para a lista. 'aguardando' = agendada e fora da janela
     // agora (janela/dia/horário) — o worker só dispara quando a janela abre.
-    return rows.map((c) => ({
+    const itens: any[] = pagina.map((c) => ({
       ...c,
       estado:
         c.status === 'concluida' ? 'concluida'
@@ -276,6 +344,18 @@ export class CampanhaService {
         : c.status === 'enviando' ? (this.dentroDaJanela(c) ? 'ativa' : 'aguardando')
         : c.status,
     }));
+    const situacoes = {
+      todas: Number(conta.todas ?? 0),
+      enviando: Number(conta.enviando ?? 0),
+      pausada: Number(conta.pausada ?? 0),
+      concluida: Number(conta.concluida ?? 0),
+    };
+    return {
+      itens,
+      total: situacao ? situacoes[situacao] : situacoes.todas,
+      situacoes,
+      proxima: linhas.length > limite ? pagina[pagina.length - 1].posicao : null,
+    };
   }
 
   /**
@@ -534,6 +614,61 @@ export class CampanhaService {
       throw new BadRequestException('O teto por semana não pode ser maior que o teto por mês.');
     if (tetoDia && tetoMes && tetoDia > tetoMes)
       throw new BadRequestException('O teto por dia não pode ser maior que o teto por mês.');
+    // O cupom que a campanha pede (PROMO-R1-32/54), conferido antes de gravar; o que já está gravado com o código é decidido
+    // dentro da transação (`garantirCupom`), pela mesma função da conferência da tela (`conferirCupom`).
+    const cupomPedido = lerCupomDaCampanha(tipo, dto, this.relogio());
+
+    // A CHAVE DA CRIAÇÃO (PROMO-R1-36, V149): a tela manda uma por intenção, a mesma até a resposta chegar (também depois de
+    // recarregar). O id da campanha sai dela; a assinatura do pedido inteiro — normalizado, com os campos como a pessoa os
+    // escolheu (o teto antes do limite da Meta, a duração do cupom e não a data calculada) — fica gravada. O reenvio com a mesma
+    // chave e o mesmo pedido devolve a campanha já criada; com outro pedido, 409 com a gravada.
+    const chave = lerChaveDaCriacao((dto as any).chave);
+    const idPelaChave = chave ? uuidDeChave('campanha', tenantId, chave) : null;
+    const assinatura = chave
+      ? assinaturaDaCriacao({
+          segmento,
+          recuperacaoDias: recuperacaoDias ?? null,
+          tipo,
+          mensagem,
+          mensagemB: dto.mensagemB?.trim() || null,
+          link: dto.link?.trim() || null,
+          imagemRef: dto.imagemRef?.trim() || null,
+          intervaloSeg,
+          tetoDia,
+          tetoSemana,
+          tetoMes,
+          instanciaTipo: dto.instanciaTipo === 'marketing' ? 'marketing' : 'loja',
+          agendada: !!dto.agendada,
+          diasSemana: Array.isArray(dto.diasSemana) && dto.diasSemana.length ? [...dto.diasSemana].map(Number).sort((a, b) => a - b) : null,
+          horaInicio: horario.horaInicio,
+          horaFim: horario.horaFim,
+          iniciaEm: dto.iniciaEm || null,
+          terminaEm: dto.terminaEm || null,
+          cupom: cupomPedido
+            ? {
+                codigo: cupomPedido.codigo,
+                criar: cupomPedido.criar,
+                tipo: cupomPedido.tipo,
+                valor: cupomPedido.valor,
+                duracaoDias: cupomPedido.criar ? (dto.cupomDuracaoDias ?? null) : null,
+                validadeFixa: cupomPedido.criar ? (dto.cupomValidade ?? null) : null,
+                maxPorCliente: cupomPedido.maxPorCliente,
+              }
+            : null,
+          clubePremioId: dto.clubePremioId || null,
+          templateNome: dto.templateNome || null,
+          templateIdioma: dto.templateNome ? dto.templateIdioma || 'pt_BR' : null,
+          templateVars: dto.templateVars ?? null,
+          envioHabitual: habitual,
+        })
+      : null;
+    if (idPelaChave) {
+      // A 1ª tentativa já gravou (a resposta se perdeu): devolve o que ela fez — antes do limite da Meta, do número e do cupom,
+      // que podem ter mudado desde então.
+      const ja = await this.campanhaDaChave(this.db, tenantId, idPelaChave);
+      if (ja) return this.repeticaoDaCriacao(ja, assinatura);
+    }
+
     // Nunca deixa o teto/dia passar do LIMITE da Meta (conversas iniciadas/24h). Assim a
     // campanha é PARCELADA automaticamente e não estoura o tier (250 no início). Best-effort.
     try {
@@ -562,116 +697,202 @@ export class CampanhaService {
       );
     }
 
-    // Cupom automático (frete grátis / cupom): cria se não existir e o lojista pediu.
     // O prêmio surpresa do Clube (A1d, mig 477): conferido ANTES de gravar qualquer coisa (V86).
     const clubePremioId = dto.clubePremioId ? await this.premioDaCampanha(tenantId, dto.clubePremioId) : null;
-    const cupomCodigo = await this.garantirCupom(tenantId, unidadeId, tipo, dto);
 
     // Link do botão "Peça agora": o que o lojista informou OU, se vazio, o cardápio digital
     // da loja (nunca deixa cair no site genérico).
     const link = dto.link?.trim() || (await this.cardapioUrl(tenantId));
 
-    const [camp] = await this.db
-      .insert(campanha)
-      .values({
-        tenantId,
-        criadoPor: criadoPor ?? null,
-        segmento,
-        tipo,
-        mensagem,
-        mensagemB: dto.mensagemB?.trim() || null,
-        link: link || null,
-        imagemRef: dto.imagemRef?.trim() || null,
-        intervaloSeg,
-        tetoDia,
-        tetoSemana,
-        tetoMes,
-        instanciaTipo,
-        agendada: !!dto.agendada,
-        diasSemana: dto.diasSemana && dto.diasSemana.length ? dto.diasSemana : null,
-        horaInicio: horario.horaInicio,
-        horaFim: horario.horaFim,
-        iniciaEm: dto.iniciaEm ? new Date(dto.iniciaEm) : null,
-        terminaEm: dto.terminaEm ? new Date(dto.terminaEm) : null,
-        cupomCodigo,
-        clubePremioId,
-        templateNome: dto.templateNome || null,
-        templateIdioma: dto.templateIdioma || 'pt_BR',
-        templateVars: dto.templateVars ?? null,
-      })
-      .returning();
-    // Na hora habitual: a marca ANTES dos destinatários (a fila nunca vê um destinatário desta campanha sem ela).
-    if (habitual) await this.db.execute(sql`update campanha set envio_habitual = true where id = ${camp.id}`);
-
     // A/B: se tem mensagem B, sorteia a variante de cada destinatário (~50/50); senão, 'A'.
     const temAB = !!(dto.mensagemB && dto.mensagemB.trim());
     const varFrag = temAB ? sql`case when random() < 0.5 then 'B' else 'A' end` : sql`'A'`;
-    // Quem recebeu oferta automática no intervalo fica fora (3B) — a mesma conta da prévia.
+    // Quem recebeu oferta automática no intervalo fica fora (3B) e o grupo de controle (F7 parte 3) fica fora do envio, guardado
+    // com status 'controle' (nunca enviado, sem variante) para o resultado comparar quem recebeu × quem ficou de fora — do MESMO
+    // público, na mesma hora. A situação de cada um sai da MESMA expressão da prévia (PROMO-R1-53). Lidos antes da transação.
     const oferta = await this.ofertaAutomaticaRecente(tenantId);
-    // O grupo de controle (F7 parte 3): fora do envio; guardado com status 'controle' (nunca enviado, sem variante) para o
-    // resultado comparar quem recebeu × quem ficou de fora — do MESMO público, na mesma hora.
     const controle = await this.controleLigado(tenantId);
+    const situacao = sqlSituacaoNoPublico({ oferta, controle, aceite: habitual });
     // Na hora habitual (F7 parte 4b): os 7 momentos de envio de cada destinatário saem na MESMA consulta (o pico da loja
     // no começo `with`, o perfil de cada um nas junções), dentro da janela de horário da campanha — ou 8h–23h; e, por usar
-    // o perfil, só o aceite de marketing CLICADO (D4/D15).
+    // o perfil, só o aceite de marketing CLICADO (D4/D15 — a situação 'aceite').
     const com = habitual ? sqlPicoDaLoja(tenantId) : sql``;
     const juntas = habitual
       ? sqlJuntasDoAlvo(limitesDoEnvio(dto.agendada ? horario.horaInicio : null, dto.agendada ? horario.horaFim : null))
       : sql``;
     const publico = sql`from cliente c ${juntas}
-      where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}
-        ${habitual ? sqlAceiteClicado() : sql``}
-        ${oferta ? sql`and not ${oferta.expr}` : sql``}`;
-    const ins: any = await this.db.execute(sql`${com}
-      insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, variante${habitual ? sql`, minutos_alvo` : sql``})
-      select ${camp.id}, c.tenant_id, c.id, c.telefone, ${varFrag}${habitual ? sql`, alvo.minutos` : sql``}
-      ${publico} ${controle ? sql`and not ${sqlNoGrupoDeControle()}` : sql``}`);
-    if (controle)
-      await this.db.execute(sql`${com}
-        insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, variante, status)
-        select ${camp.id}, c.tenant_id, c.id, c.telefone, null, 'controle'
-        ${publico} and ${sqlNoGrupoDeControle()}`);
-    const total = ins.rowCount ?? 0;
-    await this.db
-      .update(campanha)
-      .set({ total, status: total > 0 ? 'enviando' : 'concluida', atualizadoEm: new Date() })
-      .where(eq(campanha.id, camp.id));
-    return { id: camp.id, total, cupomCodigo };
+      where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}`;
+
+    // PROMO-R1-36: a campanha, a marca da hora habitual, o cupom, os destinatários, o controle e o total numa TRANSAÇÃO só (V118),
+    // tudo pelo `tx` (V136). Antes eram gravações soltas: a falha na última (o total) deixava uma campanha "enviando" com total 0
+    // e os destinatários pendentes — e o worker mandava; repetir a criação montava a SEGUNDA fila para as mesmas pessoas.
+    const feito = await this.db.transaction(async (tx) => {
+      const [camp] = await tx
+        .insert(campanha)
+        .values({
+          ...(idPelaChave ? { id: idPelaChave } : {}),
+          tenantId,
+          criadoPor: criadoPor ?? null,
+          segmento,
+          tipo,
+          mensagem,
+          mensagemB: dto.mensagemB?.trim() || null,
+          link: link || null,
+          imagemRef: dto.imagemRef?.trim() || null,
+          intervaloSeg,
+          tetoDia,
+          tetoSemana,
+          tetoMes,
+          instanciaTipo,
+          agendada: !!dto.agendada,
+          diasSemana: dto.diasSemana && dto.diasSemana.length ? dto.diasSemana : null,
+          horaInicio: horario.horaInicio,
+          horaFim: horario.horaFim,
+          iniciaEm: dto.iniciaEm ? new Date(dto.iniciaEm) : null,
+          terminaEm: dto.terminaEm ? new Date(dto.terminaEm) : null,
+          cupomCodigo: cupomPedido?.codigo ?? null,
+          clubePremioId,
+          templateNome: dto.templateNome || null,
+          templateIdioma: dto.templateIdioma || 'pt_BR',
+          templateVars: dto.templateVars ?? null,
+        })
+        .onConflictDoNothing({ target: campanha.id })
+        .returning({ id: campanha.id });
+      // A chave já criou esta campanha (a outra tentativa terminou enquanto esta esperava a vez): a decisão é pela gravada.
+      if (!camp) return { jaCriada: await this.campanhaDaChave(tx, tenantId, idPelaChave!) };
+      if (assinatura) await tx.execute(sql`update campanha set assinatura_da_criacao = ${assinatura} where id = ${camp.id}`);
+      // Na hora habitual: a marca ANTES dos destinatários (a fila nunca vê um destinatário desta campanha sem ela).
+      if (habitual) await tx.execute(sql`update campanha set envio_habitual = true where id = ${camp.id}`);
+      // O cupom ANTES dos destinatários: a recusa (não existe, não vale, outros dados) desfaz a campanha inteira.
+      await this.garantirCupom(tx, tenantId, unidadeId, cupomPedido);
+      const ins: any = await tx.execute(sql`${com}
+        insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, variante${habitual ? sql`, minutos_alvo` : sql``})
+        select ${camp.id}, c.tenant_id, c.id, c.telefone, ${varFrag}${habitual ? sql`, alvo.minutos` : sql``}
+        ${publico} and ${situacao} = 'envio'`);
+      if (controle)
+        await tx.execute(sql`${com}
+          insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, variante, status)
+          select ${camp.id}, c.tenant_id, c.id, c.telefone, null, 'controle'
+          ${publico} and ${situacao} = 'controle'`);
+      const total = ins.rowCount ?? 0;
+      await tx
+        .update(campanha)
+        .set({ total, status: total > 0 ? 'enviando' : 'concluida', atualizadoEm: new Date() })
+        .where(and(eq(campanha.id, camp.id), eq(campanha.tenantId, tenantId)));
+      return { criada: { id: camp.id as string, total, cupomCodigo: cupomPedido?.codigo ?? null } };
+    });
+    if (feito.criada) return feito.criada;
+    return this.repeticaoDaCriacao(feito.jaCriada ?? null, assinatura);
   }
 
-  // Cria o cupom da campanha se não existir (frete grátis vira 'fretegratis'). Duração
-  // por dias (validade = hoje + N, o hoje da OPERAÇÃO — PROMO-R1-16) ou data fixa. Se não pediu criar, só referencia o código.
-  private async garantirCupom(tenantId: string, unidadeId: string | null, tipoCampanha: string, dto: any) {
-    const codigo = String(dto.cupomCodigo ?? '').trim().toUpperCase();
-    if (!codigo) return null;
-    const [ja] = await this.db
-      .select({ id: cupom.id })
-      .from(cupom)
-      .where(and(eq(cupom.tenantId, tenantId), sql`upper(codigo) = ${codigo}`));
-    if (ja || !dto.criarCupom) return codigo;
-    const tipo =
-      tipoCampanha === 'frete_gratis'
-        ? 'fretegratis'
-        : ['valor', 'fretegratis'].includes(dto.cupomTipo)
-          ? dto.cupomTipo
-          : 'percentual';
-    // A conta era em UTC: às 22h de São Paulo já é o dia seguinte lá, e o cupom de 1 dia ganhava um dia a mais.
-    const duracao = lerDuracaoDoCupom(dto.cupomDuracaoDias);
-    const validade = duracao ? validadeDoCupom(this.relogio(), duracao) : dto.cupomValidade || null;
-    // O cupom da campanha passa pela MESMA conferência do cadastro de cupons (PROMO-R1-05, V109): percentual de 0 a 100,
-    // valor maior que zero, limite inteiro — o −10% gravado aumentava o pedido.
-    const c = conferirCupomDoGestor({ tipo, valor: dto.cupomValor, validade, maxPorCliente: dto.cupomMaxPorCliente });
-    await this.db.insert(cupom).values({
-      tenantId,
-      unidadeId: unidadeId ?? null,
-      codigo,
-      tipo: c.tipo,
-      valor: c.valor,
-      validade: c.validade,
-      maxPorCliente: c.maxPorCliente,
-      ativo: true,
+  /** A campanha gravada com o id da chave da criação (PROMO-R1-36) — o que a repetição compara e devolve. */
+  private async campanhaDaChave(ex: any, tenantId: string, id: string) {
+    const r: any = await ex.execute(sql`
+      select id, segmento, tipo, mensagem, total, status, cupom_codigo, criado_em,
+             to_jsonb(campanha) ->> 'assinatura_da_criacao' as assinatura
+        from campanha where id = ${id}::uuid and tenant_id = ${tenantId}::uuid`);
+    return ((r.rows ?? r)[0] ?? null) as Record<string, any> | null;
+  }
+
+  /**
+   * O reenvio da mesma intenção (PROMO-R1-36, V149): o mesmo pedido → a campanha que a 1ª tentativa criou (`repetida`); outro
+   * pedido com a mesma chave → 409 `CAMPANHA_JA_CRIADA` com a gravada em `details` (a tela mostra e a pessoa confere no histórico).
+   */
+  private repeticaoDaCriacao(ja: Record<string, any> | null, assinatura: string | null) {
+    if (ja && assinatura && ja.assinatura === assinatura)
+      return { id: String(ja.id), total: Number(ja.total ?? 0), cupomCodigo: (ja.cupom_codigo as string | null) ?? null, repetida: true as const };
+    const resumo = ja ? `"${String(ja.mensagem ?? '').slice(0, 60)}"${ja.total != null ? `, para ${Number(ja.total)} contato(s)` : ''}` : '';
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'CAMPANHA_JA_CRIADA',
+      message: ja
+        ? `Esta campanha já foi criada com outros dados (${resumo}). Confira no histórico; para uma campanha nova, feche e crie de novo.`
+        : 'Esta campanha já foi criada. Confira no histórico; para uma campanha nova, feche e crie de novo.',
+      details: ja
+        ? {
+            campanha: {
+              id: ja.id,
+              segmento: ja.segmento,
+              tipo: ja.tipo,
+              mensagem: ja.mensagem,
+              total: Number(ja.total ?? 0),
+              status: ja.status,
+              cupomCodigo: ja.cupom_codigo ?? null,
+              criadoEm: ja.criado_em,
+            },
+          }
+        : undefined,
     });
-    return codigo;
+  }
+
+  /** O cupom gravado com o código (`upper`, o índice único da empresa), com os usos quando ele tem limite — o que a decisão lê. */
+  private async cupomGravado(ex: any, tenantId: string, codigo: string): Promise<CupomGravado | null> {
+    const r: any = await ex.execute(sql`
+      select c.codigo, c.tipo, c.valor, c.validade::text as validade, c.max_usos, c.ativo,
+             case when coalesce(c.max_usos, 0) > 0
+                  then (select count(*)::int from cupom_uso u where u.cupom_id = c.id) else 0 end as usos
+        from cupom c
+       where c.tenant_id = ${tenantId}::uuid and upper(c.codigo) = ${codigo}
+       limit 1`);
+    const l = (r.rows ?? r)[0];
+    if (!l) return null;
+    return { codigo: l.codigo, tipo: l.tipo, valor: l.valor, validade: l.validade, maxUsos: l.max_usos, ativo: !!l.ativo, usos: Number(l.usos ?? 0) };
+  }
+
+  /** A recusa da decisão do cupom como a API devolve (400 ou 409, com o cupom gravado e as diferenças em `details`). */
+  private recusaDoCupom(d: Extract<DecisaoDoCupom, { acao: 'recusar' }>) {
+    const corpo = { statusCode: d.status, code: d.code, message: d.message, details: { cupom: d.cupom, divergencias: d.divergencias } };
+    return d.status === 409 ? new ConflictException(corpo) : new BadRequestException(corpo);
+  }
+
+  /**
+   * O cupom da campanha DENTRO da transação que a grava (PROMO-R1-32/54): a decisão (`decidirCupomDaCampanha`) sobre o que está
+   * gravado agora; "criar" grava com `on conflict do nothing` (o índice único da empresa) e, se outro criou o mesmo código no meio,
+   * decide de novo pelo que ficou gravado. A recusa lança — e a transação desfaz a campanha.
+   */
+  private async garantirCupom(tx: any, tenantId: string, unidadeId: string | null, pedido: CupomPedido | null): Promise<void> {
+    if (!pedido) return;
+    let decisao = decidirCupomDaCampanha(pedido, await this.cupomGravado(tx, tenantId, pedido.codigo), dataNoFuso(this.relogio()));
+    if (decisao.acao === 'criar') {
+      const novo = await tx
+        .insert(cupom)
+        .values({
+          tenantId,
+          unidadeId: unidadeId ?? null,
+          codigo: pedido.codigo,
+          tipo: pedido.tipo,
+          valor: pedido.valor,
+          validade: pedido.validade,
+          maxPorCliente: pedido.maxPorCliente,
+          ativo: true,
+        })
+        .onConflictDoNothing()
+        .returning({ id: cupom.id });
+      if (novo.length) return;
+      decisao = decidirCupomDaCampanha(pedido, await this.cupomGravado(tx, tenantId, pedido.codigo), dataNoFuso(this.relogio()));
+    }
+    if (decisao.acao === 'recusar') throw this.recusaDoCupom(decisao);
+  }
+
+  /**
+   * A conferência do cupom na tela (`GET /campanhas/cupom`, PROMO-R1-32/54): a MESMA leitura e a MESMA decisão do criar (V74),
+   * sem gravar nada — a tela mostra o que vai acontecer (criar, usar o que existe) ou a recusa com as diferenças ANTES de confirmar.
+   */
+  async conferirCupom(tenantId: string, tipoCampanha: unknown, dto: any) {
+    const tipo = String(tipoCampanha ?? 'avulsa');
+    const pedido = lerCupomDaCampanha(tipo, dto, this.relogio());
+    if (!pedido) return { acao: 'nenhum' as const, cupom: null, recusa: null };
+    const d = decidirCupomDaCampanha(pedido, await this.cupomGravado(this.db, tenantId, pedido.codigo), dataNoFuso(this.relogio()));
+    if (d.acao === 'recusar')
+      return { acao: 'recusar' as const, cupom: d.cupom, recusa: { status: d.status, code: d.code, message: d.message, divergencias: d.divergencias } };
+    if (d.acao === 'usar') return { acao: 'usar' as const, cupom: d.cupom, recusa: null };
+    if (d.acao === 'criar')
+      return {
+        acao: 'criar' as const,
+        cupom: resumoDoCupom({ codigo: pedido.codigo, tipo: pedido.tipo, valor: pedido.valor, validade: pedido.validade, ativo: true, usos: 0 }),
+        recusa: null,
+      };
+    return { acao: 'nenhum' as const, cupom: null, recusa: null };
   }
 
   // Cliente opta por não receber campanhas (LGPD). Escopo por tenant. A mudança vai também para
@@ -710,16 +931,55 @@ export class CampanhaService {
   // Lista de exclusão (opt-out) para VISIBILIDADE do lojista — só leitura. A lista
   // cresce sozinha (cliente clica "sair"); o lojista não adiciona nem edita. Junta o
   // nome do cliente cadastrado quando o telefone casa (pela chave do telefone).
-  async listarOptout(tenantId: string) {
-    const r: any = await this.db.execute(sql`
-      select mo.telefone, mo.motivo, mo.criado_em,
-        (select c.nome from cliente c where c.tenant_id = mo.tenant_id
-          and ${sqlChaveTelefone(sql`c.telefone`)} = ${sqlChaveTelefone(sql`mo.telefone`)} limit 1) as nome
-      from marketing_optout mo
-      where mo.tenant_id = ${tenantId}
-      order by mo.criado_em desc
-      limit 500`);
-    return (r.rows ?? r) as any[];
+  //
+  // EM PÁGINAS, com busca e o total (PROMO-R1-56, V39): parava nas 500 mais novas e a tela mostrava 500 como o total — a 501ª
+  // (mais antiga, que continuava bloqueando o contato) não aparecia. Agora a busca (parte do número ou do nome do cliente) filtra
+  // no `where`, a página segue a posição da última linha e os totais (o da busca e o da lista inteira) são contados no banco, no
+  // mesmo retrato da página. O nome só é procurado para as linhas da página.
+  async listarOptout(tenantId: string, consulta: ConsultaDaSaida = { busca: null, apos: null, limite: PAGINA_DAS_LISTAS }) {
+    const { busca, apos, limite } = consulta;
+    let filtro = sql``;
+    if (busca) {
+      const digitos = busca.replace(/\D/g, '');
+      // O nome: os clientes da empresa cujo nome tem o texto (sem diferença de maiúsculas; % e _ valem como letras).
+      const nome = `%${busca.replace(/[\\%_]/g, (x) => `\\${x}`)}%`;
+      filtro = sql`and (${digitos.length >= 2 ? sql`${sqlDigitosTelefone(sql`mo.telefone`)} like ${`%${digitos}%`} or` : sql``}
+        ${sqlChaveTelefone(sql`mo.telefone`)} in (
+          select ${sqlChaveTelefone(sql`c.telefone`)} from cliente c where c.tenant_id = ${tenantId}::uuid and c.nome ilike ${nome}))`;
+    }
+    const { linhas, conta } = await this.db.transaction(
+      async (tx) => {
+        const r: any = await tx.execute(sql`
+          with pagina as (
+            select mo.id, mo.telefone, mo.motivo, mo.criado_em,
+                   to_char(mo.criado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || mo.id::text as posicao
+              from marketing_optout mo
+             where mo.tenant_id = ${tenantId}::uuid ${filtro}
+               ${apos ? sql`and (mo.criado_em, mo.id) < (${apos.criado}::timestamptz, ${apos.id}::uuid)` : sql``}
+             order by mo.criado_em desc, mo.id desc
+             limit ${limite + 1})
+          select p.telefone, p.motivo, p.criado_em, p.posicao,
+                 (select c.nome from cliente c where c.tenant_id = ${tenantId}::uuid
+                    and ${sqlChaveTelefone(sql`c.telefone`)} = ${sqlChaveTelefone(sql`p.telefone`)} limit 1) as nome
+            from pagina p
+           order by p.criado_em desc, p.id desc`);
+        const c: any = await tx.execute(sql`
+          select count(*)::int as na_lista,
+                 ${busca ? sql`count(*) filter (where true ${filtro})::int` : sql`count(*)::int`} as achados
+            from marketing_optout mo where mo.tenant_id = ${tenantId}::uuid`);
+        return { linhas: (r.rows ?? r) as any[], conta: ((c.rows ?? c)[0] ?? {}) as Record<string, number> };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    const itens = linhas.slice(0, limite);
+    return {
+      itens,
+      /** Quantos a busca achou (sem busca, a lista inteira). */
+      total: Number(conta.achados ?? 0),
+      /** Quantos números estão na lista de exclusão, sem a busca. */
+      naLista: Number(conta.na_lista ?? 0),
+      proxima: linhas.length > limite ? itens[itens.length - 1].posicao : null,
+    };
   }
 
   /**

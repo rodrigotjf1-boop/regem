@@ -145,7 +145,8 @@ descrever('opt-out com o nono dígito e com histórico (ERR-134)', () => {
     await svc.optOutPorTelefone(T, '+55 21 98888-7777', 'manual');
     const [c] = await q(`select opt_out_marketing from cliente where id = $1`, [duda]);
     expect(c.opt_out_marketing).toBe(true);
-    const nomes = (await svc.listarOptout(T)).map((l: any) => l.nome);
+    // A lista de SAIR em páginas (PROMO-R1-56): as linhas em `itens`.
+    const nomes = (await svc.listarOptout(T)).itens.map((l: any) => l.nome);
     expect(nomes).toContain('Duda');
   });
 });

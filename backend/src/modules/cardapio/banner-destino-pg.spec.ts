@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
@@ -217,6 +220,65 @@ descrever('o destino e o período do banner (Postgres)', () => {
     for (const torto of [undefined, null, 'abc', [123], ['nao-e-uuid'], Array.from({ length: 51 }, () => randomUUID())])
       await expect(cardapio.setBanners(l.t, l.u, [{ imagemRef: IMG, titulo: 'Novo' }], torto)).rejects.toMatchObject({ status: 400 });
     expect(await titulos(l.t)).toEqual(['Fica']);
+  });
+
+  // ───── auditoria de Promoções R1b (06/12/2026), frente C ─────
+  // PROMO-R1-49: a loja A sem página, B e C com a página ligada — o banner de vagas do cardápio de A abria a página de B (a
+  // primeira pelo código). A da própria loja vem primeiro; a de outra loja só quando é a ÚNICA ligada da empresa.
+  it('PROMO-R1-49: o banner de vagas abre a página da loja do cardápio; de outra loja só se for a única ligada da empresa', async () => {
+    // A página de vagas é só da nuvem (mig 389): o banco do CI (de loja) não a tem — esta spec a monta, como as das vagas
+    // (a trava da empresa primeiro, ERR-377).
+    const mig = readFileSync(join(__dirname, '../../../../database/migrations', '389_vagas_e_candidatos.sql'), 'utf8');
+    await repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query(comTravaDaEmpresa(mig));
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
+    const a = await loja();
+    const novaLoja = async (nome: string) => (await q(`insert into unidade (tenant_id, nome) values ($1,$2) returning id`, [a.t, nome]))[0].id as string;
+    const b = await novaLoja('Loja B');
+    const c = await novaLoja('Loja C');
+    const sufixo = randomUUID().slice(0, 8);
+    // Os códigos em ordem: o de B vem antes do de C (era o que o banner de A abria).
+    const codB = `b-vagas-${sufixo}`;
+    const codC = `c-vagas-${sufixo}`;
+    const codA = `z-vagas-${sufixo}`; // depois de B e C no alfabeto: a loja decide, não a ordem
+    await q(`insert into vaga_pagina (tenant_id, unidade_id, codigo, ligada) values ($1,$2,$3,true), ($1,$4,$5,true)`, [a.t, b, codB, c, codC]);
+    await salvar(a.t, a.u, [{ imagemRef: IMG, titulo: 'Vagas', link: 'vagas' }]);
+    // O cardápio de B (o controle do auditor) e o da empresa inteira (sem loja).
+    const tokenB = `tk-${randomUUID()}`;
+    const tokenEmpresa = `tk-${randomUUID()}`;
+    await q(`insert into cardapio_config (tenant_id, unidade_id, token, ativo, modo) values ($1,$2,$3,true,'retirada'), ($1,null,$4,true,'retirada')`, [a.t, b, tokenB, tokenEmpresa]);
+    const linkDe = async (token: string) => ((await cardapio.menu(token)) as any).banners[0].link;
+
+    // A sem página, duas alternativas (B e C): nenhuma — antes, `vagas:<B>`.
+    expect(await linkDe(a.token)).toBeNull();
+    expect(await linkDe(tokenEmpresa)).toBeNull();
+    // A própria B: a dela (com a C também ligada).
+    expect(await linkDe(tokenB)).toBe(`vagas:${codB}`);
+
+    // Desligada a C, a B é a única ligada da empresa: o banner de A e o da empresa inteira abrem a dela.
+    await q(`update vaga_pagina set ligada = false where codigo = $1`, [codC]);
+    expect(await linkDe(a.token)).toBe(`vagas:${codB}`);
+    expect(await linkDe(tokenEmpresa)).toBe(`vagas:${codB}`);
+
+    // A ganha a própria página (e a C volta): o banner de A abre a de A, mesmo com B e C ligadas e com os códigos delas antes
+    // do de A no alfabeto (a ordem não decide — a loja decide).
+    await q(`update vaga_pagina set ligada = true where codigo = $1`, [codC]);
+    await q(`insert into vaga_pagina (tenant_id, unidade_id, codigo, ligada) values ($1,$2,$3,true)`, [a.t, a.u, codA]);
+    expect(await linkDe(a.token)).toBe(`vagas:${codA}`);
+    expect(await linkDe(tokenB)).toBe(`vagas:${codB}`);
+    // A página de A desligada: volta a não abrir nada (B e C são duas alternativas).
+    await q(`update vaga_pagina set ligada = false where codigo = $1`, [codA]);
+    expect(await linkDe(a.token)).toBeNull();
   });
 
   it('dois salvar ao mesmo tempo, da mesma leitura: um grava, o outro recebe 409 (a trava por empresa e a releitura depois dela)', async () => {

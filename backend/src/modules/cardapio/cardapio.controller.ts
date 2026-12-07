@@ -26,6 +26,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { CardapioService } from './cardapio.service';
 import { ClubeService } from '../clube/clube.service';
 import { menuParaOPublico } from './menu-publico';
+import { freteDaConsulta } from './regras-do-cupom';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -99,20 +100,29 @@ export class CardapioPublicoController {
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   cupom(@Param('token') token: string, @Body() dto: any) {
     // O token de Sua conta prova quem usa (o cupom pessoal e o "só aniversariantes" — mig 357). Nunca "telefone verificado".
-    return this.service.validarCupomPublico(token, dto?.codigo ?? '', dto?.subtotal ?? 0, dto?.telefone, {
-      clienteToken: typeof dto?.clienteToken === 'string' ? dto.clienteToken : undefined,
-    });
+    // `tipo` e `taxa` (opcionais): o cupom de frete sem taxa para tirar não aparece aplicado (PROMO-R1-45).
+    return this.service.validarCupomPublico(
+      token,
+      dto?.codigo ?? '',
+      dto?.subtotal ?? 0,
+      dto?.telefone,
+      { clienteToken: typeof dto?.clienteToken === 'string' ? dto.clienteToken : undefined },
+      freteDaConsulta(dto?.tipo, dto?.taxa),
+    );
   }
 
-  // Cupons que o cliente pode usar agora (sugestão no checkout).
+  // Cupons que o cliente pode usar agora (sugestão no checkout). `tipo` e `taxa` (opcionais): o cupom de frete que não
+  // tiraria taxa nenhuma não é sugerido (PROMO-R1-45).
   @Get(':token/cupons-disponiveis')
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   cuponsDisponiveis(
     @Param('token') token: string,
     @Query('telefone') telefone?: string,
     @Query('subtotal') subtotal?: string,
+    @Query('tipo') tipo?: string,
+    @Query('taxa') taxa?: string,
   ) {
-    return this.service.cuponsDisponiveis(token, telefone, Number(subtotal) || 0);
+    return this.service.cuponsDisponiveis(token, telefone, Number(subtotal) || 0, freteDaConsulta(tipo, taxa));
   }
 
   // "Peça também": sugestões para o carrinho (produtos = ids no carrinho, csv).
@@ -231,11 +241,11 @@ export class CardapioPublicoController {
     return this.service.cashbackSaldoPublico(token, ct);
   }
 
-  // Troca pontos de cashback por um produto (gera vale).
+  // Troca pontos de cashback por um produto (gera vale). `chave` (opcional): a intenção do toque — o reenvio devolve o 1º vale.
   @Post(':token/cashback/resgatar')
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   cashbackResgatar(@Param('token') token: string, @Body() dto: any) {
-    return this.service.cashbackResgatarProduto(token, dto?.clienteToken, dto?.produtoId ?? '');
+    return this.service.cashbackResgatarProduto(token, dto?.clienteToken, dto?.produtoId ?? '', dto?.chave);
   }
 
   // Pedidos recentes do cliente (identificado pelo token do cliente).

@@ -3404,10 +3404,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const c = await this.carrinhoAberto(ctx);
     if (!c || !this.linhasDe(c).length) return this.semMudar(ctx, menu, recusa('itens', 'Monte o pedido antes: o cupom vale sobre os itens.'));
     const { subtotal } = await this.calcular(ctx, menu, c, cli);
-    // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" valem por ele — mig 357).
-    const v: any = await this.cardapio.validarCupomPublico(ctx.token, codigo, subtotal, this.telefoneDosBeneficios(ctx, cli), {
-      telefoneVerificado: true,
-    });
+    // O número é o da conversa: o WhatsApp prova (o cupom pessoal e o "só aniversariantes" valem por ele — mig 357). O tipo já
+    // escolhido vai junto: o cupom de frete na retirada não tira nada e não entra (PROMO-R1-45; a taxa, o resumo confere).
+    const tipoDoCarrinho = (c.entrega as any)?.tipo;
+    const tipoEscolhido: 'entrega' | 'retirada' | null = tipoDoCarrinho === 'entrega' || tipoDoCarrinho === 'retirada' ? tipoDoCarrinho : null;
+    const v: any = await this.cardapio.validarCupomPublico(
+      ctx.token,
+      codigo,
+      subtotal,
+      this.telefoneDosBeneficios(ctx, cli),
+      { telefoneVerificado: true },
+      { tipo: tipoEscolhido, taxa: null },
+    );
     if (!v?.valido)
       return this.semMudar(ctx, menu, recusa('cupom', `O cupom ${codigo.toUpperCase()} não vale neste pedido${v?.motivo ? `: ${v.motivo}` : '.'}`));
     const r = await this.mudar(ctx, (atual) => ({ pagamento: comBeneficios(atual.pagamento, { cupom: String(v.codigo ?? codigo) }) }));
@@ -4234,6 +4242,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     let taxa = 0;
     let taxaCheia = 0;
     let foraDaArea = false;
+    // A taxa já se sabe (o endereço dentro da área)? Sem ela, o cupom de frete segue valendo no resumo (PROMO-R1-45).
+    let taxaConhecida = false;
     if (tipo === 'entrega' && en?.tipo === 'entrega' && en.rua && en.numero) {
       if (porPonto(menu) || (en.bairroId && (menu?.bairros ?? []).some((b: any) => b.id === en.bairroId))) {
         const t = await this.cardapio.taxaDeEntrega(
@@ -4244,6 +4254,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         taxa = t.taxa;
         taxaCheia = t.taxaCheia;
         foraDaArea = t.alemDaUltimaFaixa || (porPonto(menu) && t.semLocalizacao);
+        taxaConhecida = !foraDaArea && !t.semLocalizacao;
       } else foraDaArea = true;
     }
 
@@ -4266,6 +4277,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           itensOut: itensPrecificados,
           totalCent: subtotalCent,
           telefoneVerificado: true, // o número da conversa (mig 357)
+          // O cupom de frete: na retirada não dá nada; na entrega, só com a taxa conhecida e maior que zero (PROMO-R1-45).
+          frete: { tipo, taxa: taxaConhecida ? taxa : null },
         })
         .catch((e: any) => {
           // Sem a conta do desconto que o cliente escolheu, o total do resumo não seria o gravado: não registra agora.
