@@ -1185,16 +1185,20 @@ export class ComprasService {
    */
   async marcarRecebidoSemEstoque(tenantId: string, id: string, atual: string | null = null, atorId?: string | null, notaRef?: string | null) {
     const [antes] = await this.db
-      .select({ id: compraLista.id, status: compraLista.status, nome: compraLista.nome })
+      .select({ id: compraLista.id, status: compraLista.status, nome: compraLista.nome, unidadeId: compraLista.unidadeId })
       .from(compraLista)
       .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId), isNull(compraLista.deletedAt), condUnidadeOuRede(compraLista.unidadeId, atual)));
     if (!antes) throw new NotFoundException('Pedido não encontrado');
     if (antes.status === 'recebida') throw new BadRequestException('Compra já recebida.');
+    // A LOJA FÍSICA de quem recebeu, ANTES da gravação (EST-R1-73, a mesma régua do `receber`): o pedido feito em "Todas as lojas"
+    // marcado recebido pela nota do Mister ficava recebido SEM loja — aparecia recebido em todas. A do pedido, senão a de quem
+    // recebe; numa empresa de uma loja só, ela; numa rede sem loja, 400 `ESCOLHA_A_LOJA` e o pedido segue aguardando.
+    const loja = await lojaFisicaDaEntrada(this.db, tenantId, antes.unidadeId ?? atual, 'marcar o pedido como recebido');
     const agora = new Date();
     const nota = limparNome(notaRef) || null;
     const [feito] = await this.db
       .update(compraLista)
-      .set({ status: 'recebida', recebidaEm: agora, updatedAt: agora, ...(nota ? { notaRef: nota } : {}) })
+      .set({ status: 'recebida', recebidaEm: agora, updatedAt: agora, unidadeId: loja, ...(nota ? { notaRef: nota } : {}) })
       .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId), isNull(compraLista.deletedAt), ne(compraLista.status, 'recebida')))
       .returning({ id: compraLista.id });
     if (!feito) throw new BadRequestException('Compra já recebida.');
