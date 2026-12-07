@@ -11,8 +11,9 @@ import { legendaDoMapa, textoDoMapa } from '@/lib/rastreio-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Rastreio PÚBLICO do cliente (sem login) — consome GET /rastreio/:token.
-// Mostra o entregador se movendo, o destino, status, ETA e "parada X de Y".
-// O link é enviado no WhatsApp quando o entregador está a caminho DESTE endereço.
+// Mostra o entregador se movendo, o destino, status e ETA — só quando ele está a caminho DESTE endereço (a vez do cliente,
+// pedido do dono de 07/12/2026: com outra entrega dele antes, `naVez = false` e a página diz só que o pedido está na rua; nunca
+// as paradas nem quantas entregas há antes).
 
 const OURO = '#E2A340';
 const NAVY = '#0F2230';
@@ -58,7 +59,8 @@ type Dados = {
   // De onde o pedido sai: o "Ponto da loja no mapa" (07/12/2026). Servidor antigo não manda.
   loja?: { lat: number; lng: number } | null;
   destino: { lat: number; lng: number } | null;
-  parada: { x: number; y: number } | null;
+  // A vez do cliente (07/12/2026): false = na rua, mas o entregador ainda não vem até este endereço. Servidor antigo não manda.
+  naVez?: boolean;
   etaMin: number | null;
   codigoEntrega: string | null;
   // O cliente da 99 (mig 388): o código de entrega é o que aparece no app da 99. Servidor antigo não manda.

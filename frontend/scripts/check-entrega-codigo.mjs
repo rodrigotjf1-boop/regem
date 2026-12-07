@@ -1,7 +1,9 @@
 // O código de entrega e o rastreio do cliente (pedido do dono, 07/12/2026 — o teste do pedido nº 22: "finalizei o pedido
 // mesmo sem o código de finalização"; "a visão de rastreamento do cliente não tem a marcação da loja no mapa"). Confere:
 //   1) a regra pura `src/lib/rastreio-do-cliente.ts`: a legenda só com o que está no mapa, e o texto que não promete o
-//      entregador que não vai aparecer (saiu sem entregador no app = "saiu para entrega");
+//      entregador que não vai aparecer (saiu sem entregador no app = "saiu para entrega"); a VEZ DO CLIENTE (o dono, 07/12/2026:
+//      "o link só fica ativo e mostrando o entregador quando ele for na direção do cliente") — com outra entrega antes, o texto
+//      diz só que o pedido está na rua, nunca as paradas;
 //   2) a página do rastreio usa a regra e desenha a LOJA no mapa;
 //   3) o painel do Delivery: o Finalizar do pedido em rota que pede o código abre o diálogo do código; sem o código, o
 //      presidente finaliza direto e os outros só com a senha de um gerente (`entregue-sem-codigo`) — nunca mais o
@@ -50,6 +52,22 @@ assert.equal(textoDoMapa({ status: 'confirmado', destino: ponto }), 'Quando o pe
 // Servidor antigo (sem `loja`): a legenda não inventa a loja.
 assert.equal(legendaDoMapa({ status: 'despachado', destino: ponto }), '🏠 Seu endereço');
 assert.equal(legendaDoMapa({ status: 'despachado' }), '');
+// A vez do cliente: na rua com outra entrega do entregador antes = sem ele no mapa, sem promessa de posição, sem paradas.
+const naFila = { status: 'despachado', loja: ponto, destino: ponto, entregador: { pos: null, nome: 'Rogério' }, naVez: false };
+assert.equal(
+  textoDoMapa(naFila),
+  'O entregador já está na rua com o seu pedido. Quando ele estiver vindo até você, o mapa mostra onde ele está.',
+);
+assert.equal(legendaDoMapa(naFila), '🏪 Loja · 🏠 Seu endereço');
+assert.doesNotMatch(textoDoMapa(naFila), /parada|antes da sua|\dª/i, 'esperando a vez: nada de paradas nem de ordem');
+// A vez chegou, e o servidor antigo (sem `naVez`): como antes.
+assert.equal(textoDoMapa({ ...aoVivo, naVez: true }), 'Rogério está a caminho — a posição atualiza sozinha.');
+assert.equal(
+  textoDoMapa({ ...naFila, naVez: undefined }),
+  'O entregador já saiu — a posição dele aparece aqui assim que o celular dele mandar o sinal.',
+);
+// Fora da rua, `naVez` não muda nada.
+assert.equal(textoDoMapa({ status: 'confirmado', destino: ponto, naVez: false }), 'Quando o pedido sair para entrega, você acompanha por aqui.');
 
 // ── 2) a página do rastreio ─────────────────────────────────────────────────────────────────────────────────────
 const rastreio = ler('app', 'r', '[token]', 'page.tsx');
@@ -57,6 +75,8 @@ assert.match(rastreio, /from '@\/lib\/rastreio-do-cliente'/, 'rastreio: não usa
 assert.match(rastreio, /title="Loja"/, 'rastreio: a loja não é desenhada no mapa');
 assert.match(rastreio, /if \(dados\.loja\) \{[\s\S]*?pts\.push\(pos\)/, 'rastreio: a loja não entra no enquadramento do mapa');
 assert.doesNotMatch(rastreio, /Assim que o entregador sair para o seu endereço/, 'rastreio: o texto antigo que prometia o entregador voltou');
+assert.match(rastreio, /naVez\?: boolean/, 'rastreio: a página não lê a vez do cliente');
+assert.doesNotMatch(rastreio, /dados\.parada|parada: \{ x: number/, 'rastreio: a "parada X de Y" voltou');
 
 // ── 3) o painel do Delivery ─────────────────────────────────────────────────────────────────────────────────────
 const painel = ler('app', 'delivery', 'page.tsx');
@@ -93,4 +113,4 @@ assert.match(
   'painel: o "finalizar todos" leva o pedido em rota com código',
 );
 
-console.log('check:entrega-codigo OK — o rastreio com a loja e o texto certo; o painel pede o código ou a senha de um gerente.');
+console.log('check:entrega-codigo OK — o rastreio com a loja, o texto certo e a vez do cliente; o painel pede o código ou a senha de um gerente.');
