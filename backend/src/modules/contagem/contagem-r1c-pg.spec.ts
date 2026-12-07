@@ -232,4 +232,56 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
     expect(depois[0]).toMatchObject({ itens: 2, contados: 2, status: 'concluida' });
     expect(await q(`select contado::float8 as c from contagem_item where execucao_id = $1 and item_id = $2`, [exec.id, c.feijao])).toEqual([{ c: 2 }]);
   });
+
+  // ── EST-R1-92: o histórico usa o saldo esperado no instante da leitura ───────────────────────────────────────────────────────
+  const minutosAtras = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  /** A lista só do Arroz (10 kg), a contagem aberta há 10 min e a saída de 2 kg há 5 min — antes da leitura. */
+  async function saidaAntesDaLeitura(nome: string) {
+    const c = await empresa(nome);
+    const lista: any = await c.contagem.createLista(c.t, { nome: 'Arroz', recorrencia: 'avulsa', itemIds: [c.arroz] } as any, c.loja);
+    const exec: any = await c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja);
+    expect(Number(exec.itens[0].saldoSistema)).toBe(10);
+    await q(`update contagem_execucao set created_at = $2::timestamptz where id = $1`, [exec.id, minutosAtras(10)]);
+    await q(
+      `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, created_at)
+       values ($1, $2, $3, 'saida', 2, 'venda de teste', $4::timestamptz)`,
+      [c.t, c.loja, c.arroz, minutosAtras(5)],
+    );
+    // A leitura há 1 min, com o relógio corrigido (margem de 2 s): a saída das 5 min fica fora da margem.
+    const leitura = (contado: number, aplicarAjuste = true) =>
+      c.contagem.salvarContagem(c.t, exec.id, c.quem, { aplicarAjuste, margemRelogioMs: 2000, itens: [{ itemId: c.arroz, contado, contadoEm: minutosAtras(1) }] } as any);
+    return { c, lista, exec, leitura };
+  }
+
+  it('EST-R1-92 (o cenário do PDF): 10 kg, saída de 2 kg antes da leitura, 8 contados — o fechamento não ajusta e o histórico não marca diferença', async () => {
+    const { c, lista, exec, leitura } = await saidaAntesDaLeitura('bateu');
+    const r: any = await leitura(8);
+    expect(r).toMatchObject({ ajustados: 0, recontar: [], concluida: true }); // o fechamento: zero ajuste (já era certo)
+    const [h] = await c.contagem.historico(c.t, lista.id, c.loja);
+    expect(h).toMatchObject({ id: exec.id, itens: 1, contados: 1, comDiferenca: 0 }); // antes: comDiferenca 1 (contra os 10 da abertura)
+    // A base do fechamento fica na linha (mig 904): é ela que o histórico compara.
+    expect(await q(`select saldo_esperado::float8 as e, saldo_sistema::float8 as s from contagem_item where execucao_id = $1`, [exec.id])).toEqual([{ e: 8, s: 10 }]);
+  });
+
+  it('EST-R1-92: sem "Ajustar o estoque" a leitura que bateu também não aparece com diferença (o item que dispensou ajuste)', async () => {
+    const { c, lista, leitura } = await saidaAntesDaLeitura('bateu sem ajuste');
+    const r: any = await leitura(8, false);
+    expect(r).toMatchObject({ ajustados: 0, concluida: true });
+    expect((await c.contagem.historico(c.t, lista.id, c.loja))[0]).toMatchObject({ comDiferenca: 0 }); // antes: 1
+  });
+
+  it('EST-R1-92 (controle): 7 contados no mesmo cenário — ajuste de −1 kg e 1 produto com diferença no histórico', async () => {
+    const { c, lista, leitura } = await saidaAntesDaLeitura('nao bateu');
+    const r: any = await leitura(7);
+    expect(r).toMatchObject({ ajustados: 1 });
+    expect(await ajustesDe(c.arroz)).toEqual([{ q: -1 }]);
+    expect((await c.contagem.historico(c.t, lista.id, c.loja))[0]).toMatchObject({ comDiferenca: 1 });
+  });
+
+  it('EST-R1-92 (controle): a linha gravada antes da coluna (sem o saldo esperado) segue a régua de antes — o saldo da abertura', async () => {
+    const { c, lista, exec, leitura } = await saidaAntesDaLeitura('linha antiga');
+    await leitura(8);
+    await q(`update contagem_item set saldo_esperado = null where execucao_id = $1`, [exec.id]);
+    expect((await c.contagem.historico(c.t, lista.id, c.loja))[0]).toMatchObject({ comDiferenca: 1 });
+  });
 });

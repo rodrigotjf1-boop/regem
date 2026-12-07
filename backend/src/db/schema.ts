@@ -753,6 +753,9 @@ export const contagemItem = pgTable('contagem_item', {
   recontarMotivo: text('recontar_motivo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // cursor do sync (mig 243)
+  // O saldo ESPERADO no instante da leitura — a base que o fechamento usou (mig 904, EST-R1-92): o histórico compara com ela, não
+  // com o saldo da abertura. `null` = linha gravada antes da coluna (o histórico cai no `saldo_sistema`, a régua de antes).
+  saldoEsperado: numeric('saldo_esperado'),
 });
 
 // ----- Lista de compras (E3) -----

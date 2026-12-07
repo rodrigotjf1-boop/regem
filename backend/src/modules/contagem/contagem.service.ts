@@ -26,6 +26,7 @@ import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { sqlLeituraComDiferenca } from './diferenca-da-leitura';
 
 /**
  * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
@@ -405,7 +406,8 @@ export class ContagemService {
   }
 
   // Histórico da lista: as contagens feitas, da mais nova para a mais antiga (últimas 30), com
-  // quantos produtos foram contados e quantos deram diferença contra o saldo da abertura.
+  // quantos produtos foram contados e quantos deram diferença contra o saldo ESPERADO no instante da leitura (EST-R1-92: a mesma
+  // base do fechamento, guardada na linha — `sqlLeituraComDiferenca`; antes, contra o saldo da abertura).
   async historico(tenantId: string, listaId: string, atual: string | null = null) {
     const [lista] = await this.db
       .select({ id: contagemLista.id })
@@ -417,7 +419,7 @@ export class ContagemService {
              (select count(*)::int from contagem_item ci where ci.execucao_id = e.id) as itens,
              (select count(*)::int from contagem_item ci where ci.execucao_id = e.id and ci.contado is not null) as contados,
              (select count(*)::int from contagem_item ci
-               where ci.execucao_id = e.id and ci.contado is not null and ci.contado <> ci.saldo_sistema) as "comDiferenca"
+               where ci.execucao_id = e.id and ${sqlLeituraComDiferenca('ci')}) as "comDiferenca"
         from contagem_execucao e
         left join colaborador c on c.id = e.criada_por_id and c.tenant_id = e.tenant_id
        where e.tenant_id = ${tenantId} and e.lista_id = ${listaId}
@@ -838,9 +840,18 @@ export class ContagemService {
           continue;
         }
         const quando = instantes.get(it.itemId) ?? agora;
+        // Base = saldo no instante da contagem DAQUELE item. Caindo de volta no
+        // snapshot da abertura só se o item não tiver movimento nenhum no período
+        // (aí os dois valores são idênticos de qualquer forma).
+        // GUARDADA NA LINHA (EST-R1-92 da auditoria do Estoque, rodada 1 de 06/12/2026 — V74): o histórico comparava a leitura com o
+        // saldo da ABERTURA — 10 na abertura, saída de 2 antes da leitura, 8 contados: o fechamento não ajustava (certo) e o histórico
+        // dizia "1 produto com diferença". A base é gravada em TODA leitura nova (com ou sem "Ajustar o estoque", e também na que
+        // pede recontagem) e o histórico compara com ela (`sqlLeituraComDiferenca`); refeita depois, com outros ajustes e o sync no
+        // meio, não daria o mesmo número.
+        const base = saldoNo.get(it.itemId) ?? (Number(linha.saldoSistema) || 0);
         await tx
           .update(contagemItem)
-          .set({ contado: String(it.contado), contadoEm: quando, porMarca: porMarcaDe.get(it.itemId) ?? null })
+          .set({ contado: String(it.contado), contadoEm: quando, porMarca: porMarcaDe.get(it.itemId) ?? null, saldoEsperado: String(base) })
           .where(
             and(eq(contagemItem.execucaoId, execId), eq(contagemItem.itemId, it.itemId)),
           );
@@ -853,10 +864,6 @@ export class ContagemService {
           continue;
         }
         if (dto.aplicarAjuste) {
-          // Base = saldo no instante da contagem DAQUELE item. Caindo de volta no
-          // snapshot da abertura só se o item não tiver movimento nenhum no período
-          // (aí os dois valores são idênticos de qualquer forma).
-          const base = saldoNo.get(it.itemId) ?? (Number(linha.saldoSistema) || 0);
           const diff = Number(it.contado) - base;
           if (Math.abs(diff) > 1e-9) {
             // Leitura mais nova já aplicada e esta discorda dela (EST-R2-12): fica no histórico, sem ajuste. Concordando
