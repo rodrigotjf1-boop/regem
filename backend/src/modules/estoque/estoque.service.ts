@@ -341,6 +341,42 @@ export class EstoqueService {
             `A unidade principal não muda em produto que já tem ${h.mov ? 'movimentos de estoque' : 'lotes'}: o saldo, o custo e o mínimo estão em "${velho.unidade}". ` +
               'Para usar outra unidade, crie uma conversão (ex.: 1 kg = 1000 grama) ou cadastre um produto novo na unidade certa.',
           );
+        // OS DOCUMENTOS AINDA ABERTOS (EST-R1-72 da auditoria do Estoque, rodada 1 de 06/12/2026): o pedido e a nota avulsa que ainda
+        // não entraram guardam a quantidade e o custo NA UNIDADE DE AGORA — 2 a R$ 20 eram 2 kg a R$ 20/kg; trocada para grama, a
+        // confirmação lançava 2 g a R$ 20/g (o certo: 2.000 g a R$ 0,02/g). A troca é recusada enquanto um deles estiver aberto,
+        // dizendo quais. Lido DEPOIS da trava do insumo (acima): a confirmação do documento pega a mesma trava (`compras.receber`,
+        // `recebimento.confirmar`) e a criação também (`createLista`, `recebimento.create`) — a troca e o documento ficam em fila.
+        const abertos: any = await tx.execute(sql`
+          select d.tipo, d.nome, count(*) over ()::int as total
+            from (
+              select distinct 'pedido' as tipo, l.id, ('pedido "' || l.nome || '"') as nome, l.created_at as em
+                from compra_item ci
+                join compra_lista l on l.id = ci.lista_id and l.tenant_id = ci.tenant_id
+               where ci.tenant_id = ${tenantId} and ci.item_id = ${id}
+                 and l.deleted_at is null and l.status not in ('recebida', 'cancelada')
+              union all
+              select distinct 'nota', r.id, coalesce('nota ' || nullif(btrim(r.nota_ref), ''), 'nota sem número'), r.created_at
+                from recebimento_item ri
+                join recebimento r on r.id = ri.recebimento_id and r.tenant_id = ri.tenant_id
+               where ri.tenant_id = ${tenantId} and ri.item_id = ${id}
+                 and r.deleted_at is null and r.status <> 'conferido'
+            ) d
+           order by d.em, d.id
+           limit 5`);
+        const docs = (abertos.rows ?? abertos) as { tipo: string; nome: string; total: number }[];
+        if (docs.length) {
+          const total = Number(docs[0].total);
+          const nomes = docs.map((d) => d.nome).join(', ') + (total > docs.length ? ` e mais ${total - docs.length}` : '');
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'UNIDADE_COM_DOCUMENTO_ABERTO',
+            message:
+              `A unidade principal não muda enquanto houver pedido ou nota em aberto com este produto (${nomes}): a quantidade e o custo ` +
+              `deles estão em "${velho.unidade}" e entrariam no estoque como "${patch.unidadeMedida}". Receba ou exclua esses documentos ` +
+              'antes, ou crie uma conversão (ex.: 1 kg = 1000 grama).',
+            details: { documentos: docs.map(({ tipo, nome }) => ({ tipo, nome })), total },
+          });
+        }
       }
       if (nome !== undefined) {
         // Só confere o nome quando ele MUDA: produto que já estava repetido antes desta regra
