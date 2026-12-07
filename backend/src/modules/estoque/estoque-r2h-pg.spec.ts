@@ -5,6 +5,8 @@ import { Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { hojeISO } from '../../common/data';
+import { lerContagem } from '../mister/mister-analises.leitura';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ComprasService } from '../compras/compras.service';
 import { ContagemService } from '../contagem/contagem.service';
@@ -25,6 +27,7 @@ import { ProdutosPlanilhaService } from './produtos-planilha.service';
 //  H2: a categoria do produto — criar, editar e a planilha só aceitam a categoria ATIVA da própria empresa, lida `for share` (a
 //      exclusão no meio espera); a lista junta a categoria, o fornecedor e o setor pela empresa (V130).
 //  H5: o documento da contagem na gaveta das movimentações mostra o esperado do instante da leitura (`saldo_esperado`).
+//  H3: as análises do Mister (`lerContagem`) leem a diferença da contagem pela mesma base.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('estoque-r2h-pg.spec: sem TEST_PG_URL — PULADA');
@@ -410,5 +413,30 @@ descrever('estoque, auditoria R2 de 07/12, frente H: o produto excluído no meio
     // A linha gravada antes da coluna (sem o saldo esperado) segue a régua de antes: o saldo da abertura.
     await q(`update contagem_item set saldo_esperado = null where execucao_id = $1 and item_id = $2`, [exec.id, arroz]);
     expect(de(await mv.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec.id }, null, true), arroz)).toMatchObject({ esperado: 10 });
+  });
+
+  // ── H3: as perdas do Mister pela base do fechamento ───────────────────────────────────────────────────────────────────────
+  it('H3 · a contagem nas análises do Mister (`lerContagem`): a leitura que bateu com o saldo do instante não vira falta (antes: "Arroz −2 kg")', async () => {
+    const { t, loja } = await empresa('H3 perdas');
+    const hoje = hojeISO();
+    const arroz = await insumo(t, 'Arroz H3', 'kg', loja);
+    const feijao = await insumo(t, 'Feijão H3', 'kg', loja);
+    const sal = await insumo(t, 'Sal H3', 'kg', loja);
+    const lista = (await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Grãos H3') returning id`, [t, loja]))[0].id as string;
+    const exec = (await q(`insert into contagem_execucao (tenant_id, lista_id, data, status) values ($1, $2, $3::date, 'concluida') returning id`, [t, lista, hoje]))[0]
+      .id as string;
+    // Sem ajuste lançado (a leitura registrada sem "Ajustar o estoque", ou a que bateu). Arroz: abertura 10, esperado 8, contados 8.
+    // Feijão: esperado 5, contados 4. Sal: a linha antiga, sem o esperado — abertura 3, contados 2 (a régua de antes).
+    await q(
+      `insert into contagem_item (tenant_id, execucao_id, item_id, saldo_sistema, saldo_esperado, contado, contado_em)
+       values ($1, $2, $3, 10, 8, 8, now()), ($1, $2, $4, 5, 5, 4, now()), ($1, $2, $5, 3, null, 2, now())`,
+      [t, exec, arroz, feijao, sal],
+    );
+    const r = await lerContagem(db, { tenantId: t, atual: loja, de: hoje, ate: hoje });
+    expect(r.itensContados).toBe(3);
+    expect(r.linhas.map((l) => [l.item, l.diferenca]).sort()).toEqual([
+      ['Feijão H3', -1],
+      ['Sal H3', -1],
+    ]); // antes: também ['Arroz H3', -2]
   });
 });

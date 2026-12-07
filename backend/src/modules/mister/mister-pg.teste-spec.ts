@@ -4010,6 +4010,43 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    // H3 da auditoria do Estoque (rodada 2 de 07/12/2026 — EST-R1-92, V74): "com diferença" pela base que o FECHAMENTO usou (o saldo
+    // esperado no instante da leitura, `saldo_esperado`), não pelo saldo da abertura. 10 kg abertos, saída de 2 kg antes da leitura, 8
+    // contados: bateu — antes o link contava o arroz ("3 com diferença"). A linha gravada antes da coluna segue a régua de antes.
+    it('H3 · o link de conferência: a leitura que bateu com o saldo do instante não conta como diferença', async () => {
+      const telAna = telefone();
+      const telCarlos = telefone();
+      await ligar('ana', telAna);
+      await ligar('carlos', telCarlos, A, 'gerente');
+      const comLink = new MisterFerramentasService(
+        db, modulos, null as any, null as any, null as any, null as any, null as any, null as any, null as any, null as any, null as any,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, numero,
+      );
+      const hoje = hojeISO();
+      const itens: string[] = [];
+      let lista: string | null = null;
+      try {
+        for (const nome of ['Arroz (H3)', 'Feijão (H3)', 'Sal (H3)'])
+          itens.push((await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'kg') returning id::text as id`, [A, nome]))[0].id);
+        [{ id: lista }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome, recorrencia) values ($1, $2, 'Grãos H3', 'diaria') returning id::text as id`, [A, lojaDeA]);
+        const [{ id: exec }] = await q(`insert into contagem_execucao (tenant_id, lista_id, data, status) values ($1, $2, $3::date, 'aberta') returning id::text as id`, [A, lista, hoje]);
+        // Arroz: abertura 10, esperado 8 no instante da leitura, contados 8 (bateu). Feijão: esperado 5, contados 4 (diferença).
+        // Sal: a linha antiga, sem o esperado — abertura 3, contados 2 (diferença pela régua de antes).
+        await q(
+          `insert into contagem_item (tenant_id, execucao_id, item_id, saldo_sistema, saldo_esperado, contado)
+           values ($1, $2, $3, 10, 8, 8), ($1, $2, $4, 5, 5, 4), ($1, $2, $5, 3, null, 2)`,
+          [A, exec, itens[0], itens[1], itens[2]],
+        );
+        const e = (await comLink.escopo(A, pessoa.ana, telAna))!;
+        numero.pedidos.length = 0;
+        const r: any = await comLink.executar(e, 'mandar_link', { para: 'o Carlos', assunto: 'contagem_de_hoje' });
+        expect(r).toMatchObject({ ok: true, dados: { resumo: '3 itens, 2 com diferença' } }); // antes: 3 com diferença
+      } finally {
+        if (lista) await q(`delete from contagem_lista where id = $1`, [lista]);
+        await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
+      }
+    });
+
     // ───────────────────────────── o recado no mural (M3g parte 2, mig 444) ─────────────────────────────
     // "escreve um recado pro mural: amanhã a loja abre às 18h": o Mister mostra o texto e pergunta; "Publicar" publica pelo
     // MESMO serviço da tela do Mural & clima, uma vez só, em nome de quem pediu; "Mudar o texto" descarta.
