@@ -11,6 +11,7 @@ import {
   textoDaConferenciaPelaDevolucao,
   textoDaRecusaDaGravacao,
   vaiPelaDevolucao,
+  visaoDoPedidoFeito,
 } from './robo-mudanca';
 
 // O ATENDENTE TIRA O ITEM DO PEDIDO PAGO NO PIX E DEVOLVE SÓ O VALOR DELE (mig 557 — `mockups/regem-estorno-parcial-pix.html`,
@@ -165,6 +166,48 @@ describe('a conferência que o cliente vê', () => {
   it('o botão cabe no WhatsApp (até 20 letras) e há a saída "deixar"', () => {
     expect(OPCAO_TIRAR_E_DEVOLVER.length).toBeLessThanOrEqual(20);
     expect(OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO).toHaveLength(2);
+  });
+});
+
+// ERR-1537 (pedido nº 84, 06/12/2026): com o Pix do item novo ligado, o pedido pago no Pix em que tirar não vai pela devolução
+// caía no "só pôr" com "Tirar ou trocar item deste pedido é com a equipe." — sem o motivo, e a IA inventou um ("já está em
+// produção"). Agora o ver_pedido leva o motivo da gravação (o `motivoDaBase`), com a ordem de não acrescentar outro.
+describe('o ver_pedido do pedido em que só dá para pôr: o motivo de tirar ser com a equipe', () => {
+  const soPor = (o: Partial<PedidoFeito>) => visaoDoPedidoFeito(pedido({ cobraNoPix: true, ...o }), 'em produção', null) as any;
+
+  it('o pedido nº 84: a devolução ligada e o servidor da loja antigo — o motivo da gravação, e nada de "produção"', () => {
+    const p = pedido({ cobraNoPix: true, devolucao: base({ lojaSemVersao: true }) });
+    const v = soPor({ devolucao: base({ lojaSemVersao: true }) });
+    expect(v).toMatchObject({ podeMudar: true, soPor: true, motivoTirar: 'loja_sem_versao' });
+    expect(v.comoMudar).toMatch(/dá só para PÔR item/);
+    expect(v.comoMudar).toContain('"A devolução do pedido nº 123 é feita pela equipe da loja."');
+    expect(v.comoMudar).toContain('sem acrescentar outro');
+    expect(v.comoMudar).toContain('OPCOES: Sim, quero ajuda | Não, obrigado');
+    expect(v.comoMudar).not.toMatch(/produ[çc][ãa]o/i);
+    // A mesma frase que a mexer_no_pedido responderia ao tirar.
+    expect(motivoParaNaoMudar(p, tirarUmXb)).toMatchObject({ motivo: 'loja_sem_versao', mensagem: 'A devolução do pedido nº 123 é feita pela equipe da loja.' });
+  });
+
+  it('a devolução desligada (ou sem a base): o motivo de ela estar desligada', () => {
+    for (const devolucao of [base({ ligado: false }), null]) {
+      const v = soPor({ devolucao });
+      expect(v).toMatchObject({ soPor: true, motivoTirar: 'devolucao_desligada' });
+      expect(v.comoMudar).toContain('"O pedido nº 123 já foi pago no Pix: para tirar um item e devolver o valor, alguém da equipe ajuda."');
+    }
+  });
+
+  it('dois Pix e cashback: o motivo de cada um', () => {
+    expect(soPor({ devolucao: base({ comAdicionalPix: true }) })).toMatchObject({ soPor: true, motivoTirar: 'devolucao_dois_pix' });
+    const cashback = soPor({ devolucao: base({ descontos: lerDescontos([{ origem: 'cashback', valor: 5 }]) }) });
+    expect(cashback).toMatchObject({ soPor: true, motivoTirar: 'devolucao_beneficio' });
+    expect(cashback.comoMudar).toContain('usou cashback');
+  });
+
+  it('a devolução ligada e sem motivo: tirar vai pela devolução, sem o "só pôr"', () => {
+    const v = soPor({});
+    expect(v.soPor).toBeUndefined();
+    expect(v.motivoTirar).toBeUndefined();
+    expect(v.comoMudar).toContain('TIRAR item');
   });
 });
 
