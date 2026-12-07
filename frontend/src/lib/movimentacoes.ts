@@ -96,6 +96,10 @@ export type Movimentacoes = {
   saldoAtual: number;
   custoMedioAtual?: number | null;
   dias: number;
+  /** O primeiro dia do período (a data operacional, no dia da loja). */
+  desde?: string;
+  /** O termo da busca que o servidor aplicou (as contagens são as da busca). */
+  busca?: string;
   tipo: FiltroDoTipo;
   contagens: Record<FiltroDoTipo, number>;
   linhas: LinhaDoMovimento[];
@@ -205,12 +209,63 @@ export function quandoBR(iso: string | null | undefined): string {
   return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
-/** O que a busca da gaveta procura numa linha: o documento, o motivo e quem liberou a correção. */
-export function textoDaLinha(l: LinhaDoMovimento): string {
-  return [tituloDaLinha(l), l.documento, l.motivo, l.correcao?.motivo, l.correcao?.liberadoPor]
-    .filter(Boolean)
-    .join(' ')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
+// ------------------------------------------------------------ a consulta da gaveta (EST-R1-102, 103, 104) -------------------
+
+/** O período da gaveta: os atalhos em dias ou "Personalizar…" com a data de início. */
+export type PeriodoDaGaveta = '7' | '30' | '90' | '365' | 'p';
+
+/**
+ * Os filtros da gaveta Movimentações — os MESMOS na lista, em "Ver as mais antigas" e em "Exportar planilha" (EST-R1-104).
+ * `busca` é o termo já enviado (a tela espera a pessoa parar de digitar).
+ */
+export type FiltrosDasMovimentacoes = { itemId: string; periodo: PeriodoDaGaveta; desde: string; tipo: FiltroDoTipo; busca: string };
+
+/** O termo da busca como vai ao servidor: sem espaços nas pontas, até 100 letras (o que a rota aceita). */
+export const termoDaBusca = (busca: string) => String(busca ?? '').trim().slice(0, 100);
+
+/**
+ * A consulta de `GET /estoque/movimentacoes` com os filtros da tela. "Personalizar…" manda a DATA (`desde`): o servidor filtra
+ * pela data operacional que a linha mostra, no dia da loja (EST-R1-102) — antes a tela convertia em dias e o servidor contava
+ * horas para trás. A busca vai ao servidor, que a aplica ANTES da página e conta por ela (EST-R1-103). `todas`: a exportação,
+ * o conjunto inteiro sem página (EST-R1-104). `null` = "Personalizar…" ainda sem a data.
+ */
+export function consultaDasMovimentacoes(f: FiltrosDasMovimentacoes, extra: { antesDe?: string | null; todas?: boolean } = {}): string | null {
+  let periodo: string;
+  if (f.periodo === 'p') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f.desde)) return null;
+    periodo = `desde=${f.desde}`;
+  } else periodo = `dias=${f.periodo}`;
+  const partes = [`itemId=${encodeURIComponent(f.itemId)}`, periodo, `tipo=${f.tipo}`];
+  const termo = termoDaBusca(f.busca);
+  if (termo) partes.push(`busca=${encodeURIComponent(termo)}`);
+  if (extra.todas) partes.push('todas=1');
+  else if (extra.antesDe) partes.push(`antesDe=${encodeURIComponent(extra.antesDe)}`);
+  return `/estoque/movimentacoes?${partes.join('&')}`;
+}
+
+/**
+ * As linhas que a planilha leva (EST-R1-104): TODAS as do conjunto escolhido, lidas do servidor com os mesmos filtros da tela e
+ * sem página — nunca as páginas que a pessoa abriu. `buscar` = o `api.get` (no teste, um falso que guarda a consulta).
+ */
+export async function lerParaExportar(buscar: (url: string) => Promise<unknown>, f: FiltrosDasMovimentacoes): Promise<LinhaDoMovimento[]> {
+  const url = consultaDasMovimentacoes(f, { todas: true });
+  if (!url) return [];
+  const r = (await buscar(url)) as Movimentacoes;
+  return r.linhas;
+}
+
+/** Uma linha da planilha por movimentação, pelo escritor comum (`lib/csv.ts`, V99); sem "Ver valores em R$", nenhum R$. */
+export function linhasDaPlanilha(linhas: LinhaDoMovimento[], unidade: string, verValores: boolean): Record<string, unknown>[] {
+  return linhas.map((l) => ({
+    Data: diaBR(l.data),
+    Movimento: tituloDaLinha(l),
+    Documento: l.tipo === 'vendas' ? `${l.vendas ?? 0} vendas` : l.documento ?? '',
+    [`Quantidade (${unidade})`]: l.tipo === 'saida' ? -Math.abs(l.quantidade) : l.quantidade,
+    ...(verValores ? { 'Custo por unidade': l.custoUnitario ?? '' } : {}),
+    [`Saldo depois (${unidade})`]: l.saldoDepois,
+    ...(verValores ? { 'Custo médio depois': l.custoMedioDepois ?? '' } : {}),
+    Situação: l.correcao ? (l.correcao.estado === 'desfeita' ? 'Desfeita' : 'Corrigida') : '',
+    'Autorizada por': l.correcao?.liberadoPor ?? '',
+    Motivo: l.correcao?.motivo ?? l.motivo ?? '',
+  }));
 }

@@ -21,9 +21,10 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { autorizarComTentativas } from '../../common/senha-com-tentativas';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { COLUNAS_DA_LINHA, LinhaDoRazao, cadeiasDoDocumento, estadoDaCadeia, lerLinha } from '../../common/cadeia-da-correcao';
-import { FUSO_OPERACAO, dataNoFusoDaLoja } from '../../common/data';
-import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { FUSO_OPERACAO, dataNoFusoDaLoja, somarDias } from '../../common/data';
+import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { normalizarUnidade } from './unidades';
+import { normalizarBusca, textoDaBusca } from './movimentacoes-busca';
 import { CorrigirMovimentoDto, DesfazerMovimentoDto, lerCorpo } from './dto/corrigir-movimento.dto';
 import { DesfazerRecebimentoDto } from './dto/desfazer-recebimento.dto';
 
@@ -83,6 +84,22 @@ export function especieDaRaiz(r: { tipo: string; ref_tipo: string | null }): { e
 
 /** A contribuição da linha ao saldo (entrada +, saída −, ajuste com o sinal gravado). */
 export const comSinal = (tipo: string, q: number) => (tipo === 'entrada' ? q : tipo === 'saida' ? -q : q);
+
+/**
+ * A VOLTA do custo médio quando o de depois é ZERO MEDIDO (EST-R1-90, auditoria do Estoque R1): o custo ANTES de uma linha que
+ * pondera, sabendo que depois dela o custo era R$ 0 — a bonificação, conhecida. `null` = desconhecido. Para a frente
+ * (`passoDoCusto`/`custoMedioPonderado`): uma entrada com custo > 0 nunca deixa o custo em 0 (então o zero não veio dela); a
+ * entrada a R$ 0 sobre um custo X > 0 dá b·X/(b+q) > 0 (então antes também era 0) e, com o estoque zerado, recomeça o custo
+ * (antes, desconhecido); o estorno nunca leva um custo positivo a 0. O "0 de antes" só é MEDIDO se houve bonificação antes
+ * (`gratisAntes`): o saldo contado sem custo antes dela segue de custo desconhecido (V117: ausente ≠ zero).
+ */
+export function voltaDoCustoZero(base: number, q: number, custo: number | null, gratisAntes: number): number | null {
+  if (custo == null || !(Math.abs(q) > EPS)) return 0;
+  if (q < 0) return 0;
+  if (custo > 0) return null;
+  if (Math.max(base, 0) <= EPS) return null;
+  return gratisAntes > 0 ? 0 : null;
+}
 
 /** O filtro da loja no razão: a loja (duas lojas ou mais) ou as linhas da empresa de loja única (a regra do custo médio). */
 function filtroLoja(alias: string, tenantId: string, loja: string | null) {
@@ -217,20 +234,41 @@ export class MovimentacoesService {
    */
   async listar(
     tenantId: string,
-    q: { itemId?: string; dias?: string; tipo?: string; antesDe?: string; limite?: string },
+    q: { itemId?: string; dias?: string; desde?: string; tipo?: string; antesDe?: string; limite?: string; busca?: string; todas?: string },
     atual: string | null,
     verValores: boolean,
   ) {
     const itemId = String(q.itemId ?? '');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itemId))
       throw new BadRequestException('Informe o produto (itemId).');
-    const dias = q.dias == null || q.dias === '' ? 30 : Number(q.dias);
+    // O PERÍODO (EST-R1-102): os atalhos mandam os dias; "Personalizar…" manda a data de início (`desde`). Os dois juntos, não.
+    const temDias = !(q.dias == null || q.dias === '');
+    const temDesde = !(q.desde == null || q.desde === '');
+    if (temDias && temDesde) throw new BadRequestException('Informe o período pelos dias ou pela data de início (desde), não pelos dois.');
+    let dias = temDias ? Number(q.dias) : 30;
     if (!Number.isInteger(dias) || dias < 1 || dias > 366) throw new BadRequestException('O período vai de 1 a 366 dias.');
+    let desdeDado: string | null = null;
+    if (temDesde) {
+      const d = String(q.desde);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T12:00:00Z`)) || somarDias(d, 0) !== d)
+        throw new BadRequestException('Data de início (desde) inválida: use AAAA-MM-DD.');
+      desdeDado = d;
+    }
     const tipo = q.tipo == null || q.tipo === '' ? 'todas' : String(q.tipo);
     if (!['todas', 'entradas', 'saidas', 'ajustes', 'corrigidas'].includes(tipo))
       throw new BadRequestException('Tipo inválido: todas, entradas, saidas, ajustes ou corrigidas.');
     const limite = q.limite == null || q.limite === '' ? 100 : Number(q.limite);
     if (!Number.isInteger(limite) || limite < 1 || limite > 300) throw new BadRequestException('O limite vai de 1 a 300.');
+    // A BUSCA (EST-R1-103): no servidor, ANTES da página e das contagens — a tela filtrava só as linhas que já tinham chegado.
+    const busca = q.busca == null ? '' : String(q.busca).trim();
+    if (busca.length > 100) throw new BadRequestException('A busca vai até 100 letras.');
+    const termo = normalizarBusca(busca);
+    // A PLANILHA (EST-R1-104): `todas=1` devolve o conjunto escolhido inteiro (período, tipo e busca), sem página — a tela
+    // exportava só as páginas que a pessoa tinha aberto. Com `limite` ou `antesDe` não faz sentido: 400.
+    const todas = !(q.todas == null || q.todas === '');
+    if (todas && String(q.todas) !== '1') throw new BadRequestException('O parâmetro "todas" só aceita 1 (a planilha, o conjunto inteiro).');
+    if (todas && (q.antesDe || !(q.limite == null || q.limite === '')))
+      throw new BadRequestException('A planilha traz o conjunto inteiro: sem "limite" nem "antesDe".');
     let cursor: { us: bigint; id: string } | null = null;
     if (q.antesDe) {
       const m = /^(\d{1,20})\|([0-9a-f-]{36})$/i.exec(String(q.antesDe));
@@ -255,8 +293,24 @@ export class MovimentacoesService {
     );
     if (!item) throw new NotFoundException('Produto não encontrado nesta loja.');
 
+    // O período é pela DATA OPERACIONAL que a linha mostra (`movimento_estoque.data`, o dia civil da loja) — EST-R1-102: o "Desde
+    // 06/12" contava 24 horas para trás pelo instante gravado e trazia o lançamento de 05/12 23:59:59 e o registrado hoje com a
+    // data de 26/11. O primeiro dia: o `desde` escolhido, ou hoje NA LOJA menos (dias − 1) — os "7 dias" são hoje e os 6 antes.
+    const hoje = await diaDaLojaDoEstoque(this.db, tenantId, loja ?? atual);
+    if (desdeDado) {
+      dias = Math.round((Date.parse(`${hoje}T12:00:00Z`) - Date.parse(`${desdeDado}T12:00:00Z`)) / 86_400_000) + 1;
+      if (dias < 1) throw new BadRequestException('A data de início (desde) não pode ser depois de hoje.');
+      if (dias > 366) throw new BadRequestException('O período vai até 366 dias atrás, contando hoje.');
+    }
+    const inicio = desdeDado ?? somarDias(hoje, -(dias - 1));
+
     // O razão INTEIRO do produto na loja para as somas (o saldo depois de cada linha); só o período volta. A linha da correção na
     // posição da raiz (a mesma ordem do custo refeito). As vendas e as devoluções delas, uma linha por dia (MV-14).
+    // A ordem do razão é a do REGISTRO (a posição); o período, a da data operacional — um lançamento registrado hoje com a data
+    // de 26/11 fica no fim do razão e fora do "Desde 06/12". Por isso voltam as linhas DESDE a primeira do período na ordem do
+    // razão: as do período (`linha`) e, entre elas, as entradas de fora (`fora`), que não aparecem mas contam na volta do custo
+    // médio e no selo da entrada anterior (MV-12).
+    const origensQuePonderam = sql.join(ORIGENS_QUE_PONDERAM.map((o) => sql`${o}`), sql`, `);
     const linhas = rows(
       await this.db.execute(sql`
         with mov as (
@@ -264,31 +318,41 @@ export class MovimentacoesService {
                  m.ref_id, m.corrige_id, m.motivo, m.data, m.created_at, m.autorizado_por,
                  coalesce(r.created_at, m.created_at) as pos_t, coalesce(r.id, m.id) as pos_id,
                  coalesce(r.ref_tipo, m.ref_tipo) as ref_raiz,
+                 -- a data que a linha MOSTRA é a da raiz (o "receber de novo" na cadeia grava a data do recebimento novo)
+                 coalesce(r.data, m.data) as data_raiz,
                  (case m.tipo when 'entrada' then m.quantidade when 'saida' then -m.quantidade else m.quantidade end)::float8 as q
             from movimento_estoque m
             left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
            where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
         ), ord as (
-          select *, sum(q) over w as s_depois, sum(q) over w - q as s_antes
+          select *, sum(q) over w as s_depois, sum(q) over w - q as s_antes,
+                 -- as bonificações (entrada a R$ 0 que pondera) até esta linha: o "custo 0" de antes dela é medido (EST-R1-90)
+                 count(*) filter (where tipo = 'entrada' and q > 0 and custo = 0 and ref_raiz in (${origensQuePonderam})) over w as gratis_ate
             from mov
           window w as (order by pos_t, pos_id, created_at, id rows unbounded preceding)
+        ), ini as (
+          select pos_t, pos_id from ord where data_raiz >= ${inicio}::date order by pos_t, pos_id limit 1
         ), per as (
-          select * from ord where pos_t >= now() - make_interval(days => ${dias})
+          select o.*, (o.data_raiz >= ${inicio}::date) as no_per
+            from ord o join ini on (o.pos_t, o.pos_id) >= (ini.pos_t, ini.pos_id)
         )
-        select 'linha' as k, id::text as id, tipo, quantidade, custo, ref_tipo, ref_id::text as ref_id, corrige_id::text as corrige_id,
+        select (case when no_per then 'linha' else 'fora' end) as k, id::text as id, tipo, quantidade, custo, ref_tipo,
+               ref_id::text as ref_id, corrige_id::text as corrige_id,
                motivo, data::text as data, created_at::text as criado, autorizado_por::text as autorizado_por,
                (extract(epoch from pos_t) * 1000000)::bigint as pos_us, pos_id::text as pos_id,
                (extract(epoch from created_at) * 1000000)::bigint as ord_us, ref_raiz, q, s_antes, s_depois,
-               null::int as vendas, null::int as estornos
-          from per where ref_raiz is null or ref_raiz not in ('venda', 'estorno')
+               null::int as vendas, null::int as estornos,
+               (gratis_ate - (case when tipo = 'entrada' and q > 0 and custo = 0 then 1 else 0 end))::int as gratis_antes
+          from per where (ref_raiz is null or ref_raiz not in ('venda', 'estorno')) and (no_per or tipo = 'entrada')
         union all
         select 'vendas', null, 'saida', null, null, null, null, null, null, data::text,
                max(created_at)::text, null, (extract(epoch from max(pos_t)) * 1000000)::bigint,
                (array_agg(pos_id::text order by pos_t desc, pos_id desc))[1],
                (extract(epoch from max(created_at)) * 1000000)::bigint, 'venda', sum(q), null,
                (array_agg(s_depois order by pos_t desc, pos_id desc, created_at desc, id desc))[1],
-               (count(distinct ref_id) filter (where ref_raiz = 'venda'))::int, (count(distinct ref_id) filter (where ref_raiz = 'estorno'))::int
-          from per where ref_raiz in ('venda', 'estorno')
+               (count(distinct ref_id) filter (where ref_raiz = 'venda'))::int, (count(distinct ref_id) filter (where ref_raiz = 'estorno'))::int,
+               null::int
+          from per where no_per and ref_raiz in ('venda', 'estorno')
          group by data
          -- A mesma ordem do custo refeito: a posição (a raiz) e, dentro dela, a raiz, o estorno e o novo na ordem em que entraram.
          order by pos_us, pos_id, ord_us, id nulls last`),
@@ -299,29 +363,52 @@ export class MovimentacoesService {
     // custo), o custo dali para trás é desconhecido — nunca inventado.
     const custoHojeTxt = verValores ? await custoMedioNaLoja(this.db, tenantId, itemId, loja) : null;
     const custoHoje = custoHojeTxt == null ? null : Number(custoHojeTxt);
+    // O custo de hoje em ZERO é MEDIDO só quando o razão o explica (EST-R1-90): a última entrada que pondera foi a R$ 0 — a
+    // bonificação. Sem isso (o 0 do cadastro, a contagem sem custo, o custo zerado fora do razão) é desconhecido, como antes.
+    let zeroMedido = false;
+    if (custoHoje === 0) {
+      const [ult] = rows(
+        await this.db.execute(sql`
+          select (m.custo_unitario = 0) as gratis
+            from movimento_estoque m
+            left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
+           where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
+             and m.tipo = 'entrada' and m.quantidade > 0 and m.custo_unitario is not null
+             and coalesce(r.ref_tipo, m.ref_tipo) in (${origensQuePonderam})
+           order by coalesce(r.created_at, m.created_at) desc, coalesce(r.id, m.id) desc, m.created_at desc, m.id desc
+           limit 1`),
+      );
+      zeroMedido = ult?.gratis === true;
+    }
     const custoDepois = new Map<string, number | null>();
     {
-      let c: number | null = custoHoje != null && custoHoje > 0 ? custoHoje : null;
+      let c: number | null = custoHoje != null && custoHoje > 0 ? custoHoje : zeroMedido ? 0 : null;
       for (let k = linhas.length - 1; k >= 0; k--) {
         const l = linhas[k];
         const chave = l.k === 'vendas' ? `vendas:${l.data}` : String(l.id);
         custoDepois.set(chave, c);
+        // A entrada de fora do período (`fora`) também é desfeita na volta: ela está no meio do razão mostrado (EST-R1-102).
         const pondera =
-          l.k === 'linha' && l.tipo === 'entrada' && l.custo != null && (ORIGENS_QUE_PONDERAM as readonly string[]).includes(l.ref_raiz);
-        if (pondera && c != null) c = voltaDoCusto(Number(l.s_antes), c, Number(l.q), Number(l.custo));
+          l.k !== 'vendas' && l.tipo === 'entrada' && l.custo != null && (ORIGENS_QUE_PONDERAM as readonly string[]).includes(l.ref_raiz);
+        if (!pondera || c == null) continue;
+        c =
+          c > 0
+            ? voltaDoCusto(Number(l.s_antes), c, Number(l.q), Number(l.custo))
+            : voltaDoCustoZero(Number(l.s_antes), Number(l.q), Number(l.custo), Number(l.gratis_antes ?? 0));
       }
     }
 
-    // A cadeia de cada raiz do período, dobrada na linha da raiz.
+    // A cadeia de cada raiz (as do período e as entradas de fora, que só contam no selo MV-12), dobrada na linha da raiz. A
+    // cadeia tem a posição da raiz e o período é pela data DA RAIZ: fica inteira do mesmo lado.
     const porRaiz = new Map<string, any[]>();
     for (const l of linhas)
-      if (l.k === 'linha') {
+      if (l.k !== 'vendas') {
         const raiz = l.corrige_id ?? l.id;
         const g = porRaiz.get(raiz) ?? [];
         g.push(l);
         porRaiz.set(raiz, g);
       }
-    const raizes = [...porRaiz.keys()];
+    const raizes = linhas.filter((l) => l.k === 'linha' && !l.corrige_id).map((l) => String(l.id));
     const instantes = await instantesDeContagem(this.db, tenantId, itemId, loja);
     const docs = await this.documentosDasRaizes(tenantId, raizes);
     const autorizados = [...new Set(linhas.map((l) => l.autorizado_por).filter(Boolean))] as string[];
@@ -338,9 +425,10 @@ export class MovimentacoesService {
     type Saida = Record<string, any>;
     const exibidas: (Saida & { _us: bigint; _id: string })[] = [];
     // MV-12: a 1ª entrada do período se compara com a última entrada viva com custo ANTES dele (a mesma da lista de produtos,
-    // `produtosComEntradaForaDoCusto`) — senão o selo da lista não aparecia na gaveta.
+    // `produtosComEntradaForaDoCusto`) — senão o selo da lista não aparecia na gaveta. "Antes" = antes da primeira linha do
+    // período NA ORDEM DO RAZÃO (a mesma `ini` da lista); as entradas de fora que ficam no meio entram pelo laço (`fora`).
     let custoAnterior: number | null = null;
-    if (verValores) {
+    if (verValores && linhas.length) {
       const [antes] = rows(
         await this.db.execute(sql`
           select m.custo_unitario::float8 as c
@@ -348,7 +436,14 @@ export class MovimentacoesService {
             left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
            where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
              and m.tipo = 'entrada' and m.quantidade > 0 and m.custo_unitario > 0 and m.ref_tipo is distinct from 'correcao_estorno'
-             and coalesce(r.created_at, m.created_at) < now() - make_interval(days => ${dias})
+             and (coalesce(r.created_at, m.created_at), coalesce(r.id, m.id)) < (
+               select coalesce(r2.created_at, m2.created_at), coalesce(r2.id, m2.id)
+                 from movimento_estoque m2
+                 left join movimento_estoque r2 on r2.id = m2.corrige_id and r2.tenant_id = m2.tenant_id
+                where m2.tenant_id = ${tenantId} and m2.item_id = ${itemId} ${filtroLoja('m2', tenantId, loja)}
+                  and coalesce(r2.data, m2.data) >= ${inicio}::date
+                order by 1, 2
+                limit 1)
              and not exists (
                select 1 from movimento_estoque x
                 where x.tenant_id = m.tenant_id and x.ref_tipo = 'correcao_estorno' and x.ref_id = m.id and x.item_id = m.item_id)
@@ -381,6 +476,11 @@ export class MovimentacoesService {
       );
       const est = estadoDaCadeia(String(l.id), cadeia);
       if (!est.raiz) continue;
+      if (l.k === 'fora') {
+        // A entrada de fora do período no meio do razão mostrado: não aparece, mas é a "anterior" da seguinte (MV-12).
+        if (verValores && est.raiz.tipo === 'entrada' && est.viva?.custo != null && est.viva.custo > 0) custoAnterior = est.viva.custo;
+        continue;
+      }
       const ultimaDaPosicao = porRaiz.get(String(l.id))!.slice(-1)[0];
       const { especie, recusa } = especieDaRaiz(est.raiz);
       const viva = est.viva;
@@ -420,15 +520,18 @@ export class MovimentacoesService {
       exibidas.push({ ...linha, _us: BigInt(l.pos_us), _id: String(l.pos_id) });
     }
 
-    // As contagens por tipo valem para o período inteiro; o filtro e a página, depois (a lista vem da mais nova para trás).
+    // A busca vale para o período inteiro (EST-R1-103): o título, o documento, o motivo, o motivo da correção e quem liberou,
+    // sem acento e sem caixa (`movimentacoes-busca.ts` — o título é o mesmo da tela). As contagens por tipo são as da busca; o
+    // filtro do tipo e a página, depois (a lista vem da mais nova para trás).
+    const achadas = termo ? exibidas.filter((x) => textoDaBusca(x as any).includes(termo)) : exibidas;
     const contagens = {
-      todas: exibidas.length,
-      entradas: exibidas.filter((x) => x.tipo === 'entrada').length,
-      saidas: exibidas.filter((x) => x.tipo === 'saida' || x.tipo === 'vendas').length,
-      ajustes: exibidas.filter((x) => x.tipo === 'ajuste').length,
-      corrigidas: exibidas.filter((x) => x.correcao).length,
+      todas: achadas.length,
+      entradas: achadas.filter((x) => x.tipo === 'entrada').length,
+      saidas: achadas.filter((x) => x.tipo === 'saida' || x.tipo === 'vendas').length,
+      ajustes: achadas.filter((x) => x.tipo === 'ajuste').length,
+      corrigidas: achadas.filter((x) => x.correcao).length,
     };
-    const doTipo = exibidas.filter((x) =>
+    const doTipo = achadas.filter((x) =>
       tipo === 'todas'
         ? true
         : tipo === 'entradas'
@@ -441,7 +544,7 @@ export class MovimentacoesService {
     );
     doTipo.reverse();
     const antes = cursor ? doTipo.filter((x) => x._us < cursor!.us || (x._us === cursor!.us && x._id < cursor!.id)) : doTipo;
-    const pagina = antes.slice(0, limite);
+    const pagina = todas ? antes : antes.slice(0, limite);
     const ultima = pagina[pagina.length - 1];
     const saldoAtual = await this.saldoNaLoja(this.db, tenantId, itemId, loja);
     return {
@@ -450,10 +553,12 @@ export class MovimentacoesService {
       saldoAtual,
       ...(verValores ? { custoMedioAtual: custoHoje } : {}),
       dias,
+      desde: inicio,
+      busca,
       tipo,
       contagens,
       linhas: pagina.map(({ _us, _id, ...resto }) => resto),
-      proximo: antes.length > limite && ultima ? `${ultima._us}|${ultima._id}` : null,
+      proximo: !todas && antes.length > limite && ultima ? `${ultima._us}|${ultima._id}` : null,
     };
   }
 
