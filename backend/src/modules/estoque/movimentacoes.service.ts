@@ -84,6 +84,22 @@ export function especieDaRaiz(r: { tipo: string; ref_tipo: string | null }): { e
 /** A contribuição da linha ao saldo (entrada +, saída −, ajuste com o sinal gravado). */
 export const comSinal = (tipo: string, q: number) => (tipo === 'entrada' ? q : tipo === 'saida' ? -q : q);
 
+/**
+ * A VOLTA do custo médio quando o de depois é ZERO MEDIDO (EST-R1-90, auditoria do Estoque R1): o custo ANTES de uma linha que
+ * pondera, sabendo que depois dela o custo era R$ 0 — a bonificação, conhecida. `null` = desconhecido. Para a frente
+ * (`passoDoCusto`/`custoMedioPonderado`): uma entrada com custo > 0 nunca deixa o custo em 0 (então o zero não veio dela); a
+ * entrada a R$ 0 sobre um custo X > 0 dá b·X/(b+q) > 0 (então antes também era 0) e, com o estoque zerado, recomeça o custo
+ * (antes, desconhecido); o estorno nunca leva um custo positivo a 0. O "0 de antes" só é MEDIDO se houve bonificação antes
+ * (`gratisAntes`): o saldo contado sem custo antes dela segue de custo desconhecido (V117: ausente ≠ zero).
+ */
+export function voltaDoCustoZero(base: number, q: number, custo: number | null, gratisAntes: number): number | null {
+  if (custo == null || !(Math.abs(q) > EPS)) return 0;
+  if (q < 0) return 0;
+  if (custo > 0) return null;
+  if (Math.max(base, 0) <= EPS) return null;
+  return gratisAntes > 0 ? 0 : null;
+}
+
 /** O filtro da loja no razão: a loja (duas lojas ou mais) ou as linhas da empresa de loja única (a regra do custo médio). */
 function filtroLoja(alias: string, tenantId: string, loja: string | null) {
   const a = sql.raw(alias);
@@ -257,6 +273,7 @@ export class MovimentacoesService {
 
     // O razão INTEIRO do produto na loja para as somas (o saldo depois de cada linha); só o período volta. A linha da correção na
     // posição da raiz (a mesma ordem do custo refeito). As vendas e as devoluções delas, uma linha por dia (MV-14).
+    const origensQuePonderam = sql.join(ORIGENS_QUE_PONDERAM.map((o) => sql`${o}`), sql`, `);
     const linhas = rows(
       await this.db.execute(sql`
         with mov as (
@@ -269,7 +286,9 @@ export class MovimentacoesService {
             left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
            where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
         ), ord as (
-          select *, sum(q) over w as s_depois, sum(q) over w - q as s_antes
+          select *, sum(q) over w as s_depois, sum(q) over w - q as s_antes,
+                 -- as bonificações (entrada a R$ 0 que pondera) até esta linha: o "custo 0" de antes dela é medido (EST-R1-90)
+                 count(*) filter (where tipo = 'entrada' and q > 0 and custo = 0 and ref_raiz in (${origensQuePonderam})) over w as gratis_ate
             from mov
           window w as (order by pos_t, pos_id, created_at, id rows unbounded preceding)
         ), per as (
@@ -279,7 +298,8 @@ export class MovimentacoesService {
                motivo, data::text as data, created_at::text as criado, autorizado_por::text as autorizado_por,
                (extract(epoch from pos_t) * 1000000)::bigint as pos_us, pos_id::text as pos_id,
                (extract(epoch from created_at) * 1000000)::bigint as ord_us, ref_raiz, q, s_antes, s_depois,
-               null::int as vendas, null::int as estornos
+               null::int as vendas, null::int as estornos,
+               (gratis_ate - (case when tipo = 'entrada' and q > 0 and custo = 0 then 1 else 0 end))::int as gratis_antes
           from per where ref_raiz is null or ref_raiz not in ('venda', 'estorno')
         union all
         select 'vendas', null, 'saida', null, null, null, null, null, null, data::text,
@@ -287,7 +307,8 @@ export class MovimentacoesService {
                (array_agg(pos_id::text order by pos_t desc, pos_id desc))[1],
                (extract(epoch from max(created_at)) * 1000000)::bigint, 'venda', sum(q), null,
                (array_agg(s_depois order by pos_t desc, pos_id desc, created_at desc, id desc))[1],
-               (count(distinct ref_id) filter (where ref_raiz = 'venda'))::int, (count(distinct ref_id) filter (where ref_raiz = 'estorno'))::int
+               (count(distinct ref_id) filter (where ref_raiz = 'venda'))::int, (count(distinct ref_id) filter (where ref_raiz = 'estorno'))::int,
+               null::int
           from per where ref_raiz in ('venda', 'estorno')
          group by data
          -- A mesma ordem do custo refeito: a posição (a raiz) e, dentro dela, a raiz, o estorno e o novo na ordem em que entraram.
@@ -299,16 +320,37 @@ export class MovimentacoesService {
     // custo), o custo dali para trás é desconhecido — nunca inventado.
     const custoHojeTxt = verValores ? await custoMedioNaLoja(this.db, tenantId, itemId, loja) : null;
     const custoHoje = custoHojeTxt == null ? null : Number(custoHojeTxt);
+    // O custo de hoje em ZERO é MEDIDO só quando o razão o explica (EST-R1-90): a última entrada que pondera foi a R$ 0 — a
+    // bonificação. Sem isso (o 0 do cadastro, a contagem sem custo, o custo zerado fora do razão) é desconhecido, como antes.
+    let zeroMedido = false;
+    if (custoHoje === 0) {
+      const [ult] = rows(
+        await this.db.execute(sql`
+          select (m.custo_unitario = 0) as gratis
+            from movimento_estoque m
+            left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
+           where m.tenant_id = ${tenantId} and m.item_id = ${itemId} ${filtroLoja('m', tenantId, loja)}
+             and m.tipo = 'entrada' and m.quantidade > 0 and m.custo_unitario is not null
+             and coalesce(r.ref_tipo, m.ref_tipo) in (${origensQuePonderam})
+           order by coalesce(r.created_at, m.created_at) desc, coalesce(r.id, m.id) desc, m.created_at desc, m.id desc
+           limit 1`),
+      );
+      zeroMedido = ult?.gratis === true;
+    }
     const custoDepois = new Map<string, number | null>();
     {
-      let c: number | null = custoHoje != null && custoHoje > 0 ? custoHoje : null;
+      let c: number | null = custoHoje != null && custoHoje > 0 ? custoHoje : zeroMedido ? 0 : null;
       for (let k = linhas.length - 1; k >= 0; k--) {
         const l = linhas[k];
         const chave = l.k === 'vendas' ? `vendas:${l.data}` : String(l.id);
         custoDepois.set(chave, c);
         const pondera =
           l.k === 'linha' && l.tipo === 'entrada' && l.custo != null && (ORIGENS_QUE_PONDERAM as readonly string[]).includes(l.ref_raiz);
-        if (pondera && c != null) c = voltaDoCusto(Number(l.s_antes), c, Number(l.q), Number(l.custo));
+        if (!pondera || c == null) continue;
+        c =
+          c > 0
+            ? voltaDoCusto(Number(l.s_antes), c, Number(l.q), Number(l.custo))
+            : voltaDoCustoZero(Number(l.s_antes), Number(l.q), Number(l.custo), Number(l.gratis_antes ?? 0));
       }
     }
 
