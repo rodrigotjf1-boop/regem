@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ComprasService } from '../compras/compras.service';
+import { ContagemService } from '../contagem/contagem.service';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
 import { FichasService } from '../fichas/fichas.service';
 import { ProducaoService } from '../producao/producao.service';
@@ -23,6 +24,7 @@ import { ProdutosPlanilhaService } from './produtos-planilha.service';
 //      −8 kg e a entrada de 3 kg iam para um cadastro que não aparece mais em lista nenhuma.
 //  H2: a categoria do produto — criar, editar e a planilha só aceitam a categoria ATIVA da própria empresa, lida `for share` (a
 //      exclusão no meio espera); a lista junta a categoria, o fornecedor e o setor pela empresa (V130).
+//  H5: o documento da contagem na gaveta das movimentações mostra o esperado do instante da leitura (`saldo_esperado`).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('estoque-r2h-pg.spec: sem TEST_PG_URL — PULADA');
@@ -369,5 +371,44 @@ descrever('estoque, auditoria R2 de 07/12, frente H: o produto excluído no meio
     );
     expect(ligados.map((x: any) => x.ativa)).toEqual([true, true]); // antes: [false, false] — os dois na "Grãos" excluída
     expect(ligados.every((x: any) => x.cat !== graos)).toBe(true);
+  });
+
+  // ── H5: o esperado da linha da contagem na gaveta do documento ────────────────────────────────────────────────────────────
+  it('H5 · o documento da contagem: 10 kg abertos, saída de 2 kg antes da leitura, 8 contados → "esperado 8, contado 8" (antes: esperado 10, a base da abertura)', async () => {
+    const { t, loja } = await empresa('H5 esperado');
+    const quem = (await q(`insert into colaborador (tenant_id, nome) values ($1, 'Bia H5') returning id`, [t]))[0].id as string;
+    const arroz = await insumo(t, 'Arroz H5');
+    const feijao = await insumo(t, 'Feijão H5');
+    for (const [item, qtd] of [[arroz, 10], [feijao, 5]] as [string, number][])
+      await q(
+        `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, created_at) values ($1, $2, $3, 'entrada', $4, 'teste', now() - interval '2 hours')`,
+        [t, loja, item, qtd],
+      );
+    const contagem = new (ContagemService as any)(db, eventos, auditoriaFalsa) as ContagemService;
+    const mv = new MovimentacoesService(db, new AuditoriaService(db), eventos as any);
+    const minutosAtras = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const lista: any = await contagem.createLista(t, { nome: 'Grãos H5', recorrencia: 'avulsa', itemIds: [arroz, feijao] } as any, loja);
+    const exec: any = await contagem.iniciarExecucao(t, lista.id, quem, loja);
+    await q(`update contagem_execucao set created_at = $2::timestamptz where id = $1`, [exec.id, minutosAtras(10)]);
+    await q(
+      `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, created_at) values ($1, $2, $3, 'saida', 2, 'venda H5', $4::timestamptz)`,
+      [t, loja, arroz, minutosAtras(5)],
+    );
+    const r: any = await contagem.salvarContagem(t, exec.id, quem, {
+      aplicarAjuste: true,
+      margemRelogioMs: 2000,
+      itens: [
+        { itemId: arroz, contado: 8, contadoEm: minutosAtras(1) },
+        { itemId: feijao, contado: 4, contadoEm: minutosAtras(1) },
+      ],
+    } as any);
+    expect(r).toMatchObject({ ajustados: 1, concluida: true }); // só o feijão (5 → 4); o arroz bateu com os 8 do instante da leitura
+    const doc: any = await mv.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec.id }, null, true);
+    const de = (d: any, item: string) => d.itens.find((i: any) => i.produto?.id === item);
+    expect(de(doc, arroz)).toMatchObject({ esperado: 8, contado: 8 }); // antes: esperado 10 — "faltaram 2 kg" num item que bateu
+    expect(de(doc, feijao)).toMatchObject({ esperado: 5, contado: 4 });
+    // A linha gravada antes da coluna (sem o saldo esperado) segue a régua de antes: o saldo da abertura.
+    await q(`update contagem_item set saldo_esperado = null where execucao_id = $1 and item_id = $2`, [exec.id, arroz]);
+    expect(de(await mv.lancamentosDoDocumento(t, { tipo: 'contagem', id: exec.id }, null, true), arroz)).toMatchObject({ esperado: 10 });
   });
 });

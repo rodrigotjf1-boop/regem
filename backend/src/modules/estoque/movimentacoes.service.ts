@@ -658,9 +658,13 @@ export class MovimentacoesService {
         fornecedor: null,
         unidade: c.unidade_id ?? null,
       };
+      // O ESPERADO DA LINHA é a base que o fechamento usou (H5 da auditoria do Estoque, rodada 2 de 07/12/2026 — EST-R1-92, V74): o
+      // saldo no instante da leitura (`saldo_esperado`); na linha gravada antes da coluna, o da abertura. Antes a gaveta do
+      // documento mostrava o saldo da ABERTURA — 10 kg abertos, saída de 2 kg antes da leitura, 8 contados: "esperado 10, contado 8"
+      // num item que bateu (o fechamento não ajustou nada). A mesma régua de `sqlDiferencaDaLeitura` (contagem/diferenca-da-leitura).
       linhasDoc = rows(
         await this.db.execute(sql`
-          select ci.id::text as id, ci.item_id::text as item_id, ci.saldo_sistema::float8 as esperado, null::float8 as recebido,
+          select ci.id::text as id, ci.item_id::text as item_id, coalesce(ci.saldo_esperado, ci.saldo_sistema)::float8 as esperado, null::float8 as recebido,
                  null::text as divergencia, ci.contado::float8 as contado, ci.contado_em::text as contado_em,
                  (extract(epoch from ci.contado_em) * 1000000)::bigint::text as us, ci.recontar_motivo as recontar
             from contagem_item ci
