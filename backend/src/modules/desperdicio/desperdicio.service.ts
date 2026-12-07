@@ -17,6 +17,7 @@ import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { normalizarMotivo } from './motivos';
@@ -172,7 +173,19 @@ export class DesperdicioService {
           isNull(itemEstoque.deletedAt),
         ),
       );
-    if (!item) throw new NotFoundException('Item de estoque não encontrado.');
+    if (!item) {
+      // A MESMA perda reenviada depois que o produto saiu do estoque (V149, H1 da auditoria do Estoque, rodada 2 de 07/12/2026): a
+      // resposta da 1ª se perdeu, o produto foi excluído e o "Registrar" de novo dava 404 — a pessoa achava que a perda não tinha
+      // entrado. A 1ª foi gravada com o produto vivo: devolve ela (a mesma conferência de conteúdo), sem baixar nada.
+      if (idDaPerda) {
+        const [ja] = await db
+          .select({ id: desperdicio.id })
+          .from(desperdicio)
+          .where(and(eq(desperdicio.id, idDaPerda), eq(desperdicio.tenantId, tenantId)));
+        if (ja) return aPrimeira(db);
+      }
+      throw new NotFoundException('Item de estoque não encontrado.');
+    }
     // A LOJA DA PERDA DE INSUMO (EST-R1-48, auditoria do Estoque, prompt único): em "Todas as lojas" (sem loja no topo) a perda do
     // insumo COMPARTILHADO nascia sem loja — o registro e o movimento sem unidade, e o consumo do lote, sem filtro, tirava do lote
     // exclusivo de OUTRA loja (o que vencia primeiro). Agora: a do topo; sem ela, a do corpo (a da etiqueta), a do LOTE escolhido (a
@@ -197,6 +210,22 @@ export class DesperdicioService {
       // no meio deixava a perda de 2 kg pelo custo de antes (R$ 20 em vez de R$ 30, com o custo médio já em R$ 15). A trava põe a perda
       // na fila de quem lê-e-grava o mesmo insumo (a entrada, a contagem) e não segura a venda; vale também na transação de fora.
       await travarInsumos(tx, tenantId, [item.id]);
+      // O PRODUTO EXCLUÍDO NO MEIO (H1 da auditoria do Estoque, rodada 2 de 07/12/2026): a conferência lá em cima é de ANTES da
+      // trava — a exclusão confirmada entre ela e esta linha deixava a perda gravada e a saída baixando o saldo de um produto que
+      // não aparece mais em lista nenhuma. Relido aqui, com a linha travada (a exclusão em curso termina antes) e antes da 1ª
+      // gravação: 409 `PRODUTO_EXCLUIDO` com o nome, nada gravado (`conferirInsumosVivos`, o auxiliar comum da frente A). A
+      // repetição da MESMA perda (a resposta que se perdeu, V149) devolve a primeira — ela foi registrada com o produto vivo.
+      try {
+        await conferirInsumosVivos(tx, tenantId, [item.id], 'registrar esta perda');
+      } catch (e) {
+        const [ja] =
+          e instanceof ConflictException && idDaPerda
+            ? await tx.select({ id: desperdicio.id }).from(desperdicio).where(and(eq(desperdicio.id, idDaPerda), eq(desperdicio.tenantId, tenantId)))
+            : [];
+        if (!ja) throw e;
+        repetida = true;
+        return aPrimeira(tx);
+      }
       const custoMedio = await custoMedioDaSaida(tx, tenantId, item.id, loja);
       const [row] = await tx
         .insert(desperdicio)

@@ -15,6 +15,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { contarLojas, custoMedioNaLoja } from '../../common/custo-loja';
 import { ORIGENS_QUE_PONDERAM, refazerCustoDaCorrecao, voltaDoCusto } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { custoForaDaFaixa } from '../../common/custo-fora-da-faixa';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -1513,6 +1514,13 @@ export class MovimentacoesService {
           .filter((x): x is { raiz: LinhaDoRazao; viva: LinhaDoRazao } => !!x.viva && x.viva.tipo === 'entrada');
         if (lojas > 1 && vivas.some((x) => x.viva.unidade_id !== atual)) throw naoAchou();
         const itens = [...new Set(vivas.map((x) => x.raiz.item_id))];
+        // O PRODUTO EXCLUÍDO (H1 da auditoria do Estoque, rodada 2 de 07/12/2026): o pedido recebido, o produto saiu do estoque e
+        // depois foi excluído — "Desfazer o recebimento inteiro" gravava o estorno (−8 kg) no cadastro excluído, e o saldo dele ia a
+        // negativo escondido, sem lista nenhuma que o mostrasse (e o pedido voltava a "aberta" com um produto que não se pede mais).
+        // Conferido com os produtos já travados (a exclusão em curso termina antes) e antes da 1ª gravação (V86), também na prévia:
+        // 409 `PRODUTO_EXCLUIDO` com o nome, nada gravado (`conferirInsumosVivos`, o auxiliar comum). O reenvio da mesma intenção já
+        // voltou lá em cima (V149).
+        await conferirInsumosVivos(tx, tenantId, itens, 'desfazer este recebimento');
 
         // CONTAGEM DEPOIS (MV-6), de uma vez para todas as entradas: uma contagem do produto (o acerto pelo saldo contado ou um
         // item contado) depois da entrada recusa o documento inteiro.

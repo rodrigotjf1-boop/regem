@@ -37,6 +37,7 @@ import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { sqlEntradaDeCompra } from '../../common/custo-refeito';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -1045,17 +1046,10 @@ export class EstoqueService {
       }
       // O produto AINDA ATIVO, relido depois da trava (EST-R1-74 da auditoria do Estoque, 06/12/2026): a conferência acima da
       // transação viu o produto ativo, a exclusão (que pega a mesma trava — `removerItem`) terminou enquanto este lançamento
-      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma.
-      const [vivo] = await tx
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)));
-      if (!vivo)
-        throw new ConflictException({
-          statusCode: 409,
-          code: 'PRODUTO_EXCLUIDO',
-          message: 'Este produto foi excluído enquanto o lançamento era feito: nada foi lançado. Feche e confira a lista de produtos.',
-        });
+      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma. A recusa é a do auxiliar comum
+      // (`conferirInsumosVivos`, H1 da rodada 2 de 07/12/2026 — a mesma da nota, do pedido, da perda, da produção e do desfazer):
+      // 409 `PRODUTO_EXCLUIDO` com o nome e `details.itemIds`.
+      await conferirInsumosVivos(tx, tenantId, [dto.itemId], 'lançar este movimento');
       // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
       // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
       // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
