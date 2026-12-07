@@ -28,8 +28,9 @@ import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { ehServidorLocal } from '../../common/modo';
 import { normalizarUnidade, unidadeOuPadrao } from '../estoque/unidades';
-import { porcaoNoRendimento } from '../../common/conversao-unidade';
+import { porcaoNoRendimento, unidadesDoProduto } from '../../common/conversao-unidade';
 import { rendeEm } from '../fichas/fichas-carga';
+import { quantidadeNoRendimento } from './quantidade-da-ordem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -120,17 +121,33 @@ export class OrdemProducaoService {
   //   • a porção vai para a UNIDADE DO RENDIMENTO antes da conta (EST-R1-36 da auditoria do Estoque): a ficha que rende 1 kg com
   //     porção de 100 g usava 100 como se fosse kg — a ordem de UMA porção movimentava 100 kg de farinha e 100 kg de massa. Agora
   //     100 g = 0,1 kg (`porcaoNoRendimento`, a mesma conta da gaveta da ordem); porção que não se converte é recusada (400).
-  private multiplicadorFicha(ficha: any, quantidade: number): number {
+  //   • a UNIDADE DA ORDEM entra na conta (EST-R1-82 da auditoria do Estoque, PDF R1): a quantidade era contada em porções sempre
+  //     que a ficha tinha porção — a ordem de "1 kg" da mesma massa dizia 1 kg produzido e movimentava 0,1 kg. Agora "porção" conta
+  //     porções, kg/grama (e o que se converte no rendimento) contam a medida, e o "unidade" de quem não escolhe segue como sempre
+  //     (`quantidade-da-ordem.ts`, a MESMA régua da gaveta). A unidade que não se converte no rendimento é recusada (400).
+  private multiplicadorFicha(ficha: any, quantidade: number, unidadeDaOrdem: unknown): number {
     const rende = rendeEm(ficha ?? {});
-    const porcao = porcaoNoRendimento(ficha?.porcaoTamanho, ficha?.porcaoUnidade, rende.unidade, rende.conversoes);
-    if (porcao == null)
+    const r = quantidadeNoRendimento(quantidade, unidadeDaOrdem, {
+      rendeEm: rende.unidade,
+      conversoes: rende.conversoes,
+      rendimento: Number(ficha?.rendimento) || 0,
+      porcaoTamanho: ficha?.porcaoTamanho,
+      porcaoUnidade: ficha?.porcaoUnidade,
+    });
+    if ('quantidade' in r) return r.quantidade;
+    if (r.erro === 'porcao_sem_conversao')
       throw new BadRequestException(
         `A porção da ficha "${ficha?.nome ?? ''}" (${Number(ficha?.porcaoTamanho)} ${ficha?.porcaoUnidade ?? ''}) não se converte em ` +
           `${rende.unidade}, a unidade em que ela rende. Corrija a porção ou cadastre a conversão do rendimento na ficha.`,
       );
-    const rend = Number(ficha?.rendimento) || 0;
-    if (porcao > 0) return quantidade * porcao;
-    return rend > 0 ? quantidade * rend : quantidade;
+    const porcao = porcaoNoRendimento(ficha?.porcaoTamanho, ficha?.porcaoUnidade, rende.unidade, rende.conversoes);
+    const servem = [...(porcao ? ['porção'] : []), ...unidadesDoProduto(rende.unidade, rende.conversoes).map((u) => u.unidade)];
+    throw new BadRequestException({
+      code: 'UNIDADE_DA_ORDEM',
+      message:
+        `A ordem em "${String(unidadeDaOrdem)}" não tem conta na ficha "${ficha?.nome ?? ''}", que rende em ${rende.unidade}. ` +
+        `Escolha ${[...new Set(servem)].join(', ')} — ou cadastre a conversão do rendimento na ficha.`,
+    });
   }
 
   async criar(
@@ -147,7 +164,9 @@ export class OrdemProducaoService {
     const qtd = Number(dto?.quantidadePlanejada);
     if (!(qtd > 0)) throw new BadRequestException('Informe a quantidade planejada.');
     if (!dto?.dataProducao) throw new BadRequestException('Informe a data de produção.');
-    this.multiplicadorFicha(ficha, qtd); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
+    const unidadeDaOrdem = unidadeOuPadrao(dto?.unidade, 'Unidade da ordem');
+    // A porção que não se converte no rendimento (EST-R1-36) e a unidade da ordem sem conta na ficha (EST-R1-82): recusadas já aqui.
+    this.multiplicadorFicha(ficha, qtd, unidadeDaOrdem);
     // O produto de saída na unidade em que a ficha rende (EST-F-01) e não feito por OUTRA ficha (EST-R1-52: a gaveta trocava a
     // ficha e mandava o produto da anterior — a ordem de molho de tomate dava entrada de pesto): conferido já na criação.
     if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId);
@@ -170,7 +189,7 @@ export class OrdemProducaoService {
       fichaId: dto.fichaId,
       itemSaidaId: dto?.itemSaidaId ?? null,
       quantidadePlanejada: String(qtd),
-      unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+      unidade: unidadeDaOrdem,
       dataProducao: dto.dataProducao,
       horaInicio: dto?.horaInicio ?? null,
       horaFim: dto?.horaFim ?? null,
@@ -553,7 +572,7 @@ export class OrdemProducaoService {
           .from(fichaTecnica)
           .where(and(eq(fichaTecnica.id, o.fichaId), eq(fichaTecnica.tenantId, tenantId)));
         if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
-        const mult = this.multiplicadorFicha(ficha, real);
+        const mult = this.multiplicadorFicha(ficha, real, o.unidade);
         // A ordem gravada com o produto de OUTRA ficha (antes da EST-R1-52) não dá entrada nele: a recusa diz como sair dela.
         if (o.itemSaidaId)
           await this.producao.exigirSaidaDaFicha(
@@ -665,7 +684,8 @@ export class OrdemProducaoService {
       .from(fichaTecnica)
       .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId)));
     if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
-    this.multiplicadorFicha(ficha, 1); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
+    const unidadeDaOrdem = unidadeOuPadrao(dto?.unidade, 'Unidade da ordem');
+    this.multiplicadorFicha(ficha, 1, unidadeDaOrdem); // a porção (EST-R1-36) e a unidade (EST-R1-82) sem conta: recusadas já aqui
     if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId); // EST-F-01, EST-R1-52
     await garantirImpressoraDaLoja(this.db, tenantId, dto?.impressoraId ?? null, unidadeId);
     const valores = {
@@ -681,7 +701,7 @@ export class OrdemProducaoService {
           fichaId: dto.fichaId,
           itemSaidaId: dto?.itemSaidaId ?? null,
           quantidade: Number(dto?.quantidadePlanejada) || 1,
-          unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+          unidade: unidadeDaOrdem,
           setorId: dto?.setorId ?? null,
           funcaoId: dto?.funcaoId ?? null,
           colaboradorId: dto?.colaboradorId ?? null,

@@ -119,4 +119,60 @@ descrever('ordens de produção — auditoria do Estoque R1, frente E (78, 82, 9
       expect((await e.movimentos()).map((m) => m.data)).toEqual(['2026-12-07', '2026-12-07']);
     });
   });
+
+  describe('EST-R1-82 — a unidade da ordem entra na conta', () => {
+    const semData = (ms: { nome: string; tipo: string; q: number }[]) => ms.map(({ nome, tipo, q }) => ({ nome, tipo, q }));
+
+    it('ficha de 1 kg com porção de 100 g: a ordem de 1 kg diz 1 kg e movimenta 1 kg de farinha e de massa (antes: 0,1 kg — contava porções)', async () => {
+      const e = await empresa('unidade kg');
+      const ficha = await fichaDaMassa(e);
+      const id = await ordem(e, ficha, { quantidadePlanejada: 1, unidade: 'kg' });
+      await e.svc.concluir(e.t, id, { tipo: 'total', pin: PIN });
+      expect((await q(`select quantidade_planejada::float8 as q, unidade from ordem_producao where id = $1`, [id]))[0]).toEqual({ q: 1, unidade: 'kg' });
+      expect(semData(await e.movimentos())).toEqual([
+        { nome: 'Farinha', tipo: 'saida', q: 1 },
+        { nome: 'Massa', tipo: 'entrada', q: 1 },
+      ]);
+    });
+
+    it('o controle do auditor (2 porções = 0,2 kg), 500 grama = 0,5 kg e o parcial em grama (300 de 500 = 0,3 kg)', async () => {
+      const e = await empresa('unidade controle');
+      const ficha = await fichaDaMassa(e);
+      await e.svc.concluir(e.t, await ordem(e, ficha), { tipo: 'total', pin: PIN });
+      expect(semData(await e.movimentos())).toEqual([
+        { nome: 'Farinha', tipo: 'saida', q: 0.2 },
+        { nome: 'Massa', tipo: 'entrada', q: 0.2 },
+      ]);
+      const g = await empresa('unidade grama');
+      const fg = await fichaDaMassa(g);
+      await g.svc.concluir(g.t, await ordem(g, fg, { quantidadePlanejada: 500, unidade: 'g' }), { tipo: 'total', pin: PIN });
+      expect(semData(await g.movimentos()).map((m) => m.q)).toEqual([0.5, 0.5]);
+      const p = await empresa('unidade parcial');
+      const fp = await fichaDaMassa(p);
+      await p.svc.concluir(p.t, await ordem(p, fp, { quantidadePlanejada: 500, unidade: 'grama' }), { tipo: 'parcial', quantidadeProduzida: 300, pin: PIN });
+      expect(semData(await p.movimentos()).map((m) => m.q)).toEqual([0.3, 0.3]);
+    });
+
+    it('a unidade que não se converte no rendimento (litro numa ficha em kg) é recusada ao criar a ordem e a recorrência — nada se grava', async () => {
+      const e = await empresa('unidade sem conta');
+      const ficha = await fichaDaMassa(e);
+      const erro: any = await ordem(e, ficha, { quantidadePlanejada: 1, unidade: 'litro' }).catch((x) => x);
+      expect(erro?.status).toBe(400);
+      expect(erro?.response?.code).toBe('UNIDADE_DA_ORDEM');
+      expect(erro?.message).toMatch(/rende em kg\. Escolha porção, kg, grama/);
+      const rec: any = await e.svc
+        .criarRecorrencia(e.t, null as any, { fichaId: ficha, quantidadePlanejada: 1, unidade: 'litro', titulo: 'Massa', unidadeId: e.loja })
+        .catch((x) => x);
+      expect(rec?.status).toBe(400);
+      expect(Number((await q(`select count(*)::int as n from ordem_producao where tenant_id = $1`, [e.t]))[0].n)).toBe(0);
+      expect(Number((await q(`select count(*)::int as n from tarefa_def where tenant_id = $1`, [e.t]))[0].n)).toBe(0);
+    });
+
+    it('quem não escolhe ("unidade", a ordem do atacado e a API) segue como sempre: com porção, porções; sem porção, fichas inteiras', async () => {
+      const e = await empresa('unidade padrao');
+      const ficha = await fichaDaMassa(e);
+      await e.svc.concluir(e.t, await ordem(e, ficha, { quantidadePlanejada: 2, unidade: undefined }), { tipo: 'total', pin: PIN });
+      expect(semData(await e.movimentos()).map((m) => m.q)).toEqual([0.2, 0.2]);
+    });
+  });
 });

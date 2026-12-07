@@ -8,12 +8,12 @@ import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Chave } from '@/components/ui/chave';
 import { Input } from '@/components/ui/input';
-import { SeletorDeUnidade } from '@/components/ui/seletor-de-unidade';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { hojeIso, num, texto2 } from '@/components/ui/lista';
 import { arredondarInformado, porcaoNoRendimento } from '@/lib/conversao-unidade';
+import { fichaDaOrdem, quantidadeNoRendimento, unidadeDaOrdemParaFicha, unidadesDaOrdem } from '@/lib/ordem-de-producao';
 import { saidaAoTrocarFicha, saidasDaFicha } from '@/lib/saida-da-ficha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -61,8 +61,14 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
   // (`porcaoNoRendimento`, `check:conversao` compara). `null` = a porção não se converte: o servidor recusa a ordem.
   const rendeEm: string = ficha?.rendimentoUnidade || 'porção';
   const porcao = ficha ? porcaoNoRendimento(ficha.porcaoTamanho, ficha.porcaoUnidade, rendeEm, ficha.conversoes ?? []) : 0;
-  const comPorcao = porcao !== 0;
-  const qtdNoRendimento = porcao != null && porcao > 0 ? arredondarInformado((Number(f.quantidadePlanejada) || 0) * porcao) : null;
+  // A UNIDADE DA ORDEM ENTRA NA CONTA (EST-R1-82): a gaveta deixava escolher qualquer unidade e o servidor contava porções — "1 kg"
+  // de uma ficha com porção de 100 g movimentava 0,1 kg. Agora só as unidades desta ficha (porção, a do rendimento e as que se
+  // convertem nela) e a conta abaixo do campo é a do servidor (`lib/ordem-de-producao.ts`, `check:ordem-de-producao` compara).
+  const daOrdem = ficha ? fichaDaOrdem(ficha) : null;
+  const unidades = daOrdem ? unidadesDaOrdem(daOrdem) : [];
+  const unidade = daOrdem ? unidadeDaOrdemParaFicha(f.unidade, daOrdem) : '';
+  const conta = daOrdem && unidade ? quantidadeNoRendimento(Number(f.quantidadePlanejada) || 0, unidade, daOrdem) : null;
+  const qtdNoRendimento = conta && 'quantidade' in conta ? arredondarInformado(conta.quantidade) : null;
   // Imprimir ou não, e em qual impressora, vale para a ordem avulsa (a via sai ao criar) e para a
   // que se repete (a via de cada dia sai sozinha, uma vez — o servidor cuida de não repetir).
   const imprime = f.canais.includes('impressao');
@@ -78,6 +84,7 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
     if (!f.fichaId) return falta('Escolha a ficha técnica.', 'ordem-ficha');
     if (!(Number(f.quantidadePlanejada) > 0)) return falta('Informe a quantidade.', 'ordem-qtd');
     if (porcao == null) return falta(`A porção da ficha não se converte em ${rendeEm}, a unidade em que ela rende. Corrija a ficha antes de criar a ordem.`, 'ordem-ficha');
+    if (!unidade || qtdNoRendimento == null) return falta(`Escolha a unidade da ordem: ${unidades.join(', ') || rendeEm}.`, 'ordem-unidade');
     if (!f.recorrente && !f.dataProducao) return falta('Informe a data da produção.', 'ordem-data');
     // Sem impressora, o servidor guarda "Impressão" e não imprime nada.
     if (imprime && !f.impressoraId) return falta('Escolha a impressora da ordem (ou desmarque “Impressão”).', 'ordem-impressora');
@@ -98,7 +105,7 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
         fichaId: f.fichaId,
         itemSaidaId: f.itemSaidaId || undefined,
         quantidadePlanejada: Number(f.quantidadePlanejada),
-        unidade: f.unidade.trim() || 'unidade',
+        unidade,
         dataProducao: f.dataProducao,
         horaInicio: f.horaInicio || undefined,
         setorId: f.setorId || undefined,
@@ -168,6 +175,9 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
               {Number(ficha?.rendimento) > 0 && <> · 1 ficha rende {num(arredondarInformado(Number(ficha.rendimento) / porcao))} porções</>}.
             </p>
           )}
+          {ficha && porcao === 0 && daOrdem && (
+            <p className={`text-xs ${texto2}`}>1 ficha rende {num(daOrdem.rendimento)} {rendeEm}.</p>
+          )}
           {porcao == null && (
             <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs font-medium">
               A porção desta ficha ({num(Number(ficha?.porcaoTamanho))} {ficha?.porcaoUnidade}) não se converte em {rendeEm}, a unidade em que ela rende.
@@ -179,19 +189,18 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
           <div className="space-y-1.5">
             <Label htmlFor="ordem-qtd">Quantidade</Label>
             <Input id="ordem-qtd" inputMode="decimal" value={f.quantidadePlanejada} onChange={(e) => muda({ quantidadePlanejada: e.target.value.replace(',', '.').replace(/[^\d.]/g, '') })} autoComplete="off" />
-            {ficha && (
-              <p className={`text-xs ${texto2}`}>
-                {!comPorcao
-                  ? 'Em fichas inteiras: 1 = a receita toda.'
-                  : qtdNoRendimento != null
-                    ? `Em porções da ficha: ${num(Number(f.quantidadePlanejada) || 0)} = ${num(qtdNoRendimento)} ${rendeEm}.`
-                    : 'Em porções da ficha.'}
+            {ficha && qtdNoRendimento != null && (
+              <p className={`text-xs ${texto2}`} data-conta-da-ordem>
+                {`${num(Number(f.quantidadePlanejada) || 0)} ${unidade} = ${num(qtdNoRendimento)} ${rendeEm} da ficha (o que baixa e entra no estoque).`}
               </p>
             )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ordem-unidade">Unidade</Label>
-            <SeletorDeUnidade id="ordem-unidade" value={f.unidade} onChange={(u) => muda({ unidade: u })} />
+            <Select id="ordem-unidade" value={unidade} onChange={(e) => muda({ unidade: e.target.value })} disabled={!ficha || !unidades.length}>
+              {!unidades.length && <option value="">{ficha ? '— a ficha não tem unidade —' : '— escolha a ficha —'}</option>}
+              {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
+            </Select>
           </div>
         </div>
         {!semLista(insumos) ? (

@@ -93,7 +93,7 @@ export function ConcluirOrdem({ ordem, voltarPara, aoFechar, aoSalvar }: { ordem
         </div>
         {tipo === 'parcial' && (
           <div className="space-y-1.5">
-            <Label htmlFor="concluir-qtd">Quantidade produzida (menor que {num(planejada)})</Label>
+            <Label htmlFor="concluir-qtd">Quantidade produzida, em {ordem.unidade || 'unidade'} (menor que {num(planejada)})</Label>
             <Input id="concluir-qtd" inputMode="decimal" value={qtd} onChange={(e) => setQtd(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))} placeholder="Ex.: 8" autoComplete="off" />
           </div>
         )}
