@@ -16,6 +16,17 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Delivery — o pedido do Pix só aparece no painel depois de pago, a conclusão sem o código só com o presidente ou a senha de um
+  gerente, e a loja no rastreio do cliente (07/12; sem migration; ERR-1543, ERR-1544, ERR-1545; o teste do dono com o pedido nº 22).**
+  **Vai no `.zip`** — a loja com servidor só tem a correção com ele (o painel dos PCs da loja fala com o servidor da loja):
+  - o quadro do painel (`GET /delivery/pedidos`) não traz mais o pedido que espera o Pix ou o sinal (nem o vencido sem pagar) e
+    não traz o código do cliente;
+  - as portas que concluem o pedido em rota — "Finalizar" e "Avançar" do painel, o "Entregar" do balcão e o app do entregador
+    (o segundo toque no QR não conclui mais) — seguem a regra do código; a rota nova `POST /delivery/pedidos/:id/entregue-sem-codigo`
+    (a senha de um gerente) e o diálogo do código e da senha no painel.
+  O rastreio do cliente (`/r/…`, a loja no mapa e o texto novo) e os avisos do Mister são da nuvem: valem no deploy. **Não pede
+  `.exe` nem APK** (não tocou `edge/`, o sync nem o app do entregador — a mudança do entregador é só no servidor).
+
 - **O marketing do Liame no Mister — PC11c: os cinco avisos, as telas e o "Parar de receber o resumo" (06/12; sem migration).**
   Tudo só da nuvem: os avisos do grupo "Marketing (Liame)" correm na volta dos avisos (nuvem; dependem de `MISTER_MARKETING=1`
   na API), a rota do cartão `GET /marketing/liame/cartao` e a `POST /aplicativos-conectados/:id/parar-de-receber` são

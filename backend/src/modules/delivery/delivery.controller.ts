@@ -32,6 +32,7 @@ import { exigirBooleano } from '../../common/exigir';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerItensDaPerda } from '../vendas/itens-da-perda';
 import { PausaDoCanalService } from './pausa-do-canal.service';
+import type { QuemConclui } from './codigo-na-conclusao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -49,6 +50,11 @@ export function lojaDaConfig(user: AuthUser, atual: string | null, doCorpo: unkn
   if (user.unidadeId) return daRequisicao;
   if (typeof doCorpo === 'string' && doCorpo) return doCorpo;
   return daRequisicao && doCorpo !== null ? daRequisicao : null;
+}
+
+/** Quem conclui pela tela, pelo token (o nível vem do guarda, relido do perfil de acesso) — nunca pelo corpo. */
+export function quemConclui(user: AuthUser): QuemConclui {
+  return { colaboradorId: user.colaboradorId ?? null, nivel: user.categoria ?? null };
 }
 
 @Controller('delivery')
@@ -86,8 +92,9 @@ export class DeliveryController {
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
   pedidos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
-    // Painel de Delivery exclui retirada (tem o hub "Balcão retirada / encomendas").
-    return this.service.listar(user.tenantId, atual, { excluirRetirada: true });
+    // Painel de Delivery exclui retirada (tem o hub "Balcão retirada / encomendas"). E é o QUADRO (pedido do dono,
+    // 07/12/2026): o pedido que ainda espera o Pix não chega à loja, e o código de entrega do cliente não vem na resposta.
+    return this.service.listar(user.tenantId, atual, { excluirRetirada: true, paraOPainel: true });
   }
 
   @Post('pedidos/:id/aceitar')
@@ -111,6 +118,8 @@ export class DeliveryController {
       entregadorTelefone: dto?.entregadorTelefone ?? null,
       // A etapa que a tela viu: o segundo clique (ou outra tela) não leva o pedido um passo além.
       de: typeof dto?.de === 'string' && dto.de ? dto.de : null,
+      // Quem avança, pelo token (nunca pelo corpo): o pedido em rota que pede o código só conclui sem ele pelo presidente.
+      quem: quemConclui(user),
     });
   }
 
@@ -148,11 +157,17 @@ export class DeliveryController {
     @Param('id') id: string,
     @Body() dto: { forma?: string; valorRecebido?: number; pagamentos?: any[] },
   ) {
-    return this.service.finalizar(user.tenantId, user.colaboradorId, id, dto ?? {});
+    // Os campos um a um: o `quem` sai do token — nunca do corpo (um `quem` no corpo não vira presidente).
+    return this.service.finalizar(user.tenantId, user.colaboradorId, id, {
+      forma: dto?.forma,
+      valorRecebido: dto?.valorRecebido,
+      pagamentos: dto?.pagamentos,
+      quem: quemConclui(user),
+    });
   }
 
-  // Confirma a entrega por CÓDIGO (entrega própria em marketplace: 99food/iFood).
-  // Valida o código no canal e, se OK, conclui o pedido no Regem.
+  // Confirma a entrega por CÓDIGO: a entrega própria do iFood/99 (o código do canal, conferido na API dele) e, desde
+  // 07/12/2026, a entrega da loja (o código de 4 dígitos do Regem). Código certo → "entregue"; a conclusão segue no Finalizar.
   @Post('pedidos/:id/confirmar-codigo')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
@@ -167,6 +182,22 @@ export class DeliveryController {
       id,
       String(dto?.codigo ?? ''),
     );
+  }
+
+  // A entrega SEM o código do cliente (pedido do dono, 07/12/2026): o presidente confirma direto; o gerente, com a senha de
+  // gerência; os outros, só com a senha de um gerente (ou do presidente). Só `senha` no corpo (V158) — nada gravado se vier
+  // outro campo.
+  @Post('pedidos/:id/entregue-sem-codigo')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('delivery')
+  entregueSemCodigo(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: unknown) {
+    const corpo: Record<string, unknown> = dto && typeof dto === 'object' && !Array.isArray(dto) ? (dto as any) : {};
+    if (dto != null && corpo !== dto) throw new BadRequestException('O corpo da requisição tem de ser um objeto.');
+    const fora = Object.keys(corpo).filter((k) => k !== 'senha');
+    if (fora.length) throw new BadRequestException(`Campo não aceito nesta rota: ${fora.join(', ')}. Nada foi gravado.`);
+    const senha = corpo.senha;
+    if (senha != null && (typeof senha !== 'string' || senha.length > 200)) throw new BadRequestException('Senha inválida.');
+    return this.service.confirmarEntregaSemCodigo(user.tenantId, quemConclui(user), id, (senha as string | undefined) ?? null);
   }
 
   // Imprime o cupom do entregador (com o QR de despacho) — Fase 4.
@@ -245,6 +276,7 @@ export class DeliveryController {
     return this.service.entregarBalcao(user.tenantId, user.colaboradorId, id, terminalId, {
       forma: dto?.forma ?? null,
       pagamentos: dto?.pagamentos ?? undefined,
+      quem: quemConclui(user),
     });
   }
 

@@ -40,7 +40,16 @@ import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-si
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
 import { exigirBooleano } from '../../common/exigir';
-import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { NIVEIS_QUE_LIBERAM_SEM_CODIGO, autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import {
+  pedeCodigoNaEntrega,
+  presidenteConcluiSemCodigo,
+  type QuemConclui,
+  RECUSA_SEM_CODIGO_NO_BALCAO,
+  semOCodigoDeEntrega,
+  SENHA_SEM_CODIGO_INVALIDA,
+} from './codigo-na-conclusao';
+import { sqlEsperaOPagamentoOnline } from './deve-materializar';
 import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
 import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alteracao';
@@ -1566,7 +1575,20 @@ export class DeliveryService {
   async listar(
     tenantId: string,
     atual: string | null = null,
-    opts?: { excluirRetirada?: boolean; soEncomendas?: boolean; soRetiradaOuAgendada?: boolean },
+    opts?: {
+      excluirRetirada?: boolean;
+      soEncomendas?: boolean;
+      soRetiradaOuAgendada?: boolean;
+      /**
+       * O QUADRO DO DELIVERY (a tela e o que o Mister lê dela — pedido do dono, 07/12/2026): (1) o pedido que ainda espera o
+       * pagamento online e nunca foi aceito fica FORA (`sqlEsperaOPagamentoOnline`) — ele aparecia "Em análise", com o som de
+       * pedido novo, antes de o Pix cair, e o vencido sem pagar entrava nos "Cancelados" do painel; (2) o código de entrega do
+       * cliente NÃO vai na resposta — a tela só precisa saber se o pedido pede o código (`pedeCodigoNaEntrega`), e quem
+       * conclui sem ele é o presidente ou a senha de um gerente. A Retirada e a agenda das Encomendas seguem mostrando o
+       * "aguardando o Pix" (as telas delas têm esse estado).
+       */
+      paraOPainel?: boolean;
+    },
   ) {
     // Janela de retenção dos finalizados (concluído/cancelado) no quadro — horas
     // configuráveis (padrão 5h). Só afeta a coluna "Finalizado"; os ativos sempre aparecem.
@@ -1590,6 +1612,8 @@ export class DeliveryService {
           // do hub — e 200 retiradas do totem escondiam as entregas do painel.
           opts?.soRetiradaOuAgendada ? or(eq(pedidoExterno.tipo, 'retirada'), isNotNull(pedidoExterno.agendamento)) : undefined,
           opts?.excluirRetirada ? ne(pedidoExterno.tipo, 'retirada') : undefined,
+          // Também AQUI, antes do limite de 200 (V39): o pedido que ainda espera o pagamento não ocupa a vaga de um que chegou.
+          opts?.paraOPainel ? sql`not ${sqlEsperaOPagamentoOnline()}` : undefined,
           or(
             inArray(pedidoExterno.status, [
               'novo',
@@ -1671,7 +1695,8 @@ export class DeliveryService {
         return new Map();
       }) ?? Promise.resolve(new Map()));
     return base.map((r) => ({
-      ...r,
+      ...(opts?.paraOPainel ? semOCodigoDeEntrega(r) : r),
+      ...(opts?.paraOPainel ? { pedeCodigoNaEntrega: pedeCodigoNaEntrega(r) } : {}),
       agendadoComeca: comecaDo(r),
       travadoAte: travas.get(r.id)?.ate ?? null,
       travaQuer: travas.get(r.id)?.quer ?? null,
@@ -1749,6 +1774,16 @@ export class DeliveryService {
     if (ped.status === 'entregue' || ped.status === 'concluido') return { ok: true, valid: true, jaFeito: true };
     if (ped.status !== 'despachado')
       throw new BadRequestException('O pedido precisa estar em rota para confirmar a entrega com o código.');
+    // A ENTREGA DA LOJA (o cardápio do Regem, o pedido manual — pedido do dono, 07/12/2026): o código de 4 dígitos que o
+    // cliente recebeu com o rastreio, conferido aqui como o app do entregador confere (`EntregadorService.finalizar`). Antes
+    // esta rota só servia ao iFood e à 99, e o painel concluía a entrega da loja sem código nenhum.
+    if (modoEntrega(ped) === 'propria_loja') {
+      const esperado = String(ped.codigoEntrega ?? '').replace(/\s/g, '');
+      if (!esperado) throw new BadRequestException('Este pedido não pede o código de entrega: finalize direto.');
+      if (cod !== esperado) return { ok: false, valid: false, msg: 'Código inválido — confira com o cliente.' };
+      await this.marcarEntregue(tenantId, atorId, id);
+      return { ok: true, valid: true };
+    }
     if (!ped.externalId) throw new BadRequestException('Pedido sem identificador do canal.');
     const extId = String(ped.externalId);
 
@@ -1784,6 +1819,75 @@ export class DeliveryService {
     // recebeu); a CONCLUSÃO fica com a conferência do atendente. Não conclui direto.
     await this.marcarEntregue(tenantId, atorId, id);
     return { ok: true, valid: true };
+  }
+
+  /**
+   * A ENTREGA SEM O CÓDIGO do cliente, pela tela (pedido do dono, 07/12/2026 — o pedido nº 22 foi concluído sem o código):
+   * o presidente confirma direto; o gerente, com a senha de gerência; os outros, só com a senha de um gerente (ou do
+   * presidente) — `NIVEIS_QUE_LIBERAM_SEM_CODIGO`; a supervisão, que libera o cancelamento, aqui não libera. Marca ENTREGUE,
+   * como o código válido (a conclusão segue no "Finalizar", com a conferência do a-receber), e a auditoria guarda quem
+   * liberou. Toda recusa vem antes de gravar (V86).
+   */
+  async confirmarEntregaSemCodigo(
+    tenantId: string,
+    quem: QuemConclui,
+    id: string,
+    senha?: string | null,
+  ): Promise<{ ok: true; jaFeito?: boolean }> {
+    const ped = await this.carregar(tenantId, id);
+    if (ped.status === 'entregue' || ped.status === 'concluido') return { ok: true, jaFeito: true };
+    if (ped.status !== 'despachado') throw new BadRequestException('O pedido precisa estar em rota para confirmar a entrega.');
+    if (!pedeCodigoNaEntrega(ped)) throw new BadRequestException('Este pedido não pede o código de entrega: finalize direto.');
+    const autorizou = await this.quemLiberaSemCodigo(tenantId, quem, senha);
+    await this.marcarEntregue(tenantId, quem.colaboradorId ?? '', id);
+    await this.auditarSemCodigo(tenantId, ped, quem, 'entregue_sem_codigo', autorizou);
+    return { ok: true };
+  }
+
+  /** O presidente libera sem senha; os outros, só com a senha de um gerente ou do presidente. */
+  private async quemLiberaSemCodigo(
+    tenantId: string,
+    quem: QuemConclui,
+    senha?: string | null,
+  ): Promise<{ id: string | null; nome: string | null; como: 'presidente' | 'senha' }> {
+    if (quem.nivel === 'presidente') return { id: quem.colaboradorId ?? null, nome: null, como: 'presidente' };
+    if (!String(senha ?? '').trim())
+      throw new BadRequestException('Digite a senha de um gerente para confirmar a entrega sem o código.');
+    try {
+      const a = await autorizarPorSenhaDeGestor(this.db, tenantId, senha, NIVEIS_QUE_LIBERAM_SEM_CODIGO);
+      return { id: a.id, nome: a.nome, como: 'senha' };
+    } catch (e) {
+      if (e instanceof ForbiddenException) throw new ForbiddenException(SENHA_SEM_CODIGO_INVALIDA);
+      throw e;
+    }
+  }
+
+  /** A trilha da entrega concluída sem o código: quem fez, quem liberou e como (o presidente ou a senha). */
+  private async auditarSemCodigo(
+    tenantId: string,
+    ped: any,
+    quem: QuemConclui,
+    acao: 'entregue_sem_codigo' | 'concluiu_sem_codigo',
+    autorizou: { id: string | null; nome: string | null; como: 'presidente' | 'senha' },
+  ) {
+    await this.auditoria?.registrar({
+      tenantId,
+      unidadeId: ped.unidadeId ?? null,
+      atorId: quem.colaboradorId ?? null,
+      atorPerfil: quem.nivel ?? null,
+      tipo: 'delivery',
+      acao,
+      entidadeTipo: 'pedido_externo',
+      entidadeId: ped.id,
+      detalhe: {
+        pedido: ped.numero ?? null,
+        canal: ped.canal ?? null,
+        liberouPor: autorizou.como,
+        autorizadoPor: autorizou.nome,
+        autorizadoPorId: autorizou.id,
+      },
+      origem: 'web',
+    });
   }
 
   // Aceita: mapeia itens → produtos (por código/SKU) e cria a venda externa.
@@ -2067,6 +2171,11 @@ export class DeliveryService {
        * mexer: é a mesma intenção, já cumprida. Está noutra etapa = 409. Sem `de`, avança um passo do que estiver.
        */
       de?: string | null;
+      /**
+       * Quem avança pela TELA (o painel do Delivery): o pedido em rota que pede o código do cliente só conclui sem ele pelo
+       * presidente (pedido do dono, 07/12/2026 — `presidenteConcluiSemCodigo`). Sem `quem`, as rotinas internas seguem livres.
+       */
+      quem?: QuemConclui | null;
     },
   ) {
     const ped = await this.carregar(tenantId, id);
@@ -2100,6 +2209,8 @@ export class DeliveryService {
     // que ele quer (a tela oferece "Esperar | Liberar o pedido"). Despachado e entregue seguem (já saiu).
     if (ped.status === 'confirmado' || ped.status === 'pronto') await this.travas?.exigirSemTrava(tenantId, id);
     if (novo === 'despachado') await this.conferirEntregador(tenantId, dados?.entregadorId);
+    // O CÓDIGO DE ENTREGA na conclusão pela tela: antes de gravar (V86) — o "Avançar" do cartão em rota não pula o código.
+    const presidenteSemCodigo = presidenteConcluiSemCodigo(ped, dados?.quem);
     const patch: any = { status: novo };
     if (novo === 'pronto') patch.prontoEm = new Date();
     if (novo === 'despachado') {
@@ -2131,6 +2242,12 @@ export class DeliveryService {
       }
       throw new ConflictException('O pedido mudou de etapa enquanto você avançava. A tela vai atualizar.');
     }
+    if (presidenteSemCodigo && dados?.quem)
+      await this.auditarSemCodigo(tenantId, ped, dados.quem, 'concluiu_sem_codigo', {
+        id: dados.quem.colaboradorId ?? null,
+        nome: null,
+        como: 'presidente',
+      });
     return this.depoisDoAvanco(tenantId, ped.status, row, novo, dados);
   }
 
@@ -2409,11 +2526,17 @@ export class DeliveryService {
     if (ped.status === 'concluido' || ped.status === 'entregue') return ped;
     if (ped.status !== 'despachado')
       throw new BadRequestException('O pedido precisa estar em rota para ser marcado como entregue.');
+    // Gravação CONDICIONAL à etapa lida (V43): o cancelamento que chega entre a leitura e a gravação não vira "entregue".
     const [row] = await this.db
       .update(pedidoExterno)
       .set({ status: 'entregue', entregueEm: new Date(), updatedAt: new Date() })
-      .where(eq(pedidoExterno.id, id))
+      .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, 'despachado')))
       .returning();
+    if (!row) {
+      const agora = await this.carregar(tenantId, id);
+      if (agora.status === 'concluido' || agora.status === 'entregue') return agora;
+      throw new ConflictException('O pedido mudou de etapa enquanto você confirmava a entrega. A tela vai atualizar.');
+    }
     void this.flash.flashPedidos([row.id]); // push imediato → conferência aparece na nuvem
     void this.dispararWebhook(tenantId, row);
     return row;
@@ -2427,7 +2550,13 @@ export class DeliveryService {
     tenantId: string,
     atorId: string,
     id: string,
-    opts: { forma?: string; valorRecebido?: number; pagamentos?: any[] } = {},
+    opts: {
+      forma?: string;
+      valorRecebido?: number;
+      pagamentos?: any[];
+      /** Quem finaliza pela tela: o pedido em rota que pede o código só conclui sem ele pelo presidente (07/12/2026). */
+      quem?: QuemConclui | null;
+    } = {},
   ) {
     const ped = await this.carregar(tenantId, id);
     if (ped.status === 'concluido') return ped;
@@ -2435,8 +2564,21 @@ export class DeliveryService {
     // aguarda a conferência do atendente).
     if (ped.status !== 'despachado' && ped.status !== 'entregue')
       throw new BadRequestException('Só é possível finalizar um pedido em rota ou entregue.');
+    // O CÓDIGO DE ENTREGA (pedido do dono, 07/12/2026): em rota, com o código pedido, só o presidente finaliza sem ele — os
+    // outros confirmam antes pelo código ou pela senha de um gerente (`confirmarEntregaSemCodigo`), e aí o pedido já está
+    // "entregue". Antes de qualquer gravação (V86): o recebimento no caixa de entregas não entra para um pedido recusado.
+    const presidenteSemCodigo = presidenteConcluiSemCodigo(ped, opts.quem);
+    const concluido = async (row: any) => {
+      if (presidenteSemCodigo && opts.quem && row?.status === 'concluido')
+        await this.auditarSemCodigo(tenantId, ped, opts.quem, 'concluiu_sem_codigo', {
+          id: opts.quem.colaboradorId ?? null,
+          nome: null,
+          como: 'presidente',
+        });
+      return row;
+    };
     // Pago online (ou já quitado): conclui direto, sem conferência.
-    if (ped.pago) return this.avancar(tenantId, id);
+    if (ped.pago) return concluido(await this.avancar(tenantId, id));
     // A-receber: precisa da forma recebida (conferência). Split → rótulo combinado.
     let formaFinal = String(opts.forma ?? '').trim().toLowerCase();
     if (opts.pagamentos?.length) {
@@ -2477,7 +2619,7 @@ export class DeliveryService {
     // Conclui (baixa estoque + webhooks/status-back). Como pago=true, o
     // reconciliarDinheiro interno vira no-op (já registramos acima).
     try {
-      return await this.avancar(tenantId, id);
+      return await concluido(await this.avancar(tenantId, id));
     } catch (e) {
       // Dois toques juntos: o outro concluiu entre a leitura e a gravação. É a mesma intenção, já cumprida.
       if (e instanceof ConflictException) {
@@ -2882,7 +3024,12 @@ export class DeliveryService {
     atorId: string | null,
     id: string,
     terminalId: string | null,
-    dados?: { forma?: string | null; pagamentos?: any[] },
+    dados?: {
+      forma?: string | null;
+      pagamentos?: any[];
+      /** Quem entrega pela tela: a entrega em rota que pede o código não conclui pelo balcão (07/12/2026), só pelo presidente. */
+      quem?: QuemConclui | null;
+    },
   ) {
     const ped = await this.carregar(tenantId, id);
     if (ped.status === 'cancelado') throw new BadRequestException('Pedido cancelado.');
@@ -2890,6 +3037,9 @@ export class DeliveryService {
     if (ped.status === 'novo') throw new BadRequestException('Aceite o pedido antes de entregar.');
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): a retirada também espera o cliente conferir a mudança.
     await this.travas?.exigirSemTrava(tenantId, id);
+    // O CÓDIGO DE ENTREGA (pedido do dono, 07/12/2026): a encomenda de entrega que já saiu aparece no balcão, e o "Entregar"
+    // dele concluía sem o código do cliente. Antes de qualquer gravação (V86).
+    const presidenteSemCodigo = presidenteConcluiSemCodigo(ped, dados?.quem, RECUSA_SEM_CODIGO_NO_BALCAO);
 
     const agora = new Date();
     const patch: any = {
@@ -2932,6 +3082,12 @@ export class DeliveryService {
       ? await this.gravarRecebimento(tenantId, id, { sessaoId, forma: formaCobrada, pagamentos: dados?.pagamentos, patch })
       : (await this.db.update(pedidoExterno).set(patch).where(eq(pedidoExterno.id, id)).returning())[0];
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
+    if (presidenteSemCodigo && dados?.quem)
+      await this.auditarSemCodigo(tenantId, ped, dados.quem, 'concluiu_sem_codigo', {
+        id: dados.quem.colaboradorId ?? null,
+        nome: null,
+        como: 'presidente',
+      });
     // Baixa o estoque na conclusão (idempotente por ref do movimento).
     if (row.comandaId)
       await this.vendas

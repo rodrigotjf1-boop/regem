@@ -899,6 +899,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/delivery/pedidos/{id}/cupom-entregador', marca: 'pin', frase: 'delivery: cupom entregador' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/despachar', marca: 'botao', frase: 'delivery: despachar' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/entregar', marca: 'botao', frase: 'delivery: entregar' },
+  // A entrega sem o código do cliente (07/12/2026): o presidente ou a senha de um gerente na hora — só pela tela.
+  { rota: 'POST /api/v1/delivery/pedidos/{id}/entregue-sem-codigo', marca: 'tela', frase: 'delivery: confirmar a entrega sem o código (presidente ou a senha de um gerente)' },
   { rota: 'POST /api/v1/delivery/pedidos/{id}/finalizar', marca: 'botao', frase: 'delivery: finalizar' },
   // A trava do pedido enquanto o cliente altera (mig 517): liberar pede a senha do gerente na hora — só pela tela.
   { rota: 'POST /api/v1/delivery/pedidos/{id}/liberar-alteracao', marca: 'tela', frase: 'delivery: liberar o pedido que o cliente está alterando' },

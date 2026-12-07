@@ -23,6 +23,7 @@ import { ClienteService } from '../cliente/cliente.service';
 import { PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { CODIGO_PEDIDO_EM_ALTERACAO } from '../pedido-trava/pedido-trava';
 import { geocode, montarEndereco } from '../../common/geocode';
+import { pontoDaLoja } from '../../common/ponto-da-loja';
 import { calcularCobranca } from './cobranca';
 import { hojeISO } from '../../common/data';
 import { avisarEntregadorDoCancelado } from '../../common/cancelamento-pelo-cliente';
@@ -278,6 +279,9 @@ export class EntregadorService implements OnModuleInit {
     await this.delivery.avancar(user.tenantId, ped.id, {
       entregadorId: user.colaboradorId,
       entregadorNome: user.nome ?? 'Entregador',
+      // Só despacha o pedido PRONTO (07/12/2026): sem a etapa, o segundo toque no mesmo QR (ou outro entregador ao mesmo
+      // tempo) relia o pedido já em rota e o CONCLUÍA — sem o código do cliente. Com ela, o já despachado volta como está.
+      de: 'pronto',
     });
     const [atual] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, ped.id));
     return { ok: true, pedido: this.resumo(atual ?? ped, ctx) };
@@ -692,6 +696,7 @@ export class EntregadorService implements OnModuleInit {
           entregadorId: user.colaboradorId,
           entregadorNome: user.nome ?? 'Entregador',
           skipRastreio: true,
+          de: 'pronto', // o reservado que já saiu por outro caminho não conclui aqui sem o código (07/12/2026)
         });
       } catch (e) {
         // O cliente começou a alterar no meio (mig 517): o pedido fica fora desta saída e volta à fila.
@@ -1854,6 +1859,7 @@ export class EntregadorService implements OnModuleInit {
           entregadorId: user.colaboradorId,
           entregadorNome: user.nome ?? 'Entregador',
           skipRastreio: true, // multi-parada envia o link por parada ativa (abaixo), não de uma vez
+          de: 'pronto', // o pronto que já saiu por outro caminho não conclui aqui sem o código (07/12/2026)
         });
       } catch (e) {
         // O cliente começou a alterar no meio (mig 517): o pedido fica fora desta saída.
@@ -2086,11 +2092,18 @@ export class EntregadorService implements OnModuleInit {
       String(ped.status) === 'despachado' && pos && destino
         ? await this.rotaComCache(String(ped.id ?? tk), pos, destino)
         : null;
+    // O ponto da LOJA no mapa (pedido do dono, 07/12/2026: "não tem a marcação da loja no mapa, só da casa do cliente"): o
+    // "Ponto da loja no mapa" da loja do pedido (sem ele, o da empresa). Informação a mais — nunca derruba o rastreio.
+    const loja = await pontoDaLoja(this.db, tenantId, ped.unidade_id ?? null).catch((e: any) => {
+      this.logger.warn(`ponto da loja no rastreio: ${e?.message ?? e}`);
+      return null;
+    });
     return {
       numero: ped.numero,
       status: String(ped.status),
       statusLabel: rotulo[String(ped.status)] ?? String(ped.status),
       entregador,
+      loja, // { lat, lng } | null — de onde o pedido sai
       destino, // { lat, lng } | null
       parada, // { x, y } | null
       etaMin: eta ?? rota?.duracaoMin ?? null, // saída multi-parada; senão a duração da rota (OSRM)

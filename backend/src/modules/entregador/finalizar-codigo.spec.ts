@@ -22,6 +22,7 @@ function servico(ped: any) {
   const delivery: any = {
     confirmarEntregaComCodigo: jest.fn(async () => ({ ok: true, valid: true })),
     marcarEntregue: jest.fn(async () => ({})),
+    avancar: jest.fn(async () => ({})),
   };
   const svc = new EntregadorService(db, delivery, {} as any);
   (svc as any).avancarSaida = jest.fn(async () => undefined);
@@ -134,6 +135,16 @@ describe('app do entregador — finalizar', () => {
   it('escanear pedido da logística do canal: recusa com o motivo', async () => {
     const { svc } = servico({ id: 'p1', canal: '99food', tipo: 'entrega', raw: { delivery_type: 1 }, status: 'pronto' });
     await expect(svc.scan(ENTREGADOR, 'https://app.dmsregem.com/e/abc123')).rejects.toThrow('entregador do 99');
+  });
+
+  // 07/12/2026: sem a etapa vista, o segundo toque no mesmo QR (ou outro entregador ao mesmo tempo) relia o pedido já em rota
+  // e o `avancar` o CONCLUÍA — sem o código do cliente. Com `de: 'pronto'`, o já despachado volta como está (o `avancar`
+  // prova isso no Postgres, em `delivery/codigo-na-conclusao-pg.spec.ts`).
+  it('escanear o pedido pronto despacha dizendo a etapa vista (o segundo toque não conclui sem o código)', async () => {
+    const { svc, delivery } = servico({ id: 'p1', canal: 'cardapio', tipo: 'entrega', raw: null, status: 'pronto', codigoEntrega: '4821' });
+    await svc.scan(ENTREGADOR, 'https://app.dmsregem.com/e/abc123');
+    expect(delivery.avancar).toHaveBeenCalledTimes(1);
+    expect(delivery.avancar).toHaveBeenCalledWith('t1', 'p1', expect.objectContaining({ entregadorId: 'c1', de: 'pronto' }));
   });
 });
 
