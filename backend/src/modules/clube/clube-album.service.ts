@@ -21,7 +21,8 @@ export type AlbumDoCliente =
 
 // CLUBE — O ÁLBUM DE SELOS (fase A2, mig 479). Só NUVEM. Os selos não são gravados: saem dos pedidos — um por mês (no
 // relógio da operação) com pedido do cardápio online ou do robô a partir do mínimo do clube, concluído DEPOIS de ligar o
-// álbum, dentro da validade (6 ou 12 meses) e depois da última troca. Juntou o total, o cliente ESCOLHE um prêmio da lista
+// álbum; o selo é do PRIMEIRO desses pedidos no mês (PROMO-R1-47), vale 6 ou 12 meses a partir dele e, se veio antes da
+// última troca, foi gasto nela. Juntou o total, o cliente ESCOLHE um prêmio da lista
 // em Sua conta: vira direito (ferramenta "album", forma "escolha", revelado na hora) com o cupom pessoal, e o álbum
 // recomeça. Nada de sorteio: todo mundo que junta os selos escolhe.
 @Injectable()
@@ -36,15 +37,26 @@ export class ClubeAlbumService {
     return (r?.rows ?? r) as any[];
   }
 
-  /** Desde quando o álbum está ligado (nulo = desligado). */
-  private async desde(executor: any, tenantId: string): Promise<string | null> {
-    const [l] = this.rows(await executor.execute(sql`select album_desde from clube_config where tenant_id = ${tenantId}::uuid`));
+  /**
+   * Desde quando o álbum está ligado (nulo = desligado). `travar`: na transação que concede, a linha fica travada para leitura
+   * (PROMO-R1-34): o desligar espera a troca em curso, e a troca que chega depois enxerga o desligado.
+   */
+  private async desde(executor: any, tenantId: string, travar = false): Promise<string | null> {
+    const [l] = this.rows(
+      await executor.execute(sql`select album_desde from clube_config where tenant_id = ${tenantId}::uuid ${travar ? sql`for share` : sql``}`),
+    );
     return l?.album_desde ? new Date(l.album_desde).toISOString() : null;
   }
 
   /**
    * Os meses (YYYY-MM, relógio da operação) que dão selo a este cliente agora. Com `pedidoId`, só o mês DESSE pedido, se
    * ele conta (PROMO-R1-23: a página do pedido usa a MESMA regra — V74).
+   *
+   * PROMO-R1-47: o selo é do cliente, do mês civil e do PEDIDO que o deu — o primeiro pedido que conta no mês (a partir de
+   * ligar o álbum; empate pelo id). É desse pedido que valem a validade ("valem N meses") e a troca: o mês cujo selo veio
+   * ANTES da última troca foi gasto nela e não volta na cartela nova, nem com outro pedido do mesmo mês depois da troca.
+   * E "Você ganhou o selo" só no pedido que o deu: o segundo pedido do mês não ganha selo nenhum. A janela da busca volta um
+   * mês a mais que a validade, para achar o primeiro pedido do mês mais antigo que ainda vale.
    */
   private async meses(
     executor: any,
@@ -58,18 +70,24 @@ export class ClubeAlbumService {
     const quando = 'coalesce(p.entregue_em, p.concluido_em)';
     const r = this.rows(
       await executor.execute(sql`
-        select distinct to_char(${noFuso(quando)}, 'YYYY-MM') as mes
-          from pedido_externo p
-         where p.tenant_id = ${tenantId}::uuid and p.cliente_id = ${clienteId}::uuid
-           ${pedidoId ? sql`and p.id = ${pedidoId}::uuid` : sql``}
-           and p.status in ('entregue', 'concluido') and ${sqlPedidoDoRegem('p.canal')} and p.total >= ${minimo}
-           and ${sql.raw(quando)} >= greatest(
-                 ${desde}::timestamptz,
+        with primeiro as (
+          select distinct on (to_char(${noFuso(quando)}, 'YYYY-MM'))
+                 to_char(${noFuso(quando)}, 'YYYY-MM') as mes, p.id, ${sql.raw(quando)} as quando
+            from pedido_externo p
+           where p.tenant_id = ${tenantId}::uuid and p.cliente_id = ${clienteId}::uuid
+             and p.status in ('entregue', 'concluido') and ${sqlPedidoDoRegem('p.canal')} and p.total >= ${minimo}
+             and ${sql.raw(quando)} >= greatest(${desde}::timestamptz, now() - make_interval(months => ${validadeMeses} + 1))
+           order by to_char(${noFuso(quando)}, 'YYYY-MM'), ${sql.raw(quando)}, p.id
+        )
+        select f.mes
+          from primeiro f
+         where f.quando >= greatest(
                  now() - make_interval(months => ${validadeMeses}),
                  coalesce((select max(d.criado_em) from clube_direito d
-                            where d.tenant_id = p.tenant_id and d.cliente_id = ${clienteId}::uuid and d.gatilho = 'album'),
+                            where d.tenant_id = ${tenantId}::uuid and d.cliente_id = ${clienteId}::uuid and d.gatilho = 'album'),
                           '-infinity'::timestamptz))
-         order by mes`),
+           ${pedidoId ? sql`and f.id = ${pedidoId}::uuid` : sql``}
+         order by f.mes`),
     );
     return r.map((x) => String(x.mes));
   }
@@ -110,7 +128,7 @@ export class ClubeAlbumService {
     if (!cli || !chave) throw new NotFoundException('Cadastro não encontrado.');
     const novo = await this.db.transaction(async (tx: any) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`clube-album:${tenantId}`}), hashtext(${clienteId}))`);
-      const desde = await this.desde(tx, tenantId);
+      const desde = await this.desde(tx, tenantId, true);
       if (!desde) throw new BadRequestException('O álbum de selos está desligado nesta loja.');
       const meses = await this.meses(tx, tenantId, clienteId, desde, config.albumValidadeMeses, config.minimo);
       if (!estadoDoAlbum(meses, config.albumSelos).completo) throw new BadRequestException('O álbum ainda não está completo.');

@@ -57,6 +57,7 @@ export class ClubeResultadosService {
           select d.id, d.revelado_em, d.cupom_id, c.codigo
             from clube_direito d left join cupom c on c.id = d.cupom_id
            where d.tenant_id = ${tenantId}::uuid and ${noPeriodo('d.criado_em', p.de, p.ate)}
+             and d.revogado_em is null -- PROMO-R1-35: o prêmio da meta revogado (a meta caiu com um cancelamento) não foi ganho
         ),
         usos as (
           select distinct d.id as direito, p.id as pedido, p.total, p.descontos, d.codigo

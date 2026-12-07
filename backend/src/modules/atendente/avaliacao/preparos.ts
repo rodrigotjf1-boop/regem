@@ -72,6 +72,19 @@ export function horarioDaSituacaoSozinha(preparo: Preparo): 'fechada_hoje' | 'so
   return null;
 }
 
+/**
+ * A situação que marca "Está chovendo" na loja INTEIRA enquanto conversa (C18, F2b do tempo estimado): com a marca valendo, todo
+ * pedido atrasado da loja ganharia a chuva como motivo — conversa por último, sozinha, e a marca fecha no fim dela.
+ */
+export function chuvaDaSituacaoSozinha(preparo: Preparo): boolean {
+  return preparo === 'pedido_atrasando_chuva';
+}
+
+/** A situação muda a loja inteira (o horário ou a chuva) e conversa por último, sozinha. */
+export function situacaoSozinha(preparo: Preparo): boolean {
+  return horarioDaSituacaoSozinha(preparo) !== null || chuvaDaSituacaoSozinha(preparo);
+}
+
 /** O total do pedido montado (itens + a taxa do Centro na entrega). */
 export function totalDaMontagem(m: Montagem): { itens: number; taxa: number; total: number } {
   const itens = m.itens.reduce((s, k) => s + precoDoProduto(k), 0);
@@ -196,6 +209,12 @@ export async function prepararSituacao(
           from pedido_externo p
          where p.tenant_id = ${t}::uuid and p.id = ${pedidoId}::uuid
         on conflict (pedido_id) do update set regime = 'alta', atualizado_em = clock_timestamp()`);
+      break;
+    case 'pedido_atrasando_chuva':
+      // A previsão é de 40 min: saiu e foi feito há 45 (passou 5, dentro da tolerância — sem chamar a equipe). A chuva marcada na
+      // loja é da rodada (`definirChuvaDaLoja`, em volta da conversa sozinha), não do preparo.
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
+      await relogio(45);
       break;
     case 'pedido_repetido':
       await relogio(10);

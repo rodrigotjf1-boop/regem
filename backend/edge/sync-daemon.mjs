@@ -3745,6 +3745,10 @@ const SO_NUVEM = new Set([
   'tempo_loja_aprendizado',
   'tempo_episodio',
   'pedido_prazo',
+  // Os ajustes do tempo estimado de cada loja e as marcas de chuva (mig 561, @cloud-only — F2b): a rotina e o atendente moram
+  // na nuvem; o painel do servidor da loja pede à nuvem (`tempo-agora.service.ts`). A loja não tem estas tabelas.
+  'tempo_loja_ajuste',
+  'tempo_chuva',
   // Vagas e candidatos (mig 389, @cloud-only): a página pública de vagas e as fichas que chegam por ela moram na nuvem;
   // a loja não tem estas tabelas (Pessoas › Candidatos é tela da nuvem).
   'vaga_pagina',

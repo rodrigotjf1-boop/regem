@@ -103,6 +103,7 @@ import { LicencaModule } from './modules/licenca/licenca.module';
 import { VigiaModule } from './modules/vigia/vigia.module';
 import { MisterAgenteModule } from './modules/mister/mister-agente.module';
 import { AvisosNaTelaModule } from './modules/mister/avisos-na-tela.module';
+import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
@@ -218,6 +219,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     AvisosNaTelaModule, // os avisos do Mister na tela da loja (F1.4): nos dois lados — no servidor da loja, pede à nuvem
     NoticiasRamoModule, // Relatórios › Notícias do ramo (mig 494): nos dois lados — no servidor da loja, pede à nuvem
     AvaliacaoPedidoModule, // a nota do pedido (mig 453): a página do pedido só na nuvem; Delivery › Avaliações pede à nuvem
+    // O "tempo agora" do painel do Delivery e o "Está chovendo" (tempo estimado, F2b, mig 561): nos dois lados — no servidor da
+    // loja, pede à nuvem (as tabelas são de lá). A rotina e os ajustes ficam no TempoEstimadoModule, só na nuvem.
+    TempoAgoraModule,
     ImpressaoModule,
     FiscalModule,
     // Tabela do IBPT (Lei 12.741): nos dois lados — a nuvem recebe e verifica, a loja baixa.

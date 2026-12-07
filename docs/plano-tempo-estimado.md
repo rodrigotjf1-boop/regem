@@ -4,7 +4,8 @@
 > Esta é a versão do repositório: **sem os números da loja real**. As medidas da loja piloto ficam fora do git (regra do
 > repositório: nada de dado de loja de verdade); os exemplos daqui são de uma loja inventada, a "Loja Exemplo".
 > No ar: a **F1** (medir e guardar, em modo sombra — mig 560) e a **F2a** (o atendente com a promessa de cada canal e o
-> motivo nas desculpas — instruções `.f87`). O resto da frente está na seção 5.
+> motivo nas desculpas — instruções `.f87`). A **F2b** (o servidor, mig 561, `.f88`, e as telas do protótipo aprovado em
+> 06/12/2026 — `mockups/regem-tempo-estimado.html`) sobe numa PR só. O resto da frente está na seção 5.
 
 ## 0. O pedido do dono (06/12/2026)
 
@@ -106,6 +107,10 @@ prazo   = arredondado para cima de 5 em 5 ( preparo + trajeto + [extra da chuva]
 ```
 
 - **Margem** = os 15 min do dono (D3: ajuste da loja, de 5 a 30 — a tela vem na F2b).
+- **A chuva e a demanda SOMAM** (pergunta do dono, 06/12): a demanda entra pelo preparo, a chuva pelo extra, até o máximo.
+  O extra da chuva cobre só o que o trajeto ainda não mostra: com o trajeto **medido agora** (as entregas recentes), a
+  lentidão dele sobre o normal da hora desconta do extra — no começo da chuva entra inteiro; com as entregas já 6 min mais
+  lentas, entram 4; com 10 ou mais, nada (`extraDaChuvaQueEntra`). Trajeto estimado ou do histórico: o extra inteiro.
 - **Limites:** nunca abaixo do mínimo (o configurado − 10; sem configurado, 20) e nunca acima do máximo (90). Acima do
   máximo, a sugestão de pausar vai ao gerente; a pausa **nunca é automática** (D8).
 - **Sobe rápido, desce devagar (D9):** sobe na hora em que a conta passa 5 min do publicado; desce só com duas leituras
@@ -221,19 +226,73 @@ de padrão, o atraso de verdade em dois canais e a medida suspeita num canal só
 | F0 · Conferências | iFood (o concluído é a entrega? como o prazo se compõe com o `myPreparationTime`?), portal da 99, suporte do Anota Aí, token do INMET, app do entregador na piloto | — | Com o dono |
 | **F1 · Medir e guardar (sombra)** | A rotina de 5 min, as cinco tabelas, a curva semanal, os níveis, os episódios, a promessa de cada pedido. **Não publica nada** (D4) | 560 | **No ar** |
 | **F2a · Atendente** | A promessa de todos os canais no `acompanhar`, o motivo nas desculpas (`.f87`), a C17 na avaliação | — | **No ar** |
-| F2b · Atendente e loja | Os ajustes (margem, mínimo, máximo, extra da chuva, aviso no início), o botão "Está chovendo", a faixa "Tempo agora", a causa do episódio, a chuva e o aviso no início no atendente, os casos de chuva na avaliação | 1 (os ajustes) | Espera o protótipo |
+| F2b · Atendente e loja | Os ajustes (margem, mínimo, máximo, extra da chuva, aviso no início), o botão "Está chovendo", a faixa "Tempo agora", a causa do episódio, a chuva e o aviso no início no atendente, os casos de chuva na avaliação | 561 (os ajustes, a chuva e o que entrou na conta) | **Servidor e telas prontos no ramo** (abaixo) — uma PR só |
 | F3 · Publicar no cardápio e no robô | O prazo de agora no menu, no checkout, na confirmação e no resumo. Liga e desliga por loja; nasce desligado, quem liga é o dono | — | Depois de 2 a 4 semanas de sombra |
 | F4 · Aplicativos | O tempo de preparo no iFood pelo Orzuni; 99 e Anota Aí só se a F0 achar o caminho | Orzuni: a confirmar | Depois da F3 |
 | F5 · Chuva automática | O Pulso lê as estações do INMET; o extra da chuva aprendido | Talvez 1 | Espera o token |
 | F6 · Análises | Relatórios › Tempos, o Mister com os episódios, o resumo semanal | — | Com os dados |
 
+**A F2b no servidor (06/12/2026, ramo `feat/tempo-estimado-f2b` — sobe com as telas, numa PR só):**
+
+- **Mig 561 (só nuvem):** `tempo_loja_ajuste` (uma linha por loja; sem linha, o padrão — escrito no leitor,
+  `common/tempo-estimado-ajustes.ts`) e `tempo_chuva` (a marca do "Está chovendo": vale 2 h, uma aberta por loja pelo
+  índice único parcial; "Parou de chover" fecha com `parou`, a vencida fecha com `venceu`). Os "publicar" existem na
+  tabela, mas a rota recusa até a F3/F4.
+- **A conta da rotina** usa os ajustes da loja e a chuva valendo: preparo + trajeto + o extra da chuva + a margem, para
+  cima de 5 em 5, entre o mínimo e o máximo (`prazoDaConta`). A foto guarda `chuva_fonte` e `chuva_em`. Nada é publicado.
+  O extra da chuva desconta a lentidão que o trajeto medido já mostra (a chuva não conta duas vezes — 4.3).
+- **As rotas** (`/tempo-estimado/…`): `GET agora` (o "tempo agora" do painel: a foto de até 12 min, a chuva, os
+  episódios abertos e os ajustes), `POST chuva` (`{ chovendo }`, supervisão para cima), `PUT episodios/:id/causa`
+  (supervisão para cima) — as três também no servidor da loja, que pede à nuvem com o token do sincronismo e mostra
+  "sem conexão" quando não alcança; e `GET`/`PUT ajustes` (só nuvem; salvar: presidente e gerente; salva só o que mudou).
+- **O atendente (`.f88`):** o `motivoDoAtraso` ganha `chuva` (com o pedido na rua, a chuva vem antes da cozinha cheia):
+  saiu = a pista molhada e "seu pedido já está a caminho", pedindo um pouco de paciência; na loja = "pode demorar um
+  pouco mais", sem "a caminho". O `consultar_loja` traz `avisoNoInicio` quando a loja ligou o aviso e a última foto
+  está na alta: uma vez, no começo do pedido, "a estimativa é ajustada automaticamente de acordo com a quantidade de
+  pedidos na cozinha" — sem quantidade e sem desculpa.
+- **A avaliação:** a C18 (atrasando com chuva, já saiu) conversa por último, sozinha — a marca vale para a loja inteira.
+
 **As PRs da frente:** a F1 e a F2a subiram juntas, antes do fim da frente, porque o modo sombra (D4) só tem valor com a
 F1 rodando em produção 2 a 4 semanas antes da F3. Daqui em diante, as fases acumulam num ramo e sobem numa PR só
 (regra do dono de 02/12/2026).
 
-**Protótipo antes das telas:** o da F2b em diante foi feito para aprovação do dono — os ajustes do "Tempo estimado
-automático", a faixa "Tempo agora", o botão "Está chovendo", o que o cliente vê com alta demanda e com chuva, o aviso
-"Cozinha fora do padrão" e Relatórios › Tempos. Quando aprovado, entra em `mockups/` e na tabela do CLAUDE.md.
+**Protótipo antes das telas:** aprovado pelo dono em 06/12/2026 com a opção recomendada (A) em T1–T6 — e a dúvida dele
+respondida: o extra da chuva e o ajuste pela demanda **somam**, até o máximo. Está em `mockups/regem-tempo-estimado.html`
+e na tabela do CLAUDE.md.
+
+**As telas da F2b (06/12/2026, no mesmo ramo):**
+
+- **Delivery › Configurações › "Tempo estimado automático"** (`components/delivery/tempo/ajustes-do-tempo.tsx`, no modelo
+  de ajustes): "Publicar o prazo automático" com as quatro chaves travadas ("chega na próxima etapa" — a rota recusa até a
+  F3); "A conta" (margem, mínimo, máximo, o extra da chuva) com o "Como fica agora" pela MESMA conta do servidor
+  (`prazoDaConta`) e os números que a foto usou; "Avisar o cliente no início" travado até a curva ficar pronta, com a frase
+  que o atendente usa de verdade; o cartão "O que o Regem já aprendeu desta loja" (os 6 níveis, o que falta e a barra de
+  progresso) e o cartão "Modo sombra" com o relatório em gaveta. Presidente e gerente mudam; a supervisão só vê; no servidor
+  da loja, "só pela nuvem".
+- **O Painel do Delivery** (`faixas-do-tempo.tsx`, `botao-da-chuva.tsx`): as faixas aprendendo, modo sombra, cozinha mais
+  lenta que o normal (o episódio "fora do padrão": "Anotar a causa" em gaveta e "Pausar o iFood 15 min?" em diálogo, pelo
+  MESMO serviço da pausa por canal, motivo `cozinha`) e poucos pedidos no pico (os números da última hora × o normal do
+  horário, "Ver os canais" e "Ciente"); a medida suspeita nunca vira faixa (T6). O "🌧 Está chovendo" para supervisão para
+  cima (a chuva do INMET, quando vier, aparece como selo). Lê a cada 30 s só com a aba visível; a leitura mais nova vence.
+- **O servidor para as telas:** a foto guarda a margem e o extra da chuva que ENTRARAM na conta (mig 561:
+  `tempo_loja_foto.margem_min` e `chuva_extra_min`); o "tempo agora" traz o preparo medido, o normal e o esperado, de onde
+  veio o trajeto, a última hora, o aprendizado da loja (a curva pronta e o que falta) e o normal do horário (o padrão da
+  semana), e o pico de cada episódio; `GET /tempo-estimado/sombra` (só nuvem; supervisão para cima) compara, nas entregas
+  terminadas das últimas 4 semanas, o prazo que a sombra daria × o que aconteceu, por situação da cozinha (mínimo de 20
+  entregas para concluir).
+
+**O que ficou diferente do protótipo (e por quê):**
+
+1. **Relatórios › Tempos, os avisos pelo Mister e o que o cliente vê** ficam para as fases deles (F6 e F3): as telas da
+   F2b são os ajustes e o painel.
+2. **A confirmação de "publicar"** (o diálogo da T2) vem com a F3 — hoje as chaves estão travadas e a rota recusa.
+3. **"Onde a conta erraria"** (no relatório do modo sombra) fica para depois: o relatório desta fase mostra o que
+   prometeria e quantas chegariam no prazo por situação da cozinha.
+4. **A faixa do prazo publicado** (para onde foi em cada canal) vem com a F3; a do modo sombra aponta "Ver em
+   Configurações" em vez de "Ligar".
+5. **O extra da chuva** aparece com "min a mais" ao lado, no lugar do "+" na frente do número.
+6. **O "Ciente" da faixa de poucos pedidos** só esconde a faixa nesta tela (o ⚠ do topo e o aviso por pessoa vêm com os
+   avisos do Mister, F6).
 
 ---
 
@@ -289,4 +348,4 @@ automático", a faixa "Tempo agora", o botão "Está chovendo", o que o cliente 
 3. **Anota Aí:** o suporte de parceiros — a API muda o tempo de entrega da loja?
 4. **Entregadores:** os motoboys passam a usar o app do entregador ("Saiu" e "Entregue")? Com o app, o trajeto passa a ser
    medido em todos os canais.
-5. **Protótipo da F2b:** aprovar (ou pedir as trocas).
+5. ~~**Protótipo da F2b:** aprovar (ou pedir as trocas).~~ Aprovado em 06/12/2026 (a opção A em T1–T6).

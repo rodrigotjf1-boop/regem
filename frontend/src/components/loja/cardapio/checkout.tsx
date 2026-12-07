@@ -11,6 +11,7 @@ import { OPCOES_TEMPLATE } from './tipos-template';
 import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
+import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -45,9 +46,6 @@ function formaInfo(pg: string, onde: string, parcelasMax?: number | null) {
 
 /** Onde o cliente paga quando não paga agora: "na entrega", "na retirada" ou, nos serviços, "no local". */
 const ondePaga = (c: Cardapio) => (c.isServico ? 'no local' : c.chk.tipo === 'entrega' ? 'na entrega' : 'na retirada');
-
-const rotuloCupom = (c: any) =>
-  c.tipo === 'fretegratis' ? 'Frete grátis' : c.tipo === 'valor' ? `${brl(c.valor)} off` : `${c.valor}% off${c.tetoDesconto ? ` (até ${brl(c.tetoDesconto)})` : ''}`;
 
 export function Checkout({ c }: { c: Cardapio }) {
   const etapa = c.etapaAtual as Etapa;
@@ -319,14 +317,25 @@ function CupomBox({ c }: { c: Cardapio }) {
   const [aberto, setAberto] = useState(false);
   const sugestoes: any[] = c.cuponsSugeridos ?? [];
   const aplicado = !!c.cupomOk?.valido;
+  // O cupom guardado que ainda não vale (PROMO-R1-41): o do banner com a sacola abaixo do mínimo espera — a frase diz quanto
+  // falta (não é erro) e ele entra sozinho quando a sacola chegar lá; "Tirar o cupom" desiste dele.
+  const guardado = !aplicado && guardadoNoCampo(c.cupomGuardado, c.chk.cupom);
+  const espera = guardado ? esperaDoMinimo(c.cupomOk, c.total) : null;
   const msg = c.cupomOk && (
-    <p className={`c-msg ${aplicado ? 'ok' : 'err'}`} role="status">
+    <p className={aplicado ? 'c-msg ok' : espera ? 'c-msg' : 'c-msg err'} role="status">
       {aplicado
         ? c.cupomOk.freteGratis
           ? `Cupom ${c.chk.cupom} aplicado: frete grátis.`
           : `Cupom ${c.chk.cupom} aplicado: − ${brl(c.cupomOk.desconto)}.`
-        : c.cupomOk.motivo ?? 'Cupom não encontrado. Confira as letras e tente de novo.'}
+        : espera
+          ? textoDaEspera(c.chk.cupom, espera)
+          : c.cupomOk.motivo ?? 'Cupom não encontrado. Confira as letras e tente de novo.'}
     </p>
+  );
+  const tirarGuardado = guardado && (
+    <button type="button" className="c-link" onClick={c.tirarCupom}>
+      Tirar o cupom
+    </button>
   );
   const campo = (
     <div className="c-f" data-campo="cupom">
@@ -379,7 +388,7 @@ function CupomBox({ c }: { c: Cardapio }) {
             <Ic n="tag" />
             <div>
               <b>{sug.codigo}</b>
-              <small>{rotuloCupom(sug)} · disponível para você</small>
+              <small>{rotuloDoCupom(sug)} · disponível para você</small>
             </div>
             <button type="button" className="lk" onClick={() => void c.aplicarCupom(sug.codigo)}>
               Aplicar
@@ -387,6 +396,7 @@ function CupomBox({ c }: { c: Cardapio }) {
           </div>
         )}
         {c.cupomOk && !aplicado && msg}
+        {tirarGuardado}
         <button type="button" className="c-link" onClick={() => setAberto(true)}>
           <Ic n="plus" s={16} /> {sug ? 'Tenho outro código' : 'Tenho um cupom'}
         </button>
@@ -401,13 +411,14 @@ function CupomBox({ c }: { c: Cardapio }) {
           {sugestoes.map((s) => (
             <button key={s.codigo} type="button" disabled={!s.atingeMinimo} onClick={() => void c.aplicarCupom(s.codigo)}>
               <Ic n="tag" s={14} />
-              <b>{s.codigo}</b> {rotuloCupom(s)}
+              <b>{s.codigo}</b> {rotuloDoCupom(s)}
               {s.minimo && !s.atingeMinimo ? ` · mín. ${brl(s.minimo)}` : ''}
             </button>
           ))}
         </div>
       )}
       {msg}
+      {tirarGuardado}
     </>
   );
 }

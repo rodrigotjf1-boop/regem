@@ -67,10 +67,13 @@ export type Acompanhar = {
   /**
    * O motivo provável do atraso, decidido pelo SERVIDOR (nunca pela IA) e só no pedido atrasado (`atrasadoMin`):
    * `cozinhaCheia` = a cozinha está com muitos pedidos agora ou estava quando o pedido entrou (a rotina do tempo estimado,
-   * mig 560, contra o ponto de virada aprendido da loja). null = sem motivo conhecido — o atendente só pede desculpas. Uma
-   * palavra só, sem sublinhado, como os outros valores (`quemEntrega`): nas instruções, palavra com sublinhado é nome de ferramenta.
+   * mig 560, contra o ponto de virada aprendido da loja); `chuva` = está chovendo AGORA, confirmado com a fonte e a hora (o
+   * botão "Está chovendo" do painel ou a estação — F2b, mig 561). Pedido que já saiu com chuva: `chuva` (a pista molhada é o que
+   * segura a entrega); na cozinha: `cozinhaCheia` quando há, senão `chuva`. null = sem motivo conhecido — o atendente só pede
+   * desculpas (a chuva "não sei" nunca vira motivo). Uma palavra só, sem sublinhado, como os outros valores (`quemEntrega`):
+   * nas instruções, palavra com sublinhado é nome de ferramenta.
    */
-  motivoDoAtraso: 'cozinhaCheia' | null;
+  motivoDoAtraso: 'cozinhaCheia' | 'chuva' | null;
   /**
    * Passou do prometido MAIS a tolerância da loja e o entregador não está com a previsão ao vivo (`chegaPorVoltaDe`): o
    * atendente chama a equipe direto, urgente, sem perguntar (C3 do catálogo).
@@ -184,6 +187,18 @@ function avisoDoAcompanhar(a: AvisoDeChegada | null, quemEntrega: Acompanhar['qu
   return deQuemSaiu === saiu ? a : null;
 }
 
+/**
+ * O motivo do pedido atrasado (F2a e F2b): saiu com chuva → `chuva` (a pista molhada segura a entrega, a cozinha já fez a parte
+ * dela); na cozinha → `cozinhaCheia` quando há, senão `chuva`; saiu sem chuva → `cozinhaCheia` se a cozinha estava cheia (o
+ * pedido saiu tarde por isso). Sem nenhum dos dois, null.
+ */
+export function motivoDoAtraso(prazo: Pick<PrazoDoPedido, 'cozinhaCheia' | 'chovendo'>, saiu: boolean): Acompanhar['motivoDoAtraso'] {
+  if (saiu && prazo.chovendo === true) return 'chuva';
+  if (prazo.cozinhaCheia === true) return 'cozinhaCheia';
+  if (prazo.chovendo === true) return 'chuva';
+  return null;
+}
+
 type PrazoNoAcompanhar = Pick<
   Acompanhar,
   'previstoAte' | 'atrasadoMin' | 'motivoDoAtraso' | 'lojaAvisouOAtraso' | 'avisaSozinhoSeAtrasar'
@@ -221,7 +236,7 @@ function prazoDoAcompanhar(
     previstoAte: horaDoPedido(previsto),
     atrasadoMin,
     // Só no pedido atrasado: no prazo, não há o que explicar (e "a cozinha está cheia" viraria desculpa antes da hora).
-    motivoDoAtraso: atrasadoMin != null && prazo.cozinhaCheia === true ? 'cozinhaCheia' : null,
+    motivoDoAtraso: atrasadoMin != null ? motivoDoAtraso(prazo, status === 'despachado' && quemEntrega !== 'retirada') : null,
     // A mesma régua do aviso automático: entrada + prometido + tolerância < agora.
     passouDaTolerancia: passouMs > Math.max(0, prazo.toleranciaMin) * 60_000,
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,

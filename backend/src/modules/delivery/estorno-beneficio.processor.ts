@@ -7,7 +7,7 @@ import { anotarErroDoEstorno, NOME_DO_BENEFICIO, pegarEstornosDaVez, resolverEst
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
- * O ESTORNO DOS BENEFÍCIOS QUE FALTA no pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1; mig 9XX).
+ * O ESTORNO DOS BENEFÍCIOS QUE FALTA no pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1; mig 553).
  *
  * O cancelamento guarda uma pendência por benefício (cashback e pontos da fidelidade) e tenta na hora, três vezes. O que não saiu
  * — o banco ocupado, a leitura da opção "devolver o cashback gasto" que caiu, o processo que reiniciou no meio — esta rotina tenta
