@@ -24,6 +24,7 @@ import { COLUNAS_DA_LINHA, LinhaDoRazao, cadeiasDoDocumento, estadoDaCadeia, ler
 import { FUSO_OPERACAO, dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { normalizarUnidade } from './unidades';
+import { normalizarBusca, textoDaBusca } from './movimentacoes-busca';
 import { CorrigirMovimentoDto, DesfazerMovimentoDto, lerCorpo } from './dto/corrigir-movimento.dto';
 import { DesfazerRecebimentoDto } from './dto/desfazer-recebimento.dto';
 
@@ -233,7 +234,7 @@ export class MovimentacoesService {
    */
   async listar(
     tenantId: string,
-    q: { itemId?: string; dias?: string; desde?: string; tipo?: string; antesDe?: string; limite?: string },
+    q: { itemId?: string; dias?: string; desde?: string; tipo?: string; antesDe?: string; limite?: string; busca?: string },
     atual: string | null,
     verValores: boolean,
   ) {
@@ -258,6 +259,10 @@ export class MovimentacoesService {
       throw new BadRequestException('Tipo inválido: todas, entradas, saidas, ajustes ou corrigidas.');
     const limite = q.limite == null || q.limite === '' ? 100 : Number(q.limite);
     if (!Number.isInteger(limite) || limite < 1 || limite > 300) throw new BadRequestException('O limite vai de 1 a 300.');
+    // A BUSCA (EST-R1-103): no servidor, ANTES da página e das contagens — a tela filtrava só as linhas que já tinham chegado.
+    const busca = q.busca == null ? '' : String(q.busca).trim();
+    if (busca.length > 100) throw new BadRequestException('A busca vai até 100 letras.');
+    const termo = normalizarBusca(busca);
     let cursor: { us: bigint; id: string } | null = null;
     if (q.antesDe) {
       const m = /^(\d{1,20})\|([0-9a-f-]{36})$/i.exec(String(q.antesDe));
@@ -509,15 +514,18 @@ export class MovimentacoesService {
       exibidas.push({ ...linha, _us: BigInt(l.pos_us), _id: String(l.pos_id) });
     }
 
-    // As contagens por tipo valem para o período inteiro; o filtro e a página, depois (a lista vem da mais nova para trás).
+    // A busca vale para o período inteiro (EST-R1-103): o título, o documento, o motivo, o motivo da correção e quem liberou,
+    // sem acento e sem caixa (`movimentacoes-busca.ts` — o título é o mesmo da tela). As contagens por tipo são as da busca; o
+    // filtro do tipo e a página, depois (a lista vem da mais nova para trás).
+    const achadas = termo ? exibidas.filter((x) => textoDaBusca(x as any).includes(termo)) : exibidas;
     const contagens = {
-      todas: exibidas.length,
-      entradas: exibidas.filter((x) => x.tipo === 'entrada').length,
-      saidas: exibidas.filter((x) => x.tipo === 'saida' || x.tipo === 'vendas').length,
-      ajustes: exibidas.filter((x) => x.tipo === 'ajuste').length,
-      corrigidas: exibidas.filter((x) => x.correcao).length,
+      todas: achadas.length,
+      entradas: achadas.filter((x) => x.tipo === 'entrada').length,
+      saidas: achadas.filter((x) => x.tipo === 'saida' || x.tipo === 'vendas').length,
+      ajustes: achadas.filter((x) => x.tipo === 'ajuste').length,
+      corrigidas: achadas.filter((x) => x.correcao).length,
     };
-    const doTipo = exibidas.filter((x) =>
+    const doTipo = achadas.filter((x) =>
       tipo === 'todas'
         ? true
         : tipo === 'entradas'
@@ -540,6 +548,7 @@ export class MovimentacoesService {
       ...(verValores ? { custoMedioAtual: custoHoje } : {}),
       dias,
       desde: inicio,
+      busca,
       tipo,
       contagens,
       linhas: pagina.map(({ _us, _id, ...resto }) => resto),

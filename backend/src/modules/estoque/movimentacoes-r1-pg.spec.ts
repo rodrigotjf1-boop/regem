@@ -80,6 +80,18 @@ descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgre
   /** A lista com a consulta como a rota a recebe (texto em cada campo). */
   const ler = (s: MovimentacoesService, t: string, consulta: Record<string, string | undefined>, loja: string | null, ver = true): Promise<any> =>
     s.listar(t, consulta as any, loja, ver);
+  /**
+   * 101 entradas à mão, uma por minuto; a MAIS ANTIGA com o motivo "nota procurada", as outras "Conferência N" (o cenário do
+   * auditor: a lista diz 101 e traz 100).
+   */
+  const centoEUm = (t: string, loja: string, item: string) =>
+    q(
+      `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, created_at, data)
+       select $1, $2, $3, 'entrada', 1, case when g = 1 then 'nota procurada' else 'Conferência ' || g end,
+              now() - make_interval(mins => 200 - g), ((now() - make_interval(mins => 200 - g)) at time zone 'America/Sao_Paulo')::date
+         from generate_series(1, 101) g`,
+      [t, loja, item],
+    );
 
   it('EST-R1-90: a bonificação (10 un a R$ 0) mostra o custo médio depois em R$ 0; o que o razão não explica segue desconhecido', async () => {
     const { t, loja } = await empresa('Bonificação');
@@ -204,5 +216,39 @@ descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgre
       await expect(ler(s, t, { itemId: leite, ...ruim }, loja)).rejects.toMatchObject({ status: 400 });
     // 366 dias contando hoje ainda vale.
     await expect(ler(s, t, { itemId: leite, desde: somarDias(hoje, -365) }, loja)).resolves.toMatchObject({ dias: 366 });
+  });
+
+  it('EST-R1-103: a busca acha o documento além da 1ª página, conta pela busca e segue ao pedir as mais antigas', async () => {
+    const { t, loja } = await empresa('Busca');
+    const s = svc();
+    const papel = await insumo(t, 'Papel toalha');
+    await centoEUm(t, loja, papel);
+
+    // Sem busca: 101 no período, 100 na página — a "nota procurada" (a mais antiga) não está nela.
+    const sem = await ler(s, t, { itemId: papel }, loja);
+    expect(sem.contagens.todas).toBe(101);
+    expect(sem.linhas).toHaveLength(100);
+    expect(sem.linhas.some((l: any) => l.motivo === 'nota procurada')).toBe(false);
+
+    // A busca no SERVIDOR, antes da página: acha a 101ª e a contagem é a da busca (antes: 101, e a tela dizia "Nada").
+    const achou = await ler(s, t, { itemId: papel, busca: '  NOTA procurada ' }, loja);
+    expect(achou.linhas.map((l: any) => l.motivo)).toEqual(['nota procurada']);
+    expect(achou.contagens).toMatchObject({ todas: 1, entradas: 1, saidas: 0, ajustes: 0 });
+    expect(achou.proximo).toBeNull();
+    expect(achou.busca).toBe('NOTA procurada');
+
+    // Sem acento e sem caixa; a busca segue em "Ver as mais antigas" (a página 2 só tem o que a busca acha).
+    const p1 = await ler(s, t, { itemId: papel, busca: 'conferencia', limite: '60' }, loja);
+    expect(p1.contagens.todas).toBe(100);
+    expect(p1.linhas).toHaveLength(60);
+    const p2 = await ler(s, t, { itemId: papel, busca: 'conferencia', limite: '60', antesDe: p1.proximo }, loja);
+    expect(p2.linhas).toHaveLength(40);
+    expect(p2.proximo).toBeNull();
+    expect([...p1.linhas, ...p2.linhas].every((l: any) => /^Conferência /.test(l.motivo))).toBe(true);
+    // Pelo título que a tela mostra; nada achado = contagem zero.
+    expect((await ler(s, t, { itemId: papel, busca: 'lançada à mão' }, loja)).contagens.todas).toBe(101);
+    expect((await ler(s, t, { itemId: papel, busca: 'nada disso' }, loja)).contagens.todas).toBe(0);
+    // A busca conferida (V158): até 100 letras.
+    await expect(ler(s, t, { itemId: papel, busca: 'x'.repeat(101) }, loja)).rejects.toMatchObject({ status: 400 });
   });
 });
