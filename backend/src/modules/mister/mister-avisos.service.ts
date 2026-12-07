@@ -15,7 +15,7 @@ import { perfilPadrao, podeAcessar } from '../../auth/permissoes';
 import { MAX_TENTATIVAS_CONSULTA_DA_NOTA } from '../fiscal/fiscal.service';
 import { AlertaKdsService } from '../kds/alerta-kds.service';
 import { ModuloService } from '../modulo/modulo.service';
-import { PREPARO_DA_ENCOMENDA_MIN, linhasDoJeito } from './mister-agente.regras';
+import { PREPARO_DA_ENCOMENDA_MIN, linhasDoJeito, marketingNoMister } from './mister-agente.regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { dataNoFuso, somarDias } from '../../common/data';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
@@ -83,7 +83,18 @@ import {
   situacaoDaFranquia,
   situacaoDoGasto,
   valoresQueAvisam,
+  TIPOS_DO_MARKETING,
+  ehAvisoDoMarketing,
 } from './mister-avisos.regras';
+import {
+  AvisoDoMarketingAberto,
+  MarketingParaOsAvisos,
+  TIPOS_DO_LIAME,
+  chaveDoAvisoDoLiame,
+  recebeOAvisoDoMarketing,
+  situacoesDoMarketingNaVolta,
+} from './mister-avisos-marketing';
+import { AJUSTES_DO_MARKETING_PADRAO, lerAjustesDoMarketing, lerMarketingParaAvisos } from './mister-marketing.leitura';
 import { projecaoDoMes } from '../whatsapp/whatsapp-gasto';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { MODELO_DO_AVISO, parametrosDoAviso } from './mister-modelos';
@@ -367,7 +378,12 @@ export class MisterAvisosService implements OnModuleInit {
     const v = quem.vinculos.find((x) => x.tenantId === a.tenantId);
     const recebe = !!v && (v.nivel === 'presidente' || !a.unidadeId || !v.unidadeId || v.unidadeId === a.unidadeId);
     if (!foi || !recebe) return false;
-    const fim = a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
+    // PC11c (V130): o aviso do marketing ao gerente só com o ajuste ligado agora.
+    if (ehAvisoDoMarketing(a.tipo) && v!.nivel !== 'presidente') {
+      const ajustes = await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO);
+      if (!recebeOAvisoDoMarketing(a.tipo, String(v!.nivel), ajustes.gerente)) return false;
+    }
+    const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // A proposta (F4.1): o aviso ainda aberto vai ao presidente com a pergunta e os botões (a vencida sem resposta renova).
@@ -672,7 +688,57 @@ export class MisterAvisosService implements OnModuleInit {
     // 11) O gasto do WhatsApp oficial (G2 do protótipo `mockups/regem-whatsapp-gasto.html`; mig 445/446): o gasto do mês
     //     que a nuvem guardou lendo a Meta, contra os valores de cada empresa, e a franquia do atendimento de cada número.
     fora.push(...(await this.gastosDoWhatsapp(so, agora)));
+    // 14) O marketing do Liame (PC11c; protótipo P49, D-PC-44 e D-PC-46): os quatro avisos que o Liame abre e fecha pela
+    //     referência e "o Liame parou de mandar o resumo" (8 dias sem resumo). Só das lojas liberadas AGORA (V130); a loja que
+    //     deixou de valer fecha o aviso calada. Nunca derruba a volta: sem ler, o que está aberto fica como está.
+    fora.push(...(await this.marketingNasSituacoes(soEmpresas, agora)));
     return fora;
+  }
+
+  /**
+   * PC11c — as situações do marketing (as regras puras em `mister-avisos-marketing.ts`). A mesma referência que o Liame já fechou
+   * (o episódio fechado pelo "fechado" dele — `fechou = 'resolvido'`) não abre de novo: um caso novo vem com referência nova.
+   */
+  private async marketingNasSituacoes(soEmpresas: string[] | undefined, agora: Date): Promise<Situacao[]> {
+    const daEmpresa = soEmpresas?.length ? sql`and tenant_id = any(${sql.param(soEmpresas)}::uuid[])` : sql``;
+    let abertos: AvisoDoMarketingAberto[];
+    try {
+      abertos = linhas(
+        await this.db.execute(sql`
+          select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe, dados
+            from mister_aviso
+           where situacao = 'aberto' and tipo = any(${sql.param([...TIPOS_DO_MARKETING])}::text[]) ${daEmpresa}`),
+      ) as AvisoDoMarketingAberto[];
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
+    if (!marketingNoMister()) return situacoesDoMarketingNaVolta(abertos, 'desligado', agora, new Set());
+    try {
+      const lido = await this.marketingDoLiame(soEmpresas);
+      const fechadas = new Set<string>();
+      const chaves = [...new Set(lido.avisos.map((a) => chaveDoAvisoDoLiame(a.unidadeId, a.referencia)))];
+      if (chaves.length) {
+        const empresas = [...new Set(lido.avisos.map((a) => a.tenantId))];
+        for (const f of linhas(
+          await this.db.execute(sql`
+            select distinct tenant_id::text as t, chave
+              from mister_aviso
+             where tenant_id = any(${sql.param(empresas)}::uuid[]) and tipo = any(${sql.param([...TIPOS_DO_LIAME])}::text[])
+               and chave = any(${sql.param(chaves)}::text[]) and situacao = 'resolvido' and dados ->> 'fechou' = 'resolvido'`),
+        ))
+          fechadas.add(`${f.t}|${f.chave}`);
+      }
+      return situacoesDoMarketingNaVolta(abertos, lido, agora, fechadas);
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`o marketing do Liame não foi lido — os avisos dele ficam como estão (${String(e?.message ?? e).slice(0, 200)})`);
+      return situacoesDoMarketingNaVolta(abertos, 'nao_li', agora, new Set());
+    }
+  }
+
+  /** O que o Liame mandou, das lojas liberadas agora (trocável no teste). */
+  protected async marketingDoLiame(soEmpresas?: string[]): Promise<MarketingParaOsAvisos> {
+    return lerMarketingParaAvisos(this.db, soEmpresas);
   }
 
   /**
@@ -1171,7 +1237,9 @@ export class MisterAvisosService implements OnModuleInit {
     const vale = async (s: Situacao): Promise<RegraDoAviso | null> => {
       // O aviso só da distribuição (o segredo tirado): a regra fixa, que a empresa não muda nem desliga.
       if (ehAvisoDaDistribuicao(s.tipo)) return AVISOS_DA_DISTRIBUICAO[s.tipo];
-      const k = `${s.tenantId}|${s.unidadeId ?? ''}`;
+      // PC11c: o aviso do marketing só com a loja liberada agora (a leitura marca); sem, fecha calado (V130).
+      if (ehAvisoDoMarketing(s.tipo) && (s.dados as any)?.liberado !== true) return null;
+      const k =`${s.tenantId}|${s.unidadeId ?? ''}`;
       if (!moduloLigado.has(k)) moduloLigado.set(k, await this.modulos.ativo(s.tenantId, s.unidadeId, MODULO).catch(() => false));
       // Versão 6, M6a: o aviso de segurança (telefone ligado) tem a regra fixa — a empresa não desliga nem muda; só o
       // módulo desligado o cala (sem o módulo, ninguém fala com o Mister).
@@ -1349,7 +1417,8 @@ export class MisterAvisosService implements OnModuleInit {
       // `db.execute` a data chega como texto no formato da sessão).
       // Rodada 7, MIS-I-15 (ERR-661): os outros só da MESMA loja (e os da empresa inteira) e nunca os que pedem permissão
       // para ver (boleto, ponto) — quem recebe este aviso pode não ver aquela loja nem aqueles dados.
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes'];
+      // PC11c: os do marketing também (o gerente pode não ver o marketing — D-PC-43).
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -1419,14 +1488,20 @@ export class MisterAvisosService implements OnModuleInit {
     // Rodada 7, MIS-I-08 (ERR-661): o aviso com dado sensível só vai ao gerente que PODE ver aquilo — o boleto (valor, linha
     // digitável) com "ver valores"; o ponto esquecido (nomes e horários) com o gerenciamento de ponto. Sem nenhum, vai ao presidente.
     const permissao = PERMISSAO_DO_AVISO[a.tipo];
-    const podeVer = (l: any) => !permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao);
+    // PC11c (D-PC-43, V130): o aviso do marketing só vai ao gerente com "O gerente vê o marketing da loja dele" ligado AGORA
+    // (lido a cada entrega; a leitura que falha não libera).
+    const gerenteVeOMarketing = ehAvisoDoMarketing(a.tipo) ? (await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO)).gerente : true;
+    const podeVer = (l: any) =>
+      (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
+      recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     for (const papel of papeis) {
       let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l));
       let motivo: string | undefined;
       if (papel === 'gerente' && !quem.length) {
+        const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
         quem = ligados.filter((l) => l.nivel === 'presidente');
-        motivo = 'sem_gerente_ligado_foi_ao_presidente';
+        motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
       if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: 'ninguem_ligado' });
       for (const l of quem) if (!alvo.has(l.telefone)) alvo.set(l.telefone, { destino: papel, l, motivo });
@@ -1552,7 +1627,8 @@ export class MisterAvisosService implements OnModuleInit {
     // MIS-I-09: só quem AINDA fala com o Mister (ativo, empresa viva, nível do Mister) — a régua das entregas.
     const ligados = linhas(
       await this.db.execute(sql`
-        select g.telefone, g.ultima_entrada_em as "ultimaEntrada", g.colaborador_id::text as "colaboradorId"
+        select g.telefone, g.ultima_entrada_em as "ultimaEntrada", g.colaborador_id::text as "colaboradorId",
+               coalesce(p.nivel, f.categoria::text) as nivel
           from mister_vinculo g
           join colaborador c on c.id = g.colaborador_id and c.tenant_id = g.tenant_id
           left join funcao f on f.id = c.funcao_id
@@ -1563,10 +1639,13 @@ export class MisterAvisosService implements OnModuleInit {
     const feitas: Entrega[] = [];
     const em = agora.toISOString();
     const semJanela = await this.numero.semJanela(); // Q1: pelo Evolution, o desfecho vai sempre
+    // PC11c (V130): o "Resolvido" do marketing segue o ajuste do gerente de AGORA, como a entrega.
+    const gerenteVeOMarketing = ehAvisoDoMarketing(a.tipo) ? (await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO)).gerente : true;
     for (const l of ligados) {
       const final = String(l.telefone).slice(-4);
       if (!receberam.has(final)) continue;
       if (porPessoa.size && !porPessoa.has(String(l.colaboradorId))) continue;
+      if (!recebeOAvisoDoMarketing(a.tipo, String(l.nivel ?? ''), gerenteVeOMarketing)) continue;
       if (!semJanela && !dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
         feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: 'fora_da_janela_de_24h' });
         continue;
