@@ -854,12 +854,28 @@ export class MisterAvisosService implements OnModuleInit {
            ${so('a.tenant_id')}`),
     );
     if (!linhasDosTurnos.length) return [];
+    // O módulo do terminal de ponto das lojas de cada EMPRESA numa leitura só (`ativoNasLojas`, a mesma precedência do `ativo`
+    // — DES-R1-29, auditoria de Desempenho R2: antes, 2 a 3 consultas por loja; 2 empresas × 24 lojas = 128). Se o lote de uma
+    // empresa falhar, só as lojas DELA são lidas uma a uma, como antes (a loja cuja leitura falha conta como sem o ponto).
+    const lojasDaEmpresa = new Map<string, Set<string>>();
+    for (const l of linhasDosTurnos) {
+      const lojas = lojasDaEmpresa.get(l.tenantId) ?? new Set<string>();
+      lojas.add(l.unidadeId);
+      lojasDaEmpresa.set(l.tenantId, lojas);
+    }
     const usaPonto = new Map<string, boolean>();
+    for (const [tenantId, lojas] of lojasDaEmpresa) {
+      try {
+        const ligado = await this.modulos.ativoNasLojas(tenantId, [...lojas], 'terminal_ponto');
+        for (const u of lojas) usaPonto.set(`${tenantId}|${u}`, ligado.get(u) === true);
+      } catch (e: any) {
+        this.logger.warn(`o módulo do ponto da empresa ${String(tenantId).slice(0, 8)} não leu em lote; loja a loja — ${e?.message ?? e}`);
+        for (const u of lojas) usaPonto.set(`${tenantId}|${u}`, await this.modulos.ativo(tenantId, u, 'terminal_ponto').catch(() => false));
+      }
+    }
     const turnos: TurnoDoPonto[] = [];
     for (const l of linhasDosTurnos) {
-      const k = `${l.tenantId}|${l.unidadeId}`;
-      if (!usaPonto.has(k)) usaPonto.set(k, await this.modulos.ativo(l.tenantId, l.unidadeId, 'terminal_ponto').catch(() => false));
-      if (!usaPonto.get(k)) continue;
+      if (!usaPonto.get(`${l.tenantId}|${l.unidadeId}`)) continue;
       turnos.push({ ...l, inicioEm: new Date(l.inicioEm), fimEm: new Date(l.fimEm), entradas: Number(l.entradas), saidas: Number(l.saidas) });
     }
     return situacoesDoPonto(turnos, agora);

@@ -148,8 +148,9 @@ export class OrdemProducaoService {
     if (!(qtd > 0)) throw new BadRequestException('Informe a quantidade planejada.');
     if (!dto?.dataProducao) throw new BadRequestException('Informe a data de produção.');
     this.multiplicadorFicha(ficha, qtd); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
-    // O produto de saída na unidade em que a ficha rende (EST-F-01): conferido já na criação, não só ao concluir.
-    if (dto?.itemSaidaId) await this.producao.exigirMesmaUnidade(this.db, tenantId, ficha.id, dto.itemSaidaId);
+    // O produto de saída na unidade em que a ficha rende (EST-F-01) e não feito por OUTRA ficha (EST-R1-52: a gaveta trocava a
+    // ficha e mandava o produto da anterior — a ordem de molho de tomate dava entrada de pesto): conferido já na criação.
+    if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId);
 
     // Usuário preso a uma loja cria SEMPRE na dele; rede informa e nós conferimos.
     const unidadeIdOrdem = escopoUnidadeId
@@ -553,6 +554,12 @@ export class OrdemProducaoService {
           .where(and(eq(fichaTecnica.id, o.fichaId), eq(fichaTecnica.tenantId, tenantId)));
         if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
         const mult = this.multiplicadorFicha(ficha, real);
+        // A ordem gravada com o produto de OUTRA ficha (antes da EST-R1-52) não dá entrada nele: a recusa diz como sair dela.
+        if (o.itemSaidaId)
+          await this.producao.exigirSaidaDaFicha(
+            tx, tenantId, o.fichaId, o.itemSaidaId,
+            'Esta ordem foi criada com ele: cancele-a e crie outra com o produto certo (ou sem produto de saída).',
+          );
 
         // Idempotência (mig 024, índice único por ref): a ordem É a referência. Antes
         // `refId` nunca era gravado na criação, então o produzir() sorteava um UUID novo
@@ -659,7 +666,7 @@ export class OrdemProducaoService {
       .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId)));
     if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
     this.multiplicadorFicha(ficha, 1); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
-    if (dto?.itemSaidaId) await this.producao.exigirMesmaUnidade(this.db, tenantId, ficha.id, dto.itemSaidaId); // EST-F-01
+    if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId); // EST-F-01, EST-R1-52
     await garantirImpressoraDaLoja(this.db, tenantId, dto?.impressoraId ?? null, unidadeId);
     const valores = {
       tenantId,

@@ -302,8 +302,9 @@ export class CardapioService {
   // ===== Gestão do cardápio: auto-pausa por esgotamento de estoque =====
   // Config do gestor (entitlement): auto-pausar produtos que controlam estoque
   // quando o insumo zera, emitindo um aviso geral. Default LIGADO.
-  async autoPausaConfig(tenantId: string): Promise<{ ativo: boolean }> {
-    const [e] = await this.db
+  // `db` = o banco ou a transação em curso (V136): o recálculo relê pela conexão que tem a vez da empresa (EST-R1-66).
+  async autoPausaConfig(tenantId: string, db: any = this.db): Promise<{ ativo: boolean }> {
+    const [e] = await db
       .select({ ativo: entitlement.ativo })
       .from(entitlement)
       .where(and(eq(entitlement.tenantId, tenantId), eq(entitlement.modulo, 'cardapio_auto_pausa')));
@@ -413,6 +414,12 @@ export class CardapioService {
         const efeitos: (() => void)[] = [];
         await this.db.transaction(async (tx: any) => {
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+          // A CONFIGURAÇÃO DE NOVO, NA VEZ (EST-R1-66 da auditoria do Estoque, rodada 1 — V122): a conferência lá de cima é de
+          // ANTES da vez; o recálculo que já estava na fila (o aviso de uma venda, a nova tentativa de 30 s) esperava a vez enquanto
+          // o gestor DESLIGAVA a pausa (o `setAutoPausa(false)` grava e desfaz as pausas com esta mesma vez) e, ao entrar, pausava
+          // de novo o produto — e nada mais a tirava (com a pausa desligada, nenhum recálculo roda). Relida pela transação, depois
+          // da vez: desligada, sai sem gravar nada.
+          if (!(await this.autoPausaConfig(tenantId, tx)).ativo) return;
           this.invalidarEstoque(tenantId); // na vez: o saldo de agora, não o lido por um recálculo anterior
           await this.sincronizarEsgotadosNaVez(tx, tenantId, efeitos);
         });
@@ -2118,7 +2125,14 @@ export class CardapioService {
   // o recálculo da pausa de B. Agora cada loja responde pelo que vale para ELA: a loja com servidor, pela pausa que ele publicou
   // (o ledger da nuvem pode estar atrasado); a loja sem servidor, pelo saldo de AGORA (a baixa que a pausa ainda não gravou). Só
   // bloqueia quando TODAS recusam.
-  private async esgotadosAgora(tenantId: string, loja: string | null, prods: any[]): Promise<Set<string>> {
+  //
+  // A VITRINE USA ESTA MESMA REGRA (EST-R1-66 da auditoria do Estoque, rodada 1, "para a área dona" — V74): o `menu` marcava
+  // "Esgotado" por outra conta — sem olhar se a pausa automática está LIGADA (desligada, o cardápio seguia mostrando "Esgotado" o
+  // que o fechamento aceitava, contra o próprio texto do ajuste), pelo ledger da nuvem na loja com servidor ligado (que pode estar
+  // atrasado) e, no cardápio da rede, pela SOMA das lojas (A −10 e B 9 = esgotado, com B abastecida). Agora as duas pontas chamam
+  // esta função; só o saldo muda: a vitrine (`saldoAgora = false`) lê o do cache de 30 s (limpo a cada recálculo da pausa) e o
+  // fechamento, o de agora — no intervalo do recálculo a vitrine pode mostrar à venda o que acabou de esgotar, e o fechamento recusa.
+  private async esgotadosAgora(tenantId: string, loja: string | null, prods: any[], saldoAgora = true): Promise<Set<string>> {
     if (!prods.some((p) => p.controlaEstoque && !p.permiteNegativo)) return new Set();
     if (!(await this.autoPausaConfig(tenantId)).ativo) return new Set();
     if (!loja) {
@@ -2129,7 +2143,7 @@ export class CardapioService {
         for (const l of lojas) {
           const daLoja = (await edgeAtivo(this.db, tenantId, l))
             ? await pausadosNaLoja(this.db, tenantId, l, prods.map((p) => p.id))
-            : await this.computeEsgotados(tenantId, prods, l, { saldoAgora: true });
+            : await this.computeEsgotados(tenantId, prods, l, { saldoAgora });
           emTodas = emTodas ? new Set([...emTodas].filter((id) => daLoja.has(id))) : daLoja;
           if (!emTodas.size) break;
         }
@@ -2142,7 +2156,7 @@ export class CardapioService {
     } else if (loja && (await edgeAtivo(this.db, tenantId, loja))) {
       return new Set();
     }
-    return this.computeEsgotados(tenantId, prods, loja, { saldoAgora: true });
+    return this.computeEsgotados(tenantId, prods, loja, { saldoAgora });
   }
 
   // Menu público rico: loja (tema/hero/frete/pagamento) + produtos com
@@ -2905,6 +2919,8 @@ export class CardapioService {
              preco_promocional as "precoPromocional", categoria_id as "categoriaId",
              imagem_ref as "imagemRef", selos, duracao_min as "duracaoMin",
              tipo, ficha_id as "fichaId", controla_estoque as "controlaEstoque",
+             -- o item da REVENDA (mig 148), como no fechamento: sem ele a lata nunca esgotava na vitrine pelo saldo (EST-R1-66, V74)
+             item_id as "itemId",
              disponivel_cardapio as "disponivelCardapio", pausado_estoque as "pausadoEstoque",
              permite_negativo as "permiteNegativo", destaque,
              atacado_ativo as "atacadoAtivo"
@@ -2965,8 +2981,10 @@ export class CardapioService {
       // Faixas de atacado (mig 184) para exibir "a partir de N un, -X%" no cardápio.
       this.faixasAtacadoPorProduto(cfg.tenantId, ids),
       // Esgotado automático pelo ledger DA LOJA do cardápio: produto que controla estoque e
-      // cujo insumo (item) tem saldo <= 0 naquela loja fica esgotado no cardápio dela.
-      lojaCardapio.then((loja) => this.computeEsgotados(cfg.tenantId, lista, loja)),
+      // cujo insumo (item) tem saldo <= 0 naquela loja fica esgotado no cardápio dela — pela MESMA regra do fechamento
+      // (EST-R1-66, V74: só com a pausa automática ligada, a loja com servidor pela pausa dele, a rede só esgotada em todas),
+      // com o saldo do cache.
+      lojaCardapio.then((loja) => this.esgotadosAgora(cfg.tenantId, loja, lista, false)),
       // Complementos (grupos + opções) e variações em lote.
       ids.length
         ? this.db
@@ -5225,11 +5243,16 @@ export class CardapioService {
     // A regra é a de `common/adicionais`: a mesma que a venda usa para baixar o estoque.
     const qtdPorOpcao = vezesPorOpcao(brutas, (id) => regraDe(id) === REGRA_COM_REPETICAO);
 
-    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo).
+    // 2) Obrigatoriedade por etapa (min/max = SOMA das quantidades no grupo). A soma de cada etapa sai de UMA passada pelas
+    //    escolhas (DES-R1-35, auditoria de Desempenho R2 — antes, cada etapa varria todas as escolhas da linha: 12 etapas × 24
+    //    escolhas); as etapas seguem na ordem delas, com a mesma conferência e a mesma primeira mensagem.
+    const somaDaEtapa = new Map<string, number>();
+    for (const [id, q] of qtdPorOpcao) {
+      const grupoId = porId.get(id)!.grupoId;
+      somaDaEtapa.set(grupoId, (somaDaEtapa.get(grupoId) ?? 0) + q);
+    }
     for (const g of grupos) {
-      const n = [...qtdPorOpcao.entries()]
-        .filter(([id]) => porId.get(id)!.grupoId === g.id)
-        .reduce((s, [, q]) => s + q, 0);
+      const n = somaDaEtapa.get(g.id) ?? 0;
       const min = g.obrigatorio ? Math.max(1, g.min ?? 1) : g.min ?? 0;
       if (n < min) {
         throw new BadRequestException(

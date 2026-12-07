@@ -10016,6 +10016,89 @@ export function testesDoMisterComPostgres(): void {
         }
       });
 
+      it('EST-R1-69: o mesmo código do fornecedor em gramas e depois em quilos — a memória diz QUAL insumo é; a conta é a da unidade de cada nota', async () => {
+        const daNota = (numeroDaNota: string, item: Record<string, unknown>, total: string) =>
+          falar(
+            JSON.stringify({
+              chave: null,
+              emitenteNome: 'Distribuidora Carne Boa',
+              emitenteCnpj: CNPJ,
+              numero: numeroDaNota,
+              valorTotal: total,
+              duplicatas: [{ vencimento: '2026-12-16', valor: total }],
+              itens: [{ descricao: 'ARROZ AGULHINHA EST69', codigo: 'A69', ...item }],
+              legivel: true,
+            }),
+          );
+        const [{ id: arroz }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Arroz agulhinha EST69', 'kg') returning id::text as id`, [A]);
+        const entradas = () =>
+          q(`select quantidade::float8 as q, custo_unitario::float8 as c from movimento_estoque where tenant_id = $1 and item_id = $2 and ref_tipo = 'recebimento_item' order by created_at`, [A, arroz]);
+        const memoria = () => q(`select item_id::text as item, fator::float8 as fator, unidade_nota as unidade from mister_de_para where tenant_id = $1 and chave = 'cod:a69'`, [A]);
+        const ultimo = async () => (await docs()).at(-1);
+        process.env.MISTER_NOTAS = '1';
+        try {
+          // 1ª nota: 1.000 G por R$ 18 — a pessoa liga ao arroz (contado em kg); pelo cadastro, 1 G = 0,001 kg.
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69001', { quantidade: '1000', unidade: 'G', valorTotal: '18,00' }, '18,00')];
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          const d1 = await ultimo();
+          expect(d1).toMatchObject({ situacao: 'falta', motivo: 'item:0' });
+          expect(await tocar(telAna, `doc:ni:${d1.id}:0:0`)).toBe('respondeu_proposta');
+          expect(await memoria()).toEqual([{ item: arroz, fator: 0.001, unidade: 'G' }]);
+          expect(await tocar(telAna, `doc:lancar:${d1.id}`)).toBe('respondeu_proposta');
+          expect(await entradas()).toEqual([{ q: 1, c: 18 }]);
+
+          // 2ª nota, o MESMO código: 2 KG por R$ 36. Antes, a memória ligava com o fator do grama: 0,002 kg a R$ 18.000/kg.
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69002', { quantidade: '2', unidade: 'KG', valorTotal: '36,00' }, '36,00')];
+          numero.pedidos.length = 0;
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          const d2 = await ultimo();
+          expect(d2).toMatchObject({ situacao: 'confirmar', motivo: 'itens_ligados' });
+          expect(d2.dados.nota.itens[0]).toMatchObject({ estado: 'ligado', insumoId: arroz, fator: 1 });
+          expect(numero.enviadas.at(-1)!.texto).toContain('• ARROZ AGULHINHA EST69, 2 KG → Arroz agulhinha EST69');
+          expect(numero.enviadas.at(-1)!.texto).not.toContain('0,002');
+          // Gravado no banco: 2 kg a R$ 18/kg. A memória do grama continua a do grama.
+          expect(await tocar(telAna, `doc:lancar:${d2.id}`)).toBe('respondeu_proposta');
+          expect(await entradas()).toEqual([
+            { q: 1, c: 18 },
+            { q: 2, c: 18 },
+          ]);
+          expect(await memoria()).toEqual([{ item: arroz, fator: 0.001, unidade: 'G' }]);
+
+          // 3ª nota em CX (o cadastro do arroz não conhece a caixa): o insumo vem ligado, a conta é perguntada.
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69003', { quantidade: '3', unidade: 'CX', valorTotal: '90,00' }, '90,00')];
+          numero.pedidos.length = 0;
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          const d3 = await ultimo();
+          expect(d3.dados.nota.itens[0]).toMatchObject({ estado: 'fator', insumoId: arroz, fator: null });
+          expect(numero.enviadas.at(-1)!.texto).toContain('1 CX tem quantos kg?');
+          // A linha ainda sem a conta não herda a conta de OUTRA unidade (antes: 0,001 ficava valendo para a caixa).
+          await db.transaction((tx: any) => (notas as any).lembrar(tx, A, CNPJ, { ...d3.dados.nota.itens[0] }, pessoa.ana));
+          expect(await memoria()).toEqual([{ item: arroz, fator: null, unidade: 'CX' }]);
+          // A pessoa diz a conta da caixa (5 kg): vale para as próximas notas EM CAIXA.
+          const conv: any = await pelaIa({ acao: 'alterar', alteracoes: [{ linha: 1, tipo: 'conversao', quanto_no_estoque: 5 }] });
+          expect(conv).toMatchObject({ ok: true, dados: { gravado: true } });
+          expect(await memoria()).toEqual([{ item: arroz, fator: 5, unidade: 'CX' }]);
+
+          // Outra foto da MESMA nota (mesmo CNPJ, total e linhas) lida em KG: o insumo passa, a conta confirmada da caixa não.
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69003', { quantidade: '3', unidade: 'KG', valorTotal: '90,00' }, '90,00')];
+          numero.pedidos.length = 0;
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          const d3b = await ultimo();
+          expect(d3b.id).not.toBe(d3.id);
+          expect((await q(`select situacao, motivo from mister_documento where id = $1`, [d3.id]))[0]).toEqual({ situacao: 'recusado', motivo: 'foto_nova' });
+          expect(d3b.dados.nota.itens[0]).toMatchObject({ estado: 'ligado', insumoId: arroz, fator: 1, fatorConfirmado: false });
+
+          // A próxima nota em CX usa a conta lembrada da caixa (2 CX = 10 kg por R$ 180: R$ 18/kg, dentro da faixa do custo médio).
+          ia.roteiro = [leitura({ tipo: 'nota' }), daNota('69004', { quantidade: '2', unidade: 'CX', valorTotal: '180,00' }, '180,00')];
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          expect((await ultimo()).dados.nota.itens[0]).toMatchObject({ estado: 'ligado', insumoId: arroz, fator: 5 });
+        } finally {
+          delete process.env.MISTER_NOTAS;
+          for (const t of ['movimento_estoque', 'lote', 'recebimento_item', 'recebimento', 'mister_de_para', 'item_estoque_unidade', 'item_conversao', 'item_fornecedor', 'item_estoque'])
+            await q(`delete from ${t} where tenant_id = $1`, [A]).catch(() => undefined);
+        }
+      });
+
       it('versão 9, O2: o modelo do fornecedor — o "Mudou:" no resumo (só com o ajuste), a última vez no lançamento e a tela Modelos de compra', async () => {
         const daNota = (o: Record<string, unknown> = {}) =>
           falar(
@@ -14594,13 +14677,22 @@ export function testesDoMisterComPostgres(): void {
           [{ id: ids.bacon }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Bacon O3b', 'kg') returning id::text as id`, [A]);
           [{ id: ids.batata }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Batata O3b', 'caixa') returning id::text as id`, [A]);
           [{ id: ids.cebola }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Cebola O3b', 'kg') returning id::text as id`, [A]);
-          // V46: a data vem do serviço (o dia da loja), nunca do `current_date` do banco.
-          await q(`insert into movimento_estoque (tenant_id, item_id, tipo, quantidade, data) values ($1, $2, 'entrada', 10, $4::date), ($1, $3, 'entrada', 25, $4::date)`, [A, ids.bacon, ids.batata, hojeISO()]);
-          [{ id: ids.semanal }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Semanal O3b') returning id::text as id`, [A]);
-          [{ id: ids.mensal }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Mensal O3b') returning id::text as id`, [A]);
-          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $5, $3)`, [A, ids.semanal, ids.bacon, ids.batata, ids.mensal]);
+          // V46: a data vem do serviço (o dia da loja), nunca do `current_date` do banco. A contagem é de UMA loja (EST-R1-65): as
+          // entradas e as listas são da Loja Centro (a empresa A tem várias lojas).
+          await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, data) values ($1, $5, $2, 'entrada', 10, $4::date), ($1, $5, $3, 'entrada', 25, $4::date)`, [A, ids.bacon, ids.batata, hojeISO(), lojaDeA]);
+          [{ id: ids.semanal }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Semanal O3b') returning id::text as id`, [A, lojaDeA]);
+          [{ id: ids.mensal }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Mensal O3b') returning id::text as id`, [A, lojaDeA]);
+          // A lista antiga SEM loja (de antes da correção) numa empresa de várias lojas: não vira proposta — a prévia somaria as filiais.
+          // A 2ª loja nasce aqui (as outras lojas de A nascem em casos que podem não rodar junto).
+          [{ id: ids.lojaO3b }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja O3b') returning id::text as id`, [A]);
+          [{ id: ids.rede }] = await q(`insert into contagem_lista (tenant_id, nome) values ($1, 'Rede O3b') returning id::text as id`, [A]);
+          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $5, $3), ($1, $6, $3)`, [A, ids.semanal, ids.bacon, ids.batata, ids.mensal, ids.rede]);
           const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
           const bacon12 = { insumo: 'bacon o3b', quantidade: 12, medida: 'kg' };
+          expect((await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'rede o3b', contados: [bacon12] })).dados.erro).toBe(
+            TEXTOS_DAS_ACOES.listaDeContagemSemLoja('Rede O3b'),
+          );
+          expect(await q(`select 1 from contagem_execucao where lista_id = $1`, [ids.rede])).toEqual([]);
           // Duas listas e nenhuma dita: a pergunta com os nomes; o que não está na lista e a medida errada param na pergunta.
           const qual = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', contados: [bacon12] });
           expect(qual.dados.erro).toContain('Qual lista de Estoque › Contagem é essa?');
@@ -14635,7 +14727,7 @@ export function testesDoMisterComPostgres(): void {
           ).toMatchObject({ ok: false, dados: { erro: TEXTOS_DAS_ACOES.semPermissaoEstoque } });
         } finally {
           delete (acoes as any).contagemDeTeste;
-          const listas = [ids.semanal, ids.mensal].filter(Boolean);
+          const listas = [ids.semanal, ids.mensal, ids.rede].filter(Boolean);
           await q(`delete from contagem_item where execucao_id in (select id from contagem_execucao where lista_id = any($1::uuid[]))`, [listas]);
           await q(`delete from contagem_execucao where lista_id = any($1::uuid[])`, [listas]);
           await q(`delete from contagem_lista_item where lista_id = any($1::uuid[])`, [listas]);
@@ -14644,6 +14736,7 @@ export function testesDoMisterComPostgres(): void {
           await q(`delete from lote where item_id = any($1::uuid[])`, [itens]).catch(() => undefined);
           await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
           await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
+          if (ids.lojaO3b) await q(`delete from unidade where id = $1`, [ids.lojaO3b]);
         }
       });
 

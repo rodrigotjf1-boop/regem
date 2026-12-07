@@ -280,14 +280,17 @@ export class RecebimentoService {
     const header = (h.rows ?? h)[0];
     if (!header) throw new NotFoundException('Recebimento não encontrado');
 
+    // O nome COMERCIAL vem junto (EST-R1-71, auditoria do Estoque R1b; V119): a compra mostra o que está escrito na caixa e na
+    // nota (`nomeDeCompra` da tela: o comercial, senão o nome); antes o detalhe mostrava só o nome interno ("Carne 56g" no lugar
+    // de "Caixa Hambúrguer 56g"). A ordem é a do nome que aparece, com o id no fim (a mesma ordem a cada abertura).
     const it: any = await this.db.execute(sql`
       select ri.id, ri.item_id as "itemId", ri.qtd_esperada as "qtdEsperada",
         ri.qtd_recebida as "qtdRecebida", ri.divergencia, ri.validade,
-        ri.obs, i.nome as "itemNome", i.unidade_medida as "unidade"
+        ri.obs, i.nome as "itemNome", i.nome_comercial as "nomeComercial", i.unidade_medida as "unidade"
       from recebimento_item ri
       join item_estoque i on i.id = ri.item_id and i.tenant_id = ri.tenant_id
       where ri.recebimento_id = ${id}
-      order by i.nome
+      order by coalesce(nullif(btrim(i.nome_comercial), ''), i.nome), ri.id
     `);
     return { ...header, itens: it.rows ?? it };
   }

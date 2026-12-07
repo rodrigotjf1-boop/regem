@@ -415,7 +415,7 @@ export function ImportarProdutos({
                           <span className="font-semibold">{nome}</span>
                           {(l.nomeComercial || !!l.marcas?.length) && (
                             <span className={`block break-words text-xs ${texto2}`}>
-                              {[l.nomeComercial ? `Na compra: ${l.nomeComercial}` : '', l.marcas?.length ? `${l.marcas.length === 1 ? 'Marca' : 'Marcas'}: ${l.marcas.join(', ')}` : ''].filter(Boolean).join(' · ')}
+                              {[l.nomeComercial ? `Na compra: ${l.nomeComercial}` : '', l.marcas?.length ? `${l.marcas.length === 1 ? 'Marca' : 'Marcas'}: ${l.marcas.join('; ')}` : ''].filter(Boolean).join(' · ')}
                             </span>
                           )}
                           {/* Sem espaço para as colunas, o que seriam as outras colunas vem aqui embaixo. */}

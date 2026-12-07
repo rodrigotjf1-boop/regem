@@ -600,8 +600,10 @@ try {
     assert.equal(R.hojeNoFusoDaLoja('America/Sao_Paulo', agora), '2027-01-01');
     assert.equal(R.hojeNoFusoDaLoja(null, agora), '2027-01-01'); // servidor antigo: o da operação
     assert.equal(R.hojeNoFusoDaLoja('Fuso/Inexistente', agora), '2027-01-01');
+    // A gaveta abre pelo dia que o SERVIDOR devolve (EST-R1-55, abaixo); sem ele (servidor antigo), pelo fuso da loja — esta regra.
+    assert.equal(R.fabricacaoInicial({ fuso: 'America/Manaus' }, agora), '2026-12-31');
     const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
-    assert.match(tela, /useState\(\(\) => hojeNoFusoDaLoja\(fontes\.fuso\)\)/);
+    assert.match(tela, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
     assert.doesNotMatch(tela, /useState\(hojeIso\)/);
   });
 
@@ -823,6 +825,8 @@ try {
       [join('components', 'estoque', 'desperdicio-secao.tsx'), 'TIPO_DA_PERDA', "api.post('/desperdicios'"],
       [join('components', 'estoque', 'etiquetas-secao.tsx'), 'TIPO_DA_GERACAO', 'api.criarEtiqueta('],
       [join('components', 'estoque', 'contagem-secao.tsx'), 'TIPO_DA_LISTA', 'api.criarContagemLista('],
+      // EST-R1-57 (2º PDF da rodada 1): a gaveta da vistoria passou a mandar a chave — a mesma régua das outras.
+      [join('components', 'estoque', 'vistorias-secao.tsx'), 'TIPO_DA_VISTORIA', "api.post('/vistorias'"],
     ];
     for (const [arq, tipo, envio] of telas) {
       const tela = ler(arq);
@@ -958,6 +962,7 @@ try {
       ['ordem-producao', { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05' }, { qualquerConteudo: true }],
       ['etiquetas-gerar', { itemId: 'molho', quantidade: 6, loteId: 'L1' }, { qualquerConteudo: true }],
       ['contagem-lista', { nome: 'Fechamento', itemIds: ['a', 'b'] }, { qualquerConteudo: true }],
+      ['vistoria-registrar', { tipo: 'abertura', observacao: 'Câmara fria a 3 °C' }, { qualquerConteudo: true }],
       [R.TIPO_DA_LEITURA, { codigo: '111111111111' }, {}],
     ];
     for (const [tipo, corpo, opcoes] of fluxos) {
@@ -1258,6 +1263,217 @@ try {
     // As recusas que mudam o que a lista mostra (a unidade mudou; o movimento já tinha entrado): fechar relê a lista.
     assert.match(g, /codigo === 'UNIDADE_MUDOU' \|\| codigo === 'MOVIMENTO_JA_LANCADO'/);
     assert.match(g, /aoFechar=\{fechar\}/);
+  });
+
+  // ── Auditoria do Estoque R1b (2º PDF, 04/12/2026), frente B: ordens de produção e fichas técnicas ─────────────────────────────
+  // EST-R1-52: na gaveta Nova ordem, a ficha do pesto punha o "Pesto pronto" como saída; trocar para a ficha do molho de tomate (sem
+  // produto ligado) mantinha o pesto e a ordem de 3 kg de molho dava entrada de 3 kg de "Pesto pronto". A régua da tela é a do servidor
+  // (`ProducaoService.exigirSaidaDaFicha`): o produto feito por OUTRA ficha não serve; o sem ficha ligada e o desta ficha servem.
+  await caso('EST-R1-52: trocar a ficha do pesto pela do molho tira o "Pesto pronto" e pede nova escolha; a escolha do gestor que serve fica', async () => {
+    const S = await carregar(join(src, 'lib', 'saida-da-ficha.ts'), 'saida-da-ficha.mjs');
+    const itens = [
+      { id: 'pesto-pronto', nome: 'Pesto pronto', fichaId: 'pesto' },
+      { id: 'molho-pronto', nome: 'Molho pronto', fichaId: null },
+      { id: 'massa-pronta', nome: 'Massa pronta', fichaId: 'massa' },
+    ];
+    // A ficha do pesto: o único produto dela entra sozinho.
+    const pesto = S.saidaAoTrocarFicha({ fichaId: 'pesto', saidaAtual: '', escolhidaPeloGestor: false, itens });
+    assert.deepEqual(pesto, { itemSaidaId: 'pesto-pronto', escolhidaPeloGestor: false, saiu: null });
+    // O cenário do auditor: troca para o molho de tomate (nenhum produto ligado) — antes ficava 'pesto-pronto'.
+    const molho = S.saidaAoTrocarFicha({ fichaId: 'tomate', saidaAtual: pesto.itemSaidaId, escolhidaPeloGestor: pesto.escolhidaPeloGestor, itens });
+    assert.equal(molho.itemSaidaId, '');
+    assert.equal(molho.saiu?.nome, 'Pesto pronto');
+    // Troca para a ficha da massa: o produto dela entra no lugar.
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'massa', saidaAtual: 'pesto-pronto', escolhidaPeloGestor: false, itens }).itemSaidaId, 'massa-pronta');
+    // A escolha EXPLÍCITA do gestor: o produto sem ficha ligada fica ao trocar a ficha (e "nenhum" escolhido também).
+    assert.deepEqual(S.saidaAoTrocarFicha({ fichaId: 'massa', saidaAtual: 'molho-pronto', escolhidaPeloGestor: true, itens }), { itemSaidaId: 'molho-pronto', escolhidaPeloGestor: true, saiu: null });
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'pesto', saidaAtual: '', escolhidaPeloGestor: true, itens }).itemSaidaId, '');
+    // ...mas a escolha explícita do produto de OUTRA ficha não passa para esta.
+    assert.equal(S.saidaAoTrocarFicha({ fichaId: 'tomate', saidaAtual: 'pesto-pronto', escolhidaPeloGestor: true, itens }).itemSaidaId, '');
+    // A lista oferece só o que serve para a ficha (sem ficha escolhida, todos).
+    assert.deepEqual(S.saidasDaFicha(itens, 'tomate').map((x) => x.id), ['molho-pronto']);
+    assert.deepEqual(S.saidasDaFicha(itens, 'pesto').map((x) => x.id), ['pesto-pronto', 'molho-pronto']);
+    assert.equal(S.saidasDaFicha(itens, '').length, 3);
+    // A gaveta usa a régua: na troca da ficha, nas opções e na escolha do gestor; o aviso pede nova escolha.
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    assert.match(tela, /saidaAoTrocarFicha\(\{ fichaId, saidaAtual: f\.itemSaidaId, escolhidaPeloGestor: f\.saidaEscolhida, itens: insumos\?\.itens \?\? \[\] \}\)/);
+    assert.match(tela, /muda\(\{ fichaId, itemSaidaId: r\.itemSaidaId, saidaEscolhida: r\.escolhidaPeloGestor \}\)/);
+    assert.match(tela, /saidasDaFicha\(insumos\?\.itens \?\? \[\], f\.fichaId\)\.map/);
+    assert.match(tela, /muda\(\{ itemSaidaId: e\.target\.value, saidaEscolhida: true \}\)/);
+    assert.match(tela, /data-aviso-saida="trocou-a-ficha"/);
+    assert.doesNotMatch(tela, /\.\.\.\(fichaId && feitos\.length === 1 \? \{ itemSaidaId: feitos\[0\]\.id \} : \{\}\)/); // antes: a ficha nova sem produto mantinha o da anterior
+  });
+
+  // EST-R1-53: a ficha aceitava a quantidade negativa (2 kg de carne a R$ 10 + −1 kg de molho a R$ 5 = custo previsto R$ 15), e a
+  // produção ignorava a linha. A tela confere com a regra e a frase do servidor (`fichas.service › conferirNumerosDasLinhas`).
+  await caso('EST-R1-53: a linha com quantidade, fator ou custo negativo não sai da tela; zero e vazio seguem valendo', async () => {
+    const F = await carregar(join(src, 'lib', 'linha-da-ficha.ts'), 'linha-da-ficha.mjs');
+    // O cenário do auditor: −1 kg de molho.
+    assert.deepEqual(F.problemaDaLinha({ insumoNome: 'Molho', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '5' }, 2), {
+      campo: 'quantidade',
+      mensagem: 'Quantidade de "Molho": informe um número igual ou maior que zero.',
+    });
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Carne', quantidade: '2', fatorCorrecao: '1', custoUnitario: '10' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Sal', quantidade: '-0.5', fatorCorrecao: '1', custoUnitario: '' }, 3)?.campo, 'quantidade');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Batata', quantidade: '1', fatorCorrecao: '-1.2', custoUnitario: '3' }, 1)?.campo, 'fatorCorrecao');
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Óleo', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1)?.campo, 'custoUnitario');
+    // Na linha ligada (estoque ou sub-receita) o custo é travado na tela: o negativo gravado antes não prende a pessoa e vai como zero.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Massa', subFichaId: 'm', quantidade: '1', fatorCorrecao: '1', custoUnitario: '-4' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Farinha', itemId: 'f', quantidade: '-1', fatorCorrecao: '1', custoUnitario: '4' }, 1)?.campo, 'quantidade');
+    assert.deepEqual(['-4', '', '0', '2.5', 'x'].map(F.custoParaSalvar), [0, 0, 0, 2.5, 0]);
+    // Vazio e zero valem o padrão do salvar (quantidade 0, fator 1, custo 0): a tela não os recusa.
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '', fatorCorrecao: '', custoUnitario: '' }, 1), null);
+    assert.equal(F.problemaDaLinha({ insumoNome: 'Água', quantidade: '0', fatorCorrecao: '0', custoUnitario: '0' }, 1), null);
+    // A linha sem nome é dita pela posição; o id do campo é o que a tela usa para focar.
+    assert.match(F.problemaDaLinha({ insumoNome: '', quantidade: '-1' }, 4).mensagem, /"ingrediente 4"/);
+    assert.equal(F.idDoCampoDaLinha('quantidade', 3), 'ing-quantidade-3');
+    // A tela: confere antes de montar o corpo, foca o campo recusado e o marca (`aria-invalid`).
+    const pagina = ler(join('app', 'fichas', 'page.tsx'));
+    const salvar = pagina.slice(pagina.indexOf('async function salvar()'), pagina.indexOf('const body = {'));
+    assert.match(salvar, /const problema = problemaDaLinha\(i, idx \+ 1\);/);
+    assert.match(salvar, /document\.getElementById\(campo\)\?\.focus\(\);\s+return;/);
+    assert.match(pagina, /custoUnitario: custoParaSalvar\(i\.custoUnitario\),/);
+    for (const campo of ['quantidade', 'fatorCorrecao', 'custoUnitario'])
+      assert.match(pagina, new RegExp(`<Input id=\\{idDoCampoDaLinha\\('${campo}', idx\\)\\}[^>]*aria-invalid=\\{campoInvalido === idDoCampoDaLinha\\('${campo}', idx\\) \\|\\| undefined\\}`));
+  });
+
+  // ── Auditoria do Estoque, 2º PDF da rodada 1 (EST-R1-51..71), frente C: etiquetas de validade e vistorias ────────────────────────
+  // EST-R1-54: no "Usado" o campo de fabricação SAÍA da tela e a data continuava no envio — e o servidor ignorava a fabricação no
+  // usado. Agora o campo fica nos dois modos (o "Manipulado em" do mockup), com a explicação da validade aberta.
+  await caso('EST-R1-54: a data de fabricação aparece no "Novo" e no "Usado" — nada sai da tela e continua no envio', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.ok(g.length > 0, 'a gaveta Gerar existe');
+    assert.doesNotMatch(g, /\{tipoUso === 'novo' && \(\s*<div className="space-y-1\.5">\s*<Label htmlFor="etq-fab">/, 'o campo não depende do modo');
+    assert.match(g, /<Label htmlFor="etq-fab">Data de fabricação<\/Label>/);
+    assert.match(g, /aria-describedby=\{tipoUso === 'usado' \? 'etq-fab-ajuda' : undefined\}/);
+    assert.match(g, /id="etq-fab-ajuda"/);
+  });
+
+  // EST-R1-57: a resposta da vistoria se perdia e o "Registrar vistoria" de novo gravava a 2ª. A chave da intenção pelo helper, presa
+  // à pessoa e à loja, guardada ANTES do envio, liberada pela resposta ou pela recusa que decidiu (o 409 com o gravado).
+  await caso('EST-R1-57: a gaveta da vistoria manda a chave da intenção (sobrevive ao recarregar) e só a resposta a libera', async () => {
+    const tela = ler(join('components', 'estoque', 'vistorias-secao.tsx'));
+    assert.match(tela, /const TIPO_DA_VISTORIA = 'vistoria-registrar';/);
+    assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    const iChave = tela.indexOf('chaveDaIntencao(armazem, TIPO_DA_VISTORIA, dono, corpo, uuid, { qualquerConteudo: true })');
+    const iEnvio = tela.indexOf("api.post('/vistorias', { ...corpo, chave })");
+    assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
+    assert.ok(tela.indexOf('liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)') > iEnvio, 'só a resposta libera');
+    assert.ok(tela.includes('respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_VISTORIA, chave)'), 'a recusa (4xx) libera');
+    assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/);
+    // A data continua só a ESCOLHIDA (EST-R1-34): a chave não muda essa regra.
+    assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+  });
+
+  // EST-R1-55: às 23h59min50s de 04/12 em São Paulo, o aparelho 20 s adiantado abria a gaveta com 05/12 e MANDAVA 05/12 — a etiqueta
+  // de 5 dias vencia em 10/12, não 09/12. Agora a gaveta abre pelo dia que o servidor devolve com as fontes e só manda a data escolhida.
+  await caso('EST-R1-55: a gaveta abre com o dia do SERVIDOR (não o do aparelho) e só manda a fabricação que a pessoa escolheu', async () => {
+    const DG = await carregar(join(src, 'lib', 'dia-da-gaveta.ts'), 'dia-da-gaveta-c.mjs');
+    const adiantado = new Date('2026-12-05T03:00:10Z'); // o aparelho 20 s à frente: 00h00min10s de 05/12 em São Paulo
+    assert.equal(R.fabricacaoInicial({ hoje: '2026-12-04', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-04');
+    assert.equal(R.fabricacaoInicial({ hoje: 'amanhã', fuso: 'America/Sao_Paulo' }, adiantado), '2026-12-05'); // resposta estranha: o fuso
+    assert.equal(R.fabricacaoInicial(null, adiantado), '2026-12-05'); // sem fontes ainda: o da operação
+    // Sem escolha, nada vai (o servidor grava o dia da loja na hora de gravar); a escolhida vai como está.
+    assert.equal(DG.dataParaEnviar('2026-12-04', false), undefined);
+    assert.equal(DG.dataParaEnviar('2026-12-05', true), '2026-12-05');
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.match(g, /useState\(\(\) => fabricacaoInicial\(fontes\)\)/);
+    assert.match(g, /if \(!fabricacaoTocada\.current\) setFabricacao\(fabricacaoInicial\(\{ hoje: fontes\.hoje, fuso: fontes\.fuso \}\)\);\s*\}, \[fontes\.hoje, fontes\.fuso\]\);/);
+    assert.match(g, /fabricacao: dataParaEnviar\(fabricacao, fabricacaoTocada\.current\),/);
+    assert.doesNotMatch(g, /^\s*fabricacao,\s*$/m, 'a data da tela não vai sem ter sido escolhida');
+    assert.doesNotMatch(g, /hojeNoFusoDaLoja\(/, 'a gaveta não abre pelo relógio do aparelho quando o servidor deu o dia');
+    // As fontes da página podem ter horas: a gaveta relê ao abrir (o dia do servidor e as fontes de agora).
+    assert.match(g, /useEffect\(\(\) => \{\s*aoTentarFontes\(\);\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[\]\);/);
+  });
+
+  // EST-R1-56: a gaveta aberta antes da exclusão gerava etiqueta do produto excluído. O servidor recusa com 409 `FONTE_INDISPONIVEL`
+  // (o motivo na mensagem); a gaveta relê as fontes e a escolhida, que saiu da lista, volta a "— escolha —" com o aviso.
+  await caso('EST-R1-56: a fonte que saiu — a gaveta relê as fontes no 409 FONTE_INDISPONIVEL e desmarca a escolhida que sumiu', async () => {
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const g = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    const iCatch = g.indexOf('} catch (err: any) {');
+    assert.ok(iCatch > 0 && g.indexOf("if (err?.code === 'FONTE_INDISPONIVEL') aoTentarFontes();", iCatch) > iCatch, 'o 409 relê as fontes');
+    assert.match(g, /if \(!fontesLidas \|\| !fonteKey \|\| chaves\.includes\(fonteKey\)\) return;\s*setFonteKey\(''\);/);
+    assert.match(g, /setErro\(\(atual\) => atual \|\| 'A fonte escolhida saiu da lista \(excluída, desativada ou esgotada\)\. Escolha de novo\.'\);/);
+  });
+
+  // ── Auditoria do Estoque R1b (2º PDF), frente D: o painel da operação e a lista de contagem ───────────────────────────────
+  const LLd = await carregar(join(src, 'lib', 'lista-lida.ts'), 'lista-lida-d.mjs');
+  const paginaDoEstoque = ler(join('app', 'operacao', 'page.tsx'));
+
+  // EST-R1-45 (variante): as TRÊS leituras falham (falha geral) e depois voltam — o aviso antigo ficava (um `erro` à parte,
+  // ligado só na falha geral e nunca limpo). Agora o aviso sai do estado de cada leitura: some na recuperação; a falha guarda a
+  // última lista boa (V37).
+  await caso('EST-R1-45 (variante): falha geral e recuperação — o aviso some e a falha manteve a última leitura boa', async () => {
+    const ok = (value) => ({ status: 'fulfilled', value });
+    const caiu = { status: 'rejected', reason: Object.assign(new Error('Serviço indisponível'), { status: 503 }) };
+    const nomes = ['os produtos', 'as categorias', 'os fornecedores'];
+    const leituras = (ls) => ls.map((lista, i) => ({ nome: nomes[i], lista }));
+    let ls = [[{ id: 'q1', nome: 'Queijo' }], [{ id: 'c1' }], [{ id: 'f1' }]].map((v) => LLd.proximaLista(LLd.listaNaoLida(), ok(v)));
+    ls = ls.map((l) => LLd.proximaLista(l, caiu)); // a falha geral
+    assert.equal(
+      LLd.avisoDasLeituras(leituras(ls)),
+      'Não consegui ler os produtos, as categorias e os fornecedores agora (Serviço indisponível). A tela mostra a última leitura.',
+    );
+    assert.deepEqual(ls[0].linhas, [{ id: 'q1', nome: 'Queijo' }]); // o último carregamento válido fica
+    ls = ls.map((l, i) => LLd.proximaLista(l, ok([[{ id: 'q1', nome: 'Queijo' }, { id: 'q2', nome: 'Leite' }], [{ id: 'c1' }], [{ id: 'f1' }]][i])));
+    assert.equal(LLd.avisoDasLeituras(leituras(ls)), null); // a recuperação limpa o aviso
+    assert.equal(ls[0].linhas.length, 2);
+    // A página: nenhum erro guardado à parte — o aviso é só o derivado das leituras, com "Tentar de novo".
+    assert.doesNotMatch(paginaDoEstoque, /setErro\(/);
+    assert.doesNotMatch(paginaDoEstoque, /const \[erro, setErro\]/);
+    assert.match(paginaDoEstoque, /const avisoDaLeitura = avisoDasLeituras\(\[/);
+    assert.match(paginaDoEstoque, /onClick=\{\(\) => reload\(\)\}>Tentar de novo</);
+  });
+
+  // EST-R1-46 (variante): a falha ao LER a pausa automática deixava o interruptor "ligado" (nascia ligado e a falha não mudava
+  // nada). Agora só o valor confirmado pelo servidor aparece; a falha diz "Não consegui ler…" com "Tentar de novo"; a recusa some.
+  await caso('EST-R1-46 (variante): a pausa automática só aparece confirmada — falha mostra "não consegui ler" e "Tentar de novo"', async () => {
+    assert.deepEqual(LLd.ajusteNaoLido(), { valor: null, estado: 'carregando', motivo: '' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: { ativo: false } }), { valor: false, estado: 'ok', motivo: '' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: { ativo: true } }), { valor: true, estado: 'ok', motivo: '' });
+    const falha = LLd.proximoAjuste({ status: 'rejected', reason: Object.assign(new Error('Serviço indisponível'), { status: 503 }) });
+    assert.deepEqual(falha, { valor: null, estado: 'erro', motivo: 'Serviço indisponível' }); // antes: a tela seguia "ligada"
+    assert.deepEqual(LLd.proximoAjuste({ status: 'rejected', reason: new TypeError('Failed to fetch') }), { valor: null, estado: 'erro', motivo: 'Failed to fetch' });
+    assert.equal(LLd.proximoAjuste({ status: 'rejected', reason: Object.assign(new Error('Sem permissão'), { status: 403 }) }).estado, 'recusada');
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: {} }), { valor: null, estado: 'erro', motivo: 'resposta fora do formato esperado' });
+    assert.deepEqual(LLd.proximoAjuste({ status: 'fulfilled', value: null }).valor, null);
+    assert.deepEqual(LLd.ajusteGravado(false), { valor: false, estado: 'ok', motivo: '' });
+    // A página: nasce sem valor, a leitura trata a falha, o interruptor só com valor confirmado, o aviso com "Tentar de novo".
+    assert.doesNotMatch(paginaDoEstoque, /useState\(true\)/);
+    assert.match(paginaDoEstoque, /useState<AjusteLido>\(ajusteNaoLido\)/);
+    assert.match(paginaDoEstoque, /\(e\) => setPausaLida\(proximoAjuste\(\{ status: 'rejected', reason: e \}\)\)/);
+    assert.match(paginaDoEstoque, /\{autoPausa === null \? \(/);
+    assert.match(paginaDoEstoque, /pausaLida\.estado !== 'recusada' && \(/);
+    assert.match(paginaDoEstoque, /Não consegui ler esta configuração agora \(\{pausaLida\.motivo\}\)\./);
+    assert.match(paginaDoEstoque, /onClick=\{\(\) => lerAutoPausa\(\)\}>Tentar de novo</);
+    assert.match(paginaDoEstoque, /const setAutoPausa = \(v: boolean\) => setPausaLida\(ajusteGravado\(v\)\);/);
+  });
+
+  // EST-R1-65: a lista de contagem é de UMA loja — em "Todas as lojas" numa empresa de várias lojas (o servidor marca cada produto
+  // com `minimoPorLoja`), a gaveta "Nova lista" avisa e não deixa criar (o servidor recusa com "Escolha a loja…"); editar segue.
+  await caso('EST-R1-65: a gaveta "Nova lista" em "Todas as lojas" avisa para escolher a loja e não cria', async () => {
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.match(secao, /const todasAsLojas = itens\.some\(\(i\) => i\?\.minimoPorLoja === true\);/);
+    assert.match(secao, /todasAsLojas=\{todasAsLojas\}/);
+    assert.match(secao, /const pedeLoja = todasAsLojas && !idDaLista;/);
+    assert.match(secao, /const falta = nome\.trim\(\)\.length < 2 \|\| itemIds\.length === 0 \|\| pedeLoja;/);
+    assert.ok(secao.includes('Você está vendo todas as lojas. Escolha a loja no topo da tela para criar a lista de contagem — cada loja tem o próprio estoque.'));
+    assert.match(secao, /disabled=\{falta \|\| salvando\}/);
+  });
+
+  // EST-R1-58: a mesma chave reenviada com outra loja no topo — o servidor recusa com 409 `LISTA_DE_OUTRA_LOJA`, SEM os dados da lista
+  // da outra loja. A gaveta só mostra a mensagem (não passa a editar nada) e libera a chave: o próximo "Criar lista" cria nesta loja.
+  await caso('EST-R1-58: o 409 LISTA_DE_OUTRA_LOJA não reabre a gaveta com dados e libera a chave', async () => {
+    const outraLoja = { status: 409, code: 'LISTA_DE_OUTRA_LOJA', message: 'Esta lista já tinha sido criada em outra loja…' };
+    assert.equal(C.listaGravadaDoConflito(outraLoja), null);
+    assert.equal(P.respostaDecidiu(outraLoja), true);
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.ok(secao.includes(`respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LISTA, chave)`), 'a recusa (4xx) libera a chave');
+    assert.match(secao, /\{salvando \? 'Salvando…' : idDaLista \? 'Salvar alterações' : 'Criar lista'\}/); // o botão que a mensagem cita
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);

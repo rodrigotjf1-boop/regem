@@ -799,6 +799,8 @@ export const TEXTOS_DAS_ACOES = {
   listasDeContagemDemais: (nomes: string) => `Achei mais de uma lista de contagem com esse nome: ${nomes}. Qual delas?`,
   qualListaDeContagem: (nomes: string) => `Qual lista de Estoque › Contagem é essa? ${nomes}.`,
   semListaDeContagem: 'Não há lista em Estoque › Contagem. Crie a lista na tela primeiro (os insumos que entram nela).',
+  listaDeContagemSemLoja: (lista: string) =>
+    `A lista "${lista}" é de todas as lojas e cada loja tem o próprio estoque: ela não serve para contar. Crie a lista de contagem na loja, pela tela (Estoque › Contagem, com a loja escolhida no topo), e conte por ela.`,
   foraDaListaDeContagem: (insumo: string, lista: string) => `"${insumo}" não está na lista "${lista}" de Estoque › Contagem. Confira o nome, ou ponha o insumo na lista pela tela.`,
   itensDaListaDemais: (insumo: string, nomes: string) => `"${insumo}" pode ser ${nomes}. Qual deles?`,
   contagemNaoConcluida: 'a contagem não ficou concluída. Confira em Estoque › Contagem.',

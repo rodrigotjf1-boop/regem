@@ -9,6 +9,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
 import { mensagemDaConfirmacao, notaParecida } from '@/lib/recebimento-avulso';
+import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
 import { ConferirCompra } from './compra-conferir';
 import { GavetaDoDocumento } from './movimentacoes/gaveta-do-documento';
 import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
@@ -359,7 +360,13 @@ function VerRecebimento({ resumo, aoFechar }: { resumo: any; aoFechar: () => voi
                 <tbody className="block sm:table-row-group">
                   {itens.map((i) => (
                     <tr key={i.id} className="block space-y-1 border-b border-border p-3 last:border-b-0 sm:table-row sm:space-y-0 sm:p-0">
-                      <td className="block break-words font-semibold sm:table-cell sm:px-3 sm:py-2">{i.itemNome}</td>
+                      {/* EST-R1-71 (V119): o nome de compra (o comercial, senão o nome) e, embaixo, o do estoque quando difere — como no pedido. */}
+                      <td className="block break-words sm:table-cell sm:px-3 sm:py-2">
+                        <span className="block font-semibold">{nomeDeCompra({ nome: i.itemNome, nomeComercial: i.nomeComercial })}</span>
+                        {nomeDeApoio({ nome: i.itemNome, nomeComercial: i.nomeComercial }) && (
+                          <span className={`block text-xs ${texto2}`}>No estoque: {nomeDeApoio({ nome: i.itemNome, nomeComercial: i.nomeComercial })}</span>
+                        )}
+                      </td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Esperado</RotuloNaLinha>{num(i.qtdEsperada)} {i.unidade}</td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Recebido</RotuloNaLinha>{num(i.qtdRecebida)} {i.unidade}</td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Validade</RotuloNaLinha>{i.validade ? dataBr(i.validade) : '—'}</td>

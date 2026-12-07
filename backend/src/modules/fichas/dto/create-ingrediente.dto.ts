@@ -2,8 +2,10 @@ import {
   IsBoolean,
   IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   IsUUID,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -12,8 +14,11 @@ export class CreateIngredienteDto {
   @MinLength(1)
   insumoNome: string;
 
+  // EST-R1-53: quantidade e custo negativos baixavam o custo previsto da ficha, e a produção ignorava a linha (a conta mentia). Zero
+  // vale (linha sem quantidade não consome nada); negativo é recusado aqui e no serviço (`conferirNumerosDasLinhas`).
   @IsOptional()
-  @IsNumber()
+  @IsNumber({}, { message: 'A quantidade do ingrediente tem de ser um número.' })
+  @Min(0, { message: 'A quantidade do ingrediente não pode ser negativa: informe zero ou mais.' })
   quantidade?: number;
 
   @IsOptional()
@@ -21,11 +26,13 @@ export class CreateIngredienteDto {
   unidade?: string;
 
   @IsOptional()
-  @IsNumber()
+  @IsNumber({}, { message: 'O fator de correção tem de ser um número.' })
+  @IsPositive({ message: 'O fator de correção tem de ser maior que zero (1 = sem perda no preparo).' })
   fatorCorrecao?: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsNumber({}, { message: 'O custo do ingrediente tem de ser um número.' })
+  @Min(0, { message: 'O custo do ingrediente não pode ser negativo: informe zero ou mais.' })
   custoUnitario?: number;
 
   @IsOptional()

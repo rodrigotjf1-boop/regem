@@ -27,7 +27,7 @@ import { Cliente99Whatsapp } from '@/components/delivery/cliente-99-whatsapp';
 import { ConferirEntrega } from '@/components/delivery/conferir-entrega';
 import { PedirAvaliacao } from '@/components/delivery/pedir-avaliacao';
 import { NotaDoPedido } from '@/components/delivery/nota-do-pedido';
-import { AjustesDoAtendimento } from '@/components/atendimento/ajustes-do-atendimento';
+import dynamic from 'next/dynamic';
 import { localizacaoAtual, geocodificar, mapaEmbedUrl } from '@/lib/geo';
 import { mensagemDaExportacao99 } from '@/lib/exportacao-99';
 import { INDICADO_PARA, ROTULO_TEMPLATE, TEMPLATES, templateDe } from '@/components/loja/cardapio/tipos-template';
@@ -40,6 +40,28 @@ import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners
 import { ListasPorSecao, podeGravarLista, type EstadoDaLista, type ListaDaSecao } from '@/lib/leituras-por-secao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { AjustesDoTempo } from '@/components/delivery/tempo/ajustes-do-tempo';
+
+// O painel de Atendimento só baixa quando a aba abre (DES-R1-39, auditoria de Desempenho, rodada 2): antes vinha no pacote da
+// página, aberta quase sempre em outra aba (o auditor mediu a rota em 304.664 bytes com ele e 270.930 sem ele, gzip). Enquanto
+// chega, "Carregando…"; se não chegar (a página ficou aberta durante uma atualização do Regem e o pedaço antigo saiu do
+// servidor, ou caiu a rede), a tela diz e oferece recarregar, em vez de quebrar.
+const AjustesDoAtendimento = dynamic(
+  () =>
+    import('@/components/atendimento/ajustes-do-atendimento')
+      .then((m) => m.AjustesDoAtendimento)
+      .catch(() => AtendimentoNaoAbriu),
+  { loading: () => <p role="status" className="text-sm text-muted-foreground">Carregando os ajustes do atendimento…</p> },
+);
+function AtendimentoNaoAbriu() {
+  return (
+    <div className="space-y-3 text-sm">
+      <p role="alert">Não deu para abrir os ajustes do atendimento. Se o Regem foi atualizado com esta página aberta, recarregue a página.</p>
+      <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>
+        Recarregar a página
+      </Button>
+    </div>
+  );
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];

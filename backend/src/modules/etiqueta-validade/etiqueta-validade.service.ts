@@ -25,7 +25,7 @@ import {
   fornecedor,
   unidade,
 } from '../../db/schema';
-import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { saldoLoteSql } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -70,6 +70,47 @@ export function validadeJaAberta(validadeOriginal: string, diasAberto: number | 
   if (diasAberto == null || !Number.isFinite(Number(diasAberto))) return validadeOriginal;
   const aberta = addDias(hoje, Number(diasAberto));
   return aberta < validadeOriginal ? aberta : validadeOriginal;
+}
+
+/**
+ * Validade da etiqueta de PRODUTO ou FICHA que já nasce aberta ("Usado") — EST-R1-54 da auditoria do Estoque (2º PDF da rodada 1):
+ * a MENOR entre hoje + os dias depois de aberto e a validade de FECHADO contada da fabricação — a mesma régua de `abrir()`, que
+ * nunca deixa a etiqueta aberta passar da fechada. Antes era só hoje + os dias de aberto: o pote fabricado em 30/11 (5 dias fechado,
+ * 3 aberto), etiquetado em 04/12 direto como "Usado", saía vencendo em 07/12 — gerado fechado e aberto no mesmo dia, 05/12. Sem os
+ * dias de fechado cadastrados, fica a regra de antes (hoje + os dias de aberto).
+ */
+export function validadeDoUsado(fabricacao: string, diasFechado: number | null | undefined, diasAberto: number, hoje: string): string {
+  if (diasFechado == null || !Number.isFinite(Number(diasFechado))) return addDias(hoje, diasAberto);
+  return validadeJaAberta(addDias(fabricacao, Number(diasFechado)), diasAberto, hoje);
+}
+
+/** Um dia AAAA-MM-DD que existe no calendário (a fabricação que a gaveta manda); outra coisa é recusada antes de qualquer conta. */
+const ehDia = (s: unknown): s is string =>
+  typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && addDias(s, 0) === s;
+
+// ── A FONTE VIVA da etiqueta (EST-R1-56 da auditoria do Estoque, 2º PDF da rodada 1 — V74, V117, V162) ────────────────────────────
+// A lista da gaveta (`fontes()`) e a geração (`criar()`, DENTRO da transação, com a fonte travada — `exigirFonteViva`) usam a MESMA
+// régua: antes a lista tirava o produto excluído e a geração aceitava o id dele — a gaveta aberta antes da exclusão gravava uma
+// etiqueta com o nome do produto removido. O que não entra aqui (a validade ou os dias cadastrados, o saldo do lote) a geração
+// confere com o motivo próprio ("Cadastre a validade…", "Este lote já acabou…").
+const produtoVivo = () => and(eq(produto.controlaValidade, true), isNull(produto.deletedAt));
+const fichaViva = () => and(eq(fichaTecnica.ativo, true), isNull(fichaTecnica.deletedAt));
+/** O insumo vivo desta loja ou da rede (EST-R1-31, V4). */
+const insumoVivo = (loja: string | null) => and(isNull(itemEstoque.deletedAt), condUnidadeOuRede(itemEstoque.unidadeId, loja));
+/** O lote vivo (com o `innerJoin` do insumo): não excluído nem esgotado, com validade, o insumo dele vivo, e os dois da loja. */
+const loteVivo = (loja: string | null) =>
+  and(isNull(lote.deletedAt), eq(lote.esgotado, false), isNotNull(lote.validade), insumoVivo(loja), condUnidadeOuRede(lote.unidadeId, loja));
+/** A régua como coluna booleana da leitura travada (`and` sem condição = sempre vale). */
+const vale = (cond: ReturnType<typeof and>) => (cond ? sql<boolean>`coalesce((${cond}), false)` : sql<boolean>`true`);
+
+/** A recusa da fonte que deixou de valer depois que a gaveta leu a lista: 409 com o motivo, e a tela relê as fontes. */
+function fonteIndisponivel(fonte: 'produto' | 'ficha' | 'item' | 'lote', id: string, motivo: string, oQue: string): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    code: 'FONTE_INDISPONIVEL',
+    message: `${oQue} — não dá mais para gerar etiqueta. Escolha de novo na lista atualizada.`,
+    details: { fonte, id, motivo },
+  });
 }
 
 /**
@@ -238,7 +279,7 @@ export class EtiquetaValidadeService {
         fechado: produto.validadeFechadoDias, aberto: produto.validadeAbertoDias,
       })
       .from(produto)
-      .where(and(eq(produto.tenantId, tenantId), eq(produto.controlaValidade, true), isNull(produto.deletedAt)))
+      .where(and(eq(produto.tenantId, tenantId), produtoVivo())) // a régua da geração (EST-R1-56)
       .orderBy(produto.nome);
     const fichas = await this.db
       .select({
@@ -246,7 +287,7 @@ export class EtiquetaValidadeService {
         fechado: fichaTecnica.validadeDias, aberto: fichaTecnica.validadeAbertoDias,
       })
       .from(fichaTecnica)
-      .where(and(eq(fichaTecnica.tenantId, tenantId), eq(fichaTecnica.ativo, true), isNull(fichaTecnica.deletedAt)))
+      .where(and(eq(fichaTecnica.tenantId, tenantId), fichaViva()))
       .orderBy(fichaTecnica.nome);
     // Insumos (item_estoque) com validade cadastrada — a validade é uma DATA
     // absoluta (não dias fechado/aberto), então entram como fonte direta.
@@ -261,8 +302,7 @@ export class EtiquetaValidadeService {
         and(
           eq(itemEstoque.tenantId, tenantId),
           isNotNull(itemEstoque.validade),
-          isNull(itemEstoque.deletedAt),
-          condUnidadeOuRede(itemEstoque.unidadeId, atual),
+          insumoVivo(atual),
         ),
       )
       .orderBy(itemEstoque.nome);
@@ -290,16 +330,13 @@ export class EtiquetaValidadeService {
       .where(
         and(
           eq(lote.tenantId, tenantId),
-          isNull(lote.deletedAt),
-          eq(lote.esgotado, false),
-          // Sem validade não há etiqueta de validade para imprimir (a coluna é NOT NULL).
-          isNotNull(lote.validade),
-          condUnidadeOuRede(itemEstoque.unidadeId, atual),
-          // A LOJA DO LOTE (EST-R1-31 da auditoria do Estoque, prompt único — V4): o insumo de rede tem lotes em cada loja, e a
-          // gaveta da loja A oferecia o lote da loja B (outra entrega, outra validade) — a etiqueta da A saía com 5 dias a mais.
-          // Agora vale a mesma régua da baixa (`consumirLotes`) e da aba Validades: o lote desta loja ou o lote sem loja (o
-          // antigo, de antes da mig 246, que serve às duas). Sem loja escolhida (presidente na rede), todos.
-          condUnidadeOuRede(lote.unidadeId, atual),
+          // `loteVivo`: não excluído nem esgotado; com validade (sem ela não há etiqueta de validade — a coluna é NOT NULL); o
+          // insumo dele vivo (EST-R1-56: o lote de um insumo excluído saía na lista com o nome do insumo removido); e A LOJA DO
+          // LOTE (EST-R1-31 da auditoria do Estoque, prompt único — V4): o insumo de rede tem lotes em cada loja, e a gaveta da
+          // loja A oferecia o lote da loja B (outra entrega, outra validade) — a etiqueta da A saía com 5 dias a mais. Vale a
+          // mesma régua da baixa (`consumirLotes`) e da aba Validades: o lote desta loja ou o lote sem loja (o antigo, de antes
+          // da mig 246, que serve às duas). Sem loja escolhida (presidente na rede), todos.
+          loteVivo(atual),
           sql`${saldoDoLote} > 0`,
         ),
       )
@@ -347,6 +384,10 @@ export class EtiquetaValidadeService {
     const lojaDaEtiqueta = atual ?? dto.unidadeId ?? null;
     const fuso = await fusoDaEtiqueta(this.db, tenantId, lojaDaEtiqueta);
     const hoje = hojeNoFuso(fuso);
+    // A fabricação que a pessoa ESCOLHEU (a gaveta só manda a escolhida — EST-R1-55); sem ela, o dia da loja AGORA, na hora de gravar.
+    // Data que não existe (30/02, texto) → 400 antes de qualquer conta: antes virava 500 (no cálculo da validade ou na gravação).
+    if (dto.fabricacao != null && dto.fabricacao !== '' && !ehDia(dto.fabricacao))
+      throw new BadRequestException('Data de fabricação inválida: use uma data do calendário (AAAA-MM-DD).');
     const fabricacao = dto.fabricacao || hoje;
 
     // Nome + validade da fonte. Produto/ficha usam DIAS (fechado/aberto); insumo
@@ -370,7 +411,8 @@ export class EtiquetaValidadeService {
           and(
             eq(lote.id, dto.loteId),
             eq(lote.tenantId, tenantId),
-            isNull(lote.deletedAt),
+            // O lote EXCLUÍDO não se recusa aqui (EST-R1-56): a recusa, com o motivo, é a da transação (`exigirFonteViva`), DEPOIS
+            // da vez da chave — o reenvio idêntico de uma geração que deu certo devolve o conjunto mesmo com o lote excluído depois.
             condUnidadeOuRede(lote.unidadeId, lojaDaEtiqueta),
             condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta),
           ),
@@ -422,7 +464,8 @@ export class EtiquetaValidadeService {
         throw new BadRequestException(
           usado ? 'Cadastre a validade após aberto no produto/ficha.' : 'Cadastre a validade fechado no produto/ficha.',
         );
-      validade = addDias(usado ? hoje : fabricacao, dias);
+      // Aberto: nunca depois da validade de fechado contada da fabricação (EST-R1-54 — a régua de `abrir()`).
+      validade = usado ? validadeDoUsado(fabricacao, diasFechado, dias, hoje) : addDias(fabricacao, dias);
     }
     const qtd = Math.max(1, Math.min(50, Number(dto.quantidade) || 1));
 
@@ -447,7 +490,8 @@ export class EtiquetaValidadeService {
       // geração (o produto, o lote, o uso e quantas) e, se mudou, recusa com 409 sem gravar nada.
       // A DATA, A LOJA E A COMPRA também são a intenção (EST-R2-11 da auditoria do Estoque, rodada 4): a gaveta deixa trocar a
       // fabricação — a pessoa mudava de 25/11 para 26/11 e reenviava, e a repetição dizia "sucesso" com 25/11 e a validade 27/11.
-      // A fabricação conta quando veio no corpo (a tela sempre manda); sem ela, o "hoje" do servidor não é intenção de ninguém.
+      // A fabricação conta quando veio no corpo (a tela manda só a que a pessoa escolheu — EST-R1-55); sem ela, o "hoje" do
+      // servidor não é intenção de ninguém: o reenvio depois da meia-noite devolve o conjunto gravado na véspera.
       // TODAS as etiquetas da chave são conferidas, nas posições pedidas (EST-R1-32): só a 1ª era olhada.
       const dia = (d: unknown) => (d == null || d === '' ? null : String(d).slice(0, 10));
       const daChave = chave ? Array.from({ length: 50 }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
@@ -496,20 +540,25 @@ export class EtiquetaValidadeService {
       // (a soma é uma consulta à parte, depois da trava — em READ COMMITTED cada comando vê o que já foi confirmado). E vem DEPOIS
       // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
       // gravado, em vez de 409.
+      // A FONTE AINDA VALE, travada, pela régua da lista (EST-R1-56) — e A LOJA DO LOTE de novo (EST-R1-31): o lote pode ter
+      // mudado entre a leitura de cima e esta transação (a exclusão, ou a correção da loja dele chegando pelo sync).
+      await this.exigirFonteViva(
+        tx,
+        tenantId,
+        loteIdOk ? { loteId: loteIdOk } : dto.itemId ? { itemId: dto.itemId } : dto.produtoId ? { produtoId: dto.produtoId } : { fichaId: dto.fichaId },
+        lojaDaEtiqueta,
+      );
       if (loteIdOk) {
-        // A LOJA DO LOTE de novo, com ele travado (EST-R1-31): o lote pode ter mudado entre a leitura de cima e esta transação
-        // (a correção da loja dele chegando pelo sync) — a etiqueta só nasce ligada a um lote que serve à loja dela.
-        const travado: any = await tx.execute(sql`
-          select l.id from lote l join item_estoque i on i.id = l.item_id
-           where l.id = ${loteIdOk} and l.tenant_id = ${tenantId} and l.deleted_at is null
-             ${sqlUnidadeOuRede('l.unidade_id', lojaDaEtiqueta)} ${sqlUnidadeOuRede('i.unidade_id', lojaDaEtiqueta)}
-           for share of l`);
-        if (!(travado.rows ?? travado).length) throw new NotFoundException('Lote não encontrado nesta loja.');
         const lido: any = await tx.execute(
           sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${loteIdOk} and l.tenant_id = ${tenantId}`,
         );
         if (!(Number((lido.rows ?? lido)[0]?.saldo) > 0))
-          throw new ConflictException('Este lote já acabou: não há o que etiquetar dele. Atualize a lista.');
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'FONTE_INDISPONIVEL',
+            message: 'Este lote já acabou: não há o que etiquetar dele. Atualize a lista.',
+            details: { fonte: 'lote', id: loteIdOk, motivo: 'sem_saldo' },
+          });
       }
       const codigos = await this.codigosLivres(tx, tenantId, qtd);
       const rows: any[] = await tx
@@ -661,6 +710,86 @@ export class EtiquetaValidadeService {
   // O que a etiqueta mostra além do básico: a hora, quem gerou e, quando ela nasce de um
   // lote, o lote e o fornecedor. Falha aqui NUNCA impede a etiqueta de sair: o motivo vai
   // para o log e ela é impressa sem o dado.
+  /**
+   * A FONTE AINDA VALE na hora de gravar (EST-R1-56 da auditoria do Estoque, 2º PDF da rodada 1 — V74, V117, V162): relida DENTRO
+   * da transação, depois da vez da chave, travada `for share` — a exclusão que chega junto espera esta geração terminar, ou esta lê
+   * a exclusão já confirmada —, pela MESMA régua da lista (`produtoVivo`, `fichaViva`, `insumoVivo`, `loteVivo`). Não vale → 409
+   * `FONTE_INDISPONIVEL` com o motivo (a tela relê as fontes); o insumo ou o lote de outra loja segue "não encontrado" (EST-R1-31).
+   * O lote trava só a linha dele (como antes): o insumo do lote é conferido sem trava — a ordem da baixa é insumo → lote.
+   */
+  private async exigirFonteViva(
+    tx: any,
+    tenantId: string,
+    f: { produtoId?: string; fichaId?: string; itemId?: string; loteId?: string },
+    loja: string | null,
+  ): Promise<void> {
+    if (f.loteId) {
+      const [l] = await tx
+        .select({
+          codigo: lote.codigo,
+          nome: itemEstoque.nome,
+          excluido: sql<boolean>`${lote.deletedAt} is not null`,
+          insumoExcluido: sql<boolean>`${itemEstoque.deletedAt} is not null`,
+          esgotado: lote.esgotado,
+          vivo: vale(loteVivo(loja)),
+        })
+        .from(lote)
+        .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
+        .where(
+          and(
+            eq(lote.id, f.loteId),
+            eq(lote.tenantId, tenantId),
+            condUnidadeOuRede(lote.unidadeId, loja),
+            condUnidadeOuRede(itemEstoque.unidadeId, loja),
+          ),
+        )
+        .for('share', { of: lote });
+      if (!l) throw new NotFoundException('Lote não encontrado nesta loja.');
+      if (l.vivo) return;
+      const qual = `O lote${l.codigo ? ` ${l.codigo}` : ''} de "${l.nome}"`;
+      if (l.excluido) throw fonteIndisponivel('lote', f.loteId, 'excluido', `${qual} foi excluído`);
+      if (l.insumoExcluido) throw fonteIndisponivel('lote', f.loteId, 'insumo_excluido', `O insumo "${l.nome}" deste lote foi excluído`);
+      if (l.esgotado) throw fonteIndisponivel('lote', f.loteId, 'esgotado', `${qual} foi dado como esgotado`);
+      throw fonteIndisponivel('lote', f.loteId, 'indisponivel', `${qual} não está mais na lista de fontes`);
+    }
+    if (f.itemId) {
+      const [i] = await tx
+        .select({ nome: itemEstoque.nome, excluido: sql<boolean>`${itemEstoque.deletedAt} is not null`, vivo: vale(insumoVivo(loja)) })
+        .from(itemEstoque)
+        .where(and(eq(itemEstoque.id, f.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, loja)))
+        .for('share');
+      if (!i) throw new NotFoundException('Insumo não encontrado nesta loja.');
+      if (i.vivo) return;
+      throw i.excluido
+        ? fonteIndisponivel('item', f.itemId, 'excluido', `O insumo "${i.nome}" foi excluído`)
+        : fonteIndisponivel('item', f.itemId, 'indisponivel', `O insumo "${i.nome}" não está mais na lista de fontes`);
+    }
+    if (f.produtoId) {
+      const [p] = await tx
+        .select({ nome: produto.nome, excluido: sql<boolean>`${produto.deletedAt} is not null`, vivo: vale(produtoVivo()) })
+        .from(produto)
+        .where(and(eq(produto.id, f.produtoId), eq(produto.tenantId, tenantId)))
+        .for('share');
+      if (!p) throw new NotFoundException('Produto não encontrado.');
+      if (p.vivo) return;
+      throw p.excluido
+        ? fonteIndisponivel('produto', f.produtoId, 'excluido', `O produto "${p.nome}" foi excluído do cadastro`)
+        : fonteIndisponivel('produto', f.produtoId, 'sem_controle_de_validade', `O produto "${p.nome}" não controla mais a validade (desligado no cadastro)`);
+    }
+    if (f.fichaId) {
+      const [ft] = await tx
+        .select({ nome: fichaTecnica.nome, excluida: sql<boolean>`${fichaTecnica.deletedAt} is not null`, vivo: vale(fichaViva()) })
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.id, f.fichaId), eq(fichaTecnica.tenantId, tenantId)))
+        .for('share');
+      if (!ft) throw new NotFoundException('Ficha não encontrada.');
+      if (ft.vivo) return;
+      throw ft.excluida
+        ? fonteIndisponivel('ficha', f.fichaId, 'excluida', `A ficha "${ft.nome}" foi excluída`)
+        : fonteIndisponivel('ficha', f.fichaId, 'desativada', `A ficha "${ft.nome}" foi desativada`);
+    }
+  }
+
   private async extrasDaEtiqueta(
     tenantId: string,
     o: { atorId: string | null; loteId: string | null; fabricacao?: string | null; criadaEm: Date; fuso?: string | null },

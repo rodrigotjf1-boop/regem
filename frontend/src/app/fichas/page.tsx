@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast';
 import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { arredondarInformado, chaveUnidade, comoFoiCadastrada, fatorParaEstoque, unidadesDoProduto } from '@/lib/conversao-unidade';
 import { custoDaLinhaNoCanal, semZerosFinais, type CanalDaFicha } from '@/lib/embalagem-da-ficha';
+import { custoParaSalvar, idDoCampoDaLinha, problemaDaLinha } from '@/lib/linha-da-ficha';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -100,6 +101,8 @@ export default function FichasPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [carregou, setCarregou] = useState(false);
   const [acAberto, setAcAberto] = useState<number | null>(null); // linha com autocomplete aberto
+  // O campo da linha que a conferência do salvar recusou (`id` dele): fica marcado até a pessoa mexer nele (EST-R1-53).
+  const [campoInvalido, setCampoInvalido] = useState<string | null>(null);
   // O editor (nova ficha, editar, duplicar) abre numa gaveta; a lista fica à vista atrás.
   const [editor, setEditor] = useState(false);
   const [excluindo, setExcluindo] = useState<any>(null);
@@ -142,6 +145,7 @@ export default function FichasPage() {
 
   function setIng(idx: number, campo: keyof Ing, valor: string) {
     setIngs((arr) => arr.map((i, n) => (n === idx ? { ...i, [campo]: valor } : i)));
+    setCampoInvalido(null);
   }
 
   // Tipo do ingrediente: '' = avulso · 'item:<id>' = insumo do Estoque
@@ -261,6 +265,7 @@ export default function FichasPage() {
     setMetaCmvInput(String(META_CMV));
     setMargemPerdaInput('');
     setIngs([linhaVazia()]);
+    setCampoInvalido(null);
   }
 
   function editar(f: any) {
@@ -328,6 +333,18 @@ export default function FichasPage() {
       document.getElementById('nome')?.focus();
       return;
     }
+    // Quantidade, fator e custo de cada linha que vai, com a regra e a frase do servidor (EST-R1-53): o negativo não sai da tela.
+    for (const [idx, i] of ings.entries()) {
+      if (!(i.insumoNome.trim() || i.subFichaId || i.itemId)) continue;
+      const problema = problemaDaLinha(i, idx + 1);
+      if (!problema) continue;
+      const campo = idDoCampoDaLinha(problema.campo, idx);
+      setErro(problema.mensagem);
+      setCampoInvalido(campo);
+      document.getElementById(campo)?.focus();
+      return;
+    }
+    setCampoInvalido(null);
     setSaving(true);
     setErro('');
     const body = {
@@ -349,7 +366,7 @@ export default function FichasPage() {
           quantidade: Number(i.quantidade) || 0,
           unidade: i.unidade || undefined,
           fatorCorrecao: Number(i.fatorCorrecao) || 1,
-          custoUnitario: Number(i.custoUnitario) || 0,
+          custoUnitario: custoParaSalvar(i.custoUnitario),
           itemId: i.itemId || undefined,
           subFichaId: i.subFichaId || undefined,
           somenteDelivery: !!i.somenteDelivery,
@@ -496,7 +513,7 @@ export default function FichasPage() {
             );
           })()}
         </Campo>
-        <Campo rotulo="Quantidade"><Input type="number" min={0} step="any" inputMode="decimal" placeholder="Qtd" aria-label="Quantidade" value={ing.quantidade} onChange={(e) => setIng(idx, 'quantidade', e.target.value)} /></Campo>
+        <Campo rotulo="Quantidade"><Input id={idDoCampoDaLinha('quantidade', idx)} type="number" min={0} step="any" inputMode="decimal" placeholder="Qtd" aria-label="Quantidade" aria-invalid={campoInvalido === idDoCampoDaLinha('quantidade', idx) || undefined} aria-describedby={campoInvalido === idDoCampoDaLinha('quantidade', idx) ? ID_ERRO : undefined} value={ing.quantidade} onChange={(e) => setIng(idx, 'quantidade', e.target.value)} /></Campo>
         <Campo rotulo="Unidade">
         {unidades.length > 1 || semConversao ? (
           <Select aria-label="Unidade em que a quantidade é informada" value={semConversao ? ing.unidade : escolhida.unidade} onChange={(e) => escolherUnidade(idx, e.target.value)}>
@@ -513,8 +530,8 @@ export default function FichasPage() {
           )
         )}
         </Campo>
-        <Campo rotulo="FC"><Input type="number" min={0} step="any" inputMode="decimal" placeholder="FC" aria-label="Fator de correção" value={ing.fatorCorrecao} onChange={(e) => setIng(idx, 'fatorCorrecao', e.target.value)} /></Campo>
-        <Campo rotulo="Custo (R$)"><Input type="number" min={0} step="any" inputMode="decimal" placeholder="R$/un" aria-label="Custo unitário" value={ing.custoUnitario} disabled={!!ing.subFichaId || !!ing.itemId} onChange={(e) => setIng(idx, 'custoUnitario', e.target.value)} /></Campo>
+        <Campo rotulo="FC"><Input id={idDoCampoDaLinha('fatorCorrecao', idx)} type="number" min={0} step="any" inputMode="decimal" placeholder="FC" aria-label="Fator de correção" aria-invalid={campoInvalido === idDoCampoDaLinha('fatorCorrecao', idx) || undefined} aria-describedby={campoInvalido === idDoCampoDaLinha('fatorCorrecao', idx) ? ID_ERRO : undefined} value={ing.fatorCorrecao} onChange={(e) => setIng(idx, 'fatorCorrecao', e.target.value)} /></Campo>
+        <Campo rotulo="Custo (R$)"><Input id={idDoCampoDaLinha('custoUnitario', idx)} type="number" min={0} step="any" inputMode="decimal" placeholder="R$/un" aria-label="Custo unitário" aria-invalid={campoInvalido === idDoCampoDaLinha('custoUnitario', idx) || undefined} aria-describedby={campoInvalido === idDoCampoDaLinha('custoUnitario', idx) ? ID_ERRO : undefined} value={ing.custoUnitario} disabled={!!ing.subFichaId || !!ing.itemId} onChange={(e) => setIng(idx, 'custoUnitario', e.target.value)} /></Campo>
       </div>
       {ing.itemId && (
         <p className="text-xs text-secondary-foreground">

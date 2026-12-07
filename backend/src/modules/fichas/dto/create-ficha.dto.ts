@@ -81,7 +81,11 @@ export class CreateFichaDto {
   @Type(() => ConversaoDto)
   conversoes?: ConversaoDto[];
 
+  // Cada linha passa pelas regras de `CreateIngredienteDto`, como na edição (EST-R1-53: na criação as linhas não eram conferidas e a
+  // quantidade negativa entrava).
   @IsOptional()
   @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateIngredienteDto)
   ingredientes?: CreateIngredienteDto[];
 }

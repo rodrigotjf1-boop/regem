@@ -18,6 +18,15 @@ const js = ts.transpileModule(readFileSync(join(src, 'lib', 'recebimento-avulso.
 }).outputText;
 writeFileSync(join(tmp, 'recebimento-avulso.mjs'), js);
 const { mensagemDaConfirmacao, chaveDoNumero, notaParecida, validadeDaLinha, problemaNosNumeros } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
+// EST-R1-62: o resumo da conferência da compra e as duas libs que ele importa (os imports relativos ganham o `.mjs`).
+for (const nome of ['campo-opcional', 'total-da-venda', 'conferencia-da-compra'])
+  writeFileSync(
+    join(tmp, `${nome}.mjs`),
+    ts
+      .transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } })
+      .outputText.replace(/from '\.\/([a-z-]+)'/g, "from './$1.mjs'"),
+  );
+const { custoDigitado, custoDaLinhaConferida, resumoDaConferencia } = await import(pathToFileURL(join(tmp, 'conferencia-da-compra.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -105,6 +114,75 @@ try {
     assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
     assert.ok(iLibera > iEnvio, 'só a resposta libera');
     assert.ok(tela.includes('respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DO_PEDIDO, chave)'), 'a recusa (4xx) libera');
+  });
+  // EST-R1-62 (auditoria do Estoque R1b): a conferência da compra soma e conta as contas pela regra do `compras.receber` (V74) —
+  // o digitado vale (R$ 0 também), em branco vale o do pedido, centavos linha a linha, conta só com total positivo. O spec do
+  // servidor (`compras/conferencia-da-compra-pg.spec.ts`) compara este resumo com o título que o `receber` grava.
+  caso('EST-R1-62: o custo da linha — digitado vale (R$ 0 também), em branco vale o do pedido', () => {
+    assert.equal(custoDaLinhaConferida('', '10'), 10);
+    assert.equal(custoDaLinhaConferida('  ', 10), 10);
+    assert.equal(custoDaLinhaConferida('0', '10'), 0);
+    assert.equal(custoDaLinhaConferida('3', null), 3);
+    assert.equal(custoDaLinhaConferida('', null), null);
+    assert.equal(custoDaLinhaConferida('2,5', null), 2.5);
+    assert.equal(custoDigitado(''), undefined);
+    assert.equal(custoDigitado('0'), 0);
+  });
+  caso('EST-R1-62: 2 × R$ 10 com o campo esvaziado + 1 × R$ 3 = R$ 23 e uma conta (a tela dizia R$ 3)', () => {
+    const r = resumoDaConferencia([
+      { quantidade: '2', custo: '', custoDoPedido: '10.0000', fornecedor: 'F' },
+      { quantidade: '1', custo: '3', custoDoPedido: '3.0000', fornecedor: 'F' },
+    ]);
+    assert.equal(r.totalCentavos, 2300);
+    assert.deepEqual(r.contas, [{ fornecedor: 'F', centavos: 2300, itens: 2, comValorDoPedido: false }]);
+    assert.equal(r.peloValorDoPedido, 0);
+  });
+  caso('EST-R1-62: bonificação a R$ 0 digitado = nenhuma conta (a tela anunciava uma)', () => {
+    const r = resumoDaConferencia([
+      { quantidade: '2', custo: '0', custoDoPedido: '10', fornecedor: 'F' },
+      { quantidade: '1', custo: '0', custoDoPedido: '3', fornecedor: 'F' },
+    ]);
+    assert.equal(r.totalCentavos, 0);
+    assert.deepEqual(r.contas, []);
+  });
+  caso('EST-R1-62: quem não vê R$ deixa em branco — a linha vai pelo valor do pedido, a conta existe, a tela não inventa o valor', () => {
+    const r = resumoDaConferencia([
+      { quantidade: '2', custo: '', custoDoPedido: null, temCustoNoPedido: true, fornecedor: 'F' },
+      { quantidade: '1', custo: '3', custoDoPedido: null, temCustoNoPedido: true, fornecedor: 'G' },
+      { quantidade: '1', custo: '', custoDoPedido: null, temCustoNoPedido: false, fornecedor: 'H' },
+      { quantidade: '1', custo: '5', custoDoPedido: null, fornecedor: '' },
+    ]);
+    assert.equal(r.totalCentavos, 800);
+    assert.equal(r.peloValorDoPedido, 1);
+    assert.deepEqual(r.contas, [
+      { fornecedor: 'F', centavos: 0, itens: 1, comValorDoPedido: true },
+      { fornecedor: 'G', centavos: 300, itens: 1, comValorDoPedido: false },
+    ]);
+    assert.equal(r.semFornecedor, 1);
+  });
+  caso('EST-R1-62: a tela de conferir usa o resumo e manda o custo pela mesma leitura', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'compra-conferir.tsx'), 'utf8');
+    assert.match(tela, /resumoDaConferencia\(/);
+    assert.match(tela, /custoUnitario: custoDigitado\(c\.custoUnitario\)/);
+    assert.match(tela, /temCustoNoPedido: !!it\.temCustoNoPedido/);
+    assert.doesNotMatch(tela, /Number\(conf\[it\.id\]\.custoUnitario\) \|\| 0/);
+  });
+  // EST-R1-68: o pedido recebido sem conferência (a nota do Mister com "Não") não diz "conferido" — o servidor manda `conferida`
+  // (toda linha aferida) e o valor sem conferência é a estimativa; o detalhe avisa quantos itens ninguém contou.
+  caso('EST-R1-68: recebido sem conferência mostra "estimativa", e o detalhe avisa', () => {
+    const lista = readFileSync(join(src, 'components', 'estoque', 'compras-secao.tsx'), 'utf8');
+    assert.match(lista, /l\.conferida === false \? 'estimativa · recebido sem conferência' : 'conferido'/);
+    assert.match(lista, /\{rotuloDoValor\(l\)\}/);
+    assert.doesNotMatch(lista, /recebida\(l\) \? 'conferido' : 'estimado'/);
+    const detalhe = readFileSync(join(src, 'components', 'estoque', 'compra-itens.tsx'), 'utf8');
+    assert.match(detalhe, /itens\.filter\(\(it\) => it\.qtdRecebida == null\)\.length/);
+    assert.match(detalhe, /Recebido sem conferência/);
+  });
+  // EST-R1-71 (V119): o detalhe da nota de recebimento mostra o nome de compra (o comercial) pela função das outras telas.
+  caso('EST-R1-71: o detalhe do recebimento mostra o nome comercial pelo nomeDeCompra', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /nomeDeCompra\(\{ nome: i\.itemNome, nomeComercial: i\.nomeComercial \}\)/);
+    assert.doesNotMatch(tela, />\{i\.itemNome\}</);
   });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {

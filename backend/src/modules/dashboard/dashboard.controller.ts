@@ -7,6 +7,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { hojeISO } from '../../common/data';
 import { DashboardService } from './dashboard.service';
 
 @Controller('dashboard')
@@ -22,8 +23,8 @@ export class DashboardController {
     @UnidadeAtual() unidadeId: string | null,
     @Query('data') data?: string,
   ) {
-    const d =
-      data ?? new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    // Sem a data, o "hoje" da operação pela regra única (V46) — o mesmo dia que a conta escrita aqui dava.
+    const d = data ?? hojeISO();
     // Bloco financeiro (R$) só quando o perfil permite "ver_financeiro".
     return this.service.resumo(user.tenantId, d, !!user.permissoes?.ver_financeiro, unidadeId);
   }
@@ -35,8 +36,7 @@ export class DashboardController {
     @UnidadeAtual() unidadeId: string | null,
     @Query('data') data?: string,
   ) {
-    const d =
-      data ?? new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    const d = data ?? hojeISO();
     return this.service.timeline(user.tenantId, d, unidadeId);
   }
 }

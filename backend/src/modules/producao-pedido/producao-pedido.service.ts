@@ -11,7 +11,8 @@ import {
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, is, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { PgTransaction } from 'drizzle-orm/pg-core';
 import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
@@ -208,6 +209,25 @@ interface Destino {
   setorId: string | null;
 }
 
+// O que o roteamento de UMA venda já leu (DES-R1-27): os destinos próprios de cada produto (lidos juntos, antes dos itens) e
+// o padrão de cada setor e as impressoras da loja (lidos na 1ª vez que um item precisou). Vive só durante um `rotearProducao`.
+interface DestinosDaVenda {
+  proprios: Map<string, Destino[]>;
+  doSetor: Map<string, Destino[]>;
+  impressoras?: Destino[];
+}
+
+// Os destinos das OPÇÕES escolhidas na venda (achado lateral do DES-R1-27): as linhas das duas leituras — a da opção e a da
+// etapa (mig 127) —, cada uma com a chave da opção escolhida (`complemento_opcao.id`), na ordem da leitura por item de antes.
+interface DestinosDasOpcoes {
+  daOpcao: { opcao: string; destino: Destino }[];
+  daEtapa: { opcao: string; destino: Destino }[];
+}
+
+// A chave de um uuid para comparar em memória como o Postgres compara: o banco devolve minúsculo e com hífens; a venda pode
+// mandar o id da opção como veio da tela.
+const chaveDoUuid = (id: unknown) => String(id).toLowerCase().replace(/[{}-]/g, '');
+
 // Equipamento que serve a LOJA da venda: o dela ou o sem loja (cadastro de rede / empresa de
 // uma loja). Sem loja na venda → não filtra. As impressoras de todas as lojas convivem no mesmo
 // cadastro (e descem para todos os servidores locais): sem este filtro, o destino de um produto
@@ -337,9 +357,21 @@ export class ProducaoPedidoService {
   // (403) — então a venda não pode contar com KDS nenhum: nada de estações nem de adiar a via. Antes os itens marcados num
   // KDS não saíam em papel e a cozinha não recebia nada (auditoria do KDS, 11/11/2026, R2). Na dúvida (falha ao ler),
   // vale ligado — o comportamento de antes.
-  private async kdsLigadoNaLoja(tenantId: string, unidadeId: string | null): Promise<boolean> {
+  // Dentro de uma TRANSAÇÃO (a da venda, a da alteração), a leitura vai por ela (V136, achado lateral do DES-R1-27): pelo banco
+  // do serviço ela pedia OUTRA conexão ao pool, e com o pool tomado por vendas esperava uma que só outra venda devolveria. E
+  // num SAVEPOINT: a falha desfaz só a leitura e a transação segue com o "vale ligado" — sem ele, ficaria abortada (25P02) e a
+  // venda cairia. Quem decide mais de uma regra pelo módulo na mesma transação lê UMA vez e passa o resultado (`kdsLigado`).
+  // E numa consulta só: o savepoint e o release são idas ao banco no caminho de TODA venda (na nuvem, ~115–200 ms cada). Com a
+  // loja, a leitura é o `ativoNasLojas` — o plano, a linha da loja e a da rede numa consulta, a mesma precedência do `ativo`
+  // (que faz 3) —, e a venda fica nas 3 idas de antes: savepoint + 1 + release. A venda sem loja decide pela rede, pelo `ativo`.
+  private async kdsLigadoNaLoja(tenantId: string, unidadeId: string | null, db?: any): Promise<boolean> {
     try {
-      return await this.modulos.ativo(tenantId, unidadeId, 'kds');
+      if (!is(db, PgTransaction)) return await this.modulos.ativo(tenantId, unidadeId, 'kds');
+      return await db.transaction(async (sp: any) =>
+        unidadeId
+          ? ((await this.modulos.ativoNasLojas(tenantId, [unidadeId], 'kds', sp)).get(unidadeId) ?? true)
+          : this.modulos.ativo(tenantId, null, 'kds', sp),
+      );
     } catch (e: any) {
       new Logger('KDS').warn(`módulo KDS da loja não lido (vale ligado): ${e?.message ?? e}`);
       return true;
@@ -353,8 +385,15 @@ export class ProducaoPedidoService {
    * (`gravarViasMaterializadas`) e o simulador da Rota da cozinha, que dizia "sai em papel na hora da venda" com a impressão
    * adiada (auditoria do KDS, rodada 2, KDS-R1-30).
    */
-  private async producaoAdiadaAteOKds(db: any, tenantId: string, unidadeId: string | null, estacoes: boolean, adiar: boolean): Promise<boolean> {
-    if (estacoes || !adiar || !(await this.kdsLigadoNaLoja(tenantId, unidadeId))) return false;
+  private async producaoAdiadaAteOKds(
+    db: any,
+    tenantId: string,
+    unidadeId: string | null,
+    estacoes: boolean,
+    adiar: boolean,
+    kdsLigado?: boolean,
+  ): Promise<boolean> {
+    if (estacoes || !adiar || !(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db)))) return false;
     const armados = await db
       .select({ id: equipamento.id })
       .from(equipamento)
@@ -388,82 +427,118 @@ export class ProducaoPedidoService {
   // setor; (3) legado (setor sem device); (4) genérico (sem setor).
   // `unidadeId` = loja da venda (só equipamentos dela ou sem loja). `setorLocal` = o setor do
   // produto já traduzido para a loja (ver `setorNaLoja`) — undefined = usa o do produto.
+  // `daVenda` = o que esta venda já leu (DES-R1-27, auditoria de desempenho, rodada 2): os destinos próprios de TODOS os
+  // produtos dela, numa consulta só (`destinosDosProdutos`), e o padrão de cada setor e as impressoras da loja, lidos na 1ª
+  // vez que um item precisou. Antes eram até duas consultas por item (24 produtos = 25 idas ao banco). A regra é a mesma.
   private async resolverDestinos(
     tx: any,
     tenantId: string,
     p: any,
-    unidadeId: string | null = null,
-    setorLocal?: string | null,
+    unidadeId: string | null,
+    setorLocal: string | null | undefined,
+    daVenda: DestinosDaVenda,
   ): Promise<Destino[]> {
     const setorProd = setorLocal !== undefined ? setorLocal : p?.setorProducaoId;
     // (1) destinos explícitos do produto — o item de canal sem cadastro (sem id) não tem destino próprio
-    const proprios = !p?.id ? [] : await tx
-      .select({
-        equipamentoId: equipamento.id,
-        tipo: equipamento.tipo,
-        setorId: equipamento.setorId,
-      })
-      .from(produtoDestinoProducao)
-      .innerJoin(
-        equipamento,
-        eq(equipamento.id, produtoDestinoProducao.equipamentoId),
-      )
-      .where(
-        and(
-          eq(produtoDestinoProducao.tenantId, tenantId),
-          eq(produtoDestinoProducao.produtoId, p.id),
-          eq(equipamento.ativo, true),
-          lojaOuRede(unidadeId),
-        ),
-      );
-    if (proprios.length) return proprios.map(this.normalizaDestino);
+    const proprios = !p?.id ? [] : (daVenda.proprios.get(String(p.id)) ?? []);
+    if (proprios.length) return proprios;
 
     // (2) padrão do setor do produto (o setor desta loja)
     if (setorProd) {
-      const doSetor = await tx
-        .select({
-          equipamentoId: equipamento.id,
-          tipo: equipamento.tipo,
-          setorId: equipamento.setorId,
-        })
-        .from(setorDestinoProducao)
-        .innerJoin(
-          equipamento,
-          eq(equipamento.id, setorDestinoProducao.equipamentoId),
-        )
-        .where(
-          and(
-            eq(setorDestinoProducao.tenantId, tenantId),
-            eq(setorDestinoProducao.setorId, setorProd),
-            eq(equipamento.ativo, true),
-            lojaOuRede(unidadeId),
-          ),
-        );
-      if (doSetor.length) return doSetor.map(this.normalizaDestino);
+      let doSetor = daVenda.doSetor.get(setorProd);
+      if (!doSetor) {
+        doSetor = (
+          await tx
+            .select({
+              equipamentoId: equipamento.id,
+              tipo: equipamento.tipo,
+              setorId: equipamento.setorId,
+            })
+            .from(setorDestinoProducao)
+            .innerJoin(
+              equipamento,
+              eq(equipamento.id, setorDestinoProducao.equipamentoId),
+            )
+            .where(
+              and(
+                eq(setorDestinoProducao.tenantId, tenantId),
+                eq(setorDestinoProducao.setorId, setorProd),
+                eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
+                eq(equipamento.ativo, true),
+                lojaOuRede(unidadeId),
+              ),
+            )
+        ).map(this.normalizaDestino) as Destino[];
+        daVenda.doSetor.set(setorProd, doSetor);
+      }
+      if (doSetor.length) return doSetor;
       // (3) legado: setor sem device → pedido de KDS filtrável por setor
       return [{ equipamentoId: null, tipo: 'kds', setorId: setorProd }];
     }
     // (3b) impressora ÚNICA da loja vira destino automático: se a loja só tem uma
     // impressora ativa e nada foi definido, não faz sentido exigir configuração.
     // Conta as DA LOJA (antes contava as da empresa: a loja sem impressora herdava a da outra).
-    const impressoras = await tx
+    daVenda.impressoras ??= (
+      await tx
+        .select({
+          equipamentoId: equipamento.id,
+          tipo: equipamento.tipo,
+          setorId: equipamento.setorId,
+        })
+        .from(equipamento)
+        .where(
+          and(
+            eq(equipamento.tenantId, tenantId),
+            eq(equipamento.tipo, 'impressora'),
+            eq(equipamento.ativo, true),
+            lojaOuRede(unidadeId),
+          ),
+        )
+    ).map(this.normalizaDestino) as Destino[];
+    if (daVenda.impressoras.length === 1) return daVenda.impressoras;
+    // (4) genérico
+    return [{ equipamentoId: null, tipo: 'kds', setorId: null }];
+  }
+
+  // Os destinos PRÓPRIOS de todos os produtos de uma venda numa consulta só (DES-R1-27): por produto, a MESMA régua da leitura
+  // por produto de antes — equipamento ativo, da loja ou da rede (`lojaOuRede`) — e a MESMA ordem: a física da tabela de
+  // destinos (`ctid`), a que a leitura por produto devolvia (sem `order by`, pelo índice do produto). Não dá para ordenar por
+  // `created_at, id`: a lista marcada entra numa gravação só (`setDestinosProduto`), o `created_at` empata e o id é sorteado. A
+  // ordem pesa: o 1º KDS do item é o 1º cartão da venda em estações, e a via "completa" lista os outros destinos nela. Roda no
+  // `tx` de quem chama (V136).
+  // A empresa vale no DESTINO e no EQUIPAMENTO (regra multi-tenant): antes só a linha do destino era conferida, e um destino
+  // desta empresa apontando para a impressora "da rede" de OUTRA empresa (dado antigo — o cadastro recusa desde o
+  // `conferirDestinosDeProducao`) mandava a via para lá. Agora ele sai da rota como um equipamento desligado e o item cai na
+  // reserva. A mesma régua no padrão do setor e nos destinos das opções.
+  private async destinosDosProdutos(tx: any, tenantId: string, produtoIds: unknown[], unidadeId: string | null): Promise<Map<string, Destino[]>> {
+    const porProduto = new Map<string, Destino[]>();
+    const ids = [...new Set(produtoIds.filter(Boolean).map(String))];
+    if (!ids.length) return porProduto;
+    const linhas: { produtoId: string; equipamentoId: string; tipo: string; setorId: string | null }[] = await tx
       .select({
+        produtoId: produtoDestinoProducao.produtoId,
         equipamentoId: equipamento.id,
         tipo: equipamento.tipo,
         setorId: equipamento.setorId,
       })
-      .from(equipamento)
+      .from(produtoDestinoProducao)
+      .innerJoin(equipamento, eq(equipamento.id, produtoDestinoProducao.equipamentoId))
       .where(
         and(
+          eq(produtoDestinoProducao.tenantId, tenantId),
+          inArray(produtoDestinoProducao.produtoId, ids),
           eq(equipamento.tenantId, tenantId),
-          eq(equipamento.tipo, 'impressora'),
           eq(equipamento.ativo, true),
           lojaOuRede(unidadeId),
         ),
-      );
-    if (impressoras.length === 1) return impressoras.map(this.normalizaDestino);
-    // (4) genérico
-    return [{ equipamentoId: null, tipo: 'kds', setorId: null }];
+      )
+      .orderBy(sql`${produtoDestinoProducao}.ctid`);
+    for (const l of linhas) {
+      const lista = porProduto.get(l.produtoId) ?? [];
+      lista.push(this.normalizaDestino(l));
+      porProduto.set(l.produtoId, lista);
+    }
+    return porProduto;
   }
 
   // Destinos PRÓPRIOS das opções/complementos escolhidos num item (mig 127). A
@@ -474,31 +549,27 @@ export class ProducaoPedidoService {
   // Vazio = o item herda o roteamento do produto (comportamento atual). NÃO remove
   // o destino do produto: os destinos daqui SOMAM (a cozinha do produto continua,
   // e a impressora específica da opção/etapa também recebe). Roda na tx da venda.
-  private async destinosPorOpcoes(
-    tx: any,
-    tenantId: string,
-    opcaoIds: string[] | undefined,
-    unidadeId: string | null = null,
-  ): Promise<Destino[]> {
-    const ids = [...new Set((opcaoIds ?? []).filter(Boolean))];
-    if (!ids.length) return [];
-    const out: Destino[] = [];
-    const seen = new Set<string>();
-    const push = (rows: any[]) => {
-      for (const d of rows.map(this.normalizaDestino)) {
-        const k = `${d.equipamentoId}|${d.tipo}`;
-        if (d.equipamentoId && !seen.has(k)) {
-          seen.add(k);
-          out.push(d);
-        }
-      }
-    };
+  // EM LOTE (achado lateral do DES-R1-27, auditoria de desempenho, rodada 2): a venda lê as linhas das opções de TODOS os itens
+  // em duas consultas (`destinosDasOpcoesDaVenda`, no `tx` de quem chama — V136) e monta a lista de cada item em memória
+  // (`destinosDasOpcoesDoItem`); eram duas consultas por item com opção. A ordem é a da leitura por item, que não tinha
+  // `order by`: as linhas de uma opção na ordem física da tabela de destinos — a de todo plano medido (pelo índice da opção, por
+  // bitmap ou varrendo), como no `destinosDosProdutos` — e as opções de um item na ordem física delas, a da leitura por item com
+  // volume (bitmap pela chave); no banco pequeno ela andava pelo índice do sync (`updated_at`, `id`), que dá a mesma ordem
+  // enquanto as opções não são editadas depois de criadas.
+  private async destinosDasOpcoesDaVenda(tx: any, tenantId: string, opcaoIds: unknown[], unidadeId: string | null): Promise<DestinosDasOpcoes> {
+    const lidos: DestinosDasOpcoes = { daOpcao: [], daEtapa: [] };
+    const ids = [...new Set(opcaoIds.filter(Boolean).map(String))];
+    if (!ids.length) return lidos;
+    const linha = (l: { opcao: string; equipamentoId: string; tipo: string; setorId: string | null }) => ({
+      opcao: chaveDoUuid(l.opcao),
+      destino: this.normalizaDestino(l),
+    });
     // (1) destino da OPÇÃO escolhida. Atenção: opcao_destino_producao.opcao_id
     // referencia a OPÇÃO REUTILIZÁVEL do catálogo (`opcao.id`), não a
     // complemento_opcao materializada — ligam por complemento_opcao.origem_opcao_id.
-    push(
+    lidos.daOpcao = (
       await tx
-        .select({ equipamentoId: equipamento.id, tipo: equipamento.tipo, setorId: equipamento.setorId })
+        .select({ opcao: complementoOpcao.id, equipamentoId: equipamento.id, tipo: equipamento.tipo, setorId: equipamento.setorId })
         .from(complementoOpcao)
         .innerJoin(opcaoDestinoProducao, eq(opcaoDestinoProducao.opcaoId, complementoOpcao.origemOpcaoId))
         .innerJoin(equipamento, eq(equipamento.id, opcaoDestinoProducao.equipamentoId))
@@ -506,15 +577,17 @@ export class ProducaoPedidoService {
           and(
             eq(complementoOpcao.tenantId, tenantId),
             inArray(complementoOpcao.id, ids),
+            eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId),
           ),
-        ),
-    );
+        )
+        .orderBy(sql`${complementoOpcao}.ctid`, sql`${opcaoDestinoProducao}.ctid`)
+    ).map(linha);
     // (2) destino da ETAPA/complemento reutilizável (via grupo → origem_complemento_id)
-    push(
+    lidos.daEtapa = (
       await tx
-        .select({ equipamentoId: equipamento.id, tipo: equipamento.tipo, setorId: equipamento.setorId })
+        .select({ opcao: complementoOpcao.id, equipamentoId: equipamento.id, tipo: equipamento.tipo, setorId: equipamento.setorId })
         .from(complementoOpcao)
         .innerJoin(complementoGrupo, eq(complementoGrupo.id, complementoOpcao.grupoId))
         .innerJoin(
@@ -526,12 +599,43 @@ export class ProducaoPedidoService {
           and(
             eq(complementoOpcao.tenantId, tenantId),
             inArray(complementoOpcao.id, ids),
+            eq(equipamento.tenantId, tenantId), // o equipamento DESTA empresa (ver `destinosDosProdutos`)
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId),
           ),
-        ),
-    );
+        )
+        .orderBy(sql`${complementoOpcao}.ctid`, sql`${complementoDestinoProducao}.ctid`)
+    ).map(linha);
+    return lidos;
+  }
+
+  // A lista de UM item, do que a venda leu: primeiro os destinos da OPÇÃO, depois os da ETAPA, sem repetir equipamento e tipo —
+  // a mesma regra da leitura por item de antes.
+  private destinosDasOpcoesDoItem(lidos: DestinosDasOpcoes, opcaoIds: string[] | undefined): Destino[] {
+    const ids = new Set((opcaoIds ?? []).filter(Boolean).map(chaveDoUuid));
+    const out: Destino[] = [];
+    if (!ids.size) return out;
+    const seen = new Set<string>();
+    for (const l of [...lidos.daOpcao, ...lidos.daEtapa]) {
+      if (!ids.has(l.opcao)) continue;
+      const d = l.destino;
+      const k = `${d.equipamentoId}|${d.tipo}`;
+      if (d.equipamentoId && !seen.has(k)) {
+        seen.add(k);
+        out.push(d);
+      }
+    }
     return out;
+  }
+
+  // Os destinos das opções de UMA lista (o simulador da Rota pergunta opção por opção): a leitura da venda só com ela.
+  private async destinosPorOpcoes(
+    tx: any,
+    tenantId: string,
+    opcaoIds: string[] | undefined,
+    unidadeId: string | null = null,
+  ): Promise<Destino[]> {
+    return this.destinosDasOpcoesDoItem(await this.destinosDasOpcoesDaVenda(tx, tenantId, opcaoIds ?? [], unidadeId), opcaoIds);
   }
 
   // O SETOR do produto traduzido para a loja da venda.
@@ -570,8 +674,8 @@ export class ProducaoPedidoService {
   // COZINHA EM ESTAÇÕES (entrega 1, decisão do dono em 21/10/2026): a loja passa a ter um cartão por KDS quando algum
   // KDS ativo dela (ou da rede) tem produtos ou setores escolhidos — no "Configurar este KDS" ou no Direcionamento. Sem
   // isso, tudo segue como antes: um cartão por venda, sem destino, e as vias de sempre.
-  private async modoEstacoes(db: any, tenantId: string, unidadeId: string | null): Promise<boolean> {
-    if (!(await this.kdsLigadoNaLoja(tenantId, unidadeId))) return false;
+  private async modoEstacoes(db: any, tenantId: string, unidadeId: string | null, kdsLigado?: boolean): Promise<boolean> {
+    if (!(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db)))) return false;
     const r: any = await db.execute(sql`
       select exists (
         select 1 from equipamento e
@@ -601,7 +705,13 @@ export class ProducaoPedidoService {
     unidadeId: string | null,
     daProducao: ItemProducao[],
     estacoes = false,
-  ): Promise<{ impressoras: Map<string, Set<ItemProducao>>; padraoId: string | null; kds: Map<string, ItemProducao[]> }> {
+    kdsLigado?: boolean, // o módulo KDS que quem chama já leu na transação dele; sem ele, lido aqui se um item precisar
+  ): Promise<{
+    impressoras: Map<string, Set<ItemProducao>>;
+    padraoId: string | null;
+    kds: Map<string, ItemProducao[]>;
+    opcoes: DestinosDasOpcoes;
+  }> {
     // Impressoras de PRODUÇÃO ativas da loja — para `setores_atendidos` e a PADRÃO (fallback).
     const printers: any[] = await db
       .select({
@@ -635,16 +745,23 @@ export class ProducaoPedidoService {
     const kds = new Map<string, ItemProducao[]>();
     const setores = new Map<string, string | null>();
     let semKds: boolean | undefined;
-    const kdsDesligado = async () => (semKds ??= !(await this.kdsLigadoNaLoja(tenantId, unidadeId)));
+    const kdsDesligado = async () => (semKds ??= !(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db))));
+    // Os destinos próprios de todos os produtos da venda numa consulta só, antes dos itens (DES-R1-27).
+    const daVenda: DestinosDaVenda = {
+      proprios: await this.destinosDosProdutos(db, tenantId, daProducao.map((it) => it.produto?.id), unidadeId),
+      doSetor: new Map(),
+    };
+    // E os destinos das opções escolhidas em todos os itens, em duas (achado lateral do DES-R1-27) — as etiquetas usam o mesmo.
+    const opcoes = await this.destinosDasOpcoesDaVenda(db, tenantId, daProducao.flatMap((it) => it.opcaoIds ?? []), unidadeId);
     for (const it of daProducao) {
       let roteado = false;
       const setor = await this.setorNaLoja(db, tenantId, it.produto?.setorProducaoId, unidadeId, setores);
       const destinos = [
         // (a) destinos explícitos do produto/setor → equipamento
-        ...(await this.resolverDestinos(db, tenantId, it.produto, unidadeId, setor)),
+        ...(await this.resolverDestinos(db, tenantId, it.produto, unidadeId, setor, daVenda)),
         // (a2) destinos próprios das OPÇÕES/COMPLEMENTOS escolhidos (mig 127/Fase 1): SOMAM ao
         // destino do produto — um adicional direcionado (ex.: bebida → bar) também recebe a via.
-        ...(await this.destinosPorOpcoes(db, tenantId, it.opcaoIds, unidadeId)),
+        ...this.destinosDasOpcoesDoItem(opcoes, it.opcaoIds),
       ];
       for (const d of destinos) {
         if (d.tipo === 'impressora' && d.equipamentoId) {
@@ -673,7 +790,51 @@ export class ProducaoPedidoService {
       // padrão (auditoria do KDS, 11/11/2026, R2). O módulo só é lido quando um item chega aqui.
       if (!roteado && padraoId && (estacoes || !setor || (await kdsDesligado()))) addImp(padraoId, it);
     }
-    return { impressoras, padraoId, kds };
+    return { impressoras, padraoId, kds, opcoes };
+  }
+
+  // As ETIQUETAS de produto personalizado da venda (Fase 5): o item com opção de uma etapa marcada "gera etiqueta"
+  // (imprime_etiqueta) ganha uma etiqueta extra (senha/nº + item + complemento/obs) para colar no produto, na impressora da
+  // etapa/opção (mig 127/Fase 1); sem destino próprio, nas impressoras de produção do item; por último, na padrão. UMA
+  // implementação para a venda (`criarPedidos`) e para o servidor da loja (`gravarViasMaterializadas`). As opções que geram
+  // etiqueta de TODOS os itens numa consulta só, e os destinos delas do que o roteamento já leu (`rota.opcoes`) — eram uma
+  // consulta por item com opção e mais duas por item com etiqueta (achado lateral do DES-R1-27). Os itens na ordem da venda.
+  private async etiquetasDaVenda(
+    db: any,
+    tenantId: string,
+    daProducao: ItemProducao[],
+    rota: { impressoras: Map<string, Set<ItemProducao>>; padraoId: string | null; opcoes: DestinosDasOpcoes },
+  ): Promise<{ it: ItemProducao; alvos: string[] }[]> {
+    const ids = [...new Set(daProducao.flatMap((it) => it.opcaoIds ?? []).filter(Boolean))];
+    if (!ids.length) return [];
+    const geram = new Set(
+      (
+        await db
+          .select({ id: complementoOpcao.id })
+          .from(complementoOpcao)
+          .innerJoin(complementoGrupo, eq(complementoGrupo.id, complementoOpcao.grupoId))
+          .innerJoin(complemento, eq(complemento.id, complementoGrupo.origemComplementoId))
+          .where(
+            and(
+              eq(complementoOpcao.tenantId, tenantId),
+              inArray(complementoOpcao.id, ids),
+              eq(complemento.imprimeEtiqueta, true),
+            ),
+          )
+      ).map((f: { id: string }) => chaveDoUuid(f.id)),
+    );
+    const out: { it: ItemProducao; alvos: string[] }[] = [];
+    for (const it of daProducao) {
+      const marcadas = (it.opcaoIds ?? []).filter((id) => id && geram.has(chaveDoUuid(id)));
+      if (!marcadas.length) continue;
+      let alvos = this.destinosDasOpcoesDoItem(rota.opcoes, marcadas)
+        .filter((d) => d.tipo === 'impressora' && d.equipamentoId)
+        .map((d) => d.equipamentoId as string);
+      if (!alvos.length) alvos = [...rota.impressoras.entries()].filter(([, s]) => s.has(it)).map(([eqId]) => eqId);
+      if (!alvos.length && rota.padraoId) alvos = [rota.padraoId];
+      if (alvos.length) out.push({ it, alvos: [...new Set(alvos)] });
+    }
+    return out;
   }
 
   // As VIAS DE PRODUÇÃO da venda, uma por impressora, na FORMA de cada uma (mig 335, Cozinha em estações, entrega 3) —
@@ -841,8 +1002,18 @@ export class ProducaoPedidoService {
     // das vias (materializarProducaoLocal) e aparece no painel de produção do PDV. Todos com o MESMO número da venda.
     // Impressoras de PRODUÇÃO ativas da unidade — para roteamento por `setores_atendidos` (upgrade) e para a impressora
     // PADRÃO (fallback). NÃO remove o roteamento por produto/setor (`resolverDestinos`), só o complementa.
-    const estacoes = await this.modoEstacoes(tx, ctx.tenantId, ctx.unidadeId ?? null);
-    const { impressoras, padraoId, kds } = await this.rotearProducao(tx, ctx.tenantId, ctx.unidadeId ?? null, daProducao, estacoes);
+    // O módulo KDS da loja UMA vez, pela transação da venda (V136, achado lateral do DES-R1-27): as estações, a reserva do item
+    // com setor e o "adiar até o KDS" decidem pela mesma leitura — eram até três, cada uma por outra conexão do pool.
+    const kdsLigado = await this.kdsLigadoNaLoja(ctx.tenantId, ctx.unidadeId ?? null, tx);
+    const estacoes = await this.modoEstacoes(tx, ctx.tenantId, ctx.unidadeId ?? null, kdsLigado);
+    const { impressoras, padraoId, kds, opcoes } = await this.rotearProducao(
+      tx,
+      ctx.tenantId,
+      ctx.unidadeId ?? null,
+      daProducao,
+      estacoes,
+      kdsLigado,
+    );
     const grupos: { destino: string | null; tipo: 'kds' | 'impressora'; itens: ItemProducao[] }[] = [];
     if (estacoes) {
       for (const [destino, its] of kds) grupos.push({ destino, tipo: 'kds', itens: its });
@@ -907,13 +1078,21 @@ export class ProducaoPedidoService {
     // Em estações não se adia: o item de KDS já não sai em papel, e o de papel não tem KDS que o imprima depois.
     // Com o módulo KDS desligado nenhum KDS abre: adiar a via deixaria a cozinha sem papel (R2). A regra mora em
     // `producaoAdiadaAteOKds` — a MESMA que o simulador da Rota mostra (KDS-R1-30).
-    const emitirProducaoAgora = !(await this.producaoAdiadaAteOKds(tx, ctx.tenantId, ctx.unidadeId ?? null, estacoes, cfgCupom.adiarProducao));
+    const emitirProducaoAgora = !(await this.producaoAdiadaAteOKds(
+      tx,
+      ctx.tenantId,
+      ctx.unidadeId ?? null,
+      estacoes,
+      cfgCupom.adiarProducao,
+      kdsLigado,
+    ));
     // Venda feita na NUVEM para loja com servidor local ATIVO: as vias e etiquetas NÃO são
     // gravadas aqui — o servidor da loja gera as dele quando a comanda desce
     // (EdgeImpressaoProcessor → materializarProducaoLocal). A cópia da nuvem ficava órfã (ninguém
     // lê a fila da nuvem nessa loja) e, com um agente de impressão instalado junto, saía EM DOBRO.
-    // No próprio servidor local `edgeAtivo` é sempre false.
-    const imprimeNesteBanco = !(await edgeAtivo(this.db, ctx.tenantId, ctx.unidadeId ?? null));
+    // No próprio servidor local `edgeAtivo` é sempre false. Pela transação da venda (V136): pelo banco do serviço era outra
+    // conexão do pool. Sem `catch`, como antes: a falha dessa leitura derruba a venda nos dois jeitos.
+    const imprimeNesteBanco = !(await edgeAtivo(tx, ctx.tenantId, ctx.unidadeId ?? null));
     if (imprimeNesteBanco) await this.marcarCombos(tx, ctx.tenantId, daProducao);
     // A via completa sai na hora, nas impressoras marcadas no modelo de produção.
     const completas = imprimeNesteBanco
@@ -950,31 +1129,11 @@ export class ProducaoPedidoService {
     // etapa marcada "gera etiqueta" (imprime_etiqueta), sai uma etiqueta extra
     // (senha/nº + item + complemento/obs) para colar no produto. Roteada pela
     // impressora da etapa (mig 127/Fase 1); sem destino próprio, cai nas impressoras
-    // de produção do item; por último, na padrão.
-    for (const it of imprimeNesteBanco ? daProducao : []) {
-      if (!it.opcaoIds?.length) continue;
-      const flagged = await tx
-        .select({ id: complementoOpcao.id })
-        .from(complementoOpcao)
-        .innerJoin(complementoGrupo, eq(complementoGrupo.id, complementoOpcao.grupoId))
-        .innerJoin(complemento, eq(complemento.id, complementoGrupo.origemComplementoId))
-        .where(
-          and(
-            eq(complementoOpcao.tenantId, ctx.tenantId),
-            inArray(complementoOpcao.id, it.opcaoIds),
-            eq(complemento.imprimeEtiqueta, true),
-          ),
-        );
-      if (!flagged.length) continue;
-      let alvos = (await this.destinosPorOpcoes(tx, ctx.tenantId, flagged.map((f) => f.id), ctx.unidadeId ?? null))
-        .filter((d) => d.tipo === 'impressora' && d.equipamentoId)
-        .map((d) => d.equipamentoId as string);
-      if (!alvos.length)
-        alvos = [...impressoras.entries()].filter(([, s]) => s.has(it)).map(([eqId]) => eqId);
-      if (!alvos.length && padraoId) alvos = [padraoId];
-      if (!alvos.length) continue;
+    // de produção do item; por último, na padrão (`etiquetasDaVenda`).
+    const etiquetas = imprimeNesteBanco ? await this.etiquetasDaVenda(tx, ctx.tenantId, daProducao, { impressoras, padraoId, opcoes }) : [];
+    for (const { it, alvos } of etiquetas) {
       const conteudo = this.renderEtiquetaItem(ctx, it, numero);
-      for (const eqId of [...new Set(alvos)]) {
+      for (const eqId of alvos) {
         await tx.insert(impressaoJob).values({
           tenantId: ctx.tenantId,
           unidadeId: ctx.unidadeId ?? null,
@@ -1028,8 +1187,8 @@ export class ProducaoPedidoService {
     // Mesmo roteamento da venda local (uma implementação só), com a mesma regra das estações: o cartão de cada KDS já
     // desceu da nuvem; aqui sai só o papel.
     const estacoes = await this.modoEstacoes(db, tenantId, ctx.unidadeId ?? null);
-    const { impressoras, padraoId, kds } = await this.rotearProducao(db, tenantId, ctx.unidadeId ?? null, daProducao, estacoes);
-    return this.gravarViasMaterializadas(tenantId, comandaId, ped, daProducao, resto, ctx, numero, { impressoras, padraoId, kds }, estacoes);
+    const { impressoras, padraoId, kds, opcoes } = await this.rotearProducao(db, tenantId, ctx.unidadeId ?? null, daProducao, estacoes);
+    return this.gravarViasMaterializadas(tenantId, comandaId, ped, daProducao, resto, ctx, numero, { impressoras, padraoId, kds, opcoes }, estacoes);
   }
 
   /**
@@ -1065,28 +1224,50 @@ export class ProducaoPedidoService {
       .orderBy(desc(pedidoExterno.criadoEm), desc(pedidoExterno.id))
       .limit(1);
     const doCanalPorItem = pedCanal && !ehDoTotem(pedCanal.canal) ? adicionaisDoCanalPorItem(cis, pedCanal.itens) : [];
-    const daProducao: ItemProducao[] = [];
-    const resto: ItemForaDaProducao[] = [];
-    for (const [i, ci] of cis.entries()) {
-      const [p] = ci.produtoId
+    // Os produtos e as escolhas gravadas de TODOS os itens numa consulta cada (DES-R1-28, auditoria de desempenho, rodada 2):
+    // eram duas por item — 24 itens com 32 adicionais faziam 53 idas ao banco; agora são 7. A mesma régua de antes: o produto
+    // pelo id e pela empresa (o excluído também: a leitura por item não olhava `deleted_at`); as escolhas só dos itens que vão
+    // para a cozinha, cada uma no seu item na ordem em que o banco a devolve (a mesma de antes: a leitura por item não tinha
+    // `order by`, e o único índice que serve ao filtro é o do item, `idx_cic_item` — por ele, por bitmap ou varrendo a tabela,
+    // as escolhas de um item saem na ordem física, como no DES-R1-07); e os itens na ordem gravada, com o mesmo `i`.
+    const idsDosProdutos = [...new Set(cis.map((ci) => ci.produtoId).filter((id): id is string => !!id))];
+    const produtoPorId = new Map(
+      (idsDosProdutos.length
         ? await this.db
             .select()
             .from(produto)
-            .where(and(eq(produto.id, ci.produtoId), eq(produto.tenantId, tenantId)))
-        : [];
-      // O item do canal sem cadastro (sem produto) vai à cozinha como na venda da nuvem (`produtoDoCanalSemCadastro`).
-      if (p && !p.vaiParaProducao) {
-        resto.push({ quantidade: Number(ci.quantidade), descricao: ci.descricao });
-        continue;
-      }
-      const comps = await this.db
+            .where(and(inArray(produto.id, idsDosProdutos), eq(produto.tenantId, tenantId)))
+        : []
+      ).map((p) => [p.id, p] as const),
+    );
+    const produtoDoItem = (ci: (typeof cis)[number]) => (ci.produtoId ? produtoPorId.get(ci.produtoId) : undefined);
+    // Fora da cozinha = tem produto e ele não vai para a produção; o item sem cadastro vai (a mesma regra do laço abaixo).
+    const foraDaCozinha = (p: ReturnType<typeof produtoDoItem>) => !!p && !p.vaiParaProducao;
+    const escolhasDoItem = new Map<string, { opcaoId: string | null; tipo: string; nome: string }[]>(
+      cis.filter((ci) => !foraDaCozinha(produtoDoItem(ci))).map((ci) => [ci.id, []]),
+    );
+    if (escolhasDoItem.size) {
+      const gravadas = await this.db
         .select({
+          comandaItemId: comandaItemComplemento.comandaItemId,
           opcaoId: comandaItemComplemento.opcaoId,
           tipo: comandaItemComplemento.tipo,
           nome: comandaItemComplemento.nome,
         })
         .from(comandaItemComplemento)
-        .where(eq(comandaItemComplemento.comandaItemId, ci.id));
+        .where(inArray(comandaItemComplemento.comandaItemId, [...escolhasDoItem.keys()]));
+      for (const s of gravadas) escolhasDoItem.get(s.comandaItemId)?.push({ opcaoId: s.opcaoId, tipo: s.tipo, nome: s.nome });
+    }
+    const daProducao: ItemProducao[] = [];
+    const resto: ItemForaDaProducao[] = [];
+    for (const [i, ci] of cis.entries()) {
+      const p = produtoDoItem(ci);
+      // O item do canal sem cadastro (sem produto) vai à cozinha como na venda da nuvem (`produtoDoCanalSemCadastro`).
+      if (foraDaCozinha(p)) {
+        resto.push({ quantidade: Number(ci.quantidade), descricao: ci.descricao });
+        continue;
+      }
+      const comps = escolhasDoItem.get(ci.id) ?? [];
       let compTexto = textoDasEscolhas(comps, ci.descricao);
       let escolhas: { tipo: string | null; nome: string }[] = comps.map((s) => ({ tipo: s.tipo, nome: s.nome }));
       const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
@@ -1141,11 +1322,11 @@ export class ProducaoPedidoService {
     resto: ItemForaDaProducao[],
     ctx: any,
     numero: number | null,
-    rota: { impressoras: Map<string, Set<ItemProducao>>; padraoId: string | null; kds: Map<string, ItemProducao[]> },
+    rota: { impressoras: Map<string, Set<ItemProducao>>; padraoId: string | null; kds: Map<string, ItemProducao[]>; opcoes: DestinosDasOpcoes },
     estacoes: boolean,
   ): Promise<number> {
     const db = this.db;
-    const { impressoras, padraoId, kds } = rota;
+    const { impressoras, kds } = rota;
 
     const cfgCupom = await this.carregarConfigCupom(db, tenantId, ctx.unidadeId ?? null);
     const idProd = perfilDeProducao(ctx.origem, ctx.plataforma); // o mesmo modelo da venda local
@@ -1178,31 +1359,10 @@ export class ProducaoPedidoService {
       }
     }
 
-    // Etiquetas de produto personalizado (mesma regra da venda local).
-    for (const it of daProducao) {
-      if (!it.opcaoIds?.length) continue;
-      const flagged = await db
-        .select({ id: complementoOpcao.id })
-        .from(complementoOpcao)
-        .innerJoin(complementoGrupo, eq(complementoGrupo.id, complementoOpcao.grupoId))
-        .innerJoin(complemento, eq(complemento.id, complementoGrupo.origemComplementoId))
-        .where(
-          and(
-            eq(complementoOpcao.tenantId, tenantId),
-            inArray(complementoOpcao.id, it.opcaoIds),
-            eq(complemento.imprimeEtiqueta, true),
-          ),
-        );
-      if (!flagged.length) continue;
-      let alvos = (await this.destinosPorOpcoes(db, tenantId, flagged.map((f) => f.id), ctx.unidadeId ?? null))
-        .filter((d) => d.tipo === 'impressora' && d.equipamentoId)
-        .map((d) => d.equipamentoId as string);
-      if (!alvos.length)
-        alvos = [...impressoras.entries()].filter(([, s]) => s.has(it)).map(([eqId]) => eqId);
-      if (!alvos.length && padraoId) alvos = [padraoId];
-      if (!alvos.length) continue;
+    // Etiquetas de produto personalizado (mesma regra da venda local — `etiquetasDaVenda`).
+    for (const { it, alvos } of await this.etiquetasDaVenda(db, tenantId, daProducao, rota)) {
       const conteudo = this.renderEtiquetaItem(ctx, it, numero);
-      for (const eqId of [...new Set(alvos)]) linha(eqId, 'etiqueta', conteudo);
+      for (const eqId of alvos) linha(eqId, 'etiqueta', conteudo);
     }
     // Uma instrução só: o Postgres grava todas as linhas ou nenhuma (IMP-R2-02).
     if (linhas.length) await db.insert(impressaoJob).values(linhas);
@@ -3676,8 +3836,10 @@ export class ProducaoPedidoService {
     // 2. O que entra — pelo mesmo roteamento da venda (com as estações).
     const daProducao = a.postos.filter((it) => it.produto?.vaiParaProducao);
     if (daProducao.length) {
-      const estacoes = await this.modoEstacoes(tx, a.tenantId, a.unidadeId);
-      const { kds } = await this.rotearProducao(tx, a.tenantId, a.unidadeId, daProducao, estacoes);
+      // O módulo KDS uma vez, pela transação da alteração (V136 — como na venda).
+      const kdsLigado = await this.kdsLigadoNaLoja(a.tenantId, a.unidadeId, tx);
+      const estacoes = await this.modoEstacoes(tx, a.tenantId, a.unidadeId, kdsLigado);
+      const { kds } = await this.rotearProducao(tx, a.tenantId, a.unidadeId, daProducao, estacoes, kdsLigado);
       const grupos: { destino: string | null; tipo: 'kds' | 'impressora'; itens: ItemProducao[] }[] = [];
       if (estacoes) {
         for (const [destino, its] of kds) grupos.push({ destino, tipo: 'kds', itens: its });

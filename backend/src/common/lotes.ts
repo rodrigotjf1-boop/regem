@@ -15,6 +15,15 @@ import { sql } from 'drizzle-orm';
 //    houver e devolve a sobra — a venda não pode parar por causa do rastreio.
 //  • O saldo do lote é DERIVADO (`lote.quantidade` − soma das linhas), nunca um campo
 //    mutável: `lote` sincroniza com LWW e um saldo mutável perderia baixa concorrente.
+//  • A conta em ponto flutuante passa pela `limpa` (V157, "a confirmar" da auditoria do Estoque R1b): a saída de 0,9 kg em
+//    lotes de 0,3 e 0,6 fazia 0,9 − 0,3 = 0,6000000000000001; tirados os 0,6 do 2º lote, sobravam 1,1e-16 — e o 3º lote ganhava
+//    uma linha de `movimento_lote` com 0,00000000000000011 (o rastreio dizia que a venda consumiu um lote que ela não tocou, e o
+//    saldo dele deixava de ser exato). Sobra abaixo de `RESIDUO` é zero, no laço e no saldo do lote.
+
+/** Abaixo disto a sobra é ruído do binário, não quantidade (a mesma régua do retorno de `consumirLotes`). */
+const RESIDUO = 1e-9;
+/** 12 algarismos significativos guardam qualquer medida real e tiram o ruído do binário (como a baixa da venda, EST-R5-01). */
+const limpa = (x: number) => Number(x.toPrecision(12));
 
 /**
  * Consome `qtd` do item em FEFO e devolve quanto NÃO coube em lote nenhum. `loteDePreferencia`: o lote que a pessoa
@@ -29,7 +38,7 @@ export async function consumirLotes(
   movimentoId: string,
   loteDePreferencia: string | null = null,
 ): Promise<number> {
-  let restante = Number(qtd);
+  let restante = limpa(Number(qtd));
   if (!(restante > 0)) return 0;
 
   // DOIS PASSOS, de propósito.
@@ -76,25 +85,25 @@ export async function consumirLotes(
   );
   const r = candidatos.map((l) => ({
     id: l.id,
-    saldo: Number(l.quantidade) - (usado.get(l.id) ?? 0),
+    saldo: limpa(Number(l.quantidade) - (usado.get(l.id) ?? 0)),
   }));
   // O lote preferido vai para a frente SÓ na conta: a trava acima segue sempre a mesma ordem (FEFO) para todos — duas
   // baixas do mesmo insumo que travassem os lotes em ordens diferentes poderiam ficar esperando uma pela outra.
   if (loteDePreferencia) r.sort((a, b) => Number(b.id === loteDePreferencia) - Number(a.id === loteDePreferencia));
 
   for (const lt of r) {
-    if (restante <= 0) break;
+    if (restante < RESIDUO) break; // o ruído do binário não leva o lote seguinte
     const saldo = Number(lt.saldo);
-    if (!(saldo > 0)) continue;
+    if (!(saldo >= RESIDUO)) continue; // nem o lote que só tem ruído de sobra
     const leva = Math.min(saldo, restante);
     await tx.execute(sql`
       insert into movimento_lote (tenant_id, movimento_id, lote_id, quantidade)
       values (${tenantId}, ${movimentoId}, ${lt.id}, ${String(leva)})
     `);
-    restante -= leva;
+    restante = limpa(restante - leva);
   }
   // Arredondamento de numeric: sobra abaixo de um miligrama é zero, não dívida.
-  return restante < 1e-9 ? 0 : restante;
+  return restante < RESIDUO ? 0 : restante;
 }
 
 /** Estorno: devolve aos lotes de ORIGEM o que o movimento `movimentoOriginalId` levou. */

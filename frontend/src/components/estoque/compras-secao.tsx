@@ -31,6 +31,9 @@ const recebida = (l: any) => l.status === 'recebida';
 const atrasada = (l: any) => !recebida(l) && !!l.dataRecebimento && diasAte(l.dataRecebimento) < 0;
 // Itens da lista RECEBIDA que vieram a menos do que o pedido (uma parte, ou nada).
 const comFalta = (l: any) => (recebida(l) ? Number(l.itensComFalta) || 0 : 0);
+// O que o valor da linha é (EST-R1-68): conferido só com a quantidade aferida em toda linha (`conferida` do servidor; o servidor
+// antigo, sem o campo, segue como antes); recebido sem conferência é a estimativa do pedido.
+const rotuloDoValor = (l: any) => (!recebida(l) ? 'estimado' : l.conferida === false ? 'estimativa · recebido sem conferência' : 'conferido');
 // Itens recebidos com "não sei" na validade (mig 504): esperam alguém informar.
 const pendentes = (l: any) => Number(l.validadesPendentes) || 0;
 const SITUACOES: Situacao<any>[] = [
@@ -181,8 +184,9 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
                   celula: (l: any) => (
                     <>
                       <span className="whitespace-nowrap font-mono">{Number(l.valorEstimado) > 0 ? brl(l.valorEstimado) : '—'}</span>
-                      {/* Antes de receber é estimativa (pedido × valor informado); depois, o que chegou × o valor da nota. */}
-                      {Number(l.valorEstimado) > 0 && <span className={`block text-xs ${texto2}`}>{recebida(l) ? 'conferido' : 'estimado'}{l.notaRef ? ` · nota ${l.notaRef}` : ''}</span>}
+                      {/* Antes de receber é estimativa (pedido × valor informado); depois, o que chegou × o valor da nota. Recebido SEM
+                          conferência (EST-R1-68: a nota do Mister com "Não"), ninguém aferiu a quantidade: o valor é a estimativa. */}
+                      {Number(l.valorEstimado) > 0 && <span className={`block text-xs ${texto2}`}>{rotuloDoValor(l)}{l.notaRef ? ` · nota ${l.notaRef}` : ''}</span>}
                       {Number(l.itensSemCusto) > 0 && <span className={`block text-xs ${texto2}`}>{l.itensSemCusto} sem custo</span>}
                     </>
                   ),
