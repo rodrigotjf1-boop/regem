@@ -91,6 +91,15 @@ try {
     assert.doesNotMatch(relatorio, /diasAtras\(/);
   });
 
+  // A lista de Ordens também: as ENCERRADAS do período (`app/ordens-producao/page.tsx`) liam `de = hoje − 7` (oito datas) pelo
+  // `diasAtras` de `ordens/ordem.ts` — a mesma conta que o EST-R1-97 tirou do relatório, esquecida na lista (achado na integração).
+  caso('app/ordens-producao/page.tsx: as encerradas do período começam em periodoDosUltimosDias(...).inicio; o diasAtras de ordem.ts não volta', () => {
+    const pagina = ler('app/ordens-producao/page.tsx');
+    assert.match(pagina, /situacao=encerradas[^\n]*periodoDosUltimosDias\(Number\(dias\)\)\.inicio/);
+    assert.doesNotMatch(pagina, /diasAtras\(/);
+    assert.doesNotMatch(ler('components/ordens/ordem.ts'), /export function diasAtras/);
+  });
+
   if (falhas.length) {
     console.error(`check:periodo-da-lista — ${falhas.length} caso(s) falharam, ${n} ok`);
     process.exitCode = 1;
