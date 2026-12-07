@@ -29,6 +29,7 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
+import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
@@ -546,6 +547,11 @@ export class ComprasService {
       if (!lista) throw new NotFoundException('Pedido não encontrado');
       if (lista.status === 'recebida')
         throw new BadRequestException('Compra já recebida.');
+      // A LOJA FÍSICA da entrada (EST-R1-73, auditoria do Estoque, rodada 1 de 06/12/2026): a do pedido, senão a escolhida no topo;
+      // numa empresa de uma loja só, ela; numa rede em "Todas as lojas", 400 antes de qualquer gravação. A MESMA loja vai ao pedido
+      // (o feito em "Todas" passa a ser da loja que recebeu), ao movimento, ao lote, à conta a pagar e ao aviso — antes, o pedido
+      // de "Todas" recebido na A gravava movimento e lote sem loja (o lote servia à B) e aparecia recebido na B.
+      const loja = await lojaFisicaDaEntrada(tx, tenantId, lista.unidadeId ?? atual, 'receber o pedido');
 
       const itens = await tx
         .select()
@@ -553,7 +559,7 @@ export class ComprasService {
         .where(and(eq(compraItem.listaId, id), eq(compraItem.tenantId, tenantId)));
       // A data marcada no pedido fica; sem ela, o DIA DA LOJA do pedido (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
       // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
-      const data = lista.dataRecebimento ?? (await diaDaLojaDoEstoque(tx, tenantId, lista.unidadeId ?? atual));
+      const data = lista.dataRecebimento ?? (await diaDaLojaDoEstoque(tx, tenantId, loja));
 
       // A conferência é OBRIGATÓRIA e tem de cobrir a lista inteira. Aceitar parcial
       // deixaria linha entrando pela quantidade pedida — exatamente o que este
@@ -752,6 +758,7 @@ export class ComprasService {
               .values(
                 novas.map((r) => ({
                   tenantId,
+                  unidadeId: loja ?? undefined, // a loja da entrada, explícita (EST-R1-73) — não a adivinhada pelo gatilho da mig 253
                   itemId: r.it.itemId,
                   tipo: 'entrada',
                   quantidade: String(r.qtd),
@@ -775,7 +782,7 @@ export class ComprasService {
             comLote.map((r) => ({
               tenantId,
               itemId: r.it.itemId,
-              unidadeId: lista.unidadeId ?? null,
+              unidadeId: loja, // a MESMA loja do movimento (EST-R1-73): o lote sem loja servia a todas
               fornecedorId: r.c.fornecedorId ?? lista.fornecedorId ?? null,
               compraItemId: r.it.id,
               codigo: r.codigo,
@@ -851,7 +858,7 @@ export class ComprasService {
         }
         await tx.insert(tituloFinanceiro).values({
           tenantId,
-          unidadeId: lista.unidadeId,
+          unidadeId: loja,
           tipo: 'pagar',
           descricao: `Compra: ${lista.nome}${contas.length > 1 ? ` (${itensPorFornecedor.get(fornecedorDaConta)} ${itensPorFornecedor.get(fornecedorDaConta) === 1 ? 'item' : 'itens'})` : ''}${notaRef ? ` · nota ${notaRef}` : ''}`,
           categoria: 'fornecedor',
@@ -864,11 +871,12 @@ export class ComprasService {
         });
       }
 
+      // O pedido feito em "Todas as lojas" passa a ser da loja que o recebeu (EST-R1-73): some da lista das outras.
       await tx
         .update(compraLista)
-        .set({ status: 'recebida', recebidaEm: new Date(), notaRef })
+        .set({ status: 'recebida', recebidaEm: new Date(), notaRef, ...(lista.unidadeId ? {} : { unidadeId: loja }) })
         .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
-      return { ...lista, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100, recebeuDeNovo };
+      return { ...lista, unidadeId: loja, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100, recebeuDeNovo };
     });
 
     // Mexeu em saldo e em custo — tem de deixar rastro (regra do projeto).
@@ -1225,12 +1233,14 @@ export class ComprasService {
       .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, ids), isNull(itemEstoque.deletedAt)));
     if (daEmpresa.length !== ids.length) throw new BadRequestException('Um item da nota não está mais no estoque desta empresa.');
     const nome = (limparNome(dados.nome) || 'Nota sem pedido').slice(0, 120);
+    // A loja física da entrada ANTES de criar o pedido (EST-R1-73): numa rede em "Todas as lojas", 400 sem deixar pedido nenhum.
+    const loja = await lojaFisicaDaEntrada(this.db, tenantId, atual, 'registrar a nota');
     const lista = await this.db.transaction(async (tx) => {
       const [l] = await tx
         .insert(compraLista)
         .values({
           tenantId,
-          unidadeId: atual,
+          unidadeId: loja,
           nome,
           fornecedorId: dados.fornecedorId,
           dataRecebimento: dados.dataRecebimento,
@@ -1257,7 +1267,7 @@ export class ComprasService {
         lista.id,
         atorId,
         { itens: linhas.map((l) => ({ compraItemId: l.id, qtdRecebida: Number(l.quantidade), validadePendente: true })), notaRef: dados.notaRef ?? undefined } as any,
-        atual,
+        loja,
         { semConta: true },
       );
     } catch (e) {

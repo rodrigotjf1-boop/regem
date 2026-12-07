@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   recebimento,
@@ -21,16 +21,31 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
+import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { centavosDaLinha } from '../../common/total-da-venda';
-import { sqlUnidade, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidadeOuRede } from '../../common/filtro-unidade';
 import type { Periodo } from '../../common/periodo';
 import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * O FILTRO DE LOJA DA NOTA (EST-R1-73, auditoria do Estoque, rodada 1 de 06/12/2026): a nota da loja em uso — e o RASCUNHO sem loja
+ * (gravado em "Todas as lojas" antes da correção), para que uma loja o confirme (a confirmação o prende à loja dela). Antes o filtro
+ * era só "da loja": o rascunho sem loja não aparecia em loja nenhuma e, confirmado em "Todas", sumia das listas das duas. A nota
+ * antiga JÁ confirmada sem loja continua só em "Todas as lojas" (o estoque dela não é de uma loja que se saiba).
+ */
+function sqlDaLojaDaNota(alias: 'r' | 'r2', atual: string | null) {
+  const loja = sql.raw(`${alias}.unidade_id`);
+  const status = sql.raw(`${alias}.status`);
+  return atual ? sql`and (${loja} = ${atual} or (${loja} is null and ${status} <> 'conferido'))` : sql``;
+}
+const condDaLojaDaNota = (atual: string | null) =>
+  atual ? or(eq(recebimento.unidadeId, atual), and(isNull(recebimento.unidadeId), ne(recebimento.status, 'conferido'))) : undefined;
 
 /**
  * OS NÚMEROS DE CADA LINHA DA NOTA (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 entrava na conta do custo médio
@@ -178,6 +193,9 @@ export class RecebimentoService {
       if (!u) throw new BadRequestException('Unidade inválida.');
       unidadeIdRec = u.id;
     }
+    // A nota é SEMPRE de uma loja física (EST-R1-73): numa rede em "Todas as lojas" sem a loja informada, 400 antes de gravar (a
+    // nota sem loja sumia das listas das duas lojas depois de confirmada); numa empresa de uma loja só, ela.
+    unidadeIdRec = await lojaFisicaDaEntrada(this.db, tenantId, unidadeIdRec, 'lançar a nota avulsa');
     conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
@@ -258,11 +276,11 @@ export class RecebimentoService {
            and r2.tenant_id = r.tenant_id and r2.deleted_at is null and r2.id <> r.id
            and r2.fornecedor_id = r.fornecedor_id
            and ${chaveDoNumeroSql('r2.nota_ref')} = ${chaveDoNumeroSql('r.nota_ref')}
-           ${sqlUnidade('r2.unidade_id', atual)}
+           ${sqlDaLojaDaNota('r2', atual)}
          order by (r2.status = 'conferido') desc, r2.data desc, r2.created_at desc
          limit 1
       ) p on true
-      where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
+      where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlDaLojaDaNota('r', atual)}
         ${periodo.inicio ? sql`and (r.status <> 'conferido' or r.data >= ${periodo.inicio})` : sql``}
         ${periodo.fim ? sql`and (r.status <> 'conferido' or r.data <= ${periodo.fim})` : sql``}
       order by r.data desc, r.created_at desc
@@ -279,7 +297,7 @@ export class RecebimentoService {
       select r.*, f.nome as "fornecedorNome"
       from recebimento r
       left join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
-      where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
+      where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlDaLojaDaNota('r', atual)}
     `);
     const header = (h.rows ?? h)[0];
     if (!header) throw new NotFoundException('Recebimento não encontrado');
@@ -319,13 +337,18 @@ export class RecebimentoService {
         .select()
         .from(recebimento)
         .where(
-          and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId), condUnidade(recebimento.unidadeId, atual)),
+          and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId), condDaLojaDaNota(atual)),
         )
         .for('update');
       if (!rec) throw new NotFoundException('Recebimento não encontrado');
       if (rec.status === 'conferido') {
         throw new BadRequestException('Recebimento já confirmado');
       }
+      // A LOJA FÍSICA da entrada (EST-R1-73): a da nota; o rascunho sem loja (de antes da correção) fica com a loja em uso — numa rede
+      // em "Todas as lojas", 400 antes de qualquer gravação. A mesma loja vai à nota, ao movimento, ao lote e à conta a pagar.
+      const loja = await lojaFisicaDaEntrada(tx, tenantId, rec.unidadeId ?? atual, 'confirmar a nota');
+      if (!rec.unidadeId && loja)
+        await tx.update(recebimento).set({ unidadeId: loja }).where(and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId)));
 
       const itens = await tx
         .select()
@@ -381,6 +404,7 @@ export class RecebimentoService {
           } else {
             [mov] = await tx.insert(movimentoEstoque).values({
               tenantId,
+              unidadeId: loja ?? undefined, // a loja da entrada, explícita (EST-R1-73)
               itemId: it.itemId,
               tipo: 'entrada',
               quantidade: String(qtd),
@@ -429,7 +453,7 @@ export class RecebimentoService {
       if (!opcoes.semConta && !contaMantida && rec.fornecedorId && valorCentavos > 0) {
         await tx.insert(tituloFinanceiro).values({
           tenantId,
-          unidadeId: rec.unidadeId,
+          unidadeId: loja,
           tipo: 'pagar',
           descricao: `Recebimento ${rec.notaRef ? `NF ${rec.notaRef}` : rec.data}`,
           categoria: 'fornecedor',

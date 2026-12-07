@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
@@ -15,6 +15,9 @@ import { ComprasService } from './compras.service';
 //  EST-R1-72: pedido e nota avulsa abertos com 2 kg a R$ 20/kg, a unidade do insumo trocada para grama e os dois confirmados → 2 g a
 //             R$ 20/g cada. Agora a troca é recusada (409) enquanto houver documento aberto, em fila com a confirmação e a criação
 //             pela trava do insumo; a criação confere a unidade que a pessoa viu na gaveta.
+//  EST-R1-73: rede A/B, pedido de 10 un em "Todas as lojas" recebido na A → movimento e lote sem loja (o lote servia à B; o pedido
+//             aparecia recebido na B); nota de 4 un em "Todas" sumia das listas das duas depois de confirmada. Agora a entrada é
+//             de UMA loja física, a mesma no documento, no movimento, no lote e na conta; em "Todas" numa rede, 400.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('entrada-de-mercadoria-r1-pg.spec: sem TEST_PG_URL — PULADA');
@@ -229,5 +232,106 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     await recebimentos().create(t, { itens: [{ itemId: outro, qtdRecebida: 1 }] } as any, l);
     const acucar = await insumo(t, 'Açúcar R1-72f', 'kg', l);
     await expect(s.updateItem(t, acucar, { unidadeMedida: 'grama' } as any, l, ator)).resolves.toMatchObject({ unidadeMedida: 'grama' });
+  });
+
+  // ── EST-R1-73 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  const loteDe = async (itemId: string) =>
+    q(`select unidade_id::text as loja, quantidade::float8 as q from lote where item_id = $1 order by created_at, id`, [itemId]);
+  const fornecedorDe = async (t: string, nome: string) =>
+    (await q(`insert into fornecedor (tenant_id, nome) values ($1, $2) returning id`, [t, nome]))[0].id as string;
+  const contasDe = async (t: string, origemId: string) =>
+    q(`select unidade_id::text as loja, valor::float8 as valor from titulo_financeiro where tenant_id = $1 and origem_id = $2`, [t, origemId]);
+  /** Recebe o pedido inteiro com a quantidade pedida e uma validade (o lote nasce). */
+  async function receberComValidade(t: string, listaId: string, atual: string | null) {
+    const det: any = await compras().getLista(t, listaId, atual);
+    return compras().receber(
+      t, listaId, null,
+      { itens: det.itens.map((i: any) => ({ compraItemId: i.id, qtdRecebida: Number(i.quantidade), validade: '2027-01-10' })) } as any,
+      atual,
+    );
+  }
+
+  it('EST-R1-73: pedido de 10 un feito em "Todas as lojas" e recebido na loja A → movimento, lote, conta e pedido da A; a B não vê o pedido (antes: tudo sem loja)', async () => {
+    const t = await empresa('Loja R1-73a');
+    const a = await loja(t, 'Loja A');
+    const b = await loja(t, 'Loja B');
+    const queijo = await insumo(t, 'Queijo R1-73a', 'un'); // insumo da rede (sem loja)
+    const forn = await fornecedorDe(t, 'Laticínio R1-73a');
+    const pedido: any = await compras().createLista(t, { nome: 'Pedido da rede', fornecedorId: forn, itens: [{ itemId: queijo, quantidade: 10, custoUnitario: 3 }] } as any, null);
+    expect(pedido.unidadeId ?? null).toBeNull(); // feito em "Todas as lojas"
+    await receberComValidade(t, pedido.id, a);
+    expect((await movimentos(queijo)).map((m) => [m.tipo, m.q, m.loja])).toEqual([['entrada', 10, a]]); // antes: loja nula
+    expect((await loteDe(queijo)).map((x) => [x.q, x.loja])).toEqual([[10, a]]); // antes: nula — o lote servia à B
+    expect((await contasDe(t, pedido.id)).map((c) => [c.valor, c.loja])).toEqual([[30, a]]);
+    expect((await q(`select unidade_id::text as loja, status from compra_lista where id = $1`, [pedido.id]))[0]).toEqual({ loja: a, status: 'recebida' });
+    // A loja B não vê o pedido recebido na A (antes aparecia "recebido" na B); a A vê.
+    expect((await compras().listListas(t, b)).map((l: any) => l.id)).not.toContain(pedido.id);
+    expect((await compras().listListas(t, a)).map((l: any) => l.id)).toContain(pedido.id);
+  });
+
+  it('EST-R1-73: receber o pedido ou lançar a nota em "Todas as lojas" numa rede → 400 ESCOLHA_A_LOJA, nada gravado', async () => {
+    const t = await empresa('Loja R1-73b');
+    await loja(t, 'Loja A');
+    await loja(t, 'Loja B');
+    const queijo = await insumo(t, 'Queijo R1-73b', 'un');
+    const pedido: any = await compras().createLista(t, { nome: 'Pedido da rede', itens: [{ itemId: queijo, quantidade: 10, custoUnitario: 3 }] } as any, null);
+    const e = await recusa(receberTudo(t, pedido.id, null));
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(e.getResponse()).toMatchObject({ code: 'ESCOLHA_A_LOJA' });
+    expect(await movimentos(queijo)).toEqual([]);
+    expect((await q(`select status, unidade_id from compra_lista where id = $1`, [pedido.id]))[0]).toEqual({ status: 'aberta', unidade_id: null });
+    // A nota avulsa de 4 un em "Todas" (antes: gravada sem loja, e depois de confirmada sumia das listas da A e da B).
+    const e2 = await recusa(recebimentos().create(t, { notaRef: '404', itens: [{ itemId: queijo, qtdEsperada: 4, qtdRecebida: 4, custoUnitario: 2 }] } as any, null));
+    expect(e2).toBeInstanceOf(BadRequestException);
+    expect(e2.getResponse()).toMatchObject({ code: 'ESCOLHA_A_LOJA' });
+    expect(await q(`select id from recebimento where tenant_id = $1`, [t])).toEqual([]);
+  });
+
+  it('EST-R1-73: a nota sem loja de antes aparece nas lojas enquanto é rascunho, é confirmada na A e fica da A — nota, movimento, lote e conta (antes: sumia das duas)', async () => {
+    const t = await empresa('Loja R1-73c');
+    const a = await loja(t, 'Loja A');
+    const b = await loja(t, 'Loja B');
+    const queijo = await insumo(t, 'Queijo R1-73c', 'un');
+    const forn = await fornecedorDe(t, 'Laticínio R1-73c');
+    // O rascunho que a versão antiga gravava em "Todas as lojas": sem loja.
+    const [rec] = await q(
+      `insert into recebimento (tenant_id, fornecedor_id, data, nota_ref, status) values ($1, $2, '2026-12-06', '4040', 'aberto') returning id`,
+      [t, forn],
+    );
+    await q(
+      `insert into recebimento_item (tenant_id, recebimento_id, item_id, qtd_esperada, qtd_recebida, custo_unitario, validade)
+       values ($1, $2, $3, 4, 4, 2, '2027-01-10')`,
+      [t, rec.id, queijo],
+    );
+    expect((await recebimentos().findAll(t, a)).map((r: any) => r.id)).toContain(rec.id); // antes: a A não via
+    expect((await recebimentos().findAll(t, b)).map((r: any) => r.id)).toContain(rec.id);
+    expect((await recebimentos().findOne(t, rec.id, a)).id).toBe(rec.id);
+    await recebimentos().confirmar(t, null as any, 'gerente', rec.id, a);
+    expect((await q(`select unidade_id::text as loja, status from recebimento where id = $1`, [rec.id]))[0]).toEqual({ loja: a, status: 'conferido' });
+    expect((await movimentos(queijo)).map((m) => [m.q, m.loja])).toEqual([[4, a]]); // antes: loja nula
+    expect((await loteDe(queijo)).map((x) => [x.q, x.loja])).toEqual([[4, a]]);
+    expect((await contasDe(t, rec.id)).map((c) => [c.valor, c.loja])).toEqual([[8, a]]);
+    // Confirmada, é da A: na lista da A, fora da lista da B, e a B nem abre.
+    expect((await recebimentos().findAll(t, a)).map((r: any) => r.id)).toContain(rec.id);
+    expect((await recebimentos().findAll(t, b)).map((r: any) => r.id)).not.toContain(rec.id);
+    expect(await recusa(recebimentos().findOne(t, rec.id, b))).toBeInstanceOf(NotFoundException);
+  });
+
+  it('EST-R1-73: empresa de uma loja só — o pedido e a nota em "Todas" entram NELA: documento, movimento e lote (antes o lote do pedido e a nota ficavam sem loja)', async () => {
+    const t = await empresa('Loja R1-73d');
+    const u = await loja(t, 'Única');
+    const queijo = await insumo(t, 'Queijo R1-73d', 'un');
+    const pedido: any = await compras().createLista(t, { nome: 'Pedido', itens: [{ itemId: queijo, quantidade: 10, custoUnitario: 3 }] } as any, null);
+    await receberComValidade(t, pedido.id, null);
+    const nota: any = await recebimentos().create(
+      t,
+      { notaRef: '7', itens: [{ itemId: queijo, qtdEsperada: 4, qtdRecebida: 4, custoUnitario: 2, validade: '2027-01-11' }] } as any,
+      null,
+    );
+    expect(nota.unidadeId).toBe(u); // antes: nula
+    await recebimentos().confirmar(t, null as any, 'gerente', nota.id, null);
+    expect((await movimentos(queijo)).map((m) => [m.q, m.loja])).toEqual([[10, u], [4, u]]);
+    expect((await loteDe(queijo)).map((x) => [x.q, x.loja])).toEqual([[10, u], [4, u]]); // antes: o do pedido, nulo
+    expect((await q(`select unidade_id::text as loja from compra_lista where id = $1`, [pedido.id]))[0].loja).toBe(u);
   });
 });
