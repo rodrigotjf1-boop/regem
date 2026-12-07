@@ -37,6 +37,7 @@ import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { sqlEntradaDeCompra } from '../../common/custo-refeito';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -65,6 +66,37 @@ function alergenosDoDto(v: Record<string, unknown> | null | undefined) {
   } catch (e) {
     throw new BadRequestException((e as Error)?.message ?? 'Alérgenos inválidos.');
   }
+}
+
+/**
+ * A CATEGORIA DO PRODUTO (H2 da auditoria do Estoque, rodada 2 de 07/12/2026): criar e editar gravavam qualquer id — a categoria
+ * excluída (o seletor ainda aberto em outra tela) e a de OUTRA empresa (a lista mostrava o nome dela, V130). E o cruzamento com a
+ * exclusão (`removerCategoria`, frente B): a exclusão contava "nenhum produto ativo", o produto era ligado logo depois e ficava numa
+ * categoria excluída — a chave estrangeira pega `for key share`, que a exclusão lógica (um `update`) não respeita (ERR-1494).
+ * Lida `for share`, na transação que grava e antes da 1ª gravação (V86):
+ *  • a exclusão em curso (`for update`) termina antes e esta leitura já a vê → 409 `CATEGORIA_EXCLUIDA`;
+ *  • a exclusão que chega depois espera esta gravação e conta o produto → 409 `CATEGORIA_EM_USO` (o da frente B).
+ * Sem categoria (vazio), nada a conferir.
+ */
+async function exigirCategoriaAtiva(tx: any, tenantId: string, categoriaItemId: string | null | undefined): Promise<void> {
+  if (!categoriaItemId) return;
+  const r: any = await tx.execute(sql`
+    select nome, deleted_at is not null as excluida from categoria_item
+     where id = ${categoriaItemId}::uuid and tenant_id = ${tenantId}
+       for share`);
+  const [cat] = (r.rows ?? r) as { nome: string; excluida: boolean }[];
+  if (!cat)
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'CATEGORIA_INVALIDA',
+      message: 'A categoria escolhida não existe nesta empresa: nada foi salvo. Feche, abra o produto de novo e escolha a categoria na lista.',
+    });
+  if (cat.excluida)
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'CATEGORIA_EXCLUIDA',
+      message: `A categoria "${cat.nome}" foi excluída: nada foi salvo. Escolha outra categoria (ou nenhuma).`,
+    });
 }
 
 @Injectable()
@@ -101,6 +133,7 @@ export class EstoqueService {
       const fichaId = dto.fichaId
         ? (await conferirFichaDoProduto(tx, tenantId, { fichaId: dto.fichaId, unidade: unidadeMedida, nome })).id
         : null;
+      await exigirCategoriaAtiva(tx, tenantId, dto.categoriaItemId); // H2: só a categoria ativa desta empresa, travada
       const [novo] = await tx
         .insert(itemEstoque)
         .values({
@@ -409,6 +442,14 @@ export class EstoqueService {
             unidade: (patch.unidadeMedida as string | undefined) ?? agora.unidade,
             nome: (patch.nome as string | undefined) ?? agora.nome,
           });
+      }
+      // A CATEGORIA (H2 da auditoria do Estoque, rodada 2 de 07/12/2026): conferida só quando MUDA — o produto antigo numa categoria
+      // já excluída continua editável (o mesmo id reenviado pela gaveta não liga nada de novo); a troca vai só para uma ativa desta
+      // empresa, travada contra a exclusão (`exigirCategoriaAtiva`).
+      if (patch.categoriaItemId) {
+        const [antes] = await tx.select({ categoria: itemEstoque.categoriaItemId }).from(itemEstoque).where(doItem);
+        if (!antes) throw new NotFoundException('Item não encontrado');
+        if (antes.categoria !== patch.categoriaItemId) await exigirCategoriaAtiva(tx, tenantId, patch.categoriaItemId as string);
       }
       const setores = await this.resolverSetores(tx, tenantId, dto);
       if (setores) {
@@ -843,9 +884,11 @@ export class EstoqueService {
       ${sqlLojasDoItem(atual)}
       -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
       ${sqlSaldoDaLoja(tenantId, atual)}
-      left join categoria_item cat on cat.id = i.categoria_item_id
-      left join fornecedor f on f.id = i.fornecedor_id
-      left join setor st on st.id = i.setor_id
+      -- A categoria, o fornecedor e o setor SÓ da mesma empresa (V130; H2 da auditoria do Estoque, rodada 2 de 07/12/2026): o id de
+      -- outra empresa gravado no produto (a gravação não conferia) mostrava o NOME do cadastro dela na lista desta.
+      left join categoria_item cat on cat.id = i.categoria_item_id and cat.tenant_id = i.tenant_id
+      left join fornecedor f on f.id = i.fornecedor_id and f.tenant_id = i.tenant_id
+      left join setor st on st.id = i.setor_id and st.tenant_id = i.tenant_id
       left join ficha_tecnica ft on ft.id = i.ficha_id and ft.tenant_id = i.tenant_id and ft.deleted_at is null
       -- Insumo da loja OU de cadastro compartilhado: o cadastro pode servir às duas lojas,
       -- o saldo é que é de cada uma.
@@ -1045,17 +1088,10 @@ export class EstoqueService {
       }
       // O produto AINDA ATIVO, relido depois da trava (EST-R1-74 da auditoria do Estoque, 06/12/2026): a conferência acima da
       // transação viu o produto ativo, a exclusão (que pega a mesma trava — `removerItem`) terminou enquanto este lançamento
-      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma.
-      const [vivo] = await tx
-        .select({ id: itemEstoque.id })
-        .from(itemEstoque)
-        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)));
-      if (!vivo)
-        throw new ConflictException({
-          statusCode: 409,
-          code: 'PRODUTO_EXCLUIDO',
-          message: 'Este produto foi excluído enquanto o lançamento era feito: nada foi lançado. Feche e confira a lista de produtos.',
-        });
+      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma. A recusa é a do auxiliar comum
+      // (`conferirInsumosVivos`, H1 da rodada 2 de 07/12/2026 — a mesma da nota, do pedido, da perda, da produção e do desfazer):
+      // 409 `PRODUTO_EXCLUIDO` com o nome e `details.itemIds`.
+      await conferirInsumosVivos(tx, tenantId, [dto.itemId], 'lançar este movimento');
       // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
       // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
       // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma

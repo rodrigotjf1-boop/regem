@@ -23,6 +23,8 @@ import { ProduzirDto } from './dto/produzir.dto';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { somarDias } from '../../common/data';
 import { consumirLotes } from '../../common/lotes';
+import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { normalizarUnidade } from '../estoque/unidades';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -231,6 +233,17 @@ export class ProducaoService {
 
     try {
       const corpo = async (tx: any) => {
+        // O PRODUTO DE SAÍDA EXCLUÍDO NO MEIO (H1 da auditoria do Estoque, rodada 2 de 07/12/2026): `exigirSaidaDaFicha` (lá embaixo,
+        // e na ordem de produção antes de chamar aqui) lê o produto SEM trava — a exclusão confirmada depois dessa leitura deixava a
+        // entrada do produzido (e a baixa dos insumos) num produto que não aparece mais em lista nenhuma. Agora o produto de saída é
+        // TRAVADO antes de tudo (a mesma trava que a entrada pegava depois, em `ponderarCustoDaEntrada`; a exclusão em curso termina
+        // antes) e relido antes da 1ª gravação (V86): 409 `PRODUTO_EXCLUIDO` com o nome, nada gravado nem baixado
+        // (`conferirInsumosVivos`, o auxiliar comum). Os insumos da ficha seguem como a baixa da venda (a ficha manda; a exclusão do
+        // insumo que está numa ficha ativa já é recusada no cadastro).
+        if (dto.itemSaidaId) {
+          await travarInsumos(tx, tenantId, [dto.itemSaidaId]);
+          await conferirInsumosVivos(tx, tenantId, [dto.itemSaidaId], 'dar entrada desta produção');
+        }
         // UMA DATA CIVIL PARA A PRODUÇÃO INTEIRA, A DA LOJA (EST-R1-101 da auditoria do Estoque): cada movimento gravava o seu
         // `hojeISO()` — o dia de São Paulo. A ordem concluída em Manaus às 23h30 de 06/12 (03h30 UTC de 07/12) entrava no razão
         // com as duas movimentações (a saída dos insumos e a entrada do produzido) em 07/12, o dia seguinte ao da loja. Agora o
