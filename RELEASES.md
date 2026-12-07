@@ -16,7 +16,7 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Fidelidade — o mesmo telefone pontua em dois planos: sai o índice único antigo `(empresa, telefone)` (07/12; PR #PRNUMB;
+- **Fidelidade — o mesmo telefone pontua em dois planos: sai o índice único antigo `(empresa, telefone)` (07/12; PR #1683;
   migration 566; ERR-1542).**
   **Vai no `.zip`** (a 566 entra na loja pelo apply-all-local; a 045 deixa de criar o índice). **Não pede `.exe`** (nada do
   `sync`/`edge`/daemon mudou; nenhuma tabela nova). **Na nuvem:** a 566 tem `drop` — o dono colou no SQL Editor antes do merge.
