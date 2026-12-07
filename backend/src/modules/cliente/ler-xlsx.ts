@@ -78,6 +78,17 @@ const colunaIdx = (ref: string) => {
 
 // Linhas da 1ª planilha como texto (células vazias = '').
 export function lerXlsx(buf: Buffer): string[][] {
+  return lerXlsxDetalhado(buf).linhas;
+}
+
+/**
+ * As mesmas linhas de `lerXlsx` e, junto, o que o texto sozinho perde (auditoria do Estoque de 06/12/2026, EST-R1-89 e EST-R1-105):
+ *  • `numeroDaLinha[k]`: a linha FÍSICA da planilha (o `r` do `<row>`) — o Excel não grava a linha vazia, e a contagem pela posição
+ *    dizia "linha 2" para o produto da linha 3;
+ *  • `numericas[k][j]`: a célula guarda um NÚMERO cru (sem `t`, ou `t="n"`; ponto decimal) — a célula de TEXTO ("R$ 1.234,50") se
+ *    lê como a pessoa escreveu, na regra brasileira.
+ */
+export function lerXlsxDetalhado(buf: Buffer): { linhas: string[][]; numeroDaLinha: number[]; numericas: boolean[][] } {
   const ent = entradasZip(buf);
   // 1ª planilha: a que o workbook lista primeiro; na prática sheet1.xml.
   const nomeSheet =
@@ -89,11 +100,18 @@ export function lerXlsx(buf: Buffer): string[][] {
 
   const xml = lerEntrada(buf, ent.get(nomeSheet)!);
   const linhas: string[][] = [];
+  const numeroDaLinha: number[] = [];
+  const numericas: boolean[][] = [];
   let posicoes = 0;
+  let fisica = 0;
   // `<row r="5"/>` (linha vazia) também existe — não pode "engolir" a linha seguinte.
-  for (const r of xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+  for (const r of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    // A linha física: o `r` do `<row>`; sem ele, a seguinte à anterior.
+    const rDaLinha = Number((r[1].match(/\br="(\d+)"/) ?? [])[1]);
+    fisica = Number.isInteger(rDaLinha) && rDaLinha > fisica ? rDaLinha : fisica + 1;
     const linha: string[] = [];
-    for (const c of (r[1] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const numerica: boolean[] = [];
+    for (const c of (r[2] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = c[1];
       const ref = (attrs.match(/\br="([A-Z]+\d+)"/) ?? [])[1];
       const i = ref ? colunaIdx(ref) : linha.length;
@@ -108,7 +126,9 @@ export function lerXlsx(buf: Buffer): string[][] {
       else if (tipo === 'inlineStr') texto = textoRico(corpo);
       else if (v != null) texto = entidade(v);
       while (linha.length < i) linha.push('');
+      while (numerica.length < i) numerica.push(false);
       linha[i] = texto;
+      numerica[i] = (tipo === undefined || tipo === 'n') && v != null;
     }
     if (linhas.length >= MAX_LINHAS) {
       // Linha vazia (formatada) depois do teto não conta; com conteúdo, a planilha passou do que o Regem lê.
@@ -116,6 +136,8 @@ export function lerXlsx(buf: Buffer): string[][] {
       continue;
     }
     linhas.push(linha);
+    numeroDaLinha.push(fisica);
+    numericas.push(numerica);
   }
-  return linhas;
+  return { linhas, numeroDaLinha, numericas };
 }

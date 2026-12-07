@@ -581,8 +581,11 @@ export class EstoqueService {
   // compras e etiquetas aponta para ele, e o sync leva a marca para a loja). O que a exclusão
   // quebraria em silêncio é recusado ANTES, com o motivo: saldo que deixaria de aparecer, ficha
   // técnica que deixaria de dar baixa e item do cardápio que deixaria de ter custo e baixa.
-  async exclusaoDoItem(tenantId: string, id: string, atual: string | null = null) {
-    const [alvo] = await this.db
+  //
+  // `db`: a transação de `removerItem`, que já TRAVOU o insumo — a conferência roda depois da trava (EST-R1-74). Sem ela (a
+  // pergunta "pode excluir?" da tela), a leitura avulsa de sempre.
+  async exclusaoDoItem(tenantId: string, id: string, atual: string | null = null, db: any = this.db) {
+    const [alvo] = await db
       .select({ id: itemEstoque.id, nome: itemEstoque.nome, unidadeId: itemEstoque.unidadeId, unidadeMedida: itemEstoque.unidadeMedida })
       .from(itemEstoque)
       .where(
@@ -602,7 +605,7 @@ export class EstoqueService {
       motivos.push('é um cadastro compartilhado entre as lojas');
       comoResolver.push('Escolha "todas as lojas" para excluir.');
     }
-    const res: any = await this.db.execute(sql`
+    const res: any = await db.execute(sql`
       select
         (select count(*)::int from (
            select 1 from movimento_estoque m
@@ -673,18 +676,27 @@ export class EstoqueService {
   }
 
   async removerItem(tenantId: string, id: string, atual: string | null = null, ator?: Ator) {
-    const exame = await this.exclusaoDoItem(tenantId, id, atual);
-    if (!exame.pode)
-      throw new ConflictException(
-        `"${exame.nome}" não pode ser excluído agora: ${exame.motivos.join('; ')}. ${exame.comoResolver.join(' ')}`,
-      );
-    const [row] = await this.db
-      .update(itemEstoque)
-      // `updated_at` junto: é por ele que o sync leva a exclusão para a loja (e para a nuvem).
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(itemEstoque.id, id), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)))
-      .returning({ id: itemEstoque.id });
-    if (!row) throw new NotFoundException('Produto não encontrado');
+    // A conferência e a gravação na MESMA transação, com o insumo TRAVADO antes de ler (EST-R1-74 da auditoria do Estoque,
+    // 06/12/2026; V114): a conferência lia saldo 0, a entrada de 8 kg concluía no meio e a gravação tirava dos ativos um produto
+    // com 8 kg no razão. A trava é a do movimento à mão, da contagem e das notas (`travarInsumos`): quem lança espera a exclusão
+    // terminar (e relê a situação depois da trava — `createMovimento`), e a exclusão que chega atrás de um lançamento relê o
+    // saldo que ele deixou e recusa.
+    const exame = await this.db.transaction(async (tx) => {
+      await travarInsumos(tx, tenantId, [id]);
+      const exame = await this.exclusaoDoItem(tenantId, id, atual, tx);
+      if (!exame.pode)
+        throw new ConflictException(
+          `"${exame.nome}" não pode ser excluído agora: ${exame.motivos.join('; ')}. ${exame.comoResolver.join(' ')}`,
+        );
+      const [row] = await tx
+        .update(itemEstoque)
+        // `updated_at` junto: é por ele que o sync leva a exclusão para a loja (e para a nuvem).
+        .set({ deletedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(itemEstoque.id, id), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)))
+        .returning({ id: itemEstoque.id });
+      if (!row) throw new NotFoundException('Produto não encontrado');
+      return exame;
+    });
     await this.auditoria.registrar({
       tenantId,
       atorId: ator?.colaboradorId,
@@ -722,20 +734,44 @@ export class EstoqueService {
     const [ja] = await this.db.select().from(categoriaItem).where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId)));
     return ja;
   }
+  // Só sem produto ATIVO ligado (decisão do dono "Categoria excluída" da auditoria do Estoque de 06/12/2026 — a recomendada): o seletor
+  // tirava "Grãos" das categorias, mas o produto ligado continuava mostrando o nome, e ninguém sabia. Agora 409 com o motivo, quantos e
+  // até 5 nomes; nada se apaga em silêncio. A categoria TRAVADA (`for update`) antes de contar: o produto que está sendo ligado a ela
+  // agora (a chave estrangeira pega `for key share`) termina antes, e a contagem o vê.
   async removerCategoria(tenantId: string, id: string) {
-    const [row] = await this.db
-      .update(categoriaItem)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(categoriaItem.id, id),
-          eq(categoriaItem.tenantId, tenantId),
-          isNull(categoriaItem.deletedAt),
-        ),
-      )
-      .returning();
-    if (!row) throw new NotFoundException('Categoria não encontrada');
-    return { ok: true };
+    return this.db.transaction(async (tx) => {
+      const [cat] = await tx
+        .select({ id: categoriaItem.id, nome: categoriaItem.nome })
+        .from(categoriaItem)
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)))
+        .for('update');
+      if (!cat) throw new NotFoundException('Categoria não encontrada');
+      // Os nomes em ordem TOTAL (V168): o mesmo pedido mostra sempre os mesmos 5.
+      const res: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce((array_agg(i.nome order by i.nome collate "C", i.id))[1:5], '{}') as nomes
+          from item_estoque i
+         where i.tenant_id = ${tenantId} and i.categoria_item_id = ${id} and i.deleted_at is null`);
+      const r = (res.rows ?? res)[0] ?? {};
+      const n = Number(r.n ?? 0);
+      if (n > 0) {
+        const nomes: string[] = r.nomes ?? [];
+        const lista = nomes.map((x) => `"${x}"`).join(', ') + (n > nomes.length ? ` e mais ${n - nomes.length}` : '');
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'CATEGORIA_EM_USO',
+          message:
+            `A categoria "${cat.nome}" não pode ser excluída: ${n === 1 ? 'está em 1 produto ativo' : `está em ${n} produtos ativos`} ` +
+            `(${lista}). Mude a categoria destes produtos antes de excluir.`,
+          details: { produtos: n, nomes },
+        });
+      }
+      await tx
+        .update(categoriaItem)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)));
+      return { ok: true };
+    });
   }
 
   // Saldo derivado do ledger (entrada +, saida -, ajuste sinalizado).
@@ -971,6 +1007,19 @@ export class EstoqueService {
           .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)));
         if (ja) return aPrimeira(ja);
       }
+      // O produto AINDA ATIVO, relido depois da trava (EST-R1-74 da auditoria do Estoque, 06/12/2026): a conferência acima da
+      // transação viu o produto ativo, a exclusão (que pega a mesma trava — `removerItem`) terminou enquanto este lançamento
+      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma.
+      const [vivo] = await tx
+        .select({ id: itemEstoque.id })
+        .from(itemEstoque)
+        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)));
+      if (!vivo)
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'PRODUTO_EXCLUIDO',
+          message: 'Este produto foi excluído enquanto o lançamento era feito: nada foi lançado. Feche e confira a lista de produtos.',
+        });
       // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
       // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
       // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
