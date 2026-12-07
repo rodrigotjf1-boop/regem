@@ -88,10 +88,14 @@ descrever('separação entre empresas nas integrações (Postgres real)', () => 
       const deB = await colaborador(B, 'Entregador B2');
       const deA = await colaborador(A, 'Entregador A2');
       await q(`insert into ${SCHEMA}.entregador_posicao (colaborador_id, tenant_id, lat, lng) values ($1,$2,-10.5,-20.5), ($3,$4,-11.5,-21.5)`, [deB, B, deA, A]);
-      await pedido(A, 'pronto', { entregador: deB, rastreio: 'rastreiooutra' });
-      await pedido(A, 'pronto', { entregador: deA, rastreio: 'rastreiopropria' });
+      // Na rua (a posição só aparece com o pedido a caminho e na vez do cliente — `delivery/vez-do-cliente.ts`).
+      await pedido(A, 'despachado', { entregador: deB, rastreio: 'rastreiooutra' });
+      const propria = await pedido(A, 'despachado', { entregador: deA, rastreio: 'rastreiopropria' });
       expect((await entregador.rastreioPublico('rastreiooutra')).entregador?.pos).toBeNull();
       expect((await entregador.rastreioPublico('rastreiopropria')).entregador?.pos).toEqual({ lat: -11.5, lng: -21.5 });
+      // Antes de sair, nunca (o entregador pode estar levando outros pedidos — pedido do dono, 07/12/2026).
+      await q(`update pedido_externo set status = 'pronto' where id = $1`, [propria]);
+      expect((await entregador.rastreioPublico('rastreiopropria')).entregador?.pos).toBeNull();
     });
   });
 

@@ -15,6 +15,7 @@ import { pedidosParaORobo } from './pedidos-do-robo';
 import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from './acompanhar-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
+import { pedidosForaDaVez } from '../delivery/vez-do-cliente';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
@@ -1189,7 +1190,7 @@ export class WhatsappService {
         entregadorId: pedidoExterno.entregadorId,
         entregadorNome: pedidoExterno.entregadorNome,
         criadoEm: pedidoExterno.criadoEm,
-        // O acompanhamento (26/11 — "cadê meu pedido?" com a previsão real): as horas, quem entrega, a parada, o link.
+        // O acompanhamento (26/11 — "cadê meu pedido?" com a previsão real): as horas, quem entrega, a vez do cliente, o link.
         id: pedidoExterno.id,
         canal: pedidoExterno.canal,
         raw: pedidoExterno.raw,
@@ -1199,8 +1200,6 @@ export class WhatsappService {
         agendamento: pedidoExterno.agendamento,
         retiradaTipo: pedidoExterno.retiradaTipo,
         rastreioToken: pedidoExterno.rastreioToken,
-        saidaId: pedidoExterno.saidaId,
-        ordemParada: pedidoExterno.ordemParada,
         // O aviso "chegando" (F6, 03/12): a loja do pedido e o endereço (prédio → o aviso da portaria). Não vão ao robô.
         unidadeId: pedidoExterno.unidadeId,
         endereco: pedidoExterno.endereco,
@@ -1223,8 +1222,8 @@ export class WhatsappService {
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
     return pedidosParaORobo(
       comNome.map((r: any) => {
-        // O que só servia à conta não segue para o robô (o token, a saída, o pedido cru, o id).
-        const { id, canal: _c, raw: _r, rastreioToken: _t, saidaId: _s, ordemParada: _o, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, ...resto } = r;
+        // O que só servia à conta não segue para o robô (o token, o pedido cru, o id).
+        const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, ...resto } = r;
         const a = acompanhar.get(String(id));
         return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
       }),
@@ -1242,24 +1241,25 @@ export class WhatsappService {
   }
 
   /**
-   * O `acompanhar` de cada pedido em andamento (`acompanhar-pedido.ts`): uma consulta para as paradas de todas as saídas e a
-   * previsão só da entrega da loja que já saiu (no máximo os 5 pedidos da lista). Nunca derruba a lista.
+   * O `acompanhar` de cada pedido em andamento (`acompanhar-pedido.ts`): uma consulta para a vez do cliente de todos os que
+   * saíram e a previsão só da entrega da loja que já saiu e é a vez dele (no máximo os 5 pedidos da lista). Nunca derruba a lista.
    */
   private async acompanharDosPedidos(tenantId: string, rows: any[]): Promise<Map<string, Acompanhar>> {
     const saida = new Map<string, Acompanhar>();
     const vivos = rows.filter((r) => !['entregue', 'concluido', 'cancelado'].includes(String(r.status)));
     if (!vivos.length) return saida;
-    const saidas = [...new Set(vivos.filter((r) => r.status === 'despachado' && r.saidaId).map((r) => String(r.saidaId)))];
-    const paradas = new Map<string, number>();
-    if (saidas.length) {
+    // A VEZ DO CLIENTE (07/12/2026, `delivery/vez-do-cliente.ts`): os que estão na rua com outra entrega do entregador antes. Sem
+    // conseguir ler, nada do entregador vai ao atendente (nem a previsão, nem o contato) e ele também não promete o aviso da vez
+    // (V37): diz só que saiu.
+    const naRua = vivos.filter((r) => r.status === 'despachado').map((r) => String(r.id));
+    let foraDaVez = new Set<string>();
+    let vezNaoLida = false;
+    if (naRua.length) {
       try {
-        const t: any = await this.db.execute(sql`
-          select saida_id::text as saida, count(*)::int as n from pedido_externo
-           where tenant_id = ${tenantId}::uuid and saida_id::text = any(string_to_array(${saidas.join(',')}, ','))
-           group by saida_id`);
-        for (const l of t?.rows ?? t ?? []) paradas.set(String(l.saida), Number(l.n));
+        foraDaVez = await pedidosForaDaVez(this.db, tenantId, naRua);
       } catch (e: any) {
-        this.logger.warn(`paradas da saída não lidas (o acompanhamento segue sem elas): ${e?.message ?? e}`);
+        vezNaoLida = true;
+        this.logger.warn(`a vez do cliente não foi lida (o acompanhamento segue sem o entregador): ${e?.message ?? e}`);
       }
     }
     const base = basePublicaDoApp();
@@ -1271,14 +1271,20 @@ export class WhatsappService {
     const avisos = await avisoDeChegadaDosPedidos(this.db, tenantId, vivos);
     for (const r of vivos) {
       const daLoja = r.status === 'despachado' && modoEntrega({ tipo: r.tipo, canal: r.canal, raw: r.raw }) !== 'logistica_canal' && r.tipo !== 'retirada';
-      const chega = daLoja && this.previsaoDoPedido ? await this.previsaoDoPedido(tenantId, String(r.id)).catch(() => null) : null;
+      const espera = daLoja && foraDaVez.has(String(r.id).toLowerCase());
+      const semOEntregador = espera || vezNaoLida; // ele ainda não vem até este cliente, ou não se sabe
+      const chega =
+        daLoja && !semOEntregador && this.previsaoDoPedido ? await this.previsaoDoPedido(tenantId, String(r.id)).catch(() => null) : null;
+      const entregador = doEntregador.get(String(r.id)) ?? {};
       const a = acompanharPedido(r, {
         basePublica: base,
         chegaPorVoltaDe: chega,
-        totalDeParadas: r.saidaId ? (paradas.get(String(r.saidaId)) ?? null) : null,
+        esperaAVez: espera,
         prazo: prazos.get(String(r.id)) ?? null,
         avisoDeChegada: avisos.get(String(r.id)) ?? null,
-        ...(doEntregador.get(String(r.id)) ?? {}),
+        ...entregador,
+        // A vez não lida: o contato do entregador não vai (pode ser que ele ainda tenha outra entrega antes).
+        ...(vezNaoLida && daLoja ? { contatoDoEntregador: null } : {}),
       });
       if (a) saida.set(String(r.id), a);
     }

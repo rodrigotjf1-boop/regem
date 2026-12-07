@@ -4,13 +4,23 @@
  * A posição ao vivo só existe com o entregador no app da loja e o GPS dos últimos 10 minutos (`rastreioPublico`); a rota
  * pelas ruas, só com o pedido a caminho e essa posição. Sem ela, a página diz o que se sabe, sem prometer o que não vai
  * aparecer.
+ *
+ * A VEZ DO CLIENTE (pedido do dono, 07/12/2026): com outra entrega do entregador antes desta, o servidor manda `naVez = false`
+ * e nada dele (posição, rota, previsão). A página diz só que o pedido está na rua e que o mapa mostra o entregador quando ele
+ * estiver vindo até o cliente — nunca as paradas nem quantas entregas há antes.
  */
 export type MapaDoRastreio = {
   status: string;
   loja?: { lat: number; lng: number } | null;
   destino?: { lat: number; lng: number } | null;
   entregador?: { pos: { lat: number; lng: number } | null; nome: string | null } | null;
+  /** false = na rua, mas o entregador ainda não vem até este endereço. Ausente (servidor antigo) = como antes. */
+  naVez?: boolean;
 };
+
+/** O texto do pedido na rua esperando a vez do cliente (o mesmo do aviso de "saiu" que o cliente recebeu). */
+export const TEXTO_ESPERANDO_A_VEZ =
+  'O entregador já está na rua com o seu pedido. Quando ele estiver vindo até você, o mapa mostra onde ele está.';
 
 /** O que está no mapa: só os marcadores que aparecem agora. */
 export function legendaDoMapa(d: MapaDoRastreio): string {
@@ -21,6 +31,7 @@ export function legendaDoMapa(d: MapaDoRastreio): string {
 
 /** O texto embaixo do mapa. */
 export function textoDoMapa(d: MapaDoRastreio): string {
+  if (d.status === 'despachado' && d.naVez === false) return TEXTO_ESPERANDO_A_VEZ;
   if (d.entregador?.pos)
     return `${d.entregador.nome ? `${d.entregador.nome} está` : 'O entregador está'} a caminho — a posição atualiza sozinha.`;
   if (d.status === 'despachado')

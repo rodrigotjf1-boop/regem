@@ -31,10 +31,13 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
     await pool.query(`create schema ${SCHEMA}`);
     await pool.query(`create table ${SCHEMA}.entregador_chegada (tenant_id uuid, pedido_id uuid primary key, lat numeric, lng numeric,
       criado_em timestamptz not null default now())`);
+    // O "compartilhar meu contato" do entregador (mig 208, só da nuvem): o rastreio lê quando o pedido tem entregador.
+    await pool.query(`create table ${SCHEMA}.entregador_preferencia (colaborador_id uuid primary key, tenant_id uuid not null,
+      compartilha_contato boolean not null default false, atualizado_em timestamptz not null default now())`);
   });
   afterAll(async () => {
     if (empresas.length) {
-      for (const tabela of ['pedido_externo', 'cardapio_config', 'unidade'])
+      for (const tabela of ['pedido_externo', 'entregador_posicao', 'cardapio_config', 'unidade'])
         await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await q(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => undefined);
     }
@@ -105,5 +108,64 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
     expect(daLoja).toMatchObject({ status: 'confirmado', loja: { lat: -22.9071, lng: -47.0632 }, destino: { lat: -22.91, lng: -47.05 }, entregador: null, rota: null });
     expect(((await entregador.rastreioPublico(tokens.daEmpresa)) as any).loja).toEqual({ lat: -22.8, lng: -47.0 });
     expect(((await entregador.rastreioPublico(tokens.semPonto)) as any).loja).toBeNull();
+  });
+
+  // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`: "o link só fica ativo e mostrando o entregador
+  // quando ele for na direção do cliente"): com outra entrega do entregador antes desta, a página não mostra onde ele está, a rota
+  // nem a previsão — e nunca a parada; entregue a de antes, ele aparece. A loja, o endereço e o código continuam.
+  it('a vez do cliente: com outra entrega antes, nem posição, nem rota, nem previsão — nem parada; na vez, o entregador aparece', async () => {
+    const a = await empresa();
+    await config(a, null, { lat: -22.8, lng: -47.0 });
+    const entregadorId = randomUUID();
+    const saida = randomUUID();
+    // O GPS do entregador de agora (o rastreio só usa o dos últimos 10 min).
+    await q(`insert into entregador_posicao (colaborador_id, tenant_id, lat, lng) values ($1,$2,-22.905,-47.06)`, [entregadorId, a]);
+    const naRua = async (ordem: number, token: string) => {
+      const [{ id }] = await q(
+        `insert into pedido_externo (tenant_id, canal, external_id, tipo, status, itens, total, rastreio_token, codigo_entrega,
+           entregador_id, entregador_nome, saida_id, ordem_parada, despachado_em)
+         values ($1,'cardapio',$2,'entrega','despachado','[]'::jsonb,30,$3,'7391',$4,'Rogério',$5,$6, now() - interval '5 minutes')
+         returning id::text as id`,
+        [a, randomUUID(), token, entregadorId, saida, ordem],
+      );
+      // O endereço do cliente já localizado (sem procurar na internet): -22.92 na 1ª parada, -22.93 na 2ª.
+      await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng) values ($1,$2,$3,-47.05)`, [a, id, (-22.91 - ordem / 100).toFixed(2)]);
+      return id as string;
+    };
+    const tk1 = `r${randomUUID().replace(/-/g, '')}`;
+    const tk2 = `r${randomUUID().replace(/-/g, '')}`;
+    const primeira = await naRua(1, tk1);
+    await naRua(2, tk2);
+    // Sem rede no teste: a rota e o tempo pelas ruas (OSRM) não respondem — a previsão vem da distância em linha reta.
+    const sem = entregador as any;
+    sem.rotaComCache = async () => null;
+    sem.duracaoRotaOsrm = async () => null;
+    try {
+      const esperando: any = await entregador.rastreioPublico(tk2);
+      expect(esperando).toMatchObject({
+        status: 'despachado',
+        naVez: false,
+        statusLabel: 'na rua com o entregador',
+        entregador: { pos: null },
+        loja: { lat: -22.8, lng: -47.0 },
+        destino: { lat: -22.93, lng: -47.05 },
+        etaMin: null,
+        rota: null,
+        codigoEntrega: '7391',
+      });
+      expect(JSON.stringify(esperando)).not.toMatch(/parada|ordem|saida/i);
+      // A 1ª parada é a vez dela: o entregador no mapa e a previsão.
+      const daVez: any = await entregador.rastreioPublico(tk1);
+      expect(daVez).toMatchObject({ naVez: true, statusLabel: 'a caminho', entregador: { pos: { lat: -22.905, lng: -47.06 } } });
+      expect(daVez.etaMin).toEqual(expect.any(Number));
+      // Entregue a 1ª: a 2ª passa a ver o entregador.
+      await q(`update pedido_externo set status = 'entregue' where id = $1`, [primeira]);
+      const agora: any = await entregador.rastreioPublico(tk2);
+      expect(agora).toMatchObject({ naVez: true, statusLabel: 'a caminho', entregador: { pos: { lat: -22.905, lng: -47.06 } } });
+      expect(agora.etaMin).toEqual(expect.any(Number));
+    } finally {
+      delete sem.rotaComCache;
+      delete sem.duracaoRotaOsrm;
+    }
   });
 });

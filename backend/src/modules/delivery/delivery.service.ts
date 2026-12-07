@@ -56,6 +56,8 @@ import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alterac
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
+// A vez do cliente na entrega (07/12/2026): o "saiu" de quem ainda não é o próximo e o registro do aviso "está indo até você".
+import { encerrarAEsperaDaVez, esperarAVez, estaNaVez } from './vez-do-cliente';
 import { telefoneE164 } from '../../common/telefone-e164';
 import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
@@ -5133,6 +5135,8 @@ export class DeliveryService {
       status: ped.status,
       entregadorNome: ped.entregadorNome ?? null,
       motivoCancelamento: ped.motivoCancelamento ?? null,
+      // A vez do cliente (07/12/2026): a loja vê os pedidos dela na hora — diz se este "saiu" espera outra entrega antes.
+      ...(await this.aguardaAVezNaLoja(tenantId, ped, evento)),
     });
     const esperas = [0, 5_000, 20_000, 60_000, 120_000];
     let ultimo = 'sem CLOUD_API/SYNC_TOKEN no servidor local';
@@ -5167,6 +5171,27 @@ export class DeliveryService {
     }
     this.registrarAviso(tenantId, ped.id, 'nuvem', DeliveryService.acaoDoAviso(ped, evento), 'falhou', `a nuvem não enviou o aviso (${ultimo})`);
     this.logger.warn(`[aviso-status] nuvem não enviou o aviso do pedido ${ped.id} (${ultimo}) — tentando pela loja`);
+    await this.enviarPelaLojaSemANuvem(tenantId, ped, evento);
+  }
+
+  /**
+   * A VEZ DO CLIENTE no aviso que a loja pede à nuvem (07/12/2026, `vez-do-cliente.ts`): o "saiu" da entrega do entregador da loja
+   * leva `aguardaAVez` (há outra entrega dele antes desta, ainda na rua). A loja tem os pedidos dela na hora; a nuvem pode ainda não
+   * ter recebido o despacho de antes pelo sync. Não deu para ler: não manda nada (a nuvem decide pelo que ela tem).
+   */
+  private async aguardaAVezNaLoja(tenantId: string, ped: any, evento: string): Promise<{ aguardaAVez?: boolean }> {
+    if (evento !== 'status' || ped?.status !== 'despachado' || ped?.tipo === 'retirada') return {};
+    if (modoEntrega({ tipo: ped.tipo, canal: ped.canal, raw: ped.raw }) === 'logistica_canal') return {};
+    try {
+      return { aguardaAVez: !(await estaNaVez(this.db, tenantId, String(ped.id))) };
+    } catch (e: any) {
+      this.logger.warn(`[aviso-status] pedido ${ped?.id ?? '?'}: a vez do cliente não foi lida na loja — a nuvem decide (${e?.message ?? e})`);
+      return {};
+    }
+  }
+
+  /** A nuvem não atendeu: o que dá para mandar daqui (o n8n da loja), ou o registro de que o cliente ficou sem o aviso. */
+  private async enviarPelaLojaSemANuvem(tenantId: string, ped: any, evento: string): Promise<void> {
     // O "entregador sem contato" só sai pela nuvem: pela loja, o caminho do status reenviaria o "saiu para entrega".
     if (evento === 'sem_contato') return;
     if (evento === EVENTO_CODIGO) {
@@ -5292,13 +5317,21 @@ export class DeliveryService {
       // Não saiu (loja sem robô de WhatsApp, endereço bloqueado): a loja registra o MOTIVO, não "enviado".
       return r.saiu ? { ok: true } : { ok: true, resultado: 'nao_enviado', motivo: r.motivo ?? null };
     }
-    await this.enviarAvisoStatus(tenantId, ped, evento);
+    // A vez do cliente (07/12/2026): o que a loja viu vale (ela tem os pedidos dela na hora). Só o booleano; a loja de versão
+    // antiga não manda — a nuvem decide pelo que tem.
+    const aguardaAVez = typeof dto?.aguardaAVez === 'boolean' ? dto.aguardaAVez : undefined;
+    await this.enviarAvisoStatus(tenantId, ped, evento, { aguardaAVez });
     return { ok: true };
   }
 
   // Monta e envia o aviso (n8n / WhatsApp oficial / notificação no cardápio). `soNoCardapio`: só a notificação do cardápio
   // online — o cliente já foi avisado por outra mensagem (o resumo do atendente: um aviso só no aceite, 05/12/2026).
-  private async enviarAvisoStatus(tenantId: string, ped: any, evento = 'status', opcoes: { soNoCardapio?: boolean } = {}) {
+  private async enviarAvisoStatus(
+    tenantId: string,
+    ped: any,
+    evento = 'status',
+    opcoes: { soNoCardapio?: boolean; aguardaAVez?: boolean } = {},
+  ) {
     // Cancelamento vira evento dedicado 'cancelado' e leva o MOTIVO — o cliente
     // precisa saber por que o pedido foi cancelado (o fluxo n8n trata esse ramo).
     const cancelado = ped.status === 'cancelado';
@@ -5321,8 +5354,13 @@ export class DeliveryService {
       if (eventoStatus) await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
       return;
     }
+    // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`): o pedido que saiu com o entregador da loja junto com
+    // outros e ainda não é o próximo recebe o "saiu" sem a previsão e sem prometer o entregador no mapa — e fica esperando o
+    // aviso "o entregador está indo até você" (`avisarQueEstaIndo`). Nunca se diz quantas entregas há antes.
+    const aguardaAVez = eventoStatus === 'saiu_entrega' && evento === 'status' && (await this.esperaAVez(tenantId, ped, opcoes.aguardaAVez));
+    if (aguardaAVez) ped = { ...ped, aguardaAVez: true };
     // O "saiu para entrega" diz quando chega (Onda 0, 01/11/2026): a mesma conta do rastreio, na hora do aviso.
-    if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
+    else if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
     // "Cheguei" (mig 354): com o ajuste ligado, o aviso de pronto da retirada ensina o cliente a avisar que chegou.
     const cheguei = eventoStatus === 'pronto_retirada' && (await this.chegueiLigado(tenantId, ped));
 
@@ -5346,6 +5384,9 @@ export class DeliveryService {
         : {}),
       // A hora prevista de chegada ("20h15"), quando dá para prever: o fluxo do n8n da loja por QR põe na mensagem.
       ...(ped.previsaoChegada ? { previsaoChegada: ped.previsaoChegada } : {}),
+      // A vez do cliente (07/12/2026): o entregador tem outra entrega antes desta — o fluxo do n8n não promete a chegada; o link
+      // do rastreio (evento `rastreio`) vai quando ele vier até este cliente.
+      ...(aguardaAVez ? { aguardaAVez: true } : {}),
       // "Cheguei" (mig 354): a frase pronta que o fluxo do n8n da loja por QR põe no fim do aviso de pronto.
       ...(cheguei ? { cheguei: 'Quando chegar, responda CHEGUEI.' } : {}),
     };
@@ -5363,6 +5404,7 @@ export class DeliveryService {
 
     if (provedor !== 'cloud') {
       await this.notificarN8n(tenantId, payload);
+      await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
       return;
     }
     // WhatsApp OFICIAL depende do histórico de conversas e dos modelos — só existem na nuvem.
@@ -5380,6 +5422,71 @@ export class DeliveryService {
     if (!eventoStatus) return; // status sem aviso ao cliente ('novo'; 'pronto' de entrega — o aviso é o "saiu")
     await this.gravarNotificacaoPedido(tenantId, ped, eventoStatus);
     await this.avisoPelaOficial(tenantId, ped, eventoStatus, { cheguei });
+    await this.registrarEsperaDaVez(tenantId, ped, eventoStatus, aguardaAVez);
+  }
+
+  /**
+   * O "saiu" desta entrega espera a vez do cliente? Só a entrega do entregador da LOJA (a plataforma acompanha pelo app dela; a
+   * retirada não tem entregador). `daLoja` = o que o servidor da loja viu (vale); sem ele, a conta desta base. Não deu para ler:
+   * o aviso de sempre (a página do rastreio confere a vez de novo antes de mostrar o entregador).
+   */
+  private async esperaAVez(tenantId: string, ped: any, daLoja?: boolean): Promise<boolean> {
+    if (ped?.tipo === 'retirada' || modoEntrega({ tipo: ped?.tipo, canal: ped?.canal, raw: ped?.raw }) === 'logistica_canal') return false;
+    if (typeof daLoja === 'boolean') return daLoja;
+    try {
+      return !(await estaNaVez(this.db, tenantId, String(ped?.id ?? '')));
+    } catch (e: any) {
+      this.logger.warn(`[aviso-status] pedido ${ped?.id ?? '?'}: a vez do cliente não foi lida — vai o aviso de sempre (${e?.message ?? e})`);
+      return false;
+    }
+  }
+
+  /**
+   * NUVEM, no "saiu para entrega": o pedido que saiu fora da vez fica esperando o aviso "está indo até você" (`pedido_aviso_vez`,
+   * mig 568). Gravado DEPOIS do "saiu" — o "está indo" nunca chega antes dele. Saiu já na vez (voltou para a loja e saiu de novo):
+   * a espera de antes acaba, o "saiu" de agora já disse que ele está indo. Nunca rejeita (sem o registro, o cliente fica sem o
+   * segundo aviso; a página do rastreio mostra o entregador quando for a vez do mesmo jeito).
+   */
+  private async registrarEsperaDaVez(tenantId: string, ped: any, eventoStatus: string | null, aguardaAVez: boolean): Promise<void> {
+    if (eventoStatus !== 'saiu_entrega' || ehServidorLocal()) return;
+    try {
+      if (aguardaAVez) await esperarAVez(this.db, tenantId, String(ped.id));
+      else await encerrarAEsperaDaVez(this.db, tenantId, String(ped.id), 'saiu de novo, já na vez do cliente');
+    } catch (e: any) {
+      this.logger.warn(`[aviso-vez] pedido ${ped?.id ?? '?'}: a espera da vez não foi gravada — ${e?.message ?? e}`);
+      if (aguardaAVez)
+        this.registrarAviso(tenantId, ped?.id, 'cliente_whatsapp', 'indo_ate_voce', 'falhou', 'a espera da vez não foi gravada: o aviso "está indo até você" não vai sair');
+    }
+  }
+
+  /**
+   * "O ENTREGADOR ESTÁ INDO ATÉ VOCÊ" (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`): o pedido saiu com o entregador da loja
+   * junto com outros e agora é a vez deste cliente (o entregador terminou a entrega de antes). Só a NUVEM manda (o WhatsApp
+   * oficial e o registro da vez moram lá). Loja da API oficial: o aviso no cardápio online e, no WhatsApp, o texto na janela de 24 h
+   * (com o botão do rastreio, que agora mostra o entregador) ou o modelo `pedido_indo_ate_voce` fora dela — sem o modelo aprovado,
+   * fica só no cardápio e o registro diz o motivo. `null` = a loja não é da oficial: o chamador manda o link pelo evento `rastreio`
+   * do n8n, como a saída de várias paradas sempre fez. Nunca rejeita.
+   */
+  async avisarQueEstaIndo(tenantId: string, pedidoId: string): Promise<{ saiu: boolean; motivo?: string } | null> {
+    try {
+      const [cfg] = await this.db.select({ provedor: cardapioConfig.provedor }).from(cardapioConfig).where(eq(cardapioConfig.tenantId, tenantId));
+      if ((cfg?.provedor ?? 'evolution') !== 'cloud') return null;
+      if (ehServidorLocal()) return { saiu: false, motivo: 'este aviso sai pela nuvem' };
+      const [ped] = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
+      if (ped.status !== 'despachado') return { saiu: false, motivo: 'o pedido não está mais na rua' };
+      // O aviso de status é só do Cardápio Regem (o iFood, a 99 e os integrados avisam o próprio cliente — ERR-342).
+      if (DeliveryService.grupoCanal(String(ped.canal ?? '')) !== 'regem') return { saiu: false, motivo: 'pedido de outro canal: o cliente acompanha pelo app do canal' };
+      const previsaoChegada = await this.horaPrevistaDeChegada(tenantId, ped);
+      const link = ped.rastreioToken ? { url: `${this.basePublica()}/r/${ped.rastreioToken}`, rotulo: 'Acompanhar entrega' } : null;
+      return await this.avisoDoEntregador(tenantId, { ...ped, previsaoChegada }, 'indo_ate_voce', link);
+    } catch (e: any) {
+      this.logger.warn(`[aviso-vez] pedido ${pedidoId}: "está indo até você" não conferido — ${e?.message ?? e}`);
+      return { saiu: false, motivo: 'não deu para conferir o WhatsApp da loja agora' };
+    }
   }
 
   /** O "Cheguei" está ligado na loja do pedido? Na dúvida (erro de leitura), não — o aviso sai como sempre. */
@@ -5875,8 +5982,9 @@ export class DeliveryService {
       }
       const t = DeliveryService.textoNotificacao(eventoStatus, ped);
       // A posição do entregador (09/11/2026) também leva ao rastreio: lá o cliente vê o entregador ao vivo no mapa.
+      // O "está indo até você" (a vez do cliente, 07/12/2026) também: agora a página mostra o entregador.
       const rastreioUrl =
-        (eventoStatus === 'saiu_entrega' || eventoStatus === 'posicao_entregador') && row.rastreioToken
+        (eventoStatus === 'saiu_entrega' || eventoStatus === 'posicao_entregador' || eventoStatus === 'indo_ate_voce') && row.rastreioToken
           ? `${this.basePublica()}/r/${row.rastreioToken}`
           : null;
       await this.db.insert(pedidoNotificacao).values({
@@ -5942,9 +6050,24 @@ export class DeliveryService {
       case 'pronto_retirada': return { titulo: 'Pedido pronto', texto: `Seu pedido${ref} está pronto para retirada! 🎉` };
       case 'saiu_entrega': {
         const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;
+        // A VEZ DO CLIENTE (07/12/2026): o entregador tem outra entrega antes desta — sem previsão e sem prometer o mapa agora;
+        // nunca quantas entregas nem em que lugar da fila.
+        if (ped.aguardaAVez)
+          return {
+            titulo: 'Saiu para entrega',
+            texto: `Seu pedido${ref} já está na rua com o entregador! 🛵 Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está. O link do acompanhamento está ${abaixo}.${lembrete}`,
+          };
         // A hora prevista (`horaPrevistaDeChegada`), quando deu para prever na hora do aviso.
         const chega = ped.previsaoChegada ? ` Chega por volta das ${ped.previsaoChegada}.` : '';
         return { titulo: 'Saiu para entrega', texto: `Seu pedido${ref} saiu para entrega! 🛵${chega} Acompanhe a chegada ${abaixo}.${lembrete}` };
+      }
+      // A vez do cliente chegou (07/12/2026): o entregador terminou a entrega de antes e vem para cá. O nome, só se ELE autorizou.
+      case 'indo_ate_voce': {
+        const nome = String(ped.chegandoEntregadorNome ?? '').trim();
+        const quem = nome ? `O entregador ${nome}` : 'O entregador';
+        const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;
+        const chega = ped.previsaoChegada ? ` Chega por volta das ${ped.previsaoChegada}.` : '';
+        return { titulo: 'O entregador está indo até você', texto: `${quem} está indo até você com o seu pedido${ref}! 🛵${chega} Acompanhe a chegada ${abaixo}.${lembrete}` };
       }
       // A resposta do entregador a um aviso do atendimento (mig 391): o mesmo texto do chat do iFood/99.
       case 'entregador_a_caminho':

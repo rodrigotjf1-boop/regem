@@ -309,7 +309,7 @@ export function ModelosWhatsapp({ pode }: { pode: boolean }) {
   async function reenviarUtilidade() {
     if (!confirm(
       'Enviar a biblioteca de modelos de UTILIDADE (avisos de status do pedido) para ANÁLISE DA META?\n\n' +
-      '• São os avisos "em produção", "pronto", "saiu para entrega", "chegando", "entregador sem contato", "entregue", "cancelado", "atrasado" e "atendimento".\n' +
+      '• São os avisos "em produção", "pronto", "saiu para entrega", "o entregador está indo até você", "chegando", "entregador sem contato", "entregue", "cancelado", "atrasado" e "atendimento".\n' +
       '• Vão para a WABA do número PRINCIPAL (é dele que saem os avisos).\n' +
       '• São enviados os que ainda NÃO existem e os que estão em RASCUNHO. Reprovados não são reenviados aqui.',
     )) return;
