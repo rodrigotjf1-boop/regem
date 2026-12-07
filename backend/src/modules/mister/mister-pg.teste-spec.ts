@@ -40,6 +40,8 @@ import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXT
 import { MisterAgenteService } from './mister-agente.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
+import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
+import { lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO } from './mister-avisos.regras';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
 import { AvisosNaTelaService } from './avisos-na-tela.service';
@@ -307,6 +309,12 @@ class AvisosDeTeste extends MisterAvisosService {
   chats: any[] | null = [];
   protected async chatsSemResposta(so?: string[]) {
     return this.chats ?? super.chatsSemResposta(so);
+  }
+  /** PC11c: o que o Liame mandou (as lojas liberadas e os avisos abertos); null = o banco de verdade; 'falha' = a leitura cai. */
+  marketing: MarketingParaOsAvisos | null | 'falha' = { lojas: [], avisos: [] };
+  protected async marketingDoLiame(so?: string[]) {
+    if (this.marketing === 'falha') throw new Error('o banco caiu no meio da leitura');
+    return this.marketing ?? super.marketingDoLiame(so);
   }
 }
 
@@ -613,6 +621,7 @@ export function testesDoMisterComPostgres(): void {
       kdsAvisos.length = 0;
       emitidos.length = 0;
       avisos.incidentes = [];
+      avisos.marketing = { lojas: [], avisos: [] };
     });
 
     // ───────────────────────────── o número e a chave geral ─────────────────────────────
@@ -4761,7 +4770,19 @@ export function testesDoMisterComPostgres(): void {
       // põe em "Documentos e dinheiro").
       // E o da validade pendente (P1 de "Pedidos e recebimento", 25/11): no fim, ao gerente; a tela o põe em "Na loja".
       // E o do pedido atrasado (P3, 25/11): também ao gerente, em "Na loja".
-      expect(tela.avisos).toHaveLength(17);
+      // E os cinco do grupo "Marketing (Liame)" (PC11c, D-PC-44) no fim: ao presidente; o quinto também ao suporte da DMS.
+      expect(tela.avisos).toHaveLength(22);
+      expect(tela.avisos.slice(17).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
+        ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
+        ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
+        ['marketing_aprovacao_vencendo', 'Marketing (Liame)', ['presidente']],
+        ['marketing_plano_acabando', 'Marketing (Liame)', ['presidente']],
+        ['marketing_liame_parou', 'Marketing (Liame)', ['presidente', 'dms']],
+      ]);
+      // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
+      await expect(
+        avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'marketing_publicacao_falhou', ligado: true, destinos: ['presidente', 'tela'], escalaMin: null, escalaPara: [] }] }),
+      ).rejects.toThrow('a tela da loja, o KDS e o Atendimento não recebem aviso de marketing');
       // H2b dos dias especiais: o "Feriado chegando", DESLIGADO, ao presidente e ao gerente.
       expect(tela.avisos[16]).toMatchObject({ tipo: 'feriado_chegando', grupo: 'Na loja', padrao: true, regra: { ligado: false, destinos: ['presidente', 'gerente'], parametro: null } });
       expect(tela.avisos[14]).toMatchObject({ tipo: 'validade_pendente', grupo: 'Na loja', padrao: true, regra: { ligado: true, destinos: ['gerente'], parametro: null } });
@@ -4816,6 +4837,155 @@ export function testesDoMisterComPostgres(): void {
       // A trilha nunca guarda o telefone inteiro.
       expect(JSON.stringify(fechado.entregas)).not.toContain(tel);
     });
+
+    // ── PC11c (P49, D-PC-44/46): os avisos do grupo "Marketing (Liame)" pela volta de verdade (só a leitura do Liame é dublê) ──
+    const comMarketing = async (fn: () => Promise<void>) => {
+      const antes = process.env.MISTER_MARKETING;
+      process.env.MISTER_MARKETING = '1';
+      try {
+        await fn();
+      } finally {
+        if (antes === undefined) delete process.env.MISTER_MARKETING;
+        else process.env.MISTER_MARKETING = antes;
+      }
+    };
+    const lojaDoLiame = (extra: Record<string, unknown> = {}) => ({
+      tenantId: A,
+      unidadeId: lojaDeA,
+      loja: 'Loja Centro',
+      daLoja: true,
+      liberadoEm: new Date(Date.now() - 30 * 86_400_000),
+      ultimoResumo: new Date(Date.now() - 2 * 86_400_000),
+      ...extra,
+    });
+    const avisoDoLiame = (referencia: string, aviso: Record<string, unknown> = {}) => ({
+      tenantId: A,
+      unidadeId: lojaDeA,
+      loja: 'Loja Centro',
+      referencia,
+      geradoEm: new Date(Date.now() - 60_000),
+      aviso: { tipo: 'conta_desconectada', situacao: 'aberto', desde: new Date(Date.now() - 26 * 60_000).toISOString(), conta: 'instagram', ...aviso },
+    });
+    const doMarketing = async () => q(`select * from mister_aviso where tenant_id = $1 and tipo like 'marketing_%' order by aberto_em`, [A]);
+    const ajusteDoGerente = (ligado: boolean) =>
+      q(
+        `insert into mister_conversa_config (tenant_id, marketing_gerente) values ($1, $2)
+         on conflict (tenant_id) do update set marketing_gerente = excluded.marketing_gerente`,
+        [A, ligado],
+      );
+
+    it('PC11c: o aviso do Liame abre UMA vez pela chave, vai ao presidente, fecha pela chave com o "Resolvido" e a mesma chave não reabre', async () =>
+      comMarketing(async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        numero.pedidos.length = 0;
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [avisoDoLiame('conta:ig:1')] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        // A segunda volta com o mesmo aviso do Liame: renova, não abre outro (o índice único parcial pela chave).
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0, resolvidos: 0 });
+        const [aberto] = await doMarketing();
+        expect(aberto).toMatchObject({ tipo: 'marketing_conta_desconectada', situacao: 'aberto', chave: `liame:${lojaDeA}:conta:ig:1`, unidade_id: lojaDeA });
+        expect(aberto.titulo).toBe('Loja Centro · marketing: a conta do Instagram desconectou do Liame');
+        expect(numero.enviadas.filter((e) => e.para === tel)).toHaveLength(1);
+        expect(numero.enviadas[0].texto.startsWith('⚠️ Loja Centro · marketing: a conta do Instagram desconectou do Liame.')).toBe(true);
+        expect(aberto.entregas).toEqual([expect.objectContaining({ destino: 'presidente', fase: 'abriu', ok: true, final: tel.slice(-4) })]);
+        // O Liame mandou "fechado": a referência some da leitura → o "Resolvido" ao presidente.
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [] };
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1, calados: 0 });
+        expect(numero.enviadas.at(-1)?.texto).toMatch(/^✅ Resolvido: Loja Centro · marketing: a conta do Instagram desconectou do Liame\./);
+        // A mesma referência de novo aberta no Liame: a chave que o Liame já fechou não abre outro episódio.
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [avisoDoLiame('conta:ig:1')] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0 });
+        expect((await doMarketing()).map((a: any) => a.situacao)).toEqual(['resolvido']);
+        // Uma referência nova (outro episódio) abre.
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [avisoDoLiame('conta:ig:2')] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+      }));
+
+    it('PC11c: sem a permissão (a loja sai da leitura) ou com o marketing desligado, o aviso fecha CALADO — nunca "Resolvido"; a leitura que falha não fecha nada', async () =>
+      comMarketing(async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [avisoDoLiame('pub:1', { tipo: 'publicacao_falhou', formato: 'reels', tentativas: 2 })] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        numero.pedidos.length = 0;
+        // A leitura caiu: o aviso fica aberto como estava (nem "Resolvido", nem calado).
+        avisos.marketing = 'falha';
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0, resolvidos: 0, calados: 0 });
+        expect((await doMarketing()).map((a: any) => a.situacao)).toEqual(['aberto']);
+        // A permissão saiu (a loja não está mais entre as liberadas): fecha calado, sem mensagem.
+        avisos.marketing = { lojas: [], avisos: [] };
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 0, calados: 1 });
+        expect(numero.enviadas).toEqual([]);
+        expect((await doMarketing())[0]).toMatchObject({ situacao: 'resolvido', dados: expect.objectContaining({ fechou: 'desligado' }) });
+        // O marketing desligado nesta instalação: o aberto fecha calado também.
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [avisoDoLiame('pub:2', { tipo: 'publicacao_falhou' })] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        numero.pedidos.length = 0;
+        delete process.env.MISTER_MARKETING;
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 0, calados: 1 });
+        expect(numero.enviadas).toEqual([]);
+      }));
+
+    it('PC11c: "o Liame parou de mandar o resumo" só com mais de 8 dias, vai ao presidente e ao suporte da DMS e fecha quando o resumo chega', async () =>
+      comMarketing(async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        const dia = 86_400_000;
+        avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(Date.now() - 7 * dia) })], avisos: [] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 0 });
+        avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(Date.now() - 9 * dia) })], avisos: [] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        const [parou] = await doMarketing();
+        expect(parou).toMatchObject({ tipo: 'marketing_liame_parou', chave: `liame:parou:${lojaDeA}`, titulo: 'Loja Centro · marketing: o Liame parou de mandar o resumo' });
+        expect(parou.entregas.map((e: any) => [e.destino, e.ok])).toEqual(
+          expect.arrayContaining([
+            ['presidente', true],
+            ['dms', true],
+          ]),
+        );
+        // O resumo chegou: fecha com o "Resolvido".
+        avisos.marketing = { lojas: [lojaDoLiame({ ultimoResumo: new Date(Date.now() - 60_000) })], avisos: [] };
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        expect(numero.enviadas.at(-1)?.texto).toMatch(/^✅ Resolvido: Loja Centro · marketing: o Liame parou de mandar o resumo\./);
+      }));
+
+    it('PC11c: o gerente só recebe o aviso de marketing com "O gerente vê o marketing da loja dele" ligado AGORA; sem ele, vai ao presidente', async () =>
+      comMarketing(async () => {
+        const telAna = telefone();
+        const telCarlos = telefone();
+        await ligar('ana', telAna);
+        await ligar('carlos', telCarlos, A, 'gerente');
+        await janelaAberta('ana');
+        await janelaAberta('carlos');
+        await avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'marketing_aprovacao_vencendo', ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [] }] });
+        numero.pedidos.length = 0;
+        const vencendo = (ref: string) => avisoDoLiame(ref, { tipo: 'aprovacao_vencendo', quantidade: 6, prazo: new Date(Date.now() + 3 * 3_600_000).toISOString() });
+        // O ajuste desligado (o padrão): o gerente não recebe; vai ao presidente, com o motivo.
+        await ajusteDoGerente(false);
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [vencendo('aprov:1')] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        expect(numero.enviadas.map((e) => e.para)).toEqual([telAna]);
+        expect((await doMarketing())[0].entregas).toEqual([expect.objectContaining({ destino: 'gerente', ok: true, final: telAna.slice(-4), motivo: 'gerente_sem_o_marketing_foi_ao_presidente' })]);
+        // Ligado agora: o próximo vai ao gerente da loja.
+        await ajusteDoGerente(true);
+        numero.pedidos.length = 0;
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [vencendo('aprov:1'), vencendo('aprov:2')] };
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 1 });
+        expect(numero.enviadas.map((e) => e.para)).toEqual([telCarlos]);
+        expect(numero.enviadas[0].texto.startsWith('⏱️ Loja Centro · marketing: aprovação vencendo no Liame.')).toBe(true);
+        // Desligado de novo: o "Resolvido" do aviso que o gerente recebeu não vai a ele.
+        await ajusteDoGerente(false);
+        numero.pedidos.length = 0;
+        avisos.marketing = { lojas: [lojaDoLiame()], avisos: [vencendo('aprov:1')] };
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 1 });
+        expect(numero.enviadas.map((e) => e.para)).not.toContain(telCarlos);
+        await q(`delete from mister_conversa_config where tenant_id = $1`, [A]);
+        await q(`delete from mister_aviso_regra where tenant_id = $1`, [A]);
+      }));
 
     it('versão 4, M4c: o aviso escrito pelo Mister — só com o grupo ligado; o texto conferido no perfil da empresa; o fixo quando a IA inventa número ou falha; fora das 24 h, o modelo sem chamar a IA', async () => {
       process.env.ANTHROPIC_API_KEY = 'sk-ant-api03-da-distribuicao';
@@ -9356,7 +9526,7 @@ export function testesDoMisterComPostgres(): void {
 
       it('o ajuste da empresa: "pergunta antes" segura o boleto que lançaria sozinho; desligado, a foto segue como antes; o salvar confere', async () => {
         // Versão 4 (mig 447): o jeito vem junto, no padrão (nada muda). M4d (mig 452): o "fica de olho" nasce desligado.
-        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
+        const SEM_JEITO = { analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,perfil: 'hoje', jeito: null, avisosEscritos: [], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null };
         expect(await conversa.daEmpresa(A)).toEqual({ documentosLigado: true, documentosModo: 'sozinho', ...SEM_JEITO });
         await expect(conversa.salvar(usuario('ana'), { documentosModo: 'sempre' })).rejects.toBeInstanceOf(BadRequestException);
         await expect(conversa.salvar(usuario('ana'), { documentosLigado: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
@@ -9410,12 +9580,12 @@ export function testesDoMisterComPostgres(): void {
         await expect(conversa.salvar(usuario('ana'), { avisosEscritos: 'loja' })).rejects.toBeInstanceOf(BadRequestException);
         // O jeito vira uma linha só, com os espaços apertados; os grupos saem na ordem da tela, sem repetir.
         const r = await conversa.salvar(usuario('ana'), { perfil: 'descontraido', jeito: '  Fale como sócio,\n sem formalidade.  ', avisosEscritos: ['fiscal', 'loja', 'loja'] });
-        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(r.conversa).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,documentosLigado: true, documentosModo: 'sozinho', perfil: 'descontraido', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         expect(auditados.filter((a) => a.acao === 'mister_conversa_alterada').at(-1)).toMatchObject({ detalhe: { antes: { perfil: 'hoje', jeito: null }, depois: { perfil: 'descontraido' } } });
         // Salvar só o perfil não apaga o jeito, os grupos nem o ajuste dos documentos.
         await conversa.salvar(usuario('ana'), { documentosModo: 'perguntar' });
         await conversa.salvar(usuario('ana'), { perfil: 'objetivo' });
-        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
+        expect(await conversa.daEmpresa(A)).toEqual({ analisesProfundas: false, vozComEmocao: false, ligarPelaIa: false, iaForteNasTarefas: false, aprenderModelos: false, respostasEscritas: false, aprenderTarefas: false, imagemNaConversa: false, marketingGerente: false, marketingNoResumo: true,documentosLigado: true, documentosModo: 'perguntar', perfil: 'objetivo', jeito: 'Fale como sócio, sem formalidade.', avisosEscritos: ['loja', 'fiscal'], ficaDeOlho: false, resumoEntrega: 'botoes', responderAudio: false, pinACadaH: null });
         // M4d (mig 452): o "fica de olho" liga e desliga só com booleano (V15), sem mexer no resto.
         await expect(conversa.salvar(usuario('ana'), { ficaDeOlho: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
         expect((await conversa.salvar(usuario('ana'), { ficaDeOlho: true })).conversa).toMatchObject({ ficaDeOlho: true, perfil: 'objetivo', avisosEscritos: ['loja', 'fiscal'] });
@@ -9451,6 +9621,21 @@ export function testesDoMisterComPostgres(): void {
         ia.roteiro = [falar('Oi!')];
         await agenteComJeito.responder(escopo, [], 'oi');
         expect(ia.pedidos[0].system[1].text).not.toMatch(/Jeito de falar|Jeito da empresa/);
+      });
+
+      it('PC11c: os dois ajustes do marketing pela tela — só booleano (V15), grava só o que veio, auditado; a outra empresa no padrão', async () => {
+        await expect(conversa.salvar(usuario('ana'), { marketingGerente: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
+        await expect(conversa.salvar(usuario('ana'), { marketingNoResumo: 1 })).rejects.toBeInstanceOf(BadRequestException);
+        expect((await conversa.salvar(usuario('ana'), { marketingGerente: true })).conversa).toMatchObject({ marketingGerente: true, marketingNoResumo: true });
+        expect((await lerAjustesDoMarketing(db, A))).toEqual({ gerente: true, noResumo: true });
+        // Salvar só o "no resumo" mantém o do gerente (o ausente mantém o salvo).
+        expect((await conversa.salvar(usuario('ana'), { marketingNoResumo: false })).conversa).toMatchObject({ marketingGerente: true, marketingNoResumo: false });
+        expect(auditados.filter((a) => a.acao === 'mister_conversa_alterada').at(-1)).toMatchObject({
+          detalhe: { antes: { marketingNoResumo: true }, depois: { marketingGerente: true, marketingNoResumo: false } },
+        });
+        expect(await conversa.daEmpresa(B)).toMatchObject({ marketingGerente: false, marketingNoResumo: true });
+        await conversa.salvar(usuario('ana'), { marketingGerente: false, marketingNoResumo: true });
+        expect((await lerAjustesDoMarketing(db, A))).toEqual({ gerente: false, noResumo: true });
       });
 
       it('versão 4, M4b: a memória — as recusas, quem pode, trocar e esquecer pelo trecho, a tela, o limite com a trava, o bloco da conversa, a ferramenta e o desligar', async () => {

@@ -33,7 +33,7 @@ import { avisoDoMarketing, resumoCompleto } from './marketing-resumo.teste-spec'
 import { BASE_TIPO_PROBLEMA } from './problema';
 import { type EscopoDoMister, MisterFerramentasService } from '../mister/mister-ferramentas.service';
 import { NAO_MEDIDO, situacaoDaLoja } from '../mister/mister-marketing';
-import { lerAjustesDoMarketing, lerMarketingDasLojas } from '../mister/mister-marketing.leitura';
+import { AVISOS_DO_LIAME_POR_LOJA, lerAjustesDoMarketing, lerMarketingDasLojas, lerMarketingParaAvisos } from '../mister/mister-marketing.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -50,6 +50,8 @@ import { lerAjustesDoMarketing, lerMarketingDasLojas } from '../mister/mister-ma
 // existe (o caso do piloto); a gravação, a repetição igual, o mais novo vence, a corrida; o tamanho; o formato (o campo
 // proibido e o link de fora, pelo pipe global); a régua de acesso (V75); o aviso; a rotina da guarda (D-PC-49). E a PC11b: o Mister
 // lê o resumo guardado pela régua de agora (V130) — os quatro estados por loja, o gerente só com o ajuste e sem C e D, a mig 558.
+// E a PC11c: o "Parar de receber o resumo" por HTTP (tira só a permissão do marketing, a porta passa a recusar, auditado), a leitura
+// dos avisos do Mister pela régua de agora (`lerMarketingParaAvisos`) e o cartão do Resumo do gerente sem C e D.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -581,6 +583,149 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
     expect(await linhas(C)).toHaveLength(1);
   });
 
+  // ───────────────────────────── PC11c: "Parar de receber o resumo" (D-PC-48) ─────────────────────────────
+
+  const pararDeReceber = async (quem: Pessoa, acesso: string, corpo: any) => {
+    const r = await chamar(`/aplicativos-conectados/${acesso}/parar-de-receber`, { quem, corpo });
+    return { status: r.status, c: (await r.json().catch(() => null)) as any };
+  };
+  const escoposDe = async (acesso: string) => [...((await q(`select escopos from integracao_token_loja where id = $1`, [acesso]))[0].escopos as string[])].sort();
+  const retiradas = (acesso: string) => registros.filter((x) => x.acao === 'integracao.permissao_retirada' && x.entidadeId === acesso);
+
+  it('PC11c · "Parar de receber o resumo": tira SÓ o resumo, o acesso segue vivo, a porta passa a recusar, auditado; as recusas antes de gravar; repetido = jaRetirada', async () => {
+    const e = await empresa('Parar', ['Parar Loja']);
+    const { ligacao } = await clique(e, { escopo: COM_O_RESUMO, opcionais: ['marketing.resumo.enviar'] });
+    const acesso = await acessoDa(e);
+    expect((await enviar(ligacao, semana(30))).status).toBe(200);
+    const TODAS = ['cupons.ler', 'marketing.resumo.enviar', 'pedidos.ler'];
+    expect(await escoposDe(acesso)).toEqual(TODAS);
+
+    // Aplicativos conectados: o "Envia ao Regem" com a hora do último resumo de cada tipo (o da semana chegou; o do dia, ainda não).
+    const naLista = async () => {
+      const r = await chamar('/aplicativos-conectados', { quem: e.pres });
+      expect(r.status).toBe(200);
+      const c: any = await r.json();
+      return c.aplicativos.find((a: any) => a.cliente === 'liame').acessos.find((x: any) => x.id === acesso);
+    };
+    const antes = await naLista();
+    expect(antes.envia.resumo).toMatchObject({ lido: true, dia: null });
+    expect(antes.envia.resumo.semana).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+    // As recusas, todas antes de gravar (V158): campo a mais, outra permissão, corpo vazio, id torto, o acesso de outra empresa e o
+    // gerente (a rota é do presidente). Nada muda e nada vai para a auditoria.
+    const gerente: Pessoa = { id: randomUUID(), tenant: e.tenant, nome: 'Gerente Teste', cat: 'gerente' };
+    const MKT = { permissao: 'marketing.resumo.enviar' };
+    expect((await pararDeReceber(e.pres, acesso, { ...MKT, escopos: [] })).status).toBe(400);
+    expect((await pararDeReceber(e.pres, acesso, { permissao: 'pedidos.ler' })).status).toBe(400);
+    expect((await pararDeReceber(e.pres, acesso, {})).status).toBe(400);
+    expect((await pararDeReceber(e.pres, 'nao-e-um-id', MKT)).status).toBe(400);
+    const deB = await acessoDa(B);
+    const escoposDeB = await escoposDe(deB);
+    expect((await pararDeReceber(e.pres, deB, MKT)).status).toBe(404);
+    expect(await escoposDe(deB)).toEqual(escoposDeB);
+    expect((await pararDeReceber(gerente, acesso, MKT)).status).toBe(403);
+    expect(await escoposDe(acesso)).toEqual(TODAS);
+    expect(retiradas(acesso)).toHaveLength(0);
+
+    // O presidente para: sai só o resumo; o acesso continua vivo (as leituras seguem).
+    const feito = await pararDeReceber(e.pres, acesso, MKT);
+    expect([feito.status, feito.c.ok, feito.c.jaRetirada]).toEqual([200, true, false]);
+    expect([...feito.c.escopos].sort()).toEqual(['cupons.ler', 'pedidos.ler']);
+    expect(await escoposDe(acesso)).toEqual(['cupons.ler', 'pedidos.ler']);
+    expect((await q(`select revogado_em from integracao_token_loja where id = $1`, [acesso]))[0].revogado_em).toBeNull();
+    expect(retiradas(acesso)).toEqual([
+      expect.objectContaining({
+        tenantId: e.tenant,
+        unidadeId: e.lojas[0],
+        atorId: e.pres.id,
+        atorPerfil: 'presidente',
+        detalhe: expect.objectContaining({ cliente: 'liame', permissao: 'marketing.resumo.enviar', por: 'loja' }),
+      }),
+    ]);
+    // O Liame manda o resumo seguinte: a porta recusa com o código próprio.
+    const outra = semana(5, (r) => ((r.referencia = r.periodo.de = '2026-11-16'), (r.periodo.ate = '2026-11-22')));
+    const tirada = await enviar(ligacao, outra);
+    expect([tirada.status, tirada.c.type]).toEqual([403, `${BASE_TIPO_PROBLEMA}permissao-retirada`]);
+    // A lista já não mostra o "Envia ao Regem".
+    expect(await naLista()).not.toHaveProperty('envia');
+    // Repetido: idempotente, sem auditoria nova.
+    const de2 = await pararDeReceber(e.pres, acesso, MKT);
+    expect([de2.status, de2.c.jaRetirada]).toEqual([200, true]);
+    expect(retiradas(acesso)).toHaveLength(1);
+    // A guarda (D-PC-49) passa a contar os 30 dias do que ficou guardado.
+    expect(await servico.limpar(e.tenant)).toEqual({ desmarcadas: 0, marcadas: 1, apagadas: 0 });
+
+    // A única permissão do acesso → 409 ("Revogar"); o acesso revogado → 409. Nada muda.
+    await q(`update integracao_token_loja set escopos = array['marketing.resumo.enviar'] where id = $1`, [acesso]);
+    expect((await pararDeReceber(e.pres, acesso, MKT)).status).toBe(409);
+    expect(await escoposDe(acesso)).toEqual(['marketing.resumo.enviar']);
+    await q(`update integracao_token_loja set escopos = array['pedidos.ler', 'marketing.resumo.enviar'], revogado_em = now() where id = $1`, [acesso]);
+    expect((await pararDeReceber(e.pres, acesso, MKT)).status).toBe(409);
+    expect(await escoposDe(acesso)).toEqual(['marketing.resumo.enviar', 'pedidos.ler']);
+    expect(retiradas(acesso)).toHaveLength(1);
+  });
+
+  // ───────────────────────────── PC11c: o que os avisos do Mister leem (a régua de agora, V130) ─────────────────────────────
+
+  it('PC11c · a leitura dos avisos: só a loja liberada AGORA, o aviso aberto pela chave, o fechado sai, o teto por loja marcado', async () => {
+    const e = await empresa('Avisos', ['Avisos Loja']);
+    const { ligacao } = await clique(e, { escopo: COM_O_RESUMO, opcionais: ['marketing.resumo.enviar'] });
+    const acesso = await acessoDa(e);
+    const ler = () => lerMarketingParaAvisos(db, [e.tenant]);
+
+    // Liberada e sem resumo: a liberação conta ("o Liame parou" mede dela), sem o último resumo.
+    let l = await ler();
+    expect(l.lojas).toEqual([expect.objectContaining({ tenantId: e.tenant, unidadeId: e.lojas[0], loja: 'Avisos Loja', daLoja: true, ultimoResumo: null })]);
+    expect(l.lojas[0].liberadoEm).toBeInstanceOf(Date);
+    expect([l.avisos, l.lojasNoTeto]).toEqual([[], []]);
+
+    // O resumo e o aviso aberto, pela porta.
+    expect((await enviar(ligacao, semana(60))).status).toBe(200);
+    expect((await enviar(ligacao, avisoDoMarketing({ gerado_em: haSegundos(50) }))).status).toBe(200);
+    l = await ler();
+    expect(l.lojas[0].ultimoResumo).toBeInstanceOf(Date);
+    expect(l.avisos.map((a) => [a.loja, a.referencia, (a.aviso as any).tipo])).toEqual([['Avisos Loja', 'conta-desconectada:instagram:2026-11-30', 'conta_desconectada']]);
+    // O Liame fecha pela MESMA chave: o aviso sai da leitura (a volta do Mister o fecha como resolvido).
+    const fecha = avisoDoMarketing({ gerado_em: haSegundos(40) });
+    fecha.aviso = { ...fecha.aviso, situacao: 'fechado', ate: haSegundos(40) };
+    expect((await enviar(ligacao, fecha)).status).toBe(200);
+    expect((await ler()).avisos).toEqual([]);
+
+    // O teto: um aberto a mais do que a leitura leva → os mais novos e a loja marcada (o que ficou de fora não é "resolvido").
+    for (let i = 0; i <= AVISOS_DO_LIAME_POR_LOJA; i++)
+      await q(
+        `insert into marketing_resumo (tenant_id, unidade_id, cliente, ligacao_id, tipo, referencia, formato, gerado_em, blocos, situacao_aviso, conteudo_hash)
+         values ($1, $2, 'liame', $3, 'aviso', $4, 1, now() - make_interval(mins => $5::int),
+                 jsonb_build_object('aviso', jsonb_build_object('tipo', 'aprovacao_pendente', 'situacao', 'aberto')), 'aberto', repeat('0', 64))`,
+        [e.tenant, e.lojas[0], acesso, `aprovacao-pendente:${i}`, i + 1],
+      );
+    l = await ler();
+    expect(l.avisos).toHaveLength(AVISOS_DO_LIAME_POR_LOJA);
+    expect(l.avisos.map((a) => a.referencia)).not.toContain(`aprovacao-pendente:${AVISOS_DO_LIAME_POR_LOJA}`);
+    expect(l.lojasNoTeto).toEqual([`${e.tenant}|${e.lojas[0]}`]);
+
+    // A régua de agora: a permissão tirada, o acesso vencido, a loja apagada, a empresa apagada e a ligação revogada → a loja sai,
+    // com tudo o que ficou guardado dela.
+    const fora = async (porque: string) => expect([porque, await ler()]).toEqual([porque, { lojas: [], avisos: [] }]);
+    await q(`update integracao_token_loja set escopos = array_remove(escopos, 'marketing.resumo.enviar') where id = $1`, [acesso]);
+    await fora('permissão tirada');
+    await q(`update integracao_token_loja set escopos = array_append(escopos, 'marketing.resumo.enviar') where id = $1`, [acesso]);
+    await q(`update integracao_token_loja set expira_em = now() - interval '1 minute' where id = $1`, [acesso]);
+    await fora('acesso vencido');
+    await q(`update integracao_token_loja set expira_em = null where id = $1`, [acesso]);
+    await q(`update unidade set deleted_at = now() where id = $1`, [e.lojas[0]]);
+    await fora('loja apagada');
+    await q(`update unidade set deleted_at = null where id = $1`, [e.lojas[0]]);
+    await q(`update empresa set deleted_at = now() where id = $1`, [e.tenant]);
+    await fora('empresa apagada');
+    await q(`update empresa set deleted_at = null where id = $1`, [e.tenant]);
+    expect((await ler()).lojas).toHaveLength(1);
+    await q(`update integracao_ligacao set revogado_em = now() where id = $1`, [acesso]);
+    await fora('ligação revogada');
+    // Outra empresa nunca entra pela lista de empresas pedida.
+    expect((await lerMarketingParaAvisos(db, [C.tenant])).lojas).toEqual([]);
+  });
+
   // ───────────────────────────── PC11b: o Mister lê o resumo guardado ─────────────────────────────
   // Aqui, e não numa spec nova: as tabelas da porta e a `marketing_resumo` já vêm desta cadeia (ERR-451). A leitura do Mister, o
   // ajuste do gerente (migs 440 e 558, também só da nuvem) e a consulta pelo serviço de verdade, com os resumos gravados pela porta.
@@ -706,6 +851,36 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
       // O presidente desliga de novo: a próxima pergunta já não vê (nada guardado entre as perguntas).
       await ajuste(false);
       expect((await ferramentas.executar(gerente, 'marketing_da_loja', {})).dados).toMatchObject({ situacao: 'gerente_nao_liberado' });
+    });
+
+    it('PC11c · o cartão do Resumo pela leitura de verdade: o presidente com os pedidos (C); o gerente só com o ajuste e nunca com C', async () => {
+      const centro = [{ id: M.lojas[1], nome: 'M Centro' }];
+      const agora = new Date();
+      // O presidente, só a loja Centro: recebendo, com os pedidos do resumo mais novo (a atualização do dia).
+      const pres: any = await ferramentas.cartaoParaATela(escopo({ lojas: centro }), agora);
+      expect(pres).toMatchObject({ situacao: 'recebendo', comDinheiro: true, lojas: [{ loja: 'M Centro', situacao: 'recebendo' }], periodo: '30/11 a 30/11' });
+      expect(pres.numeros.pedidos).toBe(14);
+      // O gerente sem o ajuste: só a situação, nada da loja (o corte é no servidor).
+      const gerente = escopo({ nivel: 'gerente', lojas: centro, presa: M.lojas[1], verValores: true });
+      await ajuste(false);
+      expect(await ferramentas.cartaoParaATela(gerente, agora)).toMatchObject({
+        situacao: 'gerente_nao_liberado',
+        comDinheiro: false,
+        lojas: [],
+        numeros: null,
+        periodo: null,
+        ultimoDaSemana: null,
+        ultimoDoDia: null,
+        abrir: [],
+      });
+      // Com o ajuste: os números do marketing sem os pedidos — mesmo vendo valores no resto do Regem.
+      await ajuste(true);
+      const g: any = await ferramentas.cartaoParaATela(gerente, agora);
+      expect(g).toMatchObject({ situacao: 'recebendo', comDinheiro: false, gerenteVe: true, periodo: '30/11 a 30/11' });
+      expect(g.numeros.pedidos).toBeNull();
+      // O presidente sem "Ver valores em R$" também fica sem os pedidos.
+      expect(((await ferramentas.cartaoParaATela(escopo({ lojas: centro, verValores: false }), agora)) as any).numeros.pedidos).toBeNull();
+      await ajuste(false);
     });
 
     it('a régua de agora: a loja que perdeu a permissão ou a ligação não mostra o que ficou guardado', async () => {
