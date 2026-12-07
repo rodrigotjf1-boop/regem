@@ -116,6 +116,7 @@ import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
+import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
 import { MisterTarefasService } from './mister-tarefas.service';
@@ -14962,6 +14963,94 @@ export function testesDoMisterComPostgres(): void {
           await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
           await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
           if (ids.lojaO3b) await q(`delete from unidade where id = $1`, [ids.lojaO3b]);
+        }
+      });
+
+      // H4 da auditoria do Estoque (rodada 2 de 07/12/2026 — V125): o produto EXCLUÍDO do estoque na contagem pela conversa. O dito que
+      // só casa com um excluído da lista sai da prévia com o nome (antes: "não está na lista"); o excluído depois da pergunta fecha a
+      // execução como "não deu", sem lançar nada e sem deixar contagem aberta (antes: "Lancei: 2 itens contados" com 1 lançado).
+      it('H4 · contar_estoque com produto excluído: a prévia tira e diz qual; excluído depois da pergunta = "não deu" sem nada pela metade', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const real = new ContagemService(db, { emit: () => true } as any, auditoria);
+        let excluirNoMeio: string | null = null;
+        // O serviço de verdade; `excluirNoMeio` exclui o produto DEPOIS de a contagem abrir e antes da gravação (o cruzamento).
+        (acoes as any).contagemDeTeste = {
+          iniciarExecucao: async (t: string, l: string, a: string, u?: string | null) => {
+            const r = await real.iniciarExecucao(t, l, a, u);
+            if (excluirNoMeio) await q(`update item_estoque set deleted_at = now() where id = $1`, [excluirNoMeio]);
+            return r;
+          },
+          salvarContagem: (t: string, x: string, a: string, dto: any) => real.salvarContagem(t, x, a, dto),
+        };
+        const ids: Record<string, string> = {};
+        const autorizar = async (r: any) => {
+          const id = idDaProposta(r);
+          await propostasDasAcoes.responder(`prop:${id}:sim`, quem(tel, 'ana', 'presidente'));
+          return esperarFim(id);
+        };
+        const execucoes = async () => q(`select id::text as id, status from contagem_execucao where lista_id = $1 order by created_at`, [ids.lista]);
+        const ajustes = async () =>
+          q(`select count(*)::int as n from movimento_estoque where tenant_id = $1 and tipo = 'ajuste' and item_id = any($2::uuid[])`, [A, [ids.arroz, ids.feijao, ids.sal, ids.milho]]);
+        try {
+          for (const [k, nome] of [['arroz', 'Arroz H4'], ['feijao', 'Feijão H4'], ['sal', 'Sal H4'], ['milho', 'Milho H4']] as const)
+            [{ id: ids[k] }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'kg') returning id::text as id`, [A, nome]);
+          await q(
+            `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, data) values ($1, $6, $2, 'entrada', 10, $7::date), ($1, $6, $3, 'entrada', 5, $7::date), ($1, $6, $4, 'entrada', 3, $7::date), ($1, $6, $5, 'entrada', 4, $7::date)`,
+            [A, ids.arroz, ids.feijao, ids.sal, ids.milho, lojaDeA, hojeISO()],
+          );
+          [{ id: ids.lista }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Grãos H4') returning id::text as id`, [A, lojaDeA]);
+          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $2, $5), ($1, $2, $6)`, [A, ids.lista, ids.arroz, ids.feijao, ids.sal, ids.milho]);
+          await q(`update item_estoque set deleted_at = now() where id = $1`, [ids.feijao]);
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+          const arroz8 = { insumo: 'arroz h4', quantidade: 8, medida: 'kg' };
+
+          // (1) A PRÉVIA: o feijão excluído sai, com o nome (antes: "Feijão H4" não está na lista).
+          const r1 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'feijão h4', quantidade: 4 }] });
+          expect(r1.ok).toBe(true);
+          expect(r1.dados.oQueVouFazer).toContain('• Arroz H4: 8 kg (o sistema tem 10 kg: ajuste de −2 kg)');
+          expect(r1.dados.oQueVouFazer).toContain('"Feijão H4" foi excluído do estoque e fica fora desta contagem. Os outros 2 itens da lista ficam sem contar.');
+          // Só o excluído: não há o que lançar.
+          expect((await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [{ insumo: 'feijão h4', quantidade: 4 }] })).dados.erro).toBe(
+            soExcluidosNaContagem(['Feijão H4'], 'Grãos H4'),
+          );
+
+          // (2) EXCLUÍDO ENTRE A PERGUNTA E O "AUTORIZAR": não deu, nada lançado, nenhuma contagem aberta.
+          const r2 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'sal h4', quantidade: 2 }] });
+          expect(r2.ok).toBe(true);
+          await q(`update item_estoque set deleted_at = now() where id = $1`, [ids.sal]);
+          expect(await autorizar(r2)).toMatchObject({ situacao: 'nao_deu', resultado: excluidosAntesDeLancar(['Sal H4']) }); // antes: "feita", "2 itens contados" com 1 lançado
+          expect(await execucoes()).toEqual([]);
+          expect((await ajustes())[0].n).toBe(0);
+
+          // (3) EXCLUÍDO DEPOIS DE A CONTAGEM ABRIR (a recusa do serviço, 409): não deu e a contagem que o Mister abriu sai (antes: ficava aberta).
+          const r3 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'milho h4', quantidade: 4 }] });
+          expect(r3.ok).toBe(true);
+          excluirNoMeio = ids.milho;
+          const fim3 = await autorizar(r3);
+          expect(fim3.situacao).toBe('nao_deu');
+          expect(fim3.resultado).toContain('"Milho H4"');
+          expect(await execucoes()).toEqual([]);
+          expect((await ajustes())[0].n).toBe(0);
+
+          // (4) Controle: a contagem ABERTA PELA TELA (reaproveitada) nunca sai, mesmo com a recusa no meio.
+          await q(`update item_estoque set deleted_at = null where id = any($1::uuid[])`, [[ids.milho, ids.sal]]);
+          excluirNoMeio = null;
+          const daTela: any = await real.iniciarExecucao(A, ids.lista, pessoa.ana, lojaDeA);
+          const r4 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'milho h4', quantidade: 4 }] });
+          excluirNoMeio = ids.milho;
+          expect((await autorizar(r4)).situacao).toBe('nao_deu');
+          expect(await execucoes()).toEqual([{ id: daTela.id, status: 'aberta' }]);
+        } finally {
+          delete (acoes as any).contagemDeTeste;
+          if (ids.lista) {
+            await q(`delete from contagem_execucao where lista_id = $1`, [ids.lista]);
+            await q(`delete from contagem_lista_item where lista_id = $1`, [ids.lista]);
+            await q(`delete from contagem_lista where id = $1`, [ids.lista]);
+          }
+          const itens = [ids.arroz, ids.feijao, ids.sal, ids.milho].filter(Boolean);
+          await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
+          await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
         }
       });
 
