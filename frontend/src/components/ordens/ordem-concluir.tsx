@@ -54,7 +54,9 @@ export function ConcluirOrdem({ ordem, voltarPara, aoFechar, aoSalvar }: { ordem
           ? 'Ordem em “Aguardando lançamento”.'
           : tipo === 'nao'
             ? 'Ordem encerrada como não concluída.'
-            : `Conclusão registrada.${r?.estoque?.insumosBaixados != null ? ` ${r.estoque.insumosBaixados} insumo(s) baixado(s).` : ''}`,
+            : `Conclusão registrada.${r?.estoque?.insumosBaixados != null ? ` ${r.estoque.insumosBaixados} insumo(s) baixado(s).` : ''}` +
+              // O lote do produzido (EST-R1-78): o produto com validade obrigatória e a ficha sem validade entram "a confirmar".
+              (r?.estoque?.lote?.validadePendente ? ' O produzido entrou com a validade a confirmar (Estoque › Validades).' : ''),
       );
       aoSalvar();
     } catch (e) {

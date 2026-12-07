@@ -175,4 +175,55 @@ descrever('ordens de produção — auditoria do Estoque R1, frente E (78, 82, 9
       expect(semData(await e.movimentos()).map((m) => m.q)).toEqual([0.2, 0.2]);
     });
   });
+
+  describe('EST-R1-78 — o produto feito entra com lote', () => {
+    it('validade obrigatória: 2 porções de 100 g → +0,2 kg no razão e UM lote de 0,2 kg com a validade pendente, na loja e no dia dela (antes: 0 lote)', async () => {
+      const e = await empresa('lote obrigatoria', 'America/Manaus', { massaObrigatoria: true });
+      const ficha = await fichaDaMassa(e);
+      const id = await ordem(e, ficha);
+      as(NOITE_EM_MANAUS);
+      const r: any = await e.svc.concluir(e.t, id, { tipo: 'total', pin: PIN });
+      expect((await e.movimentos()).find((m) => m.tipo === 'entrada')).toMatchObject({ nome: 'Massa', q: 0.2 });
+      expect(await e.lotes()).toEqual([{ nome: 'Massa', q: 0.2, validade: null, pendente: true, entrada: '2026-12-06', loja: e.loja }]);
+      expect(r.estoque.lote).toEqual({ validade: null, validadePendente: true }); // a tela avisa "validade a confirmar"
+    });
+
+    it('a ficha com validade de fechado (3 dias): o lote vence no dia da produção + 3, sem pendência — obrigatória ou não', async () => {
+      for (const obrigatoria of [true, false]) {
+        const e = await empresa(`lote validade ficha ${obrigatoria}`, 'America/Sao_Paulo', { massaObrigatoria: obrigatoria });
+        const ficha = await fichaDaMassa(e);
+        await q(`update ficha_tecnica set validade_dias = 3 where id = $1`, [ficha]);
+        const id = await ordem(e, ficha);
+        as(new Date('2026-12-06T15:00:00Z'));
+        await e.svc.concluir(e.t, id, { tipo: 'total', pin: PIN });
+        jest.useRealTimers();
+        expect(await e.lotes()).toEqual([{ nome: 'Massa', q: 0.2, validade: '2026-12-09', pendente: false, entrada: '2026-12-06', loja: e.loja }]);
+      }
+    });
+
+    it('o controle: produto sem validade obrigatória e ficha sem validade — sem lote (nada a rastrear), como a compra sem validade', async () => {
+      const e = await empresa('lote nenhum');
+      const ficha = await fichaDaMassa(e);
+      const id = await ordem(e, ficha);
+      const r: any = await e.svc.concluir(e.t, id, { tipo: 'total', pin: PIN });
+      expect(await e.lotes()).toEqual([]);
+      expect(r.estoque.lote).toBeNull();
+    });
+
+    it('o lote do produzido é o que a venda seguinte consome em FEFO (entra no PVPS)', async () => {
+      const e = await empresa('lote fefo', 'America/Sao_Paulo', { massaObrigatoria: true });
+      const ficha = await fichaDaMassa(e);
+      await q(`update ficha_tecnica set validade_dias = 2 where id = $1`, [ficha]);
+      await e.svc.concluir(e.t, await ordem(e, ficha), { tipo: 'total', pin: PIN });
+      // Uma ficha que usa 0,05 kg de massa por porção, produzida direto: a saída de massa sai do lote do produzido.
+      const usa: any = await fichas.create(e.t, {
+        nome: 'Pão', rendimento: 1, rendimentoUnidade: 'unidade',
+        ingredientes: [{ insumoNome: 'Massa', itemId: e.massa, quantidade: 0.05, unidade: 'kg', fatorCorrecao: 1, custoUnitario: 0 } as any],
+      } as any);
+      await producao.produzir(e.t, null as any, 'gerente', { fichaId: usa.id, quantidade: 1 } as any, undefined, e.loja);
+      const [l] = await q(`select (l.quantidade - coalesce((select sum(ml.quantidade) from movimento_lote ml where ml.lote_id = l.id), 0))::float8 as saldo
+                             from lote l where l.tenant_id = $1`, [e.t]);
+      expect(l.saldo).toBeCloseTo(0.15, 9);
+    });
+  });
 });
