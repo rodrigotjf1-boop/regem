@@ -16,7 +16,7 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Auditoria de Promoções — 2º PDF da rodada 1 (PROMO-R1-27 a 56) (06/12; PR #PRNUM; migrations 562, 563 e 564).**
+- **Auditoria de Promoções — 2º PDF da rodada 1 (PROMO-R1-27 a 56) (06/12; PR #1677; migrations 562, 563 e 564).**
   **Vai no `.zip`** (a API e as telas do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou).
   - **Migrations:**
     - **562** `campanha.assinatura_da_criacao` — só nuvem; aplicada antes do merge;
