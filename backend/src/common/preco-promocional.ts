@@ -39,6 +39,22 @@ export function precoComPromocao(precoVenda: unknown, precoPromocional: unknown)
 }
 
 /**
+ * O preço que o cardápio ANUNCIA para o produto — o mesmo que o fechamento cobra (PROMO-R1-33). Com variação ativa, a tela
+ * obriga a escolher uma e o fechamento cobra o preço DELA (`precificarItensDoPedido`: a promoção do produto não vale na
+ * variação); o anúncio é então o menor preço entre as variações ativas, sem "de". Antes, o cardápio mostrava "de R$ 30 por
+ * R$ 20" e cobrava R$ 35 da única variação. Sem variação, a promoção que vale (`precoComPromocao`).
+ */
+export function precoAnunciado(
+  precoVenda: unknown,
+  precoPromocional: unknown,
+  precosDasVariacoes: unknown[] = [],
+): { preco: number; precoDe: number | null } {
+  const variacoes = precosDasVariacoes.map(numero).filter((n) => Number.isFinite(n) && n >= 0);
+  if (variacoes.length) return { preco: Math.min(...variacoes), precoDe: null };
+  return precoComPromocao(precoVenda, precoPromocional);
+}
+
+/**
  * O preço promocional que veio no corpo, pronto para gravar: ausente = mantém (`undefined`); `null` ou vazio = tira a
  * promoção (`null`); número maior que zero, até R$ 999.999,99 e com até 2 casas = o texto com 2 casas. O resto é recusado
  * com o motivo — nunca vira zero nem crédito.

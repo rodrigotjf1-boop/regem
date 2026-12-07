@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -9,6 +9,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { CampanhaService } from './campanha.service';
 import { exigirBooleano } from '../../common/exigir';
+import { lerConsultaDaSaida, lerConsultaDoHistorico } from './regras-da-campanha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Campanhas de WhatsApp por segmento — só nuvem, só gestão (dado de cliente é PII).
@@ -20,9 +21,37 @@ import { exigirBooleano } from '../../common/exigir';
 export class CampanhaController {
   constructor(private readonly service: CampanhaService) {}
 
+  // O histórico em páginas (PROMO-R1-55): `situacao` (enviando | pausada | concluida), `apos` (a posição da última linha) e
+  // `limite` (1 a 100). Devolve { itens, total, situacoes, proxima } — o total e as contagens do conjunto inteiro, no banco.
   @Get()
-  listar(@CurrentUser() user: AuthUser) {
-    return this.service.listar(user.tenantId);
+  listar(
+    @CurrentUser() user: AuthUser,
+    @Query('situacao') situacao?: string,
+    @Query('apos') apos?: string,
+    @Query('limite') limite?: string,
+  ) {
+    return this.service.historico(user.tenantId, lerConsultaDoHistorico({ situacao, apos, limite }));
+  }
+
+  // A conferência do cupom da campanha ANTES de criar (PROMO-R1-32/54): a mesma decisão do criar — "criar", "usar" o que existe
+  // ou a recusa (não existe, desativado, vencido, esgotado, outros dados) com o cupom gravado e as diferenças. Não grava nada.
+  @Get('cupom')
+  conferirCupom(
+    @CurrentUser() user: AuthUser,
+    @Query('tipo') tipo?: string,
+    @Query('codigo') codigo?: string,
+    @Query('criar') criar?: string,
+    @Query('valor') valor?: string,
+    @Query('duracao') duracao?: string,
+  ) {
+    if (criar !== undefined && criar !== '1' && criar !== '0') throw new BadRequestException('criar: use 1 ou 0.');
+    return this.service.conferirCupom(user.tenantId, tipo, {
+      cupomCodigo: codigo,
+      criarCupom: criar === '1',
+      cupomTipo: tipo === 'frete_gratis' ? 'fretegratis' : 'percentual',
+      cupomValor: valor,
+      cupomDuracaoDias: duracao,
+    });
   }
 
   // Métricas/ROI de uma campanha (enviados/falhas + cupons resgatados + pedidos atribuídos).
@@ -93,10 +122,16 @@ export class CampanhaController {
     );
   }
 
-  // Lista de exclusão (opt-out) — só leitura, para o lojista visualizar quem saiu.
+  // Lista de exclusão (opt-out) — só leitura, para o lojista visualizar quem saiu. Em páginas, com busca (parte do número ou do
+  // nome) e o total contado no banco (PROMO-R1-56): { itens, total, naLista, proxima }.
   @Get('optout')
-  listarOptout(@CurrentUser() user: AuthUser) {
-    return this.service.listarOptout(user.tenantId);
+  listarOptout(
+    @CurrentUser() user: AuthUser,
+    @Query('busca') busca?: string,
+    @Query('apos') apos?: string,
+    @Query('limite') limite?: string,
+  ) {
+    return this.service.listarOptout(user.tenantId, lerConsultaDaSaida({ busca, apos, limite }));
   }
 
   // Adiciona um TELEFONE à lista de exclusão. NÃO é usado pela UI (a lista é automática);

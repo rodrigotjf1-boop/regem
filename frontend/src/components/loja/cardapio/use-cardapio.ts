@@ -21,6 +21,7 @@ import type { OrigemClique } from '@/components/loja/origem-clique-regras';
 import { etapasAtivas, falta as faltaDaEtapa, foraDaAreaDoRaio, type Etapa, type EstadoFalta, type Falta } from './etapas';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
+import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -706,11 +707,12 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   // O pedido mínimo da área (só os itens; a taxa não conta) — o servidor recusa igual.
   const minimoDaArea =
     areaDaEntrega?.pedidoMinimo != null && total + 0.005 < Number(areaDaEntrega.pedidoMinimo) ? { minimo: Number(areaDaEntrega.pedidoMinimo) } : null;
-  const freteInfo = useMemo(() => {
+  // A taxa SEM o cupom (com o "frete grátis acima de" já aplicado) — a que o servidor confere no cupom de frete grátis
+  // (PROMO-R1-45) e a que a conferência do cupom guardado leva (PROMO-R1-41). O cupom de frete só zera a que existe.
+  const freteSemCupom = useMemo(() => {
     if (!entregaSel) return { taxa: 0, pendente: false };
     if (foraDaArea) return { taxa: 0, pendente: true };
     if (areaMapa && !areaDaEntrega) return { taxa: 0, pendente: true }; // sem localização ainda
-    if (cupomOk?.valido && cupomOk.freteGratis) return { taxa: 0, pendente: false }; // cupom de frete grátis
     if (gratisAcima) return { taxa: 0, pendente: false };
     if (areaMapa) return { taxa: Number(areaDaEntrega?.taxa ?? 0), pendente: false };
     if (areaRaio) {
@@ -719,25 +721,59 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     }
     if (!bairroSel) return { taxa: 0, pendente: true }; // sem bairro ainda
     return { taxa: Number(bairroSel.taxa ?? 0), pendente: false };
-  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, cupomOk, gratisAcima, areaRaio, km, loja, bairroSel]);
+  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, gratisAcima, areaRaio, km, loja, bairroSel]);
+  const freteInfo = useMemo(() => {
+    // Fora da área e sem localização no mapa: o pedido não sai — nem com o cupom de frete grátis.
+    if (!entregaSel || foraDaArea || (areaMapa && !areaDaEntrega)) return freteSemCupom;
+    if (cupomOk?.valido && cupomOk.freteGratis) return { taxa: 0, pendente: false }; // cupom de frete grátis
+    return freteSemCupom;
+  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, cupomOk, freteSemCupom]);
   const taxa = freteInfo.taxa;
   /** Entrega sem bairro (ou sem localização, no modo raio): o frete ainda não se conhece. */
   const taxaPendente = freteInfo.pendente;
   const desc = cupomOk?.valido ? cupomOk.desconto : 0;
 
-  async function aplicarCupom(codigo?: string) {
-    const cod = (codigo ?? chk.cupom ?? '').trim();
-    if (!cod) return;
-    if (codigo) setChk((s: any) => ({ ...s, cupom: cod.toUpperCase() }));
+  // O CUPOM GUARDADO (PROMO-R1-41): o código que o cliente PEDIU — o "Aplicar", a sugestão, o banner, o link, o "Usar" de
+  // Benefícios, o jogo dos eventos — fica guardado até ele tirar ou digitar outro no campo. Abaixo do mínimo (o do banner com
+  // a sacola vazia) ele espera; é conferido de novo quando a sacola, o tipo ou a taxa mudam e antes de enviar (`submitPedido`).
+  // Antes, só o cupom já valendo e o do link eram relidos: o do banner, recusado pelo mínimo aos R$ 0, nunca voltava e o
+  // pedido de R$ 60 saía sem ele. A conferência é a MESMA para todos os caminhos (`POST .../cupom`, com o tipo e a taxa SEM o
+  // cupom — PROMO-R1-45) e guarda a chave do que conferiu; só a resposta da mais nova entra (V64).
+  const [cupomGuardado, setCupomGuardado] = useState('');
+  const conferenciaDoCupom = useRef(0);
+  const tipoDoCupom: 'entrega' | 'retirada' = entregaSel ? 'entrega' : 'retirada';
+  const taxaDoCupom = !entregaSel || freteSemCupom.pendente ? null : freteSemCupom.taxa;
+  const chaveDoCupom = chaveDaConferencia(total, tipoDoCupom, taxaDoCupom);
+  /** Confere o código com o pedido de agora. `undefined` = sem resposta (a tela diz "não consegui conferir", não "inválido"). */
+  async function conferirCupom(cod: string): Promise<CupomConferido | undefined> {
+    const vez = ++conferenciaDoCupom.current;
+    const chave = chaveDoCupom;
     try {
       // O token de Sua conta prova quem usa (o cupom pessoal e o "só aniversariantes" — Onda 3).
-      setCupomOk(await api.cardapioCupomValidar(token, cod, total, chk.telefone, getClienteToken(token) || undefined));
+      const r: any = await api.cardapioCupomValidar(token, cod, total, chk.telefone, getClienteToken(token) || undefined, {
+        tipo: tipoDoCupom,
+        taxa: taxaDoCupom,
+      });
+      const conferido: CupomConferido = { ...(r ?? {}), chave };
+      if (vez === conferenciaDoCupom.current) setCupomOk(conferido);
+      return conferido;
     } catch {
-      setCupomOk({ valido: false });
+      if (vez === conferenciaDoCupom.current)
+        setCupomOk({ valido: false, naoConferido: true, chave, motivo: 'Não consegui conferir o cupom agora. Confira a conexão e toque em Aplicar de novo.' });
+      return undefined;
     }
+  }
+  async function aplicarCupom(codigo?: string) {
+    const cod = codigoDoCupom(codigo ?? chk.cupom);
+    if (!cod) return;
+    if (codigo) setChk((s: any) => ({ ...s, cupom: cod }));
+    setCupomGuardado(cod);
+    await conferirCupom(cod);
   }
   function tirarCupom() {
     cupomDoLinkRef.current = '';
+    conferenciaDoCupom.current++; // a conferência em voo não aplica mais nada
+    setCupomGuardado('');
     setCupomOk(null);
     setChk((s: any) => ({ ...s, cupom: '' }));
   }
@@ -748,24 +784,34 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     if (!cod || !menu || cupomDoLinkRef.current) return;
     cupomDoLinkRef.current = cod;
     setChk((s: any) => ({ ...s, cupom: cod }));
+    setCupomGuardado(cod);
     avisar(`Seu cupom ${cod} já está no carrinho`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, menu]);
-  // A sacola mudou com um cupom aplicado (ou o do link): confere de novo (mínimo do cupom, desconto em %).
+  // A sacola, o tipo (entrega × retirada) ou a taxa mudaram com um cupom guardado no campo: confere de novo (o mínimo, o
+  // desconto em %, o cupom de frete na retirada ou na entrega sem taxa).
   useEffect(() => {
-    if (chk.cupom && total > 0 && (cupomOk?.valido || cupomDoLinkRef.current === chk.cupom)) void aplicarCupom(chk.cupom);
+    if (total > 0 && guardadoNoCampo(cupomGuardado, chk.cupom)) void conferirCupom(cupomGuardado);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [total]);
+  }, [total, tipoDoCupom, taxaDoCupom]);
 
   // Cupons que o cliente pode usar agora (sugestão no checkout).
   const [cuponsSugeridos, setCuponsSugeridos] = useState<any[]>([]);
+  // O tipo e a taxa SEM o cupom (PROMO-R1-45): o de frete grátis só aparece quando tira uma taxa — não na retirada, nem na
+  // entrega que já sai sem taxa. Taxa ainda não conhecida (sem bairro/localização, ou um cupom de frete já aplicado) não vai.
+  const tipoDaSugestao = entregaSel ? 'entrega' : 'retirada';
+  const taxaDaSugestao = !entregaSel || taxaPendente || (cupomOk?.valido && cupomOk.freteGratis) ? null : taxa;
   useEffect(() => {
     if (!checkoutAberto || !menu) return;
+    let vale = true; // só a resposta da leitura mais nova entra (V64) — a troca de bairro/tipo relê
     api
-      .cardapioCuponsDisponiveis(token, soNumeros(chk.telefone), Math.round(total))
-      .then((l: any) => setCuponsSugeridos(Array.isArray(l) ? l : []))
-      .catch(() => setCuponsSugeridos([]));
-  }, [checkoutAberto, menu, token, chk.telefone, total]);
+      .cardapioCuponsDisponiveis(token, soNumeros(chk.telefone), Math.round(total), { tipo: tipoDaSugestao, taxa: taxaDaSugestao })
+      .then((l: any) => vale && setCuponsSugeridos(Array.isArray(l) ? l : []))
+      .catch(() => vale && setCuponsSugeridos([]));
+    return () => {
+      vale = false;
+    };
+  }, [checkoutAberto, menu, token, chk.telefone, total, tipoDaSugestao, taxaDaSugestao]);
 
   // Saldo de cashback (valor) — opção de usar no pedido.
   const [cashbackSaldo, setCashbackSaldo] = useState(0);
@@ -1002,6 +1048,19 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         (globalThis.crypto?.randomUUID?.() ??
           `${Date.now()}-${Math.random().toString(36).slice(2)}`);
       if (ref !== clientRef) setClientRef(ref);
+      // O cupom guardado (PROMO-R1-41): conferido de novo quando a última conferência não é a do pedido de agora (ainda em voo,
+      // ou de antes da última mudança). Efeito diferente do que a tela mostrava (entrou, saiu, mudou) = não envia: o cliente
+      // confere o total e toca de novo. Sem resposta, vai se a tela o mostrava valendo (o fechamento confere de novo).
+      let cupomEnvio: string | undefined = cupomOk?.valido ? codigoDoCupom(chk.cupom) : undefined;
+      if (guardadoNoCampo(cupomGuardado, chk.cupom)) {
+        const conferido = conferirNoEnvio(cupomOk, chaveDoCupom) ? await conferirCupom(cupomGuardado) : cupomOk;
+        const noEnvio = cupomNoEnvio(cupomGuardado, cupomOk, conferido);
+        if (noEnvio.aviso) {
+          setErroEnvio(noEnvio.aviso);
+          return;
+        }
+        cupomEnvio = noEnvio.enviar ? cupomGuardado : undefined;
+      }
       const r: any = await api.cardapioPedido(token, {
         mesa: mesa || undefined,
         clientRef: ref,
@@ -1019,7 +1078,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         formaPagamento: chk.forma || undefined,
         bandeira: chk.forma === 'cartao' ? chk.bandeira || undefined : undefined,
         trocoPara: chk.forma === 'entrega' && chk.troco ? Number(String(chk.troco).replace(',', '.')) : undefined,
-        cupom: cupomOk?.valido ? chk.cupom.trim() : undefined,
+        cupom: cupomEnvio,
         resgateId: premioDesc > 0 ? premioSel || undefined : undefined,
         usarCashback,
         agendamento: agendar && chk.agendamento ? chk.agendamento : undefined,
@@ -1085,7 +1144,11 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       // O que a tela de confirmação precisa e o servidor não devolve (não se mistura ao status).
       const resumo = { tipo: isServico ? 'retirada' : chk.tipo, pontosPrevistos, tempoMin: entrega ? loja?.tempoEntregaMin : loja?.tempoRetiradaMin, enviadoEm: Date.now(), totalPrevisto: totalFinal };
       setCart([]);
-      setChk((s: any) => ({ ...s, observacao: '' })); // a observação era DESTE pedido — o próximo começa sem ela
+      // A observação e o cupom eram DESTE pedido — o próximo começa sem eles (o cupom guardado não volta sozinho no outro).
+      setChk((s: any) => ({ ...s, observacao: '', cupom: '' }));
+      setCupomGuardado('');
+      setCupomOk(null);
+      conferenciaDoCupom.current++;
       setClientRef(''); // pedido concluído: próximo carrinho recebe um novo ref
       setPilha([]);
       setExpressoOff(false);
@@ -1254,7 +1317,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     encAtiva, enc, agendar, km, bairroSel,
     // Pedido agendado (mig 455): ligado, os dados do menu e o modo escolhido.
     agAtivo, agendado, modoAgenda, pagamentosDoPedido, soPix,
-    taxa, taxaPendente, foraDaArea, areaDaEntrega, minimoDaArea, desc, cupomOk, aplicarCupom, tirarCupom, cuponsSugeridos,
+    taxa, taxaPendente, foraDaArea, areaDaEntrega, minimoDaArea, desc, cupomOk, cupomGuardado, aplicarCupom, tirarCupom, cuponsSugeridos,
     premios, premioSel, setPremioSel, premioDesc, premioNome,
     cashbackSaldo, cashbackDesc, usarCashback, setUsarCashback,
     totalFinal, pontosPrevistos,

@@ -5,6 +5,7 @@ import type { CartItem } from '@/components/loja/tipos';
 import { OPCOES_TEMPLATE, type TemplateChave } from './tipos-template';
 import { brl, extrasDe, Foto, Ic, irAoCampo, pctDesconto, Preco, Qtd, selosDe } from './partes';
 import { AlergenosDoProduto } from './alergenos-do-produto';
+import { precoNaTela } from './preco-anunciado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -57,7 +58,9 @@ export function ProdutoTela({
   }, [grupos]);
 
   const variacao = variacoes.find((v: any) => v.id === pickVar);
-  const base = variacao ? variacao.precoVenda : sel?.precoVenda ?? 0;
+  // O preço do topo e o da sacola saem da MESMA conta (PROMO-R1-33): com variação, o dela, sem "de".
+  const anunciado = precoNaTela(sel, variacao);
+  const base = anunciado.precoVenda;
   const extra = pickOpc.reduce((s, id) => s + (opcoes.find((o: any) => o.id === id)?.precoDelta ?? 0), 0);
   const precoUnit = base + extra;
 
@@ -297,7 +300,7 @@ export function ProdutoTela({
       <AlergenosDoProduto a={sel.alergenos} frase={loja?.fraseDeCautela} />
     </>
   );
-  const off = pctDesconto(sel);
+  const off = pctDesconto(anunciado);
 
   const rodape = (
     <div className="p-foot pf">
@@ -336,7 +339,7 @@ export function ProdutoTela({
             <h2>{sel.nome}</h2>
             {sel.descricao && <p>{sel.descricao}</p>}
             <span className="g-pr g-pr-g">
-              <Preco p={sel} />
+              <Preco p={anunciado} />
             </span>
             {linhaSelos}
           </div>
@@ -366,8 +369,8 @@ export function ProdutoTela({
             <h2>{sel.nome}</h2>
             {sel.descricao && <p>{sel.descricao}</p>}
             <span className="b-pr b-pr-g">
-              {sel.precoDe != null && <s>{brl(sel.precoDe)}</s>}
-              {brl(sel.precoVenda)}
+              {anunciado.precoDe != null && <s>{brl(anunciado.precoDe)}</s>}
+              {brl(anunciado.precoVenda)}
               {off > 0 && <span className="pct">-{off}%</span>}
             </span>
             {linhaSelos}
@@ -397,8 +400,8 @@ export function ProdutoTela({
               <h2>{sel.nome}</h2>
               {sel.descricao && <p>{sel.descricao}</p>}
               <span className="o-dp o-dp-g">
-                {sel.precoDe != null && <s>{brl(sel.precoDe)}</s>}
-                <b>{brl(sel.precoVenda)}</b>
+                {anunciado.precoDe != null && <s>{brl(anunciado.precoDe)}</s>}
+                <b>{brl(anunciado.precoVenda)}</b>
               </span>
               {linhaSelos}
             </div>
@@ -426,7 +429,7 @@ export function ProdutoTela({
               <h2>{sel.nome}</h2>
               {sel.descricao && <p>{sel.descricao}</p>}
               <span className="pr f-pr">
-                <Preco p={sel} />
+                <Preco p={anunciado} />
               </span>
               {linhaSelos}
             </div>

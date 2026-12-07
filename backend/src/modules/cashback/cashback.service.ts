@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { and, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
@@ -16,9 +17,13 @@ import {
 } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
+import { cashbackDoPedido, type CashbackDoPedido } from './vales-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
+
+/** Um lançamento do extrato como a conta da parte vencida o lê (`parteVencidaDoCredito`), na ordem de `criado_em` e `id`. */
+export type LancamentoDoExtrato = { delta: unknown; origem: string; pedidoId: string | null };
 
 @Injectable()
 export class CashbackService {
@@ -78,6 +83,8 @@ export class CashbackService {
    * dele já passou, lança o "venceu" — o mesmo da rotina, com o mesmo id. Antes o crédito entrava em cima do saldo vencido e,
    * como o crédito RENOVA a data (mig 355), os R$ 20 que tinham vencido voltavam a valer: R$ 30 disponíveis se o crédito
    * chegava antes da rotina, R$ 10 se depois. A renovação continua para o saldo AINDA válido (decisão 2B: cada crédito renova).
+   * O estorno do cancelamento (PROMO-R1-27) e o resgate de pontos por vale (PROMO-R1-29) também começam por aqui: a mesma trava e
+   * o vencimento que já devia ter entrado, antes de ler o extrato ou o saldo.
    */
   private async expirarAntesDoCredito(q: any, tenantId: string, tel: string, tipo: string): Promise<void> {
     await q.execute(sql`
@@ -103,6 +110,43 @@ export class CashbackService {
       .orderBy(desc(cashbackMovimento.criadoEm), desc(cashbackMovimento.id))
       .limit(1);
     return u ? uuidDeChave('cashback-expiracao', tenantId, tel, tipo, u.id) : undefined;
+  }
+
+  /**
+   * Quanto do CRÉDITO de um pedido já saiu do saldo pelo VENCIMENTO (PROMO-R1-27), em centésimos (centavos no "valor", centésimos
+   * de ponto nos "pontos"). Lê o extrato inteiro do telefone e tipo, em ordem, e segue o saldo como o gatilho o soma (mig 274: a
+   * soma do extrato, nunca abaixo de zero), repartindo cada saída pelo que entrou, o MAIS ANTIGO primeiro: o resgate e o "venceu"
+   * levam o mais antigo; o estorno de um pedido leva primeiro o crédito daquele pedido; a saída maior que o saldo vira dívida, que a
+   * entrada seguinte paga antes de virar saldo (é o que a soma faz). O "venceu" leva o saldo inteiro — o que dele era do pedido é a
+   * parte vencida, que o estorno do cancelamento não tira de novo.
+   */
+  static parteVencidaDoCredito(extrato: LancamentoDoExtrato[], pedidoId: string): number {
+    const lotes: { pedido: string | null; resto: number }[] = [];
+    let divida = 0;
+    let vencida = 0;
+    for (const m of extrato) {
+      const d = paraCentavos(Number(m.delta) || 0);
+      if (d > 0) {
+        const paga = Math.min(d, divida);
+        divida -= paga;
+        // Só o 'credito' é "do pedido": a devolução do gasto (estorno_devolucao) é saldo comum.
+        if (d > paga) lotes.push({ pedido: m.origem === 'credito' ? m.pedidoId ?? null : null, resto: d - paga });
+        continue;
+      }
+      if (d === 0) continue;
+      let falta = -d;
+      const tirar = (lote: { pedido: string | null; resto: number }) => {
+        const t = Math.min(lote.resto, falta);
+        lote.resto -= t;
+        falta -= t;
+        if (m.origem === 'expiracao' && lote.pedido === pedidoId) vencida += t;
+      };
+      if (m.origem === 'estorno' && m.pedidoId)
+        for (const l of lotes) if (falta > 0 && l.resto > 0 && l.pedido === m.pedidoId) tirar(l);
+      for (const l of lotes) if (falta > 0 && l.resto > 0) tirar(l);
+      divida += falta;
+    }
+    return vencida;
   }
 
   // Pontos por gasto: aplica a faixa que dá MAIS pontos (pacotes completos).
@@ -386,11 +430,11 @@ export class CashbackService {
             ),
           );
         if (ja) return;
-        const expiraEm = plano.prazoResgateDias ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000) : null;
+        // A validade renovada sai do GATILHO do extrato (mig 355), o único dono dela (PROMO-R1-46): data do lançamento + prazo do
+        // plano, nunca antes da que o saldo já tinha.
         await this.ajustarSaldo(tenantId, tel, dados.clienteId, plano.tipo, delta, 'credito', {
           planoId: plano.id,
           pedidoId: dados.pedidoId,
-          expiraEm,
         }, tx);
       });
     }
@@ -428,7 +472,8 @@ export class CashbackService {
   }
 
   // Estorna o cashback de um pedido cancelado.
-  //  - GANHO (origem 'credito'): SEMPRE removido (pedido cancelado não gera cashback).
+  //  - GANHO (origem 'credito'): SEMPRE removido (pedido cancelado não gera cashback) — menos a parte dele que JÁ VENCEU
+  //    (PROMO-R1-27): o "venceu" já a tirou do saldo.
   //  - GASTO (origem 'resgate' + vales): devolvido SÓ se `devolverGasto` (config da loja).
   // Idempotente: reverte o líquido de crédito uma vez; a devolução do gasto é marcada
   // por 'estorno_devolucao' (não repete) e os vales só voltam se ainda estão 'usado'.
@@ -444,6 +489,7 @@ export class CashbackService {
       .where(
         and(eq(cashbackMovimento.tenantId, tenantId), eq(cashbackMovimento.pedidoId, pedidoId)),
       );
+    // Em centésimos (centavos no "valor", centésimos de ponto nos "pontos" — V157): a soma em float não entra na conta.
     const porTipo = new Map<
       string,
       { tel: string; cli: string | null; credito: number; gasto: number; jaDevolvido: boolean }
@@ -452,33 +498,54 @@ export class CashbackService {
       const cur =
         porTipo.get(m.tipo) ??
         { tel: m.telefone, cli: m.clienteId ?? null, credito: 0, gasto: 0, jaDevolvido: false };
-      if (m.origem === 'credito') cur.credito += Number(m.delta); // ganho (positivo)
-      if (m.origem === 'estorno') cur.credito += Number(m.delta); // já revertido (negativo)
-      if (m.origem === 'resgate') cur.gasto += Number(m.delta); // gasto (negativo)
+      if (m.origem === 'credito') cur.credito += paraCentavos(m.delta); // ganho (positivo)
+      if (m.origem === 'estorno') cur.credito += paraCentavos(m.delta); // já revertido (negativo)
+      if (m.origem === 'resgate') cur.gasto += paraCentavos(m.delta); // gasto (negativo)
       if (m.origem === 'estorno_devolucao') cur.jaDevolvido = true; // já devolvemos antes
       porTipo.set(m.tipo, cur);
     }
     let saldoDevolvido = 0;
     for (const [tipo, info] of porTipo) {
-      // O lançamento do estorno tem id TIRADO DO PEDIDO (V42): o servidor da loja e a nuvem podem estornar o mesmo
-      // pedido (a loja cancela enquanto a nuvem recebe o "cancelado" do canal), e duas chamadas juntas no mesmo
-      // servidor leem o extrato antes de qualquer uma gravar. Com id aleatório, cada uma gravava o seu e, no sincronismo,
-      // o cliente perdia o cashback DUAS vezes; com o mesmo id, o segundo lançamento não entra.
-      // 1. Remove o que sobrou de crédito ganho (sempre).
-      if (info.credito > 0) {
-        await this.ajustarSaldo(tenantId, info.tel, info.cli ?? undefined, tipo, -info.credito, 'estorno', {
-          pedidoId,
-          id: uuidDeChave('cashback-estorno', tenantId, pedidoId, tipo),
-        });
-      }
-      // 2. Devolve o gasto (opcional, idempotente): info.gasto é negativo → re-credita.
-      if (devolverGasto && info.gasto < 0 && !info.jaDevolvido) {
-        const entrou = await this.ajustarSaldo(tenantId, info.tel, info.cli ?? undefined, tipo, -info.gasto, 'estorno_devolucao', {
-          pedidoId,
-          id: uuidDeChave('cashback-estorno-devolucao', tenantId, pedidoId, tipo),
-        });
-        if (entrou && tipo === 'valor') saldoDevolvido += -info.gasto;
-      }
+      // Um tipo por transação, sob a trava do saldo (a mesma do crédito e do consumo) e com o "venceu" que já devia ter entrado
+      // lançado antes (o mesmo id da rotina — PROMO-R1-07): a parte vencida abaixo vê o vencimento, e nenhum crédito ou
+      // consumo entra no meio da conta. Tudo pelo `tx` (V136).
+      await this.db.transaction(async (tx: any) => {
+        await this.expirarAntesDoCredito(tx, tenantId, info.tel, tipo);
+        // O lançamento do estorno tem id TIRADO DO PEDIDO (V42): o servidor da loja e a nuvem podem estornar o mesmo
+        // pedido (a loja cancela enquanto a nuvem recebe o "cancelado" do canal), e duas chamadas juntas no mesmo
+        // servidor leem o extrato antes de qualquer uma gravar. Com id aleatório, cada uma gravava o seu e, no sincronismo,
+        // o cliente perdia o cashback DUAS vezes; com o mesmo id, o segundo lançamento não entra.
+        // 1. Remove o que sobrou de crédito ganho (sempre) — menos o que dele já venceu (PROMO-R1-27). Antes o estorno tirava
+        //    o crédito inteiro: R$ 10 ganhos, vencidos sem uso (−10 do "venceu") e o pedido cancelado davam outro −10, a soma
+        //    do extrato ficava em −10 e o crédito seguinte de R$ 5 sumia (saldo R$ 0).
+        if (info.credito > 0) {
+          const extrato: LancamentoDoExtrato[] = await tx
+            .select({ delta: cashbackMovimento.delta, origem: cashbackMovimento.origem, pedidoId: cashbackMovimento.pedidoId })
+            .from(cashbackMovimento)
+            .where(
+              and(
+                eq(cashbackMovimento.tenantId, tenantId),
+                eq(cashbackMovimento.telefone, info.tel),
+                eq(cashbackMovimento.tipo, tipo),
+              ),
+            )
+            .orderBy(asc(cashbackMovimento.criadoEm), asc(cashbackMovimento.id));
+          const tirar = info.credito - CashbackService.parteVencidaDoCredito(extrato, pedidoId);
+          if (tirar > 0)
+            await this.ajustarSaldo(tenantId, info.tel, info.cli ?? undefined, tipo, -paraReais(tirar), 'estorno', {
+              pedidoId,
+              id: uuidDeChave('cashback-estorno', tenantId, pedidoId, tipo),
+            }, tx);
+        }
+        // 2. Devolve o gasto (opcional, idempotente): info.gasto é negativo → re-credita.
+        if (devolverGasto && info.gasto < 0 && !info.jaDevolvido) {
+          const entrou = await this.ajustarSaldo(tenantId, info.tel, info.cli ?? undefined, tipo, paraReais(-info.gasto), 'estorno_devolucao', {
+            pedidoId,
+            id: uuidDeChave('cashback-estorno-devolucao', tenantId, pedidoId, tipo),
+          }, tx);
+          if (entrou && tipo === 'valor') saldoDevolvido += paraReais(-info.gasto);
+        }
+      });
     }
     // 3. Vales usados no pedido voltam a ficar disponíveis (só se devolver o gasto).
     let valesDevolvidos = 0;
@@ -539,11 +606,10 @@ export class CashbackService {
       if (delta === 0) continue;
       // O crédito a mais também não ressuscita o saldo vencido (PROMO-R1-07): o "venceu" primeiro, sob a trava, na transação.
       if (delta > 0) await this.expirarAntesDoCredito(q, tenantId, tel, plano.tipo);
-      const expiraEm = delta > 0 && plano.prazoResgateDias ? new Date(Date.now() + Number(plano.prazoResgateDias) * 86400000) : null;
+      // A validade do crédito a mais sai do gatilho do extrato, como no crédito (PROMO-R1-46).
       const entrou = await this.ajustarSaldo(tenantId, tel, d.clienteId ?? undefined, plano.tipo, delta, delta > 0 ? 'credito' : 'estorno', {
         planoId: plano.id,
         pedidoId: d.pedidoId,
-        expiraEm,
         id: uuidDeChave('cashback-alteracao', tenantId, d.pedidoId, d.alteracaoId, plano.tipo),
       }, q);
       if (entrou && plano.tipo === 'valor') depois = Number((antes + delta).toFixed(2));
@@ -558,7 +624,7 @@ export class CashbackService {
     tipo: string,
     delta: number,
     origem: string,
-    extra: { planoId?: string; pedidoId?: string; expiraEm?: Date | null; id?: string } = {},
+    extra: { planoId?: string; pedidoId?: string; id?: string } = {},
     q: any = this.db, // a transação de quem chama (a alteração do pedido), ou o banco
   ): Promise<boolean> {
     // O EXTRATO é a verdade. Desde a mig 274 um gatilho recalcula `cashback_saldo` como a
@@ -566,8 +632,12 @@ export class CashbackService {
     // que é como o crédito feito na loja passa a existir para o cliente.
     //
     // ⚠️ Por isso este método NÃO soma mais o delta no saldo: quando ele lesse a linha, o
-    // gatilho JÁ teria somado, e o crédito entraria duas vezes. O que sobra aqui é o PRAZO
-    // de validade, que é regra de negócio e não sai do extrato.
+    // gatilho JÁ teria somado, e o crédito entraria duas vezes. E também NÃO grava mais a
+    // validade (PROMO-R1-46): o mesmo gatilho a renova no crédito de plano com prazo (mig 355:
+    // data do lançamento + prazo, nunca antes da que o saldo já tinha). Antes este método
+    // gravava por cima "hoje + o prazo de AGORA" depois do gatilho: o plano reduzido de 30 para
+    // 3 dias encurtava em 27 dias a validade dos R$ 10 já ganhos, e a mesma linha chegando pelo
+    // sincronismo dava outra data. Um dono só, a mesma data nos dois lados.
     // Com `id` (o do estorno, tirado do pedido): o mesmo lançamento não entra duas vezes. Devolve se entrou.
     const gravou = await q
       .insert(cashbackMovimento)
@@ -584,21 +654,7 @@ export class CashbackService {
       })
       .onConflictDoNothing({ target: cashbackMovimento.id })
       .returning({ id: cashbackMovimento.id });
-    if (!gravou.length) return false;
-    if (delta > 0 && extra.expiraEm) {
-      // Crédito renova o prazo. (O gatilho já criou/atualizou a linha do saldo.)
-      await q
-        .update(cashbackSaldo)
-        .set({ expiraEm: extra.expiraEm })
-        .where(
-          and(
-            eq(cashbackSaldo.tenantId, tenantId),
-            eq(cashbackSaldo.telefone, tel),
-            eq(cashbackSaldo.tipo, tipo),
-          ),
-        );
-    }
-    return true;
+    return gravou.length > 0;
   }
 
   // Expira saldo vencido (lazy) e devolve o saldo atual por tipo.
@@ -698,10 +754,28 @@ export class CashbackService {
     }));
   }
 
-  // Cliente troca pontos por um produto → gera um vale (abate no próximo pedido).
-  async resgatarProduto(tenantId: string, telefone: string, produtoId: string) {
+  /**
+   * A chave da intenção do resgate (V149): opcional — sem ela, cada toque é um resgate. Com ela, o mesmo toque reenviado (a
+   * resposta que se perdeu) devolve o vale da 1ª vez. Formato fora da regra → 400 antes de gravar (V158), nunca "sem chave" calado.
+   */
+  static chaveDoResgate(chave: unknown): string | null {
+    if (chave === undefined || chave === null || chave === '') return null;
+    if (typeof chave !== 'string' || !/^[A-Za-z0-9_:-]{8,100}$/.test(chave))
+      throw new BadRequestException('A chave do resgate é inválida: recarregue a página e tente de novo.');
+    return chave;
+  }
+
+  /**
+   * Cliente troca pontos por um produto → gera um vale (abate no próximo pedido). UMA transação (PROMO-R1-29): a trava do saldo
+   * de pontos (a mesma do crédito e do consumo) e o vencimento que já devia ter entrado, a conferência do saldo, o débito dos
+   * pontos e o vale entram juntos — antes o débito e o vale eram gravações soltas: a falha ao gravar o vale deixava o cliente sem
+   * os 10 pontos e sem o prêmio. O débito tem o id tirado do vale (um só por vale). Com a `chave` (V149), a repetição do mesmo
+   * produto devolve o vale da 1ª, sem gastar de novo; com outro produto, 409 com o gravado.
+   */
+  async resgatarProduto(tenantId: string, telefone: string, produtoId: string, chave?: unknown) {
     const tel = soDigitos(telefone);
     if (!tel) throw new BadRequestException('Telefone obrigatório.');
+    const chaveOk = CashbackService.chaveDoResgate(chave);
     const [pv] = await this.db
       .select({
         pontos: cashbackProdutoValor.pontos,
@@ -719,28 +793,61 @@ export class CashbackService {
         ),
       );
     if (!pv) throw new NotFoundException('Produto não disponível para resgate.');
-    const saldo = await this.saldoTipo(tenantId, tel, 'pontos');
-    if (saldo < pv.pontos) throw new BadRequestException('Pontos insuficientes.');
-    await this.ajustarSaldo(tenantId, tel, undefined, 'pontos', -pv.pontos, 'resgate');
-    const [vale] = await this.db
-      .insert(cashbackVale)
-      .values({
-        tenantId,
-        telefone: tel,
-        produtoId,
-        descricao: pv.nome ?? 'Produto',
-        valor: String(Number(pv.precoVenda) || 0),
-      })
-      .returning();
-    return { ok: true, valeId: vale.id };
+    // O id do vale: da chave da intenção (o mesmo nos dois lados do sincronismo — V42) ou novo.
+    const valeId = chaveOk ? uuidDeChave('cashback-vale-resgate', tenantId, tel, chaveOk) : randomUUID();
+    return this.db.transaction(async (tx: any) => {
+      await this.expirarAntesDoCredito(tx, tenantId, tel, 'pontos');
+      if (chaveOk) {
+        const [ja] = await tx
+          .select()
+          .from(cashbackVale)
+          .where(and(eq(cashbackVale.id, valeId), eq(cashbackVale.tenantId, tenantId)));
+        if (ja) {
+          if (ja.produtoId !== produtoId)
+            throw new ConflictException({
+              statusCode: 409,
+              code: 'RESGATE_JA_FEITO',
+              message: `Este resgate já foi feito com outro produto (${ja.descricao ?? 'Produto'}). Confira os seus vales e resgate de novo se quiser outro.`,
+              details: { valeId: ja.id, produtoId: ja.produtoId, descricao: ja.descricao, valor: Number(ja.valor) },
+            });
+          return { ok: true, valeId: ja.id };
+        }
+      }
+      const r: any = await tx.execute(sql`
+        select coalesce(sum(saldo), 0) as s from cashback_saldo where tenant_id = ${tenantId} and telefone = ${tel} and tipo = 'pontos'`);
+      const saldo = Number((r.rows ?? r)[0]?.s ?? 0);
+      if (saldo < pv.pontos) throw new BadRequestException('Pontos insuficientes.');
+      const debitou = await this.ajustarSaldo(tenantId, tel, undefined, 'pontos', -pv.pontos, 'resgate', {
+        id: uuidDeChave('cashback-resgate-vale', tenantId, valeId),
+      }, tx);
+      // O débito deste vale já estava no extrato (chegou pelo sincronismo antes do vale): não gasta de novo nem cria outro.
+      if (!debitou) throw new ConflictException('Este resgate já foi registrado. Confira os seus vales em instantes.');
+      const [vale] = await tx
+        .insert(cashbackVale)
+        .values({
+          id: valeId,
+          tenantId,
+          telefone: tel,
+          produtoId,
+          descricao: pv.nome ?? 'Produto',
+          valor: String(Number(pv.precoVenda) || 0),
+        })
+        .returning();
+      return { ok: true, valeId: vale.id };
+    });
   }
 
   // ===== Checkout: aplica saldo (valor) + vales (produto) automaticamente =====
-  async avaliarDescontos(tenantId: string, telefone: string, subtotal: number) {
+  /**
+   * O cashback que entra num pedido de base `subtotal` (o que sobra depois do cupom e do prêmio): SÓ os vales necessários,
+   * com quanto cada um abateu, e o saldo em R$ — a conta e a ordem estão em `cashbackDoPedido` (PROMO-R1-28). Os ids de
+   * `vales` são exatamente os que o `consumir` marca como usados; vale que não abateu nada fica com o cliente.
+   */
+  async avaliarDescontos(tenantId: string, telefone: string, subtotal: number): Promise<CashbackDoPedido> {
     const tel = soDigitos(telefone);
     if (!tel) return { saldoUsado: 0, vales: [], desconto: 0 };
     const vales = await this.db
-      .select()
+      .select({ id: cashbackVale.id, descricao: cashbackVale.descricao, valor: cashbackVale.valor, criadoEm: cashbackVale.criadoEm })
       .from(cashbackVale)
       .where(
         and(
@@ -749,15 +856,8 @@ export class CashbackService {
           eq(cashbackVale.status, 'disponivel'),
         ),
       );
-    const descVales = vales.reduce((a, v) => a + Number(v.valor), 0);
-    const restante = Math.max(0, (Number(subtotal) || 0) - descVales);
     const saldo = await this.saldoTipo(tenantId, tel, 'valor');
-    const saldoUsado = Math.min(saldo, restante); // uso máximo automático
-    return {
-      saldoUsado: Number(saldoUsado.toFixed(2)),
-      vales: vales.map((v) => ({ id: v.id, descricao: v.descricao, valor: Number(v.valor) })),
-      desconto: Number((descVales + saldoUsado).toFixed(2)),
-    };
+    return cashbackDoPedido(paraCentavos(Number(subtotal) || 0), vales, paraCentavos(saldo));
   }
 
   // Consome saldo/vales após o pedido criado.

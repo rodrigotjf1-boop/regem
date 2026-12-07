@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { ConflictException } from '@nestjs/common';
 import { join } from 'node:path';
 import { Pool } from 'pg';
@@ -197,6 +197,12 @@ descrever('clube de recompra — a base (Postgres)', () => {
 // (ERR-451). `empresa`, `cliente`, `cupom` e `cupom_uso` são as de sempre.
 const MIGS = join(__dirname, '../../../../database/migrations');
 const semFkCompartilhada = (s: string) => s.replace(/\s+references\s+(empresa|unidade|cliente|cupom)\s*\(\s*id\s*\)(\s+on\s+delete\s+cascade)?/gi, '');
+/** A migration pelo fim do nome (o número sai na hora do merge — a spec não o repete). */
+const migPeloNome = (fim: string) => {
+  const arq = readdirSync(MIGS).find((a) => a.endsWith(fim));
+  if (!arq) throw new Error(`migration *${fim} não encontrada`);
+  return arq;
+};
 
 descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => {
   const SCHEMA = `teste_clube_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -227,6 +233,7 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
       ['459_perfil_do_cliente.sql', 4],
       ['474_clube_premio_surpresa.sql', 4],
       ['479_clube_album_meta_desde.sql', 2],
+      [migPeloNome('_clube_meta_revogada.sql'), 3], // PROMO-R1-35: a regra da meta no direito e a revogação
     ] as [string, number][]) {
       if (arq.startsWith('474')) await pool.query(semFkCompartilhada(readFileSync(join(MIGS, '471_clube_de_recompra_base.sql'), 'utf8')));
       const r: any = await repetirNaCorridaDeCatalogo(() => pool.query(semFkCompartilhada(readFileSync(join(MIGS, arq), 'utf8'))));
@@ -892,6 +899,8 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
     });
     const lista = await clube.premios(T);
     const [frete, cinco] = [lista.find((p) => p.nome === 'Frete grátis')!, lista.find((p) => p.nome === 'R$ 5 off')!];
+    // PROMO-R1-34: a concessão confere o gatilho ligado agora — o prêmio de desculpas é dado com o gatilho da reclamação ligado.
+    await clube.salvarGatilhoReclamacao(presidente(T), { ativo: true, premios: [frete.id, cinco.id] });
     const premio = (p: any) => ({ id: p.id, nome: p.nome, tipo: p.tipo, valor: p.valor, teto: p.teto, minimo: p.minimo, validadeDias: 7 });
     const dar = async (cli: string, tel: string, p: any) => {
       const r = await db.transaction((tx: any) =>
@@ -1050,5 +1059,157 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
     expect((await q(`select meta_desde from clube_config where tenant_id = $1`, [T]))[0].meta_desde).toBeNull();
     expect(await meta.doCliente(T, ana)).toEqual({ ativo: false });
     expect(await meta.doPedido(tokenDeAgora)).toEqual({ tem: false });
+  });
+
+  // PROMO-R1-34 (auditoria de Promoções R1b, 06/12/2026): com a campanha de prêmio preparada, o prêmio surpresa desligado
+  // antes da etapa de premiação ainda dava o direito e o cupom ativo ao destinatário (a configuração era lida e não
+  // conferida); a passada da rotina que já tinha lido os candidatos também dava depois de desligar. Agora a concessão
+  // confere a ferramenta e o gatilho de AGORA na transação que concede; o direito já constituído fica.
+  it('PROMO-R1-34: desligar a ferramenta ou o gatilho para a concessão já preparada; o prêmio já dado continua', async () => {
+    const { T, quinze } = await lojaComClube('teste concessao desligada');
+    const lista = await clube.premios(T);
+    const [frete, cinco] = [lista.find((p) => p.nome === 'Frete grátis')!, lista.find((p) => p.nome === 'R$ 5 off')!];
+    const ana = await cliente(T, 'Ana', '21987669101');
+    await clube.salvarGatilhoCampanha(presidente(T), { ativo: true });
+    const [e1, e2, e3] = [randomUUID(), randomUUID(), randomUUID()];
+    const l1 = await surpresa.darPelaCampanha({ tenantId: T, envioId: e1, clienteId: ana, telefone: '21987669101', premioId: cinco.id });
+    const cupomDaAna = async () =>
+      (await q(`select c.ativo from clube_direito d join cupom c on c.id = d.cupom_id where d.tenant_id = $1 and d.ref = $2`, [T, e1]))[0]?.ativo;
+    expect(await cupomDaAna()).toBe(true);
+
+    // a ferramenta desligada no meio do disparo: o destinatário seguinte não ganha nada (nem o cadastro que nasceria)
+    await clube.salvarConfig(presidente(T), { surpresaAtivo: false });
+    await expect(
+      surpresa.darPelaCampanha({ tenantId: T, envioId: e2, clienteId: null, telefone: '21987669102', premioId: cinco.id }),
+    ).rejects.toThrow('O prêmio surpresa foi desligado nesta loja: nenhum prêmio novo.');
+    // ligada de novo, mas o gatilho da campanha desligado: também não
+    await clube.salvarConfig(presidente(T), { surpresaAtivo: true });
+    await clube.salvarGatilhoCampanha(presidente(T), { ativo: false });
+    await expect(
+      surpresa.darPelaCampanha({ tenantId: T, envioId: e3, clienteId: null, telefone: '21987669103', premioId: cinco.id }),
+    ).rejects.toThrow('O gatilho "Em disparo (campanha)" do prêmio surpresa foi desligado: nenhum prêmio novo.');
+    expect((await q(`select ref from clube_direito where tenant_id = $1 and gatilho = 'campanha'`, [T])).map((d: any) => d.ref)).toEqual([e1]);
+    expect(await q(`select 1 from cliente where tenant_id = $1 and (telefone like '%987669102' or telefone like '%987669103')`, [T])).toEqual([]);
+    // o já constituído continua: o mesmo envio devolve o mesmo link e o cupom segue ativo
+    expect(await surpresa.darPelaCampanha({ tenantId: T, envioId: e1, clienteId: ana, telefone: '21987669101', premioId: cinco.id })).toBe(l1);
+    expect(await cupomDaAna()).toBe(true);
+
+    // a passada da rotina que JÁ leu o pedido como candidato e só concede depois do desligar: não dá
+    await ligarEntregue(T, quinze.id);
+    const ped = await pedido(T, ana, {});
+    const candidato = {
+      id: ped.id, tenant_id: T, cliente_id: ana, chave: '21987669101', forma: 'roleta',
+      premio_id: quinze.id, premio_nome: '15% off', tipo: 'percentual', valor: 15, teto: 20, minimo: 30, validade_dias: 15,
+    };
+    await clube.salvarGatilhoEntregue(presidente(T), { ativo: false });
+    expect(await (surpresa as any).darDireito(candidato)).toBe(false);
+    expect(await q(`select 1 from clube_direito where tenant_id = $1 and gatilho = 'entregue'`, [T])).toEqual([]);
+    // religado: o pedido entregue depois do novo "desde" ganha normalmente pela rotina
+    await ligarEntregue(T, quinze.id);
+    const depois = await pedido(T, ana, {});
+    await surpresa.darPeloEntregue();
+    expect((await q(`select ref from clube_direito where tenant_id = $1 and gatilho = 'entregue'`, [T])).map((d: any) => d.ref)).toContain(depois.id);
+
+    // o álbum e a meta: a concessão confere a ferramenta ligada na mesma transação
+    const premio = { id: frete.id, nome: 'Frete grátis', tipo: 'fretegratis' as const, valor: 0, teto: null, minimo: 0, validadeDias: 7 };
+    const tentar = (ferramenta: 'album' | 'meta') =>
+      db.transaction((tx: any) =>
+        surpresa.criarDireito(tx, { tenantId: T, clienteId: ana, chave: '21987669101', ferramenta, gatilho: ferramenta, ref: randomUUID(), forma: 'escolha', premio }),
+      );
+    await expect(tentar('album')).rejects.toThrow('O álbum de selos está desligado nesta loja.');
+    await expect(tentar('meta')).rejects.toThrow('A meta do mês está desligada nesta loja.');
+    expect(await q(`select 1 from clube_direito where tenant_id = $1 and gatilho in ('album', 'meta')`, [T])).toEqual([]);
+  });
+
+  // PROMO-R1-35 (auditoria de Promoções R1b, 06/12/2026): com três pedidos válidos o cliente trocou a meta de três compras
+  // por um cupom de R$ 5; um dos três foi cancelado depois — a meta passou a duas compras e "nível não atingido", mas o
+  // cupom ainda não usado continuava ativo. Agora a rotina da nuvem revoga o prêmio NÃO usado cuja meta caiu, contando com
+  // a regra com que o cliente ganhou; o usado fica; o cliente pode conquistar de novo.
+  it('PROMO-R1-35: a meta que caiu com o cancelamento revoga o prêmio não usado; o usado fica; mudar a meta não revoga', async () => {
+    const { T } = await lojaComClube('teste meta revogada');
+    const lista = await clube.premios(T);
+    const cinco = lista.find((p) => p.nome === 'R$ 5 off')!;
+    await clube.salvarConfig(presidente(T), { metaAtivo: true, metaNiveis: [{ pedidos: 3, premios: [cinco.id] }], metaValidadeDias: 30 });
+    await q(`update clube_config set meta_desde = now() - interval '2 months' where tenant_id = $1`, [T]);
+    const mes = hojeISO().slice(0, 7);
+    const comPedidos = async (nome: string, tel: string, n: number) => {
+      const id = await cliente(T, nome, tel);
+      const tokens: string[] = [];
+      for (let i = 0; i < n; i++) tokens.push(await pedidoHa(T, id, 0));
+      const r = await meta.escolher(T, id, { mes, nivel: 1, premioId: cinco.id });
+      return { id, tokens, codigo: r.codigo as string };
+    };
+    const ana = await comPedidos('Ana', '21987669201', 3); // o cancelado derruba a meta: revoga
+    const bia = await comPedidos('Bia', '21987669202', 3); // derruba, mas o cupom já foi usado: fica
+    const caio = await comPedidos('Caio', '21987669203', 4); // tinha um a mais: continua na meta
+    const duda = await comPedidos('Duda', '21987669204', 3); // ninguém cancelou: fica
+    const cancelar = (token: string) => q(`update pedido_externo set status = 'cancelado' where rastreio_token = $1`, [token]);
+    for (const c of [ana, bia, caio]) await cancelar(c.tokens[0]);
+    const [{ id: cupomDaBia }] = await q(`select id from cupom where tenant_id = $1 and codigo = $2`, [T, bia.codigo]);
+    await q(`insert into cupom_uso (tenant_id, cupom_id, cliente_id, pedido_id) values ($1, $2, $3, $4)`, [T, cupomDaBia, bia.id, randomUUID()]);
+    const estado = async (codigo: string) =>
+      (
+        await q(
+          `select c.ativo, d.revogado_em is not null as revogado, d.ref from cupom c join clube_direito d on d.cupom_id = c.id
+            where c.tenant_id = $1 and c.codigo = $2`,
+          [T, codigo],
+        )
+      )[0];
+    // a consulta da meta já mostra duas compras
+    const m = await meta.doCliente(T, ana.id);
+    if (!m.ativo) throw new Error('desligada');
+    expect(m.atual.pedidos).toBe(2);
+
+    expect(await meta.revogarMetasQueCairam([T])).toBe(1);
+    expect(await meta.revogarMetasQueCairam([T])).toBe(0); // idempotente
+    expect(await estado(ana.codigo)).toMatchObject({ ativo: false, revogado: true });
+    expect((await estado(ana.codigo)).ref).toMatch(new RegExp(`^${ana.id}:${mes}:1:revogado:`));
+    for (const c of [bia, caio, duda]) expect(await estado(c.codigo)).toMatchObject({ ativo: true, revogado: false });
+
+    // a Ana pode conquistar de novo: um pedido a mais e o nível volta a ter prêmio para escolher
+    await pedidoHa(T, ana.id, 0);
+    const de = await meta.doCliente(T, ana.id);
+    if (!de.ativo) throw new Error('desligada');
+    expect(de.atual).toMatchObject({ pedidos: 3, pendente: true });
+    const nova = await meta.escolher(T, ana.id, { mes, nivel: 1, premioId: cinco.id });
+    expect(nova.codigo).not.toBe(ana.codigo);
+    expect(await meta.revogarMetasQueCairam([T])).toBe(0);
+    expect(await estado(nova.codigo as string)).toMatchObject({ ativo: true, revogado: false, ref: `${ana.id}:${mes}:1` });
+    // os resultados do clube não contam o prêmio revogado como ganho (5 direitos, 1 revogado); Sua conta não o mostra
+    expect((await new ClubeResultadosService(db).resultados(T, 'mes')).ganharam).toBe(4);
+    expect((await aniversario.presentesDoCliente(T, ana.id)).map((p) => p.codigo)).toEqual([nova.codigo]);
+
+    // mudar a meta, o pedido mínimo ou religá-la não revoga quem ganhou pela regra de antes
+    await clube.salvarConfig(presidente(T), { metaNiveis: [{ pedidos: 5, premios: [cinco.id] }], minimo: 60 });
+    expect(await meta.revogarMetasQueCairam([T])).toBe(0);
+    await clube.salvarConfig(presidente(T), { metaAtivo: false });
+    await clube.salvarConfig(presidente(T), { metaAtivo: true });
+    expect(await meta.revogarMetasQueCairam([T])).toBe(0);
+    for (const c of [caio, duda]) expect(await estado(c.codigo)).toMatchObject({ ativo: true, revogado: false });
+    expect(await estado(nova.codigo as string)).toMatchObject({ ativo: true, revogado: false });
+  });
+
+  // PROMO-R1-47 (auditoria de Promoções R1b, 06/12/2026): com selos nos dois meses anteriores, duas compras no mês atual
+  // mostravam "Você ganhou o selo" e 3/3; depois de trocar a cartela, uma terceira compra no mesmo mês dava um selo na
+  // cartela nova pelo mês que já tinha completado a anterior. Agora o selo é do PRIMEIRO pedido que conta no mês.
+  it('PROMO-R1-47: o selo é do primeiro pedido do mês — só ele mostra o selo; o mês gasto na troca não volta na cartela nova', async () => {
+    const { T } = await lojaComClube('teste selo do mes');
+    const lista = await clube.premios(T);
+    const frete = lista.find((p) => p.nome === 'Frete grátis')!;
+    await clube.salvarConfig(presidente(T), { albumAtivo: true, albumPremios: [frete.id], albumSelos: 3 });
+    await q(`update clube_config set album_desde = now() - interval '5 months' where tenant_id = $1`, [T]);
+    const eva = await cliente(T, 'Eva', '21987669301');
+    await pedidoHa(T, eva, 2);
+    await pedidoHa(T, eva, 1);
+    const primeiro = await pedidoHa(T, eva, 0);
+    const segundo = await pedidoHa(T, eva, 0);
+    expect(await album.doCliente(T, eva)).toMatchObject({ tem: 3, total: 3, completo: true });
+    expect(await album.doPedido(primeiro)).toMatchObject({ tem: true, selos: 3, total: 3, completo: true });
+    expect(await album.doPedido(segundo)).toEqual({ tem: false }); // o segundo pedido do mês não deu selo nenhum
+    await expect(album.escolher(T, eva, frete.id)).resolves.toMatchObject({ premio: 'Frete grátis' });
+    // a terceira compra no mesmo mês, DEPOIS da troca: o mês já foi gasto na cartela anterior
+    const terceiro = await pedido(T, eva, {});
+    expect(await album.doCliente(T, eva)).toMatchObject({ tem: 0, completo: false });
+    expect(await album.doPedido(terceiro.token)).toEqual({ tem: false });
   });
 });

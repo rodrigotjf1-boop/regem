@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O ESTORNO DOS BENEFÍCIOS PENDENTE do pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1; mig 9XX).
+// O ESTORNO DOS BENEFÍCIOS PENDENTE do pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1; mig 553).
 //
 // O cancelamento devolve o cashback e os pontos da fidelidade depois de gravado, em segundo plano. As tentativas ficavam só na
 // memória do processo, e a leitura da opção "devolver o cashback gasto" ficava FORA delas: falhando uma vez, nenhum dos dois

@@ -2289,10 +2289,19 @@ export const api = {
   agendadoMudarHorario: (id: string, agendamento: string) =>
     req(`/cardapio/agendado/${id}/horario`, { method: 'PATCH', body: JSON.stringify({ agendamento }) }),
   // `clienteToken` (Sua conta) prova quem usa: o cupom pessoal e o "só aniversariantes" (Onda 3, mig 357) pedem.
-  cardapioCupomValidar: (token: string, codigo: string, subtotal: number, telefone?: string, clienteToken?: string) =>
-    pub(`/publico/cardapio/${token}/cupom`, { method: 'POST', body: JSON.stringify({ codigo, subtotal, telefone, clienteToken }) }),
-  cardapioCuponsDisponiveis: (token: string, telefone: string, subtotal: number) =>
-    pub(`/publico/cardapio/${token}/cupons-disponiveis?telefone=${encodeURIComponent(telefone)}&subtotal=${subtotal}`),
+  // `tipo` e `taxa` (PROMO-R1-45): o cupom de frete grátis só vale — e só aparece — quando tira uma taxa de entrega que existe;
+  // a taxa vai SEM o cupom e só quando já se conhece (sem ela, o servidor não recusa pelo frete).
+  // `frete`: o tipo e a taxa SEM o cupom (PROMO-R1-45/41) — a mesma régua da sugestão; taxa `null` = ainda não se sabe (não vai).
+  cardapioCupomValidar: (token: string, codigo: string, subtotal: number, telefone?: string, clienteToken?: string, frete?: { tipo: 'entrega' | 'retirada'; taxa: number | null }) =>
+    pub(`/publico/cardapio/${token}/cupom`, {
+      method: 'POST',
+      body: JSON.stringify({ codigo, subtotal, telefone, clienteToken, tipo: frete?.tipo, ...(frete?.taxa != null ? { taxa: frete.taxa } : {}) }),
+    }),
+  cardapioCuponsDisponiveis: (token: string, telefone: string, subtotal: number, frete?: { tipo: 'entrega' | 'retirada'; taxa: number | null }) =>
+    pub(
+      `/publico/cardapio/${token}/cupons-disponiveis?telefone=${encodeURIComponent(telefone)}&subtotal=${subtotal}` +
+        (frete ? `&tipo=${frete.tipo}${frete.taxa != null ? `&taxa=${frete.taxa}` : ''}` : ''),
+    ),
   // Ações de PII do cliente: identificadas pelo TOKEN do cliente (não por telefone).
   cardapioFidelidadeResgatar: (token: string, resgateId: string, clienteToken?: string) =>
     pub(`/publico/cardapio/${token}/fidelidade/resgatar`, { method: 'POST', body: JSON.stringify({ resgateId, clienteToken }) }),
@@ -2425,7 +2434,24 @@ export const api = {
             (habitual.horaFim ? `&horaFim=${encodeURIComponent(habitual.horaFim)}` : '')
           : ''),
     ),
-  crmCampanhas: () => req('/campanhas'),
+  // O histórico de campanhas EM PÁGINAS (PROMO-R1-55): `{ itens, total, situacoes, proxima }` — a situação filtra no servidor,
+  // `apos` = a `proxima` da página anterior ("Carregar mais"), `limite` de 1 a 100 (padrão 20).
+  crmCampanhas: (consulta: { situacao?: string | null; apos?: string | null; limite?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (consulta.situacao) q.set('situacao', consulta.situacao);
+    if (consulta.apos) q.set('apos', consulta.apos);
+    if (consulta.limite) q.set('limite', String(consulta.limite));
+    const s = q.toString();
+    return req(`/campanhas${s ? `?${s}` : ''}`);
+  },
+  // O cupom da campanha conferido ANTES de criar (PROMO-R1-32/54) — a mesma decisão do criar: `{ acao: 'nenhum'|'criar'|'usar'|
+  // 'recusar', cupom, recusa }` (a recusa com o status, o código, a mensagem e as diferenças do cupom gravado).
+  crmCampanhaCupom: (consulta: { tipo: string; codigo: string; criar: boolean; valor?: string | number | null; duracao?: string | number | null }) => {
+    const q = new URLSearchParams({ tipo: consulta.tipo, codigo: consulta.codigo, criar: consulta.criar ? '1' : '0' });
+    if (consulta.criar && consulta.valor != null && consulta.valor !== '') q.set('valor', String(consulta.valor));
+    if (consulta.criar && consulta.duracao != null && consulta.duracao !== '') q.set('duracao', String(consulta.duracao));
+    return req(`/campanhas/cupom?${q.toString()}`);
+  },
   // Delivery › Marketing › Automáticas (Onda 3, mig 356): o painel (ajustes, prévia, modelo, resultado), salvar só o que
   // mudou e o "Enviar à Meta" do modelo. Só gerente e presidente (o servidor confere).
   marketingAutomaticas: () => req('/marketing/automaticas'),
@@ -2481,7 +2507,16 @@ export const api = {
     req('/campanhas/opt-out', { method: 'POST', body: JSON.stringify({ clienteId, optOut }) }),
   crmExcluirTelefone: (telefone: string) =>
     req('/campanhas/excluir-telefone', { method: 'POST', body: JSON.stringify({ telefone }) }),
-  crmOptoutLista: () => req('/campanhas/optout'),
+  // A lista de quem pediu SAIR EM PÁGINAS (PROMO-R1-56): `{ itens, total (o da busca), naLista, proxima }`; `busca` = parte do
+  // nome do cliente ou do número.
+  crmOptoutLista: (consulta: { busca?: string | null; apos?: string | null; limite?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (consulta.busca) q.set('busca', consulta.busca);
+    if (consulta.apos) q.set('apos', consulta.apos);
+    if (consulta.limite) q.set('limite', String(consulta.limite));
+    const s = q.toString();
+    return req(`/campanhas/optout${s ? `?${s}` : ''}`);
+  },
   crmFunil: (dias = 30) => req(`/clientes/funil?dias=${dias}`),
   // E2b — entregadores ao vivo da loja (última posição/15min + pedidos em rota). A rota nova é
   // servida TAMBÉM pelo servidor da loja (que pede à nuvem); a antiga fica de reserva para
@@ -2640,8 +2675,9 @@ export const api = {
   // Cashback (público, cardápio) — identificado pelo TOKEN do cliente.
   cardapioCashback: (token: string, clienteToken?: string) =>
     pub(`/publico/cardapio/${token}/cashback${clienteToken ? `?ct=${encodeURIComponent(clienteToken)}` : ''}`),
-  cardapioCashbackResgatar: (token: string, clienteToken: string | undefined, produtoId: string) =>
-    pub(`/publico/cardapio/${token}/cashback/resgatar`, { method: 'POST', body: JSON.stringify({ clienteToken, produtoId }) }),
+  // `chave`: a intenção do toque (PROMO-R1-29) — o reenvio da mesma devolve o vale da 1ª vez, sem gastar os pontos de novo.
+  cardapioCashbackResgatar: (token: string, clienteToken: string | undefined, produtoId: string, chave?: string) =>
+    pub(`/publico/cardapio/${token}/cashback/resgatar`, { method: 'POST', body: JSON.stringify({ clienteToken, produtoId, chave }) }),
   comandas: () => req('/vendas/comandas'),
   comanda: (id: string) => req(`/vendas/comandas/${id}`),
   abrirComanda: (body: Record<string, unknown>) =>
