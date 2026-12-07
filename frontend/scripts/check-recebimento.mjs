@@ -246,6 +246,28 @@ try {
     assert.doesNotMatch(tela, /conferido = l\.status === 'recebida'/);
     assert.doesNotMatch(tela, /<Selo tom="ok">conferido<\/Selo>/);
   });
+  // EST-R1-85 (auditoria do Estoque, rodada 1 de 06/12): o filtro "Com divergência" contava só a FALTA — 10 danificadas de 10 e 12
+  // de 10 ficavam fora (a lista dizia 0). Agora conta toda divergência (`itensComDivergencia` do servidor); a falta fica à parte.
+  caso('EST-R1-85: "Com divergência" conta toda divergência (10 danificadas; 12 de 10) e a falta fica à parte', () => {
+    const dias = () => 0;
+    const pedido = (id, itensComFalta, itensComDivergencia) =>
+      linhaDoPedido({ id, nome: id, status: 'recebida', conferida: true, itens: 1, itensComFalta, itensComDivergencia, diaRecebida: '2026-12-06' }, dias);
+    const danificadas = pedido('danificadas', 0, 1);
+    const excedente = pedido('excedente', 0, 1);
+    const faltou = pedido('7 de 10', 1, 1);
+    const certo = pedido('certo', 0, 0);
+    const comDivergencia = SITUACOES_DO_RECEBIMENTO.find((s) => s.rotulo === 'Com divergência').filtro;
+    assert.deepEqual([danificadas, excedente, faltou, certo].filter(comDivergencia).map((r) => r.id), ['danificadas', 'excedente', '7 de 10']);
+    assert.deepEqual([danificadas, excedente, faltou, certo].map((r) => r.faltas), [0, 0, 1, 0]);
+    assert.equal(textoDaDivergencia(danificadas), '1 item com divergência');
+    assert.equal(textoDaDivergencia(faltou), '1 item com falta');
+    assert.equal(textoDaDivergencia(pedido('misto', 1, 3)), '3 itens com divergência · 1 com falta');
+    assert.equal(textoDaDivergencia(certo), '');
+    // O servidor antigo (sem `itensComDivergencia`) só sabia a falta.
+    assert.equal(linhaDoPedido({ id: 'x', nome: 'x', status: 'recebida', itens: 1, itensComFalta: 2 }, dias).divergencias, 2);
+    // O pedido que ainda não chegou não tem divergência.
+    assert.equal(linhaDoPedido({ id: 'y', nome: 'y', status: 'aberta', itens: 1, itensComDivergencia: 4 }, dias).divergencias, 0);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

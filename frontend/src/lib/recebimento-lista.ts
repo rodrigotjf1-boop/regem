@@ -7,6 +7,10 @@
 // conferência (a opção do gestor "marcar recebido sem lançar", e a nota do Mister com "Não") aparecia com o selo "conferido" e a
 // ação "Corrigir", embora o servidor devolvesse `conferida=false` (nenhuma quantidade aferida). Agora são dois estados: `recebido`
 // (o documento chegou e está fechado) e `conferido` (a conferência que o SERVIDOR diz que houve). O selo e as ações saem dos dois.
+//
+// EST-R1-85: o filtro "Com divergência" contava só a FALTA (`itensComFalta`): 10 danificadas de 10 e 12 de 10 ficavam de fora
+// (lista com 0). Agora conta TODAS as linhas com divergência (`itensComDivergencia` do servidor) e a falta fica à parte (`faltas`),
+// para a ação de pedir de novo o que faltou.
 
 export type LinhaDoRecebimento = {
   chave: string;
@@ -22,7 +26,7 @@ export type LinhaDoRecebimento = {
   recebido: boolean;
   /** Houve conferência de verdade — a do servidor (pedido: `conferida`, toda linha com a quantidade aferida). */
   conferido: boolean;
-  /** Pedido: itens que vieram a menos. Nota: divergências anotadas. */
+  /** Todas as linhas com divergência: faltou, não veio, danificado, excedente (EST-R1-85). Nota: as divergências anotadas. */
   divergencias: number;
   /** Só as que vieram a menos (uma parte ou nada): é o que se pede de novo. */
   faltas: number;
@@ -42,7 +46,8 @@ export function linhaDoPedido(l: any, diasAte: (iso: string) => number): LinhaDo
   // período. Também para o recebido sem conferência: ele chegou naquele dia.
   const data = recebido && l?.diaRecebida ? dia(l.diaRecebida) : dia(l?.dataRecebimento);
   const faltas = recebido ? numero(l?.itensComFalta) : 0;
-  const divergencias = faltas;
+  // EST-R1-85: TODA linha com divergência (faltou, não veio, danificado, excedente) — o servidor antigo, sem o campo, só sabia a falta.
+  const divergencias = recebido ? (l?.itensComDivergencia != null ? numero(l.itensComDivergencia) : faltas) : 0;
   return {
     chave: `pedido:${l.id}`, tipo: 'pedido', id: l.id, titulo: l.nome,
     fornecedorNome: l.fornecedorNome ?? null, conferenteNome: l.delegadoNome ?? null,
@@ -81,7 +86,9 @@ export function textoDaDivergencia(r: LinhaDoRecebimento): string {
   const d = r.divergencias;
   if (d <= 0) return '';
   if (r.tipo === 'nota') return `${d} divergência(s)`;
-  return `${d} ${d === 1 ? 'item' : 'itens'} com falta`;
+  const itens = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
+  if (r.faltas === d) return `${itens(d)} com falta`;
+  return r.faltas > 0 ? `${itens(d)} com divergência · ${r.faltas} com falta` : `${itens(d)} com divergência`;
 }
 
 export type AcaoDoRecebimento = 'conferir' | 'confirmar' | 'ver' | 'corrigir';

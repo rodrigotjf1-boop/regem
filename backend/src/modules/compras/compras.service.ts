@@ -315,6 +315,10 @@ export class ComprasService {
             semCusto: sql<number>`count(*) filter (where ${compraItem.custoUnitario} is null)`,
             // Veio menos do que o pedido (uma parte, ou nada): é a falta que a tela mostra na lista recebida.
             comFalta: sql<number>`count(*) filter (where ${compraItem.qtdRecebida} is not null and ${compraItem.qtdRecebida} < ${compraItem.quantidade})`,
+            // TODA linha conferida com divergência (EST-R1-85, auditoria do Estoque R1 de 06/12/2026): a falta, o excedente (12 de 10)
+            // e a avaria marcada na conferência (10 danificadas de 10). Antes a tela contava só a falta: a lista "Com divergência"
+            // perdia a mercadoria danificada e a que veio a mais. A falta segue à parte (`comFalta`) — é ela que pede de novo.
+            comDivergencia: sql<number>`count(*) filter (where ${compraItem.qtdRecebida} is not null and (${compraItem.divergencia} <> 'ok' or ${compraItem.qtdRecebida} <> ${compraItem.quantidade}))`,
             // "Não sei" no recebimento (mig 504): a situação "Validade pendente" da lista.
             validadesPendentes: sql<number>`count(*) filter (where ${compraItem.validadePendente})`,
             // As linhas sem quantidade AFERIDA (EST-R1-68): o pedido recebido pela nota do Mister com "Não" (`marcarRecebidoSemEstoque`)
@@ -343,6 +347,7 @@ export class ComprasService {
       valorEstimado: verFinanceiro ? Number(por.get(l.id)?.valor ?? 0) : null,
       itensSemCusto: Number(por.get(l.id)?.semCusto ?? 0),
       itensComFalta: l.status === 'recebida' ? Number(por.get(l.id)?.comFalta ?? 0) : 0,
+      itensComDivergencia: l.status === 'recebida' ? Number(por.get(l.id)?.comDivergencia ?? 0) : 0, // EST-R1-85
       validadesPendentes: Number(por.get(l.id)?.validadesPendentes ?? 0),
       // EST-R1-68: a conferência EFETIVA — recebido e com a quantidade aferida em toda linha. Recebido sem conferência, o valor
       // é a estimativa do pedido e a tela diz "estimativa" (antes dizia "conferido": R$ 60 de um pedido que ninguém contou).

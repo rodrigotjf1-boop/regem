@@ -377,4 +377,29 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     );
     expect((await diasDoPedido(viaNota.id)).movimento).toBe('2026-12-05');
   });
+
+  // ── EST-R1-85 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-85: 10 danificadas de 10 e 12 de 10 contam como divergência (antes: 0); a falta (7 de 10) segue à parte para pedir de novo', async () => {
+    const t = await empresa('Divergência R1-85');
+    const l = await loja(t, 'Loja');
+    const tomate = await insumo(t, 'Tomate R1-85', 'un', l);
+    async function pedidoRecebido(nome: string, recebida: number, divergencia?: string) {
+      const p: any = await compras().createLista(t, { nome, itens: [{ itemId: tomate, quantidade: 10, custoUnitario: 1 }] } as any, l);
+      const det: any = await compras().getLista(t, p.id, l);
+      await compras().receber(t, p.id, null, { itens: [{ compraItemId: det.itens[0].id, qtdRecebida: recebida, ...(divergencia ? { divergencia } : {}) }] } as any, l);
+      return p.id as string;
+    }
+    const danificadas = await pedidoRecebido('10 danificadas', 10, 'danificado');
+    const excedente = await pedidoRecebido('12 de 10', 12);
+    const faltou = await pedidoRecebido('7 de 10', 7);
+    const certo = await pedidoRecebido('10 de 10', 10);
+    const aberto: any = await compras().createLista(t, { nome: 'Ainda não chegou', itens: [{ itemId: tomate, quantidade: 10 }] } as any, l);
+    const porId = new Map((await compras().listListas(t, l)).map((x: any) => [x.id, x]));
+    const contagem = (id: string) => [porId.get(id)?.itensComDivergencia, porId.get(id)?.itensComFalta];
+    expect(contagem(danificadas)).toEqual([1, 0]); // antes: [undefined, 0] — a tela contava 0
+    expect(contagem(excedente)).toEqual([1, 0]);
+    expect(contagem(faltou)).toEqual([1, 1]); // o controle do auditor: 7 de 10 → 1
+    expect(contagem(certo)).toEqual([0, 0]);
+    expect(contagem(aberto.id)).toEqual([0, 0]);
+  });
 });
