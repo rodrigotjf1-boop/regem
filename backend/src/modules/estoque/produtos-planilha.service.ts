@@ -123,10 +123,15 @@ export class ProdutosPlanilhaService {
       }
       if (!novos.length) return { criados: 0, jaExistiam, categoriasCriadas: [] as string[], comSaldo: 0 };
 
+      // A categoria pelo nome SÓ entre as ativas desta empresa, TRAVADAS `for share` (H2 da auditoria do Estoque, rodada 2 de
+      // 07/12/2026 — a régua do criar/editar, `exigirCategoriaAtiva`): lidas sem trava, a exclusão de "Grãos" (`removerCategoria`,
+      // `for update`) contava zero produto e terminava enquanto a planilha ligava 30 produtos a ela. Agora a exclusão em curso termina
+      // antes (e "Grãos" sai desta leitura: a planilha cria outra, ativa) ou a que chega depois espera e conta os produtos (409).
       const categorias = await tx
         .select({ id: categoriaItem.id, nome: categoriaItem.nome })
         .from(categoriaItem)
-        .where(and(eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)));
+        .where(and(eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)))
+        .for('share');
       const idDaCategoria = new Map<string, string>(categorias.map((c) => [chaveNome(c.nome), c.id]));
       const faltam = new Map<string, string>();
       for (const it of novos) {

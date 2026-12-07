@@ -12,6 +12,7 @@ import { FichasService } from '../fichas/fichas.service';
 import { ProducaoService } from '../producao/producao.service';
 import { EstoqueService } from './estoque.service';
 import { MovimentacoesService } from './movimentacoes.service';
+import { ProdutosPlanilhaService } from './produtos-planilha.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -20,6 +21,8 @@ import { MovimentacoesService } from './movimentacoes.service';
 //  H1: o produto excluído no meio de um lançamento — a perda, o "Desfazer o recebimento inteiro" e a produção relêem o produto
 //      DEPOIS da trava do insumo e recusam (409 PRODUTO_EXCLUIDO, com o nome), nada gravado. Antes: a perda de 2 kg, o estorno de
 //      −8 kg e a entrada de 3 kg iam para um cadastro que não aparece mais em lista nenhuma.
+//  H2: a categoria do produto — criar, editar e a planilha só aceitam a categoria ATIVA da própria empresa, lida `for share` (a
+//      exclusão no meio espera); a lista junta a categoria, o fornecedor e o setor pela empresa (V130).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('estoque-r2h-pg.spec: sem TEST_PG_URL — PULADA');
@@ -114,12 +117,17 @@ descrever('estoque, auditoria R2 de 07/12, frente H: o produto excluído no meio
    * Segura a linha do produto; começa a 1ª operação e espera ela ficar presa; começa a 2ª e espera as duas; solta. A ordem da fila é
    * a ordem de chegada — o cruzamento sem depender do relógio (o padrão do EST-R1-74).
    */
-  async function cruzar(itemId: string, primeira: () => Promise<unknown>, segunda: () => Promise<unknown>) {
+  async function cruzar(
+    itemId: string,
+    primeira: () => Promise<unknown>,
+    segunda: () => Promise<unknown>,
+    tabela: 'item_estoque' | 'categoria_item' = 'item_estoque',
+  ) {
     const { c, pid } = await conexaoComTransacao();
     let p1!: Promise<unknown>;
     let p2!: Promise<unknown>;
     try {
-      await c.query(`select id from item_estoque where id = $1 for update`, [itemId]);
+      await c.query(`select id from ${tabela} where id = $1 for update`, [itemId]);
       p1 = primeira();
       p1.catch(() => undefined);
       expect(await esperarPresas(pid, 1)).toBe(true);
@@ -244,5 +252,122 @@ descrever('estoque, auditoria R2 de 07/12, frente H: o produto excluído no meio
     // Sem produto de saída, a produção segue (só baixa os insumos).
     await producao.produzir(t, null as any, 'gerente', { fichaId: ficha, quantidade: 1 } as any, undefined, loja);
     expect(await saldo(manjericao)).toBe(-1);
+  });
+
+  // ── H2: a categoria do produto ────────────────────────────────────────────────────────────────────────────────────────────
+  const categoria = async (t: string, nome: string) =>
+    (await q(`insert into categoria_item (tenant_id, nome) values ($1, $2) returning id`, [t, nome]))[0].id as string;
+  const categoriaDo = async (itemId: string) => (await q(`select categoria_item_id as c from item_estoque where id = $1`, [itemId]))[0].c as string | null;
+  const produtosDa = async (t: string) => (await q(`select count(*)::int as n from item_estoque where tenant_id = $1`, [t]))[0].n as number;
+
+  it('H2 · criar e editar: a categoria EXCLUÍDA → 409 CATEGORIA_EXCLUIDA e a de OUTRA empresa → 400 CATEGORIA_INVALIDA, nada salvo (antes: gravava as duas)', async () => {
+    const { t } = await empresa('H2 criar');
+    const { t: outra } = await empresa('H2 outra');
+    const s = estoque();
+    const graos = await categoria(t, 'Grãos H2');
+    const segredo = await categoria(outra, 'Segredo da outra H2');
+    await s.removerCategoria(t, graos);
+
+    const excl = await recusa(s.createItem(t, { nome: 'Arroz H2', unidadeMedida: 'kg', categoriaItemId: graos } as any, null, ator));
+    expect(excl).toBeInstanceOf(ConflictException);
+    expect(excl.getResponse()).toMatchObject({ code: 'CATEGORIA_EXCLUIDA' });
+    expect(excl.message).toBe('A categoria "Grãos H2" foi excluída: nada foi salvo. Escolha outra categoria (ou nenhuma).');
+    const alheia = await recusa(s.createItem(t, { nome: 'Arroz H2', unidadeMedida: 'kg', categoriaItemId: segredo } as any, null, ator));
+    expect(alheia.getResponse()).toMatchObject({ statusCode: 400, code: 'CATEGORIA_INVALIDA' });
+    expect(await produtosDa(t)).toBe(0); // antes: 2 produtos, um numa categoria excluída e outro na categoria da outra empresa
+
+    // Editar: trocar para a excluída ou para a da outra empresa recusa e não muda nada.
+    const cereais = await categoria(t, 'Cereais H2');
+    const arroz: any = await s.createItem(t, { nome: 'Arroz H2', unidadeMedida: 'kg', categoriaItemId: cereais } as any, null, ator);
+    expect((await recusa(s.updateItem(t, arroz.id, { categoriaItemId: graos } as any, null, ator))).getResponse()).toMatchObject({ code: 'CATEGORIA_EXCLUIDA' });
+    expect((await recusa(s.updateItem(t, arroz.id, { nome: 'Arroz agulhinha H2', categoriaItemId: segredo } as any, null, ator))).getResponse()).toMatchObject({
+      code: 'CATEGORIA_INVALIDA',
+    });
+    expect(await categoriaDo(arroz.id)).toBe(cereais);
+    expect((await q(`select nome from item_estoque where id = $1`, [arroz.id]))[0].nome).toBe('Arroz H2');
+
+    // O produto ANTIGO numa categoria já excluída segue editável: o mesmo id reenviado pela gaveta não liga nada de novo.
+    const feijao = await insumo(t, 'Feijão H2');
+    await q(`update item_estoque set categoria_item_id = $2 where id = $1`, [feijao, graos]);
+    await expect(s.updateItem(t, feijao, { nome: 'Feijão carioca H2', categoriaItemId: graos } as any, null, ator)).resolves.toMatchObject({ nome: 'Feijão carioca H2' });
+    // E sai dela para uma ativa, ou para nenhuma.
+    await s.updateItem(t, feijao, { categoriaItemId: cereais } as any, null, ator);
+    expect(await categoriaDo(feijao)).toBe(cereais);
+    await s.updateItem(t, feijao, { categoriaItemId: '' } as any, null, ator);
+    expect(await categoriaDo(feijao)).toBeNull();
+  });
+
+  it('H2 · cruzamento: a exclusão de "Grãos" na frente e o produto criado nela logo atrás → 409, nenhum produto numa categoria excluída (antes: criado em "Grãos" já excluída)', async () => {
+    const { t } = await empresa('H2 cruzado');
+    const s = estoque();
+    const graos = await categoria(t, 'Grãos H2x');
+    const [exclusao, criacao] = await cruzar(
+      graos,
+      () => s.removerCategoria(t, graos),
+      () => s.createItem(t, { nome: 'Arroz H2x', unidadeMedida: 'kg', categoriaItemId: graos } as any, null, ator),
+      'categoria_item',
+    );
+    await expect(exclusao).resolves.toEqual({ ok: true });
+    expect((await recusa(criacao)).getResponse()).toMatchObject({ code: 'CATEGORIA_EXCLUIDA' });
+    expect(await produtosDa(t)).toBe(0);
+    // A ordem contrária: o produto ligado primeiro, a exclusão espera e conta (o 409 da frente B).
+    const cereais = await categoria(t, 'Cereais H2x');
+    const [criado, exclusao2] = await cruzar(
+      cereais,
+      () => s.createItem(t, { nome: 'Milho H2x', unidadeMedida: 'kg', categoriaItemId: cereais } as any, null, ator),
+      () => s.removerCategoria(t, cereais),
+      'categoria_item',
+    );
+    await expect(criado).resolves.toMatchObject({ nome: 'Milho H2x' });
+    expect((await recusa(exclusao2)).getResponse()).toMatchObject({ code: 'CATEGORIA_EM_USO', details: { produtos: 1 } });
+  });
+
+  it('H2 · a lista de produtos não mostra o nome da categoria, do fornecedor nem do setor de OUTRA empresa (V130; antes: "Segredo da outra")', async () => {
+    const { t } = await empresa('H2 lista');
+    const { t: outra, loja: lojaOutra } = await empresa('H2 lista outra');
+    const s = estoque();
+    const segredo = await categoria(outra, 'Segredo da outra H2');
+    const fornAlheio = (await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Fornecedor da outra H2') returning id`, [outra]))[0].id as string;
+    const setorAlheio = (await q(`insert into setor (tenant_id, unidade_id, nome) values ($1, $2, 'Setor da outra H2') returning id`, [outra, lojaOutra]))[0]
+      .id as string;
+    const minha = await categoria(t, 'Minha H2');
+    const arroz = await insumo(t, 'Arroz H2 lista');
+    const feijao = await insumo(t, 'Feijão H2 lista');
+    // O vínculo antigo com o cadastro de outra empresa (a gravação não conferia antes do H2).
+    await q(`update item_estoque set categoria_item_id = $2, fornecedor_id = $3, setor_id = $4 where id = $1`, [arroz, segredo, fornAlheio, setorAlheio]);
+    await q(`update item_estoque set categoria_item_id = $2 where id = $1`, [feijao, minha]);
+    const lista: any[] = await s.listItens(t, true, null);
+    const de = (id: string) => lista.find((r) => r.id === id);
+    expect(de(arroz)).toMatchObject({ categoriaNome: null, fornecedorNome: null, setorNome: null });
+    expect(de(feijao)).toMatchObject({ categoriaNome: 'Minha H2' });
+    expect(JSON.stringify(lista)).not.toMatch(/da outra H2/);
+  });
+
+  it('H2 · planilha: a exclusão de "Grãos" na frente e a importação de 2 produtos em "Grãos" logo atrás → os 2 entram numa "Grãos" ATIVA nova (antes: na excluída)', async () => {
+    const { t } = await empresa('H2 planilha');
+    const s = estoque();
+    const planilha = new ProdutosPlanilhaService(db, s, auditoriaFalsa as any);
+    const graos = await categoria(t, 'Grãos');
+    const [exclusao, importacao] = await cruzar(
+      graos,
+      () => s.removerCategoria(t, graos),
+      () =>
+        planilha.importar(
+          t,
+          { itens: [{ nome: 'Arroz H2p', unidadeMedida: 'kg', categoria: 'Grãos' }, { nome: 'Feijão H2p', unidadeMedida: 'kg', categoria: 'grãos' }] },
+          null,
+          ator,
+        ),
+      'categoria_item',
+    );
+    await expect(exclusao).resolves.toEqual({ ok: true });
+    await expect(importacao).resolves.toMatchObject({ criados: 2, categoriasCriadas: ['Grãos'] });
+    const ligados = await q(
+      `select i.nome, c.id::text as cat, c.deleted_at is null as ativa from item_estoque i join categoria_item c on c.id = i.categoria_item_id
+        where i.tenant_id = $1 order by i.nome`,
+      [t],
+    );
+    expect(ligados.map((x: any) => x.ativa)).toEqual([true, true]); // antes: [false, false] — os dois na "Grãos" excluída
+    expect(ligados.every((x: any) => x.cat !== graos)).toBe(true);
   });
 });
