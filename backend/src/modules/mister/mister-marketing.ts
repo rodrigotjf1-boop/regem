@@ -511,3 +511,154 @@ export function montarMarketing(p: PedidoDaConsulta): RespostaDoMarketing {
   });
   return { dados, abrir, temResumo: recebendo.length > 0 };
 }
+
+// ───────────────────────────── o cartão "Marketing (Liame)" no Resumo do Mister (PC11c) ─────────────────────────────
+
+/** A situação do cartão (protótipo P49, "Mister na loja"): as quatro da consulta, o "velho" e o gerente sem o ajuste. */
+export type SituacaoDoCartao = SituacaoDoMarketing | 'velho' | 'gerente_nao_liberado';
+
+/** Uma data como a tela mostra: o instante, "segunda, 23/11, 07:00" e "há 5 dias" (a conta é do servidor). */
+export interface DataDoCartao {
+  em: string;
+  quando: string;
+  ha: string;
+}
+
+export interface CartaoDoMarketing {
+  situacao: SituacaoDoCartao;
+  /** A consulta do marketing ligada nesta instalação (`MISTER_MARKETING`); desligada, o Mister ainda não fala do marketing. */
+  ligadoNaInstalacao: boolean;
+  /** O ajuste "O gerente vê o marketing da loja dele" (lido agora). */
+  gerenteVe: boolean;
+  /** Os pedidos pelos posts (bloco C) vieram: só o presidente vendo valores (D-PC-43, cortado aqui). */
+  comDinheiro: boolean;
+  /** Cada loja do escopo com a situação dela (o presidente com várias lojas vê a lista). */
+  lojas: { loja: string; situacao: SituacaoDoCartao }[];
+  /** Esperando o primeiro: quando foi liberado (a liberação mais nova). */
+  liberadoEm: DataDoCartao | null;
+  /** O resumo mais novo de cada tipo (da loja, ou o mais novo entre as lojas). */
+  ultimoDoDia: DataDoCartao | null;
+  ultimoDaSemana: DataDoCartao | null;
+  /** Velho: desde quando nada chega (o resumo mais novo). */
+  semNadaDesde: DataDoCartao | null;
+  /** O período dos números (o do resumo mais novo; várias lojas, só quando todas têm o mesmo). */
+  periodo: string | null;
+  numeros: {
+    posts: { publicados: number; planejados: number } | null;
+    /** Uma loja: o alcance médio do Reels e o da foto (o que o Liame mandou). */
+    alcanceMedioReels: number | null;
+    alcanceMedioFoto: number | null;
+    /** Várias lojas: o alcance somado. */
+    alcanceSomado: number | null;
+    /** Bloco C: só com `comDinheiro` (nunca no gerente). */
+    pedidos: number | null;
+  } | null;
+  /** Os avisos de marketing abertos no Mister, das lojas do escopo (null = não li). */
+  avisosAbertos: number | null;
+  abrir: LinkParaAbrir[];
+}
+
+export interface PedidoDoCartao {
+  agora: Date;
+  escopo: EscopoDoMarketing;
+  /** O ajuste do gerente, lido agora. */
+  gerenteVe: boolean;
+  ligadoNaInstalacao: boolean;
+  lojas: MarketingDaLojaLido[];
+  avisosAbertos: number | null;
+}
+
+const dataDoCartao = (d: Date, agora: Date): DataDoCartao => ({ em: d.toISOString(), quando: quando(d), ha: haQuanto(d, agora) });
+/** O resumo mais novo da loja (o dia ou a semana, pela hora em que o Liame gerou). */
+const maisNovo = (l: Pick<MarketingDaLojaLido, 'semana' | 'dia'>): ResumoGuardado | null =>
+  [l.dia, l.semana].filter((r): r is ResumoGuardado => !!r).sort((a, b) => b.geradoEm.getTime() - a.geradoEm.getTime())[0] ?? null;
+const alcanceMedio = (r: ResumoGuardado, formato: string): number | null => {
+  const d: any = ehObjeto(r.blocos) && ehObjeto((r.blocos as any).desempenho) ? (r.blocos as any).desempenho : null;
+  const f = d ? lista(d.formatos).find((x) => x?.formato === formato) : null;
+  return f ? numero(f.alcance_medio) : null;
+};
+
+/** A situação de uma loja no cartão: a da consulta, e "velho" quando o resumo mais novo está velho (D-PC-46). */
+export function situacaoNoCartao(l: MarketingDaLojaLido, agora: Date): SituacaoDoCartao {
+  const s = situacaoDaLoja(l);
+  if (s !== 'recebendo') return s;
+  const r = maisNovo(l);
+  return r && estaVelho(r.tipo, r.geradoEm, agora) ? 'velho' : 'recebendo';
+}
+
+/**
+ * O cartão "Marketing (Liame)" do Resumo do Mister. O gerente sem o ajuste recebe SÓ a situação (nada da loja); com o ajuste, os
+ * números sem os pedidos (bloco C) — o corte é aqui, no servidor (D-PC-43). Cada número é o do Liame, com a data do resumo.
+ */
+export function cartaoDoMarketing(p: PedidoDoCartao): CartaoDoMarketing {
+  const vazio: CartaoDoMarketing = {
+    situacao: 'gerente_nao_liberado',
+    ligadoNaInstalacao: p.ligadoNaInstalacao,
+    gerenteVe: p.gerenteVe,
+    comDinheiro: false,
+    lojas: [],
+    liberadoEm: null,
+    ultimoDoDia: null,
+    ultimoDaSemana: null,
+    semNadaDesde: null,
+    periodo: null,
+    numeros: null,
+    avisosAbertos: null,
+    abrir: [],
+  };
+  if (p.escopo.nivel !== 'presidente' && !p.gerenteVe) return vazio;
+  const comDinheiro = veODinheiroDoMarketing(p.escopo);
+  const lojas = p.lojas.map((l) => ({ l, situacao: situacaoNoCartao(l, p.agora) }));
+  // A situação do cartão: a melhor entre as lojas (uma recebendo basta; depois velho, esperando, sem a permissão, sem o Liame).
+  const ORDEM: SituacaoDoCartao[] = ['recebendo', 'velho', 'esperando_primeiro', 'sem_permissao', 'sem_liame'];
+  const situacao = ORDEM.find((s) => lojas.some((x) => x.situacao === s)) ?? 'sem_liame';
+  const comResumo = lojas.filter((x) => x.situacao === 'recebendo' || x.situacao === 'velho').map((x) => x.l);
+  const novos = comResumo.map((l) => ({ l, r: maisNovo(l)! })).filter((x) => !!x.r);
+  const maisNovoDe = (tipo: 'dia' | 'semana') =>
+    comResumo
+      .map((l) => l[tipo])
+      .filter((r): r is ResumoGuardado => !!r)
+      .sort((a, b) => b.geradoEm.getTime() - a.geradoEm.getTime())[0] ?? null;
+  const dia = maisNovoDe('dia');
+  const semana = maisNovoDe('semana');
+  const doCartao = situacao === 'recebendo' ? novos.filter((x) => situacaoNoCartao(x.l, p.agora) === 'recebendo') : novos;
+  let numeros: CartaoDoMarketing['numeros'] = null;
+  let periodo: string | null = null;
+  const mesmoPeriodo = doCartao.length > 0 && doCartao.every((x) => x.r.periodoDe === doCartao[0].r.periodoDe && x.r.periodoAte === doCartao[0].r.periodoAte);
+  if (mesmoPeriodo) {
+    periodo = `${diaCurto(doCartao[0].r.periodoDe)} a ${diaCurto(doCartao[0].r.periodoAte)}`;
+    const somas = doCartao.map((x) => somaDoResumo(x.r.blocos));
+    const soma = (k: keyof SomaDoResumo): number | null => (somas.every((s) => s[k] !== null) ? somas.reduce((a, s) => a + (s[k] as number), 0) : null);
+    const planejados = soma('planejados');
+    const publicados = soma('publicados');
+    const uma = doCartao.length === 1 ? doCartao[0].r : null;
+    numeros = {
+      posts: planejados !== null && publicados !== null ? { publicados, planejados } : null,
+      alcanceMedioReels: uma ? alcanceMedio(uma, 'reels') : null,
+      alcanceMedioFoto: uma ? alcanceMedio(uma, 'foto') : null,
+      alcanceSomado: uma ? null : soma('alcance'),
+      pedidos: comDinheiro ? soma('vendasPedidos') : null,
+    };
+  }
+  const liberadas = lojas.filter((x) => x.situacao === 'esperando_primeiro' && x.l.liberadoEm).map((x) => x.l.liberadoEm as Date);
+  const liberadoEm = liberadas.length ? new Date(Math.max(...liberadas.map((d) => d.getTime()))) : null;
+  const ultimo = [dia, semana].filter((r): r is ResumoGuardado => !!r).sort((a, b) => b.geradoEm.getTime() - a.geradoEm.getTime())[0] ?? null;
+  const abrir: LinkParaAbrir[] = [];
+  for (const { l, r } of novos)
+    for (const link of linksDoResumo(r.blocos, comResumo.length > 1 ? l.loja : null))
+      if (abrir.length < LINKS_PARA_ABRIR_MAX && !abrir.some((x) => x.url === link.url)) abrir.push(link);
+  return {
+    ...vazio,
+    situacao,
+    comDinheiro,
+    lojas: lojas.map((x) => ({ loja: x.l.loja, situacao: x.situacao })),
+    liberadoEm: situacao === 'esperando_primeiro' && liberadoEm ? dataDoCartao(liberadoEm, p.agora) : null,
+    ultimoDoDia: dia ? dataDoCartao(dia.geradoEm, p.agora) : null,
+    ultimoDaSemana: semana ? dataDoCartao(semana.geradoEm, p.agora) : null,
+    semNadaDesde: situacao === 'velho' && ultimo ? dataDoCartao(ultimo.geradoEm, p.agora) : null,
+    periodo,
+    numeros,
+    avisosAbertos: p.avisosAbertos,
+    abrir,
+  };
+}

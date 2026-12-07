@@ -63,7 +63,14 @@ export type TipoDeAviso =
   | 'pedido_atrasado'
   // H2b dos dias especiais (protótipo `regem-dias-especiais.html`, "No Mister"; decisão 4): o feriado sem resposta da loja,
   // 10 dias antes — nasce DESLIGADO.
-  | 'feriado_chegando';
+  | 'feriado_chegando'
+  // PC11c (protótipo P49 `regem-mister-marketing.html`, D-PC-44): o marketing do Liame. Os quatro primeiros o Liame manda pela
+  // rota do resumo (o tipo "aviso", aberto e fechado pela referência); o quinto o Regem confere (8 dias sem resumo, D-PC-46).
+  | 'marketing_conta_desconectada'
+  | 'marketing_publicacao_falhou'
+  | 'marketing_aprovacao_vencendo'
+  | 'marketing_plano_acabando'
+  | 'marketing_liame_parou';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -78,7 +85,7 @@ export interface RegraDoAviso {
 
 export interface TipoDoAviso {
   tipo: TipoDeAviso;
-  grupo: 'Na loja' | 'Servidor da loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto';
+  grupo: 'Na loja' | 'Servidor da loja' | 'Fiscal' | 'O próprio Mister' | 'Documentos e dinheiro' | 'Pessoas e ponto' | 'Marketing (Liame)';
   titulo: string;
   descricao: string;
   /** O padrão aprovado em 14/11/2026. */
@@ -251,7 +258,65 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente'], { ligado: false }),
     jaFunciona: true,
   },
+  // PC11c — o grupo "Marketing (Liame)" do P49 (D-PC-44): os títulos e as descrições do protótipo; todos ao WhatsApp do presidente
+  // de fábrica, e o quinto também ao suporte da DMS. Texto fixo (o grupo não está entre os escritos pelo Mister): os números do
+  // aviso são os que o Liame mandou, com a data dele (V132). O gerente só recebe com "O gerente vê o marketing da loja dele".
+  {
+    tipo: 'marketing_conta_desconectada',
+    grupo: 'Marketing (Liame)',
+    titulo: 'Conta do Instagram ou da Meta desconectada',
+    descricao: 'O Liame perdeu a ligação com a conta: os posts programados e as campanhas param até ligar de novo.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'marketing_publicacao_falhou',
+    grupo: 'Marketing (Liame)',
+    titulo: 'Publicação que falhou',
+    descricao: 'Um post aprovado não saiu na hora marcada e o Liame não conseguiu de novo.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'marketing_aprovacao_vencendo',
+    grupo: 'Marketing (Liame)',
+    titulo: 'Aprovação vencendo',
+    descricao: 'Um lote de posts ou uma campanha espera aprovação no Liame e vence nas próximas horas. Sem aprovação, nada sai.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'marketing_plano_acabando',
+    grupo: 'Marketing (Liame)',
+    titulo: 'Plano de conteúdo acabando sem o próximo',
+    descricao: 'Faltam 3 dias para o plano acabar e não há outro pedido.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'marketing_liame_parou',
+    grupo: 'Marketing (Liame)',
+    titulo: 'O Liame parou de mandar o resumo',
+    descricao: 'Oito dias sem resumo, com a permissão liberada. Os números do marketing ficam velhos até voltar.',
+    padrao: regra(['presidente', 'dms']),
+    jaFunciona: true,
+  },
 ];
+
+/**
+ * PC11c: os avisos do marketing do Liame. Vão só a quem pode ver o marketing — o WhatsApp do presidente e do gerente (este só com
+ * "O gerente vê o marketing da loja dele", lido a cada entrega) e o suporte da DMS (só a empresa, a loja e o título). Nada na tela
+ * da loja, no KDS ou no Atendimento: ali o marketing chegaria a quem não pode vê-lo (D-PC-43).
+ */
+export const TIPOS_DO_MARKETING: TipoDeAviso[] = [
+  'marketing_conta_desconectada',
+  'marketing_publicacao_falhou',
+  'marketing_aprovacao_vencendo',
+  'marketing_plano_acabando',
+  'marketing_liame_parou',
+];
+export const DESTINOS_DO_MARKETING: Destino[] = ['presidente', 'gerente', 'dms'];
+export const ehAvisoDoMarketing = (t: unknown): boolean => TIPOS_DO_MARKETING.includes(t as TipoDeAviso);
 
 /** Os avisos de dinheiro do WhatsApp oficial: sem KDS nem caso no Atendimento, e sem "se ninguém resolver". */
 export const TIPOS_DO_GASTO: TipoDeAviso[] = ['gasto_whatsapp', 'franquia_atendimento'];
@@ -303,7 +368,8 @@ export function regraQueVale(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | n
   const so = (l: unknown, aceitos: readonly string[]) => (Array.isArray(l) ? l.filter((d) => aceitos.includes(String(d))) : []) as Destino[];
   return {
     ligado: typeof salva.ligado === 'boolean' ? salva.ligado : p.ligado,
-    destinos: so(salva.destinos, DESTINOS),
+    // PC11c: o aviso do marketing nunca vai à tela da loja, ao KDS ou ao Atendimento, nem com uma regra salva de outro jeito.
+    destinos: so(salva.destinos, ehAvisoDoMarketing(tipo) ? DESTINOS_DO_MARKETING : DESTINOS),
     escalaMin: salva.escalaMin ?? null,
     escalaPara: so(salva.escalaPara, DESTINOS_DA_ESCALA),
     parametro:
@@ -375,6 +441,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
         valores = v;
       }
     }
+    // PC11c: o marketing do Liame só vai a quem pode vê-lo (o "se ninguém resolver" segue o do resto: gerente ou presidente).
+    if (ehAvisoDoMarketing(tipo) && destinos.some((d) => !(DESTINOS_DO_MARKETING as string[]).includes(d)))
+      return {
+        erro: `"${tipoDoAviso(tipo).titulo}" vai pelo WhatsApp ou para o suporte da DMS: a tela da loja, o KDS e o Atendimento não recebem aviso de marketing.`,
+      };
     saida.push({
       tipo,
       regra: { ligado: r.ligado, destinos: destinos as Destino[], escalaMin, escalaPara: escalaMin === null ? [] : (escalaPara as Destino[]), parametro, ...(valores ? { valores } : {}) },
@@ -1174,7 +1245,15 @@ export const botoesDoAvisoDoBoleto = (documentoId: unknown) =>
 
 /** A mensagem do aviso que abriu (WhatsApp e tela). O arquivo do ponto do mês não é alerta: vai com a pasta (protótipo). */
 export const textoDoAviso = (s: { titulo: string; detalhe?: string | null; tipo?: string }): string =>
-  `${s.tipo === 'ponto_do_mes' ? '📁' : s.tipo === 'pedido_atrasado' ? '📦' : s.tipo === 'feriado_chegando' ? '📅' : '⚠️'} ${s.titulo}.${s.detalhe ? `\n\n${s.detalhe}` : ''}`;
+  `${EMOJI_DO_AVISO[s.tipo ?? ''] ?? '⚠️'} ${s.titulo}.${s.detalhe ? `\n\n${s.detalhe}` : ''}`;
+/** O sinal de cada aviso que não é alerta (o resto vai com ⚠️). PC11c: a aprovação vencendo e o plano acabando, como no P49. */
+const EMOJI_DO_AVISO: Record<string, string> = {
+  ponto_do_mes: '📁',
+  pedido_atrasado: '📦',
+  feriado_chegando: '📅',
+  marketing_aprovacao_vencendo: '⏱️',
+  marketing_plano_acabando: '📅',
+};
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */
 export const textoDoLembrete = (s: { titulo: string; detalhe?: string | null }): string => `🔔 Lembrete: ${s.titulo}.${s.detalhe ? `\n\n${s.detalhe}` : ''}`;

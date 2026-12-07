@@ -32,6 +32,8 @@ describe('mister — os avisos escritos: os grupos e quando', () => {
       'O próprio Mister': ['mister'],
       'Documentos e dinheiro': ['null'],
       'Pessoas e ponto': ['null'],
+      // PC11c: o marketing do Liame fica no texto fixo (os números são os do Liame, com a data dele — V132).
+      'Marketing (Liame)': ['null'],
     });
     // Os grupos que o ajuste aceita são exatamente os que têm aviso escrito.
     expect([...new Set(TIPOS_DE_AVISO.map((t) => grupoEscritoDoTipo(t.tipo)).filter(Boolean))].sort()).toEqual([...GRUPOS_DE_AVISO_ESCRITO].sort());

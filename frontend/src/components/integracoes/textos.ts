@@ -228,8 +228,28 @@ export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: st
   const recebe = texto ? texto[0].toUpperCase() + texto.slice(1) : '—';
   if (cliente === 'gogem') return { recebe, nota: tem('totem.vendas.lancar') ? 'Lança as vendas do totem' : null };
   if (cliente !== 'liame') return { recebe, nota: null };
-  return { recebe, nota: tem('cupons.criar') ? 'Cria cupom de campanha' : 'Sem criar cupom' };
+  // PC11c (P49): o que o Liame ENVIA ao Regem vai junto da nota ("Recebe e envia").
+  const envia = tem(ESCOPO_DO_RESUMO_DO_MARKETING) ? ' · envia o resumo do marketing' : '';
+  return { recebe, nota: `${tem('cupons.criar') ? 'Cria cupom de campanha' : 'Sem criar cupom'}${envia}` };
 }
+
+/** A permissão que GRAVA no Regem o resumo do marketing (PC11a) — a única que a loja tira sozinha hoje (D-PC-48). */
+export const ESCOPO_DO_RESUMO_DO_MARKETING = 'marketing.resumo.enviar';
+/**
+ * As permissões opcionais que a loja tira sem revogar o acesso ("Parar de receber"), com o texto de cada uma — a mesma
+ * lista do servidor (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma nova opcional entra aqui e no servidor juntas (o botão serve às
+ * outras depois, D-PC-48).
+ */
+export const PARAR_DE_RECEBER: Record<string, { botao: string; titulo: string; texto: string; feito: string }> = {
+  [ESCOPO_DO_RESUMO_DO_MARKETING]: {
+    botao: 'Parar de receber o resumo',
+    titulo: 'Parar de receber o resumo do marketing',
+    texto:
+      'O Liame continua lendo as vendas. O Mister para de falar do marketing e os avisos de marketing param. Os resumos que já chegaram saem em 30 dias. ' +
+      'Para voltar, o Liame pede de novo e você confirma com a senha.',
+    feito: 'O Regem parou de receber o resumo do marketing.',
+  },
+};
 
 const dataCurta = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const horaCurta = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -275,6 +295,11 @@ export type Acesso = {
   historico?: { em: string; texto: string }[];
   /** Só o aplicativo de parceiro: a ligação ficou 90 dias sem uso e não lê nada até a loja autorizar de novo. */
   suspenso?: boolean;
+  /**
+   * PC11c (P49, "Envia ao Regem"): o acesso ativo com o resumo do marketing liberado — o último resumo de cada tipo (null =
+   * ainda não chegou). `lido: false` = o servidor não conseguiu ler agora (a tela diz isso, nunca "não chegou").
+   */
+  envia?: { resumo?: { lido: boolean; dia: string | null; semana: string | null } };
 };
 
 export type Aplicativo = {

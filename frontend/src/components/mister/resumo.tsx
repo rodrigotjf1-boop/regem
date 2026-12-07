@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Selo, texto2, type Tom } from '@/components/ui/lista';
 import type { EstadoDaChave } from '@/components/mister/ia-e-uso';
+import { CartaoDoMarketingDoMister, cartaoDaResposta, estadoDoMarketing, type LeituraDoCartao } from '@/components/mister/cartao-marketing';
 
 // MISTER › RESUMO (versão 1 do protótipo `mockups/regem-mister.html`, aprovada em 13/11/2026; a tela de entrada do
 // presidente). Três blocos, cada um com a sua leitura e o seu "Tentar de novo": "Para o Mister funcionar" (as três etapas:
@@ -118,6 +119,8 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
   const [avisos, setAvisos] = useState<Leitura<Aviso[]> | null>(null);
   // Os documentos por foto (só o estado de uma linha): a leitura que falha não vira erro na tela — a linha fica pela IA.
   const [documentos, setDocumentos] = useState<Documentos>(null);
+  // PC11c (P49): o cartão "Marketing (Liame)" e a linha "Marketing do Liame" — a mesma leitura, com o seu "Tentar de novo".
+  const [marketing, setMarketing] = useState<LeituraDoCartao>(null);
 
   const ler = useCallback(<T,>(rota: string, por: (r: unknown) => T, guardar: (l: Leitura<T> | null) => void) => {
     guardar(null);
@@ -132,9 +135,11 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
     ler('/mister/pessoas', (r) => r as Lista, setLista);
   }, [ler]);
   const lerAvisos = useCallback(() => ler('/mister/avisos/historico?dias=7', (r) => (((r as { avisos?: Aviso[] })?.avisos ?? []) as Aviso[]).slice(0, 3), setAvisos), [ler]);
+  const lerMarketing = useCallback(() => ler('/marketing/liame/cartao', cartaoDaResposta, setMarketing), [ler]);
   useEffect(() => {
     lerEtapas();
     lerAvisos();
+    lerMarketing();
     api
       .get('/mister/conversa')
       .then((r) => {
@@ -142,7 +147,7 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
         setDocumentos({ disponivel: d?.disponivel?.documentos !== false, ligado: d?.conversa?.documentosLigado !== false });
       })
       .catch(() => setDocumentos(null));
-  }, [lerEtapas, lerAvisos]);
+  }, [lerEtapas, lerAvisos, lerMarketing]);
 
   const c = chave?.dado;
   const problema = c?.chave && c.chave.situacao !== 'ok' ? PROBLEMA_DA_CHAVE[c.chave.situacao] ?? 'parou' : null;
@@ -224,6 +229,8 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
         )}
       </Card>
 
+      <CartaoDoMarketingDoMister leitura={marketing} aoTentar={lerMarketing} aoVerAvisos={() => aoAbrir('avisos')} />
+
       <Card className="p-4" aria-labelledby="mister-faz">
         <h2 id="mister-faz" className="font-display text-lg font-semibold">
           O que o Mister faz por esta empresa
@@ -241,6 +248,14 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
               </li>
             );
           })}
+          {/* PC11c (P49): a linha do marketing segue a leitura do cartão (ligado, esperando ou desligado). */}
+          <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b border-border py-2.5 last:border-b-0" data-recurso-marketing>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">Marketing do Liame</span>
+              <span className={`block text-sm ${texto2}`}>&quot;Como foram os posts da semana?&quot;, as sugestões do Liame e os avisos de marketing.</span>
+            </span>
+            {marketing ? <Selo tom={estadoDoMarketing(marketing).tom}>{estadoDoMarketing(marketing).rotulo}</Selo> : <Selo>lendo</Selo>}
+          </li>
         </ul>
       </Card>
 

@@ -87,7 +87,24 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pedido_atrasado',
       // H2b dos dias especiais (27/11): o feriado sem resposta, ao presidente e ao gerente, DESLIGADO, em "Na loja".
       'feriado_chegando',
+      // PC11c (P49, D-PC-44): o grupo "Marketing (Liame)" no fim — quatro do Liame e o quinto do Regem.
+      'marketing_conta_desconectada',
+      'marketing_publicacao_falhou',
+      'marketing_aprovacao_vencendo',
+      'marketing_plano_acabando',
+      'marketing_liame_parou',
     ]);
+    // D-PC-44: todos ao WhatsApp do presidente de fábrica, ligados; o quinto também ao suporte da DMS.
+    for (const t of ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({
+        grupo: 'Marketing (Liame)',
+        padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null },
+      });
+    expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'marketing_liame_parou')).toMatchObject({
+      grupo: 'Marketing (Liame)',
+      titulo: 'O Liame parou de mandar o resumo',
+      padrao: { ligado: true, destinos: ['presidente', 'dms'], escalaMin: null, escalaPara: [], parametro: null },
+    });
     expect(TIPOS_DE_AVISO.find((t) => t.tipo === 'feriado_chegando')).toMatchObject({
       grupo: 'Na loja',
       titulo: 'Feriado chegando',

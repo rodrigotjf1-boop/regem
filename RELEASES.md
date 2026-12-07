@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **O marketing do Liame no Mister — PC11c: os cinco avisos, as telas e o "Parar de receber o resumo" (06/12; sem migration).**
+  Tudo só da nuvem: os avisos do grupo "Marketing (Liame)" correm na volta dos avisos (nuvem; dependem de `MISTER_MARKETING=1`
+  na API), a rota do cartão `GET /marketing/liame/cartao` e a `POST /aplicativos-conectados/:id/parar-de-receber` são
+  `@CloudOnly`, e as telas (o cartão no Resumo do Mister, o grupo em Avisos e relatórios, o bloco "Envia ao Regem" em
+  Aplicativos conectados) só falam com elas. O `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/`
+  nem o sync; nenhuma tabela nova).
 - **Atendente — o motivo de tirar item ser com a equipe, no pedido pago no Pix (06/12; sem migration; ERR-1537; o pedido nº 84).**
   No pedido pago no Pix em que só dá para PÔR item, o `ver_pedido` agora passa à IA o motivo exato de tirar ser com a equipe — o
   mesmo texto que a gravação devolve (o ajuste desligado, o servidor da loja antes da 1.30.18, o pedido pronto, a nota emitida, dois

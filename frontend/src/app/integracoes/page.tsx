@@ -17,7 +17,10 @@ import {
 import { DialogoRevogar } from '@/components/integracoes/dialogo-revogar';
 import { GavetaDoAcesso } from '@/components/integracoes/gaveta-do-acesso';
 import { SeloApp } from '@/components/integracoes/selo-app';
-import { TEXTO_APP, type Acesso, type Aplicativo, autorizadoPor, comoMudar, comoSaiu, fraseAoRevogar, haQuanto, resumoDoAcesso } from '@/components/integracoes/textos';
+import {
+  PARAR_DE_RECEBER, TEXTO_APP, type Acesso, type Aplicativo, autorizadoPor, comoMudar, comoSaiu, fraseAoRevogar, haQuanto, resumoDoAcesso,
+} from '@/components/integracoes/textos';
+import { Dialogo } from '@/components/ui/sobreposto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,6 +58,9 @@ export default function AplicativosConectadosPage() {
   // A gaveta de "Detalhes" guarda só o id: depois de revogar, ela mostra o acesso como a lista recarregada.
   const [detalhe, setDetalhe] = useState<string | null>(null);
   const [revogando, setRevogando] = useState(false);
+  // PC11c (D-PC-48): "Parar de receber" — tira uma permissão opcional (o resumo do marketing) sem revogar o acesso.
+  const [parando, setParando] = useState<{ acesso: Acesso; permissao: string } | null>(null);
+  const [tirando, setTirando] = useState(false);
   const [agora, setAgora] = useState(() => new Date());
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
@@ -106,6 +112,22 @@ export default function AplicativosConectadosPage() {
       toast.error(e instanceof Error ? e.message : 'Não foi possível revogar. Tente de novo.');
     } finally {
       setRevogando(false);
+    }
+  }
+
+  async function pararDeReceber() {
+    if (!parando) return;
+    const { acesso, permissao } = parando;
+    setTirando(true);
+    try {
+      await api.post(`/aplicativos-conectados/${acesso.id}/parar-de-receber`, { permissao });
+      toast.success(PARAR_DE_RECEBER[permissao]?.feito ?? 'Pronto: a permissão foi retirada.');
+      setParando(null);
+      await carregar();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível parar de receber. Tente de novo.');
+    } finally {
+      setTirando(false);
     }
   }
 
@@ -184,7 +206,7 @@ export default function AplicativosConectadosPage() {
                   },
                   { titulo: 'Loja', celula: (l) => lojaDe(l) },
                   {
-                    titulo: 'Recebe',
+                    titulo: 'Recebe e envia',
                     celula: (l) => {
                       if (!l.acesso.ativo) return '—';
                       const r = resumoDoAcesso(l.acesso.escopos, l.app.cliente);
@@ -235,9 +257,31 @@ export default function AplicativosConectadosPage() {
             voltarPara={ID_TITULO}
             aoFechar={() => setDetalhe(null)}
             aoRevogar={() => setPedido({ app: aberta.app, acesso: aberta.acesso })}
+            aoPararDeReceber={(permissao) => setParando({ acesso: aberta.acesso, permissao })}
           />
         );
       })()}
+
+      {parando && PARAR_DE_RECEBER[parando.permissao] && (
+        <Dialogo
+          alerta
+          titulo={PARAR_DE_RECEBER[parando.permissao].titulo}
+          aoFechar={() => !tirando && setParando(null)}
+          voltarPara={ID_TITULO}
+          rodape={
+            <>
+              <Button type="button" variant="outline" data-foco-inicial onClick={() => setParando(null)} disabled={tirando}>
+                Cancelar
+              </Button>
+              <Button type="button" variant="destructive" onClick={() => void pararDeReceber()} disabled={tirando}>
+                {tirando ? 'Parando…' : 'Parar de receber'}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-secondary-foreground">{PARAR_DE_RECEBER[parando.permissao].texto}</p>
+        </Dialogo>
+      )}
 
       {pedido && (
         <DialogoRevogar

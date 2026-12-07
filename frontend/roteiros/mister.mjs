@@ -113,6 +113,30 @@ const AVISOS_PADRAO = () => ({
     { tipo: 'ponto_do_mes', grupo: 'Pessoas e ponto', titulo: 'Arquivo do ponto do mês', descricao: 'O espelho de ponto do mês em PDF, depois que o último turno do mês fecha. Com um toque, vai à contabilidade.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
   ],
 });
+// PC11c (P49, "Mister na loja"): os cinco avisos do grupo "Marketing (Liame)", como o servidor manda — os quatro do Liame ao
+// presidente e o "parou" ao presidente e ao suporte da DMS. Entram só nos blocos do marketing (o resto conta 30 ajustes).
+const AVISOS_DO_MARKETING = () => [
+  { tipo: 'marketing_conta_desconectada', grupo: 'Marketing (Liame)', titulo: 'Conta do Instagram ou da Meta desconectada', descricao: 'O Liame perdeu a ligação com a conta: os posts programados e as campanhas param até ligar de novo.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
+  { tipo: 'marketing_publicacao_falhou', grupo: 'Marketing (Liame)', titulo: 'Publicação que falhou', descricao: 'Um post aprovado não saiu na hora marcada e o Liame não conseguiu de novo.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
+  { tipo: 'marketing_aprovacao_vencendo', grupo: 'Marketing (Liame)', titulo: 'Aprovação vencendo', descricao: 'Um lote de posts ou uma campanha espera aprovação no Liame e vence nas próximas horas. Sem aprovação, nada sai.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
+  { tipo: 'marketing_plano_acabando', grupo: 'Marketing (Liame)', titulo: 'Plano de conteúdo acabando sem o próximo', descricao: 'Faltam 3 dias para o plano acabar e não há outro pedido.', jaFunciona: true, padrao: true, regra: regraAv(['presidente']) },
+  { tipo: 'marketing_liame_parou', grupo: 'Marketing (Liame)', titulo: 'O Liame parou de mandar o resumo', descricao: 'Oito dias sem resumo, com a permissão liberada. Os números do marketing ficam velhos até voltar.', jaFunciona: true, padrao: true, regra: regraAv(['presidente', 'dms']) },
+];
+const quandoMkt = (em, quando, ha) => ({ em, quando, ha });
+/** A resposta de GET /marketing/liame/cartao (o servidor decide a situação e os números; a tela só mostra). */
+const MARKETING_RECEBENDO = () => ({
+  situacao: 'recebendo', ligadoNaInstalacao: true, gerenteVe: false, comDinheiro: true,
+  lojas: [{ loja: 'Loja Centro', situacao: 'recebendo' }],
+  liberadoEm: null,
+  ultimoDoDia: quandoMkt('2026-12-06T13:05:00.000Z', 'domingo, 06/12, 10:05', 'há 2 horas'),
+  ultimoDaSemana: quandoMkt('2026-11-30T12:00:00.000Z', 'segunda, 30/11, 09:00', 'há 6 dias'),
+  semNadaDesde: null,
+  periodo: '06/12 a 06/12',
+  numeros: { posts: { publicados: 4, planejados: 5 }, alcanceMedioReels: 1240, alcanceMedioFoto: 590, alcanceSomado: null, pedidos: 14 },
+  avisosAbertos: 1,
+  abrir: [{ rotulo: 'Plano da semana', url: 'https://app.agencialiame.com/plano' }],
+});
+const MARKETING_SEM_PERMISSAO = () => ({ ...MARKETING_RECEBENDO(), situacao: 'sem_permissao', comDinheiro: false, lojas: [{ loja: 'Loja Centro', situacao: 'sem_permissao' }], ultimoDoDia: null, ultimoDaSemana: null, periodo: null, numeros: null, avisosAbertos: null, abrir: [] });
 // Os relatórios (mig 420): os dois desligados, como o padrão; o do dia com um envio que não saiu (fora da janela).
 const RELATORIOS_PADRAO = () => [
   {
@@ -395,6 +419,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       // Versão 9, O2: os modelos de compra e os apelidos.
       modelos: o.modelos ?? MODELOS(), modelosLigado: o.modelosLigado ?? false, modelosFalha: !!o.modelosFalha, detalhe: DETALHE_DO_MODELO(), apelidos: o.apelidos ?? APELIDOS(),
       mudancasDoModelo: [], esquecidosDoModelo: [], mudancasDeApelido: [], apelidosEsquecidos: [],
+      // PC11c: o cartão do marketing (Resumo e a nota do grupo em Avisos e relatórios).
+      marketing: o.marketing ?? MARKETING_RECEBENDO(), marketingFalha: !!o.marketingFalha, marketingLidas: 0,
     };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? PRESIDENTE);
@@ -414,6 +440,10 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         return responder(route, S.avisos);
       }
       if (p === '/mister/avisos/abertos' && metodo === 'GET') return responder(route, { avisos: S.daLoja, ...(S.semConexao ? { semConexao: true } : {}) });
+      if (p === '/marketing/liame/cartao' && metodo === 'GET') {
+        S.marketingLidas++;
+        return S.marketingFalha ? responder(route, { statusCode: 500, message: 'Erro interno' }, 500) : responder(route, S.marketing);
+      }
       if (p === '/mister/avisos/historico' && metodo === 'GET') {
         S.diasPedidos.push(url.searchParams.get('dias'));
         if (S.historicoFalha) return responder(route, { statusCode: 500, message: 'Erro interno' }, 500);
@@ -1432,6 +1462,37 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
 
+  // ── PC11c, cada largura: o grupo "Marketing (Liame)" com a faixa da permissão, os cinco avisos, os dois ajustes e a gaveta do
+  //    "Mudar" de um aviso do marketing, inteiros e sem barra lateral (V45) ──
+  for (const w of larguras) {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push(...AVISOS_DO_MARKETING());
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=avisos', avisos, marketing: MARKETING_SEM_PERMISSAO() });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    const faixa = page.locator('[data-marketing-nao-liberado]');
+    await faixa.waitFor({ timeout: 20000 });
+    await faixa.scrollIntoViewIfNeeded();
+    let m = await medir(page);
+    ok(m.length === 0, `${w}px: o grupo do marketing sem barra lateral e com toque grande (${m.join(' | ')})`);
+    const espremido = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-marketing-nao-liberado], [data-origem-do-aviso]')]
+        .filter((s) => s.getBoundingClientRect().width > 0 && s.getBoundingClientRect().width < 150)
+        .map((s) => `${(s.textContent ?? '').trim().slice(0, 20)}=${Math.round(s.getBoundingClientRect().width)}`),
+    );
+    ok(espremido.length === 0, `${w}px: a faixa e a origem dos avisos do marketing sem espremer (${espremido.join(', ')} px)`);
+    ok((await page.locator('[data-origem-do-aviso]').count()) === 5, `${w}px: os cinco avisos do marketing aparecem`);
+    if (w === 320 || w === 375 || w === 1440) await page.locator('[data-nota-do-marketing]').screenshot({ path: foto(`${w}-avisos-marketing.png`) });
+    await page.click('button[aria-label="Mudar para onde vai: O Liame parou de mandar o resumo"]');
+    await page.waitForSelector('[role="dialog"]');
+    m = await medir(page);
+    ok(m.length === 0, `${w}px: a gaveta "Para onde vai" de um aviso do marketing inteira na tela (${m.join(' | ')})`);
+    if (w === 375) await page.screenshot({ path: foto('375-avisos-marketing-gaveta.png') });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    ok(erros.length === 0, `${w}px: o grupo do marketing sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── M3a parte 3: o grupo "Conversa" (o ajuste dos documentos) salva pela mesma barra ──
   {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos' });
@@ -1986,6 +2047,106 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     ok(true, 'resumo: "Tentar de novo" lê os avisos de novo');
     await f.ctx.close();
   }
+  // ── PC11c (P49, "Mister na loja"): o cartão "Marketing (Liame)" no Resumo — recebendo, não liberado, erro e "Tentar de novo" ──
+  {
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister' });
+    const cartao = page.locator('[data-cartao-do-marketing="recebendo"]');
+    await cartao.waitFor({ timeout: 20000 });
+    const t = await cartao.innerText();
+    ok(/Marketing \(Liame\)\s*recebendo/.test(t), `marketing: o cartão com o selo "recebendo" (${t.slice(0, 40)})`);
+    ok(/Último resumo: domingo, 06\/12, 10:05 \(a atualização do dia\) · o da semana: segunda, 30\/11, 09:00\./.test(t), 'marketing: as datas de cada resumo, como o servidor manda');
+    ok(/4 de 5\s*posts do período saíram/.test(t) && /1\.240\s*alcance médio do Reels \(590 da foto\)/.test(t) && /14\s*pedidos pelo link dos posts/.test(t) && /1\s*aviso de marketing aberto/.test(t), 'marketing: os números do Liame (posts, alcance, pedidos) e os avisos abertos');
+    ok(/Os números são do período 06\/12 a 06\/12, como o Liame mandou\./.test(t) && /Quem vê: você\. O gerente não vê/.test(t), 'marketing: o período e quem vê');
+    ok((await cartao.locator('a[data-abrir-no-liame]').getAttribute('href')) === 'https://app.agencialiame.com/plano', 'marketing: "Abrir no Liame" leva ao link que o Liame mandou');
+    const recursos = await page.locator('[data-recurso-marketing]').innerText();
+    ok(/Marketing do Liame[\s\S]*ligado/.test(recursos), `marketing: a linha em "O que o Mister faz", ligada (${recursos.replace(/\s+/g, ' ')})`);
+    await cartao.locator('button:has-text("Ver os avisos de marketing")').click();
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    ok(true, 'marketing: "Ver os avisos de marketing" abre Avisos e relatórios');
+    ok(erros.length === 0, `marketing: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister', marketing: MARKETING_SEM_PERMISSAO() });
+    const cartao = page.locator('[data-cartao-do-marketing="sem_permissao"]');
+    await cartao.waitFor({ timeout: 20000 });
+    const t = await cartao.innerText();
+    ok(/não liberado/.test(t) && /mas não manda o resumo do marketing/.test(t) && /Contas conectadas › Regem › "Enviar o resumo ao Mister"/.test(t), 'marketing não liberado: o selo, o porquê e onde liberar');
+    ok((await cartao.locator('a[data-ver-conectados]').getAttribute('href')) === '/integracoes', 'marketing não liberado: "Ver em Aplicativos conectados"');
+    ok(!/\d+ de \d+\s*posts/.test(t), 'marketing não liberado: nenhum número');
+    ok(erros.length === 0, `marketing não liberado: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const f = await abrir(1280, 900, { caminho: '/mister', marketingFalha: true });
+    const cartao = f.page.locator('[data-cartao-do-marketing="erro"]');
+    await cartao.waitFor({ timeout: 20000 });
+    ok(/Não consegui carregar o marketing agora\./.test(await cartao.innerText()), 'marketing com erro: a frase, nunca "sem o Liame"');
+    ok((await f.page.locator('text=2 de 3 etapas concluídas.').count()) === 1, 'marketing com erro: as etapas seguem');
+    const antes = f.S.marketingLidas;
+    f.S.marketingFalha = false;
+    await cartao.locator('button:has-text("Tentar de novo")').click();
+    await f.page.locator('[data-cartao-do-marketing="recebendo"]').waitFor({ timeout: 20000 });
+    ok(f.S.marketingLidas === antes + 1, `marketing com erro: "Tentar de novo" lê o cartão de novo (${f.S.marketingLidas - antes})`);
+    await f.ctx.close();
+  }
+  // ── PC11c: o grupo "Marketing (Liame)" em Avisos e relatórios — os cinco avisos, a origem, o "Vai para" e os dois ajustes ──
+  {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push(...AVISOS_DO_MARKETING());
+    const conversa = { documentosLigado: true, documentosModo: 'sozinho', perfil: 'hoje', jeito: null, avisosEscritos: [], marketingGerente: false, marketingNoResumo: true };
+    const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos, conversa });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    await page.locator('text=O gerente vê o marketing da loja dele >> visible=true').waitFor({ timeout: 20000 });
+    const t = await page.locator('main').innerText();
+    ok(/37 ajustes em 11 grupos/.test(t), `marketing: o grupo novo com os cinco avisos e os dois ajustes (${t.match(/\d+ ajustes? em \d+ grupos?/)?.[0] ?? 'sem a contagem'})`);
+    ok(
+      /Marketing \(Liame\)[\s\S]*Conta do Instagram ou da Meta desconectada[\s\S]*Publicação que falhou[\s\S]*Aprovação vencendo[\s\S]*Plano de conteúdo acabando sem o próximo[\s\S]*O Liame parou de mandar o resumo[\s\S]*O gerente vê o marketing da loja dele[\s\S]*Marketing no resumo da semana/.test(t),
+      'marketing: os cinco avisos na ordem do protótipo e os dois ajustes no fim do grupo',
+    );
+    ok((await page.locator('[data-origem-do-aviso="liame"]').count()) === 4 && (await page.locator('[data-origem-do-aviso="regem"]').count()) === 1, 'marketing: quatro avisos "do Liame" e um "do Regem"');
+    // "Mudar" o destino: só presidente, gerente e suporte da DMS (a tela, o KDS e o Atendimento não recebem marketing).
+    await page.click('button[aria-label="Mudar para onde vai: Publicação que falhou"]');
+    const gaveta = page.locator('[role="dialog"]');
+    await gaveta.waitFor({ timeout: 10000 });
+    const g = await gaveta.innerText();
+    ok(/WhatsApp do presidente/.test(g) && /WhatsApp do gerente da loja/.test(g) && /Suporte da DMS/.test(g) && !/Tela do Regem na loja/.test(g) && !/KDS da cozinha/.test(g) && !/Caso no Atendimento/.test(g), 'marketing: o "Vai para" só com presidente, gerente e suporte da DMS');
+    ok((await gaveta.locator('[data-destino-do-marketing]').count()) === 1, 'marketing: a gaveta diz por que só esses');
+    await page.keyboard.press('Escape');
+    await gaveta.waitFor({ state: 'hidden', timeout: 10000 });
+    // O ajuste do gerente: ligar e salvar manda só ele (a conversa grava só o que mudou).
+    await page.click('button[role="switch"][aria-label="O gerente vê o marketing da loja dele"]');
+    await page.waitForSelector('text=1 alteração ainda não salva');
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/mister/conversa') && r.request().method() === 'PATCH'), page.click('button:has-text("Salvar alterações")')]);
+    ok(JSON.stringify(S.salvamentosConv[0]) === JSON.stringify({ marketingGerente: true }), `marketing: salvar manda só "o gerente vê" (${JSON.stringify(S.salvamentosConv[0])})`);
+    ok(S.salvamentos.length === 0 && S.salvamentosRel.length === 0, 'marketing: salvar o ajuste não manda os avisos nem os relatórios');
+    ok(erros.length === 0, `marketing (avisos): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  // As duas faixas do grupo (os avisos ficam valendo), UMA por vez: desligado na instalação vence — a permissão do Liame
+  // nem conta enquanto o Regem não lê o marketing.
+  {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push(...AVISOS_DO_MARKETING());
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos, marketing: { ...MARKETING_SEM_PERMISSAO(), ligadoNaInstalacao: false } });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    await page.waitForSelector('[data-marketing-desligado-na-instalacao]', { timeout: 20000 });
+    ok(/ainda não foi ligado no Regem/.test(await page.locator('[data-marketing-desligado-na-instalacao]').innerText()), 'marketing: a faixa "ainda não foi ligado no Regem"');
+    ok((await page.locator('[data-marketing-nao-liberado]').count()) === 0, 'marketing: desligado na instalação não mostra também a faixa da permissão');
+    ok(erros.length === 0, `marketing (faixa da instalação): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    const avisos = AVISOS_PADRAO();
+    avisos.avisos.push(...AVISOS_DO_MARKETING());
+    const { ctx, page, erros } = await abrir(1280, 900, { caminho: '/mister?parte=avisos', avisos, marketing: MARKETING_SEM_PERMISSAO() });
+    await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
+    await page.waitForSelector('[data-marketing-nao-liberado]', { timeout: 20000 });
+    ok(/O Liame ainda não manda o resumo do marketing/.test(await page.locator('[data-marketing-nao-liberado]').innerText()), 'marketing: a faixa do Liame sem a permissão');
+    ok((await page.locator('[data-marketing-desligado-na-instalacao]').count()) === 0, 'marketing: ligado na instalação não mostra a faixa "ainda não foi ligado"');
+    ok(erros.length === 0, `marketing (faixa da permissão): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
   // ── Versão 4, M4a: a parte "Jeito e memória" — o perfil e o jeito da empresa, salvando só o que mudou ──
   {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=jeito' });
@@ -2170,8 +2331,20 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister' });
     await page.waitForSelector('#mister-etapas', { timeout: 20000 });
     await page.locator('text=Últimos avisos >> visible=true').waitFor();
+    // PC11c: o cartão "Marketing (Liame)" (recebendo, com os números) ENTRA na medida — espera ele chegar antes de medir (V45).
+    const cartaoMkt = page.locator('[data-cartao-do-marketing="recebendo"]');
+    await cartaoMkt.waitFor({ timeout: 20000 });
     const m = await medir(page);
     ok(m.length === 0, `${w}px: o Resumo sem barra lateral e com toque grande (${m.join(' | ')})`);
+    const mktEsmagado = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-cartao-do-marketing] [data-numeros-do-marketing] *, [data-cartao-do-marketing] [data-ultimo-resumo]')]
+        .filter((s) => (s.textContent ?? '').trim().length > 3 && s.children.length === 0 && s.getBoundingClientRect().width > 0 && s.getBoundingClientRect().width < 60)
+        .map((s) => `${(s.textContent ?? '').trim().slice(0, 20)}=${Math.round(s.getBoundingClientRect().width)}`),
+    );
+    ok(mktEsmagado.length === 0, `${w}px: o cartão do marketing sem texto esmagado (${mktEsmagado.join(', ')} px)`);
+    const caixa = await cartaoMkt.boundingBox();
+    ok(!!caixa && caixa.x >= 0 && caixa.x + caixa.width <= w + 1, `${w}px: o cartão do marketing inteiro na janela (${caixa ? `${Math.round(caixa.x)}+${Math.round(caixa.width)}` : 'sem caixa'})`);
+    if (w === 320 || w === 375 || w === 1440) await cartaoMkt.screenshot({ path: foto(`${w}-resumo-marketing.png`) });
     const esmagado = await page.evaluate(() =>
       [...document.querySelectorAll('#mister-etapas ~ * li span, main li span')]
         .filter((s) => /^(Ligue pelo seu celular|Ligado em Visão|A IA incluída)/.test(s.textContent ?? '') && s.getBoundingClientRect().width > 0 && s.getBoundingClientRect().width < 150)

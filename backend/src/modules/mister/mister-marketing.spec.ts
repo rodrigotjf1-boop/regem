@@ -2,6 +2,8 @@ import { resumoCompleto } from '../integracao-api/marketing-resumo.teste-spec';
 import {
   DIAS_DO_RESUMO_VELHO,
   HORAS_DA_ATUALIZACAO_VELHA,
+  cartaoDoMarketing,
+  situacaoNoCartao,
   type MarketingDaLojaLido,
   NAO_MEDIDO,
   type ResumoGuardado,
@@ -253,5 +255,68 @@ describe('nasce desligada: a consulta só entra na conversa com MISTER_MARKETING
     process.env.MISTER_MARKETING = '1';
     expect(marketingNoMister()).toBe(true);
     expect(ferramentasDaConversa().map((f) => f.name)).toContain('marketing_da_loja');
+  });
+});
+
+// PC11c (P49, "Mister na loja"): o cartão "Marketing (Liame)" do Resumo do Mister — a situação, as datas e os números do Liame;
+// o gerente sem o ajuste recebe só a situação e, com ele, sem os pedidos (bloco C) — cortados no servidor.
+describe('PC11c — o cartão do marketing no Resumo do Mister', () => {
+  const cartao = (o: Partial<Parameters<typeof cartaoDoMarketing>[0]> = {}) =>
+    cartaoDoMarketing({ agora: AGORA, escopo: PRESIDENTE, gerenteVe: false, ligadoNaInstalacao: true, lojas: [loja()], avisosAbertos: 2, ...o });
+
+  it('recebendo: as datas de cada resumo, os posts que saíram, o alcance médio e os pedidos (presidente), com o período', () => {
+    const c = cartao();
+    expect(c).toMatchObject({ situacao: 'recebendo', comDinheiro: true, avisosAbertos: 2, periodo: '23/11 a 29/11', lojas: [{ loja: 'Loja Centro', situacao: 'recebendo' }] });
+    // O resumo da semana é o mais novo (5 h): os números são os dele — 4 de 5 posts, a foto com 590 de alcance médio, 14 pedidos.
+    expect(c.numeros).toEqual({ posts: { publicados: 4, planejados: 5 }, alcanceMedioReels: null, alcanceMedioFoto: 590, alcanceSomado: null, pedidos: 14 });
+    expect(c.ultimoDaSemana).toMatchObject({ ha: 'há 5 horas' });
+    expect(c.ultimoDoDia).toMatchObject({ ha: 'há 8 horas' });
+    expect(c.abrir.length).toBeGreaterThan(0);
+    for (const l of c.abrir) expect(l.url.startsWith('https://app.agencialiame.com/')).toBe(true);
+  });
+
+  it('o gerente sem "O gerente vê o marketing da loja dele" recebe só a situação; com o ajuste, sem os pedidos (bloco C)', () => {
+    const sem = cartao({ escopo: GERENTE, gerenteVe: false });
+    expect(sem).toMatchObject({ situacao: 'gerente_nao_liberado', numeros: null, lojas: [], ultimoDaSemana: null, avisosAbertos: null, abrir: [] });
+    const com = cartao({ escopo: GERENTE, gerenteVe: true });
+    expect(com.situacao).toBe('recebendo');
+    expect(com.comDinheiro).toBe(false);
+    expect(com.numeros).toMatchObject({ posts: { publicados: 4, planejados: 5 }, pedidos: null });
+    // Nenhum número de C e D escapa no cartão do gerente.
+    const json = JSON.stringify(com);
+    for (const n of ['672', '528', '"pedidos":14']) expect(json).not.toContain(n);
+  });
+
+  it('velho: o resumo mais novo passou do prazo (semana > 8 dias e o dia > 36 h) — com o "desde quando"', () => {
+    const velha = loja({ semana: resumo('semana', 24 * 9), dia: null });
+    expect(situacaoNoCartao(velha, AGORA)).toBe('velho');
+    const c = cartao({ lojas: [velha] });
+    expect(c.situacao).toBe('velho');
+    expect(c.semNadaDesde).toMatchObject({ ha: 'há 9 dias' });
+    // A atualização do dia mais nova que 36 h segura a loja em "recebendo".
+    expect(situacaoNoCartao(loja({ semana: resumo('semana', 24 * 9), dia: resumo('dia', 20) }), AGORA)).toBe('recebendo');
+  });
+
+  it('esperando o primeiro, sem a permissão e sem o Liame: diz qual, sem número nenhum', () => {
+    const esperando = cartao({ lojas: [loja({ semana: null, dia: null })] });
+    expect(esperando).toMatchObject({ situacao: 'esperando_primeiro', numeros: null });
+    expect(esperando.liberadoEm).not.toBeNull();
+    expect(cartao({ lojas: [loja({ liberado: false, semana: null, dia: null })] })).toMatchObject({ situacao: 'sem_permissao', numeros: null, liberadoEm: null });
+    expect(cartao({ lojas: [loja({ ligado: false, liberado: false, semana: null, dia: null })] })).toMatchObject({ situacao: 'sem_liame', numeros: null });
+    expect(cartao({ lojas: [] })).toMatchObject({ situacao: 'sem_liame' });
+  });
+
+  it('várias lojas: a melhor situação vale, o alcance vira a soma e só soma o mesmo período', () => {
+    const c = cartao({ lojas: [loja(), loja({ unidadeId: 'u2', loja: 'Loja Norte' }), loja({ unidadeId: 'u3', loja: 'Loja Sul', liberado: false, semana: null, dia: null })] });
+    expect(c.situacao).toBe('recebendo');
+    expect(c.lojas.map((l) => l.situacao)).toEqual(['recebendo', 'recebendo', 'sem_permissao']);
+    expect(c.numeros).toMatchObject({ posts: { publicados: 8, planejados: 10 }, alcanceSomado: 4720, alcanceMedioFoto: null, alcanceMedioReels: null, pedidos: 28 });
+    // Períodos diferentes: sem número somado (não se soma semana com semana de outra data).
+    const outra = loja({ unidadeId: 'u2', loja: 'Loja Norte', semana: resumo('semana', 3, blocos(), ['2026-11-16', '2026-11-22']), dia: null });
+    expect(cartao({ lojas: [loja({ dia: null }), outra] }).numeros).toBeNull();
+  });
+
+  it('o marketing desligado nesta instalação vem dito (a tela avisa; os números seguem os do resumo guardado)', () => {
+    expect(cartao({ ligadoNaInstalacao: false })).toMatchObject({ ligadoNaInstalacao: false, situacao: 'recebendo' });
   });
 });

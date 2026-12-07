@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { ESCOPO_DO_RESUMO } from '../integracao-api/marketing-resumo.regras';
 import { CLIENTE_DO_LIAME, type MarketingDaLojaLido, type ResumoGuardado } from './mister-marketing';
+import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -106,6 +107,92 @@ export async function lerMarketingDasLojas(db: DrizzleDB, tenantId: string, loja
         dia: liberado ? (resumos.get(`${l.id}|dia`) ?? null) : null,
       };
     });
+}
+
+/** No máximo tantos avisos abertos do Liame por loja numa volta (o bloco I do resumo leva até 20 — o mesmo teto). */
+export const AVISOS_DO_LIAME_POR_LOJA = 20;
+
+const iso = (col: string) => sql.raw(`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
+const data = (v: unknown): Date | null => {
+  if (!v) return null;
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/**
+ * PC11c — o que os avisos do marketing precisam, de TODAS as empresas (ou só das pedidas, nos testes), em duas consultas:
+ *  • as lojas LIBERADAS agora (a régua de `lerMarketingDasLojas`, V130: o acesso do Liame não revogado e não vencido, a ligação
+ *    VIVA, a permissão `marketing.resumo.enviar`, a loja e a empresa vivas), com a liberação mais nova do acesso DA LOJA e o resumo
+ *    (semana ou dia) mais novo pela hora em que o Liame o gerou — para "o Liame parou de mandar o resumo";
+ *  • os avisos que o Liame mandou e estão ABERTOS (`tipo = 'aviso'`, `situacao_aviso = 'aberto'`) dessas lojas, os mais novos
+ *    primeiro, até `AVISOS_DO_LIAME_POR_LOJA` por loja.
+ * Parte das lojas liberadas (o índice `ix_marketing_resumo_loja`): `situacao_aviso` não tem índice. Sem as tabelas: lança — a volta
+ * dos avisos diz "não li" e mantém o que está aberto.
+ */
+export async function lerMarketingParaAvisos(db: DrizzleDB, soEmpresas?: string[]): Promise<MarketingParaOsAvisos> {
+  const so = soEmpresas?.length ? sql`and t.tenant_id = any(${sql.param(soEmpresas)}::uuid[])` : sql``;
+  const lib = sql`
+    select u.tenant_id, u.id as unidade_id, u.nome as loja,
+           bool_or(t.unidade_id = u.id) as da_loja,
+           max(t.criado_em) filter (where t.unidade_id = u.id) as liberado_em
+      from integracao_token_loja t
+      join integracao_ligacao l on l.id = t.id and l.tenant_id = t.tenant_id and l.revogado_em is null
+      join empresa e on e.id = t.tenant_id and e.deleted_at is null
+      join unidade u on u.tenant_id = t.tenant_id and u.deleted_at is null and (t.unidade_id is null or t.unidade_id = u.id)
+     where t.cliente = ${CLIENTE_DO_LIAME} and t.revogado_em is null and (t.expira_em is null or t.expira_em > now())
+       and ${ESCOPO_DO_RESUMO} = any(t.escopos) ${so}
+     group by u.tenant_id, u.id, u.nome`;
+  const lojas = linhas(
+    await db.execute(sql`
+      with lib as (${lib}),
+      ult as (
+        select r.tenant_id, r.unidade_id, max(r.gerado_em) as ultimo
+          from marketing_resumo r
+          join lib on lib.tenant_id = r.tenant_id and lib.unidade_id = r.unidade_id
+         where r.cliente = ${CLIENTE_DO_LIAME} and r.tipo in ('semana', 'dia')
+         group by r.tenant_id, r.unidade_id)
+      select lib.tenant_id::text as "tenantId", lib.unidade_id::text as "unidadeId", lib.loja, lib.da_loja as "daLoja",
+             ${iso('lib.liberado_em')} as "liberadoEm", ${iso('ult.ultimo')} as "ultimoResumo"
+        from lib
+        left join ult on ult.tenant_id = lib.tenant_id and ult.unidade_id = lib.unidade_id`),
+  );
+  if (!lojas.length) return { lojas: [], avisos: [] };
+  const avisos = linhas(
+    await db.execute(sql`
+      with lib as (${lib})
+      select x."tenantId", x."unidadeId", x.loja, x.referencia, x."geradoEm", x.aviso, x.total
+        from (select r.tenant_id::text as "tenantId", r.unidade_id::text as "unidadeId", lib.loja, r.referencia,
+                     ${iso('r.gerado_em')} as "geradoEm", r.blocos -> 'aviso' as aviso,
+                     count(*) over (partition by r.tenant_id, r.unidade_id)::int as total,
+                     row_number() over (partition by r.tenant_id, r.unidade_id order by r.gerado_em desc, r.referencia collate "C") as n
+                from lib
+                join marketing_resumo r on r.tenant_id = lib.tenant_id and r.unidade_id = lib.unidade_id
+               where r.cliente = ${CLIENTE_DO_LIAME} and r.tipo = 'aviso' and r.situacao_aviso = 'aberto') x
+       where x.n <= ${AVISOS_DO_LIAME_POR_LOJA}`),
+  );
+  return {
+    lojas: lojas.map((l) => ({
+      tenantId: String(l.tenantId),
+      unidadeId: String(l.unidadeId),
+      loja: String(l.loja ?? ''),
+      daLoja: l.daLoja === true,
+      liberadoEm: data(l.liberadoEm),
+      ultimoResumo: data(l.ultimoResumo),
+    })),
+    avisos: avisos
+      .filter((a) => a.aviso && typeof a.aviso === 'object')
+      .map((a) => ({
+        tenantId: String(a.tenantId),
+        unidadeId: String(a.unidadeId),
+        loja: String(a.loja ?? ''),
+        referencia: String(a.referencia),
+        geradoEm: data(a.geradoEm) ?? new Date(0),
+        aviso: a.aviso as Record<string, unknown>,
+      })),
+    // A loja com mais avisos abertos do que o teto: o que ficou de fora da leitura NÃO sumiu — a volta o mantém (nunca um
+    // "Resolvido" falso, V37/V153).
+    lojasNoTeto: [...new Set(avisos.filter((a) => Number(a.total) > AVISOS_DO_LIAME_POR_LOJA).map((a) => `${a.tenantId}|${a.unidadeId}`))],
+  };
 }
 
 export { semTabela as semTabelaDoMarketing };
