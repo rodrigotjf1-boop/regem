@@ -383,6 +383,37 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect((await diasDoPedido(viaNota.id)).movimento).toBe('2026-12-05');
   });
 
+  // Frente I da auditoria do Estoque R2 (o EST-R1-83 no caminho do Mister; reincidência do EST-R4-10/ERR-1001): a data informada
+  // ia CRUA ao pedido criado e ao razão — o `hojeISO()` de São Paulo que o Mister mandava, o cupom lido com dia futuro, o dia que não
+  // existe (500 do Postgres). Agora vale só o dia do calendário que não passou do dia DA LOJA; o resto cai no dia da loja.
+  it('EST-R1-83 no Mister: às 23h30 de Manaus (00h30 de SP), a nota com o dia de SP, o dia futuro, o inválido e sem data entram em 07/12; a de 05/12 fica', async () => {
+    const t = await empresa('Data Mister R2');
+    const [{ id: l }] = await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Loja Manaus', 'America/Manaus') returning id`, [t]);
+    const queijo = await insumo(t, 'Queijo R2-I3', 'un', l);
+    const nota = (dataRecebimento: string | null, ref: string) =>
+      compras().registrarPedidoRecebido(t, { nome: `NF ${ref}`, fornecedorId: null, dataRecebimento, notaRef: ref, itens: [{ itemId: queijo, quantidade: 1, custoUnitario: 3 }] }, l);
+    const diaDoPedido = async (id: string) => ({
+      ...(await diasDoPedido(id)),
+      pedido: (await q(`select data_recebimento::text as d from compra_lista where id = $1`, [id]))[0].d,
+    });
+    // 03:30Z de 08/12 = 00:30 de 08/12 em São Paulo e 23:30 de 07/12 em Manaus: o dia da loja é 07/12.
+    jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date('2026-12-08T03:30:00Z') });
+    try {
+      const doDiaDeSp = await nota('2026-12-08', '81'); // o `hojeISO()` que o Mister mandava
+      expect(await diaDoPedido(doDiaDeSp.id)).toMatchObject({ movimento: '2026-12-07', pedido: '2026-12-07' }); // antes: 08/12 nos dois
+      const futura = await nota('2026-12-09', '82'); // o cupom lido com o dia errado
+      expect(await diaDoPedido(futura.id)).toMatchObject({ movimento: '2026-12-07', pedido: '2026-12-07' }); // antes: 09/12
+      const invalida = await nota('2026-02-31', '83');
+      expect(await diaDoPedido(invalida.id)).toMatchObject({ movimento: '2026-12-07', pedido: '2026-12-07' }); // antes: 500
+      const semData = await nota(null, '84');
+      expect(await diaDoPedido(semData.id)).toMatchObject({ movimento: '2026-12-07', pedido: '2026-12-07' }); // antes: pedido sem data
+      const passada = await nota('2026-12-05', '85'); // a data da nota, que já passou: é a data efetiva
+      expect(await diaDoPedido(passada.id)).toMatchObject({ movimento: '2026-12-05', pedido: '2026-12-05' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   // ── EST-R1-85 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
   it('EST-R1-85: 10 danificadas de 10 e 12 de 10 contam como divergência (antes: 0); a falta (7 de 10) segue à parte para pedir de novo', async () => {
     const t = await empresa('Divergência R1-85');
