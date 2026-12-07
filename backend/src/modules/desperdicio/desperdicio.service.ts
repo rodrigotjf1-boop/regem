@@ -109,14 +109,11 @@ export class DesperdicioService {
           motivoDe(p.motivo) === motivoDe(dto.motivo) &&
           texto(p.fotoRef) === texto(dto.fotoRef) &&
           (!dto.data || String(p.data).slice(0, 10) === String(dto.data).slice(0, 10)));
-      let mesmoLote = true;
-      if (p && dto.loteId) {
-        const r: any = await x.execute(sql`
-          select 1 from movimento_lote ml join movimento_estoque m on m.id = ml.movimento_id
-           where m.tenant_id = ${tenantId} and m.ref_tipo = 'desperdicio' and m.ref_id = ${p.id} and ml.lote_id = ${dto.loteId}
-           limit 1`);
-        mesmoLote = (r.rows ?? r).length > 0;
-      }
+      // O LOTE ESCOLHIDO gravado na 1ª (EST-R1-95 da auditoria do Estoque, rodada 1 de 06/12/2026 — V149): antes a conferência
+      // procurava o lote pedido entre os lotes que a 1ª BAIXOU — com 1 kg no B e 9 kg no A, a perda de 3 kg escolhendo o B baixava
+      // B = 1 e A = 2 (o PVPS completa), e o reenvio escolhendo o A achava o A entre os baixados e dizia "sucesso" com a perda antiga.
+      // Os lotes que o PVPS usou para completar não são a escolha de ninguém.
+      const mesmoLote = !p || (p.loteId ?? null) === (dto.loteId ?? null);
       if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade || !mesmaLoja || !mesmoLote))
         throw new ConflictException('Esta perda já foi registrada com outro produto, lote, loja ou quantidade. Feche a gaveta, confira e registre de novo.');
       if (!mesmoConteudo)
@@ -211,6 +208,8 @@ export class DesperdicioService {
           colaboradorId: dto.colaboradorId,
           descricao: dto.descricao,
           itemId: dto.itemId,
+          // O lote que a pessoa escolheu (EST-R1-95): a intenção, guardada para a repetição comparar.
+          loteId: dto.loteId ?? null,
           custoUnitario: custoMedio ?? undefined,
           quantidade: String(dto.quantidade),
           unidadeMedida: dto.unidadeMedida ?? item.unidadeMedida,

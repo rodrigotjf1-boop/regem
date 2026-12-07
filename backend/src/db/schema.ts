@@ -556,6 +556,9 @@ export const desperdicio = pgTable('desperdicio', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  // O lote ESCOLHIDO na perda (mig 906 provisória, EST-R1-95): o preferido, não os que o PVPS completou — a repetição da mesma
+  // intenção compara por ele. null = perda sem lote escolhido (FEFO), ou registrada antes da coluna.
+  loteId: uuid('lote_id'),
 });
 
 export const vistoria = pgTable('vistoria', {
