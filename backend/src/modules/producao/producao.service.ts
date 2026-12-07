@@ -19,7 +19,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { qtdBaixaExplosao } from '../../common/regras-negocio';
 import { custoMedioDaSaida, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { ProduzirDto } from './dto/produzir.dto';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { normalizarUnidade } from '../estoque/unidades';
 
@@ -184,6 +184,12 @@ export class ProducaoService {
 
     try {
       const corpo = async (tx: any) => {
+        // UMA DATA CIVIL PARA A PRODUÇÃO INTEIRA, A DA LOJA (EST-R1-101 da auditoria do Estoque): cada movimento gravava o seu
+        // `hojeISO()` — o dia de São Paulo. A ordem concluída em Manaus às 23h30 de 06/12 (03h30 UTC de 07/12) entrava no razão
+        // com as duas movimentações (a saída dos insumos e a entrada do produzido) em 07/12, o dia seguinte ao da loja. Agora o
+        // dia sai do fuso gravado da loja da produção (`diaDaLojaDoEstoque`, a régua das outras entradas do Estoque), uma vez,
+        // e vale para todas as linhas desta produção (e para o lote do produzido).
+        const dia = await diaDaLojaDoEstoque(tx, tenantId, unidadeId ?? null);
         // Explosão recursiva (fichas aninhadas): agrega consumo nos itens-raiz.
         const consumoPorItem = new Map<string, number>();
         const custoTotal = await this.explodir(
@@ -214,7 +220,7 @@ export class ProducaoService {
               motivo: 'producao',
               refTipo: 'producao',
               refId,
-              data: hojeISO(),
+              data: dia,
             })
             .returning({ id: movimentoEstoque.id });
           // PVPS/FEFO (mig 248): o insumo que entra na receita sai do lote mais velho.
@@ -240,7 +246,7 @@ export class ProducaoService {
             motivo: 'producao',
             refTipo: 'producao',
             refId,
-            data: hojeISO(),
+            data: dia,
           }).returning({ id: movimentoEstoque.id });
           // Custo médio do produzido DA LOJA que produziu (mig 257).
           await ponderarCustoDaEntrada(
