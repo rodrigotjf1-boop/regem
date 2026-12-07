@@ -573,14 +573,15 @@ export class MovimentacoesService {
                rc.nota_ref, coalesce(f2.nome, '') as forn_nota, ctl.nome as contagem, cti.contado::float8 as contado
           from movimento_estoque m
           left join compra_item ci on m.ref_tipo = 'compra_item' and ci.id = m.ref_id and ci.tenant_id = m.tenant_id
-          left join compra_lista cl on cl.id = ci.lista_id
-          left join fornecedor f1 on f1.id = coalesce(ci.fornecedor_id, cl.fornecedor_id)
+          -- Toda junção casa a empresa (V130): o fornecedor ligado por id de outra empresa não mostra o nome dela.
+          left join compra_lista cl on cl.id = ci.lista_id and cl.tenant_id = m.tenant_id
+          left join fornecedor f1 on f1.id = coalesce(ci.fornecedor_id, cl.fornecedor_id) and f1.tenant_id = m.tenant_id
           left join recebimento_item ri on m.ref_tipo = 'recebimento_item' and ri.id = m.ref_id and ri.tenant_id = m.tenant_id
-          left join recebimento rc on rc.id = ri.recebimento_id
-          left join fornecedor f2 on f2.id = rc.fornecedor_id
+          left join recebimento rc on rc.id = ri.recebimento_id and rc.tenant_id = m.tenant_id
+          left join fornecedor f2 on f2.id = rc.fornecedor_id and f2.tenant_id = m.tenant_id
           left join contagem_item cti on m.ref_tipo = 'contagem_item' and cti.id = m.ref_id and cti.tenant_id = m.tenant_id
-          left join contagem_execucao ce on ce.id = cti.execucao_id
-          left join contagem_lista ctl on ctl.id = ce.lista_id
+          left join contagem_execucao ce on ce.id = cti.execucao_id and ce.tenant_id = m.tenant_id
+          left join contagem_lista ctl on ctl.id = ce.lista_id and ctl.tenant_id = m.tenant_id
          where m.tenant_id = ${tenantId} and m.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`),
     );
     for (const x of r) {
@@ -676,7 +677,7 @@ export class MovimentacoesService {
         await this.db.execute(sql`
           select l.nome, l.status, l.recebida_em::text as recebida_em, l.unidade_id::text as unidade_id, f.nome as fornecedor
             from compra_lista l
-            left join fornecedor f on f.id = l.fornecedor_id
+            left join fornecedor f on f.id = l.fornecedor_id and f.tenant_id = l.tenant_id
            where l.id = ${id} and l.tenant_id = ${tenantId} and l.deleted_at is null`),
       );
       if (!l) throw naoAchou();
@@ -700,7 +701,7 @@ export class MovimentacoesService {
         await this.db.execute(sql`
           select r.nota_ref, r.status, r.data::text as data, r.unidade_id::text as unidade_id, f.nome as fornecedor
             from recebimento r
-            left join fornecedor f on f.id = r.fornecedor_id
+            left join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
            where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null`),
       );
       if (!r) throw naoAchou();
@@ -1328,7 +1329,7 @@ export class MovimentacoesService {
         select coalesce(sum(case m.tipo when 'entrada' then m.quantidade when 'saida' then -m.quantidade else m.quantidade end), 0)::float8 as s
           from movimento_estoque m
           left join movimento_estoque r on r.id = m.corrige_id and r.tenant_id = m.tenant_id
-          join movimento_estoque z on z.id = ${raiz.id}
+          join movimento_estoque z on z.id = ${raiz.id} and z.tenant_id = m.tenant_id
          where m.tenant_id = ${tenantId} and m.item_id = ${raiz.item_id} ${filtroLoja('m', tenantId, loja)}
            and (coalesce(r.created_at, m.created_at), coalesce(r.id, m.id)) < (z.created_at, z.id)`),
     );
@@ -1540,7 +1541,7 @@ export class MovimentacoesService {
               )
               select p.item_id::text as item_id, i.nome, max(c.em)::text as em
                 from pos p
-                join item_estoque i on i.id = p.item_id
+                join item_estoque i on i.id = p.item_id and i.tenant_id = ${tenantId}
                 join lateral (
                   select coalesce(rr.created_at, m.created_at) as em, coalesce(rr.id, m.id) as cid
                     from movimento_estoque m

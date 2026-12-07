@@ -78,6 +78,32 @@ function alergenosDoDto(v: Record<string, unknown> | null | undefined) {
  *  • a exclusão que chega depois espera esta gravação e conta o produto → 409 `CATEGORIA_EM_USO` (o da frente B).
  * Sem categoria (vazio), nada a conferir.
  */
+/**
+ * O FORNECEDOR DO PRODUTO (lateral da frente H, auditoria do Estoque de 07/12/2026 — V130): criar e editar gravavam qualquer id em
+ * `item_estoque.fornecedor_id` e `item_fornecedor` (a chave estrangeira só confere que o fornecedor EXISTE, em qualquer empresa) e as
+ * telas que juntam o fornecedor pelo id sem a empresa (Estoque › Inteligência, a gaveta Movimentações) mostravam o nome do fornecedor
+ * de OUTRA empresa. Só os ids NOVOS se conferem (o editar reenvia os que o produto já tem, inclusive o fornecedor que depois foi
+ * excluído — ele continua editável); id que não é desta empresa → 400 `FORNECEDOR_INVALIDO`, nada salvo, antes da 1ª gravação (V86).
+ */
+async function exigirFornecedoresDaEmpresa(tx: any, tenantId: string, ids: (string | null | undefined)[], jaLigados: string[] = []): Promise<void> {
+  const novos = [...new Set(ids.filter((x): x is string => !!x))].filter((x) => !jaLigados.includes(x));
+  if (!novos.length) return;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const validos = novos.filter((x) => uuid.test(x));
+  const r: any = validos.length
+    ? await tx.execute(sql`
+        select id::text as id from fornecedor
+         where tenant_id = ${tenantId} and id in (${sql.join(validos.map((x) => sql`${x}::uuid`), sql`, `)})`)
+    : [];
+  const achados = new Set(((r.rows ?? r) as { id: string }[]).map((x) => x.id.toLowerCase()));
+  if (novos.some((x) => !achados.has(x.toLowerCase())))
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'FORNECEDOR_INVALIDO',
+      message: 'O fornecedor escolhido não existe nesta empresa: nada foi salvo. Feche, abra o produto de novo e escolha o fornecedor na lista.',
+    });
+}
+
 async function exigirCategoriaAtiva(tx: any, tenantId: string, categoriaItemId: string | null | undefined): Promise<void> {
   if (!categoriaItemId) return;
   const r: any = await tx.execute(sql`
@@ -134,6 +160,7 @@ export class EstoqueService {
         ? (await conferirFichaDoProduto(tx, tenantId, { fichaId: dto.fichaId, unidade: unidadeMedida, nome })).id
         : null;
       await exigirCategoriaAtiva(tx, tenantId, dto.categoriaItemId); // H2: só a categoria ativa desta empresa, travada
+      await exigirFornecedoresDaEmpresa(tx, tenantId, [principal, ...(dto.fornecedorIds ?? [])]); // V130: só fornecedor desta empresa
       const [novo] = await tx
         .insert(itemEstoque)
         .values({
@@ -450,6 +477,21 @@ export class EstoqueService {
         const [antes] = await tx.select({ categoria: itemEstoque.categoriaItemId }).from(itemEstoque).where(doItem);
         if (!antes) throw new NotFoundException('Item não encontrado');
         if (antes.categoria !== patch.categoriaItemId) await exigirCategoriaAtiva(tx, tenantId, patch.categoriaItemId as string);
+      }
+      // O FORNECEDOR (V130): só os ids NOVOS se conferem — os que o produto já tem (principal e N:N) seguem como estão.
+      if (dto.fornecedorIds !== undefined || dto.fornecedorId !== undefined) {
+        const [antes] = await tx.select({ fornecedor: itemEstoque.fornecedorId }).from(itemEstoque).where(doItem);
+        if (!antes) throw new NotFoundException('Item não encontrado');
+        const ligados = await tx
+          .select({ id: itemFornecedor.fornecedorId })
+          .from(itemFornecedor)
+          .where(and(eq(itemFornecedor.tenantId, tenantId), eq(itemFornecedor.itemId, id)));
+        await exigirFornecedoresDaEmpresa(
+          tx,
+          tenantId,
+          [...(dto.fornecedorIds ?? []), dto.fornecedorId],
+          [antes.fornecedor, ...ligados.map((l: { id: string }) => l.id)].filter((x): x is string => !!x),
+        );
       }
       const setores = await this.resolverSetores(tx, tenantId, dto);
       if (setores) {
@@ -1257,7 +1299,7 @@ export class EstoqueService {
              coalesce(bool_or(not u.orfao and mv.saldo < ${sqlMinimoDaLoja}), false) as "abaixoMinimo",
              sum(mv.compras) as "comprasValor"
       from item_estoque i
-      left join fornecedor f on f.id = i.fornecedor_id and f.deleted_at is null
+      left join fornecedor f on f.id = i.fornecedor_id and f.tenant_id = i.tenant_id and f.deleted_at is null
       ${sqlLojasDoItem(atual)}
       -- Saldo, saída e compras do período de cada (insumo, loja) somados UMA vez (DES-R1-01); a compra sem custo no
       -- movimento vale o custo da loja, como antes.
@@ -1368,7 +1410,7 @@ export class EstoqueService {
              l.custo_unitario as "custoUnitario",
              u.timezone as "fusoDaLoja"
       from lote l
-      join item_estoque i on i.id = l.item_id
+      join item_estoque i on i.id = l.item_id and i.tenant_id = l.tenant_id
       left join unidade u on u.id = l.unidade_id and u.tenant_id = l.tenant_id
       where l.tenant_id = ${tenantId} and l.esgotado = false
         and l.validade is not null and l.deleted_at is null

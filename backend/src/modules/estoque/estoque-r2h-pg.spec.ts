@@ -439,4 +439,61 @@ descrever('estoque, auditoria R2 de 07/12, frente H: o produto excluído no meio
       ['Sal H3', -1],
     ]); // antes: também ['Arroz H3', -2]
   });
+
+  // ── Lateral da integração: o FORNECEDOR de outra empresa (V130) ───────────────────────────────────────────────────────────────
+  it('Fornecedor (V130) · criar e editar recusam o fornecedor de OUTRA empresa (400 FORNECEDOR_INVALIDO, nada salvo); o já ligado segue editável', async () => {
+    const { t } = await empresa('Forn V130');
+    const { t: outra } = await empresa('Forn V130 outra');
+    const s = estoque();
+    const meu = (await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Meu fornecedor V130') returning id`, [t]))[0].id as string;
+    const alheio = (await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Fornecedor da outra V130') returning id`, [outra]))[0].id as string;
+    const ligados = async (item: string) =>
+      (await q(`select fornecedor_id::text as f from item_fornecedor where item_id = $1 order by 1`, [item])).map((x: any) => x.f as string).sort();
+
+    // Criar: a lista com o da outra empresa recusa inteira; o campo legado também.
+    const e1 = await recusa(s.createItem(t, { nome: 'Arroz V130', unidadeMedida: 'kg', fornecedorIds: [meu, alheio] } as any, null, ator));
+    expect(e1.getResponse()).toMatchObject({ statusCode: 400, code: 'FORNECEDOR_INVALIDO' }); // antes: criado, ligado ao fornecedor da outra
+    const e2 = await recusa(s.createItem(t, { nome: 'Arroz V130', unidadeMedida: 'kg', fornecedorId: alheio } as any, null, ator));
+    expect(e2.getResponse()).toMatchObject({ code: 'FORNECEDOR_INVALIDO' });
+    expect(await q(`select 1 from item_estoque where tenant_id = $1 and nome = 'Arroz V130'`, [t])).toHaveLength(0);
+
+    // Editar: pôr o da outra empresa recusa e não muda nada; o próprio passa.
+    const feijao: any = await s.createItem(t, { nome: 'Feijão V130', unidadeMedida: 'kg', fornecedorIds: [meu] } as any, null, ator);
+    const e3 = await recusa(s.updateItem(t, feijao.id, { nome: 'Feijão carioca V130', fornecedorIds: [meu, alheio] } as any, null, ator));
+    expect(e3.getResponse()).toMatchObject({ code: 'FORNECEDOR_INVALIDO' });
+    expect(await ligados(feijao.id)).toEqual([meu]);
+    expect((await q(`select nome from item_estoque where id = $1`, [feijao.id]))[0].nome).toBe('Feijão V130');
+
+    // O vínculo ANTIGO (gravado antes desta conferência) não trava a edição: o mesmo id reenviado pela gaveta não liga nada de novo.
+    const sal = await insumo(t, 'Sal V130');
+    await q(`update item_estoque set fornecedor_id = $2 where id = $1`, [sal, alheio]);
+    await q(`insert into item_fornecedor (tenant_id, item_id, fornecedor_id) values ($1, $2, $3)`, [t, sal, alheio]);
+    await expect(s.updateItem(t, sal, { nome: 'Sal grosso V130', fornecedorIds: [alheio] } as any, null, ator)).resolves.toMatchObject({ nome: 'Sal grosso V130' });
+    await s.updateItem(t, sal, { fornecedorIds: [meu] } as any, null, ator);
+    expect(await ligados(sal)).toEqual([meu]);
+  });
+
+  it('Fornecedor (V130) · a Inteligência do estoque e o documento da gaveta Movimentações não mostram o nome do fornecedor de OUTRA empresa', async () => {
+    const { t, loja } = await empresa('Forn V130 telas');
+    const { t: outra } = await empresa('Forn V130 telas outra');
+    const s = estoque();
+    const alheio = (await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Segredo da outra V130') returning id`, [outra]))[0].id as string;
+    const arroz = await insumo(t, 'Arroz V130 telas');
+    await mov(t, loja, arroz, 'entrada', 5);
+    // O vínculo gravado antes da conferência (a chave estrangeira aceitava o id de qualquer empresa).
+    await q(`update item_estoque set fornecedor_id = $2 where id = $1`, [arroz, alheio]);
+    const hoje = hojeISO();
+    const intel: any = await s.inteligencia(t, hoje, hoje, true, null);
+    expect(JSON.stringify(intel)).not.toMatch(/Segredo da outra V130/); // antes: "fornecedorNome": "Segredo da outra V130"
+
+    const mv = new MovimentacoesService(db, new AuditoriaService(db), eventos as any);
+    const lista = (await q(`insert into compra_lista (tenant_id, unidade_id, nome, fornecedor_id) values ($1, $2, 'Pedido V130', $3) returning id`, [t, loja, alheio]))[0]
+      .id as string;
+    const pedido: any = await mv.lancamentosDoDocumento(t, { tipo: 'pedido', id: lista }, null, true);
+    expect(pedido.documento).toMatchObject({ nome: 'Pedido V130', fornecedor: null }); // antes: "Segredo da outra V130"
+    const nota = (await q(`insert into recebimento (tenant_id, unidade_id, data, status, fornecedor_id) values ($1, $2, $3, 'rascunho', $4) returning id`, [t, loja, hoje, alheio]))[0]
+      .id as string;
+    const doc: any = await mv.lancamentosDoDocumento(t, { tipo: 'nota', id: nota }, null, true);
+    expect(doc.documento).toMatchObject({ fornecedor: null }); // antes: "Segredo da outra V130"
+  });
 });
