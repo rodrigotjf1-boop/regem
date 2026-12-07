@@ -196,7 +196,7 @@ descrever('pedido do cliente pela mesa (QR) e variação do produto (Postgres re
       cardapio.receberPedido(l.mesa, {
         mesa,
         itens: [
-          { produtoId: l.suco, quantidade: 1 } as any, // válido
+          { produtoId: l.suco, variacaoId: l.grande, quantidade: 1 } as any, // válido (o suco tem variação: sem ela o servidor recusa — ERR-1540)
           { produtoId: l.lanche, quantidade: 1, complementos: [] } as any, // falta o ponto
         ],
       }),

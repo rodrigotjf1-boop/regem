@@ -27,6 +27,15 @@
   O rastreio do cliente (`/r/…`, a loja no mapa e o texto novo) e os avisos do Mister são da nuvem: valem no deploy. **Não pede
   `.exe` nem APK** (não tocou `edge/`, o sync nem o app do entregador — a mudança do entregador é só no servidor).
 
+- **Promoções — as pendências do dono da R1b: o cashback já gasto se perde, a variação obrigatória no servidor e o cupom
+  desligado (07/12; PR #1682; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
+  **Vai no `.zip`** (a API do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou; nenhuma tabela nova).
+  - **Cashback (regra do dono, 07/12):** o cancelamento tira só o que AINDA resta do crédito do pedido no saldo — o que o cliente
+    já gastou se perde, nunca vira dívida escondida; a alteração do pedido que baixa o valor segue a mesma regra.
+  - **Migration 565** (só nuvem; aplicada antes do merge): tira dos 30 pedidos cancelados que ainda tinham o cashback creditado
+    só o que restava no saldo, com a mesma conta do serviço (o id do estorno é o mesmo do serviço: nada em dobro).
+  - **Fechamento do cardápio:** o produto com variação ativa exige a variação escolhida também no servidor (antes, só a tela); o
+    cupom desligado entre a leitura e a reserva não gasta mais o uso.
 - **O marketing do Liame no Mister — PC11c: os cinco avisos, as telas e o "Parar de receber o resumo" (06/12; sem migration).**
   Tudo só da nuvem: os avisos do grupo "Marketing (Liame)" correm na volta dos avisos (nuvem; dependem de `MISTER_MARKETING=1`
   na API), a rota do cartão `GET /marketing/liame/cartao` e a `POST /aplicativos-conectados/:id/parar-de-receber` são

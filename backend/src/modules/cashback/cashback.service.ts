@@ -121,6 +121,20 @@ export class CashbackService {
    * parte vencida, que o estorno do cancelamento não tira de novo.
    */
   static parteVencidaDoCredito(extrato: LancamentoDoExtrato[], pedidoId: string): number {
+    return CashbackService.contasDoCreditoDoPedido(extrato, pedidoId).vencida;
+  }
+
+  /**
+   * A mesma conta dos lotes (acima), com as duas respostas: `vencida` — o que do crédito do pedido saiu pelo "venceu" — e `resta`
+   * — o que dele AINDA está no saldo (nem gasto, nem vencido, nem estornado). Regra do dono (07/12/2026): o cashback de um pedido
+   * cancelado que o cliente JÁ GASTOU se perde — o estorno tira só o que resta, e o saldo nunca fica devendo. Antes o estorno
+   * tirava o crédito inteiro: R$ 10 ganhos e gastos, o pedido cancelado dava −10, a soma do extrato ficava em −10 (o saldo
+   * mostra zero, mas é dívida) e os próximos R$ 10 ganhos em outros pedidos sumiam pagando essa dívida. O resgate leva o lote
+   * mais antigo (a mesma régua do vencimento): o crédito que um resgate posterior consumiu conta como gasto.
+   * Em centésimos (centavos no "valor", centésimos de ponto nos "pontos"). A migration 565 faz esta MESMA conta em SQL para os
+   * pedidos cancelados antigos (V74).
+   */
+  static contasDoCreditoDoPedido(extrato: LancamentoDoExtrato[], pedidoId: string): { vencida: number; resta: number } {
     const lotes: { pedido: string | null; resto: number }[] = [];
     let divida = 0;
     let vencida = 0;
@@ -146,7 +160,22 @@ export class CashbackService {
       for (const l of lotes) if (falta > 0 && l.resto > 0) tirar(l);
       divida += falta;
     }
-    return vencida;
+    let resta = 0;
+    for (const l of lotes) if (l.pedido === pedidoId) resta += l.resto;
+    return { vencida, resta };
+  }
+
+  /**
+   * As contas do crédito do pedido (`contasDoCreditoDoPedido`) sobre o extrato do telefone e tipo, lido na transação `q` — sempre
+   * depois da trava do saldo e do "venceu" (`expirarAntesDoCredito`), a mesma ordem do crédito e do consumo.
+   */
+  private async contasNoExtrato(q: any, tenantId: string, tel: string, tipo: string, pedidoId: string) {
+    const extrato: LancamentoDoExtrato[] = await q
+      .select({ delta: cashbackMovimento.delta, origem: cashbackMovimento.origem, pedidoId: cashbackMovimento.pedidoId })
+      .from(cashbackMovimento)
+      .where(and(eq(cashbackMovimento.tenantId, tenantId), eq(cashbackMovimento.telefone, tel), eq(cashbackMovimento.tipo, tipo)))
+      .orderBy(asc(cashbackMovimento.criadoEm), asc(cashbackMovimento.id));
+    return CashbackService.contasDoCreditoDoPedido(extrato, pedidoId);
   }
 
   // Pontos por gasto: aplica a faixa que dá MAIS pontos (pacotes completos).
@@ -472,8 +501,8 @@ export class CashbackService {
   }
 
   // Estorna o cashback de um pedido cancelado.
-  //  - GANHO (origem 'credito'): SEMPRE removido (pedido cancelado não gera cashback) — menos a parte dele que JÁ VENCEU
-  //    (PROMO-R1-27): o "venceu" já a tirou do saldo.
+  //  - GANHO (origem 'credito'): SEMPRE removido (pedido cancelado não gera cashback) — só a parte dele que AINDA está no
+  //    saldo: a que JÁ VENCEU o "venceu" tirou (PROMO-R1-27), e a que o cliente JÁ GASTOU se perde (regra do dono, 07/12/2026).
   //  - GASTO (origem 'resgate' + vales): devolvido SÓ se `devolverGasto` (config da loja).
   // Idempotente: reverte o líquido de crédito uma vez; a devolução do gasto é marcada
   // por 'estorno_devolucao' (não repete) e os vales só voltam se ainda estão 'usado'.
@@ -515,22 +544,13 @@ export class CashbackService {
         // pedido (a loja cancela enquanto a nuvem recebe o "cancelado" do canal), e duas chamadas juntas no mesmo
         // servidor leem o extrato antes de qualquer uma gravar. Com id aleatório, cada uma gravava o seu e, no sincronismo,
         // o cliente perdia o cashback DUAS vezes; com o mesmo id, o segundo lançamento não entra.
-        // 1. Remove o que sobrou de crédito ganho (sempre) — menos o que dele já venceu (PROMO-R1-27). Antes o estorno tirava
-        //    o crédito inteiro: R$ 10 ganhos, vencidos sem uso (−10 do "venceu") e o pedido cancelado davam outro −10, a soma
-        //    do extrato ficava em −10 e o crédito seguinte de R$ 5 sumia (saldo R$ 0).
+        // 1. Remove o que RESTA do crédito ganho no saldo — nem o que dele já venceu (PROMO-R1-27), nem o que o cliente já
+        //    gastou (regra do dono, 07/12/2026: o cashback gasto se perde; o saldo nunca fica devendo). Antes o estorno tirava
+        //    o crédito inteiro: R$ 10 ganhos e gastos (ou vencidos) e o pedido cancelado davam −10, a soma do extrato ficava em
+        //    −10 e os próximos R$ 10 ganhos sumiam pagando a dívida (o saldo mostrava R$ 0).
         if (info.credito > 0) {
-          const extrato: LancamentoDoExtrato[] = await tx
-            .select({ delta: cashbackMovimento.delta, origem: cashbackMovimento.origem, pedidoId: cashbackMovimento.pedidoId })
-            .from(cashbackMovimento)
-            .where(
-              and(
-                eq(cashbackMovimento.tenantId, tenantId),
-                eq(cashbackMovimento.telefone, info.tel),
-                eq(cashbackMovimento.tipo, tipo),
-              ),
-            )
-            .orderBy(asc(cashbackMovimento.criadoEm), asc(cashbackMovimento.id));
-          const tirar = info.credito - CashbackService.parteVencidaDoCredito(extrato, pedidoId);
+          const { vencida, resta } = await this.contasNoExtrato(tx, tenantId, info.tel, tipo, pedidoId);
+          const tirar = Math.min(info.credito - vencida, resta);
           if (tirar > 0)
             await this.ajustarSaldo(tenantId, info.tel, info.cli ?? undefined, tipo, -paraReais(tirar), 'estorno', {
               pedidoId,
@@ -602,10 +622,18 @@ export class CashbackService {
     let depois = antes;
     for (const plano of planos) {
       const alvo = CashbackService.creditoDoPlano(plano, d.total, d.taxaEntrega, d.gorjeta);
-      const delta = plano.tipo === 'valor' ? Number((alvo - (atual.get('valor') ?? 0)).toFixed(2)) : Math.round(alvo - (atual.get(plano.tipo) ?? 0));
+      let delta = plano.tipo === 'valor' ? Number((alvo - (atual.get('valor') ?? 0)).toFixed(2)) : Math.round(alvo - (atual.get(plano.tipo) ?? 0));
       if (delta === 0) continue;
       // O crédito a mais também não ressuscita o saldo vencido (PROMO-R1-07): o "venceu" primeiro, sob a trava, na transação.
-      if (delta > 0) await this.expirarAntesDoCredito(q, tenantId, tel, plano.tipo);
+      // A trava e o "venceu" valem também para o estorno: ele tira só o que RESTA do crédito do pedido no saldo — o que o cliente
+      // já gastou (ou venceu) se perde, e o saldo nunca fica devendo (regra do dono, 07/12/2026; a mesma do cancelamento).
+      await this.expirarAntesDoCredito(q, tenantId, tel, plano.tipo);
+      if (delta < 0) {
+        const { resta } = await this.contasNoExtrato(q, tenantId, tel, plano.tipo, d.pedidoId);
+        const cabe = Math.min(paraCentavos(-delta), resta);
+        if (cabe <= 0) continue;
+        delta = -paraReais(cabe);
+      }
       // A validade do crédito a mais sai do gatilho do extrato, como no crédito (PROMO-R1-46).
       const entrou = await this.ajustarSaldo(tenantId, tel, d.clienteId ?? undefined, plano.tipo, delta, delta > 0 ? 'credito' : 'estorno', {
         planoId: plano.id,
