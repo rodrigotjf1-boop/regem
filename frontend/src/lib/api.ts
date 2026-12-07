@@ -6,6 +6,7 @@ import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './va
 import type { VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
+import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 
 // Base da API. Nuvem: NEXT_PUBLIC_API_URL (fixado no build). Edge
 // (NEXT_PUBLIC_EDGE=1): cada loja tem IP proprio, entao a API fica no MESMO host
@@ -2086,6 +2087,21 @@ export const api = {
   // "+10 min" / "+30 min" da faixa (F2, mig 393).
   deliveryEstender: (canal: string, minutos: number) =>
     req('/delivery/pausas/estender', { method: 'POST', body: JSON.stringify({ canal, minutos }) }),
+  // O tempo estimado automático (F2b do `docs/plano-tempo-estimado.md`, mig 561): o "tempo agora" do painel, o "Está chovendo"
+  // (vale 2 h), a causa do episódio, os ajustes da loja (só pela nuvem) e o relatório do modo sombra (só pela nuvem).
+  tempoAgora: () => req('/tempo-estimado/agora') as Promise<TempoAgora>,
+  tempoChuva: (chovendo: boolean) =>
+    req('/tempo-estimado/chuva', { method: 'POST', body: JSON.stringify({ chovendo }) }) as Promise<TempoAgora>,
+  tempoCausa: (episodioId: string, corpo: { causa: string; texto?: string }) =>
+    req(`/tempo-estimado/episodios/${encodeURIComponent(episodioId)}/causa`, { method: 'PUT', body: JSON.stringify(corpo) }) as Promise<{
+      ok: true;
+      causa: string;
+      causaTexto: string | null;
+    }>,
+  tempoAjustes: () => req('/tempo-estimado/ajustes') as Promise<AjustesDaLoja>,
+  tempoAjustesSalvar: (corpo: Partial<AjustesDoTempo>) =>
+    req('/tempo-estimado/ajustes', { method: 'PUT', body: JSON.stringify(corpo) }) as Promise<AjustesDaLoja>,
+  tempoSombra: () => req('/tempo-estimado/sombra') as Promise<RelatorioDaSombra>,
   // Status da licença/trial da conta (para o aviso e o paywall).
   licencaStatus: () => req('/licenca/status'),
   // Catálogo de planos (página de assinatura).

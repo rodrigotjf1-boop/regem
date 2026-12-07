@@ -27,6 +27,16 @@ export class TempoEstimadoController {
     return this.ajustes.ler(user.tenantId, unidadeId);
   }
 
+  /** O relatório do modo sombra (o cartão "Modo sombra" e a gaveta "Ver o relatório"): só contagens e tempos, sem dado pessoal. */
+  @Get('sombra')
+  @CloudOnly()
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
+  @Roles('presidente', 'gerente', 'supervisao')
+  @RequirePerm('delivery')
+  sombra(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
+    return this.ajustes.sombra(user.tenantId, unidadeId);
+  }
+
   @Put('ajustes')
   @CloudOnly()
   @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)

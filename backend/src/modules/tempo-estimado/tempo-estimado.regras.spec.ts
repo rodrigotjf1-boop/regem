@@ -361,6 +361,18 @@ describe('calcularFoto — o prazo de agora em modo sombra (4.3) e as regras (4.
     // 12 min mais lentas (25 × 13): a medida já tem a chuva inteira — o mesmo prazo que sem a marca (52 → 55; antes: 62 → 65).
     expect(foto([23, 25, 27], 'sim').prazoCalculadoMin).toBe(55);
     expect(foto([23, 25, 27], 'sim').prazoCalculadoMin).toBe(foto([23, 25, 27], 'nao').prazoCalculadoMin);
+    // A foto guarda o que ENTROU (mig 561): a margem e o extra da chuva depois do que o trajeto já mostra — a tela "Como fica
+    // agora" e a faixa do painel mostram esses números, não o ajuste cru.
+    const pares = (f: ReturnType<typeof foto>) => [f.margemMin, f.chuvaExtraMin];
+    expect(pares(foto([10, 12, 14], 'sim'))).toEqual([15, 10]);
+    expect(pares(foto([19, 20, 21], 'sim'))).toEqual([15, 3]);
+    expect(pares(foto([23, 25, 27], 'sim'))).toEqual([15, 0]);
+    expect(pares(foto([10, 12, 14], 'nao'))).toEqual([15, 0]);
+  });
+
+  it('sem conta (loja no dia 1): a margem e o extra da chuva ficam vazios na foto', () => {
+    const f = calcularFoto({ medidas: medidas(), aprendizado: null, configuradoMin: 40, anterior: null, agora: AGORA, fuso: FUSO, chuva: 'sim' });
+    expect([f.prazoCalculadoMin, f.margemMin, f.chuvaExtraMin]).toEqual([null, null, null]);
   });
 
   it('chuva + cozinha cheia: a demanda e a chuva SOMAM, até o máximo', () => {

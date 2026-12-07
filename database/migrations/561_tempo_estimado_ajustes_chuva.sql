@@ -1,6 +1,6 @@
 -- @cloud-only
 -- 561 · TEMPO ESTIMADO AUTOMÁTICO — F2b: OS AJUSTES DA LOJA E O "ESTÁ CHOVENDO" (`docs/plano-tempo-estimado.md`, aprovado pelo
--- dono em 06/12/2026 com as decisões D1 a D12; protótipo `regem-tempo-estimado` — telas a aprovar). Continua a 560 (F1: a rotina
+-- dono em 06/12/2026 com as decisões D1 a D12; protótipo `mockups/regem-tempo-estimado.html`, aprovado em 06/12/2026). Continua a 560 (F1: a rotina
 -- que mede cada loja de 5 em 5 min em modo sombra). Agora a conta do prazo usa os ajustes DA LOJA (D3: a margem de 5 a 30,
 -- padrão 15; o mínimo; o máximo; o extra da chuva) e sabe quando está chovendo (D6: o botão "Está chovendo" do painel do
 -- Delivery, que vale 2 horas; a estação do INMET entra na F5, com a mesma tabela e `fonte = 'inmet'`).
@@ -14,6 +14,11 @@
 --   de chover"; null = valeu até o `ate`), a fonte e quem apertou. É o episódio "Chuva" da lista dos episódios (o protótipo) e a
 --   base do nível 5 (a chuva aprendida: as fotos com chuva = sim). No máximo UMA aberta por loja (o índice único parcial): dois
 --   toques ao mesmo tempo estendem a mesma (V24). Sem dado pessoal: o `por` é o id de quem apertou.
+--
+-- tempo_loja_foto (da 560) ganha `margem_min` e `chuva_extra_min`: a margem e o extra da chuva que ENTRARAM na conta de cada
+--   foto (o extra já sem a lentidão que o trajeto medido mostra — `extraDaChuvaQueEntra`). A faixa "Tempo agora" do painel
+--   mostra a conta exata (preparo + trajeto + chuva + margem) e as análises (F6) sabem com que ajuste cada prazo saiu, mesmo
+--   depois de a loja mudar os ajustes. Colunas sem padrão: só os metadados mudam (a tabela não é reescrita).
 --
 -- Só NUVEM (V1, V37): a rotina e o atendente moram lá; no servidor da loja, o painel pede à nuvem (`tempo-agora.service.ts`).
 -- SO_NUVEM no `sync-daemon.mjs` (V21). `criado_em` pelo `clock_timestamp()` (V9, ERR-379). RLS ligada e SEM política, como a
@@ -68,7 +73,11 @@ create index if not exists idx_tempo_chuva_loja on tempo_chuva (unidade_id, inic
 create index if not exists idx_tempo_chuva_empresa on tempo_chuva (tenant_id, inicio);
 alter table tempo_chuva enable row level security;
 
--- Conferência (no mesmo Run): as duas tabelas (com RLS) e os índices.
+-- A margem e o extra da chuva usados em cada foto (o que entrou na conta; null = a foto não fez a conta).
+alter table tempo_loja_foto add column if not exists margem_min smallint;
+alter table tempo_loja_foto add column if not exists chuva_extra_min numeric(4, 1);  -- o extra menos a lentidão medida (7,5)
+
+-- Conferência (no mesmo Run): as duas tabelas (com RLS), os índices e as duas colunas novas da foto.
 select 'tabela' as o_que, c.relname as nome, c.relrowsecurity::text as ok
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = current_schema()
@@ -78,4 +87,9 @@ select 'indice', i.indexname, 'true'
   from pg_indexes i
  where i.schemaname = current_schema()
    and i.indexname in ('idx_tempo_loja_ajuste_empresa', 'uq_tempo_chuva_aberta', 'idx_tempo_chuva_loja', 'idx_tempo_chuva_empresa')
+union all
+select 'coluna', 'tempo_loja_foto.' || a.column_name, a.data_type
+  from information_schema.columns a
+ where a.table_schema = current_schema() and a.table_name = 'tempo_loja_foto'
+   and a.column_name in ('margem_min', 'chuva_extra_min')
  order by 1, 2;

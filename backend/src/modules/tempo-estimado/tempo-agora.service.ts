@@ -13,7 +13,9 @@ import {
   type AjustesDoTempo,
   type FonteDaChuva,
 } from '../../common/tempo-estimado-ajustes';
+import { medidaPronta } from '../../common/tempo-estimado-niveis';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
+import { horarioDaUltimaHora } from './tempo-estimado.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { chamarANuvem, type Transporte } from '../edge/chamada-a-nuvem';
 
@@ -35,11 +37,25 @@ export type FotoAgora = {
   carga: number;
   emAndamento: number;
   atrasados: number;
+  /** O preparo que ENTROU na conta (na cozinha cheia, o maior entre o medido e a curva). */
   preparoMin: number | null;
+  /** O preparo medido agora (a mediana dos que saíram nos últimos 45 min) e o normal (sem a curva; com ela, o esperado). */
+  preparoMedidoMin: number | null;
+  preparoNormalMin: number | null;
+  preparoEsperadoMin: number | null;
   trajetoMin: number | null;
+  trajetoFonte: string | null;
+  /** sim | nao | nao_sei — o que a conta usou. */
+  chuva: string;
+  /** Pedidos na última hora (o padrão da semana). */
+  ultimaHora: number;
+  /** A margem e o extra da chuva que entraram na conta (mig 561; null nas fotos de antes dela ou sem conta). */
+  margemMin: number | null;
+  chuvaExtraMin: number | null;
   prazoConfiguradoMin: number | null;
   prazoCalculadoMin: number | null;
   prazoSombraMin: number | null;
+  prazoSombraDesde: string | null;
 };
 
 export type ChuvaAgora = { id: string; desde: string; ate: string; fonte: FonteDaChuva };
@@ -52,7 +68,19 @@ export type EpisodioAberto = {
   pedeCausa: boolean;
   causa: string | null;
   causaTexto: string | null;
+  /** O pico do episódio (a maior carga e o maior preparo medido), o esperado quando abriu, e os pedidos e atrasados dele. */
+  picoCarga: number | null;
+  picoPreparoMin: number | null;
+  esperadoMin: number | null;
+  pedidos: number;
+  atrasados: number;
 };
+
+/** O que a loja já aprendeu, para a faixa: a curva da carga pronta (libera o aviso no início) e o que falta para ela. */
+export type AprendizadoAgora = { nivel: number; curvaPronta: boolean; faltaCurva: string | null };
+
+/** Os pedidos da última hora e o normal do horário (p10 a p90 do padrão da semana) — a faixa do pouco pedido. */
+export type DemandaAgora = { ultimaHora: number; normalDe: number; normalAte: number };
 
 export type TempoAgoraDaLoja = {
   /** null = "todas as lojas" com mais de uma loja: a tela pede para escolher a loja (o tempo é de cada loja). */
@@ -64,6 +92,8 @@ export type TempoAgoraDaLoja = {
   chuva: ChuvaAgora | null;
   episodios: EpisodioAberto[];
   ajustes: AjustesDoTempo | null;
+  aprendizado?: AprendizadoAgora | null;
+  demanda?: DemandaAgora | null;
   /** F2b: nada é publicado ainda — o Regem só calcula (modo sombra, D4). */
   publicado: false;
 };
@@ -75,7 +105,16 @@ const iso = (v: unknown): string => (v instanceof Date ? v : new Date(String(v))
 /** O prazo total de cada chamada à nuvem (V106): o painel não fica parado esperando. */
 const PRAZO_DA_NUVEM_MS = 8_000;
 
-const vazio = (unidadeId: string | null): TempoAgoraDaLoja => ({ unidadeId, foto: null, chuva: null, episodios: [], ajustes: null, publicado: false });
+const vazio = (unidadeId: string | null): TempoAgoraDaLoja => ({
+  unidadeId,
+  foto: null,
+  chuva: null,
+  episodios: [],
+  ajustes: null,
+  aprendizado: null,
+  demanda: null,
+  publicado: false,
+});
 
 @Injectable()
 export class TempoAgoraService {
@@ -250,10 +289,11 @@ export class TempoAgoraService {
     // começa depois de a marca gravada) e não `clock_timestamp()`: a volátil sai da condição do índice da foto e vira filtro.
     const t = agora ? agora.toISOString() : null;
     const tAgora = sql`coalesce(${t}::timestamptz, now())`;
-    const [fotos, chuvas, episodios, ajustes] = await Promise.all([
+    const [fotos, chuvas, episodios, ajustes, aprendizado] = await Promise.all([
       this.db.execute(sql`
-        select instante, nivel, regime, motivo, carga, em_andamento, atrasados, preparo_usado_min, trajeto_min,
-               prazo_configurado_min, prazo_calculado_min, prazo_sombra_min
+        select instante, nivel, regime, motivo, carga, em_andamento, atrasados, preparo_usado_min, preparo_min, preparo_normal_min,
+               preparo_esperado_min, trajeto_min, trajeto_fonte, chuva, ultima_hora, margem_min, chuva_extra_min,
+               prazo_configurado_min, prazo_calculado_min, prazo_sombra_min, prazo_sombra_desde
           from tempo_loja_foto
          where unidade_id = ${unidadeId}::uuid and tenant_id = ${tenantId}::uuid
            and instante > ${tAgora} - make_interval(mins => ${FOTO_RECENTE_MIN}::int) and instante <= ${tAgora}
@@ -267,7 +307,7 @@ export class TempoAgoraService {
          order by inicio desc
          limit 1`),
       this.db.execute(sql`
-        select id::text as id, tipo, canal, inicio, causa, causa_texto
+        select id::text as id, tipo, canal, inicio, causa, causa_texto, pico_carga, pico_preparo_min, esperado_min, pedidos, atrasados
           from tempo_episodio
          where unidade_id = ${unidadeId}::uuid and tenant_id = ${tenantId}::uuid and fim is null
          order by inicio desc, id
@@ -276,27 +316,44 @@ export class TempoAgoraService {
         select margem_min, minimo_min, maximo_min, extra_chuva_min, aviso_no_inicio
           from tempo_loja_ajuste
          where unidade_id = ${unidadeId}::uuid and tenant_id = ${tenantId}::uuid`),
+      // O que a loja aprendeu (a curva pronta e o padrão da semana) e o fuso dela — a junção confere a empresa nas duas pontas.
+      this.db.execute(sql`
+        select u.timezone, ap.nivel, ap.medidas, ap.padrao
+          from unidade u
+          left join tempo_loja_aprendizado ap on ap.unidade_id = u.id and ap.tenant_id = u.tenant_id
+         where u.id = ${unidadeId}::uuid and u.tenant_id = ${tenantId}::uuid`),
     ]);
     const f = linhas(fotos)[0];
     const c = linhas(chuvas)[0];
+    const ap = linhas(aprendizado)[0];
+    const foto: FotoAgora | null = f
+      ? {
+          instante: iso(f.instante),
+          nivel: Number(f.nivel ?? 0),
+          regime: String(f.regime),
+          motivo: f.motivo ?? null,
+          carga: Number(f.carga ?? 0),
+          emAndamento: Number(f.em_andamento ?? 0),
+          atrasados: Number(f.atrasados ?? 0),
+          preparoMin: num(f.preparo_usado_min),
+          preparoMedidoMin: num(f.preparo_min),
+          preparoNormalMin: num(f.preparo_normal_min),
+          preparoEsperadoMin: num(f.preparo_esperado_min),
+          trajetoMin: num(f.trajeto_min),
+          trajetoFonte: f.trajeto_fonte ?? null,
+          chuva: String(f.chuva ?? 'nao_sei'),
+          ultimaHora: Number(f.ultima_hora ?? 0),
+          margemMin: num(f.margem_min),
+          chuvaExtraMin: num(f.chuva_extra_min),
+          prazoConfiguradoMin: num(f.prazo_configurado_min),
+          prazoCalculadoMin: num(f.prazo_calculado_min),
+          prazoSombraMin: num(f.prazo_sombra_min),
+          prazoSombraDesde: f.prazo_sombra_desde ? iso(f.prazo_sombra_desde) : null,
+        }
+      : null;
     return {
       unidadeId,
-      foto: f
-        ? {
-            instante: iso(f.instante),
-            nivel: Number(f.nivel ?? 0),
-            regime: String(f.regime),
-            motivo: f.motivo ?? null,
-            carga: Number(f.carga ?? 0),
-            emAndamento: Number(f.em_andamento ?? 0),
-            atrasados: Number(f.atrasados ?? 0),
-            preparoMin: num(f.preparo_usado_min),
-            trajetoMin: num(f.trajeto_min),
-            prazoConfiguradoMin: num(f.prazo_configurado_min),
-            prazoCalculadoMin: num(f.prazo_calculado_min),
-            prazoSombraMin: num(f.prazo_sombra_min),
-          }
-        : null,
+      foto,
       chuva: c ? { id: String(c.id), desde: iso(c.inicio), ate: iso(c.ate), fonte: c.fonte as FonteDaChuva } : null,
       episodios: linhas(episodios).map((e) => ({
         id: String(e.id),
@@ -306,8 +363,15 @@ export class TempoAgoraService {
         pedeCausa: (TIPOS_COM_CAUSA as readonly string[]).includes(String(e.tipo)),
         causa: e.causa ?? null,
         causaTexto: e.causa_texto ?? null,
+        picoCarga: num(e.pico_carga),
+        picoPreparoMin: num(e.pico_preparo_min),
+        esperadoMin: num(e.esperado_min),
+        pedidos: Number(e.pedidos ?? 0),
+        atrasados: Number(e.atrasados ?? 0),
       })),
       ajustes: ajustesDaLinha(linhas(ajustes)[0] ?? null),
+      aprendizado: ap ? aprendizadoDaLinha(ap) : null,
+      demanda: foto && ap ? demandaDaFoto(foto, ap) : null,
       publicado: false,
     };
   }
@@ -449,3 +513,30 @@ export function conferirCorpoDaCausa(dto: unknown): void {
 }
 
 const textoCurto = (v: unknown): string | null => (typeof v === 'string' && v ? v.slice(0, 40) : null);
+
+/** O aprendizado da loja para a faixa (a linha de `tempo_loja_aprendizado`; sem ela, nível 0 e a curva não pronta). */
+export function aprendizadoDaLinha(ap: { nivel?: unknown; medidas?: unknown }): AprendizadoAgora {
+  const medidas = Array.isArray(ap?.medidas) ? (ap.medidas as any[]) : [];
+  const curva = medidas.find((m) => m && m.chave === 'curva');
+  return {
+    nivel: Number(ap?.nivel ?? 0) || 0,
+    curvaPronta: medidaPronta(medidas, 'curva'),
+    faltaCurva: curva && curva.pronta !== true && typeof curva.falta === 'string' ? curva.falta : null,
+  };
+}
+
+/**
+ * Os pedidos da última hora e o normal do horário — a MESMA chave do padrão que a regra usou na foto (`horarioDaUltimaHora` no
+ * instante da foto, no fuso da loja), para a faixa do "pouco pedido" dizer os números que acenderam o sinal. Sem o padrão da
+ * semana pronto (nível 4) ou sem o horário no padrão, nada.
+ */
+export function demandaDaFoto(foto: Pick<FotoAgora, 'instante' | 'ultimaHora'>, ap: { timezone?: unknown; medidas?: unknown; padrao?: unknown }): DemandaAgora | null {
+  if (!medidaPronta(ap?.medidas, 'padrao') || !ap?.padrao || typeof ap.padrao !== 'object') return null;
+  const chave = horarioDaUltimaHora(new Date(foto.instante), String(ap.timezone || 'America/Sao_Paulo'));
+  const pd = (ap.padrao as Record<string, unknown>)[chave];
+  if (!Array.isArray(pd) || pd.length < 3) return null;
+  const de = Number(pd[0]);
+  const ate = Number(pd[2]);
+  if (!Number.isFinite(de) || !Number.isFinite(ate)) return null;
+  return { ultimaHora: foto.ultimaHora, normalDe: Math.round(de), normalAte: Math.round(ate) };
+}

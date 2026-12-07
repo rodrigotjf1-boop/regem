@@ -12,7 +12,7 @@ import {
   type Medida,
 } from '../../common/tempo-estimado-niveis';
 import { modoEntrega } from '../entregador/modo-entrega';
-import { AJUSTES_DO_TEMPO_PADRAO, prazoDaConta, type AjustesDoTempo } from '../../common/tempo-estimado-ajustes';
+import { AJUSTES_DO_TEMPO_PADRAO, extraDaChuvaQueEntra, prazoDaConta, type AjustesDoTempo } from '../../common/tempo-estimado-ajustes';
 
 // AS REGRAS DO TEMPO ESTIMADO AUTOMÁTICO — F1, medir e guardar em modo sombra (`docs/plano-tempo-estimado.md`, seções 4.1 a
 // 4.5 e 4.9; mig 560). Tudo aqui é puro (sem banco): a rotina da nuvem (`tempo-estimado.service.ts`) lê os pedidos com as
@@ -448,6 +448,10 @@ export type FotoDaLoja = {
   prazoCalculadoMin: number | null;
   prazoSombraMin: number | null;
   prazoSombraDesde: Date | null;
+  /** A margem e o extra da chuva que ENTRARAM na conta (mig 561): a faixa "Tempo agora" mostra a conta exata e as análises
+   *  sabem com que ajuste cada prazo saiu. null = a foto não fez a conta. */
+  margemMin: number | null;
+  chuvaExtraMin: number | null;
 };
 
 /**
@@ -523,15 +527,20 @@ export function calcularFoto(e: {
   }
 
   let calculado: number | null = null;
+  let margemUsada: number | null = null;
+  let chuvaUsada: number | null = null;
   if (recentePronta && usado != null && trajeto != null) {
+    const ajustes = e.ajustes ?? AJUSTES_DO_TEMPO_PADRAO;
     calculado = prazoDaConta({
       preparoMin: usado,
       trajetoMin: trajeto,
       chovendo: chuva === 'sim',
-      ajustes: e.ajustes ?? AJUSTES_DO_TEMPO_PADRAO,
+      ajustes,
       configuradoMin: configurado,
       lentidaoNoTrajetoMin: lentidaoNoTrajeto,
     });
+    margemUsada = ajustes.margemMin;
+    chuvaUsada = extraDaChuvaQueEntra(chuva === 'sim', ajustes.extraChuvaMin, lentidaoNoTrajeto);
   }
 
   const regime: Regime = alta ? 'alta' : recentePronta ? 'normal' : 'sem_dados';
@@ -577,6 +586,8 @@ export function calcularFoto(e: {
     prazoCalculadoMin: calculado,
     prazoSombraMin: sombra.min,
     prazoSombraDesde: sombra.desde,
+    margemMin: margemUsada,
+    chuvaExtraMin: chuvaUsada != null ? Math.round(chuvaUsada * 10) / 10 : null,
   };
 }
 

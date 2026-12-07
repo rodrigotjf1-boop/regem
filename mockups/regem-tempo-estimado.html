@@ -1,0 +1,1627 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Tempo estimado automático e o atendente nos atrasos (protótipo, versão 1 aprovada)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO · TEMPO ESTIMADO AUTOMÁTICO E O ATENDENTE NOS ATRASOS — versão 1 (06/12/2026), APROVADA pelo dono em 06/12/2026 com a opção
+   recomendada (A) em T1–T6 — a chuva e a demanda SOMAM, até o máximo (frente "tempo estimado", plano v1.1 de 06/12/2026, decisões D1–D12 aprovadas no mesmo dia).
+   Nada aqui fala com o Regem: a loja é a "Loja Exemplo" e todos os números são inventados.
+   Seis abas: (1) Ajustes — Delivery › Configurações › "Tempo estimado automático", no modelo de ajustes do
+   mockups/regem-configuracoes.html (grupos contados, "buscar ajuste", barra "N alterações ainda não salvas"), com o
+   cartão dos níveis que a loja já aprendeu e o modo sombra; (2) o Painel do Delivery com a faixa "Tempo agora", o botão
+   "Está chovendo" e as faixas de episódio (modelo da Pausa por canal); (3) o que o cliente vê no cardápio e no WhatsApp;
+   (4) os avisos na tela e no WhatsApp do gerente pelo Mister (modelo dos Avisos na tela); (5) Relatórios › Tempos
+   (modelo de Relatórios; episódios no modelo do Estoque, com a trilha em gaveta); (6) notas e decisões.
+   Regras de tela: NENHUMA barra de rolagem horizontal de 320 a 1920 px, com a gaveta e cada diálogo abertos (V45): as
+   peças se arrumam pelo ESPAÇO da peça (@container), as tabelas viram cartões, as linhas de botões quebram; interruptor
+   com aria-pressed; foco visível; Esc fecha a gaveta ou o diálogo e o foco volta; prefers-reduced-motion. */
+:root{
+  --bg:#EDF0F4; --card:#FFFFFF; --ink:#0F2230; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC; --sup:#F7F9FB;
+  --gold:#E2A340; --on-gold:#281B06; --gold-ink:#7A5209; --gold-bg:#FFF6E4;
+  --navy:#0F2230; --foco:#3A7FB8;
+  --ok:#0E7C66; --ok-ink:#0B5E4E; --ok-bg:#E2F3EE;
+  --crit:#B93232; --crit-bg:#FBE9E9; --warn:#9A4B1C; --warn-bg:#FCEDE4; --warn-borda:#C77A2E;
+  --info:#2C6699; --info-bg:#E6F0F8; --neutro-bg:#EAEFF4; --trilho-off:#7D8D9C;
+  --dado:#B9791A; --dado-alto:#9A4B1C;
+  --ifood:#C3122B; --n99:#FFD21F; --on-99:#2A2300; --anota:#2C6699;
+  --radius:12px;
+  --display:'Archivo','Segoe UI',system-ui,sans-serif; --body:'Figtree','Segoe UI',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+p{margin:0 0 8px;overflow-wrap:anywhere} p:last-child{margin-bottom:0}
+h1,h2,h3,h4{font-family:var(--display);margin:0;text-wrap:balance;overflow-wrap:anywhere}
+ul,ol{overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+[hidden]{display:none!important}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* ── faixa do protótipo (fora do app) ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.proto :focus-visible{outline-color:#7CC0F5}
+.abas{display:flex;flex-wrap:wrap;gap:6px}
+.aba{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:6px 12px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px;text-align:left}
+.aba:hover{border-color:#5B7286;color:#fff}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+/* ── casca do app: menu lateral + topo ── */
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;align-items:start}
+.app.sem-casca{grid-template-columns:minmax(0,1fr)}
+.app.sem-casca .lado,.app.sem-casca .topo{display:none!important}
+.lado{background:var(--navy);color:#C9D6E2;padding:14px 10px 24px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.lado-cab{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 14px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px;flex:none}
+.lado .it{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:36px;text-align:left;border:none;background:transparent;color:inherit;padding:6px 10px;border-radius:10px;font-weight:600;font-size:14px}
+.lado .it.sub{padding-left:26px;font-size:13.5px}
+.lado button.it{color:#fff}
+.lado button.it:hover{background:rgba(255,255,255,.08)}
+.lado .it[aria-current="page"]{background:rgba(226,163,64,.22);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+.lado .grupo-menu{padding:10px 10px 2px;color:#fff;font-weight:700;font-size:14px}
+.lado .novo{font:700 10.5px var(--display);background:var(--gold);color:var(--on-gold);padding:1px 6px;border-radius:4px;letter-spacing:.04em}
+.lado .fechar-menu{display:none;background:transparent;border-color:#2E4456;color:#fff}
+.lado :focus-visible{outline-color:#7CC0F5}
+.principal{min-width:0}
+.topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 24px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.menu-bt{display:none;min-height:40px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:700;align-items:center;justify-content:center;gap:6px;padding:0 12px}
+.topo .onde{font-size:13.5px;color:var(--ink-2);min-width:0;flex:1 1 12rem;overflow-wrap:anywhere}
+.topo .onde b{color:var(--ink)}
+.topo .dir{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
+.chip-loja{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--sup);font-size:13.5px;font-weight:600}
+.quem{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.quem .av{width:32px;height:32px;border-radius:50%;background:#1D3B4D;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:13px;flex:none}
+main{min-width:0;padding:18px 24px 130px;container-type:inline-size;container-name:principal}
+.app.sem-casca main{max-width:1480px;margin:0 auto}
+.fundo-menu{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:44}
+@media (max-width:1000px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .lado{display:none;position:fixed;top:0;left:0;bottom:0;height:auto;width:min(280px,86vw);z-index:46;box-shadow:12px 0 32px rgba(15,34,48,.3)}
+  .lado.aberto{display:block}
+  .lado .fechar-menu{display:inline-flex;align-items:center;justify-content:center}
+  .menu-bt{display:inline-flex}
+  .topo{padding:10px 16px}
+  main{padding:14px 16px 150px}
+  .barra-salvar{left:0!important;padding:10px 16px!important}
+}
+
+/* ── peças comuns ── */
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--gold-ink)}
+h1{font-size:26px;line-height:1.15;margin:2px 0 6px}
+h1:focus{outline:none} h1:focus-visible{outline:3px solid var(--foco)}
+.sub-tela{color:var(--ink-2);margin:0 0 14px;max-width:84ch}
+.h2-sec{font-size:19px;margin:24px 0 12px}
+.ctls{border:1px dashed #C9A35A;background:#FFFBF0;border-radius:10px;padding:8px 12px;margin:0 0 16px;display:grid;gap:6px}
+.ctls .so{font:700 10.5px var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--gold-ink)}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px;color:var(--gold-ink)}
+.ctl > span{font-weight:700}
+.ctl button{min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:13px;color:var(--ink);text-align:left;line-height:1.25}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:6px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;line-height:1.2;text-align:center}
+.bt:hover{border-color:var(--ink-2)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt.perigo{background:var(--crit);border-color:var(--crit);color:#fff}
+.bt.link{border-color:transparent;background:transparent;color:var(--gold-ink);text-decoration:underline;padding:6px 4px;min-height:40px}
+.bt[disabled]{opacity:.55}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-weight:700;font-size:12.5px;line-height:1.5}
+.selo.ok{background:var(--ok-bg);color:var(--ok-ink)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.info{background:var(--info-bg);color:var(--info)} .selo.warn{background:var(--warn-bg);color:var(--warn)}
+.selo.neutro{background:var(--neutro-bg);color:var(--ink-2)} .selo.ouro{background:var(--gold-bg);color:var(--gold-ink)}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:14px;min-width:0;scroll-margin-top:var(--topo-h,84px)}
+.cartao > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.cartao > header h2{font-size:17px}
+.cartao > .corpo{padding:14px 16px;display:grid;gap:10px}
+.cartao .rodape-cartao{margin:0;padding:12px 16px;border-top:1px solid var(--line);background:var(--sup);font-size:13.5px;color:var(--ink-2);border-radius:0 0 var(--radius) var(--radius)}
+.resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0}
+.ajuda{font-size:12.5px;color:var(--ink-2)}
+.nota{border-left:4px solid var(--info);background:var(--info-bg);padding:10px 12px;border-radius:8px;font-size:14px}
+.nota.ok{border-color:var(--ok);background:var(--ok-bg)} .nota.warn{border-color:var(--warn-borda);background:var(--warn-bg)}
+.nota.crit{border-color:var(--crit);background:var(--crit-bg)} .nota.ouro{border-color:var(--gold);background:var(--gold-bg)}
+.lista-curta{margin:0;padding-left:20px;display:grid;gap:4px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;min-width:0;display:grid;gap:4px;align-content:start;justify-items:start}
+.kpi .rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.kpi .v{font-family:var(--mono);font-size:22px;font-weight:700;line-height:1.2}
+.kpis.compactos{grid-template-columns:repeat(auto-fit,minmax(min(100%,96px),1fr));gap:8px}
+.kpis.compactos .kpi{padding:8px 10px}
+.kpis.compactos .kpi .v{font-size:18px}
+.progresso{width:100%;height:8px;border-radius:999px;background:#E2E8EE}
+.progresso i{display:block;height:100%;border-radius:999px;background:var(--info)}
+.vazio{padding:28px 12px;text-align:center;color:var(--ink-2);border:1px dashed var(--line-2);border-radius:10px;background:var(--card)}
+.vazio .bt{margin-top:8px}
+.esqueleto{display:grid;gap:8px}
+.esqueleto span{display:block;height:36px;border-radius:10px;background:linear-gradient(90deg,#E3E8EE,#F2F5F8,#E3E8EE);background-size:200% 100%;animation:brilho 1.2s linear infinite}
+.esqueleto span.curta{width:60%;height:18px}
+@keyframes brilho{from{background-position:200% 0}to{background-position:-200% 0}}
+.erro-txt{margin:0;font-size:13px;font-weight:700;color:var(--crit)}
+
+/* ── listas e filtros (modelo do Estoque) ── */
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 12px;margin:22px 0 12px}
+.barra h2{font-size:20px}
+.barra h2:focus{outline:none} .barra h2:focus-visible{outline:3px solid var(--foco)}
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.sit{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:4px 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2);text-align:left}
+.sit b{font-family:var(--mono);font-size:13px;background:#EEF2F6;color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+.sit.crit b{background:var(--crit-bg);color:var(--crit)} .sit.warn b{background:var(--warn-bg);color:var(--warn)} .sit.info b{background:var(--info-bg);color:var(--info)}
+.sit[aria-pressed="true"].crit b,.sit[aria-pressed="true"].warn b,.sit[aria-pressed="true"].info b{background:rgba(255,255,255,.18);color:#fff}
+.filtros{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.filtros .larga{grid-column:span 2}
+@container (max-width:520px){ .filtros .larga{grid-column:1 / -1} }
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label,.rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select,.campo textarea{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:#fff;width:100%;min-width:0}
+.campo textarea{padding:8px 12px;min-height:90px;resize:vertical}
+.campo .conta{font-size:12px;color:var(--ink-2);text-align:right}
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--sup);padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+tbody tr:last-child td{border-bottom:none}
+.num{font-family:var(--mono);font-size:13.5px}
+.sub-t{display:block;font-size:12.5px;color:var(--ink-2)}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.linha-acoes .ic,.quando{white-space:nowrap}
+.val-c{display:block}
+.ic{display:inline-flex;align-items:center;gap:6px;min-height:40px;justify-content:center;border-radius:10px;border:1px solid var(--line-2);background:#fff;padding:4px 12px;font-weight:600;font-size:13px;color:var(--ink);text-align:center}
+.ic:hover{border-color:var(--ink-2)}
+.ic.pri{background:var(--gold);color:var(--on-gold);border-color:var(--gold);font-weight:700}
+/* a tabela que não cabe vira cartões — pelo espaço da peça (main, ou o corpo da gaveta) */
+@container (max-width:640px){
+  .vira-640{border:none;background:none;overflow:visible}
+  .vira-640 table,.vira-640 tbody,.vira-640 tr,.vira-640 td{display:block;width:100%}
+  .vira-640 thead{display:none}
+  .vira-640 tr{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin-bottom:10px}
+  .vira-640 td{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 12px;border:none;padding:4px 0}
+  .vira-640 td::before{content:attr(data-rot);font-family:var(--body);font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  .vira-640 td.c-nome{display:block} .vira-640 td.c-nome::before{content:none}
+}
+@container (max-width:1100px){
+  .vira-1100{border:none;background:none;overflow:visible}
+  .vira-1100 table,.vira-1100 tbody{display:block;width:100%}
+  .vira-1100 thead{display:none}
+  .vira-1100 tbody{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+  .vira-1100 tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px}
+  .vira-1100 td{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 12px;border:none;padding:4px 0}
+  .vira-1100 td::before{content:attr(data-rot);font-family:var(--body);font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  .vira-1100 td.c-nome{display:block;padding-bottom:6px} .vira-1100 td.c-nome::before,.vira-1100 td.c-acoes::before{content:none}
+  .vira-1100 td.c-acoes{display:block;margin-top:6px}
+  .vira-1100 .linha-acoes{justify-content:stretch} .vira-1100 .linha-acoes .ic{flex:1 1 auto}
+  .vira-1100 td .val-c{text-align:right;min-width:0}
+}
+
+/* ── ajustes (modelo de Configurações) ── */
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px;scroll-margin-top:var(--topo-h,84px)}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-size:16px}
+.grupo > header h3:focus{outline:none} .grupo > header h3:focus-visible{outline:3px solid var(--foco)}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.grupo .nota-g{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:none}
+.aj.largo{grid-template-columns:minmax(0,1fr)}
+.aj .rot-aj{font-weight:700;display:block;color:var(--ink);font-size:15px}
+.aj .ajuda{display:block;margin-top:2px}
+.aj .motivo{display:block;margin-top:4px;font-size:12.5px;font-weight:700;color:var(--warn)}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;justify-content:flex-end;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.aj .ctrl input{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;width:6.5rem;max-width:100%;min-width:0;font-family:var(--mono)}
+.aj .ctrl input[aria-invalid="true"]{border-color:var(--crit);box-shadow:0 0 0 1px var(--crit)}
+.aj .ctrl input:disabled{background:var(--sup);color:var(--ink-2)}
+.aj .suf{font-size:13px;color:var(--ink-2)}
+.aj .erro{flex-basis:100%;text-align:right;font-size:12.5px;font-weight:700;color:var(--crit)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2);min-width:4.6rem;text-align:right}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0;border-radius:999px}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:var(--trilho-off);transition:background .15s}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+.liga[aria-pressed="true"]::before{background:var(--ok)}
+.liga[aria-pressed="true"]::after{transform:translateX(24px)}
+.liga:disabled{opacity:.45}
+@container (max-width:760px){
+  .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} .aj .erro{text-align:left}
+  .liga-txt{text-align:left;min-width:0}
+}
+.conta-agora{display:grid;gap:4px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--sup)}
+.conta-agora .formula{font-family:var(--mono);font-size:14.5px;font-weight:700;overflow-wrap:anywhere}
+.regra{padding:12px 16px;font-size:13.5px;color:var(--ink-2)}
+.regra b{color:var(--ink)}
+.previa{display:grid;gap:8px;min-width:0}
+.previa-zap{background:#EFEAE2;border-radius:12px;padding:10px}
+.barra-salvar{position:fixed;left:248px;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:12px 24px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar .bt{border-color:rgba(255,255,255,.45);background:transparent;color:#fff}
+.barra-salvar .bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.barra-salvar :focus-visible{outline-color:#7CC0F5}
+
+/* os níveis que a loja já aprendeu */
+.niveis{list-style:none;margin:0;padding:0}
+.nivel{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,16rem);gap:6px 14px;align-items:start;padding:12px 16px;border-top:1px solid var(--line)}
+.nivel:first-child{border-top:none}
+.nivel .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--mono);font-weight:700;background:var(--info-bg);color:var(--info)}
+.nivel.pronta .n{background:var(--ok-bg);color:var(--ok-ink)}
+.nivel .txt{display:grid;gap:2px;min-width:0}
+.nivel .txt b{font-size:15px}
+.nivel .faz{font-size:13.5px}
+.nivel .estado{display:grid;gap:6px;justify-items:start;min-width:0}
+@container (max-width:680px){ .nivel{grid-template-columns:auto minmax(0,1fr)} .nivel .estado{grid-column:2} }
+.sombra-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.sombra-nums .kpi{background:var(--sup)}
+
+/* ── painel do Delivery (modelo da Pausa por canal) ── */
+.painel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+.p-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.p-turno{font-weight:700;color:var(--ok-ink)}
+.p-topo .esp{flex:1 1 auto}
+.pbt{min-height:40px;padding:4px 12px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;text-align:left;line-height:1.25}
+.pbt:hover{border-color:var(--ink-2)}
+.pbt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:800}
+.pbt.pausa{border-color:var(--navy);background:var(--navy);color:#fff}
+.pbt.chuva[aria-pressed="true"]{background:var(--info-bg);border-color:var(--info);color:var(--info);font-weight:800;box-shadow:inset 0 0 0 1px var(--info)}
+.pbt:disabled{opacity:.6}
+.p-chips{display:flex;flex-wrap:wrap;gap:6px 8px;padding:8px 14px;border-bottom:1px solid var(--line)}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);font-size:12.5px;font-weight:600;background:var(--sup)}
+.chip .bol{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.chip.parado{border-color:#E7B48F;background:var(--warn-bg);color:var(--warn)} .chip.parado .bol{background:var(--warn-borda)}
+.faixas{display:grid;gap:8px;padding:10px 14px;background:#F6F3EC;border-bottom:1px solid var(--line)}
+.faixa{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#fff;border:1px solid var(--line-2);border-left:5px solid var(--info);border-radius:10px;padding:10px 12px;min-width:0}
+.faixa.tempo{border-left-color:var(--gold)} .faixa.crit{border-left-color:var(--crit);border-color:#E3B5B5}
+.faixa.warn{border-left-color:var(--warn-borda);border-color:#EBC7B0} .faixa.ok{border-left-color:var(--ok);border-color:#B5DCC8}
+.faixa.neutra{border-left-color:var(--trilho-off)}
+.faixa .q{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 260px}
+.faixa .q b{font-size:15px}
+.faixa .q small{font-size:13px;color:var(--ink-2)}
+.destinos{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;flex:1 1 100%;min-width:0}
+.destino{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:36px;padding:4px 10px;border-radius:10px;border:1px solid var(--line);background:var(--sup);font-size:13px;min-width:0}
+.destino.ok{border-color:#B5DCC8;background:var(--ok-bg);color:var(--ok-ink)}
+.destino.warn{border-color:#EBC7B0;background:var(--warn-bg);color:var(--warn)}
+.destino.crit{border-color:#E3B5B5;background:var(--crit-bg);color:var(--crit)}
+.destino.neutro{color:var(--ink-2)}
+.destino .mini{min-height:32px;padding:2px 10px;border-radius:8px;border:1px solid currentColor;background:#fff;font-weight:700;font-size:12.5px;color:inherit}
+.chuva-linha{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:1 1 100%;min-width:0;padding:8px 10px;border-radius:10px;background:var(--info-bg);color:var(--info);font-size:13.5px;font-weight:600}
+.canal-tag{display:inline-block;font-size:11.5px;font-weight:800;border-radius:6px;padding:1px 7px}
+.canal-tag.cd{background:var(--navy);color:#fff} .canal-tag.if{background:var(--ifood);color:#fff}
+.canal-tag.n99{background:var(--n99);color:var(--on-99)} .canal-tag.an{background:var(--anota);color:#fff}
+.p-lista{padding:12px 14px;display:grid;gap:6px}
+.p-linha{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:13.5px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;min-width:0}
+.p-linha .st{margin-left:auto;font-size:12px;font-weight:800;border-radius:999px;padding:2px 9px;background:var(--neutro-bg);color:var(--ink)}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+
+/* ── celulares: cardápio e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:22px;align-items:start}
+.caso-f{min-width:0;max-width:420px;width:100%;justify-self:center}
+.caso-f > h3{font-size:15.5px;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.contexto{font-size:12.5px;background:#fff;border:1px dashed var(--line-2);border-radius:10px;padding:6px 10px;margin:0 0 10px;color:var(--ink-2)}
+.contexto b{color:var(--ink)}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;display:flex;flex-direction:column;min-width:0}
+.wa-topo,.lp-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px;border-radius:20px 20px 0 0;min-width:0}
+.wa-topo.mister,.lp-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.lp-topo .av,.wa-topo.mister .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.lp-topo b{display:block;font-size:15px} .wa-topo small,.lp-topo small{display:block;font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.bolha{max-width:90%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);min-width:0;overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 8px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small.h{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.bolha .quem{display:block;font-size:11.5px;font-weight:700;color:#0B6E3A;margin:0 0 2px}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.qr{display:flex;flex-wrap:wrap;gap:6px;max-width:92%}
+.qr button{flex:1 1 130px;min-height:40px;border-radius:10px;border:0;background:#fff;color:#027EB5;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.08);padding:4px 10px}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center;border-radius:0 0 20px 20px}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+.lp-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px;min-width:0;border-radius:0 0 20px 20px}
+.lp-info{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--ink-2);margin:0}
+.lp-info b{color:var(--ink)}
+.lp-cat{font-size:15px;margin:2px 0 0}
+.prod{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+.prod .foto{width:50px;height:50px;border-radius:10px;background:linear-gradient(135deg,#F2C681,#C47B2C);flex:none}
+.prod .i{flex:1 1 9rem;min-width:0}
+.prod .i b{display:block;font-size:14.5px}
+.prod .i small{display:block;font-size:12.5px;color:var(--ink-2)}
+.prod .preco{font-family:var(--mono);font-size:13px;font-weight:700}
+.prod .add{width:40px;height:40px;border-radius:50%;border:0;background:var(--gold);color:var(--on-gold);font-weight:800;font-size:22px;line-height:1;padding:0;flex:none;margin-left:auto}
+.lp-aviso{background:#FFF4E6;border:1.5px solid #F0C38F;border-radius:12px;padding:10px 12px;font-size:13.5px;margin:0}
+.lp-itens{list-style:none;margin:0;padding:0;background:#fff;border:1px solid var(--line);border-radius:12px}
+.lp-itens li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:14px}
+.lp-itens li:last-child{border-bottom:0}
+.lp-itens li.total{font-weight:800}
+.lp-txt{margin:0;font-size:14px}
+.lp-bt{min-height:48px;border-radius:12px;border:0;background:var(--gold);color:var(--on-gold);font-weight:800;font-size:15px;width:100%}
+.lp-ok{background:var(--ok-bg);color:var(--ok-ink);border-radius:12px;padding:10px 12px;font-weight:700}
+.lp-chega{margin:0;font-family:var(--display);font-size:22px;font-weight:800}
+.lp-passos{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.lp-passos li{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink-2)}
+.lp-passos li::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid var(--line-2);flex:none}
+.lp-passos li.feito{color:var(--ink);font-weight:700}
+.lp-passos li.feito::before{background:var(--ok);border-color:var(--ok)}
+#v-cliente:not(.aviso-on) [data-so="on"]{display:none!important}
+#v-cliente.aviso-on [data-so="off"]{display:none!important}
+
+/* ── avisos ── */
+.aviso-bloco{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:18px;min-width:0}
+.aviso-bloco > h2{font-size:18px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.meta-aviso{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:12px 0 14px;padding:0;list-style:none}
+.meta-aviso li{background:var(--sup);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13.5px;min-width:0}
+.meta-aviso li b{display:block;font-size:12px;color:var(--ink-2)}
+.dois-lados{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start}
+@container (min-width:860px){ .dois-lados{grid-template-columns:minmax(0,1fr) minmax(0,380px)} }
+.lado-rot{font:700 11px var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--gold-ink);margin:0 0 6px}
+.tela-mini{border:1px solid var(--line-2);border-radius:12px;background:var(--bg);min-width:0}
+.tela-mini .t-topo{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 12px;background:#fff;border-bottom:1px solid var(--line);border-radius:12px 12px 0 0;font-size:13px;color:var(--ink-2)}
+.tela-mini .t-topo b{color:var(--ink)}
+.tela-mini .t-corpo{padding:12px;display:grid;gap:10px}
+.tela-mini .linha-fake{height:12px;border-radius:6px;background:#D8DFE7}
+
+/* ── relatório ── */
+.periodo{display:grid;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:14px}
+.atalhos{display:flex;flex-wrap:wrap;gap:6px}
+.atalho{min-height:40px;padding:4px 12px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:13.5px}
+.atalho[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.periodo .datas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.periodo .linha-per{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0}
+.bloco{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:14px 0;min-width:0;scroll-margin-top:var(--topo-h,84px)}
+.bloco > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.bloco > header h2{font-size:17px}
+.bloco > header h2:focus{outline:none} .bloco > header h2:focus-visible{outline:3px solid var(--foco)}
+.bloco-corpo{padding:14px 16px;min-width:0}
+.aprendendo{display:grid;gap:8px;justify-items:start;max-width:620px}
+.aprendendo p{margin:0}
+.carga{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.carga li{display:grid;grid-template-columns:minmax(0,9.5rem) minmax(0,1fr) minmax(0,12rem);grid-template-areas:"rot bar val" "rot bar det";gap:0 12px;align-items:center}
+.carga .rot-c{grid-area:rot;font-weight:600;font-size:14px;min-width:0}
+.carga .trilho{grid-area:bar;height:14px;border-radius:999px;background:#E6EBF1}
+.carga .trilho i{display:block;height:100%;border-radius:999px;background:var(--dado)}
+.carga li.acima .trilho i{background:var(--dado-alto)}
+.carga .val{grid-area:val;font-family:var(--mono);font-size:14px;font-weight:700;align-self:end;min-width:0}
+.carga .det{grid-area:det;font-size:12px;color:var(--ink-2);align-self:start;min-width:0}
+.carga li.virada{display:block;border-top:2px dashed var(--warn-borda);padding-top:8px;font-size:13.5px;color:var(--warn);font-weight:700}
+@container (max-width:560px){ .carga li{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"rot val" "bar bar" "det det";gap:4px 12px} .carga .val{text-align:right} }
+.seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--line-2);border-radius:10px;max-width:100%}
+.seg button{min-height:40px;border:none;background:#fff;font-weight:600;border-right:1px solid var(--line-2);padding:6px 12px;line-height:1.2;font-size:13.5px}
+.seg button:first-child{border-radius:9px 0 0 9px} .seg button:last-child{border-right:none;border-radius:0 9px 9px 0}
+.seg button[aria-pressed="true"]{background:var(--navy);color:#fff}
+.mapa-tab{width:100%;border-collapse:separate;border-spacing:3px;table-layout:fixed}
+.mapa-tab th{background:transparent;text-transform:none;letter-spacing:0;font-size:12px;padding:2px;text-align:center;border:none;color:var(--ink-2);font-weight:700}
+.mapa-tab th[scope="row"]{text-align:left;width:3.2rem;color:var(--ink)}
+.mapa-tab td{padding:0;text-align:center;font-family:var(--mono);font-size:12.5px;font-weight:700;height:34px;border-radius:6px;border:none;vertical-align:middle;color:var(--on-gold)}
+.v0{background:#F7F1E6} .v1{background:#F6DFB0} .v2{background:#EDC277} .v3{background:#D9A043} .v4{background:#B9791A}
+.mapa-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.mapa-lista > li{display:grid;gap:6px}
+.mapa-lista .dia{font-weight:700}
+.mapa-lista .horas{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px}
+.mapa-lista .horas li{display:inline-flex;flex-direction:column;align-items:center;min-width:42px;padding:3px 4px;border-radius:6px;color:var(--on-gold);line-height:1.15}
+.mapa-lista .horas li span{font-size:11px}
+.mapa-lista .horas li b{font-family:var(--mono);font-size:13px}
+@container (max-width:699px){ .mapa-tabela{display:none} }
+@container (min-width:700px){ .mapa-lista{display:none} }
+.legenda{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:10px 0 0;padding:0;list-style:none;font-size:12.5px;color:var(--ink-2)}
+.legenda li{display:inline-flex;align-items:center;gap:6px}
+.legenda i{display:inline-block;width:18px;height:14px;border-radius:4px;border:1px solid rgba(0,0,0,.08)}
+
+/* trilha do episódio */
+.linha-tempo{list-style:none;margin:6px 0 0;padding:0;border-left:2px solid var(--line-2)}
+.linha-tempo li{position:relative;padding:0 0 14px 16px}
+.linha-tempo li:last-child{padding-bottom:0}
+.linha-tempo li::before{content:"";position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--line-2)}
+.linha-tempo li.ok::before{background:var(--ok)} .linha-tempo li.warn::before{background:var(--warn-borda)} .linha-tempo li.crit::before{background:var(--crit)}
+.linha-tempo .h{font:700 13px var(--mono)}
+.linha-tempo .q{font-size:13.5px;color:var(--ink-2)}
+.h3p{font-size:15px;margin:0 0 4px}
+
+/* ── gaveta e diálogo ── */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40}
+.painel-sob{position:fixed;z-index:50;background:var(--card);display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.22)}
+.painel-sob.gaveta{top:0;right:0;bottom:0;width:min(560px,100%)}
+.painel-sob.gaveta.larga{width:min(900px,100%)}
+.painel-sob.dialogo{left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3)}
+.painel-sob > header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.painel-sob > header h2{font-size:19px}
+.painel-sob .p-sub{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.painel-sob .p-corpo{flex:1;overflow-y:auto;padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start;min-height:0;container-type:inline-size}
+.painel-sob .p-corpo > *{min-width:0}
+.painel-sob > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--sup)}
+.painel-sob.dialogo > footer{border-radius:0 0 16px 16px}
+.fechar{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{font-family:var(--display);font-weight:700;font-size:14.5px;margin:0 0 8px;padding:0}
+.fichas{display:flex;flex-wrap:wrap;gap:6px}
+.ficha{min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:13.5px;color:var(--ink-2)}
+.ficha[aria-pressed="true"]{background:#FFF4DF;border-color:var(--gold);color:#6B4505;box-shadow:inset 0 0 0 1px var(--gold)}
+@media (max-width:480px){ .painel-sob > header,.painel-sob .p-corpo,.painel-sob > footer{padding-left:14px;padding-right:14px} }
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 24px)}
+body.com-barra #toast{bottom:120px}
+
+/* ── notas ── */
+.decs{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.dec{border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.dec .cod{display:inline-block;font-family:var(--mono);font-weight:700;font-size:12.5px;background:var(--navy);color:#fff;border-radius:6px;padding:1px 7px;margin-right:6px}
+.dec .perg{font-weight:700}
+.dec p{margin:6px 0 0;font-size:14px}
+.dec .ops{margin:6px 0 0;padding-left:20px;font-size:14px}
+.dec .ops li{margin:0 0 3px}
+.dec .ops li.rec{font-weight:700}
+.notas-grade{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+@container (min-width:1100px){ .notas-grade{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 14px} }
+</style>
+</head>
+<body>
+
+<div class="proto" role="region" aria-label="Controles do protótipo">
+  <strong>Protótipo · Tempo estimado automático e o atendente nos atrasos</strong>
+  <span class="obs">Versão 1 · 06/12/2026 · aprovada pelo dono em 06/12/2026 · Loja Exemplo, dados inventados · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-a="vista" data-vista="ajustes" aria-pressed="true">Ajustes</button>
+    <button type="button" class="aba" data-a="vista" data-vista="painel" aria-pressed="false">Painel do Delivery</button>
+    <button type="button" class="aba" data-a="vista" data-vista="cliente" aria-pressed="false">O que o cliente vê</button>
+    <button type="button" class="aba" data-a="vista" data-vista="avisos" aria-pressed="false">Avisos</button>
+    <button type="button" class="aba" data-a="vista" data-vista="relatorio" aria-pressed="false">Relatórios › Tempos</button>
+    <button type="button" class="aba" data-a="vista" data-vista="notas" aria-pressed="false">Notas e decisões</button>
+  </nav>
+</div>
+
+<div class="app" id="app">
+  <nav class="lado" id="lado" aria-label="Menu principal (ilustração)">
+    <div class="lado-cab">
+      <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60.5" cy="19.5" r="5.5" fill="#F2C277"/></svg>Regem</div>
+      <button type="button" class="fechar fechar-menu" data-a="fechar-menu" aria-label="Fechar o menu">✕</button>
+    </div>
+    <span class="it">Dashboard</span>
+    <span class="it">PDV · Balcão</span>
+    <div class="grupo-menu">Delivery</div>
+    <button type="button" class="it sub" data-a="vista" data-vista="painel">Painel</button>
+    <span class="it sub">Pedidos</span>
+    <button type="button" class="it sub" data-a="vista" data-vista="ajustes">Configurações</button>
+    <span class="it">Estoque</span>
+    <span class="it">Financeiro</span>
+    <span class="it">Cadastros</span>
+    <div class="grupo-menu">Relatórios</div>
+    <span class="it sub">Vendas</span>
+    <span class="it sub">Turnos</span>
+    <button type="button" class="it sub" data-a="vista" data-vista="relatorio"><span>Tempos</span><span class="novo">novo</span></button>
+    <span class="it">Mister</span>
+    <span class="it">Configurações</span>
+  </nav>
+
+  <div class="principal">
+    <header class="topo">
+      <button type="button" class="menu-bt" id="menuBt" data-a="menu" aria-expanded="false" aria-controls="lado"><span aria-hidden="true">☰</span> Menu</button>
+      <div class="onde" id="onde"></div>
+      <div class="dir"><span class="chip-loja">Loja Exemplo</span><span class="quem"><span class="av" aria-hidden="true">A</span>Ana · gerente</span></div>
+    </header>
+
+    <main id="main">
+      <section class="vista" id="v-ajustes" aria-labelledby="h-ajustes"></section>
+      <section class="vista" id="v-painel" aria-labelledby="h-painel" hidden></section>
+
+      <!-- ═════════════ 3. O QUE O CLIENTE VÊ ═════════════ -->
+      <section class="vista" id="v-cliente" aria-labelledby="h-cliente" hidden>
+        <div class="trilha">O que o cliente vê</div>
+        <h1 id="h-cliente" tabindex="-1">No cardápio e no WhatsApp</h1>
+        <p class="sub-tela">Os exemplos são da Loja Exemplo num domingo às 21:05, com a cozinha cheia: o prazo de agora é até 50 min. No atraso, o atendente pede desculpas numa frase, sem emoji, nunca diz quantos pedidos há na cozinha e explica a demora só pelo motivo que o servidor mandou — nunca por um palpite da IA.</p>
+        <div class="ctls" role="group" aria-label="Situação do protótipo">
+          <span class="so">Só no protótipo</span>
+          <div class="ctl"><span>Avisar o cliente no início quando a cozinha estiver cheia:</span>
+            <button type="button" data-a="cl-aviso" data-v="off" aria-pressed="true">Desligado (como nasce)</button>
+            <button type="button" data-a="cl-aviso" data-v="on" aria-pressed="false">Ligado</button></div>
+        </div>
+
+        <h2 class="h2-sec">Cardápio online</h2>
+        <div class="fones">
+          <article class="caso-f" aria-labelledby="f1">
+            <h3 id="f1">1 · A vitrine</h3>
+            <div class="fone"><div class="vidro">
+              <div class="lp-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>Aberto até 23:00</small></div></div>
+              <div class="lp-corpo">
+                <p class="lp-aviso" data-so="on">Estamos com muitos pedidos agora: a previsão de entrega está em até 50 min. A estimativa é ajustada automaticamente de acordo com a quantidade de pedidos na cozinha.</p>
+                <p class="lp-info"><span>Entrega <b class="mono">~50 min</b></span><span>Taxa <b class="mono">R$ 6,00</b></span><span>Pedido mínimo <b class="mono">R$ 20,00</b></span></p>
+                <h4 class="lp-cat">Lanches</h4>
+                <div class="prod"><div class="foto" aria-hidden="true"></div><div class="i"><b>X-Burger</b><small>Pão, burger de 150 g, queijo e salada</small><span class="preco">R$ 32,00</span></div><button type="button" class="add" aria-label="Adicionar X-Burger" data-a="toast" data-toast="No protótipo, o botão só mostra o lugar dele."><span aria-hidden="true">+</span></button></div>
+                <div class="prod"><div class="foto" aria-hidden="true"></div><div class="i"><b>Batata média</b><small>Porção de 300 g</small><span class="preco">R$ 18,00</span></div><button type="button" class="add" aria-label="Adicionar Batata média" data-a="toast" data-toast="No protótipo, o botão só mostra o lugar dele."><span aria-hidden="true">+</span></button></div>
+                <div class="prod"><div class="foto" aria-hidden="true"></div><div class="i"><b>Refrigerante lata</b><small>350 ml</small><span class="preco">R$ 7,00</span></div><button type="button" class="add" aria-label="Adicionar Refrigerante lata" data-a="toast" data-toast="No protótipo, o botão só mostra o lugar dele."><span aria-hidden="true">+</span></button></div>
+              </div>
+            </div></div>
+            <p class="leg">A vitrine mostra o prazo de agora no lugar do tempo fixo. Com a cozinha tranquila, volta a mostrar ~40 min.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="f2">
+            <h3 id="f2">2 · O checkout</h3>
+            <div class="fone"><div class="vidro">
+              <div class="lp-topo"><span class="av" aria-hidden="true">LE</span><div><b>Seu pedido</b><small>Loja Exemplo</small></div></div>
+              <div class="lp-corpo">
+                <p class="lp-aviso" data-so="on">Estamos com muitos pedidos agora: a previsão de entrega está em até 50 min. A estimativa é ajustada automaticamente de acordo com a quantidade de pedidos na cozinha.</p>
+                <ul class="lp-itens">
+                  <li><span>1× X-Burger</span><span class="mono">R$ 32,00</span></li>
+                  <li><span>1× Batata média</span><span class="mono">R$ 18,00</span></li>
+                  <li><span>Entrega</span><span class="mono">R$ 6,00</span></li>
+                  <li class="total"><span>Total</span><span class="mono">R$ 56,00</span></li>
+                </ul>
+                <p class="lp-txt"><b>Entregar em</b> Rua Exemplo, 100 · Centro</p>
+                <p class="lp-txt">Previsão de entrega: <b class="mono">até 50 min</b></p>
+                <button type="button" class="lp-bt" data-a="toast" data-toast="No protótipo, o botão só mostra o lugar dele.">Fazer pedido</button>
+              </div>
+            </div></div>
+            <p class="leg" data-so="off">Com o aviso desligado (como nasce), aparece só a previsão.</p>
+            <p class="leg" data-so="on">Com o aviso ligado, a faixa aparece no checkout e no topo do cardápio enquanto a cozinha estiver cheia.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="f3">
+            <h3 id="f3">3 · A confirmação</h3>
+            <div class="fone"><div class="vidro">
+              <div class="lp-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>Pedido nº 72</small></div></div>
+              <div class="lp-corpo">
+                <div class="lp-ok">Pedido nº 72 recebido</div>
+                <p class="lp-chega">Chega até <span class="mono">21:55</span></p>
+                <p class="lp-txt" style="color:var(--ink-2)">Feito às 21:05<span data-so="on"> · muitos pedidos agora: a previsão é ajustada de acordo com a quantidade de pedidos na cozinha</span>.</p>
+                <ol class="lp-passos"><li class="feito">Recebido</li><li>Em preparo</li><li>Saiu para entrega</li><li>Entregue</li></ol>
+                <p class="lp-txt" style="color:var(--ink-2)">Acompanhe por aqui ou pelo WhatsApp da loja.</p>
+              </div>
+            </div></div>
+            <p class="leg">A hora prometida (21:55) fica gravada no pedido: se o prazo de agora mudar, a deste pedido não muda.</p>
+          </article>
+        </div>
+
+        <h2 class="h2-sec">WhatsApp · o atendente</h2>
+        <div class="fones">
+          <article class="caso-f" aria-labelledby="w1">
+            <h3 id="w1">a · Cozinha cheia durante o pedido <span class="selo neutro" data-so="off">aviso desligado</span><span class="selo ok" data-so="on">aviso ligado</span></h3>
+            <p class="contexto">O servidor manda: <b>prazo de agora até 50 min</b> · motivo: muitos pedidos · <span data-so="on"><b>avisar no início: sim</b></span><span data-so="off"><b>avisar no início: não</b></span></p>
+            <div class="fone"><div class="vidro">
+              <div class="wa-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>conta comercial</small></div></div>
+              <div class="wa">
+                <span class="wa-dia">HOJE</span>
+                <div class="bolha eu"><p>Boa noite! Quero um X-Burger e uma batata média para entregar</p><small class="h">21:04</small></div>
+                <div class="bolha"><p>Boa noite! Anotei: 1 X-Burger e 1 batata média.</p>
+                  <p data-so="on">Estamos com muitos pedidos agora: a previsão de entrega está em até 50 min. A estimativa é ajustada automaticamente de acordo com a quantidade de pedidos na cozinha.</p>
+                  <p data-so="off">A previsão de entrega é de até 50 min.</p>
+                  <p>Confirma o endereço: Rua Exemplo, 100?</p><small class="h">21:04</small></div>
+                <div class="bolha eu"><p>Confirmo</p><small class="h">21:05</small></div>
+                <div class="bolha"><p><b>Resumo do pedido nº 72</b></p><p>1× X-Burger · R$ 32,00<br>1× Batata média · R$ 18,00<br>Entrega · R$ 6,00<br><b>Total · R$ 56,00</b></p><p>Entrega até 21:55<span data-so="on"> · muitos pedidos agora, a previsão segue a cozinha</span></p><small class="h">21:05</small></div>
+              </div>
+              <div class="wa-escrever"><span>Mensagem</span></div>
+            </div></div>
+            <p class="leg">Ligado, o aviso sai em três lugares: na fala do atendente ao montar o pedido, numa faixa no cardápio e no checkout, e numa linha no resumo. Desligado, o atendente informa só o prazo.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="w2">
+            <h3 id="w2">b · “Cadê meu pedido?” · chuva e já saiu</h3>
+            <p class="contexto">O servidor manda: <b>atrasado 3 min</b> · saiu às 21:41 · <b>chuva: sim</b> (botão “Está chovendo”, 21:10)</p>
+            <div class="fone"><div class="vidro">
+              <div class="wa-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>conta comercial</small></div></div>
+              <div class="wa">
+                <span class="wa-dia">HOJE</span>
+                <div class="bolha eu"><p>Cadê meu pedido? Já passou do horário</p><small class="h">21:58</small></div>
+                <div class="bolha"><p>Sinto muito pela demora. Está chovendo por aqui e a pista molhada deixa a entrega mais lenta. Pode passar alguns minutos do previsto; pedimos um pouquinho de paciência, seu pedido já está a caminho.</p><small class="h">21:58</small></div>
+              </div>
+              <div class="wa-escrever"><span>Mensagem</span></div>
+            </div></div>
+            <p class="leg">Só com a chuva confirmada — o botão “Está chovendo” ou a estação do INMET, com a hora — e com o pedido já saído. Se ainda está na cozinha, a frase é outra (“pode demorar um pouco mais por causa da chuva”), sem dizer “a caminho”.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="w3">
+            <h3 id="w3">c · Atrasado, ainda na cozinha, muitos pedidos</h3>
+            <p class="contexto">O servidor manda: <b>atrasado 3 min</b> · em preparo · motivo: <b>muitos pedidos</b> · nova previsão 21:50</p>
+            <div class="fone"><div class="vidro">
+              <div class="wa-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>conta comercial</small></div></div>
+              <div class="wa">
+                <span class="wa-dia">HOJE</span>
+                <div class="bolha eu"><p>Oi, meu pedido ainda não chegou</p><small class="h">21:38</small></div>
+                <div class="bolha"><p>Poxa, sinto muito pela demora. A cozinha está com muitos pedidos agora; seu pedido está sendo preparado e a previsão é até 21:50.</p><small class="h">21:38</small></div>
+              </div>
+              <div class="wa-escrever"><span>Mensagem</span></div>
+            </div></div>
+            <p class="leg">O motivo vem do servidor, nunca da IA. Nunca a quantidade de pedidos nem a posição na fila. A nova previsão sai do tempo de agora.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="w4">
+            <h3 id="w4">d · Pedido do iFood atrasado</h3>
+            <p class="contexto">O servidor manda: canal <b>iFood</b> · prometido pelo iFood <b>até 21:40</b> · saiu às 21:43 · entrega da loja</p>
+            <div class="fone"><div class="vidro">
+              <div class="wa-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>conta comercial</small></div></div>
+              <div class="wa">
+                <span class="wa-dia">HOJE</span>
+                <div class="bolha eu"><p>Pedi pelo iFood e até agora nada. É o pedido 4821</p><small class="h">21:46</small></div>
+                <div class="bolha"><p>Sinto muito pela demora. Achei o seu pedido do iFood (nº 4821): a previsão que o iFood passou era até 21:40. Ele saiu às 21:43 e deve chegar até 21:55; você acompanha a entrega pelo app do iFood.</p><small class="h">21:46</small></div>
+              </div>
+              <div class="wa-escrever"><span>Mensagem</span></div>
+            </div></div>
+            <p class="leg">A promessa de cada pedido é a do canal (D12): no iFood, a hora que o iFood deu ao cliente. O aviso automático de atraso do iFood e da 99 é do próprio aplicativo; o Regem não manda mensagem ao cliente deles.</p>
+          </article>
+
+          <article class="caso-f" aria-labelledby="w5">
+            <h3 id="w5">e · Chuva “não sei”</h3>
+            <p class="contexto">O servidor manda: <b>atrasado 2 min</b> · saiu às 21:55 · <b>chuva: não sei</b> (ninguém apertou o botão e a estação não respondeu)</p>
+            <div class="fone"><div class="vidro">
+              <div class="wa-topo"><span class="av" aria-hidden="true">LE</span><div><b>Loja Exemplo</b><small>conta comercial</small></div></div>
+              <div class="wa">
+                <span class="wa-dia">HOJE</span>
+                <div class="bolha eu"><p>Vai demorar muito ainda?</p><small class="h">22:02</small></div>
+                <div class="bolha"><p>Sinto muito pela demora. Seu pedido saiu às 21:55 e a previsão é até 22:10.</p><small class="h">22:02</small></div>
+              </div>
+              <div class="wa-escrever"><span>Mensagem</span></div>
+            </div></div>
+            <p class="leg">Sem o botão e sem a leitura da estação, a chuva é “não sei”: o atendente não fala de chuva — nem que está chovendo, nem que não está.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ═════════════ 4. AVISOS ═════════════ -->
+      <section class="vista" id="v-avisos" aria-labelledby="h-avisos" hidden>
+        <div class="trilha">Avisos</div>
+        <h1 id="h-avisos" tabindex="-1">Os avisos do tempo estimado</h1>
+        <p class="sub-tela">Três avisos novos. Cada um aparece na tela da loja (a faixa abaixo do topo, com “Ciente”, como nos Avisos na tela) e vai ao WhatsApp do gerente pelo Mister, seguindo o “para onde vai” de cada aviso em Mister › Avisos e relatórios. Nenhum deles age sozinho: o Regem sugere, a pessoa decide.</p>
+
+        <article class="aviso-bloco" aria-labelledby="av1">
+          <h2 id="av1">Cozinha fora do padrão <span class="selo crit">atenção</span></h2>
+          <ul class="meta-aviso">
+            <li><b>Quando abre</b>O preparo dos pedidos recentes passa do normal para o movimento de agora em duas leituras seguidas, em dois canais ou mais.</li>
+            <li><b>Quando fecha</b>Duas leituras seguidas no normal. O episódio fica guardado nos Relatórios › Tempos.</li>
+            <li><b>Para quem</b>A tela da loja e o gerente. Nasce desligado em Mister › Avisos e relatórios.</li>
+          </ul>
+          <div class="dois-lados">
+            <div>
+              <p class="lado-rot">Na tela da loja</p>
+              <div class="tela-mini">
+                <div class="t-topo"><span><b>Delivery</b> › Painel</span><span>Loja Exemplo · Ana · gerente</span></div>
+                <div class="t-corpo">
+                  <div class="faixa crit" role="status">
+                    <div class="q"><b><span aria-hidden="true">⚠</span> Cozinha fora do padrão · há 4 min</b><small>Os pedidos que saíram nos últimos 45 min levaram 27 min; o normal para este movimento é 12 min. Começou às 21:05, no cardápio e no iFood.</small></div>
+                    <div class="acoes"><button type="button" class="pbt pri" data-a="pausar-ifood">Pausar o iFood 15 min?</button><button type="button" class="pbt" data-a="anotar">Anotar a causa</button><button type="button" class="pbt" data-a="ciente">Ciente</button></div>
+                  </div>
+                  <span class="linha-fake" style="width:72%"></span><span class="linha-fake" style="width:54%"></span><span class="linha-fake" style="width:64%"></span>
+                </div>
+              </div>
+              <p class="leg">“Ciente” tira a faixa só para quem clicou; o aviso continua no ⚠ do topo até a cozinha voltar ao normal. “Pausar o iFood 15 min?” abre a confirmação: é a mesma pausa do botão ⏸ Pausar.</p>
+            </div>
+            <div>
+              <p class="lado-rot">No WhatsApp do gerente, pelo Mister</p>
+              <div class="fone"><div class="vidro">
+                <div class="wa-topo mister"><span class="av" aria-hidden="true">M</span><div><b>Mister</b><small>administrador virtual · Loja Exemplo</small></div></div>
+                <div class="wa">
+                  <span class="wa-dia">HOJE</span>
+                  <div class="bolha"><p><b>Aviso · Loja Exemplo</b></p><p>A cozinha está mais lenta que o normal para o movimento de agora: os pedidos que saíram nos últimos 45 min levaram 27 min, e o normal é 12 min. Começou às 21:05, no cardápio e no iFood.</p><p>O prazo automático já subiu para até 55 min.</p><small class="h">21:09</small></div>
+                  <div class="qr" role="group" aria-label="Respostas prontas"><button type="button" data-a="toast" data-toast="No protótipo: o Mister pausa o iFood por 15 min e confirma.">1 · Pausar o iFood 15 min</button><button type="button" data-a="toast" data-toast="No protótipo: o Mister pergunta o que aconteceu e grava no episódio.">2 · Anotar a causa</button></div>
+                  <div class="bolha eu"><p>1 · Pausar o iFood 15 min</p><small class="h">21:10</small></div>
+                  <div class="bolha"><p>Pronto: pausei o iFood às 21:10. Ele reabre sozinho às 21:25.</p><small class="h">21:10</small></div>
+                </div>
+                <div class="wa-escrever"><span>Mensagem</span></div>
+              </div></div>
+              <p class="leg">“2 · Anotar a causa” pergunta o que aconteceu (faltou gente, equipamento, insumo, chuva, evento, outra) e grava no episódio. Nada é pausado sem a resposta do gerente (D8).</p>
+            </div>
+          </div>
+        </article>
+
+        <article class="aviso-bloco" aria-labelledby="av2">
+          <h2 id="av2">Pouco pedido no pico <span class="selo warn">confira</span></h2>
+          <ul class="meta-aviso">
+            <li><b>Quando abre</b>Num horário de pico, entram menos pedidos que o normal desta loja para o dia e a hora.</li>
+            <li><b>Precisa de</b>O padrão da semana pronto (8 semanas de pedidos). Antes disso, este aviso não existe.</li>
+            <li><b>Para quem</b>A tela da loja e o gerente.</li>
+          </ul>
+          <div class="dois-lados">
+            <div>
+              <p class="lado-rot">Na tela da loja</p>
+              <div class="tela-mini">
+                <div class="t-topo"><span><b>Delivery</b> › Painel</span><span>Loja Exemplo · Ana · gerente</span></div>
+                <div class="t-corpo">
+                  <div class="faixa warn" role="status">
+                    <div class="q"><b>Pouco pedido para o horário: confira se os aplicativos estão abertos</b><small>6 pedidos desde as 19h; o normal aos domingos nesse horário é de 22 a 35.</small></div>
+                    <div class="acoes"><button type="button" class="pbt" data-a="ver-canais">Ver os canais</button><button type="button" class="pbt" data-a="ciente">Ciente</button></div>
+                  </div>
+                  <span class="linha-fake" style="width:68%"></span><span class="linha-fake" style="width:50%"></span>
+                </div>
+              </div>
+              <p class="leg">O caso que este aviso pega: um aplicativo pausado ou desconectado sem ninguém perceber.</p>
+            </div>
+            <div>
+              <p class="lado-rot">No WhatsApp do gerente, pelo Mister</p>
+              <div class="fone"><div class="vidro">
+                <div class="wa-topo mister"><span class="av" aria-hidden="true">M</span><div><b>Mister</b><small>administrador virtual · Loja Exemplo</small></div></div>
+                <div class="wa">
+                  <span class="wa-dia">HOJE</span>
+                  <div class="bolha"><p><b>Aviso · Loja Exemplo</b></p><p>Pouco pedido para o horário: desde as 19h entraram 6 pedidos, e o normal aos domingos é de 22 a 35. Confira se os aplicativos estão abertos.</p><small class="h">20:00</small></div>
+                  <div class="qr" role="group" aria-label="Respostas prontas"><button type="button" data-a="toast" data-toast="No protótipo: o Mister responde com a situação de cada canal.">Ver os canais</button></div>
+                  <div class="bolha eu"><p>Ver os canais</p><small class="h">20:01</small></div>
+                  <div class="bolha"><p>Agora: cardápio aberto · iFood aberto · <b>99 pausada pelo app desde 18:40</b> · Anota Aí aberto.</p><small class="h">20:01</small></div>
+                </div>
+                <div class="wa-escrever"><span>Mensagem</span></div>
+              </div></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="aviso-bloco" aria-labelledby="av3">
+          <h2 id="av3">O tempo automático da sua loja está pronto para ligar <span class="selo ok">pronto</span></h2>
+          <ul class="meta-aviso">
+            <li><b>Quando sai</b>Uma vez, quando a curva da carga fica pronta e o modo sombra já tem de 2 a 4 semanas de comparação.</li>
+            <li><b>O que traz</b>O resumo do modo sombra: quanto prometeria e quantos chegariam no prazo.</li>
+            <li><b>Para quem</b>O presidente e o gerente. Nada liga sozinho (D4).</li>
+          </ul>
+          <div class="dois-lados">
+            <div>
+              <p class="lado-rot">Na tela da loja</p>
+              <div class="tela-mini">
+                <div class="t-topo"><span><b>Delivery</b> › Configurações</span><span>Loja Exemplo · Ana · gerente</span></div>
+                <div class="t-corpo">
+                  <div class="faixa ok" role="status">
+                    <div class="q"><b>O tempo automático da sua loja está pronto para ligar</b><small>Nas últimas 4 semanas, se estivesse ligado, prometeria 40 min com a cozinha tranquila e 55 a 65 com a cozinha cheia; 86% chegariam dentro do prazo (hoje: 79%).</small></div>
+                    <div class="acoes"><button type="button" class="pbt pri" data-a="ir-ajustes" data-alvo="#gPub" data-loja="s5">Ligar em Configurações</button><button type="button" class="pbt" data-a="ciente">Depois</button></div>
+                  </div>
+                  <span class="linha-fake" style="width:70%"></span><span class="linha-fake" style="width:46%"></span>
+                </div>
+              </div>
+            </div>
+            <div>
+              <p class="lado-rot">No WhatsApp do gerente, pelo Mister</p>
+              <div class="fone"><div class="vidro">
+                <div class="wa-topo mister"><span class="av" aria-hidden="true">M</span><div><b>Mister</b><small>administrador virtual · Loja Exemplo</small></div></div>
+                <div class="wa">
+                  <span class="wa-dia">HOJE</span>
+                  <div class="bolha"><p>O tempo automático da Loja Exemplo está pronto para ligar.</p><p>Nas últimas 4 semanas, se estivesse ligado, ele prometeria 40 min com a cozinha tranquila e de 55 a 65 min com a cozinha cheia; 86% dos pedidos chegariam dentro do prazo (hoje: 79%).</p><p>Nada liga sozinho: você escolhe os canais em Delivery › Configurações › Tempo estimado automático.</p><small class="h">09:00</small></div>
+                  <div class="qr" role="group" aria-label="Respostas prontas"><button type="button" data-a="ir-ajustes" data-alvo="#gPub" data-loja="s5">Ligar em Configurações</button></div>
+                </div>
+                <div class="wa-escrever"><span>Mensagem</span></div>
+              </div></div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="vista" id="v-relatorio" aria-labelledby="h-relatorio" hidden></section>
+
+      <!-- ═════════════ 6. NOTAS E DECISÕES ═════════════ -->
+      <section class="vista" id="v-notas" aria-labelledby="h-notas" hidden>
+        <div class="trilha">Notas do protótipo · versão 1 · 06/12/2026 · aprovada pelo dono em 06/12/2026</div>
+        <h1 id="h-notas" tabindex="-1">Tempo estimado automático e o atendente nos atrasos: notas e decisões</h1>
+        <p class="sub-tela">Aprovar o protótipo vale pelas telas e pelas escolhas de tela T1 a T6 (a recomendada primeiro). As decisões D1 a D12 já foram aprovadas pelo dono em 06/12/2026 e só estão repetidas aqui para conferir que as telas as seguem.</p>
+        <div class="notas-grade">
+          <div>
+            <section class="cartao" aria-labelledby="n-abas">
+              <header><h2 id="n-abas">O que cada aba mostra</h2></header>
+              <div class="corpo"><ul class="lista-curta">
+                <li><b>Ajustes</b> — Delivery › Configurações › “Tempo estimado automático”: o que o Regem já aprendeu desta loja (os seis níveis), o modo sombra com o relatório em gaveta, onde publicar o prazo (tudo nasce desligado), a conta (margem, mínimo, máximo e extra da chuva, com “Como fica agora”), o aviso no início com a prévia, e a barra “N alterações ainda não salvas”. Ligar a publicação pede confirmação. Na barra do protótipo: a loja com 3, 5 ou 9 semanas e “ver como” supervisão.</li>
+                <li><b>Painel do Delivery</b> — a faixa “Tempo agora” com o que foi publicado em cada canal (ou “não publicado” e o motivo), o modo sombra e o “aprendendo”; o botão “Está chovendo” (desligado, ligado pelo botão, medido pela estação do INMET); a faixa da cozinha mais lenta com “Anotar a causa” (gaveta) e “Pausar o iFood 15 min?” (diálogo); a faixa do pouco pedido no horário.</li>
+                <li><b>O que o cliente vê</b> — a vitrine, o checkout e a confirmação do cardápio, e cinco conversas do atendente no WhatsApp, cada uma com o que o servidor manda a ele.</li>
+                <li><b>Avisos</b> — “Cozinha fora do padrão”, “Pouco pedido no pico” e “O tempo automático da sua loja está pronto para ligar”, na tela e no WhatsApp do gerente pelo Mister.</li>
+                <li><b>Relatórios › Tempos</b> — período com atalhos, os quatro números do período, a cozinha e a carga (com o ponto de virada), o padrão da semana, os episódios no modelo do Estoque com a trilha em gaveta e “Anotar a causa”; o que ainda está “aprendendo”; carregando, falha com “Tentar de novo” e período sem pedidos.</li>
+              </ul></div>
+            </section>
+
+            <section class="cartao" aria-labelledby="n-f1">
+              <header><h2 id="n-f1">O que já está sendo feito sem tela (fase 1)</h2></header>
+              <div class="corpo"><ul class="lista-curta">
+                <li><b>Medir e guardar, em modo sombra.</b> A cada 5 minutos, por loja: o preparo e a saída, o trajeto e a carga (as medianas dos pedidos recentes), o prazo que a conta daria e o que seria publicado em cada canal. Também os episódios (alta demanda, cozinha lenta, demanda fora do normal, medida suspeita, chuva) e a promessa de cada pedido. Tudo só na nuvem e sem dado pessoal: só contagens e tempos. Nada é publicado.</li>
+                <li><b>Os níveis de cada loja desde o 1º pedido.</b> Cada análise acorda quando os dados da própria loja bastam; antes vale o nível anterior e, no começo, o tempo configurado.</li>
+                <li><b>O atendente com o prazo de cada canal.</b> O “cadê meu pedido?” passa a responder pela promessa do canal em que o pedido entrou: iFood, 99, Anota Aí ou o cardápio próprio.</li>
+                <li>Nada disso muda o que o cliente vê até alguém ligar a publicação nos Ajustes.</li>
+              </ul></div>
+            </section>
+
+            <section class="cartao" aria-labelledby="n-t">
+              <header><h2 id="n-t">Escolhas de tela deste protótipo (a recomendada primeiro)</h2></header>
+              <div class="corpo"><ol class="decs">
+                <li class="dec"><span class="cod">T1</span><span class="perg">99 e Anota Aí na lista de publicar</span>
+                  <ul class="ops"><li class="rec">A · um interruptor que liga o aviso ao gerente para o Modo Ocupado no app, com a explicação na linha (recomendada)</li><li>B · deixar os dois fora da lista até haver caminho pela API</li></ul></li>
+                <li class="dec"><span class="cod">T2</span><span class="perg">Ligar a publicação</span>
+                  <ul class="ops"><li class="rec">A · ao salvar, a confirmação com o que passa a valer e o resumo do modo sombra (recomendada)</li><li>B · salvar direto, como os outros ajustes</li></ul></li>
+                <li class="dec"><span class="cod">T3</span><span class="perg">Onde fica o “Está chovendo”</span>
+                  <ul class="ops"><li class="rec">A · no painel do Delivery, ao lado do ⏸ Pausar; vale 2 h e mostra até quando (recomendada)</li><li>B · no topo de todas as telas</li></ul></li>
+                <li class="dec"><span class="cod">T4</span><span class="perg">O padrão da semana</span>
+                  <ul class="ops"><li class="rec">A · pedidos por hora, com o número em cada célula, e o preparo como segunda opção (recomendada)</li><li>B · só os pedidos por hora</li></ul></li>
+                <li class="dec"><span class="cod">T5</span><span class="perg">Os episódios</span>
+                  <ul class="ops"><li class="rec">A · no modelo do Estoque (situações que filtram, busca, canal), a trilha em gaveta e “Anotar a causa” para supervisão para cima (recomendada)</li><li>B · só a lista, sem a trilha</li></ul></li>
+                <li class="dec"><span class="cod">T6</span><span class="perg">A medida suspeita</span>
+                  <ul class="ops"><li class="rec">A · fica fora do prazo e aparece só nos Relatórios, para conferir (recomendada)</li><li>B · vira também um aviso ao gerente</li></ul></li>
+              </ol></div>
+            </section>
+          </div>
+          <div>
+            <section class="cartao" aria-labelledby="n-d">
+              <header><h2 id="n-d">Decisões aprovadas pelo dono em 06/12/2026</h2></header>
+              <div class="corpo"><ol class="decs">
+                <li class="dec"><span class="cod">D1</span><span class="perg">A média do momento</span><p>Preparo + saída + trajeto (o tempo até o cliente), mais a margem de 15 min.</p></li>
+                <li class="dec"><span class="cod">D2</span><span class="perg">Média ou mediana</span><p>Mediana: o tempo do pedido do meio. Um pedido esquecido aberto não puxa o número.</p></li>
+                <li class="dec"><span class="cod">D3</span><span class="perg">A margem</span><p>Ajuste da loja, de 5 a 30 min, padrão 15.</p></li>
+                <li class="dec"><span class="cod">D4</span><span class="perg">Quando publicar</span><p>Modo sombra de 2 a 4 semanas antes: o Regem calcula, compara com o que aconteceu e não publica. Quem liga é a loja.</p></li>
+                <li class="dec"><span class="cod">D5</span><span class="perg">O aviso no início</span><p>Ajuste da loja, nasce desligado; sai no WhatsApp (atendente) e no cardápio próprio. iFood e 99 recebem só o prazo maior.</p></li>
+                <li class="dec"><span class="cod">D6</span><span class="perg">De onde vem a chuva</span><p>O botão “Está chovendo” já de início; a estação do INMET quando o token chegar.</p></li>
+                <li class="dec"><span class="cod">D7</span><span class="perg">O tempo no iFood</span><p>Pelo Orzuni: o Regem manda o tempo de preparo e o iFood soma a parte dele.</p></li>
+                <li class="dec"><span class="cod">D8</span><span class="perg">Alta demanda e pausa</span><p>Nunca pausar sozinho: o gerente recebe a sugestão (“Pausar o iFood 15 min?”).</p></li>
+                <li class="dec"><span class="cod">D9</span><span class="perg">Oscilação</span><p>Sobe rápido, desce devagar: sobe na hora; desce só com duas leituras seguidas abaixo e 15 min desde a última mudança.</p></li>
+                <li class="dec"><span class="cod">D10</span><span class="perg">Onde calcular e guardar</span><p>Só na nuvem, em tabelas só da nuvem. O cardápio e os aplicativos recebem pela nuvem.</p></li>
+                <li class="dec"><span class="cod">D11</span><span class="perg">Loja nova ou sem histórico</span><p>Níveis por loja: cada análise acorda quando os dados DELA bastam; antes vale o nível anterior e, no começo, o tempo configurado. O Mister avisa quando o automático fica pronto para ligar. Nenhuma loja usa dado de outra.</p></li>
+                <li class="dec"><span class="cod">D12</span><span class="perg">A promessa de cada pedido</span><p>A do canal: a hora que o iFood, a 99, o Anota Aí ou o cardápio próprio deram ao cliente.</p></li>
+              </ol></div>
+            </section>
+
+            <section class="cartao" aria-labelledby="n-r">
+              <header><h2 id="n-r">Regras de tela que o protótipo segue</h2></header>
+              <div class="corpo"><ul class="lista-curta">
+                <li>Nenhuma barra de rolagem para o lado de 320 a 1920 px, com a gaveta e cada diálogo abertos (V45): as peças se arrumam pelo espaço da peça (<code>@container</code>), as tabelas viram cartões e as linhas de botões quebram.</li>
+                <li>Interruptores com <code>aria-pressed</code> e o texto “Ligado/Desligado” ao lado; o desligado por falta de dado diz o motivo na linha.</li>
+                <li>Gaveta e diálogo prendem o foco, fecham com Esc e devolvem o foco a quem abriu; tabelas com legenda para o leitor de tela; foco visível; sem animação com “reduzir movimento”.</li>
+                <li>Gráficos com os números escritos; a cor nunca sozinha (o ponto de virada está escrito, o “pronta” e o “aprendendo” também).</li>
+                <li>Datas pelo seletor nativo (período personalizado).</li>
+              </ul></div>
+            </section>
+
+            <section class="cartao" aria-labelledby="n-dif">
+              <header><h2 id="n-dif">Onde o app de verdade difere</h2></header>
+              <div class="corpo"><ul class="lista-curta">
+                <li>As caixas tracejadas “Só no protótipo” trocam a situação para a aprovação; não existem no app.</li>
+                <li>A hora é simulada (21:10 de um domingo) e os números são inventados.</li>
+                <li>Os botões fora desta frente (Suprimento, + Novo pedido…) só mostram o lugar deles.</li>
+              </ul></div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="fundo-menu" id="fundoMenu" data-a="fechar-menu" hidden></div>
+<div class="barra-salvar" id="barraSalvar" hidden></div>
+<div class="fundo" id="fundo" data-fechar hidden></div>
+<div id="camadas"></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+'use strict';
+// ══ utilidades ═════════════════════════════════════════════════════════════════════════════
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const sem = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const fmt = (n) => Number(n).toLocaleString('pt-BR');
+const plural = (n, um, varios) => `${fmt(n)} ${n === 1 ? um : varios}`;
+const selo = (cls, t) => `<span class="selo ${cls}">${t}</span>`;
+const kpi = (rot, v, sub) => `<div class="kpi"><span class="rot">${rot}</span><span class="v">${v}</span>${sub ? `<span class="ajuda">${sub}</span>` : ''}</div>`;
+const prog = (feito, total, rotulo) => `<div class="progresso" role="progressbar" aria-label="${esc(rotulo)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${feito}"><i style="width:${Math.max(3, Math.round((feito / total) * 100))}%"></i></div>`;
+const cab = (trilha, titulo, sub, id) => `<div class="trilha">${trilha}</div><h1 id="${id}" tabindex="-1">${titulo}</h1>${sub ? `<p class="sub-tela">${sub}</p>` : ''}`;
+const ctl = (rotulo, acao, atual, opcoes) => `<div class="ctl"><span>${rotulo}</span>${opcoes.map(([v, t]) => `<button type="button" data-a="${acao}" data-v="${v}" aria-pressed="${v === atual}">${t}</button>`).join('')}</div>`;
+const ctls = (linhas) => `<div class="ctls" role="group" aria-label="Situação do protótipo"><span class="so">Só no protótipo</span>${linhas.join('')}</div>`;
+const arred5 = (n) => Math.ceil(n / 5) * 5;
+function avisar(t) { const x = $('#toast'); x.textContent = t; x.hidden = false; clearTimeout(avisar.t); avisar.t = setTimeout(() => { x.hidden = true; }, 4200); }
+
+// ══ navegação entre as abas ═════════════════════════════════════════════════════════════════
+const VISTAS = ['ajustes', 'painel', 'cliente', 'avisos', 'relatorio', 'notas'];
+const SEM_CASCA = new Set(['cliente', 'avisos', 'notas']);
+const ONDE = { ajustes: '<b>Delivery</b> › Configurações › Tempo estimado automático', painel: '<b>Delivery</b> › Painel', relatorio: '<b>Relatórios</b> › Tempos' };
+let vista = 'ajustes';
+function irVista(v, alvo) {
+  if (!VISTAS.includes(v)) v = 'ajustes';
+  vista = v;
+  $$('.aba[data-vista]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.vista === v)));
+  $$('#lado [data-vista]').forEach((b) => (b.dataset.vista === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  $$('.vista').forEach((s) => { s.hidden = s.id !== 'v-' + v; });
+  $('#app').classList.toggle('sem-casca', SEM_CASCA.has(v));
+  $('#onde').innerHTML = ONDE[v] || '';
+  ajustarTopo();
+  fecharMenu(true);
+  desenhar();
+  history.replaceState(null, '', '#' + v);
+  const n = alvo && $(alvo);
+  if (n) {
+    n.scrollIntoView({ block: 'start' });
+    const f = n.matches('h1,h2,h3') ? n : n.querySelector('h2,h3');
+    if (f) { if (!f.hasAttribute('tabindex')) f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: true }); }
+  } else window.scrollTo(0, 0);
+}
+function desenhar() {
+  if (vista === 'ajustes') $('#v-ajustes').innerHTML = vAjustes();
+  if (vista === 'painel') $('#v-painel').innerHTML = vPainel();
+  if (vista === 'relatorio') $('#v-relatorio').innerHTML = vRelatorio();
+  $('#v-cliente').classList.toggle('aviso-on', CL.aviso);
+  barraSalvar();
+}
+// redesenha e devolve o foco ao mesmo controle (a lista é refeita a cada mudança)
+function redesenhar(sel) {
+  const n = sel && $(sel);
+  let pos = null;
+  if (n && n.tagName === 'INPUT' && (n.type === 'search' || n.type === 'text')) pos = n.selectionStart;
+  desenhar();
+  const m = sel && $(`#v-${vista} ${sel}`);
+  if (m) { m.focus({ preventScroll: true }); if (pos != null) try { m.setSelectionRange(pos, pos); } catch (e) { /* nada */ } }
+}
+function focarNaVista(sel) { const raiz = $(`#v-${vista}`); const n = (sel && raiz.querySelector(sel)) || raiz.querySelector('h1'); if (n) n.focus({ preventScroll: true }); }
+
+// o pulo para um grupo para logo abaixo do topo fixo, que no estreito ocupa duas linhas
+function ajustarTopo() {
+  const t = $('.topo');
+  const h = t && t.offsetParent !== null ? t.offsetHeight : 0;
+  document.documentElement.style.setProperty('--topo-h', `${h + 16}px`);
+}
+addEventListener('resize', ajustarTopo);
+
+// menu lateral no estreito
+function abrirMenu() { $('#lado').classList.add('aberto'); $('#fundoMenu').hidden = false; $('#menuBt').setAttribute('aria-expanded', 'true'); $('#lado .fechar-menu').focus(); }
+function fecharMenu(semFoco) {
+  const l = $('#lado'); if (!l.classList.contains('aberto')) return;
+  l.classList.remove('aberto'); $('#fundoMenu').hidden = true; $('#menuBt').setAttribute('aria-expanded', 'false');
+  if (!semFoco) $('#menuBt').focus();
+}
+matchMedia('(max-width:1000px)').addEventListener('change', () => fecharMenu(true));
+
+// ══ gaveta e diálogo: o foco entra, fica preso, Esc fecha, o foco volta a quem abriu ══════════
+let aberto = null, quemAbriu = null, quemAbriuSel = null;
+// para devolver o foco quando o botão que abriu foi refeito pelo redesenho
+function seletorDe(el) {
+  if (!el || !el.dataset) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  if (!el.dataset.a) return null;
+  return `[data-a="${el.dataset.a}"]${el.dataset.id ? `[data-id="${el.dataset.id}"]` : ''}${el.dataset.v ? `[data-v="${el.dataset.v}"]` : ''}${el.dataset.k ? `[data-k="${el.dataset.k}"]` : ''}`;
+}
+function inerte(v) { ['.proto', '#app', '#barraSalvar'].forEach((s) => { const n = $(s); if (n) n.inert = v; }); }
+function abrirPainel({ tipo = 'dialogo', titulo, sub = '', corpo, rodape = '', largo = false, alerta = false, foco }) {
+  const jaAberto = !!aberto;
+  const volta = jaAberto ? quemAbriu : document.activeElement;
+  const voltaSel = jaAberto ? quemAbriuSel : seletorDe(document.activeElement);
+  if (aberto) { aberto.remove(); aberto = null; }
+  quemAbriu = volta; quemAbriuSel = voltaSel;
+  const el = document.createElement('div');
+  el.className = `painel-sob ${tipo}${largo ? ' larga' : ''}`;
+  el.setAttribute('role', alerta ? 'alertdialog' : 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'pTit');
+  if (sub) el.setAttribute('aria-describedby', 'pSub');
+  el.innerHTML = `<header><div style="min-width:0"><h2 id="pTit">${titulo}</h2>${sub ? `<p class="p-sub" id="pSub">${sub}</p>` : ''}</div><button type="button" class="fechar" data-fechar aria-label="Fechar">✕</button></header><div class="p-corpo">${corpo}</div>${rodape ? `<footer>${rodape}</footer>` : ''}`;
+  $('#camadas').appendChild(el);
+  $('#fundo').hidden = false;
+  inerte(true);
+  aberto = el;
+  const alvo = (foco && el.querySelector(foco)) || el.querySelector('.p-corpo button:not([disabled]), .p-corpo input, .p-corpo textarea, .p-corpo select') || el.querySelector('footer button') || el.querySelector('.fechar');
+  alvo.focus();
+  return el;
+}
+function fecharPainel(semFoco, reserva) {
+  if (!aberto) return;
+  aberto.remove(); aberto = null;
+  $('#fundo').hidden = true;
+  inerte(false);
+  if (semFoco) return;
+  if (quemAbriu && document.contains(quemAbriu) && quemAbriu.offsetParent !== null && !quemAbriu.disabled) { quemAbriu.focus(); return; }
+  const novo = quemAbriuSel && $$(quemAbriuSel).find((x) => x.offsetParent !== null && !x.disabled);
+  if (novo) novo.focus(); else focarNaVista(reserva);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (aberto) { e.preventDefault(); fecharPainel(); }
+    else if ($('#lado').classList.contains('aberto')) fecharMenu();
+    return;
+  }
+  if (e.key === 'Tab' && aberto) {
+    const f = $$('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href]', aberto).filter((x) => x.offsetParent !== null);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+  }
+});
+
+// ══ 1. AJUSTES ═══════════════════════════════════════════════════════════════════════════════
+const AJ = {
+  loja: 's5', perfil: 'ger', busca: '', sit: -1, vals: {},
+  salvo: { pCardapio: false, pIfood: false, p99: false, pAnota: false, margem: 15, minimo: 30, maximo: 90, chuva: 10, avisoInicio: false },
+};
+const NIVEIS = [
+  { n: 0, nome: 'Começo', precisa: 'nada — grava tudo desde o 1º pedido', faz: 'Mostra o tempo medido ao lado do configurado. Ainda não publica nada.' },
+  { n: 1, nome: 'Medida recente', precisa: '4 pedidos que saíram nos últimos 45 min e 20 no histórico', faz: 'Percebe a cozinha mais lenta que o normal e soma o atraso ao tempo configurado.' },
+  { n: 2, nome: 'Trajeto medido', precisa: '30 entregas com a hora real de entrega (app do entregador ou o aplicativo do canal)', faz: 'O trajeto medido entra na conta. Antes, vale o tempo configurado menos o preparo normal, no mínimo 10 min.' },
+  { n: 3, nome: 'Curva da carga', precisa: '4 semanas de pedidos', faz: 'Sabe quando a cozinha enche (o ponto de virada desta loja). Libera publicar o prazo e o aviso no início.' },
+  { n: 4, nome: 'Padrão da semana', precisa: '8 semanas de pedidos', faz: 'Percebe pedido acima ou abaixo do normal para o dia e a hora, como o pouco pedido no pico.' },
+  { n: 5, nome: 'Chuva aprendida', precisa: '20 h de chuva registradas', faz: 'Troca o extra fixo da chuva pelo que esta loja demora na chuva.' },
+];
+const SEM_FONTE = 'Use o botão “Está chovendo” no painel; a estação do INMET entra quando o acesso chegar.';
+const PROG_AJ = {
+  s5: [{ ok: true }, { ok: true }, { feito: 18, total: 30, un: 'entregas', falta: 'faltam 12' }, { ok: true }, { feito: 5, total: 8, un: 'semanas', falta: 'faltam 3' }, { feito: 0, total: 20, un: 'h de chuva', falta: 'sem fonte de chuva ainda', dica: SEM_FONTE }],
+  s3: [{ ok: true }, { ok: true }, { feito: 10, total: 30, un: 'entregas', falta: 'faltam 20' }, { feito: 3, total: 4, un: 'semanas', falta: 'falta 1' }, { feito: 3, total: 8, un: 'semanas', falta: 'faltam 5' }, { feito: 0, total: 20, un: 'h de chuva', falta: 'sem fonte de chuva ainda', dica: SEM_FONTE }],
+  s9: [{ ok: true }, { ok: true }, { ok: true }, { ok: true }, { ok: true }, { feito: 6, total: 20, un: 'h de chuva', falta: 'faltam 14', dica: 'Pelo botão “Está chovendo”. Até lá vale o extra do ajuste (+10 min).' }],
+};
+const ITENS_AJ = [
+  { g: 'pub', id: 'pCardapio', tipo: 'liga', curva: true, rot: 'Cardápio e atendente (WhatsApp)', ajuda: 'O prazo de agora na vitrine, no checkout, na confirmação e nas respostas do atendente. Desligado, vale o tempo configurado (40 min).' },
+  { g: 'pub', id: 'pIfood', tipo: 'liga', curva: true, rot: 'iFood (pelo Orzuni)', ajuda: 'O Regem manda ao iFood o tempo de preparo de agora pelo Orzuni, e o iFood soma a parte dele. Desligado, o iFood volta a estimar sozinho.' },
+  { g: 'pub', id: 'p99', tipo: 'liga', curva: true, rot: '99', ajuda: 'A 99 ainda não recebe o tempo pelo Regem: quando a cozinha encher, o gerente recebe o aviso para ligar o Modo Ocupado no app da 99.' },
+  { g: 'pub', id: 'pAnota', tipo: 'liga', curva: true, rot: 'Anota Aí', ajuda: 'O Anota Aí ainda não recebe o tempo pelo Regem: quando a cozinha encher, o gerente recebe o aviso para ligar o Modo Ocupado no app do Anota Aí.' },
+  { g: 'conta', id: 'margem', tipo: 'num', min: 5, max: 30, rot: 'Margem', ajuda: 'Somada ao tempo de agora: preparo + saída + trajeto. De 5 a 30 min; padrão 15.' },
+  { g: 'conta', id: 'minimo', tipo: 'num', min: 5, max: 180, rot: 'Mínimo', ajuda: 'O prazo nunca fica abaixo disto. Padrão: o tempo configurado da loja (40 min) − 10.' },
+  { g: 'conta', id: 'maximo', tipo: 'num', min: 5, max: 180, rot: 'Máximo', ajuda: 'Acima disso o gerente recebe a sugestão de pausar um canal; o Regem nunca pausa sozinho. Padrão 90.' },
+  { g: 'conta', id: 'chuva', tipo: 'num', min: 0, max: 30, pre: '+', rot: 'Extra da chuva', ajuda: 'Somado ao trajeto enquanto chove. Padrão +10; trocado pelo aprendido quando a loja tiver 20 h de chuva registradas.' },
+  { g: 'aviso', id: 'avisoInicio', tipo: 'liga', curva: true, rot: 'Avisar no início', ajuda: 'Quando a cozinha encher (passar do ponto de virada desta loja), o cliente fica sabendo antes de fechar o pedido. Nasce desligado.' },
+];
+const GRUPOS_AJ = [
+  { id: 'pub', ancora: 'gPub', titulo: 'Publicar o prazo automático', nota: 'Tudo nasce desligado: até alguém ligar, o Regem só calcula (modo sombra) e o cliente vê o tempo configurado. Só o presidente e o gerente ligam; cada canal liga e desliga sozinho.' },
+  { id: 'conta', ancora: 'gConta', titulo: 'A conta', nota: 'Prazo = preparo + saída + trajeto de agora + margem, arredondado para cima de 5 em 5 min. O preparo e o trajeto são as medianas dos pedidos recentes (o pedido do meio), não a média: um pedido esquecido aberto não puxa o número.' },
+  { id: 'aviso', ancora: 'gAviso', titulo: 'Avisar o cliente no início quando a cozinha estiver cheia', nota: '' },
+];
+const valorAj = (id) => (id in AJ.vals ? AJ.vals[id] : AJ.salvo[id]);
+const mudouAj = (id) => id in AJ.vals && AJ.vals[id] !== AJ.salvo[id];
+const pendentesAj = () => ITENS_AJ.filter((it) => mudouAj(it.id)).length;
+const curvaPronta = () => AJ.loja !== 's3';
+const bloqueadoAj = (it) => AJ.perfil === 'sup' || (it.curva && !curvaPronta());
+function errosAj() {
+  const e = {}, m = valorAj('margem'), mi = valorAj('minimo'), ma = valorAj('maximo'), c = valorAj('chuva');
+  if (!Number.isFinite(m)) e.margem = 'Preencha a margem.'; else if (m < 5 || m > 30) e.margem = 'Use de 5 a 30 min.';
+  if (!Number.isFinite(mi)) e.minimo = 'Preencha o mínimo.'; else if (mi < 5) e.minimo = 'Use 5 min ou mais.';
+  if (!Number.isFinite(ma)) e.maximo = 'Preencha o máximo.'; else if (ma > 180) e.maximo = 'Use até 180 min.';
+  if (!e.minimo && !e.maximo && mi >= ma) e.minimo = 'O mínimo precisa ser menor que o máximo.';
+  if (!Number.isFinite(c)) e.chuva = 'Preencha o extra da chuva.'; else if (c < 0 || c > 30) e.chuva = 'Use de 0 a 30 min.';
+  return e;
+}
+function prazoAgora() {
+  const m = valorAj('margem'), mi = valorAj('minimo'), ma = valorAj('maximo');
+  const soma = 14 + 12 + m;
+  let prazo = arred5(soma), obs = '';
+  if (Number.isFinite(mi) && prazo < mi) { prazo = mi; obs = ' (o mínimo)'; }
+  if (Number.isFinite(ma) && prazo > ma) { prazo = ma; obs = ' (o máximo)'; }
+  return { soma, prazo, obs };
+}
+function textoConta() {
+  if (errosAj().margem) return 'Corrija a margem para ver a conta.';
+  const { soma, prazo, obs } = prazoAgora();
+  return `preparo 14 + trajeto 12 + margem ${valorAj('margem')} = ${soma} → até ${prazo} min${obs}`;
+}
+const SITS_AJ = [
+  ['Ligados', (it) => it.tipo === 'liga' && valorAj(it.id) === true, ''],
+  ['Desligados', (it) => it.tipo === 'liga' && valorAj(it.id) === false, ''],
+  ['Alterados, sem salvar', (it) => mudouAj(it.id), 'warn'],
+];
+const grupoDe = (it) => GRUPOS_AJ.find((g) => g.id === it.g);
+const casaAj = (it) => { const b = sem(AJ.busca); return !b || sem(`${it.rot} ${it.ajuda} ${grupoDe(it).titulo}`).includes(b); };
+const veAj = (it) => casaAj(it) && (AJ.sit < 0 || SITS_AJ[AJ.sit][1](it));
+function resumoAj() {
+  const vis = ITENS_AJ.filter(veAj).length, alt = pendentesAj(), total = ITENS_AJ.length;
+  return `${vis === total ? plural(total, 'ajuste', 'ajustes') : `${vis} de ${plural(total, 'ajuste', 'ajustes')}`} em 3 grupos${alt ? ` · ${plural(alt, 'alteração ainda não salva', 'alterações ainda não salvas')}` : ''}`;
+}
+
+function vAjustes() {
+  return `${cab('Delivery › Configurações', 'Tempo estimado automático', 'O Regem mede o preparo, a saída e o trajeto dos pedidos desta loja a cada 5 minutos e calcula o prazo de entrega de agora. Aqui você vê o que ele já aprendeu desta loja e escolhe onde o prazo aparece.', 'h-ajustes')}
+  ${ctls([
+    ctl('Dados da loja:', 'aj-loja', AJ.loja, [['s5', '5 semanas de pedidos'], ['s3', '3 semanas (a curva da carga ainda não está pronta)'], ['s9', '9 semanas']]),
+    ctl('Ver como:', 'aj-perfil', AJ.perfil, [['ger', 'Gerente ou presidente'], ['sup', 'Supervisão']]),
+  ])}
+  ${cartaoNiveis()}
+  ${cartaoSombra()}
+  ${blocoAjustes()}`;
+}
+function cartaoNiveis() {
+  const P = PROG_AJ[AJ.loja], prontas = P.filter((p) => p.ok).length;
+  return `<section class="cartao" id="cNiveis" aria-labelledby="tNiveis">
+    <header><div><h2 id="tNiveis" tabindex="-1">O que o Regem já aprendeu desta loja</h2><p class="resumo">${prontas} de 6 prontas · cada análise começa quando os dados desta loja bastam; antes, vale a anterior</p></div></header>
+    <ol class="niveis">${NIVEIS.map((nv, i) => {
+      const p = P[i];
+      const estado = p.ok ? selo('ok', '✓ pronta') : `${selo('info', 'aprendendo')}${prog(p.feito, p.total, `${nv.nome}: ${p.feito} de ${p.total} ${p.un}`)}<span class="ajuda"><b class="mono">${p.feito} de ${p.total}</b> ${p.un} · ${p.falta}</span>${p.dica ? `<span class="ajuda">${p.dica}</span>` : ''}`;
+      return `<li class="nivel${p.ok ? ' pronta' : ''}"><span class="n" aria-hidden="true">${nv.n}</span><div class="txt"><b>${nv.n} · ${nv.nome}</b><span class="ajuda">Precisa de: ${nv.precisa}.</span><span class="faz">${nv.faz}</span></div><div class="estado">${estado}</div></li>`;
+    }).join('')}</ol>
+    <p class="rodape-cartao">Refeito toda segunda às 5h com as 8 semanas mais recentes; a loja que muda reaprende sozinha. Nenhuma loja usa dado de outra.</p>
+  </section>`;
+}
+function cartaoSombra() {
+  if (AJ.loja === 's3') {
+    return `<section class="cartao" aria-labelledby="tSombra"><header><div><h2 id="tSombra">Modo sombra</h2><p class="resumo">Calcula a cada 5 min e não publica nada</p></div>${selo('info', 'calculando')}</header>
+      <div class="corpo"><p>Nas últimas 3 semanas, se estivesse ligado: prometeria 40 min na maior parte do tempo; 82% chegariam dentro do prazo (hoje: 79%).</p>
+      <p class="ajuda">Sem a curva da carga (falta 1 semana), a conta só sobe depois que a cozinha atrasa. O relatório completo sai com a curva pronta.</p>
+      <div class="acoes"><button type="button" class="bt" disabled aria-describedby="sombraFalta">Ver o relatório</button><span class="ajuda" id="sombraFalta" style="align-self:center">sai com a curva da carga pronta</span></div></div></section>`;
+  }
+  return `<section class="cartao" aria-labelledby="tSombra"><header><div><h2 id="tSombra">Modo sombra</h2><p class="resumo">Calcula a cada 5 min, compara com o que aconteceu e não publica nada</p></div>${selo('ok', 'pronto para ligar')}</header>
+    <div class="corpo"><p>Nas últimas 4 semanas, se estivesse ligado: prometeria <b>40 min</b> com a cozinha tranquila e <b>55 a 65</b> com a cozinha cheia; <b>86%</b> chegariam dentro do prazo (hoje: 79%).</p>
+    <div class="sombra-nums">${kpi('Cozinha tranquila', '40 min', 'o que prometeria')}${kpi('Cozinha cheia', '55 a 65 min', 'o que prometeria')}${kpi('Dentro do prazo', '86%', 'hoje: 79%, com 40 min fixos')}</div>
+    <div class="acoes"><button type="button" class="bt" data-a="aj-relatorio">Ver o relatório</button></div>
+    <p class="ajuda">Os clientes continuam vendo o tempo configurado (40 min) até alguém ligar a publicação abaixo.</p></div></section>`;
+}
+function blocoAjustes() {
+  const base = ITENS_AJ.filter(casaAj), vis = ITENS_AJ.filter(veAj).length;
+  return `<div class="barra"><div><h2 id="tAjustes" tabindex="-1">Ajustes</h2><p class="resumo" role="status" aria-live="polite" id="resumoAj">${resumoAj()}</p></div></div>
+    ${AJ.perfil === 'sup' ? '<div class="nota warn" style="margin-bottom:12px">Você está vendo como supervisão: só o presidente e o gerente mudam estes ajustes.</div>' : ''}
+    <div class="sits" role="group" aria-label="Situação dos ajustes">
+      <button type="button" class="sit" data-a="aj-sit" data-i="-1" aria-pressed="${AJ.sit < 0}">Todos <b>${base.length}</b></button>
+      ${SITS_AJ.map((x, i) => `<button type="button" class="sit ${x[2]}" data-a="aj-sit" data-i="${i}" aria-pressed="${AJ.sit === i}">${x[0]} <b data-conta-sit="${i}">${base.filter(x[1]).length}</b></button>`).join('')}
+    </div>
+    <div class="filtros"><div class="campo larga"><label for="ajBusca">Buscar ajuste</label><input id="ajBusca" type="search" value="${esc(AJ.busca)}" placeholder="Digite parte do nome do ajuste" autocomplete="off"></div></div>
+    ${vis ? GRUPOS_AJ.map(grupoAj).join('') : '<div class="vazio">Nenhum ajuste com esses filtros.<br><button type="button" class="bt" data-a="aj-limpar">Limpar filtros</button></div>'}`;
+}
+function grupoAj(g) {
+  const todos = ITENS_AJ.filter((it) => it.g === g.id), its = todos.filter(veAj);
+  if (!its.length) return '';
+  const lg = todos.filter((it) => it.tipo === 'liga');
+  const conta = g.id === 'pub' ? `${lg.filter((it) => valorAj(it.id) === true).length} de ${lg.length} ligados` : g.id === 'aviso' ? (valorAj('avisoInicio') ? 'Ligado' : 'Desligado') : plural(todos.length, 'ajuste', 'ajustes');
+  let extra = '';
+  if (g.id === 'conta') {
+    extra = `<div class="conta-agora"><span class="rot">Como fica agora</span><span class="formula" id="formula" aria-live="polite">${textoConta()}</span><span class="ajuda">Arredondado para cima de 5 em 5 min e preso entre o mínimo e o máximo. Com chuva, o extra entra no trajeto.</span></div>
+      <div class="regra"><b>Sobe na hora, desce devagar.</b> O prazo sobe assim que a conta passa do publicado; desce só com duas leituras seguidas abaixo e 15 min desde a última mudança. O pedido já feito guarda o prazo que recebeu.</div>`;
+  }
+  if (g.id === 'aviso') {
+    extra = `<div class="aj largo"><div class="previa"><span class="rot">Prévia do texto</span>
+      <div class="previa-zap"><div class="bolha">Estamos com muitos pedidos agora: a previsão de entrega está em até 65 min. A estimativa é ajustada automaticamente de acordo com a quantidade de pedidos na cozinha.</div></div>
+      <span class="rot">Onde aparece</span>
+      <ul class="lista-curta"><li>No atendente do WhatsApp, ao montar o pedido.</li><li>Numa faixa no cardápio e no checkout.</li><li>Numa linha no resumo do pedido.</li></ul>
+      <p class="nota">iFood e 99 recebem só o prazo maior: o Regem não manda mensagem ao cliente deles.</p></div></div>`;
+  }
+  return `<section class="grupo" id="${g.ancora}" aria-labelledby="t-${g.ancora}"><header><h3 id="t-${g.ancora}" tabindex="-1">${g.titulo}</h3><span>${conta}</span></header>
+    ${g.nota ? `<div class="nota-g">${g.nota}</div>` : ''}
+    ${g.id === 'aviso' ? its.map(itemAj).join('') + extra : g.id === 'conta' ? its.map(itemAj).join('') + extra : its.map(itemAj).join('')}</section>`;
+}
+function itemAj(it) {
+  const v = valorAj(it.id), err = errosAj()[it.id], bloq = bloqueadoAj(it);
+  const motivo = it.curva && !curvaPronta() && AJ.perfil !== 'sup' ? `<span class="motivo" id="m-${it.id}">Liga quando a curva da carga estiver pronta (falta 1 semana).</span>` : '';
+  let ctrl, rot;
+  if (it.tipo === 'liga') {
+    rot = `<span class="rot-aj" id="r-${it.id}">${it.rot}</span>`;
+    ctrl = `<span class="liga-txt" aria-hidden="true">${v ? 'Ligado' : 'Desligado'}</span><button type="button" class="liga" data-a="aj-liga" data-id="${it.id}" aria-pressed="${v}" aria-labelledby="r-${it.id}" aria-describedby="a-${it.id}${motivo ? ` m-${it.id}` : ''}"${bloq ? ' disabled' : ''}></button>`;
+  } else {
+    rot = `<label class="rot-aj" id="r-${it.id}" for="i-${it.id}">${it.rot}</label>`;
+    ctrl = `${it.pre ? `<span class="suf" aria-hidden="true">${it.pre}</span>` : ''}<input type="number" id="i-${it.id}" data-num="${it.id}" value="${Number.isFinite(v) ? v : ''}" min="${it.min}" max="${it.max}" step="1" inputmode="numeric" aria-describedby="a-${it.id} e-${it.id}"${err ? ' aria-invalid="true"' : ''}${bloq ? ' disabled' : ''}><span class="suf">min</span><span class="erro" id="e-${it.id}"${err ? '' : ' hidden'}>${err || ''}</span>`;
+  }
+  return `<div class="aj${mudouAj(it.id) ? ' mudou' : ''}" data-aj="${it.id}"><div>${rot}<span class="ajuda" id="a-${it.id}">${it.ajuda}</span>${motivo}</div><div class="ctrl">${ctrl}</div></div>`;
+}
+// digitação num campo de número: atualiza sem redesenhar (a pessoa está digitando)
+function atualizarAj() {
+  const errs = errosAj();
+  for (const it of ITENS_AJ) {
+    const row = $(`.aj[data-aj="${it.id}"]`); if (!row) continue;
+    row.classList.toggle('mudou', mudouAj(it.id));
+    if (it.tipo !== 'num') continue;
+    const inp = row.querySelector('input'), e = row.querySelector('.erro');
+    if (errs[it.id]) { inp.setAttribute('aria-invalid', 'true'); e.textContent = errs[it.id]; e.hidden = false; }
+    else { inp.removeAttribute('aria-invalid'); e.textContent = ''; e.hidden = true; }
+  }
+  const f = $('#formula'); if (f) f.textContent = textoConta();
+  const base = ITENS_AJ.filter(casaAj);
+  SITS_AJ.forEach((x, i) => { const b = $(`[data-conta-sit="${i}"]`); if (b) b.textContent = base.filter(x[1]).length; });
+  const r = $('#resumoAj'); if (r) r.textContent = resumoAj();
+  barraSalvar();
+}
+function barraSalvar() {
+  const bar = $('#barraSalvar'), n = vista === 'ajustes' && AJ.perfil !== 'sup' ? pendentesAj() : 0;
+  bar.hidden = !n;
+  document.body.classList.toggle('com-barra', !!n);
+  if (!n) { bar.innerHTML = ''; return; }
+  const errs = Object.keys(errosAj()).length;
+  bar.innerHTML = `<span role="status" aria-live="polite" style="font-weight:700">${plural(n, 'alteração ainda não salva', 'alterações ainda não salvas')}${errs ? ' · corrija o campo marcado' : ''}</span><span class="acoes"><button type="button" class="bt" data-a="aj-descartar">Descartar</button><button type="button" class="bt pri" data-a="aj-salvar"${errs ? ' disabled' : ''}>Salvar ajustes</button></span>`;
+}
+function salvarAj(confirmado) {
+  if (Object.keys(errosAj()).length) return;
+  const ligou = ITENS_AJ.filter((it) => it.tipo === 'liga' && mudouAj(it.id) && valorAj(it.id) === true);
+  if (ligou.length && !confirmado) return dialogoPublicar(ligou);
+  Object.assign(AJ.salvo, AJ.vals); AJ.vals = {};
+  desenhar();
+  fecharPainel(true);
+  avisar(ligou.length ? 'Ajustes salvos. O prazo automático passa a valer nos canais ligados na próxima leitura (em até 5 min).' : 'Ajustes salvos.');
+  focarNaVista('#tAjustes');
+}
+function dialogoPublicar(ligou) {
+  const efeito = {
+    pCardapio: `<li><b>Cardápio e atendente:</b> o cliente passa a ver o prazo de agora (agora: até ${prazoAgora().prazo} min) no lugar dos 40 min configurados.</li>`,
+    pIfood: '<li><b>iFood:</b> o Regem passa a mandar o tempo de preparo de agora pelo Orzuni; o iFood soma a parte dele.</li>',
+    p99: '<li><b>99:</b> quando a cozinha encher, o gerente recebe o aviso para ligar o Modo Ocupado no app da 99.</li>',
+    pAnota: '<li><b>Anota Aí:</b> quando a cozinha encher, o gerente recebe o aviso para ligar o Modo Ocupado no app do Anota Aí.</li>',
+    avisoInicio: '<li><b>Aviso no início:</b> com a cozinha cheia, o cliente fica sabendo no WhatsApp, no cardápio e no checkout.</li>',
+  };
+  abrirPainel({
+    tipo: 'dialogo', titulo: 'Publicar o prazo automático?', foco: 'footer .bt.pri',
+    corpo: `<p>Ao salvar, passa a valer:</p><ul class="lista-curta">${ligou.map((it) => efeito[it.id]).join('')}</ul>
+      <div class="nota ok">Pelo modo sombra das últimas 4 semanas, 86% dos pedidos chegariam dentro do prazo (hoje: 79%).</div>
+      <p class="ajuda">Dá para desligar a qualquer hora, canal por canal. Os pedidos já feitos guardam o prazo que receberam.</p>`,
+    rodape: '<button type="button" class="bt" data-fechar>Voltar</button><button type="button" class="bt pri" data-a="aj-publicar">Ligar e salvar</button>',
+  });
+}
+function gavetaSombra() {
+  const linha = (sit, faixa, ped, prom, lig, hoje) => `<tr><td class="c-nome"><b>${sit}</b><span class="sub-t">${faixa}</span></td><td data-rot="Pedidos" class="num">${ped}</td><td data-rot="Prometeria" class="num">${prom}</td><td data-rot="No prazo, ligado" class="num"><b>${lig}</b></td><td data-rot="No prazo, hoje" class="num">${hoje}</td></tr>`;
+  abrirPainel({
+    tipo: 'gaveta', largo: true, titulo: 'Relatório do modo sombra', foco: '.fechar',
+    sub: 'Últimas 4 semanas (08/11 a 05/12) · Loja Exemplo · 1.120 entregas comparadas',
+    corpo: `<div class="kpis">${kpi('No prazo, se estivesse ligado', '86%', 'a conta de cada 5 min × o que aconteceu')}${kpi('No prazo hoje', '79%', 'com os 40 min configurados')}${kpi('Entregas comparadas', '1.120', 'a retirada fica fora')}</div>
+      <div class="tabela vira-640"><table><caption class="sr">Como a conta se sairia em cada situação da cozinha</caption>
+        <thead><tr><th scope="col">Situação da cozinha</th><th scope="col">Pedidos</th><th scope="col">Prometeria</th><th scope="col">No prazo, ligado</th><th scope="col">No prazo, hoje</th></tr></thead>
+        <tbody>${linha('Tranquila', 'até 14 pedidos em 30 min', '820', '40 min', '87%', '87%')}${linha('Cheia', '15 a 19 pedidos em 30 min', '180', '55 min', '84%', '61%')}${linha('Muito cheia', '20 ou mais pedidos em 30 min', '120', '60 a 65 min', '79%', '52%')}</tbody></table></div>
+      <div><h3 class="h3p">Onde a conta erraria</h3><ul class="lista-curta">
+        <li><b>Sex 27/11, 20:55 a 21:45</b> — a cozinha ficou lenta sem estar cheia: a conta só subiu para 55 min às 21:10, e 6 pedidos já tinham recebido 40 min.</li>
+        <li><b>Sáb 05/12, 21:10 a 23:10</b> — com chuva, o extra de +10 min ficou curto: 5 entregas passaram do prazo. Com 20 h de chuva registradas, o extra passa a ser o desta loja.</li></ul></div>
+      <p class="ajuda">Nada disso foi publicado: os clientes viram o tempo configurado (40 min). O relatório soma os pedidos que já terminaram.</p>`,
+    rodape: '<button type="button" class="bt" data-fechar>Fechar</button><button type="button" class="bt pri" data-a="aj-ir-pub">Escolher onde publicar</button>',
+  });
+}
+
+// ══ 2. PAINEL DO DELIVERY ═════════════════════════════════════════════════════════════════════
+const PN = { mov: 'cheia', pub: 'pub', chuva: 'sem', ifoodPausa: false, n99: false, nAnota: false, causa: '', causaTxt: '', poucoCiente: false };
+const MOV = {
+  cheia: { carga: 18, prep: 23, motivo: 'muitos pedidos', encheu: true },
+  lenta: { carga: 9, prep: 27, motivo: 'cozinha mais lenta', encheu: true },
+  normal: { carga: 8, prep: 12, motivo: 'movimento normal', encheu: false },
+  pouco: { carga: 3, prep: 11, motivo: 'movimento tranquilo', encheu: false },
+};
+const limitar = (n) => Math.min(90, Math.max(30, n));
+const PEDIDOS = [
+  ['72', 'cd', 'Cardápio', '21:05', 'Paula R.', '21:55', '', 'Em preparo', ''],
+  ['71', 'if', 'iFood', '21:02', 'Diego M.', '21:47', 'pelo iFood', 'Em preparo', ''],
+  ['70', 'n99', '99', '20:58', 'Lúcia F.', '21:43', 'pela 99', 'Pronto', ''],
+  ['69', 'an', 'Anota Aí', '20:51', 'Caio S.', '21:59', 'pelo Anota Aí', 'Saiu às 21:08', ''],
+  ['68', 'cd', 'Cardápio', '20:24', 'Renata T.', '21:04', '', 'Saiu às 20:58', 'atrasado 6 min'],
+];
+function vPainel() {
+  const m = MOV[PN.mov];
+  const chips = [
+    ['Cardápio digital', 'aberto', false],
+    ['iFood', PN.ifoodPausa ? 'pausado até 21:25' : 'aberto', PN.ifoodPausa],
+    ['99', PN.mov === 'pouco' ? 'pausada no app desde 18:40' : 'aberta', PN.mov === 'pouco'],
+    ['Anota Aí', 'aberto', false],
+  ].map(([n, s, p]) => `<span class="chip${p ? ' parado' : ''}"><span class="bol" aria-hidden="true"></span>${n} <b>${s}</b></span>`).join('');
+  const fora = 'data-a="toast" data-toast="Fora desta frente: no protótipo, o botão só mostra o lugar dele."';
+  return `${cab('Delivery', 'Painel do Delivery', 'A faixa “Tempo agora” mostra o prazo que o Regem calcula e o que foi publicado em cada canal. O botão “Está chovendo” soma o extra da chuva ao trajeto por 2 horas. Hora simulada: 21:10.', 'h-painel')}
+  ${ctls([
+    ctl('Movimento:', 'pn-mov', PN.mov, [['cheia', 'Cozinha cheia'], ['lenta', 'Cozinha mais lenta que o normal'], ['normal', 'Movimento normal'], ['pouco', 'Pouco pedido no horário']]),
+    ctl('Publicação:', 'pn-pub', PN.pub, [['pub', 'Publicado'], ['recusou', 'O iFood recusou'], ['sombra', 'Modo sombra'], ['aprendendo', 'Aprendendo']]),
+    ctl('Chuva:', 'pn-chuva', PN.chuva, [['sem', 'Sem chuva'], ['botao', 'Ligada pelo botão'], ['inmet', 'Medida pela estação do INMET']]),
+  ])}
+  <div class="painel">
+    <div class="p-topo"><span class="p-turno">● Turno 01</span><span>Operador: Ana</span><span class="esp"></span><button type="button" class="pbt" ${fora}>Suprimento</button><button type="button" class="pbt" ${fora}>Sangria</button><button type="button" class="pbt" ${fora}>Fechar turno</button></div>
+    <div class="p-topo"><button type="button" class="pbt" ${fora}><span aria-hidden="true">🔔</span> Som ligado</button><button type="button" class="pbt" ${fora}>Aceitar automaticamente ✓</button><span class="esp"></span>${botaoChuva()}<button type="button" class="pbt" ${fora}>Robô online</button><button type="button" class="pbt pri" ${fora}>+ Novo pedido</button><button type="button" class="pbt pausa" ${fora}><span aria-hidden="true">⏸</span> Pausar</button></div>
+    <div class="p-chips" role="group" aria-label="Canais agora">${chips}</div>
+    <div class="faixas">${faixaTempo()}${PN.mov === 'lenta' ? faixaLenta() : ''}${PN.mov === 'pouco' && !PN.poucoCiente ? faixaPouco() : ''}</div>
+    <div class="p-lista" role="group" aria-label="Pedidos em andamento">${PEDIDOS.map(([n, tag, canal, h, cli, prom, pelo, st, atraso]) => `<div class="p-linha"><b>#${n}</b><span class="canal-tag ${tag}">${canal}</span><span>${h} · ${cli}</span><span>Prometido até <b class="mono">${prom}</b>${pelo ? ` <span class="ajuda">(${pelo})</span>` : ''}</span>${atraso ? selo('crit', atraso) : ''}<span class="st">${st}</span></div>`).join('')}</div>
+  </div>
+  <p class="leg">Cada pedido guarda a promessa do canal em que entrou (D12). Mudar o tempo de agora não muda o dos pedidos já feitos.</p>`;
+}
+function botaoChuva() {
+  if (PN.chuva === 'inmet') return `<span class="selo info"><span aria-hidden="true">🌧</span> Chuva pela estação do INMET</span>`;
+  const on = PN.chuva === 'botao';
+  return `<button type="button" class="pbt chuva" data-a="${on ? 'parou-chuva' : 'chover'}" aria-pressed="${on}"><span aria-hidden="true">🌧</span> Está chovendo</button>`;
+}
+function linhaChuva() {
+  if (PN.chuva === 'botao') return `<div class="chuva-linha"><span><span aria-hidden="true">🌧</span> Chovendo desde <b class="mono">21:10</b> · vale até <b class="mono">23:10</b> · +10 min no trajeto</span><button type="button" class="pbt" data-a="parou-chuva">Parou de chover</button></div>`;
+  if (PN.chuva === 'inmet') return `<div class="chuva-linha"><span><span aria-hidden="true">🌧</span> Chuva medida pela estação do INMET às <b class="mono">21h</b> · +10 min no trajeto · sai quando a estação passar 1 h sem chuva</span></div>`;
+  return '';
+}
+function faixaTempo() {
+  const m = MOV[PN.mov], ch = PN.chuva !== 'sem';
+  const soma = m.prep + 12 + (ch ? 10 : 0) + 15, prazo = limitar(arred5(soma));
+  const ifd = limitar(arred5(m.prep + 27)) - 5;
+  const conta = `Preparo ${m.prep} + trajeto 12${ch ? ' + chuva 10' : ''} + margem 15 = ${soma} · ${m.carga} pedidos nos últimos 30 min`;
+  if (PN.pub === 'sombra') return `<div class="faixa neutra"><div class="q"><b>Modo sombra: calcula e ainda não publica — publicaria <span class="mono">${prazo} min</span></b><small>Os clientes veem o tempo configurado: 40 min. ${conta}.</small></div><div class="acoes"><button type="button" class="pbt" data-a="ir-ajustes" data-alvo="#gPub" data-loja="s5">Ligar em Configurações</button></div>${linhaChuva()}</div>`;
+  if (PN.pub === 'aprendendo') return `<div class="faixa neutra"><div class="q"><b>Aprendendo: vale o tempo configurado, <span class="mono">40 min</span></b><small>A curva da carga desta loja fica pronta com 4 semanas de pedidos: falta 1. Até lá o Regem só mede e o prazo não muda.</small></div><div class="acoes"><button type="button" class="pbt" data-a="ir-ajustes" data-alvo="#cNiveis" data-loja="s3">Ver o que falta</button></div>${linhaChuva()}</div>`;
+  const d = [`<li class="destino ok"><span class="canal-tag cd">Cardápio</span><b class="mono">${prazo} min</b><span>publicado às 21:05</span></li>`];
+  if (PN.pub === 'recusou') d.push('<li class="destino crit"><span class="canal-tag if">iFood</span><b>não publicado:</b><span>o iFood recusou — tenta de novo em 5 min</span><span>· lá segue o último publicado, 40 min (20:30)</span></li>');
+  else if (PN.ifoodPausa) d.push('<li class="destino warn"><span class="canal-tag if">iFood</span><b>pausado até 21:25</b><button type="button" class="mini" data-a="reabrir-ifood">Reabrir agora</button></li>');
+  else d.push(`<li class="destino ok"><span class="canal-tag if">iFood</span><b class="mono">${ifd} min</b><span>publicado às 21:05</span></li>`);
+  for (const [k, tag, nome] of [['n99', 'n99', '99'], ['nAnota', 'an', 'Anota Aí']]) {
+    if (!m.encheu) d.push(`<li class="destino neutro"><span class="canal-tag ${tag}">${nome}</span><span>sem aviso agora</span></li>`);
+    else if (PN[k]) d.push(`<li class="destino ok"><span class="canal-tag ${tag}">${nome}</span><span>Modo Ocupado ligado às 21:12</span></li>`);
+    else d.push(`<li class="destino warn"><span class="canal-tag ${tag}">${nome}</span><span>avise o Modo Ocupado no app</span><button type="button" class="mini" data-a="ja-liguei" data-k="${k}">Já liguei</button></li>`);
+  }
+  return `<div class="faixa tempo"><div class="q"><b><span aria-hidden="true">⏱</span> Tempo agora: até <span class="mono">${prazo} min</span> · ${m.motivo}</b><small>${conta}. Sobe na hora, desce devagar. O iFood recebe o tempo de preparo; o trajeto lá é do iFood.</small></div><ul class="destinos" aria-label="Onde o prazo foi publicado">${d.join('')}</ul>${linhaChuva()}</div>`;
+}
+function faixaLenta() {
+  return `<div class="faixa crit"><div class="q"><b><span aria-hidden="true">⚠</span> Cozinha mais lenta que o normal para o movimento de agora</b><small>Os pedidos que saíram nos últimos 45 min levaram 27 min; o normal para este movimento é 12 min · desde 21:05 · no cardápio e no iFood${PN.causa ? ` · causa anotada: ${esc(PN.causa)}` : ''}</small></div>
+    <div class="acoes"><button type="button" class="pbt" data-a="anotar">${PN.causa ? 'Mudar a causa' : 'Anotar a causa'}</button><button type="button" class="pbt pri" data-a="pausar-ifood"${PN.ifoodPausa ? ' disabled' : ''}>${PN.ifoodPausa ? 'iFood pausado até 21:25' : 'Pausar o iFood 15 min?'}</button></div></div>`;
+}
+function faixaPouco() {
+  return `<div class="faixa warn"><div class="q"><b>Pouco pedido para o horário: confira se os aplicativos estão abertos</b><small>6 pedidos desde as 19h; o normal aos domingos nesse horário é de 22 a 35.</small></div>
+    <div class="acoes"><button type="button" class="pbt" data-a="ver-canais">Ver os canais</button><button type="button" class="pbt" data-a="pouco-ciente">Ciente</button></div></div>`;
+}
+function dialogoPausar() {
+  abrirPainel({
+    tipo: 'dialogo', alerta: true, titulo: 'Pausar o iFood por 15 min?', foco: 'footer .bt',
+    corpo: '<p>A loja fica “fechada temporariamente” no iFood e reabre sozinha às <b class="mono">21:25</b>. É a mesma pausa do botão ⏸ Pausar.</p><div class="nota">O Regem nunca pausa sozinho: ele sugere, quem decide é você.</div>',
+    rodape: '<button type="button" class="bt" data-fechar>Agora não</button><button type="button" class="bt pri" data-a="pausa-confirma">Pausar o iFood 15 min</button>',
+  });
+}
+
+// "Anotar a causa" — gaveta usada pelo painel, pelos avisos e pelos episódios do relatório
+const CAUSAS = ['Faltou gente', 'Equipamento', 'Insumo', 'Chuva', 'Evento', 'Outra'];
+const CAUSA = { esc: '', ctx: null };
+function gavetaCausa(ctx) {
+  CAUSA.esc = ctx.atual || ''; CAUSA.ctx = ctx;
+  const txt = ctx.txt || '';
+  abrirPainel({
+    tipo: 'gaveta', titulo: 'Anotar a causa', sub: ctx.sub,
+    corpo: `${ctx.resumo || ''}
+      <fieldset><legend>O que aconteceu?</legend><div class="fichas" role="group" aria-label="Causa">${CAUSAS.map((c) => `<button type="button" class="ficha" data-a="causa-ficha" data-v="${c}" aria-pressed="${c === CAUSA.esc}">${c}</button>`).join('')}</div></fieldset>
+      <div class="campo"><label for="causaTxt">Conte o que houve (opcional; obrigatório em “Outra”)</label><textarea id="causaTxt" maxlength="200" aria-describedby="causaConta causaErro">${esc(txt)}</textarea><span class="conta mono" id="causaConta">${txt.length}/200</span></div>
+      <p class="erro-txt" id="causaErro" role="alert"></p>
+      <p class="ajuda">Fica no episódio. O Mister usa quando alguém pergunta por que atrasou. O cliente não vê.</p>`,
+    rodape: `<button type="button" class="bt" data-a="causa-cancelar">${ctx.voltar ? 'Voltar' : 'Cancelar'}</button><button type="button" class="bt pri" data-a="causa-salvar">Salvar a causa</button>`,
+  });
+}
+function salvarCausa() {
+  const c = CAUSA.esc, txt = ($('#causaTxt')?.value || '').trim();
+  const err = !c ? 'Escolha o que aconteceu.' : c === 'Outra' && !txt ? 'Conte o que houve quando a causa é “Outra”.' : '';
+  if (err) { $('#causaErro').textContent = err; (c ? $('#causaTxt') : $('[data-a="causa-ficha"]'))?.focus(); return; }
+  CAUSA.ctx.aoSalvar(c, txt);
+}
+function gavetaCausaAgora() {
+  gavetaCausa({
+    sub: 'Cozinha mais lenta que o normal · hoje, desde 21:05',
+    resumo: `<div class="kpis compactos">${kpi('Pedidos afetados', '9')}${kpi('Atrasados até agora', '4')}${kpi('Pico', '27 min', 'às 21:20; o normal é 12')}</div>`,
+    atual: PN.causa, txt: PN.causaTxt,
+    aoSalvar: (c, t) => { PN.causa = c; PN.causaTxt = t; desenhar(); fecharPainel(false, '[data-a="anotar"]'); avisar('Causa anotada no episódio de hoje.'); },
+  });
+}
+
+// ══ 3. CLIENTE ═══════════════════════════════════════════════════════════════════════════════
+const CL = { aviso: false };
+
+// ══ 5. RELATÓRIOS › TEMPOS ═══════════════════════════════════════════════════════════════════
+const R = { loja: 's9', estado: 'ok', per: '30', de: '2026-11-07', ate: '2026-12-06', busca: '', sit: -1, canal: '', verTab: false, mapa: 'pedidos', ok: {} };
+const PER = [['hoje', 'Hoje', 0, 0], ['ontem', 'Ontem', 1, 1], ['7', 'Últimos 7 dias', 0, 6], ['30', 'Últimos 30 dias', 0, 29], ['mes', 'Este mês', 0, 5], ['outro', 'Personalizado', null, null]];
+const HOJE_MS = Date.UTC(2026, 11, 6);
+function faixaDias() {
+  if (R.per !== 'outro') { const p = PER.find((x) => x[0] === R.per); return [p[2], p[3]]; }
+  const de = Date.parse(R.de + 'T00:00:00Z'), ate = Date.parse(R.ate + 'T00:00:00Z');
+  if (!Number.isFinite(de) || !Number.isFinite(ate) || de > ate) return null;
+  return [Math.max(0, Math.round((HOJE_MS - ate) / 864e5)), Math.max(0, Math.round((HOJE_MS - de) / 864e5))];
+}
+const ddmm = (d) => { const x = new Date(HOJE_MS - d * 864e5); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}`; };
+function textoPeriodo() { const f = faixaDias() || [0, 29]; return f[0] === f[1] ? ddmm(f[0]) : `${ddmm(f[1])} a ${ddmm(f[0])}`; }
+const diasPeriodo = () => { const f = faixaDias() || [0, 29]; return f[1] - f[0] + 1; };
+const CARGA = [
+  { faixa: '0 a 4', pedidos: 210, prep: 10, prazo: '40 min' },
+  { faixa: '5 a 9', pedidos: 340, prep: 11, prazo: '40 min' },
+  { faixa: '10 a 14', pedidos: 360, prep: 13, prazo: '40 min' },
+  { faixa: '15 a 19', pedidos: 190, prep: 24, prazo: '55 min', virada: true, acima: true },
+  { faixa: '20 a 29', pedidos: 110, prep: 30, prazo: '60 min', acima: true },
+  { faixa: '30 ou mais', pedidos: 30, prep: 36, prazo: '65 min', acima: true },
+];
+const DIAS_S = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const DIAS_N = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+const HORAS = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+const PERFIL_H = [3, 8, 7, 3, 2, 2, 3, 6, 11, 14, 12, 7, 3];
+const MULT = [0.8, 0.85, 0.9, 1, 1.35, 1.5, 1.3];
+const MAPA_PED = MULT.map((k) => PERFIL_H.map((p) => Math.max(1, Math.round(p * k))));
+const MAPA_PREP = MAPA_PED.map((l) => l.map((p) => Math.round(10 + Math.max(0, p - 8) * 1.3)));
+const faixaCor = (v) => (R.mapa === 'pedidos' ? (v < 5 ? 0 : v < 10 ? 1 : v < 15 ? 2 : v < 20 ? 3 : 4) : (v < 12 ? 0 : v < 15 ? 1 : v < 20 ? 2 : v < 25 ? 3 : 4));
+const LEGENDA = { pedidos: ['0 a 4', '5 a 9', '10 a 14', '15 a 19', '20 ou mais'], preparo: ['até 11 min', '12 a 14', '15 a 19', '20 a 24', '25 ou mais'] };
+const TIPOS = {
+  alta: { nome: 'Alta demanda', cls: 'warn', abre: 'a carga passou do ponto de virada desta loja (15 pedidos em 30 min)', fecha: 'duas leituras seguidas abaixo do ponto de virada', anota: true },
+  lenta: { nome: 'Cozinha lenta', cls: 'crit', abre: 'o preparo passou do normal para o movimento em duas leituras seguidas, em dois canais', fecha: 'duas leituras seguidas no normal', anota: true },
+  fora: { nome: 'Demanda fora do normal', cls: 'info', abre: 'os pedidos da última hora passaram da faixa normal deste dia e horário', fecha: 'voltou à faixa normal', anota: true },
+  suspeita: { nome: 'Medida suspeita', cls: 'neutro', abre: 'um canal sozinho saiu do padrão; os outros estavam normais', fecha: 'o canal voltou ao padrão', anota: false },
+  chuva: { nome: 'Chuva', cls: 'info', abre: '', fecha: '', anota: false },
+};
+const TODOS_CANAIS = ['Cardápio', 'iFood', '99', 'Anota Aí'];
+const EPIS = [
+  { id: 1, tipo: 'alta', d: 1, dia: 'sáb 05/12', ini: '20:10', pk: '20:55', fim: '21:40', pico: '22 pedidos em 30 min', ped: 38, atr: 4, canais: TODOS_CANAIS },
+  { id: 2, tipo: 'chuva', d: 1, dia: 'sáb 05/12', ini: '21:10', pk: '21:40', fim: '23:10', pico: 'trajeto 19 min (no seco: 12)', ped: 21, atr: 5, canais: ['Cardápio', 'Anota Aí'], causa: 'Chuva', causaQuem: 'o botão “Está chovendo”, por Ana às 21:10', abre: 'Ana apertou “Está chovendo” no painel', fecha: 'o botão venceu depois de 2 h' },
+  { id: 3, tipo: 'lenta', d: 9, dia: 'sex 27/11', ini: '20:55', pk: '21:20', fim: '21:45', pico: 'preparo 34 min (normal: 18)', ped: 14, atr: 6, canais: ['Cardápio', 'iFood'], causa: 'Faltou gente', causaTxt: 'Um cozinheiro saiu mais cedo.', causaQuem: 'Ana, sex 27/11 às 22:10' },
+  { id: 4, tipo: 'alta', d: 8, dia: 'sáb 28/11', ini: '19:40', pk: '20:30', fim: '21:30', pico: '26 pedidos em 30 min', ped: 52, atr: 7, canais: TODOS_CANAIS },
+  { id: 5, tipo: 'suspeita', d: 25, dia: 'qua 11/11', ini: '19:00', pk: '19:20', fim: '19:50', pico: '“saiu” do Anota Aí marcado 40 min depois', ped: 6, atr: 0, canais: ['Anota Aí'] },
+  { id: 6, tipo: 'fora', d: 14, dia: 'dom 22/11', ini: '18:00', pk: '19:00', fim: '20:00', pico: '41 pedidos na hora (normal: 18 a 30)', ped: 47, atr: 3, canais: TODOS_CANAIS, causa: 'Evento', causaTxt: 'Jogo na TV.', causaQuem: 'Bruno, dom 22/11 às 20:30' },
+  { id: 7, tipo: 'fora', d: 16, dia: 'sex 20/11', ini: '19:00', pk: '19:45', fim: '20:30', pico: 'pouco pedido: 6 (normal: 22 a 35)', ped: 9, atr: 0, canais: TODOS_CANAIS, causa: 'Outra', causaTxt: 'A 99 estava pausada no app.', causaQuem: 'Ana, sex 20/11 às 20:40', abre: 'os pedidos ficaram abaixo da faixa normal num horário de pico' },
+  { id: 8, tipo: 'alta', d: 15, dia: 'sáb 21/11', ini: '20:00', pk: '20:35', fim: '21:20', pico: '21 pedidos em 30 min', ped: 33, atr: 2, canais: TODOS_CANAIS },
+  { id: 9, tipo: 'alta', d: 23, dia: 'sex 13/11', ini: '20:20', pk: '20:45', fim: '21:10', pico: '18 pedidos em 30 min', ped: 24, atr: 1, canais: TODOS_CANAIS },
+  { id: 10, tipo: 'lenta', d: 19, dia: 'ter 17/11', ini: '12:10', pk: '12:30', fim: '12:50', pico: 'preparo 27 min (normal: 12)', ped: 8, atr: 3, canais: ['Cardápio', '99'] },
+  { id: 11, tipo: 'chuva', d: 11, dia: 'qua 25/11', ini: '18:30', pk: '19:10', fim: '20:30', pico: 'trajeto 17 min (no seco: 12)', ped: 15, atr: 2, canais: ['Cardápio', 'Anota Aí'], causa: 'Chuva', causaQuem: 'o botão “Está chovendo”, por Bruno às 18:30', abre: 'Bruno apertou “Está chovendo” no painel', fecha: 'o botão venceu depois de 2 h' },
+  { id: 12, tipo: 'alta', d: 22, dia: 'sáb 14/11', ini: '20:05', pk: '20:50', fim: '21:35', pico: '24 pedidos em 30 min', ped: 41, atr: 5, canais: TODOS_CANAIS },
+];
+const SITS_EP = [['alta', 'warn'], ['lenta', 'crit'], ['fora', 'info'], ['suspeita', ''], ['chuva', 'info']];
+const epDaLoja = (e) => (R.loja === 's9' ? true : R.loja === 's5' ? e.tipo !== 'fora' : e.id === 2);
+function epBase() {
+  const f = faixaDias() || [0, 29], b = sem(R.busca);
+  return EPIS.filter((e) => epDaLoja(e) && e.d >= f[0] && e.d <= f[1])
+    .filter((e) => !R.canal || e.canais.includes(R.canal))
+    .filter((e) => !b || sem([e.dia, TIPOS[e.tipo].nome, e.pico, e.causa, e.causaTxt, e.canais.join(' ')].join(' ')).includes(b));
+}
+const bloco = (id, titulo, sub, corpo, acoes = '') => `<section class="bloco" id="s-${id}" aria-labelledby="b-${id}"><header><div><h2 id="b-${id}" tabindex="-1">${titulo}</h2>${sub ? `<p class="resumo">${sub}</p>` : ''}</div>${acoes ? `<div class="acoes">${acoes}</div>` : ''}</header><div class="bloco-corpo">${corpo}</div></section>`;
+const esqueleto = (n) => `<div class="esqueleto" aria-busy="true" aria-label="Carregando">${'<span></span>'.repeat(n)}</div>`;
+const falha = (oque, id) => `<div class="nota crit" role="alert"><p>Não foi possível carregar ${oque}. O resto da tela não depende disto.</p><button type="button" class="bt" data-a="rl-denovo" data-bloco="${id}">Tentar de novo</button></div>`;
+const aprendendo = (texto, feito, total, un, depois) => `<div class="aprendendo">${selo('info', 'aprendendo')}<p><b>${texto}</b></p>${prog(feito, total, `${feito} de ${total} ${un}`)}<p class="ajuda">${feito} de ${total} ${un}${depois ? ` · ${depois}` : ''}</p></div>`;
+const falhou = (id) => R.estado === 'falha' && !R.ok[id];
+
+function vRelatorio() {
+  return `${cab('Relatórios', 'Tempos', 'Quanto a cozinha e a entrega levaram, quanto o prazo prometido acertou e os episódios fora do padrão. Só desta loja.', 'h-relatorio')}
+  ${ctls([
+    ctl('Dados da loja:', 'rl-loja', R.loja, [['s9', '9 semanas · tudo pronto'], ['s5', '5 semanas'], ['s1', '1ª semana']]),
+    ctl('Como os dados chegaram:', 'rl-estado', R.estado, [['ok', 'Carregados'], ['carregando', 'Carregando'], ['falha', 'Falha em dois blocos'], ['vazio', 'Período sem pedidos']]),
+  ])}
+  ${periodoRel()}${kpisRel()}${blocoCarga()}${blocoPadrao()}${blocoEpis()}`;
+}
+function periodoRel() {
+  const erro = R.per === 'outro' && !faixaDias();
+  return `<div class="periodo" role="group" aria-label="Período">
+    <div class="atalhos" role="group" aria-label="Atalhos de período">${PER.map((p) => `<button type="button" class="atalho" data-a="rl-per" data-v="${p[0]}" aria-pressed="${R.per === p[0]}">${p[1]}</button>`).join('')}</div>
+    ${R.per === 'outro' ? `<div class="datas"><div class="campo"><label for="rlDe">De</label><input type="date" id="rlDe" value="${R.de}" min="2026-01-01" max="2026-12-06"${erro ? ' aria-invalid="true" aria-describedby="rlErro"' : ''}></div><div class="campo"><label for="rlAte">Até</label><input type="date" id="rlAte" value="${R.ate}" min="2026-01-01" max="2026-12-06"></div></div>` : ''}
+    ${erro ? '<p class="erro-txt" id="rlErro" role="alert">A data de início precisa ser antes da data do fim. Os números abaixo são dos últimos 30 dias.</p>' : ''}
+    <p class="ajuda linha-per"><span role="status">${textoPeriodo()} · Loja Exemplo · todos os canais · atualizado às 21:10${R.loja === 's1' ? ' · a loja começou a usar o Regem em 30/11' : ''}</span><button type="button" class="bt link" data-a="rl-atualizar">Atualizar</button></p>
+  </div>`;
+}
+function kpisRel() {
+  const rots = ['Acerto da estimativa', 'Mediana do preparo', 'Mediana do trajeto', 'Pedidos atrasados'];
+  if (R.estado === 'carregando') return `<section class="kpis" aria-label="Resumo do período" aria-busy="true">${rots.map((r) => `<div class="kpi"><span class="rot">${r}</span>${esqueleto(1)}</div>`).join('')}</section>`;
+  const f = faixaDias() || [0, 29], dias = diasPeriodo();
+  let pedidos, acerto;
+  if (R.loja === 's1') { const diasLoja = Math.max(0, Math.min(f[1], 6) - f[0] + 1); pedidos = Math.round((62 * diasLoja) / 7); acerto = 81; }
+  else { pedidos = Math.round((1240 * dias) / 30); acerto = 79; }
+  if (R.estado === 'vazio' || !pedidos) return `<section class="kpis" aria-label="Resumo do período">${rots.map((r) => kpi(r, '—', 'nenhum pedido no período')).join('')}</section>`;
+  const atrasados = Math.round((pedidos * (100 - acerto)) / 100);
+  let trajeto;
+  if (R.loja === 's9') trajeto = kpi('Mediana do trajeto', '12 min', `de sair até entregar · ${fmt(Math.round((240 * dias) / 30))} entregas medidas`);
+  else {
+    const [feito, falta, conta] = R.loja === 's5' ? [18, 12, '24 min (o configurado 40 − o preparo normal 16)'] : [4, 26, '25 min (o configurado 40 − o preparo normal 15)'];
+    trajeto = `<div class="kpi"><span class="rot">Mediana do trajeto</span>${selo('info', 'aprendendo')}${prog(feito, 30, `${feito} de 30 entregas com a hora de entrega`)}<span class="ajuda"><b class="mono">${feito} de 30</b> entregas com a hora de entrega · faltam ${falta}. Até lá a conta usa ${conta}.</span></div>`;
+  }
+  return `<section class="kpis" aria-label="Resumo do período">
+    ${kpi('Acerto da estimativa', `${acerto}%`, `dentro do prazo prometido por cada canal · ${R.loja === 's1' ? 'o modo sombra compara a partir de 2 semanas' : 'com o automático seriam 86% (modo sombra)'}`)}
+    ${kpi('Mediana do preparo', R.loja === 's1' ? '15 min' : '16 min', 'do pedido até sair')}
+    ${trajeto}
+    ${kpi('Pedidos atrasados', fmt(atrasados), `${100 - acerto}% de ${fmt(pedidos)} pedidos · mediana do atraso: 7 min`)}
+  </section>`;
+}
+function blocoCarga() {
+  const id = 'carga', tit = 'A cozinha e a carga', sub = 'Preparo mediano (do pedido até sair) para cada movimento: pedidos que entraram nos 30 min anteriores';
+  if (R.loja === 's1') return bloco(id, tit, sub, aprendendo('A curva da carga aparece com 4 semanas de pedidos: faltam 3.', 1, 4, 'semanas', 'até lá o prazo segue a medida recente e o tempo configurado'));
+  if (R.estado === 'carregando') return bloco(id, tit, sub, esqueleto(6));
+  if (falhou(id)) return bloco(id, tit, sub, falha('a cozinha e a carga', id));
+  if (R.estado === 'vazio') return bloco(id, tit, sub, '<div class="vazio">Nenhum pedido no período: a curva aparece quando houver pedidos.</div>');
+  const dias = diasPeriodo(), n = (p) => fmt(Math.round((p * dias) / 30));
+  const itens = CARGA.map((c) => `${c.virada ? '<li class="virada"><span aria-hidden="true">▲</span> Ponto de virada desta loja: 15 pedidos em 30 min — daqui para cima o preparo sobe</li>' : ''}<li class="${c.acima ? 'acima' : ''}"><span class="rot-c">${c.faixa} pedidos</span><span class="trilho" aria-hidden="true"><i style="width:${Math.round((c.prep / 36) * 100)}%"></i></span><span class="val">${c.prep} min<span class="sr"> de preparo</span></span><span class="det">${n(c.pedidos)} pedidos${c.acima ? ' · acima do ponto de virada' : ''}</span></li>`).join('');
+  const tabela = `<div class="tabela vira-640"><table><caption class="sr">Preparo mediano e prazo da conta por movimento da cozinha</caption><thead><tr><th scope="col">Movimento (pedidos em 30 min)</th><th scope="col">Pedidos</th><th scope="col">Preparo (mediana)</th><th scope="col">Prazo que a conta daria</th></tr></thead><tbody>${CARGA.map((c) => `<tr><td class="c-nome"><b>${c.faixa}</b>${c.virada ? '<span class="sub-t">ponto de virada</span>' : ''}</td><td data-rot="Pedidos" class="num">${n(c.pedidos)}</td><td data-rot="Preparo (mediana)" class="num">${c.prep} min</td><td data-rot="Prazo que a conta daria" class="num">${c.prazo}</td></tr>`).join('')}</tbody></table></div>`;
+  return bloco(id, tit, sub, `<ul class="carga" aria-label="Preparo mediano por movimento da cozinha">${itens}</ul>
+    <p class="ajuda" style="margin:12px 0 0">Maior: 30 ou mais pedidos em 30 min — 36 min de preparo. O ponto de virada sai da curva desta loja, refeita toda segunda às 5h com até 8 semanas de pedidos${R.loja === 's5' ? ' (esta loja tem 5)' : ''}.</p>
+    <button type="button" class="bt link" data-a="rl-vertab" aria-expanded="${R.verTab}" aria-controls="tabCarga">${R.verTab ? 'Esconder a tabela' : 'Ver em tabela'}</button>
+    <div id="tabCarga"${R.verTab ? '' : ' hidden'}>${tabela}</div>`);
+}
+function blocoPadrao() {
+  const id = 'padrao', tit = 'O padrão da semana';
+  if (R.loja === 's5') return bloco(id, tit, 'Pedidos por hora em cada dia da semana', aprendendo('O padrão da semana aparece com 8 semanas de pedidos: faltam 3.', 5, 8, 'semanas', 'até lá não há “pedido acima ou abaixo do normal” nem o aviso de pouco pedido no pico'));
+  if (R.loja === 's1') return bloco(id, tit, 'Pedidos por hora em cada dia da semana', aprendendo('O padrão da semana aparece com 8 semanas de pedidos: faltam 7.', 1, 8, 'semanas', 'até lá não há “pedido acima ou abaixo do normal”'));
+  const sub = R.mapa === 'pedidos' ? 'Pedidos por hora em cada dia, média das últimas 8 semanas. Não segue o período escolhido.' : 'Preparo mediano (min) em cada dia e hora, das últimas 8 semanas. Não segue o período escolhido.';
+  if (R.estado === 'carregando') return bloco(id, tit, sub, esqueleto(7));
+  if (R.estado === 'vazio') return bloco(id, tit, sub, '<div class="vazio">Sem pedidos nas últimas 8 semanas para montar o padrão.</div>');
+  const M = R.mapa === 'pedidos' ? MAPA_PED : MAPA_PREP, un = R.mapa === 'pedidos' ? 'pedidos' : 'min';
+  let maior = [0, 0, -1];
+  M.forEach((l, i) => l.forEach((v, j) => { if (v > maior[2]) maior = [i, j, v]; }));
+  const seg = `<div class="seg" role="group" aria-label="O que mostrar no padrão da semana"><button type="button" data-a="rl-mapa" data-v="pedidos" aria-pressed="${R.mapa === 'pedidos'}">Pedidos por hora</button><button type="button" data-a="rl-mapa" data-v="preparo" aria-pressed="${R.mapa === 'preparo'}">Preparo (min)</button></div>`;
+  const tabela = `<div class="mapa-tabela"><table class="mapa-tab"><caption class="sr">${sub}</caption><thead><tr><th scope="col"><span class="sr">Dia</span></th>${HORAS.map((h) => `<th scope="col">${h}h</th>`).join('')}</tr></thead><tbody>${M.map((l, i) => `<tr><th scope="row">${DIAS_S[i]}</th>${l.map((v) => `<td class="v${faixaCor(v)}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const lista = `<ul class="mapa-lista" aria-label="${sub}">${M.map((l, i) => `<li><span class="dia">${DIAS_N[i]}</span><ul class="horas">${l.map((v, j) => `<li class="v${faixaCor(v)}"><span>${HORAS[j]}h</span><b>${v}</b></li>`).join('')}</ul></li>`).join('')}</ul>`;
+  const leg = `<ul class="legenda" aria-label="Legenda das cores">${LEGENDA[R.mapa].map((t, i) => `<li><i class="v${i}" aria-hidden="true"></i>${t}</li>`).join('')}</ul>`;
+  return bloco(id, tit, sub, `${tabela}${lista}${leg}<p class="ajuda" style="margin:8px 0 0">Maior: ${DIAS_N[maior[0]].toLowerCase()} às ${HORAS[maior[1]]}h — ${maior[2]} ${un}. Os dias especiais (feriado, jogo) ficam marcados e não entram no normal.</p>`, seg);
+}
+function blocoEpis() {
+  const id = 'epis', tit = 'Episódios';
+  if (R.estado === 'carregando') return bloco(id, tit, 'Carregando…', esqueleto(4));
+  if (falhou(id)) return bloco(id, tit, '', falha('os episódios', id));
+  const f = faixaDias() || [0, 29];
+  const total = EPIS.filter((e) => epDaLoja(e) && e.d >= f[0] && e.d <= f[1]).length;
+  const base = R.estado === 'vazio' ? [] : epBase();
+  const lista = R.sit < 0 ? base : base.filter((e) => e.tipo === SITS_EP[R.sit][0]);
+  const tot = R.estado === 'vazio' ? 0 : total;
+  const resumo = `${lista.length === tot ? plural(tot, 'episódio', 'episódios') : `${lista.length} de ${plural(tot, 'episódio', 'episódios')}`} · ${textoPeriodo()}`;
+  const filtrando = R.busca || R.sit >= 0 || R.canal;
+  const aviso = R.loja === 's5' ? '<div class="nota" style="margin-bottom:12px">Demanda fora do normal aparece com o padrão da semana: faltam 3 semanas.</div>'
+    : R.loja === 's1' ? '<div class="nota" style="margin-bottom:12px">Alta demanda e cozinha lenta começam com a curva da carga (faltam 3 semanas); a demanda fora do normal, com o padrão da semana (faltam 7). A chuva conta desde o 1º dia.</div>' : '';
+  const canais = `<div class="campo"><label for="rlCanal">Canal</label><select id="rlCanal"><option value="">Todos os canais</option>${TODOS_CANAIS.map((c) => `<option${R.canal === c ? ' selected' : ''}>${c}</option>`).join('')}</select></div>`;
+  let corpo;
+  if (!tot) corpo = `<div class="vazio">${R.estado === 'vazio' ? 'Nenhum pedido no período, então nenhum episódio.' : 'Nenhum episódio no período. Bom sinal: a cozinha e a entrega andaram no padrão.'}</div>`;
+  else if (!lista.length) corpo = '<div class="vazio">Nada com esses filtros.<br><button type="button" class="bt" data-a="rl-limpar">Limpar filtros</button></div>';
+  else corpo = `<div class="tabela vira-1100"><table><caption class="sr">Episódios do período</caption><thead><tr><th scope="col">Episódio</th><th scope="col">Quando</th><th scope="col">Pico</th><th scope="col">Pedidos</th><th scope="col">Atrasados</th><th scope="col">Causa</th><th scope="col"><span class="sr">Ações</span></th></tr></thead><tbody>${lista.map((e) => {
+      const T = TIPOS[e.tipo];
+      const causa = e.causa ? `<span class="val-c">${esc(e.causa)}${e.causaTxt ? `<span class="sub-t">${esc(e.causaTxt)}</span>` : ''}</span>` : T.anota && e.tipo !== 'alta' ? selo('warn', 'sem causa') : '<span class="sub-t">—</span>';
+      return `<tr><td class="c-nome">${selo(T.cls, T.nome)} <b>${e.dia}</b><span class="sub-t">${e.canais.join(', ')}</span></td><td data-rot="Quando"><span class="mono quando">${e.ini} a ${e.fim}</span></td><td data-rot="Pico">${e.pico}</td><td data-rot="Pedidos" class="num">${e.ped}</td><td data-rot="Atrasados" class="num">${e.atr}</td><td data-rot="Causa">${causa}</td><td class="c-acoes"><div class="linha-acoes"><button type="button" class="ic pri" data-a="rl-ver" data-id="${e.id}" aria-label="Ver a trilha: ${T.nome}, ${e.dia}">Ver a trilha</button></div></td></tr>`;
+    }).join('')}</tbody></table></div>${filtrando ? '<p style="margin:10px 0 0"><button type="button" class="bt" data-a="rl-limpar">Limpar filtros</button></p>' : ''}`;
+  return `<section class="bloco" id="s-epis" aria-labelledby="b-epis"><header><div><h2 id="b-epis" tabindex="-1">${tit}</h2><p class="resumo" role="status" aria-live="polite">${resumo}</p></div><div class="acoes"><button type="button" class="bt" data-a="toast" data-toast="No protótipo: baixaria episodios.csv com ${lista.length} episódios.">Exportar CSV</button></div></header>
+    <div class="bloco-corpo">${aviso}
+      <div class="sits" role="group" aria-label="Tipo de episódio"><button type="button" class="sit" data-a="rl-sit" data-i="-1" aria-pressed="${R.sit < 0}">Todos <b>${base.length}</b></button>${SITS_EP.map(([t, cls], i) => `<button type="button" class="sit ${cls}" data-a="rl-sit" data-i="${i}" aria-pressed="${R.sit === i}">${TIPOS[t].nome} <b>${base.filter((e) => e.tipo === t).length}</b></button>`).join('')}</div>
+      <div class="filtros"><div class="campo larga"><label for="rlBusca">Buscar</label><input id="rlBusca" type="search" value="${esc(R.busca)}" placeholder="Dia, causa ou canal" autocomplete="off"></div>${canais}</div>
+      ${corpo}
+    </div></section>`;
+}
+function gavetaEpis(e) {
+  const T = TIPOS[e.tipo];
+  const pct = e.ped ? Math.round((e.atr / e.ped) * 100) : 0;
+  const pode = T.anota;
+  abrirPainel({
+    tipo: 'gaveta', titulo: `${T.nome} · ${e.dia}`, sub: `${e.ini} a ${e.fim} · ${e.canais.join(', ')}`, foco: '.fechar',
+    corpo: `<div class="kpis compactos">${kpi('Pedidos afetados', e.ped)}${kpi('Atrasados', e.atr, `${pct}% dos afetados`)}${kpi('Pico', e.pk, e.pico)}</div>
+      <div><h3 class="h3p">Trilha</h3><ol class="linha-tempo">
+        <li class="warn"><span class="h">${e.ini}</span> <b>Início</b><div class="q">${e.abre || T.abre}</div></li>
+        <li class="crit"><span class="h">${e.pk}</span> <b>Pico</b><div class="q">${e.pico}</div></li>
+        <li class="ok"><span class="h">${e.fim}</span> <b>Fim</b><div class="q">${e.fecha || T.fecha}</div></li>
+      </ol></div>
+      <div><h3 class="h3p">Causa anotada</h3>${e.causa ? `<p><b>${esc(e.causa)}</b>${e.causaTxt ? ` — “${esc(e.causaTxt)}”` : ''}</p><p class="ajuda">Por ${esc(e.causaQuem)}.</p>` : `<p class="ajuda">${pode ? 'Sem causa anotada.' : 'Este tipo não pede causa.'}</p>`}</div>
+      ${e.tipo === 'suspeita' ? '<div class="nota">Não entrou no prazo: um canal sozinho saiu do padrão e os outros estavam normais. Fica guardado para conferir.</div>' : ''}
+      <p class="ajuda">O Mister lê os episódios quando alguém pergunta “por que atrasou no sábado?”.</p>`,
+    rodape: `<button type="button" class="bt" data-fechar>Fechar</button>${pode ? `<button type="button" class="bt pri" data-a="rl-anotar" data-id="${e.id}">${e.causa ? 'Mudar a causa' : 'Anotar a causa'}</button>` : ''}`,
+  });
+}
+function gavetaCausaEpis(e) {
+  const T = TIPOS[e.tipo];
+  gavetaCausa({
+    sub: `${T.nome} · ${e.dia}, ${e.ini} a ${e.fim}`,
+    resumo: `<div class="kpis compactos">${kpi('Pedidos afetados', e.ped)}${kpi('Atrasados', e.atr)}${kpi('Pico', e.pk, e.pico)}</div>`,
+    atual: e.causa, txt: e.causaTxt,
+    voltar: () => gavetaEpis(e),
+    aoSalvar: (c, t) => { e.causa = c; e.causaTxt = t; e.causaQuem = 'Ana, agora'; desenhar(); gavetaEpis(e); avisar('Causa anotada no episódio.'); },
+  });
+}
+
+// ══ cliques, digitação e escolhas ═════════════════════════════════════════════════════════════
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (t.closest('[data-fechar]')) { fecharPainel(); return; }
+  const el = t.closest('[data-a]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.a, v = el.dataset.v;
+  switch (a) {
+    case 'vista': irVista(el.dataset.vista); return;
+    case 'menu': if ($('#lado').classList.contains('aberto')) fecharMenu(); else abrirMenu(); return;
+    case 'fechar-menu': fecharMenu(); return;
+    case 'toast': avisar(el.dataset.toast); return;
+    // ajustes
+    case 'aj-loja': AJ.loja = v; if (!curvaPronta()) ITENS_AJ.forEach((it) => { if (it.curva) delete AJ.vals[it.id]; }); redesenhar(`[data-a="aj-loja"][data-v="${v}"]`); return;
+    case 'aj-perfil': AJ.perfil = v; if (v === 'sup') AJ.vals = {}; redesenhar(`[data-a="aj-perfil"][data-v="${v}"]`); return;
+    case 'aj-sit': { const i = Number(el.dataset.i); AJ.sit = AJ.sit === i ? -1 : i; redesenhar(`[data-a="aj-sit"][data-i="${AJ.sit}"]`); return; }
+    case 'aj-limpar': AJ.busca = ''; AJ.sit = -1; redesenhar('#ajBusca'); return;
+    case 'aj-liga': { const id = el.dataset.id, nv = !valorAj(id); if (nv === AJ.salvo[id]) delete AJ.vals[id]; else AJ.vals[id] = nv; redesenhar(`[data-a="aj-liga"][data-id="${id}"]`); return; }
+    case 'aj-descartar': AJ.vals = {}; desenhar(); avisar('Alterações descartadas.'); focarNaVista('#tAjustes'); return;
+    case 'aj-salvar': salvarAj(false); return;
+    case 'aj-publicar': salvarAj(true); return;
+    case 'aj-relatorio': gavetaSombra(); return;
+    case 'aj-ir-pub': fecharPainel(true); irVista('ajustes', '#gPub'); return;
+    case 'ir-ajustes': fecharPainel(true); if (el.dataset.loja) AJ.loja = el.dataset.loja; irVista('ajustes', el.dataset.alvo); return;
+    // painel
+    case 'pn-mov': PN.mov = v; PN.poucoCiente = false; redesenhar(`[data-a="pn-mov"][data-v="${v}"]`); return;
+    case 'pn-pub': PN.pub = v; redesenhar(`[data-a="pn-pub"][data-v="${v}"]`); return;
+    case 'pn-chuva': PN.chuva = v; redesenhar(`[data-a="pn-chuva"][data-v="${v}"]`); return;
+    case 'chover': PN.chuva = 'botao'; redesenhar('.pbt.chuva'); avisar('Chuva anotada: +10 min no trajeto até 23:10. O atendente passa a explicar a demora pela chuva.'); return;
+    case 'parou-chuva': PN.chuva = 'sem'; redesenhar('.pbt.chuva'); avisar('Sem chuva. O extra sai da conta na próxima leitura.'); return;
+    case 'ja-liguei': PN[el.dataset.k] = true; redesenhar('.faixa.tempo .mini'); avisar('Anotado: Modo Ocupado ligado. Quando a cozinha esvaziar, o Regem avisa para desligar.'); return;
+    case 'anotar': gavetaCausaAgora(); return;
+    case 'pausar-ifood': dialogoPausar(); return;
+    case 'pausa-confirma': PN.ifoodPausa = true; desenhar(); fecharPainel(false, '[data-a="reabrir-ifood"]'); avisar('iFood pausado até 21:25. Ele reabre sozinho.'); return;
+    case 'reabrir-ifood': PN.ifoodPausa = false; redesenhar('[data-a="pausar-ifood"]'); avisar('iFood reaberto.'); return;
+    case 'pouco-ciente': PN.poucoCiente = true; desenhar(); focarNaVista(); avisar('Ciente: a faixa sai só para você; o aviso continua no ⚠ do topo até se resolver.'); return;
+    case 'ver-canais': avisar('Agora: cardápio aberto · iFood aberto · 99 pausada pelo app desde 18:40 · Anota Aí aberto.'); return;
+    case 'ciente': avisar('Ciente: a faixa sai só para você; o aviso continua no ⚠ do topo até se resolver.'); return;
+    // cliente
+    case 'cl-aviso': CL.aviso = v === 'on'; $$('[data-a="cl-aviso"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); desenhar(); return;
+    // relatório
+    case 'rl-loja': R.loja = v; R.sit = -1; redesenhar(`[data-a="rl-loja"][data-v="${v}"]`); return;
+    case 'rl-estado': R.estado = v; R.ok = {}; redesenhar(`[data-a="rl-estado"][data-v="${v}"]`); return;
+    case 'rl-per': R.per = v; redesenhar(`[data-a="rl-per"][data-v="${v}"]`); return;
+    case 'rl-sit': { const i = Number(el.dataset.i); R.sit = R.sit === i ? -1 : i; redesenhar(`[data-a="rl-sit"][data-i="${R.sit}"]`); return; }
+    case 'rl-limpar': R.busca = ''; R.sit = -1; R.canal = ''; redesenhar('#rlBusca'); return;
+    case 'rl-ver': gavetaEpis(EPIS.find((e) => e.id === Number(el.dataset.id))); return;
+    case 'rl-anotar': gavetaCausaEpis(EPIS.find((e) => e.id === Number(el.dataset.id))); return;
+    case 'rl-denovo': R.ok[el.dataset.bloco] = true; redesenhar(`#b-${el.dataset.bloco}`); avisar('Carregado.'); return;
+    case 'rl-vertab': R.verTab = !R.verTab; redesenhar('[data-a="rl-vertab"]'); return;
+    case 'rl-mapa': R.mapa = v; redesenhar(`[data-a="rl-mapa"][data-v="${v}"]`); return;
+    case 'rl-atualizar': avisar('Atualizado às 21:10.'); return;
+    // gaveta da causa
+    case 'causa-ficha': CAUSA.esc = v; $$('[data-a="causa-ficha"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); $('#causaErro').textContent = ''; return;
+    case 'causa-salvar': salvarCausa(); return;
+    case 'causa-cancelar': if (CAUSA.ctx && CAUSA.ctx.voltar) CAUSA.ctx.voltar(); else fecharPainel(); return;
+    default:
+  }
+});
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.dataset.num) {
+    const id = t.dataset.num, raw = t.value.trim(), nv = raw === '' ? NaN : Number(raw);
+    if (nv === AJ.salvo[id]) delete AJ.vals[id]; else AJ.vals[id] = nv;
+    atualizarAj(); return;
+  }
+  if (t.id === 'ajBusca') { AJ.busca = t.value; redesenhar('#ajBusca'); return; }
+  if (t.id === 'rlBusca') { R.busca = t.value; redesenhar('#rlBusca'); return; }
+  if (t.id === 'causaTxt') { $('#causaConta').textContent = `${t.value.length}/200`; }
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.id === 'rlCanal') { R.canal = t.value; redesenhar('#rlCanal'); return; }
+  if (t.id === 'rlDe' || t.id === 'rlAte') { R[t.id === 'rlDe' ? 'de' : 'ate'] = t.value; redesenhar('#' + t.id); }
+});
+
+irVista((location.hash || '').slice(1) || 'ajustes');
+</script>
+</body>
+</html>

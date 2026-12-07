@@ -475,22 +475,25 @@ export class TempoEstimadoService {
       prazo_calculado_min: f.prazoCalculadoMin,
       prazo_sombra_min: f.prazoSombraMin,
       prazo_sombra_desde: f.prazoSombraDesde ? f.prazoSombraDesde.toISOString() : null,
+      // A margem e o extra da chuva que entraram na conta (mig 561): a faixa do painel mostra a conta exata.
+      margem_min: f.margemMin,
+      chuva_extra_min: f.chuvaExtraMin,
     }));
     const r: any = await this.db.execute(sql`
       insert into tempo_loja_foto (tenant_id, unidade_id, instante, nivel, carga, em_andamento, atrasados, preparo_n, preparo_min,
              preparo_normal_min, preparo_esperado_min, preparo_usado_min, trajeto_n, trajeto_min, trajeto_fonte, regime, motivo, sinais,
              canais, ultima_hora, chuva, chuva_fonte, chuva_em, prazo_configurado_min, prazo_calculado_min, prazo_sombra_min,
-             prazo_sombra_desde)
+             prazo_sombra_desde, margem_min, chuva_extra_min)
       select x.tenant_id, x.unidade_id, ${t}::timestamptz, x.nivel, x.carga, x.em_andamento, x.atrasados, x.preparo_n, x.preparo_min,
              x.preparo_normal_min, x.preparo_esperado_min, x.preparo_usado_min, x.trajeto_n, x.trajeto_min, x.trajeto_fonte, x.regime,
              x.motivo, coalesce(x.sinais, '{}'), x.canais, x.ultima_hora, x.chuva, x.chuva_fonte, x.chuva_em, x.prazo_configurado_min,
-             x.prazo_calculado_min, x.prazo_sombra_min, x.prazo_sombra_desde
+             x.prazo_calculado_min, x.prazo_sombra_min, x.prazo_sombra_desde, x.margem_min, x.chuva_extra_min
         from jsonb_to_recordset(${json(rs)}::jsonb) as x(tenant_id uuid, unidade_id uuid, nivel smallint, carga integer,
              em_andamento integer, atrasados integer, preparo_n integer, preparo_min numeric, preparo_normal_min numeric,
              preparo_esperado_min numeric, preparo_usado_min numeric, trajeto_n integer, trajeto_min numeric, trajeto_fonte text,
              regime text, motivo text, sinais text[], canais jsonb, ultima_hora integer, chuva text, chuva_fonte text,
              chuva_em timestamptz, prazo_configurado_min integer, prazo_calculado_min integer, prazo_sombra_min integer,
-             prazo_sombra_desde timestamptz)
+             prazo_sombra_desde timestamptz, margem_min smallint, chuva_extra_min numeric)
       on conflict (unidade_id, instante) do nothing
       returning unidade_id`);
     return new Set(linhas(r).map((x) => String(x.unidade_id)));

@@ -622,6 +622,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/tempo-estimado/agora', marca: 'le', frase: 'Tempo estimado: o tempo de agora da loja (o prazo que o Regem calcula, se está chovendo e os episódios abertos da cozinha)' },
   { rota: 'GET /api/v1/tempo-estimado/agora/loja', marca: 'interna', frase: 'tempo estimado: o tempo de agora para o servidor da loja' },
   { rota: 'GET /api/v1/tempo-estimado/ajustes', marca: 'le', frase: 'Tempo estimado: os ajustes da loja (margem, mínimo, máximo, extra da chuva, avisar no início) e o que a loja já aprendeu' },
+  { rota: 'GET /api/v1/tempo-estimado/sombra', marca: 'le', frase: 'Tempo estimado: o modo sombra das últimas 4 semanas (quantas entregas chegariam no prazo se o tempo automático estivesse ligado, e com a promessa de hoje)' },
   { rota: 'GET /api/v1/tipos-ocorrencia', marca: 'le', frase: 'Os tipos de ocorrência que se podem registrar' },
   { rota: 'GET /api/v1/turnos', marca: 'le', frase: 'Os turnos de trabalho cadastrados (horários)' },
   { rota: 'GET /api/v1/unidades', marca: 'le', frase: 'As lojas da empresa' },
