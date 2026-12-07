@@ -16,6 +16,18 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Estoque — PDF de `c5dbae14` (EST-R1-72 a 106), tudo num PR (07/12; ramo `fix/aud-est-r2`; migrations 569 e 570, aditivas, nos dois lados; ERR-1548 a ERR-1595).**
+  **Vai no `.zip`** — na loja: a entrada de mercadoria sempre numa loja física e no dia da loja; o produto excluído no meio recusado
+  em toda entrada, perda, produção, contagem e movimento (409 `PRODUTO_EXCLUIDO`); a unidade que não muda com documento aberto; a
+  categoria e o fornecedor da própria empresa; a ficha que mantém as linhas (a opção "Sem …" segue valendo) e confere a versão; a
+  pausa por estoque só pelo que a venda baixa; a contagem pelo saldo esperado no instante da leitura; a ordem de produção com a
+  unidade na conta e o lote do produzido; a etiqueta e a perda com o vínculo guardado; o período das listas e da gaveta
+  Movimentações pelo dia da loja. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do instalador mudou;
+  nenhuma tabela nova nem `tenant_id` novo; as colunas novas sincronizam pela interseção das colunas dos dois lados).
+  - **Migration 569** (`contagem_item.saldo_esperado`) e **570** (`desperdicio.lote_id`, `etiqueta_validade.item_fator`): aditivas,
+    sem `drop`, valem nos dois lados; aplicadas na nuvem antes do merge; a loja as aplica com o `.zip`. Até lá, a loja grava a contagem
+    sem a base nova (a linha sem `saldo_esperado` segue a régua de antes) e a etiqueta de revenda sem o vínculo (sem baixa na perda,
+    como antes).
 - **Cashback e pontos — o saldo NUNCA fica negativo: fica zerado (07/12; PR #1685; migration 567, só nuvem; ERR-1546).**
   **Vai no `.zip`** — na loja: o estorno da fidelidade zera a falta no mesmo passo, a pontuação grava sob a trava do saldo e a
   conta do "quanto resta do crédito do pedido" lê o `zerado` antes no empate. **Não pede `.exe`** (nada do `sync`/`edge`/daemon
