@@ -1,0 +1,133 @@
+import { sql } from 'drizzle-orm';
+import { paraCentavos, somarCentavos } from '../util/dinheiro';
+import { formaDoCaixa, somarPorFormaDoCaixa } from './forma-do-caixa';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A APURAÇÃO DO CAIXA de um turno (sessão) — a conta do FECHAMENTO escrita uma vez só (REL-R1-02 da auditoria de Relatórios,
+// 07/12/2026). O fechamento (`FinanceiroService.fecharSessao`), a reconciliação (`reconciliarSessao`) e o cupom do turno em
+// Relatórios (`RelatoriosService.turnoDetalhe`) leem o turno por aqui. Antes o cupom tinha a conta própria: tirava os
+// lançamentos de estorno e deixava a venda estornada — Pix +R$ 100 e o estorno −R$ 100 no mesmo turno davam R$ 0,00 no
+// fechamento e R$ 100,00 no cupom.
+//
+// A conta: TODO lançamento da sessão, entrada soma e qualquer outro tipo subtrai, a forma vazia é dinheiro e as formas se
+// juntam pela chave de conferência (`formaDoCaixa`, V112); a abertura entra no dinheiro. Cada lançamento cai em UMA parte:
+//   · sangria e suprimento (pela categoria);
+//   · estorno (tem `estorno_de`) — a saída que desfaz uma venda, no turno em que foi feita (`caixaDoEstorno`);
+//   · venda: as outras entradas (venda, recebimento);
+//   · outras saídas: as outras saídas (o pagamento ao entregador, por exemplo).
+// A soma das partes é o movimento da forma — o mesmo número que o fechamento usa.
+
+/** O movimento de uma forma GRAVADA (crua) da sessão, como o banco devolve: reais em texto, quantidades inteiras. */
+export type MovimentoDaFormaCrua = {
+  /** A forma como foi gravada; a vazia vem como 'dinheiro' (regra antiga do fechamento). */
+  forma: string;
+  /** Entrada − saída de todos os lançamentos da forma: a conta do fechamento. */
+  mov: string | number;
+  vendas: string | number;
+  qtd_vendas: number;
+  estornos: string | number;
+  qtd_estornos: number;
+  outras_saidas: string | number;
+  qtd_outras_saidas: number;
+  sangrias: string | number;
+  qtd_sangrias: number;
+  suprimentos: string | number;
+  qtd_suprimentos: number;
+};
+
+/** Uma forma do caixa (pela chave de conferência), em CENTAVOS e com sinal: saída e estorno de saída são negativos. */
+export type ApuracaoDaForma = {
+  chave: string;
+  vendas: number;
+  qtdVendas: number;
+  estornos: number;
+  qtdEstornos: number;
+  outrasSaidas: number;
+  qtdOutrasSaidas: number;
+  sangrias: number;
+  qtdSangrias: number;
+  suprimentos: number;
+  qtdSuprimentos: number;
+  /** Venda + estorno + outras saídas: o que a forma movimentou fora da sangria e do suprimento. */
+  liquido: number;
+  /** Tudo o que a forma movimentou no turno (o líquido + sangrias + suprimentos), sem a abertura. */
+  movimento: number;
+};
+
+/**
+ * Os lançamentos da sessão agrupados pela forma gravada, numa leitura só. Dentro de uma transação, passe o `tx` dela (V136) —
+ * o fechamento lê aqui com o caixa travado.
+ */
+export async function lerMovimentoDaSessao(db: any, tenantId: string, sessaoId: string): Promise<MovimentoDaFormaCrua[]> {
+  const interno = sql`coalesce(l.categoria, '') in ('sangria', 'suprimento')`;
+  const comSinal = sql`case when l.tipo = 'entrada' then l.valor else -l.valor end`;
+  const r: any = await db.execute(sql`
+    select coalesce(l.forma, 'dinheiro') as forma,
+           coalesce(sum(${comSinal}), 0) as mov,
+           coalesce(sum(l.valor) filter (where l.tipo = 'entrada' and l.estorno_de is null and not ${interno}), 0) as vendas,
+           count(*) filter (where l.tipo = 'entrada' and l.estorno_de is null and not ${interno})::int as qtd_vendas,
+           coalesce(sum(${comSinal}) filter (where l.estorno_de is not null and not ${interno}), 0) as estornos,
+           count(*) filter (where l.estorno_de is not null and not ${interno})::int as qtd_estornos,
+           coalesce(sum(${comSinal}) filter (where l.tipo <> 'entrada' and l.estorno_de is null and not ${interno}), 0) as outras_saidas,
+           count(*) filter (where l.tipo <> 'entrada' and l.estorno_de is null and not ${interno})::int as qtd_outras_saidas,
+           coalesce(sum(${comSinal}) filter (where coalesce(l.categoria, '') = 'sangria'), 0) as sangrias,
+           count(*) filter (where coalesce(l.categoria, '') = 'sangria')::int as qtd_sangrias,
+           coalesce(sum(${comSinal}) filter (where coalesce(l.categoria, '') = 'suprimento'), 0) as suprimentos,
+           count(*) filter (where coalesce(l.categoria, '') = 'suprimento')::int as qtd_suprimentos
+      from lancamento_caixa l
+     where l.tenant_id = ${tenantId} and l.sessao_id = ${sessaoId}
+     group by coalesce(l.forma, 'dinheiro')`);
+  return (r.rows ?? r) as MovimentoDaFormaCrua[];
+}
+
+/**
+ * O ESPERADO por forma da sessão, em centavos: o movimento de cada forma pela chave de conferência e a abertura no dinheiro.
+ * É a conta do fechamento — e da reconciliação, que a refaz depois para comparar com o que ficou gravado.
+ */
+export function esperadoPorFormaDaSessao(linhas: MovimentoDaFormaCrua[], valorAbertura: string | number | null | undefined): Record<string, number> {
+  const crus: Record<string, number> = {};
+  for (const x of linhas) crus[x.forma] = paraCentavos(x.mov);
+  // "Dinheiro" (venda do balcão) e "dinheiro" (delivery, sangria) são a mesma linha (PDV-C-01).
+  const esperado = somarPorFormaDoCaixa(crus);
+  esperado['dinheiro'] = somarCentavos(esperado['dinheiro'] ?? 0, paraCentavos(valorAbertura));
+  return esperado;
+}
+
+/** As partes de cada forma do caixa (pela chave de conferência), em centavos — a mesma divisão do movimento do fechamento. */
+export function apurarPorFormaDoCaixa(linhas: MovimentoDaFormaCrua[]): ApuracaoDaForma[] {
+  const porChave = new Map<string, ApuracaoDaForma>();
+  for (const x of linhas) {
+    const chave = formaDoCaixa(x.forma);
+    const a = porChave.get(chave) ?? {
+      chave, vendas: 0, qtdVendas: 0, estornos: 0, qtdEstornos: 0, outrasSaidas: 0, qtdOutrasSaidas: 0,
+      sangrias: 0, qtdSangrias: 0, suprimentos: 0, qtdSuprimentos: 0, liquido: 0, movimento: 0,
+    };
+    a.vendas = somarCentavos(a.vendas, paraCentavos(x.vendas));
+    a.qtdVendas += Number(x.qtd_vendas) || 0;
+    a.estornos = somarCentavos(a.estornos, paraCentavos(x.estornos));
+    a.qtdEstornos += Number(x.qtd_estornos) || 0;
+    a.outrasSaidas = somarCentavos(a.outrasSaidas, paraCentavos(x.outras_saidas));
+    a.qtdOutrasSaidas += Number(x.qtd_outras_saidas) || 0;
+    a.sangrias = somarCentavos(a.sangrias, paraCentavos(x.sangrias));
+    a.qtdSangrias += Number(x.qtd_sangrias) || 0;
+    a.suprimentos = somarCentavos(a.suprimentos, paraCentavos(x.suprimentos));
+    a.qtdSuprimentos += Number(x.qtd_suprimentos) || 0;
+    a.movimento = somarCentavos(a.movimento, paraCentavos(x.mov));
+    porChave.set(chave, a);
+  }
+  for (const a of porChave.values()) a.liquido = somarCentavos(a.vendas, a.estornos, a.outrasSaidas);
+  return [...porChave.values()];
+}
+
+/** O nome de cada chave de conferência para a tela ("cartao" → "Cartão"); a forma própria da loja segue como gravada. */
+export function rotuloDaFormaDoCaixa(chave: string): string {
+  const fixos: Record<string, string> = {
+    dinheiro: 'Dinheiro',
+    pix: 'Pix',
+    cartao: 'Cartão',
+    vr: 'Vale-refeição',
+    online: 'Pago online',
+  };
+  return fixos[chave] ?? chave;
+}

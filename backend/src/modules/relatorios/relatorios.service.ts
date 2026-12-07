@@ -6,6 +6,8 @@ import { ProdutoService } from '../produto/produto.service';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { hojeISO, somarDias } from '../../common/data';
 import { noFuso, noPeriodo } from '../../common/fuso-sql';
+import { apurarPorFormaDoCaixa, lerMovimentoDaSessao, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
+import { paraCentavos } from '../../util/dinheiro';
 import {
   brutoPedido,
   comandaDePedidoVale,
@@ -379,7 +381,9 @@ export class RelatoriosService {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
 
-    // Cancelamentos: comanda cancelada, por quem cancelou.
+    // Cancelamentos: comanda cancelada, por quem cancelou — no INSTANTE do cancelamento (`cancelada_em`), a mesma régua do
+    // resumo de Vendas (REL-R1-08 da auditoria de Relatórios): antes contava pelo dia em que a comanda foi CRIADA, e a comanda
+    // aberta em 1º/12 e cancelada em 2/12 saía no dia 1 aqui e no dia 2 em Vendas.
     const cancel = await this.rows(sql`
       select coalesce(col.nome,'—') as operador,
              count(*)::int as qtd,
@@ -387,10 +391,13 @@ export class RelatoriosService {
       from comanda c
       left join colaborador col on col.id = c.cancelada_por_id
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'cancelada'
-        and ${noPeriodo('c.created_at', ini, f)}
+        and ${noPeriodo('c.cancelada_em', ini, f)}
       group by col.nome order by qtd desc`);
 
-    // Sangrias e suprimentos: lançamentos de caixa por operador.
+    // Sangrias e suprimentos: lançamentos de caixa por operador, no INSTANTE do lançamento (`created_at`) pelo relógio da
+    // operação (REL-R1-09): antes a consulta comparava a DATA civil (`data`) com o período, o banco lia o carimbo como data e a
+    // hora se perdia — a faixa das 19h às 20h devolvia também a sangria das 08h30. Sem faixa de horário, o período é o dia
+    // inteiro da operação, como em Vendas e nos cancelamentos acima.
     const mov = await this.rows(sql`
       select coalesce(col.nome,'—') as operador,
              coalesce(sum(case when l.categoria='sangria' then l.valor else 0 end),0) as sangrias,
@@ -400,7 +407,7 @@ export class RelatoriosService {
       from lancamento_caixa l
       left join colaborador col on col.id = l.criado_por_id
       where l.tenant_id = ${tenantId} ${sqlUnidade('l.unidade_id', atual)} and l.categoria in ('sangria','suprimento')
-        and l.data between ${ini} and ${f}
+        and ${noPeriodo('l.created_at', ini, f)}
       group by col.nome order by operador`);
 
     return {
@@ -605,27 +612,44 @@ export class RelatoriosService {
     };
   }
 
-  // Turnos = sessões de caixa no período (lista com totais por sessão).
+  // Turnos = sessões de caixa no período (lista com totais por sessão). O turno é do dia em que ABRIU (D1 da auditoria de
+  // Relatórios R1: o que vira a meia-noite é do dia do caixa), como o cupom e o fechamento.
   async turnos(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
+    // As partes do turno pela MESMA divisão da apuração do fechamento (`common/apuracao-do-caixa.ts`, REL-R1-02): a venda
+    // (entradas), o estorno (com `estorno_de`, no turno em que foi feito) e as outras saídas — antes a lista mostrava só as
+    // entradas, e o Pix de R$ 100 estornado no mesmo turno seguia como R$ 100 de venda. Somadas UMA vez para os turnos do
+    // período (a lista deles numa CTE), nunca uma subconsulta por turno.
+    const interno = sql`coalesce(l.categoria, '') in ('sangria', 'suprimento')`;
+    const comSinal = sql`case when l.tipo = 'entrada' then l.valor else -l.valor end`;
     const rows = await this.rows(sql`
+      with s as materialized (
+        select s.* from caixa_sessao s
+         where s.tenant_id = ${tenantId} ${sqlUnidade('s.unidade_id', atual)} and ${noPeriodo('s.aberta_em', ini, f)}
+      ), mov as (
+        select l.sessao_id,
+               coalesce(sum(l.valor) filter (where l.tipo = 'entrada' and l.estorno_de is null and not ${interno}), 0) as vendas,
+               coalesce(sum(${comSinal}) filter (where l.estorno_de is not null and not ${interno}), 0) as estornos,
+               coalesce(sum(${comSinal}) filter (where l.tipo <> 'entrada' and l.estorno_de is null and not ${interno}), 0) as outras_saidas,
+               coalesce(sum(l.valor) filter (where l.categoria = 'sangria'), 0) as sangrias,
+               coalesce(sum(l.valor) filter (where l.categoria = 'suprimento'), 0) as suprimentos
+          from lancamento_caixa l
+         where l.tenant_id = ${tenantId} and l.sessao_id in (select id from s)
+         group by l.sessao_id
+      )
       select s.id, s.origem, s.status, s.aberta_em as "abertaEm", s.fechada_em as "fechadaEm",
              s.valor_abertura as "abertura", s.valor_informado as "informado",
              s.valor_esperado as "esperado", s.diferenca,
              ab.nome as "abertaPor", fe.nome as "fechadaPor",
-             coalesce((select sum(l.valor) from lancamento_caixa l
-               where l.sessao_id = s.id and l.tipo='entrada' and l.estorno_de is null
-                 and coalesce(l.categoria,'') <> 'suprimento'),0) as vendas,
-             coalesce((select sum(l.valor) from lancamento_caixa l
-               where l.sessao_id = s.id and l.categoria='sangria'),0) as sangrias,
-             coalesce((select sum(l.valor) from lancamento_caixa l
-               where l.sessao_id = s.id and l.categoria='suprimento'),0) as suprimentos
-      from caixa_sessao s
+             coalesce(mov.vendas, 0) as vendas, coalesce(mov.estornos, 0) as estornos,
+             coalesce(mov.outras_saidas, 0) as outras_saidas,
+             coalesce(mov.sangrias, 0) as sangrias, coalesce(mov.suprimentos, 0) as suprimentos
+      from s
+      left join mov on mov.sessao_id = s.id
       left join colaborador ab on ab.id = s.aberta_por_id
       left join colaborador fe on fe.id = s.fechada_por_id
-      where s.tenant_id = ${tenantId} ${sqlUnidade('s.unidade_id', atual)} and ${noPeriodo('s.aberta_em', ini, f)}
-      order by s.aberta_em desc`);
+      order by s.aberta_em desc, s.id`);
     return {
       periodo: { inicio: ini, fim: f },
       verFinanceiro: verFin,
@@ -638,7 +662,12 @@ export class RelatoriosService {
         abertaPor: r.abertaPor,
         fechadaPor: r.fechadaPor,
         abertura: m(r.abertura ?? 0),
+        // Venda (as entradas), estorno (negativo) e o líquido (venda + estorno + outras saídas) — a parte do turno fora da
+        // sangria e do suprimento, como no cupom (REL-R1-02).
         vendas: m(r.vendas ?? 0),
+        estornos: m(r.estornos ?? 0),
+        outrasSaidas: m(r.outras_saidas ?? 0),
+        liquido: m((paraCentavos(r.vendas) + paraCentavos(r.estornos) + paraCentavos(r.outras_saidas)) / 100),
         sangrias: m(r.sangrias ?? 0),
         suprimentos: m(r.suprimentos ?? 0),
         esperado: r.esperado != null ? m(r.esperado) : null,
@@ -661,24 +690,32 @@ export class RelatoriosService {
       left join colaborador fe on fe.id = s.fechada_por_id
       where s.tenant_id = ${tenantId} ${sqlUnidade('s.unidade_id', atual)} and s.id = ${sessaoId}`);
     if (!s) return null;
-    const porForma = await this.rows(sql`
-      select coalesce(forma,'—') as forma, count(*)::int as qtd,
-             coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as total
-      from lancamento_caixa
-      where tenant_id = ${tenantId} and sessao_id = ${sessaoId} and estorno_de is null
-        and coalesce(categoria,'') not in ('sangria','suprimento')
-      group by 1 order by total desc`);
+    // Por forma, pela APURAÇÃO DO FECHAMENTO (`common/apuracao-do-caixa.ts`, REL-R1-02 da auditoria de Relatórios): a mesma
+    // leitura, a mesma chave de forma (`formaDoCaixa`, V112) e a mesma divisão do movimento. Antes a conta era outra: tirava os
+    // lançamentos de estorno e deixava a venda estornada — o Pix de R$ 100 estornado no mesmo turno saía R$ 100 aqui e R$ 0 no
+    // fechamento. Agora cada forma traz a venda, o estorno, as outras saídas e o líquido; o líquido mais a sangria, o suprimento
+    // e (no dinheiro) a abertura é o esperado do fechamento. A forma que só teve sangria ou suprimento não entra na lista.
+    const apuracao = apurarPorFormaDoCaixa(await lerMovimentoDaSessao(this.db, tenantId, s.id))
+      .filter((a) => a.qtdVendas + a.qtdEstornos + a.qtdOutrasSaidas > 0)
+      .sort((a, b) => b.liquido - a.liquido || (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
+    const reais = (centavos: number) => m((centavos / 100).toFixed(2));
     // Quanto do que entrou na gaveta é taxa de serviço (gorjeta). O caixa recebe o valor
     // CHEIO — está certo, o dinheiro entra mesmo —, mas esse pedaço é repasse ao
     // funcionário e não faturamento. Sem a linha, o fechamento parece maior que a venda.
+    // Só o que é DESTA sessão (REL-R1-02): de cada comanda, o líquido dos lançamentos dela neste turno (a venda menos o estorno
+    // feito aqui), dividido pela mesma conta de `common/faturamento.ts`. Antes entrava a comanda INTEIRA de qualquer venda do
+    // turno — a estornada aqui e a paga em parte noutro turno também.
     const [gorj] = await this.rows(sql`
-      select coalesce(sum(${gorjetaComanda('c')}), 0) as gorjeta,
-             coalesce(sum(${faturamentoComanda('c')}), 0) as faturamento
-        from comanda c
-       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)}
-         and c.id in (select distinct l.comanda_id from lancamento_caixa l
-                       where l.tenant_id = ${tenantId} and l.sessao_id = ${sessaoId}
-                         and l.comanda_id is not null and l.estorno_de is null)`);
+      select coalesce(sum(${gorjetaComanda('x')}), 0) as gorjeta,
+             coalesce(sum(${faturamentoComanda('x')}), 0) as faturamento
+        from (select c.taxa_servico_pct, nesta.liquido as total
+                from (select l.comanda_id, sum(case when l.tipo = 'entrada' then l.valor else -l.valor end) as liquido
+                        from lancamento_caixa l
+                       where l.tenant_id = ${tenantId} and l.sessao_id = ${s.id} and l.comanda_id is not null
+                         and coalesce(l.categoria, '') not in ('sangria', 'suprimento')
+                       group by l.comanda_id) nesta
+                join comanda c on c.id = nesta.comanda_id
+               where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)}) x`);
     const movimentos = await this.rows(sql`
       select categoria, tipo, valor, descricao, created_at as "em"
       from lancamento_caixa
@@ -707,7 +744,18 @@ export class RelatoriosService {
         faturamento: m(Number(gorj?.faturamento ?? 0).toFixed(2)),
         gorjeta: m(Number(gorj?.gorjeta ?? 0).toFixed(2)),
       },
-      porForma: agruparPorForma(porForma).map((r) => ({ forma: r.forma, qtd: r.qtd, total: m(r.total) })),
+      // `total` é o LÍQUIDO da forma (venda + estorno + outras saídas); `qtd`, as vendas. Estorno e outras saídas vêm negativos.
+      porForma: apuracao.map((a) => ({
+        forma: rotuloDaFormaDoCaixa(a.chave),
+        chave: a.chave,
+        qtd: a.qtdVendas,
+        vendas: reais(a.vendas),
+        estornos: reais(a.estornos),
+        qtdEstornos: a.qtdEstornos,
+        outrasSaidas: reais(a.outrasSaidas),
+        qtdOutrasSaidas: a.qtdOutrasSaidas,
+        total: reais(a.liquido),
+      })),
       movimentos: movimentos.map((r) => ({
         categoria: r.categoria,
         tipo: r.tipo,
