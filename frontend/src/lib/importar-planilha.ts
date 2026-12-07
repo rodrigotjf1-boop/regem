@@ -153,3 +153,33 @@ export function unidadesPendentes<U extends { noArquivo: string }>(
   const usadas = new Set(escolhidas.map((l) => l.unidadeArquivo));
   return unidades.filter((u) => usadas.has(u.noArquivo) && !mapa[u.noArquivo]);
 }
+
+/** Uma célula de número que o servidor não conseguiu ler (o dado, o título da coluna no arquivo e o texto como veio). */
+export type NumeroNaoLido = { campo: 'minimo' | 'custo' | 'quantidade'; coluna: string; valor: string };
+
+/**
+ * As células de número que NÃO viraram número (EST-R1-89 da auditoria do Estoque, 06/12/2026), só das linhas que VÃO entrar e das
+ * colunas que a pessoa vai trazer: o formulário manda o número lido, e a célula não lida ia vazia, calada — o custo entrava 0 e o
+ * saldo não entrava. Servidor antigo não manda `naoLidos`: nada a avisar.
+ */
+export function numerosNaoLidos(
+  escolhidas: { linha: number; naoLidos?: NumeroNaoLido[] }[],
+  trazer: { minimo: boolean; custo: boolean; quantidade: boolean },
+): (NumeroNaoLido & { linha: number })[] {
+  return escolhidas.flatMap((l) => (l.naoLidos ?? []).filter((c) => trazer[c.campo]).map((c) => ({ ...c, linha: l.linha })));
+}
+
+/** O aviso, com a célula (linha, coluna e o que veio escrito) — até 5 e "mais N" — e o que acontece com ela se a pessoa seguir. */
+export function avisoDosNumerosNaoLidos(celulas: (NumeroNaoLido & { linha: number })[]): string {
+  if (!celulas.length) return '';
+  const lista = celulas
+    .slice(0, 5)
+    .map((c) => `linha ${c.linha}, coluna "${c.coluna}": "${c.valor}"`)
+    .join('; ');
+  const mais = celulas.length > 5 ? ` e mais ${celulas.length - 5}` : '';
+  return (
+    `Não consegui ler o número de ${celulas.length === 1 ? '1 célula' : `${celulas.length} células`} (${lista}${mais}). ` +
+    'Se importar assim, ela(s) entra(m) vazia(s): custo e mínimo 0, sem saldo inicial. Corrija a planilha e leia de novo, ou ' +
+    'desmarque o produto.'
+  );
+}

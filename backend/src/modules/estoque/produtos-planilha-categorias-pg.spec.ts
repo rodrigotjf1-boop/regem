@@ -124,4 +124,18 @@ descrever('categorias na importação de produtos do estoque (Postgres real)', (
     expect(r.categoriasCriadas).toEqual(previa.categoriasNovas); // o que a prévia anuncia é o que a importação cria
     expect(await categoriasDe(t)).toEqual(['Frutas']);
   });
+
+  // AUDITORIA DO ESTOQUE ("Rodada 1" do PDF de 06/12/2026) — pelo SERVIÇO: a prévia recebe a leitura inteira do arquivo.
+  it('EST-R1-89 e EST-R1-105 pelo serviço: o Excel com o custo em célula de TEXTO "R$ 1.234,50" lê 1234,5 e avisa o "dez" do saldo; o CSV com a linha 2 vazia diz linha 3', async () => {
+    const t = await empresa();
+    const p = planilha();
+    const xlsx = escreverXlsx([
+      ['Produto', 'Unidade', 'Custo médio', 'Saldo'],
+      ['Farinha R1-89', 'kg', 'R$ 1.234,50', 'dez'],
+    ]);
+    const a: any = await p.previa(t, xlsx, 'texto.xlsx', null);
+    expect(a.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: null, naoLidos: [{ campo: 'quantidade', coluna: 'Saldo', valor: 'dez' }] }); // antes: custo null, sem aviso
+    const b: any = await p.previa(t, Buffer.from('Produto;Unidade\r\n\r\nFarinha R1-105;kg\r\n', 'utf8'), 'vazia.csv', null);
+    expect(b.linhas.map((l: any) => [l.nome, l.linha])).toEqual([['Farinha R1-105', 3]]); // antes: 2
+  });
 });

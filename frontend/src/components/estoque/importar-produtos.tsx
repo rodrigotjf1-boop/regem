@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { avisoDaImportacao, categoriasQueSeraoCriadas, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
+import { avisoDaImportacao, avisoDosNumerosNaoLidos, categoriasQueSeraoCriadas, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, numerosNaoLidos, unidadesPendentes, type NumeroNaoLido } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,8 @@ type Linha = {
   estoqueMinimo: number | null;
   custo: number | null;
   quantidade: number | null;
+  // As células de número que não converteram (EST-R1-89): o servidor manda só quando há. Servidor antigo não manda.
+  naoLidos?: NumeroNaoLido[];
   situacao: Situacao;
   // Só na `repetido` (EST-R2-14): a linha que a bloqueia e o que ela seria sem o bloqueio. Servidor antigo não manda.
   repetidoDe?: number;
@@ -135,6 +137,19 @@ export function ImportarProdutos({
   const categoriasCriadas = categoriasQueSeraoCriadas(previa?.categoriasNovas ?? [], escolhidos);
   const unidadesEscolhidas = new Set(escolhidos.map((l) => l.unidadeArquivo));
   const semUnidade = previa ? unidadesPendentes(previa.unidades, escolhidos, mapa) : [];
+  // As células de número que o servidor não leu, das linhas marcadas e das colunas que vão entrar (EST-R1-89): o aviso diz qual
+  // célula, ANTES do "Importar" — antes ela ia vazia, calada.
+  const trazendo = {
+    minimo: trazerMinimo && !!previa?.colunas.minimo,
+    custo: trazerCusto && !!previa?.colunas.custo,
+    quantidade: trazerSaldo && !!previa?.colunas.quantidade,
+  };
+  const naoLidos = numerosNaoLidos(escolhidos, trazendo);
+  const avisoNaoLidos = naoLidos.length ? (
+    <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
+      {avisoDosNumerosNaoLidos(naoLidos)}
+    </p>
+  ) : null;
   const alternar = (linha: number) =>
     setMarcados((s) => {
       const n = new Set(s);
@@ -317,6 +332,7 @@ export function ImportarProdutos({
                 </span>
               </label>
             </fieldset>
+            {avisoNaoLidos}
             <p className={texto2}>
               {categoriasCriadas.length
                 ? `Categorias que serão criadas (${categoriasCriadas.length}): ${categoriasCriadas.join(', ')}. `
@@ -369,6 +385,7 @@ export function ImportarProdutos({
                 </>
               )}
             </div>
+            {avisoNaoLidos}
             <CaixaDaConferencia>
               {(empilhada) => (
               <table className={`w-full border-collapse ${empilhada ? '' : 'min-w-[640px]'}`}>
@@ -418,6 +435,12 @@ export function ImportarProdutos({
                               {[l.nomeComercial ? `Na compra: ${l.nomeComercial}` : '', l.marcas?.length ? `${l.marcas.length === 1 ? 'Marca' : 'Marcas'}: ${l.marcas.join('; ')}` : ''].filter(Boolean).join(' · ')}
                             </span>
                           )}
+                          {/* A célula de número que não foi lida (EST-R1-89), na própria linha — só das colunas que vão entrar. */}
+                          {(l.naoLidos ?? []).filter((c) => trazendo[c.campo]).map((c) => (
+                            <span key={c.campo} className="block break-words text-xs font-medium text-foreground">
+                              ⚠ {c.coluna}: &quot;{c.valor}&quot; não é número — entra vazio
+                            </span>
+                          ))}
                           {/* Sem espaço para as colunas, o que seriam as outras colunas vem aqui embaixo. */}
                           {empilhada && (
                             <>

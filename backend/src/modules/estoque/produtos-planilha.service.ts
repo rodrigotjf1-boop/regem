@@ -43,10 +43,11 @@ export class ProdutosPlanilhaService {
       );
     const categorias = await this.estoque.listCategorias(tenantId);
     try {
-      const { tabela, decimalPonto } = lerTabela(buffer, nomeArquivo);
+      // A leitura inteira: a linha física de cada produto (EST-R1-105) e, no Excel, quais células são número cru (EST-R1-89).
+      const leitura = lerTabela(buffer, nomeArquivo);
       return {
         arquivo: nomeArquivo,
-        ...montarPrevia(tabela, decimalPonto, existentes, categorias.map((c) => c.nome)),
+        ...montarPrevia(leitura.tabela, leitura.decimalPonto, existentes, categorias.map((c) => c.nome), leitura),
       };
     } catch (e: any) {
       // Arquivo ilegível ou sem a coluna do nome é erro de quem enviou, com a frase que explica.

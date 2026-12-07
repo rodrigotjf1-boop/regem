@@ -393,3 +393,111 @@ describe('planilha de produtos — exportação', () => {
     expect(p.resumo).toMatchObject({ total: 2, iguais: 2, novos: 0, parecidos: 0 });
   });
 });
+
+// AUDITORIA DO ESTOQUE ("Rodada 1" do PDF de 06/12/2026) — FRENTE B, a parte da planilha que não toca o banco.
+/** Um .xlsx montado à mão (ZIP sem compressão), para pôr as linhas onde o Excel põe: a linha vazia NÃO é gravada. */
+function xlsxComLinhas(linhasXml: string): Buffer {
+  const arquivos: Record<string, string> = {
+    'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet><sheetData>${linhasXml}</sheetData></worksheet>`,
+  };
+  const locais: Buffer[] = [];
+  const centrais: Buffer[] = [];
+  let offset = 0;
+  for (const [nome, conteudo] of Object.entries(arquivos)) {
+    const dados = Buffer.from(conteudo, 'utf8');
+    const nomeB = Buffer.from(nome, 'utf8');
+    const l = Buffer.alloc(30);
+    l.writeUInt32LE(0x04034b50, 0);
+    l.writeUInt32LE(dados.length, 18);
+    l.writeUInt32LE(dados.length, 22);
+    l.writeUInt16LE(nomeB.length, 26);
+    locais.push(l, nomeB, dados);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt32LE(dados.length, 20);
+    c.writeUInt32LE(dados.length, 24);
+    c.writeUInt16LE(nomeB.length, 28);
+    c.writeUInt32LE(offset, 42);
+    centrais.push(c, nomeB);
+    offset += 30 + nomeB.length + dados.length;
+  }
+  const dir = Buffer.concat(centrais);
+  const fim = Buffer.alloc(22);
+  fim.writeUInt32LE(0x06054b50, 0);
+  fim.writeUInt16LE(1, 8);
+  fim.writeUInt16LE(1, 10);
+  fim.writeUInt32LE(dir.length, 12);
+  fim.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locais, dir, fim]);
+}
+/**
+ * A prévia como o serviço a monta: com a leitura inteira (a linha física e, no Excel, o tipo de cada célula). Sem tipo (`any`): a
+ * prova no código antigo falha caso a caso, não na compilação.
+ */
+const previaDoArquivo = (arquivo: Buffer, nome: string): any => {
+  const leitura = lerTabela(arquivo, nome);
+  return (montarPrevia as any)(leitura.tabela, leitura.decimalPonto, [], [], leitura);
+};
+
+describe('planilha de produtos — auditoria R1 de 06/12 (frente B)', () => {
+  // EST-R1-105: a prévia contava a linha pela posição DEPOIS de tirar as vazias.
+  it('EST-R1-105: CSV com o cabeçalho na linha 1, a linha 2 vazia e "Farinha" na 3 → a prévia diz linha 3 (antes: 2)', () => {
+    const p = previaDoArquivo(Buffer.from('Produto;Unidade\r\n\r\nFarinha;kg\r\n', 'utf8'), 'farinha.csv');
+    expect(p.linhas).toEqual([expect.objectContaining({ nome: 'Farinha', linha: 3 })]);
+    // A quebra DENTRO de aspas também é linha do arquivo: o Feijão começa na 4.
+    const q = previaDoArquivo(Buffer.from('Produto;Unidade\n"Arroz\ntipo 1";kg\nFeijão;kg\n', 'utf8'), 'arroz.csv');
+    expect(q.linhas.map((l) => [l.nome, l.linha])).toEqual([['Arroz tipo 1', 2], ['Feijão', 4]]);
+  });
+
+  it('EST-R1-105: Excel sem a linha 2 (o Excel não grava a linha vazia) e "Farinha" na 3 → linha 3 (antes: 2)', () => {
+    const arquivo = xlsxComLinhas(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Produto</t></is></c><c r="B1" t="inlineStr"><is><t>Unidade</t></is></c></row>' +
+        '<row r="3"><c r="A3" t="inlineStr"><is><t>Farinha</t></is></c><c r="B3" t="inlineStr"><is><t>kg</t></is></c></row>' +
+        '<row r="7"><c r="A7" t="inlineStr"><is><t>Sal</t></is></c></row>',
+    );
+    expect(previaDoArquivo(arquivo, 'farinha.xlsx').linhas.map((l) => [l.nome, l.linha])).toEqual([['Farinha', 3], ['Sal', 7]]);
+  });
+
+  // EST-R1-89: no Excel, toda célula era lida como número cru (ponto decimal) — a de TEXTO "R$ 1.234,50" virava vazio, calado.
+  it('EST-R1-89: Excel com "R$ 1.234,50" no custo e "1.234,5 kg" no saldo em célula de TEXTO → 1234,5 (antes: vazio), como o CSV', () => {
+    const linhas = [
+      ['Produto', 'Unidade', 'Custo médio', 'Saldo', 'Estoque mínimo'],
+      ['Farinha de teste', 'kg', 'R$ 1.234,50', '1.234,5 kg', 2.5], // texto, texto e o número cru
+      ['Açúcar de teste', 'kg', '0.427', '1.500', '12,75'], // texto com ponto e sem milhar; milhar; vírgula
+    ];
+    const xlsx = previaDoArquivo(escreverXlsx(linhas), 'texto.xlsx');
+    expect(xlsx.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: 1234.5, estoqueMinimo: 2.5 });
+    expect(xlsx.linhas[0].naoLidos).toBeUndefined();
+    expect(xlsx.linhas[1]).toMatchObject({ custo: 0.427, quantidade: 1500, estoqueMinimo: 12.75 });
+    // O controle do auditor: o MESMO conteúdo em CSV.
+    const csv = previaDoArquivo(escreverCsv(linhas), 'texto.csv');
+    expect(csv.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: 1234.5, estoqueMinimo: 2.5 });
+    expect(csv.linhas[1]).toMatchObject({ custo: 0.427, quantidade: 1500, estoqueMinimo: 12.75 });
+    // A célula de NÚMERO do Excel segue o valor cru com ponto (o relatório do Alô Chefia grava assim).
+    expect(previaDoArquivo(escreverXlsx([['Produto', 'Custo médio'], ['Queijo de teste', 1234.5]]), 'n.xlsx').linhas[0].custo).toBe(1234.5);
+  });
+
+  it('EST-R1-89: a célula preenchida que NÃO vira número vem em `naoLidos` com a coluna e o texto (antes: vazio, sem aviso)', () => {
+    const linhas = [
+      ['Produto', 'Unidade', 'Custo médio', 'Saldo', 'Estoque mínimo'],
+      ['Farinha de teste', 'kg', 'dez reais', '—', ''],
+      ['Sal de teste', 'kg', 3, 4, 1],
+    ];
+    for (const [nome, arquivo] of [['p.xlsx', escreverXlsx(linhas)], ['p.csv', escreverCsv(linhas)]] as [string, Buffer][]) {
+      const p = previaDoArquivo(arquivo, nome);
+      expect([nome, p.linhas[0]]).toEqual([
+        nome,
+        expect.objectContaining({
+          custo: null,
+          quantidade: null,
+          estoqueMinimo: null,
+          naoLidos: [
+            { campo: 'custo', coluna: 'Custo médio', valor: 'dez reais' },
+            { campo: 'quantidade', coluna: 'Saldo', valor: '—' },
+          ],
+        }),
+      ]);
+      expect([nome, p.linhas[1].naoLidos]).toEqual([nome, undefined]); // tudo lido: o campo nem vai
+    }
+  });
+});
