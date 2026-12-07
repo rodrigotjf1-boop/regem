@@ -26,7 +26,8 @@ const hojeNaLoja = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Ame
 const somarDias = (iso: string, n: number) => {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  const p2 = (x: number) => String(x).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
 };
 
 descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgres real)', () => {
