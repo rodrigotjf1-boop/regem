@@ -371,4 +371,50 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
       await expect(cardapio.receberPedido(l.token, { tipo: 'retirada', cliente: 'Cliente', telefone: telefone(), formaPagamento: 'entrega', confirmarRepetido: true, itens: [{ produtoId: l.lanche, quantidade: 1 }] } as any)).resolves.toMatchObject({ total: 20 });
     });
   });
+
+  // Pendências do dono (07/12/2026, "corrigir agora"): achadas fora do PDF na Promoções R1b.
+  describe('a variação é escolha obrigatória também no servidor', () => {
+    const pedirItem = (l: Loja, item: any, extra: any = {}) =>
+      cardapio.receberPedido(
+        l.token,
+        { tipo: 'retirada', cliente: 'Cliente de teste', telefone: telefone(), formaPagamento: 'entrega', confirmarRepetido: true, itens: [item], ...extra } as any,
+      ) as Promise<any>;
+
+    it('produto com variação ativa e o pedido sem ela: recusa com o nome do produto (antes, fechava pelo preço do produto)', async () => {
+      const l = await loja({ preco: 30 });
+      const grande = (await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda) values ($1,$2,'Grande',35) returning id`, [l.t, l.lanche]))[0]
+        .id as string;
+      await expect(pedirItem(l, { produtoId: l.lanche, quantidade: 1 })).rejects.toThrow('Escolha uma opção de Lanche de teste.');
+      expect(await q(`select id from pedido_externo where tenant_id = $1`, [l.t])).toEqual([]);
+      // com a variação: o preço dela
+      await expect(pedirItem(l, { produtoId: l.lanche, variacaoId: grande, quantidade: 1 })).resolves.toMatchObject({ ok: true, total: 35 });
+    });
+
+    it('variação inativa ou excluída não obriga; a ocorrência da encomenda recorrente não é recusada', async () => {
+      const l = await loja({ preco: 30 });
+      await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda, ativo) values ($1,$2,'Grande',35,false)`, [l.t, l.lanche]);
+      await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda, deleted_at) values ($1,$2,'Média',33,now())`, [l.t, l.lanche]);
+      await expect(pedirItem(l, { produtoId: l.lanche, quantidade: 1 })).resolves.toMatchObject({ ok: true, total: 30 });
+      // agora com uma ativa: a ocorrência gerada pela rotina (`_sistema`) repete o combinado antes da variação existir
+      await q(`insert into produto_variacao (tenant_id, produto_id, nome, preco_venda) values ($1,$2,'Pequena',28)`, [l.t, l.lanche]);
+      await expect(pedirItem(l, { produtoId: l.lanche, quantidade: 1 })).rejects.toThrow('Escolha uma opção de Lanche de teste.');
+      await expect(pedirItem(l, { produtoId: l.lanche, quantidade: 1 }, { _sistema: true })).resolves.toMatchObject({ ok: true, total: 30 });
+    });
+  });
+
+  describe('o cupom desligado no meio do fechamento não gasta o uso', () => {
+    it('a reserva confere o cupom ativo sob a trava: desligado depois da leitura = "indisponível" e nada gravado', async () => {
+      const l = await loja({ preco: 20 });
+      const cupomId = await cupomNovo(l, { codigo: 'DEZ', valor: 10 });
+      const reservar = (pedidoId: string) =>
+        db.transaction((tx: any) => (cardapio as any).reservarUsoDoCupom(tx, { tenantId: l.t, cupomId, pedidoId, telefone: telefone(), clienteId: null }));
+      await q(`update cupom set ativo = false where id = $1`, [cupomId]);
+      await expect(reservar(randomUUID())).resolves.toBe('indisponivel'); // antes: null (o uso era gravado)
+      expect(await usos(cupomId)).toEqual([]);
+      await q(`update cupom set ativo = true where id = $1`, [cupomId]);
+      const p = randomUUID();
+      await expect(reservar(p)).resolves.toBeNull();
+      expect(await usos(cupomId)).toEqual([{ pedido_id: p }]);
+    });
+  });
 });

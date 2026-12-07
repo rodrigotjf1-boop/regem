@@ -86,6 +86,10 @@ descrever('descontos no cancelamento (Postgres real)', () => {
   /**
    * Um pedido do cardápio com tudo o que o cliente ganhou e usou: R$ 4 de cashback GANHO, R$ 3 de cashback GASTO, um ponto
    * de fidelidade e o cupom. `horasAtras` = há quanto tempo foi feito (a baixa administrativa pega os de mais de 24 h).
+   * Na ordem em que acontece: o cliente já tinha R$ 5 de um pedido anterior (o fechamento só aceita usar o que existe), usou
+   * R$ 3 neste pedido e ganhou R$ 4 com ele depois. Antes os dois lançamentos nasciam juntos com o saldo zerado — o uso de R$ 3
+   * sem saldo, que o fechamento recusa; com a regra do dono de 07/12/2026 (ERR-1539: o estorno tira só o que AINDA resta do
+   * crédito do pedido) esse caso impossível dava −1 no lugar de −4.
    */
   async function pedido(l: Loja, status = 'novo', horasAtras = 0) {
     const id = await um(
@@ -93,7 +97,13 @@ descrever('descontos no cancelamento (Postgres real)', () => {
        values ($1,$2,'cardapio',$3,$4,'entrega','[]'::jsonb,30,'Bia',$5, now() - ($6 || ' hours')::interval) returning id`,
       [l.t, l.u, randomUUID(), status, TEL, horasAtras],
     );
-    await q(`insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, pedido_id) values ($1,$2,'valor',4,'credito',$3), ($1,$2,'valor',-3,'resgate',$3)`, [l.t, TEL, id]);
+    await q(
+      `insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, pedido_id, criado_em) values
+         ($1,$2,'valor',5,'credito',$4, now() - interval '2 hours'),
+         ($1,$2,'valor',-3,'resgate',$3, now() - interval '1 minute'),
+         ($1,$2,'valor',4,'credito',$3, now())`,
+      [l.t, TEL, id, randomUUID()],
+    );
     await q(`insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id) values ($1,$2,$3,$4)`, [l.t, l.plano, TEL, id]);
     await q(`insert into cupom_uso (tenant_id, cupom_id, telefone, pedido_id) values ($1,$2,$3,$4)`, [l.t, l.cupom, TEL, id]);
     return id;
