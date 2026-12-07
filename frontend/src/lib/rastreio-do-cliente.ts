@@ -1,0 +1,31 @@
+/**
+ * O que a página do rastreio do cliente (`/r/…`) diz sobre o mapa (pedido do dono, 07/12/2026 — o pedido nº 22 saiu sem
+ * entregador no app e a página dizia "assim que o entregador sair… você o verá se movendo aqui", com só a casa no mapa).
+ * A posição ao vivo só existe com o entregador no app da loja e o GPS dos últimos 10 minutos (`rastreioPublico`); a rota
+ * pelas ruas, só com o pedido a caminho e essa posição. Sem ela, a página diz o que se sabe, sem prometer o que não vai
+ * aparecer.
+ */
+export type MapaDoRastreio = {
+  status: string;
+  loja?: { lat: number; lng: number } | null;
+  destino?: { lat: number; lng: number } | null;
+  entregador?: { pos: { lat: number; lng: number } | null; nome: string | null } | null;
+};
+
+/** O que está no mapa: só os marcadores que aparecem agora. */
+export function legendaDoMapa(d: MapaDoRastreio): string {
+  return [d.loja && '🏪 Loja', d.destino && '🏠 Seu endereço', d.entregador?.pos && '🛵 Entregador']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** O texto embaixo do mapa. */
+export function textoDoMapa(d: MapaDoRastreio): string {
+  if (d.entregador?.pos)
+    return `${d.entregador.nome ? `${d.entregador.nome} está` : 'O entregador está'} a caminho — a posição atualiza sozinha.`;
+  if (d.status === 'despachado')
+    return d.entregador
+      ? 'O entregador já saiu — a posição dele aparece aqui assim que o celular dele mandar o sinal.'
+      : 'Seu pedido saiu para entrega e está a caminho.';
+  return 'Quando o pedido sair para entrega, você acompanha por aqui.';
+}

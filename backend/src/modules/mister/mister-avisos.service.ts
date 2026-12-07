@@ -11,6 +11,7 @@ import { EDGE_JANELA_MIN } from '../../common/edge-ativo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { sqlEsperaOPagamentoOnline } from '../delivery/deve-materializar';
 import { perfilPadrao, podeAcessar } from '../../auth/permissoes';
 import { MAX_TENTATIVAS_CONSULTA_DA_NOTA } from '../fiscal/fiscal.service';
 import { AlertaKdsService } from '../kds/alerta-kds.service';
@@ -1014,6 +1015,7 @@ export class MisterAvisosService implements OnModuleInit {
             from mister_aviso a
             join pedido_externo p on p.id = (a.dados ->> 'pedidoId')::uuid and p.tenant_id = a.tenant_id
                                  and p.status = a.dados ->> 'etapa' and p.deleted_at is null
+                                 and not ${sqlEsperaOPagamentoOnline('p')}
             join empresa emp on emp.id = a.tenant_id and emp.deleted_at is null
             left join mister_aviso_regra r on r.tenant_id = a.tenant_id and r.tipo = 'pedido_parado'
             left join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id
@@ -1032,6 +1034,8 @@ export class MisterAvisosService implements OnModuleInit {
              and p.deleted_at is null
              and p.criado_em > now() - make_interval(hours => ${PEDIDO_PARADO_JANELA_H})
              and (p.status in ('novo', 'confirmado') or (p.status = 'pronto' and p.tipo = 'entrega'))
+             -- O pedido que ainda espera o Pix não chegou à loja (07/12/2026): não está parado nela.
+             and not ${sqlEsperaOPagamentoOnline('p')}
              and greatest(
                    case p.status
                      when 'novo' then p.criado_em
@@ -1208,6 +1212,7 @@ export class MisterAvisosService implements OnModuleInit {
              case when i.regra = 'servidor_sem_sinal' then (
                select count(*)::int from pedido_externo pe
                 where pe.tenant_id = i.tenant_id and pe.status in ('novo', 'confirmado')
+                  and not ${sqlEsperaOPagamentoOnline('pe')}
                   and (i.unidade_id is null or pe.unidade_id = i.unidade_id or pe.unidade_id is null)
                   and pe.criado_em > now() - make_interval(hours => ${PEDIDO_ESPERANDO_H})) end as esperando,
              exists (select 1 from mister_aviso a where a.tenant_id = i.tenant_id and a.situacao = 'aberto'

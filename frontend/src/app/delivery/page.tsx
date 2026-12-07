@@ -105,6 +105,20 @@ const STATUS_VIVO: Record<string, { label: string; cls: string }> = {
 // Pedidos "pendentes" (pré-despacho) e "em andamento" (em rota).
 const ST_PENDENTES = ['novo', 'confirmado', 'pronto'];
 
+/**
+ * O pedido pede o código do cliente na entrega? O servidor diz (`pedeCodigoNaEntrega`, 07/12/2026). O servidor da loja de
+ * versão antiga não manda: vale a regra de antes — a entrega própria do iFood (deliveredBy MERCHANT) e da 99 (delivery_type 2).
+ */
+function pedeOCodigo(p: any): boolean {
+  if (typeof p?.pedeCodigoNaEntrega === 'boolean') return p.pedeCodigoNaEntrega;
+  if (p?.tipo === 'retirada') return false;
+  const raw = p?.raw ?? {};
+  return (
+    (p?.canal === '99food' && Number(raw?.delivery_type) === 2) ||
+    (p?.canal === 'ifood' && String(raw?.delivery?.deliveredBy ?? '').toUpperCase() === 'MERCHANT')
+  );
+}
+
 // Pedido AGENDADO (mig 455, D4) que ainda não entrou em preparo: "Agendado" (situação que filtra), sem contar atraso; na
 // hora, vira "Em produção". A regra é a mesma da Retirada e da agenda das Encomendas (`lib/agendado-aguarda.ts`).
 const ORDEM_PENDENTE: Record<string, number> = { novo: 0, confirmado: 1, pronto: 2 };
@@ -396,16 +410,12 @@ export default function DeliveryPage() {
     setReabrir(p);
   }
 
-  // Finalizar: só a ENTREGA PRÓPRIA (loja entrega) valida o código de 4 dígitos do
-  // cliente → abre o modal. Detecta pelo bruto: 99food delivery_type=2; iFood
-  // deliveredBy=MERCHANT (verifyDeliveryCode é do módulo Order, que o Regem tem).
-  // Logística do marketplace: a loja não finaliza com código (conclui via webhook).
+  // Finalizar o pedido EM ROTA que pede o código do cliente (pedido do dono, 07/12/2026 — o nº 22 foi finalizado sem ele):
+  // abre o diálogo do código; sem o código, o presidente finaliza direto e os outros só com a senha de um gerente. O
+  // servidor diz quem pede (`pedeCodigoNaEntrega`, a entrega da loja com o código do Regem e a do iFood/99 com o deles) e
+  // recusa o Finalizar sem ele. O "entregue" (o app do entregador já conferiu) finaliza direto.
   async function finalizarFlow(p: any) {
-    const raw = p?.raw ?? {};
-    const entregaPropria =
-      (p.canal === '99food' && Number(raw?.delivery_type) === 2) ||
-      (p.canal === 'ifood' && String(raw?.delivery?.deliveredBy ?? '').toUpperCase() === 'MERCHANT');
-    if (entregaPropria && p.tipo !== 'retirada') {
+    if (p.status === 'despachado' && pedeOCodigo(p)) {
       setCodigoEntrega({ pedido: p, codigo: '' });
       return;
     }
@@ -423,29 +433,12 @@ export default function DeliveryPage() {
         await reload();
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao finalizar');
-    }
-  }
-
-  // Valida o código de entrega no canal → se OK, conclui o pedido.
-  async function confirmarCodigoEntrega() {
-    if (!codigoEntrega) return;
-    const { pedido, codigo } = codigoEntrega;
-    if (!codigo.trim()) return toast.error('Digite o código de entrega.');
-    try {
-      const r: any = await api.confirmarCodigoDelivery(pedido.id, codigo.trim());
-      if (!r?.valid) {
-        toast.error(r?.msg || 'Código inválido — confira com o cliente.');
+      // A lista estava velha (ou o servidor da loja é o que decide): o servidor pediu o código — abre o diálogo.
+      if (e instanceof ApiError && e.code === 'CODIGO_DE_ENTREGA') {
+        setCodigoEntrega({ pedido: p, codigo: '' });
         return;
       }
-      setCodigoEntrega(null);
-      if (r?.precisaConferencia) setFilaConferencia([pedido]);
-      else {
-        toast.success('Entrega confirmada.');
-        await reload();
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao confirmar a entrega');
+      toast.error(e instanceof Error ? e.message : 'Erro ao finalizar');
     }
   }
 
@@ -484,7 +477,14 @@ export default function DeliveryPage() {
   // Finaliza em massa os "em andamento" marcados. Pagos online concluem direto; os
   // a-receber entram na FILA de conferência (abre a tela p/ cada um antes de concluir).
   async function finalizarEmMassa() {
-    const alvos = andamento.filter((p) => marcadosAnd.has(p.id) && ['despachado', 'entregue'].includes(p.status));
+    const marcados = andamento.filter((p) => marcadosAnd.has(p.id) && ['despachado', 'entregue'].includes(p.status));
+    // Em rota com o código pedido: só o presidente finaliza sem ele (07/12/2026); para os outros, um a um, pelo código.
+    const pedemCodigo = cat === 'presidente' ? [] : marcados.filter((p) => p.status === 'despachado' && pedeOCodigo(p));
+    if (pedemCodigo.length)
+      toast.error(
+        `${pedemCodigo.length} pedido(s) em rota pedem o código do cliente: finalize um a um, com o código ou a senha de um gerente.`,
+      );
+    const alvos = marcados.filter((p) => !pedemCodigo.includes(p));
     if (!alvos.length) return;
     const online = alvos.filter((p) => p.pago);
     const aReceber = alvos.filter((p) => !p.pago);
@@ -974,37 +974,18 @@ export default function DeliveryPage() {
         </div>
       )}
 
-      {/* Modal: confirmar entrega por CÓDIGO (entrega própria 99food/iFood) */}
+      {/* A entrega que pede o código do cliente: o código, ou sem ele o presidente / a senha de um gerente (07/12/2026). */}
       {codigoEntrega && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onClick={() => setCodigoEntrega(null)}>
-          <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-lg" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display text-lg font-bold">Código de entrega</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Peça o código ao cliente e digite abaixo para confirmar a entrega no{' '}
-              <strong>{CANAL_LABEL[codigoEntrega.pedido.canal] ?? codigoEntrega.pedido.canal}</strong>.
-            </p>
-            <input
-              autoFocus
-              inputMode="numeric"
-              value={codigoEntrega.codigo}
-              onChange={(e) => setCodigoEntrega((s) => (s ? { ...s, codigo: e.target.value } : s))}
-              onKeyDown={(e) => { if (e.key === 'Enter') confirmarCodigoEntrega(); }}
-              placeholder="Código do cliente"
-              className="mt-4 w-full rounded-lg border border-border bg-background px-3 py-2 text-center text-lg tracking-widest outline-none focus:ring-2 focus:ring-primary/40"
-            />
-            <div className="mt-4 flex flex-col gap-2">
-              <button type="button" onClick={confirmarCodigoEntrega} className="h-10 rounded-lg bg-primary font-display font-semibold text-primary-foreground transition-opacity hover:opacity-90">
-                Confirmar entrega
-              </button>
-              <button type="button" onClick={() => { const p = codigoEntrega.pedido; setCodigoEntrega(null); finalizarDireto(p); }} className="h-9 text-sm text-muted-foreground hover:underline">
-                Finalizar sem código
-              </button>
-              <button type="button" onClick={() => setCodigoEntrega(null)} className="h-9 text-sm text-muted-foreground hover:underline">
-                Cancelar
-              </button>
-            </div>
-          </div>
-        </div>
+        <EntregaComCodigoModal
+          pedido={codigoEntrega.pedido}
+          nivel={cat}
+          onFechar={() => setCodigoEntrega(null)}
+          onEntregue={(p) => {
+            setCodigoEntrega(null);
+            // A entrega ficou confirmada ("entregue"): o Finalizar conclui na hora (pago) ou abre a conferência (a receber).
+            void finalizarDireto(p);
+          }}
+        />
       )}
 
       {reabrir && (
@@ -1647,6 +1628,177 @@ function ReabrirModal({ pedido, onFechar, onReaberto }: { pedido: any; onFechar:
         <label htmlFor={campoId} className="block font-medium">Senha de quem libera</label>
         <Input id={campoId} data-foco-inicial {...campoSenha} value={senha} onChange={(e) => setSenha(e.target.value)} />
         {erro && <p role="alert" className="font-medium text-destructive">{erro}</p>}
+      </form>
+    </Dialogo>
+  );
+}
+
+// ---- A entrega que pede o código do cliente (pedido do dono, 07/12/2026) ----
+// O código que o cliente recebeu (o de 4 dígitos do Regem, com o link de acompanhamento, ou o do app do iFood/99). Sem o
+// código: o presidente finaliza direto; o gerente confirma com a senha de gerência; os outros, só com a senha de um gerente
+// (o servidor confere — `entregue-sem-codigo`). Fica aberto até dar certo: código ou senha errados mostram o motivo ali.
+function EntregaComCodigoModal({
+  pedido,
+  nivel,
+  onFechar,
+  onEntregue,
+}: {
+  pedido: any;
+  nivel: string | null;
+  onFechar: () => void;
+  onEntregue: (p: any) => void;
+}) {
+  const formId = useId();
+  const codigoId = useId();
+  const senhaId = useId();
+  const campoSenha = useSenhaSemSalvar();
+  const [modo, setModo] = useState<'codigo' | 'senha'>('codigo');
+  const [codigo, setCodigo] = useState('');
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const presidente = nivel === 'presidente';
+  const doCanal = pedido.canal === 'ifood' || pedido.canal === '99food';
+  const canal = CANAL_LABEL[pedido.canal] ?? pedido.canal;
+
+  async function confirmarCodigo() {
+    if (!codigo.trim()) {
+      setErro('Digite o código de entrega.');
+      return;
+    }
+    setErro('');
+    setEnviando(true);
+    try {
+      const r: any = await api.confirmarCodigoDelivery(pedido.id, codigo.trim());
+      if (!r?.valid) {
+        setErro(r?.msg || 'Código inválido — confira com o cliente.');
+        setEnviando(false);
+        return;
+      }
+      onEntregue(pedido);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não foi possível confirmar a entrega.');
+      setEnviando(false);
+    }
+  }
+
+  async function semCodigo() {
+    if (!presidente && !senha.trim()) {
+      setErro('Digite a senha de um gerente.');
+      return;
+    }
+    setErro('');
+    setEnviando(true);
+    try {
+      await api.entregueSemCodigoDelivery(pedido.id, presidente ? undefined : senha);
+      onEntregue(pedido);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não foi possível confirmar a entrega.');
+      setEnviando(false);
+    }
+  }
+
+  function enviar(e: React.FormEvent) {
+    e.preventDefault();
+    if (enviando) return;
+    void (modo === 'codigo' ? confirmarCodigo() : semCodigo());
+  }
+
+  return (
+    <Dialogo
+      titulo={`Código de entrega ${pedido.displayId ?? ''}`.trim()}
+      aoFechar={onFechar}
+      rodape={
+        <>
+          <Button type="button" variant="outline" onClick={onFechar} disabled={enviando}>
+            Cancelar
+          </Button>
+          <Button type="submit" form={formId} disabled={enviando}>
+            {enviando ? 'Confirmando…' : modo === 'codigo' ? 'Confirmar entrega' : 'Finalizar sem código'}
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} onSubmit={enviar} noValidate className="space-y-2 text-sm">
+        {modo === 'codigo' ? (
+          <>
+            <p className="text-muted-foreground">
+              {doCanal
+                ? `Peça ao cliente o código que aparece no app do ${canal} e digite abaixo.`
+                : 'Peça ao cliente o código de 4 dígitos que ele recebeu com o link de acompanhamento do pedido.'}
+            </p>
+            <label htmlFor={codigoId} className="block font-medium">
+              Código do cliente
+            </label>
+            <Input
+              id={codigoId}
+              data-foco-inicial
+              inputMode="numeric"
+              autoComplete="off"
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value)}
+              className="text-center text-lg tracking-widest"
+            />
+            {erro && (
+              <p role="alert" className="font-medium text-destructive">
+                {erro}
+              </p>
+            )}
+            <div className="pt-1">
+              {presidente ? (
+                <button
+                  type="button"
+                  disabled={enviando}
+                  onClick={() => void semCodigo()}
+                  className="text-sm font-medium text-muted-foreground underline-offset-2 hover:underline"
+                >
+                  Finalizar sem código
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={enviando}
+                  onClick={() => {
+                    setErro('');
+                    setModo('senha');
+                  }}
+                  className="text-sm font-medium text-muted-foreground underline-offset-2 hover:underline"
+                >
+                  O cliente está sem o código?
+                </button>
+              )}
+              <p className="mt-1 text-xs text-muted-foreground">A entrega sem o código fica na auditoria, com quem liberou.</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-muted-foreground">
+              {nivel === 'gerente'
+                ? 'Sem o código, a entrega só é finalizada com a senha de gerência. Confirme com a sua senha.'
+                : 'Sem o código, só um gerente libera: peça para ele digitar a senha dele aqui.'}
+            </p>
+            <label htmlFor={senhaId} className="block font-medium">
+              Senha de um gerente
+            </label>
+            <Input id={senhaId} autoFocus {...campoSenha} value={senha} onChange={(e) => setSenha(e.target.value)} />
+            {erro && (
+              <p role="alert" className="font-medium text-destructive">
+                {erro}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={enviando}
+              onClick={() => {
+                setErro('');
+                setModo('codigo');
+              }}
+              className="text-sm font-medium text-muted-foreground underline-offset-2 hover:underline"
+            >
+              Voltar ao código
+            </button>
+          </>
+        )}
       </form>
     </Dialogo>
   );

@@ -6376,6 +6376,9 @@ export function testesDoMisterComPostgres(): void {
         // A encomenda aceita há 2 horas, para daqui a 40 min: começa a contar 30 min antes do horário (daqui a 10 min).
         await pedido({ numero: 108, status: 'confirmado', criado: '2 hours', confirmado: '2 hours', agendamento: '40 minutes' });
         await pedido({ numero: 109, status: 'despachado', criado: '90 minutes', confirmado: '80 minutes', pronto: '70 minutes' });
+        // O pedido do cardápio que ainda espera o Pix (pedido do dono, 07/12/2026): não chegou à loja — não está "sem aceite".
+        const esperaOPix = await pedido({ numero: 111, status: 'novo', criado: '25 minutes' });
+        await q(`update pedido_externo set canal = 'cardapio', pago = false, status_pagamento = 'aguardando', confirmado_em = null where id = $1`, [esperaOPix]);
 
         // Desligado (o padrão): nada.
         numero.pedidos.length = 0;

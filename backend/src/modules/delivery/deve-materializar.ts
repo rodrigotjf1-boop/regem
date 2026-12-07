@@ -44,6 +44,24 @@ export function sqlForaOTotemAPagar(): SQL {
   )`;
 }
 
+/**
+ * O pedido que ainda ESPERA O PAGAMENTO ONLINE e nunca foi aceito — o Pix ou o cartão do nosso cardápio, ou o sinal da
+ * encomenda — AINDA NÃO CHEGOU À LOJA (pedido do dono, 07/12/2026: o pedido nº 22 aparecia "Em análise" no painel do
+ * Delivery, com o som de pedido novo, antes de o Pix cair). É a regra de `deveMaterializar` e de
+ * `DeliveryService.aguardandoPagamentoOnline`, escrita para a LEITURA: o painel do Delivery (e o que o Mister lê dele), o aviso
+ * de pedido parado e as contagens escondem o pedido até o pagamento entrar. O que vence sem pagar (o prazo do Pix cancela em
+ * 10 min, `expirarPixNaoPagos`) também fica de fora: nunca esteve na loja. A hora do aceite (`confirmado_em`, gravada na
+ * reserva do aceite) separa o pedido JÁ aceito que espera um Pix NOVO (a forma de pagamento trocada para "Pix agora", o
+ * adicional): esse está na loja e continua aparecendo. Verdadeiro = ainda não chegou.
+ * `tabela`: o nome ou o apelido de `pedido_externo` na consulta — só texto fixo do código, nunca dado de fora.
+ */
+export function sqlEsperaOPagamentoOnline(tabela = 'pedido_externo'): SQL {
+  if (!/^[a-z_][a-z0-9_]*$/.test(tabela)) throw new Error(`apelido de tabela inválido: ${tabela}`);
+  const t = sql.raw(tabela);
+  return sql`(${t}.status in ('novo', 'cancelado') and ${t}.confirmado_em is null and ${t}.pago is not true
+    and (coalesce(${t}.status_pagamento, '') = 'aguardando' or coalesce(${t}.sinal_status, '') = 'pendente'))`;
+}
+
 export function deveMaterializar(
   pedido: PedidoParaMaterializar,
   totemProduzAposPagamento: boolean,

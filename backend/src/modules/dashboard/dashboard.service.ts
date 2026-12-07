@@ -12,6 +12,7 @@ import {
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
+import { sqlEsperaOPagamentoOnline } from '../delivery/deve-materializar';
 
 @Injectable()
 export class DashboardService {
@@ -76,10 +77,12 @@ export class DashboardService {
       where tenant_id = ${tenantId} and status = 'fechada' ${uni}
         and ${noPeriodoDeDias(sql`fechada_em`, data, data)}`);
 
+    // O pedido que ainda espera o Pix não chegou à loja (07/12/2026) — a mesma regra do quadro do Delivery.
     const deliv = await this.row(sql`
       select count(*)::int as pendentes from pedido_externo
       where tenant_id = ${tenantId} ${uni}
-        and status in ('novo', 'confirmado', 'pronto', 'despachado')`);
+        and status in ('novo', 'confirmado', 'pronto', 'despachado')
+        and not ${sqlEsperaOPagamentoOnline()}`);
 
     // Produção do dia (unidades = operacional; custo = financeiro).
     // O dia é o intervalo entre as duas meias-noites da operação sobre a própria coluna (início incluso, fim de fora): a

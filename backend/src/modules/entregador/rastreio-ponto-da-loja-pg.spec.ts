@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { pontoDaLoja } from '../../common/ponto-da-loja';
+import { DeliveryService } from '../delivery/delivery.service';
+import { EntregadorService } from './entregador.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A LOJA NO MAPA DO RASTREIO DO CLIENTE (pedido do dono, 07/12/2026: "a visão de rastreamento do cliente não tem a marcação da
+// loja no mapa, só da casa do cliente"). O ponto é o "Ponto da loja no mapa" (Configurações › Loja): o da loja do pedido; sem
+// ele, o da empresa inteira; nunca o de outra filial nem o de outra empresa (V59). Contra o Postgres real.
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('rastreio-ponto-da-loja-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(60_000);
+
+descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
+  // A posição do endereço do cliente (`entregador_chegada`) é só da nuvem e o banco do CI é de loja: cópia mínima num schema só
+  // deste teste (como a `separacao-entre-empresas-pg.spec`) — com ela, o rastreio não procura o endereço na internet.
+  const SCHEMA = `teste_rastreio_loja_${Date.now()}`;
+  const pool = new Pool({ connectionString: URL_PG, options: `-c search_path=${SCHEMA},public` });
+  const db = drizzle(pool, { schema }) as any;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const u = {} as any;
+  const entregador = new EntregadorService(db, new DeliveryService(db, u, u, u, u, u, { flashPedidos: () => undefined } as any), u);
+  const empresas: string[] = [];
+
+  beforeAll(async () => {
+    await pool.query(`create schema ${SCHEMA}`);
+    await pool.query(`create table ${SCHEMA}.entregador_chegada (tenant_id uuid, pedido_id uuid primary key, lat numeric, lng numeric,
+      criado_em timestamptz not null default now())`);
+  });
+  afterAll(async () => {
+    if (empresas.length) {
+      for (const tabela of ['pedido_externo', 'cardapio_config', 'unidade'])
+        await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
+      await q(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => undefined);
+    }
+    await pool.query(`drop schema if exists ${SCHEMA} cascade`).catch(() => undefined);
+    await pool.end();
+  });
+
+  const empresa = async () => {
+    const [{ id }] = await q(`insert into empresa (nome) values ('teste ponto da loja') returning id::text as id`);
+    empresas.push(id);
+    return id as string;
+  };
+  const loja = async (t: string) => (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja teste') returning id::text as id`, [t]))[0].id as string;
+  /** A linha de Configurações › Loja (`unidade` nula = a da empresa inteira), com ou sem o ponto. */
+  const config = (t: string, unidade: string | null, ponto: { lat: number; lng: number } | null) =>
+    q(`insert into cardapio_config (tenant_id, unidade_id, token, end_lat, end_lng) values ($1,$2,$3,$4,$5)`, [
+      t,
+      unidade,
+      `tk-${randomUUID()}`,
+      ponto?.lat ?? null,
+      ponto?.lng ?? null,
+    ]);
+
+  it('o da loja; sem ele, o da empresa; nunca o de outra filial nem o de outra empresa; nada configurado = nulo', async () => {
+    const a = await empresa();
+    const centro = await loja(a);
+    const bairro = await loja(a);
+    const semPonto = await loja(a);
+    const semLinha = await loja(a);
+    await config(a, null, { lat: -22.8, lng: -47.0 });
+    await config(a, centro, { lat: -22.9071, lng: -47.0632 });
+    await config(a, bairro, { lat: -22.95, lng: -47.1 });
+    await config(a, semPonto, null);
+    const b = await empresa();
+    await config(b, null, { lat: -10.5, lng: -20.5 });
+    const c = await empresa();
+
+    expect(await pontoDaLoja(db, a, centro)).toEqual({ lat: -22.9071, lng: -47.0632 });
+    expect(await pontoDaLoja(db, a, bairro)).toEqual({ lat: -22.95, lng: -47.1 });
+    expect(await pontoDaLoja(db, a, semPonto)).toEqual({ lat: -22.8, lng: -47.0 });
+    expect(await pontoDaLoja(db, a, semLinha)).toEqual({ lat: -22.8, lng: -47.0 });
+    expect(await pontoDaLoja(db, a, null)).toEqual({ lat: -22.8, lng: -47.0 });
+    expect(await pontoDaLoja(db, c, null)).toBeNull();
+    expect(await pontoDaLoja(db, c, centro)).toBeNull();
+  });
+
+  it('o rastreio do cliente leva a loja do pedido (e nulo na empresa sem o ponto) — sem a posição do entregador antes de sair', async () => {
+    const a = await empresa();
+    const centro = await loja(a);
+    await config(a, null, { lat: -22.8, lng: -47.0 });
+    await config(a, centro, { lat: -22.9071, lng: -47.0632 });
+    const semPonto = await empresa();
+    const pedido = async (t: string, unidade: string | null, token: string) => {
+      const [{ id }] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, status, itens, total, rastreio_token, codigo_entrega)
+         values ($1,$2,'cardapio',$3,'entrega','confirmado','[]'::jsonb,30,$4,'7391') returning id::text as id`,
+        [t, unidade, randomUUID(), token],
+      );
+      await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng) values ($1,$2,-22.91,-47.05)`, [t, id]);
+      return id as string;
+    };
+    const tokens = { daLoja: `r${randomUUID().replace(/-/g, '')}`, daEmpresa: `r${randomUUID().replace(/-/g, '')}`, semPonto: `r${randomUUID().replace(/-/g, '')}` };
+    await pedido(a, centro, tokens.daLoja);
+    await pedido(a, null, tokens.daEmpresa);
+    await pedido(semPonto, null, tokens.semPonto);
+
+    const daLoja: any = await entregador.rastreioPublico(tokens.daLoja);
+    expect(daLoja).toMatchObject({ status: 'confirmado', loja: { lat: -22.9071, lng: -47.0632 }, destino: { lat: -22.91, lng: -47.05 }, entregador: null, rota: null });
+    expect(((await entregador.rastreioPublico(tokens.daEmpresa)) as any).loja).toEqual({ lat: -22.8, lng: -47.0 });
+    expect(((await entregador.rastreioPublico(tokens.semPonto)) as any).loja).toBeNull();
+  });
+});
