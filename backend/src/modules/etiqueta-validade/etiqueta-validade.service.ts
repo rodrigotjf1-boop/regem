@@ -469,7 +469,7 @@ export class EtiquetaValidadeService {
       // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
       // gravado, em vez de 409.
       // A FONTE de uma geração NOVA, só agora (EST-R1-96): o nome, a unidade e a validade — com os 404/400 de sempre.
-      const { descricao, unidadeMedida, validade, itemId: itemIdOk, loteId: loteIdOk } = await this.fonteDaGeracao(
+      const { descricao, unidadeMedida, validade, itemId: itemIdOk, loteId: loteIdOk, itemFator } = await this.fonteDaGeracao(
         tx, tenantId, dto, lojaDaEtiqueta, usado, fabricacao, hoje,
       );
       // A FONTE AINDA VALE, travada, pela régua da lista (EST-R1-56) — e A LOJA DO LOTE de novo (EST-R1-31): o lote pode ter
@@ -504,6 +504,8 @@ export class EtiquetaValidadeService {
             fichaId: dto.fichaId ?? null,
             itemId: itemIdOk,
             loteId: loteIdOk,
+            // A conversão da revenda (EST-R1-80): a perda desta etiqueta baixa o insumo por ela.
+            itemFator,
             templateId: (template as any).id ?? null,
             descricao,
             unidadeMedida,
@@ -572,7 +574,14 @@ export class EtiquetaValidadeService {
     usado: boolean,
     fabricacao: string,
     hoje: string,
-  ): Promise<{ descricao: string; unidadeMedida: string | null; validade: string; itemId: string | null; loteId: string | null }> {
+  ): Promise<{
+    descricao: string;
+    unidadeMedida: string | null;
+    validade: string;
+    itemId: string | null;
+    loteId: string | null;
+    itemFator: string | null;
+  }> {
     if (dto.loteId) {
       // O lote e o insumo dele têm de servir à LOJA DA ETIQUETA (EST-R1-31, V4): o da loja ou o sem loja. O lote da loja B
       // pedido pela loja A (id na mão, tela antiga, outra aba) é "não encontrado" — a etiqueta não nasce com a validade da B.
@@ -606,6 +615,7 @@ export class EtiquetaValidadeService {
         validade: validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null, hoje),
         itemId: lt.itemId,
         loteId: lt.id,
+        itemFator: null,
       };
     }
     if (dto.itemId) {
@@ -624,12 +634,14 @@ export class EtiquetaValidadeService {
         validade: validadeJaAberta(String(it.validade).slice(0, 10), usado ? it.validadeAbertoDias : null, hoje),
         itemId: dto.itemId,
         loteId: null,
+        itemFator: null,
       };
     }
     let descricao: string;
     let unidadeMedida: string | null;
     let diasFechado: number | null = null;
     let diasAberto: number | null = null;
+    let revenda: { itemId: string; itemFator: string } | null = null;
     if (dto.produtoId) {
       const [p] = await tx.select().from(produto).where(and(eq(produto.id, dto.produtoId), eq(produto.tenantId, tenantId))).for('share');
       if (!p) throw new NotFoundException('Produto não encontrado.');
@@ -637,6 +649,7 @@ export class EtiquetaValidadeService {
       unidadeMedida = p.unidadeMedida;
       diasFechado = p.validadeFechadoDias ?? p.validadeDias ?? null;
       diasAberto = p.validadeAbertoDias ?? null;
+      revenda = await this.insumoDaRevenda(tx, tenantId, p, loja);
     } else {
       const [f] = await tx
         .select()
@@ -656,7 +669,31 @@ export class EtiquetaValidadeService {
       );
     // Aberto: nunca depois da validade de fechado contada da fabricação (EST-R1-54 — a régua de `abrir()`).
     const validade = usado ? validadeDoUsado(fabricacao, diasFechado, dias, hoje) : addDias(fabricacao, dias);
-    return { descricao, unidadeMedida, validade, itemId: null, loteId: null };
+    return { descricao, unidadeMedida, validade, itemId: revenda?.itemId ?? null, loteId: null, itemFator: revenda?.itemFator ?? null };
+  }
+
+  /**
+   * O INSUMO DE REVENDA do produto (EST-R1-80 da auditoria do Estoque, rodada 1 de 06/12/2026): o produto simples, sem ficha,
+   * ligado a um insumo (`produto.item_id`, mig 148 — a garrafa de vinho, a lata) e que controla estoque — a MESMA régua da baixa da
+   * venda (`acumularProduto`: combo e ficha vêm antes; `controla_estoque` desligado não move o insumo). Com o insumo vivo desta loja
+   * ou da rede, a etiqueta guarda o insumo e a conversão daquela hora (`item_fator`: quanto da unidade do estoque sai a cada unidade
+   * vendida — o fardo de 12 vendido por unidade é 1/12). Antes a etiqueta do produto nascia sem o insumo e a perda dela não baixava
+   * nada: o vinho com 5 garrafas seguia com 5 (pela etiqueta do próprio insumo ia a 4). Sem revenda, `null` (como sempre).
+   */
+  private async insumoDaRevenda(
+    tx: any,
+    tenantId: string,
+    p: { tipo: string; fichaId: string | null; itemId: string | null; itemFator: string | null; controlaEstoque: boolean },
+    loja: string | null,
+  ): Promise<{ itemId: string; itemFator: string } | null> {
+    if (p.tipo === 'combo' || p.fichaId || !p.itemId || !p.controlaEstoque) return null;
+    const [it] = await tx
+      .select({ id: itemEstoque.id })
+      .from(itemEstoque)
+      .where(and(eq(itemEstoque.id, p.itemId), eq(itemEstoque.tenantId, tenantId), insumoVivo(loja)));
+    if (!it) return null;
+    const fator = Number(p.itemFator);
+    return { itemId: it.id, itemFator: String(Number.isFinite(fator) && fator > 0 ? p.itemFator : '1') };
   }
 
   /**
@@ -1027,6 +1064,8 @@ export class EtiquetaValidadeService {
           itemId: e.itemId ?? null,
           // O lote vai junto (EST-F-02): a substituta é o MESMO pote — a perda dela baixa o lote dele.
           loteId: e.loteId ?? null,
+          // E a conversão da revenda (EST-R1-80): a perda da substituta baixa o insumo como a da original.
+          itemFator: e.itemFator ?? null,
           templateId: e.templateId ?? null,
           descricao: e.descricao,
           unidadeMedida: e.unidadeMedida,
@@ -1284,6 +1323,11 @@ export class EtiquetaValidadeService {
       this.exigirViva(e, 'registrar perda');
       const qtd = Number(quantidade);
       const baixa = !!e.itemId && qtd > 0;
+      // A etiqueta do produto de REVENDA (EST-R1-80): a quantidade vem na unidade da etiqueta (a do produto — "1 un") e sai do insumo
+      // pela conversão guardada na geração (`item_fator`); o registro fica na unidade do insumo. Sem a conversão, a etiqueta é do
+      // próprio insumo ou do lote: a quantidade já é a do estoque, como sempre. Decimal com `toPrecision(12)` (V157).
+      const revenda = e.itemFator != null && Number(e.itemFator) > 0;
+      const qtdNoEstoque = baixa ? (revenda ? Number((qtd * Number(e.itemFator)).toPrecision(12)) : qtd) : undefined;
 
       const d: any = await this.desperdicios.create(
         tenantId,
@@ -1291,8 +1335,8 @@ export class EtiquetaValidadeService {
           itemId: baixa ? e.itemId : undefined,
           // O lote da etiqueta (EST-F-02): a perda do pote do lote B baixa o lote B, não o que vence primeiro.
           loteId: baixa ? e.loteId ?? undefined : undefined,
-          quantidade: baixa ? qtd : undefined,
-          unidadeMedida: e.unidadeMedida ?? undefined,
+          quantidade: qtdNoEstoque,
+          unidadeMedida: baixa && revenda ? undefined : e.unidadeMedida ?? undefined,
           descricao: `Etiqueta vencida: ${e.descricao}`,
           motivo: 'Validade',
           colaboradorId: atorId ?? undefined,
@@ -1308,13 +1352,13 @@ export class EtiquetaValidadeService {
         .set({ status: 'vencido', virouPerda: true, desperdicioId: d.id, baixadoEm: new Date(), baixadoPorId: atorId, leituraChave: null, updatedAt: new Date() })
         .where(eq(etiquetaValidade.id, id))
         .returning();
-      return { row, baixouEstoque: baixa, descricao: e.descricao, itemId: e.itemId };
+      return { row, baixouEstoque: baixa, descricao: e.descricao, itemId: e.itemId, noEstoque: qtdNoEstoque ?? null };
     });
 
     await this.auditoria.registrar({
       tenantId, atorId: atorId ?? undefined, atorPerfil: 'gestao',
       tipo: 'estoque', acao: 'etiqueta_perda', entidadeTipo: 'etiqueta_validade', entidadeId: id,
-      detalhe: { descricao: res.descricao, quantidade: quantidade ?? null, baixouEstoque: res.baixouEstoque },
+      detalhe: { descricao: res.descricao, quantidade: quantidade ?? null, baixouEstoque: res.baixouEstoque, quantidadeNoEstoque: res.noEstoque },
     });
     return { ...res.row, baixouEstoque: res.baixouEstoque };
   }

@@ -194,4 +194,83 @@ descrever('etiquetas de validade, frente F da rodada 1 do Estoque de 06/12 (Post
       etiquetas.getTemplate = original;
     }
   });
+
+  // ─── EST-R1-80 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** O insumo com `saldo` em estoque (uma entrada) e o produto de revenda ligado a ele (`produto.item_id`, mig 148). */
+  async function revenda(o: { unidade: string; saldo: number; fator: string; ficha?: boolean; controla?: boolean; aberto?: number | null }) {
+    const [{ id: item }] = await q(`insert into item_estoque (tenant_id, unidade_id, nome, unidade_medida) values ($1, $2, $3, $4) returning id`, [
+      T, loja, `Vinho tinto ${randomUUID().slice(0, 6)}`, o.unidade,
+    ]);
+    await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data) values ($1, $2, $3, 'entrada', $4, 'teste', '2026-12-01')`, [
+      T, loja, item, o.saldo,
+    ]);
+    let ficha: string | null = null;
+    if (o.ficha) [{ id: ficha }] = await q(`insert into ficha_tecnica (tenant_id, nome) values ($1, 'Sangria') returning id`, [T]);
+    const [{ id: cat }] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, $2) returning id`, [T, `Bebidas ${randomUUID().slice(0, 4)}`]);
+    const [{ id: prod }] = await q(
+      `insert into produto (tenant_id, nome, categoria_id, preco_venda, controla_validade, validade_fechado_dias, validade_aberto_dias,
+                            item_id, item_fator, ficha_id, controla_estoque, unidade_medida)
+       values ($1, $2, $3, 60, true, 365, $4, $5, $6, $7, $8, 'un') returning id`,
+      [T, `Vinho ${randomUUID().slice(0, 6)}`, cat, o.aberto ?? null, item, o.fator, ficha, o.controla ?? true],
+    );
+    return { item, prod };
+  }
+  const saldo = async (item: string) =>
+    Number(
+      (
+        await q(
+          `select coalesce(sum(case when tipo = 'entrada' then quantidade else -quantidade end), 0)::float s from movimento_estoque where tenant_id = $1 and item_id = $2`,
+          [T, item],
+        )
+      )[0].s,
+    );
+
+  it('EST-R1-80: o vinho de revenda com 5 garrafas — a etiqueta PELO PRODUTO guarda o insumo e a perda de 1 baixa a 4 (antes: ficava 5)', async () => {
+    naHora(DIA_6_TARDE);
+    const { item, prod } = await revenda({ unidade: 'un', saldo: 5, fator: '1' });
+    const r: any = await etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1 }, loja);
+    const e = r.etiquetas[0];
+    expect([e.produtoId, e.itemId, Number(e.itemFator)]).toEqual([prod, item, 1]);
+    const perda: any = await etiquetas.perda(T, null, e.id, loja, 1);
+    expect(perda.baixouEstoque).toBe(true);
+    expect(await saldo(item)).toBe(4);
+    const [d] = await q(`select item_id, quantidade::float q, unidade_medida from desperdicio where id = $1`, [perda.desperdicioId]);
+    expect(d).toEqual({ item_id: item, q: 1, unidade_medida: 'un' });
+  });
+
+  it('EST-R1-80: a conversão guardada na geração — 2 garrafas da caixa de 4 (fator 0,25) baixam 0,5 caixa: 5 → 4,5', async () => {
+    naHora(DIA_6_TARDE);
+    const { item, prod } = await revenda({ unidade: 'cx', saldo: 5, fator: '0.25' });
+    const r: any = await etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1 }, loja);
+    // O cadastro muda DEPOIS da geração: a perda baixa pelo vínculo SALVO (o pote etiquetado é o daquela hora).
+    await q(`update produto set item_fator = 1 where id = $1`, [prod]);
+    const perda: any = await etiquetas.perda(T, null, r.etiquetas[0].id, loja, 2);
+    expect(await saldo(item)).toBe(4.5);
+    const [d] = await q(`select quantidade::float q, unidade_medida from desperdicio where id = $1`, [perda.desperdicioId]);
+    expect(d).toEqual({ q: 0.5, unidade_medida: 'cx' });
+  });
+
+  it('EST-R1-80: a substituta do "abrir" leva o insumo e a conversão — a perda dela baixa como a da original', async () => {
+    naHora(DIA_6_TARDE);
+    const { item, prod } = await revenda({ unidade: 'cx', saldo: 5, fator: '0.25', aberto: 3 });
+    const r: any = await etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1, chave: `est2f-80c-${randomUUID()}` }, loja);
+    const aberta: any = await etiquetas.abrir(T, null, r.etiquetas[0].id); // 365 dias fechado → 3 aberto: encurta, nasce a substituta
+    expect([aberta.substituida, aberta.etiqueta.itemId, Number(aberta.etiqueta.itemFator)]).toEqual([true, item, 0.25]);
+    await etiquetas.perda(T, null, aberta.etiqueta.id, loja, 4);
+    expect(await saldo(item)).toBe(4);
+  });
+
+  it('EST-R1-80 (controle): produto com ficha, sem controle de estoque ou com o insumo excluído não ganha vínculo — a perda fica só o registro', async () => {
+    naHora(DIA_6_TARDE);
+    const comFicha = await revenda({ unidade: 'un', saldo: 5, fator: '1', ficha: true });
+    const semControle = await revenda({ unidade: 'un', saldo: 5, fator: '1', controla: false });
+    const excluido = await revenda({ unidade: 'un', saldo: 5, fator: '1' });
+    await q(`update item_estoque set deleted_at = now() where id = $1`, [excluido.item]);
+    for (const { item, prod } of [comFicha, semControle, excluido]) {
+      const r: any = await etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1 }, loja);
+      expect([r.etiquetas[0].itemId, r.etiquetas[0].itemFator]).toEqual([null, null]);
+      const perda: any = await etiquetas.perda(T, null, r.etiquetas[0].id, loja, 1);
+      expect([perda.baixouEstoque, await saldo(item)]).toEqual([false, 5]);
+    }
+  });
 });
