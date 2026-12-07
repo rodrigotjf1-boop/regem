@@ -1,3 +1,4 @@
+import { arredondarEstoque } from '../../common/conversao-unidade';
 import { lerXlsxDetalhado } from '../cliente/ler-xlsx';
 import { chaveNome, limparMarcas, limparNome, maisParecido } from './produto-nome';
 import { normalizarUnidade, type UnidadeEstoque } from './unidades';
@@ -202,8 +203,18 @@ export function numeroDaCelula(texto: string | undefined, decimalPonto: boolean)
     // 1.234 → 1234. O milhar não começa por zero: "0.427" é 0,427 (escrito com ponto), nunca 427.
     else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
   } else if (t.includes(',') && !t.includes('.')) t = t.replace(',', '.');
-  const n = Number(t);
-  return Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : null;
+  return numeroDaPlanilha(Number(t));
+}
+
+/**
+ * O número como a planilha o guarda, na ida e na volta (EST-R1-88 da auditoria do Estoque, 06/12/2026): 15 algarismos
+ * SIGNIFICATIVOS — o que o Excel guarda numa célula, sem o ruído do ponto flutuante (0,1 + 0,2). O mínimo, o custo e a quantidade do
+ * estoque são `numeric` SEM limite de casas (conferido no banco local e na nuvem em 07/12/2026); a casa FIXA (4 na exportação, 6 na
+ * importação) zerava o mínimo e o saldo de 0,00004 kg e fazia o custo 22,123456 voltar 22,1235. Arredondar é só da apresentação:
+ * o Excel mostra a célula no formato "Geral" e guarda o número inteiro. A régua de gravar do estoque (`arredondarEstoque`, ERR-196).
+ */
+export function numeroDaPlanilha(n: number): number | null {
+  return Number.isFinite(n) ? arredondarEstoque(n) || 0 : null;
 }
 
 /** "CALDAS E COBERTURAS" → "Caldas e coberturas"; nome com maiúsculas no meio fica como está. */
@@ -461,7 +472,8 @@ export function tabelaDeExportacao(itens: any[], verFinanceiro: boolean): { linh
   if (verFinanceiro) { cab.push('Custo médio', 'Valor em estoque'); larguras.push(14, 18); }
   cab.push('Fornecedores', 'Setores', 'Conversões', 'Validade após aberto (dias)');
   larguras.push(34, 26, 30, 26);
-  const n = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 1e4) / 1e4);
+  // A precisão guardada, não 4 casas (EST-R1-88): o arquivo exportado entra de volta com os mesmos números.
+  const n = (v: unknown) => (v === null || v === undefined || v === '' ? null : numeroDaPlanilha(Number(v)));
   const linhas: (string | number | null)[][] = [cab];
   for (const i of itens) {
     const l: (string | number | null)[] = [

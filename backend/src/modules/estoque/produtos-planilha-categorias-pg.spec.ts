@@ -59,7 +59,7 @@ descrever('categorias na importação de produtos do estoque (Postgres real)', (
   });
   afterAll(async () => {
     for (const id of empresas) {
-      for (const tabela of ['movimento_estoque', 'item_conversao', 'item_fornecedor', 'item_estoque_unidade', 'item_estoque', 'categoria_item'])
+      for (const tabela of ['movimento_estoque', 'item_conversao', 'item_fornecedor', 'item_estoque_unidade', 'item_estoque', 'categoria_item', 'unidade'])
         await q(`delete from ${tabela} where tenant_id = $1`, [id]);
       await q(`delete from empresa where id = $1`, [id]);
     }
@@ -137,5 +137,69 @@ descrever('categorias na importação de produtos do estoque (Postgres real)', (
     expect(a.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: null, naoLidos: [{ campo: 'quantidade', coluna: 'Saldo', valor: 'dez' }] }); // antes: custo null, sem aviso
     const b: any = await p.previa(t, Buffer.from('Produto;Unidade\r\n\r\nFarinha R1-105;kg\r\n', 'utf8'), 'vazia.csv', null);
     expect(b.linhas.map((l: any) => [l.nome, l.linha])).toEqual([['Farinha R1-105', 3]]); // antes: 2
+  });
+
+  // EST-R1-88: a ida e volta da planilha com a precisão GUARDADA — o cenário do auditor e, além dele, a casa abaixo de 0,000001 e o
+  // custo com 8 casas (a importação cortava em 6). O mínimo, o custo e a quantidade são `numeric` sem limite no banco.
+  it('EST-R1-88: exportar e reimportar (CSV e Excel) o produto em kg com mínimo e saldo 0,00004 e custo médio 22,123456 → os mesmos números gravados (antes: mínimo 0, saldo 0, custo 22,1235)', async () => {
+    const origem = await empresa();
+    const lo = (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Loja origem', 'America/Sao_Paulo') returning id`, [origem]))[0].id;
+    const produto = async (nome: string, unidade: string, minimo: string, custo: string, saldo: string) => {
+      const [i] = await q(
+        `insert into item_estoque (tenant_id, nome, unidade_medida, estoque_minimo, custo_medio) values ($1, $2, $3, $4::numeric, $5::numeric) returning id`,
+        [origem, nome, unidade, minimo, custo],
+      );
+      await q(
+        `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, data) values ($1, $2, $3, 'ajuste', $4::numeric, '2026-12-06')`,
+        [origem, lo, i.id, saldo],
+      );
+    };
+    await produto('Farinha R1-88', 'kg', '0.00004', '22.123456', '0.00004');
+    await produto('Açafrão R1-88', 'grama', '0.0000004', '1.23456789', '0.0000004');
+    const p = planilha();
+    for (const formato of ['csv', 'xlsx'] as const) {
+      const x: any = await p.exportar(origem, true, null, formato);
+      const destino = await empresa();
+      const ld = (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Loja destino', 'America/Sao_Paulo') returning id`, [destino]))[0].id;
+      const previa: any = await p.previa(destino, Buffer.from(x.base64, 'base64'), x.filename, ld);
+      const porNome = new Map(previa.linhas.map((l: any) => [l.nome, l]));
+      expect([formato, porNome.get('Farinha R1-88')]).toEqual([
+        formato,
+        expect.objectContaining({ estoqueMinimo: 0.00004, quantidade: 0.00004, custo: 22.123456 }),
+      ]); // visto pelo auditor: 0, 0 e 22,1235
+      expect([formato, porNome.get('Açafrão R1-88')]).toEqual([
+        formato,
+        expect.objectContaining({ estoqueMinimo: 0.0000004, quantidade: 0.0000004, custo: 1.23456789 }),
+      ]);
+      // O que a tela manda (`importar-produtos.tsx`) com o mínimo, o custo e o saldo marcados: o número que a prévia leu.
+      await p.importar(
+        destino,
+        {
+          arquivo: previa.arquivo,
+          itens: previa.linhas.map((l: any) => ({
+            nome: l.nomeFormatado,
+            unidadeMedida: l.unidade,
+            estoqueMinimo: l.estoqueMinimo ?? undefined,
+            custo: l.custo ?? undefined,
+            quantidade: l.quantidade ?? undefined,
+          })),
+        },
+        ld,
+        ator,
+      );
+      const gravados = await q(
+        `select i.nome, trim_scale(i.estoque_minimo)::text as minimo, trim_scale(i.custo_medio)::text as custo,
+                (select trim_scale(sum(m.quantidade))::text from movimento_estoque m where m.item_id = i.id) as saldo
+           from item_estoque i where i.tenant_id = $1 and i.deleted_at is null order by i.nome collate "C"`,
+        [destino],
+      );
+      expect([formato, gravados]).toEqual([
+        formato,
+        [
+          { nome: 'Açafrão R1-88', minimo: '0.0000004', custo: '1.23456789', saldo: '0.0000004' },
+          { nome: 'Farinha R1-88', minimo: '0.00004', custo: '22.123456', saldo: '0.00004' },
+        ],
+      ]);
+    }
   });
 });
