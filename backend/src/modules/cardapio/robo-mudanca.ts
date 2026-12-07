@@ -3,7 +3,7 @@ import { normalizar, reais } from './robo-consultas';
 import { sugestoesDeTroco } from './robo-pedido';
 import { STATUS_ALTERAVEL, valoresDepois, type RecusaDosValores } from '../pedido-alterado/pedido-alterado';
 import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConferencia } from './adicional-pix';
-import { type BaseDaDevolucao, devolucaoDaSaida, motivoDaBase, reaisDe } from '../pedido-alterado/devolucao-pix';
+import { type BaseDaDevolucao, type MotivoDaDevolucao, devolucaoDaSaida, motivoDaBase, reaisDe } from '../pedido-alterado/devolucao-pix';
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO (PR 3 do pedido repetido/alterado; pedido do dono de 03/11/2026 — protótipo
 // `mockups/regem-alteracao-pedido.html`, vista "Robô do WhatsApp"; decisões 3A, 4A, 7 e 8 aprovadas no mesmo dia).
@@ -859,6 +859,27 @@ export function lerMudanca(v: unknown): MudancaDoRobo | null {
   return m;
 }
 
+/**
+ * O pedido pago no Pix em que dá só para PÔR item (mig 373 — o Regem cobra a diferença num Pix). Tirar ou trocar fica com a
+ * equipe, e a IA recebe o MOTIVO exato: o mesmo da gravação (`motivoDaBase`, o que a mexer_no_pedido responderia). Sem ele, a
+ * IA inventava um — no pedido nº 84 (06/12/2026) a devolução no Pix estava ligada e o servidor da loja ainda na 1.30.17, e o
+ * atendente disse ao cliente que o pedido "já estava em produção" (ERR-1537).
+ */
+function comoMudarSoPondo(p: PedidoFeito) {
+  // Aqui a devolução está desligada ou tem um motivo (ligada e sem motivo, o ramo é o da devolução). Sem a base, o motivo é o
+  // da devolução desligada — o `??` só fecha o tipo.
+  const tirar = motivoDaBase(p.devolucao, p.numero) ?? (motivoDaBase(null, p.numero) as MotivoDaDevolucao);
+  return {
+    soPor: true,
+    motivoTirar: tirar.motivo,
+    comoMudar: [
+      `O pedido já foi pago no Pix: dá só para PÔR item — mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação). O Regem manda ao cliente a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos.`,
+      `Tirar ou trocar item deste pedido é com a equipe, por este motivo: "${tirar.mensagem}" Se o cliente pedir, diga esse motivo com as suas palavras, sem acrescentar outro, e pergunte se ele quer ajuda da equipe, terminando com OPCOES: Sim, quero ajuda | Não, obrigado.`,
+      'Trocar entre retirada e entrega: veja podeTrocarOTipo.',
+    ].join(' '),
+  };
+}
+
 /** Como o robô vê o pedido feito (`ver_pedido`): os itens numerados, o que dá para mudar e como pedir a mudança. */
 export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string, m: MudancaDoRobo | null) {
   const motivo = motivoParaNaoMudar(p);
@@ -899,11 +920,7 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
             ].join(' '),
           }
         : p.pagoAntes
-        ? {
-            // Pago no Pix (mig 373): só pôr — o Regem manda a conferência com o Pix da diferença.
-            soPor: true,
-            comoMudar: `O pedido já foi pago no Pix: dá só para PÔR item — mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação). O Regem manda ao cliente a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Tirar ou trocar item deste pedido é com a equipe. Trocar entre retirada e entrega: veja podeTrocarOTipo.`,
-          }
+        ? comoMudarSoPondo(p)
         : {
             comoMudar:
               'mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação), pedido_tirar (linha) ou pedido_trocar (linha e o que muda: produto, quantidade, versão, adicionais ou observação).',

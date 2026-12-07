@@ -15,6 +15,7 @@ import { VendasService } from '../vendas/vendas.service';
 import { CardapioService } from './cardapio.service';
 import { RoboPedidoService } from './robo-pedido.service';
 import { AdicionalPixService } from './adicional-pix.service';
+import { DevolucaoPixService } from './devolucao-pix.service';
 import { alertasDoAdicionalPix } from './adicional-pix-alertas';
 import { EstornoPixService } from './estorno-pix.service';
 
@@ -307,6 +308,33 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     const r: any = await robo.mexerNosItens(await l.ctx(), { acao: 'pedido_por', produto: 'batata' });
     expect(r).toMatchObject({ ok: false, motivo: 'pago', chamaEquipe: true });
     expect(enviados).toHaveLength(0);
+  });
+
+  // ERR-1537 (pedido nº 84, 06/12/2026): pago no Pix, "O atendente devolve no Pix" ligado e o servidor da loja na 1.30.17 (a
+  // devolução pede a 1.30.18). O ver_pedido dizia só "tirar é com a equipe", sem o motivo, e a IA inventou um: "já está em produção".
+  it('pago no Pix, a devolução ligada e o servidor da loja antigo: o ver_pedido diz o motivo de tirar ser com a equipe — o mesmo da gravação', async () => {
+    // O robô como em produção: o Pix do item novo E a devolução (sem o serviço da devolução, a base nem é lida).
+    const comDevolucao = new RoboPedidoService(db, cardapio, whats, oficial, delivery, atendimento, adicional, undefined, new DevolucaoPixService(db, cardapio as any, whats, oficial));
+    const l = await loja();
+    await q(`update robo_config set devolve_item_pix = true where tenant_id = $1`, [l.t]);
+    await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+    await pedidoPagoNoPix(l);
+    const c = await l.ctx();
+    const motivo = 'A devolução do pedido nº 57 é feita pela equipe da loja.';
+    const v: any = ((await comDevolucao.ver(c)) as any).pedidoFeito;
+    expect(v).toMatchObject({ podeMudar: true, soPor: true, motivoTirar: 'loja_sem_versao' });
+    expect(v.comoMudar).toMatch(/dá só para PÔR item/);
+    expect(v.comoMudar).toContain(`"${motivo}"`);
+    expect(v.comoMudar).not.toMatch(/produ[çc][ãa]o/i);
+    // A gravação recusa com o MESMO motivo, e nada sai para o cliente.
+    expect(await comDevolucao.mexerNosItens(c, { acao: 'pedido_tirar', linha: 2 })).toMatchObject({ ok: false, motivo: 'loja_sem_versao', mensagem: motivo, chamaEquipe: true });
+    expect(l.doCliente()).toEqual([]);
+    // O servidor atualizado (1.30.18): tirar vai pela devolução, sem o "só pôr".
+    await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.18')`, [l.t, l.u]);
+    const v2: any = ((await comDevolucao.ver(c)) as any).pedidoFeito;
+    expect(v2).toMatchObject({ podeMudar: true });
+    expect(v2.soPor).toBeUndefined();
+    expect(v2.comoMudar).toContain('TIRAR item');
   });
 
   it('pôr item: a conferência com o Pix, o código, o alerta "segure o pedido" e, pago, o item entra — pedido, venda e caixa com o total novo', async () => {
