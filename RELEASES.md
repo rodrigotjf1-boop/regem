@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Fidelidade — o mesmo telefone pontua em dois planos: sai o índice único antigo `(empresa, telefone)` (07/12; PR #1683;
+  migration 566; ERR-1542).**
+  **Vai no `.zip`** (a 566 entra na loja pelo apply-all-local; a 045 deixa de criar o índice). **Não pede `.exe`** (nada do
+  `sync`/`edge`/daemon mudou; nenhuma tabela nova). **Na nuvem:** a 566 tem `drop` — o dono colou no SQL Editor antes do merge.
+  - O saldo de pontos é por plano desde a 077, mas o índice da 045 ficou: o cliente com saldo num plano não ganhava ponto no
+    segundo plano da mesma empresa (o 23505 derrubava a pontuação do pedido inteiro). Hoje nenhuma empresa tem dois planos.
 - **Delivery — o pedido do Pix só aparece no painel depois de pago, a conclusão sem o código só com o presidente ou a senha de um
   gerente, e a loja no rastreio do cliente (07/12; sem migration; ERR-1543, ERR-1544, ERR-1545; o teste do dono com o pedido nº 22).**
   **Vai no `.zip`** — a loja com servidor só tem a correção com ele (o painel dos PCs da loja fala com o servidor da loja):
