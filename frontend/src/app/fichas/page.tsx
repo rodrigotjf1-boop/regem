@@ -9,6 +9,7 @@ import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { arredondarInformado, chaveUnidade, comoFoiCadastrada, fatorParaEstoque, unidadesDoProduto } from '@/lib/conversao-unidade';
 import { custoDaLinhaNoCanal, semZerosFinais, type CanalDaFicha } from '@/lib/embalagem-da-ficha';
 import { custoParaSalvar, idDoCampoDaLinha, problemaDaLinha } from '@/lib/linha-da-ficha';
+import { avisoDasOpcoesSemIngrediente, corpoDaEdicaoDaFicha, fichaDoConflito } from '@/lib/edicao-da-ficha';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,7 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ing = {
+  id?: string; // a linha gravada que a tela abriu: volta ao servidor e a linha fica com o mesmo id (EST-R1-76)
   insumoNome: string;
   quantidade: string;
   unidade: string;
@@ -39,6 +41,19 @@ type Ing = {
 };
 // A chave da empresa "mesma embalagem no balcão e no delivery" e quantas fichas ela alcança.
 type EmbalagemDaLoja = { mesmaEmbalagem: boolean; fichasComEmbalagemDoDelivery: number; fichasComEmbalagemDoBalcao: number };
+// O formulário como a pessoa o vê: o de quando a ficha foi aberta fica guardado para mandar só o que mudou (EST-R1-81).
+type EstadoDoForm = {
+  nome: string;
+  categoria: string;
+  rendimento: string;
+  rendUnidade: string;
+  conversoes: ConversaoDaFicha[];
+  precoVenda: string;
+  precoAntes: string;
+  metaCmvInput: string;
+  margemPerdaInput: string;
+  ings: Ing[];
+};
 
 const CATEGORIAS = [
   { value: 'base', label: 'Base / pré-preparo' },
@@ -64,6 +79,68 @@ const SITUACOES: Situacao<any>[] = [
 ];
 const ID_TITULO = 'fichas-titulo';
 const ID_ERRO = 'ficha-erro';
+
+// O formulário de uma ficha gravada, como a gaveta o abre.
+function estadoDaFicha(f: any): EstadoDoForm {
+  return {
+    nome: f.nome ?? '',
+    categoria: f.categoria ?? 'base',
+    rendimento: semZerosFinais(f.rendimento, '1'),
+    rendUnidade: f.rendimentoUnidade ?? 'porção',
+    conversoes: (f.conversoes ?? []).map((c: any) => ({ unidadeDe: c.unidadeDe, fator: String(c.fator), unidadePara: c.unidadePara })),
+    precoVenda: f.precoVenda != null ? String(f.precoVenda) : '',
+    precoAntes: f.precoVenda != null ? String(f.precoVenda) : '',
+    metaCmvInput: String(f.metaCmv ?? META_CMV),
+    margemPerdaInput: semZerosFinais(f.margemPerda, ''),
+    ings: (f.ingredientes ?? []).length
+      ? f.ingredientes.map((i: any) => ({
+          id: i.id ?? undefined,
+          insumoNome: i.insumoNome ?? '',
+          quantidade: String(i.quantidade ?? ''),
+          unidade: i.unidade ?? '',
+          // sem os zeros do banco: "2.000" não cabia no campo e aparecia cortado ("2,0")
+          fatorCorrecao: semZerosFinais(i.fatorCorrecao, '1'),
+          custoUnitario: String(i.custoUnitario ?? ''),
+          itemId: i.itemId ?? undefined,
+          subFichaId: i.subFichaId ?? undefined,
+          somenteDelivery: !!i.somenteDelivery,
+          somenteBalcao: !!i.somenteBalcao,
+        }))
+      : [linhaVazia()],
+  };
+}
+
+// O corpo que o formulário manda. Na edição, a linha leva o id que a tela abriu (EST-R1-76); a ficha nova e a duplicada, não.
+function corpoDoFormulario(e: EstadoDoForm, editando: boolean): Record<string, unknown> {
+  const margemPerda = Math.min(100, Math.max(0, Number(e.margemPerdaInput.replace(',', '.')) || 0));
+  return {
+    nome: e.nome,
+    categoria: e.categoria,
+    rendimento: Number(e.rendimento) || 1,
+    rendimentoUnidade: e.rendUnidade || undefined,
+    conversoes: conversoesParaSalvar(e.conversoes),
+    // Limpar o preço de uma ficha que tinha preço manda `null` — o servidor limpa; ausente mantém (EST-R1-40: o PATCH omitia o
+    // campo vazio e os R$ 32 ficavam). Ficha nova e duplicada: nada a limpar.
+    precoVenda: valorOpcionalDaEdicao(e.precoVenda, editando ? e.precoAntes : null),
+    metaCmv: Number(e.metaCmvInput) || META_CMV,
+    // vazio ou 0 = sem margem (o servidor grava vazio)
+    margemPerda: margemPerda > 0 ? margemPerda : null,
+    ingredientes: e.ings
+      .filter((i) => i.insumoNome.trim() || i.subFichaId || i.itemId)
+      .map((i) => ({
+        ...(editando && i.id ? { id: i.id } : {}),
+        insumoNome: i.insumoNome,
+        quantidade: Number(i.quantidade) || 0,
+        unidade: i.unidade || undefined,
+        fatorCorrecao: Number(i.fatorCorrecao) || 1,
+        custoUnitario: custoParaSalvar(i.custoUnitario),
+        itemId: i.itemId || undefined,
+        subFichaId: i.subFichaId || undefined,
+        somenteDelivery: !!i.somenteDelivery,
+        somenteBalcao: i.somenteBalcao || undefined,
+      })),
+  };
+}
 
 function linhaVazia(de: 'ingrediente' | 'balcao' | 'delivery' = 'ingrediente'): Ing {
   return { insumoNome: '', quantidade: '', unidade: '', fatorCorrecao: '1', custoUnitario: '', somenteDelivery: de === 'delivery', somenteBalcao: de === 'balcao' };
@@ -99,6 +176,11 @@ export default function FichasPage() {
   const [margemPerdaInput, setMargemPerdaInput] = useState(''); // margem de perda em % (mig 318); vazio = sem
   const [ings, setIngs] = useState<Ing[]>([linhaVazia()]);
   const [editId, setEditId] = useState<string | null>(null);
+  // A ficha como a gaveta a abriu e a versão da composição dela (EST-R1-81): o salvar manda só o que mudou desde então.
+  const [formAntes, setFormAntes] = useState<EstadoDoForm | null>(null);
+  const [versaoAntes, setVersaoAntes] = useState<string | null>(null);
+  // Outra pessoa mudou os ingredientes no meio (409): a ficha como está agora, para a pessoa abrir e refazer a alteração.
+  const [fichaAtual, setFichaAtual] = useState<any>(null);
   const [carregou, setCarregou] = useState(false);
   const [acAberto, setAcAberto] = useState<number | null>(null); // linha com autocomplete aberto
   // O campo da linha que a conferência do salvar recusou (`id` dele): fica marcado até a pessoa mexer nele (EST-R1-53).
@@ -266,35 +348,28 @@ export default function FichasPage() {
     setMargemPerdaInput('');
     setIngs([linhaVazia()]);
     setCampoInvalido(null);
+    setFormAntes(null);
+    setVersaoAntes(null);
+    setFichaAtual(null);
   }
 
   function editar(f: any) {
+    const e = estadoDaFicha(f);
     setEditId(f.id);
-    setNome(f.nome ?? '');
-    setCategoria(f.categoria ?? 'base');
-    setRendimento(semZerosFinais(f.rendimento, '1'));
-    setRendUnidade(f.rendimentoUnidade ?? 'porção');
-    setConversoes((f.conversoes ?? []).map((c: any) => ({ unidadeDe: c.unidadeDe, fator: String(c.fator), unidadePara: c.unidadePara })));
-    setPrecoVenda(f.precoVenda != null ? String(f.precoVenda) : '');
-    setPrecoAntes(f.precoVenda != null ? String(f.precoVenda) : '');
-    setMetaCmvInput(String(f.metaCmv ?? META_CMV));
-    setMargemPerdaInput(semZerosFinais(f.margemPerda, ''));
-    setIngs(
-      (f.ingredientes ?? []).length
-        ? f.ingredientes.map((i: any) => ({
-            insumoNome: i.insumoNome ?? '',
-            quantidade: String(i.quantidade ?? ''),
-            unidade: i.unidade ?? '',
-            // sem os zeros do banco: "2.000" não cabia no campo e aparecia cortado ("2,0")
-            fatorCorrecao: semZerosFinais(i.fatorCorrecao, '1'),
-            custoUnitario: String(i.custoUnitario ?? ''),
-            itemId: i.itemId ?? undefined,
-            subFichaId: i.subFichaId ?? undefined,
-            somenteDelivery: !!i.somenteDelivery,
-            somenteBalcao: !!i.somenteBalcao,
-          }))
-        : [linhaVazia()],
-    );
+    setNome(e.nome);
+    setCategoria(e.categoria);
+    setRendimento(e.rendimento);
+    setRendUnidade(e.rendUnidade);
+    setConversoes(e.conversoes);
+    setPrecoVenda(e.precoVenda);
+    setPrecoAntes(e.precoAntes);
+    setMetaCmvInput(e.metaCmvInput);
+    setMargemPerdaInput(e.margemPerdaInput);
+    setIngs(e.ings);
+    setFormAntes(e);
+    setVersaoAntes(typeof f.versaoComposicao === 'string' ? f.versaoComposicao : null);
+    setFichaAtual(null);
+    setCampoInvalido(null);
     setErro('');
     setEditor(true);
   }
@@ -345,34 +420,22 @@ export default function FichasPage() {
       return;
     }
     setCampoInvalido(null);
+    const agora: EstadoDoForm = { nome, categoria, rendimento, rendUnidade, conversoes, precoVenda, precoAntes, metaCmvInput, margemPerdaInput, ings };
+    // Na edição vai só o que mudou desde que a gaveta abriu (EST-R1-81): o preço trocado não leva junto a composição velha. A
+    // composição, quando muda, vai com o id de cada linha e a versão que a tela abriu — outra pessoa mudou no meio: 409.
+    const body =
+      editId && formAntes
+        ? corpoDaEdicaoDaFicha(corpoDoFormulario(formAntes, true), corpoDoFormulario(agora, true), versaoAntes)
+        : corpoDoFormulario(agora, !!editId);
+    if (editId && !Object.keys(body).length) {
+      toast.info('Nada mudou na ficha.');
+      setEditor(false);
+      resetForm();
+      return;
+    }
     setSaving(true);
     setErro('');
-    const body = {
-      nome,
-      categoria,
-      rendimento: rend,
-      rendimentoUnidade: rendUnidade || undefined,
-      conversoes: conversoesParaSalvar(conversoes),
-      // Limpar o preço de uma ficha que tinha preço manda `null` — o servidor limpa; ausente mantém (EST-R1-40: o PATCH omitia o
-      // campo vazio e os R$ 32 ficavam). Ficha nova e duplicada: nada a limpar.
-      precoVenda: valorOpcionalDaEdicao(precoVenda, editId ? precoAntes : null),
-      metaCmv: meta,
-      // vazio ou 0 = sem margem (o servidor grava vazio)
-      margemPerda: margemPerda > 0 ? margemPerda : null,
-      ingredientes: ings
-        .filter((i) => i.insumoNome.trim() || i.subFichaId || i.itemId)
-        .map((i) => ({
-          insumoNome: i.insumoNome,
-          quantidade: Number(i.quantidade) || 0,
-          unidade: i.unidade || undefined,
-          fatorCorrecao: Number(i.fatorCorrecao) || 1,
-          custoUnitario: custoParaSalvar(i.custoUnitario),
-          itemId: i.itemId || undefined,
-          subFichaId: i.subFichaId || undefined,
-          somenteDelivery: !!i.somenteDelivery,
-          somenteBalcao: i.somenteBalcao || undefined,
-        })),
-    };
+    setFichaAtual(null);
     try {
       // Mudou a unidade do rendimento ou uma conversão: o servidor refaz as linhas das fichas que usam esta.
       const salva: any = editId ? await api.patch(`/fichas/${editId}`, body) : await api.post('/fichas', body);
@@ -382,14 +445,28 @@ export default function FichasPage() {
           : refeitas > 0 ? `Ficha atualizada. ${refeitas === 1 ? '1 linha de outra ficha que usa esta foi refeita' : `${refeitas} linhas de outras fichas que usam esta foram refeitas`} na unidade nova.`
           : 'Ficha atualizada.',
       );
+      // A opção "Sem …" cujo ingrediente saiu da ficha agora não tira mais nada: a pessoa fica sabendo (EST-R1-76).
+      const aviso = avisoDasOpcoesSemIngrediente(salva?.opcoesSemIngrediente);
+      if (aviso) toast.info(aviso, 12000);
       setEditor(false);
       resetForm();
       await carregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao salvar');
+      // Outra pessoa mudou os ingredientes depois que a gaveta abriu (409): nada foi salvo; a pessoa abre a versão atual e refaz.
+      const atual = fichaDoConflito(e);
+      if (atual) setFichaAtual(atual);
+      if (atual !== undefined) void carregar();
     } finally {
       setSaving(false);
     }
+  }
+
+  // "Abrir a versão atual" depois do 409: a gaveta passa a mostrar a ficha como está agora (a alteração da pessoa se refaz nela).
+  function abrirVersaoAtual() {
+    if (!fichaAtual) return;
+    editar(fichaAtual);
+    document.getElementById('nome')?.focus();
   }
 
   // Duplicar: carrega a ficha no formulário como NOVA (editId=null) com o sufixo
@@ -894,6 +971,11 @@ export default function FichasPage() {
             </Card>
           </div>
           {erro && <p id={ID_ERRO} role="alert" className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">{erro}</p>}
+          {erro && fichaAtual && (
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" onClick={abrirVersaoAtual}>Abrir a versão atual</Button>
+            </div>
+          )}
         </Gaveta>
       )}
 
