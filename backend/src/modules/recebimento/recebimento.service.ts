@@ -213,7 +213,9 @@ export class RecebimentoService {
     // manda a chave da intenção (a mesma no reenvio); a nota sincroniza, então o id sai da chave (V42) — sem coluna nem índice
     // novos, o jeito do pedido de compra (EST-R1-44). O reenvio igual devolve a nota já criada; com outro conteúdo, 409 com o
     // gravado. Sem a chave (o Mister, cliente antigo), como antes: uma nota a cada chamada.
+    const idDaNota = chaveDaNota(dto.chave) ? uuidDeChave('recebimento', tenantId, dto.chave) : null;
     const cabecalho = {
+      ...(idDaNota ? { id: idDaNota } : {}),
       tenantId,
       unidadeId: unidadeIdRec ?? undefined,
       fornecedorId: dto.fornecedorId,
@@ -237,7 +239,6 @@ export class RecebimentoService {
       fotoRef: it.fotoRef,
       obs: it.obs,
     }));
-    const idDaNota = chaveDaNota(dto.chave) ? uuidDeChave('recebimento', tenantId, dto.chave) : null;
     if (idDaNota) {
       const ja = await this.notaDaChave(this.db, tenantId, idDaNota);
       if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhas, !!dto.data);
@@ -248,7 +249,7 @@ export class RecebimentoService {
       // Os insumos em fila com a troca da unidade e a unidade que a gaveta mostrou conferida (EST-R1-72): a nota aberta segura a
       // troca (`estoque.updateItem`); a gaveta aberta em kg e salva depois da troca para grama é recusada (409), nunca "2 g".
       await travarEConferirUnidadesVistas(tx, tenantId, dto.itens ?? []);
-      const insercao = tx.insert(recebimento).values(idDaNota ? { id: idDaNota, ...cabecalho } : cabecalho);
+      const insercao = tx.insert(recebimento).values(cabecalho); // a data vai sempre (`data: dia` — a varredura de data-de-registro)
       const [rec] = idDaNota ? await insercao.onConflictDoNothing({ target: recebimento.id }).returning() : await insercao.returning();
       if (!rec) {
         // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
