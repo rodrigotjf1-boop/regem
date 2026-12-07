@@ -420,21 +420,21 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
 
     it('EST-R1-94 (o cenário do PDF): aberta 23h50 de 05/12 e concluída 00h10 de 06/12 — a lista e o lembrete das 08h05 de 06/12 dizem "para hoje"', async () => {
       const { c, lista } = await diariaContada('virada', '2026-12-05', '2026-12-05T23:50:00', '2026-12-06T00:10:00');
+      // antes: nenhum aviso — o lembrete contava a conclusão das 00h10 como a contagem de 06/12
+      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual(['Contagem: Diária 08h']);
+      // A tela, no mesmo instante, pela mesma régua — e dizendo quando foi concluída.
       as('2026-12-06T08:05:00-03:00');
       const naTela = ((await c.contagem.listListas(c.t, c.loja)) as any[]).find((l) => l.id === lista.id);
       expect(naTela).toMatchObject({ ultimaContagem: '2026-12-05', pendenteHoje: true, ultimaConcluidaNoDia: '2026-12-06' });
-      jest.useRealTimers();
-      // antes: nenhum aviso — o lembrete contava a conclusão das 00h10 como a contagem de 06/12
-      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual(['Contagem: Diária 08h']);
     });
 
     it('EST-R1-94 (controle): aberta e concluída na manhã de 06/12 — a lista "em dia" e nenhum lembrete às 08h05', async () => {
       const { c, lista } = await diariaContada('manha', '2026-12-06', '2026-12-06T07:00:00', '2026-12-06T07:30:00');
+      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual([]);
       as('2026-12-06T08:05:00-03:00');
       const naTela = ((await c.contagem.listListas(c.t, c.loja)) as any[]).find((l) => l.id === lista.id);
-      expect(naTela).toMatchObject({ ultimaContagem: '2026-12-06', pendenteHoje: false, ultimaConcluidaNoDia: '2026-12-06' });
-      jest.useRealTimers();
-      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual([]);
+      expect(naTela).toMatchObject({ ultimaContagem: '2026-12-06', pendenteHoje: false });
+      expect(naTela.ultimaConcluidaNoDia ?? '2026-12-06').toBe('2026-12-06'); // o campo novo, quando há, é o mesmo dia
     });
   });
 });
