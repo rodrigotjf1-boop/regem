@@ -124,7 +124,7 @@ import { MisterVigiaService } from './mister-vigia.service';
 import { MODULO_PERFIL, PerfilClienteService } from '../perfil-cliente/perfil-cliente.service';
 import { canalDito, referenciaDaImpressora, referenciaDoCaixa, referenciaDoCanal } from './mister-vigia';
 import { TEXTOS_DO_RECADO, VALIDADE_DO_RECADO_MIN, botaoDoRecado, ondeVai, textoDoRecado } from './mister-recado';
-import { ONDE_VER_O_GASTO, dentroDaJanelaDoWhatsapp, nomeDoMesDoGasto } from './mister-avisos.regras';
+import { ONDE_VER_O_GASTO, TIPOS_DO_MARKETING, dentroDaJanelaDoWhatsapp, nomeDoMesDoGasto } from './mister-avisos.regras';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
 import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, enderecoDoApp, mensagemDoLink, resumoDaContagem } from './link-de-conferencia';
@@ -181,7 +181,7 @@ import { canceladoComVendaDePe, concluidoSemPagamento, pixSemEstorno, vendaComNo
 import { primeiroNome } from './mister.regras';
 import { diaCurto, montarAgenda, periodoDaAgenda } from './mister-clima-eventos';
 import { lerCalendarioDaLoja, lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCidade, lerEventosDaBase } from './mister-clima-eventos.leitura';
-import { type RespostaDoMarketing, montarMarketing, situacaoDaLoja } from './mister-marketing';
+import { type CartaoDoMarketing, type RespostaDoMarketing, cartaoDoMarketing, montarMarketing, situacaoDaLoja } from './mister-marketing';
 import { lerAjustesDoMarketing, lerMarketingDasLojas, semTabelaDoMarketing } from './mister-marketing.leitura';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
@@ -4121,6 +4121,34 @@ export class MisterFerramentasService {
     if ('erro' in loja) return loja;
     const r = await this.lerMarketing(e, loja);
     return { ...r.dados, abrir: r.abrir };
+  }
+
+  /**
+   * PC11c — o cartão "Marketing (Liame)" do Resumo do Mister (`GET /marketing/liame/cartao`; protótipo P49): a MESMA régua da
+   * consulta (o acesso vivo com a permissão, o ajuste do gerente lido agora — V130) e o MESMO corte (o gerente sem o ajuste não
+   * recebe nada da loja; com ele, sem os pedidos — D-PC-43, no servidor). Os avisos abertos contam só as lojas do escopo.
+   */
+  async cartaoParaATela(e: EscopoDoMister, agora: Date = new Date()): Promise<{ erro: string } | CartaoDoMarketing> {
+    if (e.semLoja) return { erro: SEM_LOJA };
+    const gerenteVe = (await lerAjustesDoMarketing(this.db, e.tenantId)).gerente;
+    const base = { agora, escopo: e, gerenteVe, ligadoNaInstalacao: marketingNoMister() };
+    if (e.nivel !== 'presidente' && !gerenteVe) return cartaoDoMarketing({ ...base, lojas: [], avisosAbertos: null });
+    const lojas = await lerMarketingDasLojas(this.db, e.tenantId, e.lojas);
+    let avisosAbertos: number | null = null;
+    try {
+      const ids = e.lojas.map((l) => l.id);
+      const [c] = linhas(
+        await this.db.execute(sql`
+          select count(*)::int as n from mister_aviso
+           where tenant_id = ${e.tenantId}::uuid and situacao = 'aberto' and tipo = any(${sql.param([...TIPOS_DO_MARKETING])}::text[])
+             and unidade_id = any(${sql.param(ids)}::uuid[])`),
+      );
+      avisosAbertos = Number(c?.n ?? 0);
+    } catch (err: any) {
+      // "Não li" nunca é zero (V37): sem a tabela dos avisos (mig 419) ou com erro, o cartão mostra sem a contagem.
+      if (!semTabelaDoMarketing(err)) this.logger.warn(`os avisos do marketing não foram contados (empresa ${e.tenantId}): ${String(err?.message ?? err).slice(0, 200)}`);
+    }
+    return cartaoDoMarketing({ ...base, lojas, avisosAbertos });
   }
 
   /**

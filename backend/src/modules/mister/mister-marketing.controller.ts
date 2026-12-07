@@ -42,4 +42,26 @@ export class MisterMarketingController {
     if ('erro' in r) throw new ForbiddenException(r.erro);
     return r;
   }
+
+  /**
+   * PC11c — o cartão "Marketing (Liame)" do Resumo do Mister (protótipo P49): a situação (recebendo, velho, esperando o primeiro,
+   * sem a permissão, sem o Liame, o gerente sem o ajuste), as datas dos resumos, os números principais e os avisos de marketing
+   * abertos. O gerente só com o ajuste ligado e sem os pedidos (bloco C) — cortados no servidor.
+   */
+  @Get('cartao')
+  @CloudOnly()
+  @Roles('presidente', 'gerente')
+  @RequireModulo('mister')
+  @ApiOperation({
+    summary:
+      'O cartão do marketing do Liame no Resumo do Mister: a situação, a data de cada resumo, os posts que saíram, o alcance médio e os avisos ' +
+      'de marketing abertos; os pedidos pelos posts só para o presidente. Sem o Liame, sem a permissão ou esperando o primeiro resumo, diz qual.',
+  })
+  async cartao(@CurrentUser() user: AuthUser) {
+    const e = await this.ferramentas.escopoDaTela(user.tenantId, user.colaboradorId);
+    if (!e) throw new ForbiddenException('O marketing do Liame é do Mister: abre para o presidente e o gerente com o módulo ligado.');
+    const r = await this.ferramentas.cartaoParaATela(e);
+    if ('erro' in r) throw new ForbiddenException(r.erro);
+    return r;
+  }
 }
