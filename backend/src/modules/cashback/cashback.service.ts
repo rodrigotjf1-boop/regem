@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
+import { Cron, Interval } from '@nestjs/schedule';
 import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
@@ -29,6 +29,7 @@ export type LancamentoDoExtrato = { delta: unknown; origem: string; pedidoId: st
 export class CashbackService {
   private readonly logger = new Logger(CashbackService.name);
   private expirando = false;
+  private zerando = false;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -78,6 +79,85 @@ export class CashbackService {
       returning id`;
   }
 
+  // ===== O saldo nunca fica negativo (regra do dono, 07/12/2026) =====
+  //
+  // "Os pontos ou cashback nunca ficam negativos, ficam somente zerados. Cliente não pode dever cashback nem ponto de
+  // fidelidade." O saldo é a soma do extrato, nunca abaixo de zero (mig 274) — mas a SOMA podia ficar negativa: o saldo
+  // mostrava R$ 0 e a dívida escondida comia os próximos créditos (ERR-1546). Cada saída já tira no máximo o que o saldo tem
+  // (o consumo e o resgate conferem o saldo; o estorno e a alteração tiram só o que resta do crédito do pedido — #1682); a
+  // soma negativa que sobra (a de antes dessas regras, ou duas saídas ao mesmo tempo, uma na loja e outra na nuvem, antes de o
+  // sincronismo juntar as duas) é ZERADA por um lançamento `zerado` que devolve exatamente a falta.
+  //
+  // Só a NUVEM zera (V42): se a loja também zerasse, cada lado lançaria o seu, com o id da própria visão do extrato, e o
+  // cliente ganharia a falta duas vezes no sincronismo. O "zerado" desce à loja pelo extrato. O id vem do telefone, do tipo e
+  // do ÚLTIMO lançamento do extrato: rodar de novo sem nada novo dá o mesmo id e não entra duas vezes. A migration 567 faz a
+  // MESMA gravação para a dívida que já existia (V74).
+
+  /** O "zerado" de cada telefone e tipo cuja soma do extrato está abaixo de zero (`filtro` recorta, sobre `m`). */
+  static lancarZerados(filtro: SQL): SQL {
+    return sql`
+      insert into cashback_movimento (id, tenant_id, telefone, cliente_id, tipo, delta, origem)
+      select md5('cashback-zerado' || d.tenant_id::text || d.telefone || d.tipo || d.ultimo::text)::uuid,
+             d.tenant_id, d.telefone, d.cliente_id, d.tipo, -d.soma, 'zerado'
+        from (select m.tenant_id, m.telefone, m.tipo, sum(m.delta) as soma,
+                     (array_agg(m.id order by m.criado_em desc, m.id desc))[1] as ultimo,
+                     (array_agg(m.cliente_id order by m.criado_em desc, m.id desc) filter (where m.cliente_id is not null))[1] as cliente_id
+                from cashback_movimento m
+               where m.tenant_id is not null ${filtro}
+               group by m.tenant_id, m.telefone, m.tipo
+              having sum(m.delta) < 0) d
+      on conflict (id) do nothing
+      returning id`;
+  }
+
+  /**
+   * De hora em hora (no relógio, V104), a rede de segurança da regra acima: zera a soma negativa dos saldos que mexeram nos
+   * últimos 2 dias e estão em zero (é onde uma dívida pode ter nascido — inclusive pela linha que chegou do sincronismo, que
+   * também refaz o saldo). O crédito feito na nuvem já zera antes de entrar (`expirarAntesDoCredito`).
+   * ONDE RODA: só na nuvem — o "zerado" desce à loja pelo extrato (dois lados zerando = a falta devolvida duas vezes).
+   */
+  @Cron('0 35 * * * *')
+  async rotinaDeZerarDividas(): Promise<void> {
+    if (ehServidorLocal() || this.zerando) return;
+    this.zerando = true;
+    try {
+      const n = await this.zerarDividas();
+      if (n) this.logger.log(`cashback: ${n} saldo(s) com a soma negativa zerado(s)`);
+    } catch (e: any) {
+      this.logger.warn(`cashback: a rotina de zerar a soma negativa não rodou agora: ${e?.message ?? e}`);
+    } finally {
+      this.zerando = false;
+    }
+  }
+
+  /**
+   * Zera a soma negativa dos saldos em zero que mexeram nos últimos 2 dias, numa transação: trava o saldo de quem deve (a
+   * mesma trava do crédito e do consumo) e só então relê o extrato e grava (V114). `tenantId`: só para os testes (V32).
+   */
+  async zerarDividas(tenantId?: string): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    return this.db.transaction(async (tx: any) => {
+      const travados: any = await tx.execute(sql`
+        select s.id from cashback_saldo s
+         where s.saldo = 0 and s.atualizado_em > now() - interval '2 days'
+           ${tenantId ? sql`and s.tenant_id = ${tenantId}::uuid` : sql``}
+           and (select coalesce(sum(m.delta), 0) from cashback_movimento m
+                 where m.tenant_id = s.tenant_id and m.telefone = s.telefone and m.tipo = s.tipo) < 0
+         order by s.id
+           for update of s`);
+      const ids: string[] = (travados.rows ?? travados).map((l: any) => String(l.id));
+      if (!ids.length) return 0;
+      // Relido DEPOIS da trava (outra instrução): o crédito que terminou no meio já zerou com o mesmo id, e nada entra duas vezes.
+      const r: any = await tx.execute(
+        CashbackService.lancarZerados(sql`
+          and (m.tenant_id, m.telefone, m.tipo) in (
+            select s.tenant_id, s.telefone, s.tipo from cashback_saldo s
+             where s.id = any(string_to_array(${ids.join(',')}, ',')::uuid[]))`),
+      );
+      return (r.rows ?? r).length;
+    });
+  }
+
   /**
    * ANTES DE UM CRÉDITO, na transação dele (PROMO-R1-07): trava o saldo do telefone (a mesma trava do consumo) e, se a data
    * dele já passou, lança o "venceu" — o mesmo da rotina, com o mesmo id. Antes o crédito entrava em cima do saldo vencido e,
@@ -92,6 +172,12 @@ export class CashbackService {
     await q.execute(
       CashbackService.lancarVencidos(sql`and s.tenant_id = ${tenantId}::uuid and s.telefone = ${tel} and s.tipo = ${tipo}`),
     );
+    // A soma negativa (dívida escondida) sai ANTES do crédito, sob a mesma trava — senão o crédito pagaria a dívida e o cliente
+    // não o veria (regra do dono, 07/12/2026). Só na nuvem (ver `lancarZerados`); na loja, a nuvem zera e o "zerado" desce.
+    if (!ehServidorLocal())
+      await q.execute(
+        CashbackService.lancarZerados(sql`and m.tenant_id = ${tenantId}::uuid and m.telefone = ${tel} and m.tipo = ${tipo}`),
+      );
   }
 
   /** O id do "venceu" deste ciclo: a chave do último lançamento positivo (a mesma conta da rotina, em SQL). */
@@ -174,7 +260,10 @@ export class CashbackService {
       .select({ delta: cashbackMovimento.delta, origem: cashbackMovimento.origem, pedidoId: cashbackMovimento.pedidoId })
       .from(cashbackMovimento)
       .where(and(eq(cashbackMovimento.tenantId, tenantId), eq(cashbackMovimento.telefone, tel), eq(cashbackMovimento.tipo, tipo)))
-      .orderBy(asc(cashbackMovimento.criadoEm), asc(cashbackMovimento.id));
+      // No empate de horário, o "zerado" primeiro: ele entra na MESMA transação do crédito que o segue (`expirarAntesDoCredito`,
+      // o mesmo `now()`) e paga a dívida que já existia — lido depois do crédito, o crédito pagaria a dívida e o estorno do pedido
+      // tiraria só o que sobrou dele (ERR-1546; o desempate pelo id sortearia a ordem — ERR-379).
+      .orderBy(asc(cashbackMovimento.criadoEm), sql`(${cashbackMovimento.origem} = 'zerado') desc`, asc(cashbackMovimento.id));
     return CashbackService.contasDoCreditoDoPedido(extrato, pedidoId);
   }
 

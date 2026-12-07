@@ -16,6 +16,14 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Cashback e pontos — o saldo NUNCA fica negativo: fica zerado (07/12; PR #1685; migration 567, só nuvem; ERR-1546).**
+  **Vai no `.zip`** — na loja: o estorno da fidelidade zera a falta no mesmo passo, a pontuação grava sob a trava do saldo e a
+  conta do "quanto resta do crédito do pedido" lê o `zerado` antes no empate. **Não pede `.exe`** (nada do `sync`/`edge`/daemon
+  mudou; nenhuma tabela nova — o `zerado` é linha do extrato, que já sincroniza nos dois sentidos).
+  - Cashback: só a NUVEM lança o `zerado` (antes de cada crédito e de hora em hora); o servidor da loja recebe pelo extrato.
+  - **Migration 567** (só nuvem, sem `drop`; aplicada antes do merge): zera a soma negativa que já existia (um telefone com
+    −R$ 15,12 na leitura de 07/12) com a mesma gravação das rotinas.
+
 - **Delivery — a vez do cliente na entrega: o cliente só acompanha o entregador quando ele está vindo até ele, nunca as paradas
   (07/12; migration 568, só nuvem; ERR-1547; pedido do dono).**
   Na saída com mais de um pedido do mesmo entregador, quem não é o próximo recebe no "saiu" que o pedido **já está na rua**

@@ -1,6 +1,9 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { and, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { ehServidorLocal } from '../../common/modo';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
 import { periodoDaConsulta } from '../../common/periodo';
 import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
@@ -38,7 +41,111 @@ export function planoValendo(p: { ativo?: boolean | null; status?: string | null
 
 @Injectable()
 export class FidelidadeService {
+  private readonly logger = new Logger(FidelidadeService.name);
+  private zerando = false;
+
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+
+  // ===== O saldo nunca fica negativo (regra do dono, 07/12/2026; ERR-1546) =====
+  //
+  // "Os pontos ou cashback nunca ficam negativos, ficam somente zerados. Cliente não pode dever cashback nem ponto de
+  // fidelidade." Os pontos são a conta do extrato — pontos válidos + ajustes − o custo dos prêmios —, nunca abaixo de zero
+  // (gatilho da 274/563). Mas a CONTA podia ficar negativa: o ponto de um pedido cancelado que já tinha pago um prêmio
+  // usado saía, o saldo mostrava 0 e a dívida escondida comia os próximos pontos. A falta é ZERADA por um ajuste
+  // (`fidelidade_ajuste`, que entra na conta e sincroniza) com exatamente a falta:
+  //  - no estorno do pedido, na mesma transação e trava, com o id tirado do PONTO estornado (os dois lados que estornarem o
+  //    mesmo ponto chegam ao mesmo id — V42);
+  //  - de hora em hora, só na nuvem, para a conta negativa que sobrar (a de antes desta regra, ou o prêmio na loja e o estorno
+  //    na nuvem ao mesmo tempo), com o id tirado da conta (ganhos, ajustes, custo) — e só depois de 10 min sem mexer, para a
+  //    linha que a loja ainda está mandando (o ajuste do estorno, a exclusão do prêmio) chegar antes. A migration 567 faz a
+  //    MESMA gravação para a conta negativa que já existia (V74).
+  static readonly MOTIVO_ZERADO = 'Saldo zerado: o cliente nunca fica devendo pontos (o que já foi usado em prêmio se perde).';
+
+  /**
+   * O ajuste que zera a conta negativa de cada participante (`filtro` recorta, sobre `c` = `fidelidade_cliente`). `chave`: o id
+   * do ajuste (o padrão sai da conta de agora; o estorno passa o do ponto). A conta é a do gatilho (`fidelidade_pontos_do_extrato`).
+   */
+  static lancarZerados(filtro: SQL, chave?: SQL): SQL {
+    const id =
+      chave ??
+      sql`md5('fidelidade-zerado' || x.tenant_id::text || x.plano_id::text || x.telefone || x.ganhos::text || ':' || x.ajustes::text || ':' || x.custo::text)::uuid`;
+    return sql`
+      insert into fidelidade_ajuste (id, tenant_id, plano_id, telefone, cliente_id, delta, motivo)
+      select ${id}, x.tenant_id, x.plano_id, x.telefone, x.cliente_id, -(x.ganhos + x.ajustes - x.custo),
+             ${FidelidadeService.MOTIVO_ZERADO}
+        from (${FidelidadeService.contas(filtro)}) x
+       where x.ganhos + x.ajustes - x.custo < 0
+      on conflict (id) do nothing
+      returning id`;
+  }
+
+  /** A conta de cada participante (`filtro` recorta, sobre `c`): a do gatilho `fidelidade_pontos_do_extrato`, sem o piso de zero. */
+  private static contas(filtro: SQL): SQL {
+    return sql`
+      select c.id, c.tenant_id, c.plano_id, c.telefone, c.cliente_id,
+             (select count(*) from fidelidade_ponto p
+               where p.tenant_id = c.tenant_id and p.plano_id = c.plano_id and p.telefone = c.telefone
+                 and p.estornado = false)::int as ganhos,
+             (select coalesce(sum(a.delta), 0) from fidelidade_ajuste a
+               where a.tenant_id = c.tenant_id and a.plano_id = c.plano_id and a.telefone = c.telefone)::int as ajustes,
+             (select coalesce(sum(coalesce(r.pontos_custo, coalesce(pl.pontos_meta, 0), 0)), 0) from fidelidade_resgate r
+               where r.tenant_id = c.tenant_id and r.plano_id = c.plano_id and r.telefone = c.telefone)::int as custo
+        from fidelidade_cliente c
+        join fidelidade_plano pl on pl.id = c.plano_id and pl.tenant_id = c.tenant_id
+       where c.plano_id is not null ${filtro}`;
+  }
+
+  /**
+   * De hora em hora (no relógio, V104): zera a conta negativa dos participantes em zero que mexeram entre 2 dias e 10 minutos
+   * atrás (os 10 min deixam chegar o que a loja ainda está mandando do mesmo estorno).
+   * ONDE RODA: só na nuvem — o ajuste desce à loja pelo sincronismo (dois lados zerando pela conta = a falta devolvida duas vezes).
+   */
+  @Cron('0 40 * * * *')
+  async rotinaDeZerarDividas(): Promise<void> {
+    if (ehServidorLocal() || this.zerando) return;
+    this.zerando = true;
+    try {
+      const n = await this.zerarDividas();
+      if (n) this.logger.log(`fidelidade: ${n} saldo(s) com a conta negativa zerado(s)`);
+    } catch (e: any) {
+      this.logger.warn(`fidelidade: a rotina de zerar a conta negativa não rodou agora: ${e?.message ?? e}`);
+    } finally {
+      this.zerando = false;
+    }
+  }
+
+  /**
+   * A rotina acima, uma volta, numa transação: acha quem deve, pega a trava do saldo de cada um (a mesma da pontuação, do ajuste
+   * e do estorno) e só então relê a conta e grava (V114). Sem a trava, um estorno no mesmo instante zerava a falta pelo id do
+   * ponto e a rotina, pela conta lida antes dele, zerava de novo — a falta devolvida duas vezes. `tenantId`: só para os testes (V32).
+   */
+  async zerarDividas(tenantId?: string): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    return this.db.transaction(async (tx: any) => {
+      const lidos: any = await tx.execute(sql`
+        select x.id from (${FidelidadeService.contas(sql`
+          and c.pontos = 0
+          and c.atualizado_em > now() - interval '2 days'
+          and c.atualizado_em < now() - interval '10 minutes'
+          ${tenantId ? sql`and c.tenant_id = ${tenantId}::uuid` : sql``}`)}) x
+         where x.ganhos + x.ajustes - x.custo < 0`);
+      const ids: string[] = (lidos.rows ?? lidos).map((l: any) => String(l.id));
+      if (!ids.length) return 0;
+      const nossos = sql`and c.id = any(string_to_array(${ids.join(',')}, ',')::uuid[])`;
+      await tx.execute(sql`
+        select pg_advisory_xact_lock(hashtext('fidelidade-saldo:' || c.tenant_id::text), hashtext(c.plano_id::text || ':' || c.telefone))
+          from fidelidade_cliente c
+         where true ${nossos}`);
+      // Relida DEPOIS da trava (outra instrução, outra leitura): o estorno que terminou no meio já conta, e a falta dele não volta.
+      const r: any = await tx.execute(FidelidadeService.lancarZerados(nossos));
+      return (r.rows ?? r).length;
+    });
+  }
+
+  /** Um movimento por vez no saldo deste telefone neste plano (a trava da transação — a mesma do ajuste manual). */
+  private async travarSaldo(tx: any, tenantId: string, planoId: string, tel: string) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fidelidade-saldo:${tenantId}`}), hashtext(${`${planoId}:${tel}`}))`);
+  }
 
   // ===== Gestão (autenticado) =====
   listarPlanos(tenantId: string) {
@@ -150,7 +257,7 @@ export class FidelidadeService {
         .from(fidelidadePlano)
         .where(and(eq(fidelidadePlano.id, planoId), eq(fidelidadePlano.tenantId, tenantId)));
       if (!plano) throw new NotFoundException('Plano não encontrado.');
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fidelidade-saldo:${tenantId}`}), hashtext(${`${planoId}:${tel}`}))`);
+      await this.travarSaldo(tx, tenantId, planoId, tel);
       // O ajuste manual virou LANÇAMENTO (mig 274). Antes era escrito direto no número do
       // saldo — não aparecia em lugar nenhum, não sincronizava e, com o saldo passando a ser
       // recalculado do extrato, sumiria no ponto seguinte. O gatilho recalcula o saldo a
@@ -298,29 +405,34 @@ export class FidelidadeService {
             ? alvos.some((id) => catSet.has(id))
             : alvos.some((id) => prodSet.has(id));
       if (!qualifica) continue;
-      // Dedupe: 1 ponto por pedido por plano (índice único pedido+plano).
-      const ins = await this.db
-        .insert(fidelidadePonto)
-        .values({
-          tenantId,
-          planoId: plano.id,
-          telefone: tel,
-          clienteId: dados.clienteId,
-          pedidoId: dados.pedidoId,
-        })
-        .onConflictDoNothing()
-        .returning({ id: fidelidadePonto.id });
-      if (!ins.length) continue; // pedido já pontuou nesse plano
+      // O ponto, a leitura do saldo e o prêmio numa transação, sob a trava do saldo deste telefone neste plano (a mesma do ajuste
+      // manual e do estorno). Antes eram gravações soltas: dois pedidos do mesmo telefone juntos liam o mesmo saldo na meta e os
+      // DOIS geravam o prêmio — a conta ficava negativa e a dívida escondida comia os próximos pontos (ERR-1546).
+      const premio = await this.db.transaction(async (tx: any) => {
+        await this.travarSaldo(tx, tenantId, plano.id, tel);
+        // Dedupe: 1 ponto por pedido por plano (índice único pedido+plano).
+        const ins = await tx
+          .insert(fidelidadePonto)
+          .values({
+            tenantId,
+            planoId: plano.id,
+            telefone: tel,
+            clienteId: dados.clienteId,
+            pedidoId: dados.pedidoId,
+          })
+          .onConflictDoNothing()
+          .returning({ id: fidelidadePonto.id });
+        if (!ins.length) return null; // pedido já pontuou nesse plano
+        // ⚠️ Ler DEPOIS do insert: desde a mig 274 o gatilho já somou este ponto ao saldo.
+        // Somar +1 aqui daria o prêmio um ponto antes da meta.
+        const novo = await this.saldo(tenantId, plano.id, tel, tx);
+        const resg = novo >= plano.pontosMeta ? await this.gerarResgate(tenantId, plano, tel, dados.clienteId, dados.pedidoId, tx) : null;
+        await this.marcarCliente(tenantId, plano.id, tel, dados.nome, dados.clienteId, tx);
+        return { resg };
+      });
+      if (!premio) continue;
       pontosGanhos++;
-      // ⚠️ Ler DEPOIS do insert: desde a mig 274 o gatilho já somou este ponto ao saldo.
-      // Somar +1 aqui daria o prêmio um ponto antes da meta.
-      let novo = await this.saldo(tenantId, plano.id, tel);
-      if (novo >= plano.pontosMeta) {
-        novo -= plano.pontosMeta;
-        const resg = await this.gerarResgate(tenantId, plano, tel, dados.clienteId, dados.pedidoId);
-        premios.push({ plano: plano.nome, recompensa: descreverRecompensa(plano), resgateId: resg.id });
-      }
-      await this.marcarCliente(tenantId, plano.id, tel, dados.nome, dados.clienteId);
+      if (premio.resg) premios.push({ plano: plano.nome, recompensa: descreverRecompensa(plano), resgateId: premio.resg.id });
     }
     return { pontosGanhos, premios, aguardeIntervalo: false };
   }
@@ -331,7 +443,10 @@ export class FidelidadeService {
   //    da pontuação (soma a meta de volta ao saldo) — desde que o prêmio ainda não
   //    tenha sido USADO em outro pedido;
   //  - restaura o prêmio que o cliente CONSUMIU neste pedido (volta a 'resgatado'),
-  //    pois o pedido não aconteceu.
+  //    pois o pedido não aconteceu;
+  //  - o saldo nunca fica devendo (regra do dono, 07/12/2026; ERR-1546): se o ponto que sai já tinha pago um prêmio que o
+  //    cliente usou (ou que saiu de outro pedido), a conta ficaria negativa — a falta é zerada por um ajuste no mesmo passo.
+  //    O que já foi usado em prêmio se perde; os próximos pontos são do cliente.
   // Idempotente: marca o ponto como estornado; roda só sobre pontos não estornados.
   async estornarPedido(tenantId: string, pedidoId: string) {
     const pontos = await this.db
@@ -345,40 +460,42 @@ export class FidelidadeService {
         ),
       );
     let premiosPerdidos = 0;
+    let estornados = 0;
     for (const pt of pontos) {
-      const [plano] = await this.db
-        .select({ pontosMeta: fidelidadePlano.pontosMeta })
-        .from(fidelidadePlano)
-        .where(eq(fidelidadePlano.id, pt.planoId));
-      const meta = plano?.pontosMeta ?? 1;
-      // Prêmio(s) que ESTE pedido gerou neste plano (e que ainda não foram usados).
-      const gerados = await this.db
-        .select({ id: fidelidadeResgate.id })
-        .from(fidelidadeResgate)
-        .where(
-          and(
-            eq(fidelidadeResgate.tenantId, tenantId),
-            eq(fidelidadeResgate.geradoPorPedidoId, pedidoId),
-            eq(fidelidadeResgate.planoId, pt.planoId),
-            sql`${fidelidadeResgate.status} in ('disponivel','resgatado')`,
+      // Um ponto por transação, sob a trava do saldo deste telefone neste plano (a mesma da pontuação e do ajuste manual): o
+      // prêmio do pedido, o ponto e a conta saem juntos, e nenhum outro movimento entra no meio. Tudo pelo `tx` (V136).
+      await this.db.transaction(async (tx: any) => {
+        await this.travarSaldo(tx, tenantId, pt.planoId, pt.telefone);
+        // Quem marca o ponto é quem estorna (gravação condicional): duas chamadas juntas não tiram o prêmio duas vezes.
+        const marcou = await tx
+          .update(fidelidadePonto)
+          .set({ estornado: true })
+          .where(and(eq(fidelidadePonto.id, pt.id), eq(fidelidadePonto.estornado, false)))
+          .returning({ id: fidelidadePonto.id });
+        if (!marcou.length) return;
+        estornados++;
+        // Rollback da meta: o prêmio que ESTE pedido gerou neste plano, se o cliente ainda não o usou, sai — o ponto tinha
+        // "dado a volta" no saldo (o gatilho refaz a conta: ponto estornado + prêmio removido).
+        const removidos = await tx
+          .delete(fidelidadeResgate)
+          .where(
+            and(
+              eq(fidelidadeResgate.tenantId, tenantId),
+              eq(fidelidadeResgate.geradoPorPedidoId, pedidoId),
+              eq(fidelidadeResgate.planoId, pt.planoId),
+              sql`${fidelidadeResgate.status} in ('disponivel','resgatado')`,
+            ),
+          )
+          .returning({ id: fidelidadeResgate.id });
+        premiosPerdidos += removidos.length;
+        // A conta que ficou negativa (o ponto já tinha pago um prêmio usado) volta a zero — o id sai do ponto (V42).
+        await tx.execute(
+          FidelidadeService.lancarZerados(
+            sql`and c.tenant_id = ${tenantId}::uuid and c.plano_id = ${pt.planoId}::uuid and c.telefone = ${pt.telefone}`,
+            sql`${uuidDeChave('fidelidade-zerado-estorno', tenantId, pt.id)}::uuid`,
           ),
         );
-      const saldo = await this.saldo(tenantId, pt.planoId, pt.telefone);
-      if (gerados.length) {
-        // Rollback da meta: o ponto tinha "dado a volta" no saldo. Remove o prêmio e
-        // devolve a meta menos o ponto deste pedido.
-        await this.db.delete(fidelidadeResgate).where(
-          inArray(fidelidadeResgate.id, gerados.map((g) => g.id)),
-        );
-        premiosPerdidos += gerados.length;
-        // saldo recalculado pelo gatilho (ponto estornado + prêmio removido)
-      } else {
-        // saldo recalculado pelo gatilho (ponto estornado)
-      }
-      await this.db
-        .update(fidelidadePonto)
-        .set({ estornado: true })
-        .where(eq(fidelidadePonto.id, pt.id));
+      });
     }
     // Prêmio que o cliente USOU neste pedido volta a ficar disponível para resgate.
     const restaurados = await this.db
@@ -393,7 +510,7 @@ export class FidelidadeService {
       )
       .returning({ id: fidelidadeResgate.id });
     return {
-      estornados: pontos.length,
+      estornados,
       premiosPerdidos,
       premiosRestaurados: restaurados.length,
     };
