@@ -49,6 +49,11 @@ function perguntaDaNota(d: DocumentoEmAndamento): string | null {
   if (tipo === 'soma') return 'os itens não somam o total: a pessoa manda outra foto, diz o item que faltou (ex.: 2 cx tomate 60,00) ou toca em "Lançar assim"';
   // Versão 10, C1b: as diferenças entre o pedido e a nota (documento_em_andamento ver mostra quais).
   if (tipo === 'diferencas') return 'o que aconteceu com o que veio diferente do pedido (veio menos, não veio, veio a mais): a pessoa conta, e você grava pela acao pedido';
+  // EST-R1-73 no Mister (frente I): numa rede, a loja da entrada (cada loja tem o próprio estoque).
+  if (tipo === 'loja') {
+    const lojas = Array.isArray(d.nota?.lojas) ? d.nota.lojas.map((l: any, k: number) => `${k + 1}. ${limpo(l?.nome, 40)}`).join('; ') : '';
+    return `em qual loja a mercadoria entrou (cada loja tem o próprio estoque${lojas ? `; as lojas: ${lojas}` : ''}): a pessoa diz o nome ou o número, e você grava pela acao alterar com loja — nunca escolha por ela`;
+  }
   const it = d.nota?.itens?.[Number(i)];
   if (!it) return null;
   const item = limpo(it.descricao);
@@ -77,6 +82,9 @@ function linhaDoDocumento(d: DocumentoEmAndamento, verValores: boolean): string 
   }
   if (d.situacao === 'confirmar') return `${cabeca}: lido e pronto, esperando o toque em "Lançar".`;
   if (d.situacao === 'lancado') return `${cabeca}: já lançado no Regem.`;
+  // Frente I (V125/V131): o "Lançar" que a tela recusou fecha como "não deu" — o motivo EXATO vai junto (sem ele, a IA inventava).
+  if (d.situacao === 'recusado' && d.motivo === 'nao_deu')
+    return `${cabeca}: NÃO lançado — o Regem recusou o lançamento: "${limpo(d.nota?.naoDeu, 300) || 'sem o motivo'}". Nada entrou no estoque nem nas contas. Diga isso com este motivo, sem acrescentar outro; para lançar depois de resolver, a pessoa manda a foto de novo.`;
   if (d.situacao === 'recusado') return `${cabeca}: não deu para ler.`;
   return null;
 }

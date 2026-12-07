@@ -98,6 +98,9 @@ const MOTIVO: Record<string, string> = {
   soma: 'os itens lidos não somam o total: esperando a sua resposta na conversa',
   foto_nova: 'você mandou outra foto no lugar desta',
   leitura_cortada: 'a leitura parou no meio por um limite do sistema, não pela foto',
+  // A loja da entrada numa rede e o "Lançar" que o Regem recusou (frente I da auditoria do Estoque R2, 07/12/2026).
+  loja: 'esperando você dizer em qual loja a mercadoria entrou',
+  nao_deu: 'o Regem recusou o lançamento: o motivo foi dito na conversa',
 };
 const ORIGEM: Record<Exclude<Origem, null>, string> = { codigo: 'código', ia: 'IA', pessoa: 'conversa' };
 
