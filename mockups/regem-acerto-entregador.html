@@ -1,0 +1,943 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O acerto do entregador com a loja (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de delivery: o acerto do entregador com a loja. Mostra em abas quem leva cada pedido no despacho, o que o entregador tem a apresentar por forma de pagamento (com o troco), o recebimento das comandas, o fechamento, o caixa, o cartão no app do entregador e as decisões. Telas claras em cartões, com botões que trocam o estado de cada tela, como uma prestação de contas do motoboy no fim do expediente.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (07/12/2026) — O ACERTO DO ENTREGADOR COM A LOJA (pedido do dono, 07/12: "ao final do expediente vem com todas as
+   comandas em aberto… o sistema deve informar quanto ele tem em débito… separado por tipos de pagamentos… um pedido que o total
+   deu 55,00, porém é troco para 100, então no débito do entregador deve se considerar 100"), para o dono aprovar ANTES do
+   código. Nada aqui fala com o Regem; a loja ("Burger da Praça"), as pessoas e os números são inventados. O estilo é o dos
+   protótipos aprovados (regem-estorno-parcial-pix.html). Vistas: (1) O que muda; (2) Quem leva (o despacho); (3) Acerto do
+   entregador; (4) Fechamento e caixa; (5) App do entregador; (6) Plano e decisões (AE-1 a AE-13). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.nw{white-space:nowrap}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 6px}
+
+/* ── faixas, chips e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span{font-weight:500}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.bt-l{background:none;border:0;padding:0;color:var(--info);font-weight:700;font-size:13px;text-decoration:underline;text-underline-offset:2px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a conta de uma comanda (O que muda) ── */
+.contas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.ex{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.ex h3{font-family:var(--display);font-size:15px;margin:0 0 6px}
+.ex p{margin:6px 0 0;font-size:14px}
+.conta{display:block;font-family:var(--mono);font-size:12.5px;background:#F4F6F8;border-radius:8px;padding:6px 8px;margin:6px 0 0;color:#1B2B38}
+.conta .pd{display:flex;justify-content:space-between;gap:8px}
+.conta .pd span:first-child{min-width:0;overflow-wrap:anywhere}
+.conta .pd span:last-child{white-space:nowrap}
+.conta .tot{border-top:1px dashed #9AA8B4;margin-top:3px;padding-top:3px;font-weight:700}
+
+/* ── diálogos ── */
+.dlg-fixo{position:relative;background:rgba(15,34,48,.10);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:500px;box-shadow:0 10px 30px rgba(15,34,48,.25);min-width:0}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px;overflow-wrap:anywhere}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.escolhas{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.escolha{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;width:100%;min-height:44px;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line-2);background:#fff;text-align:left}
+.escolha[aria-pressed="true"]{border-color:#C98A22;background:var(--ouro-bg)}
+.escolha b{font-weight:700}
+.escolha small{color:var(--ink-2);font-size:12.5px}
+.escolha.nova{border-style:dashed;color:var(--info);font-weight:700}
+.peds{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:4px;font-size:13.5px}
+.peds li{background:var(--bg);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere}
+.confs{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.conf{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.conf input{width:20px;height:20px;accent-color:#C98A22}
+.conf .v{font-family:var(--mono);font-weight:700;white-space:nowrap}
+.conf small{grid-column:2 / -1;color:var(--ink-2);font-size:12.5px}
+.resultado{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.resultado li{border-radius:10px;padding:10px 12px;font-size:14px}
+.resultado .r-ok{background:var(--ok-bg);color:var(--ok);font-weight:700}
+.resultado .r-info{background:var(--info-bg);color:var(--info)}
+.resultado .r-crit{background:var(--crit-bg);color:var(--crit)}
+.resumo{font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:10px 0 0}
+.resumo p{margin:0 0 4px} .resumo p:last-child{margin:0}
+
+/* ── a gaveta do acerto ── */
+.cena{background:rgba(15,34,48,.10);border-radius:16px;padding:14px;display:flex;justify-content:flex-end;min-width:0}
+.gaveta{background:#fff;border-radius:16px;width:100%;max-width:640px;box-shadow:0 12px 34px rgba(15,34,48,.22);display:flex;flex-direction:column;min-width:0}
+.g-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.g-topo h2{font-family:var(--display);font-size:19px;margin:0;flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.sel-ent{display:flex;flex-wrap:wrap;gap:6px}
+.sel-ent button{min-height:38px;padding:4px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px}
+.sel-ent button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sel-ent small{font-weight:600;opacity:.85}
+.formas{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.formas li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline}
+.formas .nome{font-weight:700;overflow-wrap:anywhere}
+.formas .qtd{font-weight:500;color:var(--ink-2);font-size:13px;margin-left:4px}
+.formas .val{font-family:var(--mono);font-weight:700;white-space:nowrap;text-align:right}
+.formas .det{grid-column:1 / -1;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.formas .tot{border-top:1px dashed var(--line-2);padding-top:10px}
+.formas .tot .nome,.formas .tot .val{font-size:16px}
+.formas .online .nome,.formas .online .val{color:var(--ink-2);font-weight:600}
+.comandas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cmd{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cmd.fora{background:#FAFBFC;border-style:dashed}
+.cmd > input{width:20px;height:20px;margin:2px 0 0;accent-color:#C98A22}
+.cmd .corpo{min-width:0;display:grid;gap:3px}
+.cmd .l1{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.cmd .num{font-family:var(--mono);font-weight:700}
+.cmd .quem{font-weight:600;overflow-wrap:anywhere}
+.cmd .meta{font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.cmd .pg{font-size:14px;overflow-wrap:anywhere}
+.cmd .apres{font-size:14px;font-weight:700;overflow-wrap:anywhere}
+.cmd .ferr{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-top:4px}
+.cod{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:var(--ink-2)}
+.cod input{width:10ch;min-height:36px;border:1.5px solid var(--line-2);border-radius:9px;padding:0 10px;font-family:var(--mono);font-size:15px;letter-spacing:.25em;background:#fff}
+.cod input.ok{border-color:var(--ok);background:var(--ok-bg)}
+.rodape{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 18px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;border-radius:0 0 16px 16px}
+.rodape .rot{flex:1 1 200px;font-size:13px;color:var(--ink-2);min-width:0}
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ok);margin-bottom:4px}
+
+/* ── o painel do Delivery (recorte) ── */
+.painel-mini{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 14px;min-width:0}
+.barra-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.barra-acoes .bt-a{min-height:36px;font-size:13px}
+.barra-acoes .bt-a.novo{border-color:#C98A22;background:var(--ouro-bg);color:var(--ouro)}
+.colunas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}
+.coluna h4{margin:0 0 6px;font-family:var(--display);font-size:13.5px}
+.pcard{border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px;margin:0 0 6px;display:flex;flex-wrap:wrap;gap:2px 8px;justify-content:space-between}
+.pcard b{font-family:var(--mono)}
+.pcard .ent{color:var(--ink-2)}
+.pcard .sem{color:var(--warn);font-weight:700}
+
+/* ── KDS de despacho (tokens do mockups/regem-kds-producao.html, tema claro) ── */
+.kds{--s-ok:#0E7C66;--on-ok:#FFFFFF;--k-bg:#EDF0F4;--k-panel:#FFFFFF;--k-line:#D5DCE4;--k-ink:#0F2230;--k-muted:#4F6476;background:var(--k-bg);color:var(--k-ink);border-radius:16px;border:1px solid var(--line-2);padding:14px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));align-items:start}
+.kc{display:flex;flex-direction:column;overflow:hidden;background:var(--k-panel);border:1px solid var(--k-line);border-radius:12px}
+.kc .cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:11px 14px;background:var(--s-ok);color:var(--on-ok)}
+.kc .ident{font-family:var(--display);font-weight:800;font-size:26px;line-height:1.05;white-space:nowrap}
+.kc .tempo{font-family:var(--mono);font-weight:700;font-size:20px;white-space:nowrap}
+.kc .cc{padding:12px 14px 14px;display:grid;gap:10px}
+.kc .cc p{margin:0;font-size:15px}
+.kc .avancar{width:100%;min-height:52px;border-radius:9px;border:0;background:var(--s-ok);color:var(--on-ok);font-family:var(--display);font-weight:800;font-size:15px;letter-spacing:.08em;text-transform:uppercase}
+.k-dlg{background:var(--k-panel);border:2px solid var(--k-ink);border-radius:14px;padding:16px;display:grid;gap:10px}
+.k-dlg h3{margin:0;font-family:var(--display);font-size:22px}
+.k-dlg p{margin:0;font-size:15px;color:var(--k-muted)}
+.k-bts{display:grid;gap:8px}
+.k-bts button{min-height:56px;border-radius:10px;border:2px solid var(--k-line);background:#fff;font-family:var(--display);font-weight:800;font-size:18px;text-align:left;padding:6px 14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 10px}
+.k-bts button small{font-family:var(--body);font-weight:600;font-size:13px;color:var(--k-muted)}
+.k-bts .k-cancel{justify-content:center;font-size:15px;color:var(--k-muted)}
+
+/* ── fechamento e pagamento (Entregadores) ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}
+.cartao h2{font-family:var(--display);font-size:16px;margin:0 0 2px}
+.cartao > p{margin:0 0 12px;font-size:13px;color:var(--ink-2)}
+.tab-fech{width:100%;border-collapse:collapse;font-size:14px}
+.tab-fech caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.tab-fech th,.tab-fech td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab-fech th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab-fech td.num,.tab-fech th.num{text-align:right;font-family:var(--mono);white-space:nowrap}
+.tab-fech .aberto{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.tab-fech .aberto b{font-family:var(--mono);white-space:nowrap}
+.tab-fech .acao{text-align:right}
+.tab-fech .nada{color:var(--ink-2)}
+@media (max-width:900px){
+  .tab-fech thead{display:none}
+  .tab-fech tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:2px 8px;border-top:1px solid var(--line);padding:8px 0}
+  .tab-fech td{border-top:0;padding:3px 4px}
+  .tab-fech td.num{text-align:left}
+  .tab-fech td.nomecol,.tab-fech td.abertocol,.tab-fech td.acao{grid-column:1 / -1;text-align:left}
+  .tab-fech td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+  .tab-fech td.nomecol::before,.tab-fech td.acao::before{display:none}
+}
+.total-l{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 8px;margin-top:10px;font-size:14px}
+.total-l b{font-family:var(--mono)}
+
+/* ── celular (app do entregador) ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),400px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column}
+.app-topo{background:var(--navy);color:#fff;padding:12px 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.app-topo b{font-family:var(--display);font-size:16px}
+.app-topo small{color:#BFD0DE}
+.app-abas{display:flex;background:#fff;border-bottom:1px solid var(--line)}
+.app-abas span{flex:1;text-align:center;padding:10px 4px;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.app-abas span.at{color:var(--ink);box-shadow:inset 0 -3px 0 var(--gold)}
+.app-corpo{padding:12px;display:grid;gap:10px}
+.app-cartao{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px}
+.app-cartao h3{margin:0 0 6px;font-family:var(--display);font-size:15px}
+.app-cartao p{margin:6px 0 0;font-size:13px;color:var(--ink-2)}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0;text-align:center}
+
+/* ── o que muda: hoje × como fica ── */
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+@media (max-width:760px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.notas code{overflow-wrap:anywhere}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · o acerto do entregador com a loja</strong>
+  <span class="obs">versão 1 · A APROVAR · pedido do dono de 07/12/2026 · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="muda">O que muda</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="despacho">Quem leva (despacho)</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="acerto">Acerto do entregador</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="fech">Fechamento e caixa</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="app">App do entregador</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Plano e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE MUDA ═════════════ -->
+<section class="vista" id="v-muda" aria-labelledby="t-muda">
+  <h1 id="t-muda">O que muda</h1>
+  <p class="intro">Quando o entregador volta de uma viagem, ele entrega a comanda, o comprovante e o dinheiro, e o atendente finaliza o pedido. Isso já existe: é a conferência do pedido a receber, e o pedido pago online nem passa pelo caixa. O que falta é o caso do dia corrido: o entregador pega mais pedidos sem entregar as vias anteriores e, no fim do expediente, chega com todas de uma vez. Nessa hora o Regem deve dizer <b>quanto ele tem a apresentar</b>: as comandas e o total, <b>separado por forma</b> (dinheiro, os tipos de cartão, o Pix na maquininha), contando a <b>nota do troco</b>. O pedido de R$ 55,00 com troco para R$ 100,00 conta R$ 100,00.</p>
+
+  <div class="aviso-faixa warn" role="note">
+    <b>O primeiro passo: saber quem levou cada pedido</b>
+    <span>Hoje quase nenhum pedido fica com o entregador marcado. A loja usa o QR do cupom, mas a leitura só marca o entregador se ele ler <b>antes</b> do despacho. Se a loja despacha primeiro, o pedido sai sem ninguém, e a leitura depois não muda nada (<code>entregador.service.ts</code>, <code>scan</code>). Sem saber quem levou, o Regem não tem como somar o débito de ninguém. Por isso o "Quem leva?" no despacho vem antes do acerto (AE-8). Vale também para a vez do cliente no rastreio, entregue hoje: ela só segura o aviso "está indo até você" quando o pedido tem o entregador marcado.</span>
+  </div>
+
+  <h2 class="sub-h">Hoje × como fica</h2>
+  <table class="tabela-fluxo">
+    <caption>O que muda em cada momento</caption>
+    <thead><tr><th scope="col">Momento</th><th scope="col">Hoje</th><th scope="col">Como fica</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Momento"><b>O despacho</b></td>
+        <td data-rotulo="Hoje">Com o QR do cupom ligado, o pedido sai sem perguntar quem leva. Com o QR desligado, o diálogo abre com "Nenhum" já marcado.</td>
+        <td data-rotulo="Como fica">Todo despacho de entrega da loja pergunta "Quem leva?", sem nada marcado: no Painel (um ou vários pedidos) e no KDS de despacho. O pedido a receber só sai com um entregador escolhido.</td></tr>
+      <tr><td data-rotulo="Momento"><b>A volta de cada viagem</b></td>
+        <td data-rotulo="Hoje">O atendente finaliza pedido a pedido. O pedido a receber abre a conferência (forma e valor recebido) e entra no caixa de entregas.</td>
+        <td data-rotulo="Como fica">Continua igual. Também dá para abrir o acerto do entregador e receber as comandas da viagem de uma vez.</td></tr>
+      <tr><td data-rotulo="Momento"><b>O fim do expediente</b></td>
+        <td data-rotulo="Hoje">Não há uma conta do que cada entregador tem a apresentar. O atendente soma as vias na mão.</td>
+        <td data-rotulo="Como fica">"Acerto do entregador": as comandas em aberto com ele e o total por forma, com o troco. O atendente marca as que ele apresentou e recebe todas de uma vez.</td></tr>
+      <tr><td data-rotulo="Momento"><b>O pagamento do entregador</b></td>
+        <td data-rotulo="Hoje">"Finalizar e pagar" soma só as entregas já recebidas. As que estão em aberto ficam de fora, sem aviso.</td>
+        <td data-rotulo="Como fica">O fechamento mostra "Em aberto com a loja" e avisa antes de pagar.</td></tr>
+      <tr><td data-rotulo="Momento"><b>O caixa de entregas</b></td>
+        <td data-rotulo="Hoje">O "Fechar turno" (contagem cega) não sabe do dinheiro que ainda está na rua.</td>
+        <td data-rotulo="Como fica">Um aviso no "Fechar turno": quanto ainda está com os entregadores, com o troco que a loja deu para levar.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sub-h">A conta de cada comanda</h2>
+  <p class="intro">É a mesma conta que o app do entregador já usa para dizer o que cobrar na porta (<code>entregador/cobranca.ts</code>): o que foi pago antes não entra, e o troco é do dinheiro. O acerto só soma o troco que a loja deu para levar, porque ele volta junto com a nota do cliente.</p>
+  <div class="contas">
+    <article class="ex"><h3>#284 · dinheiro com troco</h3>
+      <span class="conta"><span class="pd"><span>Pedido</span><span>R$ 55,00</span></span><span class="pd"><span>Troco para</span><span>R$ 100,00</span></span><span class="pd"><span>A via saiu com "LEVAR TROCO"</span><span>R$ 45,00</span></span><span class="pd tot"><span>Apresentar em notas</span><span>R$ 100,00</span></span></span>
+      <p>No caixa de entregas entra a venda, R$ 55,00, como hoje. Os R$ 45,00 voltam para a gaveta de onde saíram.</p></article>
+    <article class="ex"><h3>#301 · dividido: dinheiro e crédito</h3>
+      <span class="conta"><span class="pd"><span>Dinheiro (troco para R$ 50,00)</span><span>R$ 30,00</span></span><span class="pd"><span>Crédito · Mastercard</span><span>R$ 58,50</span></span><span class="pd tot"><span>Apresentar em notas</span><span>R$ 50,00</span></span><span class="pd"><span>e o comprovante</span><span>R$ 58,50</span></span></span>
+      <p>O troco é só da parte em dinheiro: a nota de R$ 50,00 paga os R$ 30,00, e a loja deu R$ 20,00 de troco.</p></article>
+    <article class="ex"><h3>#305 · vale-refeição</h3>
+      <span class="conta"><span class="pd"><span>Vale-refeição · Alelo</span><span>R$ 41,90</span></span><span class="pd tot"><span>Apresentar o comprovante</span><span>R$ 41,90</span></span></span>
+      <p>Crédito, débito, vale e Pix na maquininha: o comprovante de cada um, com o valor do pedido.</p></article>
+    <article class="ex"><h3>#312 · pago online</h3>
+      <span class="conta"><span class="pd"><span>Pix no cardápio (pago antes)</span><span>R$ 64,00</span></span><span class="pd tot"><span>Apresentar</span><span>só a via</span></span></span>
+      <p>Não entra no débito nem no caixa, como hoje. O acerto conclui o pedido junto com os outros.</p></article>
+  </div>
+</section>
+
+<!-- ═════════════ 2. QUEM LEVA (O DESPACHO) ═════════════ -->
+<section class="vista" id="v-despacho" aria-labelledby="t-despacho">
+  <h1 id="t-despacho">Quem leva (o despacho)</h1>
+  <p class="intro">Para o débito existir, cada pedido precisa sair com quem leva. O "Quem leva?" abre em todo despacho de entrega da loja, também com o QR do cupom ligado, e nada vem marcado. O pedido a receber só sai com um entregador escolhido. O pedido pago pode sair "Sem entregador (de fora)". Se o entregador ler o QR antes do despacho, ele leva sem o diálogo, como hoje.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Onde:</span>
+      <button type="button" data-grupo="onde" data-valor="um">Painel · um pedido</button>
+      <button type="button" data-grupo="onde" data-valor="varios">Painel · vários pedidos</button>
+      <button type="button" data-grupo="onde" data-valor="kds">KDS de despacho</button></div>
+    <div class="ctl" data-mostra="onde:um"><span>O pedido:</span>
+      <button type="button" data-grupo="ped" data-valor="receber">a receber na porta</button>
+      <button type="button" data-grupo="ped" data-valor="pago">pago online</button></div>
+  </div>
+
+  <div class="lado-a-lado">
+    <!-- Painel · um pedido -->
+    <div class="dlg-fixo" data-mostra="onde:um">
+      <div class="dlg" role="dialog" aria-labelledby="d-um-t">
+        <h3 id="d-um-t">Despachar #284 · quem leva?</h3>
+        <p data-mostra="ped:receber">A receber na porta: <b class="nw">R$ 55,00</b> em dinheiro · troco para <span class="nw">R$ 100,00</span> · <b>levar troco: <span class="nw">R$ 45,00</span></b></p>
+        <p data-mostra="ped:pago">Pago online: nada a receber na porta.</p>
+        <ul class="escolhas">
+          <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Carlos</b><small>na loja</small></button></li>
+          <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Jonas</b><small>em rota com 2 pedidos (saiu 18:30)</small></button></li>
+          <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Rafa</b><small>na loja</small></button></li>
+          <li data-mostra="ped:pago"><button type="button" class="escolha" aria-pressed="false"><b>Sem entregador (de fora)</b><small>não entra no acerto de ninguém</small></button></li>
+          <li><button type="button" class="escolha nova">＋ Cadastrar entregador</button></li>
+        </ul>
+        <p class="migalha" data-mostra="ped:receber" style="margin-top:10px">O pedido a receber só sai com quem leva: é por ele que o Regem soma o que cada entregador tem a apresentar no acerto.</p>
+        <div class="bts"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri" disabled>Escolha quem leva</button></div>
+      </div>
+    </div>
+
+    <!-- Painel · vários pedidos -->
+    <div class="dlg-fixo" data-mostra="onde:varios">
+      <div class="dlg" role="dialog" aria-labelledby="d-varios-t">
+        <h3 id="d-varios-t">Despachar 3 pedidos · quem leva?</h3>
+        <ul class="peds">
+          <li><b>#284</b> · a receber <span class="nw">R$ 55,00</span> em dinheiro · levar troco <b class="nw">R$ 45,00</b></li>
+          <li><b>#287</b> · a receber <span class="nw">R$ 74,00</span> no crédito (maquininha)</li>
+          <li><b>#312</b> · pago online</li>
+        </ul>
+        <ul class="escolhas">
+          <li><button type="button" class="escolha" aria-pressed="true"><b>🛵 Carlos</b><small>na loja</small></button></li>
+          <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Jonas</b><small>em rota com 2 pedidos (saiu 18:30)</small></button></li>
+          <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Rafa</b><small>na loja</small></button></li>
+          <li><button type="button" class="escolha nova">＋ Cadastrar entregador</button></li>
+        </ul>
+        <div class="resumo"><p><b>O Carlos leva:</b> R$ 45,00 de troco e a maquininha.</p><p>Os três saem numa chamada só ao servidor (hoje são três).</p></div>
+        <div class="bts"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Despachar os 3 com o Carlos</button></div>
+      </div>
+    </div>
+
+    <!-- KDS de despacho -->
+    <div class="kds" data-mostra="onde:kds" aria-label="KDS de despacho (tema claro)">
+      <article class="kc">
+        <div class="cab"><span class="ident">#284</span><span class="tempo">PRONTO</span></div>
+        <div class="cc">
+          <p><b>Bianca</b> · Centro</p>
+          <p>A receber: <b class="nw">R$ 55,00</b> · dinheiro · levar troco <b class="nw">R$ 45,00</b></p>
+          <button type="button" class="avancar">Despachar</button>
+        </div>
+      </article>
+      <div class="k-dlg" role="dialog" aria-labelledby="k-dlg-t">
+        <h3 id="k-dlg-t">Quem leva o #284?</h3>
+        <p>Toque no nome. O pedido a receber só sai com quem leva.</p>
+        <div class="k-bts">
+          <button type="button">Carlos <small>na loja</small></button>
+          <button type="button">Jonas <small>em rota com 2</small></button>
+          <button type="button">Rafa <small>na loja</small></button>
+          <button type="button" class="k-cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="sub-h">O que o servidor confere</h2>
+  <ul class="intro">
+    <li>O despacho do pedido a receber <b>sem entregador</b> é recusado quando a loja tem entregador cadastrado, pela mesma regra em todas as portas: o Painel, o despacho de vários e o KDS de despacho. A regra não fica só na tela.</li>
+    <li>O entregador escolhido precisa ser da empresa (a regra que já existe, S3-01).</li>
+    <li>Despachar vários pedidos vira <b>uma chamada só</b>, e cada pedido é gravado como hoje (a etapa vista, a trava do cliente alterando).</li>
+    <li>O pedido entregue pelo entregador do iFood ou da 99 (a logística do canal) não passa por aqui.</li>
+    <li>Escolheu errado? No acerto, a comanda passa para o entregador certo, e a auditoria registra (AE-9).</li>
+  </ul>
+</section>
+
+<!-- ═════════════ 3. ACERTO DO ENTREGADOR ═════════════ -->
+<section class="vista" id="v-acerto" aria-labelledby="t-acerto">
+  <h1 id="t-acerto">Acerto do entregador</h1>
+  <p class="intro">Uma gaveta que abre em <b>Delivery › Entregadores</b> (no "Fechamento e pagamento", botão "Receber") e em <b>Delivery › Painel</b> (botão "🧾 Receber do entregador"). Ela mostra o que o entregador tem a apresentar, por forma e comanda a comanda, e recebe as que ele trouxe de uma vez. Para a diferença, cada comanda tem "Conferir esta", que abre a conferência de hoje.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Abriu por:</span>
+      <button type="button" data-grupo="origem" data-valor="fech">Entregadores › Fechamento</button>
+      <button type="button" data-grupo="origem" data-valor="painel">Painel do Delivery</button></div>
+    <div class="ctl"><span>O momento:</span>
+      <button type="button" data-grupo="mom" data-valor="fim">fim do expediente (9 comandas)</button>
+      <button type="button" data-grupo="mom" data-valor="viagem">uma viagem (2 comandas)</button>
+      <button type="button" data-grupo="mom" data-valor="nada">nada em aberto</button>
+      <button type="button" data-grupo="mom" data-valor="carregando">carregando</button>
+      <button type="button" data-grupo="mom" data-valor="erro">não leu</button></div>
+    <div class="ctl" data-mostra="mom:fim"><span>Depois de "Receber":</span>
+      <button type="button" data-grupo="rec" data-valor="dialogo">a conferência</button>
+      <button type="button" data-grupo="rec" data-valor="ok">recebido</button>
+      <button type="button" data-grupo="rec" data-valor="mudou">uma mudou no meio</button>
+      <button type="button" data-grupo="rec" data-valor="faltou">faltou dinheiro</button></div>
+    <div class="ctl" data-mostra="mom:fim|viagem"><span>Quem recebe:</span>
+      <button type="button" data-grupo="quem" data-valor="atend">atendente</button>
+      <button type="button" data-grupo="quem" data-valor="pres">presidente</button></div>
+  </div>
+
+  <!-- o painel, quando abre por ele -->
+  <div class="painel-mini" data-mostra="origem:painel">
+    <p class="migalha">Delivery › Painel · a barra de ações e as colunas da direita</p>
+    <div class="barra-acoes">
+      <button type="button" class="bt-a">Avançar</button><button type="button" class="bt-a">Voltar</button>
+      <button type="button" class="bt-a">Finalizar</button><button type="button" class="bt-a">Cancelar</button>
+      <button type="button" class="bt-a novo">🧾 Receber do entregador</button>
+    </div>
+    <div class="colunas">
+      <div class="coluna"><h4>Em rota</h4>
+        <div class="pcard"><span><b>#284</b> Bianca</span><span class="ent">🛵 Carlos · R$ 55,00 dinheiro</span></div>
+        <div class="pcard"><span><b>#293</b> Kátia</span><span class="sem">sem entregador · R$ 42,00 dinheiro</span></div></div>
+      <div class="coluna"><h4>Entregue · conferir</h4>
+        <div class="pcard"><span><b>#287</b> Caio</span><span class="ent">🛵 Carlos · R$ 74,00 crédito</span></div>
+        <div class="pcard"><span><b>#296</b> Lia</span><span class="ent">🛵 Jonas · R$ 37,00 débito</span></div></div>
+    </div>
+  </div>
+  <p class="migalha" data-mostra="origem:fech">Delivery › Entregadores › Fechamento e pagamento › linha do Carlos › "Receber"</p>
+
+  <div class="lado-a-lado">
+    <!-- A GAVETA -->
+    <div class="cena">
+      <aside class="gaveta" aria-labelledby="g-t">
+        <div class="g-topo">
+          <h2 id="g-t">Acerto do entregador · 🛵 Carlos</h2>
+          <span class="chip warn" data-mostra="mom:fim">9 comandas em aberto</span>
+          <span class="chip warn" data-mostra="mom:viagem">2 comandas em aberto</span>
+          <button type="button" class="fecha" aria-label="Fechar">✕</button>
+        </div>
+
+        <div class="g-sec" data-mostra="origem:painel">
+          <h3 id="sel-ent-t">Entregador</h3>
+          <div class="sel-ent" role="group" aria-labelledby="sel-ent-t">
+            <button type="button" aria-pressed="true">Carlos <small data-mostra="mom:fim">· 9 · R$ 516,90</small><small data-mostra="mom:viagem">· 2 · R$ 174,00</small><small data-mostra="mom:nada">· nada</small></button>
+            <button type="button" aria-pressed="false">Jonas <small>· 2 · R$ 87,00</small></button>
+            <button type="button" aria-pressed="false">Rafa <small>· nada</small></button>
+          </div>
+        </div>
+
+        <!-- carregando / erro / nada -->
+        <div class="g-sec" data-mostra="mom:carregando">
+          <p class="migalha">Lendo as comandas do Carlos…</p>
+          <div class="esqueleto" aria-hidden="true"><span style="width:70%"></span><span style="width:90%"></span><span style="width:60%"></span><span style="width:85%"></span></div>
+        </div>
+        <div class="g-sec" data-mostra="mom:erro">
+          <div class="aviso-faixa crit" role="alert"><b>Não deu para ler as comandas do Carlos agora.</b><span>A conexão com o servidor falhou. O "Finalizar" do Painel, pedido a pedido, continua funcionando.</span></div>
+          <button type="button" class="bt-a">Tentar de novo</button>
+        </div>
+        <div class="g-sec" data-mostra="mom:nada">
+          <div class="vazio"><b>Nada em aberto com o Carlos ✓</b>Todas as comandas dele foram recebidas. O pagamento dele conta todas as entregas.</div>
+        </div>
+
+        <!-- O QUE ELE TEM A APRESENTAR · fim do expediente -->
+        <div class="g-sec" data-mostra="mom:fim">
+          <div class="aviso-faixa warn" data-mostra="rec:faltou" role="note"><b>A #309 ficou de fora: o dinheiro dela não veio.</b><span>Ela continua no débito do Carlos até ele trazer.</span></div>
+          <h3>O que ele tem a apresentar</h3>
+          <ul class="formas" data-mostra="rec:dialogo|ok|mudou">
+            <li><span class="nome">💵 Dinheiro <span class="qtd">4 comandas</span></span><span class="val">R$ 248,50</span>
+              <span class="det">R$ 180,00 das vendas + R$ 68,50 do troco que a loja deu para levar</span></li>
+            <li><span class="nome">💳 Crédito <span class="qtd">2 comprovantes</span></span><span class="val">R$ 132,50</span>
+              <span class="det">Visa R$ 74,00 · Mastercard R$ 58,50</span></li>
+            <li><span class="nome">💳 Débito <span class="qtd">1 comprovante</span></span><span class="val">R$ 58,00</span>
+              <span class="det">Elo R$ 58,00</span></li>
+            <li><span class="nome">🎫 Vale-refeição <span class="qtd">1 comprovante</span></span><span class="val">R$ 41,90</span>
+              <span class="det">Alelo R$ 41,90</span></li>
+            <li><span class="nome">⚡ Pix na maquininha <span class="qtd">1 comprovante</span></span><span class="val">R$ 36,00</span></li>
+            <li class="tot"><span class="nome">Total a apresentar <span class="qtd">8 comandas</span></span><span class="val">R$ 516,90</span></li>
+            <li class="online"><span class="nome">🧾 Pago online <span class="qtd">1 comanda</span></span><span class="val">só a via</span></li>
+          </ul>
+          <ul class="formas" data-mostra="rec:faltou">
+            <li><span class="nome">💵 Dinheiro <span class="qtd">3 comandas</span></span><span class="val">R$ 188,50</span>
+              <span class="det">R$ 123,50 das vendas + R$ 65,00 do troco que a loja deu para levar</span></li>
+            <li><span class="nome">💳 Crédito <span class="qtd">2 comprovantes</span></span><span class="val">R$ 132,50</span>
+              <span class="det">Visa R$ 74,00 · Mastercard R$ 58,50</span></li>
+            <li><span class="nome">💳 Débito <span class="qtd">1 comprovante</span></span><span class="val">R$ 58,00</span>
+              <span class="det">Elo R$ 58,00</span></li>
+            <li><span class="nome">🎫 Vale-refeição <span class="qtd">1 comprovante</span></span><span class="val">R$ 41,90</span>
+              <span class="det">Alelo R$ 41,90</span></li>
+            <li><span class="nome">⚡ Pix na maquininha <span class="qtd">1 comprovante</span></span><span class="val">R$ 36,00</span></li>
+            <li class="tot"><span class="nome">Marcadas para receber <span class="qtd">7 comandas</span></span><span class="val">R$ 456,90</span></li>
+            <li class="online"><span class="nome">🧾 Pago online <span class="qtd">1 comanda</span></span><span class="val">só a via</span></li>
+            <li class="online"><span class="nome">Fica no débito: #309 <span class="qtd">dinheiro</span></span><span class="val">R$ 60,00</span></li>
+          </ul>
+        </div>
+
+        <!-- O QUE ELE TEM A APRESENTAR · uma viagem -->
+        <div class="g-sec" data-mostra="mom:viagem">
+          <h3>O que ele tem a apresentar</h3>
+          <ul class="formas">
+            <li><span class="nome">💵 Dinheiro <span class="qtd">1 comanda</span></span><span class="val">R$ 100,00</span>
+              <span class="det">R$ 55,00 da venda + R$ 45,00 do troco que a loja deu para levar</span></li>
+            <li><span class="nome">💳 Crédito <span class="qtd">1 comprovante</span></span><span class="val">R$ 74,00</span>
+              <span class="det">Visa R$ 74,00</span></li>
+            <li class="tot"><span class="nome">Total a apresentar <span class="qtd">2 comandas</span></span><span class="val">R$ 174,00</span></li>
+          </ul>
+        </div>
+
+        <!-- AS COMANDAS -->
+        <div class="g-sec" data-mostra="mom:fim|viagem">
+          <h3><span>As comandas</span><span data-mostra="mom:fim"><button type="button" class="bt-l">Marcar todas</button> · <button type="button" class="bt-l">Desmarcar todas</button></span></h3>
+          <ul class="comandas">
+            <li class="cmd"><input type="checkbox" checked id="c284" aria-describedby="c284-a"><div class="corpo">
+              <label class="l1" for="c284"><span class="num">#284</span><span class="quem">Bianca · Centro</span></label>
+              <span class="meta">saiu 18:42 · em rota · <b>pede o código do cliente</b></span>
+              <span class="pg">💵 Dinheiro · pedido R$ 55,00 · troco para R$ 100,00</span>
+              <span class="apres" id="c284-a">Apresentar R$ 100,00 em notas (a loja deu R$ 45,00 de troco)</span>
+              <div class="ferr"><label class="cod" for="c284-cod">Código do cliente<input id="c284-cod" inputmode="numeric" maxlength="4" placeholder="····" autocomplete="off"></label><button type="button" class="bt-l">Conferir esta</button><button type="button" class="bt-l">Não está com o Carlos</button></div>
+            </div></li>
+            <li class="cmd"><input type="checkbox" checked id="c287" aria-describedby="c287-a"><div class="corpo">
+              <label class="l1" for="c287"><span class="num">#287</span><span class="quem">Caio · Jardim América</span></label>
+              <span class="meta">saiu 18:42 · entregue 18:58 (código conferido no app)</span>
+              <span class="pg">💳 Crédito · Visa</span>
+              <span class="apres" id="c287-a">Apresentar o comprovante de R$ 74,00</span>
+              <div class="ferr"><button type="button" class="bt-l">Conferir esta</button></div>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c291" aria-describedby="c291-a"><div class="corpo">
+              <label class="l1" for="c291"><span class="num">#291</span><span class="quem">Débora · Vila Nova</span></label>
+              <span class="meta">saiu 19:20 · em rota · <b>pede o código do cliente</b></span>
+              <span class="pg">💵 Dinheiro · R$ 38,50 · sem troco</span>
+              <span class="apres" id="c291-a">Apresentar R$ 38,50 em notas</span>
+              <div class="ferr"><label class="cod" for="c291-cod">Código do cliente<input id="c291-cod" class="ok" inputmode="numeric" maxlength="4" value="••••" autocomplete="off" aria-describedby="c291-ok"></label><span class="chip ok" id="c291-ok">código digitado</span><button type="button" class="bt-l">Conferir esta</button></div>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c295" aria-describedby="c295-a"><div class="corpo">
+              <label class="l1" for="c295"><span class="num">#295</span><span class="quem">Elias · Centro</span></label>
+              <span class="meta">saiu 19:20 · entregue 19:41</span>
+              <span class="pg">💳 Débito · Elo</span>
+              <span class="apres" id="c295-a">Apresentar o comprovante de R$ 58,00</span>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c298" aria-describedby="c298-a"><div class="corpo">
+              <label class="l1" for="c298"><span class="num">#298</span><span class="quem">Fernanda · Jardim América</span></label>
+              <span class="meta">saiu 20:05 · entregue 20:19</span>
+              <span class="pg">⚡ Pix na maquininha</span>
+              <span class="apres" id="c298-a">Apresentar o comprovante de R$ 36,00</span>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c301" aria-describedby="c301-a"><div class="corpo">
+              <label class="l1" for="c301"><span class="num">#301</span><span class="quem">Gustavo · Bela Vista</span></label>
+              <span class="meta">saiu 20:05 · em rota · <b>pede o código do cliente</b></span>
+              <span class="pg">Dividido: 💵 R$ 30,00 em dinheiro (troco para R$ 50,00) + 💳 R$ 58,50 no crédito · Mastercard</span>
+              <span class="apres" id="c301-a">Apresentar R$ 50,00 em notas (a loja deu R$ 20,00 de troco) e o comprovante de R$ 58,50</span>
+              <div class="ferr"><label class="cod" for="c301-cod">Código do cliente<input id="c301-cod" inputmode="numeric" maxlength="4" placeholder="····" autocomplete="off"></label><button type="button" class="bt-l">Conferir esta</button></div>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c305" aria-describedby="c305-a"><div class="corpo">
+              <label class="l1" for="c305"><span class="num">#305</span><span class="quem">Helena · Centro</span></label>
+              <span class="meta">saiu 20:48 · entregue 21:02</span>
+              <span class="pg">🎫 Vale-refeição · Alelo</span>
+              <span class="apres" id="c305-a">Apresentar o comprovante de R$ 41,90</span>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim rec:dialogo|ok|mudou"><input type="checkbox" checked id="c309" aria-describedby="c309-a"><div class="corpo">
+              <label class="l1" for="c309"><span class="num">#309</span><span class="quem">Igor · Vila Nova · iFood (entrega da loja)</span></label>
+              <span class="meta">saiu 20:48 · em rota · <b>pede o código do iFood</b></span>
+              <span class="pg">💵 Dinheiro · R$ 56,50 · troco para R$ 60,00</span>
+              <span class="apres" id="c309-a">Apresentar R$ 60,00 em notas (a loja deu R$ 3,50 de troco)</span>
+              <div class="ferr"><label class="cod" for="c309-cod">Código do cliente<input id="c309-cod" inputmode="numeric" maxlength="4" placeholder="····" autocomplete="off"></label><button type="button" class="bt-l">Conferir esta</button></div>
+            </div></li>
+            <li class="cmd fora" data-mostra="mom:fim rec:faltou"><input type="checkbox" id="c309b" aria-describedby="c309b-a"><div class="corpo">
+              <label class="l1" for="c309b"><span class="num">#309</span><span class="quem">Igor · Vila Nova · iFood (entrega da loja)</span></label>
+              <span class="meta">saiu 20:48 · em rota · pede o código do iFood</span>
+              <span class="pg">💵 Dinheiro · R$ 56,50 · troco para R$ 60,00</span>
+              <span class="apres" id="c309b-a">Desmarcada: fica no débito do Carlos (R$ 60,00 em notas)</span>
+            </div></li>
+            <li class="cmd" data-mostra="mom:fim"><input type="checkbox" checked id="c312" aria-describedby="c312-a"><div class="corpo">
+              <label class="l1" for="c312"><span class="num">#312</span><span class="quem">Júlia · Jardim América</span></label>
+              <span class="meta">saiu 21:30 · entregue 21:44</span>
+              <span class="pg">🧾 Pago online (Pix no cardápio)</span>
+              <span class="apres" id="c312-a">Nada a receber · só a via</span>
+            </div></li>
+          </ul>
+        </div>
+
+        <!-- SAÍRAM SEM ENTREGADOR -->
+        <div class="g-sec" data-mostra="mom:fim">
+          <h3>Saíram sem entregador · 1</h3>
+          <ul class="comandas">
+            <li class="cmd fora"><span aria-hidden="true">·</span><div class="corpo">
+              <span class="l1"><span class="num">#293</span><span class="quem">Kátia · Centro</span></span>
+              <span class="meta">saiu 19:31 sem ninguém marcado</span>
+              <span class="pg">💵 Dinheiro · pedido R$ 42,00 · troco para R$ 50,00</span>
+              <span class="apres">Não entra na soma até alguém dizer de quem é</span>
+              <div class="ferr"><button type="button" class="bt-a peq">É do Carlos</button><button type="button" class="bt-l">É de outro</button></div>
+            </div></li>
+          </ul>
+        </div>
+
+        <div class="rodape" data-mostra="mom:fim|viagem">
+          <span class="rot" data-mostra="mom:fim rec:dialogo|ok|mudou">9 marcadas · o que tiver diferença, desmarque ou "Conferir esta"</span>
+          <span class="rot" data-mostra="mom:fim rec:faltou">8 marcadas · a #309 fica no débito</span>
+          <span class="rot" data-mostra="mom:viagem">2 marcadas</span>
+          <button type="button" class="bt-a pri" data-mostra="mom:fim rec:dialogo|ok|mudou">Receber 9 comandas · R$ 516,90</button>
+          <button type="button" class="bt-a pri" data-mostra="mom:fim rec:faltou">Receber 8 comandas · R$ 456,90</button>
+          <button type="button" class="bt-a pri" data-mostra="mom:viagem">Receber 2 comandas · R$ 174,00</button>
+        </div>
+      </aside>
+    </div>
+
+    <!-- A CONFERÊNCIA E O RESULTADO -->
+    <div data-mostra="mom:fim|viagem">
+      <!-- conferência · fim -->
+      <div class="dlg-fixo" data-mostra="mom:fim rec:dialogo|faltou">
+        <div class="dlg" role="dialog" aria-labelledby="dr-t">
+          <h3 id="dr-t" data-mostra="rec:dialogo">Receber 9 comandas do Carlos</h3>
+          <h3 data-mostra="rec:faltou">Receber 8 comandas do Carlos</h3>
+          <p>Confira com ele cada forma e marque:</p>
+          <ul class="confs">
+            <li class="conf"><input type="checkbox" checked id="f-din"><label for="f-din">💵 Dinheiro</label><span class="v" data-mostra="rec:dialogo">R$ 248,50</span><span class="v" data-mostra="rec:faltou">R$ 188,50</span>
+              <small data-mostra="rec:dialogo">em notas · 4 comandas · inclui R$ 68,50 do troco</small><small data-mostra="rec:faltou">em notas · 3 comandas · inclui R$ 65,00 do troco</small></li>
+            <li class="conf"><input type="checkbox" checked id="f-cre"><label for="f-cre">💳 Crédito</label><span class="v">R$ 132,50</span><small>2 comprovantes</small></li>
+            <li class="conf"><input type="checkbox" checked id="f-deb"><label for="f-deb">💳 Débito</label><span class="v">R$ 58,00</span><small>1 comprovante</small></li>
+            <li class="conf"><input type="checkbox" checked id="f-val"><label for="f-val">🎫 Vale-refeição</label><span class="v">R$ 41,90</span><small>1 comprovante</small></li>
+            <li class="conf"><input type="checkbox" checked id="f-pix"><label for="f-pix">⚡ Pix na maquininha</label><span class="v">R$ 36,00</span><small>1 comprovante</small></li>
+          </ul>
+          <p class="migalha" style="margin-top:8px">🧾 1 pago online: só a via, nada a conferir.</p>
+          <div class="resumo">
+            <p data-mostra="rec:dialogo"><b>Em rota e pedem o código: 4.</b> A #291 já tem o código digitado.</p>
+            <p data-mostra="rec:faltou"><b>Em rota e pedem o código: 3 marcadas.</b> A #291 já tem o código digitado.</p>
+            <p data-mostra="quem:atend">As outras (#284, #301<span data-mostra="rec:dialogo">, #309</span>) saem sem o código com a senha de um gerente, e a auditoria registra cada uma.</p>
+            <p data-mostra="quem:pres">Você é o presidente: as outras (#284, #301<span data-mostra="rec:dialogo">, #309</span>) saem sem o código, e a auditoria registra cada uma como "concluiu sem o código".</p>
+          </div>
+          <div data-mostra="quem:atend">
+            <label class="campo" for="senha-ger">Senha de um gerente</label>
+            <input class="inp mono" id="senha-ger" value="••••••" autocomplete="off" aria-describedby="senha-ger-d">
+            <p class="migalha" id="senha-ger-d" style="margin-top:4px">A senha da supervisão não libera (regra de 07/12). Nada fica guardado.</p>
+          </div>
+          <div class="bts"><button type="button" class="bt-a">Voltar</button>
+            <button type="button" class="bt-a pri" data-mostra="rec:dialogo">Receber 9 comandas · R$ 516,90</button>
+            <button type="button" class="bt-a pri" data-mostra="rec:faltou">Receber 8 comandas · R$ 456,90</button></div>
+        </div>
+      </div>
+
+      <!-- conferência · uma viagem -->
+      <div class="dlg-fixo" data-mostra="mom:viagem">
+        <div class="dlg" role="dialog" aria-labelledby="dv-t">
+          <h3 id="dv-t">Receber 2 comandas do Carlos</h3>
+          <p>Confira com ele cada forma e marque:</p>
+          <ul class="confs">
+            <li class="conf"><input type="checkbox" checked id="fv-din"><label for="fv-din">💵 Dinheiro</label><span class="v">R$ 100,00</span><small>em notas · 1 comanda · inclui R$ 45,00 do troco</small></li>
+            <li class="conf"><input type="checkbox" checked id="fv-cre"><label for="fv-cre">💳 Crédito</label><span class="v">R$ 74,00</span><small>1 comprovante</small></li>
+          </ul>
+          <div class="resumo">
+            <p><b>A #284 está em rota e pede o código.</b></p>
+            <p data-mostra="quem:atend">Digite o código que ele anotou na via ou use a senha de um gerente.</p>
+            <p data-mostra="quem:pres">Você é o presidente: ela sai sem o código, e a auditoria registra.</p>
+          </div>
+          <div data-mostra="quem:atend">
+            <label class="campo" for="senha-ger-v">Senha de um gerente (se não tiver o código)</label>
+            <input class="inp mono" id="senha-ger-v" autocomplete="off" placeholder="só se faltar o código">
+          </div>
+          <div class="bts"><button type="button" class="bt-a">Voltar</button><button type="button" class="bt-a pri">Receber 2 comandas · R$ 174,00</button></div>
+        </div>
+      </div>
+
+      <!-- resultado · recebido -->
+      <div class="dlg-fixo" data-mostra="mom:fim rec:ok">
+        <div class="dlg" role="status" aria-labelledby="ok-t">
+          <h3 id="ok-t">Acerto do Carlos · 22:04</h3>
+          <ul class="resultado">
+            <li class="r-ok">✓ 9 comandas recebidas.</li>
+          </ul>
+          <div class="resumo">
+            <p><b>No caixa de entregas:</b> R$ 448,40 em vendas. Dinheiro R$ 180,00 · cartão R$ 190,50 · vale R$ 41,90 · Pix R$ 36,00.</p>
+            <p><b>Na gaveta:</b> R$ 248,50 em notas. São R$ 180,00 das vendas e R$ 68,50 do troco que a loja deu.</p>
+            <p>O pedido pago online (#312) foi concluído junto.</p>
+            <p><b>Agora:</b> nada em aberto com o Carlos. O pagamento dele conta as 12 entregas.</p>
+          </div>
+          <div class="bts"><button type="button" class="bt-a">Imprimir o acerto</button><button type="button" class="bt-a pri">Fechar</button></div>
+        </div>
+      </div>
+
+      <!-- resultado · uma mudou no meio -->
+      <div class="dlg-fixo" data-mostra="mom:fim rec:mudou">
+        <div class="dlg" role="status" aria-labelledby="mu-t">
+          <h3 id="mu-t">Acerto do Carlos · 22:04</h3>
+          <ul class="resultado">
+            <li class="r-ok">✓ 7 comandas recebidas agora.</li>
+            <li class="r-info"><b>#295</b> já tinha sido recebida por Paulo às 21:56, pelo "Finalizar". Nada a fazer.</li>
+            <li class="r-crit"><b>#305 não foi recebida:</b> a forma de pagamento mudou às 21:40 (de vale-refeição para crédito, pelo atendente). Ela continua no débito do Carlos.
+              <div class="acoes-l"><button type="button" class="bt-a peq">Conferir a #305</button></div></li>
+          </ul>
+          <div class="resumo">
+            <p><b>No caixa de entregas:</b> R$ 348,50 em vendas. Dinheiro R$ 180,00 · cartão R$ 132,50 · Pix R$ 36,00.</p>
+            <p><b>Na gaveta:</b> R$ 248,50 em notas. São R$ 180,00 das vendas e R$ 68,50 do troco que a loja deu.</p>
+          </div>
+          <div class="bts"><button type="button" class="bt-a pri">Fechar</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. FECHAMENTO E CAIXA ═════════════ -->
+<section class="vista" id="v-fech" aria-labelledby="t-fech">
+  <h1 id="t-fech">Fechamento e caixa</h1>
+  <p class="intro">O pedido do dono: "quando vai pagar o entregador, na finalização do entregador, tem o valor que ele ainda tem em aberto a conferir com a loja". O fechamento ganha a coluna "Em aberto com a loja" e avisa antes de pagar. O "Fechar turno" do caixa de entregas também avisa, sem mostrar o esperado: a contagem continua cega.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Mostrar:</span>
+      <button type="button" data-grupo="fech" data-valor="tabela">a tabela</button>
+      <button type="button" data-grupo="fech" data-valor="pagar">"Finalizar e pagar" com comandas em aberto</button>
+      <button type="button" data-grupo="fech" data-valor="caixa">"Fechar turno" do caixa de entregas</button></div>
+  </div>
+
+  <div class="cartao" data-mostra="fech:tabela">
+    <p class="migalha">Delivery › Entregadores</p>
+    <h2>Fechamento e pagamento</h2>
+    <p>Entregas concluídas e ainda não acertadas, no período de cada entregador. Pagar registra o fechamento e gera a sangria no caixa de entregas. <b>Em aberto com a loja</b>: as comandas que ele ainda tem a apresentar.</p>
+    <table class="tab-fech">
+      <caption>Fechamento de pagamento dos entregadores, com o que está em aberto com a loja</caption>
+      <thead><tr><th scope="col">Entregador</th><th scope="col" class="num">Entregas</th><th scope="col" class="num">Diária</th><th scope="col" class="num">Taxas</th><th scope="col" class="num">Total</th><th scope="col">Em aberto com a loja</th><th scope="col" class="acao">Ação</th></tr></thead>
+      <tbody>
+        <tr><td class="nomecol"><b>🛵 Carlos</b></td><td class="num" data-rotulo="Entregas">3</td><td class="num" data-rotulo="Diária">R$ 50,00</td><td class="num" data-rotulo="Taxas">R$ 15,00</td><td class="num" data-rotulo="Total"><b>R$ 65,00</b></td>
+          <td class="abertocol" data-rotulo="Em aberto com a loja"><span class="aberto"><span>9 comandas ·</span><b>R$ 516,90</b><button type="button" class="bt-a peq">Receber</button></span></td>
+          <td class="acao"><button type="button" class="bt-a peq">Finalizar e pagar</button></td></tr>
+        <tr><td class="nomecol"><b>🛵 Jonas</b></td><td class="num" data-rotulo="Entregas">7</td><td class="num" data-rotulo="Diária">R$ 50,00</td><td class="num" data-rotulo="Taxas">R$ 35,00</td><td class="num" data-rotulo="Total"><b>R$ 85,00</b></td>
+          <td class="abertocol" data-rotulo="Em aberto com a loja"><span class="aberto"><span>2 comandas ·</span><b>R$ 87,00</b><button type="button" class="bt-a peq">Receber</button></span></td>
+          <td class="acao"><button type="button" class="bt-a peq">Finalizar e pagar</button></td></tr>
+        <tr><td class="nomecol"><b>🛵 Rafa</b></td><td class="num" data-rotulo="Entregas">5</td><td class="num" data-rotulo="Diária">R$ 50,00</td><td class="num" data-rotulo="Taxas">R$ 25,00</td><td class="num" data-rotulo="Total"><b>R$ 75,00</b></td>
+          <td class="abertocol nada" data-rotulo="Em aberto com a loja">nada em aberto ✓</td>
+          <td class="acao"><button type="button" class="bt-a peq" disabled>✓ Pago</button></td></tr>
+      </tbody>
+    </table>
+    <div class="total-l"><span>A pagar (pendente):</span><b>R$ 150,00</b></div>
+    <div class="total-l"><span>Em aberto com a loja:</span><b>R$ 603,90</b><span>(11 comandas)</span></div>
+  </div>
+
+  <div class="dlg-fixo" data-mostra="fech:pagar">
+    <div class="dlg" role="alertdialog" aria-labelledby="pg-t" aria-describedby="pg-d">
+      <h3 id="pg-t">O Carlos ainda tem 9 comandas em aberto</h3>
+      <p id="pg-d"><b class="nw">R$ 516,90</b> a apresentar: dinheiro R$ 248,50 · cartão R$ 190,50 · vale R$ 41,90 · Pix na maquininha R$ 36,00.</p>
+      <div class="resumo">
+        <p>O pagamento conta só as entregas já recebidas.</p>
+        <p><b>Pagar agora:</b> R$ 65,00 (3 entregas).</p>
+        <p><b>Depois de receber as comandas:</b> R$ 110,00 (12 entregas).</p>
+        <p>As que ficarem em aberto entram no pagamento do período em que forem recebidas.</p>
+      </div>
+      <div class="bts"><button type="button" class="bt-a">Pagar só as recebidas</button><button type="button" class="bt-a pri">Receber as comandas</button></div>
+    </div>
+  </div>
+
+  <div class="dlg-fixo" data-mostra="fech:caixa">
+    <div class="dlg" role="dialog" aria-labelledby="cx-t">
+      <h3 id="cx-t">Fechar turno 03</h3>
+      <div class="aviso-faixa warn" role="note"><b>Ainda estão com os entregadores 11 comandas.</b><span>Carlos: 9 · R$ 516,90. Jonas: 2 · R$ 87,00. Inclui R$ 71,50 de troco que a loja deu para levar. Receba antes de fechar; senão, o dinheiro entra no próximo turno.</span>
+        <div class="acoes-l"><button type="button" class="bt-a peq">Receber do entregador</button></div></div>
+      <p class="migalha">Conte cada forma e informe o valor. Você não vê o esperado: o sistema mostra a comparação depois de confirmar.</p>
+      <label class="campo" for="cx-din">Dinheiro</label><input class="inp" id="cx-din" inputmode="decimal" placeholder="0,00">
+      <label class="campo" for="cx-car">Cartão</label><input class="inp" id="cx-car" inputmode="decimal" placeholder="0,00">
+      <label class="campo" for="cx-pix">Pix</label><input class="inp" id="cx-pix" inputmode="decimal" placeholder="0,00">
+      <div class="bts"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Fechar turno</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 5. APP DO ENTREGADOR ═════════════ -->
+<section class="vista" id="v-app" aria-labelledby="t-app">
+  <h1 id="t-app">App do entregador</h1>
+  <p class="intro">Fase A3, com o APK. O entregador vê o mesmo número que o atendente: as comandas que ainda tem a acertar e o total por forma, com o troco. O cartão some quando o atendente recebe. O desenho segue o que o app já tem: aqui está só o conteúdo.</p>
+  <div class="fones">
+    <div>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><b>Regem Entregador</b><small>Burger da Praça</small></div>
+        <div class="app-abas"><span>Pedidos</span><span class="at">Ganhos</span></div>
+        <div class="app-corpo">
+          <div class="app-cartao">
+            <h3>🧾 A acertar com a loja</h3>
+            <ul class="formas">
+              <li><span class="nome">💵 Dinheiro <span class="qtd">4</span></span><span class="val">R$ 248,50</span><span class="det">inclui R$ 68,50 do troco que a loja deu</span></li>
+              <li><span class="nome">💳 Cartão <span class="qtd">3</span></span><span class="val">R$ 190,50</span></li>
+              <li><span class="nome">🎫 Vale <span class="qtd">1</span></span><span class="val">R$ 41,90</span></li>
+              <li><span class="nome">⚡ Pix na maquininha <span class="qtd">1</span></span><span class="val">R$ 36,00</span></li>
+              <li class="tot"><span class="nome">Total <span class="qtd">8 comandas</span></span><span class="val">R$ 516,90</span></li>
+            </ul>
+            <p>Entregue as vias, os comprovantes e o dinheiro no atendimento. Mais 1 via de pedido pago online.</p>
+          </div>
+          <div class="app-cartao">
+            <h3>Meus ganhos estimados</h3>
+            <p>3 entregas recebidas · R$ 65,00. As 9 comandas em aberto entram quando o atendimento receber.</p>
+          </div>
+        </div>
+      </div></div>
+      <p class="leg">Com comandas em aberto</p>
+    </div>
+    <div>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><b>Regem Entregador</b><small>Burger da Praça</small></div>
+        <div class="app-abas"><span>Pedidos</span><span class="at">Ganhos</span></div>
+        <div class="app-corpo">
+          <div class="app-cartao"><h3>🧾 A acertar com a loja</h3><p>Nada em aberto ✓ · último acerto às 22:04.</p></div>
+          <div class="app-cartao"><h3>Meus ganhos</h3><p>12 entregas · R$ 110,00.</p></div>
+        </div>
+      </div></div>
+      <p class="leg">Depois do acerto</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 6. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas">
+  <div class="notas">
+    <h1 id="t-notas">Plano e decisões</h1>
+
+    <h2>O que não muda</h2>
+    <ul>
+      <li>A conferência de um pedido (o "Finalizar" com a forma e o valor recebido) continua igual. É por ela que se resolve a diferença.</li>
+      <li>O pedido pago online não entra no caixa, como hoje. No acerto, ele aparece só como via.</li>
+      <li>O pagamento do entregador continua contando só as entregas recebidas.</li>
+      <li>O código do cliente (regra de 07/12): com o código, qualquer um conclui. Sem ele, o presidente conclui direto, e os outros só com a senha de um gerente.</li>
+      <li>Dinheiro a menos continua sem quitar o pedido (CAR-C-04).</li>
+      <li>Nenhuma migration.</li>
+    </ul>
+
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>AE-1 · O que entra no débito do entregador</h3><ol>
+      <li>Cada pedido que saiu com ele e ainda não foi recebido, em rota ou entregue, de qualquer dia. A conta é a mesma do app do entregador (<code>entregador/cobranca.ts</code>): o que ele cobra na porta, forma por forma, mais o troco que a loja deu. <span class="rec">recomendada</span></li>
+      <li>Só os que o app marcou "entregue". Não serve: na loja de hoje, o app quase não marca.</li></ol></div>
+    <div class="dec"><h3>AE-2 · O troco</h3><ol>
+      <li>Conta a nota do cliente, como o dono pediu: o pedido de R$ 55,00 com troco para R$ 100,00 apresenta R$ 100,00, porque a via manda "LEVAR TROCO: R$ 45,00". No caixa de entregas entra a venda (R$ 55,00), como hoje. O troco volta para a gaveta de onde saiu, sem lançamento. <span class="rec">recomendada</span></li>
+      <li>Lançar a saída do troco no despacho e a volta no acerto (sangria e suprimento automáticos). A gaveta fecharia certo a qualquer hora, mas seriam dois lançamentos por pedido. Fica para depois, se a loja pedir.</li></ol></div>
+    <div class="dec"><h3>AE-3 · As formas no débito</h3><ol>
+      <li>Dinheiro, Crédito, Débito, Vale (refeição e alimentação) e Pix na maquininha, cada uma com a quantidade de comandas ou comprovantes. A bandeira (Visa, Alelo…) vai na linha da comanda e somada dentro da forma, quando o pedido diz qual é. O pago online aparece à parte, só a via. <span class="rec">recomendada</span></li>
+      <li>Só dinheiro × cartão.</li></ol>
+      <p>O pedido sem a forma ("A combinar") fica fora do lote: "Conferir esta" abre a conferência de hoje.</p></div>
+    <div class="dec"><h3>AE-4 · Onde se vê e se recebe</h3><ol>
+      <li>A mesma gaveta em dois lugares: Delivery › Entregadores (a coluna "Em aberto com a loja" e "Receber") e Delivery › Painel ("🧾 Receber do entregador", que escolhe o entregador). <span class="rec">recomendada</span></li>
+      <li>Só em Entregadores.</li></ol></div>
+    <div class="dec"><h3>AE-5 · Como se recebe</h3><ol>
+      <li>As comandas abrem marcadas, e o atendente desmarca a que não veio. "Receber N comandas" abre a conferência com a soma por forma e uma caixa "conferi" em cada forma. Vai uma chamada só ao servidor, e cada comanda é gravada por si: a que mudou no meio não segura as outras e volta com o motivo e "Conferir esta". <span class="rec">recomendada</span></li>
+      <li>Uma a uma, pela conferência de hoje. Ela já existe e continua para a diferença.</li></ol></div>
+    <div class="dec"><h3>AE-6 · Faltou dinheiro ou a forma mudou na porta</h3><ol>
+      <li>Desmarcar a comanda, que fica no débito dele, ou "Conferir esta", a conferência de hoje, onde se troca a forma. <span class="rec">recomendada</span></li>
+      <li>Registrar a falta como débito do entregador (vale ou desconto no pagamento). Isso muda o pagamento do entregador e fica para uma decisão à parte.</li></ol></div>
+    <div class="dec"><h3>AE-7 · Comandas em rota que pedem o código do cliente</h3><ol>
+      <li>O campo "Código do cliente" na linha, para quando ele anotou o código na via. As que ficarem sem o código saem com a senha de um gerente, digitada <b>uma vez</b> na conferência, com a lista de quais são, e a auditoria registra cada pedido. O presidente recebe sem senha (auditado, como hoje). <span class="rec">recomendada</span></li>
+      <li>Uma a uma, pelo "Finalizar" de hoje.</li></ol></div>
+    <div class="dec"><h3>AE-8 · Quem leva (o pré-requisito)</h3><ol>
+      <li>Todo despacho de entrega da loja pergunta "Quem leva?" (no Painel, um e vários, e no KDS de despacho), sem nada marcado e também com o QR ligado. O pedido a receber só sai com um entregador escolhido, e o servidor recusa sem ele. O pedido pago pode sair "Sem entregador (de fora)". A lista tem "＋ Cadastrar entregador". <span class="rec">recomendada</span></li>
+      <li>Perguntar só no pedido a receber. O pago sairia sem ninguém, e o pagamento do entregador (que conta as entregas marcadas com ele) e a vez do cliente perderiam esses pedidos.</li>
+      <li>Deixar como está. O débito só existiria quando o entregador lesse o QR antes do despacho.</li></ol></div>
+    <div class="dec"><h3>AE-9 · Pedido que saiu sem entregador, ou com o entregador errado</h3><ol>
+      <li>A gaveta mostra "Saíram sem entregador" (a receber, em aberto) com "É do Carlos", e cada comanda tem "Não está com o Carlos" para passar a outro. A auditoria registra quem mudou. <span class="rec">recomendada</span></li>
+      <li>Não mostrar. Esses pedidos ficariam fora de qualquer acerto.</li></ol></div>
+    <div class="dec"><h3>AE-10 · "Finalizar e pagar" com comandas em aberto</h3><ol>
+      <li>Um aviso antes, com o valor de agora e o de depois de receber, e dois botões: "Receber as comandas" (o principal) e "Pagar só as recebidas". <span class="rec">recomendada</span></li>
+      <li>Bloquear o pagamento até receber.</li>
+      <li>Nada.</li></ol></div>
+    <div class="dec"><h3>AE-11 · "Fechar turno" do caixa de entregas com comandas em aberto</h3><ol>
+      <li>Um aviso no topo do fechamento, que continua cego: as comandas com cada entregador e o troco que a loja deu. Fechar assim mesmo continua permitido. <span class="rec">recomendada</span></li>
+      <li>Nada.</li></ol></div>
+    <div class="dec"><h3>AE-12 · O app do entregador</h3><ol>
+      <li>O cartão "A acertar com a loja", com as comandas e o total por forma (com o troco), na fase A3, com o APK. O número é o mesmo da tela. <span class="rec">recomendada</span></li>
+      <li>Não mostrar no app.</li></ol></div>
+    <div class="dec"><h3>AE-13 · O comprovante do acerto</h3><ol>
+      <li>"Imprimir o acerto", opcional, depois de receber: quem recebeu, a hora, as comandas, a soma por forma e a linha para a assinatura do entregador. Sai na impressora do caixa, na fase A3. <span class="rec">recomendada</span></li>
+      <li>Não imprimir.</li></ol></div>
+
+    <h2>O plano</h2>
+    <div class="pr"><h3>A1 · O servidor</h3><ul>
+      <li>A conta do débito por entregador: as comandas em aberto, cada uma pela <code>calcularCobranca</code> mais o troco, e a soma por forma (<code>normalizarFormaPagamento</code> e a bandeira do pedido). Também o resumo de todos os entregadores numa consulta só (a coluna do Fechamento e o aviso do caixa).</li>
+      <li>"Receber do entregador": uma chamada com as comandas marcadas e o que a tela mostrou de cada uma. Cada comanda tem a transação dela, pela gravação de hoje (<code>gravarRecebimento</code> e a conclusão). A que mudou volta 409 com o motivo, a já recebida volta "já recebida", e as outras seguem. O código e a senha do gerente passam pela mesma conferência do "Finalizar" (<code>codigo-na-conclusao.ts</code>). Repetir a mesma chamada não recebe duas vezes.</li>
+      <li>Marcar ou trocar o entregador de um pedido a receber que já saiu, com a auditoria.</li>
+      <li>O despacho: o pedido a receber sem entregador é recusado quando a loja tem entregador cadastrado, em todas as portas. O despacho de vários vira uma chamada só.</li>
+      <li>A mesma pessoa que pode finalizar no Painel pode receber. Pagar continua com o gestor.</li></ul>
+      <span class="mig">sem migration</span> <span class="zip">.zip (o servidor da loja)</span></div>
+    <div class="pr"><h3>A2 · As telas</h3><ul>
+      <li>A gaveta "Acerto do entregador" (Entregadores e Painel), o "Quem leva?" (Painel e KDS de despacho), o aviso do "Finalizar e pagar" e o do "Fechar turno".</li>
+      <li>Nenhuma barra de rolagem para o lado em 16 larguras, com a gaveta e cada diálogo abertos. Os roteiros de tela do KDS de despacho rodam antes do PR.</li></ul>
+      <span class="zip">.zip</span></div>
+    <div class="pr"><h3>A3 · O app e o comprovante</h3><ul>
+      <li>O cartão "A acertar com a loja" no app do entregador. O APK sai pela sessão que gera os apps.</li>
+      <li>"Imprimir o acerto".</li></ul>
+      <span class="zip">APK · .zip</span></div>
+
+    <h2>Os testes (A1)</h2>
+    <ul>
+      <li><b>A conta:</b> dinheiro com e sem troco, dividido com o troco no dinheiro, crédito, débito, vale, Pix na maquininha, o pedido sem <code>pagamentos</code> (o formato antigo), pago online e iFood com a entrega da loja.</li>
+      <li><b>O recebimento:</b> todas; uma que mudou (409 só nela); a já recebida; a repetição; o código certo e o errado; a senha de gerente; a da supervisão recusada; o presidente.</li>
+      <li><b>O despacho:</b> o pedido a receber recusado sem entregador, em cada porta.</li>
+      <li><b>O fechamento:</b> o "depois de receber" do aviso igual ao que o pagamento soma.</li>
+    </ul>
+
+    <h2>De onde vem cada regra (no código de hoje)</h2>
+    <ul>
+      <li><code>backend/src/modules/entregador/cobranca.ts</code>: o que o entregador cobra na porta e o troco (é do dinheiro).</li>
+      <li><code>backend/src/modules/delivery/via-do-delivery.ts</code>: a via com "Troco para" e "LEVAR TROCO".</li>
+      <li><code>backend/src/modules/delivery/delivery.service.ts</code>: <code>finalizar</code> (pago online conclui direto; a receber pede a conferência) e <code>gravarRecebimento</code> (a venda no caixa de entregas; dinheiro a menos recusado).</li>
+      <li><code>backend/src/modules/entregador/entregador.service.ts</code>: <code>scan</code> (o QR só marca quem leva antes do despacho), <code>fechamentoEntregadores</code> e <code>pagarEntregador</code> (só as entregas concluídas).</li>
+      <li><code>backend/src/modules/delivery/codigo-na-conclusao.ts</code>: o código do cliente na conclusão pela tela.</li>
+      <li><code>frontend/src/components/pdv/caixa-panel.tsx</code>: o "Fechar turno" cego.</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'muda', onde: 'um', ped: 'receber', origem: 'fech', mom: 'fim', rec: 'dialogo', quem: 'atend', fech: 'tabela' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
