@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
@@ -14,12 +14,14 @@ import {
   fichaIngrediente,
   movimentoEstoque,
   itemEstoque,
+  lote,
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { qtdBaixaExplosao } from '../../common/regras-negocio';
 import { custoMedioDaSaida, ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { ProduzirDto } from './dto/produzir.dto';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { somarDias } from '../../common/data';
 import { consumirLotes } from '../../common/lotes';
 import { normalizarUnidade } from '../estoque/unidades';
 
@@ -76,6 +78,51 @@ export class ProducaoService {
         `A ficha "${f.nome}" rende em "${f.rende || 'unidade não informada'}" e o produto "${it.nome}" é contado em "${it.unidade}". ` +
           'Para a produção dar entrada nele, a ficha tem de render na unidade principal do produto.',
       );
+  }
+
+  /**
+   * O LOTE DO PRODUTO FEITO (EST-R1-78 da auditoria do Estoque): a entrada da produção não criava lote — a ordem de 2 porções de
+   * 100 g de um produto com "Validade obrigatória no recebimento" punha +0,2 kg no razão com 0 lote e 0 pendência de validade (fora
+   * do PVPS). Agora a produção segue a régua das outras entradas (V143 — o pedido de compra e a nota avulsa): nasce o lote quando há
+   * o que rastrear —
+   *  • a ficha tem a validade de fechado (`validade_dias`, a mesma da etiqueta do manipulado): o lote vence no dia da produção + os
+   *    dias dela;
+   *  • sem ela, o produto com validade obrigatória entra com a validade PENDENTE (o "não sei" do recebimento): o lote aparece em
+   *    Estoque › Validades como "validade a confirmar";
+   *  • nenhum dos dois: sem lote, como a compra sem validade nem código (um lote vazio seria só ruído).
+   * O lote é da MESMA loja do movimento (o gatilho da mig 253 já a gravou) e entra no dia da produção. `db` = a transação.
+   */
+  private async loteDoProduzido(
+    db: any,
+    tenantId: string,
+    fichaId: string,
+    itemId: string,
+    unidadeId: string | null,
+    quantidade: number,
+    custoUnitario: number,
+    dia: string,
+  ): Promise<{ validade: string | null; validadePendente: boolean } | null> {
+    const r: any = await db.execute(sql`
+      select i.validade_obrigatoria as obrigatoria, f.validade_dias as dias
+        from item_estoque i
+        left join ficha_tecnica f on f.id = ${fichaId}::uuid and f.tenant_id = i.tenant_id
+       where i.id = ${itemId}::uuid and i.tenant_id = ${tenantId}::uuid`);
+    const regra = (r.rows ?? r)[0];
+    const dias = regra?.dias == null ? null : Number(regra.dias);
+    const validade = dias != null && Number.isInteger(dias) && dias >= 0 ? somarDias(dia, dias) : null;
+    const validadePendente = !validade && regra?.obrigatoria === true;
+    if (!validade && !validadePendente) return null;
+    await db.insert(lote).values({
+      tenantId,
+      itemId,
+      unidadeId,
+      validade,
+      validadePendente,
+      quantidade: String(quantidade),
+      custoUnitario: String(custoUnitario),
+      entrada: dia,
+    });
+    return { validade, validadePendente };
   }
 
   // Explode `qtdProduzir` unidades da ficha nos ITENS-RAIZ (acumula em consumoPorItem)
@@ -184,6 +231,12 @@ export class ProducaoService {
 
     try {
       const corpo = async (tx: any) => {
+        // UMA DATA CIVIL PARA A PRODUÇÃO INTEIRA, A DA LOJA (EST-R1-101 da auditoria do Estoque): cada movimento gravava o seu
+        // `hojeISO()` — o dia de São Paulo. A ordem concluída em Manaus às 23h30 de 06/12 (03h30 UTC de 07/12) entrava no razão
+        // com as duas movimentações (a saída dos insumos e a entrada do produzido) em 07/12, o dia seguinte ao da loja. Agora o
+        // dia sai do fuso gravado da loja da produção (`diaDaLojaDoEstoque`, a régua das outras entradas do Estoque), uma vez,
+        // e vale para todas as linhas desta produção (e para o lote do produzido).
+        const dia = await diaDaLojaDoEstoque(tx, tenantId, unidadeId ?? null);
         // Explosão recursiva (fichas aninhadas): agrega consumo nos itens-raiz.
         const consumoPorItem = new Map<string, number>();
         const custoTotal = await this.explodir(
@@ -214,7 +267,7 @@ export class ProducaoService {
               motivo: 'producao',
               refTipo: 'producao',
               refId,
-              data: hojeISO(),
+              data: dia,
             })
             .returning({ id: movimentoEstoque.id });
           // PVPS/FEFO (mig 248): o insumo que entra na receita sai do lote mais velho.
@@ -224,6 +277,7 @@ export class ProducaoService {
 
         // Entrada do produto acabado ao custo teórico (opcional).
         const custoUnitProduzido = qtd > 0 ? custoTotal / qtd : 0;
+        let loteDoProduzido: { validade: string | null; validadePendente: boolean } | null = null;
         if (dto.itemSaidaId) {
           // A entrada é na unidade em que a ficha RENDE (EST-F-01 da revisão de 25/11/2026): a ficha que rende 1 kg com o
           // produto de saída contado em grama dava entrada de 1 g a R$ 20/g. A mesma regra da ficha ligada ao produto
@@ -240,12 +294,13 @@ export class ProducaoService {
             motivo: 'producao',
             refTipo: 'producao',
             refId,
-            data: hojeISO(),
-          }).returning({ id: movimentoEstoque.id });
+            data: dia,
+          }).returning({ id: movimentoEstoque.id, unidadeId: movimentoEstoque.unidadeId });
           // Custo médio do produzido DA LOJA que produziu (mig 257).
           await ponderarCustoDaEntrada(
             tx, tenantId, entrada.id, dto.itemSaidaId, qtd, custoUnitProduzido,
           );
+          loteDoProduzido = await this.loteDoProduzido(tx, tenantId, dto.fichaId, dto.itemSaidaId, entrada.unidadeId ?? null, qtd, custoUnitProduzido, dia);
         }
 
         return {
@@ -255,6 +310,8 @@ export class ProducaoService {
           insumosBaixados: baixados,
           custoTotal: Number(custoTotal.toFixed(2)),
           custoUnitProduzido: Number(custoUnitProduzido.toFixed(2)),
+          // O lote do produzido (EST-R1-78): `null` = sem lote (nada a rastrear); `validadePendente` = a tela avisa.
+          lote: loteDoProduzido,
         };
       };
       const res = txExterna
