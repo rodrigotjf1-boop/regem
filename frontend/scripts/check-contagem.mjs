@@ -2,7 +2,8 @@
 // - decisão "Reenvio após exclusão de lista" (a recomendada): o 409 `LISTA_EXCLUIDA` mostra o aviso e esquece a chave pendente —
 //   a gaveta não reabre com os dados da lista excluída nem recria por conta própria;
 // - EST-R1-75: ao abrir a contagem, o produto excluído do estoque que ficou fora dela é dito pelo nome, com o caminho para tirá-lo;
-// - EST-R1-93: "Salvar alterações" manda só o que mudou desde o que a gaveta abriu, e o 409 `LISTA_MUDOU` mostra os produtos gravados.
+// - EST-R1-93: "Salvar alterações" manda só o que mudou desde o que a gaveta abriu, e o 409 `LISTA_MUDOU` mostra os produtos gravados;
+// - EST-R1-94: a "Última contagem" é o dia que a contagem atende; a concluída em outro dia diz "concluída em … · vale para …".
 // Uso: npm run check:contagem
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -95,6 +96,16 @@ try {
     assert.ok(secao.includes(`toast.info('Nada mudou na lista.')`));
     assert.ok(secao.includes('setBase(gravada);'));
     assert.ok(secao.includes(`if ((err as { code?: string }).code !== 'LISTA_MUDOU') {`));
+  });
+
+  // EST-R1-94: a data da "Última contagem" é o dia que a contagem atende; concluída em outro dia, a tela diz os dois.
+  await caso('EST-R1-94: "Última contagem" diz o dia que a contagem atende e, se virou o dia, quando foi concluída', async () => {
+    assert.equal(C.apoioDaUltimaContagem('2026-12-05', '2026-12-06', 1), 'concluída em 06/12 · vale para 05/12');
+    assert.equal(C.apoioDaUltimaContagem('2026-12-06', '2026-12-06', 0), 'hoje');
+    assert.equal(C.apoioDaUltimaContagem('2026-12-03', '2026-12-03', 3), 'há 3 dia(s)');
+    // Servidor antigo (sem o campo) ou valor estranho: só a idade, como antes.
+    for (const v of [undefined, null, '', 'x']) assert.equal(C.apoioDaUltimaContagem('2026-12-05', v, 1), 'há 1 dia(s)');
+    assert.ok(secao.includes('apoioDaUltimaContagem(l.ultimaContagem, l.ultimaConcluidaNoDia, -diasAte(l.ultimaContagem))'));
   });
 
   console.log(`\ncheck:contagem — ${n} casos ok`);

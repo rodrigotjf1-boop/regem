@@ -13,6 +13,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
 import {
+  apoioDaUltimaContagem,
   avisoForaDaContagem,
   listaGravadaDoConflito,
   listaParaComparar,
@@ -162,7 +163,7 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
               titulo: 'Última contagem',
               celula: (l) =>
                 l.ultimaContagem ? (
-                  <><span className="font-mono">{dataBr(l.ultimaContagem)}</span><span className={`block text-xs ${texto2}`}>{diasAte(l.ultimaContagem) === 0 ? 'hoje' : `há ${-diasAte(l.ultimaContagem)} dia(s)`}</span></>
+                  <><span className="font-mono">{dataBr(l.ultimaContagem)}</span><span className={`block text-xs ${texto2}`}>{apoioDaUltimaContagem(l.ultimaContagem, l.ultimaConcluidaNoDia, -diasAte(l.ultimaContagem))}</span></>
                 ) : (
                   <Selo tom="critico">nunca contada</Selo>
                 ),

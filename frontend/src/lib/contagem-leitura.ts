@@ -216,6 +216,19 @@ export function mudancasDaLista(aberta: ListaGravada, agora: ListaNaGaveta): Rec
   return corpo;
 }
 
+/**
+ * O apoio da célula "Última contagem" (EST-R1-94, auditoria do Estoque R1 de 06/12/2026): a data da célula é o DIA QUE A CONTAGEM
+ * ATENDE — o dia da loja em que ela abriu, a mesma régua do "para hoje" e do aviso "Hora de contar". A que foi concluída em OUTRO dia
+ * (aberta às 23h50 de 05/12, concluída às 00h10 de 06/12) diz os dois: "concluída em 06/12 · vale para 05/12". Senão, há quantos dias.
+ */
+export function apoioDaUltimaContagem(ultima: string, concluidaNoDia: string | null | undefined, diasDesde: number): string {
+  const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const dia = /^\d{4}-\d{2}-\d{2}/;
+  if (concluidaNoDia && dia.test(concluidaNoDia) && dia.test(ultima) && concluidaNoDia.slice(0, 10) !== ultima.slice(0, 10))
+    return `concluída em ${ddmm(concluidaNoDia)} · vale para ${ddmm(ultima)}`;
+  return diasDesde === 0 ? 'hoje' : `há ${diasDesde} dia(s)`;
+}
+
 type LinhaDoHistorico ={ status?: string; itens?: number | string; contados?: number | string; comDiferenca?: number | string };
 type SeloDoHistorico = { tom: 'ok' | 'aviso' | 'neutro'; texto: string };
 

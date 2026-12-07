@@ -14,7 +14,8 @@ import { AtualizarContagemListaDto } from './dto/create-contagem-lista.dto';
 //    excluída como "criada" — agora 409 `LISTA_EXCLUIDA`, e nada é recriado;
 //  · EST-R1-75: o produto excluído do estoque fica fora da contagem nova, e a leitura dele numa contagem aberta antes é recusada;
 //  · EST-R1-92: o histórico compara a leitura com o saldo esperado NO INSTANTE dela (a base do fechamento), não com o da abertura;
-//  · EST-R1-93: editar a lista manda só o que mudou, e trocar os produtos a partir de um conjunto velho é 409 `LISTA_MUDOU`.
+//  · EST-R1-93: editar a lista manda só o que mudou, e trocar os produtos a partir de um conjunto velho é 409 `LISTA_MUDOU`;
+//  · EST-R1-94: a tela e o lembrete "Hora de contar" atribuem a contagem ao MESMO dia — o que ela atende (o da loja na abertura).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('contagem-r1c-pg.spec: sem TEST_PG_URL — PULADA');
@@ -387,5 +388,53 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
     expect(await peloPipe({ itemIds: [c.arroz], itemIdsAntes: [c.arroz, c.feijao] })).toMatchObject({ itemIds: [c.arroz], itemIdsAntes: [c.arroz, c.feijao] });
     for (const ruim of [{ nome: null }, { nome: 'x' }, { recorrencia: null }, { enviarKds: null }, { itemIds: [] }, { hora: '9h' }])
       await expect(peloPipe(ruim)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  // ── EST-R1-94: a tela e o lembrete atribuem a contagem ao MESMO dia ──────────────────────────────────────────────────────────
+  describe('EST-R1-94: o dia que a contagem atende', () => {
+    afterEach(() => jest.useRealTimers());
+    const SO_O_RELOGIO: any[] = [
+      'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback',
+      'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+    ];
+    const as = (iso: string) => jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date(iso) });
+    const sp = (iso: string) => new Date(`${iso}-03:00`);
+    const avisosDe = async (c: Awaited<ReturnType<typeof empresa>>, quando: Date) => {
+      c.eventos.emit.mockClear();
+      await c.contagem.alertasContagem(quando);
+      return c.eventos.emit.mock.calls.filter(([n, p]: any[]) => n === 'kds.alerta.sistema' && p?.tenantId === c.t).map(([, p]: any[]) => p.titulo);
+    };
+    /** A diária das 08h (criada em 01/12) com UMA contagem concluída: aberta em `aberta` e concluída em `concluida` (horário de SP). */
+    async function diariaContada(nome: string, data: string, aberta: string, concluida: string) {
+      const c = await empresa(nome);
+      const lista: any = await c.contagem.createLista(c.t, { nome: 'Diária 08h', recorrencia: 'diaria', hora: '08:00', itemIds: [c.arroz] } as any, c.loja);
+      await q(`update contagem_lista set enviar_kds = true, created_at = '2026-12-01T10:00:00-03:00' where id = $1`, [lista.id]);
+      // A `data` é a que a abertura grava (`diaDaLojaDoEstoque`: o dia da loja na hora de ABRIR).
+      await q(
+        `insert into contagem_execucao (tenant_id, lista_id, data, status, criada_por_id, created_at, concluida_em)
+         values ($1, $2, $3::date, 'concluida', $4, $5::timestamptz, $6::timestamptz)`,
+        [c.t, lista.id, data, c.quem, `${aberta}-03:00`, `${concluida}-03:00`],
+      );
+      return { c, lista };
+    }
+
+    it('EST-R1-94 (o cenário do PDF): aberta 23h50 de 05/12 e concluída 00h10 de 06/12 — a lista e o lembrete das 08h05 de 06/12 dizem "para hoje"', async () => {
+      const { c, lista } = await diariaContada('virada', '2026-12-05', '2026-12-05T23:50:00', '2026-12-06T00:10:00');
+      as('2026-12-06T08:05:00-03:00');
+      const naTela = ((await c.contagem.listListas(c.t, c.loja)) as any[]).find((l) => l.id === lista.id);
+      expect(naTela).toMatchObject({ ultimaContagem: '2026-12-05', pendenteHoje: true, ultimaConcluidaNoDia: '2026-12-06' });
+      jest.useRealTimers();
+      // antes: nenhum aviso — o lembrete contava a conclusão das 00h10 como a contagem de 06/12
+      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual(['Contagem: Diária 08h']);
+    });
+
+    it('EST-R1-94 (controle): aberta e concluída na manhã de 06/12 — a lista "em dia" e nenhum lembrete às 08h05', async () => {
+      const { c, lista } = await diariaContada('manha', '2026-12-06', '2026-12-06T07:00:00', '2026-12-06T07:30:00');
+      as('2026-12-06T08:05:00-03:00');
+      const naTela = ((await c.contagem.listListas(c.t, c.loja)) as any[]).find((l) => l.id === lista.id);
+      expect(naTela).toMatchObject({ ultimaContagem: '2026-12-06', pendenteHoje: false, ultimaConcluidaNoDia: '2026-12-06' });
+      jest.useRealTimers();
+      expect(await avisosDe(c, sp('2026-12-06T08:05:00'))).toEqual([]);
+    });
   });
 });

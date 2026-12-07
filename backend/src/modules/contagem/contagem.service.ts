@@ -22,7 +22,7 @@ import {
 } from './dto/create-contagem-lista.dto';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { FUSO_OPERACAO, dataNoFusoDaLoja } from '../../common/data';
-import { pendente, venceHoje } from './contagem-recorrencia';
+import { diaAtendido, pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
@@ -323,10 +323,11 @@ export class ContagemService {
             listaId: contagemExecucao.listaId,
             data: contagemExecucao.data,
             status: contagemExecucao.status,
+            concluidaEm: contagemExecucao.concluidaEm,
           })
           .from(contagemExecucao)
           .where(inArray(contagemExecucao.listaId, ids))
-          .orderBy(desc(contagemExecucao.data))
+          .orderBy(desc(contagemExecucao.data), sql`${contagemExecucao.concluidaEm} desc nulls last`)
       : [];
     // A última contagem CONCLUÍDA de cada lista (DP-03 da conferência da R2, vizinho A): a execução aberta e abandonada não tira
     // a lista de "Nunca contada".
@@ -345,13 +346,17 @@ export class ContagemService {
     return listas.map((l) => {
       const fuso = fusoDe.get(l.unidadeId ?? null) ?? null;
       const hoje = dataNoFusoDaLoja(agora, fuso);
-      const ultimaConcluida = ultima.get(l.id)?.data ? String(ultima.get(l.id).data) : null;
+      // O dia que a última concluída ATENDE (a `data`, o dia da loja na abertura) — a mesma régua do lembrete (EST-R1-94) — e, à
+      // parte, o dia da loja em que ela foi CONCLUÍDA: a que virou o dia (23h50 → 00h10) a tela diz "concluída em … · vale para …".
+      const u = ultima.get(l.id);
+      const ultimaConcluida = diaAtendido(u?.data);
       return {
         ...l,
         itens: (itensDe.get(l.id) ?? []).length,
         itemIds: itensDe.get(l.id) ?? [],
         delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
         ultimaContagem: ultimaConcluida,
+        ultimaConcluidaNoDia: u?.concluidaEm ? dataNoFusoDaLoja(new Date(u.concluidaEm), fuso) : null,
         previstaHoje: venceHoje(l, hoje),
         pendenteHoje: pendente(l, hoje, ultimaConcluida, l.createdAt ? dataNoFusoDaLoja(new Date(l.createdAt), fuso) : null),
       };
@@ -1238,31 +1243,32 @@ export class ContagemService {
       if (h > ini.hhmm) return ini.dia; // o trecho da véspera (23h30 → 23h59)
       return h <= fim.hhmm ? fim.dia : null;
     };
-    const daHora: { l: (typeof listas)[number]; dia: string; fuso: string | null }[] = [];
+    const daHora: { l: (typeof listas)[number]; dia: string }[] = [];
     for (const l of listas) {
       if (l.hora == null) continue;
       const fuso = fusoDaLista(l);
       const dia = diaNaJanela(String(l.hora).slice(0, 5), fuso);
       // EST-R2-20 e DP-02: a MESMA regra da tela (`venceHoje`/`pendente`, `contagem-recorrencia.ts`), com o dia local do vencimento.
-      if (dia && venceHoje(l, dia)) daHora.push({ l, dia, fuso });
+      if (dia && venceHoje(l, dia)) daHora.push({ l, dia });
     }
-    // A última CONCLUÍDA de cada lista, no dia LOCAL da loja: pelo instante da conclusão (`concluida_em`) no fuso dela — a `data`
-    // da execução é a da operação, e a contagem concluída às 23h40 de Manaus (00h40 em São Paulo) contava para o dia seguinte.
+    // A última CONCLUÍDA de cada lista pelo dia que ela ATENDE (`diaAtendido`: a `data` da execução, o dia da LOJA em que abriu —
+    // EST-R6-03), a MESMA régua da tela (EST-R1-94 da auditoria do Estoque, rodada 1 de 06/12/2026). Antes era o dia da CONCLUSÃO
+    // no fuso da loja: a diária aberta às 23h50 de 05/12 e concluída às 00h10 de 06/12 calava o lembrete das 08h05 de 06/12 ("já
+    // contada"), enquanto a tela dizia "última 05/12" e "para hoje". (O dia de criação não muda nada aqui: só avisa a lista que
+    // vence HOJE, e ela já existe hoje.)
     const ultimaConcluida = new Map<string, string>();
     if (daHora.length) {
       const r = await this.db
         .select({
           listaId: contagemExecucao.listaId,
-          em: sql<string | null>`max(${contagemExecucao.concluidaEm})`,
-          data: sql<string>`max(${contagemExecucao.data})::text`,
+          data: sql<string | null>`max(${contagemExecucao.data})::text`,
         })
         .from(contagemExecucao)
         .where(and(inArray(contagemExecucao.listaId, daHora.map((x) => x.l.id)), eq(contagemExecucao.status, 'concluida')))
         .groupBy(contagemExecucao.listaId);
-      const fusoDaListaId = new Map(daHora.map((x) => [x.l.id, x.fuso]));
       for (const x of r) {
-        const local = x.em ? dataNoFusoDaLoja(new Date(x.em), fusoDaListaId.get(x.listaId) ?? null) : x.data ? String(x.data).slice(0, 10) : null;
-        if (local) ultimaConcluida.set(x.listaId, local);
+        const dia = diaAtendido(x.data);
+        if (dia) ultimaConcluida.set(x.listaId, dia);
       }
     }
     const lado = ehServidorLocal() ? 'loja' : 'nuvem';
