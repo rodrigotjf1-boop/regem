@@ -23,4 +23,5 @@ create table if not exists fidelidade_cliente (
   pontos integer not null default 0,
   atualizado_em timestamptz not null default now()
 );
-create unique index if not exists uq_fidelidade_tenant_tel on fidelidade_cliente(tenant_id, telefone);
+-- (O índice único (tenant_id, telefone) que nascia aqui saiu: o saldo é por PLANO desde a 077 e ele barrava o mesmo
+--  telefone no segundo plano da empresa. A 566 tira o que já existe — ERR-1542.)
