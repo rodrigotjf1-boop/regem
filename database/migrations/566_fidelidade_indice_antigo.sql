@@ -13,4 +13,14 @@
 -- Vai pelo SQL Editor do Supabase pelo dono (tem `drop` — LIC-171); na loja, com o `.zip` (apply-all-local).
 -- Idempotente: `if exists`.
 
+-- Guarda: as abas do Supabase dos produtos DMS são parecidas e eles têm nomes em comum (a 483 já foi colada no projeto
+-- errado). Só segue no banco do Regem — o que tem a cor do KDS (034) e os planos da fidelidade (077), na nuvem e na loja.
+do $$
+begin
+  if to_regclass(current_schema() || '.kds_cor_config') is null
+     or to_regclass(current_schema() || '.fidelidade_plano') is null then
+    raise exception 'A 566 é do Regem (este banco não tem kds_cor_config ou fidelidade_plano): nada foi mudado.';
+  end if;
+end $$;
+
 drop index if exists uq_fidelidade_tenant_tel;

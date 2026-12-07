@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Fidelidade — o mesmo telefone pontua em dois planos: sai o índice único antigo `(empresa, telefone)` (07/12; PR #PRNUMB;
+  migration 566; ERR-1542).**
+  **Vai no `.zip`** (a 566 entra na loja pelo apply-all-local; a 045 deixa de criar o índice). **Não pede `.exe`** (nada do
+  `sync`/`edge`/daemon mudou; nenhuma tabela nova). **Na nuvem:** a 566 tem `drop` — o dono colou no SQL Editor antes do merge.
+  - O saldo de pontos é por plano desde a 077, mas o índice da 045 ficou: o cliente com saldo num plano não ganhava ponto no
+    segundo plano da mesma empresa (o 23505 derrubava a pontuação do pedido inteiro). Hoje nenhuma empresa tem dois planos.
 - **Promoções — as pendências do dono da R1b: o cashback já gasto se perde, a variação obrigatória no servidor e o cupom
   desligado (07/12; PR #1682; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
   **Vai no `.zip`** (a API do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou; nenhuma tabela nova).
