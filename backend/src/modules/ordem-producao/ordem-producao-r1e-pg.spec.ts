@@ -263,4 +263,41 @@ descrever('ordens de produção — auditoria do Estoque R1, frente E (78, 82, 9
       expect([await situacao(semLoja), await situacao(hoje)]).toEqual(['pendencia_critica', 'pendencia_critica']);
     });
   });
+
+  describe('EST-R1-99 — "Lançar depois" não rebaixa a pendência crítica', () => {
+    const situacao = async (id: string) => (await q(`select status from ordem_producao where id = $1`, [id]))[0].status as string;
+
+    it('ordem crítica + "Lançar depois" → 409 que diz o que fazer, e continua crítica (antes: voltava a "aguardando lançamento")', async () => {
+      const e = await empresa('lancar depois critica');
+      const id = await ordem(e, await fichaDaMassa(e));
+      await q(`update ordem_producao set status = 'pendencia_critica' where id = $1`, [id]);
+      const erro: any = await e.svc.concluir(e.t, id, { tipo: 'total', viaImpressa: true }).catch((x) => x);
+      expect(erro?.status).toBe(409);
+      expect(erro?.response?.code).toBe('ORDEM_MUDOU');
+      expect(erro?.message).toMatch(/pendência crítica: registre como a produção terminou \(total, parcial ou não concluída\) ou cancele-a/);
+      expect(erro?.response?.ordem?.status).toBe('pendencia_critica');
+      expect(await situacao(id)).toBe('pendencia_critica');
+      // As ações compatíveis continuam: o lançamento com PIN encerra a crítica.
+      await e.svc.concluir(e.t, id, { tipo: 'parcial', quantidadeProduzida: 1, pin: PIN });
+      expect(await situacao(id)).toBe('concluida_parcial');
+    });
+
+    it('o controle: liberada e em produção vão para "aguardando lançamento"; a repetição em "aguardando" devolve a ordem sem mudar; encerrada é 400', async () => {
+      const e = await empresa('lancar depois controle');
+      const ficha = await fichaDaMassa(e);
+      const liberada = await ordem(e, ficha);
+      const emProducao = await ordem(e, ficha);
+      await e.svc.iniciar(e.t, emProducao);
+      for (const id of [liberada, emProducao]) {
+        const r: any = await e.svc.concluir(e.t, id, { tipo: 'total', viaImpressa: true });
+        expect(r.status).toBe('aguardando_lancamento');
+      }
+      const de_novo: any = await e.svc.concluir(e.t, liberada, { tipo: 'total', viaImpressa: true });
+      expect(de_novo).toMatchObject({ id: liberada, status: 'aguardando_lancamento' });
+      await e.svc.concluir(e.t, liberada, { tipo: 'total', pin: PIN });
+      const encerrada: any = await e.svc.concluir(e.t, liberada, { tipo: 'total', viaImpressa: true }).catch((x) => x);
+      expect(encerrada?.status).toBe(400);
+      expect(await situacao(liberada)).toBe('concluida_total');
+    });
+  });
 });

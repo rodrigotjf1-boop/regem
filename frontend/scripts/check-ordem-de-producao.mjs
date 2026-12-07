@@ -3,6 +3,7 @@
 //   a conta e só oferece as unidades que entram nela) e `backend/src/modules/ordem-producao/quantidade-da-ordem.ts` (o servidor
 //   baixa e dá entrada) —, e os dois têm de dar a MESMA resposta. Este script transpila os dois (com a conversão de unidade de
 //   cada lado), roda os mesmos casos e falha se algum diferir; depois confere o cenário do auditor e a gaveta.
+// - EST-R1-99: "Lançar depois" só do que ainda está a fazer — a pendência crítica não volta a "aguardando lançamento".
 // Uso: npm run check:ordem-de-producao
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -124,6 +125,20 @@ try {
     const salvar = tela.slice(tela.indexOf('async function salvar('), tela.indexOf('const semLista'));
     assert.match(salvar, /quantidadePlanejada: Number\(f\.quantidadePlanejada\),\s*unidade,/);
     assert.match(tela, /<Label htmlFor="ordem-unidade">Unidade<\/Label>\s*<Select id="ordem-unidade"/); // V101: rótulo ligado
+  });
+
+  caso('EST-R1-99: "Lançar depois" só de planejada, liberada e em produção — a pendência crítica e a aguardando não', () => {
+    for (const s of ['planejada', 'liberada', 'em_producao']) assert.equal(T.podeLancarDepois({ status: s }), true, s);
+    for (const s of ['aguardando_lancamento', 'pendencia_critica', 'concluida_total', 'concluida_parcial', 'nao_concluida', 'cancelada', '', undefined])
+      assert.equal(T.podeLancarDepois({ status: s }), false, String(s));
+    assert.equal(T.podeLancarDepois(null), false);
+    const tela = ler(join('components', 'ordens', 'ordem-concluir.tsx'));
+    assert.match(tela, /const lancaDepois = podeLancarDepois\(ordem\);/);
+    assert.match(tela, /\{lancaDepois && <Button type="button" variant="outline" onClick=\{\(\) => void enviar\(true\)\} disabled=\{salvando\}>Lançar depois<\/Button>\}/);
+    // A mesma lista do servidor (`OrdemProducaoService.LANCAM_DEPOIS`).
+    const servidor = join(aqui, '..', '..', 'backend', 'src', 'modules', 'ordem-producao', 'ordem-producao.service.ts');
+    if (existsSync(servidor))
+      assert.match(readFileSync(servidor, 'utf8'), /static readonly LANCAM_DEPOIS = \['planejada', 'liberada', 'em_producao'\];/);
   });
 
   console.log(`check:ordem-de-producao — ${n} caso(s) ok`);

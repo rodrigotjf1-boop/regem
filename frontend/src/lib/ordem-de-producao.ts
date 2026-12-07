@@ -10,6 +10,9 @@ import { chaveUnidade, fatorParaEstoque, porcaoNoRendimento, unidadesDoProduto, 
 //    unidade em que ela rende e as que se convertem nela (kg ↔ grama, litro ↔ ml, as conversões do rendimento);
 //  • a conta (`quantidadeNoRendimento`) é a MESMA do servidor (`backend/src/modules/ordem-producao/quantidade-da-ordem.ts`) —
 //    `scripts/check-ordem-de-producao.mjs` roda os mesmos casos nos dois arquivos e falha se as respostas diferirem.
+//
+// EST-R1-99 — "LANÇAR DEPOIS" SÓ DO QUE AINDA ESTÁ A FAZER. A ordem já em pendência crítica voltava a "aguardando lançamento" sem
+// desfecho nenhum; o servidor agora recusa (409) e a tela nem oferece (`podeLancarDepois`).
 
 /** O que a conta precisa da ficha: a unidade e o tamanho do rendimento, as conversões dele e a porção. */
 export type FichaDaOrdem = {
@@ -79,3 +82,7 @@ export function unidadeDaOrdemParaFicha(atual: string, ficha: FichaDaOrdem): str
   const lista = unidadesDaOrdem(ficha);
   return lista.find((u) => chaveUnidade(u) === chaveUnidade(atual)) ?? lista[0] ?? '';
 }
+
+/** De onde "Lançar depois" vale (EST-R1-99): só do que ainda está a fazer ou em produção — a mesma lista do servidor. */
+export const LANCAM_DEPOIS = ['planejada', 'liberada', 'em_producao'];
+export const podeLancarDepois = (o: { status?: string } | null | undefined): boolean => LANCAM_DEPOIS.includes(String(o?.status ?? ''));

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { num, texto2 } from '@/components/ui/lista';
+import { podeLancarDepois } from '@/lib/ordem-de-producao';
 import { fichaDe, quantidadeDe } from './ordem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -28,6 +29,10 @@ export function ConcluirOrdem({ ordem, voltarPara, aoFechar, aoSalvar }: { ordem
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const planejada = Number(ordem.quantidadePlanejada) || 0;
+  // "Lançar depois" só do que ainda está a fazer (EST-R1-99): na pendência crítica ele devolvia a ordem a "aguardando lançamento"
+  // sem desfecho nenhum e o gerente perdia a urgência. Agora o botão só aparece onde o servidor aceita (`podeLancarDepois`).
+  const lancaDepois = podeLancarDepois(ordem);
+  const critica = ordem.status === 'pendencia_critica';
 
   const falta = (msg: string, id: string) => {
     setErro(msg);
@@ -78,7 +83,7 @@ export function ConcluirOrdem({ ordem, voltarPara, aoFechar, aoSalvar }: { ordem
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar} disabled={salvando}>Cancelar</Button>
-          <Button type="button" variant="outline" onClick={() => void enviar(true)} disabled={salvando}>Lançar depois</Button>
+          {lancaDepois && <Button type="button" variant="outline" onClick={() => void enviar(true)} disabled={salvando}>Lançar depois</Button>}
           <Button type="button" onClick={() => void enviar(false)} disabled={salvando}>{salvando ? 'Salvando…' : 'Confirmar com PIN'}</Button>
         </>
       }
@@ -114,10 +119,16 @@ export function ConcluirOrdem({ ordem, voltarPara, aoFechar, aoSalvar }: { ordem
           <Label htmlFor="concluir-pin">PIN (assinatura de quem produziu)</Label>
           <Input id="concluir-pin" data-foco-inicial type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} placeholder="PIN do colaborador" autoComplete="off" />
         </div>
-        <p className={`text-xs ${texto2}`}>
-          <b>Lançar depois</b>: a ordem vai para as pendências (“Aguardando lançamento”), sem PIN e sem mexer no estoque, até alguém lançar o resultado.
-          Este botão não imprime nada.
-        </p>
+        {lancaDepois ? (
+          <p className={`text-xs ${texto2}`}>
+            <b>Lançar depois</b>: a ordem vai para as pendências (“Aguardando lançamento”), sem PIN e sem mexer no estoque, até alguém lançar o resultado.
+            Este botão não imprime nada.
+          </p>
+        ) : critica ? (
+          <p role="status" className="rounded-md border-l-4 border-warn bg-warn/10 px-2.5 py-1.5 text-xs text-foreground">
+            Pendência crítica: registre como a produção terminou (total, parcial ou não concluída) para encerrar a ordem, ou cancele-a.
+          </p>
+        ) : null}
         {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 font-medium">{erro}</p>}
       </div>
     </Dialogo>

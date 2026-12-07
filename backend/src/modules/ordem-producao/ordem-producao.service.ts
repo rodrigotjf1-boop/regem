@@ -455,6 +455,9 @@ export class OrdemProducaoService {
   /** De onde a produção pode começar: o que ainda está a fazer (`podeIniciar` da tela, `components/ordens/ordem.ts`). */
   static readonly INICIAM = ['planejada', 'liberada'];
 
+  /** De onde "Lançar depois" (via impressa) pode ir para "aguardando lançamento" (EST-R1-99) — `podeLancarDepois` da tela. */
+  static readonly LANCAM_DEPOIS = ['planejada', 'liberada', 'em_producao'];
+
   // INICIAR SÓ DO QUE ESTÁ A FAZER (EST-R1-37 da auditoria do Estoque): a guarda olhava só "cancelada" e "concluída…" — a ordem
   // assinada como NÃO concluída (falta de insumo) passava, o "Iniciar" de uma tela que ficou aberta a reabria em produção e a
   // conclusão total seguinte baixava os insumos, dava entrada no produzido e encerrava como concluída com o motivo da não
@@ -518,10 +521,25 @@ export class OrdemProducaoService {
     },
     escopoUnidadeId: string | null = null,
   ) {
-    // Via impressa: não movimenta agora; fica aguardando lançamento manual.
+    // Via impressa ("Lançar depois"): não movimenta agora; fica aguardando lançamento manual.
+    // SÓ DO QUE AINDA ESTÁ A FAZER (EST-R1-99 da auditoria do Estoque, PDF R1): a guarda olhava só "encerrada" — a ordem em
+    // PENDÊNCIA CRÍTICA (o dia da loja passou sem lançamento) voltava a "aguardando lançamento" sem desfecho nenhum e perdia a
+    // urgência até a próxima promoção. Agora: a crítica é 409 que diz o que fazer (lançar total, parcial ou não concluída, ou
+    // cancelar); "aguardando lançamento" de novo é repetição (devolve a ordem, nada muda); a que já não está a fazer é 409 com a
+    // ordem de agora (V141). A tela só mostra o botão onde o servidor aceita (`LANCAM_DEPOIS`, `podeLancarDepois` da tela).
     if (dto.viaImpressa) {
       return this.comTrava(tenantId, id, escopoUnidadeId, async (tx, o) => {
         if (this.encerrada(o)) throw new BadRequestException('Ordem já encerrada.');
+        if (o.status === 'aguardando_lancamento') return o;
+        if (o.status === 'pendencia_critica')
+          throw new ConflictException({
+            code: 'ORDEM_MUDOU',
+            message:
+              'Esta ordem está com pendência crítica: registre como a produção terminou (total, parcial ou não concluída) ou cancele-a. ' +
+              '"Lançar depois" não serve mais para ela.',
+            ordem: o,
+          });
+        if (!OrdemProducaoService.LANCAM_DEPOIS.includes(o.status)) throw this.situacaoMudou(o, 'deixada para lançar depois');
         return this.mudarStatus(tenantId, id, 'aguardando_lancamento', {}, tx);
       });
     }
