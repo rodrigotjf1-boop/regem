@@ -77,6 +77,9 @@ descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgre
       )
     )[0].id as string;
   const linhaDe = (l: any, id: string) => (l.linhas as any[]).find((x) => x.id === id);
+  /** A lista com a consulta como a rota a recebe (texto em cada campo). */
+  const ler = (s: MovimentacoesService, t: string, consulta: Record<string, string | undefined>, loja: string | null, ver = true): Promise<any> =>
+    s.listar(t, consulta as any, loja, ver);
 
   it('EST-R1-90: a bonificação (10 un a R$ 0) mostra o custo médio depois em R$ 0; o que o razão não explica segue desconhecido', async () => {
     const { t, loja } = await empresa('Bonificação');
@@ -124,5 +127,82 @@ descrever('estoque: a gaveta Movimentações — auditoria R1, frente G (Postgre
     const l6 = await s.listar(t, { itemId: misto }, loja, true);
     expect(linhaDe(l6, p0).custoMedioDepois).toBeCloseTo(2, 9);
     expect(linhaDe(l6, p4).custoMedioDepois).toBeCloseTo(4, 9);
+  });
+
+  it('EST-R1-102: "Desde" é pela data operacional que a linha mostra; o saldo e o custo depois contam o razão inteiro', async () => {
+    const { t, loja } = await empresa('Desde');
+    const s = svc();
+    const hoje = hojeNaLoja();
+    const ontem = somarDias(hoje, -1);
+    const dia26 = somarDias(hoje, -10);
+    // 7 a R$ 10 + 11 a R$ 20 + 3 a R$ 25 → custo médio (70 + 220 + 75) / 21.
+    const leite = await insumo(t, 'Leite', 365 / 21);
+    // O cenário do auditor: 7 un datada de ontem, gravada às 23:59:59 de ontem (no relógio da loja); 11 un registrada HOJE com a
+    // data operacional de dez dias atrás (o "26/11" do relatório); 3 un de hoje.
+    const e7 = await mov(t, loja, leite, {
+      tipo: 'entrada', q: 7, custo: 10, ref: 'compra_item', motivo: 'compra',
+      quando: `('${ontem} 23:59:59'::timestamp at time zone 'America/Sao_Paulo')`, data: ontem,
+    });
+    const e11 = await mov(t, loja, leite, { tipo: 'entrada', q: 11, custo: 20, ref: 'compra_item', motivo: 'compra', quando: `now() - interval '2 seconds'`, data: dia26 });
+    const e3 = await mov(t, loja, leite, { tipo: 'entrada', q: 3, custo: 25, ref: 'compra_item', motivo: 'compra', quando: `now()`, data: hoje });
+
+    // "Desde hoje" (a tela manda a data; a de antes mandava `dias=1`): só a entrada de hoje, com o saldo 21 de depois dela.
+    for (const filtro of [{ desde: hoje }, { dias: '1' }]) {
+      const l = await ler(s, t, { itemId: leite, ...filtro }, loja);
+      expect(l.linhas.map((x: any) => x.id)).toEqual([e3]);
+      expect(l.contagens.todas).toBe(1);
+      expect(l.saldoAtual).toBe(21);
+      expect(l.linhas[0]).toMatchObject({ data: hoje, saldoDepois: 21 });
+      expect((l as any).desde).toBe(hoje);
+    }
+
+    // "Desde ontem": a de hoje e a de ontem — não a de 26/11, registrada no meio delas. O saldo e o custo médio depois de cada
+    // linha contam o razão inteiro (a de 26/11 inclusive): depois da de ontem, 7 un a R$ 10.
+    const l2 = await ler(s, t, { itemId: leite, desde: ontem }, loja);
+    expect(l2.linhas.map((x: any) => x.id)).toEqual([e3, e7]);
+    expect(linhaDe(l2, e7)).toMatchObject({ data: ontem, saldoDepois: 7 });
+    expect(linhaDe(l2, e7).custoMedioDepois).toBeCloseTo(10, 9);
+    expect(linhaDe(l2, e3).custoMedioDepois).toBeCloseTo(365 / 21, 9);
+    // O selo MV-12 compara com a entrada ANTERIOR pela posição (a de 26/11, R$ 20 → R$ 25: dentro da faixa), como a lista de
+    // produtos — nunca com a de ontem (R$ 10, que daria o selo).
+    expect(linhaDe(l2, e3).custoForaDaFaixa).toBeUndefined();
+
+    // Os 30 dias trazem as três, a de 26/11 na posição em que foi registrada.
+    const l3 = await ler(s, t, { itemId: leite, dias: '30' }, loja);
+    expect(l3.linhas.map((x: any) => x.id)).toEqual([e3, e11, e7]);
+    expect(linhaDe(l3, e11)).toMatchObject({ data: dia26, saldoDepois: 18 });
+
+    // A CADEIA vale pela data da RAIZ (a que a linha mostra): a nota de 5 dias atrás desfeita e recebida de novo HOJE (o "receber
+    // de novo" grava a data do recebimento novo) não aparece em "Desde hoje"; nos 30 dias, aparece na data dela, com o novo.
+    const manteiga = await insumo(t, 'Manteiga', 10);
+    const cincoDias = somarDias(hoje, -5);
+    const raiz = await mov(t, loja, manteiga, {
+      tipo: 'entrada', q: 5, custo: 10, ref: 'compra_item', motivo: 'compra',
+      quando: `('${cincoDias} 10:00:00'::timestamp at time zone 'America/Sao_Paulo')`, data: cincoDias,
+    });
+    const estorno = (
+      await q(
+        `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id, corrige_id, data, created_at)
+         values ($1, $2, $3, 'entrada', -5, 10, 'recebimento desfeito', 'correcao_estorno', $4, $4, $5, now() - interval '1 minute') returning id`,
+        [t, loja, manteiga, raiz, cincoDias],
+      )
+    )[0].id as string;
+    await q(
+      `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id, corrige_id, data, created_at)
+       values ($1, $2, $3, 'entrada', 4, 10, 'compra', 'correcao', $4, $5, $6, now())`,
+      [t, loja, manteiga, estorno, raiz, hoje],
+    );
+    const hojeM = await ler(s, t, { itemId: manteiga, desde: hoje }, loja);
+    expect(hojeM.linhas).toEqual([]);
+    expect(hojeM.contagens.todas).toBe(0);
+    const trintaM = await ler(s, t, { itemId: manteiga, dias: '30' }, loja);
+    expect(trintaM.linhas.map((x: any) => x.id)).toEqual([raiz]);
+    expect(trintaM.linhas[0]).toMatchObject({ data: cincoDias, quantidade: 4, saldoDepois: 4, correcao: { estado: 'corrigida' } });
+
+    // O "desde" conferido (V158): data inválida, depois de hoje, mais de 366 dias, ou junto com os dias — 400.
+    for (const ruim of [{ desde: '2026-13-01' }, { desde: somarDias(hoje, 1) }, { desde: somarDias(hoje, -366) }, { desde: hoje, dias: '7' }])
+      await expect(ler(s, t, { itemId: leite, ...ruim }, loja)).rejects.toMatchObject({ status: 400 });
+    // 366 dias contando hoje ainda vale.
+    await expect(ler(s, t, { itemId: leite, desde: somarDias(hoje, -365) }, loja)).resolves.toMatchObject({ dias: 366 });
   });
 });
