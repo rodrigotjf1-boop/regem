@@ -1,6 +1,7 @@
 // Confere a aba Contagem do Estoque — auditoria do Estoque, rodada 1 (3º PDF, "Regem_Estoque_R1_c5dbae1", 06/12/2026):
 // - decisão "Reenvio após exclusão de lista" (a recomendada): o 409 `LISTA_EXCLUIDA` mostra o aviso e esquece a chave pendente —
-//   a gaveta não reabre com os dados da lista excluída nem recria por conta própria.
+//   a gaveta não reabre com os dados da lista excluída nem recria por conta própria;
+// - EST-R1-75: ao abrir a contagem, o produto excluído do estoque que ficou fora dela é dito pelo nome, com o caminho para tirá-lo.
 // Uso: npm run check:contagem
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,6 +42,23 @@ try {
     assert.equal(P.respostaDecidiu(excluida), true);
     assert.ok(secao.includes(`respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LISTA, chave)`), 'a recusa (4xx) libera a chave');
     assert.ok(secao.includes(`setErro(err instanceof Error ? err.message : 'Erro ao salvar')`), 'a gaveta mostra a mensagem do servidor');
+  });
+
+  // EST-R1-75: o produto excluído do estoque fica fora da contagem nova; ao abrir, a tela diz qual e onde tirá-lo da lista.
+  await caso('EST-R1-75: ao abrir, o produto excluído é dito pelo nome com o caminho para tirá-lo da lista', async () => {
+    assert.equal(
+      C.avisoForaDaContagem([{ itemId: 'f', nome: 'Feijão' }]),
+      '"Feijão" foi excluído do estoque e ficou fora desta contagem. Para tirá-lo da lista, use "Editar" na linha da lista.',
+    );
+    assert.equal(
+      C.avisoForaDaContagem([{ nome: 'Arroz' }, { nome: 'Feijão' }, { nome: 'Milho' }]),
+      '"Arroz", "Feijão" e "Milho" foram excluídos do estoque e ficaram fora desta contagem. Para tirá-los da lista, use "Editar" na linha da lista.',
+    );
+    // Nenhum fora, servidor antigo (sem o campo) ou lixo: sem aviso.
+    for (const v of [[], undefined, null, 'x', [{ nome: '  ' }]]) assert.equal(C.avisoForaDaContagem(v), null);
+    // O aviso sai ao abrir, e o botão que ele cita existe na linha da lista (V65).
+    assert.ok(secao.includes('const fora = avisoForaDaContagem(exec?.foraDaContagem);'));
+    assert.ok(secao.includes(`rotulo: 'Editar'`));
   });
 
   console.log(`\ncheck:contagem — ${n} casos ok`);

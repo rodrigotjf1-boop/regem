@@ -122,6 +122,22 @@ export function avisoDaContagem(
   return { tipo: 'sucesso', texto: salvaPonto };
 }
 
+/**
+ * O aviso ao abrir a contagem (EST-R1-75, auditoria do Estoque R1 de 06/12/2026): o produto excluído do estoque fica fora da contagem
+ * — antes seguia para contar e a leitura lançava o ajuste no cadastro excluído. A tela diz qual e onde tirá-lo da lista ("Editar" na
+ * linha da lista). `null` = nenhum ficou fora (ou servidor antigo, sem `foraDaContagem`).
+ */
+export function avisoForaDaContagem(fora: unknown): string | null {
+  const nomes = Array.isArray(fora)
+    ? fora.map((x) => (x && typeof x === 'object' ? String((x as { nome?: unknown }).nome ?? '').trim() : '')).filter(Boolean)
+    : [];
+  if (!nomes.length) return null;
+  const lista = nomes.map((n) => `"${n}"`);
+  if (lista.length === 1)
+    return `${lista[0]} foi excluído do estoque e ficou fora desta contagem. Para tirá-lo da lista, use "Editar" na linha da lista.`;
+  return `${lista.slice(0, -1).join(', ')} e ${lista[lista.length - 1]} foram excluídos do estoque e ficaram fora desta contagem. Para tirá-los da lista, use "Editar" na linha da lista.`;
+}
+
 export type ListaGravada = {
   id: string;
   nome: string;

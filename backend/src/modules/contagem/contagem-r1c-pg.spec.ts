@@ -84,4 +84,152 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
     const criada: any = await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.loja);
     expect(await c.contagem.createLista(c.t, listaDoArroz(c, chave), c.loja)).toMatchObject({ id: criada.id, repetida: true, itens: 1 });
   });
+
+  // ── EST-R1-75: a contagem não dá saldo a um produto já excluído ─────────────────────────────────────────────────────────────
+  /** A exclusão do produto como a tela faz (`EstoqueService.removerItem`: `deleted_at` e `updated_at`, a lista não muda). */
+  const excluirProduto = (itemId: string) => q(`update item_estoque set deleted_at = now(), updated_at = now() where id = $1`, [itemId]);
+  /** A mesma exclusão aberta numa conexão À PARTE (sem commit): devolve o pid dela e o fim (commit). */
+  async function exclusaoEmCurso(itemId: string) {
+    const ex = await pool.connect();
+    await ex.query('begin');
+    await ex.query(`update item_estoque set deleted_at = now(), updated_at = now() where id = $1`, [itemId]);
+    const pid = (await ex.query('select pg_backend_pid() as p')).rows[0].p as number;
+    return {
+      pid,
+      confirmar: async () => {
+        await ex.query('commit');
+        ex.release();
+      },
+    };
+  }
+  /** Espera a sessão presa ATRÁS da conexão `pid` (V72), ou a promessa terminar sem esperar, até `ms`. */
+  async function esperarAtrasDe(pid: number, promessa: Promise<unknown>, ms = 10_000): Promise<boolean> {
+    let fim = false;
+    promessa.then(
+      () => (fim = true),
+      () => (fim = true),
+    );
+    const limite = Date.now() + ms;
+    while (!fim && Date.now() < limite) {
+      const [r] = await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]);
+      if (r.n > 0) return true;
+      await new Promise((res) => setTimeout(res, 40));
+    }
+    return false;
+  }
+  const ajustesDe = (itemId: string) =>
+    q(`select quantidade::float8 as q from movimento_estoque where item_id = $1 and tipo = 'ajuste' and quantidade <> 0`, [itemId]);
+  const listaDosGraos = async (c: Awaited<ReturnType<typeof empresa>>) =>
+    (await c.contagem.createLista(c.t, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [c.arroz, c.feijao] } as any, c.loja)) as any;
+
+  it('EST-R1-75 (o cenário do PDF): o produto sem saldo excluído ANTES de abrir fica fora da contagem e a leitura de 3 kg não ajusta o cadastro excluído', async () => {
+    const c = await empresa('excluido antes de abrir');
+    const lista = await listaDosGraos(c);
+    await excluirProduto(c.feijao);
+    const exec: any = await c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja);
+    // antes: o Feijão seguia na contagem, para contar
+    expect(exec.itens.map((i: any) => i.nome)).toEqual(['Arroz']);
+    expect(exec.foraDaContagem).toEqual([{ itemId: c.feijao, nome: 'Feijão' }]); // o item que precisa ser revisto na lista
+    expect(await q(`select item_id::text as i from contagem_item where execucao_id = $1`, [exec.id])).toEqual([{ i: c.arroz }]);
+    // A tela antiga ainda mandava o Feijão com 3 kg: não há linha dele nesta contagem — nada é lançado no cadastro excluído.
+    const r: any = await c.contagem.salvarContagem(c.t, exec.id, c.quem, {
+      aplicarAjuste: true,
+      itens: [
+        { itemId: c.arroz, contado: 10, contadoEm: new Date().toISOString() },
+        { itemId: c.feijao, contado: 3, contadoEm: new Date().toISOString() },
+      ],
+    } as any);
+    expect(r).toMatchObject({ concluida: true, faltam: 0 });
+    expect(await ajustesDe(c.feijao)).toEqual([]); // antes: +3 kg no cadastro excluído
+  });
+
+  it('EST-R1-75: o produto excluído DEPOIS de abrir — a leitura é recusada (409 com o nome) antes de gravar; sem ela a contagem fecha', async () => {
+    const c = await empresa('excluido depois de abrir');
+    const lista = await listaDosGraos(c);
+    const exec: any = await c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja);
+    expect(exec.itens.map((i: any) => i.nome).sort()).toEqual(['Arroz', 'Feijão']);
+    await excluirProduto(c.feijao);
+    const agora = new Date().toISOString();
+    expect(
+      await erroDe(
+        c.contagem.salvarContagem(c.t, exec.id, c.quem, {
+          aplicarAjuste: true,
+          itens: [
+            { itemId: c.arroz, contado: 9, contadoEm: agora },
+            { itemId: c.feijao, contado: 3, contadoEm: agora },
+          ],
+        } as any),
+      ),
+    ).toEqual({
+      statusCode: 409,
+      code: 'PRODUTO_EXCLUIDO',
+      message: '"Feijão" foi excluído do estoque depois que esta contagem abriu: apague a leitura dele e salve de novo. Nada foi gravado.',
+      details: { itemIds: [c.feijao] },
+    }); // antes: ajuste de +3 kg no Feijão excluído
+    // Nada gravado (nem a leitura do Arroz, que veio no mesmo envio — V86).
+    expect(await ajustesDe(c.feijao)).toEqual([]);
+    expect(await ajustesDe(c.arroz)).toEqual([]);
+    expect(await q(`select contado from contagem_item where execucao_id = $1 and contado is not null`, [exec.id])).toEqual([]);
+    // A contagem reaberta não mostra mais o Feijão para contar e diz que ele ficou fora.
+    const reaberta: any = await c.contagem.getExecucao(c.t, exec.id);
+    expect(reaberta.itens.map((i: any) => i.nome)).toEqual(['Arroz']);
+    expect(reaberta.foraDaContagem).toEqual([{ itemId: c.feijao, nome: 'Feijão' }]);
+    // Sem a leitura do Feijão, o Arroz ajusta e a contagem FECHA (o produto excluído não fica "faltando" para sempre).
+    const r: any = await c.contagem.salvarContagem(c.t, exec.id, c.quem, {
+      aplicarAjuste: true,
+      itens: [{ itemId: c.arroz, contado: 9, contadoEm: new Date().toISOString() }],
+    } as any);
+    expect(r).toMatchObject({ ajustados: 1, concluida: true, faltam: 0 });
+    expect(await ajustesDe(c.arroz)).toEqual([{ q: -1 }]);
+  });
+
+  it('EST-R1-75: a exclusão EM CURSO enquanto a contagem grava — a gravação espera na trava do item e recusa o excluído', async () => {
+    const c = await empresa('excluido no meio');
+    const lista = await listaDosGraos(c);
+    const exec: any = await c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja);
+    const exclusao = await exclusaoEmCurso(c.feijao);
+    const salvar = c.contagem.salvarContagem(c.t, exec.id, c.quem, {
+      aplicarAjuste: true,
+      itens: [{ itemId: c.feijao, contado: 3, contadoEm: new Date().toISOString() }],
+    } as any);
+    salvar.catch(() => undefined);
+    const esperou = await esperarAtrasDe(exclusao.pid, salvar);
+    await exclusao.confirmar();
+    expect(esperou).toBe(true); // a gravação ficou atrás da exclusão (a trava do item, `travarInsumos`)
+    await expect(salvar).rejects.toMatchObject({ response: { statusCode: 409, code: 'PRODUTO_EXCLUIDO' } }); // antes: +3 kg depois da exclusão
+    expect(await ajustesDe(c.feijao)).toEqual([]);
+  });
+
+  it('EST-R1-75: a lista com TODOS os produtos excluídos não abre contagem vazia (400 com o motivo, nada gravado)', async () => {
+    const c = await empresa('todos excluidos');
+    const lista = await listaDosGraos(c);
+    await excluirProduto(c.feijao);
+    await excluirProduto(c.arroz);
+    expect(await erroDe(c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja))).toEqual({
+      statusCode: 400,
+      code: 'CONTAGEM_SEM_PRODUTO_ATIVO',
+      message: 'Os produtos desta lista foram excluídos do estoque: edite a lista e escolha os produtos a contar.',
+    });
+    expect(await q(`select id from contagem_execucao where lista_id = $1`, [lista.id])).toEqual([]);
+  });
+
+  it('EST-R1-75 (controle): o histórico das contagens ANTERIORES à exclusão fica como estava', async () => {
+    const c = await empresa('historico preservado');
+    const lista = await listaDosGraos(c);
+    const exec: any = await c.contagem.iniciarExecucao(c.t, lista.id, c.quem, c.loja);
+    const agora = new Date().toISOString();
+    await c.contagem.salvarContagem(c.t, exec.id, c.quem, {
+      aplicarAjuste: true,
+      itens: [
+        { itemId: c.arroz, contado: 10, contadoEm: agora },
+        { itemId: c.feijao, contado: 2, contadoEm: agora },
+      ],
+    } as any);
+    const antes = await c.contagem.historico(c.t, lista.id, c.loja);
+    await excluirProduto(c.feijao);
+    const depois = await c.contagem.historico(c.t, lista.id, c.loja);
+    expect(depois).toEqual(antes);
+    expect(depois[0]).toMatchObject({ itens: 2, contados: 2, status: 'concluida' });
+    expect(await q(`select contado::float8 as c from contagem_item where execucao_id = $1 and item_id = $2`, [exec.id, c.feijao])).toEqual([{ c: 2 }]);
+  });
 });

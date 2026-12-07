@@ -107,6 +107,16 @@ export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
   'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
 /** A chave de uma lista criada e depois EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", a recomendada). */
 export const MSG_CONTAGEM_LISTA_EXCLUIDA = 'Esta lista foi criada e depois excluída. Para usar de novo, crie outra.';
+/** Abrir a contagem de uma lista cujos produtos foram TODOS excluídos do estoque (EST-R1-75): nada a contar. */
+export const MSG_CONTAGEM_SEM_PRODUTO_ATIVO = 'Os produtos desta lista foram excluídos do estoque: edite a lista e escolha os produtos a contar.';
+/** A leitura de um produto excluído do estoque DEPOIS que a contagem abriu (EST-R1-75): recusada antes de gravar, com o nome. */
+export function msgProdutoExcluidoNaContagem(nomes: string[]): string {
+  const lista = nomes.map((n) => `"${n}"`);
+  const quem = lista.length > 1 ? `${lista.slice(0, -1).join(', ')} e ${lista[lista.length - 1]}` : (lista[0] ?? 'O produto');
+  return lista.length > 1
+    ? `${quem} foram excluídos do estoque depois que esta contagem abriu: apague a leitura deles e salve de novo. Nada foi gravado.`
+    : `${quem} foi excluído do estoque depois que esta contagem abriu: apague a leitura dele e salve de novo. Nada foi gravado.`;
+}
 
 @Injectable()
 export class ContagemService {
@@ -494,11 +504,18 @@ export class ContagemService {
         .orderBy(desc(contagemExecucao.createdAt))
         .limit(1);
       if (aberta) return aberta.id;
+      // SÓ OS PRODUTOS QUE SEGUEM NO ESTOQUE (EST-R1-75 da auditoria do Estoque, rodada 1 de 06/12/2026): a exclusão do produto não
+      // mexe nas listas, e a contagem aberta depois dela trazia o excluído para contar — a leitura de 3 kg lançava +3 kg no cadastro
+      // excluído. Agora o excluído fica fora da contagem nova (a tela diz qual — `foraDaContagem` do `getExecucao` — e "Editar" o
+      // tira da lista); a lista com todos os produtos excluídos não abre contagem vazia. As contagens anteriores não mudam.
       const itens = await tx
         .select({ itemId: contagemListaItem.itemId })
         .from(contagemListaItem)
-        .where(eq(contagemListaItem.listaId, listaId));
+        .innerJoin(itemEstoque, and(eq(itemEstoque.id, contagemListaItem.itemId), eq(itemEstoque.tenantId, tenantId)))
+        .where(and(eq(contagemListaItem.listaId, listaId), isNull(itemEstoque.deletedAt)));
       const itemIds = itens.map((i) => i.itemId);
+      if (!itemIds.length)
+        throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_SEM_PRODUTO_ATIVO', message: MSG_CONTAGEM_SEM_PRODUTO_ATIVO });
       const saldos = await this.saldos(tenantId, itemIds, lista.unidadeId ?? null, tx);
       const [exec] = await tx
         .insert(contagemExecucao)
@@ -613,15 +630,29 @@ export class ContagemService {
         // Produto com duas ou mais marcas é contado marca a marca (mig 312); o estoque é um só.
         marcas: itemEstoque.marcas,
         porMarca: contagemItem.porMarca,
+        excluidoEm: itemEstoque.deletedAt,
       })
       .from(contagemItem)
       .leftJoin(itemEstoque, eq(contagemItem.itemId, itemEstoque.id))
       .where(eq(contagemItem.execucaoId, execId));
+    // O PRODUTO EXCLUÍDO DO ESTOQUE (EST-R1-75): o que ainda não tem leitura nesta contagem sai da tela de contar (a gravação o
+    // recusaria — `salvarContagem`) e vai para `foraDaContagem`, com os produtos da LISTA excluídos que nem entraram nela (a contagem
+    // aberta depois da exclusão): a tela diz qual produto precisa ser revisto na lista. O já lido fica (é o progresso desta contagem).
+    const fora = new Map<string, string>();
+    for (const i of itens) if (i.excluidoEm && i.contado == null) fora.set(i.itemId, String(i.nome ?? ''));
+    const lidos = new Set(itens.filter((i) => i.contado != null).map((i) => i.itemId));
+    const daLista: any = await this.db.execute(sql`
+      select i.id::text as id, i.nome
+        from contagem_lista_item li
+        join item_estoque i on i.id = li.item_id and i.tenant_id = li.tenant_id
+       where li.tenant_id = ${tenantId} and li.lista_id = ${exec.listaId} and i.deleted_at is not null`);
+    for (const x of daLista.rows ?? daLista) if (!lidos.has(x.id)) fora.set(x.id, String(x.nome ?? ''));
+    const visiveis = itens.filter((i) => !fora.has(i.itemId)).map(({ excluidoEm: _excluido, ...i }) => i);
     // Movimento desde a abertura: o operador vê, ENQUANTO conta, que aquele item saiu
     // ou entrou depois do snapshot — e decide se conta de novo ou aceita a diferença.
     const mov = await this.movimentoDesde(
       tenantId,
-      itens.map((i) => i.itemId),
+      visiveis.map((i) => i.itemId),
       exec.createdAt,
       await this.lojaDaLista(tenantId, exec.listaId),
     );
@@ -629,12 +660,15 @@ export class ContagemService {
       ...exec,
       // A hora do SERVIDOR (EST-R3-07): a tela mede o desvio do relógio do aparelho e carimba cada leitura na hora corrigida.
       agora: new Date().toISOString(),
-      itens: itens.map((i) => ({
+      itens: visiveis.map((i) => ({
         ...i,
         movimentoDesdeAbertura: mov.get(i.itemId)?.qtd ?? 0,
         movimentosDesdeAbertura: mov.get(i.itemId)?.n ?? 0,
       })),
-      itensComMovimento: itens.filter((i) => (mov.get(i.itemId)?.n ?? 0) > 0).length,
+      itensComMovimento: visiveis.filter((i) => (mov.get(i.itemId)?.n ?? 0) > 0).length,
+      foraDaContagem: [...fora]
+        .map(([itemId, nome]) => ({ itemId, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)),
     };
   }
 
@@ -681,7 +715,7 @@ export class ContagemService {
       // produto; o detalhe fica guardado na contagem. Tudo é conferido ANTES de gravar.
       const produtos = atuais.length
         ? await tx
-            .select({ id: itemEstoque.id, nome: itemEstoque.nome, marcas: itemEstoque.marcas })
+            .select({ id: itemEstoque.id, nome: itemEstoque.nome, marcas: itemEstoque.marcas, excluidoEm: itemEstoque.deletedAt })
             .from(itemEstoque)
             .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, atuais.map((a) => a.itemId))))
         : [];
@@ -725,7 +759,8 @@ export class ContagemService {
         const daContagem = dto.itens.filter((it) => linhaDe.has(it.itemId));
         if (!daContagem.length || daContagem.some((it) => jaLido.get(it.itemId) !== 'igual'))
           throw new BadRequestException('Contagem já concluída — o ajuste não é lançado duas vezes.');
-        const faltamJa = atuais.filter((a) => a.contado == null).length;
+        // O produto excluído do estoque sem leitura não "falta" (EST-R1-75): a contagem não espera por ele.
+        const faltamJa = atuais.filter((a) => a.contado == null && !produtoDe.get(a.itemId)?.excluidoEm).length;
         // O COMPROVANTE ORIGINAL (EST-R5-02 da auditoria do Estoque, rodada 5): a leitura que a 1ª gravação guardou SEM ajustar e
         // mandou recontar devolve o mesmo produto com o mesmo motivo — antes o reenvio dizia "salva e ajustada" com zero ajustes.
         const recontarJa = daContagem
@@ -758,6 +793,26 @@ export class ContagemService {
       // Os insumos TRAVADOS antes de ler a base (EST-E-01): a outra contagem (ou o ajuste à mão) do mesmo insumo que
       // está gravando agora termina antes, e a leitura abaixo já vê o ajuste dela (`travarInsumos`).
       if (dto.aplicarAjuste) await travarInsumos(tx, tenantId, [...instantes.keys()]);
+      // O PRODUTO EXCLUÍDO DO ESTOQUE (EST-R1-75 da auditoria do Estoque, rodada 1 de 06/12/2026): a contagem aberta antes da exclusão
+      // (ou a tela que ainda mostrava o produto) lançava o ajuste no cadastro excluído — 3 kg contados viravam +3 kg num produto que
+      // não existe mais. Conferido AQUI, com os insumos já travados (a exclusão em curso termina antes e a leitura abaixo a vê) e
+      // antes da 1ª gravação (V86): o envio inteiro é recusado com 409 e o nome de cada produto, nada gravado. A leitura já guardada
+      // antes da exclusão (`jaLido`) não passa por aqui e fica no histórico.
+      if (instantes.size) {
+        const r: any = await tx.execute(sql`
+          select id::text as id, nome from item_estoque
+           where tenant_id = ${tenantId} and deleted_at is not null
+             and id in (${sql.join([...instantes.keys()].map((i) => sql`${i}::uuid`), sql`, `)})
+           order by nome collate "C", id`);
+        const excluidos: { id: string; nome: string }[] = r.rows ?? r;
+        if (excluidos.length)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'PRODUTO_EXCLUIDO',
+            message: msgProdutoExcluidoNaContagem(excluidos.map((x) => String(x.nome))),
+            details: { itemIds: excluidos.map((x) => x.id) },
+          });
+      }
       const saldoNo = await this.saldosNoInstante(tenantId, instantes, lojaExec, tx);
       // Leituras que ficam no histórico mas NÃO ajustam — decididas sob a trava dos insumos (auditoria do Estoque, rodada 2).
       const recontarDe = dto.aplicarAjuste
@@ -854,9 +909,12 @@ export class ContagemService {
       // fechava, o 2º recebia "Contagem já concluída" (o saldo dele não ajustava), o histórico dizia "tudo conferiu" e a lista
       // saía das pendentes. Agora a que ainda tem produto sem leitura segue ABERTA (o progresso fica gravado); fecha a gravação que
       // completa a lista — reconciliando o que os outros aparelhos já gravaram — ou o pedido explícito (`concluirComFaltantes`).
-      const resto: any = await tx.execute(
-        sql`select count(*) filter (where contado is null)::int as faltam from contagem_item where execucao_id = ${execId} and tenant_id = ${tenantId}`,
-      );
+      // O produto excluído do estoque sem leitura não "falta" (EST-R1-75): a contagem com ele fecharia só pelo pedido explícito.
+      const resto: any = await tx.execute(sql`
+        select count(*) filter (where ci.contado is null and i.deleted_at is null)::int as faltam
+          from contagem_item ci
+          join item_estoque i on i.id = ci.item_id
+         where ci.execucao_id = ${execId} and ci.tenant_id = ${tenantId}`);
       const faltam = Number((resto.rows ?? resto)[0]?.faltam) || 0;
       const concluida = faltam === 0 || dto.concluirComFaltantes === true;
       if (concluida)

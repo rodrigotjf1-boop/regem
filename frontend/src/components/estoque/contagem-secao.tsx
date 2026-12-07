@@ -12,7 +12,7 @@ import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
-import { listaGravadaDoConflito, relogioDaContagem } from '@/lib/contagem-leitura';
+import { avisoForaDaContagem, listaGravadaDoConflito, relogioDaContagem } from '@/lib/contagem-leitura';
 import { uuid } from '@/lib/uuid';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 
@@ -78,6 +78,9 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
       const enviadoEm = Date.now();
       const exec: any = await api.iniciarContagem(l.id);
       setContando({ lista: l, exec: { ...exec, relogio: relogioDaContagem(exec?.agora, enviadoEm, Date.now()) } });
+      // O produto excluído do estoque ficou fora da contagem (EST-R1-75): a tela diz qual, para tirá-lo da lista.
+      const fora = avisoForaDaContagem(exec?.foraDaContagem);
+      if (fora) toast.info(fora, 12000);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao iniciar a contagem');
     }
