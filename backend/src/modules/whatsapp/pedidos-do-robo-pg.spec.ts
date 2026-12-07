@@ -167,7 +167,9 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
 
   // 26/11/2026 — "cadê meu pedido?" com a previsão real (item 1 do plano das leituras do Mister): o pedido em andamento traz
   // o `acompanhar`; a previsão vem do Delivery (a função que ele entrega ao subir); o token e a saída não saem.
-  it('o pedido em andamento traz o acompanhar: horas, previsão do Delivery, a parada na saída e o link; o token não sai', async () => {
+  // 07/12/2026 — A VEZ DO CLIENTE (pedido do dono, `delivery/vez-do-cliente.ts`): a 2ª parada com a 1ª ainda na rua espera a vez
+  // (sem previsão, e a conta nem é pedida); a 1ª entregue, é a vez dela. Nunca a parada ("a sua é a 2ª de 3").
+  it('o pedido em andamento traz o acompanhar: horas, a vez do cliente, a previsão na vez dele e o link; nem token nem parada', async () => {
     const T3 = (await q(`insert into empresa (nome) values ('teste acompanhar do robo') returning id`))[0].id;
     empresas.push(T3);
     const INST3 = `inst-${randomUUID()}`;
@@ -177,41 +179,53 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
       INST3,
     ]);
     const saida = randomUUID();
-    // o do cliente: saiu, 2ª parada de uma saída com 3 pedidos (os outros dois são de outras pessoas)
+    const entregador = randomUUID();
+    // o do cliente: saiu, 2ª parada de uma saída com 3 pedidos do mesmo entregador (os outros dois são de outras pessoas)
     const meu = (
       await q(
         `insert into pedido_externo (tenant_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status,
-           criado_em, confirmado_em, despachado_em, saida_id, ordem_parada, rastreio_token)
+           criado_em, confirmado_em, despachado_em, saida_id, ordem_parada, rastreio_token, entregador_id)
          values ($1,'cardapio',$2,'7301','Cliente','21987654321','entrega','[]'::jsonb,30,'entrega','despachado',
-           now() - interval '40 minutes', now() - interval '39 minutes', now() - interval '10 minutes', $3, 2, 'rastreio-do-teste')
+           now() - interval '40 minutes', now() - interval '39 minutes', now() - interval '10 minutes', $3, 2, 'rastreio-do-teste', $4)
          returning id`,
-        [T3, `ref-${randomUUID()}`, saida],
+        [T3, `ref-${randomUUID()}`, saida, entregador],
       )
     )[0].id;
+    const outros: Record<string, string> = {};
     for (const [d, ordem] of [['7302', 1], ['7303', 3]] as const)
-      await q(
-        `insert into pedido_externo (tenant_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status, saida_id, ordem_parada)
-         values ($1,'cardapio',$2,$3,'Outro','21911112222','entrega','[]'::jsonb,30,'entrega','despachado',$4,$5)`,
-        [T3, `ref-${randomUUID()}`, d, saida, ordem],
-      );
+      outros[d] = (
+        await q(
+          `insert into pedido_externo (tenant_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status,
+             despachado_em, saida_id, ordem_parada, entregador_id)
+           values ($1,'cardapio',$2,$3,'Outro','21911112222','entrega','[]'::jsonb,30,'entrega','despachado',now() - interval '10 minutes',$4,$5,$6)
+           returning id`,
+          [T3, `ref-${randomUUID()}`, d, saida, ordem, entregador],
+        )
+      )[0].id;
     const pedidas: string[] = [];
     wa.definirPrevisaoDoPedido(async (_t, id) => {
       pedidas.push(id);
       return '20h35';
     });
     try {
+      // A 1ª parada ainda na rua: o do cliente espera a vez — sem previsão (nem pedida ao Delivery) e sem parada.
       const lista: any[] = await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE);
       expect(lista.map((p) => String(p.displayId))).toEqual(['7301']);
       const a = lista[0].acompanhar;
-      expect(a).toMatchObject({ quemEntrega: 'loja', chegaPorVoltaDe: '20h35', parada: { suaEntrega: 2, de: 3 } });
+      expect(a).toMatchObject({ quemEntrega: 'loja', esperaAVez: true, chegaPorVoltaDe: null, contatoDoEntregador: null });
       expect(a.saiuAs).toMatch(/^\d{2}h\d{2}$/);
       expect(a.aceitoAs).toMatch(/^\d{2}h\d{2}$/);
       expect(a.linkAcompanhar).toMatch(/\/r\/rastreio-do-teste$/);
-      expect(pedidas).toEqual([meu]); // a previsão só do pedido que saiu com o entregador da loja
+      expect(pedidas).toEqual([]);
       const json = JSON.stringify(lista);
-      // + a loja e o endereço que a conta do aviso "chegando" lê (F6, 03/12): não saem ao robô.
-      for (const proibido of ['rastreioToken', 'saidaId', 'ordemParada', '"raw"', saida, 'unidadeId', 'enderecoReferencia', '"endereco"'])
+      // + a loja e o endereço que a conta do aviso "chegando" lê (F6, 03/12): não saem ao robô. Nem a parada (07/12).
+      for (const proibido of ['rastreioToken', 'saidaId', 'ordemParada', '"raw"', saida, 'unidadeId', 'enderecoReferencia', '"endereco"', 'parada', 'suaEntrega'])
         expect(json).not.toContain(proibido);
+      // O entregador entregou a 1ª: é a vez do cliente — a previsão vem (só do pedido dele).
+      await q(`update pedido_externo set status = 'entregue' where id = $1`, [outros['7302']]);
+      const naVez: any[] = await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE);
+      expect(naVez[0].acompanhar).toMatchObject({ esperaAVez: false, chegaPorVoltaDe: '20h35' });
+      expect(pedidas).toEqual([meu]);
     } finally {
       wa.definirPrevisaoDoPedido(async () => null);
     }

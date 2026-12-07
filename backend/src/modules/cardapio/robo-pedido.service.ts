@@ -209,6 +209,7 @@ import {
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
+import { estaNaVez } from '../delivery/vez-do-cliente';
 import { horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
 import {
   type EnderecoDoCaso,
@@ -670,7 +671,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? {
             pedidoFeito: {
               ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.status), lerMudanca(c?.mudanca)),
-              // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a parada e o link de acompanhar.
+              // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
             },
           }
@@ -1332,21 +1333,27 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   /**
    * O ACOMPANHAMENTO do pedido feito (26/11 — "cadê meu pedido?" com a previsão real, `whatsapp/acompanhar-pedido.ts`): as
-   * horas, quem entrega, a parada na saída do entregador, o link de acompanhar e a previsão pelo GPS do entregador (o
-   * Delivery; sem ele, sem previsão). Nunca derruba o `ver`: falhou, vai sem.
+   * horas, quem entrega, a vez do cliente (07/12 — `delivery/vez-do-cliente.ts`: com outra entrega do entregador antes, sem a
+   * previsão nem o contato, e nunca as paradas), o link de acompanhar e a previsão pelo GPS do entregador (o Delivery; sem ele,
+   * sem previsão). Nunca derruba o `ver`: falhou, vai sem.
    */
   private async acompanharDoFeito(tenantId: string, ped: any): Promise<Acompanhar | null> {
     try {
-      let total: number | null = null;
-      if (ped?.status === 'despachado' && ped?.saidaId) {
-        const t: any = await this.db.execute(
-          sql`select count(*)::int as n from pedido_externo where tenant_id = ${tenantId}::uuid and saida_id = ${ped.saidaId}::uuid`,
-        );
-        total = Number((t?.rows ?? t ?? [])[0]?.n ?? 0) || null;
-      }
       const daLoja = ped?.status === 'despachado' && ped?.tipo !== 'retirada' && modoEntrega(ped) !== 'logistica_canal';
-      const chega = daLoja && this.delivery ? await this.delivery.horaPrevistaDoPedido(tenantId, String(ped.id)).catch(() => null) : null;
-      // O entregador da loja que levou (Q6, 30/11): o contato só com a permissão dele e se ele já foi avisado pelo app.
+      // A vez não lida: nada do entregador (V37) — nem a previsão, nem o contato, nem a promessa do aviso da vez.
+      let vezNaoLida = false;
+      const esperaAVez = daLoja
+        ? !(await estaNaVez(this.db, tenantId, String(ped.id)).catch((e: any) => {
+            vezNaoLida = true;
+            this.logger.warn(`a vez do cliente no pedido ${ped?.id ?? '?'} não foi lida: ${e?.message ?? e}`);
+            return true;
+          }))
+        : false;
+      const semOEntregador = vezNaoLida || esperaAVez;
+      const chega =
+        daLoja && !semOEntregador && this.delivery ? await this.delivery.horaPrevistaDoPedido(tenantId, String(ped.id)).catch(() => null) : null;
+      // O entregador da loja que levou (Q6, 30/11): o contato só com a permissão dele e se ele já foi avisado pelo app. Esperando a
+      // vez, o `acompanharPedido` tira o contato; a vez não lida, tira-se aqui.
       const doEntregador = daLoja ? (await entregadorParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) : undefined;
       // O prazo da loja e o atraso (Q3 / C3, 30/11): a mesma conta do aviso automático de atraso (mig 347).
       const prazo = (await prazoParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
@@ -1355,10 +1362,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return acompanharPedido(ped, {
         basePublica: basePublicaDoApp(),
         chegaPorVoltaDe: chega,
-        totalDeParadas: total,
+        esperaAVez: esperaAVez && !vezNaoLida,
         prazo,
         avisoDeChegada,
         ...(doEntregador ?? {}),
+        ...(vezNaoLida ? { contatoDoEntregador: null } : {}),
       });
     } catch (e: any) {
       this.logger.warn(`acompanhamento do pedido ${ped?.id ?? '?'} não montado: ${e?.message ?? e}`);

@@ -8,10 +8,13 @@ import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
 // 26/11/2026). A rota dos pedidos do robô dava só o texto da situação ("saiu para entrega"), e a descrição da ferramenta no
 // n8n prometia "a estimativa", que não vinha (a IA era convidada a inventar). Agora cada pedido em andamento leva o
 // `acompanhar`: quem entrega, as horas (recebido, aceito, pronto, saiu), a previsão de chegada pela posição AO VIVO do
-// entregador (a mesma conta da página de rastreio e do aviso "saiu"), a parada dele ("a sua é a 2ª de 3"), o horário do
-// agendado e o link da página de acompanhar. Só o que o cliente vê na página de rastreio — nunca a posição nem a fila da
-// cozinha. O TELEFONE do entregador (Q6, 30/11/2026 — o dono: "se tiver contato liberado, já encaminhar ao cliente se ele
-// quiser") só no pedido que saiu com o entregador da loja e só se ELE liberou no app (a permissão do aviso "chegando").
+// entregador (a mesma conta da página de rastreio e do aviso "saiu"), o horário do agendado e o link da página de acompanhar.
+// Só o que o cliente vê na página de rastreio — nunca a posição nem a fila da cozinha. O TELEFONE do entregador (Q6,
+// 30/11/2026 — o dono: "se tiver contato liberado, já encaminhar ao cliente se ele quiser") só no pedido que saiu com o
+// entregador da loja e só se ELE liberou no app (a permissão do aviso "chegando").
+// A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): o pedido que saiu junto com outros e ainda não
+// é o próximo leva `esperaAVez` — sem a previsão e sem o contato do entregador, e NUNCA as paradas ("a sua é a 2ª de 3" saiu:
+// o cliente não fica sabendo de outras entregas antes da dele). Quando o entregador vier até ele, o aviso chega no WhatsApp.
 
 export type LinhaParaAcompanhar = {
   status?: unknown;
@@ -25,7 +28,6 @@ export type LinhaParaAcompanhar = {
   agendamento?: unknown;
   retiradaTipo?: unknown;
   rastreioToken?: unknown;
-  ordemParada?: unknown;
 };
 
 export type Acompanhar = {
@@ -35,10 +37,17 @@ export type Acompanhar = {
   aceitoAs: string | null;
   prontoAs: string | null;
   saiuAs: string | null;
-  /** "20h35" — só a entrega da loja que já saiu, com o GPS do entregador ao vivo; sem isso, null (não inventar). */
+  /**
+   * "20h35" — só a entrega da loja que já saiu, com o GPS do entregador ao vivo e já na vez do cliente; sem isso, null (não
+   * inventar).
+   */
   chegaPorVoltaDe: string | null;
-  /** A entrega do cliente na saída do entregador ("a sua é a 2ª de 3") — só com mais de uma parada. */
-  parada: { suaEntrega: number; de: number } | null;
+  /**
+   * O pedido saiu com o entregador da loja, mas ele tem outra entrega antes desta (`vez-do-cliente.ts`): ainda não está vindo até
+   * este cliente. Sem previsão e sem o contato; o aviso "o entregador está indo até você" chega sozinho no WhatsApp quando for a
+   * vez, e a página de acompanhar passa a mostrá-lo. Nunca dizer quantas entregas há antes nem que há outras.
+   */
+  esperaAVez: boolean;
   /** O pedido agendado: "28/11 às 20h00". */
   agendadoPara: string | null;
   /** A página de acompanhar do pedido (`/r/…`), quando a entrega é da loja ou é retirada. */
@@ -118,16 +127,16 @@ function diaEHora(v: unknown): string | null {
 
 /**
  * O acompanhamento de um pedido EM ANDAMENTO (encerrado ou cancelado → null: o texto da situação basta). `chegaPorVoltaDe`
- * vem de fora (a previsão pelo GPS mora no Delivery); `totalDeParadas` = os pedidos da mesma saída do entregador;
- * `contatoDoEntregador` e `entregadorAvisado` vêm já conferidos (a permissão e o aviso aberto moram no banco da nuvem) e só
- * valem no pedido que saiu com o entregador da loja — fora disso, nada, mesmo que alguém mande.
+ * vem de fora (a previsão pelo GPS mora no Delivery); `esperaAVez` = há outra entrega do mesmo entregador antes desta, ainda na
+ * rua (`pedidosForaDaVez`); `contatoDoEntregador` e `entregadorAvisado` vêm já conferidos (a permissão e o aviso aberto moram no
+ * banco da nuvem) e só valem no pedido que saiu com o entregador da loja — fora disso, nada, mesmo que alguém mande.
  */
 export function acompanharPedido(
   p: LinhaParaAcompanhar,
   extra: {
     basePublica: string;
     chegaPorVoltaDe?: string | null;
-    totalDeParadas?: number | null;
+    esperaAVez?: boolean;
     contatoDoEntregador?: { nome: string | null; telefone: string } | null;
     entregadorAvisado?: boolean;
     /** O aviso "chegando" (`avisoDeChegadaDosPedidos`) — só vale na entrega da loja. */
@@ -143,12 +152,13 @@ export function acompanharPedido(
   const modo = modoEntrega({ tipo: p.tipo, canal: p.canal, raw: p.raw });
   const quemEntrega: Acompanhar['quemEntrega'] = modo === 'retirada' ? 'retirada' : modo === 'logistica_canal' ? 'plataforma' : 'loja';
   const saiu = status === 'despachado' && quemEntrega !== 'retirada';
-  const ordem = Number(p.ordemParada);
-  const total = Number(extra.totalDeParadas);
   const token = String(p.rastreioToken ?? '').trim();
   const base = String(extra.basePublica ?? '').replace(/\/+$/, '');
   const canal = String(p.canal ?? '');
-  const chegaPorVoltaDe = saiu && quemEntrega === 'loja' ? (extra.chegaPorVoltaDe ?? null) : null;
+  // A vez do cliente: só a entrega da loja que saiu; com outra entrega antes, nada do entregador (previsão, contato) — mesmo que
+  // alguém mande.
+  const esperaAVez = saiu && quemEntrega === 'loja' && extra.esperaAVez === true;
+  const chegaPorVoltaDe = saiu && quemEntrega === 'loja' && !esperaAVez ? (extra.chegaPorVoltaDe ?? null) : null;
   const prazo = prazoDoAcompanhar(p, status, quemEntrega, extra.prazo ?? null, extra.agora ?? new Date());
   return {
     quemEntrega,
@@ -157,14 +167,12 @@ export function acompanharPedido(
     prontoAs: horaDoPedido(p.prontoEm),
     saiuAs: saiu ? horaDoPedido(p.despachadoEm) : null,
     chegaPorVoltaDe,
-    parada:
-      saiu && quemEntrega === 'loja' && Number.isInteger(ordem) && ordem >= 1 && Number.isInteger(total) && total > 1 && ordem <= total
-        ? { suaEntrega: ordem, de: total }
-        : null,
+    esperaAVez,
     agendadoPara: String(p.retiradaTipo ?? '') === 'agendado' ? diaEHora(p.agendamento) : null,
     linkAcompanhar: quemEntrega !== 'plataforma' && token && /^https:\/\//i.test(base) ? `${base}/r/${encodeURIComponent(token)}` : null,
     acompanhaPeloApp: quemEntrega === 'plataforma' ? (canal === 'ifood' ? 'pelo app do iFood' : canal === '99food' ? 'pelo app da 99' : 'pelo app da plataforma') : null,
-    contatoDoEntregador: saiu && quemEntrega === 'loja' && extra.contatoDoEntregador?.telefone ? extra.contatoDoEntregador : null,
+    contatoDoEntregador:
+      saiu && quemEntrega === 'loja' && !esperaAVez && extra.contatoDoEntregador?.telefone ? extra.contatoDoEntregador : null,
     entregadorAvisado: saiu && quemEntrega === 'loja' && extra.entregadorAvisado === true,
     previstoAte: prazo.previstoAte,
     atrasadoMin: prazo.atrasadoMin,

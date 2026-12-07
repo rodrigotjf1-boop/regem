@@ -141,6 +141,10 @@ const CATALOGO_UTILIDADE: Array<{
   // quando a loja liga o "Cheguei" e a Meta aprova; senão vai o de cima.
   { nome: 'pedido_pronto_cheguei', evento: 'pronto_retirada_cheguei', cabecalho: 'Pedido pronto', corpo: 'Oi {{1}}, seu pedido na {loja} está PRONTO para retirada! 🎉 Quando chegar, toque em Cheguei.', botoes: [{ tipo: 'quick_reply', texto: 'Cheguei' }] },
   { nome: 'pedido_saiu_entrega', evento: 'saiu_entrega', cabecalho: 'Saiu para entrega', corpo: 'Oi {{1}}, seu pedido saiu para entrega! 🛵 Acompanhe a chegada em tempo real pelo botão abaixo.', botoes: [{ tipo: 'rastreio', texto: 'Acompanhar entrega' }] },
+  // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): o pedido saiu com o entregador junto com outros
+  // e agora ele terminou a entrega de antes e vem para este cliente. Fora da janela de 24 h é este modelo; nome NOVO (o seed não
+  // troca o que a loja já tem): enquanto a Meta não aprova, o aviso fica só no cardápio online e o registro diz o motivo.
+  { nome: 'pedido_indo_ate_voce', evento: 'indo_ate_voce', cabecalho: 'Entregador a caminho', corpo: 'Oi {{1}}, o entregador da {loja} está indo até você com o seu pedido! 🛵 Acompanhe a chegada em tempo real pelo botão abaixo.', botoes: [{ tipo: 'rastreio', texto: 'Acompanhar entrega' }] },
   { nome: 'pedido_entregue', evento: 'entregue', cabecalho: 'Pedido entregue', corpo: 'Oi {{1}}, seu pedido foi entregue! Bom apetite e muito obrigado por pedir na {loja}. 💛', botoes: [] },
   { nome: 'pedido_cancelado', evento: 'cancelado', cabecalho: 'Pedido cancelado', corpo: 'Oi {{1}}, seu pedido na {loja} foi cancelado. Se ficou alguma dúvida ou não reconhece isso, é só responder aqui que a gente ajuda.', botoes: [] },
   // O "estou chegando" do entregador fora da janela de 24 h (Bloco 5, 01/11/2026): dentro dela vai em texto, com o nome e

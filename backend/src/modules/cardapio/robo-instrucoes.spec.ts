@@ -119,6 +119,21 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f89 (07/12/2026, pedido do dono — a vez do cliente, `delivery/vez-do-cliente.ts`): a "parada" ("a sua é a 2ª de 3") sai; a
+  // esperaAVez diz que o pedido está na rua, sem previsão, sem o contato e sem falar de outras entregas. Nos dois fluxos.
+  it('.f89: esperando a vez, sem paradas, sem previsão e sem o contato; o aviso chega quando o entregador vier até o cliente', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-07.f89').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).not.toContain('2ª de 3');
+      expect(t).not.toContain('parada =');
+      expect(t).toContain('esperaAVez = true: o pedido já está na rua com o entregador, mas ele ainda não está vindo até este cliente');
+      expect(t).toContain('chega um aviso aqui e o linkAcompanhar passa a mostrar onde ele está');
+      expect(t).toContain('nunca fale de outras entregas, paradas, ordem ou de quantos pedidos há antes');
+      expect(t).toContain('Com esperaAVez = true, o contato do entregador ainda não vem');
+    }
+  });
+
   // .f86 (05/12/2026, pedido do dono): "está aberto no iFood?" vai ao consultar_loja com o aplicativo e se responde pelo
   // noAplicativo — nunca pelo abertaAgora. Só no fluxo 2 (o atendente do Regem manda o campo; o fluxo 1 do n8n não tem).
   it('.f86: a loja no iFood ou na 99 pelo noAplicativo, conferido na hora; nunca pelo abertaAgora', () => {

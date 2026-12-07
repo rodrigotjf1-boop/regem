@@ -256,6 +256,9 @@ descrever('os avisos ao entregador (Postgres)', () => {
     try {
       await q(`update cardapio_config set evolution_instancia = $2 where tenant_id = $1`, [T, INST]);
       await q(`update colaborador set telefone = '21977776666' where id = $1`, [carlos]);
+      // O Carlos começa sem outra entrega na rua (a dos testes de antes saiu antes deste pedido e o seguraria — a vez do cliente,
+      // `delivery/vez-do-cliente.ts`; ela é provada mais abaixo, com uma entrega de antes de propósito).
+      await q(`update pedido_externo set status = 'concluido', concluido_em = now() where tenant_id = $1 and status = 'despachado'`, [T]);
       const id = await pedido({ tel: TEL });
       await q(`update pedido_externo set entregador_nome = 'Carlos Moto' where id = $1`, [id]);
       await permitir(false);
@@ -281,6 +284,16 @@ descrever('os avisos ao entregador (Postgres)', () => {
       // com a permissão: o nome e o telefone como o cliente lê
       await permitir(true);
       expect((await acompanhar()).a).toMatchObject({ contatoDoEntregador: { nome: 'Carlos Moto', telefone: '(21) 97777-6666' }, entregadorAvisado: true });
+
+      // A VEZ DO CLIENTE (pedido do dono, 07/12/2026): com outra entrega do Carlos antes desta (saiu antes e ainda está na rua),
+      // o contato não vai — nem com a permissão — até ele vir a este cliente; entregue a de antes, volta.
+      const antes = await pedido({ tel: '21900001111' });
+      await q(`update pedido_externo set despachado_em = now() - interval '15 minutes' where id = $1`, [antes]);
+      const naoEAVez = await acompanhar();
+      expect(naoEAVez.a).toMatchObject({ esperaAVez: true, contatoDoEntregador: null, chegaPorVoltaDe: null, entregadorAvisado: true });
+      expect(naoEAVez.json).not.toContain('77776666');
+      await q(`update pedido_externo set status = 'entregue', entregue_em = now() where id = $1`, [antes]);
+      expect((await acompanhar()).a).toMatchObject({ esperaAVez: false, contatoDoEntregador: { nome: 'Carlos Moto', telefone: '(21) 97777-6666' } });
 
       // o entregador respondeu no app: o aviso fechou — "avisado" volta a falso (o cliente já recebeu a resposta dele)
       await q(`update entregador_aviso set respondido_em = now(), resposta = 'a_caminho' where pedido_id = $1`, [id]);
