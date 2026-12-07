@@ -556,6 +556,9 @@ export const desperdicio = pgTable('desperdicio', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  // O lote ESCOLHIDO na perda (mig 906 provisória, EST-R1-95): o preferido, não os que o PVPS completou — a repetição da mesma
+  // intenção compara por ele. null = perda sem lote escolhido (FEFO), ou registrada antes da coluna.
+  loteId: uuid('lote_id'),
 });
 
 export const vistoria = pgTable('vistoria', {
@@ -3974,6 +3977,10 @@ export const etiquetaValidade = pgTable('etiqueta_validade', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  // A conversão do produto de REVENDA guardada na geração (mig 906 provisória, EST-R1-80): a etiqueta do produto ligado a um insumo
+  // (`produto.item_id`) guarda o insumo em `item_id` e aqui quanto da unidade do estoque sai a cada unidade da etiqueta (o
+  // `produto.item_fator` daquela hora). null = a etiqueta não é de revenda (a quantidade da perda já é a do insumo).
+  itemFator: numeric('item_fator'),
 });
 
 // Acerto de contas do sub-PDV de salão (mig 143).
