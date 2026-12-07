@@ -525,7 +525,8 @@ export class ComprasService {
     atual: string | null = null,
     // P4 de "Pedidos e recebimento": o pedido recebido pela nota ou pelo cupom do Mister — a despesa sai da nota (o cupom já
     // pago, as parcelas da NF), não da soma dos itens; sem isto seriam duas contas da mesma compra.
-    opcoes: { semConta?: boolean } = {},
+    // `dataEfetiva` (EST-R1-83): o dia em que a mercadoria CHEGOU, quando quem chama o sabe (a data da nota do Mister).
+    opcoes: { semConta?: boolean; dataEfetiva?: string | null } = {},
   ) {
     // TUDO numa transação: antes, cada insert ia solto. Falha no meio do laço deixava
     // parte dos itens no estoque com a lista ainda "pendente" — e o operador clicava de
@@ -557,9 +558,11 @@ export class ComprasService {
         .select()
         .from(compraItem)
         .where(and(eq(compraItem.listaId, id), eq(compraItem.tenantId, tenantId)));
-      // A data marcada no pedido fica; sem ela, o DIA DA LOJA do pedido (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
-      // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
-      const data = lista.dataRecebimento ?? (await diaDaLojaDoEstoque(tx, tenantId, loja));
+      // A DATA EFETIVA da entrada (EST-R1-83, auditoria do Estoque, rodada 1 de 06/12/2026): o dia em que a mercadoria chegou —
+      // a informada por quem chama (a data da nota) ou o DIA DA LOJA de hoje (EST-R4-10: o fuso gravado da loja, não o de São
+      // Paulo). A "Previsão de recebimento" do pedido (`dataRecebimento`) é só previsão: receber em 06/12 o pedido previsto para
+      // 18/12 gravava o movimento e o lote em 18/12 (razão com data futura) e o de 29/12 recebido em 31/12, em 29/12.
+      const data = opcoes.dataEfetiva ?? (await diaDaLojaDoEstoque(tx, tenantId, loja));
 
       // A conferência é OBRIGATÓRIA e tem de cobrir a lista inteira. Aceitar parcial
       // deixaria linha entrando pela quantidade pedida — exatamente o que este
@@ -1268,7 +1271,8 @@ export class ComprasService {
         atorId,
         { itens: linhas.map((l) => ({ compraItemId: l.id, qtdRecebida: Number(l.quantidade), validadePendente: true })), notaRef: dados.notaRef ?? undefined } as any,
         loja,
-        { semConta: true },
+        // A data da nota é o dia em que chegou (EST-R1-83); sem ela, o dia da loja.
+        { semConta: true, dataEfetiva: dados.dataRecebimento },
       );
     } catch (e) {
       await this.db.update(compraLista).set({ deletedAt: new Date(), updatedAt: new Date() }).where(and(eq(compraLista.id, lista.id), eq(compraLista.tenantId, tenantId)));

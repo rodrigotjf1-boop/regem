@@ -18,6 +18,7 @@ import { ComprasService } from './compras.service';
 //  EST-R1-73: rede A/B, pedido de 10 un em "Todas as lojas" recebido na A → movimento e lote sem loja (o lote servia à B; o pedido
 //             aparecia recebido na B); nota de 4 un em "Todas" sumia das listas das duas depois de confirmada. Agora a entrada é
 //             de UMA loja física, a mesma no documento, no movimento, no lote e na conta; em "Todas" numa rede, 400.
+//  EST-R1-83: em 06/12, receber o pedido previsto para 18/12 gravava movimento e lote em 18/12. Agora a data é a efetiva.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('entrada-de-mercadoria-r1-pg.spec: sem TEST_PG_URL — PULADA');
@@ -333,5 +334,47 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect((await movimentos(queijo)).map((m) => [m.q, m.loja])).toEqual([[10, u], [4, u]]);
     expect((await loteDe(queijo)).map((x) => [x.q, x.loja])).toEqual([[10, u], [4, u]]); // antes: o do pedido, nulo
     expect((await q(`select unidade_id::text as loja from compra_lista where id = $1`, [pedido.id]))[0].loja).toBe(u);
+  });
+
+  // ── EST-R1-83 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** Só o relógio é falso (o pool do Postgres precisa dos temporizadores de verdade). */
+  const SO_O_RELOGIO: any[] = [
+    'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback',
+    'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+  ];
+  const diasDoPedido = async (listaId: string) =>
+    (
+      await q(
+        `select m.data::text as movimento, (select min(l.entrada)::text from lote l where l.compra_item_id = ci.id) as lote
+           from movimento_estoque m join compra_item ci on ci.id = m.ref_id and m.ref_tipo = 'compra_item'
+          where ci.lista_id = $1`,
+        [listaId],
+      )
+    )[0];
+
+  it('EST-R1-83: em 06/12, receber o pedido previsto para 18/12 → movimento e lote em 06/12 (antes: 18/12, data futura no razão); a previsão fica', async () => {
+    const t = await empresa('Data R1-83');
+    const l = await loja(t, 'Loja'); // America/Sao_Paulo
+    const queijo = await insumo(t, 'Queijo R1-83', 'un', l);
+    const pedido: any = await compras().createLista(
+      t,
+      { nome: 'Previsto para 18/12', dataRecebimento: '2026-12-18', itens: [{ itemId: queijo, quantidade: 10, custoUnitario: 3 }] } as any,
+      l,
+    );
+    jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date('2026-12-06T15:00:00Z') }); // 12h de 06/12 em São Paulo
+    try {
+      await receberComValidade(t, pedido.id, l);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(await diasDoPedido(pedido.id)).toEqual({ movimento: '2026-12-06', lote: '2026-12-06' }); // antes: 18/12 nos dois
+    expect((await q(`select data_recebimento::text as d from compra_lista where id = $1`, [pedido.id]))[0].d).toBe('2026-12-18');
+    // A nota do Mister registrada com a data dela (05/12): essa é a data efetiva, informada por quem chama.
+    const viaNota = await compras().registrarPedidoRecebido(
+      t,
+      { nome: 'Nota do Mister', fornecedorId: null, dataRecebimento: '2026-12-05', notaRef: '55', itens: [{ itemId: queijo, quantidade: 2, custoUnitario: 3 }] },
+      l,
+    );
+    expect((await diasDoPedido(viaNota.id)).movimento).toBe('2026-12-05');
   });
 });
