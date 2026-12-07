@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -51,6 +52,13 @@ export class RecebimentoItemDto {
   @IsOptional()
   @IsBoolean()
   validadePendente?: boolean;
+
+  // A unidade que a pessoa VIU na gaveta (EST-R1-72): trocada no cadastro depois de a gaveta abrir, 409 `UNIDADE_MUDOU` (a quantidade e
+  // o custo digitados são dela). Ausente (o Mister), nada a conferir.
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  unidade?: string;
 
   @IsOptional()
   @IsString()

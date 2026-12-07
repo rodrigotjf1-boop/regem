@@ -41,6 +41,13 @@ export class CompraItemDto {
   @IsString()
   @MaxLength(60)
   marcaAlternativa?: string;
+
+  // A unidade que a pessoa VIU na gaveta (EST-R1-72): trocada no cadastro depois de a gaveta abrir, 409 `UNIDADE_MUDOU` (a quantidade e
+  // o custo digitados são dela). Ausente, nada a conferir. Não é gravada nem entra na comparação da chave (é a do cadastro).
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  unidade?: string;
 }
 
 export class CreateCompraListaDto {

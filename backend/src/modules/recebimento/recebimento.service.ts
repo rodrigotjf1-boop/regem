@@ -20,6 +20,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
@@ -185,6 +186,9 @@ export class RecebimentoService {
     const dia = dto.data ?? (await diaDaLojaDoEstoque(this.db, tenantId, unidadeIdRec));
 
     return this.db.transaction(async (tx) => {
+      // Os insumos em fila com a troca da unidade e a unidade que a gaveta mostrou conferida (EST-R1-72): a nota aberta segura a
+      // troca (`estoque.updateItem`); a gaveta aberta em kg e salva depois da troca para grama é recusada (409), nunca "2 g".
+      await travarEConferirUnidadesVistas(tx, tenantId, dto.itens ?? []);
       const [rec] = await tx
         .insert(recebimento)
         .values({

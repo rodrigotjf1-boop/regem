@@ -184,6 +184,15 @@ try {
     assert.match(tela, /nomeDeCompra\(\{ nome: i\.itemNome, nomeComercial: i\.nomeComercial \}\)/);
     assert.doesNotMatch(tela, />\{i\.itemNome\}</);
   });
+  // EST-R1-72 (auditoria do Estoque, rodada 1 de 06/12): as gavetas da nota avulsa e do pedido mandam a unidade que MOSTRAM em cada
+  // linha — a gaveta aberta em kg e salva depois de o cadastro virar grama é recusada pelo servidor (409 UNIDADE_MUDOU).
+  caso('EST-R1-72: a nota avulsa e o pedido mandam a unidade que a gaveta mostrou', () => {
+    const form = readFileSync(join(src, 'components', 'recebimento', 'recebimento-form.tsx'), 'utf8');
+    assert.match(form, /unidade: unidadeDe\(l\.itemId\)/);
+    assert.match(form, /const unidadeDe = \(itemId: string\) => itens\.find\(\(it\) => it\.id === itemId\)\?\.unidadeMedida \|\| undefined/);
+    const pedido = readFileSync(join(src, 'components', 'estoque', 'compras-secao.tsx'), 'utf8');
+    assert.match(pedido, /unidade: porId\.get\(itemId\)\?\.unidadeMedida \|\| undefined/);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

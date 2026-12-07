@@ -98,6 +98,7 @@ export function RecebimentoForm({
     setLinhas((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   }
   const obrigatoria = (itemId: string) => itens.find((it) => it.id === itemId)?.validadeObrigatoria === true;
+  const unidadeDe = (itemId: string) => itens.find((it) => it.id === itemId)?.unidadeMedida || undefined;
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
@@ -124,6 +125,9 @@ export function RecebimentoForm({
           divergencia: l.divergencia,
           ...validadeDaLinha(l, obrigatoria(l.itemId)),
           obs: l.obs || undefined,
+          // A unidade que a gaveta mostrou (EST-R1-72): trocada no cadastro depois de abrir, o servidor recusa (409) em vez de
+          // guardar "2" digitado em kg num produto que já está em grama.
+          unidade: unidadeDe(l.itemId),
         })),
       });
       onCreated();
