@@ -300,4 +300,55 @@ descrever('ordens de produção — auditoria do Estoque R1, frente E (78, 82, 9
       expect(await situacao(liberada)).toBe('concluida_total');
     });
   });
+
+  describe('EST-R1-100 — a recorrência confere a ficha a cada ocorrência', () => {
+    const dosDia = async (t: string, dia: string) =>
+      Number((await q(`select count(*)::int as n from ordem_producao where tenant_id = $1 and data_producao = $2::date`, [t, dia]))[0].n);
+
+    it('ficha excluída: a ocorrência seguinte não gera ordem, a definição fica suspensa e o gestor recebe UM aviso de gestão (antes: ordem liberada todo dia)', async () => {
+      const e = await empresa('recorrencia ficha excluida');
+      const ficha = await fichaDaMassa(e);
+      const def: any = await e.svc.criarRecorrencia(e.t, null as any, {
+        fichaId: ficha, itemSaidaId: e.massa, quantidadePlanejada: 2, unidade: 'porção', titulo: 'Massa de pão', unidadeId: e.loja,
+      });
+      expect(await e.svc.gerarRecorrentes(e.t, '2027-02-01')).toBe(1); // com a ficha viva, gera
+      await fichas.remove(e.t, ficha);
+      e.eventos.length = 0;
+      expect(await e.svc.gerarRecorrentes(e.t, '2027-02-02')).toBe(0);
+      expect(await dosDia(e.t, '2027-02-02')).toBe(0);
+      const [d] = await q(`select recorrencia_config -> 'suspensa' as s from tarefa_def where id = $1`, [def.id]);
+      expect(d.s).toMatchObject({ motivo: 'ficha_excluida', fichaId: ficha });
+      expect(e.eventos).toEqual([
+        expect.objectContaining({
+          nome: 'kds.alerta.sistema', tenantId: e.t, unidadeId: e.loja, soNovo: true, prioridade: 'alta', tipo: 'gestao',
+          titulo: 'Produção recorrente suspensa: Massa de pão',
+        }),
+      ]);
+      expect(e.eventos[0].detalhe).toMatch(/Tarefas › Pedidos de produção › "Nova ordem"/);
+      expect(registros.filter((r) => r.tenantId === e.t && r.acao === 'recorrencia_suspensa')).toEqual([
+        expect.objectContaining({ entidadeTipo: 'tarefa_def', entidadeId: def.id, detalhe: { motivo: 'ficha_excluida', fichaId: ficha } }),
+      ]);
+      // A passada seguinte: nem ordem, nem aviso de novo.
+      expect(await e.svc.gerarRecorrentes(e.t, '2027-02-03')).toBe(0);
+      expect(await dosDia(e.t, '2027-02-03')).toBe(0);
+      expect(e.eventos).toHaveLength(1);
+    });
+
+    it('o controle: a outra recorrência da mesma empresa, com a ficha viva, segue gerando; criar recorrência de ficha excluída → 404 sem gravar', async () => {
+      const e = await empresa('recorrencia controle');
+      const viva = await fichaDaMassa(e);
+      const morta = (await fichas.create(e.t, { nome: 'Molho', rendimento: 1, rendimentoUnidade: 'kg', ingredientes: [] } as any) as any).id as string;
+      await e.svc.criarRecorrencia(e.t, null as any, { fichaId: viva, quantidadePlanejada: 2, unidade: 'porção', titulo: 'Massa', unidadeId: e.loja });
+      await e.svc.criarRecorrencia(e.t, null as any, { fichaId: morta, quantidadePlanejada: 1, unidade: 'kg', titulo: 'Molho', unidadeId: e.loja });
+      await fichas.remove(e.t, morta);
+      expect(await e.svc.gerarRecorrentes(e.t, '2027-02-02')).toBe(1);
+      expect((await q(`select ficha_id from ordem_producao where tenant_id = $1 and data_producao = '2027-02-02'`, [e.t])).map((o: any) => o.ficha_id)).toEqual([viva]);
+      const antes = Number((await q(`select count(*)::int as n from tarefa_def where tenant_id = $1`, [e.t]))[0].n);
+      const erro: any = await e.svc
+        .criarRecorrencia(e.t, null as any, { fichaId: morta, quantidadePlanejada: 1, unidade: 'kg', titulo: 'Molho', unidadeId: e.loja })
+        .catch((x) => x);
+      expect(erro?.status).toBe(404);
+      expect(Number((await q(`select count(*)::int as n from tarefa_def where tenant_id = $1`, [e.t]))[0].n)).toBe(antes);
+    });
+  });
 });

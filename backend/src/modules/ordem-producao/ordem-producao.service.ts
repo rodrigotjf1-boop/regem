@@ -6,7 +6,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -37,6 +39,8 @@ import { quantidadeNoRendimento } from './quantidade-da-ordem';
 /** A ordem do dia de uma recorrência: a definição + o dia (o mesmo id na nuvem e no servidor da loja). */
 export const idOrdemRecorrente = (tarefaDefId: string, data: string) => uuidDeChave(tarefaDefId, data);
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** A chave da intenção de criar que a tela manda (um uuid por gaveta aberta) — o formato das outras chaves do Estoque. */
 const chaveDaOrdem = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 /** O id da ordem criada com a chave (EST-R4-04): o mesmo na nuvem e no servidor da loja (V42 — a tabela sincroniza). */
@@ -52,6 +56,8 @@ export class OrdemProducaoService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly producao: ProducaoService,
     private readonly auditoria: AuditoriaService,
+    // O aviso ao gestor da recorrência suspensa (EST-R1-100) — opcional: os testes antigos montam o serviço sem ele.
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   // Escopo multi-loja. Quem tem unidade no JWT só enxerga e só age na PRÓPRIA loja
@@ -700,7 +706,8 @@ export class OrdemProducaoService {
     const [ficha] = await this.db
       .select()
       .from(fichaTecnica)
-      .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId)));
+      // A ficha excluída não começa uma recorrência (EST-R1-100: a rotina a suspenderia na primeira passada).
+      .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId), isNull(fichaTecnica.deletedAt)));
     if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
     const unidadeDaOrdem = unidadeOuPadrao(dto?.unidade, 'Unidade da ordem');
     this.multiplicadorFicha(ficha, 1, unidadeDaOrdem); // a porção (EST-R1-36) e a unidade (EST-R1-82) sem conta: recusadas já aqui
@@ -834,11 +841,31 @@ export class OrdemProducaoService {
       for (const u of fusos) fusoDe.set(u.id, u.timezone ?? null);
     }
     const diaDa = (unidadeId: string | null) => data ?? dataNoFusoDaLoja(agora, unidadeId ? (fusoDe.get(unidadeId) ?? null) : null);
+    // A FICHA DE CADA DEFINIÇÃO, CONFERIDA A CADA OCORRÊNCIA (EST-R1-100 da auditoria do Estoque, PDF R1): a definição guardava o
+    // id da ficha e gerava a ordem LIBERADA todo dia, mesmo com a ficha excluída — a cozinha recebia uma ordem que não se conclui
+    // (a ficha não existe mais) e o quadro se enchia delas. Agora: uma leitura das fichas VIVAS de todas as definições; a definição
+    // cuja ficha foi excluída (ou não existe) não gera ordem e fica SUSPENSA (`recorrencia_config.suspensa`, mesclada no banco —
+    // V82; a `tarefa_def` sincroniza pelo `updated_at`), e o gestor recebe o aviso de gestão UMA vez por definição (o
+    // `kds.alerta.sistema` com id fixo e `soNovo`; só quem suspendeu agora avisa) + a auditoria. A suspensa não gera mais nada.
+    const comFicha = defs.filter((d: any) => !d.recorrenciaConfig?.suspensa && d.recorrenciaConfig?.ordemProducao?.fichaId);
+    const idsDeFicha = [...new Set(comFicha.map((d: any) => String(d.recorrenciaConfig.ordemProducao.fichaId)))].filter((id) => UUID.test(id));
+    const vivas = new Set<string>();
+    if (idsDeFicha.length) {
+      const fs = await this.db
+        .select({ id: fichaTecnica.id })
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.tenantId, tenantId), inArray(fichaTecnica.id, idsDeFicha), isNull(fichaTecnica.deletedAt)));
+      for (const f of fs) vivas.add(f.id);
+    }
+    const semFicha = comFicha.filter((d: any) => !vivas.has(String(d.recorrenciaConfig.ordemProducao.fichaId)));
+    if (semFicha.length) await this.suspenderSemFicha(tenantId, semFicha, agora);
+    const suspensas = new Set(semFicha.map((d) => d.id));
     let criadas = 0;
     for (const d of defs) {
       const cfg: any = d.recorrenciaConfig;
       const op = cfg?.ordemProducao;
       if (!op?.fichaId) continue; // não é uma def de produção
+      if (cfg?.suspensa || suspensas.has(d.id)) continue; // ficha excluída (EST-R1-100): não gera
       const dia = diaDa(d.unidadeId);
       const diaSemana = new Date(dia + 'T12:00:00Z').getUTCDay();
       if (Array.isArray(cfg?.dias) && cfg.dias.length && !cfg.dias.includes(diaSemana)) continue;
@@ -875,6 +902,56 @@ export class OrdemProducaoService {
         this.log.warn(`via da ordem recorrente não gravada agora (a rotina tenta de novo): ${e?.message ?? e}`),
       );
     return criadas;
+  }
+
+  /**
+   * Suspende as definições recorrentes cuja ficha foi excluída (EST-R1-100) — UMA gravação para todas, só as que ainda não
+   * estavam suspensas (a gravação condicional diz quem suspendeu AGORA: a nuvem e o servidor da loja rodam a mesma rotina) — e
+   * avisa o gestor de cada uma pelo caminho de aviso que já existe (aviso de gestão do KDS, id fixo por definição: o 2º lado
+   * não duplica) + a auditoria. O aviso diz onde criar de novo: Tarefas › Pedidos de produção › "Nova ordem".
+   */
+  private async suspenderSemFicha(tenantId: string, defs: any[], agora: Date) {
+    const ids = defs.map((d) => d.id as string);
+    const fichaDe = new Map(defs.map((d) => [d.id as string, String(d.recorrenciaConfig?.ordemProducao?.fichaId ?? '')]));
+    const r: any = await this.db.execute(sql`
+      update tarefa_def
+         set recorrencia_config = coalesce(recorrencia_config, '{}'::jsonb)
+               || jsonb_build_object('suspensa', jsonb_build_object(
+                    'motivo', 'ficha_excluida',
+                    'fichaId', recorrencia_config -> 'ordemProducao' -> 'fichaId',
+                    'em', ${agora.toISOString()}::text)),
+             updated_at = now()
+       where tenant_id = ${tenantId}
+         and id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+         and deleted_at is null
+         and (recorrencia_config -> 'suspensa') is null
+      returning id, unidade_id as "unidadeId", titulo`);
+    for (const def of (r.rows ?? r) as { id: string; unidadeId: string | null; titulo: string | null }[]) {
+      const titulo = String(def.titulo ?? '').replace(/^Produção:\s*/i, '') || 'ordem recorrente';
+      await this.auditoria.registrar({
+        tenantId,
+        atorPerfil: 'sistema',
+        tipo: 'ordem_producao',
+        acao: 'recorrencia_suspensa',
+        unidadeId: def.unidadeId ?? null,
+        entidadeTipo: 'tarefa_def',
+        entidadeId: def.id,
+        detalhe: { motivo: 'ficha_excluida', fichaId: fichaDe.get(def.id) || null },
+        origem: 'ordem-producao',
+      });
+      this.events?.emit('kds.alerta.sistema', {
+        tenantId,
+        unidadeId: def.unidadeId ?? null,
+        id: uuidDeChave('recorrencia-sem-ficha', def.id),
+        soNovo: true,
+        titulo: `Produção recorrente suspensa: ${titulo}`.slice(0, 200),
+        detalhe:
+          'A ficha técnica desta ordem recorrente foi excluída: ela não gera mais ordens. Se ainda for produzir, crie de novo em ' +
+          'Tarefas › Pedidos de produção › "Nova ordem", com a ficha atual.',
+        prioridade: 'alta',
+        tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
+      });
+    }
   }
 
   // A VIA EM PAPEL DA ORDEM QUE SE REPETE — uma vez por ordem, na impressora escolhida.
