@@ -1243,7 +1243,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -1391,7 +1398,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -1438,7 +1452,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -2248,6 +2269,17 @@
         }
       }
     },
+    "/api/v1/desperdicios/hoje": {
+      "get": {
+        "operationId": "DesperdicioController_hoje",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/vistorias": {
       "post": {
         "operationId": "VistoriaController_create",
@@ -2264,7 +2296,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },
@@ -2298,6 +2337,17 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/vistorias/hoje": {
+      "get": {
+        "operationId": "VistoriaController_hoje",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
           }
         }
       }
@@ -2546,6 +2596,225 @@
         ],
         "responses": {
           "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/hoje": {
+      "get": {
+        "operationId": "EstoqueController_hoje",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/movimentacoes": {
+      "get": {
+        "operationId": "EstoqueController_movimentacoes",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "antesDe",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/movimentacoes/documento": {
+      "get": {
+        "operationId": "EstoqueController_movimentacoesDoDocumento",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/movimentos/{id}/corrigir": {
+      "post": {
+        "operationId": "EstoqueController_corrigirMovimento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/movimentos/{id}/desfazer": {
+      "post": {
+        "operationId": "EstoqueController_desfazerMovimento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/recebimento/pedidos/{id}/desfazer": {
+      "post": {
+        "operationId": "EstoqueController_desfazerRecebimentoDoPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/recebimento/notas/{id}/desfazer": {
+      "post": {
+        "operationId": "EstoqueController_desfazerRecebimentoDaNota",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/estoque/contagens/itens/{id}/corrigir": {
+      "post": {
+        "operationId": "EstoqueController_corrigirItemDaContagem",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
             "description": "",
             "content": {
               "application/json": {
@@ -3357,7 +3626,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -3691,7 +3967,40 @@
     "/api/v1/fornecedores": {
       "get": {
         "operationId": "FornecedorController_findAll",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "busca",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apos",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -3840,6 +4149,17 @@
         },
         "responses": {
           "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/recebimentos/hoje": {
+      "get": {
+        "operationId": "RecebimentoController_hoje",
+        "parameters": [],
+        "responses": {
+          "200": {
             "description": ""
           }
         }
@@ -6483,6 +6803,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limite",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6513,7 +6849,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -6535,10 +6878,12 @@
         "parameters": [
           {
             "name": "dias",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "string"
+              "minimum": 1,
+              "maximum": 366,
+              "type": "number"
             }
           }
         ],
@@ -6650,7 +6995,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -6668,9 +7020,26 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstornarTituloDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -6726,7 +7095,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -6746,7 +7122,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7140,7 +7523,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7218,6 +7608,46 @@
         ],
         "responses": {
           "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/producao/kds/{id}/abertura": {
+      "put": {
+        "operationId": "ProducaoPedidoController_setAberturaKds",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/producao/kds/{id}/liberar-tela": {
+      "post": {
+        "operationId": "ProducaoPedidoController_liberarTelaKds",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
             "description": ""
           }
         }
@@ -7479,6 +7909,17 @@
         }
       }
     },
+    "/api/v1/producao/aparelho/liberar-tela": {
+      "post": {
+        "operationId": "ProducaoAparelhoController_liberarTela",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/producao/aparelho/pedidos/{id}/visto": {
       "post": {
         "operationId": "ProducaoAparelhoController_visto",
@@ -7495,6 +7936,63 @@
         "responses": {
           "201": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/producao/aparelho/avisos/pendentes": {
+      "get": {
+        "operationId": "ProducaoAparelhoController_avisosPendentes",
+        "parameters": [
+          {
+            "name": "tipos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/producao/aparelho/avisos/{id}/ciente": {
+      "post": {
+        "operationId": "ProducaoAparelhoController_avisoCiente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7545,6 +8043,249 @@
         "responses": {
           "200": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/liberar-alteracao": {
+      "post": {
+        "operationId": "PedidoTravaController_liberar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiberarTravaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kds/alertas": {
+      "get": {
+        "operationId": "KdsAlertaController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "operationId": "KdsAlertaController_criar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/kds/alertas/{id}": {
+      "patch": {
+        "operationId": "KdsAlertaController_atualizar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "delete": {
+        "operationId": "KdsAlertaController_remover",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/kds/alertas/{id}/testar": {
+      "post": {
+        "operationId": "KdsAlertaController_testar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/kds/alertas/disparar": {
+      "post": {
+        "operationId": "KdsAlertaController_disparar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/kds/avisos/pendentes": {
+      "get": {
+        "operationId": "KdsAvisosController_pendentes",
+        "parameters": [
+          {
+            "name": "kds",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kds/avisos/historico": {
+      "get": {
+        "operationId": "KdsAvisosController_historico",
+        "parameters": [
+          {
+            "name": "horas",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kds",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "situacao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "antes",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/kds/avisos/{id}/ciente": {
+      "post": {
+        "operationId": "KdsAvisosController_ciente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7605,6 +8346,24 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "apos",
+            "required": false,
+            "in": "query",
+            "description": "Página seguinte: o `cursor` da última linha recebida (data|criação|id).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": false,
+            "in": "query",
+            "description": "Linhas por página, de 1 a 1000 (500 sem ele).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7618,7 +8377,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7657,7 +8423,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -7944,11 +8717,60 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "busca",
+            "required": false,
+            "in": "query",
+            "description": "Parte do produto ou do código (liga o modo por página).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filtro",
+            "required": false,
+            "in": "query",
+            "description": "A situação (liga o modo por página).",
+            "schema": {
+              "enum": [
+                "vencidas",
+                "vencem_ate_amanha",
+                "em_uso",
+                "fechadas"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": false,
+            "in": "query",
+            "description": "Quantas por página (1–500; padrão 200).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apos",
+            "required": false,
+            "in": "query",
+            "description": "Onde a página começa: o `proximo` da página anterior.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },
@@ -8853,7 +9675,14 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },
@@ -11141,6 +11970,26 @@
         }
       }
     },
+    "/api/v1/vendas/cupons/{id}/perda/partes": {
+      "get": {
+        "operationId": "VendasController_partesDaPerda",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/vendas/cupons/{id}/reimprimir": {
       "post": {
         "operationId": "VendasController_reimprimirCupom",
@@ -11619,7 +12468,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -11733,7 +12589,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -12081,6 +12944,33 @@
         }
       }
     },
+    "/api/v1/delivery/pedidos/{id}/devolucao-pix/previa": {
+      "post": {
+        "operationId": "DeliveryController_previaDaDevolucaoPix",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/delivery/pedidos/{id}/alteracoes": {
       "get": {
         "operationId": "DeliveryController_alteracoes",
@@ -12144,6 +13034,26 @@
     "/api/v1/delivery/pedidos/{id}/itens": {
       "get": {
         "operationId": "DeliveryController_itens",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/perda/partes": {
+      "get": {
+        "operationId": "DeliveryController_partesDaPerda",
         "parameters": [
           {
             "name": "id",
@@ -13037,7 +13947,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -13430,156 +14347,6 @@
         }
       }
     },
-    "/api/v1/kds/alertas": {
-      "get": {
-        "operationId": "KdsAlertaController_listar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        }
-      },
-      "post": {
-        "operationId": "KdsAlertaController_criar",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/api/v1/kds/alertas/{id}": {
-      "patch": {
-        "operationId": "KdsAlertaController_atualizar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        }
-      },
-      "delete": {
-        "operationId": "KdsAlertaController_remover",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/api/v1/kds/alertas/{id}/testar": {
-      "post": {
-        "operationId": "KdsAlertaController_testar",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/api/v1/kds/alertas/disparar": {
-      "post": {
-        "operationId": "KdsAlertaController_disparar",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/api/v1/kds/avisos/pendentes": {
-      "get": {
-        "operationId": "KdsAvisosController_pendentes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/kds/avisos/historico": {
-      "get": {
-        "operationId": "KdsAvisosController_historico",
-        "parameters": [
-          {
-            "name": "horas",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/api/v1/kds/avisos/{id}/ciente": {
-      "post": {
-        "operationId": "KdsAvisosController_ciente",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        }
-      }
-    },
     "/api/v1/contadores": {
       "get": {
         "operationId": "DesligamentoController_listar",
@@ -13650,7 +14417,16 @@
     "/api/v1/publico/senhas": {
       "get": {
         "operationId": "TelaSenhasPublicoController_quadro",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "pagina",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -13909,6 +14685,113 @@
         }
       }
     },
+    "/api/v1/tempo-estimado/agora": {
+      "get": {
+        "operationId": "TempoAgoraController_agora",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/chuva": {
+      "post": {
+        "operationId": "TempoAgoraController_chuva",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/episodios/{id}/causa": {
+      "put": {
+        "operationId": "TempoAgoraController_causa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/agora/loja": {
+      "get": {
+        "operationId": "TempoAgoraController_agoraDoServidor",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/chuva/loja": {
+      "post": {
+        "operationId": "TempoAgoraController_chuvaDoServidor",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/episodios/{id}/causa/loja": {
+      "post": {
+        "operationId": "TempoAgoraController_causaDoServidor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/impressao/pendentes": {
       "get": {
         "operationId": "ImpressaoController_pendentes",
@@ -13964,7 +14847,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -14004,6 +14894,33 @@
         ],
         "responses": {
           "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/impressao/{id}/renovar": {
+      "post": {
+        "operationId": "ImpressaoController_renovar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
             "description": ""
           }
         }
@@ -14024,7 +14941,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -14081,10 +15005,26 @@
     "/api/v1/impressao/fila": {
       "get": {
         "operationId": "ImpressaoController_fila",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "totais",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -14277,7 +15217,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },
@@ -14290,10 +15237,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/tef/pagamentos/chave/{chave}": {
+      "get": {
+        "operationId": "TefController_porChave",
+        "parameters": [
+          {
+            "name": "chave",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
           }
         }
       }
@@ -14353,7 +15323,14 @@
         ],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -14373,6 +15350,17 @@
         ],
         "responses": {
           "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/tef/config/pdv": {
+      "get": {
+        "operationId": "TefController_configDoPdv",
+        "parameters": [],
+        "responses": {
+          "200": {
             "description": ""
           }
         }
@@ -14401,17 +15389,49 @@
     "/api/v1/tef/pendentes": {
       "get": {
         "operationId": "TefController_pendentes",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "lote",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/tef/lote/{lote}/recebido": {
+      "post": {
+        "operationId": "TefController_recebido",
+        "parameters": [
+          {
+            "name": "lote",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
           }
         }
       }
@@ -14584,6 +15604,42 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/atendimento/numeros/atendente": {
+      "get": {
+        "operationId": "AtendimentoController_desempenhoDoAtendente",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/atendimento/numeros/atendente/lista": {
+      "get": {
+        "operationId": "AtendimentoController_listaDoDesempenho",
+        "parameters": [],
         "responses": {
           "200": {
             "description": "",
@@ -14948,6 +16004,46 @@
         }
       }
     },
+    "/api/v1/atendimento/triagem": {
+      "get": {
+        "operationId": "AtendimentoController_triagem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "put": {
+        "operationId": "AtendimentoController_salvarTriagem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/atendimento/{id}/nivel": {
+      "post": {
+        "operationId": "AtendimentoController_mudarNivel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/atendimento/fila/resolvidos": {
       "get": {
         "operationId": "AtendimentoController_resolvidos",
@@ -15299,6 +16395,42 @@
     "/api/v1/atendimento/numeros-da-loja": {
       "get": {
         "operationId": "AtendimentoLojaController_numerosDaLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/atendimento/numeros-da-loja/atendente": {
+      "get": {
+        "operationId": "AtendimentoLojaController_desempenhoDaLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/atendimento/numeros-da-loja/atendente/lista": {
+      "get": {
+        "operationId": "AtendimentoLojaController_listaDoDesempenhoDaLoja",
         "parameters": [],
         "responses": {
           "200": {
@@ -16413,6 +17545,27 @@
         }
       }
     },
+    "/api/v1/sync/conferir-envio": {
+      "post": {
+        "operationId": "SyncController_conferirEnvio",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConferirEnvioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/sync/push": {
       "post": {
         "operationId": "SyncController_push",
@@ -16750,6 +17903,35 @@
         }
       }
     },
+    "/api/v1/catalogo/conferencia/marcar-pelo-codigo": {
+      "post": {
+        "operationId": "ConferenciaController_marcarPeloCodigo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogo/conferencia/sem-marca": {
+      "get": {
+        "operationId": "ConferenciaController_semMarca",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/catalogo/conferencia/loja": {
       "get": {
         "operationId": "ConferenciaLojaController_conferir",
@@ -16764,6 +17946,26 @@
     "/api/v1/catalogo/conferencia/loja/fotos": {
       "get": {
         "operationId": "ConferenciaLojaController_fotos",
+        "parameters": [
+          {
+            "name": "unidade",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/catalogo/conferencia/loja/sem-marca": {
+      "get": {
+        "operationId": "ConferenciaLojaController_semMarca",
         "parameters": [
           {
             "name": "unidade",
@@ -17068,7 +18270,24 @@
     "/api/v1/edge/comandos": {
       "get": {
         "operationId": "EdgeController_comandos",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "esperando",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depois",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -17128,6 +18347,17 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/edge/saude": {
+      "get": {
+        "operationId": "SaudeLocalController_saude",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
           }
         }
       }
@@ -17944,7 +19174,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -18354,6 +19591,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taxa",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18396,17 +19649,7 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
+            "description": ""
           }
         }
       }
@@ -18639,14 +19882,7 @@
         ],
         "responses": {
           "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
+            "description": ""
           }
         }
       }
@@ -19002,6 +20238,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "bandeira",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aplicativo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19113,6 +20365,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "rua",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "numero",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "localizacao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19172,11 +20448,54 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "versaoDoFluxo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/publico/bot/promocoes": {
+      "get": {
+        "operationId": "RoboPedidoController_promocoes",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-regem-conversa",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -19422,6 +20741,165 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/cardapio/dias-especiais": {
+      "get": {
+        "operationId": "DiasEspeciaisController_listar",
+        "parameters": [
+          {
+            "name": "situacao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "operationId": "DiasEspeciaisController_criar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/cardapio/dias-especiais/sem-resposta": {
+      "get": {
+        "operationId": "DiasEspeciaisController_semResposta",
+        "parameters": [
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/cardapio/dias-especiais/agendados": {
+      "get": {
+        "operationId": "DiasEspeciaisController_agendados",
+        "parameters": [
+          {
+            "name": "de",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ate",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/cardapio/dias-especiais/{id}": {
+      "patch": {
+        "operationId": "DiasEspeciaisController_editar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "delete": {
+        "operationId": "DiasEspeciaisController_excluir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/publico/bot/voz": {
+      "post": {
+        "operationId": "RoboVozController_falar",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
           }
         }
       }
@@ -20389,20 +21867,35 @@
     "/api/v1/campanhas": {
       "get": {
         "operationId": "CampanhaController_listar",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "situacao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
+            "description": ""
           }
         }
       },
@@ -20412,6 +21905,65 @@
         "responses": {
           "201": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/campanhas/cupom": {
+      "get": {
+        "operationId": "CampanhaController_conferirCupom",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "criar",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "valor",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "duracao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -20560,20 +22112,35 @@
     "/api/v1/campanhas/optout": {
       "get": {
         "operationId": "CampanhaController_listarOptout",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "busca",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apos",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
+            "description": ""
           }
         }
       }
@@ -21995,6 +23562,73 @@
         }
       }
     },
+    "/api/v1/distribuicao/atendente/avaliacoes": {
+      "get": {
+        "operationId": "DistribuicaoController_avaliacoesDoAtendente",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "DistribuicaoController_rodarAvaliacaoDoAtendente",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/atendente/uso": {
+      "get": {
+        "operationId": "DistribuicaoController_usoDoAtendente",
+        "parameters": [
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/atendente/avaliacoes/{id}": {
+      "get": {
+        "operationId": "DistribuicaoController_avaliacaoDoAtendenteDetalhe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/distribuicao/login": {
       "post": {
         "operationId": "DistribuicaoController_login",
@@ -22154,14 +23788,7 @@
         ],
         "responses": {
           "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
+            "description": ""
           }
         }
       }
@@ -23680,6 +25307,51 @@
         ]
       }
     },
+    "/api/v1/aplicativos-conectados/{id}/parar-de-receber": {
+      "post": {
+        "operationId": "AutorizacaoLojaController_pararDeReceber",
+        "summary": "Tira uma permissão opcional de um acesso (hoje, o resumo do marketing); as outras ficam. Auditado.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "permissao"
+                ],
+                "properties": {
+                  "permissao": {
+                    "type": "string",
+                    "enum": [
+                      "marketing.resumo.enviar"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Integração — autorização pela loja"
+        ]
+      }
+    },
     "/api/v1/integracao/autorizacao/pedido": {
       "post": {
         "operationId": "AutorizacaoTokenController_pedido",
@@ -24905,8 +26577,38 @@
       "post": {
         "operationId": "BancoRepassesController_importar",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportarExtratoDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/banco-repasses/repasses-99/{id}": {
+      "get": {
+        "operationId": "BancoRepassesController_repasseDa99",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "description": ""
           }
         }
@@ -25120,6 +26822,28 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Mister"
+        ]
+      }
+    },
+    "/api/v1/marketing/liame/cartao": {
+      "get": {
+        "operationId": "MisterMarketingController_cartao",
+        "summary": "O cartão do marketing do Liame no Resumo do Mister: a situação, a data de cada resumo, os posts que saíram, o alcance médio e os avisos de marketing abertos; os pedidos pelos posts só para o presidente. Sem o Liame, sem a permissão ou esperando o primeiro resumo, diz qual.",
+        "parameters": [],
         "responses": {
           "200": {
             "description": "",
@@ -25382,6 +27106,58 @@
         "responses": {
           "200": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/ajustes": {
+      "get": {
+        "operationId": "TempoEstimadoController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "TempoEstimadoController_salvar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tempo-estimado/sombra": {
+      "get": {
+        "operationId": "TempoEstimadoController_sombra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -25935,6 +27711,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
           }
         },
         "required": [
@@ -25966,9 +27746,13 @@
             "type": "string"
           },
           "contado": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "contadoEm": {
+            "type": "string"
+          },
+          "contadoDesde": {
             "type": "string"
           },
           "porMarca": {
@@ -25994,6 +27778,14 @@
           },
           "aplicarAjuste": {
             "type": "boolean"
+          },
+          "margemRelogioMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600000
+          },
+          "concluirComFaltantes": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -26007,10 +27799,12 @@
             "type": "string"
           },
           "quantidade": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "custoUnitario": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "marca": {
             "type": "string",
@@ -26029,6 +27823,10 @@
       "CreateCompraListaDto": {
         "type": "object",
         "properties": {
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
+          },
           "nome": {
             "type": "string",
             "minLength": 2
@@ -26389,6 +28187,10 @@
       "CreateDesperdicioDto": {
         "type": "object",
         "properties": {
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
+          },
           "equipamentoId": {
             "type": "string"
           },
@@ -26456,6 +28258,10 @@
           },
           "data": {
             "type": "string"
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
           }
         },
         "required": [
@@ -26586,6 +28392,14 @@
           },
           "data": {
             "type": "string"
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
+          },
+          "unidade": {
+            "type": "string",
+            "maxLength": 40
           }
         },
         "required": [
@@ -26655,16 +28469,19 @@
             "minLength": 1
           },
           "quantidade": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "unidade": {
             "type": "string"
           },
           "fatorCorrecao": {
-            "type": "number"
+            "type": "number",
+            "minimum": 1
           },
           "custoUnitario": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "itemId": {
             "type": "string"
@@ -27121,6 +28938,10 @@
       "CreateFornecedorDto": {
         "type": "object",
         "properties": {
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
+          },
           "nome": {
             "type": "string",
             "minLength": 2
@@ -27152,13 +28973,16 @@
             "type": "string"
           },
           "qtdEsperada": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "qtdRecebida": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "custoUnitario": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "divergencia": {
             "type": "string",
@@ -27172,6 +28996,12 @@
           },
           "validade": {
             "type": "string"
+          },
+          "validadeIndefinida": {
+            "type": "boolean"
+          },
+          "validadePendente": {
+            "type": "boolean"
           },
           "fotoRef": {
             "type": "string"
@@ -27350,7 +29180,8 @@
             "type": "string"
           },
           "valor": {
-            "type": "number"
+            "type": "number",
+            "minimum": 1
           },
           "vencimento": {
             "type": "string"
@@ -27372,6 +29203,10 @@
           },
           "fotoRef": {
             "type": "string"
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
           }
         },
         "required": [
@@ -27383,7 +29218,8 @@
         "type": "object",
         "properties": {
           "data": {
-            "type": "string"
+            "type": "string",
+            "pattern": "/^\\d{4}-\\d{2}-\\d{2}$/"
           },
           "forma": {
             "type": "string",
@@ -27395,7 +29231,37 @@
             ]
           },
           "valor": {
-            "type": "number"
+            "type": "number",
+            "minimum": 1
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "CHAVE"
+          }
+        }
+      },
+      "EstornarTituloDto": {
+        "type": "object",
+        "properties": {
+          "chave": {
+            "type": "string",
+            "pattern": "CHAVE"
+          },
+          "lancamentoId": {
+            "type": "string"
+          }
+        }
+      },
+      "LiberarTravaDto": {
+        "type": "object",
+        "properties": {
+          "senha": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 400
           }
         }
       },
@@ -27547,7 +29413,8 @@
             "type": "number"
           },
           "precoPromocional": {
-            "type": "number"
+            "type": "number",
+            "minimum": 1
           },
           "selos": {
             "type": "array",
@@ -27667,6 +29534,10 @@
       "UpdateProdutoDto": {
         "type": "object",
         "properties": {
+          "versao": {
+            "type": "string",
+            "description": "updatedAt do produto lido pela tela (conferência da versão ao trocar o combo)"
+          },
           "codigo": {
             "type": "string"
           },
@@ -27733,7 +29604,8 @@
             "type": "number"
           },
           "precoPromocional": {
-            "type": "number"
+            "type": "number",
+            "minimum": 1
           },
           "selos": {
             "type": "array",
@@ -27902,6 +29774,12 @@
           },
           "formaPagamentoId": {
             "type": "string"
+          },
+          "tefPagamentoId": {
+            "type": "string"
+          },
+          "recebidoForaDaMaquininha": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -27951,6 +29829,19 @@
           },
           "idempotencyKey": {
             "type": "string"
+          },
+          "tefPagamentoIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "totalCentavosDaTela": {
+            "type": "number"
+          },
+          "senhaGestor": {
+            "type": "string",
+            "maxLength": 200
           },
           "encomendaDataEntrega": {
             "type": "string",
@@ -28178,6 +30069,49 @@
           }
         },
         "required": [
+          "ids"
+        ]
+      },
+      "ConferirEnvioDto": {
+        "type": "object",
+        "properties": {
+          "tabela": {
+            "type": "string",
+            "pattern": "/^[a-z_][a-z0-9_]*$/"
+          },
+          "coluna": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "/^[a-z_][a-z0-9_]*$/"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "versoes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "alvoTabelas": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "/^[a-z_][a-z0-9_]*$/"
+            }
+          },
+          "alvoIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "tabela",
           "ids"
         ]
       },
@@ -31231,6 +33165,18 @@
           "recebido_em",
           "situacao"
         ]
+      },
+      "ImportarExtratoDto": {
+        "type": "object",
+        "properties": {
+          "loja": {
+            "type": "string"
+          },
+          "vinculo": {
+            "type": "string",
+            "pattern": "/^[0-9a-f]{64}$/"
+          }
+        }
       },
       "ClassificarLancamentoDto": {
         "type": "object",
