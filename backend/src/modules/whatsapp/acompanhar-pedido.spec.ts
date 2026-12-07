@@ -1,4 +1,4 @@
-import { acompanharPedido, horaDoPedido } from './acompanhar-pedido';
+import { acompanharPedido, horaDoPedido, motivoDoAtraso } from './acompanhar-pedido';
 import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,6 +81,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
       cozinhaCheia: false,
+      chovendo: false,
     };
     const naCozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40') };
 
@@ -187,6 +188,32 @@ describe('o acompanhamento do pedido para o atendente', () => {
       // a retirada pronta não está atrasada: sem motivo
       const pronta = { status: 'pronto', tipo: 'retirada', canal: 'cardapio', criadoEm: as('19:40') };
       expect(acompanharPedido(pronta, { basePublica: BASE, prazo: cheia, agora: as('20:27') })!.motivoDoAtraso).toBeNull();
+    });
+
+    // F2b (mig 561): a chuva confirmada (o botão "Está chovendo" ou a estação) — o protótipo, casos b, c e e.
+    it('o motivo "chuva": no pedido atrasado que saiu, a chuva vence a cozinha cheia; na cozinha, a cozinha cheia vence', () => {
+      const saiuPelaLoja = { ...naCozinha, status: 'despachado' };
+      const chuva: PrazoDoPedido = { ...prazo, chovendo: true };
+      const chuvaECheia: PrazoDoPedido = { ...prazo, chovendo: true, cozinhaCheia: true };
+      // no prazo, nem a chuva vira desculpa
+      expect(acompanharPedido(saiuPelaLoja, { basePublica: BASE, prazo: chuva, agora: as('20:05') })!.motivoDoAtraso).toBeNull();
+      // saiu e atrasou com chuva: a chuva (a pista molhada segura a entrega), mesmo com a cozinha cheia
+      expect(acompanharPedido(saiuPelaLoja, { basePublica: BASE, prazo: chuvaECheia, agora: as('20:27') })!.motivoDoAtraso).toBe('chuva');
+      // na cozinha: a cozinha cheia vence; sem ela, a chuva
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: chuvaECheia, agora: as('20:27') })!.motivoDoAtraso).toBe('cozinhaCheia');
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: chuva, agora: as('20:27') })!.motivoDoAtraso).toBe('chuva');
+      // saiu sem chuva, com a cozinha cheia: a cozinha (saiu tarde por isso)
+      expect(acompanharPedido(saiuPelaLoja, { basePublica: BASE, prazo: { ...prazo, cozinhaCheia: true }, agora: as('20:27') })!.motivoDoAtraso).toBe('cozinhaCheia');
+      // a chuva "não sei" (sem marca) nunca vira motivo
+      expect(acompanharPedido(saiuPelaLoja, { basePublica: BASE, prazo, agora: as('20:27') })!.motivoDoAtraso).toBeNull();
+    });
+
+    it('a regra do motivo, sozinha: as quatro combinações e o "saiu"', () => {
+      expect(motivoDoAtraso({ chovendo: false, cozinhaCheia: false }, true)).toBeNull();
+      expect(motivoDoAtraso({ chovendo: true, cozinhaCheia: false }, false)).toBe('chuva');
+      expect(motivoDoAtraso({ chovendo: true, cozinhaCheia: true }, false)).toBe('cozinhaCheia');
+      expect(motivoDoAtraso({ chovendo: true, cozinhaCheia: true }, true)).toBe('chuva');
+      expect(motivoDoAtraso({ chovendo: false, cozinhaCheia: true }, true)).toBe('cozinhaCheia');
     });
   });
 

@@ -52,7 +52,7 @@ export class RoboConsultasController {
     const perguntado = aplicativoPerguntado(aplicativo);
     // A loja está atendendo AGORA (15/11): o horário do cardápio é dado fixo — confere a 99, a pausa do Regem e o servidor
     // da loja; fechada pelos aplicativos dentro do horário = `abertaAgora` false (`situacao-da-loja.ts`).
-    const [conferida, agora, avisoDeChegada, formasDoCadastro, noAplicativo] = await Promise.all([
+    const [conferida, agora, avisoDeChegada, formasDoCadastro, noAplicativo, avisoNoInicio] = await Promise.all([
       this.service.situacaoConferida(token, resumo.abertaAgora && !resumo.pausadaPelaLoja),
       // O tempo de espera AGORA (26/11, `tempo-de-espera.ts`): com a cozinha mais lenta que o normal, a faixa de agora junto
       // do tempo configurado; sem isso, nada (vale o configurado).
@@ -63,6 +63,8 @@ export class RoboConsultasController {
       this.service.formasDePagamentoDoRobo(token),
       // A loja no aplicativo perguntado, conferida na hora (05/12/2026). Sem pergunta, nada; falha = "não deu para conferir".
       perguntado ? this.noAplicativo(token, perguntado) : Promise.resolve(null),
+      // O "Avisar no início" (F2b do tempo estimado, mig 561): a loja ligou e a cozinha está na alta demanda agora. Falha: false.
+      this.service.avisoNoInicioAgora(token),
     ]);
     // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
     // avaliação, 02/12/2026), e as bandeiras de cada forma de cartão e de vale, com a resposta para a perguntada.
@@ -92,7 +94,14 @@ export class RoboConsultasController {
       },
     };
     // + as categorias por papel (bebidas, sobremesas, porções): o que oferecer no fim do pedido (F2).
-    return { ...aplicarNoResumo(comAgora, conferida), categoriasParaOferecer: categoriasPorPapel(menu), ...(noAplicativo ? { noAplicativo } : {}) };
+    const aplicado = aplicarNoResumo(comAgora, conferida);
+    return {
+      ...aplicado,
+      categoriasParaOferecer: categoriasPorPapel(menu),
+      ...(noAplicativo ? { noAplicativo } : {}),
+      // Só com a loja aberta agora (o horário e a conferência): o aviso é do começo de um pedido que pode ser feito agora.
+      ...(avisoNoInicio && aplicado.abertaAgora === true ? { avisoNoInicio: true } : {}),
+    };
   }
 
   /** O `noAplicativo`: a loja no iFood ou na 99 agora. Nunca derruba o `consultar_loja` — falhou, "não deu para conferir". */

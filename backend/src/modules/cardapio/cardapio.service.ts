@@ -193,6 +193,7 @@ import { ModuloService } from '../modulo/modulo.service';
 import { MODULO_VAGAS, PaginaParaORobo, paginaParaORobo } from '../vagas/pagina-para-o-robo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { avisoDeChegadaDaLoja } from '../../common/aviso-de-chegada';
+import { avisoNoInicioDaLoja } from '../../common/prazo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // O tema que a tela mandou, sem a chave dos eventos sazonais (ela não se grava pela rota geral).
@@ -793,7 +794,13 @@ export class CardapioService {
    * falhou no canal não conta), a última batida do servidor da loja e os canais com pedido aceito nos últimos 30 min (o
    * "vendendo agora", ERR-1476). Falhou a leitura: o veredito do horário, como antes.
    */
-  async situacaoConferida(token: string, cardapioAberto: boolean, agora: Date = new Date()): Promise<SituacaoConferida> {
+  async situacaoConferida(token: string, cardapioAberto: boolean, agoraDado?: Date): Promise<SituacaoConferida> {
+    const agora = agoraDado ?? new Date();
+    // O "vendendo agora" compara com a hora do BANCO quando ninguém passou o instante: o pedido grava `criado_em` em
+    // microssegundos e a hora do Node vem cortada em milissegundos — o pedido aceito no mesmo milissegundo ficava de fora
+    // (ERR-1506, a mesma raiz do ERR-1505). `now()` e não `clock_timestamp()`: a volátil sai da condição do índice e vira
+    // filtro; a consulta roda numa transação que começa depois da gravação do pedido.
+    const agoraSql = sql`coalesce(${agoraDado ? agoraDado.toISOString() : null}::timestamptz, now())`;
     try {
       const cfg = await this.resolver(token);
       const t = cfg.tenantId;
@@ -823,8 +830,8 @@ export class CardapioService {
         // Pelo índice `idx_pedido_externo_periodo` (tenant_id, criado_em); a loja do cardápio, ou todas se ele é da empresa.
         this.db.execute(sql`
           select distinct canal from pedido_externo
-           where tenant_id = ${t} and criado_em > ${new Date(agora.getTime() - VENDENDO_AGORA_MIN * 60_000).toISOString()}::timestamptz
-             and criado_em <= ${agora.toISOString()}::timestamptz
+           where tenant_id = ${t} and criado_em > ${agoraSql} - make_interval(mins => ${VENDENDO_AGORA_MIN}::int)
+             and criado_em <= ${agoraSql}
              and status not in ('novo', 'cancelado') and deleted_at is null
              and (${u}::uuid is null or unidade_id is null or unidade_id = ${u}::uuid)`),
       ]);
@@ -2575,6 +2582,21 @@ export class CardapioService {
     } catch (e) {
       this.logger.warn(`tempo de espera de agora não lido (vale o configurado): ${e instanceof Error ? e.message : e}`);
       return { entrega: null, retirada: null };
+    }
+  }
+
+  /**
+   * O "Avisar no início" (F2b do tempo estimado, mig 561): a loja ligou o aviso e a cozinha está na alta demanda agora — o
+   * atendente avisa, no começo do pedido, que a estimativa é ajustada pela quantidade de pedidos na cozinha. Nunca derruba o
+   * `consultar_loja`: falhou, false (sem aviso).
+   */
+  async avisoNoInicioAgora(token: string): Promise<boolean> {
+    try {
+      const cfg: any = await this.resolver(token);
+      return await avisoNoInicioDaLoja(this.db, cfg.tenantId, cfg.unidadeId ?? null);
+    } catch (e) {
+      this.logger.warn(`"avisar no início" não lido (sem aviso): ${e instanceof Error ? e.message : e}`);
+      return false;
     }
   }
 

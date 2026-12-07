@@ -226,6 +226,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
       lojaAvisouOAtraso: true,
       avisaSozinhoSeAtrasar: false,
       cozinhaCheia: false,
+      chovendo: false,
     });
     expect(prazos.get(retirada)).toEqual({
       prometidoMin: 20,
@@ -235,6 +236,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
       cozinhaCheia: false,
+      chovendo: false,
     });
     expect(prazos.has(ifood)).toBe(false); // o iFood sem a hora prometida no pedido: sem prazo (não inventar)
     expect(prazos.has(agendado)).toBe(false); // o agendado tem o horário dele
@@ -256,6 +258,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
       cozinhaCheia: false,
+      chovendo: false,
     });
     await q(`update cardapio_config set tempo_entrega_min = 0 where tenant_id = $1`, [semAjuste]);
     expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).size).toBe(0);
@@ -292,6 +295,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false, // o aviso automático é do cardápio próprio
       cozinhaCheia: false,
+      chovendo: false,
     });
     expect(prazos.get(ifood)).toEqual(doCanal('ifood', 50));
     expect(prazos.get(ifoodRetirada)).toEqual(doCanal('ifood', 25));

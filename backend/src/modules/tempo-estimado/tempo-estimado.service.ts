@@ -5,6 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { camposDaPromessaSql, pedidoAgendadoSql, promessaDoCanal } from '../../common/promessa-do-canal';
 import { REGUAS } from '../../common/tempo-estimado-niveis';
+import { ajustesDaLinha, type AjustesDoTempo, type FonteDaChuva } from '../../common/tempo-estimado-ajustes';
 import {
   aprenderLoja,
   calcularFoto,
@@ -57,7 +58,16 @@ function numero(v: unknown): number | null {
 /** O múltiplo de 5 min em que a volta cai. */
 export const instanteDaVolta = (agora: Date) => new Date(Math.floor(agora.getTime() / (5 * MIN)) * 5 * MIN);
 
-export type LojaDaVolta = { unidadeId: string; tenantId: string; fuso: string; configuradoMin: number | null };
+export type LojaDaVolta = {
+  unidadeId: string;
+  tenantId: string;
+  fuso: string;
+  configuradoMin: number | null;
+  /** Os ajustes da loja (mig 561); a loja sem linha, os padrões. Opcional nos testes que montam a loja à mão. */
+  ajustes?: AjustesDoTempo;
+  /** A chuva valendo no instante da volta (o botão "Está chovendo" ou a estação), com a fonte e desde quando; null = "não sei". */
+  chuva?: { fonte: FonteDaChuva; desde: Date } | null;
+};
 
 export type ResumoDaVolta = {
   instante: Date;
@@ -143,6 +153,9 @@ export class TempoEstimadoService {
           anterior: anteriores.get(l.unidadeId) ?? null,
           agora: instante,
           fuso: l.fuso,
+          // F2b (mig 561): os ajustes da loja e a chuva confirmada; sem marca, "não sei" (nunca "não").
+          ajustes: l.ajustes,
+          chuva: l.chuva ? 'sim' : 'nao_sei',
         }),
       }));
       const gravadas = await this.gravarFotos(fotos, instante);
@@ -186,7 +199,9 @@ export class TempoEstimadoService {
           from recentes r
           join unidade u on u.tenant_id = r.tenant_id and u.deleted_at is null and (u.id = r.unidade_id or r.unidade_id is null)
       )
-      select l.id as unidade_id, l.tenant_id, l.timezone, cfg.tempo_entrega_min
+      select l.id as unidade_id, l.tenant_id, l.timezone, cfg.tempo_entrega_min,
+             aj.margem_min, aj.minimo_min, aj.maximo_min, aj.extra_chuva_min, aj.aviso_no_inicio,
+             ch.fonte as chuva_fonte, ch.inicio as chuva_desde
         from lojas l
         left join lateral (
           select c.tempo_entrega_min
@@ -195,12 +210,26 @@ export class TempoEstimadoService {
            order by (c.unidade_id is not distinct from l.id) desc, (c.unidade_id is null) desc
            limit 1
         ) cfg on true
+        -- Os ajustes da loja (mig 561): a junção confere a empresa nas duas pontas (V130).
+        left join tempo_loja_ajuste aj on aj.unidade_id = l.id and aj.tenant_id = l.tenant_id
+        -- A chuva valendo NO INSTANTE da volta (o botão vale 2 h; "Parou de chover" fecha antes).
+        left join lateral (
+          select c.fonte, c.inicio
+            from tempo_chuva c
+           where c.unidade_id = l.id and c.tenant_id = l.tenant_id
+             and c.inicio <= ${t}::timestamptz and c.ate > ${t}::timestamptz and (c.fim is null or c.fim > ${t}::timestamptz)
+           order by c.inicio desc
+           limit 1
+        ) ch on true
        order by l.tenant_id, l.id`);
     return linhas(r).map((x) => ({
       unidadeId: String(x.unidade_id),
       tenantId: String(x.tenant_id),
       fuso: String(x.timezone || 'America/Sao_Paulo'),
       configuradoMin: numero(x.tempo_entrega_min),
+      // Sem linha de ajuste, as colunas vêm nulas: `ajustesDaLinha` devolve os padrões de cada uma.
+      ajustes: ajustesDaLinha(x.margem_min == null ? null : x),
+      chuva: x.chuva_fonte ? { fonte: x.chuva_fonte as FonteDaChuva, desde: data(x.chuva_desde)! } : null,
     }));
   }
 
@@ -439,24 +468,32 @@ export class TempoEstimadoService {
       canais: f.canais,
       ultima_hora: f.ultimaHora,
       chuva: f.chuva,
+      // De onde veio a chuva = sim (o botão ou a estação) e desde quando (F2b, mig 561); "não sei" vai sem os dois.
+      chuva_fonte: f.chuva === 'sim' ? (l.chuva?.fonte ?? null) : null,
+      chuva_em: f.chuva === 'sim' && l.chuva ? l.chuva.desde.toISOString() : null,
       prazo_configurado_min: f.prazoConfiguradoMin,
       prazo_calculado_min: f.prazoCalculadoMin,
       prazo_sombra_min: f.prazoSombraMin,
       prazo_sombra_desde: f.prazoSombraDesde ? f.prazoSombraDesde.toISOString() : null,
+      // A margem e o extra da chuva que entraram na conta (mig 561): a faixa do painel mostra a conta exata.
+      margem_min: f.margemMin,
+      chuva_extra_min: f.chuvaExtraMin,
     }));
     const r: any = await this.db.execute(sql`
       insert into tempo_loja_foto (tenant_id, unidade_id, instante, nivel, carga, em_andamento, atrasados, preparo_n, preparo_min,
              preparo_normal_min, preparo_esperado_min, preparo_usado_min, trajeto_n, trajeto_min, trajeto_fonte, regime, motivo, sinais,
-             canais, ultima_hora, chuva, prazo_configurado_min, prazo_calculado_min, prazo_sombra_min, prazo_sombra_desde)
+             canais, ultima_hora, chuva, chuva_fonte, chuva_em, prazo_configurado_min, prazo_calculado_min, prazo_sombra_min,
+             prazo_sombra_desde, margem_min, chuva_extra_min)
       select x.tenant_id, x.unidade_id, ${t}::timestamptz, x.nivel, x.carga, x.em_andamento, x.atrasados, x.preparo_n, x.preparo_min,
              x.preparo_normal_min, x.preparo_esperado_min, x.preparo_usado_min, x.trajeto_n, x.trajeto_min, x.trajeto_fonte, x.regime,
-             x.motivo, coalesce(x.sinais, '{}'), x.canais, x.ultima_hora, x.chuva, x.prazo_configurado_min, x.prazo_calculado_min,
-             x.prazo_sombra_min, x.prazo_sombra_desde
+             x.motivo, coalesce(x.sinais, '{}'), x.canais, x.ultima_hora, x.chuva, x.chuva_fonte, x.chuva_em, x.prazo_configurado_min,
+             x.prazo_calculado_min, x.prazo_sombra_min, x.prazo_sombra_desde, x.margem_min, x.chuva_extra_min
         from jsonb_to_recordset(${json(rs)}::jsonb) as x(tenant_id uuid, unidade_id uuid, nivel smallint, carga integer,
              em_andamento integer, atrasados integer, preparo_n integer, preparo_min numeric, preparo_normal_min numeric,
              preparo_esperado_min numeric, preparo_usado_min numeric, trajeto_n integer, trajeto_min numeric, trajeto_fonte text,
-             regime text, motivo text, sinais text[], canais jsonb, ultima_hora integer, chuva text, prazo_configurado_min integer,
-             prazo_calculado_min integer, prazo_sombra_min integer, prazo_sombra_desde timestamptz)
+             regime text, motivo text, sinais text[], canais jsonb, ultima_hora integer, chuva text, chuva_fonte text,
+             chuva_em timestamptz, prazo_configurado_min integer, prazo_calculado_min integer, prazo_sombra_min integer,
+             prazo_sombra_desde timestamptz, margem_min smallint, chuva_extra_min numeric)
       on conflict (unidade_id, instante) do nothing
       returning unidade_id`);
     return new Set(linhas(r).map((x) => String(x.unidade_id)));

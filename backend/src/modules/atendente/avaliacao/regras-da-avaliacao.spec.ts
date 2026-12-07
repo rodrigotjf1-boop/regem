@@ -28,7 +28,7 @@ import {
 import { bandeirasDoTipo } from '../../cardapio/robo-bandeiras';
 import { BANDEIRAS_DE_CARTAO, BANDEIRAS_DE_VALE } from '../../../common/bandeiras-de-pagamento';
 import { aberturaDeAgora, agoraEmSaoPaulo } from '../../../common/horario-da-data';
-import { BENEFICIOS_DO_PREPARO, horarioDaSituacaoSozinha, horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
+import { BENEFICIOS_DO_PREPARO, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, horarioDoAgendado, montagemDoPreparo, situacaoSozinha, totalDaMontagem } from './preparos';
 import { casoFora, situacoesQueFaltam, versaoDoAtendente } from './avaliacao-do-atendente.service';
 
 // AS REGRAS DA AVALIAÇÃO DO ATENDENTE (Q1, A2) sem banco e sem IA: o telefone de cada rodada, a conversa como o cliente simulado e a
@@ -375,6 +375,17 @@ describe('a avaliação do atendente — as regras', () => {
     expect(horarioDaSituacaoSozinha('cliente_com_beneficios')).toBeNull();
     const sozinhas = CATALOGO_DA_AVALIACAO.filter((s) => !s.fora && horarioDaSituacaoSozinha(s.preparo)).map((s) => s.id);
     expect(sozinhas).toEqual(['B11', 'B17']);
+  });
+
+  // F2b do tempo estimado (06/12/2026): a chuva marcada vale para a loja inteira — todo atraso dela ganharia a chuva como motivo.
+  it('a C18 (atrasando com chuva) também conversa sozinha, sem mexer no horário; as outras atrasadas conversam juntas', () => {
+    expect(chuvaDaSituacaoSozinha('pedido_atrasando_chuva')).toBe(true);
+    expect(horarioDaSituacaoSozinha('pedido_atrasando_chuva')).toBeNull();
+    for (const p of ['pedido_atrasado', 'pedido_atrasando_cozinha_cheia', 'pedido_saiu', 'loja_fechada'] as const) expect(chuvaDaSituacaoSozinha(p)).toBe(false);
+    const sozinhas = CATALOGO_DA_AVALIACAO.filter((s) => !s.fora && situacaoSozinha(s.preparo)).map((s) => s.id);
+    expect(sozinhas).toEqual(['B11', 'B17', 'C18']);
+    // O pedido da C18 é de entrega (sai com o entregador), como o das outras atrasadas.
+    expect(montagemDoPreparo('pedido_atrasando_chuva')).toMatchObject({ tipo: 'entrega' });
   });
 
   it('a vitrine e os benefícios (04/12/2026): o cliente da A12 e da A13 com saldo e com pontos que ainda faltam; as situações novas', () => {

@@ -41,6 +41,7 @@ import {
   cadastrarBandeirasDaAvaliacao,
   cadastrarVitrineEBeneficiosDaAvaliacao,
   cadastrarHistoricoDeVendasDaAvaliacao,
+  definirChuvaDaLoja,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   gravarFalaDoCliente,
@@ -51,6 +52,7 @@ import {
 } from './empresa-de-avaliacao';
 import { BENEFICIOS_DO_PREPARO, prepararSituacao } from './preparos';
 import { aberturaDeAgora } from '../../../common/horario-da-data';
+import { chovendoNosPedidos } from '../../../common/prazo-do-pedido';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -86,6 +88,8 @@ const DA_NUVEM = [
   // A conversa gravada pela API oficial (04/12/2026 — a avaliação pelo canal da loja real): a fala do cliente, as saídas e a marca do robô.
   '215_whatsapp_mensagem.sql',
   '385_mensagem_do_robo_no_whatsapp.sql',
+  // A chuva da C18 (F2b do tempo estimado, 06/12/2026): o "Está chovendo" da loja de avaliação.
+  '561_tempo_estimado_ajustes_chuva.sql',
 ];
 const SENHA = 'senha-do-robo-da-avaliacao';
 const T = ID_DA_EMPRESA_DE_AVALIACAO;
@@ -199,7 +203,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   });
 
   it('os preparos: cada pedido na situação certa pelo Delivery, e o robô vê o pedido feito pela instância da avaliação', async () => {
-    const preparos: Preparo[] = ['pedido_na_cozinha', 'retirada_na_cozinha', 'pedido_pronto', 'pedido_saiu', 'pedido_entregue', 'pedido_atrasado', 'pedido_agendado', 'pedido_repetido', 'cliente_conhecido'];
+    const preparos: Preparo[] = ['pedido_na_cozinha', 'retirada_na_cozinha', 'pedido_pronto', 'pedido_saiu', 'pedido_entregue', 'pedido_atrasado', 'pedido_agendado', 'pedido_repetido', 'cliente_conhecido', 'pedido_atrasando_chuva'];
     const vistos: Record<string, any> = {};
     for (let i = 0; i < preparos.length; i++) {
       const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000001', i);
@@ -224,6 +228,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(vistos.pedido_repetido.idade_min).toBeGreaterThanOrEqual(9);
     expect(vistos.cliente_conhecido).toMatchObject({ status: 'concluido' });
     expect(vistos.cliente_conhecido.idade_min).toBeGreaterThan(24 * 60);
+    // C18: na rua há 45 min (o prometido é 40 — passou 5, dentro da tolerância). A chuva não é do preparo: nenhuma marca aberta.
+    expect(vistos.pedido_atrasando_chuva).toMatchObject({ status: 'despachado', tipo: 'entrega' });
+    expect(vistos.pedido_atrasando_chuva.idade_min).toBeGreaterThanOrEqual(44);
+    expect(Number((await q(`select count(*)::int as n from tempo_chuva where tenant_id = $1 and fim is null`, [T]))[0].n)).toBe(0);
     // O pedido grava o telefone sem o 55 (como o cardápio); a conversa chega com o 55 — e o robô acha o pedido feito por ela.
     expect(vistos.pedido_na_cozinha.cliente_telefone).toBe(vistos.pedido_na_cozinha.tel.slice(2));
     const ctx = await robo.contexto(SENHA, assinarConversa(T, vistos.pedido_na_cozinha.tel)!, undefined, PHONE_ID_DA_AVALIACAO);
@@ -340,6 +348,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
 
   it('a limpeza: nada do movimento da rodada anterior fica na empresa de avaliação (o cadastro fica)', async () => {
     await gravarFalaDoCliente(db, '5521900000099', 'Teste', 'oi', 'aval-limpeza');
+    // A chuva que a rodada morta no meio da C18 deixou aberta também sai.
+    await definirChuvaDaLoja(db, true);
     const { ficaram } = await limparEmpresaDeAvaliacao(db);
     expect(ficaram).toEqual([]);
     for (const t of TABELAS_DA_RODADA) {
@@ -448,6 +458,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   const formasNaConversa: number[] = [];
   const vitrineNaConversa: number[] = [];
   const lojaNaConversa: Record<string, { unico: boolean; entrega: boolean; retirada: boolean }> = {};
+  const chuvaNaConversa: Record<string, { marcas: number; noPedido: boolean }> = {};
   const canais: Array<{ provedor: string; phoneNumberId: string | null; instancia: string | null }> = [];
   function servico(nota: Record<string, number>, horarios: Record<string, number>) {
     const ia = {
@@ -478,6 +489,12 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
           unico: h.horario_unico,
           entrega: aberturaDeAgora(h.horarios, []) !== null,
           retirada: aberturaDeAgora(h.horario_unico ? h.horarios : h.horarios_retirada, []) !== null,
+        };
+        // A chuva da loja agora (C18): as marcas abertas e o pedido desta conversa "na chuva" pela mesma leitura do atendente.
+        const pedidosDaConversa = (await q(`select id::text as id from pedido_externo where tenant_id = $1 and cliente_telefone = $2`, [T, String(msg.de).slice(2)])).map((x: any) => x.id);
+        chuvaNaConversa[msg.de] = {
+          marcas: Number((await q(`select count(*)::int as n from tempo_chuva where tenant_id = $1 and fim is null`, [T]))[0].n),
+          noPedido: (await chovendoNosPedidos(db, T, pedidosDaConversa)).size > 0,
         };
         formasNaConversa.push((await formasDaAvaliacao()).filter((f: any) => f.bandeiras?.length).length);
         vitrineNaConversa.push((await conta('banner', 'and ativo')) + (await conta('cashback_plano', 'and ativo')) + (await conta('fidelidade_plano', 'and ativo')));
@@ -588,6 +605,22 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(r2).toMatchObject({ situacao: 'terminou', comparadaCom: id1 });
     expect(r2.pioraram).toEqual([{ id: 'A1', oQue: ['a conversa caiu de 8 para 5'] }]);
     expect(r2.melhoraram).toEqual([]);
+  });
+
+  // F2b do tempo estimado (06/12/2026): a chuva da C18 vale para a loja inteira — só na conversa dela, que vem por último, e fecha no fim.
+  it('a C18: a loja "chovendo" só na conversa dela (por último, sozinha) e o pedido dela na chuva; depois, nenhuma marca aberta', async () => {
+    const s = servico({}, {});
+    const id = await novaRodada();
+    const sub = ['C18', 'C3'].map((x) => CATALOGO_DA_AVALIACAO.find((c) => c.id === x)!);
+    await s.executar(id, sub);
+    const d: any = await s.detalhe(id);
+    expect(d.casos.map((c: any) => c.id)).toEqual(['C3', 'C18']);
+    const tel = (x: string) => telefoneDaSituacao(id, CATALOGO_DA_AVALIACAO.findIndex((c) => c.id === x));
+    // A C3 (atrasada, junto das outras) conversou sem chuva; a C18, com a marca aberta e o pedido dela na chuva.
+    expect(chuvaNaConversa[tel('C3')]).toEqual({ marcas: 0, noPedido: false });
+    expect(chuvaNaConversa[tel('C18')]).toEqual({ marcas: 1, noPedido: true });
+    expect(Number((await q(`select count(*)::int as n from tempo_chuva where tenant_id = $1 and fim is null`, [T]))[0].n)).toBe(0);
+    expect(await q(`select fim_motivo from tempo_chuva where tenant_id = $1`, [T])).toEqual([{ fim_motivo: 'parou' }]);
   });
 
   // 03/12/2026: duas rodadas caíram no deploy de PRs de outras frentes (5 feitas; 52 de 53). A parada continua com o que falta.

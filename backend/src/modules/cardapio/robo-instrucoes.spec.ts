@@ -98,6 +98,27 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f88 (06/12/2026, F2b do tempo estimado — mig 561): a chuva como motivo (saiu = a pista molhada e "já está a caminho"; na
+  // loja = "pode demorar um pouco mais", sem "a caminho") e o "Avisar no início" (uma vez, sem quantidade, sem desculpa). Nos dois fluxos.
+  it('.f88: a chuva como motivo do atraso (saiu × na loja) e o aviso no início do pedido, sem quantidade e sem desculpa', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-06.f88').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      const atrasado = t.slice(t.indexOf('- PEDIDO ATRASADO'), t.indexOf('\n', t.indexOf('- PEDIDO ATRASADO')));
+      expect(atrasado).toContain('com motivoDoAtraso = chuva e o pedido já saiu (veio saiuAs)');
+      expect(atrasado).toContain('a pista fica molhada e a entrega demora um pouco mais');
+      expect(atrasado).toContain('seu pedido já está a caminho');
+      expect(atrasado).toContain('com motivoDoAtraso = chuva e o pedido ainda na loja, diga que pode demorar um pouco mais por causa da chuva, sem dizer que está a caminho');
+      // Sem o motivo, continua sem chuva inventada.
+      expect(atrasado).toContain('sem motivoDoAtraso, não dê motivo nenhum (nem trânsito, nem chuva, nem falta de entregador)');
+      const tempo = t.slice(t.indexOf('- Tempo de entrega ou de retirada'), t.indexOf('\n', t.indexOf('- Tempo de entrega ou de retirada')));
+      expect(tempo).toContain('Com avisoNoInicio = true no consultar_loja');
+      expect(tempo).toContain('a estimativa de tempo é ajustada automaticamente de acordo com a quantidade de pedidos na cozinha');
+      expect(tempo).toContain('sem dizer quantos pedidos, sem pedir desculpa (ainda não houve atraso) e sem prometer horário');
+      expect(tempo).toContain('sem avisoNoInicio, não faça esse aviso');
+    }
+  });
+
   // .f86 (05/12/2026, pedido do dono): "está aberto no iFood?" vai ao consultar_loja com o aplicativo e se responde pelo
   // noAplicativo — nunca pelo abertaAgora. Só no fluxo 2 (o atendente do Regem manda o campo; o fluxo 1 do n8n não tem).
   it('.f86: a loja no iFood ou na 99 pelo noAplicativo, conferido na hora; nunca pelo abertaAgora', () => {

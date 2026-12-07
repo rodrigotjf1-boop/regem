@@ -5,7 +5,11 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
-import { cozinhaCheiaDosPedidos } from '../../common/prazo-do-pedido';
+import { avisoNoInicioDaLoja, chovendoNosPedidos, cozinhaCheiaDosPedidos } from '../../common/prazo-do-pedido';
+import { AJUSTES_DO_TEMPO_PADRAO, prazoDaConta } from '../../common/tempo-estimado-ajustes';
+import { NIL_UUID } from '../../auth/unidade-atual.decorator';
+import { TempoAgoraService } from './tempo-agora.service';
+import { SOMBRA_DIAS, SOMBRA_MINIMO_ENTREGAS, TempoAjustesService } from './tempo-ajustes.service';
 import { medidasDaLoja } from '../../common/tempo-estimado-niveis';
 import * as regras from './tempo-estimado.regras';
 import { TempoEstimadoService } from './tempo-estimado.service';
@@ -26,7 +30,8 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('tempo-estimado-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
-const MIG = join(__dirname, '../../../../database/migrations/560_tempo_estimado.sql');
+// A 560 (a rotina) e a 561 (os ajustes da loja e a chuva — F2b), nessa ordem.
+const MIGS = ['560_tempo_estimado.sql', '561_tempo_estimado_ajustes_chuva.sql'].map((m) => join(__dirname, '../../../../database/migrations', m));
 const MIN = 60_000;
 const DIA = 24 * 60 * MIN;
 // Sábado, 21/11/2026, 21h00 em Brasília. Data FIXA no passado do relógio (V46, ERR-1016): os níveis gravados durante o teste
@@ -119,12 +124,13 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM
-    // A 560 é só da nuvem: o banco do CI é o de uma loja (ERR-273). Só esta spec a aplica (ERR-451).
+    // A 560 e a 561 são só da nuvem: o banco do CI é o de uma loja (ERR-273). Só esta spec aplica a 560 (ERR-451); a 561 também a
+    // rodada da avaliação do atendente (a chuva da C18), com `migrationJaCriada` e a trava da empresa — tabelas novas, sem gatilho.
     await repetirNaCorridaDeCatalogo(async () => {
       const c = await pool.connect();
       try {
         await c.query('begin');
-        await c.query(comTravaDaEmpresa(readFileSync(MIG, 'utf8')));
+        for (const m of MIGS) await c.query(comTravaDaEmpresa(readFileSync(m, 'utf8')));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
@@ -136,7 +142,7 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
   });
 
   afterAll(async () => {
-    for (const t of ['pedido_prazo', 'tempo_episodio', 'tempo_loja_foto', 'tempo_loja_hora', 'tempo_loja_aprendizado', 'pedido_externo', 'cardapio_config', 'unidade'])
+    for (const t of ['tempo_chuva', 'tempo_loja_ajuste', 'pedido_prazo', 'tempo_episodio', 'tempo_loja_foto', 'tempo_loja_hora', 'tempo_loja_aprendizado', 'pedido_externo', 'cardapio_config', 'colaborador', 'unidade'])
       await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
     await q(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => {});
     await pool.end();
@@ -213,6 +219,8 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
         prazo_configurado_min: 40,
         prazo_calculado_min: null,
         prazo_sombra_min: null,
+        margem_min: null, // sem conta, nada entrou (mig 561)
+        chuva_extra_min: null,
       });
       expect(Number(f.preparo_min)).toBe(11);
       expect(f.sinais).toEqual([]);
@@ -402,6 +410,47 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
       expect((await cozinhaCheiaDosPedidos(db, randomUUID(), [c0, e2, sl], em(16))).size).toBe(0);
       expect((await cozinhaCheiaDosPedidos(db, T, ['nao-e-uuid'], em(16))).size).toBe(0);
     });
+
+    // F2b (06/12/2026, mig 561): os ajustes da loja e a chuva marcada entram na conta da rotina; a foto guarda de onde veio a chuva;
+    // o atendente lê a chuva dos pedidos e o "Avisar no início" pela mesma régua de tempo (a foto de até 12 min). Depois das voltas
+    // de +65 (o episódio fechado), nesta loja que aprendeu.
+    it('os ajustes e a chuva na conta da rotina; a chuva dos pedidos e o "Avisar no início" para o atendente', async () => {
+      const ajustes = { margemMin: 20, minimoMin: null, maximoMin: 90, extraChuvaMin: 10, avisoNoInicio: false };
+      await q(`insert into tempo_loja_ajuste (unidade_id, tenant_id, margem_min, maximo_min, extra_chuva_min) values ($1, $2, 20, 90, 10)`, [C, T]);
+      await q(`insert into tempo_chuva (tenant_id, unidade_id, inicio, ate, fonte) values ($1, $2, $3, $4, 'botao')`, [T, C, em(68), em(68 + 120)]);
+      await svc.volta(em(70), T);
+      const f = await foto(C, 70);
+      expect(f).toMatchObject({ chuva: 'sim', chuva_fonte: 'botao', nivel: 4 });
+      expect(quandoFoi(f.chuva_em)).toBe(iso(68));
+      const [preparo, trajeto] = [Number(f.preparo_usado_min), Number(f.trajeto_min)];
+      const esperado = prazoDaConta({ preparoMin: preparo, trajetoMin: trajeto, chovendo: true, ajustes, configuradoMin: 45 });
+      expect(f.prazo_calculado_min).toBe(esperado);
+      // A foto guarda o que entrou na conta (a tela mostra estes, não o ajuste cru): a margem da loja e os 10 da chuva inteiros.
+      expect([Number(f.margem_min), Number(f.chuva_extra_min)]).toEqual([20, 10]);
+      // Com o padrão (15 de margem) e sem a chuva, o prazo seria menor: a margem da loja e o extra da chuva entraram.
+      expect(esperado).toBeGreaterThan(prazoDaConta({ preparoMin: preparo, trajetoMin: trajeto, chovendo: false, ajustes: AJUSTES_DO_TEMPO_PADRAO, configuradoMin: 45 }));
+
+      // A chuva dos pedidos (o motivo do atraso): valendo em +70 para o pedido da loja e o sem loja (V4); antes dela, não; outra empresa, não.
+      const id = async (k: string) => (await q(`select id from pedido_externo where tenant_id = $1 and display_id = $2`, [T, k]))[0].id as string;
+      const [c0, sl] = [await id('c0'), await id('sl')];
+      expect([...(await chovendoNosPedidos(db, T, [c0, sl], em(70)))].sort()).toEqual([c0, sl].sort());
+      expect((await chovendoNosPedidos(db, T, [c0, sl], em(60))).size).toBe(0);
+      expect((await chovendoNosPedidos(db, randomUUID(), [c0, sl], em(70))).size).toBe(0);
+      // "Parou de chover" em +80: em +90 não chove mais.
+      await q(`update tempo_chuva set fim = $2, fim_motivo = 'parou' where unidade_id = $1 and fim is null`, [C, em(80)]);
+      expect((await chovendoNosPedidos(db, T, [c0, sl], em(90))).size).toBe(0);
+      expect((await chovendoNosPedidos(db, T, [c0, sl], em(75))).size).toBe(2);
+
+      // "Avisar no início": desligado, nunca; ligado, só com a foto de até 12 min na alta (a de +5 em +16; a de +70 é normal).
+      expect(await avisoNoInicioDaLoja(db, T, C, em(16))).toBe(false);
+      await q(`update tempo_loja_ajuste set aviso_no_inicio = true where unidade_id = $1`, [C]);
+      expect(await avisoNoInicioDaLoja(db, T, C, em(16))).toBe(true);
+      expect(await avisoNoInicioDaLoja(db, T, null, em(16))).toBe(true); // o cardápio sem loja: qualquer loja da empresa
+      expect(await avisoNoInicioDaLoja(db, T, C, em(18))).toBe(false); // a de +5 passou de 12 min
+      expect(await avisoNoInicioDaLoja(db, T, C, em(72))).toBe(false); // a de agora é normal
+      expect(await avisoNoInicioDaLoja(db, randomUUID(), C, em(16))).toBe(false); // outra empresa
+      expect(await avisoNoInicioDaLoja(db, T, 'nao-e-uuid', em(16))).toBe(false); // id de loja inválido: sem aviso
+    });
   });
 
   // ── 3. os níveis aprendidos pela rotina ──────────────────────────────────────────────────────────────────────────────────
@@ -552,6 +601,405 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
       consultas = 0;
       expect((await medido.volta(AGORA, tres.t)).fotos).toBe(3);
       expect(consultas).toBe(comUma);
+    });
+  });
+
+  // ── 5. o painel: o "tempo agora", a chuva, a causa e os ajustes (F2b, mig 561) ──────────────────────────────────────────
+  // Com o relógio de verdade (as gravações usam o `clock_timestamp()` do banco). A auditoria é falsa e anota o que receberia.
+  describe('o painel: o tempo agora, "Está chovendo", a causa do episódio e os ajustes (F2b)', () => {
+    let T: string;
+    let E: string;
+    let P: string;
+    let T2: string;
+    let lojas2: string[];
+    let EP: string; // o episódio de alta demanda (pede causa)
+    let EPS: string; // a medida suspeita (não pede)
+    const auditadas: any[] = [];
+    const auditoria = { registrar: async (x: any) => void auditadas.push(x) } as any;
+    const agoraSvc = new TempoAgoraService(db, auditoria);
+    const ajustesSvc = new TempoAjustesService(db, auditoria, agoraSvc);
+    const user = () => ({ tenantId: T, colaboradorId: P, categoria: 'gerente' });
+    const abertas = async () => q(`select id from tempo_chuva where unidade_id = $1 and fim is null`, [E]);
+
+    beforeAll(async () => {
+      ({ t: T, lojas: [E] } = await empresa('teste tempo — painel', [{ nome: 'Loja do painel' }]));
+      ({ t: T2, lojas: lojas2 } = await empresa('teste tempo — painel de duas lojas', [{ nome: 'Loja A' }, { nome: 'Loja B' }]));
+      P = (await q(`insert into colaborador (tenant_id, nome, unidade_id) values ($1, 'Pessoa de teste', $2) returning id`, [T, E]))[0].id;
+      await q(`insert into cardapio_config (tenant_id, unidade_id, token, tempo_entrega_min) values ($1, $2, $3, 40)`, [T, E, tok()]);
+      await q(
+        `insert into tempo_loja_foto (tenant_id, unidade_id, instante, nivel, regime, carga, prazo_configurado_min)
+         values ($1, $2, now() - interval '3 minutes', 2, 'alta', 16, 40)`,
+        [T, E],
+      );
+      EP = (await q(`insert into tempo_episodio (tenant_id, unidade_id, tipo, inicio) values ($1, $2, 'alta_demanda', now() - interval '20 minutes') returning id`, [T, E]))[0].id;
+      EPS = (await q(`insert into tempo_episodio (tenant_id, unidade_id, tipo, canal, inicio) values ($1, $2, 'medida_suspeita', 'ifood', now() - interval '10 minutes') returning id`, [T, E]))[0].id;
+    });
+
+    it('o tempo agora: a foto de até 12 min, os episódios abertos (o que pede causa), os ajustes padrão e nada publicado', async () => {
+      const a = await agoraSvc.agora(T, null);
+      expect(a).toMatchObject({ unidadeId: E, chuva: null, ajustes: AJUSTES_DO_TEMPO_PADRAO, publicado: false });
+      expect(a.foto).toMatchObject({ nivel: 2, regime: 'alta', carga: 16, prazoConfiguradoMin: 40 });
+      const eps = a.episodios.map((e) => `${e.id}|${e.tipo}|${e.pedeCausa}`).sort();
+      expect(eps).toEqual([`${EP}|alta_demanda|true`, `${EPS}|medida_suspeita|false`].sort());
+      expect(await agoraSvc.agora(T, E)).toMatchObject({ unidadeId: E });
+      // A foto passou de 12 min: sem foto (a tela diz "sem medida agora", não um número velho).
+      expect((await agoraSvc.lerAgora(T, E, new Date(Date.now() + 13 * MIN))).foto).toBeNull();
+      // Duas lojas sem escolher: "escolha a loja"; a loja de outra empresa e a conta sem loja: 400.
+      expect(await agoraSvc.agora(T2, null)).toMatchObject({ unidadeId: null, escolhaALoja: true });
+      await expect(agoraSvc.agora(T, lojas2[0])).rejects.toThrow('Essa loja não é desta empresa.');
+      await expect(agoraSvc.agora(T, NIL_UUID)).rejects.toThrow('Sua conta não tem loja');
+    });
+
+    it('"Está chovendo": vale 2 h, de novo estende a mesma marca, dois toques juntos fazem uma; "Parou" fecha; a vencida fecha como venceu', async () => {
+      const a1 = await agoraSvc.marcarChuva(user(), null, { chovendo: true });
+      expect(a1.chuva).toMatchObject({ fonte: 'botao' });
+      expect(Math.round((new Date(a1.chuva!.ate).getTime() - new Date(a1.chuva!.desde).getTime()) / MIN)).toBe(120);
+      const a2 = await agoraSvc.marcarChuva(user(), E, { chovendo: true });
+      expect(a2.chuva!.id).toBe(a1.chuva!.id);
+      expect(new Date(a2.chuva!.ate).getTime()).toBeGreaterThanOrEqual(new Date(a1.chuva!.ate).getTime());
+      await Promise.all([agoraSvc.marcarChuva(user(), null, { chovendo: true }), agoraSvc.marcarChuva(user(), null, { chovendo: true })]);
+      expect(await abertas()).toHaveLength(1);
+      expect(auditadas.filter((x) => x.entidadeTipo === 'tempo_chuva').map((x) => x.acao)).toEqual(['chuva_marcada', 'chuva_estendida', 'chuva_estendida', 'chuva_estendida']);
+      // O atendente vê a chuva no pedido da loja (o motivo do atraso).
+      const { pc } = await inserir(T, E, [{ k: 'pc', criado: -5 }]);
+      expect([...(await chovendoNosPedidos(db, T, [pc]))]).toEqual([pc]);
+      // O corpo: só `chovendo`, verdadeiro ou falso (V15, V158).
+      for (const corpo of [{ chovendo: 'sim' }, { chovendo: true, ate: '23:00' }, null, [true]]) await expect(agoraSvc.marcarChuva(user(), null, corpo)).rejects.toThrow();
+      const a3 = await agoraSvc.marcarChuva(user(), null, { chovendo: false });
+      expect(a3.chuva).toBeNull();
+      expect((await q(`select fim_motivo, fim_por::text as fim_por from tempo_chuva where id = $1`, [a1.chuva!.id]))[0]).toEqual({ fim_motivo: 'parou', fim_por: P });
+      const antes = auditadas.length;
+      await agoraSvc.marcarChuva(user(), null, { chovendo: false }); // nada aberto: nada muda, nada auditado
+      expect(auditadas.length).toBe(antes);
+      expect((await chovendoNosPedidos(db, T, [pc])).size).toBe(0);
+      // A marca que venceu aberta (o "até" no passado) fecha como "venceu", no próprio "até", quando a loja marca de novo.
+      await q(`insert into tempo_chuva (tenant_id, unidade_id, inicio, ate) values ($1, $2, now() - interval '3 hours', now() - interval '1 hour')`, [T, E]);
+      const a4 = await agoraSvc.marcarChuva(user(), null, { chovendo: true });
+      expect(await q(`select fim_motivo, fim = ate as no_ate from tempo_chuva where unidade_id = $1 and inicio < now() - interval '2 hours'`, [E])).toEqual([
+        { fim_motivo: 'venceu', no_ate: true },
+      ]);
+      expect(await abertas()).toHaveLength(1);
+      expect(a4.chuva!.id).not.toBe(a1.chuva!.id);
+      await agoraSvc.marcarChuva(user(), null, { chovendo: false });
+      // Duas lojas sem escolher: recusa (o tempo é de cada loja).
+      await expect(agoraSvc.marcarChuva({ ...user(), tenantId: T2 }, null, { chovendo: true })).rejects.toThrow('Escolha a loja');
+    });
+
+    it('as leituras usam a hora do BANCO: com o relógio da API 2 s atrás, a marca de agora aparece e o "Parou" some na hora (ERR-1505)', async () => {
+      const { pr } = await inserir(T, E, [{ k: 'pr', criado: -5 }]);
+      // Só o `Date` fica falso (a API e o banco em máquinas diferentes); os relógios do pg e do jest seguem.
+      jest.useFakeTimers({
+        now: Date.now() - 2000,
+        doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+      });
+      try {
+        // Antes: `inicio <= <a hora da API>` escondia a marca que o banco acabara de gravar — o painel e o atendente sem chuva.
+        expect((await agoraSvc.marcarChuva(user(), null, { chovendo: true })).chuva).toMatchObject({ fonte: 'botao' });
+        expect([...(await chovendoNosPedidos(db, T, [pr]))]).toEqual([pr]);
+        expect((await agoraSvc.marcarChuva(user(), null, { chovendo: false })).chuva).toBeNull();
+        expect((await chovendoNosPedidos(db, T, [pr])).size).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('a causa do episódio: só nos tipos que pedem, a "Outra" com o texto, só desta empresa; campo a mais é 400', async () => {
+      expect(await agoraSvc.anotarCausa(user(), null, EP, { causa: 'chuva' })).toEqual({ ok: true, causa: 'chuva', causaTexto: null });
+      await expect(agoraSvc.anotarCausa(user(), null, EP, { causa: 'outra' })).rejects.toThrow('Conte o que houve');
+      expect(await agoraSvc.anotarCausa(user(), E, EP, { causa: 'outra', texto: '  festa no bairro  ' })).toMatchObject({ causa: 'outra', causaTexto: 'festa no bairro' });
+      await expect(agoraSvc.anotarCausa(user(), null, EPS, { causa: 'chuva' })).rejects.toThrow('não pede causa');
+      await expect(agoraSvc.anotarCausa(user(), null, EP, { causa: 'chuva', quem: 'x' })).rejects.toThrow('Campo desconhecido');
+      await expect(agoraSvc.anotarCausa({ ...user(), tenantId: T2 }, null, EP, { causa: 'chuva' })).rejects.toThrow('não é desta loja');
+      await expect(agoraSvc.anotarCausa(user(), null, 'nao-e-uuid', { causa: 'chuva' })).rejects.toThrow('Episódio inválido');
+      expect((await q(`select causa, causa_texto, causa_por::text as por from tempo_episodio where id = $1`, [EP]))[0]).toEqual({
+        causa: 'outra',
+        causa_texto: 'festa no bairro',
+        por: P,
+      });
+      expect(auditadas.filter((x) => x.acao === 'tempo_causa_anotada')).toHaveLength(2);
+    });
+
+    it('os ajustes: o padrão, salvar só o que mudou (a outra tela não é desfeita), mínimo × máximo, "Avisar no início" só com a curva', async () => {
+      expect(await ajustesSvc.ler(T, null)).toMatchObject({ unidadeId: E, ajustes: AJUSTES_DO_TEMPO_PADRAO, configuradoMin: 40, nivel: 0, curvaPronta: false });
+      const l1 = await ajustesSvc.salvar(user(), null, { margemMin: 20 });
+      expect(l1.ajustes).toMatchObject({ margemMin: 20, maximoMin: 90 });
+      expect(auditadas.find((x) => x.acao === 'tempo_ajustes_alterados')?.detalhe).toEqual({ margemMin: { de: 15, para: 20 } });
+      const n = auditadas.length;
+      await ajustesSvc.salvar(user(), null, { margemMin: 20 }); // o mesmo: nada muda, nada auditado
+      expect(auditadas.length).toBe(n);
+      // Outra tela salvou o máximo (100) depois que esta leu: salvar a margem não desfaz o máximo dela (V16 no banco).
+      const lida = await ajustesSvc.ler(T, null);
+      await q(`update tempo_loja_ajuste set maximo_min = 100 where unidade_id = $1`, [E]);
+      jest.spyOn(ajustesSvc, 'ler').mockResolvedValueOnce(lida);
+      expect((await ajustesSvc.salvar(user(), null, { margemMin: 25 })).ajustes).toMatchObject({ margemMin: 25, maximoMin: 100 });
+      // O mínimo que cruza o máximo que outra tela gravou ao mesmo tempo: a regra do banco recusa → 409.
+      await q(`update tempo_loja_ajuste set maximo_min = 30 where unidade_id = $1`, [E]);
+      jest.spyOn(ajustesSvc, 'ler').mockResolvedValueOnce(lida);
+      await expect(ajustesSvc.salvar(user(), null, { minimoMin: 40 })).rejects.toThrow('mudaram ao mesmo tempo');
+      await q(`update tempo_loja_ajuste set maximo_min = 90 where unidade_id = $1`, [E]);
+      // As recusas antes de gravar (V86, V158).
+      await expect(ajustesSvc.salvar(user(), null, { minimoMin: 95 })).rejects.toThrow('O mínimo precisa ser menor que o máximo.');
+      await expect(ajustesSvc.salvar(user(), null, { margemMin: 40 })).rejects.toThrow('Use de 5 a 30 min');
+      await expect(ajustesSvc.salvar(user(), null, { publicarIfood: true })).rejects.toThrow('ainda não está disponível');
+      await expect(ajustesSvc.salvar(user(), null, { margem: 20 })).rejects.toThrow('Ajuste desconhecido');
+      await expect(ajustesSvc.salvar(user(), null, { avisoNoInicio: true })).rejects.toThrow('curva da carga');
+      await expect(ajustesSvc.salvar({ ...user(), tenantId: T2 }, null, { margemMin: 20 })).rejects.toMatchObject({ response: { code: 'ESCOLHA_A_LOJA' } });
+      expect((await q(`select margem_min, maximo_min, aviso_no_inicio from tempo_loja_ajuste where unidade_id = $1`, [E]))[0]).toEqual({
+        margem_min: 25,
+        maximo_min: 90,
+        aviso_no_inicio: false,
+      });
+      // A curva pronta (a loja aprendeu): "Avisar no início" liga, e o atendente avisa com a foto de agora na alta.
+      const { nivel, medidas } = medidasDaLoja({
+        semanas: 8,
+        preparoN: 2000,
+        trajetoN: 400,
+        curvaMenorFaixa: { n: 200, rotulo: '20 a 29' },
+        horariosComPadrao: 100,
+        horasChuva: 0,
+      });
+      await q(`insert into tempo_loja_aprendizado (unidade_id, tenant_id, nivel, medidas, semanas) values ($1, $2, $3, $4::jsonb, 8)`, [E, T, nivel, JSON.stringify(medidas)]);
+      expect(await avisoNoInicioDaLoja(db, T, E)).toBe(false);
+      expect(await ajustesSvc.salvar(user(), null, { avisoNoInicio: true })).toMatchObject({ curvaPronta: true, ajustes: { avisoNoInicio: true } });
+      expect(await avisoNoInicioDaLoja(db, T, E)).toBe(true);
+      expect(await avisoNoInicioDaLoja(db, T2, E)).toBe(false);
+    });
+
+    it('o tempo agora traz o que a faixa mostra: o que a loja aprendeu, o normal do horário e o pico de cada episódio', async () => {
+      const {
+        t: T3,
+        lojas: [L, L2],
+      } = await empresa('teste tempo — o que a faixa mostra', [{ nome: 'Loja que aprendeu' }, { nome: 'Loja nova' }]);
+      // O instante da foto é fixo (a chave do padrão sai dele, no fuso da loja); a leitura, 2 min depois.
+      const inst = em(-5 * 60);
+      const leitura = new Date(inst.getTime() + 2 * MIN);
+      const desde = new Date(inst.getTime() - 30 * MIN);
+      await q(
+        `insert into tempo_loja_foto (tenant_id, unidade_id, instante, nivel, regime, carga, em_andamento, atrasados, preparo_n, preparo_min,
+                                      preparo_normal_min, preparo_esperado_min, preparo_usado_min, trajeto_n, trajeto_min, trajeto_fonte,
+                                      ultima_hora, chuva, margem_min, chuva_extra_min, prazo_configurado_min, prazo_calculado_min,
+                                      prazo_sombra_min, prazo_sombra_desde)
+         values ($1, $2, $3, 4, 'normal', 3, 2, 0, 6, 11.5, 13, null, 14, 5, 14, 'recente', 4, 'sim', 20, 6.5, 40, 55, 55, $4),
+                ($1, $5, $3, 0, 'sem_dados', 9, 4, 1, 2, 12, null, null, null, 0, null, null, 9, 'nao_sei', null, null, 40, null, null, null)`,
+        [T3, L, inst, desde, L2],
+      );
+      const pronta = medidasDaLoja({ semanas: 8, preparoN: 2000, trajetoN: 400, curvaMenorFaixa: { n: 200, rotulo: '20 a 29' }, horariosComPadrao: 100, horasChuva: 0 });
+      const chave = regras.horarioDaUltimaHora(inst, 'America/Sao_Paulo');
+      await q(`insert into tempo_loja_aprendizado (unidade_id, tenant_id, nivel, medidas, semanas, padrao) values ($1, $2, $3, $4::jsonb, 8, $5::jsonb)`, [
+        L,
+        T3,
+        pronta.nivel,
+        JSON.stringify(pronta.medidas),
+        JSON.stringify({ [chave]: [19.6, 28, 35.4] }),
+      ]);
+      await q(
+        `insert into tempo_episodio (tenant_id, unidade_id, tipo, inicio, fim, pico_carga, pico_preparo_min, esperado_min, pedidos, atrasados)
+         values ($1, $2, 'atraso_fora_padrao', $3, null, 18, 31.5, 22, 9, 4),
+                ($1, $2, 'alta_demanda', $4, $3, 30, 40, 25, 20, 10)`,
+        [T3, L, new Date(inst.getTime() - 20 * MIN), new Date(inst.getTime() - 90 * MIN)],
+      );
+
+      const a = await agoraSvc.lerAgora(T3, L, leitura);
+      expect(pronta.nivel).toBe(4);
+      expect(a.aprendizado).toEqual({ nivel: 4, curvaPronta: true, faltaCurva: null });
+      // Os pedidos da última hora e o normal do horário (p10 a p90 do padrão, arredondados) — os números da faixa "Poucos pedidos".
+      expect(a.demanda).toEqual({ ultimaHora: 4, normalDe: 20, normalAte: 35 });
+      expect(a.foto).toMatchObject({
+        preparoMin: 14, // o que entrou na conta
+        preparoMedidoMin: 11.5,
+        preparoNormalMin: 13,
+        preparoEsperadoMin: null,
+        trajetoMin: 14,
+        trajetoFonte: 'recente',
+        chuva: 'sim',
+        ultimaHora: 4,
+        margemMin: 20,
+        chuvaExtraMin: 6.5,
+        prazoCalculadoMin: 55,
+        prazoSombraMin: 55,
+        prazoSombraDesde: desde.toISOString(),
+      });
+      // Só o episódio aberto, com o pico, o esperado, os pedidos e os atrasados (o fechado sai da lista).
+      expect(a.episodios).toEqual([
+        expect.objectContaining({ tipo: 'atraso_fora_padrao', pedeCausa: true, causa: null, picoCarga: 18, picoPreparoMin: 31.5, esperadoMin: 22, pedidos: 9, atrasados: 4 }),
+      ]);
+
+      // A curva ainda não pronta: o que falta (a frase dos níveis); o padrão da semana não pronto não dá o normal do horário,
+      // mesmo com o horário gravado.
+      const aprendendo = medidasDaLoja({ semanas: 2, preparoN: 2000, trajetoN: 400, curvaMenorFaixa: { n: 200, rotulo: '20 a 29' }, horariosComPadrao: 100, horasChuva: 0 });
+      const faltaCurva = aprendendo.medidas.find((m) => m.chave === 'curva')!.falta;
+      expect(faltaCurva).toBeTruthy();
+      await q(`update tempo_loja_aprendizado set nivel = $2, medidas = $3::jsonb where unidade_id = $1`, [L, aprendendo.nivel, JSON.stringify(aprendendo.medidas)]);
+      const b = await agoraSvc.lerAgora(T3, L, leitura);
+      expect(b.aprendizado).toEqual({ nivel: aprendendo.nivel, curvaPronta: false, faltaCurva });
+      expect(b.demanda).toBeNull();
+      // O padrão pronto, mas sem este horário: sem o normal (a faixa não inventa número).
+      await q(`update tempo_loja_aprendizado set nivel = $2, medidas = $3::jsonb, padrao = $4::jsonb where unidade_id = $1`, [
+        L,
+        pronta.nivel,
+        JSON.stringify(pronta.medidas),
+        JSON.stringify({ [chave === '0-0' ? '0-1' : '0-0']: [19.6, 28, 35.4] }),
+      ]);
+      expect((await agoraSvc.lerAgora(T3, L, leitura)).demanda).toBeNull();
+
+      // A loja sem o aprendizado gravado (a rotina ainda não passou): nível 0, nada pronto, sem o normal do horário.
+      const c = await agoraSvc.lerAgora(T3, L2, leitura);
+      expect(c.aprendizado).toEqual({ nivel: 0, curvaPronta: false, faltaCurva: null });
+      expect(c.demanda).toBeNull();
+      expect(c.foto).toMatchObject({ regime: 'sem_dados', margemMin: null, chuvaExtraMin: null, prazoCalculadoMin: null, ultimaHora: 9 });
+      expect(c.episodios).toEqual([]);
+    });
+
+    it('o relatório do modo sombra: as entregas terminadas das últimas 4 semanas, por situação da cozinha, só desta loja (V144)', async () => {
+      const {
+        t: TS,
+        lojas: [SA, SB],
+      } = await empresa('teste tempo — sombra', [{ nome: 'Loja A' }, { nome: 'Loja B' }]);
+      const {
+        t: TO,
+        lojas: [SO],
+      } = await empresa('teste tempo — sombra de outra empresa', [{ nome: 'Loja de fora' }]);
+      const DIA_MIN = 24 * 60;
+      type Pz = { k: string; loja?: string; tenant?: string; tipo?: string; situacao?: string; regime: string | null; quando: number; prazo: number | null; total: number; atraso: number };
+      const lista: Pz[] = [];
+      // Cozinha tranquila: 12 entregas; no prazo se ligado, 9 (a 9ª exatamente no prazo); no prazo hoje, 6 (a 6ª com atraso 0).
+      [35, 35, 40, 40, 40, 45, 45, 45, 50, 50, 55, 60].forEach((p, i) =>
+        lista.push({ k: `n${i}`, regime: 'normal', quando: -(i * DIA_MIN + 60), prazo: p, total: i < 8 ? p - 5 : i === 8 ? p : p + 10, atraso: i < 5 ? -3 : i === 5 ? 0 : 7 }),
+      );
+      // Cozinha cheia: 8 entregas; 4 no prazo se ligado, 2 hoje.
+      [60, 60, 65, 65, 70, 70, 75, 80].forEach((p, i) =>
+        lista.push({ k: `a${i}`, regime: 'alta', quando: -((i + 1) * 2 * DIA_MIN), prazo: p, total: i < 4 ? p - 2 : p + 5, atraso: i < 2 ? -1 : 4 }),
+      );
+      // Sem medida (o regime vazio e o "sem_dados" são a mesma situação); a primeira na borda das 4 semanas: entra.
+      lista.push({ k: 's0', regime: null, quando: -28 * DIA_MIN, prazo: 40, total: 38, atraso: -5 });
+      lista.push({ k: 's1', regime: 'sem_dados', quando: -20 * DIA_MIN, prazo: 50, total: 60, atraso: 0 });
+      // As que ficam fora — cada uma contaria "no prazo" nas duas contas se entrasse.
+      const fora = { regime: 'normal', prazo: 40, total: 30, atraso: -5 };
+      lista.push({ k: 'x-antes', ...fora, quando: -28 * DIA_MIN - 1 });
+      lista.push({ k: 'x-depois', ...fora, quando: 1 });
+      lista.push({ k: 'x-retirada', ...fora, quando: -100, tipo: 'retirada' });
+      lista.push({ k: 'x-andamento', ...fora, quando: -100, situacao: 'andamento' });
+      lista.push({ k: 'x-cancelado', ...fora, quando: -100, situacao: 'cancelado' });
+      lista.push({ k: 'x-sem-sombra', ...fora, quando: -100, prazo: null });
+      lista.push({ k: 'x-loja-b', ...fora, quando: -100, loja: SB });
+      lista.push({ k: 'x-outra', ...fora, quando: -100, loja: SO, tenant: TO });
+
+      const ids = {
+        ...(await inserir(TS, SA, lista.filter((x) => !x.tenant).map((x) => ({ k: x.k, loja: x.loja ?? SA, tipo: x.tipo, criado: x.quando })))),
+        ...(await inserir(TO, SO, lista.filter((x) => x.tenant).map((x) => ({ k: x.k, criado: x.quando })))),
+      };
+      await q(
+        `insert into pedido_prazo (pedido_id, tenant_id, unidade_id, canal, tipo, modo, pedido_em, regime, prazo_sombra_min, total_min, atraso_min, situacao)
+         select x.pedido_id, x.tenant_id, x.unidade_id, 'cardapio', x.tipo, 'loja', x.pedido_em, x.regime, x.prazo, x.total, x.atraso, x.situacao
+           from jsonb_to_recordset($1::jsonb) as x(pedido_id uuid, tenant_id uuid, unidade_id uuid, tipo text, pedido_em timestamptz, regime text,
+                prazo integer, total numeric, atraso numeric, situacao text)`,
+        [
+          JSON.stringify(
+            lista.map((x) => ({
+              pedido_id: ids[x.k],
+              tenant_id: x.tenant ?? TS,
+              unidade_id: x.loja ?? SA,
+              tipo: x.tipo ?? 'entrega',
+              pedido_em: iso(x.quando),
+              regime: x.regime,
+              prazo: x.prazo,
+              total: x.total,
+              atraso: x.atraso,
+              situacao: x.situacao ?? 'terminado',
+            })),
+          ),
+        ],
+      );
+
+      const r = await ajustesSvc.sombra(TS, SA, AGORA);
+      expect(r).toMatchObject({ unidadeId: SA, dias: SOMBRA_DIAS, entregas: 22, suficiente: true, noPrazoSeLigado: 64, noPrazoHoje: 45 }); // 14 e 10 de 22
+      expect(r.escolhaALoja).toBeUndefined();
+      expect([r.desde, r.ate]).toEqual([iso(-28 * DIA_MIN), iso(-60)]);
+      // "Prometeria" = do 1º ao 3º quartil (percentile_disc: um valor que existiu); a ordem: tranquila, cheia, sem medida.
+      expect(r.situacoes).toEqual([
+        { regime: 'normal', entregas: 12, prometeriaDe: 40, prometeriaAte: 50, noPrazoSeLigado: 75, noPrazoHoje: 50 },
+        { regime: 'alta', entregas: 8, prometeriaDe: 60, prometeriaAte: 70, noPrazoSeLigado: 50, noPrazoHoje: 25 },
+        { regime: 'sem_dados', entregas: 2, prometeriaDe: 40, prometeriaAte: 50, noPrazoSeLigado: 50, noPrazoHoje: 100 },
+      ]);
+
+      // A janela anda com o `agora` (a hora do banco quando não vem — V144): 3 dias antes, 19 entregas — abaixo do mínimo, a
+      // tela diz "ainda poucas" (a de 28 dias e 1 min antes de AGORA entra nesta janela).
+      expect(await ajustesSvc.sombra(TS, SA, em(-3 * DIA_MIN))).toMatchObject({ entregas: SOMBRA_MINIMO_ENTREGAS - 1, suficiente: false });
+      // Nada na janela: vazio, sem período.
+      expect(await ajustesSvc.sombra(TS, SA, em(-60 * DIA_MIN))).toEqual({
+        unidadeId: SA,
+        dias: SOMBRA_DIAS,
+        desde: null,
+        ate: null,
+        entregas: 0,
+        suficiente: false,
+        noPrazoSeLigado: null,
+        noPrazoHoje: null,
+        situacoes: [],
+      });
+      // Cada loja vê a sua; a empresa de duas lojas sem escolher: "escolha a loja"; a loja de outra empresa: 400.
+      expect(await ajustesSvc.sombra(TS, SB, AGORA)).toMatchObject({ unidadeId: SB, entregas: 1 });
+      expect(await ajustesSvc.sombra(TS, null, AGORA)).toMatchObject({ unidadeId: null, escolhaALoja: true, entregas: 0, situacoes: [] });
+      await expect(ajustesSvc.sombra(TS, SO, AGORA)).rejects.toThrow('Essa loja não é desta empresa.');
+      expect(await ajustesSvc.sombra(TO, null, AGORA)).toMatchObject({ unidadeId: SO, entregas: 1, suficiente: false });
+    });
+
+    it('no servidor da loja: pede à nuvem (o painel, a chuva e a causa); a recusa chega com a mensagem; sem a nuvem = "sem conexão" ou 503', async () => {
+      const nuvem = new TempoAgoraService(db, auditoria);
+      const loja = new TempoAgoraService(db, auditoria);
+      const pedidos: Array<{ url: string; corpo: any }> = [];
+      const resposta = (status: number, j: any) => ({ ok: status < 300, status, json: async () => j, text: async () => JSON.stringify(j) });
+      // A nuvem de mentira: as rotas do token do sincronismo, pelo serviço de verdade (a loja do token é a E).
+      loja.transporteDaNuvem = async (url, pedido) => {
+        const corpo = pedido.body ? JSON.parse(pedido.body) : undefined;
+        pedidos.push({ url, corpo });
+        const u = new URL(url);
+        try {
+          if (u.pathname.endsWith('/tempo-estimado/agora/loja')) return resposta(200, await nuvem.agoraParaOServidor(T, E, u.searchParams.get('unidadeId')));
+          if (u.pathname.endsWith('/tempo-estimado/chuva/loja')) return resposta(201, await nuvem.chuvaDoServidor(T, E, corpo));
+          const m = u.pathname.match(/\/tempo-estimado\/episodios\/([^/]+)\/causa\/loja$/);
+          if (m) return resposta(201, await nuvem.causaDoServidor(T, E, m[1], corpo));
+          return resposta(404, { message: 'rota desconhecida' });
+        } catch (e: any) {
+          return resposta(typeof e?.getStatus === 'function' ? e.getStatus() : 500, { message: e?.message });
+        }
+      };
+      const antes = { edge: process.env.EDGE_MODE, nuvem: process.env.CLOUD_API, token: process.env.SYNC_TOKEN };
+      process.env.EDGE_MODE = 'true';
+      process.env.CLOUD_API = 'https://nuvem.teste/api/v1';
+      process.env.SYNC_TOKEN = 'tok-teste';
+      try {
+        const a = await loja.agora(T, null);
+        expect(a).toMatchObject({ unidadeId: E, publicado: false });
+        expect(a.semConexao).toBeUndefined();
+        expect((await loja.marcarChuva(user(), null, { chovendo: true })).chuva).toMatchObject({ fonte: 'botao' });
+        expect(pedidos[pedidos.length - 1].corpo).toEqual({ chovendo: true, colaboradorId: P, categoria: 'gerente', unidadeId: null });
+        expect((await loja.marcarChuva(user(), null, { chovendo: false })).chuva).toBeNull();
+        expect(await loja.anotarCausa(user(), null, EP, { causa: 'insumo' })).toEqual({ ok: true, causa: 'insumo', causaTexto: null });
+        // As recusas da nuvem chegam com a mensagem dela.
+        await expect(loja.anotarCausa(user(), null, EPS, { causa: 'chuva' })).rejects.toThrow('não pede causa');
+        await expect(loja.anotarCausa(user(), null, randomUUID(), { causa: 'chuva' })).rejects.toThrow('não é desta loja');
+        await expect(loja.marcarChuva({ ...user(), colaboradorId: randomUUID() }, null, { chovendo: true })).rejects.toThrow('não é desta empresa');
+        // O corpo errado nem sai do servidor da loja (V158).
+        const n = pedidos.length;
+        await expect(loja.marcarChuva(user(), null, { chovendo: 'sim' })).rejects.toThrow();
+        await expect(loja.anotarCausa(user(), null, EP, { causa: 'chuva', x: 1 })).rejects.toThrow('Campo desconhecido');
+        expect(pedidos.length).toBe(n);
+        // Sem a nuvem: o painel diz "sem conexão" (não "sem dados" — V37); a chuva pede para tentar de novo (503).
+        loja.transporteDaNuvem = async () => {
+          throw new Error('recusado pelo teste');
+        };
+        expect(await loja.agora(T, null)).toMatchObject({ semConexao: true, foto: null });
+        await expect(loja.marcarChuva(user(), null, { chovendo: true })).rejects.toThrow('Sem conexão com a nuvem');
+        // A nuvem respondeu por outra empresa: "sem conexão", nunca os dados dela.
+        loja.transporteDaNuvem = async () => resposta(200, { tenantId: T2, agora: { unidadeId: lojas2[0] } });
+        expect(await loja.agora(T, null)).toMatchObject({ semConexao: true, unidadeId: null });
+      } finally {
+        for (const [k, v] of [['EDGE_MODE', antes.edge], ['CLOUD_API', antes.nuvem], ['SYNC_TOKEN', antes.token]] as const) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
     });
   });
 });

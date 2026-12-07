@@ -73,8 +73,9 @@ export const FORA_DO_PADRAO = { minimoMin: 8, fator: 0.5, leiturasParaAbrir: 2, 
 export const DEMANDA = { acimaFator: 1.5, acimaMinimo: 3, picoFracao: 0.75, picoMinimo: 4 } as const;
 
 /**
- * Os padrões do prazo enquanto a loja não tem os ajustes (a tela dos ajustes vem na F2, com o protótipo aprovado): a margem
- * do dono (D3: 15, de 5 a 30), o mínimo (o tempo configurado − 10; sem ele, 20), o máximo (90) e o extra da chuva (10).
+ * Os padrões do prazo para a loja sem ajustes (os ajustes por loja moram em `tempo_loja_ajuste`, mig 561 — a régua e o leitor
+ * em `tempo-estimado-ajustes.ts`): a margem do dono (D3: 15, de 5 a 30), o mínimo (o tempo configurado − 10; sem ele, 20), o
+ * máximo (90) e o extra da chuva (10).
  */
 export const PRAZO = { margemMin: 15, minimoAbaixoDoConfigurado: 10, minimoSemConfigurado: 20, maximoMin: 90, extraChuvaMin: 10 } as const;
 

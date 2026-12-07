@@ -51,7 +51,20 @@ export type PrazoDoPedido = {
    * (`pedido_prazo.regime`). Sem a leitura (servidor da loja, sem a mig 560, falha): false — sem motivo, o atendente não inventa.
    */
   cozinhaCheia: boolean;
+  /**
+   * Está chovendo AGORA na loja do pedido, confirmado com a fonte e a hora (o botão "Está chovendo" ou a estação — F2b, mig
+   * 561). Sem marca é "não sei" — false aqui, e o atendente não fala de chuva (nem que chove, nem que não chove).
+   */
+  chovendo: boolean;
 };
+
+/**
+ * O instante das leituras do atendente: o que quem chama passou (teste, rotina) ou a hora do BANCO (`now()`, o início da
+ * transação da leitura). Nunca a do Node: vem cortada em milissegundos e, na produção, de outra máquina — a marca que o banco
+ * gravou agora (chuva, foto) ficava "no futuro" ou "ainda aberta" (ERR-1505). `now()` e não `clock_timestamp()`: a volátil
+ * sai da condição do índice.
+ */
+const instanteDaLeitura = (agora?: Date) => sql`coalesce(${agora ? agora.toISOString() : null}::timestamptz, now())`;
 
 function data(v: unknown): Date | null {
   if (v == null || v === '') return null;
@@ -68,7 +81,7 @@ export async function prazoParaOAcompanhar(
   db: any,
   tenantId: string,
   pedidos: readonly { id?: unknown }[],
-  agora: Date = new Date(),
+  agora?: Date,
 ): Promise<Map<string, PrazoDoPedido>> {
   const saida = new Map<string, PrazoDoPedido>();
   const ids = [...new Set(pedidos.map((p) => String(p.id ?? '').trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
@@ -125,18 +138,58 @@ export async function prazoParaOAcompanhar(
         lojaAvisouOAtraso: x.avisado === true,
         avisaSozinhoSeAtrasar: x.avisa_sozinho === true,
         cozinhaCheia: false,
+        chovendo: false,
       });
     }
   } catch {
     /* servidor da loja (sem as tabelas só da nuvem) ou falha na leitura: sem prazo — o atendente diz só o que veio */
   }
   if (saida.size) {
-    for (const id of await cozinhaCheiaDosPedidos(db, tenantId, [...saida.keys()], agora)) {
+    const [cheios, chuva] = await Promise.all([
+      cozinhaCheiaDosPedidos(db, tenantId, [...saida.keys()], agora),
+      chovendoNosPedidos(db, tenantId, [...saida.keys()], agora),
+    ]);
+    for (const id of cheios) {
       const pz = saida.get(id);
       if (pz) pz.cozinhaCheia = true;
     }
+    for (const id of chuva) {
+      const pz = saida.get(id);
+      if (pz) pz.chovendo = true;
+    }
   }
   return saida;
+}
+
+/**
+ * Os pedidos (da lista) da loja onde está chovendo AGORA: a marca de chuva valendo (`tempo_chuva`, mig 561 — o botão vale 2 h;
+ * "Parou de chover" fecha antes; a regra de `chuvaVale` em `tempo-estimado-ajustes.ts`, aqui em SQL — V74). O pedido sem loja:
+ * qualquer loja da empresa (V4). Só da nuvem: no servidor da loja, ou antes da migration, a leitura falha e volta vazio — sem
+ * chuva confirmada, o atendente não fala de chuva. Nunca rejeita.
+ */
+export async function chovendoNosPedidos(db: any, tenantId: string, pedidoIds: readonly string[], agora?: Date): Promise<Set<string>> {
+  const chovendo = new Set<string>();
+  const ids = [...new Set(pedidoIds.map((x) => String(x ?? '').trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
+  if (!ids.length || !tenantId) return chovendo;
+  const t = instanteDaLeitura(agora);
+  try {
+    const r: any = await db.execute(sql`
+      select p.id::text as id
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid
+         and p.id = any(string_to_array(${ids.join(',')}, ',')::uuid[])
+         and exists (
+           select 1
+             from tempo_chuva c
+            where c.tenant_id = p.tenant_id
+              and (c.unidade_id = p.unidade_id or p.unidade_id is null)
+              and c.inicio <= ${t} and c.ate > ${t}
+              and (c.fim is null or c.fim > ${t}))`);
+    for (const x of r?.rows ?? r ?? []) chovendo.add(String(x.id));
+  } catch {
+    /* sem a mig 561 (servidor da loja, antes de aplicar) ou falha: sem chuva confirmada — o atendente não fala de chuva */
+  }
+  return chovendo;
 }
 
 /**
@@ -145,11 +198,11 @@ export async function prazoParaOAcompanhar(
  * (`pedido_prazo`). As tabelas são só da nuvem (mig 560): no servidor da loja, ou antes da migration, a leitura falha e volta
  * vazio — o prazo segue sem o motivo. Nunca rejeita.
  */
-export async function cozinhaCheiaDosPedidos(db: any, tenantId: string, pedidoIds: readonly string[], agora: Date = new Date()): Promise<Set<string>> {
+export async function cozinhaCheiaDosPedidos(db: any, tenantId: string, pedidoIds: readonly string[], agora?: Date): Promise<Set<string>> {
   const cheios = new Set<string>();
   const ids = [...new Set(pedidoIds.map((x) => String(x ?? '').trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
   if (!ids.length || !tenantId) return cheios;
-  const t = agora.toISOString();
+  const t = instanteDaLeitura(agora);
   try {
     const r: any = await db.execute(sql`
       select p.id::text as id
@@ -164,8 +217,8 @@ export async function cozinhaCheiaDosPedidos(db: any, tenantId: string, pedidoId
                     select fo.regime
                       from tempo_loja_foto fo
                      where fo.unidade_id = u.id
-                       and fo.instante > ${t}::timestamptz - make_interval(mins => ${FOTO_RECENTE_MIN}::int)
-                       and fo.instante <= ${t}::timestamptz
+                       and fo.instante > ${t} - make_interval(mins => ${FOTO_RECENTE_MIN}::int)
+                       and fo.instante <= ${t}
                      order by fo.instante desc
                      limit 1
                   ) ultima
@@ -177,4 +230,44 @@ export async function cozinhaCheiaDosPedidos(db: any, tenantId: string, pedidoId
     /* sem a rotina do tempo estimado (servidor da loja, antes da mig 560) ou falha: sem motivo — o atendente não inventa */
   }
   return cheios;
+}
+
+/**
+ * O "AVISAR NO INÍCIO" (F2b do `docs/plano-tempo-estimado.md`, mig 561): antes do pedido, o atendente avisa que a estimativa é
+ * ajustada pela quantidade de pedidos na cozinha — só quando a loja LIGOU o aviso (`tempo_loja_ajuste.aviso_no_inicio`, nasce
+ * desligado; liga só com a curva da loja pronta) E a última foto da loja (até `FOTO_RECENTE_MIN`) está na alta demanda. A loja
+ * do cardápio sem loja: qualquer loja da empresa com as duas coisas (V4). Só da nuvem: no servidor da loja, ou antes da
+ * migration, a leitura falha e volta false — sem aviso. Nunca rejeita.
+ */
+export async function avisoNoInicioDaLoja(db: any, tenantId: string, unidadeId: string | null, agora?: Date): Promise<boolean> {
+  if (!tenantId) return false;
+  // Id de loja que não é uuid: sem aviso (nunca "qualquer loja" por engano).
+  if (unidadeId != null && unidadeId !== '' && !/^[0-9a-f-]{36}$/i.test(unidadeId)) return false;
+  const loja = unidadeId ? unidadeId : null;
+  const t = instanteDaLeitura(agora);
+  try {
+    const r: any = await db.execute(sql`
+      select exists (
+        select 1
+          from tempo_loja_ajuste aj
+          join unidade u on u.id = aj.unidade_id and u.tenant_id = aj.tenant_id
+          cross join lateral (
+            select fo.regime
+              from tempo_loja_foto fo
+             where fo.unidade_id = u.id
+               and fo.instante > ${t} - make_interval(mins => ${FOTO_RECENTE_MIN}::int)
+               and fo.instante <= ${t}
+             order by fo.instante desc
+             limit 1
+          ) ultima
+         where aj.tenant_id = ${tenantId}::uuid
+           and (${loja}::uuid is null or aj.unidade_id = ${loja}::uuid)
+           and aj.aviso_no_inicio
+           and ultima.regime = 'alta') as avisa`);
+    const linha = (r?.rows ?? r ?? [])[0];
+    return linha?.avisa === true;
+  } catch {
+    /* sem a mig 561 (servidor da loja, antes de aplicar) ou falha: sem aviso — o atendente diz o tempo de sempre */
+    return false;
+  }
 }
