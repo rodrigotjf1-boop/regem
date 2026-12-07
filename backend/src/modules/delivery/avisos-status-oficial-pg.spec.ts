@@ -3,8 +3,11 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { DeliveryService } from './delivery.service';
+import { EntregadorService } from '../entregador/entregador.service';
+import { pegarOAvisoDaVez } from './vez-do-cliente';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -14,6 +17,9 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 // saiu, cancelado…) saía por WhatsApp. Agora o próprio Regem manda pelo número oficial, achando a conversa pela CHAVE do
 // telefone: na janela de 24 h, o texto; fora dela, o modelo aprovado; sem modelo ou sem conversa, só no cardápio. A
 // tabela das conversas é só da nuvem: o teste aplica a 215 (o banco do CI é o de uma loja).
+// A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`): o registro da vez também é só da nuvem (568) — os avisos
+// "já está na rua" e "o entregador está indo até você" estão aqui (ERR-451: o teste novo de área só da nuvem entra na spec que já
+// monta as tabelas dela).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('avisos-status-oficial-pg.spec: sem TEST_PG_URL — PULADO');
@@ -59,6 +65,8 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(s)));
     // Só da nuvem: o "compartilhar meu contato" do entregador.
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('208_entregador_preferencia.sql'), 'utf8'))));
+    // Só da nuvem: o registro da vez do cliente (07/12/2026).
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG('568_pedido_aviso_vez.sql'), 'utf8'))));
   });
   beforeEach(() => {
     saidas.length = 0;
@@ -68,7 +76,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     else delete process.env.CARDAPIO_PUBLIC_URL;
     if (antes.otp !== undefined) process.env.OTP_WEBHOOK_URL = antes.otp;
     if (empresas.length) {
-      for (const t of ['whatsapp_mensagem', 'whatsapp_template', 'pedido_envio', 'pedido_notificacao', 'pedido_externo', 'entregador_preferencia', 'colaborador', 'cardapio_config'])
+      for (const t of ['whatsapp_mensagem', 'whatsapp_template', 'pedido_envio', 'pedido_notificacao', 'pedido_aviso_vez', 'pedido_externo', 'entregador_preferencia', 'colaborador', 'cardapio_config'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -378,6 +386,240 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
         saiu: false,
         motivo: expect.stringContaining('outro canal'),
       });
+      expect(saidas).toEqual([]);
+    });
+  });
+
+  // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`, mig 568): o cliente só acompanha o entregador quando ele
+  // está vindo até ELE. Quem saiu com outra entrega do entregador antes recebe o "já está na rua" (com o link, sem a previsão) e
+  // fica esperando; terminada a de antes, recebe "o entregador está indo até você" — uma vez só. Nunca as paradas.
+  describe('a vez do cliente (mig 568)', () => {
+    const webhooks: any[] = [];
+    const entregador = new EntregadorService(db, svc, {
+      enviarEventoWebhook: async (_t: string, corpo: any) => {
+        webhooks.push(corpo);
+        return true;
+      },
+    } as any);
+    beforeEach(() => {
+      webhooks.length = 0;
+    });
+    afterEach(() => {
+      svc.previsaoDeChegada = undefined;
+    });
+
+    /** Uma saída do entregador da loja com `n` pedidos na rua; o do cliente de teste é a parada `minha`. Os ids, na ordem. */
+    async function saida(t: string, n: number, minha: number): Promise<string[]> {
+      const entregadorId = randomUUID();
+      const saidaId = randomUUID();
+      const ids: string[] = [];
+      for (let ordem = 1; ordem <= n; ordem++) {
+        const meu = ordem === minha;
+        const r = await q(
+          `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status,
+             entregador_id, saida_id, ordem_parada, despachado_em, rastreio_token, codigo_entrega)
+           values ($1,'cardapio',$2,$3,$4,'entrega','[]'::jsonb,30,'despachado',$5,$6,$7, now() - interval '3 minutes',$8,$9)
+           returning id::text as id`,
+          [
+            t,
+            String(70 + ordem),
+            meu ? 'Rodrigo Teste' : 'Outro Cliente',
+            meu ? '21987654321' : '21911112222',
+            entregadorId,
+            saidaId,
+            ordem,
+            `rt${randomUUID().replace(/-/g, '')}`,
+            meu ? '4821' : null,
+          ],
+        );
+        ids.push(r[0].id);
+      }
+      return ids;
+    }
+    /** O pedido como o serviço lê (a linha do Drizzle). */
+    const linha = async (id: string): Promise<any> => (await db.select().from(schema.pedidoExterno).where(eq(schema.pedidoExterno.id, id)))[0];
+    const registro = async (id: string) => (await q(`select situacao, motivo from pedido_aviso_vez where pedido_id = $1`, [id]))[0] ?? null;
+    const entregue = (id: string) => q(`update pedido_externo set status = 'entregue' where id = $1`, [id]);
+    const rastreio = (token: string) => `https://app.dmsregem.com/r/${token}`;
+    const ESPERANDO =
+      '*Saiu para entrega*\nSeu pedido #72 já está na rua com o entregador! 🛵 Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está. O link do acompanhamento está pelo botão abaixo.\n🔑 Código de entrega: 4821. Informe ao entregador para liberar o pedido.';
+
+    it('loja oficial, na janela: a 2ª parada recebe "já está na rua" com o botão, sem previsão (nem pedida), e espera; a 1ª, o de sempre', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const pedidas: string[] = [];
+      svc.definirPrevisaoDeChegada(async (_t: string, id: string) => {
+        pedidas.push(id);
+        return 12;
+      });
+      const [, minha] = await saida(t, 2, 2);
+      const ped = await linha(minha);
+      await svc.enviarAvisoStatus(t, ped);
+      expect(saidas).toEqual([{ como: 'link', para: '5521987654321', corpo: ESPERANDO, url: rastreio(ped.rastreioToken), rotulo: 'Acompanhar entrega' }]);
+      expect(pedidas).toEqual([]);
+      expect(await registro(minha)).toEqual({ situacao: 'aguardando', motivo: null });
+      // Nunca as paradas, nem quantas entregas há antes.
+      expect(saidas[0].corpo).not.toMatch(/parada|\dª|antes da sua|entregas? antes/i);
+      // A 1ª parada de outra saída (a vez dela): o "saiu" de sempre, com a hora — e nada a esperar.
+      saidas.length = 0;
+      const [primeira] = await saida(t, 2, 1);
+      await svc.enviarAvisoStatus(t, await linha(primeira));
+      expect(saidas[0].corpo).toMatch(/^\*Saiu para entrega\*\nSeu pedido #71 saiu para entrega! 🛵 Chega por volta das \d\dh\d\d\. Acompanhe a chegada pelo botão abaixo\./);
+      expect(pedidas).toEqual([primeira]);
+      expect(await registro(primeira)).toBeNull();
+    });
+
+    it('a vez chegou: "o entregador está indo até você" com o botão e a previsão — uma vez só, com a rotina e o caminho rápido juntos', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const [antes, minha] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(minha));
+      saidas.length = 0;
+      // A de antes ainda na rua: nada.
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(saidas).toEqual([]);
+      await entregue(antes);
+      svc.definirPrevisaoDeChegada(async () => 9);
+      const pegos = await Promise.all([entregador.avisarQuemChegouAVez({ tenantId: t }), entregador.avisarQuemChegouAVez({ tenantId: t })]);
+      expect(pegos[0] + pegos[1]).toBe(1);
+      const ped = await linha(minha);
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0]).toMatchObject({ como: 'link', para: '5521987654321', url: rastreio(ped.rastreioToken), rotulo: 'Acompanhar entrega' });
+      expect(saidas[0].corpo).toMatch(
+        /^\*O entregador está indo até você\*\nO entregador está indo até você com o seu pedido #72! 🛵 Chega por volta das \d\dh\d\d\. Acompanhe a chegada pelo botão abaixo\.\n🔑 Código de entrega: 4821\. Informe ao entregador para liberar o pedido\.$/,
+      );
+      expect(await registro(minha)).toEqual({ situacao: 'avisado', motivo: 'enviado' });
+      // Já avisado: a vez não se pega de novo, e a rotina não repete.
+      saidas.length = 0;
+      expect(await pegarOAvisoDaVez(db, t, minha)).toBe(false);
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(saidas).toEqual([]);
+    });
+
+    it('a vez chegou fora da janela de 24 h: o modelo "pedido_indo_ate_voce" com o rastreio; sem ele, não sai e o registro diz por quê', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 30);
+      await modelo(t, 'pedido_saiu_entrega', 'saiu_entrega');
+      const [antes, minha] = await saida(t, 2, 2);
+      const ped = await linha(minha);
+      await svc.enviarAvisoStatus(t, ped);
+      // O "saiu" fora da janela: o modelo de sempre do evento, com o botão do rastreio (que ainda não mostra o entregador).
+      expect(saidas).toEqual([{ como: 'modelo', para: '5521987654321', nome: 'pedido_saiu_entrega', idioma: 'pt_BR', params: ['Rodrigo'], rastreio: ped.rastreioToken }]);
+      expect(await registro(minha)).toMatchObject({ situacao: 'aguardando' });
+      saidas.length = 0;
+      await entregue(antes);
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      expect(saidas).toEqual([]);
+      expect(await registro(minha)).toEqual({
+        situacao: 'avisado',
+        motivo: 'não saiu: fora da janela de 24 h e sem modelo aprovado para este aviso: ficou no cardápio online',
+      });
+      // Com o modelo aprovado pela Meta: o "está indo" sai pelo modelo, com o rastreio.
+      await modelo(t, 'pedido_indo_ate_voce', 'indo_ate_voce');
+      const [antes2, minha2] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(minha2));
+      saidas.length = 0;
+      await entregue(antes2);
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      const ped2 = await linha(minha2);
+      expect(saidas).toEqual([{ como: 'modelo', para: '5521987654321', nome: 'pedido_indo_ate_voce', idioma: 'pt_BR', params: ['Rodrigo'], rastreio: ped2.rastreioToken }]);
+      expect(await registro(minha2)).toEqual({ situacao: 'avisado', motivo: 'enviado' });
+    });
+
+    it('loja por QR (n8n): o "saiu" leva aguardaAVez e nenhuma previsão; na vez, o link do rastreio vai ao n8n da loja (evento rastreio)', async () => {
+      const t = await loja('evolution');
+      const [antes, minha] = await saida(t, 2, 2);
+      const pedidas: string[] = [];
+      svc.definirPrevisaoDeChegada(async (_t: string, id: string) => {
+        pedidas.push(id);
+        return 12;
+      });
+      const n8n = jest.spyOn(svc, 'notificarN8n').mockResolvedValue({ saiu: true });
+      try {
+        await svc.enviarAvisoStatus(t, await linha(minha));
+        expect(n8n.mock.calls[0][1]).toMatchObject({ evento: 'status', eventoStatus: 'saiu_entrega', aguardaAVez: true, codigoEntrega: '4821' });
+        expect(n8n.mock.calls[0][1]).not.toHaveProperty('previsaoChegada');
+        expect(pedidas).toEqual([]);
+      } finally {
+        n8n.mockRestore();
+      }
+      expect(await registro(minha)).toEqual({ situacao: 'aguardando', motivo: null });
+      await entregue(antes);
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      const ped = await linha(minha);
+      expect(webhooks).toEqual([
+        { evento: 'rastreio', telefone: '21987654321', cliente: 'Rodrigo Teste', numero: ped.numero, rastreioUrl: rastreio(ped.rastreioToken), codigoEntrega: '4821' },
+      ]);
+      expect(await registro(minha)).toEqual({ situacao: 'avisado', motivo: 'o link do rastreio foi ao n8n da loja' });
+      expect(saidas).toEqual([]);
+    });
+
+    it('o que o servidor da loja viu vale ("aguardaAVez" no aviso que vem dela); sem o campo (versão antiga) ou com lixo, a nuvem decide', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      // A nuvem ainda não tem a entrega de antes (o sincronismo): a loja diz que espera.
+      const [sozinha] = await saida(t, 1, 1);
+      await svc.avisoVindoDaLoja(t, { pedidoId: sozinha, evento: 'status', status: 'despachado', aguardaAVez: true });
+      expect(saidas[0].corpo).toContain('já está na rua com o entregador');
+      expect(await registro(sozinha)).toMatchObject({ situacao: 'aguardando' });
+      // A nuvem ainda vê a de antes na rua (a loja já a entregou): a loja diz que é a vez.
+      saidas.length = 0;
+      const [, segunda] = await saida(t, 2, 2);
+      await svc.avisoVindoDaLoja(t, { pedidoId: segunda, evento: 'status', status: 'despachado', aguardaAVez: false });
+      expect(saidas[0].corpo).toContain('saiu para entrega!');
+      expect(await registro(segunda)).toBeNull();
+      // Lixo no campo: a conta da nuvem (aqui, a de antes ainda na rua).
+      saidas.length = 0;
+      const [, terceira] = await saida(t, 2, 2);
+      await svc.avisoVindoDaLoja(t, { pedidoId: terceira, evento: 'status', status: 'despachado', aguardaAVez: 'sim' });
+      expect(saidas[0].corpo).toBe(ESPERANDO);
+      expect(await registro(terceira)).toMatchObject({ situacao: 'aguardando' });
+    });
+
+    it('saiu de novo já na vez: a espera de antes acaba, sem "está indo" repetido; cancelado enquanto esperava: encerra sem aviso', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const [antes, minha] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(minha));
+      expect(await registro(minha)).toMatchObject({ situacao: 'aguardando' });
+      // A de antes foi entregue e o pedido saiu de novo (voltou para a loja): o "saiu" de sempre, e a espera acaba.
+      await entregue(antes);
+      saidas.length = 0;
+      await svc.enviarAvisoStatus(t, await linha(minha));
+      expect(saidas[0].corpo).toContain('saiu para entrega!');
+      expect(await registro(minha)).toEqual({ situacao: 'encerrado', motivo: 'saiu de novo, já na vez do cliente' });
+      saidas.length = 0;
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(saidas).toEqual([]);
+      // Cancelado enquanto esperava a vez: encerra sem aviso, mesmo quando a de antes termina depois.
+      const [antes2, cancelada] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(cancelada));
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [cancelada]);
+      await entregue(antes2);
+      saidas.length = 0;
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(saidas).toEqual([]);
+      expect(await registro(cancelada)).toEqual({ situacao: 'encerrado', motivo: 'o pedido ficou cancelado' });
+    });
+
+    it('o entregador conclui a parada (avancarSaida): a próxima recebe o "está indo" pela oficial, sem o link do n8n; a saída sem o registro, o link', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const [antes, minha] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(minha));
+      saidas.length = 0;
+      await entregue(antes);
+      await entregador.avancarSaida(t, antes);
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0].corpo).toMatch(/^\*O entregador está indo até você\*/);
+      expect(webhooks).toEqual([]);
+      expect(await registro(minha)).toMatchObject({ situacao: 'avisado' });
+      // A saída que começou antes desta regra (sem o registro): o link do rastreio de sempre, pelo n8n.
+      saidas.length = 0;
+      const [antes2, minha2] = await saida(t, 2, 2);
+      await entregue(antes2);
+      await entregador.avancarSaida(t, antes2);
+      expect(webhooks).toEqual([expect.objectContaining({ evento: 'rastreio', rastreioUrl: rastreio((await linha(minha2)).rastreioToken) })]);
       expect(saidas).toEqual([]);
     });
   });

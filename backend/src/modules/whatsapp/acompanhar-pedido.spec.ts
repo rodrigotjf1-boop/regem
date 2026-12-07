@@ -9,7 +9,7 @@ const BASE = 'https://app.dmsregem.com';
 const as = (hhmm: string) => new Date(`2026-11-26T${hhmm}:00-03:00`);
 
 describe('o acompanhamento do pedido para o atendente', () => {
-  it('a entrega da loja que saiu: as horas, a previsão, a parada e o link de acompanhar', () => {
+  it('a entrega da loja que saiu e é a vez do cliente: as horas, a previsão e o link de acompanhar — nunca a parada', () => {
     const a = acompanharPedido(
       {
         status: 'despachado',
@@ -20,9 +20,10 @@ describe('o acompanhamento do pedido para o atendente', () => {
         prontoEm: as('20:02'),
         despachadoEm: as('20:05'),
         rastreioToken: 'tok123',
+        // O que vier a mais na linha (a ordem na saída, de uma versão antiga) não vira parada.
         ordemParada: 2,
-      },
-      { basePublica: BASE, chegaPorVoltaDe: '20h35', totalDeParadas: 3 },
+      } as any,
+      { basePublica: BASE, chegaPorVoltaDe: '20h35', esperaAVez: false },
     );
     expect(a).toEqual({
       quemEntrega: 'loja',
@@ -31,7 +32,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       prontoAs: '20h02',
       saiuAs: '20h05',
       chegaPorVoltaDe: '20h35',
-      parada: { suaEntrega: 2, de: 3 },
+      esperaAVez: false,
       agendadoPara: null,
       linkAcompanhar: 'https://app.dmsregem.com/r/tok123',
       acompanhaPeloApp: null,
@@ -238,14 +239,48 @@ describe('o acompanhamento do pedido para o atendente', () => {
     }
   });
 
-  it('em preparo: sem "saiu", sem previsão e sem parada (mesmo que alguém mande)', () => {
+  // A VEZ DO CLIENTE (pedido do dono, 07/12/2026): na rua, com outra entrega do entregador antes — sem a previsão, sem o contato,
+  // e nada de paradas; o "já avisado" continua (é do app do entregador). Só na entrega da loja que saiu, mesmo que alguém mande.
+  it('esperando a vez: sem previsão e sem o contato do entregador, nunca a parada; só na entrega da loja que saiu', () => {
+    const contato = { nome: 'Bruna', telefone: '(21) 98888-7777' };
+    const naRua = { status: 'despachado', tipo: 'entrega', canal: 'cardapio', despachadoEm: as('20:05'), rastreioToken: 'tok' };
+    const a = acompanharPedido(naRua, {
+      basePublica: BASE,
+      chegaPorVoltaDe: '20h35',
+      esperaAVez: true,
+      contatoDoEntregador: contato,
+      entregadorAvisado: true,
+    })!;
+    expect(a).toMatchObject({
+      quemEntrega: 'loja',
+      saiuAs: '20h05',
+      esperaAVez: true,
+      chegaPorVoltaDe: null,
+      contatoDoEntregador: null,
+      entregadorAvisado: true,
+      linkAcompanhar: 'https://app.dmsregem.com/r/tok',
+    });
+    expect(Object.keys(a)).not.toContain('parada');
+    expect(JSON.stringify(a)).not.toMatch(/parada|suaEntrega/);
+    // Na cozinha, retirada, o entregador do iFood: a vez não existe, mesmo que alguém mande.
+    for (const p of [
+      { status: 'confirmado', tipo: 'entrega', canal: 'cardapio' },
+      { status: 'despachado', tipo: 'retirada', canal: 'cardapio' },
+      { status: 'despachado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } },
+    ])
+      expect([p, acompanharPedido(p, { basePublica: BASE, esperaAVez: true })!.esperaAVez]).toEqual([p, false]);
+    // Sem o campo (o caminho que não lê a vez): como sempre.
+    expect(acompanharPedido(naRua, { basePublica: BASE, chegaPorVoltaDe: '20h35' })).toMatchObject({ esperaAVez: false, chegaPorVoltaDe: '20h35' });
+  });
+
+  it('em preparo: sem "saiu" e sem previsão (mesmo que alguém mande)', () => {
     const a = acompanharPedido(
-      { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40'), confirmadoEm: as('19:41'), despachadoEm: as('20:05'), ordemParada: 1 },
-      { basePublica: BASE, chegaPorVoltaDe: '20h35', totalDeParadas: 3 },
+      { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40'), confirmadoEm: as('19:41'), despachadoEm: as('20:05') },
+      { basePublica: BASE, chegaPorVoltaDe: '20h35' },
     )!;
     expect(a.saiuAs).toBeNull();
     expect(a.chegaPorVoltaDe).toBeNull();
-    expect(a.parada).toBeNull();
+    expect(a.esperaAVez).toBe(false);
     expect(a.aceitoAs).toBe('19h41');
   });
 
@@ -259,13 +294,11 @@ describe('o acompanhamento do pedido para o atendente', () => {
     expect(n99).toMatchObject({ quemEntrega: 'plataforma', acompanhaPeloApp: 'pelo app da 99' });
   });
 
-  it('retirada: sem "saiu"; o agendado com o dia e a hora; uma parada só não vira "1ª de 1"', () => {
+  it('retirada: sem "saiu"; o agendado com o dia e a hora', () => {
     const r = acompanharPedido({ status: 'pronto', tipo: 'retirada', canal: 'cardapio', prontoEm: as('20:02'), rastreioToken: 't' }, { basePublica: BASE })!;
     expect(r).toMatchObject({ quemEntrega: 'retirada', prontoAs: '20h02', saiuAs: null, linkAcompanhar: 'https://app.dmsregem.com/r/t' });
     const ag = acompanharPedido({ status: 'novo', tipo: 'entrega', canal: 'cardapio', retiradaTipo: 'agendado', agendamento: new Date('2026-11-28T23:00:00Z') }, { basePublica: BASE })!;
     expect(ag.agendadoPara).toBe('28/11 às 20h00');
-    const uma = acompanharPedido({ status: 'despachado', tipo: 'entrega', canal: 'cardapio', ordemParada: 1 }, { basePublica: BASE, totalDeParadas: 1 })!;
-    expect(uma.parada).toBeNull();
   });
 
   it('pedido encerrado ou cancelado: nada (o texto da situação basta); sem base https, sem link', () => {

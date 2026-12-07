@@ -3749,6 +3749,10 @@ const SO_NUVEM = new Set([
   // na nuvem; o painel do servidor da loja pede à nuvem (`tempo-agora.service.ts`). A loja não tem estas tabelas.
   'tempo_loja_ajuste',
   'tempo_chuva',
+  // A vez do cliente na entrega (mig 568, @cloud-only): o pedido que saiu fora da vez espera ali o aviso "o entregador está
+  // indo até você" — a rotina e o WhatsApp oficial moram na nuvem; a loja só diz, no aviso de "saiu", se o pedido espera a vez.
+  // A loja não tem esta tabela.
+  'pedido_aviso_vez',
   // Vagas e candidatos (mig 389, @cloud-only): a página pública de vagas e as fichas que chegam por ela moram na nuvem;
   // a loja não tem estas tabelas (Pessoas › Candidatos é tela da nuvem).
   'vaga_pagina',
