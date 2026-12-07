@@ -155,8 +155,9 @@ descrever('cashback — achados da auditoria de Promoções R1b, frente A (Postg
     expect(await saldo(t, telB)).toBe(5);
     expect(await somaDoExtrato(t, telB)).toBe(5);
 
-    // C — vencido em PARTE: R$ 4 gastos (em outro pedido) antes de vencer, R$ 6 vencidos. O estorno tira só os R$ 4 que não
-    // venceram (antes: os R$ 10 inteiros).
+    // C — vencido em PARTE: R$ 4 gastos (em outro pedido) antes de vencer, R$ 6 vencidos. O estorno não tira NADA: o vencido já
+    // saiu e o gasto se perde (regra do dono, 07/12/2026 — ERR-1539). Antes da R1b: os R$ 10 inteiros; na R1b: os R$ 4 gastos,
+    // que deixavam a soma do extrato em −4 (dívida escondida pelo saldo zero).
     const telC = '21966662703';
     const p3 = randomUUID();
     await svc.creditarPedido(t, { telefone: telC, pedidoId: p3, total: 100 });
@@ -165,8 +166,8 @@ descrever('cashback — achados da auditoria de Promoções R1b, frente A (Postg
     await envelhecer(t, telC, p3, 40);
     await svc.expirarVencidos(t);
     await svc.estornarPedido(t, p3, undefined, true);
-    const [estornoC] = await q(`select delta::float8 as delta from cashback_movimento where tenant_id = $1 and pedido_id = $2 and origem = 'estorno'`, [t, p3]);
-    expect(estornoC.delta).toBe(-4);
+    expect(await q(`select delta::float8 as delta from cashback_movimento where tenant_id = $1 and pedido_id = $2 and origem = 'estorno'`, [t, p3])).toEqual([]);
+    expect(await somaDoExtrato(t, telC)).toBe(0); // 10 − 4 gastos − 6 vencidos; nunca negativa
 
     // D — dois créditos vencidos juntos (R$ 10 e R$ 5) e os dois pedidos cancelados: nada sai de novo; o crédito seguinte fica.
     const telD = '21966662704';

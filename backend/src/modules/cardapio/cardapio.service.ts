@@ -1827,9 +1827,11 @@ export class CardapioService {
   ): Promise<'esgotou' | 'por_cliente' | 'indisponivel' | null> {
     const linhas = (x: any): any[] => x?.rows ?? x ?? [];
     const trava = linhas(
-      await tx.execute(sql`select id from cupom where id = ${r.cupomId}::uuid and tenant_id = ${r.tenantId}::uuid for no key update`),
+      await tx.execute(sql`select id, ativo from cupom where id = ${r.cupomId}::uuid and tenant_id = ${r.tenantId}::uuid for no key update`),
     );
-    if (!trava.length) return 'indisponivel'; // apagado no meio do fechamento
+    // Apagado OU desligado no meio do fechamento: a leitura do cupom (antes da transação) o viu ativo, mas a loja o desligou
+    // depois — sob a trava, a conferência vale para o instante do uso (a mesma régua da aplicação: só cupom ativo).
+    if (!trava.length || trava[0].ativo === false) return 'indisponivel';
     const tel = String(r.telefone ?? '').replace(/\D/g, '');
     const doCadastro = telefoneCadastro(r.telefone);
     const formas = doCadastro.length >= 10 ? formasNoCadastro(doCadastro) : [];
@@ -5435,6 +5437,33 @@ export class CardapioService {
   // MESMAS, para o robô nunca dizer um preço ou uma taxa que o pedido depois não cobra (V74).
 
   /** Os produtos do pedido: recusa o que não está à venda no cardápio ou está sem estoque na loja. */
+  /**
+   * A variação é ESCOLHA OBRIGATÓRIA no produto que tem ao menos uma ativa — a mesma lista que o cardápio mostra (`menu`:
+   * `ativo` e não excluída) e a mesma exigência da tela (`produto.tsx`: "Escolha uma opção"). Antes só a tela exigia: o
+   * pedido montado fora dela (a chamada direta à rota pública, o carrinho antigo) fechava sem a variação e pagava o preço do
+   * produto, que o cardápio nem anuncia quando há variação (PROMO-R1-33: o anunciado é o menor preço DELAS). Só no FECHAMENTO
+   * (entrega, retirada e mesa): o carrinho do robô guarda a linha que ainda espera a escolha e se precifica no meio do caminho;
+   * no fechamento do robô a recusa volta como a do item esgotado (o robô explica e o carrinho fica aberto).
+   */
+  async exigirVariacaoEscolhida(cfg: { tenantId: string }, itens: { produtoId: string; variacaoId?: string | null }[], porId: Map<string, any>) {
+    const semVariacao = [...new Set(itens.filter((it) => !it.variacaoId).map((it) => it.produtoId))].filter((id) => porId.has(id));
+    if (!semVariacao.length) return;
+    const comVariacao = await this.db
+      .selectDistinct({ produtoId: produtoVariacao.produtoId })
+      .from(produtoVariacao)
+      .where(
+        and(
+          eq(produtoVariacao.tenantId, cfg.tenantId),
+          inArray(produtoVariacao.produtoId, semVariacao),
+          eq(produtoVariacao.ativo, true),
+          isNull(produtoVariacao.deletedAt),
+        ),
+      );
+    const exige = new Set(comVariacao.map((v) => v.produtoId));
+    for (const id of semVariacao)
+      if (exige.has(id)) throw new BadRequestException(`Escolha uma opção de ${porId.get(id)?.nome ?? 'um item do pedido'}.`);
+  }
+
   async conferirProdutosDoPedido(cfg: any, itens: { produtoId: string }[]) {
     const ids = [...new Set(itens.map((i) => i.produtoId))];
     const prods = await this.db
@@ -5999,6 +6028,10 @@ export class CardapioService {
     }
     const ids = [...new Set(dto.itens.map((i) => i.produtoId))];
     const { porId, faixasAtacado } = await this.conferirProdutosDoPedido(cfg, dto.itens);
+    // A variação do produto que tem variação ativa é escolha obrigatória — no servidor, não só na tela (antes do mesa e da entrega).
+    // A ocorrência da encomenda recorrente (`_sistema`) repete o que o cliente combinou antes: uma variação criada depois não a
+    // recusa (a recusa ali só vira log, e a encomenda não sairia).
+    if (!(dto as any)._sistema) await this.exigirVariacaoEscolhida(cfg, dto.itens, porId);
 
     // Modo MESA (QR na mesa): itens vão para a comanda (adicionarItem resolve
     // preço, variação e complementos internamente).

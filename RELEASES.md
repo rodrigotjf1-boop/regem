@@ -16,6 +16,15 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Promoções — as pendências do dono da R1b: o cashback já gasto se perde, a variação obrigatória no servidor e o cupom
+  desligado (07/12; PR #1682; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
+  **Vai no `.zip`** (a API do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou; nenhuma tabela nova).
+  - **Cashback (regra do dono, 07/12):** o cancelamento tira só o que AINDA resta do crédito do pedido no saldo — o que o cliente
+    já gastou se perde, nunca vira dívida escondida; a alteração do pedido que baixa o valor segue a mesma regra.
+  - **Migration 565** (só nuvem; aplicada antes do merge): tira dos 30 pedidos cancelados que ainda tinham o cashback creditado
+    só o que restava no saldo, com a mesma conta do serviço (o id do estorno é o mesmo do serviço: nada em dobro).
+  - **Fechamento do cardápio:** o produto com variação ativa exige a variação escolhida também no servidor (antes, só a tela); o
+    cupom desligado entre a leitura e a reserva não gasta mais o uso.
 - **O marketing do Liame no Mister — PC11c: os cinco avisos, as telas e o "Parar de receber o resumo" (06/12; sem migration).**
   Tudo só da nuvem: os avisos do grupo "Marketing (Liame)" correm na volta dos avisos (nuvem; dependem de `MISTER_MARKETING=1`
   na API), a rota do cartão `GET /marketing/liame/cartao` e a `POST /aplicativos-conectados/:id/parar-de-receber` são
@@ -374,7 +383,18 @@
 worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção (tirada antes de encerrar a pasta);
 entregue ao dono em `Documentos\Regem - release 1.30.18 (05-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no
 console. Pedido do dono de 04/12 à noite ("ao fim da auditoria do módulo edge… crie um novo .exe"). Substitui o da 1.30.17 em
-instalação nova (aquele tem o ERR-1268). **NÃO instalada** no servidor da loja (segue na 1.30.17, completo); o dono decide quando.
+instalação nova (aquele tem o ERR-1268). **INSTALADA no servidor da loja piloto em 07/12/2026 (06:02–06:27)**, com a loja
+fechada, de casa, a pedido do dono ("acesse o servidor através do i7 para instalarmos o novo .exe"): o instalador copiado pelo
+`scp` pelo i7 (SHA-256 conferido no servidor) e aberto na tela do servidor por uma tarefa agendada interativa (removida); o dono
+seguiu o assistente pela Área de Trabalho Remota por um túnel SSH pelo i7 — ligada só para o i7 (192.168.1.14) e com NLA; a conta
+do servidor não tem senha, então a proteção "senha em branco só no console" (`LimitBlankPasswordUse`) ficou desligada só durante a
+instalação, com o aval do dono — e no fim tudo voltou ao estado de antes (sessão devolvida à tela física pelo `tscon`, a proteção
+religada, a Área Remota desligada, a regra do firewall apagada). Reinstalação limpa: o envio à nuvem sem pendência, a cópia
+cifrada `pre-reinstalacao-20261207-060948`, o banco novo com as migrations 555 e 556 (a 557 pulada, só nuvem), e os serviços
+subiram SOZINHOS (o ERR-1268 corrigido de fato). A carga veio pela restauração do retrato (70.976 linhas em 06:12:35), o
+primeiro "sync ok" às 06:13:55. Conferido: o `/ping` na 1.30.18 com o banco e as rotinas, os 5 serviços de pé e automáticos, o
+app 200 na 3001, as tarefas `RegemEdgeUpdate`, `RegemEdgeRollback` e `RegemEdgeBackup` (SISTEMA), o ícone do servidor e a ponte
+do chat abertos na sessão do console, os 9 usuários da loja no banco local, e o `edge_status` na 1.30.18 em `sync_ok`.
 **O que leva:** o que entrou na `main` desde a 1.30.17 até o #1665 — a correção do ERR-1268 (#1629), a auditoria do Edge R1, a de
 Desempenho R1 (migs 555 e 556), a devolução parcial no Pix (mig 557, só nuvem; o servidor da loja passa a aceitar), o KDS
 (vermelho, abertura, destino no sync), o Estoque R1 e o Pix das formas cadastradas; o resto (atendente, 99, Mister) é da nuvem.
