@@ -32,6 +32,19 @@ type Regra = {
 /** Os avisos de dinheiro do WhatsApp oficial (G2): sem KDS nem Atendimento e sem "se ninguém resolver" (o servidor confere). */
 const TIPOS_DO_GASTO = ['gasto_whatsapp', 'franquia_atendimento'];
 const DESTINOS_DO_GASTO: Destino[] = ['presidente', 'gerente', 'tela', 'dms'];
+/**
+ * PC11c (protótipo P49, D-PC-44): o grupo "Marketing (Liame)" — os quatro avisos que o Liame manda e o quinto, que o Regem
+ * confere. Só o WhatsApp (presidente, gerente) e o suporte da DMS: a tela da loja, o KDS e o Atendimento mostrariam o marketing a
+ * quem não o vê (o servidor confere e recusa os outros).
+ */
+const GRUPO_DO_MARKETING = 'Marketing (Liame)';
+const TIPOS_DO_MARKETING = ['marketing_conta_desconectada', 'marketing_publicacao_falhou', 'marketing_aprovacao_vencendo', 'marketing_plano_acabando', 'marketing_liame_parou'];
+const DESTINOS_DO_MARKETING: Destino[] = ['presidente', 'gerente', 'dms'];
+/** Os dois ajustes do marketing (mig 558), guardados com os da conversa. */
+const CONV_MKT_GERENTE = 'conversa:mktGerente';
+const CONV_MKT_RESUMO = 'conversa:mktResumo';
+/** O que o cartão do marketing diz (para a faixa do grupo): a situação e se a consulta está ligada nesta instalação. */
+type MarketingDaTela = { situacao: string; ligadoNaInstalacao: boolean };
 type AvisoNaTela = { tipo: string; grupo: string; titulo: string; descricao: string; jaFunciona: boolean; regra: Regra; padrao: boolean };
 type DaTela = { avisos: AvisoNaTela[]; destinos: { id: Destino; nome: string }[] };
 /**
@@ -54,7 +67,7 @@ type RelatorioNaTela = {
 type ModoDoBoleto = 'sozinho' | 'perguntar';
 /** Versão 5, M5e (mig 462): "Como mandar o resumo" — a mesma lista do servidor (`FORMAS_DE_ENTREGA_DO_RESUMO`). */
 type FormaDoResumo = 'botoes' | 'pdf' | 'link' | 'texto';
-type Conversa = { documentosLigado: boolean; documentosModo: ModoDoBoleto; resumoEntrega?: FormaDoResumo; responderAudio?: boolean; analisesProfundas?: boolean; vozComEmocao?: boolean; ligarPelaIa?: boolean; iaForteNasTarefas?: boolean; aprenderModelos?: boolean; aprenderTarefas?: boolean; imagemNaConversa?: boolean };
+type Conversa = { documentosLigado: boolean; documentosModo: ModoDoBoleto; resumoEntrega?: FormaDoResumo; responderAudio?: boolean; analisesProfundas?: boolean; vozComEmocao?: boolean; ligarPelaIa?: boolean; iaForteNasTarefas?: boolean; aprenderModelos?: boolean; aprenderTarefas?: boolean; imagemNaConversa?: boolean; marketingGerente?: boolean; marketingNoResumo?: boolean };
 const CONV = 'conversa:documentos';
 const CONV_RESUMO = 'conversa:resumo';
 const CONV_VOZ = 'conversa:voz';
@@ -175,6 +188,70 @@ const deValor = (v: Valor | undefined): Regra => {
   }
 };
 
+/**
+ * PC11c (P49): a nota do grupo "Marketing (Liame)" — o que é o grupo e, quando a permissão não foi liberada (ou o marketing não
+ * está ligado nesta instalação), a faixa que diz que os avisos ficam valendo e só começam a chegar depois.
+ */
+function notaDoMarketing(m: MarketingDaTela | null) {
+  const naoLiberado = !!m && (m.situacao === 'sem_permissao' || m.situacao === 'sem_liame');
+  return (
+    <span className="block space-y-2" data-nota-do-marketing>
+      <span className={`block text-sm ${texto2}`}>
+        O que o Mister avisa sobre o marketing, quem mais vê e se entra no resumo da semana. Os quatro primeiros avisos vêm do Liame; o quinto, o próprio Regem
+        confere.
+      </span>
+      {m && !m.ligadoNaInstalacao && (
+        <span role="status" className="block rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-sm" data-marketing-desligado-na-instalacao>
+          O marketing do Liame ainda não foi ligado no Regem: os avisos ficam guardados e começam a chegar quando for ligado.
+        </span>
+      )}
+      {m && m.ligadoNaInstalacao && naoLiberado && (
+        <span role="status" className="block rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-marketing-nao-liberado>
+          <strong>O Liame ainda não manda o resumo do marketing.</strong> Os avisos abaixo ficam valendo e começam a chegar quando a permissão for liberada pelo
+          Liame.
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Os dois ajustes do grupo "Marketing (Liame)" (mig 558): o gerente vê o marketing (nasce desligado) e o bloco no resumo da semana (ligado). */
+function ajustesDoMarketing(): GrupoDeAjustes['itens'] {
+  return [
+    {
+      id: CONV_MKT_GERENTE,
+      rotulo: 'O gerente vê o marketing da loja dele',
+      tipo: 'livre' as const,
+      palavras: 'gerente marketing liame plano postagens material sugestões sem valores',
+      ajuda: (
+        <span className="block">
+          Pelo Mister: o plano, as postagens, o material, as datas e as sugestões, sem valores. Os pedidos, a receita e a verba das campanhas ficam só com o
+          presidente. Vale para todos os gerentes da empresa.
+        </span>
+      ),
+      desenhar: (v: Valor, mudar: (x: Valor) => void) => (
+        <span className="flex flex-wrap items-center justify-start gap-2 md:justify-end">
+          <span className={`text-sm ${texto2}`}>{v === '1' ? 'Ligado' : 'Desligado'}</span>
+          <Chave ligada={v === '1'} comTexto={false} rotulo="O gerente vê o marketing da loja dele" aoMudar={(l) => mudar(l ? '1' : '0')} />
+        </span>
+      ),
+    },
+    {
+      id: CONV_MKT_RESUMO,
+      rotulo: 'Marketing no resumo da semana',
+      tipo: 'livre' as const,
+      palavras: 'resumo da semana marketing liame bloco números',
+      ajuda: <span className="block">Um bloco no fim do resumo da semana do Mister, com os números do Liame e a data deles.</span>,
+      desenhar: (v: Valor, mudar: (x: Valor) => void) => (
+        <span className="flex flex-wrap items-center justify-start gap-2 md:justify-end">
+          <span className={`text-sm ${texto2}`}>{v === '1' ? 'Ligado' : 'Desligado'}</span>
+          <Chave ligada={v === '1'} comTexto={false} rotulo="Marketing no resumo da semana" aoMudar={(l) => mudar(l ? '1' : '0')} />
+        </span>
+      ),
+    },
+  ];
+}
+
 function GavetaDoDestino({
   aviso,
   regra,
@@ -190,7 +267,8 @@ function GavetaDoDestino({
 }) {
   // O gasto do WhatsApp (G2): só os destinos de dinheiro e nada de "se ninguém resolver".
   const doGasto = TIPOS_DO_GASTO.includes(aviso.tipo);
-  const opcoes = doGasto ? ORDEM.filter((d) => DESTINOS_DO_GASTO.includes(d)) : ORDEM;
+  const doMarketing = TIPOS_DO_MARKETING.includes(aviso.tipo);
+  const opcoes = doGasto ? ORDEM.filter((d) => DESTINOS_DO_GASTO.includes(d)) : doMarketing ? ORDEM.filter((d) => DESTINOS_DO_MARKETING.includes(d)) : ORDEM;
   const [destinos, setDestinos] = useState<Destino[]>(regra.destinos);
   const [escalaMin, setEscalaMin] = useState<number | null>(regra.escalaMin);
   const [escalaPara, setEscalaPara] = useState<Destino[]>(regra.escalaPara);
@@ -270,6 +348,12 @@ function GavetaDoDestino({
           </div>
         )}
       </fieldset>
+      {doMarketing && (
+        <p className={`mt-3 text-sm ${texto2}`} data-destino-do-marketing>
+          O gerente só recebe aviso de marketing com &quot;O gerente vê o marketing da loja dele&quot; ligado. A tela da loja, o KDS e o Atendimento não recebem aviso
+          de marketing: a equipe do salão não resolve.
+        </p>
+      )}
       <p className={`mt-3 text-xs ${texto2}`}>
         Pelo WhatsApp, o aviso chega a quem ligou o próprio número em Pessoas e não respondeu PARAR AVISOS. Sem gerente ligado na loja, o aviso do gerente vai ao
         presidente.
@@ -300,6 +384,7 @@ export function AvisosDoMister() {
   const [vendoVoz, setVendoVoz] = useState(false);
   // V7e: ligar o que gasta a chave de IA pede a confirmação, com o preço (o "Ligar e salvar?" do protótipo). V7d: a voz também.
   const [confirmandoCusto, setConfirmandoCusto] = useState(false);
+  const [marketing, setMarketing] = useState<MarketingDaTela | null>(null);
 
   // Cada parte (avisos e relatórios) troca só os SEUS valores: salvar uma e falhar a outra mantém a pendência da que falhou.
   const aplicar = useCallback((d: DaTela) => {
@@ -331,19 +416,26 @@ export function AvisosDoMister() {
     const modelos = c.aprenderModelos === true ? '1' : '0';
     const tarefas = c.aprenderTarefas === true ? '1' : '0';
     const imagem = c.imagemNaConversa === true ? '1' : '0';
-    setSalvos((s) => ({ ...s, [CONV]: v, [CONV_RESUMO]: r, [CONV_VOZ]: voz, [CONV_EMOCAO]: emocao, [CONV_ANALISES]: analises, [CONV_LIGAR]: ligar, [CONV_FORTE]: forte, [CONV_MODELOS]: modelos, [CONV_TAREFAS]: tarefas, [CONV_IMAGEM]: imagem }));
-    setValores((x) => ({ ...x, [CONV]: v, [CONV_RESUMO]: r, [CONV_VOZ]: voz, [CONV_EMOCAO]: emocao, [CONV_ANALISES]: analises, [CONV_LIGAR]: ligar, [CONV_FORTE]: forte, [CONV_MODELOS]: modelos, [CONV_TAREFAS]: tarefas, [CONV_IMAGEM]: imagem }));
+    // PC11c: o gerente vê o marketing (nasce desligado) e o marketing no resumo da semana (nasce ligado).
+    const mktGerente = c.marketingGerente === true ? '1' : '0';
+    const mktResumo = c.marketingNoResumo === false ? '0' : '1';
+    const deles = { [CONV]: v, [CONV_RESUMO]: r, [CONV_VOZ]: voz, [CONV_EMOCAO]: emocao, [CONV_ANALISES]: analises, [CONV_LIGAR]: ligar, [CONV_FORTE]: forte, [CONV_MODELOS]: modelos, [CONV_TAREFAS]: tarefas, [CONV_IMAGEM]: imagem, [CONV_MKT_GERENTE]: mktGerente, [CONV_MKT_RESUMO]: mktResumo };
+    setSalvos((s) => ({ ...s, ...deles }));
+    setValores((x) => ({ ...x, ...deles }));
   }, []);
 
   const ler = useCallback(async () => {
     setErroLeitura(false);
     try {
-      const [d, r, c] = await Promise.all([
+      const [d, r, c, m] = await Promise.all([
         api.get('/mister/avisos'),
         api.get('/mister/relatorios'),
         // Os ajustes da conversa: se a leitura falhar, o grupo não aparece (os avisos seguem).
         api.get('/mister/conversa').catch(() => null),
+        // PC11c: a situação do marketing, só para a faixa do grupo (falhou, sem faixa — os avisos seguem).
+        api.get('/marketing/liame/cartao').catch(() => null),
       ]);
+      setMarketing(m && typeof (m as MarketingDaTela).situacao === 'string' ? (m as MarketingDaTela) : null);
       aplicar(d as DaTela);
       aplicarRelatorios(((r as { relatorios?: RelatorioNaTela[] })?.relatorios ?? []) as RelatorioNaTela[]);
       const lida = c as { conversa?: Conversa; disponivel?: { resumoEmArquivo?: boolean; imagem?: boolean } } | null;
@@ -375,6 +467,11 @@ export function AvisosDoMister() {
           ajuda: (
             <>
               <span className="block">{a.descricao}</span>
+              {TIPOS_DO_MARKETING.includes(a.tipo) && (
+                <span className="mt-1 block" data-origem-do-aviso={a.tipo === 'marketing_liame_parou' ? 'regem' : 'liame'}>
+                  <Selo tom={a.tipo === 'marketing_liame_parou' ? 'neutro' : 'info'}>{a.tipo === 'marketing_liame_parou' ? 'do Regem' : 'do Liame'}</Selo>
+                </span>
+              )}
               {!a.jaFunciona && (
                 <span className="mt-1 block">
                   <Selo tom="info">chega numa próxima entrega</Selo> <span className="text-xs">O que você escolher já fica guardado.</span>
@@ -482,6 +579,10 @@ export function AvisosDoMister() {
         };
       }),
     }));
+    // PC11c (P49): o grupo "Marketing (Liame)" ganha a faixa da situação e os dois ajustes (o gerente vê; no resumo da semana).
+    const iMkt = dosAvisos.findIndex((g) => g.titulo === GRUPO_DO_MARKETING);
+    if (iMkt >= 0 && conversa) dosAvisos[iMkt] = { ...dosAvisos[iMkt], nota: notaDoMarketing(marketing), itens: [...dosAvisos[iMkt].itens, ...ajustesDoMarketing()] };
+    else if (iMkt >= 0) dosAvisos[iMkt] = { ...dosAvisos[iMkt], nota: notaDoMarketing(marketing) };
     const doGrupo: GrupoDeAjustes | null = !relatorios?.length ? null : {
       titulo: 'Relatórios',
       nota: (
@@ -930,7 +1031,7 @@ export function AvisosDoMister() {
       ...(daConversa ? [daConversa] : []),
       ...(dasAnalises ? [dasAnalises] : []),
     ];
-  }, [dados, valores, nomes, relatorios, conversa, resumoLigado, imagemNaInstalacao]);
+  }, [dados, valores, nomes, relatorios, conversa, resumoLigado, imagemNaInstalacao, marketing]);
 
   const salvar = async () => {
     if (!dados) return;
@@ -955,6 +1056,9 @@ export function AvisosDoMister() {
         ...(conversa && valores[CONV_MODELOS] !== salvos[CONV_MODELOS] ? { aprenderModelos: valores[CONV_MODELOS] === '1' } : {}),
         ...(conversa && valores[CONV_TAREFAS] !== salvos[CONV_TAREFAS] ? { aprenderTarefas: valores[CONV_TAREFAS] === '1' } : {}),
         ...(conversa && valores[CONV_IMAGEM] !== salvos[CONV_IMAGEM] ? { imagemNaConversa: valores[CONV_IMAGEM] === '1' } : {}),
+        // PC11c: os dois ajustes do marketing (só o presidente grava — o servidor confere).
+        ...(conversa && valores[CONV_MKT_GERENTE] !== salvos[CONV_MKT_GERENTE] ? { marketingGerente: valores[CONV_MKT_GERENTE] === '1' } : {}),
+        ...(conversa && valores[CONV_MKT_RESUMO] !== salvos[CONV_MKT_RESUMO] ? { marketingNoResumo: valores[CONV_MKT_RESUMO] === '1' } : {}),
       };
       const conv = Object.keys(partesDaConversa).length ? partesDaConversa : null;
       if (regras.length) aplicar((await api.patch('/mister/avisos', { regras })) as DaTela);
