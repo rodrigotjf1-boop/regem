@@ -557,6 +557,12 @@ export class EtiquetaValidadeService {
    * DENTRO da transação que grava e DEPOIS da vez da chave (`criar`). Antes eram lidos antes de tudo — o reenvio de uma geração que
    * já tinha dado certo esbarrava na situação de AGORA da fonte (o prazo apagado do cadastro → 400). Produto/ficha usam DIAS
    * (fechado/aberto); o insumo (item_estoque) e o lote têm uma DATA de validade.
+   *
+   * TRAVADA `for share` (EST-R1-79, a mesma rodada): a leitura que dá o prazo é a que segura a fonte até o commit — a validade que
+   * se grava sai do cadastro de AGORA. Antes o prazo era lido sem trava, fora da transação: a loja encurtava o prazo de 10 para 2 dias
+   * entre essa leitura e a gravação, e a etiqueta de 06/12 saía vencendo em 16/12 (a geração seguinte, 08/12). Agora a edição que
+   * chega junto espera a geração terminar, ou a geração espera a edição e lê o prazo novo. O lote trava só a linha dele (a ordem da
+   * baixa é insumo → lote, como em `exigirFonteViva`).
    */
   private async fonteDaGeracao(
     tx: any,
@@ -585,7 +591,8 @@ export class EtiquetaValidadeService {
             condUnidadeOuRede(lote.unidadeId, loja),
             condUnidadeOuRede(itemEstoque.unidadeId, loja),
           ),
-        );
+        )
+        .for('share', { of: lote });
       if (!lt) throw new NotFoundException('Lote não encontrado nesta loja.');
       if (!lt.validade)
         throw new BadRequestException(
@@ -606,7 +613,8 @@ export class EtiquetaValidadeService {
       const [it] = await tx
         .select()
         .from(itemEstoque)
-        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, loja)));
+        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, loja)))
+        .for('share');
       if (!it) throw new NotFoundException('Insumo não encontrado nesta loja.');
       if (!it.validade)
         throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
@@ -623,14 +631,18 @@ export class EtiquetaValidadeService {
     let diasFechado: number | null = null;
     let diasAberto: number | null = null;
     if (dto.produtoId) {
-      const [p] = await tx.select().from(produto).where(and(eq(produto.id, dto.produtoId), eq(produto.tenantId, tenantId)));
+      const [p] = await tx.select().from(produto).where(and(eq(produto.id, dto.produtoId), eq(produto.tenantId, tenantId))).for('share');
       if (!p) throw new NotFoundException('Produto não encontrado.');
       descricao = p.nome;
       unidadeMedida = p.unidadeMedida;
       diasFechado = p.validadeFechadoDias ?? p.validadeDias ?? null;
       diasAberto = p.validadeAbertoDias ?? null;
     } else {
-      const [f] = await tx.select().from(fichaTecnica).where(and(eq(fichaTecnica.id, dto.fichaId as string), eq(fichaTecnica.tenantId, tenantId)));
+      const [f] = await tx
+        .select()
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.id, dto.fichaId as string), eq(fichaTecnica.tenantId, tenantId)))
+        .for('share');
       if (!f) throw new NotFoundException('Ficha não encontrada.');
       descricao = f.nome;
       unidadeMedida = f.rendimentoUnidade;

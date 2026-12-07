@@ -129,4 +129,69 @@ descrever('etiquetas de validade, frente F da rodada 1 do Estoque de 06/12 (Post
     expect((await recusa(etiquetas.criar(T, null, { ...novo, tipoUso: 'usado' }, loja))).status).toBe(409);
     expect(await gravadas()).toBe(2);
   });
+
+  // ─── EST-R1-79 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-79: o prazo encurtado de 10 para 2 dias DEPOIS da 1ª leitura e ANTES da transação — a etiqueta de 06/12 vence em 08/12 (antes: 16/12)', async () => {
+    naHora(DIA_6_TARDE);
+    const pesto = await produtoDeDias(10, 3);
+    // A mudança do cadastro no ponto exato do auditor: a geração já começou (fuso, data, loja) e ainda não abriu a transação que grava.
+    const original = etiquetas.getTemplate.bind(etiquetas);
+    etiquetas.getTemplate = async (t: string) => {
+      await q(`update produto set validade_fechado_dias = 2 where id = $1`, [pesto]);
+      return original(t);
+    };
+    let r: any;
+    try {
+      r = await etiquetas.criar(T, null, { produtoId: pesto, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-06' }, loja);
+    } finally {
+      etiquetas.getTemplate = original;
+    }
+    expect([r.etiquetas[0].fabricacao, r.etiquetas[0].validade]).toEqual(['2026-12-06', '2026-12-08']);
+    // A geração seguinte, nas mesmas condições: a mesma data (as duas pelo cadastro de agora).
+    const seguinte: any = await etiquetas.criar(T, null, { produtoId: pesto, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-06' }, loja);
+    expect(seguinte.etiquetas[0].validade).toBe('2026-12-08');
+    const noBanco = await q(`select validade::text v from etiqueta_validade where tenant_id = $1 order by created_at`, [T]);
+    expect(noBanco.map((x: any) => x.v)).toEqual(['2026-12-08', '2026-12-08']);
+  });
+
+  it('EST-R1-79: a edição do prazo aberta (sem commit) quando a geração lê — a geração espera e grava com o prazo novo (08/12)', async () => {
+    naHora(DIA_6_TARDE);
+    const pesto = await produtoDeDias(10, 3);
+    const outro = await pool.connect(); // o outro terminal: o cadastro sendo salvo, ainda sem commit
+    try {
+      await outro.query('begin');
+      await outro.query(`update produto set validade_fechado_dias = 2 where id = $1`, [pesto]);
+      const [{ pid }] = (await outro.query('select pg_backend_pid() as pid')).rows;
+      const gerando = etiquetas.criar(T, null, { produtoId: pesto, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-06' }, loja);
+      // A geração tem de ficar presa ATRÁS da edição (V72: pela sessão bloqueada por esta conexão, não por "qualquer espera").
+      let presa = false;
+      for (let i = 0; i < 200 && !presa; i++) {
+        const [{ n }] = await q(`select count(*)::int n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]);
+        presa = n > 0;
+        if (!presa) await new Promise((ok) => setTimeout(ok, 50));
+      }
+      await outro.query('commit');
+      const r: any = await gerando;
+      expect([presa, r.etiquetas[0].validade]).toEqual([true, '2026-12-08']);
+    } finally {
+      await outro.query('rollback').catch(() => undefined);
+      outro.release();
+    }
+  });
+
+  it('EST-R1-79: com o insumo e o lote, a validade também é a do cadastro na hora de gravar', async () => {
+    naHora(DIA_6_TARDE);
+    const creme = await insumoComValidade('2026-12-20');
+    const original = etiquetas.getTemplate.bind(etiquetas);
+    etiquetas.getTemplate = async (t: string) => {
+      await q(`update item_estoque set validade = '2026-12-09' where id = $1`, [creme]);
+      return original(t);
+    };
+    try {
+      const r: any = await etiquetas.criar(T, null, { itemId: creme, tipoUso: 'novo', quantidade: 1 }, loja);
+      expect(r.etiquetas[0].validade).toBe('2026-12-09');
+    } finally {
+      etiquetas.getTemplate = original;
+    }
+  });
 });
