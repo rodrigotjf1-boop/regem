@@ -143,6 +143,18 @@ export class AutorizacaoLojaController {
   revogar(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.revogar(user, id);
   }
+
+  // PC11c (D-PC-48, protótipo P49 "Autorização no Regem"): tira UMA permissão opcional de um acesso sem desligá-lo — hoje só o
+  // resumo do marketing (`marketing.resumo.enviar`); as outras do acesso ficam. A rota de entrada passa a responder
+  // `permissao-retirada` na chamada seguinte.
+  @Post('aplicativos-conectados/:id/parar-de-receber')
+  @Roles('presidente')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Tira uma permissão opcional de um acesso (hoje, o resumo do marketing); as outras ficam. Auditado.' })
+  @ApiBody({ schema: { type: 'object', required: ['permissao'], properties: { permissao: { type: 'string', enum: ['marketing.resumo.enviar'] } } } })
+  pararDeReceber(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.service.pararDeReceber(user, id, dto);
+  }
 }
 
 // A TROCA DO CÓDIGO — `/api/v1/integracao/autorizacao/token`, SÓ NUVEM, entre servidores: quem

@@ -439,6 +439,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // PC11b (protótipo P49, D-PC-43, V124): as vendas pelos posts (C) e as campanhas (D) são dinheiro — `valores`; o servidor já as corta
   // para o gerente e para quem está com o PIN pendente. Sem dado de pessoa (o resumo do Liame só traz números agregados).
   { rota: 'GET /api/v1/marketing/liame', marca: 'le', frase: 'Marketing do Liame: o plano, as postagens, o material, as sugestões e os avisos, com a data do resumo; as vendas pelos posts e as campanhas só para o presidente', consulta: ['loja'], valores: true },
+  // PC11c: o cartão "Marketing (Liame)" do Resumo do Mister (a tela; o Mister lê o marketing pela linha de cima).
+  { rota: 'GET /api/v1/marketing/liame/cartao', marca: 'interna', frase: 'Mister › Resumo: o cartão do marketing do Liame' },
   { rota: 'GET /api/v1/minha-loja/servidor', marca: 'interna', frase: 'licenca: meu servidor' },
   { rota: 'GET /api/v1/mister/aprendizados', marca: 'interna', frase: 'Mister › O que aprendi: listar' },
   { rota: 'GET /api/v1/mister/avisos', marca: 'interna', frase: 'mister: avisos da tela' },
@@ -759,6 +761,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'PATCH /api/v1/turnos/{id}', marca: 'botao', frase: 'turno: alterar' },
   { rota: 'PATCH /api/v1/unidades/{id}', marca: 'pin', frase: 'unidade: alterar' },
   { rota: 'PATCH /api/v1/vagas/candidatos/{id}/situacao', marca: 'botao', frase: 'vagas: situacao' },
+  { rota: 'POST /api/v1/aplicativos-conectados/{id}/parar-de-receber', marca: 'interna', frase: 'autorizacao loja: Tira uma permissão opcional de um acesso (o resumo do marketing); as outras ficam.' },
   { rota: 'POST /api/v1/aplicativos-conectados/{id}/revogar', marca: 'interna', frase: 'autorizacao loja: Revoga um acesso (o aplicativo passa a receber 401 na chamada seguinte).' },
   { rota: 'POST /api/v1/aplicativos-conectados/revogar-todos', marca: 'interna', frase: 'autorizacao loja: Revoga todos os acessos de um aplicativo nesta empresa.' },
   { rota: 'POST /api/v1/assinatura/checkout', marca: 'interna', frase: 'licenca: checkout' },

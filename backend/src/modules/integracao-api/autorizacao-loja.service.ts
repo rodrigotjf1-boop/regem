@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -47,12 +48,19 @@ import { POLITICA_LIGACAO } from '../../dms/integracao-dms';
 import { PERMISSAO_NA_TELA } from './autorizacao-clique.regras';
 import { ehClienteDeParceiro, FRASES_DO_PARCEIRO } from './parceiros.regras';
 import { ProblemaException } from './problema';
+import { ESCOPO_DO_RESUMO } from './marketing-resumo.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Quantas linhas revogadas de cada aplicativo a tela mostra (as mais recentes). */
 const REVOGADOS_NA_TELA = 5;
+/**
+ * As permissões OPCIONAIS que a loja tira de um acesso sem desligá-lo ("Parar de receber", D-PC-48). Cada uma tem a recusa
+ * própria na rota de entrada (`RECUSA_PROPRIA_DO_ESCOPO`) — o aplicativo sabe que a loja tirou, não que a credencial entortou.
+ * A próxima opcional entra aqui e lá (o teste confere as duas listas).
+ */
+export const PERMISSOES_QUE_A_LOJA_TIRA = ['marketing.resumo.enviar'] as const;
 
 type PedidoValido = { cliente: ClienteAutorizacao; redirectUri: string; state: string; desafio: string };
 
@@ -431,6 +439,7 @@ export class AutorizacaoLojaService {
     }
     const rotuloDe = (cliente: string) => doParceiro.get(cliente)?.rotulo ?? CLIENTES_INTEGRACAO[cliente]?.rotulo ?? (ehClienteDeParceiro(cliente) ? 'Aplicativo de parceiro' : cliente);
     const historicos = await this.historicos(user.tenantId, linhas, rotuloDe);
+    const enviados = await this.ultimosResumos(user.tenantId, linhas);
     const porCliente = new Map<string, any[]>();
     for (const l of linhas) {
       const lista = porCliente.get(l.cliente) ?? [];
@@ -463,6 +472,11 @@ export class AutorizacaoLojaService {
             }
           : null,
         historico: historicos.get(l.id) ?? [],
+        // PC11c (P49, "Envia ao Regem"): o acesso ativo com o resumo do marketing liberado — o último de cada tipo (null = ainda
+        // não chegou; `lido: false` = não deu para ler agora, nunca "nenhum").
+        ...(ativo && ((l.escopos ?? []) as string[]).includes(ESCOPO_DO_RESUMO)
+          ? { envia: { resumo: enviados ? (enviados.get(`${l.lojaId ?? ''}|${l.cliente}`) ?? { lido: true, dia: null, semana: null }) : { lido: false, dia: null, semana: null } } }
+          : {}),
       });
     }
     return {
@@ -494,6 +508,31 @@ export class AutorizacaoLojaService {
   }
 
   /**
+   * PC11c: o resumo do marketing mais novo de cada tipo, por loja e aplicativo (uma consulta para a lista inteira; o índice
+   * `ix_marketing_resumo_loja`). Sem a tabela (a 541) ou com erro: null — a tela diz "não li", nunca "não chegou" (V37).
+   */
+  private async ultimosResumos(tenantId: string, linhas: any[]): Promise<Map<string, { lido: true; dia: string | null; semana: string | null }> | null> {
+    const lojas = [...new Set(linhas.filter((l) => !l.revogadoEm && l.lojaId && ((l.escopos ?? []) as string[]).includes(ESCOPO_DO_RESUMO)).map((l) => String(l.lojaId)))];
+    const fora = new Map<string, { lido: true; dia: string | null; semana: string | null }>();
+    if (!lojas.length) return fora;
+    const iso = (col: string) => sql.raw(`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
+    try {
+      for (const r of await this.rows(sql`
+        select x.u, x.cliente, ${iso('x.dia')} as dia, ${iso('x.semana')} as semana
+          from (select unidade_id::text as u, cliente,
+                       max(gerado_em) filter (where tipo = 'dia') as dia, max(gerado_em) filter (where tipo = 'semana') as semana
+                  from marketing_resumo
+                 where tenant_id = ${tenantId}::uuid and unidade_id in (${this.lista(lojas)}) and tipo in ('dia', 'semana')
+                 group by 1, 2) x`))
+        fora.set(`${r.u}|${r.cliente}`, { lido: true, dia: r.dia ?? null, semana: r.semana ?? null });
+      return fora;
+    } catch (e: any) {
+      this.log.warn(`o último resumo do marketing não foi lido: ${e?.code ?? ''} ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /**
    * O histórico de cada acesso, da auditoria (uma consulta para a lista inteira): quem autorizou, quando a ligação foi
    * entregue, trocada ou desligada, e por quem. Frases para o presidente, nunca o detalhe cru.
    */
@@ -514,7 +553,8 @@ export class AutorizacaoLojaService {
         select entidade_id, acao, detalhe, created_at from audit_log
          where tenant_id = ${tenantId}::uuid and entidade_id in (${this.lista([...doAcesso.keys()])})
            and acao in ('integracao.autorizacao_concedida', 'integracao.token_emitido', 'integracao.ligacao_criada',
-                        'integracao.ligacao_girada', 'integracao.token_revogado', 'integracao.ligacao_revogada')
+                        'integracao.ligacao_girada', 'integracao.token_revogado', 'integracao.ligacao_revogada',
+                        'integracao.permissao_retirada')
          order by created_at
          limit 2000`);
     } catch (e: any) {
@@ -553,6 +593,8 @@ export class AutorizacaoLojaService {
         if (d.por === 'autorizacao') return 'Trocado por uma autorização nova.';
         if (d.por === 'integracao') return `Desligado pelo próprio ${app}.`;
         return 'Revogado pela distribuição.';
+      case 'integracao.permissao_retirada':
+        return `${d.quem ?? 'Um presidente'} tirou a permissão "${ROTULO_ESCOPO[d.permissao as EscopoIntegracao] ?? d.permissao}"; o resto do acesso continua.`;
       default:
         return null;
     }
@@ -590,6 +632,51 @@ export class AutorizacaoLojaService {
     }
     await this.auditarRevogacao(user, feito);
     return { ok: true, jaRevogado: false, revogadoEm: feito.revogado_em };
+  }
+
+  /**
+   * `POST /aplicativos-conectados/:id/parar-de-receber` (PC11c, D-PC-48): tira UMA permissão opcional do acesso, sem desligá-lo —
+   * as outras ficam e o aplicativo segue lendo. Hoje só o resumo do marketing (`PERMISSOES_QUE_A_LOJA_TIRA`). Uma gravação
+   * condicional (V98): só tira se o acesso está vivo, tem a permissão e fica com outra. A rota de entrada recusa com o código
+   * próprio (`permissao-retirada`) na chamada seguinte — o guard lê o acesso a cada chamada, sem cache. Auditado.
+   *  • já sem a permissão → `jaRetirada` (idempotente); o acesso revogado → 409; a única permissão do acesso → 409 ("Revogar");
+   *  • o corpo só com `permissao` (V158): campo a mais ou outra permissão → 400 antes de gravar.
+   */
+  async pararDeReceber(user: AuthUser, id: unknown, dto: unknown) {
+    if (typeof id !== 'string' || !UUID.test(id)) throw new BadRequestException('Acesso inválido.');
+    const corpo = dto && typeof dto === 'object' && !Array.isArray(dto) ? (dto as Record<string, unknown>) : null;
+    const sobra = corpo ? Object.keys(corpo).filter((k) => k !== 'permissao') : [];
+    if (!corpo || sobra.length) throw new BadRequestException(`Mande só a permissão a tirar${sobra.length ? ` (veio também: ${sobra.slice(0, 5).join(', ')})` : ''}.`);
+    const permissao = corpo.permissao;
+    if (typeof permissao !== 'string' || !(PERMISSOES_QUE_A_LOJA_TIRA as readonly string[]).includes(permissao)) {
+      throw new BadRequestException('Esta permissão não se tira sozinha: para parar o aplicativo inteiro, use "Revogar".');
+    }
+    const [feito] = await this.rows(sql`
+      update integracao_token_loja set escopos = array_remove(escopos, ${permissao}::text)
+       where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and revogado_em is null
+         and ${permissao}::text = any(escopos) and cardinality(escopos) > 1
+       returning id, unidade_id, cliente, prefixo, escopos`);
+    if (!feito) {
+      const [ja] = await this.rows(sql`
+        select revogado_em, escopos from integracao_token_loja where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid`);
+      if (!ja) throw new NotFoundException('Acesso não encontrado.');
+      if (ja.revogado_em) throw new ConflictException('Este acesso já foi revogado: não há o que tirar.');
+      if (!((ja.escopos ?? []) as string[]).includes(permissao)) return { ok: true, jaRetirada: true, escopos: ja.escopos ?? [] };
+      throw new ConflictException('Esta é a única permissão do acesso: para parar, use "Revogar".');
+    }
+    await this.auditoria.registrar({
+      tenantId: user.tenantId,
+      unidadeId: feito.unidade_id ?? null,
+      atorId: UUID.test(String(user.colaboradorId)) ? user.colaboradorId : undefined,
+      atorPerfil: user.categoria,
+      tipo: 'integracao',
+      acao: 'integracao.permissao_retirada',
+      origem: 'web',
+      entidadeTipo: 'integracao_token',
+      entidadeId: feito.id,
+      detalhe: { cliente: feito.cliente, prefixo: feito.prefixo, permissao, por: 'loja', quem: user.nome ?? null },
+    });
+    return { ok: true, jaRetirada: false, escopos: feito.escopos ?? [] };
   }
 
   /** `POST /aplicativos-conectados/revogar-todos`: desliga todos os acessos de um aplicativo. */
