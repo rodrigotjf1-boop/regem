@@ -12,7 +12,14 @@ import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
-import { avisoForaDaContagem, listaGravadaDoConflito, relogioDaContagem } from '@/lib/contagem-leitura';
+import {
+  avisoForaDaContagem,
+  listaGravadaDoConflito,
+  listaParaComparar,
+  mudancasDaLista,
+  relogioDaContagem,
+  type ListaGravada,
+} from '@/lib/contagem-leitura';
 import { uuid } from '@/lib/uuid';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 
@@ -231,6 +238,9 @@ function ListaForm({ lista, itens, colabs, todasAsLojas = false, aoFechar, aoSal
   // A lista que esta gaveta edita: a aberta para editar ou, depois do 409 da mesma chave com outro conteúdo (EST-R3-10, rodada 4),
   // a que o servidor JÁ criou — a gaveta mostra o que ficou gravado e o próximo "Salvar" muda essa lista.
   const [idDaLista, setIdDaLista] = useState<string | null>(lista?.id ?? null);
+  // O que a gaveta ABRIU (EST-R1-93): o "Salvar alterações" manda só o que a pessoa mudou em relação a ela — o resto o servidor
+  // mantém — e trocar os produtos leva o conjunto aberto, para o 409 `LISTA_MUDOU` se outro gestor mudou no meio.
+  const [base, setBase] = useState<ListaGravada | null>(() => (lista?.id ? listaParaComparar(lista) : null));
   // A lista NOVA em "Todas as lojas" numa empresa de várias lojas (EST-R1-65): o servidor recusa ("Escolha a loja…") — a gaveta já
   // diz antes e não deixa criar. Editar uma lista que existe segue (a loja dela não muda).
   const pedeLoja = todasAsLojas && !idDaLista;
@@ -238,6 +248,19 @@ function ListaForm({ lista, itens, colabs, todasAsLojas = false, aoFechar, aoSal
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (falta || salvando) return;
+    // Editar: só o que mudou desde o que a gaveta abriu (EST-R1-93). Nada mudou → nada a gravar.
+    const mudancas =
+      idDaLista && base
+        ? mudancasDaLista(base, {
+            nome, recorrencia, diaSemana: Number(diaSemana), diaMes: Number(diaMes), hora: hora || null,
+            delegadoId: delegadoId || null, enviarKds, enviarDashboard, itemIds,
+          })
+        : null;
+    if (mudancas && Object.keys(mudancas).length === 0) {
+      toast.info('Nada mudou na lista.');
+      aoFechar();
+      return;
+    }
     setErro('');
     setSalvando(true);
     const conteudo = {
@@ -254,7 +277,7 @@ function ListaForm({ lista, itens, colabs, todasAsLojas = false, aoFechar, aoSal
     // Só a CRIAÇÃO leva a chave da intenção (guardada ANTES do envio); editar uma lista que existe, não.
     const armazem = sessaoDoNavegador();
     const chave = idDaLista ? null : chaveDaIntencao(armazem, TIPO_DA_LISTA, dono, conteudo, uuid, { qualquerConteudo: true });
-    const body = { ...(chave ? { chave } : {}), ...conteudo };
+    const body = mudancas ?? { ...(chave ? { chave } : {}), ...conteudo };
     try {
       if (idDaLista) await api.atualizarContagemLista(idDaLista, body);
       else await api.criarContagemLista(body);
@@ -265,16 +288,21 @@ function ListaForm({ lista, itens, colabs, todasAsLojas = false, aoFechar, aoSal
       if (chave && respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LISTA, chave); // recusada ou 409 com a gravada
       const gravada = listaGravadaDoConflito(err);
       if (gravada) {
-        // A lista já existe com o que ficou gravado: a gaveta mostra esses valores e passa a editá-la.
+        // A gaveta passa a editar a lista gravada e a comparar com ela: o próximo "Salvar" manda só o que mudou desde ela.
         setIdDaLista(gravada.id);
-        setNome(gravada.nome);
-        setRecorrencia(gravada.recorrencia);
-        setDiaSemana(String(gravada.diaSemana ?? 1));
-        setDiaMes(String(gravada.diaMes ?? 1));
-        setHora(gravada.hora ?? '');
-        setDelegadoId(gravada.delegadoId ?? '');
-        setEnviarKds(gravada.enviarKds);
-        setEnviarDashboard(gravada.enviarDashboard);
+        setBase(gravada);
+        if ((err as { code?: string }).code !== 'LISTA_MUDOU') {
+          // A lista já existe com o que ficou gravado (`LISTA_JA_CRIADA`): a gaveta mostra esses valores.
+          setNome(gravada.nome);
+          setRecorrencia(gravada.recorrencia);
+          setDiaSemana(String(gravada.diaSemana ?? 1));
+          setDiaMes(String(gravada.diaMes ?? 1));
+          setHora(gravada.hora ?? '');
+          setDelegadoId(gravada.delegadoId ?? '');
+          setEnviarKds(gravada.enviarKds);
+          setEnviarDashboard(gravada.enviarDashboard);
+        }
+        // `LISTA_MUDOU` (EST-R1-93): outro gestor trocou os produtos — a gaveta mostra os gravados; o resto que a pessoa mudou fica.
         setEscolha(Object.fromEntries(gravada.itemIds.map((id) => [id, { quantidade: '', custoUnitario: '' }])));
       }
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');

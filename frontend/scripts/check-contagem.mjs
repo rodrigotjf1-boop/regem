@@ -1,7 +1,8 @@
 // Confere a aba Contagem do Estoque — auditoria do Estoque, rodada 1 (3º PDF, "Regem_Estoque_R1_c5dbae1", 06/12/2026):
 // - decisão "Reenvio após exclusão de lista" (a recomendada): o 409 `LISTA_EXCLUIDA` mostra o aviso e esquece a chave pendente —
 //   a gaveta não reabre com os dados da lista excluída nem recria por conta própria;
-// - EST-R1-75: ao abrir a contagem, o produto excluído do estoque que ficou fora dela é dito pelo nome, com o caminho para tirá-lo.
+// - EST-R1-75: ao abrir a contagem, o produto excluído do estoque que ficou fora dela é dito pelo nome, com o caminho para tirá-lo;
+// - EST-R1-93: "Salvar alterações" manda só o que mudou desde o que a gaveta abriu, e o 409 `LISTA_MUDOU` mostra os produtos gravados.
 // Uso: npm run check:contagem
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -59,6 +60,41 @@ try {
     // O aviso sai ao abrir, e o botão que ele cita existe na linha da lista (V65).
     assert.ok(secao.includes('const fora = avisoForaDaContagem(exec?.foraDaContagem);'));
     assert.ok(secao.includes(`rotulo: 'Editar'`));
+  });
+
+  // EST-R1-93: "Salvar alterações" manda só o que mudou desde o que a gaveta abriu; trocar os produtos leva o conjunto aberto.
+  await caso('EST-R1-93: editar manda só o que mudou e o 409 LISTA_MUDOU mostra os produtos gravados', async () => {
+    const aberta = C.listaParaComparar({
+      id: 'L', nome: 'Grãos', recorrencia: 'diaria', diaSemana: null, diaMes: null, hora: '08:00:00', delegadoId: null,
+      enviarKds: true, enviarDashboard: true, itemIds: ['arroz', 'feijao'],
+    });
+    const gaveta = (m = {}) => ({
+      nome: 'Grãos', recorrencia: 'diaria', diaSemana: 1, diaMes: 1, hora: '08:00', delegadoId: null, enviarKds: true,
+      enviarDashboard: true, itemIds: ['feijao', 'arroz'], ...m,
+    });
+    // O cenário do PDF: o 2º gestor muda só o horário — os produtos (que ele abriu) NÃO vão, a inclusão do 1º fica.
+    assert.deepEqual(C.mudancasDaLista(aberta, gaveta({ hora: '09:00' })), { hora: '09:00' });
+    // Nada mudou (a mesma lista em outra ordem, o nome com espaço, o dia de outra recorrência): corpo vazio.
+    assert.deepEqual(C.mudancasDaLista(aberta, gaveta({ nome: ' Grãos ', diaSemana: 3 })), {});
+    // Produtos trocados: os novos e os que a gaveta abriu.
+    assert.deepEqual(C.mudancasDaLista(aberta, gaveta({ itemIds: ['arroz', 'feijao', 'milho'] })), {
+      itemIds: ['arroz', 'feijao', 'milho'],
+      itemIdsAntes: ['arroz', 'feijao'],
+    });
+    // Apagar o horário e o responsável vai como `null` (o ausente o servidor mantém).
+    const comDono = { ...aberta, delegadoId: 'ana' };
+    assert.deepEqual(C.mudancasDaLista(comDono, gaveta({ hora: null, delegadoId: '' })), { hora: null, delegadoId: null });
+    // A agenda vai inteira quando uma parte muda.
+    assert.deepEqual(C.mudancasDaLista(aberta, gaveta({ recorrencia: 'semanal', diaSemana: 2 })), { recorrencia: 'semanal', diaSemana: 2, diaMes: null });
+    // O 409 LISTA_MUDOU traz o gravado (como o LISTA_JA_CRIADA).
+    const mudou = { status: 409, code: 'LISTA_MUDOU', message: 'x', details: { lista: { ...aberta, itemIds: ['arroz', 'feijao', 'milho'] } } };
+    assert.deepEqual(C.listaGravadaDoConflito(mudou)?.itemIds, ['arroz', 'feijao', 'milho']);
+    // A gaveta: compara com o que abriu, manda só as mudanças, "Nada mudou" sem chamar a API, e no LISTA_MUDOU troca só os produtos.
+    assert.ok(secao.includes('useState<ListaGravada | null>(() => (lista?.id ? listaParaComparar(lista) : null))'));
+    assert.ok(secao.includes('const body = mudancas ?? { ...(chave ? { chave } : {}), ...conteudo };'));
+    assert.ok(secao.includes(`toast.info('Nada mudou na lista.')`));
+    assert.ok(secao.includes('setBase(gravada);'));
+    assert.ok(secao.includes(`if ((err as { code?: string }).code !== 'LISTA_MUDOU') {`));
   });
 
   console.log(`\ncheck:contagem — ${n} casos ok`);

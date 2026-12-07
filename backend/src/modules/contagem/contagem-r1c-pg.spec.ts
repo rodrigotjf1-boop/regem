@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ContagemService } from './contagem.service';
+import { AtualizarContagemListaDto } from './dto/create-contagem-lista.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // AUDITORIA DO ESTOQUE, RODADA 1 (3º PDF, "Regem_Estoque_R1_c5dbae1", 06/12/2026) — a contagem, contra o Postgres (TEST_PG_URL),
 // com os números do auditor:
 //  · decisão "Reenvio após exclusão de lista" (a recomendada): a chave de uma lista criada e depois excluída devolvia a lista
-//    excluída como "criada" — agora 409 `LISTA_EXCLUIDA`, e nada é recriado.
+//    excluída como "criada" — agora 409 `LISTA_EXCLUIDA`, e nada é recriado;
+//  · EST-R1-75: o produto excluído do estoque fica fora da contagem nova, e a leitura dele numa contagem aberta antes é recusada;
+//  · EST-R1-92: o histórico compara a leitura com o saldo esperado NO INSTANTE dela (a base do fechamento), não com o da abertura;
+//  · EST-R1-93: editar a lista manda só o que mudou, e trocar os produtos a partir de um conjunto velho é 409 `LISTA_MUDOU`.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('contagem-r1c-pg.spec: sem TEST_PG_URL — PULADA');
@@ -283,5 +288,104 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
     await leitura(8);
     await q(`update contagem_item set saldo_esperado = null where execucao_id = $1`, [exec.id]);
     expect((await c.contagem.historico(c.t, lista.id, c.loja))[0]).toMatchObject({ comDiferenca: 1 });
+  });
+
+  // ── EST-R1-93: alterar o horário de uma lista não remove produto ─────────────────────────────────────────────────────────────
+  const produtosDa = async (listaId: string) =>
+    (await q(`select i.nome from contagem_lista_item li join item_estoque i on i.id = li.item_id where li.lista_id = $1 order by i.nome`, [listaId])).map(
+      (x) => x.nome,
+    );
+  async function comMilho(c: Awaited<ReturnType<typeof empresa>>) {
+    const milho = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Milho', 'kg') returning id`, [c.t]))[0].id as string;
+    const lista: any = await c.contagem.createLista(
+      c.t,
+      { nome: 'Grãos', recorrencia: 'diaria', hora: '08:00', itemIds: [c.arroz, c.feijao] } as any,
+      c.loja,
+    );
+    return { milho, lista };
+  }
+
+  it('EST-R1-93 (o cenário do PDF): o 1º gestor inclui o Milho; o 2º, no formulário velho, muda só o horário — a lista fica com os 3 e às 09h', async () => {
+    const c = await empresa('horario e produto');
+    const { milho, lista } = await comMilho(c);
+    // Os dois abriram a gaveta com Arroz e Feijão. O 1º inclui o Milho.
+    const g1: any = await c.contagem.updateLista(c.t, lista.id, { itemIds: [c.arroz, c.feijao, milho], itemIdsAntes: [c.arroz, c.feijao] } as any, c.loja);
+    expect(g1.itens).toBe(3);
+    // O 2º só mudou o horário: a gaveta manda só ele (`mudancasDaLista`, check:contagem).
+    const g2: any = await c.contagem.updateLista(c.t, lista.id, { hora: '09:00' } as any, c.loja);
+    expect(g2).toMatchObject({ itens: 3 }); // antes: o corpo inteiro trazia os 2 produtos de volta (ou, só a hora, 400 "Escolha ao menos um produto")
+    expect(await produtosDa(lista.id)).toEqual(['Arroz', 'Feijão', 'Milho']);
+    expect((await q(`select hora::text as h, nome, recorrencia from contagem_lista where id = $1`, [lista.id]))[0]).toEqual({
+      h: '09:00:00',
+      nome: 'Grãos',
+      recorrencia: 'diaria',
+    });
+  });
+
+  it('EST-R1-93: o 2º gestor troca os PRODUTOS a partir do formulário velho — 409 LISTA_MUDOU com o gravado, nada substituído', async () => {
+    const c = await empresa('produtos velhos');
+    const { milho, lista } = await comMilho(c);
+    await c.contagem.updateLista(c.t, lista.id, { itemIds: [c.arroz, c.feijao, milho], itemIdsAntes: [c.arroz, c.feijao] } as any, c.loja);
+    const r = await erroDe(c.contagem.updateLista(c.t, lista.id, { itemIds: [c.arroz], itemIdsAntes: [c.arroz, c.feijao] } as any, c.loja));
+    expect(r).toMatchObject({
+      statusCode: 409,
+      code: 'LISTA_MUDOU',
+      message: 'Outro gestor mudou os produtos desta lista enquanto você editava. A gaveta mostra os produtos gravados agora: refaça a sua mudança e salve de novo.',
+      details: { lista: { id: lista.id, nome: 'Grãos', recorrencia: 'diaria', hora: '08:00' } },
+    }); // antes: sucesso — a lista ficava só com o Arroz (o Milho do 1º gestor e o Feijão sumiam)
+    expect([...(r as any).details.lista.itemIds].sort()).toEqual([c.arroz, c.feijao, milho].sort());
+    expect(await produtosDa(lista.id)).toEqual(['Arroz', 'Feijão', 'Milho']);
+  });
+
+  it('EST-R1-93: a tela antiga (o corpo inteiro com os produtos, sem o conjunto aberto) recebe 400 "recarregue" e a lista não muda', async () => {
+    const c = await empresa('tela antiga');
+    const { milho, lista } = await comMilho(c);
+    await c.contagem.updateLista(c.t, lista.id, { itemIds: [c.arroz, c.feijao, milho], itemIdsAntes: [c.arroz, c.feijao] } as any, c.loja);
+    const corpoAntigo = { nome: 'Grãos', recorrencia: 'diaria', hora: '09:00', enviarKds: true, enviarDashboard: true, itemIds: [c.arroz, c.feijao] };
+    expect(await erroDe(c.contagem.updateLista(c.t, lista.id, corpoAntigo as any, c.loja))).toEqual({
+      statusCode: 400,
+      code: 'CONTAGEM_LISTA_TELA_ANTIGA',
+      message: 'Esta tela está desatualizada: recarregue a página e edite a lista de novo.',
+    }); // antes: sucesso com os 2 produtos — o Milho sumia
+    expect(await produtosDa(lista.id)).toEqual(['Arroz', 'Feijão', 'Milho']);
+    expect((await q(`select hora::text as h from contagem_lista where id = $1`, [lista.id]))[0].h).toBe('08:00:00');
+  });
+
+  it('EST-R1-93: a troca de produtos EM CURSO de outro gestor — a 2ª espera na trava da lista e compara com o que a 1ª deixou (409)', async () => {
+    const c = await empresa('troca no meio');
+    const { milho, lista } = await comMilho(c);
+    // O 1º gestor no meio da gravação: a lista travada e o Milho incluído, sem commit.
+    const g1 = await pool.connect();
+    await g1.query('begin');
+    await g1.query(`select id from contagem_lista where id = $1 for update`, [lista.id]);
+    await g1.query(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3)`, [c.t, lista.id, milho]);
+    const pid = (await g1.query('select pg_backend_pid() as p')).rows[0].p as number;
+    const g2 = c.contagem.updateLista(c.t, lista.id, { itemIds: [c.feijao], itemIdsAntes: [c.arroz, c.feijao] } as any, c.loja);
+    g2.catch(() => undefined);
+    const esperou = await esperarAtrasDe(pid, g2);
+    await g1.query('commit');
+    g1.release();
+    expect(esperou).toBe(true);
+    await expect(g2).rejects.toMatchObject({ response: { statusCode: 409, code: 'LISTA_MUDOU' } }); // antes: trocava para só o Feijão
+    expect(await produtosDa(lista.id)).toEqual(['Arroz', 'Feijão', 'Milho']);
+  });
+
+  it('EST-R1-93: o ausente mantém; `null` limpa o que pode ficar vazio; a agenda refeita só com a recorrência ou o dia (pelo ValidationPipe)', async () => {
+    const c = await empresa('parcial');
+    const { lista } = await comMilho(c);
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const peloPipe = (corpo: Record<string, unknown>) => pipe.transform(corpo, { type: 'body', metatype: AtualizarContagemListaDto });
+    await c.contagem.updateLista(c.t, lista.id, (await peloPipe({ delegadoId: c.quem, enviarKds: false })) as any, c.loja);
+    await c.contagem.updateLista(c.t, lista.id, (await peloPipe({ recorrencia: 'semanal', diaSemana: 3 })) as any, c.loja);
+    let l = (await q(`select nome, recorrencia, dia_semana, dia_mes, hora::text as hora, delegado_id::text as d, enviar_kds, enviar_dashboard from contagem_lista where id = $1`, [lista.id]))[0];
+    expect(l).toEqual({ nome: 'Grãos', recorrencia: 'semanal', dia_semana: 3, dia_mes: null, hora: '08:00:00', d: c.quem, enviar_kds: false, enviar_dashboard: true });
+    await c.contagem.updateLista(c.t, lista.id, (await peloPipe({ hora: null, delegadoId: null, recorrencia: 'mensal', diaMes: 5, diaSemana: null })) as any, c.loja);
+    l = (await q(`select recorrencia, dia_semana, dia_mes, hora, delegado_id from contagem_lista where id = $1`, [lista.id]))[0];
+    expect(l).toEqual({ recorrencia: 'mensal', dia_semana: null, dia_mes: 5, hora: null, delegado_id: null });
+    expect(await produtosDa(lista.id)).toEqual(['Arroz', 'Feijão']); // os produtos não vieram: ficaram
+    // O pipe guarda os campos novos (V100) e recusa o vazio onde não pode.
+    expect(await peloPipe({ itemIds: [c.arroz], itemIdsAntes: [c.arroz, c.feijao] })).toMatchObject({ itemIds: [c.arroz], itemIdsAntes: [c.arroz, c.feijao] });
+    for (const ruim of [{ nome: null }, { nome: 'x' }, { recorrencia: null }, { enviarKds: null }, { itemIds: [] }, { hora: '9h' }])
+      await expect(peloPipe(ruim)).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -72,8 +72,10 @@ descrever('contagem e compras: listas das abas do Estoque (Postgres real)', () =
     expect(l).toMatchObject({ nome: 'Geral de teste', itens: 2, delegadoNome: 'Ana de teste', recorrencia: 'semanal', diaSemana: 1 });
     expect([...l.itemIds].sort()).toEqual([a, b].sort());
 
+    // Trocar os produtos leva o conjunto que a gaveta abriu (EST-R1-93: `itemIdsAntes`).
     const editada: any = await s.updateLista(t, criada.id, {
       nome: 'Mensal de teste', recorrencia: 'mensal', diaSemana: 3, diaMes: 5, hora: '07:30', delegadoId: caio, enviarKds: false, itemIds: [b, c, alheio],
+      itemIdsAntes: [a, b],
     } as any);
     expect(editada).toMatchObject({ nome: 'Mensal de teste', itens: 2 }); // o produto de outra empresa não entra
     [l] = await s.listListas(t);
@@ -81,15 +83,17 @@ descrever('contagem e compras: listas das abas do Estoque (Postgres real)', () =
     expect(String(l.hora).slice(0, 5)).toBe('07:30');
     expect([...l.itemIds].sort()).toEqual([b, c].sort());
 
-    // sem responsável e avulsa: limpa responsável e os dois dias
-    await s.updateLista(t, criada.id, { nome: 'Avulsa de teste', recorrencia: 'avulsa', diaMes: 9, itemIds: [a] } as any);
+    // sem responsável e avulsa: limpa responsável (`null`, EST-R1-93 — o ausente fica) e os dois dias
+    await s.updateLista(t, criada.id, {
+      nome: 'Avulsa de teste', recorrencia: 'avulsa', diaMes: 9, hora: null, delegadoId: null, itemIds: [a], itemIdsAntes: [b, c],
+    } as any);
     [l] = await s.listListas(t);
     expect(l).toMatchObject({ recorrencia: 'avulsa', diaMes: null, diaSemana: null, delegadoNome: null, hora: null, itens: 1 });
 
-    await expect(s.updateLista(t, criada.id, { nome: 'Sem produto', itemIds: [alheio] } as any)).rejects.toThrow(BadRequestException);
-    await expect(s.updateLista(outra, criada.id, { nome: 'Invasão', itemIds: [alheio] } as any)).rejects.toThrow(NotFoundException);
+    await expect(s.updateLista(t, criada.id, { nome: 'Sem produto', itemIds: [alheio], itemIdsAntes: [a] } as any)).rejects.toThrow(BadRequestException);
+    await expect(s.updateLista(outra, criada.id, { nome: 'Invasão', itemIds: [alheio], itemIdsAntes: [a] } as any)).rejects.toThrow(NotFoundException);
     await s.removerLista(t, criada.id);
-    await expect(s.updateLista(t, criada.id, { nome: 'Já excluída', itemIds: [a] } as any)).rejects.toThrow(NotFoundException);
+    await expect(s.updateLista(t, criada.id, { nome: 'Já excluída', itemIds: [a], itemIdsAntes: [a] } as any)).rejects.toThrow(NotFoundException);
     expect(await s.listListas(t)).toEqual([]);
   });
 

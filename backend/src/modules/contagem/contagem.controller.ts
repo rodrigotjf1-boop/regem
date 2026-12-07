@@ -17,7 +17,7 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ContagemService } from './contagem.service';
-import { CreateContagemListaDto, SalvarContagemDto } from './dto/create-contagem-lista.dto';
+import { AtualizarContagemListaDto, CreateContagemListaDto, SalvarContagemDto } from './dto/create-contagem-lista.dto';
 
 // Contagem de estoque — listar/iniciar/salvar = qualquer autenticado (o
 // executor pode ser o colaborador delegado); criar/remover lista = gestão.
@@ -43,7 +43,8 @@ export class ContagemController {
     return this.service.createLista(user.tenantId, dto, atual);
   }
 
-  // Editar a lista (nome, recorrência, responsável, produtos): a mesma gestão que cria.
+  // Editar a lista (nome, recorrência, responsável, produtos): a mesma gestão que cria. Só os campos que mudaram (EST-R1-93): o
+  // ausente fica como está, e trocar os produtos leva o conjunto que a gaveta abriu (`itemIdsAntes`).
   @Patch('listas/:id')
   @Roles('presidente', 'gerente', 'supervisao')
   @RequirePerm('estoque', 'editar')
@@ -51,7 +52,7 @@ export class ContagemController {
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
     @Param('id') id: string,
-    @Body() dto: CreateContagemListaDto,
+    @Body() dto: AtualizarContagemListaDto,
   ) {
     return this.service.updateLista(user.tenantId, id, dto, atual);
   }

@@ -151,14 +151,8 @@ export type ListaGravada = {
   itemIds: string[];
 };
 
-/**
- * A lista que o servidor JÁ gravou com esta chave e outro conteúdo (EST-R3-10, rodada 4): o 409 `LISTA_JA_CRIADA` traz em
- * `details.lista` o que ficou gravado — a gaveta mostra esses valores e passa a editar a lista criada. Outro erro: `null`.
- */
-export function listaGravadaDoConflito(erro: unknown): ListaGravada | null {
-  const e = erro as { status?: number; code?: string; details?: { lista?: Partial<ListaGravada> } } | null;
-  const l = e && e.status === 409 && e.code === 'LISTA_JA_CRIADA' ? e.details?.lista : null;
-  if (!l || typeof l.id !== 'string' || typeof l.nome !== 'string') return null;
+/** A lista na forma que a gaveta compara (a aberta para editar, ou a que veio no 409): a hora em HH:MM, os ids em texto. */
+export function listaParaComparar(l: Partial<ListaGravada> & { id: string; nome: string }): ListaGravada {
   return {
     id: l.id,
     nome: l.nome,
@@ -171,6 +165,55 @@ export function listaGravadaDoConflito(erro: unknown): ListaGravada | null {
     enviarDashboard: l.enviarDashboard !== false,
     itemIds: Array.isArray(l.itemIds) ? l.itemIds.map(String) : [],
   };
+}
+
+/**
+ * A lista que o servidor JÁ gravou (EST-R3-10, rodada 4): o 409 `LISTA_JA_CRIADA` (a mesma chave com outro conteúdo) e o 409
+ * `LISTA_MUDOU` (EST-R1-93: outro gestor trocou os produtos enquanto esta gaveta editava) trazem em `details.lista` o que está
+ * gravado — a gaveta mostra esses valores e passa a comparar com eles. Outro erro: `null`.
+ */
+export function listaGravadaDoConflito(erro: unknown): ListaGravada | null {
+  const e = erro as { status?: number; code?: string; details?: { lista?: Partial<ListaGravada> } } | null;
+  const l = e && e.status === 409 && (e.code === 'LISTA_JA_CRIADA' || e.code === 'LISTA_MUDOU') ? e.details?.lista : null;
+  if (!l || typeof l.id !== 'string' || typeof l.nome !== 'string') return null;
+  return listaParaComparar(l as Partial<ListaGravada> & { id: string; nome: string });
+}
+
+/** O que a gaveta "Editar lista de contagem" tem preenchido agora, na mesma forma da lista gravada (sem o id). */
+export type ListaNaGaveta = Omit<ListaGravada, 'id'>;
+
+/**
+ * O CORPO DO "SALVAR ALTERAÇÕES" (EST-R1-93, auditoria do Estoque R1 de 06/12/2026): só os campos que a pessoa MUDOU em relação à
+ * lista que a gaveta abriu — o ausente o servidor mantém (V16). Antes ia tudo: dois gestores abriam a lista com 2 produtos, o 1º
+ * incluía um 3º e o 2º, mudando só o horário 08h → 09h no formulário velho, mandava os 2 produtos de volta — a lista perdia o 3º.
+ * Trocar os PRODUTOS leva junto o conjunto que a gaveta abriu (`itemIdsAntes`): o servidor compara com o gravado e devolve 409
+ * `LISTA_MUDOU` se outro gestor mudou no meio, antes de substituir. A agenda (recorrência e dia) vai junta quando uma parte muda —
+ * o dia só vale na recorrência dele. `{}` = nada mudou.
+ */
+export function mudancasDaLista(aberta: ListaGravada, agora: ListaNaGaveta): Record<string, unknown> {
+  const corpo: Record<string, unknown> = {};
+  const nome = agora.nome.trim();
+  if (nome !== aberta.nome) corpo.nome = nome;
+  const dia = (l: { recorrencia: string; diaSemana: number | null; diaMes: number | null }) => ({
+    recorrencia: l.recorrencia,
+    diaSemana: l.recorrencia === 'semanal' ? (l.diaSemana ?? null) : null,
+    diaMes: l.recorrencia === 'mensal' ? (l.diaMes ?? null) : null,
+  });
+  const [antes, depois] = [dia(aberta), dia(agora)];
+  if (antes.recorrencia !== depois.recorrencia || antes.diaSemana !== depois.diaSemana || antes.diaMes !== depois.diaMes)
+    Object.assign(corpo, depois);
+  const hora = agora.hora ? String(agora.hora).slice(0, 5) : null;
+  if (hora !== (aberta.hora ?? null)) corpo.hora = hora; // `null` = sem horário (apagou o campo)
+  const delegadoId = agora.delegadoId || null;
+  if (delegadoId !== (aberta.delegadoId ?? null)) corpo.delegadoId = delegadoId; // `null` = sem responsável
+  if (agora.enviarKds !== aberta.enviarKds) corpo.enviarKds = agora.enviarKds;
+  if (agora.enviarDashboard !== aberta.enviarDashboard) corpo.enviarDashboard = agora.enviarDashboard;
+  const conjunto = (ids: string[]) => [...new Set(ids.map(String))].sort().join('|');
+  if (conjunto(agora.itemIds) !== conjunto(aberta.itemIds)) {
+    corpo.itemIds = [...new Set(agora.itemIds.map(String))];
+    corpo.itemIdsAntes = [...new Set(aberta.itemIds.map(String))];
+  }
+  return corpo;
 }
 
 type LinhaDoHistorico ={ status?: string; itens?: number | string; contados?: number | string; comDiferenca?: number | string };

@@ -16,6 +16,7 @@ import {
   colaborador,
 } from '../../db/schema';
 import {
+  AtualizarContagemListaDto,
   CreateContagemListaDto,
   SalvarContagemDto,
 } from './dto/create-contagem-lista.dto';
@@ -108,6 +109,11 @@ export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
   'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
 /** A chave de uma lista criada e depois EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", a recomendada). */
 export const MSG_CONTAGEM_LISTA_EXCLUIDA = 'Esta lista foi criada e depois excluída. Para usar de novo, crie outra.';
+/** Editar os produtos da lista: outro gestor mudou o conjunto enquanto esta gaveta editava (EST-R1-93) — 409 com o gravado. */
+export const MSG_CONTAGEM_LISTA_MUDOU =
+  'Outro gestor mudou os produtos desta lista enquanto você editava. A gaveta mostra os produtos gravados agora: refaça a sua mudança e salve de novo.';
+/** Editar os produtos sem o conjunto que a gaveta abriu (a tela de antes do EST-R1-93): sem ele não se sabe o que ela apagaria. */
+export const MSG_CONTAGEM_LISTA_TELA_ANTIGA = 'Esta tela está desatualizada: recarregue a página e edite a lista de novo.';
 /** Abrir a contagem de uma lista cujos produtos foram TODOS excluídos do estoque (EST-R1-75): nada a contar. */
 export const MSG_CONTAGEM_SEM_PRODUTO_ATIVO = 'Os produtos desta lista foram excluídos do estoque: edite a lista e escolha os produtos a contar.';
 /** A leitura de um produto excluído do estoque DEPOIS que a contagem abriu (EST-R1-75): recusada antes de gravar, com o nome. */
@@ -354,54 +360,89 @@ export class ContagemService {
 
   // Edita a lista: nome, recorrência, horário, responsável, avisos e os produtos (troca o
   // conjunto). As contagens já feitas não mudam — guardam os produtos que tinham na hora.
-  async updateLista(tenantId: string, id: string, dto: CreateContagemListaDto, atual: string | null = null) {
+  //
+  // SÓ O QUE MUDOU (EST-R1-93 da auditoria do Estoque, rodada 1 de 06/12/2026 — V16, V64): antes o PATCH gravava o corpo inteiro e
+  // trocava sempre os produtos. Dois gestores abriam a lista com 2 produtos; o 1º incluía um 3º; o 2º, mudando só o horário 08h →
+  // 09h no formulário velho, mandava os 2 produtos que tinha aberto — as duas gravações davam sucesso e a lista voltava a 2. Agora o
+  // campo ausente mantém o gravado, e trocar os produtos exige o conjunto que a gaveta abriu (`itemIdsAntes`): com a LISTA travada,
+  // o conjunto gravado diferente dele é 409 `LISTA_MUDOU` com o que está gravado, antes de substituir. A tela antiga (que manda os
+  // produtos sem `itemIdsAntes`) recebe 400 "recarregue": sem a versão não se sabe se ela apagaria a inclusão de outro gestor.
+  async updateLista(tenantId: string, id: string, dto: AtualizarContagemListaDto, atual: string | null = null) {
     const daLista = and(
       eq(contagemLista.id, id),
       eq(contagemLista.tenantId, tenantId),
       condUnidade(contagemLista.unidadeId, atual),
       isNull(contagemLista.deletedAt),
     );
-    const [antes] = await this.db.select({ unidadeId: contagemLista.unidadeId }).from(contagemLista).where(daLista);
-    if (!antes) throw new NotFoundException('Lista não encontrada');
+    const dado = (v: unknown) => v !== undefined;
+    if (dado(dto.itemIds) && !dado(dto.itemIdsAntes))
+      throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_LISTA_TELA_ANTIGA', message: MSG_CONTAGEM_LISTA_TELA_ANTIGA });
     return this.db.transaction(async (tx) => {
-      // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
-      // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
-      const validos = (
-        await tx
-          .select({ id: itemEstoque.id })
-          .from(itemEstoque)
-          .where(
-            and(
-              eq(itemEstoque.tenantId, tenantId),
-              condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
-              inArray(itemEstoque.id, dto.itemIds),
-              isNull(itemEstoque.deletedAt),
-            ),
-          )
-          .orderBy(itemEstoque.id)
-          .for('share')
-      ).map((i) => i.id);
-      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
-      const [lista] = await tx
-        .update(contagemLista)
-        .set({
-          nome: dto.nome,
-          recorrencia: dto.recorrencia ?? 'semanal',
-          // dia que não é da recorrência escolhida não fica guardado (o aviso é por ele)
-          diaSemana: dto.recorrencia === 'semanal' ? (dto.diaSemana ?? null) : null,
-          diaMes: dto.recorrencia === 'mensal' ? (dto.diaMes ?? null) : null,
-          hora: dto.hora ?? null,
-          delegadoId: dto.delegadoId ?? null,
-          enviarKds: dto.enviarKds ?? true,
-          enviarDashboard: dto.enviarDashboard ?? true,
-          updatedAt: new Date(),
-        })
-        .where(daLista)
-        .returning();
+      // A LISTA TRAVADA antes de comparar (a 2ª edição espera a 1ª e lê o conjunto que ela deixou).
+      const [antes] = await tx.select().from(contagemLista).where(daLista).for('update');
+      if (!antes) throw new NotFoundException('Lista não encontrada');
+      let itens: number | null = null;
+      let validos: string[] | null = null;
+      if (dado(dto.itemIds)) {
+        const gravados = (
+          await tx
+            .select({ itemId: contagemListaItem.itemId })
+            .from(contagemListaItem)
+            .where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)))
+        ).map((x) => String(x.itemId));
+        const conjunto = (ids: string[]) => [...new Set(ids.map((x) => String(x).toLowerCase()))].sort().join('|');
+        if (conjunto(gravados) !== conjunto(dto.itemIdsAntes ?? []))
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'LISTA_MUDOU',
+            message: MSG_CONTAGEM_LISTA_MUDOU,
+            details: { lista: { id: antes.id, nome: antes.nome, ...agendaDaLista(antes), itemIds: gravados } },
+          });
+        // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
+        // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
+        validos = (
+          await tx
+            .select({ id: itemEstoque.id })
+            .from(itemEstoque)
+            .where(
+              and(
+                eq(itemEstoque.tenantId, tenantId),
+                condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
+                inArray(itemEstoque.id, dto.itemIds!),
+                isNull(itemEstoque.deletedAt),
+              ),
+            )
+            .orderBy(itemEstoque.id)
+            .for('share')
+        ).map((i) => i.id);
+        if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
+      }
+      const set: Partial<typeof contagemLista.$inferInsert> = { updatedAt: new Date() };
+      if (dado(dto.nome)) set.nome = dto.nome;
+      // A agenda: o dia só da recorrência dele (o aviso é por ele) — refeita quando a recorrência ou um dia vem.
+      if (dado(dto.recorrencia) || dado(dto.diaSemana) || dado(dto.diaMes)) {
+        const recorrencia = dto.recorrencia ?? antes.recorrencia;
+        const diaSemana = dado(dto.diaSemana) ? dto.diaSemana : antes.diaSemana;
+        const diaMes = dado(dto.diaMes) ? dto.diaMes : antes.diaMes;
+        set.recorrencia = recorrencia;
+        set.diaSemana = recorrencia === 'semanal' ? (diaSemana ?? null) : null;
+        set.diaMes = recorrencia === 'mensal' ? (diaMes ?? null) : null;
+      }
+      if (dado(dto.hora)) set.hora = dto.hora ?? null;
+      if (dado(dto.delegadoId)) set.delegadoId = dto.delegadoId ?? null;
+      if (dado(dto.enviarKds)) set.enviarKds = dto.enviarKds;
+      if (dado(dto.enviarDashboard)) set.enviarDashboard = dto.enviarDashboard;
+      const [lista] = await tx.update(contagemLista).set(set).where(daLista).returning();
       if (!lista) throw new NotFoundException('Lista não encontrada');
-      await tx.delete(contagemListaItem).where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)));
-      await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: id, itemId })));
-      return { ...lista, itens: validos.length };
+      if (validos) {
+        await tx.delete(contagemListaItem).where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)));
+        await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: id, itemId })));
+        itens = validos.length;
+      } else {
+        const r: any = await tx.execute(sql`select count(*)::int as n from contagem_lista_item where lista_id = ${id} and tenant_id = ${tenantId}`);
+        itens = Number((r.rows ?? r)[0]?.n ?? 0);
+      }
+      return { ...lista, itens };
     });
   }
 
