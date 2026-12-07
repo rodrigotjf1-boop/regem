@@ -4059,7 +4059,15 @@ export class MisterFerramentasService {
          group by tipo, origem`),
     );
     const emReais = (tipo: string, v: number) => (tipo === 'valor' ? (e.verValores ? reais(v) : undefined) : Math.round(v));
-    const ORIGEM: Record<string, string> = { credito: 'ganho', resgate: 'resgatado', estorno: 'estornado', expiracao: 'vencido' };
+    const ORIGEM: Record<string, string> = {
+      credito: 'ganho',
+      resgate: 'resgatado',
+      estorno: 'estornado',
+      expiracao: 'vencido',
+      estorno_devolucao: 'devolvido no cancelamento',
+      // A soma negativa do extrato zerada (o saldo nunca fica devendo — regra do dono, 07/12/2026; ERR-1546).
+      zerado: 'zerado (o saldo nunca fica negativo)',
+    };
     return {
       ok: true,
       dados: {
