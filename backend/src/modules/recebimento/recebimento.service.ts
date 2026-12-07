@@ -20,6 +20,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
@@ -362,7 +363,11 @@ export class RecebimentoService {
       const pendentes = await this.conferirValidades(tx, tenantId, itens);
       // Os insumos da nota TRAVADOS de uma vez, em ordem (EST-D-01): o custo médio de cada um é lido e gravado com
       // ninguém mais dando entrada nele; duas notas com os mesmos insumos em outra ordem não ficam esperando uma a outra.
-      await travarInsumos(tx, tenantId, itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId));
+      const queEntram = itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId);
+      await travarInsumos(tx, tenantId, queEntram);
+      // O produto AINDA ATIVO, relido depois da trava (lateral do EST-R1-74): a exclusão que terminou com esta nota na fila da trava
+      // não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (a nota segue aberta).
+      await conferirInsumosVivos(tx, tenantId, queEntram, 'confirmar a nota');
       // CONFIRMAR DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o recebimento
       // inteiro") volta como o lançamento NOVO da cadeia dela (`ref_id` = o último estorno, `corrige_id` = a raiz), na posição da
       // raiz — a entrada solta bateria no índice único. O custo dela é refeito pelos movimentos e nenhuma conta nova nasce.

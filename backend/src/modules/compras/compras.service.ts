@@ -28,6 +28,7 @@ import {
   sqlSaldoDaLoja,
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
@@ -616,7 +617,11 @@ export class ComprasService {
       // Os insumos que vieram TRAVADOS de uma vez, em ordem (EST-D-01, como o recebimento da nota): o custo médio de cada um é
       // lido e gravado com ninguém mais dando entrada nele, e duas compras com os mesmos insumos em outra ordem não ficam
       // esperando uma a outra (antes, cada entrada travava o seu insumo no meio do laço — o Postgres derrubava uma com impasse).
-      await travarInsumos(tx, tenantId, itens.filter((it) => Number(conf.get(it.id)!.qtdRecebida) > 0).map((it) => it.itemId));
+      const queEntram = itens.filter((it) => Number(conf.get(it.id)!.qtdRecebida) > 0).map((it) => it.itemId);
+      await travarInsumos(tx, tenantId, queEntram);
+      // O produto AINDA ATIVO, relido depois da trava (lateral do EST-R1-74): a exclusão que terminou com este recebimento na fila
+      // da trava não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (o pedido segue aguardando).
+      await conferirInsumosVivos(tx, tenantId, queEntram, 'receber o pedido');
 
       // EM DUAS FASES (EST-R1-08, auditoria do Estoque, 29/11/2026): o laço gravava LINHA A LINHA — a conferência da linha, o
       // movimento e o lote, cada um uma ida ao banco (500 linhas = 1.001 escritas, na transação que trava os insumos). Agora a

@@ -19,6 +19,8 @@ import { ComprasService } from './compras.service';
 //             aparecia recebido na B); nota de 4 un em "Todas" sumia das listas das duas depois de confirmada. Agora a entrada é
 //             de UMA loja física, a mesma no documento, no movimento, no lote e na conta; em "Todas" numa rede, 400.
 //  EST-R1-83: em 06/12, receber o pedido previsto para 18/12 gravava movimento e lote em 18/12. Agora a data é a efetiva.
+//  EST-R1-85: 10 danificadas de 10 e 12 de 10 ficavam fora de "Com divergência" (a lista contava só a falta).
+//  Lateral do EST-R1-74 (achado da frente B): o produto excluído com a nota e o pedido na fila da trava recebia os 8 kg. Agora 409.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('entrada-de-mercadoria-r1-pg.spec: sem TEST_PG_URL — PULADA');
@@ -401,5 +403,43 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect(contagem(faltou)).toEqual([1, 1]); // o controle do auditor: 7 de 10 → 1
     expect(contagem(certo)).toEqual([0, 0]);
     expect(contagem(aberto.id)).toEqual([0, 0]);
+  });
+
+  // ── Lateral (achado da frente B na janela do EST-R1-74): o produto excluído enquanto a entrada esperava a trava ─────────────────
+  it('produto excluído com a nota e o pedido na fila da trava → os dois 409 PRODUTO_EXCLUIDO com o nome, nada lançado (antes: 8 kg entravam no excluído)', async () => {
+    const t = await empresa('Excluído na fila');
+    const l = await loja(t, 'Loja');
+    const queijo = await insumo(t, 'Queijo excluído', 'kg', l);
+    const nota: any = await recebimentos().create(t, { notaRef: '7474', itens: [{ itemId: queijo, qtdEsperada: 8, qtdRecebida: 8, custoUnitario: 30 }] } as any, l);
+    const pedido: any = await compras().createLista(t, { nome: 'Pedido do queijo', itens: [{ itemId: queijo, quantidade: 8, custoUnitario: 30 }] } as any, l);
+    const det: any = await compras().getLista(t, pedido.id, l);
+    // A exclusão segura a trava do insumo (como a exclusão do cadastro sob a trava) e termina com as duas entradas na fila atrás dela.
+    const { c, pid } = await conexaoComTransacao();
+    let pNota!: Promise<unknown>;
+    let pPedido!: Promise<unknown>;
+    try {
+      await c.query(`select id from item_estoque where id = $1 for update`, [queijo]);
+      await c.query(`update item_estoque set deleted_at = now() where id = $1`, [queijo]);
+      pNota = recebimentos().confirmar(t, null as any, 'gerente', nota.id, l);
+      pNota.catch(() => undefined);
+      expect(await esperarPresas(pid, 1)).toBe(true);
+      pPedido = compras().receber(t, pedido.id, null, { itens: [{ compraItemId: det.itens[0].id, qtdRecebida: 8 }] } as any, l);
+      pPedido.catch(() => undefined);
+      expect(await esperarPresas(pid, 2)).toBe(true);
+      await c.query('commit');
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    for (const p of [pNota, pPedido]) {
+      const e = await recusa(p);
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(e.getResponse()).toMatchObject({ code: 'PRODUTO_EXCLUIDO', details: { itemIds: [queijo] } });
+      expect(e.message).toContain('"Queijo excluído" foi excluído');
+    }
+    expect(await movimentos(queijo)).toEqual([]); // antes: duas entradas de 8 kg no produto excluído
+    expect(await q(`select count(*)::int as n from lote where item_id = $1`, [queijo])).toEqual([{ n: 0 }]);
+    expect((await q(`select status from recebimento where id = $1`, [nota.id]))[0].status).toBe('aberto');
+    expect((await q(`select status from compra_lista where id = $1`, [pedido.id]))[0].status).toBe('aberta');
   });
 });
