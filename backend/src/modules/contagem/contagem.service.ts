@@ -105,6 +105,8 @@ export const MSG_CONTAGEM_SEM_PRODUTO = 'Escolha ao menos um produto desta loja.
 /** A mesma chave de intenção reenviada com OUTRA loja no topo (EST-R1-58): a lista daquela loja não volta para esta. */
 export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
   'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
+/** A chave de uma lista criada e depois EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", a recomendada). */
+export const MSG_CONTAGEM_LISTA_EXCLUIDA = 'Esta lista foi criada e depois excluída. Para usar de novo, crie outra.';
 
 @Injectable()
 export class ContagemService {
@@ -239,6 +241,11 @@ export class ContagemService {
         // recusa com 409 próprio, sem os dados dela; a tela libera a chave (4xx) e o próximo "Criar lista" nasce nesta loja.
         if (ja && (ja.unidadeId ?? null) !== (loja ?? null))
           throw new ConflictException({ statusCode: 409, code: 'LISTA_DE_OUTRA_LOJA', message: MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA });
+        // A LISTA CRIADA E DEPOIS EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", auditoria do Estoque R1 de 06/12/2026 —
+        // a recomendada): a repetição da chave devolvia a lista excluída como "criada" (a tela dizia sucesso e a lista não aparecia).
+        // Agora 409 próprio, sem os dados dela, e nada é recriado: a tela mostra o aviso e esquece a chave (4xx); o próximo "Criar
+        // lista" leva chave nova e cria outra.
+        if (ja?.deletedAt) throw new ConflictException({ statusCode: 409, code: 'LISTA_EXCLUIDA', message: MSG_CONTAGEM_LISTA_EXCLUIDA });
         const itensJa = ja
           ? (await tx.select({ itemId: contagemListaItem.itemId }).from(contagemListaItem).where(eq(contagemListaItem.listaId, ja.id))).map((x) => x.itemId)
           : [];
