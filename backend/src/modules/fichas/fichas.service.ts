@@ -63,6 +63,12 @@ function conferirPorcao(tamanho: unknown, unidade: unknown, rende: Rendimento): 
     );
   return { porcaoTamanho, porcaoUnidade };
 }
+// Em que unidade a ficha rende e as conversões dela, como uma régua comparável: mudou, a porção e as linhas das fichas que usam
+// esta como sub-receita são refeitas/conferidas de novo.
+function assinaturaDoRendimento(r: Rendimento): string {
+  return JSON.stringify([chaveUnidade(r.unidade), r.conversoes.map((c) => [chaveUnidade(c.unidadeDe), Number(c.fator), chaveUnidade(c.unidadePara)])]);
+}
+
 /**
  * A VERSÃO da composição de uma ficha (EST-R1-81): um resumo das linhas vivas — o id e tudo o que a tela edita em cada uma. A tela
  * guarda a versão que abriu (`versaoComposicao` de GET /fichas) e a devolve junto com os ingredientes; o serviço confere com a de
@@ -569,18 +575,23 @@ export class FichasService {
           : [];
         if (dto.ingredientes && dto.versaoComposicao !== undefined && dto.versaoComposicao !== versaoDaComposicao(atuais))
           throw new ComposicaoMudou();
-        if (mexeNaPorcao)
-          Object.assign(
-            patch,
-            conferirPorcao(
-              dto.porcaoTamanho !== undefined ? dto.porcaoTamanho : antes.porcaoTamanho,
-              dto.porcaoUnidade !== undefined ? dto.porcaoUnidade : antes.porcaoUnidade,
-              rendeEm({
-                rendimentoUnidade: patch.rendimentoUnidade ?? antes.rendimentoUnidade,
-                conversoes: patch.conversoes ?? antes.conversoes,
-              }),
-            ),
+        // A porção (EST-R1-36) conferida também quando a unidade do rendimento ou as conversões MUDAM (EST-R1-91): a ficha que rende
+        // 1 kg com porção de 100 g passava a render em litro com a porção intacta, e a ordem de produção (`multiplicadorFicha`, a
+        // mesma `porcaoNoRendimento`) recusava toda ordem dela depois. Agora a troca que deixa a porção sem conversão é recusada
+        // (400 com o motivo) antes de gravar.
+        const rendeDepois = rendeEm({
+          rendimentoUnidade: patch.rendimentoUnidade ?? antes.rendimentoUnidade,
+          conversoes: patch.conversoes ?? antes.conversoes,
+        });
+        const mudaARegua = mexeNaUnidade && assinaturaDoRendimento(rendeEm(antes)) !== assinaturaDoRendimento(rendeDepois);
+        if (mexeNaPorcao || mudaARegua) {
+          const porcao = conferirPorcao(
+            dto.porcaoTamanho !== undefined ? dto.porcaoTamanho : antes.porcaoTamanho,
+            dto.porcaoUnidade !== undefined ? dto.porcaoUnidade : antes.porcaoUnidade,
+            rendeDepois,
           );
+          if (mexeNaPorcao) Object.assign(patch, porcao);
+        }
         await conferirEstrutura(tx);
         if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes, tx);
         let ajustadas = 0;
@@ -757,9 +768,7 @@ export class FichasService {
   // de custo e de baixa não muda). Mesma regra de `estoque.service › reconverterFichas`, para o
   // produto do estoque. Devolve quantas linhas foram regravadas.
   private async reconverterSubReceitas(tx: any, tenantId: string, fichaId: string, antes: Rendimento, depois: Rendimento): Promise<number> {
-    const assinatura = (r: Rendimento) =>
-      JSON.stringify([chaveUnidade(r.unidade), r.conversoes.map((c) => [chaveUnidade(c.unidadeDe), Number(c.fator), chaveUnidade(c.unidadePara)])]);
-    if (assinatura(antes) === assinatura(depois)) return 0; // salvou sem mexer na unidade nem nas conversões
+    if (assinaturaDoRendimento(antes) === assinaturaDoRendimento(depois)) return 0; // salvou sem mexer na unidade nem nas conversões
     const linhas = await tx
       .select({ id: fichaIngrediente.id, unidade: fichaIngrediente.unidade })
       .from(fichaIngrediente)
