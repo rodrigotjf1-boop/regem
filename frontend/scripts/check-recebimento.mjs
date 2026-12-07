@@ -279,6 +279,18 @@ try {
     assert.match(tela, /const selo = seloDaValidadeNaNota\(i\)/);
     assert.doesNotMatch(tela, /\{i\.validade \? dataBr\(i\.validade\) : '—'\}/);
   });
+  // EST-R1-87 (auditoria do Estoque, rodada 1 de 06/12): salvar de novo a nota cuja resposta se perdeu criava o 2º rascunho. A gaveta
+  // manda a chave da intenção (V149) — guardada ANTES do envio, liberada só pela resposta ou pela recusa 4xx, presa à pessoa e à loja.
+  caso('EST-R1-87: o "Salvar" da nota avulsa manda a chave da intenção, guardada antes e liberada só pela resposta', () => {
+    const form = readFileSync(join(src, 'components', 'recebimento', 'recebimento-form.tsx'), 'utf8');
+    const corpo = form.slice(form.indexOf('async function salvar('), form.indexOf('return (', form.indexOf('async function salvar(')));
+    assert.match(corpo, /const chave = chaveDaIntencao\(armazem, TIPO_DA_NOTA, donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{\s+qualquerConteudo: true,\s+\}\)/);
+    assert.match(corpo, /api\.criarRecebimento\(\{ chave, \.\.\.corpo \}\)/);
+    assert.ok(corpo.indexOf('chaveDaIntencao(') < corpo.indexOf('api.criarRecebimento('), 'a chave é guardada antes do envio');
+    assert.ok(corpo.indexOf('liberarIntencao(armazem, TIPO_DA_NOTA, chave);') > corpo.indexOf('api.criarRecebimento('), 'só a resposta libera');
+    assert.match(corpo, /if \(respostaDecidiu\(err\)\) liberarIntencao\(armazem, TIPO_DA_NOTA, chave\)/);
+    assert.match(form, /const TIPO_DA_NOTA = 'nota-avulsa'/);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

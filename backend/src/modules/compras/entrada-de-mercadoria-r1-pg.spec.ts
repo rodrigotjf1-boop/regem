@@ -22,6 +22,7 @@ import { ComprasService } from './compras.service';
 //  EST-R1-85: 10 danificadas de 10 e 12 de 10 ficavam fora de "Com divergência" (a lista contava só a falta).
 //  EST-R1-86: o detalhe da nota devolvia só a data nula para "não sei" e "sem validade". Agora os dois estados, e o lote que recebeu
 //             a data deixa de pedir.
+//  EST-R1-87: a nota 909 salva de novo depois de a resposta se perder criava o 2º rascunho. Agora a chave da intenção dá o id.
 //  Lateral do EST-R1-74 (achado da frente B): o produto excluído com a nota e o pedido na fila da trava recebia os 8 kg. Agora 409.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -483,5 +484,55 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     await q(`update lote set validade = '2027-02-01' where recebimento_id = $1 and item_id = $2`, [nota.id, leite]);
     expect((await linhas())['Leite R1-86']).toEqual({ validade: '2027-02-01', pendente: false, indefinida: false });
     expect((await linhas())['Sal R1-86']).toEqual({ validade: null, pendente: false, indefinida: true });
+  });
+
+  // ── EST-R1-87 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-87: a nota 909 (sem fornecedor, 80 g a R$ 0,02/g) salva de novo com a mesma chave devolve a 1ª — um rascunho só (antes: dois)', async () => {
+    const t = await empresa('Nota R1-87a');
+    const l = await loja(t, 'Loja');
+    const sal = await insumo(t, 'Sal R1-87a', 'grama', l);
+    const corpo = { chave: 'nota-avulsa-87a-0001', notaRef: '909', itens: [{ itemId: sal, qtdEsperada: 80, qtdRecebida: 80, custoUnitario: 0.02, unidade: 'grama' }] };
+    const primeira: any = await recebimentos().create(t, corpo as any, l);
+    // A resposta se perdeu; a gaveta manda o mesmo formulário com a mesma chave.
+    const segunda: any = await recebimentos().create(t, JSON.parse(JSON.stringify(corpo)), l);
+    expect(segunda.id).toBe(primeira.id);
+    const notas = await q(`select id, nota_ref from recebimento where tenant_id = $1 and deleted_at is null`, [t]);
+    expect(notas).toEqual([{ id: primeira.id, nota_ref: '909' }]); // antes: dois rascunhos
+    expect((await q(`select count(*)::int as n from recebimento_item where recebimento_id = $1`, [primeira.id]))[0].n).toBe(1);
+    // Já confirmada, a mesma chave continua devolvendo a mesma nota (não nasce outra).
+    await recebimentos().confirmar(t, null as any, 'gerente', primeira.id, l);
+    expect((await recebimentos().create(t, JSON.parse(JSON.stringify(corpo)), l)).id).toBe(primeira.id);
+    expect((await movimentos(sal)).map((m) => [m.q, m.custo])).toEqual([[80, 0.02]]);
+    // A mesma chave com outro conteúdo (90 g): 409 com o que foi gravado.
+    const e = await recusa(recebimentos().create(t, { ...corpo, itens: [{ ...corpo.itens[0], qtdRecebida: 90 }] } as any, l));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'NOTA_JA_CRIADA', nota: { id: primeira.id, notaRef: '909', itens: 1 } });
+    // "Nota avulsa" de novo (outra gaveta = outra chave): é outro documento, de propósito.
+    const outra: any = await recebimentos().create(t, { ...corpo, chave: 'nota-avulsa-87a-0002' } as any, l);
+    expect(outra.id).not.toBe(primeira.id);
+    expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(2);
+  });
+
+  it('EST-R1-87: duas gravações da mesma chave ao mesmo tempo → uma nota só; a de outra loja ou excluída → 409', async () => {
+    const t = await empresa('Nota R1-87b');
+    const a = await loja(t, 'Loja A');
+    const b = await loja(t, 'Loja B');
+    const sal = await insumo(t, 'Sal R1-87b', 'grama');
+    const corpo = () => ({ chave: 'nota-avulsa-87b-0001', notaRef: '909', itens: [{ itemId: sal, qtdEsperada: 80, qtdRecebida: 80, custoUnitario: 0.02 }] });
+    const [p1, p2] = await cruzar(sal, () => recebimentos().create(t, corpo() as any, a), () => recebimentos().create(t, corpo() as any, a));
+    const [r1, r2]: any[] = await Promise.all([p1, p2]);
+    expect(r2.id).toBe(r1.id);
+    expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(1);
+    expect((await q(`select count(*)::int as n from recebimento_item where tenant_id = $1`, [t]))[0].n).toBe(1);
+    // A mesma chave na loja B: não devolve nem mostra a nota da A (409 sem o gravado).
+    const e = await recusa(recebimentos().create(t, corpo() as any, b));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'NOTA_JA_CRIADA' });
+    expect(e.getResponse().nota).toBeUndefined();
+    // Excluída: 409 dizendo que foi excluída (não ressuscita).
+    await q(`update recebimento set deleted_at = now() where id = $1`, [r1.id]);
+    const e2 = await recusa(recebimentos().create(t, corpo() as any, a));
+    expect(e2).toBeInstanceOf(ConflictException);
+    expect(e2.message).toMatch(/excluída/);
   });
 });
