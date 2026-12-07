@@ -7,7 +7,7 @@ import { Selo } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { SeloApp } from './selo-app';
 import { DialogoTextoGuardado } from './texto-guardado';
-import { TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
+import { ESCOPO_DO_RESUMO_DO_MARKETING, PARAR_DE_RECEBER, TEXTO_ESCOPO, autorizadoPor, comoSaiu, diaEHora, haQuanto, type Acesso, type Aplicativo } from './textos';
 
 function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -41,6 +41,7 @@ export function GavetaDoAcesso({
   agora,
   aoFechar,
   aoRevogar,
+  aoPararDeReceber,
   voltarPara,
 }: {
   app: Aplicativo;
@@ -48,12 +49,17 @@ export function GavetaDoAcesso({
   agora: Date;
   aoFechar: () => void;
   aoRevogar: () => void;
+  /** PC11c (D-PC-48): tirar só uma permissão opcional (o resumo do marketing) sem revogar o acesso. */
+  aoPararDeReceber?: (permissao: string) => void;
   voltarPara?: string;
 }) {
   const [verTexto, setVerTexto] = useState(false);
   const aut = acesso.autorizacao ?? null;
   const texto = aut?.texto ?? null;
-  const itens = recebe(app, acesso);
+  // O resumo do marketing é o que o Liame ENVIA ao Regem: sai do "Recebe" e vai para o bloco "Envia ao Regem" (P49).
+  const enviaOResumo = acesso.ativo && acesso.escopos.includes(ESCOPO_DO_RESUMO_DO_MARKETING);
+  const itens = recebe(app, acesso).filter((i) => i.id !== ESCOPO_DO_RESUMO_DO_MARKETING);
+  const resumo = acesso.envia?.resumo ?? null;
   const naoRecebe = texto
     ? [...texto.opcionais, ...texto.dadosDosClientes].filter((o) => !acesso.escopos.includes(o.id)).map((o) => o.rotulo.toLowerCase())
     : [];
@@ -135,6 +141,41 @@ export function GavetaDoAcesso({
             </>
           )}
         </Bloco>
+
+        {enviaOResumo && (
+          <Bloco titulo="Envia ao Regem">
+            <p className="flex flex-wrap items-center gap-2" data-envia-o-resumo>
+              <b className="font-semibold">{TEXTO_ESCOPO[ESCOPO_DO_RESUMO_DO_MARKETING]?.rotulo ?? 'Resumo do marketing para o Mister'}</b>
+              {!resumo || !resumo.lido ? (
+                <Selo tom="neutro">não li agora</Selo>
+              ) : resumo.dia || resumo.semana ? (
+                <Selo tom="ok">recebendo</Selo>
+              ) : (
+                <Selo tom="info">esperando o primeiro resumo</Selo>
+              )}
+            </p>
+            <p className="mt-1 text-[13px] text-secondary-foreground" data-ultimo-resumo>
+              {!resumo || !resumo.lido
+                ? 'Não consegui ler agora quando chegou o último resumo.'
+                : resumo.dia || resumo.semana
+                  ? `Último resumo: ${resumo.dia ? `${diaEHora(resumo.dia)} (a atualização do dia)` : 'a atualização do dia ainda não chegou'} · o da semana: ${resumo.semana ? diaEHora(resumo.semana) : 'ainda não chegou'}.`
+                  : 'Nenhum resumo chegou ainda.'}
+            </p>
+            <p className="mt-1 text-[13px] text-secondary-foreground">O {app.rotulo} só guarda o resumo para o Mister ler; não muda nada da loja.</p>
+            {aoPararDeReceber && (
+              <p className="mt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10"
+                  onClick={() => aoPararDeReceber(ESCOPO_DO_RESUMO_DO_MARKETING)}
+                >
+                  {PARAR_DE_RECEBER[ESCOPO_DO_RESUMO_DO_MARKETING].botao}
+                </Button>
+              </p>
+            )}
+          </Bloco>
+        )}
 
         <Bloco titulo="Autorização">
           <p>

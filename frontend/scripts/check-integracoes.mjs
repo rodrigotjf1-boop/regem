@@ -49,6 +49,25 @@ try {
     assert.equal(T.resumoDoAcesso(['totem.catalogo.ler', 'totem.vendas.lancar'], 'gogem').recebe, 'Cardápio do totem');
   });
 
+  // ── PC11c (P49, D-PC-48): o resumo do marketing é o que o Liame ENVIA, e a loja para de receber sem revogar ──
+  caso('"Recebe e envia": o Liame com o resumo do marketing diz que envia; sem ele, não', () => {
+    assert.equal(T.resumoDoAcesso(['pedidos.ler', 'marketing.resumo.enviar'], 'liame').nota, 'Sem criar cupom · envia o resumo do marketing');
+    assert.equal(T.resumoDoAcesso(['pedidos.ler', 'cupons.criar', 'marketing.resumo.enviar'], 'liame').nota, 'Cria cupom de campanha · envia o resumo do marketing');
+    assert.equal(T.resumoDoAcesso(['pedidos.ler', 'marketing.resumo.enviar'], 'liame').recebe, 'Pedidos');
+    assert.equal(T.resumoDoAcesso(['pedidos.ler'], 'liame').nota, 'Sem criar cupom');
+  });
+
+  caso('"Parar de receber": a lista da tela é a mesma do servidor e o corpo leva só a permissão', () => {
+    const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracao-api', 'autorizacao-loja.service.ts'), 'utf8');
+    const m = /export const PERMISSOES_QUE_A_LOJA_TIRA = \[([^\]]*)\] as const;/.exec(servico);
+    assert.ok(m, 'PERMISSOES_QUE_A_LOJA_TIRA não achada no serviço');
+    const doServidor = [...m[1].matchAll(/'([a-z0-9.]+)'/g)].map((x) => x[1]).sort();
+    assert.deepEqual(Object.keys(T.PARAR_DE_RECEBER).sort(), doServidor);
+    for (const t of Object.values(T.PARAR_DE_RECEBER)) assert.ok(t.botao && t.titulo && t.texto && t.feito);
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'integracoes', 'page.tsx'), 'utf8');
+    assert.match(pagina, /api\.post\(`\/aplicativos-conectados\/\$\{acesso\.id\}\/parar-de-receber`, \{ permissao \}\)/);
+  });
+
   caso('toda permissão do catálogo do servidor tem a sua palavra (nenhuma some da coluna)', () => {
     const fonte = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracao-api', 'escopos.ts'), 'utf8');
     const bloco = fonte.slice(fonte.indexOf('export const ESCOPOS_INTEGRACAO = ['), fonte.indexOf('] as const;'));
