@@ -556,7 +556,7 @@ export const desperdicio = pgTable('desperdicio', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  // O lote ESCOLHIDO na perda (mig 906 provisória, EST-R1-95): o preferido, não os que o PVPS completou — a repetição da mesma
+  // O lote ESCOLHIDO na perda (mig 570, EST-R1-95): o preferido, não os que o PVPS completou — a repetição da mesma
   // intenção compara por ele. null = perda sem lote escolhido (FEFO), ou registrada antes da coluna.
   loteId: uuid('lote_id'),
 });
@@ -756,7 +756,7 @@ export const contagemItem = pgTable('contagem_item', {
   recontarMotivo: text('recontar_motivo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // cursor do sync (mig 243)
-  // O saldo ESPERADO no instante da leitura — a base que o fechamento usou (mig 904, EST-R1-92): o histórico compara com ela, não
+  // O saldo ESPERADO no instante da leitura — a base que o fechamento usou (mig 569, EST-R1-92): o histórico compara com ela, não
   // com o saldo da abertura. `null` = linha gravada antes da coluna (o histórico cai no `saldo_sistema`, a régua de antes).
   saldoEsperado: numeric('saldo_esperado'),
 });
@@ -3980,7 +3980,7 @@ export const etiquetaValidade = pgTable('etiqueta_validade', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
-  // A conversão do produto de REVENDA guardada na geração (mig 906 provisória, EST-R1-80): a etiqueta do produto ligado a um insumo
+  // A conversão do produto de REVENDA guardada na geração (mig 570, EST-R1-80): a etiqueta do produto ligado a um insumo
   // (`produto.item_id`) guarda o insumo em `item_id` e aqui quanto da unidade do estoque sai a cada unidade da etiqueta (o
   // `produto.item_fator` daquela hora). null = a etiqueta não é de revenda (a quantidade da perda já é a do insumo).
   itemFator: numeric('item_fator'),

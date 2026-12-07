@@ -1,5 +1,5 @@
--- 904 (número PROVISÓRIO da frente D — o coordenador renumera na integração) — O SALDO ESPERADO NO INSTANTE DA LEITURA guardado
--- na linha da contagem (EST-R1-92 da auditoria do Estoque, rodada 1 de 06/12/2026).
+-- 569 — O SALDO ESPERADO NO INSTANTE DA LEITURA guardado na linha da contagem (EST-R1-92 da auditoria do Estoque, PDF
+-- "Regem_Estoque_R1_c5dbae1", 07/12/2026; nasceu 904 provisória na frente D).
 --
 -- ⚠️ NÃO é @cloud-only: a contagem é salva no SERVIDOR DA LOJA e na nuvem; `contagem_item` sincroniza nos dois sentidos e o
 --    sync cruza as colunas pelo `information_schema` (a ponta ainda sem a coluna só não a recebe — como a 537).

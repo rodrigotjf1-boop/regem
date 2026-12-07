@@ -265,7 +265,7 @@ descrever('contagem, Estoque R1 (3º PDF): lista, histórico, abertura e lembret
     expect(r).toMatchObject({ ajustados: 0, recontar: [], concluida: true }); // o fechamento: zero ajuste (já era certo)
     const [h] = await c.contagem.historico(c.t, lista.id, c.loja);
     expect(h).toMatchObject({ id: exec.id, itens: 1, contados: 1, comDiferenca: 0 }); // antes: comDiferenca 1 (contra os 10 da abertura)
-    // A base do fechamento fica na linha (mig 904): é ela que o histórico compara.
+    // A base do fechamento fica na linha (mig 569): é ela que o histórico compara.
     expect(await q(`select saldo_esperado::float8 as e, saldo_sistema::float8 as s from contagem_item where execucao_id = $1`, [exec.id])).toEqual([{ e: 8, s: 10 }]);
   });
 

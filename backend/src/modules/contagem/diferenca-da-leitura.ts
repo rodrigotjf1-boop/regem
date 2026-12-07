@@ -2,7 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 
 // A DIFERENÇA DE UMA LEITURA DA CONTAGEM (EST-R1-92 da auditoria do Estoque, rodada 1 de 06/12/2026 — V74: a mesma conta do
 // fechamento). O fechamento compara a leitura com o saldo ESPERADO no instante dela (o saldo até a hora da leitura + os ajustes
-// lançados depois dela até a gravação — `saldosNoInstante`), e a gravação guarda essa base na linha (`saldo_esperado`, mig 904).
+// lançados depois dela até a gravação — `saldosNoInstante`), e a gravação guarda essa base na linha (`saldo_esperado`, mig 569).
 // Antes o histórico comparava com o saldo da ABERTURA (`saldo_sistema`): 10 kg na abertura, saída de 2 kg antes da leitura, 8
 // contados — o fechamento não ajustava (certo) e o histórico dizia "1 produto com diferença". Linha gravada antes da coluna: a
 // régua de antes (o saldo da abertura). A mesma tolerância do fechamento (1e-9).

@@ -1,5 +1,5 @@
--- 906 (PROVISÓRIA da frente F — o coordenador renumera na integração) — O LOTE ESCOLHIDO NA PERDA E O INSUMO DE REVENDA NA ETIQUETA
--- (auditoria do Estoque, rodada 1 de 06/12/2026, PDF "Regem_Estoque_R1_c5dbae1").
+-- 570 — O LOTE ESCOLHIDO NA PERDA E O INSUMO DE REVENDA NA ETIQUETA (auditoria do Estoque, PDF "Regem_Estoque_R1_c5dbae1",
+-- 07/12/2026; nasceu 906 provisória na frente F).
 --
 -- (1) EST-R1-95: a repetição de uma perda (a mesma chave da gaveta) conferia o lote pedido entre os lotes que a 1ª BAIXOU. Com 1 kg no
 --     lote B e 9 kg no A, a perda de 3 kg escolhendo o B baixava B = 1 e A = 2 (o PVPS completa); o reenvio escolhendo o A achava o A
