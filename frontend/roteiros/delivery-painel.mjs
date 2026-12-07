@@ -3,6 +3,9 @@
 // código externo e a data) ou os cartões, pelo espaço que tem; nos cartões, tocar seleciona o pedido, a caixa marca sem
 // selecionar, "Todos" marca a lista e o "Ordenar" reordena; na tabela, o cabeçalho ordena e a caixa marca.
 import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+// As faixas do tempo estimado (F2b) ficam acima das listas: o modo sombra, a chuva, a cozinha lenta e o pouco pedido, com o
+// iFood ligado (o "Pausar o iFood 15 min?") — as listas continuam sem barra com elas na tela.
+import { pausas, tempoAgora } from './tempo-estimado.mjs';
 
 const TOKEN = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
@@ -65,7 +68,8 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
       if (p === '/financeiro/caixa') return responder(route, null);
       if (p === '/delivery/entregadores' || p === '/atendimento' || p === '/delivery/integracoes') return responder(route, []);
       if (p === '/delivery/entregadores-ao-vivo/fila') return responder(route, { entregadores: [] });
-      if (p === '/delivery/pausas') return responder(route, { canais: [], avisoMinutos: 5 });
+      if (p === '/delivery/pausas') return responder(route, pausas());
+      if (p === '/tempo-estimado/agora') return responder(route, tempoAgora());
       if (p === '/cardapio/config') return responder(route, { ativo: true, roboAtivo: false });
       if (p === '/entregador/pagamento/config') return responder(route, null);
       return responder(route, {});

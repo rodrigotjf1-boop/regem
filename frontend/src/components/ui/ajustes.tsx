@@ -45,6 +45,8 @@ export type Ajuste = {
   largo?: boolean;
   /** Texto do item para a busca, além do rótulo. */
   palavras?: string;
+  /** O controle não muda agora: o motivo aparece na linha ("Liga quando a curva da carga estiver pronta"). */
+  travado?: string;
 };
 export type GrupoDeAjustes = {
   titulo: string;
@@ -72,6 +74,8 @@ export function Ajustes({
   salvando = false,
   antes,
   erro,
+  erros,
+  somenteLer = false,
 }: {
   /** Prefixo dos ids (título em `${id}-titulo`, busca em `${id}-busca`). */
   id: string;
@@ -87,12 +91,17 @@ export function Ajustes({
   antes?: React.ReactNode;
   /** Erro do último salvar, mostrado junto da barra. */
   erro?: string;
+  /** A recusa de cada campo (pela chave): aparece embaixo dele e o "Salvar alterações" fica desligado até corrigir. */
+  erros?: Record<string, string | undefined>;
+  /** Só ver (o perfil que não muda estes ajustes): os controles ficam desligados e a barra de salvar não aparece. */
+  somenteLer?: boolean;
 }) {
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
   const todos = grupos.flatMap((g) => g.itens);
   const mudou = (it: Ajuste) => !igual(valores[it.id], salvos[it.id]);
-  const pendentes = todos.filter(mudou).length;
+  const pendentes = somenteLer ? 0 : todos.filter(mudou).length;
+  const comErro = Object.values(erros ?? {}).filter(Boolean).length;
   const saida = useSairSemSalvar(pendentes);
 
   const ehCampo = (it: Ajuste) => it.tipo === 'texto' || it.tipo === 'area' || it.tipo === 'numero';
@@ -147,7 +156,16 @@ export function Ajustes({
               </div>
               {g.nota && <p className={`border-b border-border px-4 py-2.5 text-xs ${texto2}`}>{g.nota}</p>}
               {itens.map((it) => (
-                <LinhaDeAjuste key={it.id} idTela={id} ajuste={it} valor={valores[it.id]} mudou={mudou(it)} aoMudar={(v) => aoMudar(it.id, v)} />
+                <LinhaDeAjuste
+                  key={it.id}
+                  idTela={id}
+                  ajuste={it}
+                  valor={valores[it.id]}
+                  mudou={mudou(it)}
+                  aoMudar={(v) => aoMudar(it.id, v)}
+                  desligado={somenteLer || !!it.travado}
+                  erro={erros?.[it.id]}
+                />
               ))}
               {g.depois && <div className="px-4 py-3">{g.depois}</div>}
             </Card>
@@ -159,13 +177,14 @@ export function Ajustes({
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-foreground px-4 py-3 text-background shadow-lg">
           <span className="text-sm font-bold" role="status">
             {plural(pendentes, 'alteração ainda não salva', 'alterações ainda não salvas')}
+            {comErro > 0 && ' · corrija o campo marcado'}
             {erro && <span className="block font-medium" role="alert">Não foi possível salvar: {erro}</span>}
           </span>
           <span className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" className="border-background/50 bg-transparent text-background hover:bg-background/10 hover:text-background" onClick={aoDescartar} disabled={salvando}>
               Descartar
             </Button>
-            <Button type="button" onClick={aoSalvar} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar alterações'}</Button>
+            <Button type="button" onClick={aoSalvar} disabled={salvando || comErro > 0}>{salvando ? 'Salvando…' : 'Salvar alterações'}</Button>
           </span>
         </div>
       )}
@@ -187,11 +206,30 @@ export function Ajustes({
   );
 }
 
-function LinhaDeAjuste({ idTela, ajuste: it, valor, mudou, aoMudar }: { idTela: string; ajuste: Ajuste; valor: Valor | undefined; mudou: boolean; aoMudar: (v: Valor) => void }) {
+function LinhaDeAjuste({
+  idTela,
+  ajuste: it,
+  valor,
+  mudou,
+  aoMudar,
+  desligado = false,
+  erro,
+}: {
+  idTela: string;
+  ajuste: Ajuste;
+  valor: Valor | undefined;
+  mudou: boolean;
+  aoMudar: (v: Valor) => void;
+  desligado?: boolean;
+  erro?: string;
+}) {
   const idCampo = `${idTela}-${it.id}`;
   const idRotulo = `${idCampo}-rotulo`;
+  const idErro = `${idCampo}-erro`;
+  const idMotivo = `${idCampo}-motivo`;
   const texto = String(valor ?? '');
   const campo = 'min-w-0 flex-1';
+  const descrito = [erro ? idErro : null, it.travado ? idMotivo : null].filter(Boolean).join(' ') || undefined;
   return (
     <div className={cn('grid grid-cols-1 items-center gap-x-4 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]', (it.tipo === 'area' || it.largo) && 'md:grid-cols-1', mudou && 'bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]')}>
       <div className="min-w-0">
@@ -202,41 +240,55 @@ function LinhaDeAjuste({ idTela, ajuste: it, valor, mudou, aoMudar }: { idTela: 
         )}
         {mudou && <span className="sr-only"> (alterado, ainda não salvo)</span>}
         {it.ajuda && <span className={`block text-xs ${texto2}`}>{it.ajuda}</span>}
+        {it.travado && <span id={idMotivo} className="mt-0.5 block text-xs font-semibold">{it.travado}</span>}
       </div>
-      <div className={cn('flex min-w-0 items-center gap-2', it.tipo === 'chave' && 'md:justify-end')}>
-        {it.tipo === 'chave' && <Chave id={idCampo} ligada={!!valor} rotulo={it.rotulo} aoMudar={aoMudar} />}
-        {it.tipo === 'selecao' && (
-          <Select id={idCampo} className={campo} value={texto} onChange={(e) => aoMudar(e.target.value)}>
-            {(it.opcoes ?? []).map((o) => <option key={o.v} value={o.v}>{o.rotulo}</option>)}
-          </Select>
+      <div className="min-w-0">
+        <div className={cn('flex min-w-0 items-center gap-2', it.tipo === 'chave' && 'md:justify-end')}>
+          {it.tipo === 'chave' && <Chave id={idCampo} ligada={!!valor} rotulo={it.rotulo} aoMudar={aoMudar} ocupada={desligado} />}
+          {it.tipo === 'selecao' && (
+            <Select id={idCampo} className={campo} value={texto} disabled={desligado} onChange={(e) => aoMudar(e.target.value)}>
+              {(it.opcoes ?? []).map((o) => <option key={o.v} value={o.v}>{o.rotulo}</option>)}
+            </Select>
+          )}
+          {(it.tipo === 'texto' || it.tipo === 'numero') && (
+            <Input
+              id={idCampo}
+              className={campo}
+              type={it.tipo === 'numero' ? 'number' : 'text'}
+              min={it.tipo === 'numero' ? 0 : undefined}
+              inputMode={it.tipo === 'numero' ? 'decimal' : it.entrada}
+              value={texto}
+              maxLength={it.maximo}
+              placeholder={it.placeholder}
+              autoComplete="off"
+              disabled={desligado}
+              aria-invalid={erro ? true : undefined}
+              aria-describedby={descrito}
+              onChange={(e) => aoMudar(e.target.value)}
+              onBlur={it.aoSair ? (e) => it.aoSair!(e.target.value) : undefined}
+            />
+          )}
+          {it.tipo === 'area' && (
+            <textarea
+              id={idCampo}
+              rows={3}
+              value={texto}
+              placeholder={it.placeholder}
+              disabled={desligado}
+              aria-invalid={erro ? true : undefined}
+              aria-describedby={descrito}
+              onChange={(e) => aoMudar(e.target.value)}
+              className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          )}
+          {it.tipo === 'livre' && <div className="min-w-0 flex-1" role="group" aria-labelledby={idRotulo}>{it.desenhar?.(valor ?? '', aoMudar)}</div>}
+          {it.sufixo && <span className={`flex-none text-sm ${texto2}`}>{it.sufixo}</span>}
+        </div>
+        {erro && (
+          <p id={idErro} className="mt-1 text-xs font-semibold text-destructive">
+            {erro}
+          </p>
         )}
-        {(it.tipo === 'texto' || it.tipo === 'numero') && (
-          <Input
-            id={idCampo}
-            className={campo}
-            type={it.tipo === 'numero' ? 'number' : 'text'}
-            min={it.tipo === 'numero' ? 0 : undefined}
-            inputMode={it.tipo === 'numero' ? 'decimal' : it.entrada}
-            value={texto}
-            maxLength={it.maximo}
-            placeholder={it.placeholder}
-            autoComplete="off"
-            onChange={(e) => aoMudar(e.target.value)}
-            onBlur={it.aoSair ? (e) => it.aoSair!(e.target.value) : undefined}
-          />
-        )}
-        {it.tipo === 'area' && (
-          <textarea
-            id={idCampo}
-            rows={3}
-            value={texto}
-            placeholder={it.placeholder}
-            onChange={(e) => aoMudar(e.target.value)}
-            className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        )}
-        {it.tipo === 'livre' && <div className="min-w-0 flex-1" role="group" aria-labelledby={idRotulo}>{it.desenhar?.(valor ?? '', aoMudar)}</div>}
-        {it.sufixo && <span className={`flex-none text-sm ${texto2}`}>{it.sufixo}</span>}
       </div>
     </div>
   );

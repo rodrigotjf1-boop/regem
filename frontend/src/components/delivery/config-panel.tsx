@@ -39,6 +39,7 @@ import { GavetaBannerIa } from '@/components/delivery/gaveta-banner-ia';
 import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners } from '@/components/delivery/banners-salvar';
 import { ListasPorSecao, podeGravarLista, type EstadoDaLista, type ListaDaSecao } from '@/lib/leituras-por-secao';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { AjustesDoTempo } from '@/components/delivery/tempo/ajustes-do-tempo';
 
 // O painel de Atendimento só baixa quando a aba abre (DES-R1-39, auditoria de Desempenho, rodada 2): antes vinha no pacote da
 // página, aberta quase sempre em outra aba (o auditor mediu a rota em 304.664 bytes com ele e 270.930 sem ele, gzip). Enquanto
@@ -109,6 +110,7 @@ const MENU: { grupo: string; itens: { k: string; label: string; breve?: boolean 
       { k: 'integracoes', label: 'Integrações' },
       { k: 'robo', label: 'Robô de atendimento' },
       { k: 'atendimento', label: 'Atendimento' },
+      { k: 'tempo', label: 'Tempo estimado automático' },
     ],
   },
 ];
@@ -1121,6 +1123,9 @@ export function ConfigPanel({
 
                 {/* ATENDIMENTO (a central: o que o Regem faz com os pedidos do cliente da 99) */}
                 {sec === 'atendimento' && <AjustesDoAtendimento />}
+
+                {/* TEMPO ESTIMADO AUTOMÁTICO (F2b, mig 561): o que o Regem aprendeu desta loja, o modo sombra e a conta */}
+                {sec === 'tempo' && <AjustesDoTempo />}
               </>
             )}
           </div>

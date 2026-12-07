@@ -48,6 +48,7 @@ export const EDGE_CORE_MODULES = [
   'AvisosNaTelaModule', // os avisos do Mister na tela da loja (F1.4): no servidor da loja, pede à nuvem (a tabela é de lá)
   'NoticiasRamoModule', // Relatórios › Notícias do ramo (mig 494): no servidor da loja, pede à nuvem (a cópia é de lá)
   'AvaliacaoPedidoModule', // Delivery › Avaliações (mig 453): no servidor da loja, pede à nuvem; a página do pedido é @CloudOnly
+  'TempoAgoraModule', // o "tempo agora" do painel e o "Está chovendo" (tempo estimado, F2b, mig 561): no servidor da loja, pede à nuvem
   'DeliveryModule', // PAINEL de delivery (aceitar/pronto/despachar) roda no edge;
                     // a INGESTÃO de integração é da nuvem → endpoints @CloudOnly pontuais.
   'ChegadaModule', // "Cheguei" na retirada (mig 354): a Retirada, o KDS e o aviso leem no edge; o botão do cliente

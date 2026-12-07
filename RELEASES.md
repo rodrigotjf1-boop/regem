@@ -99,6 +99,16 @@
   - manda a `chave` da vistoria, que o DTO antigo descarta (`whitelist`) sem quebrar;
   - mostra o rótulo antigo do pedido recebido, porque o servidor antigo não manda `conferida`.
 
+- **Tempo estimado automático — F2b: o servidor e as telas (06/12; mig 561, só nuvem; protótipo
+  `mockups/regem-tempo-estimado.html` aprovado; ramo `feat/tempo-estimado-f2b`, uma PR só).** Os ajustes de cada loja
+  (`tempo_loja_ajuste`) e o "Está chovendo" (`tempo_chuva`) moram na nuvem; o `TempoAgoraModule` roda nos dois lados — **no
+  servidor da loja ele pede à nuvem** (token do sincronismo) o "tempo agora", a chuva e a causa do episódio, e mostra "sem
+  conexão" quando não alcança. As telas: Delivery › Configurações › "Tempo estimado automático" (só pela nuvem — no servidor
+  da loja a tela diz isso) e as faixas e o "🌧 Está chovendo" no Painel do Delivery (estes também no servidor da loja, pela
+  rota acima). **Vai no `.zip`** (o módulo novo na API do servidor da loja e a tela do painel; sem ele, o painel da loja com
+  servidor não mostra as faixas) e **PEDE `.exe`**: o `sync-daemon.mjs` classifica as duas tabelas como SO_NUVEM (V21) — elas
+  não existem no banco da loja, então o daemon antigo segue igual até o `.exe`.
+
 - **Tempo estimado automático — F1 (medir e guardar, em modo sombra) e F2a (o atendente com a promessa de cada canal e o
   motivo nas desculpas) (06/12; mig 560, só nuvem; plano `docs/plano-tempo-estimado.md`, aprovado pelo dono em 06/12).**
   A rotina e as cinco tabelas são **só da nuvem**: no servidor da loja a rotina sai na hora (`ehServidorLocal()`) e as

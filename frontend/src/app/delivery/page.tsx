@@ -31,6 +31,9 @@ import { LEITURAS_DO_EVENTO, leiturasDoPainel, lerPainel, veLoteDoEntregador } f
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
+import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
+import { FaixasDoTempo } from '@/components/delivery/tempo/faixas-do-tempo';
+import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
@@ -147,6 +150,8 @@ export default function DeliveryPage() {
   const pausas = usePausas(true);
   const [pausarOpen, setPausarOpen] = useState(false);
   const canaisPausados = (pausas.estado?.canais ?? []).filter((c) => c.pausa).length;
+  // O tempo estimado automático (F2b, mig 561): a faixa "Tempo agora", a chuva e os episódios da cozinha.
+  const tempo = useTempoAgora(true);
   const [configOpen, setConfigOpen] = useState(false);
   const [agora, setAgora] = useState(() => Date.now());
   // O relógio do topo só aparece depois de montar: a página é pré-renderizada no build, e a
@@ -644,6 +649,17 @@ export default function DeliveryPage() {
           aoAcabar={pausas.recarregar}
         />
 
+        {/* O tempo estimado (protótipo `regem-tempo-estimado`): o modo sombra, a chuva e a cozinha lenta ou com pouco pedido. */}
+        <FaixasDoTempo
+          tempo={tempo.tempo}
+          erro={tempo.erro}
+          recarregar={tempo.recarregar}
+          receber={tempo.receber}
+          isGestor={isGestor}
+          canais={pausas.estado?.canais ?? null}
+          aoPausar={pausas.receber}
+        />
+
         {/* O que o Regem tentou enviar ao canal ou ao cliente e falhou (últimas 24 h) */}
         <FalhasEnvioAviso
           onAbrirPedido={(id) => {
@@ -744,6 +760,8 @@ export default function DeliveryPage() {
             )}
             {/* Quebra a linha no estreito: sem o flex-wrap, "Pausar" e a ⚙️ saíam da tela em 375 px (ERR-430). */}
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+              {/* "🌧 Está chovendo" (tempo estimado, F2b): soma o extra da chuva ao trajeto por 2 h. */}
+              {isGestor && <BotaoDaChuva tempo={tempo.tempo} receber={tempo.receber} />}
               {isGestor && cardapioAtivo && (
                 <button
                   type="button"

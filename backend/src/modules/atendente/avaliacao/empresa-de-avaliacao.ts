@@ -222,6 +222,27 @@ export async function definirHorarioDaLoja(
 }
 
 /**
+ * A CHUVA DA LOJA DE AVALIAÇÃO (C18, F2b do tempo estimado — mig 561): o "Está chovendo" marcado como o botão do painel marca
+ * (`tempo_chuva`, a marca aberta vale 2 h; uma aberta por loja — o índice parcial), só enquanto a situação da chuva conversa; no fim,
+ * "Parou de chover" fecha. A rodada que morreu no meio deixa a marca: a limpeza do começo apaga (`TABELAS_DA_RODADA`).
+ */
+export async function definirChuvaDaLoja(db: DrizzleDB, chovendo: boolean): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const u = LOJA_DE_AVALIACAO.unidadeId;
+  if (chovendo) {
+    await db.execute(sql`
+      insert into tempo_chuva (tenant_id, unidade_id, ate, fonte)
+      values (${t}::uuid, ${u}::uuid, clock_timestamp() + interval '2 hours', 'botao')
+      on conflict (unidade_id) where fim is null
+      do update set ate = greatest(tempo_chuva.ate, excluded.ate), atualizado_em = clock_timestamp()`);
+    return;
+  }
+  await db.execute(sql`
+    update tempo_chuva set fim = clock_timestamp(), fim_motivo = 'parou', atualizado_em = clock_timestamp()
+     where tenant_id = ${t}::uuid and unidade_id = ${u}::uuid and fim is null`);
+}
+
+/**
  * AS BANDEIRAS DA LOJA DE AVALIAÇÃO (pedido do dono, 04/12/2026 — "pode cadastrar… depois do teste apague para não ficar o cadastro
  * abandonado"): sem nenhuma forma no cadastro, o atendente da avaliação só via "não informado" e o "passa / não passa" da .f68 nunca
  * era medido. Cada rodada CADASTRA estas formas no começo (`cadastrarBandeirasDaAvaliacao`) e as APAGA no fim
@@ -401,6 +422,8 @@ export async function cadastrarHistoricoDeVendasDaAvaliacao(db: DrizzleDB): Prom
  * Só tabelas de MOVIMENTO: o cadastro da loja fica.
  */
 export const TABELAS_DA_RODADA = [
+  // A chuva marcada na C18 (mig 561): a rodada que morreu no meio da conversa dela deixa a marca aberta.
+  'tempo_chuva',
   // A conversa gravada pela API oficial (04/12/2026 — a avaliação pelo canal da loja real): o que o cliente simulado mandou, o que o
   // atendente "mandou" (com o wamid de mentira) e a marca da fala do robô.
   'whatsapp_do_robo',
