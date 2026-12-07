@@ -306,11 +306,29 @@ export class RecebimentoService {
     // O nome COMERCIAL vem junto (EST-R1-71, auditoria do Estoque R1b; V119): a compra mostra o que está escrito na caixa e na
     // nota (`nomeDeCompra` da tela: o comercial, senão o nome); antes o detalhe mostrava só o nome interno ("Carne 56g" no lugar
     // de "Caixa Hambúrguer 56g"). A ordem é a do nome que aparece, com o id no fim (a mesma ordem a cada abertura).
+    //
+    // OS ESTADOS DA VALIDADE (EST-R1-86, auditoria do Estoque R1 de 06/12/2026): "não sei" e "sem validade" ficavam distintos no
+    // banco, mas o detalhe devolvia só a data nula das duas e a tela mostrava o mesmo traço — ninguém sabia qual item ainda pedia
+    // a data. Agora vão `validadePendente` ("não sei": a data ainda falta) e `validadeIndefinida` ("sem validade", a escolha). Na
+    // nota CONFIRMADA a data é informada no LOTE (aba Validades): o lote que já recebeu a data deixa de pedir e a data dele aparece
+    // no detalhe; o pendente vale enquanto o lote da nota segue sem data.
     const it: any = await this.db.execute(sql`
       select ri.id, ri.item_id as "itemId", ri.qtd_esperada as "qtdEsperada",
-        ri.qtd_recebida as "qtdRecebida", ri.divergencia, ri.validade,
+        ri.qtd_recebida as "qtdRecebida", ri.divergencia,
+        case when ri.validade is null and ri.validade_pendente and r.status = 'conferido'
+          then (select min(lt.validade) from lote lt
+                 where lt.tenant_id = ri.tenant_id and lt.recebimento_id = ri.recebimento_id and lt.item_id = ri.item_id
+                   and lt.deleted_at is null and lt.validade is not null)
+          else ri.validade end as "validade",
+        (ri.validade is null and ri.validade_pendente
+          and (r.status <> 'conferido'
+               or exists (select 1 from lote lt
+                           where lt.tenant_id = ri.tenant_id and lt.recebimento_id = ri.recebimento_id and lt.item_id = ri.item_id
+                             and lt.deleted_at is null and lt.validade is null and lt.validade_pendente))) as "validadePendente",
+        (ri.validade is null and ri.validade_indefinida) as "validadeIndefinida",
         ri.obs, i.nome as "itemNome", i.nome_comercial as "nomeComercial", i.unidade_medida as "unidade"
       from recebimento_item ri
+      join recebimento r on r.id = ri.recebimento_id and r.tenant_id = ri.tenant_id
       join item_estoque i on i.id = ri.item_id and i.tenant_id = ri.tenant_id
       where ri.recebimento_id = ${id}
       order by coalesce(nullif(btrim(i.nome_comercial), ''), i.nome), ri.id

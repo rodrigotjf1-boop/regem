@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
-import { mensagemDaConfirmacao, notaParecida } from '@/lib/recebimento-avulso';
+import { mensagemDaConfirmacao, notaParecida, seloDaValidadeNaNota } from '@/lib/recebimento-avulso';
 import {
   SITUACOES_DO_RECEBIMENTO, acoesDoRecebimento, linhaDaNota, linhaDoPedido, ordenarRecebimentos, seloDoRecebimento, textoDaDivergencia,
   type LinhaDoRecebimento,
@@ -325,7 +325,14 @@ function VerRecebimento({ resumo, aoFechar }: { resumo: any; aoFechar: () => voi
                       </td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Esperado</RotuloNaLinha>{num(i.qtdEsperada)} {i.unidade}</td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Recebido</RotuloNaLinha>{num(i.qtdRecebida)} {i.unidade}</td>
-                      <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Validade</RotuloNaLinha>{i.validade ? dataBr(i.validade) : '—'}</td>
+                      <td className="block font-mono sm:table-cell sm:px-3 sm:py-2">
+                        <RotuloNaLinha>Validade</RotuloNaLinha>
+                        {/* EST-R1-86: "não sei" e "sem validade" não são o mesmo traço — o item que ainda precisa da data tem o selo. */}
+                        {i.validade ? dataBr(i.validade) : (() => {
+                          const selo = seloDaValidadeNaNota(i);
+                          return selo ? <span className="font-sans"><Selo tom={selo.tom} quebrar>{selo.texto}</Selo></span> : '—';
+                        })()}
+                      </td>
                       <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Conferência</RotuloNaLinha>{i.divergencia && i.divergencia !== 'ok' ? <Selo tom="critico">{DIVERGENCIA[i.divergencia] ?? i.divergencia}</Selo> : <Selo tom="ok">ok</Selo>}</td>
                     </tr>
                   ))}

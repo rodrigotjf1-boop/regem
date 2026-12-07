@@ -20,6 +20,8 @@ import { ComprasService } from './compras.service';
 //             de UMA loja física, a mesma no documento, no movimento, no lote e na conta; em "Todas" numa rede, 400.
 //  EST-R1-83: em 06/12, receber o pedido previsto para 18/12 gravava movimento e lote em 18/12. Agora a data é a efetiva.
 //  EST-R1-85: 10 danificadas de 10 e 12 de 10 ficavam fora de "Com divergência" (a lista contava só a falta).
+//  EST-R1-86: o detalhe da nota devolvia só a data nula para "não sei" e "sem validade". Agora os dois estados, e o lote que recebeu
+//             a data deixa de pedir.
 //  Lateral do EST-R1-74 (achado da frente B): o produto excluído com a nota e o pedido na fila da trava recebia os 8 kg. Agora 409.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -441,5 +443,45 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect(await q(`select count(*)::int as n from lote where item_id = $1`, [queijo])).toEqual([{ n: 0 }]);
     expect((await q(`select status from recebimento where id = $1`, [nota.id]))[0].status).toBe('aberto');
     expect((await q(`select status from compra_lista where id = $1`, [pedido.id]))[0].status).toBe('aberta');
+  });
+
+  // ── EST-R1-86 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-86: o detalhe da nota distingue "não sei" (validade a confirmar) de "sem validade" — no rascunho, confirmada e depois de o lote receber a data', async () => {
+    const t = await empresa('Validade R1-86');
+    const l = await loja(t, 'Loja');
+    const leite = await insumo(t, 'Leite R1-86', 'un', l);
+    const sal = await insumo(t, 'Sal R1-86', 'un', l);
+    await q(`update item_estoque set validade_obrigatoria = true where id = any($1::uuid[])`, [[leite, sal]]);
+    const nota: any = await recebimentos().create(
+      t,
+      {
+        notaRef: '86',
+        itens: [
+          { itemId: leite, qtdEsperada: 2, qtdRecebida: 2, custoUnitario: 5, validadePendente: true },
+          { itemId: sal, qtdEsperada: 1, qtdRecebida: 1, custoUnitario: 3, validadeIndefinida: true },
+        ],
+      } as any,
+      l,
+    );
+    // No banco as duas são distintas (o auditor conferiu); o detalhe devolvia só a data nula das duas.
+    // A coluna `date` chega como Date (meia-noite local) na consulta crua: o dia pelos campos locais.
+    const diaDe = (v: any) =>
+      v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}` : String(v).slice(0, 10);
+    const linhas = async () => {
+      const det: any = await recebimentos().findOne(t, nota.id, l);
+      return Object.fromEntries(
+        det.itens.map((i: any) => [i.itemNome, { validade: i.validade ? diaDe(i.validade) : null, pendente: i.validadePendente, indefinida: i.validadeIndefinida }]),
+      );
+    };
+    expect(await linhas()).toEqual({
+      'Leite R1-86': { validade: null, pendente: true, indefinida: false }, // antes: pendente e indefinida ausentes
+      'Sal R1-86': { validade: null, pendente: false, indefinida: true },
+    });
+    await recebimentos().confirmar(t, null as any, 'gerente', nota.id, l);
+    expect((await linhas())['Leite R1-86']).toEqual({ validade: null, pendente: true, indefinida: false });
+    // Alguém informa a data no lote (aba Validades): a nota deixa de dizer "a confirmar" e mostra a data.
+    await q(`update lote set validade = '2027-02-01' where recebimento_id = $1 and item_id = $2`, [nota.id, leite]);
+    expect((await linhas())['Leite R1-86']).toEqual({ validade: '2027-02-01', pendente: false, indefinida: false });
+    expect((await linhas())['Sal R1-86']).toEqual({ validade: null, pendente: false, indefinida: true });
   });
 });

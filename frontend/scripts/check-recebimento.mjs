@@ -17,7 +17,7 @@ const js = ts.transpileModule(readFileSync(join(src, 'lib', 'recebimento-avulso.
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 writeFileSync(join(tmp, 'recebimento-avulso.mjs'), js);
-const { mensagemDaConfirmacao, chaveDoNumero, notaParecida, validadeDaLinha, problemaNosNumeros } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
+const { mensagemDaConfirmacao, chaveDoNumero, notaParecida, validadeDaLinha, problemaNosNumeros, seloDaValidadeNaNota } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
 // EST-R1-62: o resumo da conferência da compra e as duas libs que ele importa (os imports relativos ganham o `.mjs`).
 for (const nome of ['campo-opcional', 'total-da-venda', 'conferencia-da-compra'])
   writeFileSync(
@@ -267,6 +267,17 @@ try {
     assert.equal(linhaDoPedido({ id: 'x', nome: 'x', status: 'recebida', itens: 1, itensComFalta: 2 }, dias).divergencias, 2);
     // O pedido que ainda não chegou não tem divergência.
     assert.equal(linhaDoPedido({ id: 'y', nome: 'y', status: 'aberta', itens: 1, itensComDivergencia: 4 }, dias).divergencias, 0);
+  });
+  // EST-R1-86 (auditoria do Estoque, rodada 1 de 06/12): o detalhe da nota mostrava o mesmo traço para "não sei" e "sem validade".
+  caso('EST-R1-86: o detalhe da nota diz "validade a confirmar" ("não sei") e "sem validade" (a escolha), não o mesmo traço', () => {
+    assert.deepEqual(seloDaValidadeNaNota({ validade: null, validadePendente: true, validadeIndefinida: false }), { texto: 'validade a confirmar', tom: 'aviso' });
+    assert.deepEqual(seloDaValidadeNaNota({ validade: null, validadePendente: false, validadeIndefinida: true }), { texto: 'sem validade', tom: 'neutro' });
+    assert.equal(seloDaValidadeNaNota({ validade: '2027-02-01', validadePendente: false }), null); // com a data, a data
+    assert.equal(seloDaValidadeNaNota({ validade: null }), null); // nada escolhido (o produto sem validade obrigatória): o traço
+    assert.equal(seloDaValidadeNaNota({}), null); // o servidor antigo, sem os estados: o traço, como antes
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /const selo = seloDaValidadeNaNota\(i\)/);
+    assert.doesNotMatch(tela, /\{i\.validade \? dataBr\(i\.validade\) : '—'\}/);
   });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
