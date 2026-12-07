@@ -22,6 +22,12 @@
   `@CloudOnly`, e as telas (o cartão no Resumo do Mister, o grupo em Avisos e relatórios, o bloco "Envia ao Regem" em
   Aplicativos conectados) só falam com elas. O `.zip` leva o código sem efeito na loja; **não pede `.exe`** (não tocou `edge/`
   nem o sync; nenhuma tabela nova).
+- **Atendente — o motivo de tirar item ser com a equipe, no pedido pago no Pix (06/12; sem migration; ERR-1537; o pedido nº 84).**
+  No pedido pago no Pix em que só dá para PÔR item, o `ver_pedido` agora passa à IA o motivo exato de tirar ser com a equipe — o
+  mesmo texto que a gravação devolve (o ajuste desligado, o servidor da loja antes da 1.30.18, o pedido pronto, a nota emitida, dois
+  Pix, cashback ou fidelidade) — com "sem acrescentar outro": a IA não inventa mais "já está em produção". Vai no `.zip` sem efeito
+  na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+
 - **Auditoria de Promoções — 2º PDF da rodada 1 (PROMO-R1-27 a 56) (06/12; PR #1677; migrations 562, 563 e 564).**
   **Vai no `.zip`** (a API e as telas do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou).
   - **Migrations:**
