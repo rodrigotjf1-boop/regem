@@ -9,70 +9,26 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
 import { mensagemDaConfirmacao, notaParecida } from '@/lib/recebimento-avulso';
+import {
+  SITUACOES_DO_RECEBIMENTO, acoesDoRecebimento, linhaDaNota, linhaDoPedido, ordenarRecebimentos, seloDoRecebimento, textoDaDivergencia,
+  type LinhaDoRecebimento,
+} from '@/lib/recebimento-lista';
 import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
 import { ConferirCompra } from './compra-conferir';
 import { GavetaDoDocumento } from './movimentacoes/gaveta-do-documento';
 import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, PERIODOS, PERIODO_PADRAO, Selo, Situacoes, TituloLista, Vazio,
-  consultaDoPeriodo, dataBr, diasAte, distintos, num, semAcento, texto2, type Situacao,
+  consultaDoPeriodo, dataBr, diasAte, distintos, num, semAcento, texto2, type Acao, type Situacao,
 } from '@/components/ui/lista';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Uma linha da aba: um PEDIDO de compra (o que foi pedido na aba Pedidos e está para chegar, ou já
-// chegou) ou uma NOTA AVULSA (mercadoria que chegou sem pedido). As duas se conferem aqui.
-type Linha = {
-  chave: string;
-  tipo: 'pedido' | 'nota';
-  id: string;
-  titulo: string;
-  fornecedorNome: string | null;
-  conferenteNome: string | null;
-  /** Pedido que aguarda: a data combinada; recebido: o dia em que chegou. Nota: a data do recebimento. */
-  data: string | null;
-  itens: number;
-  /** Pedido: itens que vieram a menos. Nota: divergências anotadas. */
-  divergencias: number;
-  conferido: boolean;
-  atrasado: boolean;
-  bruto: any;
-};
+// chegou) ou uma NOTA AVULSA (mercadoria que chegou sem pedido). As duas se conferem aqui. A linha, o selo, as ações e as
+// situações saem de `lib/recebimento-lista.ts` (EST-R1-84: "recebido" não é "conferido" — o servidor diz se houve conferência).
+type Linha = LinhaDoRecebimento;
 const ORIGEM = { pedido: 'Pedido', nota: 'Nota avulsa' } as const;
-
-function dePedido(l: any): Linha {
-  const conferido = l.status === 'recebida';
-  // O dia em que chegou é o que o SERVIDOR calculou no fuso da loja do pedido (`diaRecebida`, EST-R1-43, auditoria do Estoque,
-  // prompt único) — o mesmo que filtra o período. Antes a tela recalculava pelo fuso de São Paulo: o pedido recebido às 23h30 de
-  // 30/11 em Manaus aparecia em 01/12 (e no filtro de dezembro).
-  const data = conferido && l.diaRecebida ? String(l.diaRecebida).slice(0, 10) : l.dataRecebimento ? String(l.dataRecebimento).slice(0, 10) : null;
-  return {
-    chave: `pedido:${l.id}`, tipo: 'pedido', id: l.id, titulo: l.nome,
-    fornecedorNome: l.fornecedorNome ?? null, conferenteNome: l.delegadoNome ?? null,
-    data, itens: Number(l.itens) || 0, divergencias: conferido ? Number(l.itensComFalta) || 0 : 0,
-    conferido, atrasado: !conferido && !!data && diasAte(data) < 0, bruto: l,
-  };
-}
-function deNota(r: any): Linha {
-  return {
-    chave: `nota:${r.id}`, tipo: 'nota', id: r.id, titulo: r.notaRef ? `Nota ${r.notaRef}` : 'Nota sem número',
-    fornecedorNome: r.fornecedorNome ?? null, conferenteNome: null,
-    data: r.data ? String(r.data).slice(0, 10) : null, itens: Number(r.itens) || 0, divergencias: Number(r.divergencias) || 0,
-    conferido: r.status === 'conferido', atrasado: false, bruto: r,
-  };
-}
-// O que falta conferir vem primeiro (o mais antigo no topo, sem data por último); depois o conferido,
-// do mais novo para o mais antigo.
-function ordenar(a: Linha, b: Linha): number {
-  if (a.conferido !== b.conferido) return a.conferido ? 1 : -1;
-  if (!a.conferido) return (a.data ?? '9999').localeCompare(b.data ?? '9999');
-  return (b.data ?? '').localeCompare(a.data ?? '');
-}
-
-const SITUACOES: Situacao<Linha>[] = [
-  { rotulo: 'A conferir', filtro: (r) => !r.conferido, tom: 'aviso' },
-  { rotulo: 'Conferidos', filtro: (r) => r.conferido },
-  { rotulo: 'Com divergência', filtro: (r) => r.divergencias > 0, tom: 'critico' },
-];
+const SITUACOES: Situacao<Linha>[] = SITUACOES_DO_RECEBIMENTO;
 const DIVERGENCIA: Record<string, string> = { ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente' };
 const ID_TITULO = 'recebimento-titulo';
 
@@ -111,7 +67,7 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
     ]);
     if (meu !== pedido.current) return;
     const lidas = (r: PromiseSettledResult<unknown>) => (r.status === 'fulfilled' && Array.isArray(r.value) ? (r.value as any[]) : []);
-    setLista([...lidas(pedidos).map(dePedido), ...lidas(notas).map(deNota)].sort(ordenar));
+    setLista([...lidas(pedidos).map((l) => linhaDoPedido(l, diasAte)), ...lidas(notas).map(linhaDaNota)].sort(ordenarRecebimentos));
     const falhas = [pedidos.status === 'rejected' ? 'os pedidos' : '', notas.status === 'rejected' ? 'as notas avulsas' : ''].filter(Boolean);
     if (falhas.length) setErro(`Não consegui carregar ${falhas.join(' nem ')}. Recarregue a tela.`);
   }, [periodo]);
@@ -159,7 +115,7 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
   const filtrando = !!(busca.trim() || fornecedor || origem || sit >= 0);
   const limpar = () => { setBusca(''); setFornecedor(''); setOrigem(''); setSit(-1); };
   const rotuloPeriodo = PERIODOS.find((p) => p.v === periodo)?.rotulo.toLowerCase() ?? '';
-  const aConferir = linhas.filter((r) => !r.conferido).length;
+  const aConferir = linhas.filter((r) => !r.recebido).length;
   // O servidor é quem autoriza; aqui só não se oferece o que ele recusaria.
   const gestao = ['presidente', 'gerente', 'supervisao', 'suporte'].includes(getCategoria() ?? '');
   const podeLancar = podePerm('estoque', 'criar');
@@ -211,37 +167,37 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
               celula: (r) => (
                 <>
                   <span className="font-mono">{r.data ? dataBr(r.data) : '—'}</span>
-                  {r.tipo === 'pedido' && !r.conferido && <span className={`block text-xs ${r.atrasado ? 'font-semibold text-foreground' : texto2}`}>{prazo(r)}</span>}
+                  {r.tipo === 'pedido' && !r.recebido && <span className={`block text-xs ${r.atrasado ? 'font-semibold text-foreground' : texto2}`}>{prazo(r)}</span>}
                 </>
               ),
             },
             { titulo: 'Itens', celula: (r) => <span className="font-mono">{r.itens}</span> },
             {
               titulo: 'Situação',
-              celula: (r) => (
-                <>
-                  {r.conferido ? <Selo tom="ok">conferido</Selo> : r.atrasado ? <Selo tom="critico">atrasado</Selo> : <Selo tom="aviso">a conferir</Selo>}
-                  {r.divergencias > 0 && (
-                    <span className="mt-0.5 block text-xs font-semibold">
-                      {r.tipo === 'pedido' ? `${r.divergencias} ${r.divergencias === 1 ? 'item' : 'itens'} com falta` : `${r.divergencias} divergência(s)`}
-                    </span>
-                  )}
-                </>
-              ),
+              celula: (r) => {
+                const selo = seloDoRecebimento(r);
+                const divergencia = textoDaDivergencia(r);
+                return (
+                  <>
+                    {/* "recebido sem conferência" não cabe numa linha no celular: quebra. */}
+                    <Selo tom={selo.tom} quebrar={!r.conferido && r.recebido}>{selo.texto}</Selo>
+                    {divergencia && <span className="mt-0.5 block text-xs font-semibold">{divergencia}</span>}
+                  </>
+                );
+              },
             },
           ]}
           acoes={(r) =>
-            r.tipo === 'pedido'
-              ? [
-                  ...(!r.conferido && podeConferirPedido ? [{ rotulo: 'Conferir', icone: Check, aoClicar: (x: Linha) => abrirPedido(x, 'conferir'), tom: 'primaria' as const }] : []),
-                  { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => abrirPedido(x, 'ver') },
-                  ...(r.conferido && podeConferirPedido ? [{ rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: 'pedido', id: x.id }) }] : []),
-                ]
-              : [
-                  ...(!r.conferido && podeConfirmar ? [{ rotulo: 'Confirmar', icone: Check, aoClicar: (x: Linha) => setConfirmar(x.bruto), tom: 'primaria' as const }] : []),
-                  { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => setVer(x.bruto) },
-                  ...(r.conferido && podeConferirPedido ? [{ rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: 'nota', id: x.id }) }] : []),
-                ]
+            // As ações pelo estado que o SERVIDOR devolveu (EST-R1-84): "Corrigir" só existe com conferência.
+            acoesDoRecebimento(r, { conferirPedido: podeConferirPedido, confirmarNota: podeConfirmar }).map((a): Acao<Linha> =>
+              a === 'conferir'
+                ? { rotulo: 'Conferir', icone: Check, aoClicar: (x: Linha) => abrirPedido(x, 'conferir'), tom: 'primaria' as const }
+                : a === 'confirmar'
+                  ? { rotulo: 'Confirmar', icone: Check, aoClicar: (x: Linha) => setConfirmar(x.bruto), tom: 'primaria' as const }
+                  : a === 'ver'
+                    ? { rotulo: 'Ver', icone: Eye, aoClicar: (x: Linha) => (x.tipo === 'pedido' ? abrirPedido(x, 'ver') : setVer(x.bruto)) }
+                    : { rotulo: 'Corrigir', icone: Pencil, aoClicar: (x: Linha) => setCorrigindo({ tipo: x.tipo, id: x.id }) },
+            )
           }
         />
       )}

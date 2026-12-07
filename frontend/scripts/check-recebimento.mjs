@@ -27,6 +27,14 @@ for (const nome of ['campo-opcional', 'total-da-venda', 'conferencia-da-compra']
       .outputText.replace(/from '\.\/([a-z-]+)'/g, "from './$1.mjs'"),
   );
 const { custoDigitado, custoDaLinhaConferida, resumoDaConferencia } = await import(pathToFileURL(join(tmp, 'conferencia-da-compra.mjs')).href);
+// EST-R1-84: a linha, o selo, as ações e as situações da aba Recebimento (lib pura, sem import).
+writeFileSync(
+  join(tmp, 'recebimento-lista.mjs'),
+  ts.transpileModule(readFileSync(join(src, 'lib', 'recebimento-lista.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText,
+);
+const { SITUACOES_DO_RECEBIMENTO, acoesDoRecebimento, linhaDaNota, linhaDoPedido, ordenarRecebimentos, seloDoRecebimento, textoDaDivergencia } = await import(
+  pathToFileURL(join(tmp, 'recebimento-lista.mjs')).href
+);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -99,8 +107,13 @@ try {
   // EST-R1-43: o dia do pedido recebido é o que o servidor calculou no fuso da loja (`diaRecebida`) — nada de recalcular por São Paulo.
   caso('EST-R1-43: a aba Recebimento mostra o dia do pedido que o servidor calculou (fuso da loja)', () => {
     const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
-    assert.match(tela, /l\.diaRecebida \? String\(l\.diaRecebida\)\.slice\(0, 10\)/);
+    // EST-R1-84: a linha saiu para `lib/recebimento-lista.ts` — o dia continua o `diaRecebida` do servidor, sem fuso no navegador.
+    const lib = readFileSync(join(src, 'lib', 'recebimento-lista.ts'), 'utf8');
+    const recebido = { id: 'p', nome: 'p', status: 'recebida', diaRecebida: '2026-11-30', dataRecebimento: '2026-12-05', itens: 1 };
+    assert.equal(linhaDoPedido(recebido, () => 0).data, '2026-11-30');
+    assert.equal(linhaDoPedido({ ...recebido, conferida: false }, () => 0).data, '2026-11-30'); // o recebido sem conferência também
     assert.doesNotMatch(tela, /timeZone: 'America\/Sao_Paulo'/);
+    assert.doesNotMatch(lib, /timeZone/);
   });
   // EST-R1-44: a gaveta "Novo pedido de compra" manda a chave da intenção (V149) — guardada ANTES do envio, liberada só pela
   // resposta ou pela recusa 4xx, presa à pessoa e à loja (o mesmo jeito da perda, das etiquetas e da lista de contagem).
@@ -192,6 +205,46 @@ try {
     assert.match(form, /const unidadeDe = \(itemId: string\) => itens\.find\(\(it\) => it\.id === itemId\)\?\.unidadeMedida \|\| undefined/);
     const pedido = readFileSync(join(src, 'components', 'estoque', 'compras-secao.tsx'), 'utf8');
     assert.match(pedido, /unidade: porId\.get\(itemId\)\?\.unidadeMedida \|\| undefined/);
+  });
+  // EST-R1-84 (auditoria do Estoque, rodada 1 de 06/12): "recebido" não é "conferido". O pedido marcado recebido SEM conferência
+  // (o servidor devolve `conferida=false`) aparecia com o selo "conferido" e a ação "Corrigir".
+  caso('EST-R1-84: o pedido recebido sem conferência tem o selo dele, fica fora de "Conferidos" e não oferece "Corrigir"', () => {
+    const dias = () => 0;
+    const semConferencia = linhaDoPedido({ id: 'p1', nome: 'Pedido sem conferência', status: 'recebida', conferida: false, itens: 2, itensComFalta: 0, diaRecebida: '2026-12-06' }, dias);
+    assert.equal(semConferencia.recebido, true);
+    assert.equal(semConferencia.conferido, false);
+    assert.deepEqual(seloDoRecebimento(semConferencia), { texto: 'recebido sem conferência', tom: 'aviso' });
+    assert.deepEqual(acoesDoRecebimento(semConferencia, { conferirPedido: true, confirmarNota: true }), ['ver']);
+    const porRotulo = (r) => Object.fromEntries(SITUACOES_DO_RECEBIMENTO.map((s) => [s.rotulo, s.filtro(r)]));
+    assert.deepEqual(porRotulo(semConferencia), { 'A conferir': false, Conferidos: false, 'Recebidos sem conferência': true, 'Com divergência': false });
+    // O conferido de verdade continua "conferido", com "Corrigir".
+    const conferido = linhaDoPedido({ id: 'p2', nome: 'Pedido conferido', status: 'recebida', conferida: true, itens: 2, itensComFalta: 0, diaRecebida: '2026-12-06' }, dias);
+    assert.deepEqual(seloDoRecebimento(conferido), { texto: 'conferido', tom: 'ok' });
+    assert.deepEqual(acoesDoRecebimento(conferido, { conferirPedido: true, confirmarNota: true }), ['ver', 'corrigir']);
+    assert.deepEqual(porRotulo(conferido), { 'A conferir': false, Conferidos: true, 'Recebidos sem conferência': false, 'Com divergência': false });
+    // O que ainda vai chegar: "a conferir" (ou "atrasado"), com "Conferir".
+    const aguardando = linhaDoPedido({ id: 'p3', nome: 'Pedido aberto', status: 'aberta', itens: 1, dataRecebimento: '2026-12-01' }, () => -5);
+    assert.deepEqual(seloDoRecebimento(aguardando), { texto: 'atrasado', tom: 'critico' });
+    assert.deepEqual(acoesDoRecebimento(aguardando, { conferirPedido: true, confirmarNota: true }), ['conferir', 'ver']);
+    assert.deepEqual(acoesDoRecebimento(aguardando, { conferirPedido: false, confirmarNota: true }), ['ver']);
+    // A nota avulsa: confirmar é conferir.
+    const nota = linhaDaNota({ id: 'n1', status: 'conferido', notaRef: '909', itens: 1, divergencias: 0, data: '2026-12-06' });
+    assert.deepEqual(seloDoRecebimento(nota), { texto: 'conferido', tom: 'ok' });
+    assert.deepEqual(acoesDoRecebimento(nota, { conferirPedido: true, confirmarNota: true }), ['ver', 'corrigir']);
+    const rascunho = linhaDaNota({ id: 'n2', status: 'aberto', notaRef: null, itens: 1, divergencias: 0, data: '2026-12-06' });
+    assert.deepEqual(acoesDoRecebimento(rascunho, { conferirPedido: true, confirmarNota: true }), ['confirmar', 'ver']);
+    // O servidor antigo (sem `conferida`): recebido segue como conferido, como antes.
+    assert.equal(linhaDoPedido({ id: 'p4', nome: 'x', status: 'recebida', itens: 1 }, dias).conferido, true);
+    // A ordem: o que falta receber primeiro.
+    assert.equal([conferido, semConferencia, aguardando].sort(ordenarRecebimentos)[0].id, 'p3');
+  });
+  caso('EST-R1-84: a aba Recebimento tira a linha, o selo e as ações da lib (nada de "conferido = recebida" na tela)', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /from '@\/lib\/recebimento-lista'/);
+    assert.match(tela, /seloDoRecebimento\(r\)/);
+    assert.match(tela, /acoesDoRecebimento\(r, /);
+    assert.doesNotMatch(tela, /conferido = l\.status === 'recebida'/);
+    assert.doesNotMatch(tela, /<Selo tom="ok">conferido<\/Selo>/);
   });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
