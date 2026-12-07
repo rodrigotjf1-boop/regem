@@ -35,7 +35,7 @@ import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { dataEfetivaDaEntrada, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { FUSO_OPERACAO } from '../../common/data';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { centavosDaLinha } from '../../common/total-da-venda';
@@ -568,7 +568,9 @@ export class ComprasService {
       // a informada por quem chama (a data da nota) ou o DIA DA LOJA de hoje (EST-R4-10: o fuso gravado da loja, não o de São
       // Paulo). A "Previsão de recebimento" do pedido (`dataRecebimento`) é só previsão: receber em 06/12 o pedido previsto para
       // 18/12 gravava o movimento e o lote em 18/12 (razão com data futura) e o de 29/12 recebido em 31/12, em 29/12.
-      const data = opcoes.dataEfetiva ?? (await diaDaLojaDoEstoque(tx, tenantId, loja));
+      // A informada vale só como dia do calendário que não passa do dia da loja (frente I, R2): a data futura ou inválida que
+      // chegasse (o cupom lido errado) ia ao razão; agora cai no dia da loja (`dataEfetivaDaEntrada`).
+      const data = await dataEfetivaDaEntrada(tx, tenantId, loja, opcoes.dataEfetiva);
 
       // A conferência é OBRIGATÓRIA e tem de cobrir a lista inteira. Aceitar parcial
       // deixaria linha entrando pela quantidade pedida — exatamente o que este
@@ -1185,16 +1187,20 @@ export class ComprasService {
    */
   async marcarRecebidoSemEstoque(tenantId: string, id: string, atual: string | null = null, atorId?: string | null, notaRef?: string | null) {
     const [antes] = await this.db
-      .select({ id: compraLista.id, status: compraLista.status, nome: compraLista.nome })
+      .select({ id: compraLista.id, status: compraLista.status, nome: compraLista.nome, unidadeId: compraLista.unidadeId })
       .from(compraLista)
       .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId), isNull(compraLista.deletedAt), condUnidadeOuRede(compraLista.unidadeId, atual)));
     if (!antes) throw new NotFoundException('Pedido não encontrado');
     if (antes.status === 'recebida') throw new BadRequestException('Compra já recebida.');
+    // A LOJA FÍSICA de quem recebeu, ANTES da gravação (EST-R1-73, a mesma régua do `receber`): o pedido feito em "Todas as lojas"
+    // marcado recebido pela nota do Mister ficava recebido SEM loja — aparecia recebido em todas. A do pedido, senão a de quem
+    // recebe; numa empresa de uma loja só, ela; numa rede sem loja, 400 `ESCOLHA_A_LOJA` e o pedido segue aguardando.
+    const loja = await lojaFisicaDaEntrada(this.db, tenantId, antes.unidadeId ?? atual, 'marcar o pedido como recebido');
     const agora = new Date();
     const nota = limparNome(notaRef) || null;
     const [feito] = await this.db
       .update(compraLista)
-      .set({ status: 'recebida', recebidaEm: agora, updatedAt: agora, ...(nota ? { notaRef: nota } : {}) })
+      .set({ status: 'recebida', recebidaEm: agora, updatedAt: agora, unidadeId: loja, ...(nota ? { notaRef: nota } : {}) })
       .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId), isNull(compraLista.deletedAt), ne(compraLista.status, 'recebida')))
       .returning({ id: compraLista.id });
     if (!feito) throw new BadRequestException('Compra já recebida.');
@@ -1248,6 +1254,9 @@ export class ComprasService {
     const nome = (limparNome(dados.nome) || 'Nota sem pedido').slice(0, 120);
     // A loja física da entrada ANTES de criar o pedido (EST-R1-73): numa rede em "Todas as lojas", 400 sem deixar pedido nenhum.
     const loja = await lojaFisicaDaEntrada(this.db, tenantId, atual, 'registrar a nota');
+    // O DIA da entrada (frente I da auditoria do Estoque R2): a data da nota se for um dia de verdade que não passou do dia da loja;
+    // senão o dia da loja. O MESMO dia vai ao pedido criado e ao movimento e lote (antes, o pedido guardava o que chegou, cru).
+    const dia = await dataEfetivaDaEntrada(this.db, tenantId, loja, dados.dataRecebimento);
     const lista = await this.db.transaction(async (tx) => {
       const [l] = await tx
         .insert(compraLista)
@@ -1256,7 +1265,7 @@ export class ComprasService {
           unidadeId: loja,
           nome,
           fornecedorId: dados.fornecedorId,
-          dataRecebimento: dados.dataRecebimento,
+          dataRecebimento: dia,
           enviarKds: false,
           enviarDashboard: false,
         })
@@ -1282,7 +1291,7 @@ export class ComprasService {
         { itens: linhas.map((l) => ({ compraItemId: l.id, qtdRecebida: Number(l.quantidade), validadePendente: true })), notaRef: dados.notaRef ?? undefined } as any,
         loja,
         // A data da nota é o dia em que chegou (EST-R1-83); sem ela, o dia da loja.
-        { semConta: true, dataEfetiva: dados.dataRecebimento },
+        { semConta: true, dataEfetiva: dia },
       );
     } catch (e) {
       await this.db.update(compraLista).set({ deletedAt: new Date(), updatedAt: new Date() }).where(and(eq(compraLista.id, lista.id), eq(compraLista.tenantId, tenantId)));

@@ -66,4 +66,56 @@ descrever('o pedido recebido sem conferência não aparece como conferido (EST-R
     const { lista } = await pedido('Pedido aguardando');
     expect(await naLista(lista)).toMatchObject({ valorEstimado: 60, conferida: false });
   });
+
+  it('EST-R1-73 (Mister): o pedido de "Todas as lojas" marcado recebido numa empresa de uma loja só fica com a loja', async () => {
+    const [{ id: lista }] = await q(`insert into compra_lista (tenant_id, unidade_id, nome) values ($1, null, 'Pedido em Todas') returning id`, [T]);
+    await compras.marcarRecebidoSemEstoque(T, lista, null, null, null);
+    expect((await q(`select status, unidade_id from compra_lista where id = $1`, [lista]))[0]).toEqual({ status: 'recebida', unidade_id: loja });
+  });
+});
+
+// EST-R1-73 no caminho do Mister (frente I da auditoria do Estoque R2, 07/12/2026): `marcarRecebidoSemEstoque` (a nota do Mister com
+// "Só marcar recebido") gravava o pedido de "Todas as lojas" como recebido SEM loja numa rede — o `receber` já exigia a loja física.
+descrever('o pedido marcado recebido sem estoque numa rede precisa da loja (EST-R1-73, Mister)', () => {
+  let pool: Pool;
+  let compras: ComprasService;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const R = randomUUID();
+  let lojaA: string;
+  let lojaB: string;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    compras = new ComprasService(drizzle(pool, { schema }) as any, { emit: () => true } as any, { registrar: async () => undefined } as any);
+    await q(`insert into empresa (id, nome) values ($1, 'teste rede marcar recebido')`, [R]);
+    [{ id: lojaA }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [R]);
+    [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [R]);
+  });
+  afterAll(async () => {
+    if (!pool) return;
+    for (const t of ['auditoria', 'compra_item', 'compra_lista', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [R]).catch(() => undefined);
+    await q('delete from empresa where id = $1', [R]).catch(() => undefined);
+    await pool.end();
+  });
+  const emTodas = async () => (await q(`insert into compra_lista (tenant_id, unidade_id, nome) values ($1, null, 'Pedido da rede') returning id`, [R]))[0].id as string;
+
+  it('sem a loja: 400 ESCOLHA_A_LOJA e o pedido segue aguardando, sem loja', async () => {
+    const lista = await emTodas();
+    const erro: any = await compras.marcarRecebidoSemEstoque(R, lista, null, null, '77').catch((e) => e);
+    expect(erro?.getStatus?.()).toBe(400);
+    expect(erro.getResponse()).toMatchObject({ code: 'ESCOLHA_A_LOJA' });
+    expect((await q(`select status, unidade_id, nota_ref from compra_lista where id = $1`, [lista]))[0]).toEqual({ status: 'aberta', unidade_id: null, nota_ref: null });
+  });
+
+  it('com a loja de quem recebe: recebido NA loja (não em todas)', async () => {
+    const lista = await emTodas();
+    await compras.marcarRecebidoSemEstoque(R, lista, lojaB, null, '78');
+    expect((await q(`select status, unidade_id from compra_lista where id = $1`, [lista]))[0]).toEqual({ status: 'recebida', unidade_id: lojaB });
+  });
+
+  it('o pedido da loja A fica na A (a loja do pedido vence)', async () => {
+    const [{ id: lista }] = await q(`insert into compra_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Pedido da A') returning id`, [R, lojaA]);
+    await compras.marcarRecebidoSemEstoque(R, lista, null, null, null);
+    expect((await q(`select status, unidade_id from compra_lista where id = $1`, [lista]))[0]).toEqual({ status: 'recebida', unidade_id: lojaA });
+  });
 });

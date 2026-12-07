@@ -2,13 +2,14 @@ import {
   FRASES_DO_PEDIDO_DA_NOTA,
   botoesDoEstoqueDoPedido,
   botoesDoPedidoDaNota,
+  faltaALoja,
   lancaEstoque,
   lerBotaoDoPedidoDaNota,
   pedidoQueBate,
   recebePedido,
   type CandidatoDoPedido,
 } from './mister-nota-pedido';
-import type { NotaNoMister, PedidoDaNota } from '../../common/nota-por-foto';
+import { lojaDaEntradaDaNota, type NotaNoMister, type PedidoDaNota } from '../../common/nota-por-foto';
 
 // P4 de "Pedidos e recebimento" (PR-7 e a decisão do dono: "ao receber pedido, perguntar se é para lançar no estoque").
 
@@ -95,5 +96,27 @@ describe('a resposta e o caminho do estoque', () => {
     expect(lerBotaoDoPedidoDaNota(`doc:pd:${id.toUpperCase()}:R`)).toEqual({ documentoId: id, escolha: 'r' });
     expect(lerBotaoDoPedidoDaNota(`doc:pd:${id}:x`)).toBeNull();
     expect(lerBotaoDoPedidoDaNota(`doc:cl:${id}:e`)).toBeNull();
+  });
+
+  // Frente I da auditoria do Estoque R2 (EST-R1-73 no Mister): numa rede, a loja da entrada antes do "Lançar".
+  it('frente I: falta a loja só numa rede, sem a loja, quando o lançamento mexe no estoque de uma loja; a do pedido vence', () => {
+    const lojas = [{ id: 'c', nome: 'Loja Centro' }, { id: 'n', nome: 'Loja Norte' }];
+    const ligada = { descricao: 'QUEIJO', codigo: null, quantidade: 1, unidade: 'KG', valorUnitarioCentavos: 100, valorTotalCentavos: 100, insumoId: 'i', insumoNome: 'Queijo', unidadeDoEstoque: 'kg', fator: 1, estado: 'ligado' } as any;
+    const semLigar = { ...ligada, insumoId: null, fator: null, estado: 'fora' };
+    // Uma loja só (a leitura não guardou as lojas): nunca pergunta.
+    expect(faltaALoja(nota({ itens: [ligada] }))).toBe(false);
+    // Rede, a nota com linha ligada e sem loja: pergunta; com a loja (a de quem mandou ou a dita), não.
+    expect(faltaALoja(nota({ itens: [ligada], lojas }))).toBe(true);
+    expect(faltaALoja(nota({ itens: [ligada], lojas, loja: lojas[1] }))).toBe(false);
+    // Sem nada que entre no estoque (tudo fora, ou só a despesa do cupom): não pergunta.
+    expect(faltaALoja(nota({ itens: [semLigar], lojas }))).toBe(false);
+    expect(faltaALoja(nota({ itens: [ligada], lojas, especie: 'cupom', comoLancar: 'despesa' }))).toBe(false);
+    // O pedido recebido: o de uma loja entra nela; o de "Todas as lojas" pergunta — também o só marcado recebido.
+    expect(faltaALoja(nota({ itens: [ligada], lojas, pedido: { ...pedido, resposta: 'receber', unidadeId: 'c' } }))).toBe(false);
+    expect(faltaALoja(nota({ itens: [semLigar], lojas, comoLancar: 'despesa', pedido: { ...pedido, resposta: 'receber', unidadeId: null } }))).toBe(true);
+    // A loja da entrada: a do pedido recebido vence a dita; sem rede, nenhuma (não há o que dizer).
+    expect(lojaDaEntradaDaNota(nota({ lojas, loja: lojas[1], pedido: { ...pedido, resposta: 'receber', unidadeId: 'c' } }))).toEqual(lojas[0]);
+    expect(lojaDaEntradaDaNota(nota({ lojas, loja: lojas[1], pedido: { ...pedido, resposta: 'nao', unidadeId: 'c' } }))).toEqual(lojas[1]);
+    expect(lojaDaEntradaDaNota(nota({ loja: lojas[1] }))).toBeNull();
   });
 });
