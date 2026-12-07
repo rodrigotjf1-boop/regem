@@ -18,7 +18,10 @@ const PEDIDOS = [
   { id: 'p5', numero: 285, displayId: '4830', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(1), clienteNome: 'Zé', clientePedidosCount: 0, endereco: 'Travessa Um, 2 — Centro' },
   { id: 'p6', numero: 279, displayId: '4810', canal: 'ifood', tipo: 'delivery', status: 'despachado', criadoEm: ha(40), clienteNome: 'Patrícia Mendes', clientePedidosCount: 4, endereco: 'Rua A, 10', entregadorNome: 'Rogério Santos' },
   { id: 'p7', numero: 280, displayId: '77090', canal: '99food', tipo: 'delivery', status: 'entregue', criadoEm: ha(55), clienteNome: 'Fernanda Lima Barbosa', clientePedidosCount: 1, endereco: 'Rua B, 20', entregadorNome: 'Juca' },
+  // A entrega da loja em rota que pede o código do cliente (07/12/2026): o servidor diz `pedeCodigoNaEntrega` e não manda o código.
+  { id: 'p8', numero: 286, displayId: null, canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
 ];
+const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
 const procurarBarras = (page) =>
   page.evaluate(() => {
@@ -54,15 +57,17 @@ const degraus = (page) =>
   );
 
 export default async function roteiroDeliveryPainel({ nav, base, ok, foto, larguras }) {
-  async function abrir(w, h) {
+  // `rotas`: as respostas a mais de um bloco (devolve true quando respondeu).
+  async function abrir(w, h, { token = TOKEN, rotas } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     await page.route('**/socket.io/**', (r) => r.abort());
     await page.route('**/api/v1/**', async (route) => {
       const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
+      if (rotas && (await rotas(route, p))) return;
       if (p === '/delivery/pedidos') return responder(route, PEDIDOS);
       if (p === '/delivery/config') return responder(route, { prepBalcaoMax: 25, prepDeliveryMax: 55 });
       if (p === '/financeiro/caixa') return responder(route, null);
@@ -160,6 +165,98 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await tab.locator('tbody tr').nth(1).locator('input[type=checkbox]').check();
     ok(await page.locator('text=1 selecionado(s)').first().isVisible(), 'tabela: a caixa marca');
     ok(erros.length === 0, `tabela: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── a entrega que pede o código (pedido do dono, 07/12/2026): o FINALIZAR do pedido em rota abre o diálogo do código; o
+  // código errado fica no diálogo; sem o código, o gerente confirma com a senha (a errada fica no diálogo) e o presidente
+  // finaliza direto, sem senha; confirmada a entrega, o Finalizar conclui. Sem barra lateral com o diálogo aberto. ──
+  const selecionarRita = async (page, w) => {
+    if (w <= 414) await page.locator('[data-pedido-cartao]', { hasText: 'Rita Cordeiro' }).first().click({ position: { x: 200, y: 12 } });
+    else await page.locator('main table tbody tr', { hasText: 'Rita Cordeiro' }).first().click();
+  };
+  const rotasDoCodigo = (chamadas) => async (route, p) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return false;
+    const corpo = req.postDataJSON?.() ?? null;
+    if (p === '/delivery/pedidos/p8/confirmar-codigo') {
+      chamadas.push(['codigo', corpo]);
+      await responder(route, { ok: false, valid: false, msg: 'Código inválido — confira com o cliente.' });
+      return true;
+    }
+    if (p === '/delivery/pedidos/p8/entregue-sem-codigo') {
+      chamadas.push(['sem-codigo', corpo]);
+      if (corpo?.senha && corpo.senha !== 'senha-do-gerente') {
+        await responder(route, { statusCode: 403, message: 'Senha inválida. Só a senha de um gerente ou do presidente libera a entrega sem o código.' }, 403);
+        return true;
+      }
+      await responder(route, { ok: true });
+      return true;
+    }
+    if (p === '/delivery/pedidos/p8/finalizar') {
+      chamadas.push(['finalizar', corpo]);
+      await responder(route, { ...PEDIDOS.find((x) => x.id === 'p8'), status: 'concluido' });
+      return true;
+    }
+    return false;
+  };
+  for (const w of [320, 375, 1280, 1920]) {
+    const chamadas = [];
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas: rotasDoCodigo(chamadas) });
+    await selecionarRita(page, w);
+    await page.locator('main button:has-text("FINALIZAR")').first().click();
+    const dlg = page.getByRole('dialog', { name: /Código de entrega/ });
+    await dlg.waitFor({ timeout: 5000 }).catch(() => {});
+    ok(await dlg.isVisible(), `${w}: o FINALIZAR do pedido em rota com código abre o diálogo do código`);
+    ok(!chamadas.some(([q]) => q === 'finalizar'), `${w}: o FINALIZAR não concluiu sem o código`);
+    ok(await dlg.getByLabel('Código do cliente').isVisible(), `${w}: o campo "Código do cliente" tem o rótulo ligado`);
+    // O código errado: o motivo aparece no diálogo, que continua aberto.
+    await dlg.getByLabel('Código do cliente').fill('0000');
+    await dlg.getByRole('button', { name: 'Confirmar entrega' }).click();
+    await dlg.getByRole('alert').waitFor({ timeout: 5000 }).catch(() => {});
+    ok(/Código inválido/.test((await dlg.getByRole('alert').textContent().catch(() => '')) ?? ''), `${w}: o código errado mostra o motivo no diálogo`);
+    ok(await dlg.isVisible(), `${w}: o diálogo continua aberto depois do código errado`);
+    // O gerente sem o código: a senha.
+    await dlg.getByRole('button', { name: 'O cliente está sem o código?' }).click();
+    const senha = dlg.getByLabel('Senha de um gerente');
+    ok(await senha.isVisible(), `${w}: sem o código, o gerente vê "Senha de um gerente"`);
+    ok((await senha.getAttribute('type')) !== 'password', `${w}: a senha é texto mascarado (o PC da loja não guarda — V54)`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `${w}: com o diálogo aberto, nenhuma barra lateral ${m.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-codigo-senha.png`) });
+    await senha.fill('errada');
+    await dlg.getByRole('button', { name: 'Finalizar sem código' }).click();
+    await dlg.getByRole('alert').waitFor({ timeout: 5000 }).catch(() => {});
+    ok(/Senha inválida/.test((await dlg.getByRole('alert').textContent().catch(() => '')) ?? ''), `${w}: a senha errada mostra o motivo no diálogo`);
+    ok(!chamadas.some(([q]) => q === 'finalizar'), `${w}: com a senha errada, nada foi concluído`);
+    await senha.fill('senha-do-gerente');
+    await dlg.getByRole('button', { name: 'Finalizar sem código' }).click();
+    await dlg.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    ok(!(await dlg.isVisible()), `${w}: com a senha certa, o diálogo fecha`);
+    await page.waitForTimeout(200);
+    const ordem = chamadas.map(([q]) => q).join(' → ');
+    ok(/sem-codigo → finalizar$/.test(ordem), `${w}: a entrega confirmada pela senha e depois o Finalizar (${ordem})`);
+    ok(chamadas.some(([q, c]) => q === 'sem-codigo' && c?.senha === 'senha-do-gerente'), `${w}: a senha do gerente foi no corpo`);
+    ok(erros.length === 0, `${w}: código: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  // O presidente: "Finalizar sem código" direto, sem senha.
+  {
+    const chamadas = [];
+    const { ctx, page, erros } = await abrir(1280, 900, { token: TOKEN_PRESIDENTE, rotas: rotasDoCodigo(chamadas) });
+    await selecionarRita(page, 1280);
+    await page.locator('main button:has-text("FINALIZAR")').first().click();
+    const dlg = page.getByRole('dialog', { name: /Código de entrega/ });
+    await dlg.waitFor({ timeout: 5000 }).catch(() => {});
+    ok(await dlg.isVisible(), 'presidente: o FINALIZAR abre o diálogo do código');
+    ok((await dlg.getByLabel('Senha de um gerente').count()) === 0, 'presidente: o diálogo não pede senha');
+    await dlg.getByRole('button', { name: 'Finalizar sem código' }).click();
+    await dlg.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    const ordem = chamadas.map(([q]) => q).join(' → ');
+    ok(ordem === 'sem-codigo → finalizar', `presidente: a entrega sem o código e o Finalizar (${ordem})`);
+    ok(chamadas[0]?.[1] && Object.keys(chamadas[0][1]).length === 0, `presidente: sem senha no corpo (${JSON.stringify(chamadas[0]?.[1])})`);
+    ok(erros.length === 0, `presidente: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 }

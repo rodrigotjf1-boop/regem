@@ -3196,7 +3196,11 @@ export class MisterFerramentasService {
     const dados: Record<string, unknown> = { loja: loja.nome, lidoAs: horaAgora() };
 
     if (this.pode(e, 'delivery')) {
-      const pedidos = ((await this.delivery.listar(e.tenantId, loja.atual)) as any[]).filter((p) => SITUACAO_DO_DELIVERY[String(p.status)]);
+      // O QUADRO do Delivery (`paraOPainel`, 07/12/2026): o pedido que ainda espera o Pix não chegou à loja, e o código de
+      // entrega do cliente não vem.
+      const pedidos = ((await this.delivery.listar(e.tenantId, loja.atual, { paraOPainel: true })) as any[]).filter(
+        (p) => SITUACAO_DO_DELIVERY[String(p.status)],
+      );
       // Encomenda marcada para depois não é pedido parado: conta à parte e não entra no "espera há mais tempo".
       const marcado = (p: any) => {
         const t = p.agendamento instanceof Date ? p.agendamento.getTime() : Date.parse(String(p.agendamento ?? ''));

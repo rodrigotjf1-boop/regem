@@ -12,6 +12,7 @@ import { hojeISO, somarDias } from '../../common/data';
 import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { geocode } from '../../common/geocode';
+import { pontoDaLoja as pontoDaLojaNoMapa } from '../../common/ponto-da-loja';
 import {
   DE_DO_AVISO,
   DIAS_ENTRE_AVISOS,
@@ -789,15 +790,9 @@ export class VagasService {
     };
   }
 
-  /** O "Ponto da loja no mapa" (Configurações › Loja): o da loja; sem ele, o da empresa. */
+  /** O "Ponto da loja no mapa" (Configurações › Loja): o da loja; sem ele, o da empresa (`common/ponto-da-loja.ts`). */
   private async pontoDaLoja(tenantId: string, unidadeId: string): Promise<{ lat: number; lng: number } | null> {
-    const [l] = linhas(await this.db.execute(sql`
-      select end_lat::float8 as lat, end_lng::float8 as lng from cardapio_config
-       where tenant_id = ${tenantId} and (unidade_id = ${unidadeId}::uuid or unidade_id is null)
-         and end_lat is not null and end_lng is not null
-       order by (unidade_id is null), unidade_id
-       limit 1`));
-    return l && Number.isFinite(l.lat) && Number.isFinite(l.lng) ? { lat: l.lat, lng: l.lng } : null;
+    return pontoDaLojaNoMapa(this.db, tenantId, unidadeId);
   }
 
   /** O ponto do endereço do candidato: da busca mais exata à mais larga, uma por segundo (regra do Nominatim). */

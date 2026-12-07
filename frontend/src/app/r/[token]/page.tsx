@@ -7,6 +7,7 @@ import { ComoFoiOPedido } from '@/components/rastreio/como-foi-o-pedido';
 import { PremioDoPedido } from '@/components/rastreio/premio-do-pedido';
 import { SeloDoPedido } from '@/components/rastreio/selo-do-pedido';
 import { MetaDoPedido } from '@/components/rastreio/meta-do-pedido';
+import { legendaDoMapa, textoDoMapa } from '@/lib/rastreio-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Rastreio PÚBLICO do cliente (sem login) — consome GET /rastreio/:token.
@@ -54,6 +55,8 @@ type Dados = {
   status: string;
   statusLabel: string;
   entregador: { pos: { lat: number; lng: number } | null; nome: string | null } | null;
+  // De onde o pedido sai: o "Ponto da loja no mapa" (07/12/2026). Servidor antigo não manda.
+  loja?: { lat: number; lng: number } | null;
   destino: { lat: number; lng: number } | null;
   parada: { x: number; y: number } | null;
   etaMin: number | null;
@@ -71,6 +74,7 @@ export default function RastreioPage() {
   const Lref = useRef<any>(null);
   const driverMk = useRef<any>(null);
   const destMk = useRef<any>(null);
+  const lojaMk = useRef<any>(null);
   const rotaLine = useRef<any>(null);
   const enquadrado = useRef(false);
   const [pronto, setPronto] = useState(false);
@@ -140,13 +144,29 @@ export default function RastreioPage() {
     };
   }, [carregar, token]);
 
-  // Reconcilia marcadores (entregador + destino) e enquadra na 1ª vez.
+  // Reconcilia marcadores (loja + entregador + destino) e enquadra na 1ª vez.
   useEffect(() => {
     const L = Lref.current;
     const map = mapObj.current;
     if (!pronto || !L || !map || !dados) return;
     if (['entregue', 'concluido'].includes(dados.status)) return; // rastreio encerrado após a entrega
     const pts: [number, number][] = [];
+
+    // De onde o pedido sai (pedido do dono, 07/12/2026: o mapa mostrava só a casa do cliente): a loja num badge branco.
+    if (dados.loja) {
+      const pos: [number, number] = [dados.loja.lat, dados.loja.lng];
+      pts.push(pos);
+      const html =
+        `<div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;">` +
+        `<div title="Loja" style="background:#fff;display:grid;place-items:center;width:30px;height:30px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid ${NAVY};font-size:15px;line-height:1;">🏪</div>` +
+        `<div style="width:2px;height:8px;background:${NAVY};"></div></div>`;
+      const icon = L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] });
+      if (lojaMk.current) lojaMk.current.setLatLng(pos).setIcon(icon);
+      else lojaMk.current = L.marker(pos, { icon }).addTo(map);
+    } else if (lojaMk.current) {
+      map.removeLayer(lojaMk.current);
+      lojaMk.current = null;
+    }
 
     if (dados.destino) {
       const pos: [number, number] = [dados.destino.lat, dados.destino.lng];
@@ -314,11 +334,10 @@ export default function RastreioPage() {
                 <div style={{ background: '#fff', border: '1px solid #d9e0e8', borderRadius: 14, overflow: 'hidden', boxShadow: '0 8px 24px rgba(15,34,48,.06)' }}>
                   <div ref={initMap} style={{ height: 360, width: '100%' }} />
                 </div>
-                <p style={{ fontSize: 13, color: '#48586a', marginTop: 12 }}>
-                  {dados.entregador?.pos
-                    ? `${dados.entregador?.nome ? `${dados.entregador.nome} está` : 'O entregador está'} a caminho — a posição atualiza sozinha.`
-                    : 'Assim que o entregador sair para o seu endereço, você o verá se movendo aqui.'}
-                </p>
+                {legendaDoMapa(dados) && (
+                  <p style={{ fontSize: 12, color: '#7a8a9c', marginTop: 8 }}>{legendaDoMapa(dados)}</p>
+                )}
+                <p style={{ fontSize: 13, color: '#48586a', marginTop: 8 }}>{textoDoMapa(dados)}</p>
               </>
             )}
           </>

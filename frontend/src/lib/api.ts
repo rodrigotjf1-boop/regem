@@ -1624,9 +1624,13 @@ export const api = {
     }>,
   finalizarDelivery: (id: string, body?: { forma?: string; valorRecebido?: number; pagamentos?: { forma: string; valor: number; formaPagamentoId?: string }[] }) =>
     req(`/delivery/pedidos/${id}/finalizar`, { method: 'POST', body: JSON.stringify(body ?? {}) }),
-  // Confirma a entrega por código (entrega própria 99food/iFood) → valida no canal e conclui.
+  // Confirma a entrega por código: o do iFood/99 (validado no canal) e, desde 07/12/2026, o de 4 dígitos da entrega da loja.
+  // Código certo → "entregue"; a conclusão segue no `finalizarDelivery`.
   confirmarCodigoDelivery: (id: string, codigo: string) =>
     req(`/delivery/pedidos/${id}/confirmar-codigo`, { method: 'POST', body: JSON.stringify({ codigo }) }),
+  // A entrega SEM o código do cliente (07/12/2026): o presidente sem senha; os outros, com a senha de um gerente.
+  entregueSemCodigoDelivery: (id: string, senha?: string): Promise<{ ok: true; jaFeito?: boolean }> =>
+    req(`/delivery/pedidos/${id}/entregue-sem-codigo`, { method: 'POST', body: JSON.stringify(senha ? { senha } : {}) }),
   itensDelivery: (id: string) => req(`/delivery/pedidos/${id}/itens`),
   // As partes de cada item do pedido, para marcar a perda do cancelamento (o servidor da loja de versão antiga não tem a
   // rota: quem chama volta à lista de `itensDelivery`, só com o item inteiro).

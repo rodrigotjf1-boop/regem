@@ -1,0 +1,96 @@
+// O código de entrega e o rastreio do cliente (pedido do dono, 07/12/2026 — o teste do pedido nº 22: "finalizei o pedido
+// mesmo sem o código de finalização"; "a visão de rastreamento do cliente não tem a marcação da loja no mapa"). Confere:
+//   1) a regra pura `src/lib/rastreio-do-cliente.ts`: a legenda só com o que está no mapa, e o texto que não promete o
+//      entregador que não vai aparecer (saiu sem entregador no app = "saiu para entrega");
+//   2) a página do rastreio usa a regra e desenha a LOJA no mapa;
+//   3) o painel do Delivery: o Finalizar do pedido em rota que pede o código abre o diálogo do código; sem o código, o
+//      presidente finaliza direto e os outros só com a senha de um gerente (`entregue-sem-codigo`) — nunca mais o
+//      "Finalizar sem código" que concluía direto; a senha é o campo que o PC da loja não guarda; o 403 do servidor
+//      (`CODIGO_DE_ENTREGA`) abre o diálogo; o "finalizar todos" não leva o pedido com código de quem não é presidente.
+// Uso: npm run check:entrega-codigo
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+const ler = (...p) => readFileSync(join(src, ...p), 'utf8');
+
+// ── 1) a regra ──────────────────────────────────────────────────────────────────────────────────────────────────
+const tmp = mkdtempSync(join(tmpdir(), 'check-entrega-codigo-'));
+writeFileSync(
+  join(tmp, 'rastreio-do-cliente.mjs'),
+  ts.transpileModule(ler('lib', 'rastreio-do-cliente.ts'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
+);
+const { legendaDoMapa, textoDoMapa } = await import(pathToFileURL(join(tmp, 'rastreio-do-cliente.mjs')).href);
+rmSync(tmp, { recursive: true, force: true });
+
+const ponto = { lat: -22.9, lng: -47.06 };
+// O pedido nº 22: a caminho, sem entregador no app — a casa e (agora) a loja; nada de "você o verá se movendo".
+const n22 = { status: 'despachado', loja: ponto, destino: ponto, entregador: null };
+assert.equal(legendaDoMapa(n22), '🏪 Loja · 🏠 Seu endereço');
+assert.equal(textoDoMapa(n22), 'Seu pedido saiu para entrega e está a caminho.');
+assert.doesNotMatch(textoDoMapa(n22), /você o verá/, 'o pedido que saiu sem entregador no app não promete o entregador');
+// Com o entregador no app, sem o sinal ainda.
+assert.equal(
+  textoDoMapa({ ...n22, entregador: { pos: null, nome: null } }),
+  'O entregador já saiu — a posição dele aparece aqui assim que o celular dele mandar o sinal.',
+);
+// Com a posição ao vivo: o entregador entra na legenda.
+const aoVivo = { ...n22, entregador: { pos: ponto, nome: 'Rogério' } };
+assert.equal(legendaDoMapa(aoVivo), '🏪 Loja · 🏠 Seu endereço · 🛵 Entregador');
+assert.equal(textoDoMapa(aoVivo), 'Rogério está a caminho — a posição atualiza sozinha.');
+assert.equal(textoDoMapa({ ...aoVivo, entregador: { pos: ponto, nome: null } }), 'O entregador está a caminho — a posição atualiza sozinha.');
+// Em preparo: sem promessa.
+assert.equal(textoDoMapa({ status: 'confirmado', destino: ponto }), 'Quando o pedido sair para entrega, você acompanha por aqui.');
+// Servidor antigo (sem `loja`): a legenda não inventa a loja.
+assert.equal(legendaDoMapa({ status: 'despachado', destino: ponto }), '🏠 Seu endereço');
+assert.equal(legendaDoMapa({ status: 'despachado' }), '');
+
+// ── 2) a página do rastreio ─────────────────────────────────────────────────────────────────────────────────────
+const rastreio = ler('app', 'r', '[token]', 'page.tsx');
+assert.match(rastreio, /from '@\/lib\/rastreio-do-cliente'/, 'rastreio: não usa lib/rastreio-do-cliente');
+assert.match(rastreio, /title="Loja"/, 'rastreio: a loja não é desenhada no mapa');
+assert.match(rastreio, /if \(dados\.loja\) \{[\s\S]*?pts\.push\(pos\)/, 'rastreio: a loja não entra no enquadramento do mapa');
+assert.doesNotMatch(rastreio, /Assim que o entregador sair para o seu endereço/, 'rastreio: o texto antigo que prometia o entregador voltou');
+
+// ── 3) o painel do Delivery ─────────────────────────────────────────────────────────────────────────────────────
+const painel = ler('app', 'delivery', 'page.tsx');
+const api = ler('lib', 'api.ts');
+assert.match(api, /entregueSemCodigoDelivery: \(id: string, senha\?: string\)/, 'api: falta entregueSemCodigoDelivery');
+assert.match(api, /\/delivery\/pedidos\/\$\{id\}\/entregue-sem-codigo/, 'api: entregueSemCodigoDelivery não chama a rota entregue-sem-codigo');
+// O Finalizar do pedido em rota que pede o código abre o diálogo (o servidor diz; o antigo, pela regra de antes).
+assert.match(
+  painel,
+  /async function finalizarFlow\(p: any\) \{\s*if \(p\.status === 'despachado' && pedeOCodigo\(p\)\) \{\s*setCodigoEntrega\(/,
+  'painel: o Finalizar do pedido em rota não abre o diálogo do código',
+);
+assert.match(painel, /typeof p\?\.pedeCodigoNaEntrega === 'boolean'\) return p\.pedeCodigoNaEntrega/, 'painel: não lê o `pedeCodigoNaEntrega` do servidor');
+// O 403 do servidor abre o diálogo (a lista velha).
+assert.match(painel, /e instanceof ApiError && e\.code === 'CODIGO_DE_ENTREGA'/, 'painel: o 403 CODIGO_DE_ENTREGA não abre o diálogo');
+// O diálogo: sem o código, o presidente direto e os outros com a senha de um gerente — nunca o finalizar direto.
+const ini = painel.indexOf('function EntregaComCodigoModal(');
+assert.ok(ini > 0, 'painel: falta o EntregaComCodigoModal');
+const fim = painel.indexOf('\n}\n', ini);
+const modal = painel.slice(ini, fim);
+assert.match(modal, /api\.entregueSemCodigoDelivery\(pedido\.id, presidente \? undefined : senha\)/, 'diálogo: a entrega sem o código não passa pela rota com a senha');
+assert.match(modal, /api\.confirmarCodigoDelivery\(pedido\.id, codigo\.trim\(\)\)/, 'diálogo: o código não é conferido no servidor');
+assert.doesNotMatch(modal, /finalizarDireto|finalizarDelivery/, 'diálogo: concluir direto daqui pula o código');
+assert.match(modal, /const campoSenha = useSenhaSemSalvar\(\)/, 'diálogo: a senha não usa o campo que o PC da loja não guarda (V54)');
+assert.match(modal, /<label htmlFor=\{senhaId\}[^>]*>\s*Senha de um gerente/, 'diálogo: o rótulo "Senha de um gerente" não está ligado ao campo');
+assert.match(modal, /<label htmlFor=\{codigoId\}[^>]*>\s*Código do cliente/, 'diálogo: o rótulo "Código do cliente" não está ligado ao campo');
+assert.doesNotMatch(painel, /Finalizar sem código<\/button>|finalizarDireto\(p\); \}\} className/, 'painel: o "Finalizar sem código" antigo (concluía direto) voltou');
+// A entrega confirmada segue no Finalizar (pago conclui; a receber abre a conferência).
+assert.match(painel, /onEntregue=\{\(p\) => \{\s*setCodigoEntrega\(null\);[\s\S]*?void finalizarDireto\(p\);/, 'painel: a entrega confirmada não segue no Finalizar');
+// O "finalizar todos" não leva o pedido com código de quem não é presidente.
+assert.match(
+  painel,
+  /const pedemCodigo = cat === 'presidente' \? \[\] : marcados\.filter\(\(p\) => p\.status === 'despachado' && pedeOCodigo\(p\)\)/,
+  'painel: o "finalizar todos" leva o pedido em rota com código',
+);
+
+console.log('check:entrega-codigo OK — o rastreio com a loja e o texto certo; o painel pede o código ou a senha de um gerente.');

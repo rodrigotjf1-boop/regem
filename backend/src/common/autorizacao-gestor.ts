@@ -21,6 +21,13 @@ export const NIVEIS_QUE_LIBERAM = ['presidente', 'gerente', 'supervisao'] as con
  */
 export const NIVEIS_DA_PLATAFORMA = ['presidente', 'gerente'] as const;
 
+/**
+ * Só presidente e gerente liberam a ENTREGA SEM O CÓDIGO do cliente (pedido do dono, 07/12/2026: "deixar isso possível
+ * somente para o presidente; o gerente, com a senha de gerência; o atendente só com a senha de um gerente"). A supervisão,
+ * que libera o cancelamento, aqui não libera.
+ */
+export const NIVEIS_QUE_LIBERAM_SEM_CODIGO = ['presidente', 'gerente'] as const;
+
 export async function autorizarPorSenhaDeGestor(
   db: any,
   tenantId: string,

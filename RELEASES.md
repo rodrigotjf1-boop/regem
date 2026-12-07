@@ -22,6 +22,17 @@
   `sync`/`edge`/daemon mudou; nenhuma tabela nova). **Na nuvem:** a 566 tem `drop` — o dono colou no SQL Editor antes do merge.
   - O saldo de pontos é por plano desde a 077, mas o índice da 045 ficou: o cliente com saldo num plano não ganhava ponto no
     segundo plano da mesma empresa (o 23505 derrubava a pontuação do pedido inteiro). Hoje nenhuma empresa tem dois planos.
+- **Delivery — o pedido do Pix só aparece no painel depois de pago, a conclusão sem o código só com o presidente ou a senha de um
+  gerente, e a loja no rastreio do cliente (07/12; sem migration; ERR-1543, ERR-1544, ERR-1545; o teste do dono com o pedido nº 22).**
+  **Vai no `.zip`** — a loja com servidor só tem a correção com ele (o painel dos PCs da loja fala com o servidor da loja):
+  - o quadro do painel (`GET /delivery/pedidos`) não traz mais o pedido que espera o Pix ou o sinal (nem o vencido sem pagar) e
+    não traz o código do cliente;
+  - as portas que concluem o pedido em rota — "Finalizar" e "Avançar" do painel, o "Entregar" do balcão e o app do entregador
+    (o segundo toque no QR não conclui mais) — seguem a regra do código; a rota nova `POST /delivery/pedidos/:id/entregue-sem-codigo`
+    (a senha de um gerente) e o diálogo do código e da senha no painel.
+  O rastreio do cliente (`/r/…`, a loja no mapa e o texto novo) e os avisos do Mister são da nuvem: valem no deploy. **Não pede
+  `.exe` nem APK** (não tocou `edge/`, o sync nem o app do entregador — a mudança do entregador é só no servidor).
+
 - **Promoções — as pendências do dono da R1b: o cashback já gasto se perde, a variação obrigatória no servidor e o cupom
   desligado (07/12; PR #1682; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
   **Vai no `.zip`** (a API do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou; nenhuma tabela nova).
