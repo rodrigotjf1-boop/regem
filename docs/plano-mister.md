@@ -3527,3 +3527,27 @@ Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, `mockups/
 - **O resumo da semana** leva um bloco "Marketing (Liame)" no fim, com o ajuste "Marketing no resumo da semana" (ligado de
   fábrica). O do dia não leva.
 - **A avaliação:** c141 a c148 (eram 140 casos; agora 148).
+
+### PC11c — os avisos e as telas do marketing do Liame (06/12/2026; sem migration; os avisos dependem de `MISTER_MARKETING=1`)
+
+Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, partes "Mister na loja" e "Autorização no Regem").
+
+- **Os cinco avisos do grupo "Marketing (Liame)"** (passo 14 da volta dos avisos; regras puras em `mister-avisos-marketing.ts`):
+  - os quatro do Liame (conta desconectada, publicação que falhou, aprovação vencendo, plano acabando) abrem pela chave (a loja
+    + a referência que o Liame manda) e fecham como "Resolvido" quando o Liame manda a mesma referência fechada; a referência
+    fechada não reabre (caso novo = referência nova);
+  - o quinto é do Regem: "o Liame parou de mandar o resumo" abre com mais de 8 dias sem resumo (desde o último, ou desde a
+    liberação se nenhum chegou), só pela loja com o acesso dela, e fecha quando um resumo chega;
+  - de fábrica, todos ao WhatsApp do presidente; o quinto também ao suporte da DMS. O "Vai para" do grupo só aceita o presidente,
+    o gerente e o suporte da DMS; o gerente só recebe com "O gerente vê o marketing da loja dele", relido a cada entrega (sem
+    ele, o aviso dele vai ao presidente);
+  - texto fixo (o grupo não está entre os escritos pelo Mister), com os números e as datas do Liame e o link só do Liame;
+  - a régua de AGORA a cada volta: a loja sem a permissão, com a ligação revogada, o acesso vencido, a loja ou a empresa apagada
+    fecha o aviso calado; a leitura que falha não fecha nada; acima de 20 abertos numa loja, o que ficou fora da leitura não fecha.
+- **O cartão "Marketing (Liame)" no Resumo** e a linha "Marketing do Liame" em "O que o Mister faz": pela rota nova
+  `GET /api/v1/marketing/liame/cartao` (`interna` no mapa). O servidor decide a situação (recebendo, sem resumo novo, esperando o
+  primeiro, não liberado, Liame não conectado, não liberado para o gerente) e corta os pedidos de quem não é presidente com "Ver
+  valores".
+- **Avisos e relatórios:** o grupo com os cinco avisos (o selo "do Liame" ou "do Regem"), os dois ajustes da PC11b e as faixas
+  (o marketing desligado na instalação; o Liame sem a permissão do resumo).
+- **"Parar de receber o resumo"** fica em Configurações › Aplicativos conectados (ver `docs/plano-mister-marketing.md`).
