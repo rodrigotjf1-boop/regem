@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Promoções — as pendências do dono da R1b: o cashback já gasto se perde, a variação obrigatória no servidor e o cupom
-  desligado (07/12; PR #PRNUM; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
+  desligado (07/12; PR #1682; migration 565, só nuvem; ERR-1539, ERR-1540, ERR-1541).**
   **Vai no `.zip`** (a API do servidor da loja). **Não pede `.exe`** (nada do `sync`/`edge`/daemon mudou; nenhuma tabela nova).
   - **Cashback (regra do dono, 07/12):** o cancelamento tira só o que AINDA resta do crédito do pedido no saldo — o que o cliente
     já gastou se perde, nunca vira dívida escondida; a alteração do pedido que baixa o valor segue a mesma regra.
