@@ -238,14 +238,17 @@ export const horaDaLoja = (() => {
   return modulo('lib/hoje-na-loja.ts', nomes, {});
 })();
 
+/** A parte "Por entregador" de "Relatórios de entrega" — era a página inteira até a parte "Pedidos" (AE-15) chegar. */
+export const ARQUIVO_DAS_ENTREGAS = 'components/delivery/relatorio-por-entregador.tsx';
+
 /**
- * Desenha a tela "Relatórios de entrega" (`app/delivery/relatorios/page.tsx`) de verdade, com a API falsa. `verFin` = o
- * perfil tem "Ver valores em R$"; `modo` = 1 tabela, 2 cartões. Devolve a tela, os pedidos à API e as mensagens de toast.
+ * Desenha a parte "Por entregador" de "Relatórios de entrega" (`ARQUIVO_DAS_ENTREGAS`) de verdade, com a API falsa. `verFin`
+ * = o perfil tem "Ver valores em R$"; `modo` = 1 tabela, 2 cartões. Devolve a tela, os pedidos à API e as mensagens de toast.
  */
 export function telaDeEntregas({ verFin = true, modo = 1, categoria = 'gerente' } = {}) {
   const api = leiturasFalsas();
   const toasts = [];
-  const { RelatoriosEntregaPage } = modulo('app/delivery/relatorios/page.tsx', ['RelatoriosEntregaPage'], {
+  const { RelatorioPorEntregador } = modulo(ARQUIVO_DAS_ENTREGAS, ['RelatorioPorEntregador'], {
     React,
     ...ganchos,
     Fragment: 'Fragment',
@@ -267,6 +270,93 @@ export function telaDeEntregas({ verFin = true, modo = 1, categoria = 'gerente' 
     AvisoDeAtualizacao: 'AvisoDeAtualizacao',
     ErroDeLeitura: 'ErroDeLeitura',
   });
-  const tela = criarTela().montar(RelatoriosEntregaPage, {});
+  const tela = criarTela().montar(RelatorioPorEntregador, {});
   return { tela, pedidos: api.pedidos, toasts };
+}
+
+// ── A parte "Pedidos" de "Relatórios de entrega" (AE-15) e a gaveta "Ver" ──────────────────────────────────────────────
+/** A parte "Pedidos" (os pedidos do dia e do turno) e a gaveta "Ver" de um pedido dela. */
+export const ARQUIVO_DOS_PEDIDOS = 'components/delivery/relatorio-pedidos.tsx';
+export const ARQUIVO_DA_GAVETA_DO_PEDIDO = 'components/delivery/relatorio-pedido-gaveta.tsx';
+
+/** Os nomes (não os tipos) que `arquivo` importa de `de` — o escopo falso acompanha o que o componente usa. */
+export function importados(arquivo, de) {
+  const sf = arvoreTs(arquivo);
+  const nomes = [];
+  for (const s of sf.statements) {
+    if (!ts.isImportDeclaration(s) || s.moduleSpecifier.text !== de || s.importClause?.isTypeOnly) continue;
+    const ligacoes = s.importClause?.namedBindings;
+    if (ligacoes && ts.isNamedImports(ligacoes)) for (const e of ligacoes.elements) if (!e.isTypeOnly) nomes.push(e.name.getText(sf));
+  }
+  return nomes;
+}
+
+/** O que `arquivo` usa de `lib/acerto-entregador.ts` — de verdade, com o dia e a hora da loja de verdade. */
+function doAcerto(arquivo) {
+  const daHora = Object.fromEntries(importados('lib/acerto-entregador.ts', './hoje-na-loja').map((n) => [n, horaDaLoja[n]]));
+  return modulo('lib/acerto-entregador.ts', importados(arquivo, '@/lib/acerto-entregador'), daHora);
+}
+const { soAMaisNova } = modulo('lib/leitura-mais-nova.ts', ['soAMaisNova'], {});
+/** Os componentes de fora entram como nomes: a árvore guarda o tipo e as props (o teste lê e toca). */
+const comoNomes = (nomes) => Object.fromEntries(nomes.map((n) => [n, n]));
+const TEXTO2 = declaracao('components/ui/lista.tsx', 'texto2');
+
+/**
+ * Desenha a parte "Pedidos" (`ARQUIVO_DOS_PEDIDOS`) de verdade, com a API falsa e o `useEscopoDeLoja` de verdade. `verFin` = o
+ * perfil tem "Ver valores em R$"; `lojas` = o que `/unidades` devolve ao presidente (duas ou mais: "Somar todas as lojas").
+ * Devolve a tela, as leituras pedidas (`pedidos[n].args` = consulta, limite, todas), as listas mandadas à impressão
+ * (`impressoes[n]` = consulta, todas) e as mensagens de toast.
+ */
+export function telaDePedidos({ verFin = true, categoria = 'gerente', lojas = [] } = {}) {
+  const leituras = leiturasFalsas();
+  const impressoes = [];
+  const toasts = [];
+  const { useEscopoDeLoja } = modulo('components/relatorios/escopo.ts', ['useEscopoDeLoja'], {
+    ...ganchos,
+    api: { unidades: () => Promise.resolve(lojas) },
+    getCategoria: () => categoria,
+    getUnidadeAtual: () => lojas[0]?.id ?? null,
+  });
+  const { RelatorioPedidos } = modulo(ARQUIVO_DOS_PEDIDOS, ['RelatorioPedidos'], {
+    React,
+    ...ganchos,
+    useRouter: () => ROTEADOR,
+    api: {
+      relatorioPedidosDelivery: (...a) => leituras.ler(...a),
+      relatorioPedidosImprimir: async (...a) => {
+        impressoes.push(a);
+        return { enfileirados: 1 };
+      },
+      reimprimirDelivery: async () => ({ enfileirados: 1 }),
+    },
+    podeVerFinanceiro: () => verFin,
+    toast: { error: (m) => toasts.push(m), success() {} },
+    useEscopoDeLoja,
+    soAMaisNova,
+    diasAtrasNaLoja: horaDaLoja.diasAtrasNaLoja,
+    hojeNaLoja: horaDaLoja.hojeNaLoja,
+    ondeSaiu: () => '',
+    texto2: TEXTO2,
+    ...comoNomes(['Eye', 'Printer', 'Button', 'Card', 'Input', 'Label', 'Select', 'SkeletonList', 'AcertoGaveta', 'RelatorioPedidoGaveta']),
+    ...comoNomes(['FiltroBusca', 'FiltroSelect', 'Filtros', 'ListaDados', 'NomeComApoio', 'Selo', 'SituacoesContadas', 'TituloLista', 'Vazio']),
+    ...doAcerto(ARQUIVO_DOS_PEDIDOS),
+  });
+  const tela = criarTela().montar(RelatorioPedidos, {});
+  return { tela, pedidos: leituras.pedidos, impressoes, toasts };
+}
+
+/** Desenha a gaveta "Ver" (`ARQUIVO_DA_GAVETA_DO_PEDIDO`) de verdade; `itens[0]` = a leitura dos itens do pedido. */
+export function gavetaDoPedido(pedido, comValores) {
+  const leituras = leiturasFalsas();
+  const { RelatorioPedidoGaveta } = modulo(ARQUIVO_DA_GAVETA_DO_PEDIDO, ['RelatorioPedidoGaveta'], {
+    React,
+    ...ganchos,
+    api: { itensDelivery: (...a) => leituras.ler(...a) },
+    soAMaisNova,
+    texto2: TEXTO2,
+    ...comoNomes(['Button', 'Gaveta', 'Selo', 'SkeletonText', 'ItensDoPedido', 'LinhaDoTempoPedido']),
+    ...doAcerto(ARQUIVO_DA_GAVETA_DO_PEDIDO),
+  });
+  const tela = criarTela().montar(RelatorioPedidoGaveta, { pedido, comValores, reimprimindo: false, aoReimprimir() {}, aoFechar() {} });
+  return { tela, itens: leituras.pedidos };
 }

@@ -7,6 +7,17 @@ import type { VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
+import {
+  camposDaConsulta,
+  type AcertoDoEntregador,
+  type AReceberDoPedido,
+  type ConsultaDoRelatorio,
+  type EntregadorParaDespacho,
+  type RelatorioDePedidos,
+  type RespostaDoDespachoDeVarios,
+  type RespostaDoRecebimento,
+  type ResumoDoAcerto,
+} from './acerto-entregador';
 
 // Base da API. Nuvem: NEXT_PUBLIC_API_URL (fixado no build). Edge
 // (NEXT_PUBLIC_EDGE=1): cada loja tem IP proprio, entao a API fica no MESMO host
@@ -1275,8 +1286,29 @@ export const api = {
   kdsDespacho: (id: string, canal?: string) =>
     req(`/producao/kds/${id}/despacho${canal && canal !== 'todos' ? `?canal=${encodeURIComponent(canal)}` : ''}`),
   // `revisao` = a do pedido que a tela mostrava (a da fila do despacho — KDS-R6-01): o pedido alterado depois da leitura volta 409.
-  kdsDespachoAcao: (id: string, body: { comandaId: string; acao: 'pronto' | 'entregue'; forcar?: boolean; senha?: string; revisao?: string }) =>
-    req(`/producao/kds/${id}/despacho`, { method: 'POST', body: JSON.stringify(body) }),
+  // No "Entregue ao entregador" do pedido de entrega da loja (AE-8): `entregadorId` (quem leva) OU `semEntregador: true` (só o
+  // pedido pago). A resposta traz `despacho` com o que aconteceu com o pedido do canal (o que não deu, com o motivo).
+  kdsDespachoAcao: (
+    id: string,
+    body: {
+      comandaId: string;
+      acao: 'pronto' | 'entregue';
+      forcar?: boolean;
+      senha?: string;
+      revisao?: string;
+      entregadorId?: string;
+      semEntregador?: true;
+    },
+  ) =>
+    req(`/producao/kds/${id}/despacho`, { method: 'POST', body: JSON.stringify(body) }) as Promise<{
+      ok: true;
+      situacao?: string;
+      cartoes?: number;
+      despacho?: { ok: boolean; jaFeito?: boolean; entregadorNome: string | null; code?: string | null; erro?: string } | null;
+    }>,
+  // Os entregadores do "Quem leva?" do KDS de despacho (AE-8), com o que está em rota com cada um.
+  kdsDespachoEntregadores: (id: string) =>
+    req(`/producao/kds/${id}/despacho/entregadores`) as Promise<{ entregadores: EntregadorParaDespacho[] }>,
   // Produção (Fase F1)
   producaoFila: (setorId?: string, unidadeId?: string, canal?: string, equipamentoId?: string) => {
     const p = new URLSearchParams();
@@ -1637,6 +1669,49 @@ export const api = {
   // rota: quem chama volta à lista de `itensDelivery`, só com o item inteiro).
   partesDaPerdaDelivery: (id: string): Promise<ItemComPartesDaPerda[]> => req(`/delivery/pedidos/${id}/perda/partes`),
   entregadoresDelivery: () => req('/delivery/entregadores'),
+  // ── O acerto do entregador e o "Quem leva?" (frente 2, `mockups/regem-acerto-entregador.html`, AE-1 a AE-15) ──
+  // Os entregadores do "Quem leva?" do Painel: "na loja" ou com o que está em rota com cada um.
+  entregadoresParaDespacho: () => req('/delivery/entregadores-para-despacho') as Promise<EntregadorParaDespacho[]>,
+  // O que cada pedido a despachar tem a receber na porta, com a mesma conta do acerto (V74). Até 50 de uma vez.
+  aReceberParaDespacho: (ids: string[]) =>
+    req(`/delivery/despacho/a-receber?${new URLSearchParams({ pedidos: ids.join(',') }).toString()}`) as Promise<{
+      pedidos: AReceberDoPedido[];
+    }>,
+  // Despachar um ou vários pedidos com quem leva (`entregadorId` nulo = "Sem entregador (de fora)", só o pago). `de` = a etapa
+  // que a tela viu: o pedido que mudou no meio volta com o motivo, sem derrubar os outros.
+  despacharVarios: (pedidos: { id: string; de: 'confirmado' | 'pronto' }[], entregadorId: string | null) =>
+    req('/delivery/despachar-varios', { method: 'POST', body: JSON.stringify({ pedidos, entregadorId }) }) as Promise<RespostaDoDespachoDeVarios>,
+  // "É do Carlos": o pedido que saiu sem entregador (ou com o errado) passa para quem levou. `de` = quem a tela mostrava (409).
+  trocarEntregadorDelivery: (id: string, body: { entregadorId: string; de: string | null }) =>
+    req(`/delivery/pedidos/${id}/trocar-entregador`, { method: 'POST', body: JSON.stringify(body) }) as Promise<{
+      ok: true;
+      jaFeito?: boolean;
+      entregadorNome: string | null;
+    }>,
+  // O que cada entregador tem em aberto com a loja (o fechamento, o "Fechar turno" e o seletor do "Receber do entregador").
+  acertoResumo: () => req('/delivery/acerto/resumo') as Promise<ResumoDoAcerto>,
+  // A gaveta do acerto de um entregador: as comandas dele, a soma por forma, as que saíram sem entregador e o pago com ele.
+  acertoDoEntregador: (id: string) => req(`/delivery/acerto/entregador/${id}`) as Promise<AcertoDoEntregador>,
+  // Receber as comandas marcadas, de uma vez: cada uma com a versão que a tela mostrou e o código do cliente (se houver); a
+  // senha de um gerente, uma vez, para as que vieram sem o código. A resposta diz o que foi feito com cada uma (V150).
+  acertoReceber: (body: { entregadorId: string; comandas: { pedidoId: string; versao: string; codigo: string | null }[]; senha: string | null }) =>
+    req('/delivery/acerto/receber', { method: 'POST', body: JSON.stringify(body) }) as Promise<RespostaDoRecebimento>,
+  // "Imprimir o acerto": a folha do lote recebido (até 30 dias), na impressora do caixa.
+  acertoImprimir: (lote: string) =>
+    req('/delivery/acerto/imprimir', { method: 'POST', body: JSON.stringify({ lote }) }) as Promise<{ enfileirados: number; aviso?: string | null }>,
+  // Os pedidos do dia e do turno (AE-15): hoje, outro dia ou um turno do caixa de entregas, com os filtros e a página — da
+  // loja em uso; `todas` = o total das lojas (só o presidente, como os outros relatórios — V48).
+  relatorioPedidosDelivery: (q: ConsultaDoRelatorio, limite: number, todas?: boolean) =>
+    req(
+      `/delivery/relatorio/pedidos?${new URLSearchParams({ ...camposDaConsulta(q), limite: String(limite) }).toString()}`,
+      daRede(todas),
+    ) as Promise<RelatorioDePedidos>,
+  // "Imprimir a lista": todos os pedidos do filtro, montados no servidor, na impressora do caixa (a mesma loja da tela).
+  relatorioPedidosImprimir: (q: ConsultaDoRelatorio, todas?: boolean) =>
+    req('/delivery/relatorio/pedidos/imprimir', { method: 'POST', body: JSON.stringify(camposDaConsulta(q)), ...daRede(todas) }) as Promise<{
+      enfileirados: number;
+      aviso?: string | null;
+    }>,
   bairrosDelivery: () => req('/delivery/bairros'),
   deliveryMapaCalor: (dias: number, todas?: boolean) => req(`/delivery/mapa-calor?dias=${dias}`, daRede(todas)),
   // Conexão PC ↔ servidor (só no edge): o endereço do servidor na rede (gestão) e a presença do PC

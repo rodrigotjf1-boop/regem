@@ -262,8 +262,17 @@ export class ProducaoPedidoController {
     return { ...fila, agora: new Date().toISOString() }; // a hora do servidor (KDS-R1-20)
   }
 
+  // O "Quem leva?" do KDS de despacho (AE-8, `mockups/regem-acerto-entregador.html`): os entregadores da empresa, cada um
+  // "na loja" ou com o que está em rota com ele. Mesmo acesso da fila do despacho.
+  @Get('kds/:id/despacho/entregadores')
+  @RequireModulo('kds')
+  entregadoresDoDespacho(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.entregadoresDoDespacho(user.tenantId, id);
+  }
+
   // "Despachar" / "Pronto: chamar a senha" (acao 'pronto') e "Entregue" (acao 'entregue') do pedido inteiro, numa
-  // requisição. Com estação faltando, só com `forcar` e a senha de um gestor.
+  // requisição. Com estação faltando, só com `forcar` e a senha de um gestor. No "Entregue ao entregador" do pedido de
+  // entrega, `entregadorId` ou `semEntregador` (AE-8): o pedido sai com quem leva.
   @Post('kds/:id/despacho')
   @RequireModulo('kds')
   acaoDespacho(

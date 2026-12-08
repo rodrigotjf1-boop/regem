@@ -12,6 +12,7 @@
 // Uso: npm run check:relatorios-leitura
 import assert from 'node:assert/strict';
 import {
+  ARQUIVO_DAS_ENTREGAS,
   ApiError,
   React,
   ROTEADOR,
@@ -431,9 +432,11 @@ await caso('REL-R1-17: Semana e Mês na virada — domingo à noite em São Paul
 });
 
 await caso('REL-R1-17: a tela não monta a data pelo relógio do computador', () => {
-  const fonte = lerFonte('app/delivery/relatorios/page.tsx');
+  // A parte "Por entregador" mora no componente (AE-15); a página das partes também não monta data nenhuma.
+  const fonte = lerFonte(ARQUIVO_DAS_ENTREGAS);
   assert.doesNotMatch(fonte, /\.getFullYear\(\)|\.getMonth\(\)|\.getDate\(\)|\.getDay\(\)|toISOString\(\)/);
   assert.match(fonte, /atalhoDePeriodoNaLoja\(preset, agora\)/);
+  assert.doesNotMatch(lerFonte('app/delivery/relatorios/page.tsx'), /\.getFullYear\(\)|\.getMonth\(\)|\.getDate\(\)|\.getDay\(\)|toISOString\(\)|new Date\(/);
 });
 
 if (falhas.length) {

@@ -24,6 +24,7 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { useModoDaLista } from '@/components/ui/lista';
 import { ItensDoPedido } from '@/components/delivery/itens-do-pedido';
+import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
 import { repetidoAberto, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ouvirComoGestor } from '@/lib/rt';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
@@ -38,6 +39,8 @@ import { lerValorDigitado } from '@/lib/valor-digitado';
 import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
+import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { entregaDaPlataforma, jaTemQuemLeva, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -138,7 +141,8 @@ export default function DeliveryPage() {
   const [caixa, setCaixa] = useState<any>(null);
   const [erro, setErro] = useState('');
   const [sel, setSel] = useState<any>(null); // pedido selecionado (preview + botões)
-  const [despacho, setDespacho] = useState<any>(null);
+  // O "Quem leva?" (AE-8): os pedidos de entrega da loja a despachar (um ou vários).
+  const [quemLeva, setQuemLeva] = useState<any[] | null>(null);
   const [reabrir, setReabrir] = useState<any>(null); // pedido finalizado que o gestor vai reabrir
   const [detalhe, setDetalhe] = useState<any>(null); // modal detalhe (alterar/cancelar)
   const [detalheModo, setDetalheModo] = useState<'view' | 'alterar' | 'liberar'>('view'); // abre em edição pelo botão "Editar pedido"
@@ -160,6 +164,8 @@ export default function DeliveryPage() {
     } catch { /* endereço sem consulta */ }
   }, []);
   const [novoPedido, setNovoPedido] = useState(false);
+  // "🧾 Receber do entregador" (AE-1, frente 2): a gaveta do acerto, com o seletor de entregador.
+  const [acertoAberto, setAcertoAberto] = useState(false);
   // A pausa dos pedidos por canal (mig 392): as faixas e o "⏸ Pausar" leem daqui.
   const pausas = usePausas(true);
   const [pausarOpen, setPausarOpen] = useState(false);
@@ -387,19 +393,72 @@ export default function DeliveryPage() {
   function avancar(p: any) {
     acao(api.avancarDelivery(p.id, { de: p.status }), 'Status atualizado.', p);
   }
-  // Despacha a entrega para "em rota" (AVANÇAR do delivery — pula 'pronto'):
-  //  • QR ligado → despacha (o entregador confirma pelo QR do cupom);
-  //  • QR desligado e há entregadores cadastrados → modal p/ escolher quem leva.
-  function despacharFlow(p: any) {
-    if (!cfg.qrDespacho && entregadores.length > 0) {
-      setDespacho(p);
+  // Despacha a entrega para "em rota" (AVANÇAR do delivery — pula 'pronto') — o "Quem leva?" (AE-8):
+  //  • a entrega da plataforma (o entregador do iFood ou da 99) sai direto: não é de ninguém da loja;
+  //  • o pedido que um entregador já pegou pelo QR (a reserva da fila) sai direto com ele — "Se o entregador ler o QR antes do
+  //    despacho, ele leva sem o diálogo";
+  //  • a entrega da loja, com entregador cadastrado, abre o "Quem leva?" — também com o QR do cupom ligado; nada vem marcado;
+  //  • a loja sem entregador cadastrado despacha como sempre e orienta como passar a escolher quem leva.
+  // Um pedido ou vários: a mesma chamada (`despachar-varios`), com a etapa que a tela viu (V141). Cada grupo é uma chamada; a
+  // resposta de uma não fecha o "Quem leva?" aberto para outro.
+  function despacharFlow(lista: any[]) {
+    if (!lista.length) return;
+    if (lista.length > 50) {
+      toast.error('Despache até 50 pedidos de uma vez.');
       return;
     }
-    // Sem QR e sem entregador cadastrado: despacha direto, mas orienta como habilitar a escolha.
-    const msg = !cfg.qrDespacho && entregadores.length === 0
-      ? 'Pedido despachado — em rota. Para escolher quem leva, cadastre um colaborador com a função "Entregador".'
-      : 'Pedido despachado — em rota.';
-    acao(api.despacharDelivery(p.id), msg, p);
+    const daPlataforma = lista.filter((p) => entregaDaPlataforma(p));
+    const daLoja = lista.filter((p) => !entregaDaPlataforma(p));
+    const reservados = daLoja.filter((p) => jaTemQuemLeva(p));
+    const semQuemLeva = daLoja.filter((p) => !jaTemQuemLeva(p));
+    if (daPlataforma.length) void despacharSemPerguntar(daPlataforma);
+    if (reservados.length) {
+      // O nome no aviso só quando é um entregador só ("Pedido despachado com Carlos — em rota.").
+      const nomes = [...new Set(reservados.map((p) => String(p.entregadorNome ?? '').trim()).filter(Boolean))];
+      void despacharSemPerguntar(reservados, undefined, nomes.length === 1 ? nomes[0] : null);
+    }
+    if (!semQuemLeva.length) return;
+    if (entregadores.length > 0) {
+      setQuemLeva(semQuemLeva);
+      return;
+    }
+    void despacharSemPerguntar(semQuemLeva, 'Para escolher quem leva, cadastre um colaborador com a função "Entregador".');
+  }
+
+  // Sem o diálogo: a entrega da plataforma, o pedido que o entregador já pegou pelo QR (o servidor mantém quem o reservou) e a
+  // loja sem entregador. O servidor pediu quem leva (alguém acabou de cadastrar um entregador, ou a reserva foi desfeita): abre o
+  // "Quem leva?".
+  async function despacharSemPerguntar(lista: any[], dica?: string, nome: string | null = null) {
+    try {
+      const r = await api.despacharVarios(lista.map((p) => ({ id: p.id, de: p.status })), null);
+      depoisDoDespacho(lista, r, nome, dica);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'QUEM_LEVA') {
+        setQuemLeva(lista);
+      } else {
+        toast.error(e instanceof Error ? e.message : 'Não deu para despachar.');
+      }
+      void reload();
+    }
+  }
+
+  // O que saiu e o que não saiu, pedido a pedido (a resposta diz o que foi feito — V150): o QR que chegou antes, o cliente
+  // alterando (o diálogo de sempre, com um pedido só), a etapa que mudou.
+  function depoisDoDespacho(lista: any[], r: RespostaDoDespachoDeVarios, nome: string | null, dica?: string) {
+    const com = nome ? ` com ${nome}` : '';
+    if (r.despachados > 0)
+      toast.success(
+        `${lista.length === 1 ? 'Pedido despachado' : `${r.despachados} pedido(s) despachado(s)`}${com} — em rota.${dica ? ` ${dica}` : ''}`,
+      );
+    for (const f of r.resultados.filter((x) => !x.ok)) {
+      const p = lista.find((x) => x.id === f.id);
+      if (p && lista.length === 1 && f.code === 'PEDIDO_EM_ALTERACAO') {
+        setRecusaTrava({ pedido: p, mensagem: f.erro ?? '' });
+        continue;
+      }
+      toast.error(`${p ? numeroDoPedido(p) : 'Pedido'}: ${f.erro ?? 'não saiu.'}`);
+    }
+    void reload();
   }
   function retornar(p: any) {
     acao(api.retornarDelivery(p.id), 'Pedido voltou para a produção.');
@@ -421,6 +480,44 @@ export default function DeliveryPage() {
     }
     await finalizarDireto(p);
   }
+
+  // "Conferir esta" do acerto do entregador (e o `/delivery?conferir=<id>` que Entregadores e os Relatórios de entrega abrem):
+  // a conferência de hoje, pedido a pedido — o mesmo "Finalizar" (com o código, quando pede). O pedido vem da lista do Painel;
+  // fora dela (a tela ainda não releu), da leitura da lista agora.
+  async function conferirPedido(id: string) {
+    let p = (pedidos ?? []).find((x: any) => x.id === id);
+    if (!p) {
+      try {
+        const ps = (await api.deliveryPedidos()) as any[];
+        p = (Array.isArray(ps) ? ps : []).find((x: any) => x.id === id);
+      } catch {
+        /* o aviso abaixo */
+      }
+    }
+    if (!p) {
+      toast.error('Este pedido não está mais em aberto no Painel. Confira em Delivery › Relatórios de entrega.');
+      return;
+    }
+    setSel(p);
+    await finalizarFlow(p);
+  }
+  // `/delivery?conferir=<id>`: depois da primeira leitura, uma vez; o endereço volta a `/delivery` (recarregar não repete).
+  const conferirDaUrl = useRef(false);
+  useEffect(() => {
+    if (conferirDaUrl.current || pedidos == null) return;
+    conferirDaUrl.current = true;
+    let id: string | null = null;
+    try {
+      id = new URLSearchParams(window.location.search).get('conferir');
+    } catch {
+      /* endereço sem consulta */
+    }
+    if (!id) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    void conferirPedido(id);
+    // Só na primeira leitura da lista.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidos]);
 
   // Conclui direto (pago online conclui; a-receber abre a conferência valor + forma).
   async function finalizarDireto(p: any) {
@@ -458,20 +555,28 @@ export default function DeliveryPage() {
     else setMarcadosAnd(val);
   };
 
-  // Avança em massa os pendentes marcados (aceita/despacha conforme o status).
+  // Avança em massa os pendentes marcados: aceita os em análise, avança as retiradas e despacha as entregas — um "Quem leva?"
+  // só para as da loja (AE-8). O aviso diz o que avançou e o que não avançou.
   async function avancarEmMassa() {
     const alvos = pendentes.filter((p) => marcadosPend.has(p.id));
     if (!alvos.length) return;
-    await Promise.allSettled(
-      alvos.map((p) => {
-        if (p.status === 'novo') return api.aceitarDelivery(p.id);
-        if (p.tipo !== 'retirada' && ['confirmado', 'pronto'].includes(p.status)) return api.despacharDelivery(p.id);
-        return api.avancarDelivery(p.id, { de: p.status });
-      }),
-    );
+    const aDespachar = alvos.filter((p) => p.tipo !== 'retirada' && ['confirmado', 'pronto'].includes(p.status));
+    const outros = alvos.filter((p) => !aDespachar.includes(p));
     setMarcadosPend(new Set());
-    await reload();
-    toast.success(`${alvos.length} pedido(s) avançado(s).`);
+    if (outros.length) {
+      const rs = await Promise.allSettled(
+        outros.map((p) => (p.status === 'novo' ? api.aceitarDelivery(p.id) : api.avancarDelivery(p.id, { de: p.status }))),
+      );
+      const falhas = rs.filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+      const ok = outros.length - falhas.length;
+      if (ok) toast.success(`${ok} pedido(s) avançado(s).`);
+      if (falhas.length) {
+        const motivo = falhas[0].reason instanceof Error ? falhas[0].reason.message : 'erro';
+        toast.error(`${falhas.length} pedido(s) não avançaram: ${motivo}`);
+      }
+      void reload();
+    }
+    despacharFlow(aDespachar);
   }
 
   // Finaliza em massa os "em andamento" marcados. Pagos online concluem direto; os
@@ -512,7 +617,7 @@ export default function DeliveryPage() {
         if (sel.status === 'novo') {
           acao(api.aceitarDelivery(sel.id), 'Pedido aceito e enviado à produção.');
         } else if (sel.tipo !== 'retirada' && ['confirmado', 'pronto'].includes(sel.status)) {
-          despacharFlow(sel);
+          despacharFlow([sel]);
         } else {
           avancar(sel);
         }
@@ -681,6 +786,7 @@ export default function DeliveryPage() {
                   origem="delivery"
                   embedded
                   avisoVazio="Caixa de entregas fechado — abra para controlar troco e dinheiro na entrega."
+                  aoConferirPedido={(id) => void conferirPedido(id)}
                 />
               </div>
             )}
@@ -753,7 +859,7 @@ export default function DeliveryPage() {
               <Link
                 href="/delivery/relatorios"
                 className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-sm font-medium hover:bg-muted"
-                title="Relatórios de entrega — entregas, tempo médio e ganhos por entregador"
+                title="Relatórios de entrega — os pedidos do dia e do turno, e as entregas, o tempo e os ganhos por entregador"
               >
                 📊 Relatórios
               </Link>
@@ -867,7 +973,15 @@ export default function DeliveryPage() {
             {/* Coluna direita: preview + painel de botões */}
             <div className="flex min-w-0 flex-col gap-3 lg:min-h-0">
               <PreviewPedido className="lg:min-h-0 lg:flex-1" pedido={sel} onAbrirDetalhe={() => { if (sel) { setDetalheModo('view'); setDetalhe(sel); } }} />
-              <PainelAcoes acoes={acoes} temSel={!!sel} nPend={marcadosPend.size} nAnd={marcadosAnd.size} fila={fila} filaAviso={filaAviso} />
+              <PainelAcoes
+                acoes={acoes}
+                temSel={!!sel}
+                nPend={marcadosPend.size}
+                nAnd={marcadosAnd.size}
+                fila={fila}
+                filaAviso={filaAviso}
+                onReceber={() => setAcertoAberto(true)}
+              />
             </div>
           </div>
         )}
@@ -884,16 +998,31 @@ export default function DeliveryPage() {
         )}
       </div>
 
-      {/* Modal: despachar (escolher entregador) */}
-      {despacho && (
-        <DespachoModal
-          pedido={despacho}
-          entregadores={entregadores}
-          onFechar={() => setDespacho(null)}
-          onConfirmar={async (ent) => {
-            await acao(api.despacharDelivery(despacho.id, ent as any), 'Pedido despachado — em rota.', despacho);
-            setDespacho(null);
+      {/* "Quem leva?" (AE-8): o despacho de entrega da loja, um pedido ou vários */}
+      {quemLeva && (
+        <QuemLevaDialogo
+          pedidos={quemLeva}
+          aoFechar={() => setQuemLeva(null)}
+          aoTerminar={(r, nome) => {
+            // Só o fim do próprio diálogo o fecha: a resposta de um despacho "sem perguntar" (o iFood da mesma seleção) não.
+            const doDialogo = quemLeva;
+            setQuemLeva(null);
+            depoisDoDespacho(doDialogo, r, nome);
           }}
+        />
+      )}
+
+      {/* O acerto do entregador (AE-1 a AE-9): "Conferir esta" fecha a gaveta e abre a conferência de hoje do pedido. */}
+      {acertoAberto && (
+        <AcertoGaveta
+          entregadorId={null}
+          comSeletor
+          aoFechar={() => setAcertoAberto(false)}
+          aoConferir={(id) => {
+            setAcertoAberto(false);
+            void conferirPedido(id);
+          }}
+          aoMudar={() => void reload()}
         />
       )}
 
@@ -1435,7 +1564,23 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
 }
 
 // ---- Painel de ações (botões do mockup) ----
-function PainelAcoes({ acoes, temSel, nPend, nAnd, fila, filaAviso }: { acoes: any; temSel: boolean; nPend: number; nAnd: number; fila: any[]; filaAviso: string | null }) {
+function PainelAcoes({
+  acoes,
+  temSel,
+  nPend,
+  nAnd,
+  fila,
+  filaAviso,
+  onReceber,
+}: {
+  acoes: any;
+  temSel: boolean;
+  nPend: number;
+  nAnd: number;
+  fila: any[];
+  filaAviso: string | null;
+  onReceber: () => void;
+}) {
   const Btn = ({ a, label, variant = 'outline' as const }: { a: any; label: string; variant?: 'default' | 'outline' }) => (
     <Button
       type="button"
@@ -1462,6 +1607,10 @@ function PainelAcoes({ acoes, temSel, nPend, nAnd, fila, filaAviso }: { acoes: a
           <Btn a={acoes.reimprimir} label="REIMPRIMIR" />
           <Btn a={acoes.editarPedido} label="EDITAR PEDIDO" />
           <Btn a={acoes.nf} label="NF-e" />
+          {/* O acerto do entregador (AE-1): não depende do pedido selecionado — abre a gaveta com o seletor. */}
+          <Button type="button" variant="outline" className="col-span-2 h-10 justify-center text-xs font-bold" onClick={onReceber}>
+            🧾 RECEBER DO ENTREGADOR
+          </Button>
         </div>
         {/* Frente 2c — fila de entregadores (iniciais). 1º da fila = destaque; em entrega = apagado. */}
         <div className="w-14 shrink-0">
@@ -1801,44 +1950,6 @@ function EntregaComCodigoModal({
         )}
       </form>
     </Dialogo>
-  );
-}
-
-// ---- Modal de despacho: escolhe o entregador (função Entregador) ----
-function DespachoModal({ pedido, entregadores, onFechar, onConfirmar }: {
-  pedido: any;
-  entregadores: any[];
-  onFechar: () => void;
-  onConfirmar: (ent: { entregadorId?: string | null; entregadorNome: string; entregadorTelefone?: string | null }) => void;
-}) {
-  const opcoes = [{ id: '', nome: 'Nenhum', telefone: null }, ...entregadores];
-  const [sel, setSel] = useState(opcoes[0]);
-  return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4" onClick={onFechar}>
-      <Card className="w-full max-w-sm p-5" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-display font-semibold">Despachar {pedido.displayId ?? 'pedido'}</h3>
-        <p className="mb-3 mt-0.5 text-xs text-muted-foreground">
-          Quem vai levar? {entregadores.length === 0 && '(cadastre colaboradores com a função "Entregador" para aparecerem aqui)'}
-        </p>
-        <div className="space-y-1.5">
-          {opcoes.map((e) => (
-            <button
-              key={e.id || 'nenhum'}
-              type="button"
-              onClick={() => setSel(e)}
-              className={`flex w-full items-center justify-between rounded-lg border p-2.5 text-left text-sm ${sel.id === e.id ? 'border-primary bg-primary/10' : 'border-border'}`}
-            >
-              <span className="font-medium">{e.id ? '🛵 ' : ''}{e.nome}</span>
-              {e.telefone && <span className="text-xs text-muted-foreground">📞 {e.telefone}</span>}
-            </button>
-          ))}
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button type="button" variant="ghost" className="flex-1" onClick={onFechar}>Cancelar</Button>
-          <Button type="button" className="flex-1" onClick={() => onConfirmar({ entregadorId: sel.id || null, entregadorNome: sel.nome, entregadorTelefone: sel.telefone })}>Despachar</Button>
-        </div>
-      </Card>
-    </div>
   );
 }
 

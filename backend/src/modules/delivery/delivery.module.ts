@@ -33,6 +33,9 @@ import { PausaDoCanalService } from './pausa-do-canal.service';
 import { PausaNosCanaisService } from './pausa-nos-canais.service';
 import { OrzuniModule } from '../orzuni/orzuni.module';
 import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
+import { DeliveryAcertoController } from './delivery-acerto.controller';
+import { AcertoEntregadorService } from './acerto-entregador.service';
+import { PagoEntregueProcessor } from './pago-entregue.processor';
 
 @Module({
   imports: [
@@ -51,7 +54,8 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     FiscalModule, // C14/E4, P1c: o CPF na nota pelo atendente — a nota da venda e a troca dela (`DeliveryService.cpfNaNota`)
   ],
   controllers: [DeliveryController, DespachoPublicoController, DeliveryLojaController,
-    EntregadoresAoVivoController],
+    EntregadoresAoVivoController,
+    DeliveryAcertoController], // frente 2: o "Quem leva?", o acerto do entregador e os pedidos do dia e do turno
   providers: [DeliveryService, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
     TotemExpiracaoProcessor, CloudFallbackProcessor, PedidoEnvioProcessor, EntregadoresAoVivoService,
     AvisoDeAtrasoProcessor, // o aviso automático de atraso (mig 347), só na nuvem
@@ -62,8 +66,11 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     BaixaDoConcluidoProcessor, // a baixa do estoque que falhou na conclusão manual, refeita (DP-01 da R2), nos dois lados
     EstornoBeneficioProcessor, // o estorno do cashback e dos pontos do pedido cancelado que falhou, retomado (PROMO-R1-02), nos dois lados
     PausaDoCanalService, // a pausa dos pedidos por canal e por loja (mig 392)
-    PausaNosCanaisService], // F5: a pausa levada ao iFood (pelo Orzuni) e à 99, só na nuvem
-  // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393).
-  exports: [DeliveryService, PausaDoCanalService],
+    PausaNosCanaisService, // F5: a pausa levada ao iFood (pelo Orzuni) e à 99, só na nuvem
+    AcertoEntregadorService, // frente 2: o acerto do entregador com a loja e os pedidos do dia e do turno (sem migration)
+    PagoEntregueProcessor], // AE-14: o pago entregue há 30 minutos finaliza sozinho, nos dois lados
+  // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393). AcertoEntregadorService: o que cada
+  // entregador tem em aberto com a loja no fechamento do pagamento dele (AE-10, `EntregadorService.fechamentoEntregadores`).
+  exports: [DeliveryService, PausaDoCanalService, AcertoEntregadorService],
 })
 export class DeliveryModule {}

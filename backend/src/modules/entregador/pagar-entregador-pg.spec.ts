@@ -10,6 +10,7 @@ import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from '../../auth/roles.guard';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
+import { AcertoEntregadorService } from '../delivery/acerto-entregador.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { hojeISO } from '../../common/data';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
@@ -98,6 +99,80 @@ descrever('pagar o entregador (Postgres)', () => {
     const [depois] = (await comLista.fechamentoEntregadores(t)) as LinhaDoAcerto[];
     expect(depois).toMatchObject({ entregas: 0, total: 0, pagoNoTurno: true, pagoCentavos: 2400 });
     expect(recusaDoAcerto(depois)).toBe('Moto Um já foi pago neste turno do caixa de entregas (R$ 24,00). Um novo pagamento só no próximo turno.');
+  });
+
+  // O AVISO DO "FINALIZAR E PAGAR" (AE-10, a frente do acerto do entregador): "Depois de receber as comandas" é o pagamento com as
+  // comandas que ele ainda tem em aberto finalizadas — a mesma `calcular`, cada comanda como uma entrega, com a taxa dela. O
+  // recebimento conclui o pedido agora (o caminho inteiro, pelo "Finalizar", está em `delivery/acerto-entregador-pg.spec.ts`); aqui,
+  // a conclusão é a que o pagamento lê. As comandas e a soma por forma são as do acerto (`emAbertoParaOPagamento`, que só lê).
+  describe('o que ele tem em aberto com a loja (AE-10)', () => {
+    /** O pedido de entrega a receber, que saiu com ele e ainda não voltou à loja. */
+    const emAberto = async (t: string, p: string, o: { status: string; total: number; taxa: number; forma: string; trocoPara: number | null }) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, canal, tipo, status, total, taxa_entrega, entregador_id, forma_pagamento, troco_para, pago,
+                                       status_pagamento, despachado_em, entregue_em)
+           values ($1, 'cardapio', 'entrega', $3, $4, $5, $2, $6, $7, false, 'na_entrega', now(), case when $3 = 'entregue' then now() end)
+           returning id`,
+          [t, p, o.status, o.total, o.taxa, o.forma, o.trocoPara],
+        )
+      )[0].id as string;
+
+    it('"Depois de receber" é o que o pagamento paga depois que as comandas em aberto são finalizadas', async () => {
+      const { t, p } = await montar();
+      const acerto = new AcertoEntregadorService(db, {} as any, {} as any);
+      const comAcerto = new EntregadorService(
+        db,
+        { listarEntregadores: async () => [{ id: p, nome: 'Moto Um' }] } as any,
+        {} as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        acerto,
+      );
+      // Além das 3 entregas concluídas de R$ 8: R$ 40 em dinheiro com troco para R$ 50 (taxa R$ 6) e R$ 30 no crédito (taxa R$ 7,50).
+      const a = await emAberto(t, p, { status: 'entregue', total: 40, taxa: 6, forma: 'dinheiro', trocoPara: 50 });
+      const b = await emAberto(t, p, { status: 'despachado', total: 30, taxa: 7.5, forma: 'Crédito', trocoPara: null });
+
+      const [antes] = await comAcerto.fechamentoEntregadores(t);
+      expect(antes).toMatchObject({ entregas: 3, diaria: 0, taxas: 2400, total: 2400 });
+      expect(antes.emAberto).toEqual({
+        comandas: 2,
+        apresentar: 80,
+        formas: [
+          { grupo: 'dinheiro', rotulo: 'Dinheiro', apresentar: 50 },
+          { grupo: 'credito', rotulo: 'Crédito', apresentar: 30 },
+        ],
+        incompleto: false,
+      });
+      expect(antes.depoisDeReceber).toEqual({ entregas: 5, diaria: 0, taxas: 3750, total: 3750 });
+
+      await q(`update pedido_externo set status = 'concluido', pago = true, status_pagamento = 'aprovado', concluido_em = now() where id = any($1::uuid[])`, [
+        [a, b],
+      ]);
+      const [depois] = await comAcerto.fechamentoEntregadores(t);
+      expect(depois).toMatchObject({ entregas: 5, taxas: 3750, total: 3750, depoisDeReceber: null });
+      expect(depois.emAberto).toEqual({ comandas: 0, apresentar: 0, formas: [], incompleto: false });
+      expect(await comAcerto.pagarEntregador(t, null, p)).toMatchObject({ entregas: 5, taxas: 3750, total: 3750 });
+    });
+
+    it('o pedido pago e o de outro entregador não entram; sem o serviço do acerto, o fechamento diz que não leu', async () => {
+      const { t, p } = await montar();
+      const outro = (await q(`insert into colaborador (tenant_id, nome) values ($1, 'Moto Dois') returning id`, [t]))[0].id as string;
+      await emAberto(t, outro, { status: 'entregue', total: 25, taxa: 5, forma: 'dinheiro', trocoPara: null });
+      await q(
+        `insert into pedido_externo (tenant_id, canal, tipo, status, total, taxa_entrega, entregador_id, forma_pagamento, pago, status_pagamento, entregue_em)
+         values ($1, 'cardapio', 'entrega', 'entregue', 36, 4, $2, 'pix', true, 'aprovado', now())`,
+        [t, p],
+      );
+      const lista = { listarEntregadores: async () => [{ id: p, nome: 'Moto Um' }] } as any;
+      const comAcerto = new EntregadorService(db, lista, {} as any, undefined, undefined, undefined, undefined, new AcertoEntregadorService(db, {} as any, {} as any));
+      const [l] = await comAcerto.fechamentoEntregadores(t);
+      expect(l).toMatchObject({ entregas: 3, total: 2400, emAberto: { comandas: 0, apresentar: 0, formas: [], incompleto: false }, depoisDeReceber: null });
+      const [semAcerto] = await new EntregadorService(db, lista, {} as any).fechamentoEntregadores(t);
+      expect(semAcerto).toMatchObject({ entregas: 3, total: 2400, emAberto: null, depoisDeReceber: null });
+    });
   });
 
   it('paga uma vez: fechamento, sangria e os pedidos marcados; pagar de novo diz que não há nada', async () => {
