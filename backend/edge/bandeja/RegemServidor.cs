@@ -236,15 +236,17 @@ namespace Regem.Servidor
     }
 
     // ===== os servicos do Windows deste servidor (lidos sem precisar de administrador) =====
+    // { nome no Windows, nome na tela, o que para sem ele } - a consequencia e a do papel de cada servico no instalador
+    // (instalar-servicos.ps1 e instalar-tudo.ps1).
     public static class Servicos
     {
         public static readonly string[][] Lista = new string[][]
         {
-            new string[] { "RegemEdgeApi", "Sistema" },
-            new string[] { "RegemEdgePg", "Banco de dados" },
-            new string[] { "RegemEdgeSync", "Sincroniza\u00e7\u00e3o" },
-            new string[] { "RegemEdgeImpressao", "Impress\u00e3o" },
-            new string[] { "RegemEdgeWeb", "Telas" },
+            new string[] { "RegemEdgeApi", "Sistema", "os caixas e os aparelhos da loja ficam sem ele" },
+            new string[] { "RegemEdgePg", "Banco de dados", "o sistema deste servidor fica sem os dados" },
+            new string[] { "RegemEdgeSync", "Sincroniza\u00e7\u00e3o", "esta loja e a nuvem n\u00e3o trocam dados enquanto ela estiver parada" },
+            new string[] { "RegemEdgeImpressao", "Impress\u00e3o", "a fila de impress\u00e3o deste servidor n\u00e3o anda" },
+            new string[] { "RegemEdgeWeb", "Telas", "os PCs n\u00e3o abrem o Regem pelo endere\u00e7o deste servidor" },
         };
         public static bool[] Ler()
         {
@@ -257,6 +259,14 @@ namespace Regem.Servidor
             return r;
         }
         public static int Rodando(bool[] s) { int n = 0; if (s != null) foreach (bool b in s) if (b) n++; return n; }
+        // Os indices dos servicos parados (sem leitura ainda: nenhum - nao se afirma parado o que nao foi lido).
+        public static List<int> Parados(bool[] s)
+        {
+            List<int> r = new List<int>();
+            if (s == null) return r;
+            for (int i = 0; i < Lista.Length && i < s.Length; i++) if (!s[i]) r.Add(i);
+            return r;
+        }
     }
 
     // ===== cores (o tema claro/escuro do Windows) =====
@@ -511,20 +521,34 @@ namespace Regem.Servidor
             return Icon.FromHandle(b.GetHicon());
         }
 
-        // 0 = verde, 1 = amarelo (um caixa, estacao ou KDS caiu), 2 = cinza (o sistema nao responde)
-        public static int Nivel(Dictionary<string, object> est)
+        // 0 = verde, 1 = amarelo (um servico deste computador parado, ou um caixa, estacao ou KDS caiu), 2 = cinza (o sistema
+        // nao responde).
+        // EDGE-R1-124 (auditoria do edge, 07/12/2026): o nivel olhava so a API e os aparelhos - com SO a Sincronizacao parada o
+        // painel mostrava "4 de 5 servicos rodando" com a bolinha verde e "Tudo funcionando". Agora a API E os cinco servicos
+        // decidem, e a frase separa servico parado, sistema que nao responde e aparelho sem contato.
+        public static int Nivel(Dictionary<string, object> est, bool[] servicos)
         {
             if (est == null) return 2;
+            if (Servicos.Parados(servicos).Count > 0) return 1;
             return E.Sim(E.Obj(est, "resumo"), "alerta") ? 1 : 0;
         }
 
-        public static string Situacao(Dictionary<string, object> est)
+        public static string Situacao(Dictionary<string, object> est, bool[] servicos)
         {
             if (est == null) return "O sistema deste servidor n\u00e3o responde";
-            List<string> caidos = new List<string>();
-            foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos.Add(E.Txt(a, "nome"));
-            if (caidos.Count == 0) return "Tudo funcionando";
-            return caidos.Count == 1 ? "1 aparelho parou de responder" : caidos.Count + " aparelhos pararam de responder";
+            List<string> partes = new List<string>();
+            List<int> parados = Servicos.Parados(servicos);
+            if (parados.Count == 1) partes.Add("Servi\u00e7o parado: " + Servicos.Lista[parados[0]][1]);
+            else if (parados.Count > 1)
+            {
+                List<string> nomes = new List<string>();
+                foreach (int i in parados) nomes.Add(Servicos.Lista[i][1]);
+                partes.Add(parados.Count + " servi\u00e7os parados: " + string.Join(", ", nomes.ToArray()));
+            }
+            int caidos = 0;
+            foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos++;
+            if (caidos > 0) partes.Add(caidos == 1 ? "1 aparelho parou de responder" : caidos + " aparelhos pararam de responder");
+            return partes.Count == 0 ? "Tudo funcionando" : string.Join(" \u00b7 ", partes.ToArray());
         }
 
         // Le o estado e os servicos sem travar a tela.
@@ -548,8 +572,8 @@ namespace Regem.Servidor
             ErroLeitura = erro;
             EstadoServicos = sv;
             if (novo != null) LidoEm = DateTime.UtcNow;
-            icone.Icon = icones[Nivel(Estado)];
-            string dica = "Regem servidor: " + Situacao(Estado);
+            icone.Icon = icones[Nivel(Estado, EstadoServicos)];
+            string dica = "Regem servidor: " + Situacao(Estado, EstadoServicos);
             icone.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
             Avisar();
             if (painel != null && !painel.IsDisposed && painel.Visible) painel.Mostrar();
@@ -599,7 +623,7 @@ namespace Regem.Servidor
         {
             menu.Items.Clear();
             Rotulo(T.Titulo, true);
-            Rotulo(Estado == null ? (ErroLeitura != "" ? "N\u00e3o responde: " + ErroLeitura : "Lendo o sistema deste servidor...") : Situacao(Estado));
+            Rotulo(Estado == null ? (ErroLeitura != "" ? "N\u00e3o responde: " + ErroLeitura : "Lendo o sistema deste servidor...") : Situacao(Estado, EstadoServicos));
             menu.Items.Add(new ToolStripSeparator());
             Item("Abrir o painel", delegate { AlternarPainel(); });
             ToolStripMenuItem codigo = new ToolStripMenuItem("Gerar c\u00f3digo para parear");
@@ -908,17 +932,24 @@ namespace Regem.Servidor
         void MontarFaixa(Dictionary<string, object> est)
         {
             faixa.Controls.Clear();
-            int nivel = Bandeja.Nivel(est);
+            int nivel = Bandeja.Nivel(est, dona.EstadoServicos);
             faixa.BackColor = nivel == 0 ? c.OkFundo : nivel == 1 ? c.AvisoFundo : c.CritFundo;
             FlowLayoutPanel col = faixa;
-            col.Controls.Add(Rot(Bandeja.Situacao(est), c.Tinta, 9.75f, FontStyle.Bold, Largura - 40));
+            col.Controls.Add(Rot(Bandeja.Situacao(est, dona.EstadoServicos), c.Tinta, 9.75f, FontStyle.Bold, Largura - 40));
             string detalhe;
             if (est == null) detalhe = "Os caixas e os aparelhos da loja tamb\u00e9m ficam sem ele." + (dona.ErroLeitura != "" && dona.ErroLeitura != Api.NaoResponde ? " (" + dona.ErroLeitura + ")" : "");
             else
             {
+                // EDGE-R1-124: o servico parado vem primeiro, com o que para sem ele e o que fazer (o texto do instalador).
+                List<string> linhas = new List<string>();
+                List<int> parados = Servicos.Parados(dona.EstadoServicos);
+                foreach (int i in parados) linhas.Add(Servicos.Lista[i][1] + ": " + Servicos.Lista[i][2] + ".");
+                if (parados.Count > 0) linhas.Add("Reinicie este computador; se continuar parado, fale com o suporte do Regem.");
                 List<string> caidos = new List<string>();
                 foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos.Add(E.Txt(a, "nome"));
-                detalhe = caidos.Count > 0 ? string.Join(" \u00b7 ", caidos.ToArray()) : "Os aparelhos que avisam presen\u00e7a est\u00e3o respondendo.";
+                if (caidos.Count > 0) linhas.Add(string.Join(" \u00b7 ", caidos.ToArray()));
+                else if (parados.Count == 0) linhas.Add("Os aparelhos que avisam presen\u00e7a est\u00e3o respondendo.");
+                detalhe = string.Join("\r\n", linhas.ToArray());
             }
             col.Controls.Add(Rot(detalhe, c.Tinta, 9, FontStyle.Regular, Largura - 40));
         }
@@ -1365,8 +1396,13 @@ namespace Regem.Servidor
             {
                 Dictionary<string, object> est = api.Chamar("GET", "/estado", null);
                 Dictionary<string, object> s = E.Obj(est, "servidor");
-                sb.AppendLine("nivel=" + Bandeja.Nivel(est));
-                sb.AppendLine("situacao=" + Bandeja.Situacao(est));
+                // EDGE-R1-124: o que o icone mostraria = a API E os cinco servicos deste computador.
+                bool[] sv = Servicos.Ler();
+                sb.AppendLine("nivel=" + Bandeja.Nivel(est, sv));
+                sb.AppendLine("situacao=" + Bandeja.Situacao(est, sv));
+                List<string> servicos = new List<string>();
+                for (int i = 0; i < Servicos.Lista.Length; i++) servicos.Add(Servicos.Lista[i][0] + ":" + (sv[i] ? "rodando" : "parado"));
+                sb.AppendLine("servicos=" + string.Join("|", servicos.ToArray()));
                 sb.AppendLine("servidor=" + E.Txt(s, "versao") + "|" + E.Txt(s, "loja") + "|" + E.Txt(E.Obj(s, "nuvem"), "linha"));
                 foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos"))
                 {
