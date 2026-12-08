@@ -16,6 +16,8 @@ import { SyncService } from './sync.service';
 //  • EDGE-R1-81: a lista da nuvem parava nos 500 primeiros da ordem; com 501 esperando a loja, o mais antigo nunca aparecia —
 //    em quatro conferências a loja viu zero faltando e não o pediu. Agora a lista é paginada (prioridade, data, id) e a loja
 //    guarda a posição entre as conferências.
+//  • EDGE-R1-91: o pagamento gravado na nuvem com data anterior ao cursor da loja não descia pelo pull e, com o pedido na mesma
+//    versão dos dois lados, a conferência não o via. Agora a lista leva os ids dos pagamentos de cada pedido.
 // A nuvem é o `SyncService` de verdade (banco do teste, empresas só deste arquivo); a loja é um banco NOVO só deste arquivo,
 // com as migrations do instalador (o daemon mexe no `sync_state`, sem empresa — ERR-329, ERR-990), e o daemon roda de verdade
 // (`--conferir-pedidos`), como o `edge-r1-recebimento-daemon.spec`.
@@ -132,6 +134,7 @@ if (URL_PG) {
     await loja?.end().catch(() => undefined);
     if (nomeBanco) await nuvem?.query(`drop database if exists "${nomeBanco}" with (force)`).catch(() => undefined);
     await nuvem?.query('delete from pedido_externo where tenant_id = $1', [T]).catch(() => undefined);
+    await nuvem?.query('delete from sync_exclusao where tenant_id = $1', [T]).catch(() => undefined);
     await nuvem?.query('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
     await nuvem?.query('delete from unidade where tenant_id = $1', [T]).catch(() => undefined);
     await nuvem?.query('delete from empresa where id = $1', [T]).catch(() => undefined);
@@ -153,8 +156,12 @@ const ambienteDoDaemon = (extra: Record<string, string> = {}) => ({
 const conferir = (extra: Record<string, string> = {}) => rodar([DAEMON, '--conferir-pedidos'], ambienteDoDaemon(extra));
 const naLoja = async (ids: string[]) =>
   Number((await loja.query(`select count(*)::int as n from pedido_externo where id = any($1::uuid[])`, [ids])).rows[0].n);
+const pagamentoNaLoja = async (id: string) =>
+  Number((await loja.query(`select count(*)::int as n from pedido_externo_pagamento where id = $1`, [id])).rows[0].n) === 1;
 const estado = async (chave: string) =>
   ((await loja.query(`select valor from sync_state where chave = $1`, [chave])).rows[0]?.valor as string | undefined) ?? null;
+const gravarEstado = (chave: string, valor: string) =>
+  loja.query(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [chave, valor]);
 
 /**
  * `n` pedidos esperando a loja na NUVEM (novo, sem venda, do mais novo ao mais antigo, 10 s entre eles, terminando `ateHa`
@@ -187,7 +194,8 @@ async function limparPedidos() {
   listas.length = 0;
   await nuvem.query('delete from pedido_externo where tenant_id = $1', [T]);
   await loja.query('delete from pedido_externo where tenant_id = $1', [T]);
-  await loja.query(`delete from sync_state where chave in ('conferencia_pedidos_apos')`);
+  await loja.query('delete from sync_exclusao where tenant_id = $1', [T]); // a exclusão anotada pelo teste do 91 não sobe depois
+  await loja.query(`delete from sync_state where chave in ('conferencia_pedidos_apos', 'pull_cursores')`);
 }
 
 // ── EDGE-R1-81 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -339,6 +347,96 @@ descrever('EDGE-R1-81: o servidor da loja chega ao pedido mais antigo (daemon de
     // 200 + 200 + 100 da 2ª página (a posição parada nela) e, só então, os 11 da 3ª
     expect(pedidosPeloId.map((x) => x.length)).toEqual([200, 200, 100, 11]);
     expect(await naLoja(ids)).toBe(1011);
+    expect(errosDaNuvem).toEqual([]);
+  });
+});
+
+// ── EDGE-R1-91 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+descrever('EDGE-R1-91: a conferência confere os pagamentos de cada pedido', () => {
+  afterEach(() => limparPedidos());
+
+  it('na lista, cada pedido leva os ids dos pagamentos dele (`pg`, em ordem); sem pagamento, sem o campo', async () => {
+    const [comPg, semPg] = await pedidos(2, 0);
+    const g = (
+      await nuvem.query(
+        `insert into pedido_externo_pagamento (tenant_id, pedido_externo_id, forma, valor)
+         values ($1, $2, 'pix', 10), ($1, $2, 'dinheiro', 5) returning id::text as id`,
+        [T, comPg],
+      )
+    ).rows.map((x) => x.id as string).sort();
+    const l = JSON.parse(JSON.stringify(await svc.pedidosPendentes(T, LOJA)));
+    expect(l.pedidos.find((x: any) => x.id === comPg).pg).toEqual(g);
+    expect(l.pedidos.find((x: any) => x.id === semPg)).not.toHaveProperty('pg');
+  });
+
+  it('o cenário do auditor — o pedido igual dos dois lados e um pagamento da nuvem atrás do cursor da loja: chega (antes: zero faltando)', async () => {
+    const [id] = await pedidos(1, 1);
+    const pagamento = (
+      await nuvem.query(
+        `insert into pedido_externo_pagamento (tenant_id, pedido_externo_id, forma, valor, created_at)
+         values ($1, $2, 'pix', 42.5, now() - interval '2 hours') returning id::text as id`,
+        [T, id],
+      )
+    ).rows[0].id as string;
+    // O pedido na MESMA versão dos dois lados (nenhum gatilho da nuvem mexe nele ao gravar o pagamento; igualado por garantia).
+    const versao = (await nuvem.query(`select updated_at::text as v from pedido_externo where id = $1`, [id])).rows[0].v;
+    await loja.query(`update pedido_externo set updated_at = $2 where id = $1`, [id, versao]);
+    // O cursor do recebimento da loja já passou dele: o pull não o traria.
+    const cursores = JSON.stringify({ pedido_externo_pagamento: `${new Date().toISOString()}|ffffffff-ffff-ffff-ffff-ffffffffffff` });
+    await gravarEstado('pull_cursores', cursores);
+    const r = await conferir();
+    expect(r.codigo).toBe(0);
+    // antes: "faltavam":0 e nada pedido pelo id
+    expect(pedidosPeloId).toEqual([[id]]);
+    expect(await pagamentoNaLoja(pagamento)).toBe(true);
+    expect(r.saida).toMatch(/1 pagamento\(s\) que faltava\(m\) aqui/);
+    expect(await estado('pull_cursores')).toBe(cursores); // a conferência não mexe no cursor
+    // Com o pagamento aqui, a próxima não pede de novo (nada de laço a cada 30 s).
+    const r2 = await conferir();
+    expect(resultado(r2.saida)).toMatchObject({ faltavam: 0 });
+    expect(pedidosPeloId).toHaveLength(1);
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  it('no pedido que a loja já aceitou só entra o pagamento que falta — a linha do pedido fica, e o que a loja apagou não volta', async () => {
+    const [id] = await pedidos(1, 1);
+    const [A, B] = (
+      await nuvem.query(
+        `insert into pedido_externo_pagamento (tenant_id, pedido_externo_id, forma, valor)
+         values ($1, $2, 'pix', 30), ($1, $2, 'dinheiro', 12.5) returning id::text as id`,
+        [T, id],
+      )
+    ).rows.map((x) => x.id as string);
+    // Na loja: o pedido aceito (com a venda) e o B recebido e depois apagado AQUI (a divisão refeita no caixa; a exclusão ainda
+    // não subiu) — pela sessão do PDV, sem a marca do sync: o gatilho anota a exclusão.
+    const venda = randomUUID();
+    await loja.query(`update pedido_externo set status = 'confirmado', comanda_id = $2, updated_at = now() where id = $1`, [id, venda]);
+    await loja.query(
+      `insert into pedido_externo_pagamento (id, tenant_id, pedido_externo_id, forma, valor) values ($1, $2, $3, 'dinheiro', 12.5)`,
+      [B, T, id],
+    );
+    const doCaixa = new Pool({ connectionString: lojaUrl, max: 1 });
+    try {
+      await doCaixa.query(`delete from pedido_externo_pagamento where id = $1`, [B]);
+    } finally {
+      await doCaixa.end();
+    }
+    expect(Number((await loja.query(`select count(*)::int as n from sync_exclusao where registro_id = $1`, [B])).rows[0].n)).toBe(1);
+    const r = await conferir();
+    expect(r.codigo).toBe(0);
+    // antes: o pedido tocado não era pedido — o pagamento A nunca chegava por aqui
+    expect(pedidosPeloId).toEqual([[id]]);
+    expect(await pagamentoNaLoja(A)).toBe(true);
+    expect(await pagamentoNaLoja(B)).toBe(false); // o que a loja apagou não volta
+    expect((await loja.query(`select status, comanda_id from pedido_externo where id = $1`, [id])).rows[0]).toEqual({
+      status: 'confirmado',
+      comanda_id: venda,
+    });
+    // E não vira laço: o B (apagado aqui) não faz a conferência pedir o pedido de novo.
+    const r2 = await conferir();
+    expect(resultado(r2.saida)).toMatchObject({ faltavam: 0 });
+    expect(pedidosPeloId).toHaveLength(1);
     expect(errosDaNuvem).toEqual([]);
   });
 });

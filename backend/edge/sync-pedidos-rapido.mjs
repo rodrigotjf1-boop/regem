@@ -64,6 +64,30 @@ export function juntarListas(a, b) {
   return { ids, versoes };
 }
 
+// EDGE-R1-91 (auditoria do Edge, 07/12/2026): com cada pedido a nuvem manda os ids dos pagamentos dele (`pg`). Aqui, das páginas
+// da conferência, os pares (pedido, pagamento) — só uuid, sem repetidos, até um teto folgado (cada pedido tem poucos). A nuvem
+// de antes não manda `pg`: nenhum par, e a conferência é a de antes.
+export function pagamentosDaLista(...corpos) {
+  const pedidos = [];
+  const pagamentos = [];
+  const vistos = new Set();
+  for (const corpo of corpos) {
+    for (const p of Array.isArray(corpo?.pedidos) ? corpo.pedidos : []) {
+      const id = String(p?.id ?? '');
+      if (!UUID.test(id) || !Array.isArray(p?.pg)) continue;
+      for (const x of p.pg) {
+        const pg = String(x ?? '');
+        if (!UUID.test(pg) || vistos.has(pg)) continue;
+        vistos.add(pg);
+        pedidos.push(id);
+        pagamentos.push(pg);
+        if (pagamentos.length >= LIMITE_LISTA * 20) return { pedidos, pagamentos };
+      }
+    }
+  }
+  return { pedidos, pagamentos };
+}
+
 // A lista da nuvem, saneada: id (uuid) e versão em texto, sem repetidos, até o teto. O resto é descartado em silêncio —
 // a nuvem é a mesma que manda o pull.
 export function listaDaNuvem(corpo, teto = LIMITE_LISTA) {

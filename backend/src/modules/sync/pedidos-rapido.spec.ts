@@ -89,6 +89,19 @@ describe('conferência rápida dos pedidos (edge/sync-pedidos-rapido.mjs)', () =
     });
     expect(m.juntarListas({ ids: [], versoes: [] }, { ids: [C], versoes: ['vc'] })).toEqual({ ids: [C], versoes: ['vc'] });
   });
+
+  it('EDGE-R1-91: os pagamentos de cada pedido das páginas, em pares — só uuid, sem repetidos; sem `pg`, nenhum par', () => {
+    const P1 = '00000001-0000-4000-8000-000000000000';
+    const P2 = '00000002-0000-4000-8000-000000000000';
+    const G1 = '0000000a-0000-4000-8000-000000000000';
+    const G2 = '0000000b-0000-4000-8000-000000000000';
+    const G3 = '0000000c-0000-4000-8000-000000000000';
+    const pagina1 = { pedidos: [{ id: P1, v: 'x', pg: [G1, G2, 'nao-e-uuid', null] }, { id: 'torto', v: 'x', pg: [G3] }, { id: P2, v: 'x' }] };
+    const pagina2 = { pedidos: [{ id: P2, v: 'x', pg: [G3, G1] }] }; // G1 repetido: vale o primeiro
+    expect(m.pagamentosDaLista(pagina1, pagina2)).toEqual({ pedidos: [P1, P1, P2], pagamentos: [G1, G2, G3] });
+    expect(m.pagamentosDaLista({ pedidos: [{ id: P1, v: 'x' }] })).toEqual({ pedidos: [], pagamentos: [] }); // a nuvem de antes
+    expect(m.pagamentosDaLista(null, [], { pedidos: 'x' })).toEqual({ pedidos: [], pagamentos: [] });
+  });
 });
 
 describe('o daemon usa a conferência (edge/sync-daemon.mjs)', () => {
@@ -118,7 +131,8 @@ describe('o daemon usa a conferência (edge/sync-daemon.mjs)', () => {
     expect(corpo).not.toMatch(/gravarEstadoNa|setState\(|pull_cursor|concluirPull|registrarAusentes|aplicarExclusoes/);
     // Cliente e pagamento: só cria o que falta (sobrescrever desfaria o que a loja mudou e não subiu).
     expect(corpo).toMatch(/await criar\('cliente', tabelas\.cliente\)/);
-    expect(corpo).toMatch(/await criar\('pedido_externo_pagamento', tabelas\.pedido_externo_pagamento\)/);
+    // EDGE-R1-91: o pagamento que a loja apagou (em `sync_exclusao`, ainda não subiu) não volta.
+    expect(corpo).toMatch(/await criar\('pedido_externo_pagamento', await semOsApagadosAqui\(cli, tabelas\.pedido_externo_pagamento\)\)/);
     expect(corpo).toMatch(/inserirSeFaltar\(tabela, row, cli\)/);
   });
 });

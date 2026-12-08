@@ -93,7 +93,7 @@ import { conferirAMarca, gravarOResultado, novaTentativa, pegarOPedido } from '.
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
-  CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas,
+  CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas, pagamentosDaLista,
 } from './sync-pedidos-rapido.mjs';
 import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
@@ -3322,14 +3322,37 @@ async function guardarPosicaoDaLista(posicao) {
 // reaplica a versão que já trouxe). O que a loja já tocou segue só pelo pull, como antes.
 const PEDIDO_AINDA_NAO_TOCADO = "pedido_externo.status = 'novo' and pedido_externo.comanda_id is null";
 
+// EDGE-R1-91: o pagamento que a LOJA apagou (refez a divisão do pagamento; a exclusão está em `sync_exclusao` e ainda não subiu)
+// não volta pela conferência — o pedido pelo id devolve os pagamentos da nuvem, inclusive o que daqui saiu. Lido pela conexão
+// da transação da gravação; a falha da leitura derruba o lote (volta inteiro na próxima conferência). Linha sem id ou empresa
+// em forma de uuid passa adiante: a gravação a recusa e a avisa, como antes.
+const UUID_DA_LINHA = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function semOsApagadosAqui(cli, rows) {
+  const lista = Array.isArray(rows) ? rows : [];
+  const conferir = lista.filter((x) => UUID_DA_LINHA.test(String(x?.id ?? '')) && UUID_DA_LINHA.test(String(x?.tenant_id ?? '')));
+  if (!conferir.length) return lista;
+  const r = await cli.query(
+    `select x.id::text as id
+       from unnest($1::uuid[], $2::uuid[]) as x(id, tenant)
+      where exists (select 1 from sync_exclusao e
+                     where e.tenant_id = x.tenant and e.tabela = 'pedido_externo_pagamento' and e.registro_id = x.id)`,
+    [conferir.map((x) => x.id), conferir.map((x) => x.tenant_id)],
+  );
+  if (!r.rows.length) return lista;
+  const apagados = new Set(r.rows.map((x) => x.id));
+  console.log(`  conferência de pedidos: ${apagados.size} pagamento(s) que a loja apagou não volta(m)`);
+  return lista.filter((x) => !apagados.has(String(x?.id ?? '').toLowerCase()));
+}
+
 // Grava o que a conferência trouxe numa transação: o cliente e o pagamento que FALTAM (só cria — `inserirSeFaltar`) e o
 // pedido com a regra do pull (a mais nova vence, colunas em reconciliação). NUNCA mexe no cursor nem fecha
 // reconciliação: é um pedaço do que o pull traria, não o pull (fechar a tabela com uma resposta parcial a daria por
 // completa). Linha com erro do próprio dado é pulada e avisada; erro de recurso do banco derruba e tenta na próxima vez.
-async function gravarPedidosDaNuvem(tabelas) {
+async function gravarPedidosDaNuvem(tabelas, soPeloPagamento = new Set()) {
   const pedidos = Array.isArray(tabelas?.pedido_externo) ? tabelas.pedido_externo : [];
-  if (!pedidos.length) return { gravados: 0, foraDoCursor: 0 };
+  if (!pedidos.length) return { gravados: 0, pagamentos: 0, foraDoCursor: 0 };
   let gravados = 0;
+  let pagamentos = 0;
   const falhas = [];
   // Lateral do DES-R1-30 (auditoria de desempenho, rodada 2, 05/12/2026): o aviso da fila da reconciliação ilegível fica guardado
   // aqui e sai DEPOIS do commit, com a conexão devolvida, como no `pull()` — antes saía com a transação do lote aberta (as travas
@@ -3354,14 +3377,20 @@ async function gravarPedidosDaNuvem(tabelas) {
       avisos.push(() => reportarTelemetria('sync', 'reconciliacao_ilegivel', motivo)); // depois do commit (DES-R1-30)
     }
     const criar = async (tabela, rows) => {
+      let n = 0;
       for (const row of Array.isArray(rows) ? rows : []) {
         try {
-          await tx.tentar(() => inserirSeFaltar(tabela, row, cli));
+          let k = 0;
+          await tx.tentar(async () => {
+            k = await inserirSeFaltar(tabela, row, cli);
+          });
+          n += k;
         } catch (e) {
           if (ehErroDeRecurso(e)) throw e;
           falhas.push([tabela, e]);
         }
       }
+      return n;
     };
     await criar('cliente', tabelas.cliente); // antes do pedido: a chave estrangeira cliente_id
     for (const row of pedidos) {
@@ -3393,7 +3422,7 @@ async function gravarPedidosDaNuvem(tabelas) {
         falhas.push(['pedido_externo', e]);
       }
     }
-    await criar('pedido_externo_pagamento', tabelas.pedido_externo_pagamento);
+    pagamentos = await criar('pedido_externo_pagamento', await semOsApagadosAqui(cli, tabelas.pedido_externo_pagamento));
     await cli.query('commit');
   } catch (e) {
     try { await cli.query('rollback'); } catch { /* ignore */ }
@@ -3407,7 +3436,8 @@ async function gravarPedidosDaNuvem(tabelas) {
     console.error(`  ⚠ conferência de pedidos: ${falhas.length} linha(s) não gravada(s) — ${amostra}`);
     await reportarTelemetria('sync', 'conferencia_pedidos_linha', `${falhas.length} linha(s): ${amostra}`);
   }
-  return { gravados, foraDoCursor: await contarForaDoCursor(pedidos) };
+  // O pedido que veio só pelo pagamento (EDGE-R1-91) já estava aqui na versão da nuvem: não é o pedido que o pull deixou para trás.
+  return { gravados, pagamentos, foraDoCursor: await contarForaDoCursor(pedidos.filter((p) => !soPeloPagamento.has(String(p?.id)))) };
 }
 
 // Quantos dos pedidos que a conferência trouxe estavam ATRÁS do cursor do pull — o pull já tinha passado da versão deles
@@ -3455,6 +3485,7 @@ async function conferirPedidos({ forcar = false } = {}) {
     if (!res.ok) throw new Error(`lista dos pedidos HTTP ${res.status}: ${String(await res.text()).slice(0, 200)}`);
     const corpo = await res.json();
     let { ids, versoes } = listaDaNuvem(corpo);
+    const corpos = [corpo]; // as páginas lidas (os pagamentos de cada pedido vêm nelas — EDGE-R1-91)
     // EDGE-R1-81 (auditoria do Edge, 07/12/2026 — V84): a lista parava nos 500 primeiros e, com 501 esperando a loja, o mais
     // antigo nunca era visto. Agora, com mais de uma página, vem também uma CONTINUAÇÃO a partir da posição guardada (ou logo
     // depois da 1ª página): a 1ª — onde entra o pedido novo — é lida toda vez, e a continuação anda uma página por conferência
@@ -3476,6 +3507,7 @@ async function conferirPedidos({ forcar = false } = {}) {
         throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
       }
       const corpo2 = await res2.json();
+      corpos.push(corpo2);
       ({ ids, versoes } = juntarListas({ ids, versoes }, listaDaNuvem(corpo2)));
       posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
     } else if (posicaoGravada) {
@@ -3489,16 +3521,32 @@ async function conferirPedidos({ forcar = false } = {}) {
       // O que falta aqui ou está mais velho — no Postgres, com a versão inteira (a nuvem manda como o pull manda).
       // Falta aqui, ou está mais velho E a loja ainda não tocou nele (`PEDIDO_AINDA_NAO_TOCADO`). Na ordem da lista: o que
       // espera a loja vem primeiro (a nuvem ordena).
+      // EDGE-R1-91 (V66): e o pedido que está aqui, mas a que falta um PAGAMENTO da lista — o que a loja apagou (refez a
+      // divisão; a exclusão ainda não subiu, `sync_exclusao`) não conta. Também no pedido que a loja já tocou: dele só
+      // entra o pagamento que falta (a linha do pedido continua protegida na gravação).
+      const pg = pagamentosDaLista(...corpos);
       const r = await pool.query(
-        `select x.id::text as id
+        `with falta_pagamento as (
+           select distinct y.pedido
+             from unnest($3::uuid[], $4::uuid[]) as y(pedido, pagamento)
+             join pedido_externo p on p.id = y.pedido
+            where not exists (select 1 from pedido_externo_pagamento pp where pp.id = y.pagamento)
+              and not exists (select 1 from sync_exclusao e
+                               where e.tenant_id = p.tenant_id and e.tabela = 'pedido_externo_pagamento' and e.registro_id = y.pagamento)
+         )
+         select x.id::text as id,
+                (pedido_externo.id is not null and not coalesce(pedido_externo.updated_at < x.v and ${PEDIDO_AINDA_NAO_TOCADO}, false))
+                  as so_pagamento
            from unnest($1::uuid[], $2::timestamptz[]) with ordinality as x(id, v, ordem)
            left join pedido_externo on pedido_externo.id = x.id
           where pedido_externo.id is null
              or (pedido_externo.updated_at < x.v and ${PEDIDO_AINDA_NAO_TOCADO})
+             or x.id in (select pedido from falta_pagamento)
           order by x.ordem`,
-        [ids, versoes],
+        [ids, versoes, pg.pedidos, pg.pagamentos],
       );
       const faltam = r.rows.map((x) => x.id).slice(0, LIMITE_POR_ID);
+      const soPeloPagamento = new Set(r.rows.slice(0, LIMITE_POR_ID).filter((x) => x.so_pagamento).map((x) => x.id));
       tudoPedido = r.rows.length <= LIMITE_POR_ID;
       faltavam = faltam.length;
       if (faltam.length) {
@@ -3509,10 +3557,13 @@ async function conferirPedidos({ forcar = false } = {}) {
         }, CONFERENCIA_TIMEOUT_MS);
         if (!res2.ok) throw new Error(`pedidos pelo id HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
         const data = await res2.json();
-        ({ gravados, foraDoCursor } = await gravarPedidosDaNuvem(data?.tabelas ?? {}));
+        let pagamentos = 0;
+        ({ gravados, pagamentos, foraDoCursor } = await gravarPedidosDaNuvem(data?.tabelas ?? {}, soPeloPagamento));
         console.log(
           `pedidos: ${gravados} pedido(s) gravado(s) pela conferência rápida (faltavam ${faltam.length})` +
-            (foraDoCursor ? ` — ${foraDoCursor} estava(m) ATRÁS do cursor do pull (não desceria(m) por ele)` : ''),
+            (foraDoCursor ? ` — ${foraDoCursor} estava(m) ATRÁS do cursor do pull (não desceria(m) por ele)` : '') +
+            (pagamentos ? `; ${pagamentos} pagamento(s) que faltava(m) aqui` : '') +
+            (soPeloPagamento.size ? ` (${soPeloPagamento.size} pedido(s) já estava(m) aqui: pedido(s) só pelo pagamento)` : ''),
         );
         if (foraDoCursor) {
           await reportarTelemetria(

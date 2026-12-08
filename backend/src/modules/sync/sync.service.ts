@@ -511,23 +511,41 @@ export class SyncService {
     const colunas = await this.colunasDe('pedido_externo');
     const porLoja = filtroLoja('pedido_externo', colunas, await this.lojaDoEdge(tenantId, unidadeId));
     const dias = await this.mirrorDias(tenantId);
+    // EDGE-R1-91 (V66): com cada pedido vão os ids dos PAGAMENTOS dele (`pg`) — o pagamento gravado aqui com data anterior ao
+    // cursor que a loja já passou (a transação que fica visível depois de outra mais nova) não descia pelo pull, e com o pedido
+    // na mesma versão a conferência não o via. O pagamento não muda depois de gravado (a divisão refeita apaga e cria outros):
+    // o conjunto de ids basta. Agregados uma vez para a página (a página antes, `materialized`), nunca por linha.
     const r: any = await this.db.execute(sql`
-      select x.id, x.updated_at, x.prio,
-             to_char(x.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as pos_v
-        from (select id, updated_at, case when status = 'novo' and comanda_id is null then 1 else 0 end as prio
-                from pedido_externo
-               where tenant_id = ${tenantId}${porLoja}
-                 and updated_at >= now() - (${dias} * interval '1 day')
-                 and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
-                      or updated_at > now() - interval '5 minutes')) as x
-       ${depois ? sql`where (x.prio, x.updated_at, x.id) < (${depois.prio}::int, ${depois.v}::timestamptz, ${depois.id}::uuid)` : sql``}
-       order by x.prio desc, x.updated_at desc, x.id desc
-       limit ${LIMITE_PEDIDOS_PENDENTES + 1}`);
+      with pagina as materialized (
+        select x.id, x.updated_at, x.prio
+          from (select id, updated_at, case when status = 'novo' and comanda_id is null then 1 else 0 end as prio
+                  from pedido_externo
+                 where tenant_id = ${tenantId}${porLoja}
+                   and updated_at >= now() - (${dias} * interval '1 day')
+                   and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
+                        or updated_at > now() - interval '5 minutes')) as x
+         ${depois ? sql`where (x.prio, x.updated_at, x.id) < (${depois.prio}::int, ${depois.v}::timestamptz, ${depois.id}::uuid)` : sql``}
+         order by x.prio desc, x.updated_at desc, x.id desc
+         limit ${LIMITE_PEDIDOS_PENDENTES + 1}
+      ), pagamentos as (
+        select pp.pedido_externo_id as pedido, array_agg(pp.id::text order by pp.id) as ids
+          from pedido_externo_pagamento pp
+         where pp.tenant_id = ${tenantId} and pp.pedido_externo_id in (select id from pagina)
+         group by pp.pedido_externo_id
+      )
+      select pagina.id, pagina.updated_at, pagina.prio, pagamentos.ids as pg,
+             to_char(pagina.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as pos_v
+        from pagina left join pagamentos on pagamentos.pedido = pagina.id
+       order by pagina.prio desc, pagina.updated_at desc, pagina.id desc`);
     const linhas: any[] = r.rows ?? r;
     const pagina = linhas.slice(0, LIMITE_PEDIDOS_PENDENTES);
     const ultima = linhas.length > LIMITE_PEDIDOS_PENDENTES ? pagina[pagina.length - 1] : null;
     return {
-      pedidos: pagina.map((x: any) => ({ id: String(x.id), v: x.updated_at })),
+      pedidos: pagina.map((x: any) => ({
+        id: String(x.id),
+        v: x.updated_at,
+        ...(Array.isArray(x.pg) && x.pg.length ? { pg: x.pg.map(String) } : {}),
+      })),
       proximo: ultima ? `${Number(ultima.prio)}|${ultima.pos_v}|${String(ultima.id)}` : null,
     };
   }
