@@ -110,12 +110,24 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
   const fila = (ex = padrao) => lerJson(CHAVE_FILA, ex);
   const salvarFila = (f, ex = padrao) => ex.setState(CHAVE_FILA, JSON.stringify(f));
 
+  // EDGE-R1-132 (auditoria do Edge, 07/12/2026): a coluna que chegava com a tarefa JÁ paginada (a 1ª página de 1.000 lida)
+  // só entrava na lista; a leitura seguia do cursor (1.000), trazia a última linha e a tarefa fechava — 1 de 1.001 produtos
+  // recebia a coluna nova. Agora a coluna NOVA na tarefa aberta a manda de volta ao começo (`rebobinado: false` → o
+  // `prepararCursores` pede a tabela desde a origem de novo, com todas as colunas). E cada coluna guarda a SUA data
+  // (`desdeDe`): a linha editada aqui entre as duas atualizações tem a 1ª coluna daqui (fica), mas a 2ª ainda não existia
+  // quando foi editada (vem da nuvem). Sem a data dela, a linha ficava com a coluna vazia e subia assim no fim da tarefa.
   async function enfileirar(tabela, cols, desde) {
     const f = await fila();
     const atual = f[tabela];
     if (atual && !atual.pullOk) {
       // Já na fila: junta as colunas (null = tabela inteira vence qualquer lista).
-      atual.cols = atual.cols === null || cols === null ? null : [...new Set([...atual.cols, ...cols])];
+      const antes = atual.cols;
+      const novas = antes === null ? [] : cols === null ? null : cols.filter((c) => !antes.includes(c));
+      atual.cols = antes === null || cols === null ? null : [...new Set([...antes, ...cols])];
+      if (novas === null || novas.length) {
+        if (novas) atual.desdeDe = { ...(atual.desdeDe ?? {}), ...Object.fromEntries(novas.map((c) => [c, desde])) };
+        atual.rebobinado = false;
+      }
     } else {
       f[tabela] = { cols, desde, rebobinado: false, pullOk: false };
     }
@@ -214,12 +226,21 @@ export function criarReconciliacao({ query, getState, setState, colunas, log = c
     const cols = e.cols.filter((c) => locais.has(c) && Object.prototype.hasOwnProperty.call(row, c));
     if (!cols.length) return false;
     const vals = cols.map((c) => coerce(row[c]));
-    const guarda = locais.has('updated_at') ? ` and ${q('updated_at')} <= $${cols.length + 2}::timestamptz` : '';
-    const params = locais.has('updated_at') ? [...vals, row.id, e.desde] : [...vals, row.id];
+    // EDGE-R1-132: cada coluna com a SUA data (`desdeDe`; sem ela, a da tarefa). Com mais de uma data, um UPDATE só, coluna a
+    // coluna pela condição dela — todas leem o `updated_at` de ANTES (mesmo com o `updated_at` entre as colunas copiadas).
+    const datas = locais.has('updated_at') ? [...new Set(cols.map((c) => e.desdeDe?.[c] ?? e.desde))] : [];
+    const pData = (c) => `$${cols.length + 2 + datas.indexOf(e.desdeDe?.[c] ?? e.desde)}::timestamptz`;
+    const atribuir = (c, i) =>
+      datas.length > 1 ? `${q(c)} = case when ${q('updated_at')} <= ${pData(c)} then $${i + 1} else ${q(c)} end` : `${q(c)} = $${i + 1}`;
+    const guarda = !datas.length
+      ? ''
+      : datas.length === 1
+        ? ` and ${q('updated_at')} <= $${cols.length + 2}::timestamptz`
+        : ` and ${q('updated_at')} <= greatest(${datas.map((_, j) => `$${cols.length + 2 + j}::timestamptz`).join(', ')})`;
     await exec.query(
-      `update ${q(tabela)} set ${cols.map((c, i) => `${q(c)} = $${i + 1}`).join(', ')}
+      `update ${q(tabela)} set ${cols.map(atribuir).join(', ')}
         where ${q('id')} = $${cols.length + 1}${guarda}`,
-      params,
+      [...vals, row.id, ...datas],
     );
     return true;
   }

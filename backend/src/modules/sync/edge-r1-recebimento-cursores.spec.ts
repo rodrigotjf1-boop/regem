@@ -203,3 +203,115 @@ descrever('EDGE-R1-120: o fuso da sessão não esconde a edição confirmada', (
     }
   });
 });
+
+// ── EDGE-R1-132 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// O módulo da reconciliação do servidor da loja (ESM puro, sem import): avaliado como texto — é exatamente o código que o
+// daemon usa (como o `push-ritmo.spec`).
+function carregarReconciliacao(): Record<string, any> {
+  const fonte = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-reconciliacao.mjs'), 'utf8');
+  const nomes = [...fonte.matchAll(/^export (?:const|async function|function) (\w+)/gm)].map((m) => m[1]);
+  const corpo = fonte.replace(/^export (const|async function|function) /gm, '$1 ') + `\nreturn { ${nomes.join(', ')} };`;
+  return new Function(corpo)();
+}
+
+descrever('EDGE-R1-132: a coluna que chega com a reconciliação já paginada recomeça a leitura', () => {
+  const m = carregarReconciliacao();
+  const ESQUEMA = `zz_r132_${process.pid}_${Date.now()}`;
+  const ZERO = '00000000-0000-0000-0000-000000000000';
+  const D0 = '2026-11-01T10:00:00.000Z'; // a versão das linhas (aqui e na nuvem)
+  const N = 1001;
+  let c: Client;
+
+  beforeAll(async () => {
+    c = new Client({ connectionString: URL_PG, options: `-c search_path=${ESQUEMA}` });
+    await c.connect();
+    await c.query(`create schema ${ESQUEMA}`);
+  });
+
+  afterAll(async () => {
+    await c?.query(`drop schema if exists ${ESQUEMA} cascade`).catch(() => undefined);
+    await c?.end().catch(() => undefined);
+  });
+
+  // O servidor da loja com 1.001 produtos (a coluna `a` já criada pela 1ª atualização; a `b` só com `bDesdeOComeco`), a nuvem
+  // com as duas preenchidas, e o recebimento como o daemon o faz (`pull` → `aplicarPull`): promove o que chegou, rebobina o
+  // que a fila pede, aplica a página (1.000 por vez, a ordem do keyset), registra o que falta e fecha o que chegou ao fim.
+  async function montar(bDesdeOComeco: boolean) {
+    await c.query(`drop table if exists produto`);
+    await c.query(`create table produto (id uuid primary key, nome text, updated_at timestamptz, a text${bDesdeOComeco ? ', b text' : ''})`);
+    const ids = (await c.query(`select gen_random_uuid()::text as id from generate_series(1, ${N}) order by 1`)).rows.map((x: any) => x.id as string);
+    await c.query(`insert into produto (id, nome, updated_at) select x, 'P', $2::timestamptz from unnest($1::uuid[]) x`, [ids, D0]);
+    const nuvem = ids.map((id, i) => ({ id, nome: 'P', updated_at: D0, a: `A${i}`, b: `B${i}` }));
+    const locais = new Set(['id', 'nome', 'updated_at', 'a', ...(bDesdeOComeco ? ['b'] : [])]);
+    const estado = new Map<string, string>([
+      // a nuvem mandou `a` e `b`, que este servidor não tinha; a atualização criou `a` (e `b`, no controle)
+      ['sync_colunas_ausentes', JSON.stringify({ produto: ['a', 'b'] })],
+      // o envio já tinha passado da atualização: o fim da reconciliação o volta
+      ['push_produto', `2026-12-31T00:00:00.000Z|${ZERO}`],
+    ]);
+    const recon = m.criarReconciliacao({
+      query: (s: string, p: any[]) => c.query(s, p),
+      getState: async (k: string, d: string) => (estado.has(k) ? estado.get(k) : d),
+      setState: async (k: string, v: string) => void estado.set(k, v),
+      colunas: async (t: string) => (t === 'produto' ? new Set(locais) : new Set()),
+      log: () => undefined,
+    });
+    let cursores: Record<string, string> = { produto: `${D0}|${ids[ids.length - 1]}` }; // já tinha recebido tudo
+    const paginas: number[] = [];
+    const receber = async () => {
+      await recon.promoverAusentes();
+      const enviados = await recon.prepararCursores({ ...cursores });
+      let ini = 0;
+      if (enviados.produto && enviados.produto !== m.CURSOR_REBOBINADO) {
+        ini = nuvem.findIndex((x) => x.id === enviados.produto.split('|')[1]) + 1;
+      }
+      const pagina = nuvem.slice(ini, ini + m.PAGINA_PULL);
+      paginas.push(pagina.length);
+      const fila = await recon.fila();
+      for (const row of pagina) await recon.aplicarLinha(fila, 'produto', row);
+      const faltando = pagina.length ? Object.keys(pagina[0]).filter((k) => !locais.has(k)) : [];
+      if (faltando.length) await recon.registrarAusentes({ produto: faltando });
+      await recon.concluirPull({ produto: pagina }, undefined, enviados);
+      cursores = { ...enviados, ...(pagina.length ? { produto: `${D0}|${pagina[pagina.length - 1].id}` } : {}) };
+    };
+    const naFila = () => Object.keys(JSON.parse(estado.get('reconciliacao') ?? '{}'));
+    return { ids, locais, estado, recon, receber, naFila, paginas };
+  }
+  const contar = async (col: string) =>
+    Number((await c.query(`select count(*)::int as n from produto where ${col} is not null`)).rows[0].n);
+
+  it('controle: as duas colunas presentes desde o começo — os 1.001 recebem as duas', async () => {
+    const s = await montar(true);
+    for (let i = 0; i < 6 && (i === 0 || s.naFila().length); i++) await s.receber();
+    expect(s.naFila()).toEqual([]);
+    expect(await contar('a')).toBe(N);
+    expect(await contar('b')).toBe(N);
+  });
+
+  it('a 2ª coluna chega depois da 1ª página de 1.000: a leitura volta ao começo e os 1.001 recebem as duas', async () => {
+    const s = await montar(false);
+    await s.receber(); // a 1ª página: 1.000 produtos com a coluna `a`
+    expect(s.paginas).toEqual([1000]);
+    expect(s.naFila()).toEqual(['produto']);
+    expect(await contar('a')).toBe(1000);
+    const D1 = JSON.parse(s.estado.get('reconciliacao')!).produto.desde as string;
+    // Um produto editado AQUI depois da 1ª atualização e antes da 2ª: o `a` dele é daqui (fica); o `b` ainda não existia (vem
+    // da nuvem).
+    await espera(20);
+    await c.query(`update produto set a = 'editado aqui', updated_at = now() where id = $1`, [s.ids[7]]);
+    await espera(20);
+    // A 2ª atualização cria a coluna `b`.
+    await c.query(`alter table produto add column b text`);
+    s.locais.add('b');
+    for (let i = 0; i < 6 && s.naFila().length; i++) await s.receber();
+    expect(s.naFila()).toEqual([]);
+    // antes: a leitura seguia do cursor (1.000), trazia 1 produto e fechava — só 1 recebia o `b`
+    expect(await contar('b')).toBe(N);
+    expect(await contar('a')).toBe(N);
+    const editado = (await c.query(`select a, b from produto where id = $1`, [s.ids[7]])).rows[0];
+    expect(editado).toEqual({ a: 'editado aqui', b: 'B7' });
+    // o envio volta para a 1ª atualização (o que mudou aqui depois dela sobe completo)
+    expect(s.estado.get('push_produto')).toBe(`${D1}|${ZERO}`);
+  });
+});
