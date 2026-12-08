@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import * as http from 'node:http';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { gunzipSync } from 'node:zlib';
@@ -241,6 +242,51 @@ descrever('EDGE-R1-84 — o arquivo da restauração é um retrato só (as pági
     } finally {
       if (antes === undefined) delete process.env.SYNC_SNAPSHOT_FOLGA_MB;
       else process.env.SYNC_SNAPSHOT_FOLGA_MB = antes;
+    }
+  });
+
+  it('pela rede de verdade (http): o arquivo chega inteiro, e a loja que corta a conexão no meio não deixa a transação presa', async () => {
+    const svc = new SyncService(drizzle(poolApi, { schema }) as any);
+    let emCurso: Promise<void> | undefined;
+    const srv = http.createServer((_req, res) => {
+      emCurso = svc.snapshot(T, res as any);
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    const port = (srv.address() as any).port as number;
+    try {
+      // A loja baixa tudo: a resposta HTTP de verdade (o 'close' dela vem depois do fim) não corta o arquivo.
+      const corpo = await new Promise<Buffer>((ok, falha) => {
+        const pedido = http.get({ host: '127.0.0.1', port, path: '/sync/snapshot', agent: false }, (r) => {
+          const partes: Buffer[] = [];
+          r.on('data', (c: Buffer) => partes.push(Buffer.from(c)));
+          r.on('end', () => ok(Buffer.concat(partes)));
+          r.on('error', falha);
+        });
+        pedido.on('error', falha);
+      });
+      expect(await ate(emCurso!, 10_000)).toBe('terminou');
+      const linhas = gunzipSync(corpo).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      expect(linhas[linhas.length - 1]).toEqual({ __fim: true, linhas: 1001 });
+
+      // A loja corta a conexão no primeiro pedaço (o prazo dela venceu): a exportação termina e a conexão do banco volta.
+      emCurso = undefined;
+      await new Promise<void>((ok) => {
+        const pedido = http.get({ host: '127.0.0.1', port, path: '/sync/snapshot', agent: false }, (r) => {
+          r.on('error', () => undefined);
+          r.once('data', () => {
+            pedido.destroy();
+            ok();
+          });
+        });
+        pedido.on('error', () => undefined);
+      });
+      expect(emCurso).toBeDefined();
+      expect(await ate(emCurso!, 10_000)).toBe('terminou');
+      expect(await estadoDaApi()).not.toContain('idle in transaction');
+      expect((await poolApi.query('select 1 as ok')).rows[0].ok).toBe(1);
+    } finally {
+      srv.closeAllConnections();
+      await new Promise<void>((ok) => srv.close(() => ok()));
     }
   });
 });
