@@ -198,6 +198,10 @@ async function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
         const pausa = 600 * tent;
         if (restante() <= pausa) return res; // sem tempo para a pausa e outra tentativa: fica esta resposta
         ultimo = new Error(`HTTP ${res.status} (gateway)`);
+        // EDGE-R1-115: a nova tentativa pelo gateway também entra na medida da batida (`conexoesNuvem.novasTentativas`) — antes
+        // só a do erro de transporte contava, e a rede que respondia 502/503/504 parecia limpa. As falhas de ABERTURA seguem à
+        // parte (o conector conta), e o 5xx não é falha de abertura: a conexão abriu e a resposta veio.
+        contagemNuvem.novasTentativas += 1;
         await new Promise((r) => setTimeout(r, pausa));
         continue;
       }

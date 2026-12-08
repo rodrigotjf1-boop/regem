@@ -7,6 +7,8 @@ import { join } from 'node:path';
 //  • EDGE-R1-100: a conferência rápida dos pedidos promete 20 s por pergunta, mas cada tentativa recebia o prazo INTEIRO — numa
 //    rede lenta, três vezes 20 s e as pausas de 0,6 e 1,2 s ocupavam 61,8 s (o ciclo espera por ela antes do recebimento). Agora o
 //    prazo é TOTAL (V106): a nova tentativa recebe só o que sobrou e a pausa que não cabe não acontece.
+//  • EDGE-R1-115: a nova tentativa depois de um 502/503/504 não entrava na medida da batida (`novasTentativas`) — a rede que
+//    respondia pelo gateway parecia limpa. Agora conta, separada das falhas de abertura (quem as conta é o conector).
 // O `fetchT` DO DAEMON TESTADO é avaliado a partir do TEXTO do arquivo (como o `desempenho-r2-daemon.spec` faz com a telemetria),
 // com o transporte, o relógio monotônico, o `setTimeout` e o `AbortSignal.timeout` falsos: o relógio só anda quando o transporte
 // "demora" ou a pausa "dorme" — o tempo medido é exato e o teste não espera nada de verdade.
@@ -147,6 +149,44 @@ describe('EDGE-R1-100: o prazo da chamada à nuvem é TOTAL (a conferência ráp
     expect(res.status).toBe(200);
     expect(t.chamadas.map((c) => c.prazo)).toEqual([20000]);
     expect(t.agora()).toBe(120);
+  });
+});
+
+describe('EDGE-R1-115: a nova tentativa pelo gateway (502/503/504) entra na medida da batida', () => {
+  it('o cenário do auditor — 503, 502 e enfim 200: três chamadas, duas pausas e DUAS novas tentativas (antes: zero)', async () => {
+    const t = transporteDoDaemon([{ demora: 80, status: 503 }, { demora: 80, status: 502 }, { demora: 80, status: 200 }]);
+    const res = await t.fetchT(URL_LISTA, { headers: {} });
+    expect(res.status).toBe(200);
+    expect(t.chamadas).toHaveLength(3);
+    expect(t.pausas).toEqual([600, 1200]);
+    expect(t.contagem.novasTentativas).toBe(2);
+    // separado das falhas de ABERTURA (quem conta é o conector): a conexão abriu e a resposta veio
+    expect(t.contagem.falhas).toBe(0);
+    expect(t.contagem.aberturas).toBe(0);
+  });
+
+  it('controle — duas falhas de transporte e enfim 200: duas novas tentativas (como antes)', async () => {
+    const t = transporteDoDaemon([{ demora: 50, erro: 'reset' }, { demora: 50, erro: 'reset' }, { demora: 50, status: 200 }]);
+    const res = await t.fetchT(URL_LISTA, { headers: {} });
+    expect(res.status).toBe(200);
+    expect(t.contagem.novasTentativas).toBe(2);
+    expect(t.contagem.falhas).toBe(0);
+  });
+
+  it('o 503 na ÚLTIMA tentativa volta a quem chamou e não conta uma nova tentativa que não houve', async () => {
+    const t = transporteDoDaemon([{ demora: 80, status: 504 }, { demora: 80, status: 503 }, { demora: 80, status: 503 }]);
+    const res = await t.fetchT(URL_LISTA, { headers: {} });
+    expect(res.status).toBe(503);
+    expect(t.chamadas).toHaveLength(3);
+    expect(t.contagem.novasTentativas).toBe(2);
+  });
+
+  it('o envio (POST) com 503 não se repete (a nuvem deduplica pelo lote no próximo ciclo) — e não conta', async () => {
+    const t = transporteDoDaemon([{ demora: 80, status: 503 }, { demora: 80, status: 201 }]);
+    const res = await t.fetchT(URL_LISTA, { method: 'POST', headers: {}, body: '{}' });
+    expect(res.status).toBe(503);
+    expect(t.chamadas).toHaveLength(1);
+    expect(t.contagem.novasTentativas).toBe(0);
   });
 });
 
