@@ -152,7 +152,7 @@ export class JobsService {
     }
   }
 
-  // Ordens de produção "aguardando lançamento" com data prevista > 1 dia viram
+  // Ordens de produção "aguardando lançamento" cujo dia previsto já acabou NA PRÓPRIA LOJA (fuso gravado dela — EST-R1-98) viram
   // pendência crítica (sobem no painel do gerente/C&O; exigem desfecho). Mig 130.
   // ONDE RODA: nos DOIS lados (ERR-075) — o servidor da loja costuma estar desligado de madrugada, então a nuvem marca também.
   // A ordem ENCERRADA é protegida no sync (V60: sync.service `encerradaVence`/`naoReabreOrdem` e o `ESTADOS_TERMINAIS` do

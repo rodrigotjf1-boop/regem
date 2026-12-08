@@ -16,16 +16,18 @@ import {
   colaborador,
 } from '../../db/schema';
 import {
+  AtualizarContagemListaDto,
   CreateContagemListaDto,
   SalvarContagemDto,
 } from './dto/create-contagem-lista.dto';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { FUSO_OPERACAO, dataNoFusoDaLoja } from '../../common/data';
-import { pendente, venceHoje } from './contagem-recorrencia';
+import { diaAtendido, pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { sqlLeituraComDiferenca } from './diferenca-da-leitura';
 
 /**
  * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
@@ -105,6 +107,23 @@ export const MSG_CONTAGEM_SEM_PRODUTO = 'Escolha ao menos um produto desta loja.
 /** A mesma chave de intenção reenviada com OUTRA loja no topo (EST-R1-58): a lista daquela loja não volta para esta. */
 export const MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA =
   'Esta lista já tinha sido criada em outra loja (a loja do topo mudou com a gaveta aberta). Nada foi gravado nesta loja: clique em "Criar lista" de novo para criá-la aqui.';
+/** A chave de uma lista criada e depois EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", a recomendada). */
+export const MSG_CONTAGEM_LISTA_EXCLUIDA = 'Esta lista foi criada e depois excluída. Para usar de novo, crie outra.';
+/** Editar os produtos da lista: outro gestor mudou o conjunto enquanto esta gaveta editava (EST-R1-93) — 409 com o gravado. */
+export const MSG_CONTAGEM_LISTA_MUDOU =
+  'Outro gestor mudou os produtos desta lista enquanto você editava. A gaveta mostra os produtos gravados agora: refaça a sua mudança e salve de novo.';
+/** Editar os produtos sem o conjunto que a gaveta abriu (a tela de antes do EST-R1-93): sem ele não se sabe o que ela apagaria. */
+export const MSG_CONTAGEM_LISTA_TELA_ANTIGA = 'Esta tela está desatualizada: recarregue a página e edite a lista de novo.';
+/** Abrir a contagem de uma lista cujos produtos foram TODOS excluídos do estoque (EST-R1-75): nada a contar. */
+export const MSG_CONTAGEM_SEM_PRODUTO_ATIVO = 'Os produtos desta lista foram excluídos do estoque: edite a lista e escolha os produtos a contar.';
+/** A leitura de um produto excluído do estoque DEPOIS que a contagem abriu (EST-R1-75): recusada antes de gravar, com o nome. */
+export function msgProdutoExcluidoNaContagem(nomes: string[]): string {
+  const lista = nomes.map((n) => `"${n}"`);
+  const quem = lista.length > 1 ? `${lista.slice(0, -1).join(', ')} e ${lista[lista.length - 1]}` : (lista[0] ?? 'O produto');
+  return lista.length > 1
+    ? `${quem} foram excluídos do estoque depois que esta contagem abriu: apague a leitura deles e salve de novo. Nada foi gravado.`
+    : `${quem} foi excluído do estoque depois que esta contagem abriu: apague a leitura dele e salve de novo. Nada foi gravado.`;
+}
 
 @Injectable()
 export class ContagemService {
@@ -239,6 +258,11 @@ export class ContagemService {
         // recusa com 409 próprio, sem os dados dela; a tela libera a chave (4xx) e o próximo "Criar lista" nasce nesta loja.
         if (ja && (ja.unidadeId ?? null) !== (loja ?? null))
           throw new ConflictException({ statusCode: 409, code: 'LISTA_DE_OUTRA_LOJA', message: MSG_CONTAGEM_LISTA_DE_OUTRA_LOJA });
+        // A LISTA CRIADA E DEPOIS EXCLUÍDA (decisão do dono "Reenvio após exclusão de lista", auditoria do Estoque R1 de 06/12/2026 —
+        // a recomendada): a repetição da chave devolvia a lista excluída como "criada" (a tela dizia sucesso e a lista não aparecia).
+        // Agora 409 próprio, sem os dados dela, e nada é recriado: a tela mostra o aviso e esquece a chave (4xx); o próximo "Criar
+        // lista" leva chave nova e cria outra.
+        if (ja?.deletedAt) throw new ConflictException({ statusCode: 409, code: 'LISTA_EXCLUIDA', message: MSG_CONTAGEM_LISTA_EXCLUIDA });
         const itensJa = ja
           ? (await tx.select({ itemId: contagemListaItem.itemId }).from(contagemListaItem).where(eq(contagemListaItem.listaId, ja.id))).map((x) => x.itemId)
           : [];
@@ -299,10 +323,11 @@ export class ContagemService {
             listaId: contagemExecucao.listaId,
             data: contagemExecucao.data,
             status: contagemExecucao.status,
+            concluidaEm: contagemExecucao.concluidaEm,
           })
           .from(contagemExecucao)
           .where(inArray(contagemExecucao.listaId, ids))
-          .orderBy(desc(contagemExecucao.data))
+          .orderBy(desc(contagemExecucao.data), sql`${contagemExecucao.concluidaEm} desc nulls last`)
       : [];
     // A última contagem CONCLUÍDA de cada lista (DP-03 da conferência da R2, vizinho A): a execução aberta e abandonada não tira
     // a lista de "Nunca contada".
@@ -321,13 +346,17 @@ export class ContagemService {
     return listas.map((l) => {
       const fuso = fusoDe.get(l.unidadeId ?? null) ?? null;
       const hoje = dataNoFusoDaLoja(agora, fuso);
-      const ultimaConcluida = ultima.get(l.id)?.data ? String(ultima.get(l.id).data) : null;
+      // O dia que a última concluída ATENDE (a `data`, o dia da loja na abertura) — a mesma régua do lembrete (EST-R1-94) — e, à
+      // parte, o dia da loja em que ela foi CONCLUÍDA: a que virou o dia (23h50 → 00h10) a tela diz "concluída em … · vale para …".
+      const u = ultima.get(l.id);
+      const ultimaConcluida = diaAtendido(u?.data);
       return {
         ...l,
         itens: (itensDe.get(l.id) ?? []).length,
         itemIds: itensDe.get(l.id) ?? [],
         delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
         ultimaContagem: ultimaConcluida,
+        ultimaConcluidaNoDia: u?.concluidaEm ? dataNoFusoDaLoja(new Date(u.concluidaEm), fuso) : null,
         previstaHoje: venceHoje(l, hoje),
         pendenteHoje: pendente(l, hoje, ultimaConcluida, l.createdAt ? dataNoFusoDaLoja(new Date(l.createdAt), fuso) : null),
       };
@@ -336,59 +365,95 @@ export class ContagemService {
 
   // Edita a lista: nome, recorrência, horário, responsável, avisos e os produtos (troca o
   // conjunto). As contagens já feitas não mudam — guardam os produtos que tinham na hora.
-  async updateLista(tenantId: string, id: string, dto: CreateContagemListaDto, atual: string | null = null) {
+  //
+  // SÓ O QUE MUDOU (EST-R1-93 da auditoria do Estoque, rodada 1 de 06/12/2026 — V16, V64): antes o PATCH gravava o corpo inteiro e
+  // trocava sempre os produtos. Dois gestores abriam a lista com 2 produtos; o 1º incluía um 3º; o 2º, mudando só o horário 08h →
+  // 09h no formulário velho, mandava os 2 produtos que tinha aberto — as duas gravações davam sucesso e a lista voltava a 2. Agora o
+  // campo ausente mantém o gravado, e trocar os produtos exige o conjunto que a gaveta abriu (`itemIdsAntes`): com a LISTA travada,
+  // o conjunto gravado diferente dele é 409 `LISTA_MUDOU` com o que está gravado, antes de substituir. A tela antiga (que manda os
+  // produtos sem `itemIdsAntes`) recebe 400 "recarregue": sem a versão não se sabe se ela apagaria a inclusão de outro gestor.
+  async updateLista(tenantId: string, id: string, dto: AtualizarContagemListaDto, atual: string | null = null) {
     const daLista = and(
       eq(contagemLista.id, id),
       eq(contagemLista.tenantId, tenantId),
       condUnidade(contagemLista.unidadeId, atual),
       isNull(contagemLista.deletedAt),
     );
-    const [antes] = await this.db.select({ unidadeId: contagemLista.unidadeId }).from(contagemLista).where(daLista);
-    if (!antes) throw new NotFoundException('Lista não encontrada');
+    const dado = (v: unknown) => v !== undefined;
+    if (dado(dto.itemIds) && !dado(dto.itemIdsAntes))
+      throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_LISTA_TELA_ANTIGA', message: MSG_CONTAGEM_LISTA_TELA_ANTIGA });
     return this.db.transaction(async (tx) => {
-      // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
-      // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
-      const validos = (
-        await tx
-          .select({ id: itemEstoque.id })
-          .from(itemEstoque)
-          .where(
-            and(
-              eq(itemEstoque.tenantId, tenantId),
-              condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
-              inArray(itemEstoque.id, dto.itemIds),
-              isNull(itemEstoque.deletedAt),
-            ),
-          )
-          .orderBy(itemEstoque.id)
-          .for('share')
-      ).map((i) => i.id);
-      if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
-      const [lista] = await tx
-        .update(contagemLista)
-        .set({
-          nome: dto.nome,
-          recorrencia: dto.recorrencia ?? 'semanal',
-          // dia que não é da recorrência escolhida não fica guardado (o aviso é por ele)
-          diaSemana: dto.recorrencia === 'semanal' ? (dto.diaSemana ?? null) : null,
-          diaMes: dto.recorrencia === 'mensal' ? (dto.diaMes ?? null) : null,
-          hora: dto.hora ?? null,
-          delegadoId: dto.delegadoId ?? null,
-          enviarKds: dto.enviarKds ?? true,
-          enviarDashboard: dto.enviarDashboard ?? true,
-          updatedAt: new Date(),
-        })
-        .where(daLista)
-        .returning();
+      // A LISTA TRAVADA antes de comparar (a 2ª edição espera a 1ª e lê o conjunto que ela deixou).
+      const [antes] = await tx.select().from(contagemLista).where(daLista).for('update');
+      if (!antes) throw new NotFoundException('Lista não encontrada');
+      let itens: number | null = null;
+      let validos: string[] | null = null;
+      if (dado(dto.itemIds)) {
+        const gravados = (
+          await tx
+            .select({ itemId: contagemListaItem.itemId })
+            .from(contagemListaItem)
+            .where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)))
+        ).map((x) => String(x.itemId));
+        const conjunto = (ids: string[]) => [...new Set(ids.map((x) => String(x).toLowerCase()))].sort().join('|');
+        if (conjunto(gravados) !== conjunto(dto.itemIdsAntes ?? []))
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'LISTA_MUDOU',
+            message: MSG_CONTAGEM_LISTA_MUDOU,
+            details: { lista: { id: antes.id, nome: antes.nome, ...agendaDaLista(antes), itemIds: gravados } },
+          });
+        // Só produtos do tenant, da loja DA LISTA ou compartilhados (a mesma regra da criação) — lidos e travados NA transação que
+        // troca os vínculos, como na criação (EST-R1-59): o produto excluído no meio não fica como o único da lista.
+        validos = (
+          await tx
+            .select({ id: itemEstoque.id })
+            .from(itemEstoque)
+            .where(
+              and(
+                eq(itemEstoque.tenantId, tenantId),
+                condUnidadeOuRede(itemEstoque.unidadeId, antes.unidadeId),
+                inArray(itemEstoque.id, dto.itemIds!),
+                isNull(itemEstoque.deletedAt),
+              ),
+            )
+            .orderBy(itemEstoque.id)
+            .for('share')
+        ).map((i) => i.id);
+        if (!validos.length) throw new BadRequestException(MSG_CONTAGEM_SEM_PRODUTO);
+      }
+      const set: Partial<typeof contagemLista.$inferInsert> = { updatedAt: new Date() };
+      if (dado(dto.nome)) set.nome = dto.nome;
+      // A agenda: o dia só da recorrência dele (o aviso é por ele) — refeita quando a recorrência ou um dia vem.
+      if (dado(dto.recorrencia) || dado(dto.diaSemana) || dado(dto.diaMes)) {
+        const recorrencia = dto.recorrencia ?? antes.recorrencia;
+        const diaSemana = dado(dto.diaSemana) ? dto.diaSemana : antes.diaSemana;
+        const diaMes = dado(dto.diaMes) ? dto.diaMes : antes.diaMes;
+        set.recorrencia = recorrencia;
+        set.diaSemana = recorrencia === 'semanal' ? (diaSemana ?? null) : null;
+        set.diaMes = recorrencia === 'mensal' ? (diaMes ?? null) : null;
+      }
+      if (dado(dto.hora)) set.hora = dto.hora ?? null;
+      if (dado(dto.delegadoId)) set.delegadoId = dto.delegadoId ?? null;
+      if (dado(dto.enviarKds)) set.enviarKds = dto.enviarKds;
+      if (dado(dto.enviarDashboard)) set.enviarDashboard = dto.enviarDashboard;
+      const [lista] = await tx.update(contagemLista).set(set).where(daLista).returning();
       if (!lista) throw new NotFoundException('Lista não encontrada');
-      await tx.delete(contagemListaItem).where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)));
-      await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: id, itemId })));
-      return { ...lista, itens: validos.length };
+      if (validos) {
+        await tx.delete(contagemListaItem).where(and(eq(contagemListaItem.tenantId, tenantId), eq(contagemListaItem.listaId, id)));
+        await tx.insert(contagemListaItem).values(validos.map((itemId) => ({ tenantId, listaId: id, itemId })));
+        itens = validos.length;
+      } else {
+        const r: any = await tx.execute(sql`select count(*)::int as n from contagem_lista_item where lista_id = ${id} and tenant_id = ${tenantId}`);
+        itens = Number((r.rows ?? r)[0]?.n ?? 0);
+      }
+      return { ...lista, itens };
     });
   }
 
   // Histórico da lista: as contagens feitas, da mais nova para a mais antiga (últimas 30), com
-  // quantos produtos foram contados e quantos deram diferença contra o saldo da abertura.
+  // quantos produtos foram contados e quantos deram diferença contra o saldo ESPERADO no instante da leitura (EST-R1-92: a mesma
+  // base do fechamento, guardada na linha — `sqlLeituraComDiferenca`; antes, contra o saldo da abertura).
   async historico(tenantId: string, listaId: string, atual: string | null = null) {
     const [lista] = await this.db
       .select({ id: contagemLista.id })
@@ -400,7 +465,7 @@ export class ContagemService {
              (select count(*)::int from contagem_item ci where ci.execucao_id = e.id) as itens,
              (select count(*)::int from contagem_item ci where ci.execucao_id = e.id and ci.contado is not null) as contados,
              (select count(*)::int from contagem_item ci
-               where ci.execucao_id = e.id and ci.contado is not null and ci.contado <> ci.saldo_sistema) as "comDiferenca"
+               where ci.execucao_id = e.id and ${sqlLeituraComDiferenca('ci')}) as "comDiferenca"
         from contagem_execucao e
         left join colaborador c on c.id = e.criada_por_id and c.tenant_id = e.tenant_id
        where e.tenant_id = ${tenantId} and e.lista_id = ${listaId}
@@ -487,11 +552,18 @@ export class ContagemService {
         .orderBy(desc(contagemExecucao.createdAt))
         .limit(1);
       if (aberta) return aberta.id;
+      // SÓ OS PRODUTOS QUE SEGUEM NO ESTOQUE (EST-R1-75 da auditoria do Estoque, rodada 1 de 06/12/2026): a exclusão do produto não
+      // mexe nas listas, e a contagem aberta depois dela trazia o excluído para contar — a leitura de 3 kg lançava +3 kg no cadastro
+      // excluído. Agora o excluído fica fora da contagem nova (a tela diz qual — `foraDaContagem` do `getExecucao` — e "Editar" o
+      // tira da lista); a lista com todos os produtos excluídos não abre contagem vazia. As contagens anteriores não mudam.
       const itens = await tx
         .select({ itemId: contagemListaItem.itemId })
         .from(contagemListaItem)
-        .where(eq(contagemListaItem.listaId, listaId));
+        .innerJoin(itemEstoque, and(eq(itemEstoque.id, contagemListaItem.itemId), eq(itemEstoque.tenantId, tenantId)))
+        .where(and(eq(contagemListaItem.listaId, listaId), isNull(itemEstoque.deletedAt)));
       const itemIds = itens.map((i) => i.itemId);
+      if (!itemIds.length)
+        throw new BadRequestException({ statusCode: 400, code: 'CONTAGEM_SEM_PRODUTO_ATIVO', message: MSG_CONTAGEM_SEM_PRODUTO_ATIVO });
       const saldos = await this.saldos(tenantId, itemIds, lista.unidadeId ?? null, tx);
       const [exec] = await tx
         .insert(contagemExecucao)
@@ -606,15 +678,29 @@ export class ContagemService {
         // Produto com duas ou mais marcas é contado marca a marca (mig 312); o estoque é um só.
         marcas: itemEstoque.marcas,
         porMarca: contagemItem.porMarca,
+        excluidoEm: itemEstoque.deletedAt,
       })
       .from(contagemItem)
       .leftJoin(itemEstoque, eq(contagemItem.itemId, itemEstoque.id))
       .where(eq(contagemItem.execucaoId, execId));
+    // O PRODUTO EXCLUÍDO DO ESTOQUE (EST-R1-75): o que ainda não tem leitura nesta contagem sai da tela de contar (a gravação o
+    // recusaria — `salvarContagem`) e vai para `foraDaContagem`, com os produtos da LISTA excluídos que nem entraram nela (a contagem
+    // aberta depois da exclusão): a tela diz qual produto precisa ser revisto na lista. O já lido fica (é o progresso desta contagem).
+    const fora = new Map<string, string>();
+    for (const i of itens) if (i.excluidoEm && i.contado == null) fora.set(i.itemId, String(i.nome ?? ''));
+    const lidos = new Set(itens.filter((i) => i.contado != null).map((i) => i.itemId));
+    const daLista: any = await this.db.execute(sql`
+      select i.id::text as id, i.nome
+        from contagem_lista_item li
+        join item_estoque i on i.id = li.item_id and i.tenant_id = li.tenant_id
+       where li.tenant_id = ${tenantId} and li.lista_id = ${exec.listaId} and i.deleted_at is not null`);
+    for (const x of daLista.rows ?? daLista) if (!lidos.has(x.id)) fora.set(x.id, String(x.nome ?? ''));
+    const visiveis = itens.filter((i) => !fora.has(i.itemId)).map(({ excluidoEm: _excluido, ...i }) => i);
     // Movimento desde a abertura: o operador vê, ENQUANTO conta, que aquele item saiu
     // ou entrou depois do snapshot — e decide se conta de novo ou aceita a diferença.
     const mov = await this.movimentoDesde(
       tenantId,
-      itens.map((i) => i.itemId),
+      visiveis.map((i) => i.itemId),
       exec.createdAt,
       await this.lojaDaLista(tenantId, exec.listaId),
     );
@@ -622,12 +708,15 @@ export class ContagemService {
       ...exec,
       // A hora do SERVIDOR (EST-R3-07): a tela mede o desvio do relógio do aparelho e carimba cada leitura na hora corrigida.
       agora: new Date().toISOString(),
-      itens: itens.map((i) => ({
+      itens: visiveis.map((i) => ({
         ...i,
         movimentoDesdeAbertura: mov.get(i.itemId)?.qtd ?? 0,
         movimentosDesdeAbertura: mov.get(i.itemId)?.n ?? 0,
       })),
-      itensComMovimento: itens.filter((i) => (mov.get(i.itemId)?.n ?? 0) > 0).length,
+      itensComMovimento: visiveis.filter((i) => (mov.get(i.itemId)?.n ?? 0) > 0).length,
+      foraDaContagem: [...fora]
+        .map(([itemId, nome]) => ({ itemId, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)),
     };
   }
 
@@ -674,7 +763,7 @@ export class ContagemService {
       // produto; o detalhe fica guardado na contagem. Tudo é conferido ANTES de gravar.
       const produtos = atuais.length
         ? await tx
-            .select({ id: itemEstoque.id, nome: itemEstoque.nome, marcas: itemEstoque.marcas })
+            .select({ id: itemEstoque.id, nome: itemEstoque.nome, marcas: itemEstoque.marcas, excluidoEm: itemEstoque.deletedAt })
             .from(itemEstoque)
             .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, atuais.map((a) => a.itemId))))
         : [];
@@ -718,7 +807,8 @@ export class ContagemService {
         const daContagem = dto.itens.filter((it) => linhaDe.has(it.itemId));
         if (!daContagem.length || daContagem.some((it) => jaLido.get(it.itemId) !== 'igual'))
           throw new BadRequestException('Contagem já concluída — o ajuste não é lançado duas vezes.');
-        const faltamJa = atuais.filter((a) => a.contado == null).length;
+        // O produto excluído do estoque sem leitura não "falta" (EST-R1-75): a contagem não espera por ele.
+        const faltamJa = atuais.filter((a) => a.contado == null && !produtoDe.get(a.itemId)?.excluidoEm).length;
         // O COMPROVANTE ORIGINAL (EST-R5-02 da auditoria do Estoque, rodada 5): a leitura que a 1ª gravação guardou SEM ajustar e
         // mandou recontar devolve o mesmo produto com o mesmo motivo — antes o reenvio dizia "salva e ajustada" com zero ajustes.
         const recontarJa = daContagem
@@ -751,6 +841,26 @@ export class ContagemService {
       // Os insumos TRAVADOS antes de ler a base (EST-E-01): a outra contagem (ou o ajuste à mão) do mesmo insumo que
       // está gravando agora termina antes, e a leitura abaixo já vê o ajuste dela (`travarInsumos`).
       if (dto.aplicarAjuste) await travarInsumos(tx, tenantId, [...instantes.keys()]);
+      // O PRODUTO EXCLUÍDO DO ESTOQUE (EST-R1-75 da auditoria do Estoque, rodada 1 de 06/12/2026): a contagem aberta antes da exclusão
+      // (ou a tela que ainda mostrava o produto) lançava o ajuste no cadastro excluído — 3 kg contados viravam +3 kg num produto que
+      // não existe mais. Conferido AQUI, com os insumos já travados (a exclusão em curso termina antes e a leitura abaixo a vê) e
+      // antes da 1ª gravação (V86): o envio inteiro é recusado com 409 e o nome de cada produto, nada gravado. A leitura já guardada
+      // antes da exclusão (`jaLido`) não passa por aqui e fica no histórico.
+      if (instantes.size) {
+        const r: any = await tx.execute(sql`
+          select id::text as id, nome from item_estoque
+           where tenant_id = ${tenantId} and deleted_at is not null
+             and id in (${sql.join([...instantes.keys()].map((i) => sql`${i}::uuid`), sql`, `)})
+           order by nome collate "C", id`);
+        const excluidos: { id: string; nome: string }[] = r.rows ?? r;
+        if (excluidos.length)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'PRODUTO_EXCLUIDO',
+            message: msgProdutoExcluidoNaContagem(excluidos.map((x) => String(x.nome))),
+            details: { itemIds: excluidos.map((x) => x.id) },
+          });
+      }
       const saldoNo = await this.saldosNoInstante(tenantId, instantes, lojaExec, tx);
       // Leituras que ficam no histórico mas NÃO ajustam — decididas sob a trava dos insumos (auditoria do Estoque, rodada 2).
       const recontarDe = dto.aplicarAjuste
@@ -776,9 +886,18 @@ export class ContagemService {
           continue;
         }
         const quando = instantes.get(it.itemId) ?? agora;
+        // Base = saldo no instante da contagem DAQUELE item. Caindo de volta no
+        // snapshot da abertura só se o item não tiver movimento nenhum no período
+        // (aí os dois valores são idênticos de qualquer forma).
+        // GUARDADA NA LINHA (EST-R1-92 da auditoria do Estoque, rodada 1 de 06/12/2026 — V74): o histórico comparava a leitura com o
+        // saldo da ABERTURA — 10 na abertura, saída de 2 antes da leitura, 8 contados: o fechamento não ajustava (certo) e o histórico
+        // dizia "1 produto com diferença". A base é gravada em TODA leitura nova (com ou sem "Ajustar o estoque", e também na que
+        // pede recontagem) e o histórico compara com ela (`sqlLeituraComDiferenca`); refeita depois, com outros ajustes e o sync no
+        // meio, não daria o mesmo número.
+        const base = saldoNo.get(it.itemId) ?? (Number(linha.saldoSistema) || 0);
         await tx
           .update(contagemItem)
-          .set({ contado: String(it.contado), contadoEm: quando, porMarca: porMarcaDe.get(it.itemId) ?? null })
+          .set({ contado: String(it.contado), contadoEm: quando, porMarca: porMarcaDe.get(it.itemId) ?? null, saldoEsperado: String(base) })
           .where(
             and(eq(contagemItem.execucaoId, execId), eq(contagemItem.itemId, it.itemId)),
           );
@@ -791,10 +910,6 @@ export class ContagemService {
           continue;
         }
         if (dto.aplicarAjuste) {
-          // Base = saldo no instante da contagem DAQUELE item. Caindo de volta no
-          // snapshot da abertura só se o item não tiver movimento nenhum no período
-          // (aí os dois valores são idênticos de qualquer forma).
-          const base = saldoNo.get(it.itemId) ?? (Number(linha.saldoSistema) || 0);
           const diff = Number(it.contado) - base;
           if (Math.abs(diff) > 1e-9) {
             // Leitura mais nova já aplicada e esta discorda dela (EST-R2-12): fica no histórico, sem ajuste. Concordando
@@ -847,9 +962,12 @@ export class ContagemService {
       // fechava, o 2º recebia "Contagem já concluída" (o saldo dele não ajustava), o histórico dizia "tudo conferiu" e a lista
       // saía das pendentes. Agora a que ainda tem produto sem leitura segue ABERTA (o progresso fica gravado); fecha a gravação que
       // completa a lista — reconciliando o que os outros aparelhos já gravaram — ou o pedido explícito (`concluirComFaltantes`).
-      const resto: any = await tx.execute(
-        sql`select count(*) filter (where contado is null)::int as faltam from contagem_item where execucao_id = ${execId} and tenant_id = ${tenantId}`,
-      );
+      // O produto excluído do estoque sem leitura não "falta" (EST-R1-75): a contagem com ele fecharia só pelo pedido explícito.
+      const resto: any = await tx.execute(sql`
+        select count(*) filter (where ci.contado is null and i.deleted_at is null)::int as faltam
+          from contagem_item ci
+          join item_estoque i on i.id = ci.item_id
+         where ci.execucao_id = ${execId} and ci.tenant_id = ${tenantId}`);
       const faltam = Number((resto.rows ?? resto)[0]?.faltam) || 0;
       const concluida = faltam === 0 || dto.concluirComFaltantes === true;
       if (concluida)
@@ -1125,31 +1243,32 @@ export class ContagemService {
       if (h > ini.hhmm) return ini.dia; // o trecho da véspera (23h30 → 23h59)
       return h <= fim.hhmm ? fim.dia : null;
     };
-    const daHora: { l: (typeof listas)[number]; dia: string; fuso: string | null }[] = [];
+    const daHora: { l: (typeof listas)[number]; dia: string }[] = [];
     for (const l of listas) {
       if (l.hora == null) continue;
       const fuso = fusoDaLista(l);
       const dia = diaNaJanela(String(l.hora).slice(0, 5), fuso);
       // EST-R2-20 e DP-02: a MESMA regra da tela (`venceHoje`/`pendente`, `contagem-recorrencia.ts`), com o dia local do vencimento.
-      if (dia && venceHoje(l, dia)) daHora.push({ l, dia, fuso });
+      if (dia && venceHoje(l, dia)) daHora.push({ l, dia });
     }
-    // A última CONCLUÍDA de cada lista, no dia LOCAL da loja: pelo instante da conclusão (`concluida_em`) no fuso dela — a `data`
-    // da execução é a da operação, e a contagem concluída às 23h40 de Manaus (00h40 em São Paulo) contava para o dia seguinte.
+    // A última CONCLUÍDA de cada lista pelo dia que ela ATENDE (`diaAtendido`: a `data` da execução, o dia da LOJA em que abriu —
+    // EST-R6-03), a MESMA régua da tela (EST-R1-94 da auditoria do Estoque, rodada 1 de 06/12/2026). Antes era o dia da CONCLUSÃO
+    // no fuso da loja: a diária aberta às 23h50 de 05/12 e concluída às 00h10 de 06/12 calava o lembrete das 08h05 de 06/12 ("já
+    // contada"), enquanto a tela dizia "última 05/12" e "para hoje". (O dia de criação não muda nada aqui: só avisa a lista que
+    // vence HOJE, e ela já existe hoje.)
     const ultimaConcluida = new Map<string, string>();
     if (daHora.length) {
       const r = await this.db
         .select({
           listaId: contagemExecucao.listaId,
-          em: sql<string | null>`max(${contagemExecucao.concluidaEm})`,
-          data: sql<string>`max(${contagemExecucao.data})::text`,
+          data: sql<string | null>`max(${contagemExecucao.data})::text`,
         })
         .from(contagemExecucao)
         .where(and(inArray(contagemExecucao.listaId, daHora.map((x) => x.l.id)), eq(contagemExecucao.status, 'concluida')))
         .groupBy(contagemExecucao.listaId);
-      const fusoDaListaId = new Map(daHora.map((x) => [x.l.id, x.fuso]));
       for (const x of r) {
-        const local = x.em ? dataNoFusoDaLoja(new Date(x.em), fusoDaListaId.get(x.listaId) ?? null) : x.data ? String(x.data).slice(0, 10) : null;
-        if (local) ultimaConcluida.set(x.listaId, local);
+        const dia = diaAtendido(x.data);
+        if (dia) ultimaConcluida.set(x.listaId, dia);
       }
     }
     const lado = ehServidorLocal() ? 'loja' : 'nuvem';

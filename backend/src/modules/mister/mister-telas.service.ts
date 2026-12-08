@@ -57,6 +57,18 @@ export const recusaDaTela = (erro: string): ResultadoDaFerramenta => {
 };
 const recusa = recusaDaTela;
 
+/**
+ * Frente I da auditoria do Estoque R2 (V131): a mensagem da recusa da API (o corpo de um 4xx), como a tarefa a devolve — a lista
+ * junta, sem dado pessoal e INTEIRA até 360 letras (o resultado da proposta guarda 400 com "a tela recusou: " e " Nada foi
+ * feito."). Antes o corte era em 240: o 409 `PRODUTO_EXCLUIDO` com três produtos perdia o fim ("…antes de tentar de novo").
+ */
+export const MENSAGEM_DA_RECUSA_NO_MAXIMO = 360;
+export function mensagemDaRecusaDaApi(corpo: unknown): string {
+  const m = (corpo as any)?.message;
+  const msg = Array.isArray(m) ? m.join('; ') : String(m ?? '');
+  return semDadoPessoal(msg).replace(/\s+/g, ' ').trim().slice(0, MENSAGEM_DA_RECUSA_NO_MAXIMO);
+}
+
 /** `procurar_no_regem` (a avaliação usa a MESMA): as leituras do mapa que mais combinam com o que a IA descreveu. */
 export function procurarTelas(entrada: unknown, opcoes: { tarefas: boolean } = { tarefas: tarefasNoMister() }): ResultadoDaFerramenta {
   const en = (entrada && typeof entrada === 'object' ? entrada : {}) as Record<string, unknown>;
@@ -279,9 +291,9 @@ export class MisterTelasService {
       } catch {
         j = null;
       }
-      const msg = r.status >= 400 ? (Array.isArray(j?.message) ? j.message.join('; ') : String(j?.message ?? '')) : '';
+      const msg = r.status >= 400 ? mensagemDaRecusaDaApi(j) : '';
       if (r.status >= 500) this.logger.error(`tarefa ${metodo} ${caminho.split('?')[0]} respondeu ${r.status}`);
-      return { status: r.status, mensagem: semDadoPessoal(msg).slice(0, 240), dados: r.status < 300 ? j : null };
+      return { status: r.status, mensagem: msg, dados: r.status < 300 ? j : null };
     } catch (err: any) {
       this.logger.warn(`tarefa ${metodo} ${caminho.split('?')[0]} não respondeu: ${String(err?.name ?? err?.message ?? err).slice(0, 120)}`);
       return null;

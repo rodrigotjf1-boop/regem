@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   recebimento,
@@ -20,16 +21,37 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
+import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { centavosDaLinha } from '../../common/total-da-venda';
-import { sqlUnidade, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidadeOuRede } from '../../common/filtro-unidade';
 import type { Periodo } from '../../common/periodo';
 import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * O FILTRO DE LOJA DA NOTA (EST-R1-73, auditoria do Estoque, rodada 1 de 06/12/2026): a nota da loja em uso — e o RASCUNHO sem loja
+ * (gravado em "Todas as lojas" antes da correção), para que uma loja o confirme (a confirmação o prende à loja dela). Antes o filtro
+ * era só "da loja": o rascunho sem loja não aparecia em loja nenhuma e, confirmado em "Todas", sumia das listas das duas. A nota
+ * antiga JÁ confirmada sem loja continua só em "Todas as lojas" (o estoque dela não é de uma loja que se saiba).
+ */
+function sqlDaLojaDaNota(alias: 'r' | 'r2', atual: string | null) {
+  const loja = sql.raw(`${alias}.unidade_id`);
+  const status = sql.raw(`${alias}.status`);
+  return atual ? sql`and (${loja} = ${atual} or (${loja} is null and ${status} <> 'conferido'))` : sql``;
+}
+const condDaLojaDaNota = (atual: string | null) =>
+  atual ? or(eq(recebimento.unidadeId, atual), and(isNull(recebimento.unidadeId), ne(recebimento.status, 'conferido'))) : undefined;
+
+/** A chave da intenção da gaveta (EST-R1-87): a mesma régua do DTO — quem chama o serviço direto também passa por ela. */
+const chaveDaNota = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 /**
  * OS NÚMEROS DE CADA LINHA DA NOTA (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 entrava na conta do custo médio
@@ -177,49 +199,121 @@ export class RecebimentoService {
       if (!u) throw new BadRequestException('Unidade inválida.');
       unidadeIdRec = u.id;
     }
+    // A nota é SEMPRE de uma loja física (EST-R1-73): numa rede em "Todas as lojas" sem a loja informada, 400 antes de gravar (a
+    // nota sem loja sumia das listas das duas lojas depois de confirmada); numa empresa de uma loja só, ela.
+    unidadeIdRec = await lojaFisicaDaEntrada(this.db, tenantId, unidadeIdRec, 'lançar a nota avulsa');
     conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
-    await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
     // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
     // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
     const dia = dto.data ?? (await diaDaLojaDoEstoque(this.db, tenantId, unidadeIdRec));
 
-    return this.db.transaction(async (tx) => {
-      const [rec] = await tx
-        .insert(recebimento)
-        .values({
-          tenantId,
-          unidadeId: unidadeIdRec ?? undefined,
-          fornecedorId: dto.fornecedorId,
-          data: dia,
-          vencimento: dto.vencimento ?? undefined,
-          notaRef: dto.notaRef,
-          notaFotoRef: dto.notaFotoRef,
-          obs: dto.obs,
-          status: 'aberto',
-        })
-        .returning();
+    // A NOTA NASCE COM O ID DA INTENÇÃO (EST-R1-87, auditoria do Estoque R1 de 06/12/2026; V149): a resposta do "Salvar" se perdia,
+    // a pessoa salvava o mesmo formulário de novo e nasciam dois rascunhos (a nota 909, 80 g a R$ 0,02/g, duas vezes). A gaveta
+    // manda a chave da intenção (a mesma no reenvio); a nota sincroniza, então o id sai da chave (V42) — sem coluna nem índice
+    // novos, o jeito do pedido de compra (EST-R1-44). O reenvio igual devolve a nota já criada; com outro conteúdo, 409 com o
+    // gravado. Sem a chave (o Mister, cliente antigo), como antes: uma nota a cada chamada.
+    const idDaNota = chaveDaNota(dto.chave) ? uuidDeChave('recebimento', tenantId, dto.chave) : null;
+    const cabecalho = {
+      ...(idDaNota ? { id: idDaNota } : {}),
+      tenantId,
+      unidadeId: unidadeIdRec ?? undefined,
+      fornecedorId: dto.fornecedorId,
+      data: dia,
+      vencimento: dto.vencimento ?? undefined,
+      notaRef: dto.notaRef,
+      notaFotoRef: dto.notaFotoRef,
+      obs: dto.obs,
+      status: 'aberto',
+    };
+    const linhas = (dto.itens ?? []).map((it, i) => ({
+      tenantId,
+      itemId: it.itemId,
+      qtdEsperada: String(it.qtdEsperada ?? 0),
+      qtdRecebida: String(it.qtdRecebida ?? 0),
+      custoUnitario: it.custoUnitario != null ? String(it.custoUnitario) : undefined,
+      divergencia: it.divergencia ?? 'ok',
+      validade: it.validade,
+      validadeIndefinida: !!it.validadeIndefinida && !it.validade,
+      validadePendente: pendentes[i] === true,
+      fotoRef: it.fotoRef,
+      obs: it.obs,
+    }));
+    if (idDaNota) {
+      const ja = await this.notaDaChave(this.db, tenantId, idDaNota);
+      if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhas, !!dto.data);
+    }
+    await this.conferirDonos(tenantId, dto, unidadeIdRec);
 
-      if (dto.itens?.length) {
-        await tx.insert(recebimentoItem).values(
-          dto.itens.map((it, i) => ({
-            tenantId,
-            recebimentoId: rec.id,
-            itemId: it.itemId,
-            qtdEsperada: String(it.qtdEsperada ?? 0),
-            qtdRecebida: String(it.qtdRecebida ?? 0),
-            custoUnitario:
-              it.custoUnitario != null ? String(it.custoUnitario) : undefined,
-            divergencia: it.divergencia ?? 'ok',
-            validade: it.validade,
-            validadeIndefinida: !!it.validadeIndefinida && !it.validade,
-            validadePendente: pendentes[i] === true,
-            fotoRef: it.fotoRef,
-            obs: it.obs,
-          })),
-        );
+    return this.db.transaction(async (tx) => {
+      // Os insumos em fila com a troca da unidade e a unidade que a gaveta mostrou conferida (EST-R1-72): a nota aberta segura a
+      // troca (`estoque.updateItem`); a gaveta aberta em kg e salva depois da troca para grama é recusada (409), nunca "2 g".
+      await travarEConferirUnidadesVistas(tx, tenantId, dto.itens ?? []);
+      const insercao = tx.insert(recebimento).values(cabecalho); // a data vai sempre (`data: dia` — a varredura de data-de-registro)
+      const [rec] = idDaNota ? await insercao.onConflictDoNothing({ target: recebimento.id }).returning() : await insercao.returning();
+      if (!rec) {
+        // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+        const ja = await this.notaDaChave(tx, tenantId, idDaNota!);
+        if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhas, !!dto.data);
+        throw new ConflictException('Esta nota não pôde ser lançada agora. Feche a gaveta, confira a lista e lance de novo.');
       }
+
+      if (linhas.length) await tx.insert(recebimentoItem).values(linhas.map((l) => ({ ...l, recebimentoId: rec.id })));
       return rec;
+    });
+  }
+
+  /** A nota já gravada com o id da chave (EST-R1-87), com as linhas — ou nula. */
+  private async notaDaChave(exec: any, tenantId: string, id: string) {
+    const [nota] = await exec.select().from(recebimento).where(and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId)));
+    if (!nota) return null;
+    const linhas = await exec
+      .select()
+      .from(recebimentoItem)
+      .where(and(eq(recebimentoItem.recebimentoId, id), eq(recebimentoItem.tenantId, tenantId)));
+    return { nota, linhas };
+  }
+
+  /**
+   * A nota já criada com a mesma chave (EST-R1-87, V149): devolve se é a MESMA intenção — todo campo que a gaveta edita (fornecedor,
+   * data escolhida, vencimento, número, foto, observação) e as linhas como seriam gravadas (produto, quantidades, custo, divergência,
+   * validade, foto, observação), em qualquer ordem —; senão 409 com o que foi gravado. A situação não entra: a nota pode ter sido
+   * confirmada entre a 1ª resposta e o reenvio. De outra loja: 409 sem o gravado (a chave nunca mostra a nota de outra loja).
+   */
+  private mesmaNotaOuConflito(ja: { nota: any; linhas: any[] }, novo: Record<string, any>, linhas: Record<string, any>[], dataEscolhida: boolean) {
+    const { nota, linhas: gravadas } = ja;
+    if (String(nota.unidadeId ?? '') !== String(novo.unidadeId ?? ''))
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'NOTA_JA_CRIADA',
+        message: 'Esta nota já foi lançada em outra loja. Feche a gaveta e lance de novo na loja certa.',
+      });
+    const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+    const numero = (v: unknown) => (v == null || v === '' ? '' : String(Number(v)));
+    const dia = (v: unknown) => (v == null || v === '' ? null : (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10));
+    const linhaDe = (l: Record<string, any>) =>
+      [
+        l.itemId, numero(l.qtdEsperada), numero(l.qtdRecebida), numero(l.custoUnitario), texto(l.divergencia) ?? 'ok', dia(l.validade) ?? '',
+        !!l.validadeIndefinida, !!l.validadePendente, texto(l.fotoRef) ?? '', texto(l.obs) ?? '',
+      ].join('|');
+    const iguais =
+      !nota.deletedAt &&
+      texto(nota.fornecedorId) === texto(novo.fornecedorId) &&
+      (!dataEscolhida || dia(nota.data) === dia(novo.data)) &&
+      dia(nota.vencimento) === dia(novo.vencimento) &&
+      texto(nota.notaRef) === texto(novo.notaRef) &&
+      texto(nota.notaFotoRef) === texto(novo.notaFotoRef) &&
+      texto(nota.obs) === texto(novo.obs) &&
+      gravadas.map(linhaDe).sort().join('\n') === linhas.map(linhaDe).sort().join('\n');
+    if (iguais) return nota;
+    const nome = nota.notaRef ? `nota ${nota.notaRef}` : 'nota sem número';
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'NOTA_JA_CRIADA',
+      message: nota.deletedAt
+        ? `Esta nota (${nome}) já foi lançada e depois excluída. Feche a gaveta e lance de novo se ainda precisar.`
+        : `Esta nota já foi lançada com outros dados: ${nome}, com ${gravadas.length} ${gravadas.length === 1 ? 'produto' : 'produtos'}. Feche a gaveta e confira na lista antes de lançar outra.`,
+      nota: { id: nota.id, notaRef: nota.notaRef ?? null, data: dia(nota.data), status: nota.status, itens: gravadas.length },
     });
   }
 
@@ -254,11 +348,11 @@ export class RecebimentoService {
            and r2.tenant_id = r.tenant_id and r2.deleted_at is null and r2.id <> r.id
            and r2.fornecedor_id = r.fornecedor_id
            and ${chaveDoNumeroSql('r2.nota_ref')} = ${chaveDoNumeroSql('r.nota_ref')}
-           ${sqlUnidade('r2.unidade_id', atual)}
+           ${sqlDaLojaDaNota('r2', atual)}
          order by (r2.status = 'conferido') desc, r2.data desc, r2.created_at desc
          limit 1
       ) p on true
-      where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
+      where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlDaLojaDaNota('r', atual)}
         ${periodo.inicio ? sql`and (r.status <> 'conferido' or r.data >= ${periodo.inicio})` : sql``}
         ${periodo.fim ? sql`and (r.status <> 'conferido' or r.data <= ${periodo.fim})` : sql``}
       order by r.data desc, r.created_at desc
@@ -275,7 +369,7 @@ export class RecebimentoService {
       select r.*, f.nome as "fornecedorNome"
       from recebimento r
       left join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
-      where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
+      where r.id = ${id} and r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlDaLojaDaNota('r', atual)}
     `);
     const header = (h.rows ?? h)[0];
     if (!header) throw new NotFoundException('Recebimento não encontrado');
@@ -283,11 +377,29 @@ export class RecebimentoService {
     // O nome COMERCIAL vem junto (EST-R1-71, auditoria do Estoque R1b; V119): a compra mostra o que está escrito na caixa e na
     // nota (`nomeDeCompra` da tela: o comercial, senão o nome); antes o detalhe mostrava só o nome interno ("Carne 56g" no lugar
     // de "Caixa Hambúrguer 56g"). A ordem é a do nome que aparece, com o id no fim (a mesma ordem a cada abertura).
+    //
+    // OS ESTADOS DA VALIDADE (EST-R1-86, auditoria do Estoque R1 de 06/12/2026): "não sei" e "sem validade" ficavam distintos no
+    // banco, mas o detalhe devolvia só a data nula das duas e a tela mostrava o mesmo traço — ninguém sabia qual item ainda pedia
+    // a data. Agora vão `validadePendente` ("não sei": a data ainda falta) e `validadeIndefinida` ("sem validade", a escolha). Na
+    // nota CONFIRMADA a data é informada no LOTE (aba Validades): o lote que já recebeu a data deixa de pedir e a data dele aparece
+    // no detalhe; o pendente vale enquanto o lote da nota segue sem data.
     const it: any = await this.db.execute(sql`
       select ri.id, ri.item_id as "itemId", ri.qtd_esperada as "qtdEsperada",
-        ri.qtd_recebida as "qtdRecebida", ri.divergencia, ri.validade,
+        ri.qtd_recebida as "qtdRecebida", ri.divergencia,
+        case when ri.validade is null and ri.validade_pendente and r.status = 'conferido'
+          then (select min(lt.validade) from lote lt
+                 where lt.tenant_id = ri.tenant_id and lt.recebimento_id = ri.recebimento_id and lt.item_id = ri.item_id
+                   and lt.deleted_at is null and lt.validade is not null)
+          else ri.validade end as "validade",
+        (ri.validade is null and ri.validade_pendente
+          and (r.status <> 'conferido'
+               or exists (select 1 from lote lt
+                           where lt.tenant_id = ri.tenant_id and lt.recebimento_id = ri.recebimento_id and lt.item_id = ri.item_id
+                             and lt.deleted_at is null and lt.validade is null and lt.validade_pendente))) as "validadePendente",
+        (ri.validade is null and ri.validade_indefinida) as "validadeIndefinida",
         ri.obs, i.nome as "itemNome", i.nome_comercial as "nomeComercial", i.unidade_medida as "unidade"
       from recebimento_item ri
+      join recebimento r on r.id = ri.recebimento_id and r.tenant_id = ri.tenant_id
       join item_estoque i on i.id = ri.item_id and i.tenant_id = ri.tenant_id
       where ri.recebimento_id = ${id}
       order by coalesce(nullif(btrim(i.nome_comercial), ''), i.nome), ri.id
@@ -315,13 +427,18 @@ export class RecebimentoService {
         .select()
         .from(recebimento)
         .where(
-          and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId), condUnidade(recebimento.unidadeId, atual)),
+          and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId), condDaLojaDaNota(atual)),
         )
         .for('update');
       if (!rec) throw new NotFoundException('Recebimento não encontrado');
       if (rec.status === 'conferido') {
         throw new BadRequestException('Recebimento já confirmado');
       }
+      // A LOJA FÍSICA da entrada (EST-R1-73): a da nota; o rascunho sem loja (de antes da correção) fica com a loja em uso — numa rede
+      // em "Todas as lojas", 400 antes de qualquer gravação. A mesma loja vai à nota, ao movimento, ao lote e à conta a pagar.
+      const loja = await lojaFisicaDaEntrada(tx, tenantId, rec.unidadeId ?? atual, 'confirmar a nota');
+      if (!rec.unidadeId && loja)
+        await tx.update(recebimento).set({ unidadeId: loja }).where(and(eq(recebimento.id, id), eq(recebimento.tenantId, tenantId)));
 
       const itens = await tx
         .select()
@@ -335,7 +452,11 @@ export class RecebimentoService {
       const pendentes = await this.conferirValidades(tx, tenantId, itens);
       // Os insumos da nota TRAVADOS de uma vez, em ordem (EST-D-01): o custo médio de cada um é lido e gravado com
       // ninguém mais dando entrada nele; duas notas com os mesmos insumos em outra ordem não ficam esperando uma a outra.
-      await travarInsumos(tx, tenantId, itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId));
+      const queEntram = itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId);
+      await travarInsumos(tx, tenantId, queEntram);
+      // O produto AINDA ATIVO, relido depois da trava (lateral do EST-R1-74): a exclusão que terminou com esta nota na fila da trava
+      // não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (a nota segue aberta).
+      await conferirInsumosVivos(tx, tenantId, queEntram, 'confirmar a nota');
       // CONFIRMAR DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o recebimento
       // inteiro") volta como o lançamento NOVO da cadeia dela (`ref_id` = o último estorno, `corrige_id` = a raiz), na posição da
       // raiz — a entrada solta bateria no índice único. O custo dela é refeito pelos movimentos e nenhuma conta nova nasce.
@@ -377,6 +498,7 @@ export class RecebimentoService {
           } else {
             [mov] = await tx.insert(movimentoEstoque).values({
               tenantId,
+              unidadeId: loja ?? undefined, // a loja da entrada, explícita (EST-R1-73)
               itemId: it.itemId,
               tipo: 'entrada',
               quantidade: String(qtd),
@@ -425,7 +547,7 @@ export class RecebimentoService {
       if (!opcoes.semConta && !contaMantida && rec.fornecedorId && valorCentavos > 0) {
         await tx.insert(tituloFinanceiro).values({
           tenantId,
-          unidadeId: rec.unidadeId,
+          unidadeId: loja,
           tipo: 'pagar',
           descricao: `Recebimento ${rec.notaRef ? `NF ${rec.notaRef}` : rec.data}`,
           categoria: 'fornecedor',

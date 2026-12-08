@@ -81,7 +81,7 @@ import {
 import { resumoDaConta, descontoDoCupom, reaisBr, resumoDoProduto, resumoDoFornecedor, resumoDaTroca, resumoDaFolga, diaComSemana, type ParametrosDaLoja } from './mister-acoes-loja';
 import { EscalaService } from '../escala/escala.service';
 import { resumoDaClassificacao, type ParametrosDaClassificacao } from './mister-acoes-banco';
-import { resumoDaContagem, type ParametrosDaContagem } from './mister-acoes-contagem';
+import { excluidosAntesDeLancar, resumoDaContagem, soExcluidosNaContagem, type ParametrosDaContagem } from './mister-acoes-contagem';
 import { MOTIVO_MINIMO, nomeDoCaixa, resumoDaSangria, resumoDoFechamento, type ParametrosDoCaixa } from './mister-acoes-caixa';
 import { acharEntregador, recusaDoAcerto, resumoDoPagamento, type LinhaDoAcerto, type ParametrosDoEntregador } from './mister-acoes-entregador';
 import { marcacoesDoDia, resumoDoPonto, type ParametrosDoPonto } from './mister-acoes-ponto';
@@ -1484,12 +1484,33 @@ export class MisterAcoesService implements OnModuleInit {
          where li.lista_id = ${lista.id}::uuid and li.tenant_id = ${e.tenantId}::uuid
          order by i.nome`),
     );
+    // OS PRODUTOS DA LISTA QUE FORAM EXCLUÍDOS DO ESTOQUE (H4 da auditoria do Estoque, rodada 2 de 07/12/2026): a exclusão não mexe
+    // nas listas. O dito que só casa com um deles sai ANTES do "Autorizar", e a prévia diz quais (`tiradosDaContagem`) — antes virava
+    // "não está na lista" (falso). O serviço da contagem não abre contagem para eles (EST-R1-75): ficariam pulados calados.
+    const excluidosDaLista = linhas(
+      await this.db.execute(sql`
+        select i.id::text as id, i.nome, i.nome_comercial as "nomeComercial"
+          from contagem_lista_item li join item_estoque i on i.id = li.item_id and i.tenant_id = li.tenant_id and i.deleted_at is not null
+         where li.lista_id = ${lista.id}::uuid and li.tenant_id = ${e.tenantId}::uuid
+         order by i.nome collate "C", i.id`),
+    );
+    const casaCom = (dito: string, candidatos: any[]) => {
+      const iguais = candidatos.filter((i) => semAcento(String(i.nome)) === dito || (i.nomeComercial && semAcento(String(i.nomeComercial)) === dito));
+      return iguais.length ? iguais : candidatos.filter((i) => semAcento(String(i.nome)).includes(dito) || (i.nomeComercial && semAcento(String(i.nomeComercial)).includes(dito)));
+    };
+    const tirados: string[] = [];
     const itens: Array<{ itemId: string; nome: string; unidade: string; contado: number; saldo: number }> = [];
     for (const c of x.contados) {
       const dito = semAcento(c.insumo);
-      const iguais = daLista.filter((i) => semAcento(String(i.nome)) === dito || (i.nomeComercial && semAcento(String(i.nomeComercial)) === dito));
-      const parecidos = iguais.length ? iguais : daLista.filter((i) => semAcento(String(i.nome)).includes(dito) || (i.nomeComercial && semAcento(String(i.nomeComercial)).includes(dito)));
-      if (!parecidos.length) return { erro: TEXTOS_DAS_ACOES.foraDaListaDeContagem(c.insumo, lista.nome) };
+      const parecidos = casaCom(dito, daLista);
+      if (!parecidos.length) {
+        const excluidos = casaCom(dito, excluidosDaLista);
+        if (excluidos.length) {
+          for (const i of excluidos) if (!tirados.includes(String(i.nome))) tirados.push(String(i.nome));
+          continue;
+        }
+        return { erro: TEXTOS_DAS_ACOES.foraDaListaDeContagem(c.insumo, lista.nome) };
+      }
       if (parecidos.length > 1) return { erro: TEXTOS_DAS_ACOES.itensDaListaDemais(c.insumo, parecidos.map((i) => `"${i.nome}"`).join(' ou ')) };
       const it = parecidos[0];
       if (c.medida && !mesmaUnidade(c.medida, String(it.unidade))) return { erro: TEXTOS_DAS_ACOES.estoqueOutraUnidade(String(it.nome), String(it.unidade)) };
@@ -1497,9 +1518,10 @@ export class MisterAcoesService implements OnModuleInit {
       const saldo = await this.saldoDoItem(e.tenantId, String(it.id), lista.unidadeId);
       itens.push({ itemId: String(it.id), nome: String(it.nome), unidade: String(it.unidade), contado: c.quantidade, saldo });
     }
+    if (!itens.length) return { erro: soExcluidosNaContagem(tirados, lista.nome) };
     return {
       parametros: { listaId: lista.id, listaNome: lista.nome, itens: itens.map(({ itemId, nome, contado }) => ({ itemId, nome, contado })) },
-      resumo: resumoDaContagem(lista.nome, itens, daLista.length),
+      resumo: resumoDaContagem(lista.nome, itens, daLista.length, tirados),
       alvo: `contagem:${lista.id}`,
       unidadeId: lista.unidadeId,
     };
@@ -1513,10 +1535,38 @@ export class MisterAcoesService implements OnModuleInit {
   ): Promise<{ feita: boolean; texto: string }> {
     const contagem = await this.servicoDaContagem();
     if (!contagem) return { feita: false, texto: 'isso não está disponível agora. Nada foi feito.' };
+    // O PRODUTO EXCLUÍDO ENTRE A PERGUNTA E O "AUTORIZAR" (H4 da auditoria do Estoque, rodada 2 de 07/12/2026 — V125): o serviço da
+    // contagem não põe o excluído na contagem nova e PULA, calado, o item que não está nela — o Mister dizia "Lancei: 2 itens
+    // contados" com 1 lançado. Agora: (1) conferido antes de abrir (o produto ativo e ainda na lista); (2) conferido de novo na
+    // contagem aberta (a exclusão entre as duas leituras); (3) qualquer recusa fecha como "não deu" SEM deixar pela metade a
+    // contagem que esta execução abriu (`desfazerContagemVazia`: só a nova, só sem leitura; a aberta pela tela nunca sai).
+    const nomeDe = new Map(x.itens.map((i) => [i.itemId, i.nome]));
+    const naLista = new Set(
+      linhas(
+        await this.db.execute(sql`
+          select li.item_id::text as id
+            from contagem_lista_item li join item_estoque i on i.id = li.item_id and i.tenant_id = li.tenant_id and i.deleted_at is null
+           where li.lista_id = ${x.listaId}::uuid and li.tenant_id = ${p.tenantId}::uuid`),
+      ).map((l) => String(l.id)),
+    );
+    const foraAntes = x.itens.filter((i) => !naLista.has(i.itemId));
+    if (foraAntes.length) return { feita: false, texto: excluidosAntesDeLancar(foraAntes.map((i) => i.nome)) };
+    const abertasAntes = new Set(
+      linhas(
+        await this.db.execute(sql`
+          select id::text as id from contagem_execucao where tenant_id = ${p.tenantId}::uuid and lista_id = ${x.listaId}::uuid and status = 'aberta'`),
+      ).map((l) => String(l.id)),
+    );
     let execId: string | null = null;
     try {
       const exec = await contagem.iniciarExecucao(p.tenantId, x.listaId, quem, p.unidadeId);
       execId = String(exec?.id ?? '');
+      const naContagem = new Set(((exec?.itens ?? []) as any[]).map((i) => String(i.itemId)));
+      const faltam = x.itens.filter((i) => !naContagem.has(i.itemId));
+      if (faltam.length) {
+        await this.desfazerContagemVazia(p.tenantId, execId, abertasAntes);
+        return { feita: false, texto: excluidosAntesDeLancar(faltam.map((i) => nomeDe.get(i.itemId) ?? i.nome)) };
+      }
       // `concluirComFaltantes` (EST-R4-07): a contagem da tela só fecha com todos os produtos lidos; a do Mister fecha com o que foi
       // dito — o resumo autorizado já disse que o resto da lista fica sem contar.
       const r = await contagem.salvarContagem(p.tenantId, execId, quem, {
@@ -1525,15 +1575,42 @@ export class MisterAcoesService implements OnModuleInit {
         concluirComFaltantes: true,
       });
       const [ok] = linhas(await this.db.execute(sql`select status from contagem_execucao where id = ${execId}::uuid and tenant_id = ${p.tenantId}::uuid`));
-      if (ok?.status !== 'concluida') return { feita: false, texto: TEXTOS_DAS_ACOES.contagemNaoConcluida };
+      if (ok?.status !== 'concluida') {
+        await this.desfazerContagemVazia(p.tenantId, execId, abertasAntes);
+        return { feita: false, texto: TEXTOS_DAS_ACOES.contagemNaoConcluida };
+      }
       const ajustados = Number(r?.ajustados ?? 0);
       return {
         feita: true,
         texto: `Lancei a contagem "${x.listaNome}": ${x.itens.length === 1 ? '1 item contado' : `${x.itens.length} itens contados`}, ${ajustados === 0 ? 'sem ajuste no estoque' : ajustados === 1 ? '1 com ajuste no estoque' : `${ajustados} com ajuste no estoque`}. Está em Estoque › Contagem.`,
       };
     } catch (err: any) {
+      if (execId) await this.desfazerContagemVazia(p.tenantId, execId, abertasAntes).catch(() => undefined);
       return { feita: false, texto: TEXTOS_DAS_ACOES.recusado(String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 240)) };
     }
+  }
+
+  /**
+   * A contagem que ESTA execução abriu e ficou sem nenhuma leitura sai (H4, V125 — o "não deu" sem nada pela metade): a contagem do
+   * dia ficaria "aberta" na tela, com tudo por contar, sem ninguém ter pedido. Só a nova (`abertasAntes` não a tinha) e só sem leitura,
+   * com a linha travada; a aberta pela tela (reaproveitada) e a que já tem leitura ficam. Os itens saem em cascata e o sync leva a
+   * exclusão (mig 262).
+   */
+  private async desfazerContagemVazia(tenantId: string, execId: string | null, abertasAntes: Set<string>): Promise<void> {
+    if (!execId || abertasAntes.has(execId)) return;
+    await this.db.transaction(async (tx) => {
+      const [aberta] = linhas(
+        await tx.execute(sql`
+          select id from contagem_execucao where id = ${execId}::uuid and tenant_id = ${tenantId}::uuid and status = 'aberta' for update`),
+      );
+      if (!aberta) return;
+      const [lida] = linhas(
+        await tx.execute(sql`
+          select 1 as x from contagem_item where execucao_id = ${execId}::uuid and tenant_id = ${tenantId}::uuid and contado is not null limit 1`),
+      );
+      if (lida) return;
+      await tx.execute(sql`delete from contagem_execucao where id = ${execId}::uuid and tenant_id = ${tenantId}::uuid`);
+    });
   }
 
   /** O serviço de Banco e repasses (só na nuvem), achado na hora. Os testes trocam por `bancoDeTeste`. */

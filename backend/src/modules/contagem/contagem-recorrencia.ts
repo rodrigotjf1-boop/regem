@@ -5,7 +5,8 @@
 // no dia seguinte (e a contada há 3 meses também), a mensal do dia 31 nunca ficava "para hoje" nos meses de 30 dias nem em
 // fevereiro, e o "Hora de contar" avisava a lista já concluída no dia. Agora a regra é uma só, para a tela e para o aviso:
 //  - `devidaEm`: o ÚLTIMO dia em que a lista venceu, até hoje (o dia do mês limitado ao último dia do mês);
-//  - pendente = venceu desde que foi criada e não há contagem CONCLUÍDA desde esse dia.
+//  - pendente = venceu desde que foi criada e não há contagem CONCLUÍDA desde esse dia;
+//  - o dia de uma contagem concluída é o que ela ATENDE (`diaAtendido`: o dia da loja em que abriu), na tela e no aviso (EST-R1-94).
 
 export type RecorrenciaDaLista = {
   ativo?: boolean | null;
@@ -39,6 +40,19 @@ export function devidaEm(l: RecorrenciaDaLista, hoje: string): string | null {
     return iso(new Date(Date.UTC(anterior.getUTCFullYear(), anterior.getUTCMonth(), doAnterior)));
   }
   return null;
+}
+
+/**
+ * O DIA QUE UMA CONTAGEM CONCLUÍDA ATENDE (EST-R1-94 da auditoria do Estoque, rodada 1 de 06/12/2026): a `data` da execução — o dia
+ * da LOJA em que ela ABRIU (EST-R6-03). A tela ("Última contagem", "para hoje") e o lembrete "Hora de contar" decidem pelo MESMO dia:
+ * antes o lembrete usava o dia da CONCLUSÃO — a diária aberta às 23h50 de 05/12 e concluída às 00h10 de 06/12 aparecia na tela como
+ * de 05/12 e "para hoje", e o lembrete das 08h05 de 06/12 calava (06/12 "já contado"). A contagem que vira o dia vale para o dia em
+ * que abriu; o dia da conclusão a tela mostra à parte ("concluída em 06/12 · vale para 05/12").
+ */
+export function diaAtendido(data: string | null | undefined): string | null {
+  if (data == null) return null;
+  const s = String(data).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
 /** A lista vence HOJE (o dia dela, com o dia 31 caindo no último dia do mês). */

@@ -134,7 +134,8 @@ descrever('unidade de medida da lista em ficha, ordem de produção e produto do
 
   it('ordem de produção: a unidade vem da lista (vazia = unidade) e a inventada é recusada sem criar a ordem', async () => {
     const { t, u, ator } = await empresa();
-    const f: any = await fichas.create(t, { nome: 'Massa de teste', rendimento: 1, ingredientes: [] } as any);
+    // A ficha rende em kg: a unidade da ordem entra na conta (EST-R1-82) — "kg" numa ficha que rende em porções seria recusada.
+    const f: any = await fichas.create(t, { nome: 'Massa de teste', rendimento: 1, rendimentoUnidade: 'kg', ingredientes: [] } as any);
     const criar = (unidade?: string) => ordens.criar(t, ator, { fichaId: f.id, quantidadePlanejada: 2, dataProducao: '2026-10-09', unidadeId: u, unidade }) as Promise<any>;
     const a = await criar(), b = await criar('porções'), c = await criar('kg');
     const lidas = await q(`select id, unidade from ordem_producao where tenant_id = $1`, [t]);

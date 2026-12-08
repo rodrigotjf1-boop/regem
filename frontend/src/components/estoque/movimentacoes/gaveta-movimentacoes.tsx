@@ -1,49 +1,46 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Plus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
-import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { toast } from '@/lib/toast';
 import {
   FILTROS,
-  diaBR,
+  consultaDasMovimentacoes,
+  linhasDaPlanilha,
+  lerParaExportar,
   numero,
   reais,
-  textoDaLinha,
-  tituloDaLinha,
+  termoDaBusca,
   type FiltroDoTipo,
+  type FiltrosDasMovimentacoes,
   type LinhaDoMovimento,
   type Movimentacoes,
+  type PeriodoDaGaveta,
 } from '@/lib/movimentacoes';
 import { LinhaMovimento } from './linha-movimento';
 import { DialogoCorrigirMovimento, type ProdutoDaGaveta } from './dialogo-corrigir-movimento';
 import { DialogoCorrigirContado } from './dialogo-corrigir-contado';
 import { DialogoDesfazerMovimento } from './dialogo-desfazer-movimento';
 
-type Periodo = '7' | '30' | '90' | '365' | 'p';
 type Aberto = { qual: 'corrigir' | 'contado' | 'desfazer'; linha: LinhaDoMovimento } | null;
 type Leitura = { estado: 'carregando' } | { estado: 'erro'; mensagem: string } | { estado: 'loja'; mensagem: string } | { estado: 'ok'; dados: Movimentacoes };
-
-/** Dias de `desde` até hoje (contando hoje), entre 1 e 366 — o que a rota aceita. */
-function diasDesde(desde: string): number {
-  const hoje = hojeNaLoja();
-  const a = Date.parse(`${desde}T12:00:00Z`);
-  const b = Date.parse(`${hoje}T12:00:00Z`);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return 30;
-  return Math.min(366, Math.max(1, Math.round((b - a) / 86_400_000) + 1));
-}
 
 /**
  * MOVIMENTAÇÕES DO PRODUTO (MV-1, frente "Movimentações do estoque", M2; protótipo `regem-estoque-movimentacoes.html`): a gaveta
  * que o "Movimentações" da linha de Estoque › Produtos abre. A lista do produto na loja (a mais nova primeiro), com o saldo e o
  * custo médio depois de cada linha, o período, os tipos com a contagem, a busca, "Corrigir" e "Desfazer" com a senha, e o
  * "＋ Lançar movimento" de hoje (sem senha, MV-11). Sem "Ver valores em R$", o servidor não manda R$ e a tela não mostra.
+ * Auditoria R1 (EST-R1-102/103/104): o "Desde" vai como DATA (o servidor filtra pela data operacional que a linha mostra), a
+ * busca vai ao servidor (antes da página, com a contagem dela, e segue em "Ver as mais antigas") e a planilha lê o conjunto
+ * inteiro com os mesmos filtros — nunca só as páginas abertas.
  */
 export function GavetaMovimentacoes({
   produto,
@@ -64,31 +61,38 @@ export function GavetaMovimentacoes({
   /** Uma correção entrou: a lista de produtos lê de novo (saldo e custo). */
   aoMudou: () => void;
 }) {
-  const [periodo, setPeriodo] = useState<Periodo>('30');
+  const [periodo, setPeriodo] = useState<PeriodoDaGaveta>('30');
   const [desde, setDesde] = useState('');
   const [tipo, setTipo] = useState<FiltroDoTipo>('todas');
   const [busca, setBusca] = useState('');
+  // A busca vai ao servidor quando a pessoa para de digitar (EST-R1-103): uma leitura por termo, não por letra.
+  const [buscaEnviada, setBuscaEnviada] = useState('');
   const [leitura, setLeitura] = useState<Leitura>({ estado: 'carregando' });
   const [mais, setMais] = useState<{ carregando: boolean; erro: string | null }>({ carregando: false, erro: null });
+  const [exportando, setExportando] = useState(false);
   const [aberto, setAberto] = useState<Aberto>(null);
   const [releitura, setReleitura] = useState(0);
   // Só a resposta da leitura MAIS NOVA vale (V64): trocar o período no meio não mistura duas listas.
   const pedido = useRef(0);
 
-  const dias = periodo === 'p' ? (desde ? diasDesde(desde) : null) : Number(periodo);
-  const consulta = useCallback(
-    (antesDe?: string) =>
-      `/estoque/movimentacoes?itemId=${encodeURIComponent(produto.id)}&dias=${dias ?? 30}&tipo=${tipo}${antesDe ? `&antesDe=${encodeURIComponent(antesDe)}` : ''}`,
-    [produto.id, dias, tipo],
-  );
+  useEffect(() => {
+    const termo = termoDaBusca(busca);
+    if (termo === buscaEnviada) return;
+    const espera = setTimeout(() => setBuscaEnviada(termo), 350);
+    return () => clearTimeout(espera);
+  }, [busca, buscaEnviada]);
+
+  // Os filtros da tela: a lista, "Ver as mais antigas" e a planilha levam os MESMOS (EST-R1-104).
+  const filtros: FiltrosDasMovimentacoes = { itemId: produto.id, periodo, desde, tipo, busca: buscaEnviada };
+  const consulta = consultaDasMovimentacoes(filtros);
 
   useEffect(() => {
-    if (dias == null) return;
+    if (consulta == null) return;
     const n = ++pedido.current;
     setLeitura({ estado: 'carregando' });
     setMais({ carregando: false, erro: null });
     api
-      .get(consulta())
+      .get(consulta)
       .then((r: unknown) => {
         if (n === pedido.current) setLeitura({ estado: 'ok', dados: r as Movimentacoes });
       })
@@ -98,14 +102,16 @@ export function GavetaMovimentacoes({
         if (err?.code === 'LOJA_OBRIGATORIA') setLeitura({ estado: 'loja', mensagem: err.message ?? '' });
         else setLeitura({ estado: 'erro', mensagem: err?.message ?? 'Não consegui ler as movimentações.' });
       });
-  }, [consulta, dias, versao, releitura]);
+  }, [consulta, versao, releitura]);
 
   async function verMais() {
     if (leitura.estado !== 'ok' || !leitura.dados.proximo || mais.carregando) return;
+    const url = consultaDasMovimentacoes(filtros, { antesDe: leitura.dados.proximo });
+    if (!url) return;
     const n = pedido.current;
     setMais({ carregando: true, erro: null });
     try {
-      const r = (await api.get(consulta(leitura.dados.proximo))) as Movimentacoes;
+      const r = (await api.get(url)) as Movimentacoes;
       if (n !== pedido.current) return;
       setLeitura((atual) =>
         atual.estado === 'ok' ? { estado: 'ok', dados: { ...r, linhas: [...atual.dados.linhas, ...r.linhas.filter((x) => !atual.dados.linhas.some((y) => y.id === x.id))] } } : atual,
@@ -117,26 +123,23 @@ export function GavetaMovimentacoes({
   }
 
   const dados = leitura.estado === 'ok' ? leitura.dados : null;
-  const termo = busca.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  const linhas = useMemo(() => (dados ? (termo ? dados.linhas.filter((l) => textoDaLinha(l).includes(termo)) : dados.linhas) : []), [dados, termo]);
+  const linhas = dados?.linhas ?? [];
+  const termo = termoDaBusca(buscaEnviada);
 
-  function exportar() {
-    if (!dados) return;
-    baixarCsv(
-      `movimentacoes-${produto.nome}`,
-      dados.linhas.map((l) => ({
-        Data: diaBR(l.data),
-        Movimento: tituloDaLinha(l),
-        Documento: l.tipo === 'vendas' ? `${l.vendas ?? 0} vendas` : l.documento ?? '',
-        [`Quantidade (${produto.unidade})`]: l.tipo === 'saida' ? -Math.abs(l.quantidade) : l.quantidade,
-        ...(verValores ? { 'Custo por unidade': l.custoUnitario ?? '' } : {}),
-        [`Saldo depois (${produto.unidade})`]: l.saldoDepois,
-        ...(verValores ? { 'Custo médio depois': l.custoMedioDepois ?? '' } : {}),
-        Situação: l.correcao ? (l.correcao.estado === 'desfeita' ? 'Desfeita' : 'Corrigida') : '',
-        'Autorizada por': l.correcao?.liberadoPor ?? '',
-        Motivo: l.correcao?.motivo ?? l.motivo ?? '',
-      })),
-    );
+  // A planilha: TODAS as linhas do conjunto escolhido (período, tipo e busca da tela), lidas do servidor sem página — nunca só
+  // as páginas que a pessoa abriu (EST-R1-104). Pelo escritor comum (`lib/csv.ts`, V99).
+  async function exportar() {
+    if (!dados || exportando) return;
+    setExportando(true);
+    try {
+      const todas = await lerParaExportar((url) => api.get(url), filtros);
+      if (!todas.length) toast.info('Nada para exportar com estes filtros.');
+      else baixarCsv(`movimentacoes-${produto.nome}`, linhasDaPlanilha(todas, produto.unidade, verValores));
+    } catch (e) {
+      toast.error(e instanceof Error ? `Não consegui exportar: ${e.message}` : 'Não consegui exportar a planilha.');
+    } finally {
+      setExportando(false);
+    }
   }
 
   const fecharDialogo = (reler: boolean) => {
@@ -160,8 +163,8 @@ export function GavetaMovimentacoes({
       media
       rodape={
         <>
-          <Button type="button" variant="outline" className="mr-auto" onClick={exportar} disabled={!dados || !dados.linhas.length}>
-            <Download className="h-4 w-4" aria-hidden="true" /> Exportar planilha
+          <Button type="button" variant="outline" className="mr-auto" onClick={exportar} disabled={!dados || !dados.linhas.length || exportando}>
+            <Download className="h-4 w-4" aria-hidden="true" /> {exportando ? 'Exportando…' : 'Exportar planilha'}
           </Button>
           <Button type="button" variant="outline" onClick={aoFechar}>
             Fechar
@@ -199,7 +202,7 @@ export function GavetaMovimentacoes({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="mov-periodo">Período</Label>
-            <Select id="mov-periodo" value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)}>
+            <Select id="mov-periodo" value={periodo} onChange={(e) => setPeriodo(e.target.value as PeriodoDaGaveta)}>
               <option value="7">Últimos 7 dias</option>
               <option value="30">Últimos 30 dias</option>
               <option value="90">Últimos 90 dias</option>
@@ -210,7 +213,8 @@ export function GavetaMovimentacoes({
           {periodo === 'p' && (
             <div className="space-y-1">
               <Label htmlFor="mov-desde">Desde</Label>
-              <Input id="mov-desde" type="date" value={desde} max={hojeNaLoja()} onChange={(e) => setDesde(e.target.value)} />
+              {/* A data operacional que a linha mostra, no dia da loja; até 366 dias contando hoje (o que a rota aceita). */}
+              <Input id="mov-desde" type="date" value={desde} min={diasAtrasNaLoja(365)} max={hojeNaLoja()} onChange={(e) => setDesde(e.target.value)} />
             </div>
           )}
           {/* Uma busca só: com o "Desde" ao lado do período, ela desce para a linha inteira. */}
@@ -243,7 +247,7 @@ export function GavetaMovimentacoes({
             {leitura.mensagem || 'O saldo e o custo médio são de cada loja, então a lista e a correção também são. Escolha a loja no topo da tela.'}
           </div>
         )}
-        {leitura.estado === 'carregando' && dias != null && (
+        {leitura.estado === 'carregando' && consulta != null && (
           <div className="space-y-2" aria-busy="true">
             {[0, 1, 2].map((k) => (
               <div key={k} className="h-16 animate-pulse rounded-md bg-secondary motion-reduce:animate-none" />
@@ -261,7 +265,23 @@ export function GavetaMovimentacoes({
             </Button>
           </div>
         )}
-        {dados && dados.contagens.todas === 0 && (
+        {dados && dados.contagens.todas === 0 && termo !== '' && (
+          <div className="space-y-2 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm">
+            <b className="block">Nada com essa busca {periodo === 'p' ? 'neste período' : `nos últimos ${dados.dias} dias`}.</b>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setBusca('');
+                setBuscaEnviada('');
+              }}
+            >
+              Limpar a busca
+            </Button>
+          </div>
+        )}
+        {dados && dados.contagens.todas === 0 && termo === '' && (
           <div className="space-y-2 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm">
             <b className="block">Nenhuma movimentação {periodo === 'p' ? 'neste período' : `nos últimos ${dados.dias} dias`}.</b>
             <p className="text-secondary-foreground">Entradas, saídas pelas vendas, ajustes e contagens deste produto aparecem aqui.</p>
@@ -274,13 +294,14 @@ export function GavetaMovimentacoes({
         )}
         {dados && dados.contagens.todas > 0 && !linhas.length && (
           <div className="space-y-2 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm">
-            <b className="block">{termo ? 'Nada com essa busca.' : 'Nada nesta situação.'}</b>
+            <b className="block">{termo ? 'Nada com essa busca nesta situação.' : 'Nada nesta situação.'}</b>
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => {
                 setBusca('');
+                setBuscaEnviada('');
                 setTipo('todas');
               }}
             >

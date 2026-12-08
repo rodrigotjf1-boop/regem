@@ -116,6 +116,7 @@ import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
+import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
 import { MisterTarefasService } from './mister-tarefas.service';
@@ -4004,6 +4005,43 @@ export function testesDoMisterComPostgres(): void {
           'Ainda não tem contagem de estoque de hoje na Loja Centro. O link vai quando a contagem começar.',
         );
         expect(numero.enviadas).toEqual([]);
+      } finally {
+        if (lista) await q(`delete from contagem_lista where id = $1`, [lista]);
+        await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
+      }
+    });
+
+    // H3 da auditoria do Estoque (rodada 2 de 07/12/2026 — EST-R1-92, V74): "com diferença" pela base que o FECHAMENTO usou (o saldo
+    // esperado no instante da leitura, `saldo_esperado`), não pelo saldo da abertura. 10 kg abertos, saída de 2 kg antes da leitura, 8
+    // contados: bateu — antes o link contava o arroz ("3 com diferença"). A linha gravada antes da coluna segue a régua de antes.
+    it('H3 · o link de conferência: a leitura que bateu com o saldo do instante não conta como diferença', async () => {
+      const telAna = telefone();
+      const telCarlos = telefone();
+      await ligar('ana', telAna);
+      await ligar('carlos', telCarlos, A, 'gerente');
+      const comLink = new MisterFerramentasService(
+        db, modulos, null as any, null as any, null as any, null as any, null as any, null as any, null as any, null as any, null as any,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, numero,
+      );
+      const hoje = hojeISO();
+      const itens: string[] = [];
+      let lista: string | null = null;
+      try {
+        for (const nome of ['Arroz (H3)', 'Feijão (H3)', 'Sal (H3)'])
+          itens.push((await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'kg') returning id::text as id`, [A, nome]))[0].id);
+        [{ id: lista }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome, recorrencia) values ($1, $2, 'Grãos H3', 'diaria') returning id::text as id`, [A, lojaDeA]);
+        const [{ id: exec }] = await q(`insert into contagem_execucao (tenant_id, lista_id, data, status) values ($1, $2, $3::date, 'aberta') returning id::text as id`, [A, lista, hoje]);
+        // Arroz: abertura 10, esperado 8 no instante da leitura, contados 8 (bateu). Feijão: esperado 5, contados 4 (diferença).
+        // Sal: a linha antiga, sem o esperado — abertura 3, contados 2 (diferença pela régua de antes).
+        await q(
+          `insert into contagem_item (tenant_id, execucao_id, item_id, saldo_sistema, saldo_esperado, contado)
+           values ($1, $2, $3, 10, 8, 8), ($1, $2, $4, 5, 5, 4), ($1, $2, $5, 3, null, 2)`,
+          [A, exec, itens[0], itens[1], itens[2]],
+        );
+        const e = (await comLink.escopo(A, pessoa.ana, telAna))!;
+        numero.pedidos.length = 0;
+        const r: any = await comLink.executar(e, 'mandar_link', { para: 'o Carlos', assunto: 'contagem_de_hoje' });
+        expect(r).toMatchObject({ ok: true, dados: { resumo: '3 itens, 2 com diferença' } }); // antes: 3 com diferença
       } finally {
         if (lista) await q(`delete from contagem_lista where id = $1`, [lista]);
         await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
@@ -11007,6 +11045,277 @@ export function testesDoMisterComPostgres(): void {
         expect(ia.pedidos).toHaveLength(1);
         expect((await docs())[0]).toMatchObject({ tipo: 'nota', situacao: 'recusado', motivo: 'nota' });
       });
+
+      // ─────────── Frente I da auditoria do Estoque R2 (07/12/2026): a loja e o dia da entrada pela nota, e a recusa da tela ───────────
+      // O EST-R1-73 (I1, I2), o EST-R1-83 (I3) e o EST-R1-72 lateral (I4) no caminho do Mister. A empresa A vira uma REDE só aqui (a
+      // "Loja Norte FI", no fuso de Manaus) e a Ana, presidente, fica sem loja: antes, a nota saía com o resumo e o "Lançar", o toque
+      // recebia o 400 `ESCOLHA_A_LOJA` e a resposta era "Não consegui lançar a nota agora. Tente de novo em instantes." — para sempre.
+      describe('frente I do Estoque R2: a loja e o dia da entrada pela nota do Mister, e a recusa da tela', () => {
+        const CNPJ_FI = '11444777000161';
+        /** Só o relógio é falso (o pool do Postgres precisa dos temporizadores de verdade). */
+        const SO_O_RELOGIO: any[] = [
+          'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback',
+          'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+        ];
+        /** 03:30Z de 08/12 = 00:30 de 08/12 em São Paulo e 23:30 de 07/12 em Manaus (a Loja Norte FI): o dia da loja é 07/12. */
+        const MEIA_NOITE_EM_SP = new Date('2026-12-08T03:30:00Z');
+        const comprasFI = new ComprasService(db, { emit: () => true } as any, auditoria);
+        let norte: string;
+        let lojaDaAna: string | null = null;
+        let queijo: string;
+        let lojas: Array<{ id: string; nome: string }> = [];
+        const listas: string[] = [];
+        const listaDeLojas = (sep: string) => lojas.map((l, i) => `${i + 1}. ${l.nome}`).join(sep);
+        const perguntaDaLoja = (oQue = 'entrou a mercadoria desta nota') =>
+          `Cada loja tem o próprio estoque: em qual loja ${oQue}?\n${listaDeLojas('\n')}\n\nResponda o nome ou o número da loja.`;
+        const naNorte = () => ({ id: norte, nome: 'Loja Norte FI' });
+        const notaFI = (o: Record<string, unknown> = {}) => ({
+          chave: null,
+          numero: '9102',
+          emitenteNome: 'Laticínio FI',
+          emitenteCnpj: CNPJ_FI,
+          valorTotalCentavos: 30000,
+          duplicatas: [],
+          especie: 'nota',
+          itens: [
+            { descricao: 'QUEIJO MUSSARELA FI', codigo: 'FI1', quantidade: 10, unidade: 'KG', valorUnitarioCentavos: 3000, valorTotalCentavos: 30000, insumoId: queijo, insumoNome: 'Queijo FI', unidadeDoEstoque: 'kg', fator: 1, fatorProposto: null, fatorConfirmado: true, estado: 'ligado', sugestoes: [] },
+          ],
+          ...o,
+        });
+        /** O documento como o "Lançar" o encontra (lido e pronto), sem passar pela foto. */
+        const docFI = async (nota: Record<string, unknown>, unidadeId: string | null = null) =>
+          (
+            await q(
+              `insert into mister_documento (tenant_id, unidade_id, colaborador_id, telefone_final, tipo, situacao, motivo, valor_centavos, beneficiario, dados)
+               values ($1, $2, $3, '0000', 'nota', 'confirmar', 'itens_ligados', $4, 'Laticínio FI', $5) returning id::text as id`,
+              [A, unidadeId, pessoa.ana, (nota as any).valorTotalCentavos, JSON.stringify({ nota })],
+            )
+          )[0].id as string;
+        const doc = async (id: string) => (await q(`select situacao, motivo, unidade_id::text as loja, dados from mister_documento where id = $1`, [id]))[0];
+        const movimentos = () => q(`select unidade_id::text as loja, data::text as data, quantidade::float8 as q from movimento_estoque where item_id = $1 order by created_at, id`, [queijo]);
+        const contar = async (s: string, p: unknown[]) => Number((await q(s, p))[0].n);
+        const lancadoDa = async (numero: string) => ({
+          recebimentos: await contar(`select count(*)::int as n from recebimento where tenant_id = $1 and nota_ref = $2`, [A, numero]),
+          pedidos: await contar(`select count(*)::int as n from compra_lista where tenant_id = $1 and nome like $2`, [A, `% ${numero} · %`]),
+          titulos: await contar(`select count(*)::int as n from titulo_financeiro where tenant_id = $1 and descricao like $2`, [A, `% ${numero} · %`]),
+        });
+        const pedidoDe = async (nome: string, loja: string | null) => {
+          const [{ id }] = await q(`insert into compra_lista (tenant_id, unidade_id, nome, status) values ($1, $2, $3, 'aberta') returning id::text as id`, [A, loja, nome]);
+          listas.push(id);
+          await q(`insert into compra_item (tenant_id, lista_id, item_id, quantidade, custo_unitario) values ($1, $2, $3, 10, 30)`, [A, id, queijo]);
+          return { listaId: id as string, nome, fornecedor: null, criado: '07/12', itens: 1, batem: 1, resposta: 'receber', unidadeId: loja };
+        };
+
+        beforeAll(async () => {
+          [{ id: norte }] = await q(`insert into unidade (tenant_id, nome, timezone) values ($1, 'Loja Norte FI', 'America/Manaus') returning id::text as id`, [A]);
+          lojas = (await q(`select id::text as id, nome from unidade where tenant_id = $1 and deleted_at is null order by nome, id`, [A])).map((l: any) => ({ id: String(l.id), nome: String(l.nome) }));
+          [{ loja: lojaDaAna }] = await q(`select unidade_id::text as loja from colaborador where id = $1`, [pessoa.ana]);
+          [{ id: queijo }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Queijo FI', 'kg') returning id::text as id`, [A]);
+        });
+        beforeEach(async () => {
+          // A presidente sem loja numa rede (o caso do EST-R1-73): a nota não tem estoque onde cair até alguém dizer a loja.
+          await q(`update colaborador set unidade_id = null where id = $1`, [pessoa.ana]);
+          await q(`update item_estoque set deleted_at = null where id = $1`, [queijo]);
+          process.env.MISTER_NOTAS = '1';
+        });
+        afterEach(async () => {
+          jest.useRealTimers();
+          delete process.env.MISTER_NOTAS;
+          delete process.env.MISTER_CUPOM;
+          delete (notas as any).compras;
+          await q(`delete from lancamento_caixa where tenant_id = $1 and titulo_id in (select id from titulo_financeiro where tenant_id = $1 and descricao like '%Laticínio FI%')`, [A]).catch(() => undefined);
+          await q(`delete from titulo_financeiro where tenant_id = $1 and descricao like '%Laticínio FI%'`, [A]).catch(() => undefined);
+        });
+        afterAll(async () => {
+          await q(`update colaborador set unidade_id = $2 where id = $1`, [pessoa.ana, lojaDaAna]);
+          await q(`delete from movimento_lote where lote_id in (select id from lote where item_id = $1)`, [queijo]).catch(() => undefined);
+          await q(`delete from lote where item_id = $1`, [queijo]).catch(() => undefined);
+          await q(`delete from movimento_estoque where item_id = $1`, [queijo]).catch(() => undefined);
+          await q(`delete from recebimento where id in (select recebimento_id from recebimento_item where item_id = $1)`, [queijo]).catch(() => undefined);
+          await q(`delete from compra_item where item_id = $1`, [queijo]).catch(() => undefined);
+          await q(`delete from compra_lista where id = any($1::uuid[]) or (tenant_id = $2 and nome like '%Laticínio FI%')`, [listas, A]).catch(() => undefined);
+          await q(`delete from mister_de_para where tenant_id = $1 and fornecedor_cnpj = $2`, [A, CNPJ_FI]).catch(() => undefined);
+          for (const t of ['item_estoque_unidade', 'item_conversao', 'item_fornecedor']) await q(`delete from ${t} where item_id = $1`, [queijo]).catch(() => undefined);
+          await q(`delete from item_estoque where id = $1`, [queijo]).catch(() => undefined);
+          await q(`delete from unidade where id = $1`, [norte]).catch(() => q(`update unidade set deleted_at = now() where id = $1`, [norte]));
+        });
+
+        it('I1 + I3 (EST-R1-73 e EST-R1-83): numa rede, a nota pergunta a loja ANTES do "Lançar"; a loja dita pela conversa vale, e a entrada cai nela, no dia DELA', async () => {
+          await q(`insert into mister_de_para (tenant_id, fornecedor_cnpj, chave, item_id) values ($1, $2, $3, $4)`, [A, CNPJ_FI, chaveDoDePara({ codigo: 'FI1', descricao: 'QUEIJO MUSSARELA FI' } as any), queijo]);
+          const CHAVE_FI = montarChave({ codigoUf: 33, ano2: '26', mes2: '12', cnpj: CNPJ_FI, modelo: '55', serie: 1, numero: 9101, tpEmis: 1, cNF: '87654321' });
+          ia.roteiro = [
+            leitura({ tipo: 'nota' }),
+            falar(
+              JSON.stringify({
+                chave: CHAVE_FI,
+                emitenteNome: 'Laticínio FI',
+                emitenteCnpj: CNPJ_FI,
+                numero: '9101',
+                valorTotal: '300,00',
+                duplicatas: [{ vencimento: '2026-12-20', valor: '300,00' }],
+                itens: [{ descricao: 'QUEIJO MUSSARELA FI', codigo: 'FI1', quantidade: '10', unidade: 'KG', valorUnitario: '30,00', valorTotal: '300,00' }],
+                legivel: true,
+              }),
+            ),
+          ];
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          const d = (await docs()).at(-1);
+          // Antes: 'confirmar', com o resumo e o "Lançar" (o toque recebia o 400 da tela).
+          expect(d).toMatchObject({ tipo: 'nota', situacao: 'falta', motivo: 'loja', unidade_id: null });
+          expect(d.dados.nota.lojas).toEqual(lojas);
+          expect(d.dados.nota.loja).toBeNull();
+          expect(numero.enviadas.at(-1)).toMatchObject({ para: telAna, texto: perguntaDaLoja(), botoes: [] });
+          // A IA enxerga a pergunta em aberto, com as lojas — e não escolhe pela pessoa.
+          const andamento = await fila.andamento(A, pessoa.ana);
+          expect(linhasDoAndamento(andamento.documentos, andamento.listas, true).join('\n')).toContain(`em qual loja a mercadoria entrou (cada loja tem o próprio estoque; as lojas: ${listaDeLojas('; ')})`);
+          expect((await pelaIa({ acao: 'ver' })).dados).toMatchObject({ situacao: expect.stringContaining('falta a loja'), loja: 'ainda não dita', lojas: lojas.map((l) => l.nome) });
+          // A loja que não existe: a recusa traz as lojas, sem escolher; nada muda.
+          expect(await pelaIa({ acao: 'alterar', loja: 'Loja Sul' })).toEqual({
+            ok: false,
+            dados: { erro: `Não sei qual loja é "Loja Sul". As lojas são: ${listaDeLojas('; ')}. Pergunte em qual delas a mercadoria entrou, sem escolher pela pessoa.` },
+          });
+          expect(await doc(d.id)).toMatchObject({ situacao: 'falta', motivo: 'loja', loja: null });
+          // "Foi na 2": a loja pelo número da lista; o resumo diz onde a entrada cai, com o "Lançar".
+          const r: any = await pelaIa({ acao: 'alterar', loja: String(lojas.findIndex((l) => l.id === norte) + 1) });
+          expect(r).toMatchObject({ ok: true, dados: { gravado: true, feito: ['A mercadoria entra no estoque da loja Loja Norte FI.'], lancado: false } });
+          expect(r.mensagens[0].texto).toContain('Lanço a entrada no estoque da loja Loja Norte FI e a conta a pagar de R$ 300,00?');
+          expect(r.mensagens[0].botoes.map((b: any) => b.titulo)).toEqual(['Lançar', 'Cancelar']);
+          const pronto = await doc(d.id);
+          expect(pronto).toMatchObject({ situacao: 'confirmar', loja: norte });
+          expect(pronto.dados.nota.loja).toEqual(naNorte());
+          // O "Lançar" às 23h30 de Manaus (00h30 de 08/12 em São Paulo): a entrada é de 07/12, o dia da loja (antes: 08/12).
+          jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: MEIA_NOITE_EM_SP });
+          const lancou = await notas.lancar(d.id, A, pessoa.ana, norte);
+          jest.useRealTimers();
+          expect(lancou.texto).toMatch(/^Lancei em Estoque › Recebimento/);
+          expect(await q(`select unidade_id::text as loja, data::text as data, status from recebimento where tenant_id = $1 and nota_ref = '9101'`, [A])).toEqual([
+            { loja: norte, data: '2026-12-07', status: 'conferido' },
+          ]);
+          expect(await movimentos()).toEqual([{ loja: norte, data: '2026-12-07', q: 10 }]);
+        });
+
+        it('I1 + I2: o "Lançar" sem a loja numa rede não lança nada e volta à pergunta; o pedido de "Todas as lojas" só marcado recebido fica NA loja dita', async () => {
+          (notas as any).compras = comprasFI;
+          const antes = await movimentos();
+          // A nota lida antes desta versão (ou a empresa virou rede depois da leitura): no "Lançar", sem a loja.
+          const semLoja = await docFI(notaFI({ numero: '9102' }));
+          // Antes: "Não consegui lançar a nota agora. Tente de novo em instantes." e o documento de volta ao "Lançar" (o 400, para sempre).
+          expect((await notas.lancar(semLoja, A, pessoa.ana, null)).texto).toBe(`Ainda não lancei nada. ${perguntaDaLoja()}`);
+          const voltou = await doc(semLoja);
+          expect(voltou).toMatchObject({ situacao: 'falta', motivo: 'loja', loja: null });
+          expect(voltou.dados.nota.lojas).toEqual(lojas);
+          expect(await lancadoDa('9102')).toEqual({ recebimentos: 0, pedidos: 0, titulos: 0 });
+          expect(await movimentos()).toEqual(antes);
+
+          // O pedido feito em "Todas as lojas", recebido pela nota com "Só marcar recebido" (sem estoque).
+          const pedido = await pedidoDe('Pedido FI em Todas', null);
+          const soMarcar = await docFI(notaFI({ numero: '9103', pedido, comoLancar: 'despesa' }));
+          // Antes: o pedido ficava "recebido" SEM loja (aparecia recebido em todas as lojas).
+          expect((await notas.lancar(soMarcar, A, pessoa.ana, null)).texto).toBe(`Ainda não lancei nada. ${perguntaDaLoja()}`);
+          expect(await q(`select status, unidade_id::text as loja from compra_lista where id = $1`, [pedido.listaId])).toEqual([{ status: 'aberta', loja: null }]);
+          // A pessoa diz a loja pela conversa (o nome, como falou); o "Lançar" marca o pedido recebido NELA.
+          expect(await pelaIa({ acao: 'alterar', loja: 'loja norte fi' })).toMatchObject({ ok: true, dados: { feito: ['O pedido fica recebido na loja Loja Norte FI (sem entrada no estoque).'] } });
+          expect(await doc(soMarcar)).toMatchObject({ situacao: 'confirmar', loja: norte });
+          await notas.lancar(soMarcar, A, pessoa.ana, norte);
+          expect(await q(`select status, unidade_id::text as loja, nota_ref from compra_lista where id = $1`, [pedido.listaId])).toEqual([{ status: 'recebida', loja: norte, nota_ref: '9103' }]);
+          expect(await movimentos()).toEqual(antes);
+        });
+
+        it('I3 (EST-R1-83): o cupom com o dia de São Paulo (ainda amanhã em Manaus) entra, vence e é pago no dia DA LOJA; o de um dia que já passou fica nele', async () => {
+          process.env.MISTER_CUPOM = '1';
+          const cupom = (numero: string, dataEmissao: string) => notaFI({ numero, especie: 'cupom', dataEmissao, formaPagamento: 'pix', comoLancar: 'estoque', lojas, loja: naNorte() });
+          const doDia = await docFI(cupom('9104', '2026-12-08'), norte);
+          jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: MEIA_NOITE_EM_SP });
+          const r = await notas.lancar(doDia, A, pessoa.ana, norte);
+          jest.useRealTimers();
+          // Antes: a entrada em 08/12 (amanhã na loja) e a baixa recusada pelo Financeiro ("depois de hoje") — a despesa ficava sem pagar.
+          expect(r.texto).not.toContain('não consegui');
+          expect(await q(`select data::text as data from recebimento where tenant_id = $1 and nota_ref = '9104'`, [A])).toEqual([{ data: '2026-12-07' }]);
+          expect(
+            await q(
+              `select t.status, t.vencimento::text as vencimento, (select string_agg(l.data::text, ',') from lancamento_caixa l where l.titulo_id = t.id) as "pagoEm"
+                 from titulo_financeiro t where t.tenant_id = $1 and t.descricao like 'Cupom 9104 ·%'`,
+              [A],
+            ),
+          ).toEqual([{ status: 'pago', vencimento: '2026-12-07', pagoEm: '2026-12-07' }]);
+          const passado = await docFI(cupom('9105', '2026-12-05'), norte);
+          await notas.lancar(passado, A, pessoa.ana, norte);
+          expect(await q(`select data::text as data from recebimento where tenant_id = $1 and nota_ref = '9105'`, [A])).toEqual([{ data: '2026-12-05' }]);
+        });
+
+        it('I4 (EST-R1-72 no Mister): o produto excluído no meio — o "Lançar" FECHA como "não deu" com o motivo exato da tela; o pedido fica como estava, e a IA lê o motivo', async () => {
+          (notas as any).compras = comprasFI;
+          const pedido = await pedidoDe('Pedido FI da Centro', lojaDeA);
+          const d = await docFI(notaFI({ numero: '9106', pedido, comoLancar: 'estoque', lojas, loja: null }));
+          await q(`update item_estoque set deleted_at = now() where id = $1`, [queijo]); // excluído em Estoque › Produtos enquanto a nota esperava
+          const antes = await movimentos();
+          const motivo =
+            '"Queijo FI" foi excluído enquanto você ia receber o pedido: nada foi lançado no estoque. Confira a lista de produtos e tire a linha do produto excluído antes de tentar de novo.';
+          // Antes: "Não consegui lançar a nota agora. Tente de novo em instantes." e o documento de volta ao "Lançar" — o toque de novo, o mesmo 409.
+          expect((await notas.lancar(d, A, pessoa.ana, null)).texto).toBe(
+            `Não lancei a nota: ${motivo}\n\nNada entrou no estoque nem nas contas; o pedido "Pedido FI da Centro" ficou como estava em Estoque › Pedidos. Para lançar depois de resolver, mande a foto de novo.`,
+          );
+          const fechado = await doc(d);
+          expect(fechado).toMatchObject({ situacao: 'recusado', motivo: 'nao_deu' });
+          expect(fechado.dados.nota.naoDeu).toBe(motivo);
+          expect(await q(`select status from compra_lista where id = $1`, [pedido.listaId])).toEqual([{ status: 'aberta' }]);
+          expect(await movimentos()).toEqual(antes);
+          expect(await lancadoDa('9106')).toEqual({ recebimentos: 0, pedidos: 0, titulos: 0 });
+          // O toque repetido não lança (o documento fechou).
+          expect((await notas.lancar(d, A, pessoa.ana, null)).texto).toBe('Esta nota já foi respondida.');
+          // A IA lê o motivo no bloco da conversa (V131) e o diz sem acrescentar outro.
+          const andamento = await fila.andamento(A, pessoa.ana);
+          expect(linhasDoAndamento(andamento.documentos, andamento.listas, true).join('\n')).toContain(
+            `NÃO lançado — o Regem recusou o lançamento: "${motivo.replace(/"/g, '').trim()}". Nada entrou no estoque nem nas contas. Diga isso com este motivo, sem acrescentar outro`,
+          );
+        });
+
+        it('I4: as recusas da tela no "Lançar" — 409 PRODUTO_EXCLUIDO e 409 UNIDADE_COM_DOCUMENTO_ABERTO fecham como "não deu" com o motivo; 400 ESCOLHA_A_LOJA, sem nada feito, volta à pergunta; a falha de agora volta ao "Lançar"', async () => {
+          const excluido = new ConflictException({
+            statusCode: 409,
+            code: 'PRODUTO_EXCLUIDO',
+            message: '"Queijo FI" foi excluído enquanto você ia registrar a nota: nada foi lançado no estoque. Confira a lista de produtos e tire a linha do produto excluído antes de tentar de novo.',
+          });
+          const unidade = new ConflictException({
+            statusCode: 409,
+            code: 'UNIDADE_COM_DOCUMENTO_ABERTO',
+            message:
+              'A unidade principal não muda enquanto houver pedido ou nota em aberto com este produto (NF 9101): a quantidade e o custo deles estão em "kg" e entrariam no estoque como "g". Receba ou exclua esses documentos antes, ou crie uma conversão (ex.: 1 kg = 1000 grama).',
+          });
+          const semLoja = new BadRequestException({
+            statusCode: 400,
+            code: 'ESCOLHA_A_LOJA',
+            message: 'Escolha a loja no topo da tela para registrar a nota — cada loja tem o próprio estoque, e a mercadoria entra em uma só.',
+          });
+          let erro: Error = excluido;
+          // O serviço de compras que recusa (o pedido criado pela nota é a 1ª gravação do "Lançar" sem pedido).
+          (notas as any).compras = {
+            registrarPedidoRecebido: async () => {
+              throw erro;
+            },
+          };
+          for (const [numeroDaNota, e] of [['9107', excluido], ['9108', unidade]] as const) {
+            erro = e;
+            const msg = String((e.getResponse() as any).message);
+            const d = await docFI(notaFI({ numero: numeroDaNota, lojas, loja: naNorte() }), norte);
+            // Antes: "Não consegui lançar a nota agora. Tente de novo em instantes." e o documento de volta ao "Lançar".
+            expect((await notas.lancar(d, A, pessoa.ana, norte)).texto).toBe(`Não lancei a nota: ${msg}\n\nNada entrou no estoque nem nas contas. Para lançar depois de resolver, mande a foto de novo.`);
+            expect(await doc(d)).toMatchObject({ situacao: 'recusado', motivo: 'nao_deu', dados: { nota: { naoDeu: msg } } });
+            expect(await lancadoDa(numeroDaNota)).toEqual({ recebimentos: 0, pedidos: 0, titulos: 0 });
+          }
+          erro = semLoja;
+          const d = await docFI(notaFI({ numero: '9109', lojas, loja: naNorte() }), norte);
+          expect((await notas.lancar(d, A, pessoa.ana, norte)).texto).toBe(`Ainda não lancei nada. ${perguntaDaLoja()}`);
+          const voltou = await doc(d);
+          expect(voltou).toMatchObject({ situacao: 'falta', motivo: 'loja' });
+          expect(voltou.dados.nota.loja).toBeNull();
+          // A falha de agora (não é a recusa da tela) segue como antes: volta ao "Lançar" para tentar de novo.
+          erro = new Error('a conexão com o banco caiu');
+          const d2 = await docFI(notaFI({ numero: '9110', lojas, loja: naNorte() }), norte);
+          expect((await notas.lancar(d2, A, pessoa.ana, norte)).texto).toBe('Não consegui lançar a nota agora. Tente de novo em instantes.');
+          expect(await doc(d2)).toMatchObject({ situacao: 'confirmar' });
+        });
+      });
     });
 
     // ─────────────── Versão 5, M5a: a foto que a equipe manda, lida pelo DMS Graph ───────────────
@@ -14925,6 +15234,94 @@ export function testesDoMisterComPostgres(): void {
           await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
           await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
           if (ids.lojaO3b) await q(`delete from unidade where id = $1`, [ids.lojaO3b]);
+        }
+      });
+
+      // H4 da auditoria do Estoque (rodada 2 de 07/12/2026 — V125): o produto EXCLUÍDO do estoque na contagem pela conversa. O dito que
+      // só casa com um excluído da lista sai da prévia com o nome (antes: "não está na lista"); o excluído depois da pergunta fecha a
+      // execução como "não deu", sem lançar nada e sem deixar contagem aberta (antes: "Lancei: 2 itens contados" com 1 lançado).
+      it('H4 · contar_estoque com produto excluído: a prévia tira e diz qual; excluído depois da pergunta = "não deu" sem nada pela metade', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const real = new ContagemService(db, { emit: () => true } as any, auditoria);
+        let excluirNoMeio: string | null = null;
+        // O serviço de verdade; `excluirNoMeio` exclui o produto DEPOIS de a contagem abrir e antes da gravação (o cruzamento).
+        (acoes as any).contagemDeTeste = {
+          iniciarExecucao: async (t: string, l: string, a: string, u?: string | null) => {
+            const r = await real.iniciarExecucao(t, l, a, u);
+            if (excluirNoMeio) await q(`update item_estoque set deleted_at = now() where id = $1`, [excluirNoMeio]);
+            return r;
+          },
+          salvarContagem: (t: string, x: string, a: string, dto: any) => real.salvarContagem(t, x, a, dto),
+        };
+        const ids: Record<string, string> = {};
+        const autorizar = async (r: any) => {
+          const id = idDaProposta(r);
+          await propostasDasAcoes.responder(`prop:${id}:sim`, quem(tel, 'ana', 'presidente'));
+          return esperarFim(id);
+        };
+        const execucoes = async () => q(`select id::text as id, status from contagem_execucao where lista_id = $1 order by created_at`, [ids.lista]);
+        const ajustes = async () =>
+          q(`select count(*)::int as n from movimento_estoque where tenant_id = $1 and tipo = 'ajuste' and item_id = any($2::uuid[])`, [A, [ids.arroz, ids.feijao, ids.sal, ids.milho]]);
+        try {
+          for (const [k, nome] of [['arroz', 'Arroz H4'], ['feijao', 'Feijão H4'], ['sal', 'Sal H4'], ['milho', 'Milho H4']] as const)
+            [{ id: ids[k] }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'kg') returning id::text as id`, [A, nome]);
+          await q(
+            `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, data) values ($1, $6, $2, 'entrada', 10, $7::date), ($1, $6, $3, 'entrada', 5, $7::date), ($1, $6, $4, 'entrada', 3, $7::date), ($1, $6, $5, 'entrada', 4, $7::date)`,
+            [A, ids.arroz, ids.feijao, ids.sal, ids.milho, lojaDeA, hojeISO()],
+          );
+          [{ id: ids.lista }] = await q(`insert into contagem_lista (tenant_id, unidade_id, nome) values ($1, $2, 'Grãos H4') returning id::text as id`, [A, lojaDeA]);
+          await q(`insert into contagem_lista_item (tenant_id, lista_id, item_id) values ($1, $2, $3), ($1, $2, $4), ($1, $2, $5), ($1, $2, $6)`, [A, ids.lista, ids.arroz, ids.feijao, ids.sal, ids.milho]);
+          await q(`update item_estoque set deleted_at = now() where id = $1`, [ids.feijao]);
+          const e = (await ferramentas.escopo(A, pessoa.ana, tel))!;
+          const arroz8 = { insumo: 'arroz h4', quantidade: 8, medida: 'kg' };
+
+          // (1) A PRÉVIA: o feijão excluído sai, com o nome (antes: "Feijão H4" não está na lista).
+          const r1 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'feijão h4', quantidade: 4 }] });
+          expect(r1.ok).toBe(true);
+          expect(r1.dados.oQueVouFazer).toContain('• Arroz H4: 8 kg (o sistema tem 10 kg: ajuste de −2 kg)');
+          expect(r1.dados.oQueVouFazer).toContain('"Feijão H4" foi excluído do estoque e fica fora desta contagem. Os outros 2 itens da lista ficam sem contar.');
+          // Só o excluído: não há o que lançar.
+          expect((await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [{ insumo: 'feijão h4', quantidade: 4 }] })).dados.erro).toBe(
+            soExcluidosNaContagem(['Feijão H4'], 'Grãos H4'),
+          );
+
+          // (2) EXCLUÍDO ENTRE A PERGUNTA E O "AUTORIZAR": não deu, nada lançado, nenhuma contagem aberta.
+          const r2 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'sal h4', quantidade: 2 }] });
+          expect(r2.ok).toBe(true);
+          await q(`update item_estoque set deleted_at = now() where id = $1`, [ids.sal]);
+          expect(await autorizar(r2)).toMatchObject({ situacao: 'nao_deu', resultado: excluidosAntesDeLancar(['Sal H4']) }); // antes: "feita", "2 itens contados" com 1 lançado
+          expect(await execucoes()).toEqual([]);
+          expect((await ajustes())[0].n).toBe(0);
+
+          // (3) EXCLUÍDO DEPOIS DE A CONTAGEM ABRIR (a recusa do serviço, 409): não deu e a contagem que o Mister abriu sai (antes: ficava aberta).
+          const r3 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'milho h4', quantidade: 4 }] });
+          expect(r3.ok).toBe(true);
+          excluirNoMeio = ids.milho;
+          const fim3 = await autorizar(r3);
+          expect(fim3.situacao).toBe('nao_deu');
+          expect(fim3.resultado).toContain('"Milho H4"');
+          expect(await execucoes()).toEqual([]);
+          expect((await ajustes())[0].n).toBe(0);
+
+          // (4) Controle: a contagem ABERTA PELA TELA (reaproveitada) nunca sai, mesmo com a recusa no meio.
+          await q(`update item_estoque set deleted_at = null where id = any($1::uuid[])`, [[ids.milho, ids.sal]]);
+          excluirNoMeio = null;
+          const daTela: any = await real.iniciarExecucao(A, ids.lista, pessoa.ana, lojaDeA);
+          const r4 = await ferramentas.executar(e, 'propor_acao', { acao: 'contar_estoque', listaDeContagem: 'grãos h4', contados: [arroz8, { insumo: 'milho h4', quantidade: 4 }] });
+          excluirNoMeio = ids.milho;
+          expect((await autorizar(r4)).situacao).toBe('nao_deu');
+          expect(await execucoes()).toEqual([{ id: daTela.id, status: 'aberta' }]);
+        } finally {
+          delete (acoes as any).contagemDeTeste;
+          if (ids.lista) {
+            await q(`delete from contagem_execucao where lista_id = $1`, [ids.lista]);
+            await q(`delete from contagem_lista_item where lista_id = $1`, [ids.lista]);
+            await q(`delete from contagem_lista where id = $1`, [ids.lista]);
+          }
+          const itens = [ids.arroz, ids.feijao, ids.sal, ids.milho].filter(Boolean);
+          await q(`delete from movimento_estoque where item_id = any($1::uuid[])`, [itens]);
+          await q(`delete from item_estoque where id = any($1::uuid[])`, [itens]);
         }
       });
 

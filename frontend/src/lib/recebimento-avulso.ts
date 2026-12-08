@@ -74,3 +74,20 @@ export function notaParecida(alvo: { parecida?: NotaParecida | null }): NotaPare
   const p = alvo?.parecida;
   return p && typeof p === 'object' && p.id ? p : null;
 }
+
+/**
+ * A validade de uma linha no DETALHE da nota (EST-R1-86, auditoria do Estoque, rodada 1 de 06/12/2026): "não sei" e "sem validade"
+ * são diferentes no banco, mas o detalhe devolvia só a data nula e a tela mostrava o mesmo traço nas duas. Agora o servidor manda
+ * os dois estados e a linha diz qual item ainda precisa de conferência: "validade a confirmar" (o texto aprovado pelo dono em 04/12,
+ * o mesmo da aba Validades e da aba Pedidos) ou "sem validade" (a escolha explícita). Com a data, ou sem nada escolhido: `null` (a
+ * tela mostra a data, ou o traço).
+ */
+export function seloDaValidadeNaNota(l: { validade?: unknown; validadePendente?: unknown; validadeIndefinida?: unknown }): {
+  texto: string;
+  tom: 'aviso' | 'neutro';
+} | null {
+  if (l?.validade) return null;
+  if (l?.validadePendente === true) return { texto: 'validade a confirmar', tom: 'aviso' };
+  if (l?.validadeIndefinida === true) return { texto: 'sem validade', tom: 'neutro' };
+  return null;
+}

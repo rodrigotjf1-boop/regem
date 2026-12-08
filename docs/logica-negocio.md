@@ -153,6 +153,15 @@ O razão `movimento_estoque` **só cresce**: nada se edita nem se apaga (no sync
   consulta por item. Com duas lojas ou mais, sem a loja do topo, 400 `LOJA_OBRIGATORIA`; documento de outra loja ou empresa, 404.
   As telas: "Corrigir" na linha do recebimento conferido (Estoque › Recebimento) e "Abrir" no histórico da contagem (Estoque ›
   Contagem › Histórico) abrem a gaveta do documento, com os diálogos da gaveta Movimentações e "Desfazer o recebimento inteiro".
+- **A lista da gaveta (auditoria do Estoque, 07/12/2026):** `GET /estoque/movimentacoes?itemId=&dias=|desde=&tipo=&busca=&antesDe=&limite=|todas=1`.
+  O **período** é pela data operacional da RAIZ (a que a linha mostra), no dia da loja: `desde` (AAAA-MM-DD, até 366 dias contando
+  hoje) ou hoje − (dias − 1); os dois juntos, data inválida ou futura → 400. A **ordem** é a do razão (a posição da raiz); voltam as
+  linhas desde a primeira do período nessa ordem, e as entradas de fora que ficam no meio contam na volta do custo médio e no selo
+  MV-12 sem aparecer. A **busca** (até 100 letras, sem acento e sem caixa) procura no título, no documento, no motivo, no motivo da
+  correção e em quem liberou, ANTES da página e das contagens. `todas=1` (a planilha) devolve o conjunto inteiro, sem `limite` nem
+  `antesDe`. **Custo médio depois** em R$ 0 quando medido (a última entrada que pondera foi a R$ 0 — bonificação); o 0 do cadastro,
+  a contagem sem custo e o custo zerado fora do razão são desconhecidos ("—"). O "esperado" da linha da contagem é o saldo do
+  instante da leitura gravado na linha (`contagem_item.saldo_esperado`, mig 569), e a linha antiga, o da abertura.
 
 ---
 

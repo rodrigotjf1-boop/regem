@@ -54,6 +54,18 @@ export const recebePedido = (n: Pick<NotaNoMister, 'pedido'>): boolean => n.pedi
  */
 export const lancaEstoque = (n: Pick<NotaNoMister, 'comoLancar' | 'especie'>): boolean => (n.comoLancar ? n.comoLancar === 'estoque' : n.especie !== 'cupom');
 
+/**
+ * EST-R1-73 no Mister (frente I da auditoria do Estoque R2, 07/12/2026): falta dizer em qual loja a mercadoria entrou? Só numa
+ * rede (a leitura guardou as lojas), sem a loja de quem mandou nem a escolhida, e quando o lançamento mexe no estoque de uma loja:
+ * o pedido recebido sem loja (feito em "Todas" — com estoque ou só marcado recebido), ou a entrada da nota sem pedido com alguma
+ * linha ligada. O pedido com loja entra nela; a despesa sozinha não pergunta.
+ */
+export function faltaALoja(n: Pick<NotaNoMister, 'lojas' | 'loja' | 'pedido' | 'comoLancar' | 'especie' | 'itens'>): boolean {
+  if (!n.lojas?.length || n.loja) return false;
+  if (recebePedido(n)) return !n.pedido?.unidadeId;
+  return lancaEstoque(n) && n.itens.some((it) => it.estado === 'ligado' && !!it.insumoId && !!it.fator);
+}
+
 const doDocumento = (n: Pick<NotaNoMister, 'especie'>) => (n.especie === 'cupom' ? { este: 'este cupom', nele: 'nele', do: 'do cupom', com: 'com este cupom' } : { este: 'esta nota', nele: 'nela', do: 'da nota', com: 'com esta nota' });
 const cabecalho = (n: NotaNoMister) => (n.especie === 'cupom' ? FRASES_DA_NOTA.cabecalhoDoCupom(n) : FRASES_DA_NOTA.cabecalho(n));
 const itens = (k: number) => (k === 1 ? '1 item' : `${k} itens`);
