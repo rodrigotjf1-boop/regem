@@ -403,6 +403,64 @@ export const JANELA_ABERTOS: Record<string, string> = {
   caixa_sessao: "status = 'aberta'",
   comanda: "status = 'aberta'",
 };
+// OS DEPENDENTES DO REGISTRO ABERTO (EDGE-R1-83, auditoria do Edge, 07/12/2026). A exceção acima levava SÓ o pai: com espelho de
+// 15 dias, a comanda e a sessão de caixa abertas há 16 dias desciam (no arquivo da restauração e nos deltas), mas o item e o
+// lançamento delas feitos naquele dia ficavam fora da janela — a loja recebia R$ 12 de cada uma, e a nuvem tinha R$ 42. Agora a
+// exceção vale para o pai E para tudo o que depende dele nas tabelas janeladas (itens, complementos, lançamentos do caixa, a
+// produção, o pedido do canal e o pagamento dele), a MESMA regra no arquivo (`snapshot`) e nos deltas (`pull` e `restore`).
+// E o pai que SAIU do aberto dentro da janela (fechou ou foi cancelado — na nuvem, com a loja fora) também desce, com os
+// dependentes: sem isso o fechamento feito na nuvem nunca chegava à loja (criado antes da janela e já não aberto), que seguia
+// com a comanda aberta, e a venda fechada ontem chegava sem os itens de antes da janela.
+/** As colunas de quando o pai saiu do aberto. */
+const SAIU_DO_ABERTO: Record<'comanda' | 'caixa_sessao', readonly string[]> = {
+  caixa_sessao: ['fechada_em'],
+  comanda: ['fechada_em', 'cancelada_em'],
+};
+/** A exceção do pai sobre a linha `a` (o nome da tabela ou o apelido): aberto agora, ou saiu do aberto dentro da janela. */
+function excecaoDoPai(pai: 'comanda' | 'caixa_sessao', a: string, limite: SQL): SQL {
+  return sql.join(
+    [sql.raw(`${a}.${JANELA_ABERTOS[pai]}`), ...SAIU_DO_ABERTO[pai].map((c) => sql`${sql.raw(`${a}.${c}`)} >= ${limite}`)],
+    sql` or `,
+  );
+}
+/** Os ids das comandas e das sessões de caixa que entram pela exceção, da empresa. */
+const comandasDaExcecao = (t: string, l: SQL) =>
+  sql`select c.id from comanda c where c.tenant_id = ${t} and (${excecaoDoPai('comanda', 'c', l)})`;
+const sessoesDaExcecao = (t: string, l: SQL) =>
+  sql`select s.id from caixa_sessao s where s.tenant_id = ${t} and (${excecaoDoPai('caixa_sessao', 's', l)})`;
+/**
+ * A exceção da janela de CADA tabela janelada: a condição sobre a linha (a tabela pelo nome) que a faz descer mesmo criada antes
+ * da janela, e as colunas da linha que ela usa (sem uma delas a tabela fica só com a janela, como antes). `limite` = o começo da
+ * janela. As subconsultas não dependem da linha (o Postgres as lê uma vez por consulta, e só quando aparece linha de antes da
+ * janela — o `or` para no primeiro verdadeiro) e levam sempre a empresa.
+ */
+export const JANELA_EXCECAO: Record<string, { colunas: readonly string[]; cond: (tenantId: string, limite: SQL) => SQL }> = {
+  caixa_sessao: { colunas: ['status', ...SAIU_DO_ABERTO.caixa_sessao], cond: (_t, l) => excecaoDoPai('caixa_sessao', 'caixa_sessao', l) },
+  comanda: { colunas: ['status', ...SAIU_DO_ABERTO.comanda], cond: (_t, l) => excecaoDoPai('comanda', 'comanda', l) },
+  comanda_item: { colunas: ['comanda_id'], cond: (t, l) => sql`comanda_item.comanda_id in (${comandasDaExcecao(t, l)})` },
+  comanda_item_complemento: {
+    colunas: ['comanda_item_id'],
+    cond: (t, l) => sql`comanda_item_complemento.comanda_item_id in (select ci.id from comanda_item ci
+      where ci.tenant_id = ${t} and ci.comanda_id in (${comandasDaExcecao(t, l)}))`,
+  },
+  lancamento_caixa: {
+    colunas: ['sessao_id', 'comanda_id'],
+    cond: (t, l) => sql`lancamento_caixa.sessao_id in (${sessoesDaExcecao(t, l)})
+      or lancamento_caixa.comanda_id in (${comandasDaExcecao(t, l)})`,
+  },
+  producao_pedido: { colunas: ['comanda_id'], cond: (t, l) => sql`producao_pedido.comanda_id in (${comandasDaExcecao(t, l)})` },
+  producao_pedido_item: {
+    colunas: ['pedido_id'],
+    cond: (t, l) => sql`producao_pedido_item.pedido_id in (select pp.id from producao_pedido pp
+      where pp.tenant_id = ${t} and pp.comanda_id in (${comandasDaExcecao(t, l)}))`,
+  },
+  pedido_externo: { colunas: ['comanda_id'], cond: (t, l) => sql`pedido_externo.comanda_id in (${comandasDaExcecao(t, l)})` },
+  pedido_externo_pagamento: {
+    colunas: ['pedido_externo_id'],
+    cond: (t, l) => sql`pedido_externo_pagamento.pedido_externo_id in (select pe.id from pedido_externo pe
+      where pe.tenant_id = ${t} and pe.comanda_id in (${comandasDaExcecao(t, l)}))`,
+  },
+};
 // ⚠️ `movimento_estoque` FOI TIRADO da janela de propósito. Para um transacional de
 // evento (comanda, caixa) a janela é inócua — o edge só perde histórico de consulta.
 // Para o LEDGER de estoque não é: o SALDO É A SOMA DE TODO O LEDGER (estoque.service
