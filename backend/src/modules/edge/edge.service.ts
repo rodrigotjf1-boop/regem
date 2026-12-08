@@ -359,27 +359,57 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  /** As chaves do `sync_state` que formam o status da atualização — lidas JUNTAS, numa consulta (EDGE-R1-105 e 126). */
+  private static readonly CHAVES_DO_STATUS = [
+    'update_disponivel',
+    'update_notas',
+    'update_atual_recolhida',
+    'update_agendado_para',
+    'update_agendado_versao',
+  ];
+
+  // EDGE-R1-105 (auditoria do Edge, PDF 345cb252): o status lia chave a chave pelo `getState`, que engole a falha e devolve null —
+  // com o `sync_state` recusando a leitura, a tela recebia "sem versão nova, sem agendamento, versão não recolhida" e escondia o
+  // agendamento das 08:00 e o aviso de recolhimento (a restauração, na mesma falha, já respondia 503). Agora as chaves vêm JUNTAS
+  // (uma consulta = o mesmo instante, e a oferta lida como um conjunto — EDGE-R1-126) e a falha SOBE: 503, como a restauração
+  // (V37/V153); a tela conserva a última leitura com o aviso.
+  private async estadoDaAtualizacao(): Promise<Map<string, string>> {
+    try {
+      return await this.lerEstados(EdgeService.CHAVES_DO_STATUS);
+    } catch (e: any) {
+      this.logger.error(`atualização: não li o estado no banco do servidor (${e?.message ?? e}) — sem a leitura, nada é dado como "sem agendamento"`);
+      const semTabela = (e?.code ?? e?.cause?.code) === '42P01';
+      throw new ServiceUnavailableException(
+        semTabela
+          ? 'O sincronizador do servidor da loja ainda não preparou o banco: confira se o serviço do sync está rodando e tente de novo.'
+          : 'Não consegui ler o estado da atualização no banco do servidor da loja. Tente de novo em instantes.',
+      );
+    }
+  }
+
   // Estado conhecido (última verificação do daemon) + progresso da instalação + o que a tela
   // precisa para decidir (agendada? versão revertida/recolhida? loja em operação?).
   async statusAtualizacao() {
     this.garanteEdge();
     await this.conferirSinalDeVida(); // EDGE-R5-07
-    const disp = await this.getState('update_disponivel');
+    const e = await this.estadoDaAtualizacao(); // EDGE-R1-105: a falha da leitura é 503, nunca "nada agendado"
+    const atual = process.env.APP_VERSION ?? '1';
+    const disp = e.get('update_disponivel') || '';
     const revertida = this.versaoRevertida();
     return {
-      atual: process.env.APP_VERSION ?? '1',
+      atual,
       disponivel: !!disp,
       ultima: disp || null,
-      notas: (await this.getState('update_notas')) || null,
-      agendadaPara: (await this.getState('update_agendado_para')) || null,
+      notas: e.get('update_notas') || null,
+      agendadaPara: e.get('update_agendado_para') || null,
       // A versão que o gestor agendou (EDGE-R4-07): outra versão não é instalada pelo horário antigo. null = agendamento antigo.
-      agendadaVersao: (await this.getState('update_agendado_versao')) || null,
+      agendadaVersao: e.get('update_agendado_versao') || null,
       // O fuso da loja (EDGE-R3-07): a tela escolhe e mostra o horário do agendamento nele.
       fuso: await this.fusoDaLoja(),
       // O gestor reverteu ESTA versão antes — instalar de novo exige confirmação.
       revertida: !!disp && revertida === disp,
       // A distribuição RECOLHEU a versão que este servidor roda (a tela avisa).
-      versaoAtualRecolhida: (await this.getState('update_atual_recolhida')) === '1',
+      versaoAtualRecolhida: e.get('update_atual_recolhida') === '1',
       emOperacao: await this.operacaoEmAndamento(),
       // Parado há mais de 20 min sem terminar → `interrompida` (a tela libera os botões — ERR-322).
       progresso: progressoParaTela(this.progressoAgora()),

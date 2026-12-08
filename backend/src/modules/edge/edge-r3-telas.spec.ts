@@ -102,6 +102,8 @@ describe('EDGE-R3-07: o horário do agendamento no fuso da loja', () => {
   it('o status manda o fuso da loja para a tela', async () => {
     const { svc } = servico({ fuso: 'America/Manaus' });
     (svc as any).lerProgresso = () => null;
+    // O status lê o `sync_state` numa consulta (EDGE-R1-105): aqui, a oferta de sempre.
+    (svc as any).lerEstados = async () => new Map([['update_disponivel', '1.30.99']]);
     const s: any = await svc.statusAtualizacao();
     expect(s.fuso).toBe('America/Manaus');
   });

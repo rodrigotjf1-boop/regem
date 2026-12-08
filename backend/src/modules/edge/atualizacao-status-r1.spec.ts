@@ -1,0 +1,162 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// O STATUS E A OFERTA DA ATUALIZAÇÃO (Configurações › Servidor local) — auditoria do Edge, PDF 345cb252 (07/12/2026), frente J:
+//   EDGE-R1-105 — com o `sync_state` recusando a leitura, o status dizia "sem versão nova, sem agendamento, versão não recolhida"
+//                 (o `getState` engolia a falha chave a chave); a restauração, na mesma falha, já respondia 503. Agora a leitura é
+//                 uma só e a falha sobe (503);
+//   EDGE-R1-126 — a verificação gravava a oferta em quatro instruções soltas: a falha só na das notas deixava a 1.32.3 com as
+//                 notas da 1.32.2 e o recolhimento falso. Agora a oferta inteira (e quando foi obtida) vai numa instrução só;
+//   EDGE-R1-128 (a parte do servidor) — a oferta guardada antes da instalação (a versão que agora roda) não volta a ser oferecida.
+//
+// `sync_state` não tem empresa: banco PRÓPRIO, nunca o dividido do CI (V6, ERR-990).
+import { Client, Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { EdgeService } from './edge.service';
+
+const dialeto = new PgDialect();
+const textoDo = (q: any) => dialeto.sqlToQuery(q).sql;
+const ENV = { ...process.env };
+afterEach(() => {
+  process.env = { ...ENV };
+});
+
+/** O serviço com o banco dado; o resto da máquina (o progresso do script, a versão revertida, o modo) neutro. */
+function servico(db: any, avisos: string[] = []): any {
+  const s: any = new EdgeService(db);
+  s.garanteEdge = () => undefined;
+  s.lerProgresso = () => null;
+  s.versaoRevertida = () => null;
+  s.logger = { warn: (m: string) => avisos.push(String(m)), log: () => undefined, error: (m: string) => avisos.push(String(m)) };
+  return s;
+}
+
+/** A nuvem falsa da verificação: responde a oferta dada. */
+const nuvemQueOferece = (info: any) => async () => ({ ok: true, status: 200, json: async () => info, text: async () => '' });
+
+describe('EDGE-R1-105: o status com a leitura do sync_state falhando (banco falso)', () => {
+  it('a falha SÓ no sync_state é 503 — antes: disponivel=false, agendadaPara=null, versaoAtualRecolhida=false', async () => {
+    const db = {
+      execute: jest.fn(async (q: any) => {
+        const t = textoDo(q);
+        if (/from sync_state/i.test(t)) throw new Error('could not read block 7 in file "base/16384/2619": read only 0 of 8192 bytes');
+        return { rows: [] };
+      }),
+    };
+    const avisos: string[] = [];
+    const p = servico(db, avisos).statusAtualizacao();
+    await expect(p).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(servico(db).statusAtualizacao()).rejects.toThrow(/Não consegui ler o estado da atualização/);
+    expect(avisos.join('\n')).toMatch(/could not read block 7/); // V11: o 5xx com log local
+  });
+
+  it('a tabela do sincronizador ainda não existe (42P01): 503 que aponta o serviço do sync', async () => {
+    const db = {
+      execute: jest.fn(async (q: any) => {
+        if (/from sync_state/i.test(textoDo(q))) throw Object.assign(new Error('relation "sync_state" does not exist'), { code: '42P01' });
+        return { rows: [] };
+      }),
+    };
+    await expect(servico(db).statusAtualizacao()).rejects.toThrow(/sincronizador do servidor da loja ainda não preparou o banco/);
+  });
+
+  it('as chaves do status numa consulta só (o mesmo instante; antes, uma por chave)', async () => {
+    const consultas: string[] = [];
+    const db = {
+      execute: jest.fn(async (q: any) => {
+        const t = textoDo(q);
+        if (/from sync_state/i.test(t)) consultas.push(t);
+        return { rows: [] };
+      }),
+    };
+    await servico(db).statusAtualizacao();
+    expect(consultas).toHaveLength(1);
+  });
+});
+
+const URL_PG = process.env.TEST_PG_URL;
+const comBanco = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('atualizacao-status-r1.spec: sem TEST_PG_URL — a parte com Postgres foi PULADA');
+
+comBanco('no Postgres de verdade (sync_state como o sync-daemon a cria)', () => {
+  const NOME = `regem_status_atu_r1_${process.pid}_${Date.now()}`;
+  const URL_LOJA = (() => {
+    const u = new URL(URL_PG!);
+    u.pathname = `/${NOME}`;
+    return u.toString();
+  })();
+  let pool: Pool;
+  let falharSyncState = false;
+  async function noBancoGeral(texto: string) {
+    const c = new Client({ connectionString: URL_PG });
+    await c.connect();
+    try {
+      await c.query(texto);
+    } finally {
+      await c.end();
+    }
+  }
+  beforeAll(async () => {
+    await noBancoGeral(`create database "${NOME}"`);
+    pool = new Pool({ connectionString: URL_LOJA, max: 2 });
+    await pool.query(`create table if not exists sync_state (chave text primary key, valor text)`);
+    // A leitura do sync_state falha quando o teste manda (as outras consultas seguem) — o cenário do auditor: "falha SÓ na
+    // leitura de sync_state".
+    const original = pool.query.bind(pool);
+    (pool as any).query = (cfg: any, ...resto: any[]) => {
+      const texto = typeof cfg === 'string' ? cfg : cfg?.text ?? '';
+      if (falharSyncState && /^\s*select[\s\S]*from sync_state/i.test(texto))
+        return Promise.reject(new Error('could not read block 0 in file "base/16384/2619": read only 0 of 8192 bytes'));
+      return original(cfg, ...resto);
+    };
+  }, 60_000);
+  afterAll(async () => {
+    await pool?.end();
+    await noBancoGeral(`drop database if exists "${NOME}" with (force)`);
+  }, 60_000);
+  beforeEach(async () => {
+    falharSyncState = false;
+    await pool.query(`drop trigger if exists falha_nas_notas on sync_state`);
+    await pool.query(`delete from sync_state`);
+    process.env.APP_VERSION = '1.32.1';
+    process.env.CLOUD_API = 'https://nuvem.teste/api/v1';
+    process.env.SYNC_TOKEN = 'tok-teste';
+  });
+
+  const estado = async () =>
+    Object.fromEntries((await pool.query(`select chave, valor from sync_state order by chave`)).rows.map((l) => [l.chave, l.valor]));
+
+  describe('EDGE-R1-105', () => {
+    beforeEach(async () => {
+      // A 1.33.0 agendada para 07/12 08:00 UTC e a versão atual (1.32.1) recolhida.
+      await pool.query(
+        `insert into sync_state (chave, valor) values ('update_disponivel', '1.33.0'), ('update_notas', 'notas da 1.33.0'),
+           ('update_atual_recolhida', '1'), ('update_agendado_para', '2026-12-07T08:00:00.000Z'), ('update_agendado_versao', '1.33.0')`,
+      );
+    });
+
+    it('controle: a consulta traz os três dados (a versão nova, o agendamento e o recolhimento)', async () => {
+      const st: any = await servico(drizzle(pool) as any).statusAtualizacao();
+      expect(st).toMatchObject({
+        atual: '1.32.1',
+        disponivel: true,
+        ultima: '1.33.0',
+        agendadaPara: '2026-12-07T08:00:00.000Z',
+        agendadaVersao: '1.33.0',
+        versaoAtualRecolhida: true,
+      });
+    });
+
+    it('falha SÓ na leitura do sync_state: 503 (antes: disponivel=false, agendadaPara=null, versaoAtualRecolhida=false)', async () => {
+      falharSyncState = true;
+      const avisos: string[] = [];
+      const e = await servico(drizzle(pool) as any, avisos).statusAtualizacao().catch((x: any) => x);
+      expect(e).toBeInstanceOf(ServiceUnavailableException);
+      expect(e.getStatus()).toBe(503);
+      // A restauração, sob a mesma falha, também é 503 (a mesma régua — V74).
+      await expect(servico(drizzle(pool) as any).statusRestauracao()).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(avisos.join('\n')).toMatch(/não li o estado no banco do servidor/);
+    });
+  });
+});
