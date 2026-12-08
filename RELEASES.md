@@ -287,7 +287,7 @@
   e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
   Delivery Direto citadas nas rodadas 1 e 2 de Integrações abaixo não vão mais. **Vai no `.zip`** (o poller deixava de existir no
   servidor da loja; as telas). Não pede `.exe` (nada em `backend/edge/` nem no sync). **APK do entregador:** só a logo e o rótulo do
-  canal saíram — vai no próximo APK, sem pressa.
+  canal saíram — foi no APK 0.1.0+19 de 07/12.
 - **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
   ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
   que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
@@ -2042,11 +2042,19 @@ Os itens continuam no Acumulado acima porque o `.zip` não saiu. **NÃO entrou:*
   total da nota, uma por parcela. → vai no `.zip`: o `RecebimentoService.confirmar` ganhou a opção `semConta` (sem efeito
   na loja) e `mister_de_para` = SO_NUVEM no `sync-daemon.mjs`.
 
-- **APK "Regem Entregador" 0.1.0+19 — PENDENTE (gerar só sob comando do dono; 17/11, revisão do app; SEM migration, nada no
-  servidor).** A fila offline não perde entrega (ERR-507), a sessão vencida volta ao login sem descartar a fila (ERR-508),
+- **APK "Regem Entregador" 0.1.0+19 — GERADO em 07/12/2026 22:07 a pedido do dono (17/11, revisão do app; SEM migration,
+  nada no servidor).** A fila offline não perde entrega (ERR-507), a sessão vencida volta ao login sem descartar a fila (ERR-508),
   prazo de 20 s nas chamadas, a lista se atualiza sozinha (30 s e ao voltar ao app), um envio de GPS por vez, dinheiro com
-  vírgula, o nome "Regem Entregador", a lanterna no leitor. Antes de gerar: decidir a chave de assinatura própria (hoje é a
-  de teste deste PC).
+  vírgula, o nome "Regem Entregador", a lanterna no leitor; e, de depois de 17/11, o texto "ligar para a central" também na 99
+  (#1599) e a saída da logo e do rótulo do Delivery Direto (#1643). **A chave (decisão do dono, 07/12): a mesma de teste deste
+  PC** (`CN=Android Debug`, SHA-256 `5a88c94f6f02787c4debc62aa33cf2646753c7944fee3534679c317e83ee88e4`, a registrada e
+  "Verificada" no Play Console › Verificação de desenvolvedor Android desde 24/09) — instala POR CIMA do 0.1.0+18 sem perder a
+  fila offline; a chave própria fica para quando o app for para a Play. Gerado de uma worktree da `origin/main` `ccdd8ead`
+  (o app igual ao da `901a2964`, conferido com `git diff`) por `flutter build apk --release` (365 s); `flutter analyze` só
+  com os 5 avisos antigos (`info`); `flutter test` 10 de 10. `apksigner verify`: esquema v2, 1 assinante, a chave acima;
+  `aapt2`: `com.dmsregem.regem_entregador`, versionCode 19, versionName 0.1.0, "Regem Entregador". 66,5 MB (69.761.049
+  bytes), SHA-256 `454b654c62403ef531f0f8c099e57664cf6bee65488bae64107f10a382194178`. Caminho (o padrão do Flutter, no lugar
+  do 0.1.0+18): `C:\Regen\app-entregador\build\app\outputs\flutter-apk\app-release.apk`.
 
 - **Mister: o PDF do boleto lançado, com o código de barras (17/11, M3a parte 4b; SEM migration; só NUVEM).** "Ver o PDF"
   na conversa (no lançamento e no aviso de vencimento) e na gaveta da parte "Documentos": o que foi lido, de onde veio
