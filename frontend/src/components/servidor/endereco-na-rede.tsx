@@ -7,6 +7,7 @@ import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { enderecoDosPcs, redeDaResposta, type RedeNaTela } from '@/lib/endereco-na-rede';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,28 +17,15 @@ import { SkeletonList } from '@/components/ui/skeleton';
 // ele reinicia: o cartão mostra o IP de antes e ensina a fixar o IP no roteador (com o MAC).
 // No servidor da loja lê `GET /edge/rede`; na nuvem, o que o servidor informou na batida
 // (`minha-loja/servidor` → `rede`) — dá para ver o IP pelo celular.
+// A parte pura (o endereço da resposta, EDGE-R1-125) fica em `lib/endereco-na-rede.ts`.
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
-
-type Rede = {
-  nome: string;
-  maquina: string | null;
-  ip: string | null;
-  interface: string | null;
-  mac: string | null;
-  gateway: string | null;
-  outros: Array<{ ip: string; interface: string }>;
-  portas: { app: number; api: number };
-  desde: string | null;
-  anterior: string | null;
-  medidoEm: string;
-};
 
 type Estado =
   | { tipo: 'carregando' }
   | { tipo: 'erro'; msg: string }
   | { tipo: 'sem-servidor' }
-  | { tipo: 'ok'; rede: Rede | null; pcs: number; online: boolean };
+  | { tipo: 'ok'; rede: RedeNaTela | null; pcs: number; online: boolean };
 
 // "17/10 às 19h02"
 function quando(iso: string | null | undefined) {
@@ -85,13 +73,15 @@ export function EnderecoNaRede() {
   const carregar = useCallback(async () => {
     setEstado({ tipo: 'carregando' });
     try {
+      // EDGE-R1-125: o nome e as portas da resposta valem também sem o IPv4 medido (antes o cartão descartava a resposta e
+      // mandava copiar a 3001 fixa).
       if (NO_EDGE) {
         const r: any = await api.edgeRede();
-        setEstado({ tipo: 'ok', rede: r?.ip ? r : null, pcs: Number(r?.pcsConectados ?? 0), online: true });
+        setEstado({ tipo: 'ok', rede: redeDaResposta(r), pcs: Number(r?.pcsConectados ?? 0), online: true });
       } else {
         const s: any = await api.meuServidor();
         if (!s?.instalado) return setEstado({ tipo: 'sem-servidor' });
-        setEstado({ tipo: 'ok', rede: s.rede ?? null, pcs: Number(s.pcsConectados ?? 0), online: !!s.online });
+        setEstado({ tipo: 'ok', rede: redeDaResposta(s.rede), pcs: Number(s.pcsConectados ?? 0), online: !!s.online });
       }
     } catch (e) {
       setEstado({ tipo: 'erro', msg: e instanceof Error ? e.message : 'Erro ao consultar o servidor' });
@@ -132,19 +122,19 @@ export function EnderecoNaRede() {
     </div>
   );
 
-  // Servidor numa versão que ainda não manda o endereço (ou sem medição ainda).
+  // Servidor numa versão que ainda não manda o endereço (ou sem medição ainda): o padrão do instalador.
   if (!rede)
     return (
       <Card className="p-6 lg:col-span-3">
         {titulo}
         <p className="mt-4 text-sm">
           O servidor da loja ainda não informou o endereço dele. Ele passa a informar depois da próxima atualização do servidor.
-          Até lá, os PCs continuam usando <span className="font-mono font-bold">https://regem.local:3001</span>.
+          Até lá, os PCs continuam usando <span className="font-mono font-bold">{enderecoDosPcs(null)}</span>.
         </p>
       </Card>
     );
 
-  const endereco = `https://${rede.nome}:${rede.portas.app}`;
+  const endereco = enderecoDosPcs(rede);
   const desde = quando(rede.desde);
   const roteador = rede.gateway ?? '192.168.0.1';
 
@@ -171,9 +161,11 @@ export function EnderecoNaRede() {
         />
         <Linha
           rotulo={!NO_EDGE && !online ? 'Último IP informado' : 'IP do servidor agora'}
-          valor={rede.ip}
+          valor={rede.ip ?? 'não encontrado agora'}
           ajuda={
-            desde && rede.anterior ? (
+            !rede.ip ? (
+              'O servidor não achou um IP dele na rede agora: confira o cabo ou o Wi-Fi do PC servidor. Os PCs da loja usam o endereço acima.'
+            ) : desde && rede.anterior ? (
               <>Desde {desde}. Antes era <span className="font-mono">{rede.anterior}</span>: o roteador trocou o IP quando o servidor reiniciou.</>
             ) : (
               'Use numa emergência, se um PC não achar o servidor pelo nome.'
@@ -209,33 +201,36 @@ export function EnderecoNaRede() {
         <Link href="/equipamentos" className="underline underline-offset-2">ver em Equipamentos</Link>
       </p>
 
-      <details className="mt-4 rounded-lg border border-border bg-secondary/40">
-        <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
-          Fixar o IP no roteador <span className="ml-1 rounded-full bg-ok/15 px-2 py-0.5 text-xs font-medium">recomendado</span>
-        </summary>
-        <div className="space-y-2 px-4 pb-3 text-sm">
-          <ol className="list-decimal space-y-1 pl-5">
-            <li>
-              Num PC da loja, abra o navegador e digite <span className="font-mono font-bold">{roteador}</span>
-              {rede.gateway ? ' (o endereço do roteador).' : ' (o endereço mais comum de roteador; se não abrir, tente 192.168.1.1).'}
-            </li>
-            <li>Entre com o usuário e a senha do roteador. Costumam estar na etiqueta embaixo dele.</li>
-            <li>
-              Procure a opção <b>DHCP</b> e, dentro dela, <b>Reserva de endereço</b>. Conforme a marca, ela aparece como
-              &quot;IP fixo&quot;, &quot;Address Reservation&quot; ou &quot;Static Lease&quot;.
-            </li>
-            <li>
-              Adicione uma reserva com o MAC <span className="font-mono font-bold">{rede.mac ?? '(o MAC acima)'}</span> e o IP{' '}
-              <span className="font-mono font-bold">{rede.ip}</span>.
-            </li>
-            <li>Salve. O servidor passa a voltar sempre com o mesmo IP, mesmo depois de reiniciar.</li>
-          </ol>
-          <p className="text-xs text-secondary-foreground">
-            Para conferir: reinicie o roteador; depois que a internet voltar, este cartão continua mostrando{' '}
-            <span className="font-mono">{rede.ip}</span>.
-          </p>
-        </div>
-      </details>
+      {/* Sem o IP medido não há o que reservar no roteador (EDGE-R1-125: o cartão aparece mesmo assim, com o endereço). */}
+      {rede.ip && (
+        <details className="mt-4 rounded-lg border border-border bg-secondary/40">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
+            Fixar o IP no roteador <span className="ml-1 rounded-full bg-ok/15 px-2 py-0.5 text-xs font-medium">recomendado</span>
+          </summary>
+          <div className="space-y-2 px-4 pb-3 text-sm">
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>
+                Num PC da loja, abra o navegador e digite <span className="font-mono font-bold">{roteador}</span>
+                {rede.gateway ? ' (o endereço do roteador).' : ' (o endereço mais comum de roteador; se não abrir, tente 192.168.1.1).'}
+              </li>
+              <li>Entre com o usuário e a senha do roteador. Costumam estar na etiqueta embaixo dele.</li>
+              <li>
+                Procure a opção <b>DHCP</b> e, dentro dela, <b>Reserva de endereço</b>. Conforme a marca, ela aparece como
+                &quot;IP fixo&quot;, &quot;Address Reservation&quot; ou &quot;Static Lease&quot;.
+              </li>
+              <li>
+                Adicione uma reserva com o MAC <span className="font-mono font-bold">{rede.mac ?? '(o MAC acima)'}</span> e o IP{' '}
+                <span className="font-mono font-bold">{rede.ip}</span>.
+              </li>
+              <li>Salve. O servidor passa a voltar sempre com o mesmo IP, mesmo depois de reiniciar.</li>
+            </ol>
+            <p className="text-xs text-secondary-foreground">
+              Para conferir: reinicie o roteador; depois que a internet voltar, este cartão continua mostrando{' '}
+              <span className="font-mono">{rede.ip}</span>.
+            </p>
+          </div>
+        </details>
+      )}
     </Card>
   );
 }
