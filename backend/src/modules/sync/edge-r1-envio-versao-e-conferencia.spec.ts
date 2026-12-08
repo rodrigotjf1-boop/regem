@@ -19,6 +19,7 @@ import { SyncService } from './sync.service';
 //    eram conferidas. Agora a rodada guarda a tabela em que parou e o ciclo seguinte continua dali.
 //  • EDGE-R1-92: a falha ao ler a fila do reenvio (57014) valia "nada a reenviar" e o ciclo dizia "sync ok". Agora só a fila
 //    ausente (42P01) vale vazia; o resto sobe e o ciclo registra a falha.
+//  • Lateral (08/12/2026): C-L1 — o reprocessamento da fila na descarga também lê a versão inteira.
 // O daemon de verdade (processo filho) num banco de LOJA só deste arquivo (o daemon mexe no `sync_state`, sem empresa —
 // ERR-329/ERR-451/ERR-990); a nuvem é o SyncService de verdade sobre o banco do teste, filtrado pela empresa deste arquivo.
 const URL_PG = process.env.TEST_PG_URL;
@@ -499,6 +500,60 @@ descrever('EDGE-R1-92: a fila do reenvio que não pôde ser lida não vira "nada
       expect(r.codigo).toBe(0);
     } finally {
       await q(`alter table sync_fila_r1_92 rename to sync_fila`);
+      nuvem.srv.close();
+    }
+  });
+});
+
+// ── EDGE-R1-80, lateral C-L1 ───────────────────────────────────────────────────────────────────────────────────────────
+
+// A descarga tenta de novo a linha que a nuvem recusou antes, noutro processo (`sync_fila` 'recusada' — `reprocessarFilaPresa`).
+// Ela relia a linha pelo `linhasPorId` e a versão subia pelo `Date` do pg, cortada no milissegundo (.123900 → .123): a nuvem com
+// .123100 ficava com a dela. O cursor do envio está no fim e a conferência da nuvem falsa diz "nada falta": quem leva a comanda à
+// nuvem é só o reprocessamento da fila.
+descrever('EDGE-R1-80 (lateral C-L1): a descarga reenvia a linha presa na fila com a versão inteira', () => {
+  const T = randomUUID();
+  const comanda = randomUUID();
+
+  beforeAll(async () => {
+    await q(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-80 C-L1')`, [T]);
+    await comCarimbo(pool, async (c) => {
+      await c.query(`insert into comanda (id, tenant_id, status, obs, created_at, updated_at) values ($1, $2, 'aberta', 'c-l1', $3, $4)`, [
+        comanda, T, '2026-12-07T14:00:00.000000Z', '2026-12-07T15:00:05.123900Z',
+      ]);
+    });
+  });
+
+  afterAll(async () => {
+    await q(`delete from sync_fila where tabela = 'comanda' and registro_id = $1`, [comanda]).catch(() => undefined);
+    await q(`delete from comanda where tenant_id = $1`, [T]).catch(() => undefined);
+  });
+
+  beforeEach(estadoLimpo);
+
+  it('a comanda recusada antes sobe com .123900 no reprocessamento da descarga (antes: .123)', async () => {
+    // Recusada uma hora atrás (a descarga só tenta de novo as que entraram na fila antes dela).
+    await q(
+      `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas, atualizado_em)
+       values ('recusada', 'comanda', $1, '{}'::jsonb, 1, now() - interval '1 hour')
+       on conflict (tipo, tabela, registro_id) do update set atualizado_em = excluded.atualizado_em`,
+      [comanda],
+    );
+    const nuvem = await nuvemFalsa();
+    try {
+      const d = await daemonNaNuvemFalsa('--descarregar', nuvem.url);
+      const subiu = nuvem.envios
+        .flat()
+        .filter((l: any) => l.tabela === 'comanda')
+        .flatMap((l: any) => l.linhas ?? [])
+        .filter((x: any) => x.id === comanda);
+      if (!subiu.length) throw new Error(`a descarga não reenviou a comanda presa (saiu ${d.codigo}):\n${d.saida.slice(-3000)}`);
+      expect(subiu).toHaveLength(1); // só o reprocessamento a levou
+      expect(subiu[0].updated_at).toBe('2026-12-07T15:00:05.123900Z');
+      expect(subiu[0]).not.toHaveProperty('__versao_integral_updated_at');
+      // A nuvem aceitou (sem `pendentes`): a linha saiu da fila.
+      expect(await q(`select 1 from sync_fila where tabela = 'comanda' and registro_id = $1`, [comanda])).toEqual([]);
+    } finally {
       nuvem.srv.close();
     }
   });

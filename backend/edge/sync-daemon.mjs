@@ -2170,7 +2170,9 @@ async function reprocessarFilaPresa(fila, antesDe) {
     // primária, como o reenvio do DES-R1-04) — o `id` convertido em texto lia a tabela inteira para cada linha presa (60 mil
     // comandas por pendência). O id fora da forma canônica do uuid não casava pelo texto e continua sem casar (sai da fila como
     // "não existe mais aqui"); id de outro tipo segue pelo texto, como antes.
-    const achada = (await linhasPorId(pool, tabela, await tipoDoId(tabela), [id]))[0];
+    // EDGE-R1-80 (lateral C-L1, 08/12/2026): com a versão INTEIRA lida na mesma consulta do conteúdo (`linhasPorIdComVersao`) —
+    // pelo `Date` do pg ela subia cortada no milissegundo (.123900 → .123) e a nuvem, com .123100, ficava com a dela.
+    const achada = (await linhasPorIdComVersao(pool, tabela, await tipoDoId(tabela), [id], await colunas(tabela)))[0];
     if (!achada) {
       // A linha não existe mais aqui: não há o que levar à nuvem.
       await pool.query(`delete from sync_fila where tipo = $1 and tabela = $2 and registro_id = $3`, [x.tipo, tabela, id]);
