@@ -4,6 +4,7 @@ import { brutoPedido, comandaEhDeCanal, pedidoVale } from '../../common/faturame
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { noFuso, noPeriodo } from '../../common/fuso-sql';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
+import { sqlDiferencaDaLeitura } from '../contagem/diferenca-da-leitura';
 import { GrupoDoCancelamento, ITENS_DO_PICO, ItemDoPico, LinhaDaContagem, LinhaDoDesperdicio, PARES_DO_PICO, ParDoPico, VIRADA_DO_DIA } from './mister-analises';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -153,7 +154,10 @@ export async function lerDesperdicio(db: DrizzleDB, o: { tenantId: string; atual
 
 /**
  * A diferença das contagens concluídas no período, por item. Vale o ajuste que foi LANÇADO (é contra o saldo do instante da
- * contagem); sem ajuste, a diferença contra o saldo da abertura. O valor é pelo custo médio da loja da lista (ou do cadastro).
+ * contagem); sem ajuste, a diferença contra o saldo ESPERADO no instante da leitura — a base que o fechamento usou
+ * (`sqlDiferencaDaLeitura`; H3 da auditoria do Estoque, rodada 2 de 07/12/2026 — EST-R1-92, V74). Antes era contra o saldo da
+ * abertura: 10 kg abertos, saída de 2 kg antes da leitura, 8 contados sem ajuste viravam "faltaram 2 kg" nas perdas do Mister. A
+ * linha gravada antes da coluna `saldo_esperado` segue a régua de antes. O valor é pelo custo médio da loja da lista (ou do cadastro).
  */
 export async function lerContagem(
   db: DrizzleDB,
@@ -162,7 +166,7 @@ export async function lerContagem(
   const base = sql`
     with contado as (
       select ci.id, ci.item_id, l.unidade_id,
-             coalesce(m.quantidade, ci.contado - ci.saldo_sistema) as diferenca
+             coalesce(m.quantidade, ${sqlDiferencaDaLeitura('ci')}) as diferenca
         from contagem_item ci
         join contagem_execucao e on e.id = ci.execucao_id and e.tenant_id = ci.tenant_id
         join contagem_lista l on l.id = e.lista_id and l.tenant_id = e.tenant_id

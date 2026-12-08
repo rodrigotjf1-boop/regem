@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { periodoDosUltimosDias } from '@/lib/periodo-da-lista';
 import { cn } from '@/lib/utils';
 
 // Peças comuns das telas de LISTA (modelo aprovado no Estoque — mockup `mockups/regem-estoque-abas.html` —
@@ -48,11 +49,13 @@ export const PERIODOS = [
   { v: '', rotulo: 'Todo o período' },
 ] as const;
 export const PERIODO_PADRAO = '30';
-/** `?inicio=…&fim=…` do período escolhido ('' = todo o período → sem consulta). */
+/**
+ * `?inicio=…&fim=…` do período escolhido ('' = todo o período → sem consulta). "Últimos 7 dias" = sete datas contando hoje
+ * (EST-R1-97: o início era hoje − 7 e a lista trazia oito datas) — a conta é a de `lib/periodo-da-lista.ts`.
+ */
 export function consultaDoPeriodo(v: string): string {
   if (!v) return '';
-  const fim = hojeIso();
-  const inicio = new Date(Date.parse(`${fim}T12:00:00Z`) - Number(v) * 86400000).toISOString().slice(0, 10);
+  const { inicio, fim } = periodoDosUltimosDias(Number(v));
   return `?inicio=${inicio}&fim=${fim}`;
 }
 

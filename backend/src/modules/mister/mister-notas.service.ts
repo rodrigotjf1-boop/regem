@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable, Logger, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import { SQL, sql } from 'drizzle-orm';
 import { hojeISO } from '../../common/data';
+import { dataEfetivaDaEntrada } from '../../common/dia-do-estoque';
 import { Conversao, chaveUnidade, fatorParaEstoque } from '../../common/conversao-unidade';
 import { custosMediosNaLoja, lojaDeControle } from '../../common/custo-loja';
 import {
@@ -23,6 +24,7 @@ import {
   custosQueMudaram,
   instrucoesDaNota,
   lerLeituraDaNota,
+  lojaDaEntradaDaNota,
   proximaPendencia,
   sugerirInsumos,
 } from '../../common/nota-por-foto';
@@ -67,6 +69,7 @@ import {
   FRASES_DO_PEDIDO_DA_NOTA,
   botoesDoEstoqueDoPedido,
   botoesDoPedidoDaNota,
+  faltaALoja,
   lancaEstoque,
   lerBotaoDoPedidoDaNota,
   pedidoQueBate,
@@ -77,6 +80,7 @@ import {
 import type { PedidoDaNota } from '../../common/nota-por-foto';
 import { Resposta } from './mister.regras';
 import { TEXTOS_DO_CADASTRO_NA_CONVERSA } from './mister-acoes-cadastro';
+import { lojaPedida } from './mister-agente.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -92,6 +96,21 @@ const MAX_INSUMOS = 3000;
  * achado na M6h). O que não está na lista segue como veio (a conversão do produto ainda pode reconhecer).
  */
 const unidadeImpressa = (u: string | null | undefined): string | null => (u ? (normalizarUnidade(u) ?? u) : (u ?? null));
+
+/**
+ * Frente I da auditoria do Estoque R2 (V125/V131): a RECUSA do serviço da tela — um 4xx com o motivo (409 `PRODUTO_EXCLUIDO`, 400
+ * `ESCOLHA_A_LOJA`, "Compra já recebida."…). É a resposta definitiva daquele lançamento: o "Lançar" de novo recebe a mesma. O
+ * resto (5xx, rede, banco) é falha de agora. Devolve o código e a mensagem exata, ou null.
+ */
+export function recusaDoLancamento(e: any): { status: number; code: string | null; mensagem: string } | null {
+  const status = typeof e?.getStatus === 'function' ? Number(e.getStatus()) : NaN;
+  if (!(status >= 400 && status < 500)) return null;
+  const r = typeof e.getResponse === 'function' ? e.getResponse() : null;
+  const m = r && typeof r === 'object' ? (r as any).message : r;
+  const mensagem = (Array.isArray(m) ? m.join('; ') : String(m ?? e?.message ?? '')).replace(/\s+/g, ' ').trim().slice(0, 400);
+  const code = r && typeof r === 'object' && typeof (r as any).code === 'string' ? String((r as any).code) : null;
+  return { status, code, mensagem: mensagem || 'o Regem recusou o lançamento' };
+}
 
 /**
  * EST-R1-69 (auditoria do Estoque R1b): a memória do fornecedor guarda duas coisas diferentes — QUAL insumo é a linha (a chave
@@ -275,7 +294,7 @@ export class MisterNotasService implements OnModuleInit {
   private async pedidoPeloNome(tx: any, tenantId: string, dito: string, nota: NotaNoMister): Promise<PedidoDaNota | { erro: string }> {
     const achados = linhas(
       await tx.execute(sql`
-        select c.id::text as "listaId", c.nome, f.nome as fornecedor, to_char(c.created_at at time zone ${FUSO_SQL}, 'DD/MM') as criado,
+        select c.id::text as "listaId", c.nome, f.nome as fornecedor, c.unidade_id::text as "unidadeId", to_char(c.created_at at time zone ${FUSO_SQL}, 'DD/MM') as criado,
                coalesce((select json_agg(json_build_object('compraItemId', i.id::text, 'itemId', i.item_id::text, 'quantidade', i.quantidade::float8,
                                                            'nome', coalesce(ie.nome_comercial, ie.nome, 'item')) order by i.id)
                            from compra_item i left join item_estoque ie on ie.id = i.item_id and ie.tenant_id = i.tenant_id
@@ -306,6 +325,7 @@ export class MisterNotasService implements OnModuleInit {
       itens: itensDoPedido.length,
       batem: itensDoPedido.filter((i) => daNota.has(i.itemId)).length,
       resposta: 'receber',
+      ...(escolhido.unidadeId ? { unidadeId: String(escolhido.unidadeId) } : {}),
       itensDoPedido,
     };
   }
@@ -460,6 +480,10 @@ export class MisterNotasService implements OnModuleInit {
     }
     // ERR-628: com o pedido, a conta proposta das linhas em UN de um estoque em embalagem tem a primeira prova (pedido ÷ nota).
     if (nota.pedido) conferirEmbalagens(nota, cadastros);
+    // EST-R1-73 no Mister (frente I da auditoria do Estoque R2): numa rede, as lojas e a de quem mandou. Sem ela, a pergunta "em
+    // qual loja?" vem antes do "Lançar" (`proximoPasso`); a mesma nota mandada de novo guarda a loja já dita.
+    await this.lojasDaNota(quem.tenantId, quem.unidadeId ?? null, nota);
+    if (!nota.loja && anterior?.loja && nota.lojas?.some((l) => l.id === anterior.loja!.id)) nota.loja = anterior.loja;
     const daLeitura = pendenciaDaLeitura(nota);
     if (daLeitura) {
       const id = await this.gravar(quem, wamid, 'falta', daLeitura, nota, fornecedorId);
@@ -473,10 +497,19 @@ export class MisterNotasService implements OnModuleInit {
       await this.falarDepoisDaLeitura(quem.telefone, id, nota, passo.motivo);
       return;
     }
-    const pend = proximaPendencia(nota);
-    const id = await this.gravar(quem, wamid, pend ? 'falta' : 'confirmar', pend ? `${pend.tipo}:${pend.indice}` : 'itens_ligados', nota, fornecedorId);
+    // O mesmo próximo passo das outras respostas (frente I: a pergunta da loja numa rede entra antes do resumo com "Lançar").
+    const passo = this.proximoPasso(nota);
+    const id = await this.gravar(quem, wamid, passo.situacao, passo.motivo, nota, fornecedorId);
     if (!id) return;
-    await this.seguir(quem.telefone, id, nota);
+    await this.falarDepoisDaLeitura(quem.telefone, id, nota, passo.motivo);
+  }
+
+  /** EST-R1-73 no Mister: numa rede, guarda na nota as lojas (a ordem do Mister: nome, id) e a de quem mandou, se for uma delas. */
+  private async lojasDaNota(tenantId: string, unidadeId: string | null, nota: NotaNoMister): Promise<void> {
+    const lojas = await this.lojasDaEmpresa(tenantId);
+    if (lojas.length < 2) return;
+    nota.lojas = lojas;
+    nota.loja = (unidadeId ? lojas.find((l) => l.id === unidadeId) : undefined) ?? null;
   }
 
   // ───────────────────────────── as respostas ──────────────────────────
@@ -586,18 +619,18 @@ export class MisterNotasService implements OnModuleInit {
         return { achou: true, resposta: { texto: FRASES_DA_NOTA.cupomNaoLancado } } as const;
       }
       nota.comoLancar = e.escolha === 'd' ? 'despesa' : 'estoque';
-      const pend = nota.comoLancar === 'estoque' ? proximaPendencia(nota) : null;
+      // O mesmo próximo passo das outras respostas (frente I: numa rede, "Estoque e despesa" pergunta a loja antes do "Lançar").
+      const passo = this.proximoPasso(nota);
       await tx.execute(sql`
         update mister_documento
-           set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${pend ? 'falta' : 'confirmar'},
-               motivo = ${pend ? `${pend.tipo}:${pend.indice}` : nota.comoLancar === 'despesa' ? 'so_despesa' : 'itens_ligados'},
-               atualizado_em = clock_timestamp()
+           set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), situacao = ${passo.situacao},
+               motivo = ${passo.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
-      return { achou: true, seguir: { id: d.id as string, nota } } as const;
+      return { achou: true, seguir: { id: d.id as string, nota, motivo: passo.motivo } } as const;
     });
     if (!resultado.achou) return false;
     if ('resposta' in resultado && resultado.resposta) await this.falar(quem.telefone, resultado.resposta);
-    if ('seguir' in resultado && resultado.seguir) await this.seguir(quem.telefone, resultado.seguir.id, resultado.seguir.nota);
+    if ('seguir' in resultado && resultado.seguir) await this.falarDepoisDaLeitura(quem.telefone, resultado.seguir.id, resultado.seguir.nota, resultado.seguir.motivo);
     return true;
   }
 
@@ -651,7 +684,7 @@ export class MisterNotasService implements OnModuleInit {
     try {
       const candidatos = linhas(
         await this.db.execute(sql`
-          select c.id::text as "listaId", c.nome, c.fornecedor_id::text as "fornecedorId", f.nome as fornecedor,
+          select c.id::text as "listaId", c.nome, c.fornecedor_id::text as "fornecedorId", f.nome as fornecedor, c.unidade_id::text as "unidadeId",
                  to_char(c.created_at at time zone ${FUSO_SQL}, 'DD/MM') as criado,
                  array(select i.item_id::text from compra_item i where i.lista_id = c.id and i.tenant_id = c.tenant_id) as "itemIds",
                  -- C1b: o retrato dos itens (a quantidade na unidade do estoque), para a conversa das diferenças.
@@ -666,16 +699,19 @@ export class MisterNotasService implements OnModuleInit {
              ${unidadeId ? sql`and (c.unidade_id is null or c.unidade_id = ${unidadeId}::uuid)` : sql``}
            order by c.created_at desc
            limit 30`),
-      ) as Array<CandidatoDoPedido & { itensDoPedido?: unknown }>;
+      ) as Array<CandidatoDoPedido & { itensDoPedido?: unknown; unidadeId?: string | null }>;
       const bateu = pedidoQueBate(
         candidatos.map((c) => ({ ...c, itemIds: Array.isArray(c.itemIds) ? c.itemIds.map(String) : [] })),
         insumos,
         fornecedorId,
       );
       if (!bateu) return null;
-      const itens = candidatos.find((c) => c.listaId === bateu.listaId)?.itensDoPedido;
+      const escolhido = candidatos.find((c) => c.listaId === bateu.listaId);
+      const itens = escolhido?.itensDoPedido;
       return {
         ...bateu,
+        // EST-R1-73 no Mister: a loja do pedido é a da entrada (o `receber` usa a dele); sem ela (feito em "Todas"), a da pessoa.
+        ...(escolhido?.unidadeId ? { unidadeId: escolhido.unidadeId } : {}),
         itensDoPedido: (Array.isArray(itens) ? itens : []).map((i: any) => ({ compraItemId: String(i.compraItemId), itemId: String(i.itemId), nome: String(i.nome), quantidade: Number(i.quantidade) })),
       };
     } catch (e: any) {
@@ -699,6 +735,8 @@ export class MisterNotasService implements OnModuleInit {
     // Versão 10, C1b-2: o que faltou e veio de outro lugar (o mercado): entra na mesma linha do pedido, com o custo e, se a nota
     // não trouxe nada do item, o fornecedor de lá ("de onde veio", P2).
     outroLugar: Map<string, { quantidade: number; valorCentavos: number; fornecedorId: string }> = new Map(),
+    // Frente I (EST-R1-83 no Mister): o dia da entrada — o do cupom ou o da loja (o `receber` confere de novo).
+    dataEfetiva: string | null = null,
   ): Promise<{ aMais: T[]; resumo: ResumoDoPedidoRecebido }> {
     if (!this.compras) throw new Error('o serviço de compras não está neste servidor');
     const doPedido = linhas(
@@ -748,7 +786,7 @@ export class MisterNotasService implements OnModuleInit {
         ...(o && !qNota ? { fornecedorId: o.fornecedorId } : {}),
       };
     });
-    await this.compras.receber(tenantId, pedido.listaId, colaboradorId, { itens, notaRef: notaRef ?? undefined } as any, loja, { semConta: true });
+    await this.compras.receber(tenantId, pedido.listaId, colaboradorId, { itens, notaRef: notaRef ?? undefined } as any, loja, { semConta: true, dataEfetiva });
     const doPedidoIds = new Set(doPedido.map((l) => String(l.itemId)));
     const aMais = daNota.filter((x) => !doPedidoIds.has(x.itemId));
     resumo.aMais = new Set(aMais.map((x) => x.itemId)).size;
@@ -860,6 +898,10 @@ export class MisterNotasService implements OnModuleInit {
       const d = diferencasDoPedido(nota);
       if (d.pronto && diferencasSemDecisao(nota.pedido, d) > 0) return { situacao: 'falta', motivo: 'diferencas' };
     }
+    // EST-R1-73 no Mister (frente I da auditoria do Estoque R2): numa rede, sem a loja de quem mandou nem a do pedido, a entrada
+    // não tem estoque onde cair — a pergunta "em qual loja?" vem ANTES do resumo com "Lançar" (antes, o "Lançar" recebia 400 da
+    // tela e o Mister dizia "tente de novo em instantes", para sempre).
+    if (faltaALoja(nota)) return { situacao: 'falta', motivo: 'loja' };
     return { situacao: 'confirmar', motivo: lancaEstoque(nota) ? 'itens_ligados' : 'so_despesa' };
   }
 
@@ -881,6 +923,8 @@ export class MisterNotasService implements OnModuleInit {
     if (motivo === 'pedido_estoque' && nota.pedido) return { texto: FRASES_DO_PEDIDO_DA_NOTA.estoque(nota, nota.pedido), botoes: botoesDoEstoqueDoPedido(id) };
     // C1b: sem botões — a pessoa conta do jeito dela, e a IA grava (`documento_em_andamento`, `acao: pedido`).
     if (motivo === 'diferencas' && nota.pedido) return { texto: textoDasDiferencas(nota.pedido, diferencasDoPedido(nota), nota.especie) };
+    // Frente I (EST-R1-73): sem botões — a pessoa diz a loja, e a IA grava (`documento_em_andamento`, `alterar` com `loja`).
+    if (motivo === 'loja' && nota.lojas?.length) return { texto: FRASES_DA_NOTA.perguntaDaLoja(nota) };
     return this.respostaDeSeguir(id, nota);
   }
 
@@ -1193,7 +1237,7 @@ export class MisterNotasService implements OnModuleInit {
       and atualizado_em > clock_timestamp() - make_interval(hours => ${DOCUMENTO_ABERTO_H}::int)`;
     if (acao === 'esquecer') return this.esquecerDocumentos(e, en, aberto, SEM_DOCUMENTO);
     if (acao === 'ver') {
-      const [d] = linhas(await this.db.execute(sql`select dados, situacao, to_char(criado_em at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as hora from mister_documento where ${aberto} order by atualizado_em desc limit 1`));
+      const [d] = linhas(await this.db.execute(sql`select dados, situacao, motivo, to_char(criado_em at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as hora from mister_documento where ${aberto} order by atualizado_em desc limit 1`));
       const nota: NotaNoMister | undefined = d?.dados?.nota;
       // Sem nota em aberto, o boleto ou a conta que espera (C1a).
       if (!nota?.itens) return (await this.boleto?.(e, 'ver', en)) ?? recusa(SEM_DOCUMENTO);
@@ -1210,7 +1254,14 @@ export class MisterNotasService implements OnModuleInit {
           recebidoEm: d.hora,
           emitente: limpo(nota.emitenteNome) || null,
           ...(e.verValores ? { total: nota.valorTotalCentavos / 100 } : {}),
-          situacao: d.situacao === 'confirmar' ? 'pronto, esperando o toque em "Lançar"' : 'faltam respostas',
+          situacao:
+            d.situacao === 'confirmar'
+              ? 'pronto, esperando o toque em "Lançar"'
+              : d.motivo === 'loja'
+                ? 'falta a loja: cada loja tem o próprio estoque — a pessoa diz em qual loja a mercadoria entrou, e você grava com acao alterar e loja'
+                : 'faltam respostas',
+          // Frente I (EST-R1-73): numa rede, a loja em que a entrada cai e as lojas da empresa (a pergunta lista nesta ordem).
+          ...(nota.lojas?.length ? { loja: lojaDaEntradaDaNota(nota)?.nome ?? 'ainda não dita', lojas: nota.lojas.map((l) => l.nome) } : {}),
           linhas: linhasParaOAgente(nota, e.verValores, await this.cadastrosDasLinhas(e.tenantId, nota)),
           // ERR-628: o que a conversão grava, para a IA não confundir o que vem dentro da caixa com quantas caixas entram.
           comoGravarAConversao:
@@ -1236,16 +1287,37 @@ export class MisterNotasService implements OnModuleInit {
     const lidosExtras = lerExtrasDaNota(en);
     if ('erro' in lidosExtras) return recusa(lidosExtras.erro);
     const extras = lidosExtras.extras;
-    const semLinhas = (en.alteracoes === undefined || en.alteracoes === null || (Array.isArray(en.alteracoes) && !en.alteracoes.length)) && temExtras(extras);
+    // Frente I (EST-R1-73): a loja em que a mercadoria entrou, dita pela pessoa — sozinha (sem linhas) também vale.
+    const lojaDita = typeof en.loja === 'string' && en.loja.trim() ? en.loja.trim().slice(0, 80) : null;
+    const semLinhas = (en.alteracoes === undefined || en.alteracoes === null || (Array.isArray(en.alteracoes) && !en.alteracoes.length)) && (temExtras(extras) || !!lojaDita);
     const lidas: { alteracoes: AlteracaoDoDocumento[] } | { erro: string } = semLinhas ? { alteracoes: [] } : lerAlteracoes(en.alteracoes);
     if ('erro' in lidas) return recusa(lidas.erro);
     const insumos = await this.insumos(e.tenantId);
+    let lojaEscolhida: { id: string; nome: string } | null = null;
     const r = await this.db.transaction(async (tx: any): Promise<{ erro: string } | { id: string; nota: NotaNoMister; feito: string[]; motivo: string }> => {
       const [d] = linhas(
         await tx.execute(sql`select id::text as id, unidade_id::text as "unidadeId", dados, fornecedor_id::text as "fornecedorId" from mister_documento where ${aberto} order by atualizado_em desc limit 1 for update`),
       );
       const nota: NotaNoMister | undefined = d?.dados?.nota;
       if (!d || !nota?.itens) return { erro: SEM_DOCUMENTO };
+      // Frente I (EST-R1-73): a loja dita, entre as que a pessoa enxerga, pela régua do Mister (o número da lista, o nome inteiro ou
+      // o trecho que só uma tem) — nunca chuta. Conferida viva na empresa. A do pedido recebido vence: o `receber` usa a dele.
+      if (lojaDita) {
+        if (!nota.lojas?.length) return { erro: 'Esta empresa tem uma loja só: a mercadoria entra nela, não há loja a escolher. Não pergunte a loja.' };
+        const opcoes = e.lojas.length ? e.lojas : nota.lojas;
+        const lista = opcoes.map((l, k) => `${k + 1}. ${l.nome}`).join('; ');
+        const k = lojaPedida(lojaDita, opcoes.map((l) => l.nome));
+        if (k === null) return { erro: `Não sei qual loja é "${lojaDita}". As lojas são: ${lista}. Pergunte em qual delas a mercadoria entrou, sem escolher pela pessoa.` };
+        const [viva] = linhas(await tx.execute(sql`select id::text as id, nome from unidade where id = ${opcoes[k].id}::uuid and tenant_id = ${e.tenantId}::uuid and deleted_at is null`));
+        if (!viva) return { erro: `A loja ${opcoes[k].nome} não está mais ativa nesta empresa. As lojas são: ${lista}. Pergunte de novo em qual delas a mercadoria entrou.` };
+        const doPedido = recebePedido(nota) && nota.pedido?.unidadeId ? nota.pedido.unidadeId : null;
+        if (doPedido && doPedido !== viva.id)
+          return {
+            erro: `O pedido "${nota.pedido!.nome}" é da loja ${nota.lojas.find((l) => l.id === doPedido)?.nome ?? 'de outra loja'}: o que ele recebe entra nela. Se a mercadoria chegou em outra loja, a nota é de outro pedido (acao pedido com outro_pedido).`,
+          };
+        lojaEscolhida = { id: String(viva.id), nome: String(viva.nome) };
+        nota.loja = lojaEscolhida;
+      }
       for (const a of lidas.alteracoes) {
         const i = a.linha - 1;
         const it = nota.itens[i];
@@ -1301,6 +1373,10 @@ export class MisterNotasService implements OnModuleInit {
         nota.semSomar = true;
         feitoExtra.push('Segue mesmo com a soma das linhas diferente do total.');
       }
+      if (lojaEscolhida)
+        feitoExtra.push(
+          lancaEstoque(nota) ? `A mercadoria entra no estoque da loja ${lojaEscolhida.nome}.` : `O pedido fica recebido na loja ${lojaEscolhida.nome} (sem entrada no estoque).`,
+        );
       conferirEmbalagens(nota, await this.cadastrosDaConferencia(e.tenantId, d.unidadeId ?? null, nota, tx));
       // Tudo conferido: só agora grava. Corrigir o nome ou o valor não ensina nada à memória do fornecedor.
       for (const a of lidas.alteracoes) if (a.tipo !== 'corrigir') await this.lembrar(tx, e.tenantId, nota.emitenteCnpj, nota.itens[a.linha - 1], e.colaboradorId);
@@ -1308,6 +1384,7 @@ export class MisterNotasService implements OnModuleInit {
       await tx.execute(sql`
         update mister_documento
            set dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), valor_centavos = ${nota.valorTotalCentavos || null},
+               unidade_id = coalesce(${lojaEscolhida?.id ?? null}::uuid, unidade_id),
                situacao = ${prox.situacao}, motivo = ${prox.motivo}, atualizado_em = clock_timestamp()
          where id = ${d.id}::uuid`);
       return { id: d.id, nota, motivo: prox.motivo, feito: [...lidas.alteracoes.map((a) => fraseDoFeito(a, nota.itens[a.linha - 1], e.verValores)), ...feitoExtra] };
@@ -1327,6 +1404,7 @@ export class MisterNotasService implements OnModuleInit {
           ...(extras.totalCentavos !== undefined ? { total: true } : {}),
           ...(extras.incluir?.length ? { incluidos: extras.incluir.length } : {}),
           ...(extras.semSomar ? { semSomar: true } : {}),
+          ...(lojaEscolhida ? { loja: (lojaEscolhida as { id: string }).id } : {}),
         },
       } as any)
       .catch(() => undefined);
@@ -1347,7 +1425,8 @@ export class MisterNotasService implements OnModuleInit {
   /**
    * "Lançar": a passagem condicional "confirmar" → "lancado" (o toque repetido não lança de novo), a entrada pelo
    * recebimento da tela (criado e confirmado, sem a conta pela soma dos itens) e as contas a pagar pelo total da nota, uma
-   * por parcela. Se algo falhar no meio, o documento volta a "confirmar" e a pessoa fica sabendo.
+   * por parcela. Se algo falhar no meio, a pessoa fica sabendo do que foi feito e do que não foi: a recusa da tela (4xx) fecha o
+   * documento como "não deu" com o motivo (frente I, V125); a falha de agora, sem nada feito, volta a "confirmar".
    */
   async lancar(documentoId: string, tenantId: string, colaboradorId: string, unidadeId: string | null): Promise<Resposta> {
     const [d] = linhas(
@@ -1358,8 +1437,13 @@ export class MisterNotasService implements OnModuleInit {
     );
     const nota: NotaNoMister | undefined = d?.dados?.nota;
     if (!d || !nota) return { texto: 'Esta nota já foi respondida.' };
-    const loja = unidadeId ?? (await this.lojaUnica(tenantId));
     let recebimentoId: string | null = null;
+    let recebimentoConfirmado = false;
+    // Frente I: o que foi mexido antes do recebimento do pedido (o que veio a mais incluído nele, o fornecedor novo cadastrado).
+    let incluidoNoPedido = false;
+    let fornecedorNovo = false;
+    // Frente I: a etapa em que o lançamento parou (o pedido e o estoque; o que veio a mais pelo avulso; a despesa).
+    let parouEm: 'estoque' | 'avulso' | 'despesa' = 'estoque';
     const titulos: string[] = [];
     // Versão 6, M6h: o cupom fiscal de compra — a conta entra JÁ PAGA (a compra foi paga no caixa da loja que vendeu), com a
     // forma do cupom e no dia dele; o estoque só com "Estoque e despesa".
@@ -1367,6 +1451,22 @@ export class MisterNotasService implements OnModuleInit {
     const comEstoque = lancaEstoque(nota);
     // P4: o pedido de compra recebido com esta nota (com "Receber o pedido").
     const pedido = recebePedido(nota) ? (nota.pedido as PedidoDaNota) : null;
+    // EST-R1-73 no Mister (frente I da auditoria do Estoque R2): a LOJA FÍSICA da entrada, antes de qualquer efeito — a do pedido
+    // (relida: o `receber` usa a dele), a do documento (a de quem mandou, ou a dita na conversa), a guardada na nota, ou a única
+    // da empresa. Numa rede sem nenhuma, nada sai: o documento volta à pergunta "em qual loja?" (antes, o 400 da tela virava
+    // "Não consegui lançar a nota agora. Tente de novo em instantes." — para sempre).
+    const lojaDoPedido = pedido ? await this.lojaDoPedido(tenantId, pedido.listaId) : null;
+    const loja = lojaDoPedido ?? unidadeId ?? lojaDaEntradaDaNota(nota)?.id ?? (await this.lojaUnica(tenantId));
+    const mexeNoEstoque = !!pedido || (comEstoque && nota.itens.some((it) => it.estado === 'ligado' && !!it.insumoId && !!it.fator));
+    if (!loja && mexeNoEstoque) {
+      const lojas = await this.lojasDaEmpresa(tenantId);
+      if (lojas.length > 1) return this.voltarParaALoja(documentoId, nota, lojas);
+    }
+    // EST-R1-83 no Mister (frente I; reincidência do EST-R4-10, ERR-1001): o DIA da entrada — o do cupom, se for um dia de verdade
+    // que não passou do dia da loja, ou o dia DA LOJA de agora; nunca o `hojeISO()` de São Paulo. O mesmo dia no pedido recebido,
+    // no pedido criado pela nota e no recebimento avulso.
+    const hojeDaLoja = await dataEfetivaDaEntrada(this.db, tenantId, loja, null);
+    const dia = cupom ? await dataEfetivaDaEntrada(this.db, tenantId, loja, nota.dataEmissao) : hojeDaLoja;
     let doPedido: ResumoDoPedidoRecebido | null = null;
     let pedidoFeito = false;
     // PR-8: a nota sem pedido que dá entrada vira um pedido já recebido (sem o serviço de compras, a nota de sempre).
@@ -1399,7 +1499,10 @@ export class MisterNotasService implements OnModuleInit {
           const dif = pedido.itensDoPedido?.length ? diferencasDoPedido(nota) : null;
           const dec = pedido.decisoes;
           const noPedido = dif ? dif.aMais.filter((a) => dec?.aMais?.[a.itemId] === 'no_pedido') : [];
-          if (noPedido.length) await this.compras.adicionarAoPedido(tenantId, pedido.listaId, noPedido.map((a) => ({ itemId: a.itemId, quantidade: a.veio })), loja, colaboradorId);
+          if (noPedido.length) {
+            await this.compras.adicionarAoPedido(tenantId, pedido.listaId, noPedido.map((a) => ({ itemId: a.itemId, quantidade: a.veio })), loja, colaboradorId);
+            incluidoNoPedido = true;
+          }
           // C1b-2: o que faltou e veio de outro lugar. O fornecedor novo é cadastrado agora (de novo pelo nome antes: alguém pode
           // ter cadastrado no meio), pelo MESMO serviço de Cadastros › Fornecedores.
           const outroLugar = new Map<string, { quantidade: number; valorCentavos: number; fornecedorId: string }>();
@@ -1414,12 +1517,13 @@ export class MisterNotasService implements OnModuleInit {
               else {
                 if (!this.fornecedores) throw new Error('o cadastro de fornecedores não está neste servidor');
                 fornecedorId = String(((await this.fornecedores.create(tenantId, { nome: x.fornecedor?.nome } as any)) as any).id);
+                fornecedorNovo = true;
               }
             }
             outroLugar.set(f.itemId, { quantidade: x.quantidade ?? f.pedida - f.veio, valorCentavos: x.valorCentavos ?? 0, fornecedorId });
             contasDeOutroLugar.push({ item: f.nome, fornecedorId, fornecedor: x.fornecedor?.nome ?? 'outro fornecedor', valorCentavos: x.valorCentavos ?? 0, forma: x.forma ?? null });
           }
-          const r = await this.receberOPedido(tenantId, colaboradorId, loja, pedido, itens, nota.numero ?? null, outroLugar);
+          const r = await this.receberOPedido(tenantId, colaboradorId, loja, pedido, itens, nota.numero ?? null, outroLugar, dia);
           itens = r.aMais;
           doPedido = r.resumo;
           // A conta de cada compra à parte entra já paga (foi paga lá), pelo MESMO serviço de Financeiro › Contas a pagar. Falhou:
@@ -1461,27 +1565,27 @@ export class MisterNotasService implements OnModuleInit {
           {
             nome: `${cupom ? 'Cupom' : 'NF'} ${nota.numero ?? 's/n'} · ${nota.emitenteNome ?? 'fornecedor'}`,
             fornecedorId: d.fornecedorId ?? null,
-            dataRecebimento: cupom ? (nota.dataEmissao ?? hojeISO()) : hojeISO(),
+            dataRecebimento: dia,
             notaRef: nota.numero ?? null,
             itens: itens.map((i) => ({ itemId: i.itemId, quantidade: i.qtdRecebida, custoUnitario: i.custoUnitario })),
           },
           loja,
           colaboradorId,
         );
-        const hoje = hojeISO();
-        pedidoCriado = { listaId: criado.id, nome: criado.nome, fornecedor: nota.emitenteNome ?? null, criado: `${hoje.slice(8, 10)}/${hoje.slice(5, 7)}`, itens: criado.itens, batem: criado.itens, resposta: 'receber', criadoPelaNota: true };
+        pedidoCriado = { listaId: criado.id, nome: criado.nome, fornecedor: nota.emitenteNome ?? null, criado: `${hojeDaLoja.slice(8, 10)}/${hojeDaLoja.slice(5, 7)}`, itens: criado.itens, batem: criado.itens, resposta: 'receber', criadoPelaNota: true };
         pendentesDoCriado = criado.pendentes;
         pedidoFeito = true;
         itens = [];
       }
       if (itens.length) {
+        parouEm = 'avulso';
         const rec: any = await this.recebimento.create(
           tenantId,
           {
             fornecedorId: d.fornecedorId ?? undefined,
             ...(nota.fotoRef ? { notaFotoRef: nota.fotoRef } : {}),
             unidadeId: loja ?? undefined,
-            data: cupom ? (nota.dataEmissao ?? hojeISO()) : hojeISO(),
+            data: dia,
             vencimento: cupom ? undefined : nota.duplicatas[0]?.vencimento,
             notaRef: nota.numero ?? undefined,
             obs: `${cupom ? 'Cupom fiscal lançado' : 'Lançada'} por foto pelo Mister${nota.chave ? ` · chave ${nota.chave}` : ''}`,
@@ -1493,9 +1597,13 @@ export class MisterNotasService implements OnModuleInit {
         );
         recebimentoId = rec.id;
         await this.recebimento.confirmar(tenantId, colaboradorId, 'presidente', rec.id, null, { semConta: true });
+        recebimentoConfirmado = true;
       }
+      parouEm = 'despesa';
+      // O cupom (pago no caixa de quem vendeu) vence e é pago no MESMO dia da entrada (frente I): o do cupom, se não passou do dia
+      // da loja; o dia lido no futuro ia à baixa e o Financeiro recusava ("depois de hoje") — a despesa ficava lançada e não paga.
       const parcelas = cupom
-        ? [{ vencimento: nota.dataEmissao ?? hojeISO(), valorCentavos: nota.valorTotalCentavos }]
+        ? [{ vencimento: dia, valorCentavos: nota.valorTotalCentavos }]
         : nota.duplicatas.length
           ? nota.duplicatas
           : [{ vencimento: null as string | null, valorCentavos: nota.valorTotalCentavos }];
@@ -1521,33 +1629,75 @@ export class MisterNotasService implements OnModuleInit {
       }
       if (cupom) {
         // A baixa pelo MESMO pagamento da tela (o lançamento no fluxo, com a forma do cupom e o dia dele).
-        await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', titulos[0], { data: nota.dataEmissao ?? undefined, forma: formaDoPagamento(nota.formaPagamento) } as any, loja);
+        await this.financeiro.pagar(tenantId, colaboradorId, 'presidente', titulos[0], { data: dia, forma: formaDoPagamento(nota.formaPagamento) } as any, loja);
         pago = true;
       }
     } catch (e: any) {
-      this.logger.error(`nota ${documentoId}: o lançamento parou no meio — ${e?.message ?? e}`, e?.stack);
-      // P4: o pedido já foi recebido (ou marcado) — não volta a "confirmar" (o "Lançar" de novo tentaria receber de novo).
-      if (pedidoFeito) {
+      // Frente I da auditoria do Estoque R2 (V125/V131): a RECUSA da tela (4xx — o produto excluído no meio, a loja que falta, o
+      // pedido já recebido) é a resposta do serviço e vai à pessoa com o motivo EXATO; antes virava "Não consegui lançar a nota
+      // agora. Tente de novo em instantes." e o documento voltava a "Lançar" — o toque de novo recebia a mesma recusa, para sempre.
+      const recusa = recusaDoLancamento(e);
+      if (recusa) this.logger.warn(`nota ${documentoId}: a tela recusou o lançamento (${recusa.code ?? 'sem código'}) — ${recusa.mensagem}`);
+      else this.logger.error(`nota ${documentoId}: o lançamento parou no meio — ${e?.message ?? e}`, e?.stack);
+      const porque = recusa ? ` (${recusa.mensagem.replace(/[.\s]+$/, '')})` : '';
+      // P4: o pedido já foi recebido (ou marcado) — não volta a "confirmar" (o "Lançar" de novo tentaria receber de novo). Frente I:
+      // a entrada avulsa já confirmada também (o "Lançar" de novo daria a entrada em dobro).
+      if (pedidoFeito || recebimentoConfirmado) {
         await this.db.execute(sql`
           update mister_documento set recebimento_id = ${recebimentoId}::uuid, titulo_id = ${titulos[0] ?? null}::uuid, atualizado_em = clock_timestamp()
                  ${pedidoCriado ? sql`, dados = jsonb_set(dados, '{nota,pedido}', ${JSON.stringify(pedidoCriado)}::jsonb)` : sql``}
            where id = ${documentoId}::uuid`);
-        return {
-          texto: `O pedido "${(pedido ?? pedidoCriado)!.nome}" ficou recebido em Estoque › Pedidos, mas não consegui lançar ${titulos.length ? 'o pagamento da despesa' : 'a despesa'}. Lance em Financeiro › Contas a pagar.`,
-        };
+        const feito = pedidoFeito ? `O pedido "${(pedido ?? pedidoCriado)!.nome}" ficou recebido em Estoque › Pedidos` : 'A entrada ficou em Estoque › Recebimento';
+        // O que veio a mais (o avulso depois do pedido) não entrou: dizer, com o rascunho que ficou (antes, só "a despesa").
+        if (pedidoFeito && parouEm === 'avulso')
+          return {
+            texto: `${feito}, mas o que veio a mais não entrou no estoque${porque}${recebimentoId ? ' — ficou só o rascunho em Estoque › Recebimento' : ''}, e a despesa não foi lançada. Lance a despesa em Financeiro › Contas a pagar.`,
+          };
+        return { texto: `${feito}, mas não consegui lançar ${titulos.length ? 'o pagamento da despesa' : 'a despesa'}${porque}. Lance em Financeiro › Contas a pagar.` };
       }
-      // M6h: a conta do cupom já entrou e só a baixa falhou — não volta a "confirmar" (o "Lançar" de novo criaria outra).
-      if (cupom && titulos.length && !pago) {
+      // M6h: a conta do cupom já entrou e só a baixa falhou — não volta a "confirmar" (o "Lançar" de novo criaria outra). Frente I:
+      // também a nota com parte das parcelas já lançada (o "Lançar" de novo lançaria as mesmas parcelas outra vez).
+      if (titulos.length) {
         await this.db.execute(sql`
           update mister_documento set recebimento_id = ${recebimentoId}::uuid, titulo_id = ${titulos[0]}::uuid, atualizado_em = clock_timestamp()
            where id = ${documentoId}::uuid`);
-        return { texto: 'Lancei a despesa, mas não consegui marcar como paga. Marque o pagamento em Financeiro › Contas a pagar.' };
+        if (cupom && !pago) return { texto: `Lancei a despesa, mas não consegui marcar como paga${porque}. Marque o pagamento em Financeiro › Contas a pagar.` };
+        return {
+          texto: `Lancei ${titulos.length === 1 ? '1 parcela' : `${titulos.length} parcelas`} nas contas a pagar, mas não consegui lançar o resto${porque}. Confira e complete em Financeiro › Contas a pagar.`,
+        };
+      }
+      if (recusa) {
+        const mexeu = !!recebimentoId || incluidoNoPedido || fornecedorNovo || titulos.length > 0;
+        // A loja que falta (a empresa virou rede depois da leitura): sem nada feito, de volta à pergunta "em qual loja?".
+        if (recusa.code === 'ESCOLHA_A_LOJA' && !mexeu) {
+          const lojas = await this.lojasDaEmpresa(tenantId);
+          if (lojas.length > 1) return this.voltarParaALoja(documentoId, nota, lojas);
+        }
+        // O resto (o produto excluído no meio, o pedido já recebido pela tela…): o documento FECHA como "não deu", com o motivo
+        // guardado (a IA e Mister › Documentos o leem). Nada foi lançado — o toque de novo não muda a resposta da tela.
+        await this.db.execute(sql`
+          update mister_documento
+             set situacao = 'recusado', motivo = 'nao_deu', recebimento_id = ${recebimentoId}::uuid,
+                 dados = jsonb_set(dados, '{nota,naoDeu}', to_jsonb(${recusa.mensagem}::text)), atualizado_em = clock_timestamp()
+           where id = ${documentoId}::uuid and situacao = 'lancado'`);
+        const restos = [
+          ...(recebimentoId ? ['ficou só o rascunho da nota em Estoque › Recebimento, sem entrada no estoque'] : []),
+          // "Ficou como estava" (não "continua aberto"): a recusa pode ser justamente o pedido recebido por outra tela no meio.
+          ...(pedido ? [`o pedido "${pedido.nome}" ficou como estava em Estoque › Pedidos${incluidoNoPedido ? ', só com o que veio a mais incluído' : ''}`] : []),
+          ...(fornecedorNovo ? ['o fornecedor novo ficou cadastrado'] : []),
+        ];
+        return {
+          texto:
+            `Não lancei ${cupom ? 'o cupom' : 'a nota'}: ${recusa.mensagem}\n\n` +
+            `Nada entrou no estoque nem nas contas${restos.length ? `; ${restos.join('; ')}` : ''}. Para lançar depois de resolver, mande a foto de novo.`,
+        };
       }
       await this.db.execute(sql`
         update mister_documento set situacao = 'confirmar', respondido_em = null, recebimento_id = ${recebimentoId}::uuid,
                titulo_id = ${titulos[0] ?? null}::uuid, atualizado_em = clock_timestamp()
          where id = ${documentoId}::uuid and situacao = 'lancado'`);
-      return { texto: `Não consegui lançar a nota agora${recebimentoId ? ' (a entrada no estoque já foi feita: confira em Estoque › Recebimento)' : ''}. Tente de novo em instantes.` };
+      // Frente I: com o recebimento criado e a confirmação parada, NÃO houve entrada (antes, o texto dizia que tinha havido).
+      return { texto: `Não consegui lançar a nota agora${recebimentoId ? ' (ficou só o rascunho em Estoque › Recebimento, sem entrada no estoque)' : ''}. Tente de novo em instantes.` };
     }
     await this.db.execute(sql`
       update mister_documento set recebimento_id = ${recebimentoId}::uuid, titulo_id = ${titulos[0] ?? null}::uuid, atualizado_em = clock_timestamp()
@@ -1629,11 +1779,7 @@ export class MisterNotasService implements OnModuleInit {
 
   // ───────────────────────────── por dentro ──────────────────────────
 
-  /** A próxima pergunta, ou o resumo com "Lançar". */
-  private async seguir(telefone: string, id: string, nota: NotaNoMister): Promise<void> {
-    await this.falar(telefone, this.respostaDeSeguir(id, nota));
-  }
-
+  /** A próxima pergunta, ou o resumo com "Lançar" (a pergunta da loja numa rede vem antes, pelo `respostaDoPasso`). */
   private respostaDeSeguir(id: string, nota: NotaNoMister): Resposta {
     // M6h: o cupom do "Só despesa" não pergunta os itens (vão só no resumo da compra); P4: nem a NF com "Só marcar recebido".
     const pend = lancaEstoque(nota) ? proximaPendencia(nota) : null;
@@ -1770,6 +1916,33 @@ export class MisterNotasService implements OnModuleInit {
   private async lojaUnica(tenantId: string, tx: any = this.db): Promise<string | null> {
     const lojas = linhas(await tx.execute(sql`select id::text as id from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null limit 2`));
     return lojas.length === 1 ? lojas[0].id : null;
+  }
+
+  /** EST-R1-73 no Mister: as lojas vivas da empresa, na ordem do Mister (nome, id — a mesma do escopo da conversa). */
+  private async lojasDaEmpresa(tenantId: string): Promise<Array<{ id: string; nome: string }>> {
+    return linhas(await this.db.execute(sql`select id::text as id, nome from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null order by nome, id`)).map(
+      (l) => ({ id: String(l.id), nome: String(l.nome) }),
+    );
+  }
+
+  /** EST-R1-73 no Mister: a loja do pedido, relida (null = feito em "Todas as lojas"). */
+  private async lojaDoPedido(tenantId: string, listaId: string): Promise<string | null> {
+    const [l] = linhas(await this.db.execute(sql`select unidade_id::text as "unidadeId" from compra_lista where id = ${listaId}::uuid and tenant_id = ${tenantId}::uuid`));
+    return l?.unidadeId ? String(l.unidadeId) : null;
+  }
+
+  /**
+   * EST-R1-73 no Mister (frente I): o "Lançar" numa rede sem a loja da entrada — NADA foi feito; o documento volta à pergunta "em
+   * qual loja?" (a passagem condicional a partir de "lancado": só quem tocou) e a resposta é a pergunta.
+   */
+  private async voltarParaALoja(documentoId: string, nota: NotaNoMister, lojas: Array<{ id: string; nome: string }>): Promise<Resposta> {
+    nota.lojas = lojas;
+    nota.loja = null;
+    await this.db.execute(sql`
+      update mister_documento
+         set situacao = 'falta', motivo = 'loja', respondido_em = null, dados = jsonb_set(dados, '{nota}', ${JSON.stringify(nota)}::jsonb), atualizado_em = clock_timestamp()
+       where id = ${documentoId}::uuid and situacao = 'lancado'`);
+    return { texto: `Ainda não lancei nada. ${FRASES_DA_NOTA.perguntaDaLoja(nota)}` };
   }
 
   /**

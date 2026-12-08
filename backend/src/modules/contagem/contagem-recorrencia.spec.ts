@@ -1,4 +1,4 @@
-import { devidaEm, pendente, venceHoje } from './contagem-recorrencia';
+import { devidaEm, diaAtendido, pendente, venceHoje } from './contagem-recorrencia';
 
 // DP-02 e DP-03 da conferência da R2 do Estoque (30/11/2026): quando a lista de contagem é devida. 30/11/2026 é segunda-feira.
 describe('contagem: quando a lista é devida (a regra da tela e do "Hora de contar")', () => {
@@ -38,5 +38,14 @@ describe('contagem: quando a lista é devida (a regra da tela e do "Hora de cont
     expect(pendente({ ativo: true, recorrencia: 'diaria' }, '2026-11-30', '2026-11-30', null)).toBe(false);
     expect(pendente({ ativo: true, recorrencia: 'diaria' }, '2026-11-30', '2026-11-29', null)).toBe(true);
     expect(pendente({ ativo: true, recorrencia: 'avulsa' }, '2026-11-30', null, null)).toBe(false);
+  });
+
+  it('EST-R1-94: o dia que a contagem atende é a `data` (o dia da loja na abertura) — a régua da tela e do lembrete', () => {
+    expect(diaAtendido('2026-12-05')).toBe('2026-12-05');
+    expect(diaAtendido('2026-12-05T00:00:00')).toBe('2026-12-05');
+    expect(diaAtendido(null)).toBeNull();
+    expect(diaAtendido('')).toBeNull();
+    // A diária aberta às 23h50 de 05/12 (data 05/12) e concluída às 00h10 de 06/12 não atende 06/12.
+    expect(pendente({ ativo: true, recorrencia: 'diaria' }, '2026-12-06', diaAtendido('2026-12-05'), null)).toBe(true);
   });
 });

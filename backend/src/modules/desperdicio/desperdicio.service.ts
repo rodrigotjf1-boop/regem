@@ -17,6 +17,7 @@ import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { normalizarMotivo } from './motivos';
@@ -109,14 +110,11 @@ export class DesperdicioService {
           motivoDe(p.motivo) === motivoDe(dto.motivo) &&
           texto(p.fotoRef) === texto(dto.fotoRef) &&
           (!dto.data || String(p.data).slice(0, 10) === String(dto.data).slice(0, 10)));
-      let mesmoLote = true;
-      if (p && dto.loteId) {
-        const r: any = await x.execute(sql`
-          select 1 from movimento_lote ml join movimento_estoque m on m.id = ml.movimento_id
-           where m.tenant_id = ${tenantId} and m.ref_tipo = 'desperdicio' and m.ref_id = ${p.id} and ml.lote_id = ${dto.loteId}
-           limit 1`);
-        mesmoLote = (r.rows ?? r).length > 0;
-      }
+      // O LOTE ESCOLHIDO gravado na 1ª (EST-R1-95 da auditoria do Estoque, rodada 1 de 06/12/2026 — V149): antes a conferência
+      // procurava o lote pedido entre os lotes que a 1ª BAIXOU — com 1 kg no B e 9 kg no A, a perda de 3 kg escolhendo o B baixava
+      // B = 1 e A = 2 (o PVPS completa), e o reenvio escolhendo o A achava o A entre os baixados e dizia "sucesso" com a perda antiga.
+      // Os lotes que o PVPS usou para completar não são a escolha de ninguém.
+      const mesmoLote = !p || (p.loteId ?? null) === (dto.loteId ?? null);
       if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade || !mesmaLoja || !mesmoLote))
         throw new ConflictException('Esta perda já foi registrada com outro produto, lote, loja ou quantidade. Feche a gaveta, confira e registre de novo.');
       if (!mesmoConteudo)
@@ -175,7 +173,19 @@ export class DesperdicioService {
           isNull(itemEstoque.deletedAt),
         ),
       );
-    if (!item) throw new NotFoundException('Item de estoque não encontrado.');
+    if (!item) {
+      // A MESMA perda reenviada depois que o produto saiu do estoque (V149, H1 da auditoria do Estoque, rodada 2 de 07/12/2026): a
+      // resposta da 1ª se perdeu, o produto foi excluído e o "Registrar" de novo dava 404 — a pessoa achava que a perda não tinha
+      // entrado. A 1ª foi gravada com o produto vivo: devolve ela (a mesma conferência de conteúdo), sem baixar nada.
+      if (idDaPerda) {
+        const [ja] = await db
+          .select({ id: desperdicio.id })
+          .from(desperdicio)
+          .where(and(eq(desperdicio.id, idDaPerda), eq(desperdicio.tenantId, tenantId)));
+        if (ja) return aPrimeira(db);
+      }
+      throw new NotFoundException('Item de estoque não encontrado.');
+    }
     // A LOJA DA PERDA DE INSUMO (EST-R1-48, auditoria do Estoque, prompt único): em "Todas as lojas" (sem loja no topo) a perda do
     // insumo COMPARTILHADO nascia sem loja — o registro e o movimento sem unidade, e o consumo do lote, sem filtro, tirava do lote
     // exclusivo de OUTRA loja (o que vencia primeiro). Agora: a do topo; sem ela, a do corpo (a da etiqueta), a do LOTE escolhido (a
@@ -200,6 +210,22 @@ export class DesperdicioService {
       // no meio deixava a perda de 2 kg pelo custo de antes (R$ 20 em vez de R$ 30, com o custo médio já em R$ 15). A trava põe a perda
       // na fila de quem lê-e-grava o mesmo insumo (a entrada, a contagem) e não segura a venda; vale também na transação de fora.
       await travarInsumos(tx, tenantId, [item.id]);
+      // O PRODUTO EXCLUÍDO NO MEIO (H1 da auditoria do Estoque, rodada 2 de 07/12/2026): a conferência lá em cima é de ANTES da
+      // trava — a exclusão confirmada entre ela e esta linha deixava a perda gravada e a saída baixando o saldo de um produto que
+      // não aparece mais em lista nenhuma. Relido aqui, com a linha travada (a exclusão em curso termina antes) e antes da 1ª
+      // gravação: 409 `PRODUTO_EXCLUIDO` com o nome, nada gravado (`conferirInsumosVivos`, o auxiliar comum da frente A). A
+      // repetição da MESMA perda (a resposta que se perdeu, V149) devolve a primeira — ela foi registrada com o produto vivo.
+      try {
+        await conferirInsumosVivos(tx, tenantId, [item.id], 'registrar esta perda');
+      } catch (e) {
+        const [ja] =
+          e instanceof ConflictException && idDaPerda
+            ? await tx.select({ id: desperdicio.id }).from(desperdicio).where(and(eq(desperdicio.id, idDaPerda), eq(desperdicio.tenantId, tenantId)))
+            : [];
+        if (!ja) throw e;
+        repetida = true;
+        return aPrimeira(tx);
+      }
       const custoMedio = await custoMedioDaSaida(tx, tenantId, item.id, loja);
       const [row] = await tx
         .insert(desperdicio)
@@ -211,6 +237,8 @@ export class DesperdicioService {
           colaboradorId: dto.colaboradorId,
           descricao: dto.descricao,
           itemId: dto.itemId,
+          // O lote que a pessoa escolheu (EST-R1-95): a intenção, guardada para a repetição comparar.
+          loteId: dto.loteId ?? null,
           custoUnitario: custoMedio ?? undefined,
           quantidade: String(dto.quantidade),
           unidadeMedida: dto.unidadeMedida ?? item.unidadeMedida,

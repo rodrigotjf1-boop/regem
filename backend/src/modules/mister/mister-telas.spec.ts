@@ -1,7 +1,11 @@
-import { TEXTOS_DAS_TELAS, pedidoDaLeitura, procurarTelas, recusaDaTela, resultadoDaLeitura } from './mister-telas.service';
+import { MENSAGEM_DA_RECUSA_NO_MAXIMO, TEXTOS_DAS_TELAS, mensagemDaRecusaDaApi, pedidoDaLeitura, procurarTelas, recusaDaTela, resultadoDaLeitura } from './mister-telas.service';
 import { MOTIVO_NAO_TEM } from './mister-motivo';
 import { funcaoDoMapa } from './mapa/busca-no-mapa';
 import { FERRAMENTAS, ferramentasDaConversa, podeRodarJunto } from './mister-agente.regras';
+import { tarefaAberta } from './mapa/tarefas-abertas';
+import { ConflictException } from '@nestjs/common';
+import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -110,5 +114,50 @@ describe('Rodada 7, bloco C (ERR-650) · as leituras de pessoa e de dinheiro', (
     for (const r of ['GET /api/v1/financeiro/resumo', 'GET /api/v1/financeiro/dre', 'GET /api/v1/financeiro/caixa/fechamentos', 'GET /api/v1/relatorios/turnos', 'GET /api/v1/relatorios/conferencia-valores']) {
       expect([r, funcaoDoMapa(r)?.valores]).toEqual([r, true]);
     }
+  });
+});
+
+// Frente I da auditoria do Estoque R2 (I4, V131): as recusas da entrada de mercadoria que chegam ao Mister pela tarefa
+// (`POST /api/v1/compras/listas/{id}/receber` é tarefa aberta) voltam INTEIRAS — antes o corte era em 240 letras.
+describe('Frente I do Estoque R2 (I4) · a recusa da tela chega inteira à tarefa', () => {
+  const recusada = async (p: Promise<unknown>): Promise<any> => {
+    try {
+      await p;
+    } catch (e) {
+      return e;
+    }
+    throw new Error('não recusou');
+  };
+  const banco = (rows: unknown[]) => ({ execute: async () => ({ rows }) });
+
+  it('400 ESCOLHA_A_LOJA, 409 PRODUTO_EXCLUIDO (três produtos) e 409 UNIDADE_COM_DOCUMENTO_ABERTO: a mensagem inteira, sem corte', async () => {
+    const loja = await recusada(lojaFisicaDaEntrada(banco([{ id: 'a' }, { id: 'b' }]), 't', null, 'receber o pedido'));
+    expect(loja.getResponse()).toMatchObject({ code: 'ESCOLHA_A_LOJA' });
+    const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003'];
+    const nomes = ['Queijo mussarela fatiado peça 4 kg', 'Presunto cozido sem capa 3,5 kg', 'Peito de peru defumado fatiado 1 kg'];
+    const excluido = await recusada(conferirInsumosVivos(banco(ids.map((id, i) => ({ id, nome: nomes[i], vivo: false }))), 't', ids, 'receber o pedido'));
+    expect(excluido.getResponse()).toMatchObject({ code: 'PRODUTO_EXCLUIDO' });
+    // O texto do `updateItem` (estoque.service.ts), que só a tela de Estoque › Produtos alcança (a rota não é tarefa do Mister).
+    const unidade = new ConflictException({
+      statusCode: 409,
+      code: 'UNIDADE_COM_DOCUMENTO_ABERTO',
+      message:
+        'A unidade principal não muda enquanto houver pedido ou nota em aberto com este produto (Pedido da semana, nota 4471): a quantidade e o custo ' +
+        'deles estão em "kg" e entrariam no estoque como "g". Receba ou exclua esses documentos antes, ou crie uma conversão (ex.: 1 kg = 1000 grama).',
+    });
+    const inteiras = [loja, excluido, unidade].map((e) => String((e.getResponse() as any).message));
+    for (const [k, e] of [loja, excluido, unidade].entries()) {
+      expect(inteiras[k].length).toBeLessThanOrEqual(MENSAGEM_DA_RECUSA_NO_MAXIMO);
+      expect(mensagemDaRecusaDaApi(e.getResponse())).toBe(inteiras[k]);
+    }
+    // O corte antigo (240) perdia o fim das duas de 409: "…antes de tentar de novo." e "…(ex.: 1 kg = 1000 grama)."
+    expect([inteiras[1].length > 240, inteiras[2].length > 240]).toEqual([true, true]);
+    // A lista de mensagens (o `ValidationPipe`) vai junta; o dado pessoal sai.
+    expect(mensagemDaRecusaDaApi({ message: ['quantidade deve ser positiva', 'telefone 11 98765-4321 inválido'] })).toBe('quantidade deve ser positiva; telefone (número omitido) inválido');
+  });
+
+  it('o que alcança a tarefa: o "receber" do pedido é tarefa aberta; a troca da unidade do produto, não (só a tela)', () => {
+    expect(tarefaAberta('POST /api/v1/compras/listas/{id}/receber')).toBeDefined();
+    expect(tarefaAberta('PATCH /api/v1/estoque/itens/{id}')).toBeUndefined();
   });
 });

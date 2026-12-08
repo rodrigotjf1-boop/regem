@@ -1,4 +1,5 @@
-import { lerXlsx } from '../cliente/ler-xlsx';
+import { arredondarEstoque } from '../../common/conversao-unidade';
+import { lerXlsxDetalhado } from '../cliente/ler-xlsx';
 import { chaveNome, limparMarcas, limparNome, maisParecido } from './produto-nome';
 import { normalizarUnidade, type UnidadeEstoque } from './unidades';
 
@@ -39,6 +40,11 @@ export type LinhaProduto = {
   estoqueMinimo: number | null;
   custo: number | null;
   quantidade: number | null;
+  /**
+   * Só quando há (EST-R1-89): as células de número que vieram preenchidas e NÃO viraram número ("dez", "—"). Antes viravam vazio
+   * calado — o custo entrava 0 e o saldo não entrava, sem a pessoa saber. A tela avisa com a célula antes de importar.
+   */
+  naoLidos?: NumeroNaoLido[];
   situacao: Situacao;
   /**
    * Só na linha `repetido` (EST-R2-14): a linha que a bloqueou (a 1ª que pode ser importada com o mesmo nome ou nome
@@ -62,6 +68,19 @@ export type LinhaProduto = {
 /** Produto do Regem com que a planilha é comparada: o nome (da ficha) e o nome comercial (da compra), quando tem. */
 export type ProdutoExistente = { id: string; nome: string; nomeComercial?: string | null };
 
+/** Uma célula de número que não converteu: o dado, o título da coluna no arquivo e o texto como veio (cortado em 60). */
+export type NumeroNaoLido = { campo: 'minimo' | 'custo' | 'quantidade'; coluna: string; valor: string };
+
+/** O arquivo lido: a tabela de textos e o que ela sozinha perde. */
+export type Leitura = {
+  tabela: string[][];
+  decimalPonto: boolean;
+  /** A linha FÍSICA do arquivo de cada linha da tabela (EST-R1-105): a linha vazia sai da tabela, o número das outras fica. */
+  numeroDaLinha?: number[];
+  /** Só no Excel (EST-R1-89): a célula guarda um número cru (ponto decimal); a de TEXTO se lê na regra brasileira, como no CSV. */
+  numericas?: boolean[][];
+};
+
 const semAcento = (s: string) =>
   s
     .normalize('NFD')
@@ -83,21 +102,24 @@ const TITULOS: Record<'nome' | 'comercial' | 'marcas' | 'unidade' | 'categoria' 
 };
 
 /** Texto do arquivo → tabela. Excel (.xlsx) ou CSV (vírgula, ponto e vírgula ou tabulação). */
-export function lerTabela(buffer: Buffer, nomeArquivo = ''): { tabela: string[][]; decimalPonto: boolean } {
+export function lerTabela(buffer: Buffer, nomeArquivo = ''): Leitura {
   const nome = nomeArquivo.toLowerCase();
   if (/\.(xls|pdf|ods|numbers)$/.test(nome) || buffer.subarray(0, 4).toString('latin1') === '%PDF')
     throw new Error('Envie em Excel (.xlsx) ou CSV. O .xls antigo e o PDF não dá para ler com segurança.');
-  if (buffer.subarray(0, 2).toString('latin1') === 'PK') return { tabela: lerXlsx(buffer), decimalPonto: true };
+  if (buffer.subarray(0, 2).toString('latin1') === 'PK') {
+    const x = lerXlsxDetalhado(buffer);
+    return { tabela: x.linhas, decimalPonto: true, numeroDaLinha: x.numeroDaLinha, numericas: x.numericas };
+  }
   // CSV: UTF-8 por padrão; em Latin-1/Windows-1252 (acentos viram �), relê assim.
   let texto = buffer.toString('utf8');
   if (texto.includes('�')) texto = buffer.toString('latin1');
   texto = texto.replace(/^﻿/, '');
   const linhas = linhasCsv(texto);
-  if (!linhas.length) return { tabela: [], decimalPonto: false };
+  if (!linhas.length) return { tabela: [], decimalPonto: false, numeroDaLinha: [] };
   // O separador UMA vez (DP-12 da conferência da R2, 30/11/2026): calculado dentro do `map`, ele dividia até 10 linhas × 3
   // separadores para CADA linha — um CSV de 150 mil linhas curtas (cabe nos 5 MB) travava a API antes da recusa por tamanho.
-  const separador = separadorCsv(linhas);
-  return { tabela: linhas.map((l) => dividirCsv(l, separador)), decimalPonto: false };
+  const separador = separadorCsv(linhas.map((l) => l.texto));
+  return { tabela: linhas.map((l) => dividirCsv(l.texto, separador)), decimalPonto: false, numeroDaLinha: linhas.map((l) => l.linha) };
 }
 
 const SEPARADORES = [';', '\t', ','];
@@ -122,22 +144,31 @@ function separadorCsv(linhas: string[]): string {
   return SEPARADORES.map((s) => ({ s, n: dividirCsv(linhas[0], s).length })).sort((a, b) => b.n - a.n)[0].s;
 }
 
-// Quebra em linhas sem cortar campo entre aspas que contenha quebra (e aceita CRLF, CR e LF).
-function linhasCsv(texto: string): string[] {
-  const out: string[] = [];
+// Quebra em linhas sem cortar campo entre aspas que contenha quebra (e aceita CRLF, CR e LF). Cada registro leva a linha FÍSICA em
+// que começa, contada ANTES de tirar as vazias (EST-R1-105 da auditoria do Estoque, 06/12/2026): com a linha 2 vazia, a prévia dizia
+// "linha 2" para a Farinha da linha 3. A quebra dentro de aspas também conta linha.
+function linhasCsv(texto: string): { texto: string; linha: number }[] {
+  const out: { texto: string; linha: number }[] = [];
   let cur = '';
   let aspas = false;
+  let fisica = 1;
+  let inicio = 1;
   for (let i = 0; i < texto.length; i++) {
     const ch = texto[i];
     if (ch === '"') aspas = !aspas;
-    if (!aspas && (ch === '\n' || ch === '\r')) {
-      if (ch === '\r' && texto[i + 1] === '\n') i++;
-      out.push(cur);
-      cur = '';
+    if (ch === '\n' || ch === '\r') {
+      const crlf = ch === '\r' && texto[i + 1] === '\n';
+      if (crlf) i++;
+      fisica++;
+      if (!aspas) {
+        out.push({ texto: cur, linha: inicio });
+        cur = '';
+        inicio = fisica;
+      } else cur += crlf ? '\r\n' : ch;
     } else cur += ch;
   }
-  if (cur) out.push(cur);
-  return out.filter((l) => l.trim() !== '');
+  if (cur) out.push({ texto: cur, linha: inicio });
+  return out.filter((l) => l.texto.trim() !== '');
 }
 
 function dividirCsv(linha: string, sep: string): string[] {
@@ -158,7 +189,10 @@ function dividirCsv(linha: string, sep: string): string[] {
   return out.map((c) => c.trim());
 }
 
-/** Número de uma célula. No Excel o valor cru usa ponto; no CSV brasileiro, vírgula. */
+/**
+ * Número de uma célula. No Excel o valor cru (célula de NÚMERO) usa ponto; no CSV brasileiro e na célula de TEXTO do Excel, a regra
+ * brasileira (`decimalPonto = false` — EST-R1-89: "R$ 1.234,50" numa célula de texto voltava vazio).
+ */
 export function numeroDaCelula(texto: string | undefined, decimalPonto: boolean): number | null {
   // Só o primeiro número da célula ("3 pote" → 3; "R$ 5,49" → 5,49; "1.2E-2" do Excel).
   const m = String(texto ?? '').match(/-?\d[\d.,]*(?:[eE][+-]?\d+)?/);
@@ -166,10 +200,21 @@ export function numeroDaCelula(texto: string | undefined, decimalPonto: boolean)
   let t = m[0].replace(/[.,]+$/, '');
   if (!decimalPonto) {
     if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // 1.234,56 → 1234.56
-    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); // 1.234 → 1234
+    // 1.234 → 1234. O milhar não começa por zero: "0.427" é 0,427 (escrito com ponto), nunca 427.
+    else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
   } else if (t.includes(',') && !t.includes('.')) t = t.replace(',', '.');
-  const n = Number(t);
-  return Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : null;
+  return numeroDaPlanilha(Number(t));
+}
+
+/**
+ * O número como a planilha o guarda, na ida e na volta (EST-R1-88 da auditoria do Estoque, 06/12/2026): 15 algarismos
+ * SIGNIFICATIVOS — o que o Excel guarda numa célula, sem o ruído do ponto flutuante (0,1 + 0,2). O mínimo, o custo e a quantidade do
+ * estoque são `numeric` SEM limite de casas (conferido no banco local e na nuvem em 07/12/2026); a casa FIXA (4 na exportação, 6 na
+ * importação) zerava o mínimo e o saldo de 0,00004 kg e fazia o custo 22,123456 voltar 22,1235. Arredondar é só da apresentação:
+ * o Excel mostra a célula no formato "Geral" e guarda o número inteiro. A régua de gravar do estoque (`arredondarEstoque`, ERR-196).
+ */
+export function numeroDaPlanilha(n: number): number | null {
+  return Number.isFinite(n) ? arredondarEstoque(n) || 0 : null;
 }
 
 /** "CALDAS E COBERTURAS" → "Caldas e coberturas"; nome com maiúsculas no meio fica como está. */
@@ -215,12 +260,15 @@ export type PreviaPlanilha = {
 /**
  * Lê a tabela e classifica cada produto frente ao que já existe. `existentes` = produtos ativos
  * que a pessoa enxerga (com o nome comercial); `categorias` = nomes das categorias já cadastradas.
+ * `leitura`: o que `lerTabela` dá além da tabela — a linha física de cada linha e, no Excel, quais células são número cru. Sem ela,
+ * a linha é contada pela posição e toda célula segue `decimalPonto` (como antes).
  */
 export function montarPrevia(
   tabela: string[][],
   decimalPonto: boolean,
   existentes: ProdutoExistente[],
   categorias: string[],
+  leitura: Pick<Leitura, 'numeroDaLinha' | 'numericas'> = {},
 ): PreviaPlanilha {
   // Cabeçalho: a primeira das 10 primeiras linhas que tem uma coluna de nome (relatório pode
   // trazer um título antes).
@@ -285,6 +333,17 @@ export function montarPrevia(
 
   dados.forEach((l, i) => {
     const cel = (j: number) => (j >= 0 ? (l[j] ?? '').trim() : '');
+    // A linha na tabela (com o cabeçalho) e, por ela, a linha FÍSICA do arquivo (EST-R1-105).
+    const r = iCab + 1 + i;
+    // O número de cada célula (EST-R1-89): no Excel, a célula de número cru com ponto e a de TEXTO pela regra brasileira (a do CSV);
+    // a preenchida que não converte entra em `naoLidos` — a tela avisa antes de importar, em vez de gravar vazio calado.
+    const naoLidos: NumeroNaoLido[] = [];
+    const numero = (campo: NumeroNaoLido['campo'], j: number): number | null => {
+      const texto = cel(j);
+      const n = numeroDaCelula(texto, leitura.numericas ? !!leitura.numericas[r]?.[j] : decimalPonto);
+      if (n === null && texto !== '') naoLidos.push({ campo, coluna: titulo(j) ?? '', valor: texto.slice(0, 60) });
+      return n;
+    };
     const nome = limparNome(cel(idx.nome));
     if (!nome) {
       if (l.some((c) => (c ?? '').trim() !== '')) semNome++;
@@ -303,7 +362,7 @@ export function montarPrevia(
     let situacaoSemRepeticao: 'novo' | 'parecido' | undefined;
     const chaveComercial = comercialDaLinha ? chaveNome(comercialDaLinha) : '';
     const igual = porChave.get(chave) ?? (chaveComercial ? porChave.get(chaveComercial) : undefined);
-    const numeroDaLinha = iCab + 2 + i;
+    const numeroDaLinha = leitura.numeroDaLinha?.[r] ?? r + 1;
     if (igual) { situacao = 'igual'; existente = existenteDe(igual); }
     else {
       const parecido = maisParecido(nome, apelidos.map((a) => ({ ...a, nome: a.texto })));
@@ -336,9 +395,10 @@ export function montarPrevia(
       unidadeArquivo,
       unidade: normalizarUnidade(unidadeArquivo),
       categoria,
-      estoqueMinimo: numeroDaCelula(cel(idx.minimo), decimalPonto),
-      custo: numeroDaCelula(cel(idx.custo), decimalPonto),
-      quantidade: numeroDaCelula(cel(idx.quantidade), decimalPonto),
+      estoqueMinimo: numero('minimo', idx.minimo),
+      custo: numero('custo', idx.custo),
+      quantidade: numero('quantidade', idx.quantidade),
+      ...(naoLidos.length ? { naoLidos } : {}),
       situacao,
       ...(repetidoDe !== undefined ? { repetidoDe, situacaoSemRepeticao } : {}),
       chaves: chaveComercial && chaveComercial !== chave ? [chave, chaveComercial] : [chave],
@@ -412,7 +472,8 @@ export function tabelaDeExportacao(itens: any[], verFinanceiro: boolean): { linh
   if (verFinanceiro) { cab.push('Custo médio', 'Valor em estoque'); larguras.push(14, 18); }
   cab.push('Fornecedores', 'Setores', 'Conversões', 'Validade após aberto (dias)');
   larguras.push(34, 26, 30, 26);
-  const n = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 1e4) / 1e4);
+  // A precisão guardada, não 4 casas (EST-R1-88): o arquivo exportado entra de volta com os mesmos números.
+  const n = (v: unknown) => (v === null || v === undefined || v === '' ? null : numeroDaPlanilha(Number(v)));
   const linhas: (string | number | null)[][] = [cab];
   for (const i of itens) {
     const l: (string | number | null)[] = [

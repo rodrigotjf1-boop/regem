@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Ban, Check, CheckCheck, Play, Plus } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
 import { cargaComContinuacao, periodoDaTela } from '@/lib/leitura-mais-nova';
+import { periodoDosUltimosDias } from '@/lib/periodo-da-lista';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,7 @@ import { QuadroOrdens } from '@/components/ordens/quadro';
 import { RelatorioOrdens } from '@/components/ordens/relatorio';
 import { avisoDaLista, continuacaoDe, juntarSemRepetir, lerPaginas, listaDaResposta, temMais, type Continuacao } from '@/components/ordens/leitura-das-ordens';
 import {
-  A_FAZER, EM_PRODUCAO, ENCERRADA, PENDENCIA, STATUS_TOM, apoioDe, diasAtras, fichaDe, grupoDe, podeCancelar, podeConcluir, podeIniciar, podeLiberar, quandoDe, rotuloDe,
+  A_FAZER, EM_PRODUCAO, ENCERRADA, PENDENCIA, STATUS_TOM, apoioDe, fichaDe, grupoDe, podeCancelar, podeConcluir, podeIniciar, podeLiberar, quandoDe, rotuloDe,
   situacaoDe,
 } from '@/components/ordens/ordem';
 
@@ -87,7 +88,8 @@ export default function OrdensProducaoPage() {
         Promise.all([
           lerPaginas(buscarOrdens, PENDENTES),
           lerPaginas(buscarOrdens, ABERTAS),
-          api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`).then(listaDaResposta),
+          // "Últimos 7 dias" = sete datas contando hoje, no dia da loja (EST-R1-97): a conta antiga (hoje − 7) trazia oito.
+          api.ordensProducao(`situacao=encerradas${dias ? `&de=${periodoDosUltimosDias(Number(dias)).inicio}` : ''}`).then(listaDaResposta),
         ]),
       ([p, a, e]) => {
         setAbertas(juntarSemRepetir(p.linhas, a.linhas));

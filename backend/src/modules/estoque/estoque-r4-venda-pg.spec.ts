@@ -389,6 +389,15 @@ descrever('estoque, rodada 4, frente A: venda, baixa e cancelamento (Postgres re
     expect(await saldoPao()).toBe(0); // antes: −4
   });
 
+  it('EST-R1-82 (integração): a ordem do excedente vai em FICHAS ("unidade"), também para o produto vendido em kg', async () => {
+    // A ordem passou a converter a quantidade pela unidade escolhida (EST-R1-82). A encomenda manda a quantidade em fichas; com a
+    // unidade do produto ("kg"), a ordem leria as 4 fichas como 4 kg — ou recusaria, e a venda engole o erro sem a ordem.
+    const { t, a, b, ordens, vender } = await atacadoDoisSanduiches('r1-82 encomenda kg');
+    await q(`update produto set unidade_medida = 'kg' where tenant_id = $1 and id = $2`, [t, b.prod]);
+    await vender([{ produtoId: a.prod, quantidade: 5 }, { produtoId: b.prod, quantidade: 5 }]);
+    expect(ordens.map((o) => ({ ficha: o.fichaId, q: o.quantidadePlanejada, u: o.unidade }))).toEqual([{ ficha: b.ficha, q: 4, u: 'unidade' }]); // antes: u 'kg'
+  });
+
   it('EST-R4-03: duas vendas de atacado JUNTAS do mesmo sanduíche (6 pães, 5 cada) — a 2ª vê o pão que a 1ª levou: 5 + 1 agora, 4 encomenda', async () => {
     const { t, a, ordens, saldoPao, vender, linhas } = await atacadoDoisSanduiches('r4-03 corrida');
     // A 1ª venda demora a gravar a saída (o gatilho de teste); a 2ª chega no meio. Mesa: sem a senha do balcão (que já põe as
