@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
@@ -8,10 +9,34 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { Dialogo } from '@/components/ui/sobreposto';
+import { useModoDaLista } from '@/components/ui/lista';
+import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
+import { brl as brlReais, fraseDoEmAberto } from '@/lib/acerto-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (c: number) =>
   (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const entregasDe = (n: number) => (Number(n) === 1 ? '1 entrega' : `${Number(n) || 0} entregas`);
+const comandasDe = (n: number) => (Number(n) === 1 ? '1 comanda' : `${Number(n) || 0} comandas`);
+
+/**
+ * "Em aberto com a loja" (AE-10): as comandas que o entregador ainda tem a apresentar, com o "Receber" que abre a gaveta do
+ * acerto. `emAberto: null` = o servidor não leu — a tela diz que não leu, nunca "nada em aberto" (V37). O valor vem em reais.
+ */
+function EmAbertoComALoja({ l, aoReceber }: { l: any; aoReceber: () => void }) {
+  if (!l.emAberto) return <span className="text-xs text-muted-foreground">não deu para ler</span>;
+  if (!Number(l.emAberto.comandas)) return <span className="text-xs font-medium text-ok">nada em aberto ✓</span>;
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      <span className="whitespace-nowrap">{comandasDe(l.emAberto.comandas)} ·</span>
+      <b className="whitespace-nowrap font-mono">{brlReais(l.emAberto.apresentar)}</b>
+      <Button size="sm" variant="outline" onClick={aoReceber}>
+        Receber
+      </Button>
+    </span>
+  );
+}
 const hojeLocal = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -163,6 +188,13 @@ export default function EntregadoresPage() {
   const [carregando, setCarregando] = useState(true);
   const [fechando, setFechando] = useState<string | null>(null);
   const [perfis, setPerfis] = useState<any>(null);
+  const router = useRouter();
+  // A gaveta do acerto (AE-1), aberta no entregador da linha pelo "Receber".
+  const [acertoDe, setAcertoDe] = useState<string | null>(null);
+  // O aviso antes do "Finalizar e pagar" de quem ainda tem comandas em aberto (AE-10).
+  const [avisoPagar, setAvisoPagar] = useState<any | null>(null);
+  // A tabela que não cabe vira cartões: a lista nunca rola para o lado (V45).
+  const { caixa, modo } = useModoDaLista('entregadores-fechamento:entregador|entregas|diaria|taxas|total|em-aberto|acao');
 
   const carregarCfg = useCallback(async () => {
     if (!podeConfig) return;
@@ -229,10 +261,35 @@ export default function EntregadoresPage() {
     }
   };
 
+  // "Finalizar e pagar": com comandas em aberto, primeiro o aviso (AE-10); sem elas, paga como sempre.
+  const pedirPagar = (l: any) => {
+    if (l.emAberto && Number(l.emAberto.comandas) > 0) {
+      setAvisoPagar(l);
+      return;
+    }
+    void fechar(l.colaboradorId);
+  };
+
   const modelo = MODELOS.find((m) => m.k === cfg?.modelo) ?? MODELOS[0];
   // fechamentoEntregadores retorna um ARRAY (uma linha por entregador, valores em centavos).
   const linhas: any[] = Array.isArray(fech) ? fech : (fech?.entregadores ?? []);
   const totalGeral = linhas.reduce((s, l) => s + Number(l.total ?? l.totalCentavos ?? 0), 0);
+  // O total em aberto com a loja (em reais, somado em centavos); sem a leitura de alguma linha, a tela diz que não leu (V37).
+  const naoLeuEmAberto = linhas.some((l) => !l.emAberto);
+  const emAbertoCentavos = linhas.reduce((s, l) => s + Math.round(Number(l.emAberto?.apresentar ?? 0) * 100), 0);
+  const emAbertoComandas = linhas.reduce((s, l) => s + Number(l.emAberto?.comandas ?? 0), 0);
+  const emAbertoIncompleto = linhas.some((l) => l.emAberto?.incompleto);
+
+  const botaoPagar = (l: any) => (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => pedirPagar(l)}
+      disabled={l.pagoNoTurno || fechando === l.colaboradorId || Number(l.total ?? l.totalCentavos ?? 0) <= 0}
+    >
+      {l.pagoNoTurno ? '✓ Pago' : fechando === l.colaboradorId ? '…' : 'Finalizar e pagar'}
+    </Button>
+  );
 
   return (
     <Shell>
@@ -394,12 +451,15 @@ export default function EntregadoresPage() {
               <h2 className="text-sm font-semibold">Fechamento e pagamento</h2>
               <p className="text-xs text-muted-foreground">
                 Entregas concluídas e ainda não acertadas, no período de cada entregador (dia/semana/quinzena).
-                Pagar registra o fechamento e gera a <span className="font-medium">sangria no caixa de entregas</span>.
+                Pagar registra o fechamento e gera a <span className="font-medium">sangria no caixa de entregas</span>.{' '}
+                <span className="font-medium">Em aberto com a loja</span>: as comandas que cada entregador ainda tem a apresentar.
               </p>
             </div>
           </div>
 
-          {carregando ? (
+          {/* A caixa que mede a largura fica sempre montada (o observador de tamanho a acompanha desde o primeiro desenho). */}
+          <div ref={caixa} className="min-w-0">
+          {carregando && !fech ? (
             <p className="text-sm text-muted-foreground">Carregando…</p>
           ) : linhas.length === 0 ? (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -407,58 +467,155 @@ export default function EntregadoresPage() {
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <caption className="sr-only">Fechamento de pagamento dos entregadores</caption>
-                  <thead>
-                    <tr className="border-b text-left text-xs uppercase text-muted-foreground">
-                      <th className="py-2 pr-3">Entregador</th>
-                      <th className="py-2 pr-3 text-right">Entregas</th>
-                      <th className="py-2 pr-3 text-right">Diária</th>
-                      <th className="py-2 pr-3 text-right">Taxas</th>
-                      <th className="py-2 pr-3 text-right">Total</th>
-                      <th className="py-2 pl-3 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div className="min-w-0 overflow-x-auto">
+                {modo === 2 ? (
+                  <ul className="space-y-2">
                     {linhas.map((l) => (
-                      <tr key={l.colaboradorId} className="border-b last:border-0">
-                        <td className="py-2 pr-3 font-medium">🛵 {l.nome}</td>
-                        <td className="py-2 pr-3 text-right font-mono">{l.entregas}</td>
-                        <td className="py-2 pr-3 text-right font-mono">{brl(l.diaria ?? l.diariaCentavos)}</td>
-                        <td className="py-2 pr-3 text-right font-mono">{brl(l.taxas ?? l.taxasCentavos)}</td>
-                        <td className="py-2 pr-3 text-right font-mono font-semibold">{brl(l.pagoNoTurno ? l.pagoCentavos : (l.total ?? l.totalCentavos))}</td>
-                        <td className="py-2 pl-3 text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => fechar(l.colaboradorId)}
-                            disabled={
-                              l.pagoNoTurno ||
-                              fechando === l.colaboradorId ||
-                              Number(l.total ?? l.totalCentavos ?? 0) <= 0
-                            }
-                          >
-                            {l.pagoNoTurno
-                              ? '✓ Pago'
-                              : fechando === l.colaboradorId
-                                ? '…'
-                                : 'Finalizar e pagar'}
-                          </Button>
-                        </td>
-                      </tr>
+                      <li key={`fech-${l.colaboradorId}`} className="space-y-1 rounded-lg border p-3 text-sm">
+                        <p className="break-words font-medium">🛵 {l.nome}</p>
+                        <p className="flex justify-between gap-3">
+                          <span className="text-muted-foreground">Entregas</span>
+                          <span className="font-mono">{l.entregas}</span>
+                        </p>
+                        <p className="flex justify-between gap-3">
+                          <span className="text-muted-foreground">Diária</span>
+                          <span className="font-mono">{brl(l.diaria ?? l.diariaCentavos)}</span>
+                        </p>
+                        <p className="flex justify-between gap-3">
+                          <span className="text-muted-foreground">Taxas</span>
+                          <span className="font-mono">{brl(l.taxas ?? l.taxasCentavos)}</span>
+                        </p>
+                        <p className="flex justify-between gap-3">
+                          <span className="text-muted-foreground">Total</span>
+                          <span className="font-mono font-semibold">{brl(l.pagoNoTurno ? l.pagoCentavos : (l.total ?? l.totalCentavos))}</span>
+                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                          <span className="text-xs text-muted-foreground">Em aberto com a loja</span>
+                          <EmAbertoComALoja l={l} aoReceber={() => setAcertoDe(l.colaboradorId)} />
+                        </div>
+                        <div className="flex justify-end pt-1">{botaoPagar(l)}</div>
+                      </li>
                     ))}
-                  </tbody>
-                </table>
+                  </ul>
+                ) : (
+                  <table className="w-full text-sm">
+                    <caption className="sr-only">Fechamento de pagamento dos entregadores, com o que está em aberto com a loja</caption>
+                    <thead>
+                      <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                        <th scope="col" className="py-2 pr-3">Entregador</th>
+                        <th scope="col" className="py-2 pr-3 text-right">Entregas</th>
+                        <th scope="col" className="py-2 pr-3 text-right">Diária</th>
+                        <th scope="col" className="py-2 pr-3 text-right">Taxas</th>
+                        <th scope="col" className="py-2 pr-3 text-right">Total</th>
+                        <th scope="col" className="py-2 pr-3 text-right">Em aberto com a loja</th>
+                        <th scope="col" className="py-2 pl-3 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {linhas.map((l) => (
+                        <tr key={l.colaboradorId} className="border-b last:border-0">
+                          <td className="py-2 pr-3 font-medium">🛵 {l.nome}</td>
+                          <td className="py-2 pr-3 text-right font-mono">{l.entregas}</td>
+                          <td className="py-2 pr-3 text-right font-mono">{brl(l.diaria ?? l.diariaCentavos)}</td>
+                          <td className="py-2 pr-3 text-right font-mono">{brl(l.taxas ?? l.taxasCentavos)}</td>
+                          <td className="py-2 pr-3 text-right font-mono font-semibold">{brl(l.pagoNoTurno ? l.pagoCentavos : (l.total ?? l.totalCentavos))}</td>
+                          <td className="py-2 pr-3 text-right">
+                            <EmAbertoComALoja l={l} aoReceber={() => setAcertoDe(l.colaboradorId)} />
+                          </td>
+                          <td className="py-2 pl-3 text-right">{botaoPagar(l)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
-              <div className="mt-3 flex justify-end text-sm">
-                <span className="text-muted-foreground">A pagar (pendente):&nbsp;</span>
-                <span className="font-mono font-semibold">{brl(totalGeral)}</span>
+              <div className="mt-3 flex flex-col items-end gap-1 text-sm">
+                <p>
+                  <span className="text-muted-foreground">A pagar (pendente):&nbsp;</span>
+                  <span className="font-mono font-semibold">{brl(totalGeral)}</span>
+                </p>
+                <p>
+                  <span className="text-muted-foreground">Em aberto com a loja:&nbsp;</span>
+                  {naoLeuEmAberto ? (
+                    <span className="text-muted-foreground">não deu para ler agora</span>
+                  ) : (
+                    <>
+                      <span className="font-mono font-semibold">{brlReais(emAbertoCentavos / 100)}</span>
+                      <span className="text-muted-foreground"> ({comandasDe(emAbertoComandas)}{emAbertoIncompleto ? ', pode haver mais' : ''})</span>
+                    </>
+                  )}
+                </p>
               </div>
             </>
           )}
+          </div>
         </Card>
       </div>
+
+      {/* AE-10: "Finalizar e pagar" de quem ainda tem comandas em aberto — pagar só as recebidas ou receber antes. */}
+      {avisoPagar && (
+        <Dialogo
+          titulo={`${avisoPagar.nome} ainda tem ${comandasDe(avisoPagar.emAberto?.comandas)} em aberto`}
+          alerta
+          aoFechar={() => setAvisoPagar(null)}
+          rodape={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!!fechando}
+                onClick={() => {
+                  const l = avisoPagar;
+                  setAvisoPagar(null);
+                  void fechar(l.colaboradorId);
+                }}
+              >
+                Pagar só as recebidas
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const l = avisoPagar;
+                  setAvisoPagar(null);
+                  setAcertoDe(l.colaboradorId);
+                }}
+              >
+                Receber as comandas
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2 text-sm">
+            <p>
+              <b className="whitespace-nowrap">{brlReais(avisoPagar.emAberto?.apresentar ?? 0)}</b> a apresentar
+              {fraseDoEmAberto(avisoPagar.emAberto?.formas ?? []) ? `: ${fraseDoEmAberto(avisoPagar.emAberto?.formas ?? [])}.` : '.'}
+            </p>
+            <div className="space-y-1 rounded-lg bg-secondary p-2.5">
+              <p>O pagamento conta só as entregas já recebidas.</p>
+              <p>
+                <b>Pagar agora:</b> {brl(avisoPagar.total ?? avisoPagar.totalCentavos)} ({entregasDe(avisoPagar.entregas)}).
+              </p>
+              {avisoPagar.depoisDeReceber && (
+                <p>
+                  <b>Depois de receber as comandas:</b> {brl(avisoPagar.depoisDeReceber.total)} ({entregasDe(avisoPagar.depoisDeReceber.entregas)}).
+                </p>
+              )}
+              <p>As que ficarem em aberto entram no pagamento do período em que forem recebidas.</p>
+            </div>
+          </div>
+        </Dialogo>
+      )}
+
+      {/* A gaveta do acerto, no entregador da linha (AE-1). "Conferir esta" abre a conferência de hoje no Painel. */}
+      {acertoDe && (
+        <AcertoGaveta
+          entregadorId={acertoDe}
+          comSeletor={false}
+          aoFechar={() => setAcertoDe(null)}
+          aoConferir={(id) => router.push(`/delivery?conferir=${encodeURIComponent(id)}`)}
+          aoMudar={() => void carregarFech()}
+        />
+      )}
     </Shell>
   );
 }

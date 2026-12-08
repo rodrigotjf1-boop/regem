@@ -353,7 +353,7 @@ export function ModelosWhatsapp({ pode }: { pode: boolean }) {
         {pode && (
           <div className="ml-auto flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy} onClick={reenviarRegem} title="Envia à Meta só os modelos da Regem que ainda não existem (uma vez). Não reenvia reprovados.">Modelos da Regem</Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={reenviarUtilidade} title="Envia à Meta os avisos de status do pedido (em produção, pronto, saiu para entrega, chegando, entregador sem contato, entregue, cancelado, atrasado, atendimento) à WABA do número principal.">Modelos de utilidade</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={reenviarUtilidade} title="Envia à Meta os avisos de status do pedido (em produção, pronto, saiu para entrega, o entregador está indo até você, chegando, entregador sem contato, entregue, cancelado, atrasado, atendimento) à WABA do número principal.">Modelos de utilidade</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={sincronizar}>Sincronizar com a Meta</Button>
             <Button size="sm" onClick={() => { resetar(); setAberto((v) => !v); }}>{aberto ? 'Fechar' : '＋ Novo modelo'}</Button>
           </div>
