@@ -5,7 +5,9 @@
 // nos cartões, "Editar" abre a forma e "N bairro(s)" abre os bairros do entregador.
 import { responder, tokenFalso } from './comum.mjs';
 
-const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { formas_pagamento: { ver: true, editar: true }, delivery: { ver: true } } });
+// `ver_financeiro`: a coluna "Ganhos" de Relatórios de entrega só aparece com "Ver valores em R$" (REL-R1-L2) — com ela, a
+// tabela mais larga (640 px), a que este roteiro mede.
+const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { formas_pagamento: { ver: true, editar: true }, delivery: { ver: true }, ver_financeiro: true } });
 
 const FORMAS = [
   { id: 'f1', nome: 'Dinheiro', tipo: 'dinheiro', ativo: true, cardapio: true, tiposPedido: ['delivery', 'retirada', 'balcao'], taxaExtra: null, obs: null, bandeiras: [] },
@@ -16,9 +18,11 @@ const FORMAS = [
   { id: 'f4', nome: 'Vale alimentação', tipo: 'vr', ativo: true, cardapio: false, tiposPedido: ['delivery', 'retirada'], taxaExtra: null, obs: null, bandeiras: ['Alelo', 'Ticket', 'Vale Goodcard comprido demais'] },
   { id: 'f5', nome: 'Débito', tipo: 'debito', ativo: true, cardapio: false, tiposPedido: ['delivery', 'retirada', 'balcao'], taxaExtra: null, obs: null, bandeiras: [] },
 ];
+// Como o servidor responde (`relatorioEntregadores`): os totais com a contagem de entregadores e o `verFinanceiro`.
 const RELATORIO = {
   periodo: { inicio: '2026-11-15', fim: '2026-11-15' },
-  totais: { entregas: 31, tempoMedioSeg: 1500, ganhosCentavos: 41250 },
+  verFinanceiro: true,
+  totais: { entregadores: 2, entregas: 31, tempoMedioSeg: 1500, ganhosCentavos: 41250 },
   entregadores: [
     { colaboradorId: 'e1', nome: 'Rogério Santos de Albuquerque Filho', entregas: 18, dias: 1, tempoMedioSeg: 1380, ganhosCentavos: 23400, bairros: [{ bairro: 'Penha', n: 7 }, { bairro: 'Olaria', n: 6 }, { bairro: 'Vila da Penha', n: 5 }] },
     { colaboradorId: 'e2', nome: 'Juca', entregas: 13, dias: 1, tempoMedioSeg: 1680, ganhosCentavos: 17850, bairros: [] },

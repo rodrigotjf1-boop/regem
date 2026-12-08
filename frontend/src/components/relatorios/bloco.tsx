@@ -6,7 +6,7 @@ import { baixarCsv } from '@/lib/csv';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { ListaDados, texto2, type Coluna } from '@/components/ui/lista';
-import { ErroDeLeitura } from '@/components/relatorios/pecas';
+import { AvisoDeAtualizacao, ErroDeLeitura } from '@/components/relatorios/pecas';
 import type { Leitura } from '@/components/relatorios/leitura';
 
 // Peças das abas de "Relatórios de vendas" (mockup `mockups/regem-relatorios.html`):
@@ -14,13 +14,22 @@ import type { Leitura } from '@/components/relatorios/leitura';
 //   Bloco       → um assunto da aba, com título, apoio e ações (Exportar CSV)
 //   TabelaCurta → tabela longa dentro de um bloco: as primeiras linhas, quantas são e "mostrar todas"
 
-/** O que depende de uma leitura. A falha fica só aqui: o resto da aba continua na tela. */
+/**
+ * O que depende de uma leitura. A falha fica só aqui: o resto da aba continua na tela. A atualização que falhou de
+ * passagem mantém os números da última leitura com o aviso em cima (REL-R1-18) — o conteúdo fica na mesma posição, e a
+ * busca e os filtros dele não se perdem.
+ */
 export function Parte<T>({ leitura, oQue, children }: { leitura: Leitura<T>; oQue: string; children: (dados: T) => React.ReactNode }) {
   if (leitura.semAcesso) return <SemDados>Seu perfil não tem acesso a {oQue}.</SemDados>;
   if (leitura.erro)
     return <ErroDeLeitura oQue={oQue} motivo={`${leitura.erro} O resto da tela não depende disto.`} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />;
   if (leitura.dados === null) return <SkeletonList rows={3} />;
-  return <>{children(leitura.dados)}</>;
+  return (
+    <>
+      {leitura.falhaAoAtualizar ? <AvisoDeAtualizacao oQue={oQue} motivo={leitura.falhaAoAtualizar} aoTentar={leitura.recarregar} ocupado={leitura.carregando} /> : null}
+      {children(leitura.dados)}
+    </>
+  );
 }
 
 export function Bloco({ id, titulo, apoio, acoes, children }: { id: string; titulo: string; apoio?: React.ReactNode; acoes?: React.ReactNode; children: React.ReactNode }) {

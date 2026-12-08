@@ -30,7 +30,8 @@ export function CurvaAbc({ itens, verFin }: { itens: any[]; verFin: boolean }) {
 
   const b = semAcento(busca);
   const base = itens.filter((p) => !b || semAcento(p.descricao).includes(b));
-  const linhas = (classe < 0 ? base : base.filter(CLASSES[classe].filtro)).sort((x, y) =>
+  // A ordem sai numa CÓPIA: `base` é a contagem das situações e não muda com a ordem escolhida.
+  const linhas = [...(classe < 0 ? base : base.filter(CLASSES[classe].filtro))].sort((x, y) =>
     ordem === 'qtd' ? Number(y.qtd) - Number(x.qtd) : ordem === 'produto' ? String(x.descricao).localeCompare(String(y.descricao), 'pt-BR') : Number(y.pct) - Number(x.pct),
   );
   const limpar = () => { setBusca(''); setClasse(-1); };
@@ -54,7 +55,9 @@ export function CurvaAbc({ itens, verFin }: { itens: any[]; verFin: boolean }) {
     ...dinheiro('Lucro', (p) => (p.lucro != null ? <>{rs(p.lucro)}{p.margemPct != null && <span className={`ml-1 text-xs ${texto2}`}>{String(p.margemPct).replace('.', ',')}%</span>}</> : '—')),
     { titulo: '% do total', celula: (p) => `${String(p.pct).replace('.', ',')}%`, classe: 'whitespace-nowrap font-mono' },
   ];
-  const csv = itens.map((p) => ({
+  // O CSV leva o que a TABELA mostra (REL-R1-14): a busca, a classe e a ordem escolhidas — antes ia a lista inteira do
+  // período, na ordem do servidor, com a busca "hambúrguer" na tela. O arquivo sai pelo escritor comum (`BotaoCsv`, V99).
+  const csv = linhas.map((p) => ({
     classe: p.classe, produto: p.descricao, quantidade: p.qtd,
     ...(verFin ? { 'preço cheio': p.bruto, desconto: p.desconto, faturamento: p.faturamento, custo: p.custo ?? '', lucro: p.lucro ?? '', 'margem %': p.margemPct ?? '' } : {}),
     '% do total': p.pct,

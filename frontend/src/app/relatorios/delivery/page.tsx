@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Download } from 'lucide-react';
@@ -13,6 +13,8 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { FiltroBusca, Filtros, ListaDados, TituloLista, Vazio, brl, semAcento, texto2 } from '@/components/ui/lista';
 import { ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
+import { useLeitura } from '@/components/relatorios/leitura';
+import { SemDados } from '@/components/relatorios/bloco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -32,22 +34,8 @@ export default function MapaCalorDeliveryPage() {
   const router = useRouter();
   const [dias, setDias] = useState(30);
   const loja = useEscopoDeLoja();
-  const [dados, setDados] = useState<any | null>(null);
-  const [erro, setErro] = useState('');
-  const [carregando, setCarregando] = useState(false);
+  const [pode, setPode] = useState(false);
   const [busca, setBusca] = useState('');
-
-  const carregar = useCallback(async () => {
-    setCarregando(true);
-    setErro('');
-    try {
-      setDados(await api.deliveryMapaCalor(dias, loja.total));
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Tente de novo em instantes.');
-    } finally {
-      setCarregando(false);
-    }
-  }, [dias, loja.total]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -59,8 +47,16 @@ export default function MapaCalorDeliveryPage() {
       router.replace('/meu-dia');
       return;
     }
-    void carregar();
-  }, [router, carregar]);
+    setPode(true);
+  }, [router]);
+
+  // Cada leitura é PRESA ao recorte que a pediu (REL-R1-15, V64): a resposta atrasada de outro período ou loja é descartada
+  // e, até a primeira resposta do recorte novo, a tela diz que está carregando — nunca os números de 30 dias sob "7 dias".
+  // Os números, os indicadores e o CSV saem só da leitura do recorte que está na tela.
+  const recorte = `${dias}|${loja.total ? 'total' : 'loja'}`;
+  const leitura = useLeitura<any>(() => api.deliveryMapaCalor(dias, loja.total), recorte, pode);
+  const dados = leitura.dados;
+  const carregando = pode && !leitura.erro && !leitura.semAcesso && (leitura.carregando || dados === null);
 
   const bairros: any[] = dados?.bairros ?? [];
   const geral = dados?.geral;
@@ -107,8 +103,10 @@ export default function MapaCalorDeliveryPage() {
           <p className={`text-sm ${texto2}`} role="status" aria-live="polite">últimos {dias} dias · {loja.texto}{carregando ? ' · carregando…' : ''}</p>
         </Card>
 
-        {erro ? (
-          <ErroDeLeitura oQue="as entregas por bairro" motivo={erro} aoTentar={() => void carregar()} ocupado={carregando} />
+        {leitura.semAcesso ? (
+          <SemDados>Seu perfil não tem acesso às entregas por bairro: elas são liberadas para presidência e gerência, com a permissão “Delivery”.</SemDados>
+        ) : leitura.erro ? (
+          <ErroDeLeitura oQue="as entregas por bairro" motivo={leitura.erro} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />
         ) : dados === null ? (
           <SkeletonList rows={4} />
         ) : (

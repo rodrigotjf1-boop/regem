@@ -48,6 +48,23 @@ export function ErroDeLeitura({ oQue, motivo, aoTentar, ocupado = false }: { oQu
   );
 }
 
+/**
+ * A ATUALIZAÇÃO falhou de passagem, mas há uma leitura boa do mesmo recorte (REL-R1-18, V37): os números ficam na tela e
+ * esta faixa diz que não são os de agora, com "Tentar de novo".
+ */
+export function AvisoDeAtualizacao({ oQue, motivo, aoTentar, ocupado = false }: { oQue: string; motivo: string; aoTentar: () => void; ocupado?: boolean }) {
+  return (
+    <div className="col-span-full flex flex-wrap items-center gap-2 rounded-md border-l-4 border-l-warn bg-warn/10 px-3 py-2 text-sm" role="status" data-aviso-atualizacao>
+      <p className="min-w-0 grow basis-64">
+        <span className="font-bold">Não foi possível atualizar {oQue}.</span> {motivo} Aparecem os números da última leitura.
+      </p>
+      <Button type="button" variant="outline" size="sm" onClick={aoTentar} disabled={ocupado}>
+        {ocupado ? 'Tentando…' : 'Tentar de novo'}
+      </Button>
+    </div>
+  );
+}
+
 /** O servidor devolve no máximo `limite` linhas: quando a lista bate no teto, a tela avisa. */
 export function AvisoDeLimite({ linhas, limite, oQue }: { linhas: number; limite: number; oQue: string }) {
   if (linhas < limite) return null;

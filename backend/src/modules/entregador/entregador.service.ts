@@ -746,11 +746,15 @@ export class EntregadorService implements OnModuleInit {
   // `unidadeId` = a loja do `@UnidadeAtual()` (REL-R1-05): com ela, só os pedidos DESSA loja, como os outros relatórios de
   // pedido (`sqlUnidade`, V48 — o pedido sem loja, em empresa de várias lojas, conta só no total; na de uma loja o
   // `@UnidadeAtual()` já dá `null`); `null` = o total das lojas (o presidente que pediu "Somar todas as lojas").
+  // `verFin` = "Ver valores em R$" (L2 da auditoria de Relatórios R1): sem ela, os ganhos vêm NULOS (por entregador e no
+  // total) e `verFinanceiro: false` — RBAC no servidor; as contagens e o tempo seguem iguais. A ordem é pelas entregas,
+  // nunca pelo valor.
   async relatorioEntregadores(
     tenantId: string,
     inicio: string,
     fim: string,
     unidadeId: string | null = null,
+    verFin = false,
   ) {
     const okData = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(s ?? ''));
     if (!okData(inicio) || !okData(fim))
@@ -867,7 +871,7 @@ export class EntregadorService implements OnModuleInit {
           nome: e.nome,
           entregas,
           dias,
-          ganhosCentavos,
+          ganhosCentavos: verFin ? ganhosCentavos : null,
           tempoMedioSeg,
           ciclos: Number(cic?.ciclos ?? 0),
           bairros: mapBairro.get(id) ?? [],
@@ -877,16 +881,17 @@ export class EntregadorService implements OnModuleInit {
       .sort((a, b) => b.entregas - a.entregas);
 
     const totEntregas = linhas.reduce((s, l) => s + l.entregas, 0);
-    const totGanhos = linhas.reduce((s, l) => s + l.ganhosCentavos, 0);
+    const totGanhos = linhas.reduce((s, l) => s + (l.ganhosCentavos ?? 0), 0);
     const totDur = (q3.rows ?? q3).reduce((s: number, r: any) => s + Number(r.dur_seg), 0);
     const totParadas = (q3.rows ?? q3).reduce((s: number, r: any) => s + Number(r.paradas), 0);
     return {
       periodo: { inicio, fim },
+      verFinanceiro: verFin,
       entregadores: linhas,
       totais: {
         entregadores: linhas.length,
         entregas: totEntregas,
-        ganhosCentavos: totGanhos,
+        ganhosCentavos: verFin ? totGanhos : null,
         tempoMedioSeg: totParadas > 0 ? Math.round(totDur / totParadas) : null,
       },
     };

@@ -7,6 +7,9 @@ import * as schema from '../../db/schema';
 import { EntregadorService } from './entregador.service';
 import { EntregadorController } from './entregador.controller';
 import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
+import { RolesGuard } from '../../auth/roles.guard';
+import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { hojeISO } from '../../common/data';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
@@ -299,7 +302,8 @@ descrever('pagar o entregador (Postgres)', () => {
     });
 
     it('a Loja A soma só a A (o tempo da saída dividida pela parte da A); a B só a B; o total, as duas', async () => {
-      const r = async (loja: string | null) => resumo(await comLista().relatorioEntregadores(t, DIA, DIA, loja));
+      // Com "Ver valores em R$" (o último argumento): os ganhos de cada loja.
+      const r = async (loja: string | null) => resumo(await comLista().relatorioEntregadores(t, DIA, DIA, loja, true));
       // Loja A: 3 entregas (R$ 24 de taxa); saídas 1 (inteira: 2.400 s, 2 paradas) e 3 (metade: 1.800 s, 1 parada) → 1.400 s.
       expect(await r(A)).toEqual({
         totais: { entregadores: 1, entregas: 3, ganhosCentavos: 2400, tempoMedioSeg: 1400 },
@@ -324,8 +328,59 @@ descrever('pagar o entregador (Postgres)', () => {
       expect(await entregas(req(gerenteDaA(), B))).toBe(3); // o cabeçalho de outra loja não vale para quem é de uma loja
       expect(await entregas(req(gerenteDaA()))).toBe(3);
       // Quem não é presidente e não tem loja (cadastro incompleto) não vê nada da rede.
+      // (sem "Ver valores em R$" no token: os ganhos vêm nulos — L2, o caso abaixo)
       const semLoja = await pelaRota('relatorio', req({ tenantId: t, colaboradorId: 'x', categoria: 'supervisao', unidadeId: null }, 'todas'));
-      expect(semLoja.totais).toEqual({ entregadores: 0, entregas: 0, ganhosCentavos: 0, tempoMedioSeg: null });
+      expect(semLoja.totais).toEqual({ entregadores: 0, entregas: 0, ganhosCentavos: null, tempoMedioSeg: null });
+    });
+
+    // L2 da auditoria de Relatórios R1 (lateral da frente C, 07/12/2026): a rota abre para a EXECUÇÃO e a supervisão com a
+    // permissão "Delivery" e mandava os ganhos em R$ a todos — a tela mostrava "Ganhos no período" e a coluna "Ganhos" a quem
+    // não tem "Ver valores em R$". Agora o servidor manda os ganhos nulos e `verFinanceiro: false`; as contagens e o tempo
+    // seguem iguais.
+    it('L2: sem "Ver valores em R$", nenhum valor em R$ na resposta (por entregador e no total); com ela, os ganhos', async () => {
+      const execucaoDaA = { tenantId: t, colaboradorId: 'e', categoria: 'execucao', unidadeId: A, permissoes: { delivery: true } };
+      // A rota abre para a execução com só "Delivery" — as guardas de verdade, com os metadados da rota.
+      const reflector = new Reflector();
+      const ctx: any = {
+        getHandler: () => EntregadorController.prototype.relatorio,
+        getClass: () => EntregadorController,
+        switchToHttp: () => ({ getRequest: () => ({ user: execucaoDaA }) }),
+      };
+      expect(new RolesGuard(reflector).canActivate(ctx)).toBe(true);
+      expect(new PermissoesGuard(reflector).canActivate(ctx)).toBe(true);
+
+      /** Toda folha numérica da resposta, com o caminho (sem os índices das listas). */
+      const folhas = (x: any, caminho = '', saida: string[] = []): string[] => {
+        if (Array.isArray(x)) x.forEach((y) => folhas(y, caminho, saida));
+        else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) folhas(v, caminho ? `${caminho}.${k}` : k, saida);
+        else if (typeof x === 'number') saida.push(caminho);
+        return saida;
+      };
+      const CONTAGENS = ['entregadores.entregas', 'entregadores.dias', 'entregadores.tempoMedioSeg', 'entregadores.ciclos', 'entregadores.bairros.n', 'totais.entregadores', 'totais.entregas', 'totais.tempoMedioSeg'];
+
+      const semValores = [
+        execucaoDaA,
+        { tenantId: t, colaboradorId: 's', categoria: 'supervisao', unidadeId: A, permissoes: { delivery: true, ver_financeiro: false } },
+        { tenantId: t, colaboradorId: 'g', categoria: 'gerente', unidadeId: A, permissoes: { delivery: true } },
+      ];
+      for (const user of semValores) {
+        const r = await pelaRota('relatorio', req(user));
+        expect([...new Set(folhas(r))].filter((c) => !CONTAGENS.includes(c))).toEqual([]);
+        expect(r.totais).toEqual({ entregadores: 1, entregas: 3, ganhosCentavos: null, tempoMedioSeg: 1400 });
+        expect(r.entregadores.map((l: any) => [l.entregas, l.ganhosCentavos, l.tempoMedioSeg])).toEqual([[3, null, 1400]]);
+        expect(r.verFinanceiro).toBe(false);
+      }
+      // Quem tem "Ver valores em R$" (gerente da A, presidente com a A no seletor): os ganhos, os mesmos de antes.
+      const comValores = [
+        req({ tenantId: t, colaboradorId: 'g', categoria: 'gerente', unidadeId: A, permissoes: { delivery: true, ver_financeiro: true } }),
+        req({ ...presidente(), permissoes: { ver_financeiro: true } }, A),
+      ];
+      for (const pedido of comValores) {
+        const r = await pelaRota('relatorio', pedido);
+        expect(r.verFinanceiro).toBe(true);
+        expect(r.totais).toEqual({ entregadores: 1, entregas: 3, ganhosCentavos: 2400, tempoMedioSeg: 1400 });
+        expect(r.entregadores[0].ganhosCentavos).toBe(2400);
+      }
     });
   });
 });

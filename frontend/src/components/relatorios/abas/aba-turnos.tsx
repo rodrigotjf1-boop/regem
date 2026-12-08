@@ -10,7 +10,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
-import { ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
+import { AvisoDeAtualizacao, ErroDeLeitura, Indicadores } from '@/components/relatorios/pecas';
 import { useLeitura, type Leitura } from '@/components/relatorios/leitura';
 import { AvisoSemValores } from '@/components/relatorios/bloco';
 import { dataHora, rs } from '@/components/relatorios/formatos';
@@ -185,6 +185,7 @@ export function AbaTurnos({ leitura, verFin, todas }: { leitura: Leitura<any>; v
       <TituloLista id={ID_TITULO} titulo="Turnos do período" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos" extra={verFin && linhas.length ? `vendas ${rs(totalVendas)}${totalEstornos ? ` · estornos ${rs(totalEstornos)}` : ''}` : undefined}>
         {linhas.length > 0 && <Button type="button" variant="outline" onClick={exportar}><Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV</Button>}
       </TituloLista>
+      {leitura.falhaAoAtualizar && <AvisoDeAtualizacao oQue="os turnos" motivo={leitura.falhaAoAtualizar} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />}
       {!verFin && <AvisoSemValores />}
       <Situacoes base={base} opcoes={situacoes} valor={sit} aoMudar={setSit} />
       <Filtros>

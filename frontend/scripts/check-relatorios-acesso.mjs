@@ -6,12 +6,15 @@
 //  · REL-R1-05 — o relatório por entregador da loja em uso: `api.relatorioEntregas(…, todas)` pede o total pelo cabeçalho
 //    `X-Unidade-Id: todas` (o mesmo `daRede` das outras abas), e a tela "Relatórios de entrega" oferece "Somar todas as
 //    lojas" (`useEscopoDeLoja`) e passa a escolha à leitura.
+//  · L2 (lateral, corrigido pela frente E) — "Relatórios de entrega" sem "Ver valores em R$": a tela de verdade (React falso
+//    com ganchos, `tela-falsa.mjs`) sem o indicador nem a coluna de ganhos, em tabela e em cartões.
 // Transpila com o TypeScript do projeto e roda asserts do Node. Uso: npm run check:relatorios-acesso
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { esvaziar as esvaziarTela, telaDeEntregas } from './tela-falsa.mjs';
 
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 // O fim de linha vira LF: no Windows (autocrlf) a cópia de trabalho vem com CRLF; no CI, com LF.
@@ -182,21 +185,72 @@ await caso('REL-R1-05: "Relatórios de entrega" oferece "Somar todas as lojas" e
   );
   assert.ok(importa, 'importa `useEscopoDeLoja`');
   const chamadas = [];
-  const ganchos = [];
+  const leituras = [];
   const visitar = (no) => {
     if (ts.isCallExpression(no) && no.expression.getText(sf) === 'api.relatorioEntregas') chamadas.push(no.arguments.map((a) => a.getText(sf)));
-    if (ts.isCallExpression(no) && no.expression.getText(sf) === 'useCallback' && no.arguments[0].getText(sf).includes('api.relatorioEntregas'))
-      ganchos.push(no.arguments[1]?.getText(sf) ?? '');
+    // A leitura é o `useLeitura` dos relatórios (REL-R1-16, frente E): a chave é o recorte — mudou, relê.
+    if (ts.isCallExpression(no) && /^useLeitura\b/.test(no.expression.getText(sf)) && no.arguments[0].getText(sf).includes('api.relatorioEntregas'))
+      leituras.push(no.arguments[1]?.getText(sf) ?? '');
     ts.forEachChild(no, visitar);
   };
   visitar(sf);
   assert.deepEqual(chamadas, [['periodo.inicio', 'periodo.fim', 'loja.total']], 'a leitura pede o total quando marcado');
-  assert.equal(ganchos.length, 1, 'a leitura num `useCallback`');
-  assert.match(ganchos[0], /\bloja\.total\b/, 'trocar o "Somar todas as lojas" relê');
+  assert.deepEqual(leituras, ['chave'], 'a leitura num `useLeitura` pela chave do recorte');
   const fonte = lerFonte(arquivo);
+  assert.match(fonte, /const chave = [^\n]*\bloja\.total\b/, 'trocar o "Somar todas as lojas" muda a chave e relê');
   assert.match(fonte, /const loja = useEscopoDeLoja\(\);/);
   assert.match(fonte, /\{loja\.opcao && \(\s*<label[^>]*>\s*<input id="entregas-total" type="checkbox"[^\n]*checked=\{loja\.opcao\.ligado\}[^\n]*\/>\s*Somar todas as lojas\s*<\/label>/);
   assert.match(fonte, /· \{loja\.texto\}/, 'a tela escreve de qual loja são os números');
+});
+
+// ═══ L2 (lateral da frente C, corrigido pela frente E) — os ganhos do relatório por entregador ════════════════════════
+// A rota `GET /entregador/relatorio` abre para a execução e a supervisão com "Delivery"; o servidor agora manda os ganhos
+// nulos a quem não tem "Ver valores em R$" (`pagar-entregador-pg.spec.ts`), e a tela "Relatórios de entrega" (de verdade,
+// com o React falso de `tela-falsa.mjs`) não mostra o indicador "Ganhos no período" nem a coluna "Ganhos" — na tabela e nos
+// cartões —, mesmo com uma resposta que ainda trouxesse os valores.
+const respostaDoEntregador = (verFinanceiro) => ({
+  periodo: { inicio: '2026-12-02', fim: '2026-12-02' },
+  verFinanceiro,
+  entregadores: [{ colaboradorId: 'm1', nome: 'Moto Um', entregas: 3, dias: 1, ganhosCentavos: 2400, tempoMedioSeg: 1400, ciclos: 2, bairros: [{ bairro: 'Centro', n: 3 }] }],
+  totais: { entregadores: 1, entregas: 3, ganhosCentavos: 2400, tempoMedioSeg: 1400 },
+});
+async function desenharEntregas(verFin, verFinanceiro, modo) {
+  const e = telaDeEntregas({ verFin, modo, categoria: verFin ? 'gerente' : 'execucao' });
+  e.pedidos[0].resolver(respostaDoEntregador(verFinanceiro));
+  await esvaziarTela();
+  const a = e.tela.arvore();
+  const todos = elementos(a);
+  return {
+    texto: textoDe(a),
+    titulos: todos.filter((x) => x.type === 'th').map((x) => textoDe(x).trim()),
+    rotulos: todos.filter((x) => x.type === 'p').map((x) => textoDe(x).trim()),
+    legendas: [...todos.filter((x) => x.type === 'caption').map((x) => textoDe(x)), ...todos.filter((x) => x.type === 'ul').map((x) => String(x.props['aria-label'] ?? ''))],
+  };
+}
+
+for (const modo of [1, 2]) {
+  for (const [rotulo, verFinanceiro] of [['a resposta anulada pelo servidor', false], ['uma resposta que ainda trouxesse os ganhos', true]]) {
+    await caso(`L2: sem "Ver valores em R$" (${modo === 1 ? 'tabela' : 'cartões'}, ${rotulo}): nem o indicador nem a coluna de ganhos`, async () => {
+      const d = await desenharEntregas(false, verFinanceiro, modo);
+      assert.ok(!/R\$/.test(d.texto), `nenhum valor em R$ na tela: ${d.texto.match(/.{0,30}R\$.{0,20}/)?.[0]}`);
+      assert.ok(!d.rotulos.includes('Ganhos no período'), 'sem o indicador "Ganhos no período"');
+      assert.ok(!d.titulos.includes('Ganhos'), 'sem a coluna "Ganhos"');
+      assert.ok(d.legendas.every((l) => !/ganhos/i.test(l)), `a legenda da lista sem "ganhos": ${d.legendas.join(' | ')}`);
+      assert.match(d.texto, /Moto Um/, 'o resto da lista continua');
+    });
+  }
+}
+
+await caso('L2: com "Ver valores em R$": o indicador e a coluna de ganhos, com o valor', async () => {
+  for (const modo of [1, 2]) {
+    const d = await desenharEntregas(true, true, modo);
+    assert.ok(d.rotulos.includes('Ganhos no período'));
+    assert.match(d.texto, /R\$\s24,00/);
+    if (modo === 1) assert.deepEqual(d.titulos, ['Entregador', 'Entregas', 'Dias', 'Tempo médio', 'Ganhos', 'Bairros']);
+  }
+  // O token diz que vê, mas o servidor (a régua) diz que não: vale o servidor.
+  const d = await desenharEntregas(true, false, 1);
+  assert.ok(!d.titulos.includes('Ganhos') && !d.rotulos.includes('Ganhos no período'));
 });
 
 if (falhas.length) {
