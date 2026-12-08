@@ -258,6 +258,19 @@ class Api {
     throw Exception(_erro(r));
   }
 
+  /// AE-12 (08/12/2026) — "A acertar com a loja": as minhas comandas em aberto e a soma por forma com o troco, o mesmo número
+  /// da gaveta do acerto na loja: `{ comandas: [{pedidoId, numero, displayId, canal, status, lojaId, apresentar, aConferir,
+  /// partes: [{grupo, rotulo, valor, troco, trocoPara, apresentar}]}], soma: {formas: [{grupo, rotulo, comandas, vendas, troco,
+  /// apresentar, bandeiras}], total: {comandas, vendas, troco, apresentar}}, lojas: [{id, nome, comandas, apresentar}],
+  /// ultimoAcerto: {em, comandas, apresentar} | null, incompleto }`. O entregador é o do token: a rota não recebe id nenhum.
+  static Future<Map<String, dynamic>> acerto() async {
+    final r = await http.get(Uri.parse('$base/entregador/acerto'), headers: _headers).timeout(_prazo);
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      return jsonDecode(r.body) as Map<String, dynamic>;
+    }
+    throw ApiErro(r.statusCode, _erro(r));
+  }
+
   /// 10/11/2026 — "Minhas entregas": as entregas que compõem "Meus ganhos" (o mesmo período):
   /// `{ periodicidade, periodo: {inicio, fim}, entregas: [{id, numero, displayId, canal, cliente, bairro, status,
   /// entregueEm, saiuEm, taxaCentavos, logoDaLoja}] }`.

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // SystemSound/HapticFeedback — alerta de pedido pronto
 import 'package:connectivity_plus/connectivity_plus.dart';
+import '../acerto.dart';
 import '../api.dart';
 import '../location.dart';
 import '../outbox.dart';
 import '../theme.dart';
 import '../widgets/regem_mark.dart';
+import '../widgets/cartao_do_acerto.dart';
 import '../widgets/logo_do_canal.dart';
 import '../chat_visto.dart';
 import '../notificacoes.dart';
@@ -28,6 +30,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<dynamic> _pedidos = [];
   Map<String, dynamic>? _saida; // { saida, paradas: [...] } — roteiro multi-parada
   Map<String, dynamic>? _ganhos;
+  // AE-12 (08/12/2026) — "A acertar com a loja": as comandas que ainda estão comigo e o total por forma, com o troco (o número da
+  // gaveta do acerto na loja). `_acerto` é a última leitura que deu certo; a falha fica marcada à parte (V37: "não li" nunca vira
+  // "nada em aberto"). O servidor sem a rota (404, antes do deploy) esconde o cartão até a próxima leitura completa.
+  Map<String, dynamic>? _acerto;
+  DateTime? _acertoLidoEm;
+  bool _acertoFalhou = false;
+  bool _acertoSemRota = false;
+  String? _marcaDoAcerto; // a marca dos pedidos na última leitura do cartão: mudou, a volta de 30 s relê
+  bool _lendoAcerto = false;
   bool _compartilhaContato = false; // opt-in: mandar meu contato no aviso ao cliente
   Map<String, dynamic>? _fila; // estado do botão da fila (máquina de estados — Frente 2)
   bool _filaBusy = false; // ação da fila em andamento (evita duplo toque)
@@ -215,6 +226,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _carregando = false;
         });
       }
+      // "A acertar com a loja" (AE-12): a leitura completa (abrir o app, puxar a tela) sempre relê o cartão; a volta de 30 s relê
+      // enquanto houver comanda em aberto (o atendente pode receber a qualquer momento), quando a última leitura falhou ou quando
+      // os pedidos mudaram (um despacho novo, uma entrega). Em paralelo com o resto: o GPS abaixo não espera o cartão.
+      final marca = marcaDosPedidos(peds, saida);
+      final leituraDoAcerto = _deveLerOAcerto(quieto, marca) ? _carregarAcerto(marca) : null;
       // "O cliente escreveu no chat" (09/11/2026): a última fala do cliente que o entregador ainda não viu.
       final novos = <String>{};
       for (final x in [...peds, ...((saida?['paradas'] as List?) ?? const [])]) {
@@ -231,6 +247,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } else {
         LocationSender.parar();
       }
+      // Puxar a tela termina com o cartão já relido (a leitura não lança: a falha fica no cartão).
+      if (!quieto && leituraDoAcerto != null) await leituraDoAcerto;
     } catch (e) {
       // A volta automática que falha (sem rede) não pinta a tela de erro: fica o que já estava.
       if (mounted && (!quieto || _carregando)) {
@@ -239,6 +257,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _carregando = false;
         });
       }
+    }
+  }
+
+  /// Ler o cartão "A acertar com a loja" agora? Só do entregador; a leitura completa sempre; a volta de 30 s, só quando pode ter
+  /// mudado (veja `_carregar`). Uma leitura por vez.
+  bool _deveLerOAcerto(bool quieto, String marca) {
+    if (_lendoAcerto) return false;
+    if (_perfil != null && _perfil!['ehEntregador'] != true) return false;
+    if (!quieto) return true;
+    if (_acertoSemRota) return false;
+    return temComandaEmAberto(_acerto) || _acerto == null || _acertoFalhou || marca != _marcaDoAcerto;
+  }
+
+  /// Lê o cartão. Nunca lança: a falha marca o cartão ("não li", ou os dados de antes com a hora deles).
+  Future<void> _carregarAcerto(String marca) async {
+    _lendoAcerto = true;
+    try {
+      final a = await Api.acerto();
+      if (!mounted) return;
+      setState(() {
+        _acerto = a;
+        _acertoLidoEm = DateTime.now();
+        _acertoFalhou = false;
+        _acertoSemRota = false;
+        _marcaDoAcerto = marca;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _acertoFalhou = true;
+        // O servidor ainda sem a rota (antes do deploy): o cartão some — não há o que ler, não é "não li".
+        if (e is ApiErro && e.status == 404) _acertoSemRota = true;
+      });
+    } finally {
+      _lendoAcerto = false;
     }
   }
 
@@ -661,6 +714,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 style: TextStyle(color: Colors.orange.shade800),
               ),
             ),
+          const SizedBox(height: 12),
+        ],
+        // AE-12 — "A acertar com a loja", acima de "Meus ganhos" (o protótipo): aparece depois da primeira leitura (ou da falha dela).
+        if (_perfil?['ehEntregador'] == true && !_acertoSemRota && (_acerto != null || _acertoFalhou)) ...[
+          CartaoDoAcerto(acerto: _acerto, falhou: _acertoFalhou, lidoEm: _acertoLidoEm),
           const SizedBox(height: 12),
         ],
         if (_ganhos != null && _perfil?['ehEntregador'] == true) ...[
