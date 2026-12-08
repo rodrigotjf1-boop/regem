@@ -14,6 +14,7 @@
 // Diagnóstico de infraestrutura (falha de checksum de página, proximidade do limite de transações do Postgres) é da DISTRIBUIÇÃO:
 // não sai daqui em número nem em nome — vira só `precisaManutencao`. O texto do erro do backup também não (traz caminho da máquina).
 import { pcsConectadosDaSaude, redeDaSaude } from '../edge/rede-local';
+import { idadeDoInstante, relogioPadrao, type RelogioDoProcesso } from '../edge/conexao-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,14 +63,26 @@ export function backupDoLojista(b: any, agoraMs: number): BackupDoLojista | null
   return { ok: !problema, em, horas, mb: em ? num(copia?.mb) : null, problema, tentativaEm: instante(b.em) };
 }
 
-/** A data da medição e se ela está velha em `agoraMs` (sem medição = desatualizada: "não medido" não é "em dia", V153). */
-export function medicaoDaSaude(medidoEm: unknown, agoraMs: number): MedicaoDaSaude {
+/**
+ * A data da medição e se ela está velha em `agoraMs` (sem medição = desatualizada: "não medido" não é "em dia", V153).
+ * EDGE-R1-102: a medição gravada no FUTURO (o relógio do Windows voltou depois dela) tem idade desconhecida = desatualizada, até a
+ * batida nova — antes a diferença negativa dizia "atual" com o sync parado; a já vista por este processo conta pelo monotônico
+ * (`idadeDoInstante`, a mesma régua da conexão com a nuvem). `relogio` null = só o relógio de parede; sem ele, o `relogioPadrao()`
+ * (o do processo só no servidor da loja; na nuvem, só o de parede).
+ */
+export function medicaoDaSaude(medidoEm: unknown, agoraMs: number, relogio: RelogioDoProcesso | null = relogioPadrao()): MedicaoDaSaude {
   const em = instante(medidoEm);
-  return { em, desatualizada: !em || agoraMs - Date.parse(em) > MEDICAO_VELHA_MS };
+  if (!em) return { em, desatualizada: true };
+  const idade = idadeDoInstante(Date.parse(em), agoraMs, relogio);
+  return { em, desatualizada: !idade.conhecida || idade.minimaMs > MEDICAO_VELHA_MS };
 }
 
 /** Traduz o `saude` da medição para o que a LOJA pode ver na tela "Servidor local". */
-export function saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm?: unknown; agoraMs?: number } = {}) {
+export function saudeDoLojista(
+  saude: any,
+  discoLivreMb: any,
+  opcoes: { medidoEm?: unknown; agoraMs?: number; relogio?: RelogioDoProcesso | null } = {},
+) {
   const agoraMs = opcoes.agoraMs ?? Date.now();
   const checksum = num(saude?.bancoFalhasChecksum) ?? 0;
   const pctTransacoes = num(saude?.bancoPctTransacoes) ?? 0;
@@ -82,6 +95,56 @@ export function saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm
     // loja — o dono precisa do IP numa emergência e do MAC para fixar o IP no roteador.
     rede: redeDaSaude(saude?.rede),
     pcsConectados: pcsConectadosDaSaude(saude?.presenca),
-    medicao: medicaoDaSaude(opcoes.medidoEm !== undefined ? opcoes.medidoEm : saude?.fimDeCicloEm, agoraMs),
+    medicao: medicaoDaSaude(
+      opcoes.medidoEm !== undefined ? opcoes.medidoEm : saude?.fimDeCicloEm,
+      agoraMs,
+      opcoes.relogio === undefined ? relogioPadrao() : opcoes.relogio,
+    ),
   };
+}
+
+// ===== O QUE PEDE ATENÇÃO — A MESMA REGRA DA TELA (EDGE-R1-104, auditoria do Edge, PDF 345cb252) =====
+// A visão da rede (a tela "Servidor local" sem a loja, o Mister) escolhe UM servidor: o que mais pede atenção. A conta do servidor
+// (`gravidadeDoServidor`) olhava só offline, manutenção, a cópia com problema e a medição velha; a tela marca também o disco abaixo de
+// 2 GB e a cópia com mais de 48 h. Duas lojas online — A com 12 GB e cópia de 1 h, B com 256 MB e cópia de 96 h —: a tela pedia
+// atenção em B, a conta dava zero às duas e a visão escolhia A (a batida mais antiga). Agora as verificações são as MESMAS da tela
+// (`verificacoesDaSaude` de `frontend/src/lib/servidor-local.ts`; o `ativacoes-da-empresa.spec.ts` compara as duas, V74).
+
+/** Abaixo disto o Postgres e o backup começam a falhar — o corte da tela (`DISCO_BAIXO_MB`), do console e do vigia. */
+export const DISCO_BAIXO_MB = 2048;
+/** Cópia mais velha que isto pede atenção — o corte da tela (`BACKUP_VELHO_HORAS`) e do vigia. */
+export const BACKUP_VELHO_HORAS = 48;
+
+export type EstadoDaVerificacao = 'em_dia' | 'atencao' | 'sem_medicao';
+export type VerificacaoDaSaude = { nome: 'Servidor online' | 'Backup' | 'Espaço livre' | 'Manutenção'; estado: EstadoDaVerificacao };
+
+/**
+ * As verificações da saúde de um servidor como a tela as faz (`verificacoesDaSaude` da tela, com a leitura de agora): `srv` = o que
+ * a rota da tela devolve (`online` + o `saudeDoLojista`). Servidor online · Backup (sem cópia, cópia com problema, com mais de 48 h, ou
+ * a medição velha) · Espaço livre (sem número = sem medição; abaixo de 2 GB = atenção) · Manutenção (só quando pedida).
+ */
+export function verificacoesDaSaude(srv: any, agoraMs: number): VerificacaoDaSaude[] {
+  const b = srv?.backup ?? null;
+  const tEm = typeof b?.em === 'string' && b.em ? Date.parse(b.em) : NaN;
+  const horasLidas = num(b?.horas);
+  const horas = Number.isFinite(tEm) ? Math.max(0, Math.round((agoraMs - tEm) / 36e5)) : horasLidas;
+  const med = srv?.medicao ?? null;
+  const tMed = typeof med?.em === 'string' && med.em ? Date.parse(med.em) : NaN;
+  const semNoticia = !!med && (!!med.desatualizada || !Number.isFinite(tMed) || agoraMs - tMed > MEDICAO_VELHA_MS);
+  const backupPede =
+    !b ||
+    b.problema === 'ausente' ||
+    b.problema === 'vazio' ||
+    b.problema === 'ilegivel' ||
+    b.ok === false ||
+    (horas !== null && horas > BACKUP_VELHO_HORAS) ||
+    semNoticia;
+  const disco = num(srv?.discoLivreMb);
+  const v: VerificacaoDaSaude[] = [
+    { nome: 'Servidor online', estado: srv?.online === false ? 'atencao' : srv?.online === true ? 'em_dia' : 'sem_medicao' },
+    { nome: 'Backup', estado: backupPede ? 'atencao' : 'em_dia' },
+    { nome: 'Espaço livre', estado: disco === null ? 'sem_medicao' : disco < DISCO_BAIXO_MB ? 'atencao' : 'em_dia' },
+  ];
+  if (srv?.precisaManutencao) v.push({ nome: 'Manutenção', estado: 'atencao' });
+  return v;
 }

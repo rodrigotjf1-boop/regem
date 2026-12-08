@@ -113,7 +113,15 @@ describe('EDGE-R1-34 — o contato com a nuvem pelo relógio que não volta', ()
     p.bater(true);
     expect(situacaoDaNuvem(p.anotacao, p.parede + ENVIO_PARADO_APOS_MS)).toMatchObject({ situacao: 'falhando', motivo: 'sem_noticia' });
     expect(situacaoDaNuvem(p.anotacao, p.parede + ENVIO_PARADO_APOS_MS - 1_000).situacao).toBe('ok');
-    expect(situacaoDaNuvem(p.anotacao, p.parede - 60 * 60_000)).toMatchObject({ situacao: 'ok', desde: p.parede - 60 * 60_000 });
+    // EDGE-R1-102: relida com o relógio 1 h para trás, a anotação fica no FUTURO — antes dizia "ok" (o sinal verde com o daemon
+    // parado). Idade desconhecida: sem informação até a batida nova (o relogio-voltou-r1.spec prova o resto).
+    // (O 3º argumento por `as any`: a prova no código antigo roda este mesmo arquivo.)
+    expect((situacaoDaNuvem as any)(p.anotacao, p.parede - 60 * 60_000, null)).toEqual({
+      situacao: 'sem_informacao',
+      motivo: null,
+      desde: null,
+      semConexaoDesde: null,
+    });
   });
 
   it('o processo reinicia no meio da falha: parte do que a anotação gravada diz (coerente com agora)', () => {

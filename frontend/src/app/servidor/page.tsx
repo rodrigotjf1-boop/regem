@@ -1042,16 +1042,29 @@ function AutenticadorAntiClone() {
   const [msg, setMsg] = useState('');
   // EDGE-R1-68: a consulta FALHOU ("não li") — antes virava "Instale o servidor local primeiro" e escondia os controles.
   const [erro, setErro] = useState('');
+  // Lateral da frente J (EDGE-R1-109 neste cartão): a hora da leitura e o instante ATUAL, renovado a cada volta do relógio — o
+  // selo seguia `srv.online` da única leitura e, com a página aberta, dizia "● servidor online" horas depois de o servidor cair.
+  const [lidoEm, setLidoEm] = useState(0);
+  const [agora, setAgora] = useState(0);
+  const jaLeu = useRef(false);
   const lerSrv = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(async () => {
     await lerSrv(
       () => api.meuServidor(),
       (s: any) => {
+        const em = Date.now();
+        jaLeu.current = true;
         setSrv(s);
         setErro('');
+        setLidoEm(em);
+        setAgora(em);
       },
       (e) => {
+        setAgora(Date.now());
+        // A releitura que falha NÃO apaga a última leitura conhecida (o selo passa a "sem leitura recente" quando ela envelhece);
+        // a PRIMEIRA que falha continua "não li", com "Tentar de novo" (EDGE-R1-68).
+        if (jaLeu.current) return;
         setSrv(null);
         setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
       },
@@ -1062,11 +1075,23 @@ function AutenticadorAntiClone() {
     setPresidente(getCategoria() === 'presidente');
     carregar();
   }, [carregar]);
+  // Relê de minuto em minuto com a aba visível; oculta, para; ao voltar, lê na hora (V102) — o mesmo relógio do cartão da saúde.
+  // Só para o presidente (o cartão não aparece para os outros perfis, e a rota é só dele).
+  useEffect(() => {
+    if (!presidente) return;
+    return lerComAbaVisivel(() => {
+      setAgora(Date.now());
+      void carregar();
+    }, INTERVALO_DA_SAUDE_MS);
+  }, [presidente, carregar]);
   const tentarDeNovo = () => {
     setCarregando(true);
     void carregar();
   };
   const estado = estadoDoAutenticador(carregando, erro, srv);
+  // O selo pela MESMA regra do cartão da saúde (V74): online só com a leitura recente (até `LEITURA_DA_SAUDE_VALE_MS`), offline
+  // quando o servidor disse, e "sem leitura recente" quando a última leitura envelheceu ou a releitura falha.
+  const selo = seloDoServidor(verificacoesDaSaude(srv, Math.max(agora, lidoEm), lidoEm));
 
   async function iniciar() {
     setBusy(true); setMsg('');
@@ -1104,8 +1129,8 @@ function AutenticadorAntiClone() {
         </div>
         {!carregando && srv?.instalado && (
           <div className="flex flex-none flex-col items-end gap-1 text-xs text-secondary-foreground">
-            <span className={`rounded-full px-2 py-0.5 font-medium ${srv.online ? 'bg-ok/15 text-foreground' : 'bg-secondary'}`}>
-              {srv.online ? '● servidor online' : '○ servidor offline'}
+            <span className={`rounded-full px-2 py-0.5 font-medium ${selo === 'online' ? 'bg-ok/15 text-foreground' : 'bg-secondary'}`}>
+              {selo === 'online' ? '● servidor online' : selo === 'offline' ? '○ servidor offline' : '◌ sem leitura recente'}
             </span>
             {srv.versao && <span className="font-mono">v{srv.versao}</span>}
             <span>Trava: {srv.travaAtiva ? `ligada (${srv.metodo === 'totp' ? 'app' : 'e-mail'})` : 'desligada'}</span>

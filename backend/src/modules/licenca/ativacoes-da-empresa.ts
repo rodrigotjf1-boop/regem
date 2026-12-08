@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { sql } from 'drizzle-orm';
 import { exigirBooleano } from '../../common/exigir';
 import { cmpVersao } from '../edge/versao';
-import { saudeDoLojista } from './saude-do-servidor';
+import { saudeDoLojista, verificacoesDaSaude, type VerificacaoDaSaude } from './saude-do-servidor';
 import { validadeDoServidor } from './validade-do-servidor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -113,15 +113,29 @@ const instanteMs = (v: any): number => {
   return Number.isFinite(t) ? t : -Infinity;
 };
 
+/** O peso de cada verificação que pede atenção na escolha do servidor (maior = pior). Sem medição vale 1. */
+const PESO_DA_ATENCAO: Record<VerificacaoDaSaude['nome'], number> = {
+  'Servidor online': 8,
+  Manutenção: 4,
+  Backup: 2,
+  'Espaço livre': 2,
+};
+
 /**
- * O quanto o servidor pede atenção na tela "Servidor local" (maior = pior), pela MESMA regra da saúde (`saude-do-servidor.ts`):
- * sem notícia há 5 min (8), precisa de manutenção (4), a cópia com problema ou nenhuma (2), a medição velha (1). Não instalado: -1.
+ * O quanto o servidor pede atenção na tela "Servidor local" (maior = pior), pelas MESMAS verificações que a tela mostra
+ * (`verificacoesDaSaude`, EDGE-R1-104 — antes o disco abaixo de 2 GB e a cópia com mais de 48 h não contavam): cada uma que pede
+ * atenção soma o peso dela (offline 8, manutenção 4, backup 2, espaço livre 2) e cada uma sem medição soma 1. Não instalado: -1.
  */
 export function gravidadeDoServidor(l: ServidorDaEmpresa, agoraMs = Date.now()): number {
   if (!l?.instalado) return -1;
   const medidoEm = l.saude?.fimDeCicloEm ?? (l.recebidoEm ? new Date(l.recebidoEm).toISOString() : null);
   const s = saudeDoLojista(l.saude, l.discoLivreMb, { medidoEm, agoraMs });
-  return (l.online ? 0 : 8) + (s.precisaManutencao ? 4 : 0) + (!s.backup || s.backup.problema ? 2 : 0) + (s.medicao.desatualizada ? 1 : 0);
+  let g = 0;
+  for (const v of verificacoesDaSaude({ ...s, online: !!l.online }, agoraMs)) {
+    if (v.estado === 'atencao') g += PESO_DA_ATENCAO[v.nome];
+    else if (v.estado === 'sem_medicao') g += 1;
+  }
+  return g;
 }
 
 /**

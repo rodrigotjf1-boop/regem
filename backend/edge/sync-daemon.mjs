@@ -2405,13 +2405,29 @@ async function push(limiteMs = null) {
 
 const GRACE_MS = (Number(process.env.LICENSE_GRACE_DAYS) || 30) * 86400000;
 
+// Várias chaves do `sync_state` numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada. Com `setState`
+// soltos, a falha no meio deixava a marca nova com o motivo de antes (EDGE-R1-103) ou a versão nova com as notas e o endereço da
+// anterior (K-L1, a mistura do EDGE-R1-126). A mesma forma do `EdgeService.gravarOferta` da API.
+async function gravarEstados(valores) {
+  const chaves = Object.keys(valores);
+  if (!chaves.length) return;
+  const linhas = chaves.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`).join(', ');
+  await pool.query(
+    `insert into sync_state(chave,valor) values ${linhas} on conflict(chave) do update set valor=excluded.valor`,
+    chaves.flatMap((k) => [k, String(valores[k] ?? '')]),
+  );
+}
+
 // SEM RENOVAÇÃO (sem rede, ou a nuvem respondeu erro): mantém o status até o fim da tolerância, contada da última
 // renovação; passou, desativa. Quem nunca renovou começa a contar agora — antes, sem a marca, nunca cortava.
+// EDGE-R1-103: desativa com o MOTIVO "sem renovação" (a loja lê "confira a internet", não "assine"); a recusa que a nuvem já deu
+// (revogada, expirada…) continua sendo o motivo — o servidor bloqueado que perdeu a rede não vira "sem renovação".
 let licencaUltimoErro = null;
 async function licencaSemRenovacao() {
   const graceAte = Number(await getState('lic_grace_ate', '0'));
   if (!graceAte) await setState('lic_grace_ate', String(Date.now() + GRACE_MS));
-  else if (Date.now() > graceAte) await setState('lic_ativa', '0');
+  else if (Date.now() > graceAte && (await getState('lic_ativa', '')) !== '0')
+    await gravarEstados({ lic_ativa: '0', lic_motivo: 'sem_renovacao' });
 }
 
 // Licença: busca o lease na nuvem, guarda local com GRACE (offline continua até
@@ -2435,11 +2451,12 @@ async function licenca() {
           if (payload.srv && payload.srv >= srvMax) await setState('lic_srv_max', String(payload.srv));
           else if (Date.now() < srvMax) console.warn('  ⚠️ relógio local voltou no tempo (rollback)');
         } catch { /* ignore */ }
-        await setState('lic_lease', j.lease);
-        await setState('lic_ativa', '1');
-        await setState('lic_grace_ate', String(Date.now() + GRACE_MS));
+        // O lease, a marca, o motivo (limpo) e a tolerância juntos (EDGE-R1-103).
+        await gravarEstados({ lic_lease: j.lease, lic_ativa: '1', lic_motivo: '', lic_grace_ate: String(Date.now() + GRACE_MS) });
       } else {
-        await setState('lic_ativa', '0'); // suspensa/expirada/revogada
+        // Suspensa/expirada/revogada/máquina errada: a marca e o MOTIVO que a nuvem deu, juntos (EDGE-R1-103) — o 402 do servidor
+        // diz o motivo de verdade; antes, todo bloqueio virava "Seu teste do Regem expirou. Assine para reativar.".
+        await gravarEstados({ lic_ativa: '0', lic_motivo: String(j?.motivo ?? '').trim().slice(0, 40) });
       }
       return;
     }
@@ -2458,6 +2475,12 @@ async function licenca() {
 // Fase E-D: pergunta à nuvem se há versão nova. NÃO aplica sozinho (troca de
 // binário/serviço é do instalador) — só registra e loga um aviso claro para o
 // operador. Guarda em sync_state pra a UI/painel poder mostrar depois.
+// K-L1 (lateral da frente J — a mistura do EDGE-R1-126): a oferta inteira (versão, endereço, notas, recolhimento) e QUANDO foi
+// obtida vão numa instrução só, como a verificação da tela (`EdgeService.gravarOferta`): eram quatro `setState` soltos a cada
+// batida, sem a data — a falha no meio deixava a versão nova com as notas e o endereço da anterior, e a tela lia a mistura. Sem
+// versão nova, o endereço e as notas também saem. O aviso da nuvem (EDGE-R1-106: a versão publicada com a assinatura vencida)
+// vai ao log quando muda.
+let ultimoAvisoDaAtualizacao = '';
 async function updateCheck(jaRecebido) {
   try {
     const atual = process.env.APP_VERSION || '1';
@@ -2471,15 +2494,18 @@ async function updateCheck(jaRecebido) {
       if (!res.ok) return;
       j = await res.json();
     }
-    if (j.atualizar) {
-      await setState('update_disponivel', j.ultima || '');
-      await setState('update_url', j.url || '');
-      await setState('update_notas', j.notas || '');
+    await gravarEstados({
+      update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
+      update_url: j.atualizar ? String(j.url ?? '') : '',
+      update_notas: j.atualizar ? String(j.notas ?? '') : '',
+      update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
+      update_verificado_em: new Date().toISOString(),
+    });
+    if (j.atualizar)
       console.warn(`  ⬆️ atualização disponível: ${atual} → ${j.ultima}${j.url ? ` (${j.url})` : ''}. Rode a atualização do edge quando a loja estiver fechada.`);
-    } else {
-      await setState('update_disponivel', '');
-    }
-    await setState('update_atual_recolhida', j.versaoAtualRecolhida ? '1' : '');
+    const aviso = typeof j.aviso === 'string' ? j.aviso.trim() : '';
+    if (aviso && aviso !== ultimoAvisoDaAtualizacao) console.warn(`  ⚠️ atualização: ${aviso}`);
+    ultimoAvisoDaAtualizacao = aviso;
   } catch { /* best-effort: sem rede, ignora */ }
 }
 
@@ -2737,17 +2763,27 @@ async function coletarSaude() {
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
 
-async function heartbeat(pullN, pushN, erro, comSaude) {
+async function heartbeat(pullN, pushN, erro, comSaude, { presenca = false } = {}) {
   try {
+    // EDGE-R1-127: o "último sync" é o fim do último ciclo CONCLUÍDO com sucesso (`marcarSync(true)` → `sync_ultimo_ok`), nunca a
+    // hora desta batida — a do ciclo que falhou mandava "agora" junto com o erro e a frota via o sync em dia. A hora da batida
+    // vai à parte (`batidaEm`, o mesmo relógio): a nuvem conta a idade pela diferença, no relógio dela. Sem a leitura (banco
+    // fora), vai sem o último sync e a nuvem mantém o que tinha.
+    let ultimoOk = null;
+    try { ultimoOk = (await getState('sync_ultimo_ok', '')) || null; } catch { /* a nuvem guarda o que tinha */ }
     const corpo = {
       versao: process.env.APP_VERSION || '1',
       comSaude: !!comSaude, // a nuvem só anexa comandos/atualização na batida do fim do ciclo
       estado: erro ? 'erro' : 'sync_ok',
-      ultimoSync: new Date().toISOString(),
+      ultimoSync: ultimoOk,
+      batidaEm: new Date().toISOString(),
       clientes: Number(process.env.EDGE_CLIENTES || 0) || null,
       erro: erro || null,
       unidadeId: process.env.EDGE_UNIDADE_ID || null, // saúde/roteamento POR LOJA (F1)
     };
+    // EDGE-R1-108: a batida antecipada e a de antes da restauração são só PRESENÇA ("estou vivo"): a nuvem não troca por ela o
+    // estado nem o erro do ciclo anterior e não grava com ela a amostra de 30 min (que ficava sem a saúde e sem o disco).
+    if (presenca) corpo.presenca = true;
     if (comSaude) {
       // Só no fim do ciclo (60s): fingerprint + status dos serviços + disco/ram/restore.
       corpo.fingerprint = fpEdge();
@@ -3583,7 +3619,7 @@ async function ciclo() {
     // disso é uma requisição por minuto por loja sem função — em 5.000 lojas, 83 por segundo.
     const precisaPingCedo =
       cicloAnteriorMs > 30000 || (await getState('restaurar_solicitado', '0')) === '1';
-    if (precisaPingCedo) await heartbeat(0, 0, null);
+    if (precisaPingCedo) await heartbeat(0, 0, null, false, { presenca: true }); // só presença (EDGE-R1-108)
     const inicioCiclo = Date.now();
     // Antes de qualquer troca: tira do banco o que é de OUTRA loja (uma vez por instalação).
     // Rodando depois do push, a loja chegaria a empurrar linhas que vai apagar na sequência.
@@ -3625,7 +3661,7 @@ async function ciclo() {
     await conferirRestauracaoPresa();
     // Restauração sob demanda (botão do app grava a flag em sync_state).
     if ((await getState('restaurar_solicitado', '0')) === '1') {
-      await heartbeat(p, u, erro); // ping ANTES do restore longo (mantém a nuvem deferindo)
+      await heartbeat(p, u, erro, false, { presenca: true }); // ping ANTES do restore longo (mantém a nuvem deferindo; só presença)
       // RESTORE = SNAPSHOT (arquivo). A paginação linha-a-linha foi APOSENTADA (frágil a
       // 502-por-lote/FK/cursor, "não carregava local" — decisão do gestor 01/09). Baixa UM
       // arquivo da nuvem e carrega numa transação com FK desligada. Sem fallback pro

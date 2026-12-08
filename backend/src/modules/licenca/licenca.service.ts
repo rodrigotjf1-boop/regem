@@ -14,7 +14,7 @@ import * as bcrypt from 'bcryptjs';
 // stripe usa `export =` — com o tsconfig do projeto (sem esModuleInterop), o
 // `import Stripe from 'stripe'` compila para `stripe_1.default` e quebra em runtime.
 import Stripe = require('stripe');
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   ativacao,
@@ -39,6 +39,7 @@ import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/t
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
+import { batidaDePresenca, ultimoSyncDaBatida } from './batida-do-servidor';
 import {
   gravarTravaDaEmpresa,
   lojaDoFiltro,
@@ -1165,10 +1166,22 @@ export class LicencaService {
   // o histórico em `edge_heartbeat` é AMOSTRADO (no máximo 1 a cada 30 min por servidor), que
   // é o suficiente para investigar incidente.
   async heartbeat(tenantId: string, unidadeId: string | null, dto: any, equipamentoId?: string) {
+    // EDGE-R1-108: a batida de PRESENÇA (a antecipada e a de antes da restauração) não muda o estado nem o erro do ciclo e não
+    // ocupa a amostra de 30 min — `batida-do-servidor.ts`. A completa é a do fim do ciclo.
+    const completa = !batidaDePresenca(dto);
+    // EDGE-R1-127: o `ultimoSync` era a hora da BATIDA (o daemon mandava `new Date()` em toda batida, inclusive na do ciclo que
+    // falhou) — a frota via "último sync 18h08" com o sync parado desde as 18h00. Agora vale o último ciclo CONCLUÍDO com sucesso
+    // (o daemon novo manda a idade dele; do antigo, só a batida completa com o sync em dia); sem ele, fica o guardado.
+    const ultimo = ultimoSyncDaBatida(dto);
+    const ultimoSyncSql =
+      ultimo?.tipo === 'idade'
+        ? sql`now() - interval '1 millisecond' * ${ultimo.idadeMs}::double precision`
+        : ultimo?.tipo === 'instante'
+          ? sql`${ultimo.em.toISOString()}::timestamptz`
+          : sql`null::timestamptz`;
     const estado = {
       versao: dto?.versao ?? null,
       estado: dto?.estado ?? null,
-      ultimoSync: dto?.ultimoSync ? new Date(dto.ultimoSync) : null,
       discoLivreMb: dto?.discoLivreMb != null ? Number(dto.discoLivreMb) : null,
       clientes: dto?.clientes != null ? Number(dto.clientes) : null,
       fingerprint: dto?.fingerprint ?? null,
@@ -1207,30 +1220,72 @@ export class LicencaService {
       // antecipada (ciclo longo, restauração) gravava `null` por cima da medida — a tela dizia "medição indisponível" e o vigia
       // fechava o "disco baixo" como recuperado e o reabria na batida seguinte. Agora ela mantém a medida; a do fim do ciclo
       // que não conseguiu medir continua gravando null (EDGE-R2-14). Edge antigo sem o `comSaude`: vale se trouxe o disco.
-      const mediuDisco = !!dto?.comSaude || estado.discoLivreMb != null;
-      await this.db.execute(sql`
+      const mediuDisco = completa && (!!dto?.comSaude || estado.discoLivreMb != null);
+      // A presença (EDGE-R1-108) mantém o estado e o erro do último ciclo — a antecipada mandava "sync_ok" sem erro e a frota via
+      // o servidor em dia no meio de uma falha. O último sync (EDGE-R1-127): o que a batida informa, senão o guardado.
+      const r0: any = await this.db.execute(sql`
         insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, estado, ultimo_sync,
           disco_livre_mb, clientes, fingerprint, saude, erro, recebido_em)
         values (${equipamentoId}, ${tenantId}, ${unidadeId ?? dto?.unidadeId ?? null}, ${estado.versao},
-          ${estado.estado}, ${estado.ultimoSync}, ${estado.discoLivreMb}, ${estado.clientes},
-          ${estado.fingerprint}, ${saude}, ${estado.erro}, now())
+          ${completa ? estado.estado : null}, ${ultimoSyncSql}, ${estado.discoLivreMb}, ${estado.clientes},
+          ${estado.fingerprint}, ${saude}, ${completa ? estado.erro : null}, now())
         on conflict (equipamento_id) do update set
           tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id, versao = excluded.versao,
-          estado = excluded.estado, ultimo_sync = excluded.ultimo_sync,
+          estado = case when ${completa}::boolean then excluded.estado else edge_status.estado end,
+          ultimo_sync = coalesce(excluded.ultimo_sync, edge_status.ultimo_sync),
           disco_livre_mb = case when ${mediuDisco}::boolean then excluded.disco_livre_mb else edge_status.disco_livre_mb end,
           clientes = excluded.clientes,
           fingerprint = coalesce(excluded.fingerprint, edge_status.fingerprint),
-          saude = coalesce(excluded.saude, edge_status.saude), erro = excluded.erro,
-          recebido_em = now()`);
-      // Histórico amostrado: só grava se a última linha deste servidor tem mais de 30 min.
+          saude = coalesce(excluded.saude, edge_status.saude),
+          erro = case when ${completa}::boolean then excluded.erro else edge_status.erro end,
+          recebido_em = now()
+        returning ultimo_sync, fingerprint`);
+      if (!completa) return { ok: true, ...extra };
+      const agora = (r0.rows ?? r0)[0] ?? {};
+      // Histórico amostrado: só grava se a última linha DESTA MÁQUINA tem mais de 30 min (EDGE-R1-107). Antes a janela era da
+      // empresa e da loja: na troca de servidor, a batida da máquina velha suprimia a amostra da nova (e vice-versa) — o
+      // histórico guardava uma só. A máquina é a impressão digital que a batida completa manda (a mesma da ativação).
       const r: any = await this.db.execute(sql`
         select 1 from edge_heartbeat
          where tenant_id = ${tenantId} and recebido_em > now() - interval '30 minutes'
            and (${unidadeId ?? null}::uuid is null or unidade_id is not distinct from ${unidadeId ?? null}::uuid)
+           and fingerprint is not distinct from ${agora.fingerprint ?? null}::text
          limit 1`);
       if ((r.rows ?? r).length) return { ok: true, ...extra };
+      return this.gravarAmostra(
+        tenantId,
+        unidadeId,
+        dto,
+        equipamentoId,
+        { ultimoSync: agora.ultimo_sync ? new Date(agora.ultimo_sync) : null, fingerprint: agora.fingerprint ?? null },
+        extra,
+      );
     }
 
+    // EDGE-R1-108: a amostra só da batida completa — também do servidor sem o equipamento no token (edge antigo).
+    if (!completa) return { ok: true, ...extra };
+    return this.gravarAmostra(
+      tenantId,
+      unidadeId,
+      dto,
+      equipamentoId,
+      {
+        ultimoSync: ultimo?.tipo === 'instante' ? ultimo.em : ultimo?.tipo === 'idade' ? ultimoSyncSql : null,
+        fingerprint: estado.fingerprint,
+      },
+      extra,
+    );
+  }
+
+  /** A amostra de 30 min da batida completa (`edge_heartbeat`), com o último sync e a máquina que o estado corrente guarda. */
+  private async gravarAmostra(
+    tenantId: string,
+    unidadeId: string | null,
+    dto: any,
+    equipamentoId: string | undefined,
+    amostra: { ultimoSync: Date | SQL | null; fingerprint: string | null },
+    extra: any,
+  ) {
     // O histórico vai para a ativação DA MÁQUINA deste servidor — a do equipamento do token, ou a da máquina que ele informa
     // (edge antigo) —, ou para nenhuma; antes era "a" da empresa (`limit(1)` sem papel, V33): a batida do servidor da 2ª
     // loja ia para a ativação da 1ª. Lida só quando a amostra vai ser gravada (antes, a cada batida).
@@ -1244,10 +1299,11 @@ export class LicencaService {
       unidadeId: unidadeId ?? dto?.unidadeId ?? null,
       versao: dto?.versao ?? null,
       estado: dto?.estado ?? null,
-      ultimoSync: dto?.ultimoSync ? new Date(dto.ultimoSync) : null,
+      ultimoSync: amostra.ultimoSync as any,
       discoLivreMb: dto?.discoLivreMb != null ? Number(dto.discoLivreMb) : null,
       clientes: dto?.clientes != null ? Number(dto.clientes) : null,
-      fingerprint: dto?.fingerprint ?? null, // base do controle de instalação (F3)
+      // base do controle de instalação (F3) — e a máquina da janela de 30 min (EDGE-R1-107)
+      fingerprint: amostra.fingerprint ?? null,
       saude: dto?.saude ?? null, // status dos 5 serviços + uptime + restore + impressora
       erro: dto?.erro ?? null,
     });
@@ -1412,15 +1468,20 @@ export class LicencaService {
 
   // Status da licença no EDGE (servidor local): lê o sync_state que o daemon
   // mantém (lic_ativa 1/0). Sem registro ainda (antes do 1º ciclo) = libera.
-  async statusEdge() {
+  // EDGE-R1-103: com o MOTIVO que o daemon grava junto (`lic_motivo`: o da recusa da nuvem ou `sem_renovacao`) — lidos numa
+  // consulta só, o mesmo instante; o interceptor escreve a mensagem por ele (`mensagem-da-licenca.ts`).
+  async statusEdge(): Promise<{ ativa: boolean; tipo: string; motivo?: string | null }> {
     try {
       const r: any = await this.db.execute(
-        sql`select valor from sync_state where chave = 'lic_ativa' limit 1`,
+        sql`select chave, valor from sync_state where chave in ('lic_ativa', 'lic_motivo')`,
       );
-      const rows = r.rows ?? r;
-      const v = rows?.[0]?.valor;
+      const rows: any[] = r.rows ?? r ?? [];
+      const de = (chave: string) => rows.find((x) => x?.chave === chave)?.valor;
+      const v = de('lic_ativa');
       if (v == null) return { ativa: true, tipo: 'edge_sem_status' };
-      return v === '1' ? { ativa: true, tipo: 'ativa' } : { ativa: false, tipo: 'edge_bloqueado' };
+      return v === '1'
+        ? { ativa: true, tipo: 'ativa' }
+        : { ativa: false, tipo: 'edge_bloqueado', motivo: String(de('lic_motivo') ?? '').trim() || null };
     } catch {
       return { ativa: true, tipo: 'edge_erro' }; // fail-open
     }

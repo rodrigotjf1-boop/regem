@@ -85,6 +85,15 @@ descrever('pull — "reinicializar" pelo status do servidor (Postgres)', () => {
              ativacao_id uuid, tenant_id uuid, unidade_id uuid, versao text, estado text, ultimo_sync timestamptz,
              disco_livre_mb integer, clientes integer, fingerprint text, saude jsonb, erro text,
              recebido_em timestamptz not null default now())`);
+    // No CI as specs dividem o banco e cada uma cria a `edge_heartbeat` com as SUAS colunas (ERR-329): se outra chegou antes, o
+    // `if not exists` não acrescenta nada. A janela da amostra lê a máquina (`fingerprint`, EDGE-R1-107) — as colunas da batida.
+    for (const [col, tipo] of [
+      ['id', 'uuid default gen_random_uuid()'],
+      ['ativacao_id', 'uuid'], ['tenant_id', 'uuid'], ['unidade_id', 'uuid'], ['versao', 'text'], ['estado', 'text'],
+      ['ultimo_sync', 'timestamptz'], ['disco_livre_mb', 'integer'], ['clientes', 'integer'], ['fingerprint', 'text'],
+      ['saude', 'jsonb'], ['erro', 'text'], ['recebido_em', 'timestamptz not null default now()'],
+    ])
+      await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
     const db = drizzle(pool, { schema }) as any;
     svc = new SyncService(db);
     licenca = new LicencaService(db, {} as any, {} as any);

@@ -35,6 +35,7 @@ import {
   aceitaPacote,
   compararVersao,
   escolherRelease,
+  releaseComAssinaturaVencida,
   versaoRecolhida,
 } from './release-selecao';
 import { situacaoDaNuvem } from './conexao-nuvem';
@@ -1092,16 +1093,35 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     // nem pela tabela nem pelo env — só o instalador a atualiza. Sem url, até o atualizar.ps1
     // rodado à mão com -Forcar para na preparação, sem tocar em nada.
     const soInstalador = !aceitaPacote(atual);
-    const rel = rels.length && !soInstalador ? escolherRelease(rels, tenantId) : null;
+    // EDGE-R1-106: a assinatura v2 vencida tira a publicação da escolha (o instalador a recusaria) — vale a mais nova AINDA válida.
+    const agoraMs = Date.now();
+    const rel = rels.length && !soInstalador ? escolherRelease(rels, tenantId, agoraMs) : null;
+    const vencida = rels.length && !soInstalador ? releaseComAssinaturaVencida(rels, tenantId, atual, rel, agoraMs) : null;
     const expira = rel?.expira_em ? new Date(rel.expira_em as any).toISOString() : null;
     const doEnv = !rels.length && !soInstalador;
     const ultima =
       rel?.versao ??
       (doEnv ? (process.env.EDGE_LATEST_VERSION ?? process.env.APP_VERSION ?? '1') : atual);
+    const atualizar = compararVersao(ultima, atual) > 0;
     return {
       atual,
       ultima,
-      atualizar: compararVersao(ultima, atual) > 0,
+      atualizar,
+      // A versão mais nova publicada para esta loja que ficou de fora porque a assinatura venceu (null = nenhuma) e, quando nada
+      // válido mais novo sobrou, a mensagem que a loja vê no lugar de "sem atualização".
+      assinaturaVencida: vencida
+        ? {
+            versao: vencida.versao,
+            expiraEm: Number.isFinite(new Date(vencida.expira_em as any).getTime())
+              ? new Date(vencida.expira_em as any).toISOString()
+              : String(vencida.expira_em),
+          }
+        : null,
+      aviso:
+        vencida && !atualizar
+          ? `A versão ${vencida.versao} está publicada, mas a assinatura dela venceu — a distribuição precisa assinar de novo. ` +
+            'Nenhuma outra versão mais nova está liberada com assinatura válida.'
+          : null,
       soInstalador,
       url: rel?.url ?? (doEnv ? process.env.EDGE_UPDATE_URL ?? null : null),
       sha256: rel?.sha256 ?? (doEnv ? process.env.EDGE_UPDATE_SHA256 ?? null : null),
