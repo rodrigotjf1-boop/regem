@@ -63,6 +63,32 @@ describe('conferência rápida dos pedidos (edge/sync-pedidos-rapido.mjs)', () =
     const muitos = Array.from({ length: 3 }, (_, i) => ({ id: `0000000${i}-0000-4000-8000-000000000000`, v: 'x' }));
     expect(m.listaDaNuvem({ pedidos: muitos }, 2).ids).toHaveLength(2);
   });
+
+  it('EDGE-R1-81: a posição da lista paginada só vale na forma que a nuvem escreve; sem `proximo`, acabou', () => {
+    const pos = `1|2026-12-08T03:00:00.123456Z|${ID}`;
+    expect(m.CHAVE_DA_POSICAO).toBe('conferencia_pedidos_apos');
+    expect(m.posicaoDaLista(pos)).toBe(pos);
+    expect(m.posicaoDaLista(`0|2026-12-08T03:00:00.000000Z|${ID.toUpperCase()}`)).toBeTruthy();
+    for (const torta of ['', null, undefined, 'x', `2|2026-12-08T03:00:00.123456Z|${ID}`, `1|2026-12-08T03:00:00.123Z|${ID}`, `1|2026-12-08T03:00:00.123456Z|x`]) {
+      expect(m.posicaoDaLista(torta)).toBeNull();
+    }
+    expect(m.proximaPosicao({ pedidos: [], proximo: pos })).toBe(pos);
+    expect(m.proximaPosicao({ pedidos: [] })).toBeNull(); // a nuvem de antes da paginação
+    expect(m.proximaPosicao({ pedidos: [], proximo: null })).toBeNull();
+    expect(m.proximaPosicao([])).toBeNull();
+    expect(m.proximaPosicao(null)).toBeNull();
+  });
+
+  it('EDGE-R1-81: as duas páginas viram uma lista, a 1ª antes, sem repetir o que a continuação repete', () => {
+    const A = '00000001-0000-4000-8000-000000000000';
+    const B = '00000002-0000-4000-8000-000000000000';
+    const C = '00000003-0000-4000-8000-000000000000';
+    expect(m.juntarListas({ ids: [A, B], versoes: ['va', 'vb'] }, { ids: [B, C], versoes: ['vb2', 'vc'] })).toEqual({
+      ids: [A, B, C],
+      versoes: ['va', 'vb', 'vc'],
+    });
+    expect(m.juntarListas({ ids: [], versoes: [] }, { ids: [C], versoes: ['vc'] })).toEqual({ ids: [C], versoes: ['vc'] });
+  });
 });
 
 describe('o daemon usa a conferência (edge/sync-daemon.mjs)', () => {

@@ -39,10 +39,11 @@ export class SyncController {
   // Conferência rápida dos pedidos (ERR-280): a cada ~30 s o servidor da loja pergunta quais pedidos desta loja ele
   // precisa ter (id e versão) e pede pelo id o que falta — sem depender do cursor do pull. Só a nuvem responde: no
   // servidor da loja é 404 (`@CloudOnly`).
+  // `apos` (EDGE-R1-81): a posição que a página anterior devolveu em `proximo` — a lista é paginada.
   @Get('pedidos-pendentes')
   @CloudOnly()
-  pedidosPendentes(@SyncCtx() ctx: SyncCtxData) {
-    return this.service.pedidosPendentes(ctx.tenantId, ctx.unidadeId);
+  pedidosPendentes(@SyncCtx() ctx: SyncCtxData, @Query('apos') apos?: string) {
+    return this.service.pedidosPendentes(ctx.tenantId, ctx.unidadeId, apos);
   }
 
   @Post('pedidos-pendentes')

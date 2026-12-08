@@ -489,19 +489,47 @@ export class SyncService {
   // mais de uma), janela de espelho. A versão é a própria `updated_at` da linha, do mesmo jeito que o pull e o pedido pelo
   // id a entregam: é com ela que a cópia da loja foi gravada, e outra forma de escrever a mesma data (milissegundo, outro
   // fuso) daria "mais velho" para sempre — o servidor pediria o mesmo pedido a cada conferência.
-  async pedidosPendentes(tenantId: string, unidadeId?: string | null) {
+  // EDGE-R1-81 (auditoria do Edge, 07/12/2026 — V84, V39): a lista parava nos 500 primeiros da ordem, e com 501 esperando a
+  // loja o mais antigo nunca aparecia — a loja via zero faltando, nunca o pedia pelo id, e ele podia passar das 24 h antes dos
+  // outros. Agora a lista é PAGINADA pela mesma ordem com o id no desempate (prioridade, data, id): a página que tem mais
+  // traz `proximo` (a posição da última linha) e a loja pede a seguinte com `apos` — guardando a posição entre as conferências
+  // para chegar aos antigos mesmo com pedidos novos entrando no começo. Lê-se uma linha além do teto: a página cheia é "talvez
+  // mais", nunca "fim". A posição leva a data inteira (microssegundo, UTC), não a da lista (`v`, que é a da cópia da loja).
+  async pedidosPendentes(tenantId: string, unidadeId?: string | null, apos?: string | null) {
+    let depois: { prio: number; v: string; id: string } | null = null;
+    if (apos != null && apos !== '') {
+      const m = /^([01])\|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d{6})Z\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+        String(apos),
+      );
+      // A data tem de existir no calendário (o "30 de fevereiro" não vira 2 de março em silêncio, nem 500 no banco).
+      const dia = m ? new Date(`${m[2]}Z`) : null;
+      if (!m || !dia || Number.isNaN(dia.getTime()) || dia.toISOString().slice(0, 19) !== m[2]) {
+        throw new BadRequestException('Posição da lista de pedidos inválida.');
+      }
+      depois = { prio: Number(m[1]), v: `${m[2]}.${m[3]}Z`, id: m[4].toLowerCase() };
+    }
     const colunas = await this.colunasDe('pedido_externo');
     const porLoja = filtroLoja('pedido_externo', colunas, await this.lojaDoEdge(tenantId, unidadeId));
     const dias = await this.mirrorDias(tenantId);
     const r: any = await this.db.execute(sql`
-      select id, updated_at from pedido_externo
-       where tenant_id = ${tenantId}${porLoja}
-         and updated_at >= now() - (${dias} * interval '1 day')
-         and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
-              or updated_at > now() - interval '5 minutes')
-       order by (status = 'novo' and comanda_id is null) desc, updated_at desc
-       limit ${LIMITE_PEDIDOS_PENDENTES}`);
-    return { pedidos: (r.rows ?? r).map((x: any) => ({ id: String(x.id), v: x.updated_at })) };
+      select x.id, x.updated_at, x.prio,
+             to_char(x.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as pos_v
+        from (select id, updated_at, case when status = 'novo' and comanda_id is null then 1 else 0 end as prio
+                from pedido_externo
+               where tenant_id = ${tenantId}${porLoja}
+                 and updated_at >= now() - (${dias} * interval '1 day')
+                 and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
+                      or updated_at > now() - interval '5 minutes')) as x
+       ${depois ? sql`where (x.prio, x.updated_at, x.id) < (${depois.prio}::int, ${depois.v}::timestamptz, ${depois.id}::uuid)` : sql``}
+       order by x.prio desc, x.updated_at desc, x.id desc
+       limit ${LIMITE_PEDIDOS_PENDENTES + 1}`);
+    const linhas: any[] = r.rows ?? r;
+    const pagina = linhas.slice(0, LIMITE_PEDIDOS_PENDENTES);
+    const ultima = linhas.length > LIMITE_PEDIDOS_PENDENTES ? pagina[pagina.length - 1] : null;
+    return {
+      pedidos: pagina.map((x: any) => ({ id: String(x.id), v: x.updated_at })),
+      proximo: ultima ? `${Number(ultima.prio)}|${ultima.pos_v}|${String(ultima.id)}` : null,
+    };
   }
 
   // As linhas que o servidor da loja pediu na conferência rápida: os pedidos (mesmo escopo da lista — id de outra empresa

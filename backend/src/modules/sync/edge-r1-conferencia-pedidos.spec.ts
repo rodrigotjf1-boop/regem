@@ -1,0 +1,345 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import * as http from 'node:http';
+import { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import 'reflect-metadata';
+import { BadRequestException } from '@nestjs/common';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { SyncService } from './sync.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AUDITORIA DO EDGE (PDF 345cb252, 07/12/2026) — FRENTE D, a conferência rápida dos pedidos (ERR-280):
+//  • EDGE-R1-81: a lista da nuvem parava nos 500 primeiros da ordem; com 501 esperando a loja, o mais antigo nunca aparecia —
+//    em quatro conferências a loja viu zero faltando e não o pediu. Agora a lista é paginada (prioridade, data, id) e a loja
+//    guarda a posição entre as conferências.
+// A nuvem é o `SyncService` de verdade (banco do teste, empresas só deste arquivo); a loja é um banco NOVO só deste arquivo,
+// com as migrations do instalador (o daemon mexe no `sync_state`, sem empresa — ERR-329, ERR-990), e o daemon roda de verdade
+// (`--conferir-pedidos`), como o `edge-r1-recebimento-daemon.spec`.
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('edge-r1-conferencia-pedidos.spec: sem TEST_PG_URL — PULADO');
+
+jest.setTimeout(600_000);
+
+const BACKEND = join(__dirname, '..', '..', '..');
+// SYNC_DAEMON_DO_TESTE: outra cópia do daemon NA MESMA pasta (a versão antiga, para provar que o teste reprova nela).
+const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(BACKEND, 'edge', 'sync-daemon.mjs');
+const APLICAR = join(BACKEND, 'scripts', 'apply-all-local.mjs');
+
+/** Roda um processo node ASSÍNCRONO (a nuvem de teste responde neste mesmo processo). */
+function rodar(args: string[], env: Record<string, string>, ms = 300_000): Promise<{ codigo: number; saida: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, args, { cwd: BACKEND, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let saida = '';
+    p.stdout.on('data', (d) => (saida += d));
+    p.stderr.on('data', (d) => (saida += d));
+    const prazo = setTimeout(() => p.kill(), ms);
+    p.on('close', (codigo) => {
+      clearTimeout(prazo);
+      resolve({ codigo: codigo ?? -1, saida });
+    });
+  });
+}
+
+/** O resultado que o `--conferir-pedidos` imprime. */
+function resultado(saida: string): any {
+  const m = /conferir-pedidos: (\{.*\})/.exec(saida);
+  return m ? JSON.parse(m[1]) : null;
+}
+
+// ── A loja e a nuvem de teste (para os blocos com o daemon) ─────────────────────────────────────────────────────────────────
+const T = randomUUID();
+const LOJA = randomUUID();
+const SERVIDOR = randomUUID();
+const TOKEN = `tok-r81-${randomUUID()}`;
+let nuvem: Pool;
+let loja: Pool; // a sessão "como o daemon grava": marcada como sync (os gatilhos não carimbam a data nem anotam exclusão)
+let lojaUrl = '';
+let nomeBanco = '';
+let svc: SyncService;
+let srv: http.Server;
+let cloud = '';
+const errosDaNuvem: string[] = [];
+const pedidosPeloId: string[][] = []; // o que a loja pediu pelo id, por conferência
+const listas: string[] = []; // as consultas da lista (o `apos` de cada uma; '' = a 1ª página)
+
+if (URL_PG) {
+  beforeAll(async () => {
+    nuvem = new Pool({ connectionString: URL_PG, max: 4 });
+    svc = new SyncService(drizzle(nuvem, { schema }) as any);
+    // O banco da LOJA: um banco novo com as migrations do instalador (como o do CI e o de uma instalação nova).
+    nomeBanco = `regem_r81_${process.pid}_${Date.now()}`;
+    await nuvem.query(`create database "${nomeBanco}"`);
+    const u = new URL(URL_PG);
+    u.pathname = `/${nomeBanco}`;
+    lojaUrl = u.toString();
+    const mig = await rodar([APLICAR], { DATABASE_URL: lojaUrl, EDGE_MODE: 'true' });
+    if (mig.codigo !== 0) throw new Error(`as migrations do banco da loja falharam:\n${mig.saida.slice(-2000)}`);
+    loja = new Pool({ connectionString: lojaUrl, max: 4, options: '-c regem.sync=on' });
+    loja.on('error', () => undefined);
+    await loja.query(`create table if not exists sync_state (chave text primary key, valor text)`); // como o `ensureState` do daemon
+
+    await nuvem.query(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-81')`, [T]);
+    await nuvem.query(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja R1-81')`, [LOJA, T]);
+    await nuvem.query(
+      `insert into equipamento (id, tenant_id, unidade_id, tipo, nome, token) values ($1, $2, $3, 'servidor_local', 'Servidor', $4)`,
+      [SERVIDOR, T, LOJA, TOKEN],
+    );
+    await loja.query(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-81')`, [T]);
+    await loja.query(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja R1-81')`, [LOJA, T]);
+
+    // A NUVEM DE TESTE: a conferência no SyncService DE VERDADE (a lista e o pedido pelo id).
+    srv = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://x');
+      const caminho = url.pathname.replace(/^\/api\/v1/, '');
+      let corpo = '';
+      for await (const c of req) corpo += c;
+      const json = (status: number, o: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(o ?? {}));
+      };
+      try {
+        if (caminho.startsWith('/sync/') && req.headers['x-sync-token'] !== TOKEN) return json(401, { message: 'Token de sync inválido.' });
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'GET') {
+          const apos = url.searchParams.get('apos');
+          listas.push(apos ?? '');
+          return json(200, await svc.pedidosPendentes(T, LOJA, apos));
+        }
+        if (caminho === '/sync/pedidos-pendentes' && req.method === 'POST') {
+          const ids = JSON.parse(corpo || '{}').ids ?? [];
+          pedidosPeloId.push(ids);
+          return json(201, await svc.pedidosPorId(T, ids, LOJA));
+        }
+        if (caminho === '/edge/telemetria') return json(201, {});
+        if (caminho.startsWith('/edge/comandos')) return json(200, []);
+        return json(200, {}); // a batida, a licença e o resto: como o molde (`restauracao-daemon.spec`)
+      } catch (e: any) {
+        if (e instanceof BadRequestException) return json(400, { message: e.message });
+        errosDaNuvem.push(String(e?.stack ?? e));
+        return json(500, { message: String(e?.message ?? e) });
+      }
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  }, 600_000);
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    await loja?.end().catch(() => undefined);
+    if (nomeBanco) await nuvem?.query(`drop database if exists "${nomeBanco}" with (force)`).catch(() => undefined);
+    await nuvem?.query('delete from pedido_externo where tenant_id = $1', [T]).catch(() => undefined);
+    await nuvem?.query('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
+    await nuvem?.query('delete from unidade where tenant_id = $1', [T]).catch(() => undefined);
+    await nuvem?.query('delete from empresa where id = $1', [T]).catch(() => undefined);
+    await nuvem?.end().catch(() => undefined);
+  });
+}
+
+const ambienteDoDaemon = (extra: Record<string, string> = {}) => ({
+  EDGE_DATABASE_URL: lojaUrl,
+  DATABASE_URL: lojaUrl,
+  CLOUD_API: cloud,
+  SYNC_TOKEN: TOKEN,
+  EDGE_UNIDADE_ID: LOJA,
+  EDGE_MODE: 'true',
+  SYNC_FETCH_RETRIES: '1',
+  SYNC_PEDIDOS_INTERVALO_MS: '0', // sem a conferência rápida ao lado do ciclo
+  ...extra,
+});
+const conferir = (extra: Record<string, string> = {}) => rodar([DAEMON, '--conferir-pedidos'], ambienteDoDaemon(extra));
+const naLoja = async (ids: string[]) =>
+  Number((await loja.query(`select count(*)::int as n from pedido_externo where id = any($1::uuid[])`, [ids])).rows[0].n);
+const estado = async (chave: string) =>
+  ((await loja.query(`select valor from sync_state where chave = $1`, [chave])).rows[0]?.valor as string | undefined) ?? null;
+
+/**
+ * `n` pedidos esperando a loja na NUVEM (novo, sem venda, do mais novo ao mais antigo, 10 s entre eles, terminando `ateHa`
+ * antes de agora) e, na LOJA, a mesma cópia (mesma versão) dos `presentes` primeiros — como o pull os gravou.
+ */
+async function pedidos(n: number, presentes: number, ateHa = '1 minute') {
+  const linhas = (
+    await nuvem.query(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, status, criado_em, updated_at)
+       select $1, $2, 'ifood', 'novo', d, d
+         from (select now() - interval '${ateHa}' - g * interval '10 seconds' as d, g from generate_series(1, $3::int) g) s
+        order by g
+       returning id::text as id, updated_at::text as v, criado_em::text as c`,
+      [T, LOJA, n],
+    )
+  ).rows as { id: string; v: string; c: string }[];
+  const copia = linhas.slice(0, presentes);
+  if (copia.length) {
+    await loja.query(
+      `insert into pedido_externo (id, tenant_id, unidade_id, canal, status, criado_em, updated_at)
+       select x.id, $1, $2, 'ifood', 'novo', x.c, x.v
+         from unnest($3::uuid[], $4::timestamptz[], $5::timestamptz[]) as x(id, v, c)`,
+      [T, LOJA, copia.map((x) => x.id), copia.map((x) => x.v), copia.map((x) => x.c)],
+    );
+  }
+  return linhas.map((x) => x.id);
+}
+async function limparPedidos() {
+  pedidosPeloId.length = 0;
+  listas.length = 0;
+  await nuvem.query('delete from pedido_externo where tenant_id = $1', [T]);
+  await loja.query('delete from pedido_externo where tenant_id = $1', [T]);
+  await loja.query(`delete from sync_state where chave in ('conferencia_pedidos_apos')`);
+}
+
+// ── EDGE-R1-81 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+descrever('EDGE-R1-81: a lista da conferência é paginada (nuvem)', () => {
+  let pool: Pool;
+  let svcN: SyncService;
+  const TN = randomUUID();
+  const LOJA_N = randomUUID();
+  // Como a resposta chega ao servidor da loja: em JSON.
+  const pagina = async (apos?: string | null) => JSON.parse(JSON.stringify(await svcN.pedidosPendentes(TN, LOJA_N, apos)));
+  const novos = async (n: number, o: { mesmaData?: boolean } = {}) =>
+    (
+      await pool.query(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, status, criado_em, updated_at)
+         select $1, $2, 'ifood', 'novo', d, d
+           from (select ${o.mesmaData ? `date_trunc('second', now()) - interval '1 hour'` : `now() - g * interval '10 seconds'`} as d, g
+                   from generate_series(1, $3::int) g) s
+          order by g
+         returning id::text as id`,
+        [TN, LOJA_N, n],
+      )
+    ).rows.map((x) => x.id as string);
+  const limpar = () => pool.query('delete from pedido_externo where tenant_id = $1', [TN]);
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG, max: 3 });
+    svcN = new SyncService(drizzle(pool, { schema }) as any);
+    await pool.query(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-81 nuvem')`, [TN]);
+    await pool.query(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja R1-81 nuvem')`, [LOJA_N, TN]);
+  });
+  afterEach(() => limpar());
+  afterAll(async () => {
+    if (!pool) return;
+    await limpar().catch(() => undefined);
+    await pool.query('delete from sync_exclusao where tenant_id = $1', [TN]).catch(() => undefined);
+    await pool.query('delete from unidade where tenant_id = $1', [TN]).catch(() => undefined);
+    await pool.query('delete from empresa where id = $1', [TN]).catch(() => undefined);
+    await pool.end();
+  });
+
+  it('o cenário do auditor — 501 esperando a loja: a 1ª página traz 500 e a posição; a seguinte, o mais antigo', async () => {
+    const ids = await novos(501); // o 1º é o mais novo; o 501º, o mais antigo
+    const p1 = await pagina();
+    expect(p1.pedidos).toHaveLength(500);
+    expect(p1.pedidos.map((x: any) => x.id)).not.toContain(ids[500]);
+    // antes: a resposta não tinha `proximo` e o mais antigo nunca aparecia
+    expect(p1.proximo).toMatch(/^1\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\|[0-9a-f-]{36}$/);
+    const p2 = await pagina(p1.proximo);
+    expect(p2.pedidos.map((x: any) => x.id)).toEqual([ids[500]]);
+    expect(p2.proximo).toBeNull();
+  });
+
+  it('exatamente 500 é o fim, sem `proximo` — a nuvem lê uma linha além do teto para saber se há mais (V84)', async () => {
+    await novos(500);
+    const p1 = await pagina();
+    expect(p1.pedidos).toHaveLength(500);
+    expect(p1.proximo).toBeNull();
+  });
+
+  it('a mesma data em 501 pedidos: o id desempata — nenhum repetido, nenhum pulado entre as páginas (ordem total, V168)', async () => {
+    const ids = await novos(501, { mesmaData: true });
+    const p1 = await pagina();
+    const p2 = await pagina(p1.proximo);
+    const vistos = [...p1.pedidos, ...p2.pedidos].map((x: any) => x.id);
+    expect(vistos).toHaveLength(501);
+    expect(new Set(vistos)).toEqual(new Set(ids));
+  });
+
+  it('o que espera a loja vem antes do que só mudou nos últimos 5 min, também na posição', async () => {
+    const esperando = await novos(500);
+    // 1 pedido já aceito (com venda) que mudou agora: entra pela regra dos "últimos 5 min", DEPOIS dos que esperam.
+    const aceito = (
+      await pool.query(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, status, comanda_id, criado_em, updated_at)
+         values ($1, $2, 'ifood', 'confirmado', gen_random_uuid(), now() - interval '2 hours', now()) returning id::text as id`,
+        [TN, LOJA_N],
+      )
+    ).rows[0].id;
+    const p1 = await pagina();
+    expect(new Set(p1.pedidos.map((x: any) => x.id))).toEqual(new Set(esperando));
+    const p2 = await pagina(p1.proximo);
+    expect(p2.pedidos.map((x: any) => x.id)).toEqual([aceito]);
+    expect(p2.proximo).toBeNull();
+  });
+
+  it('a posição torta é recusada com 400 (também a data que não existe no calendário); vazia = do começo', async () => {
+    await expect(svcN.pedidosPendentes(TN, LOJA_N, `1|2026-12-08T03:00:00.123456Z|${randomUUID()}`)).resolves.toBeTruthy();
+    for (const torta of [
+      'x',
+      `2|2026-12-08T03:00:00.123456Z|${randomUUID()}`,
+      `1|2026-12-08T03:00:00.123Z|${randomUUID()}`,
+      `1|2026-02-30T03:00:00.123456Z|${randomUUID()}`,
+      `1|2026-12-08T03:00:00.123456Z|nao-e-uuid`,
+      `1|2026-12-08T03:00:00.123456Z|${randomUUID()}|a mais`,
+    ]) {
+      await expect(svcN.pedidosPendentes(TN, LOJA_N, torta)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(svcN.pedidosPendentes(TN, LOJA_N, '')).resolves.toBeTruthy();
+  });
+});
+
+descrever('EDGE-R1-81: o servidor da loja chega ao pedido mais antigo (daemon de verdade)', () => {
+  afterEach(() => limparPedidos());
+
+  it('o cenário do auditor — 501 esperando, os 500 mais novos já na loja: o mais antigo chega (antes: 4 conferências e nada)', async () => {
+    const ids = await pedidos(501, 500);
+    const maisAntigo = ids[500];
+    expect(await naLoja([maisAntigo])).toBe(0);
+    for (let i = 0; i < 4; i++) {
+      const r = await conferir();
+      expect(r.codigo).toBe(0);
+      if (i === 0) expect(resultado(r.saida)).toMatchObject({ lista: 501, faltavam: 1, gravados: 1 });
+    }
+    // antes: a lista repetia os mesmos 500 nas quatro conferências, zero faltando, nada pedido pelo id
+    expect(await naLoja([maisAntigo])).toBe(1);
+    expect(pedidosPeloId[0]).toEqual([maisAntigo]);
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  it('1.010 já na loja antes do que falta (N+10, V84): a posição guardada entre as conferências chega a ele — mesmo com novos entrando', async () => {
+    const ids = await pedidos(1011, 1010);
+    const maisAntigo = ids[1010];
+    // 1ª conferência: a 1ª página e a continuação (do 501º ao 1.000º) — todos já na loja; a posição fica guardada.
+    const r1 = await conferir();
+    expect(r1.codigo).toBe(0);
+    expect(resultado(r1.saida)).toMatchObject({ lista: 1000, faltavam: 0 });
+    const posicao = await estado('conferencia_pedidos_apos');
+    expect(posicao).toMatch(/^1\|.+\|[0-9a-f-]{36}$/);
+    // Entre as conferências, 5 pedidos NOVOS chegam à nuvem (ainda não na loja): entram no começo da lista.
+    const recentes = await pedidos(5, 0, '1 second');
+    // 2ª conferência: a 1ª página (com os 5 novos) e a continuação DE ONDE PAROU — o mais antigo vem junto.
+    const r2 = await conferir();
+    expect(r2.codigo).toBe(0);
+    expect(listas.filter((x) => x === posicao)).toHaveLength(1);
+    expect(await naLoja([maisAntigo])).toBe(1);
+    expect(await naLoja(recentes)).toBe(5);
+    // chegou ao fim: a próxima continua logo depois da 1ª página
+    expect(await estado('conferencia_pedidos_apos')).toBe('');
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  it('sobrando faltantes além do teto do pedido pelo id (200), a posição não anda: nada da página fica para trás', async () => {
+    const ids = await pedidos(1011, 500);
+    for (let i = 0; i < 4; i++) {
+      const r = await conferir();
+      expect(r.codigo).toBe(0);
+    }
+    // 200 + 200 + 100 da 2ª página (a posição parada nela) e, só então, os 11 da 3ª
+    expect(pedidosPeloId.map((x) => x.length)).toEqual([200, 200, 100, 11]);
+    expect(await naLoja(ids)).toBe(1011);
+    expect(errosDaNuvem).toEqual([]);
+  });
+});
+

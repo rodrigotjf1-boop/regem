@@ -93,6 +93,7 @@ import { conferirAMarca, gravarOResultado, novaTentativa, pegarOPedido } from '.
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
+  CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas,
 } from './sync-pedidos-rapido.mjs';
 import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
@@ -3302,6 +3303,18 @@ let conferenciaEmCurso = null; // a promessa da conferência em curso — o cicl
 let conferenciaFalhasSeguidas = 0;
 let conferenciaPausadaAte = 0;
 let conferenciaOkEm = null;
+// EDGE-R1-81: a posição da lista paginada como está gravada (`CHAVE_DA_POSICAO`); undefined = ainda não lida neste processo.
+let posicaoGravada;
+// Grava de onde a próxima conferência continua. A falha não perde nada: a próxima relê a mesma página.
+async function guardarPosicaoDaLista(posicao) {
+  if (posicao === posicaoGravada) return;
+  try {
+    await setState(CHAVE_DA_POSICAO, posicao);
+    posicaoGravada = posicao;
+  } catch (e) {
+    console.warn(`pedidos: não gravei a posição da lista (${causaErro(e)}) — a próxima conferência relê a mesma página`);
+  }
+}
 // O pedido que a LOJA já tocou (aceitou, cancelou) a conferência NUNCA sobrescreve — nem escolhe para pedir. Com o
 // relógio daqui atrasado (−11 s na loja em 22/10), o aceite sai com data ANTERIOR a uma mudança recente da nuvem
 // (pagamento aprovado, por exemplo): pela data, a versão da nuvem pareceria mais nova, a conferência a traria de volta
@@ -3440,10 +3453,38 @@ async function conferirPedidos({ forcar = false } = {}) {
       return { semRota: true };
     }
     if (!res.ok) throw new Error(`lista dos pedidos HTTP ${res.status}: ${String(await res.text()).slice(0, 200)}`);
-    const { ids, versoes } = listaDaNuvem(await res.json());
+    const corpo = await res.json();
+    let { ids, versoes } = listaDaNuvem(corpo);
+    // EDGE-R1-81 (auditoria do Edge, 07/12/2026 — V84): a lista parava nos 500 primeiros e, com 501 esperando a loja, o mais
+    // antigo nunca era visto. Agora, com mais de uma página, vem também uma CONTINUAÇÃO a partir da posição guardada (ou logo
+    // depois da 1ª página): a 1ª — onde entra o pedido novo — é lida toda vez, e a continuação anda uma página por conferência
+    // até o fim e recomeça. Sem `proximo` (tudo coube, ou a nuvem é de antes da paginação) é como antes.
+    let posicao = null; // de onde a próxima conferência continua: null = não mexer; '' = logo depois da 1ª página
+    const depoisDaPrimeira = proximaPosicao(corpo);
+    if (depoisDaPrimeira) {
+      const lida = await getState(CHAVE_DA_POSICAO, ''); // a falha da leitura derruba a conferência — "não li" não é "do começo"
+      posicaoGravada = lida;
+      const guardada = posicaoDaLista(lida);
+      const res2 = await fetchT(
+        `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
+        { headers: { 'x-sync-token': TOKEN } },
+        CONFERENCIA_TIMEOUT_MS,
+      );
+      if (!res2.ok) {
+        // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
+        if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
+        throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+      }
+      const corpo2 = await res2.json();
+      ({ ids, versoes } = juntarListas({ ids, versoes }, listaDaNuvem(corpo2)));
+      posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+    } else if (posicaoGravada) {
+      posicao = ''; // a lista voltou a caber numa página: a posição velha sai
+    }
     let gravados = 0;
     let foraDoCursor = 0;
     let faltavam = 0;
+    let tudoPedido = true; // todos os que faltavam couberam neste pedido pelo id
     if (ids.length) {
       // O que falta aqui ou está mais velho — no Postgres, com a versão inteira (a nuvem manda como o pull manda).
       // Falta aqui, ou está mais velho E a loja ainda não tocou nele (`PEDIDO_AINDA_NAO_TOCADO`). Na ordem da lista: o que
@@ -3458,6 +3499,7 @@ async function conferirPedidos({ forcar = false } = {}) {
         [ids, versoes],
       );
       const faltam = r.rows.map((x) => x.id).slice(0, LIMITE_POR_ID);
+      tudoPedido = r.rows.length <= LIMITE_POR_ID;
       faltavam = faltam.length;
       if (faltam.length) {
         const res2 = await fetchT(`${CLOUD}/sync/pedidos-pendentes`, {
@@ -3480,6 +3522,9 @@ async function conferirPedidos({ forcar = false } = {}) {
         }
       }
     }
+    // A posição só anda com a página tratada inteira (V84): sobrando faltantes além do teto do pedido pelo id, a mesma
+    // continuação volta na próxima conferência (o que já chegou não é pedido de novo).
+    if (posicao != null && tudoPedido) await guardarPosicaoDaLista(posicao);
     if (conferenciaFalhasSeguidas > 0) console.log(`pedidos: conferência rápida voltou (${conferenciaFalhasSeguidas} falha(s) antes)`);
     conferenciaFalhasSeguidas = 0;
     conferenciaOkEm = new Date();
