@@ -106,6 +106,57 @@ try {
     assert.equal(cartaoCom(g, 'e2')[0].apoio, '192.168.0.30');
   });
 
+  // EDGE-R1-110 (auditoria do Edge, PDF 345cb252, 07/12/2026) — o cenário do auditor: os servidores A e B com o mesmo nome do
+  // Windows (SERVIDOR) e uma ponte do chat registrada na loja A, rodando nesse PC. "Por PC": com as duas lojas, a ponte de A ia
+  // para o cartão do servidor B (o mapa só pelo nome ficava com o último servidor lido); com A sozinha, para o de A.
+  {
+    const srvA2 = { id: 'sA', nome: 'Servidor A', tipo: 'servidor_local', ativo: true, unidadeId: 'A', servidor: { rede: { ip: '192.168.0.2', maquina: 'SERVIDOR' } } };
+    const srvB2 = { id: 'sB', nome: 'Servidor B', tipo: 'servidor_local', ativo: true, unidadeId: 'B', servidor: { rede: { ip: '192.168.0.2', maquina: 'SERVIDOR' } } };
+    const ponteA = { id: 'pcA', nome: 'Ponte da loja A', tipo: 'ponte_chat', ativo: true, pareado: true, unidadeId: 'A', ponte: { maquina: 'SERVIDOR', vistoEm: agora, viva: true, ligada: true } };
+    const todos2 = [srvA2, srvB2, ponteA];
+    caso('EDGE-R1-110: as duas lojas na tela — a ponte da loja A fica no cartão do servidor A, nunca no do B', () => {
+      for (const ordem of [todos2, [srvB2, srvA2, ponteA]]) {
+        const g = E.agruparPorPc(ordem, ordem, null, nomeDaLoja);
+        const [cartao] = cartaoCom(g, 'pcA');
+        assert.ok(cartao, 'a ponte sumiu da tela');
+        assert.deepEqual(cartao.itens.map((i) => i.id).sort(), ['pcA', 'sA'], `a ponte foi para ${cartao.chave}`);
+      }
+    });
+    caso('EDGE-R1-110: só a loja A na tela — a ponte no cartão do servidor A (como já era)', () => {
+      const g = E.agruparPorPc([srvA2, ponteA], todos2, null, nomeDaLoja);
+      assert.deepEqual(cartaoCom(g, 'pcA')[0].itens.map((i) => i.id).sort(), ['pcA', 'sA']);
+    });
+    caso('EDGE-R1-110: com MAIS DE UM candidato (a ponte sem loja e os dois "SERVIDOR"), a ponte aparece sem PC — em "Outros aparelhos"', () => {
+      const semLoja = { ...ponteA, id: 'pc0', unidadeId: null };
+      const lista = [srvA2, srvB2, semLoja];
+      const g = E.agruparPorPc(lista, lista, null, nomeDaLoja);
+      const [cartao] = cartaoCom(g, 'pc0');
+      assert.equal(cartao.chave, 'outros');
+      assert.equal(cartaoCom(g, 'sA')[0].itens.some((i) => i.id === 'pc0'), false);
+      assert.equal(cartaoCom(g, 'sB')[0].itens.some((i) => i.id === 'pc0'), false);
+    });
+    caso('EDGE-R1-110: dois PCs da MESMA loja com o mesmo nome do Windows (IPs diferentes) — a ponte não escolhe um deles', () => {
+      const e1 = { id: 'e1', nome: 'Estação 1', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.31', maquina: 'CAIXA' } };
+      const e2 = { id: 'e2', nome: 'Estação 2', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.32', maquina: 'CAIXA' } };
+      const p = { ...ponteA, id: 'pX', ponte: { ...ponteA.ponte, maquina: 'caixa' } };
+      const g = E.agruparPorPc([e1, e2, p], [e1, e2, p], null, nomeDaLoja);
+      assert.equal(cartaoCom(g, 'pX')[0].chave, 'outros');
+    });
+    caso('EDGE-R1-110: a ponte de uma loja só com o PC dela (uma loja) — vai para o PC de mesmo nome; sem PC, o cartão só dela', () => {
+      const est = { id: 'e1', nome: 'Estação delivery', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.40', maquina: 'PC-DELIVERY' } };
+      const p = { ...ponteA, id: 'pD', ponte: { ...ponteA.ponte, maquina: 'pc-delivery' } };
+      const g = E.agruparPorPc([est, p], [est, p], null, nomeDaLoja);
+      assert.deepEqual(cartaoCom(g, 'pD')[0].itens.map((i) => i.id).sort(), ['e1', 'pD']);
+      // Um PC com o mesmo nome só em OUTRA loja não é o PC desta ponte: ela fica no cartão próprio, com a loja dela.
+      const outraLoja = { ...est, unidadeId: 'B' };
+      const g2 = E.agruparPorPc([outraLoja, p], [outraLoja, p], null, nomeDaLoja);
+      const [proprio] = cartaoCom(g2, 'pD');
+      assert.match(proprio.chave, /^maq:/);
+      assert.equal(proprio.itens.length, 1);
+      assert.match(proprio.apoio, /^Loja A · só a ponte do chat neste PC/);
+    });
+  }
+
   // EDGE-R1-76 — a mesma regra do `edgeAtivo` com a loja do registro (common/edge-ativo.ts).
   caso('EDGE-R1-76: o servidor da loja A não trava o equipamento da loja B; sem loja, qualquer servidor da empresa trava', () => {
     const s = { ativo: true, unidades: ['A'], semUnidade: false };
