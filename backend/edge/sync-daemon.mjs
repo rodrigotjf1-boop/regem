@@ -2683,17 +2683,27 @@ async function coletarSaude() {
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
 
-async function heartbeat(pullN, pushN, erro, comSaude) {
+async function heartbeat(pullN, pushN, erro, comSaude, { presenca = false } = {}) {
   try {
+    // EDGE-R1-127: o "último sync" é o fim do último ciclo CONCLUÍDO com sucesso (`marcarSync(true)` → `sync_ultimo_ok`), nunca a
+    // hora desta batida — a do ciclo que falhou mandava "agora" junto com o erro e a frota via o sync em dia. A hora da batida
+    // vai à parte (`batidaEm`, o mesmo relógio): a nuvem conta a idade pela diferença, no relógio dela. Sem a leitura (banco
+    // fora), vai sem o último sync e a nuvem mantém o que tinha.
+    let ultimoOk = null;
+    try { ultimoOk = (await getState('sync_ultimo_ok', '')) || null; } catch { /* a nuvem guarda o que tinha */ }
     const corpo = {
       versao: process.env.APP_VERSION || '1',
       comSaude: !!comSaude, // a nuvem só anexa comandos/atualização na batida do fim do ciclo
       estado: erro ? 'erro' : 'sync_ok',
-      ultimoSync: new Date().toISOString(),
+      ultimoSync: ultimoOk,
+      batidaEm: new Date().toISOString(),
       clientes: Number(process.env.EDGE_CLIENTES || 0) || null,
       erro: erro || null,
       unidadeId: process.env.EDGE_UNIDADE_ID || null, // saúde/roteamento POR LOJA (F1)
     };
+    // EDGE-R1-108: a batida antecipada e a de antes da restauração são só PRESENÇA ("estou vivo"): a nuvem não troca por ela o
+    // estado nem o erro do ciclo anterior e não grava com ela a amostra de 30 min (que ficava sem a saúde e sem o disco).
+    if (presenca) corpo.presenca = true;
     if (comSaude) {
       // Só no fim do ciclo (60s): fingerprint + status dos serviços + disco/ram/restore.
       corpo.fingerprint = fpEdge();
@@ -3529,7 +3539,7 @@ async function ciclo() {
     // disso é uma requisição por minuto por loja sem função — em 5.000 lojas, 83 por segundo.
     const precisaPingCedo =
       cicloAnteriorMs > 30000 || (await getState('restaurar_solicitado', '0')) === '1';
-    if (precisaPingCedo) await heartbeat(0, 0, null);
+    if (precisaPingCedo) await heartbeat(0, 0, null, false, { presenca: true }); // só presença (EDGE-R1-108)
     const inicioCiclo = Date.now();
     // Antes de qualquer troca: tira do banco o que é de OUTRA loja (uma vez por instalação).
     // Rodando depois do push, a loja chegaria a empurrar linhas que vai apagar na sequência.
@@ -3571,7 +3581,7 @@ async function ciclo() {
     await conferirRestauracaoPresa();
     // Restauração sob demanda (botão do app grava a flag em sync_state).
     if ((await getState('restaurar_solicitado', '0')) === '1') {
-      await heartbeat(p, u, erro); // ping ANTES do restore longo (mantém a nuvem deferindo)
+      await heartbeat(p, u, erro, false, { presenca: true }); // ping ANTES do restore longo (mantém a nuvem deferindo; só presença)
       // RESTORE = SNAPSHOT (arquivo). A paginação linha-a-linha foi APOSENTADA (frágil a
       // 502-por-lote/FK/cursor, "não carregava local" — decisão do gestor 01/09). Baixa UM
       // arquivo da nuvem e carrega numa transação com FK desligada. Sem fallback pro

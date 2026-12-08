@@ -72,4 +72,114 @@ descrever('heartbeat — a batida antecipada não apaga o disco medido (DP-4)', 
     await licenca.heartbeat(t, null, { ...base, discoLivreMb: 120 }, eq);
     expect(await disco(eq)).toBe(120);
   });
+
+  // ===== Auditoria do Edge, PDF 345cb252, frente K: o estado corrente e a amostra de 30 min =====
+  const linha = async (eq: string) =>
+    (await q('select estado, erro, ultimo_sync, disco_livre_mb, recebido_em from edge_status where equipamento_id = $1', [eq])).rows[0];
+  const amostras = async (t: string) =>
+    (
+      await q(
+        'select estado, erro, disco_livre_mb, saude, fingerprint, ultimo_sync from edge_heartbeat where tenant_id = $1 order by recebido_em, id',
+        [t],
+      )
+    ).rows;
+  const novaEmpresa = async (nome: string) => {
+    const t = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, $2)`, [t, nome]);
+    criadas.push(t);
+    return t;
+  };
+  /** O instante gravado está a menos de `folgaMs` de `alvoMs` (o Postgres e o teste na mesma máquina). */
+  const perto = (d: any, alvoMs: number, folgaMs = 5_000) => d != null && Math.abs(new Date(d).getTime() - alvoMs) < folgaMs;
+
+  // EDGE-R1-127: o daemon mandava `ultimoSync = agora` em TODA batida, também na do ciclo que falhou, e a nuvem gravava por cima.
+  it('EDGE-R1-127 (daemon antigo): a batida do ciclo que falhou não vira o "último sync" — fica o do último ciclo em dia', async () => {
+    const t = await novaEmpresa('teste ultimo sync 127');
+    const eq = randomUUID();
+    const emDia = new Date(Date.now() - 8 * 60_000).toISOString(); // "18h00": o último ciclo que deu certo
+    await licenca.heartbeat(t, null, { versao: '1.30.17', estado: 'sync_ok', comSaude: true, ultimoSync: emDia, saude: {} }, eq);
+    expect(new Date((await linha(eq)).ultimo_sync).toISOString()).toBe(emDia);
+    // "18h08": o ciclo falha e o daemon antigo manda a hora desta batida no `ultimoSync`, junto com o erro.
+    await licenca.heartbeat(
+      t,
+      null,
+      { versao: '1.30.17', estado: 'erro', erro: 'push: HTTP 502', comSaude: true, ultimoSync: new Date().toISOString(), saude: {} },
+      eq,
+    );
+    const l = await linha(eq);
+    expect([l.estado, l.erro]).toEqual(['erro', 'push: HTTP 502']);
+    expect(new Date(l.ultimo_sync).toISOString()).toBe(emDia); // antes: a hora da batida que falhou
+  });
+
+  it('EDGE-R1-127 (daemon novo): o último ciclo concluído pela idade — com o relógio do PC 3 h adiantado, na hora da nuvem', async () => {
+    const t = await novaEmpresa('teste ultimo sync relogio');
+    const eq = randomUUID();
+    const relogioDoPc = Date.now() + 3 * 3_600_000;
+    const corpo = {
+      versao: '1.30.19',
+      estado: 'erro',
+      erro: 'pull: sem rede',
+      comSaude: true,
+      saude: {},
+      batidaEm: new Date(relogioDoPc).toISOString(),
+      ultimoSync: new Date(relogioDoPc - 8 * 60_000).toISOString(), // o último ciclo em dia, 8 min antes, no relógio do PC
+    };
+    await licenca.heartbeat(t, null, corpo, eq);
+    const guardado = (await linha(eq)).ultimo_sync;
+    expect(perto(guardado, Date.now() - 8 * 60_000)).toBe(true); // antes: 2 h 52 min no futuro (e a frota via "em dia")
+    // A batida seguinte sem o último ok (o banco da loja não respondeu a leitura): fica o guardado, nunca null.
+    await licenca.heartbeat(t, null, { ...corpo, ultimoSync: null, batidaEm: new Date(relogioDoPc + 60_000).toISOString() }, eq);
+    expect(new Date((await linha(eq)).ultimo_sync).getTime()).toBe(new Date(guardado).getTime());
+    // A amostra de 30 min leva o mesmo último sync do estado corrente.
+    expect((await amostras(t)).map((a: any) => new Date(a.ultimo_sync).getTime())).toEqual([new Date(guardado).getTime()]);
+  });
+
+  // EDGE-R1-108: a batida antecipada (ciclo anterior longo, restauração pedida) mandava "sync_ok" sem erro, sem saúde e sem disco —
+  // trocava o estado do ciclo que falhou e ocupava a amostra de 30 min, deixando de fora a do fim do ciclo.
+  it('EDGE-R1-108: a presença não troca o estado nem o erro e não ocupa a amostra; a do fim do ciclo grava a amostra com a saúde e o disco', async () => {
+    const t = await novaEmpresa('teste presenca 108');
+    const eq = randomUUID();
+    const ok = new Date(Date.now() - 90_000).toISOString();
+    // A antecipada do daemon novo: presença.
+    await licenca.heartbeat(
+      t,
+      null,
+      { versao: '1.30.19', estado: 'sync_ok', comSaude: false, presenca: true, batidaEm: new Date().toISOString(), ultimoSync: ok },
+      eq,
+    );
+    expect(await amostras(t)).toEqual([]); // antes: a amostra de 30 min sem a saúde e sem o disco
+    // O fim do mesmo ciclo: falhou, com a saúde e 9.000 MB livres.
+    await licenca.heartbeat(
+      t,
+      null,
+      {
+        versao: '1.30.19',
+        estado: 'erro',
+        erro: 'push: HTTP 502',
+        comSaude: true,
+        discoLivreMb: 9000,
+        saude: { servicos: { pg: 'Running' } },
+        fingerprint: 'fp-108',
+        batidaEm: new Date().toISOString(),
+        ultimoSync: ok,
+      },
+      eq,
+    );
+    const lista = await amostras(t);
+    expect(lista).toHaveLength(1); // antes: só a da antecipada ("sync_ok", sem nada) — a do fim do ciclo ficava de fora
+    expect([lista[0].estado, lista[0].erro, lista[0].disco_livre_mb, lista[0].saude?.servicos?.pg, lista[0].fingerprint]).toEqual([
+      'erro',
+      'push: HTTP 502',
+      9000,
+      'Running',
+      'fp-108',
+    ]);
+    // A antecipada do ciclo seguinte pelo daemon ANTIGO (`comSaude: false`, "sync_ok", sem erro, a hora dela no `ultimoSync`).
+    await licenca.heartbeat(t, null, { versao: '1.30.17', estado: 'sync_ok', comSaude: false, ultimoSync: new Date().toISOString() }, eq);
+    const l = await linha(eq);
+    expect([l.estado, l.erro, l.disco_livre_mb]).toEqual(['erro', 'push: HTTP 502', 9000]); // antes: "sync_ok" sem o erro
+    expect(perto(l.recebido_em, Date.now())).toBe(true); // a presença conta: o servidor está vivo
+    expect(perto(l.ultimo_sync, Date.parse(ok), 1_000)).toBe(true); // e não vira "último sync"
+    expect(await amostras(t)).toHaveLength(1);
+  });
 });
