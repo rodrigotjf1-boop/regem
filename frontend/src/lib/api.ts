@@ -1474,8 +1474,9 @@ export const api = {
       return { entregadores: Array.isArray(antiga) ? antiga : [] };
     }
   },
-  relatorioEntregas: (inicio: string, fim: string) => // Frente 4 — relatório por período
-    req(`/entregador/relatorio?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`),
+  // Frente 4 — relatório por período, da loja em uso; `todas` = o total das lojas (só o presidente; REL-R1-05).
+  relatorioEntregas: (inicio: string, fim: string, todas?: boolean) =>
+    req(`/entregador/relatorio?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`, daRede(todas)),
   aceitarDelivery: (id: string) =>
     req(`/delivery/pedidos/${id}/aceitar`, { method: 'POST', body: '{}' }),
   avancarDelivery: (id: string, body?: Record<string, unknown>) =>

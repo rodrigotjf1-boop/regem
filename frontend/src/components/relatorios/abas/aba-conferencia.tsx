@@ -1,7 +1,7 @@
 'use client';
 
 import { api } from '@/lib/api';
-import { ListaDados, Selo, texto2 } from '@/components/ui/lista';
+import { ListaDados, Selo, texto2, type Coluna } from '@/components/ui/lista';
 import { Indicadores } from '@/components/relatorios/pecas';
 import { useLeitura } from '@/components/relatorios/leitura';
 import { AvisoSemValores, Bloco, BotaoCsv, Parte, SemDados } from '@/components/relatorios/bloco';
@@ -11,8 +11,13 @@ import { plural, rs, type PropsDaAba } from '@/components/relatorios/formatos';
 
 // ABA CONFERÊNCIA DE VALORES — `/relatorios/conferencia-valores`: decompõe o pedido em quem bancou
 // o quê, por canal. Lê só as colunas separadas por origem (mig 241).
+// Sem "Ver valores em R$" (REL-R1-04): o servidor já manda os valores anulados; a tela mostra e
+// exporta só as quantidades — pedidos por canal, a cobertura e quantas vezes cada taxa apareceu —,
+// como as outras abas, sem as colunas de valor (nem de traços).
 
 const valor = { classe: 'whitespace-nowrap font-mono' };
+/** A coluna em R$ só para quem vê valores (o mesmo jeito da aba do canal). */
+const dinheiro = (verFin: boolean, titulo: string, celula: Coluna<any>['celula']): Coluna<any>[] => (verFin ? [{ titulo, celula, ...valor }] : []);
 
 export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acompanhar }: PropsDaAba) {
   const conferencia = useLeitura<any>(() => api.relatorioConferencia(inicio, fim, todas), chave, true, versao, acompanhar);
@@ -41,10 +46,12 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
             <div className="space-y-5">
               <Indicadores
                 itens={[
-                  { rotulo: 'Faturamento', valor: rs(t.faturamento), apoio: 'produtos + serviços da loja' },
-                  { rotulo: 'Você bancou em desconto', valor: rs(t.descontoLoja), apoio: 'sai do seu bolso' },
-                  { rotulo: 'Marketplace bancou', valor: rs(t.descontoMarketplace), apoio: 'volta no repasse — confira no extrato' },
-                  { rotulo: 'Cliente pagou', valor: rs(t.clientePagou), apoio: plural(t.pedidos, 'pedido', 'pedidos') },
+                  verFin && { rotulo: 'Faturamento', valor: rs(t.faturamento), apoio: 'produtos + serviços da loja' },
+                  verFin && { rotulo: 'Você bancou em desconto', valor: rs(t.descontoLoja), apoio: 'sai do seu bolso' },
+                  verFin && { rotulo: 'Marketplace bancou', valor: rs(t.descontoMarketplace), apoio: 'volta no repasse — confira no extrato' },
+                  verFin
+                    ? { rotulo: 'Cliente pagou', valor: rs(t.clientePagou), apoio: plural(t.pedidos, 'pedido', 'pedidos') }
+                    : { rotulo: 'Pedidos', valor: t.pedidos ?? 0, apoio: 'com o valor separado por origem' },
                 ]}
               />
               {c.cobertura && c.cobertura.pct < 100 && (
@@ -56,7 +63,7 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
               <Bloco
                 id="conf-canal-titulo"
                 titulo="Por canal"
-                acoes={<BotaoCsv nome="conferencia-valores" linhas={canais} />}
+                acoes={<BotaoCsv nome="conferencia-valores" linhas={verFin ? canais : canais.map((x) => ({ canal: x.canal, pedidos: x.pedidos }))} />}
               >
                 <ListaDados
                   legenda="Conferência de valores por canal"
@@ -66,14 +73,14 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                   colunas={[
                     { titulo: 'Canal', celula: (x) => <span className="break-words font-bold capitalize">{x.canal}</span> },
                     { titulo: 'Pedidos', celula: (x) => x.pedidos, classe: 'font-mono' },
-                    { titulo: 'Venda bruta', celula: (x) => rs(x.venda_bruta), ...valor },
-                    { titulo: 'Você bancou', celula: (x) => rs(x.desconto_loja), ...valor },
-                    { titulo: 'Eles bancaram', celula: (x) => rs(x.desconto_marketplace), ...valor },
-                    { titulo: 'Entrega (sua)', celula: (x) => rs(x.taxa_entrega_loja), ...valor },
-                    { titulo: 'Taxas de serviço', celula: (x) => rs(x.taxas_servico), ...valor },
-                    { titulo: 'Gorjeta', celula: (x) => rs(x.gorjeta), ...valor },
-                    { titulo: 'Faturamento', celula: (x) => <b>{rs(x.faturamento)}</b>, ...valor },
-                    { titulo: 'Cliente pagou', celula: (x) => rs(x.cliente_pagou), ...valor },
+                    ...dinheiro(verFin, 'Venda bruta', (x) => rs(x.venda_bruta)),
+                    ...dinheiro(verFin, 'Você bancou', (x) => rs(x.desconto_loja)),
+                    ...dinheiro(verFin, 'Eles bancaram', (x) => rs(x.desconto_marketplace)),
+                    ...dinheiro(verFin, 'Entrega (sua)', (x) => rs(x.taxa_entrega_loja)),
+                    ...dinheiro(verFin, 'Taxas de serviço', (x) => rs(x.taxas_servico)),
+                    ...dinheiro(verFin, 'Gorjeta', (x) => rs(x.gorjeta)),
+                    ...dinheiro(verFin, 'Faturamento', (x) => <b>{rs(x.faturamento)}</b>),
+                    ...dinheiro(verFin, 'Cliente pagou', (x) => rs(x.cliente_pagou)),
                   ]}
                 />
               </Bloco>
@@ -87,15 +94,15 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                   <p>
                     <b className="text-foreground">Eles bancaram</b> é o que deve voltar no repasse do período — compare com o extrato da plataforma. A comissão contratual não entra aqui: ela está no extrato deles.
                   </p>
-                  {Number(t.gorjeta) > 0 && (
+                  {verFin && Number(t.gorjeta) > 0 && (
                     <p>
                       <b className="text-foreground">Gorjeta ({rs(t.gorjeta)})</b> fica fora do faturamento — é repasse ao funcionário, não receita da loja.
                     </p>
                   )}
-                  {Number(t.taxaEntregaTerceiro) > 0 && (
+                  {verFin && Number(t.taxaEntregaTerceiro) > 0 && (
                     <p>{rs(t.taxaEntregaTerceiro)} de entrega foram por logística do marketplace — não é receita sua e por isso ficam fora do faturamento.</p>
                   )}
-                  {Number(t.descontoLojaFrete) > 0 && (
+                  {verFin && Number(t.descontoLojaFrete) > 0 && (
                     <p>
                       <b className="text-foreground">{rs(t.descontoLojaFrete)} de desconto na entrega</b> você bancou, mas ele <b>não</b> reduz o faturamento de novo: a taxa de entrega já chega com o desconto aplicado.
                     </p>
@@ -109,7 +116,7 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                   id="conf-taxas-titulo"
                   titulo="Taxas cobradas no pedido, por tipo"
                   apoio="serviço da loja entra no faturamento; gorjeta e taxa da plataforma ficam fora"
-                  acoes={<BotaoCsv nome="taxas-por-tipo" linhas={taxas.map((x) => ({ canal: x.canal, taxa: x.rotulo, código: x.tipo, pedidos: x.ocorrencias, valor: x.valor, 'entra no faturamento': x.ehGorjeta ? 'não — gorjeta' : x.ehDaPlataforma ? 'não — da plataforma' : 'sim — serviço' }))} />}
+                  acoes={<BotaoCsv nome="taxas-por-tipo" linhas={taxas.map((x) => ({ canal: x.canal, taxa: x.rotulo, código: x.tipo, pedidos: x.ocorrencias, ...(verFin ? { valor: x.valor } : {}), 'entra no faturamento': x.ehGorjeta ? 'não — gorjeta' : x.ehDaPlataforma ? 'não — da plataforma' : 'sim — serviço' }))} />}
                 >
                   <ListaDados
                     legenda="Taxas extras por tipo e canal"
@@ -121,7 +128,7 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                       { titulo: 'Canal', celula: (x) => <span className="capitalize">{x.canal}</span> },
                       { titulo: 'Código do canal', celula: (x) => <span className={`break-all font-mono text-xs ${texto2}`}>{x.tipo}</span> },
                       { titulo: 'Pedidos', celula: (x) => x.ocorrencias, classe: 'font-mono' },
-                      { titulo: 'Valor', celula: (x) => rs(x.valor), ...valor },
+                      ...dinheiro(verFin, 'Valor', (x) => rs(x.valor)),
                       {
                         titulo: 'Entra no faturamento?',
                         celula: (x) =>

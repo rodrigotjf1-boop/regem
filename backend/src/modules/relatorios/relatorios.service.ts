@@ -798,8 +798,13 @@ export class RelatoriosService {
   // Além do total por canal, devolve duas coisas que antes faltavam para conferir sem
   // adivinhar: a COBERTURA (quantos pedidos já têm o detalhe por origem) e as TAXAS POR
   // TIPO (qual código de taxa de cada canal está entrando como serviço da loja).
-  async conferenciaValores(tenantId: string, inicio?: string, fim?: string, atual: string | null = null) {
+  //
+  // Quem não tem "Ver valores em R$" (`verFin` falso) recebe só as QUANTIDADES — pedidos por canal, a cobertura e quantas
+  // vezes cada taxa apareceu —, com todo campo em R$ anulado aqui no servidor, como nas outras abas (REL-R1-04). A ordem
+  // das linhas também deixa de ser pelo valor: segue a quantidade, para não contar quem vendeu mais.
+  async conferenciaValores(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
     const { ini, fim: f } = this.periodo(inicio, fim);
+    const m = (v: any) => this.oc(v, verFin);
     const janela = sql`pe.tenant_id = ${tenantId} ${sqlUnidade('pe.unidade_id', atual)}
         and ${pedidoVale('pe')}
         and ${noPeriodoAte('pe.criado_em', ini, f)}`;
@@ -832,7 +837,7 @@ export class RelatoriosService {
              round(sum(gorjeta), 2)                         as gorjeta,
              round(sum(faturamento), 2)                     as faturamento,
              round(sum(pago), 2)                            as cliente_pagou
-      from base group by canal order by venda_bruta desc`);
+      from base group by canal order by ${verFin ? sql`venda_bruta desc` : sql`pedidos desc`}, canal`);
 
     // COBERTURA: quantos pedidos do período já têm a decomposição da mig 241. Sem este
     // número o relatório parece completo quando na verdade está olhando só uma parte —
@@ -859,21 +864,37 @@ export class RelatoriosService {
                                        then pe.taxas_extras_detalhe else '[]'::jsonb end) x
        where ${janela}
        group by pe.canal, x->>'tipo', ${taxaExtraEhDaPlataforma('pe')}
-       order by valor desc`);
+       order by ${verFin ? sql`valor desc` : sql`ocorrencias desc`}`);
 
     const n = (v: any) => Number(v) || 0;
     const soma = (k: string) => linhas.reduce((a: number, l: any) => a + n(l[k]), 0);
     const arred = (v: number) => Number(v.toFixed(2));
+    // Total em R$: arredondado para quem vê valores; anulado para quem não vê.
+    const mt = (k: string) => (verFin ? arred(soma(k)) : null);
     return {
       periodo: { inicio: ini, fim: f },
-      porCanal: linhas,
+      verFinanceiro: verFin,
+      porCanal: linhas.map((l: any) => ({
+        canal: l.canal,
+        pedidos: Number(l.pedidos),
+        venda_bruta: m(l.venda_bruta),
+        desconto_loja: m(l.desconto_loja),
+        desconto_loja_frete: m(l.desconto_loja_frete),
+        desconto_marketplace: m(l.desconto_marketplace),
+        taxa_entrega_loja: m(l.taxa_entrega_loja),
+        taxa_entrega_terceiro: m(l.taxa_entrega_terceiro),
+        taxas_servico: m(l.taxas_servico),
+        gorjeta: m(l.gorjeta),
+        faturamento: m(l.faturamento),
+        cliente_pagou: m(l.cliente_pagou),
+      })),
       // Por tipo de taxa: o que entrou como serviço e o que ficou de fora como gorjeta.
       taxasPorTipo: taxas.map((t: any) => ({
         canal: t.canal,
         tipo: t.tipo,
         rotulo: t.rotulo,
         ocorrencias: Number(t.ocorrencias),
-        valor: n(t.valor),
+        valor: verFin ? n(t.valor) : null,
         ehGorjeta: !!t.eh_gorjeta,
         ehDaPlataforma: !!t.eh_da_plataforma,
       })),
@@ -886,20 +907,20 @@ export class RelatoriosService {
       },
       total: {
         pedidos: linhas.reduce((a: number, l: any) => a + n(l.pedidos), 0),
-        vendaBruta: arred(soma('venda_bruta')),
-        descontoLoja: arred(soma('desconto_loja')),
+        vendaBruta: mt('venda_bruta'),
+        descontoLoja: mt('desconto_loja'),
         // Desconto da loja que caiu no FRETE. Fica fora da conta do faturamento porque a
         // taxa de entrega já chega líquida dele — descontar de novo tirava o mesmo
         // dinheiro duas vezes (era a diferença de R$ 1.090,50 na conferência do 99food).
-        descontoLojaFrete: arred(soma('desconto_loja_frete')),
+        descontoLojaFrete: mt('desconto_loja_frete'),
         // Quanto os marketplaces bancaram = o que deve voltar no repasse.
-        descontoMarketplace: arred(soma('desconto_marketplace')),
-        taxaEntregaLoja: arred(soma('taxa_entrega_loja')),
-        taxaEntregaTerceiro: arred(soma('taxa_entrega_terceiro')),
-        taxasServico: arred(soma('taxas_servico')),
-        gorjeta: arred(soma('gorjeta')),
-        faturamento: arred(soma('faturamento')),
-        clientePagou: arred(soma('cliente_pagou')),
+        descontoMarketplace: mt('desconto_marketplace'),
+        taxaEntregaLoja: mt('taxa_entrega_loja'),
+        taxaEntregaTerceiro: mt('taxa_entrega_terceiro'),
+        taxasServico: mt('taxas_servico'),
+        gorjeta: mt('gorjeta'),
+        faturamento: mt('faturamento'),
+        clientePagou: mt('cliente_pagou'),
       },
     };
   }

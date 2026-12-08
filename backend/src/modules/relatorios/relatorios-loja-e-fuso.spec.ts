@@ -203,8 +203,8 @@ descrever('relatórios por loja, no dia e na hora da operação (sessão do banc
   });
 
   it('conferência de valores e faturamento do delivery: os pedidos da loja, no dia de Brasília', async () => {
-    expect(((await relatorios.conferenciaValores(t, INI, FIM, B)) as any).cobertura.pedidos).toBe(1);
-    expect(((await relatorios.conferenciaValores(t, INI, FIM, A)) as any).cobertura.pedidos).toBe(0);
+    expect(((await relatorios.conferenciaValores(t, INI, FIM, true, B)) as any).cobertura.pedidos).toBe(1);
+    expect(((await relatorios.conferenciaValores(t, INI, FIM, true, A)) as any).cobertura.pedidos).toBe(0);
     const fd: any = await relatorios.faturamentoDelivery(t, INI, FIM, B);
     expect(fd.pedidos).toBe(1);
     expect(fd.porDia.map((d: any) => d.dia)).toEqual([DIA]); // criado às 23h40 de Brasília: ainda é dia 10

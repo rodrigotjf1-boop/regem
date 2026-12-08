@@ -195,7 +195,7 @@ descrever('período da tela com o fim exclusivo (sessão do banco em %s)', (fuso
     });
 
     it('conferência, faturamento do delivery e produção: o das 23:59:59,5 é do dia', async () => {
-      expect(((await relatorios.conferenciaValores(t, ini, fim, B)) as any).cobertura.pedidos).toBe(1);
+      expect(((await relatorios.conferenciaValores(t, ini, fim, true, B)) as any).cobertura.pedidos).toBe(1);
       const fd: any = await relatorios.faturamentoDelivery(t, ini, fim, B);
       expect(fd.pedidos).toBe(1);
       expect(fd.porDia.map((d: any) => d.dia)).toEqual([DIA]);

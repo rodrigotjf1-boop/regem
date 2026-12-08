@@ -148,7 +148,7 @@ descrever('a base da venda nos relatórios (sessão do banco em %s)', (fuso) => 
     const v: any = await relatorios.vendasOficiais(tBase, DIA, DIA, true, lojaA);
     expect(v.resumo).toMatchObject({ vendas: 2, faturado: 159, ticketMedio: 79.5 });
     expect((await relatorios.faturamentoPeriodo(tBase, DIA, DIA, lojaA)).total).toBe(159);
-    const conf: any = await relatorios.conferenciaValores(tBase, DIA, DIA, lojaA);
+    const conf: any = await relatorios.conferenciaValores(tBase, DIA, DIA, true, lojaA);
     expect(conf.total).toMatchObject({ pedidos: 2, faturamento: 159 });
     const p: any = await painel.resumo(tBase, DIA, true, lojaA);
     expect(p.comercial).toMatchObject({ faturado: 159, deliveryFaturado: 159, balcaoFaturado: 0, ticketMedio: 79.5 });
