@@ -56,26 +56,46 @@ Tela **Servidor** → **Instalar agora** ou **Agendar**. A faixa de aviso do top
    **assinatura** (obrigatória quando `edge\update-pub.pem` existe — `EDGE_ALLOW_UNSIGNED_UPDATE=true`
    só em bancada), baixa com teto de tamanho, confere o **SHA-256**, monta a versão nova INTEIRA
    em `..\atualizacao-<versão>\` (dependências e app extraídos dos `.tar`), valida o que precisa
-   existir e faz o **backup do banco cifrado** (DPAPI). Qualquer falha aqui: nada mudou.
-2. **Troca — serviços parados por 1–2 min:** renomeia o conjunto atual para `backup-<data>\` e o
-   novo para o lugar (dist, node_modules, web, scripts, database, package*.json, manifesto,
-   version.txt), sobrepõe os scripts do `edge\` (guardando os antigos), grava `APP_VERSION`, roda
-   as migrations (conexão decifrada), sobe os serviços.
-3. **Saúde:** `/ping` respondendo **na versão nova** e os 4 serviços de pé — de novo 30 s depois.
+   existir e faz o **backup do banco cifrado** (DPAPI). No backup fica também o **inventário** das
+   partes que a troca vai guardar ali (`inventario.json`: os nomes do 1º nível de cada pasta, o
+   SHA-256 de cada arquivo e o `BUILD_ID` da web — EDGE-R1-119). Qualquer falha aqui: nada mudou.
+2. **Troca — serviços parados por 1–2 min:** só com a **parada confirmada dos 4** (EDGE-R1-87): o
+   serviço que o Windows não para em 45 s cancela a troca — nenhum arquivo é movido, os que esta
+   atualização parou voltam a rodar (na versão atual) e a tela diz qual não parou. Parados, renomeia
+   o conjunto atual para `backup-<data>\` e o novo para o lugar (dist, node_modules, web, scripts,
+   database, package*.json, manifesto, version.txt), sobrepõe os scripts do `edge\` (guardando os
+   antigos), grava `APP_VERSION`, roda as migrations (conexão decifrada), completa o registro do
+   serviço de impressão que ficou pela metade (os parâmetros que faltam — EDGE-R1-99), sobe os serviços.
+3. **Saúde (`saude-local.mjs`):** `/ping` respondendo **na versão nova**, a **página de entrada da
+   web** (`/entrar` na porta pública da instalação — a `PORT` do serviço `RegemEdgeWeb`, 3001 se não
+   houver) respondendo **200 com conteúdo** (EDGE-R1-88), os 4 serviços de pé e cada um num processo
+   NOVO (o que segue no processo de antes da parada reprova pelo nome) — de novo 30 s depois.
 4. **Falhou na troca ou na saúde:** volta o conjunto inteiro, `APP_VERSION` e os scripts; sobe;
-   confere a saúde da versão anterior; avisa a distribuição. O backup incompleto vira `falhou-*`.
+   confere a saúde da versão anterior; avisa a distribuição. O backup incompleto vira `falhou-*`; o
+   de uma tentativa que nem trocou é apagado.
 
 Uma atualização/reversão por vez (trava em `logs\atualizacao.lock`). Mantém os 2 últimos
-`backup-*`. Progresso em `logs\update-status.json` (a tela lê).
+`backup-*` **pela ordem da instalação** (`seq` do `instalacao.json`, que não depende do relógio);
+cópias antigas sem essa ordem só nas vagas que sobram (EDGE-R1-98). Progresso em
+`logs\update-status.json` (a tela lê).
 
 O pedido da tela ou do agendamento (`logs\update-pedido.json`) leva a versão autorizada: se o
 canal oferecer outra (ou nenhuma) quando o script começa, ele para ANTES de baixar, com o motivo
-(EDGE-R6-02). Pedido sem a versão (pacote anterior) ou o script rodado à mão: vale a do canal.
+(EDGE-R6-02). O pedido vale por **15 min**: a tarefa que começa depois disso com um pedido que traz
+a versão para antes de consultar o canal e de baixar, marca a tentativa como vencida
+(`update_pedido_vencido`) e pede nova confirmação na tela (EDGE-R1-89). Pedido sem a versão
+(pacote anterior) ou o script rodado à mão (sem o arquivo): vale a do canal.
 
 ## Reverter (`reverter.ps1`, tarefa `RegemEdgeRollback`)
 
-Volta o conjunto inteiro do `backup-*` mais novo e o `APP_VERSION`; o banco fica (use
+Volta o conjunto inteiro do `backup-*` da versão ativa e o `APP_VERSION`; o banco fica (use
 `-ComBanco` só se o problema for de dados). Marca a versão revertida e avisa a distribuição.
+**Antes de parar qualquer serviço**, confere as partes guardadas no backup pelo inventário (cópia
+sem inventário: o `dist` e, se o servidor tem a web, a web ou o `web.tar`) — faltando ou diferente,
+para ali, com o servidor na versão atual; depois da troca, confere que o conjunto no lugar é o
+guardado, a web também (EDGE-R1-119). Usa a mesma saúde da atualização e só troca com a parada
+confirmada dos 4. Recusada ou interrompida antes da troca, religa só o que ELA parou — o serviço que
+já estava parado fica parado (EDGE-R1-123).
 As migrations são aditivas: o código anterior roda no banco novo. O `-ComBanco` restaura numa
 transação única (`--single-transaction --exit-on-error`): ou a cópia inteira entra, ou nada muda e
 o fim diz que o banco não foi restaurado (EDGE-R6-01).
