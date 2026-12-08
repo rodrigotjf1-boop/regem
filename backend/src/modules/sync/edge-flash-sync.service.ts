@@ -34,8 +34,30 @@ import { assinarSync, seqDoEnvioRapido } from './sync-sig';
  *    cada envio do ciclo até a nuvem confirmar — V147), e a situação diz 'pendente' ou 'falhou'.
  *  • a rede passa pelo cliente compartilhado do servidor da loja (`chamarANuvem`: o agente único, a abertura que falha tenta de
  *    novo na hora, prazo total — V121); antes, um `fetch` solto.
+ *
+ * F-L1 (lateral da frente F, achado pela frente C no EDGE-R1-80 do daemon, 08/12/2026): a VERSÃO da linha subia em MILISSEGUNDO
+ * — o `Date` que o node-postgres devolve, pelo JSON — e o banco guarda MICROSSEGUNDO. O produto editado aqui às .123900 e na nuvem
+ * às .123100 (o mesmo milissegundo) subia como .123: a nuvem comparava .123100 < .123000, IGNORAVA a edição daqui (a mais nova) e
+ * o cardápio online seguia com a da nuvem até o ciclo do daemon. Agora cada coluna de versão sai do banco como TEXTO com o
+ * microssegundo, em UTC (`versaoIntegralSql`, o mesmo do sync-daemon), na MESMA consulta do conteúdo — nunca relida depois.
  */
 type TabelaDoEnvioRapido = 'produto' | 'produto_pausa_estoque' | 'pedido_externo';
+
+/** As colunas de versão que sobem com o microssegundo (as mesmas do sync-daemon, `COLUNAS_DE_VERSAO_DO_ENVIO`). */
+export const COLUNAS_DE_VERSAO_DO_ENVIO = ['updated_at', 'atualizado_em', 'created_at', 'criado_em'];
+const AUX_VERSAO_INTEGRAL = '__versao_integral_';
+
+/** A linha como sobe: cada coluna de versão com o texto integral lido junto; as auxiliares saem (uma cópia). */
+export function comVersaoIntegral(row: Record<string, unknown>): Record<string, unknown> {
+  const c = { ...row };
+  for (const k of Object.keys(c)) {
+    if (!k.startsWith(AUX_VERSAO_INTEGRAL)) continue;
+    const col = k.slice(AUX_VERSAO_INTEGRAL.length);
+    if (c[k] != null && col in c) c[col] = c[k];
+    delete c[k];
+  }
+  return c;
+}
 
 /**
  * O que o envio imediato fez: 'enviado' (a nuvem confirmou todas as linhas), 'pendente' (respondeu, mas alguma espera o pai lá —
@@ -158,6 +180,8 @@ export class EdgeFlashSyncService {
   private readonly token = process.env.SYNC_TOKEN ?? '';
   /** Quem leva as partes à nuvem: o agente único do servidor da loja (o spec troca pelo transporte falso). */
   private transporteDaNuvem: Transporte = transportePadrao;
+  /** As colunas de versão de cada tabela (a estrutura só muda com a atualização, que reinicia a API). */
+  private readonly versoesDaTabela = new Map<string, string[]>();
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -261,12 +285,36 @@ export class EdgeFlashSyncService {
     }
   }
 
-  /** As linhas do BANCO (`select *`, V165) de um grupo de ids. */
+  /**
+   * As linhas do BANCO (`select *`, V165) de um grupo de ids, com cada coluna de versão como TEXTO com o microssegundo em UTC
+   * (F-L1) — lido na MESMA consulta do conteúdo: outra leitura casaria o conteúdo velho com a versão nova.
+   */
   private async lerLinhas(tabela: TabelaDoEnvioRapido, ids: string[]): Promise<Record<string, unknown>[]> {
     // V31: a lista por `sql.join` (o template do Drizzle abre um array em `($1, $2)`, não em um parâmetro de array).
     const lista = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
-    const r: any = await this.db.execute(sql`select * from ${sql.identifier(tabela)} where id in (${lista})`);
-    return r.rows ?? r;
+    // `versaoIntegralSql` do sync-daemon: o `::timestamptz` e o `at time zone 'UTC'` não dependem do fuso da sessão.
+    const versoes = (await this.colunasDeVersao(tabela)).map(
+      (c) =>
+        sql`, to_char((${sql.identifier(c)})::timestamptz at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as ${sql.identifier(AUX_VERSAO_INTEGRAL + c)}`,
+    );
+    const r: any = await this.db.execute(
+      sql`select *${sql.join(versoes, sql``)} from ${sql.identifier(tabela)} where id in (${lista})`,
+    );
+    return ((r.rows ?? r) as Record<string, unknown>[]).map(comVersaoIntegral);
+  }
+
+  /** As colunas de versão (`COLUNAS_DE_VERSAO_DO_ENVIO`) que a tabela tem — como o `colunas()` do sync-daemon, uma vez por tabela. */
+  private async colunasDeVersao(tabela: TabelaDoEnvioRapido): Promise<string[]> {
+    const guardadas = this.versoesDaTabela.get(tabela);
+    if (guardadas) return guardadas;
+    const r: any = await this.db.execute(sql`
+      select column_name from information_schema.columns
+       where table_schema = current_schema() and table_name = ${tabela}
+         and column_name in (${sql.join(COLUNAS_DE_VERSAO_DO_ENVIO.map((c) => sql`${c}`), sql`, `)})`);
+    const tem = new Set(((r.rows ?? r) as { column_name: string }[]).map((x) => String(x.column_name)));
+    const lista = COLUNAS_DE_VERSAO_DO_ENVIO.filter((c) => tem.has(c));
+    this.versoesDaTabela.set(tabela, lista);
+    return lista;
   }
 
   /** Uma parte: um lote só, assinado com a sequência do envio rápido, e a resposta conferida. */

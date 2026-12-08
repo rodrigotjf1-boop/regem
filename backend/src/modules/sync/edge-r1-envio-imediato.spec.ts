@@ -5,7 +5,7 @@ import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import 'reflect-metadata';
-import { Client, Pool } from 'pg';
+import { Client, Pool, PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '../../db/schema';
@@ -141,6 +141,23 @@ descrever('EDGE-R1-93 e EDGE-R1-94: o envio imediato em partes, com a resposta d
     qn(`insert into sync_push_lock (equipamento_id, em) values ($1, now()) on conflict (equipamento_id) do update set em = now()`, [SERVIDOR]);
   const filaDeReenvio = (tabela: string) =>
     ql(`select registro_id::text as id, tentativas from sync_fila where tipo = 'reenvio' and tabela = $1 order by registro_id`, [tabela]);
+  /** Grava com o carimbo dado (a marca do sync, mig 259: o gatilho não troca a data), numa conexão só. */
+  const comCarimbo = async (p: Pool, fn: (c: PoolClient) => Promise<unknown>) => {
+    const c = await p.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('regem.sync', 'on', true)`);
+      await fn(c);
+      await c.query('commit');
+    } catch (e) {
+      await c.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  };
+  /** A versão como o banco a guarda: o microssegundo, em UTC. */
+  const VERSAO = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
   beforeAll(async () => {
     await ql(`create table if not exists sync_state (chave text primary key, valor text)`);
@@ -319,6 +336,33 @@ descrever('EDGE-R1-93 e EDGE-R1-94: o envio imediato em partes, com a resposta d
     expect(await qn(`select pausado, produto_id from produto_pausa_estoque where id = $1`, [PAUSA])).toEqual([{ pausado: true, produto_id: P }]);
     expect(await filaDeReenvio('produto_pausa_estoque')).toEqual([]); // confirmada pela nuvem: saiu da fila
   });
+
+  it('F-L1: o produto editado aqui às .123900 e na nuvem às .123100 (o mesmo milissegundo) — a versão sobe com o microssegundo e a edição da loja vale', async () => {
+    const P = randomUUID();
+    const criado = '2026-12-07T14:00:00.000000Z';
+    for (const [p, nome, v] of [
+      [nuvem, 'X-Burger da nuvem', '2026-12-07T15:00:00.123100Z'],
+      [loja, 'X-Burger da loja', '2026-12-07T15:00:00.123900Z'],
+    ] as const)
+      await comCarimbo(p, (c) =>
+        c.query(`insert into produto (id, tenant_id, nome, created_at, updated_at) values ($1, $2, $3, $4, $5)`, [P, T, nome, criado, v]),
+      );
+
+    const situacao = await enviarAgora('produto', [P], 'produto(s) → cardápio online');
+
+    expect(errosDaNuvem).toEqual([]);
+    expect(envios).toHaveLength(1);
+    const linha = JSON.parse(envios[0].pedido ?? '{}').lotes[0].linhas[0];
+    expect(linha.updated_at).toBe('2026-12-07T15:00:00.123900Z'); // antes: "2026-12-07T15:00:00.123Z" (o Date pelo JSON)
+    expect(linha.created_at).toBe('2026-12-07T14:00:00.000000Z');
+    expect(Object.keys(linha).filter((k) => k.startsWith('__'))).toEqual([]); // a auxiliar da leitura não sobe
+    // A nuvem aplicou a edição da loja (antes: 0 aplicadas, 1 ignorada — .123100 < .123000 é falso — e o nome da nuvem ficava).
+    expect(envios[0].corpo.resultado.produto).toEqual({ aplicadas: 1, ignoradas: 0 });
+    expect(situacao).toBe('enviado');
+    expect(await qn(`select nome, ${VERSAO('updated_at')} as v from produto where id = $1`, [P])).toEqual([
+      { nome: 'X-Burger da loja', v: '2026-12-07T15:00:00.123900Z' },
+    ]);
+  });
 });
 
 // ── Sem Postgres: a orquestração das partes e a leitura da resposta, com um banco falso e o transporte falso ───────────────────
@@ -338,6 +382,8 @@ describe('EDGE-R1-93 e EDGE-R1-94: as partes e a resposta, sem Postgres', () => 
       execute: jest.fn(async (q: any) => {
         const { sql: texto, params } = dialeto.sqlToQuery(q);
         if (/from sync_state/.test(texto)) return { rows: [] };
+        // As colunas de versão da tabela (F-L1): a linha falsa traz a versão já em texto — nenhuma coluna a converter aqui.
+        if (/from information_schema\.columns/.test(texto)) return { rows: [] };
         if (/^select \* from/.test(texto.trim()))
           return { rows: params.map((id: any) => ({ id: String(id), tenant_id: T, nome: `Produto ${id}`, updated_at: '2026-12-07T10:00:00.000Z' })) };
         if (/insert into sync_fila/.test(texto)) {
