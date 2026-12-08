@@ -29,6 +29,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { pedidoExterno } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
 import { DeliveryService } from '../delivery/delivery.service';
+import { AcertoEntregadorService } from '../delivery/acerto-entregador.service';
 import { ClienteService } from '../cliente/cliente.service';
 import { PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { CODIGO_PEDIDO_EM_ALTERACAO } from '../pedido-trava/pedido-trava';
@@ -73,6 +74,9 @@ export class EntregadorService implements OnModuleInit {
     @Optional() private readonly chat?: ChatDoEntregadorService,
     // A trava do pedido enquanto o cliente altera (mig 517): o pedido travado não sai pelo app. Opcional como as de cima.
     @Optional() private readonly travas?: PedidoTravaService,
+    // O que cada entregador tem em aberto com a loja, no fechamento do pagamento (AE-10). Opcional como as de cima: sem ele, o
+    // fechamento sai sem a coluna (`emAberto: null` — a tela diz que não leu).
+    @Optional() private readonly acerto?: AcertoEntregadorService,
   ) {}
 
   /** A recusa do `avancar` pela trava do pedido (mig 517)? O pedido fica fora da saída (não vai ao roteiro). */
@@ -1473,6 +1477,15 @@ export class EntregadorService implements OnModuleInit {
         group by ef.colaborador_id`);
       for (const r of rp.rows ?? rp) pagos.set(String(r.colaborador_id), Number(r.total));
     }
+    // O que cada um ainda tem a apresentar à loja (AE-10): a coluna "Em aberto com a loja" e o "Depois de receber" do aviso do
+    // "Finalizar e pagar". Uma leitura para todos. Sem ela (o serviço não veio ou a leitura falhou), `emAberto: null`: a tela diz
+    // que não leu — nunca "nada em aberto" (V37).
+    const abertas = this.acerto
+      ? await this.acerto.emAbertoParaOPagamento(tenantId).catch((e: any) => {
+          this.logger.warn(`fechamento: o que os entregadores têm em aberto não foi lido (${e?.message ?? e})`);
+          return null;
+        })
+      : null;
     const linhas: any[] = [];
     for (const e of ents as any[]) {
       const cfg = await this.perfilDeEntregador(tenantId, e.id);
@@ -1480,6 +1493,10 @@ export class EntregadorService implements OnModuleInit {
       const { entregas, taxasReaisCentavos } = await this.agregarPeriodo(tenantId, e.id, inicio, fim);
       const v = this.calcular(cfg, entregas, taxasReaisCentavos);
       const pagoCentavos = pagos.get(String(e.id)) ?? 0;
+      // As comandas em aberto entram no período em que forem recebidas (hoje): o pagamento delas é a MESMA conta, com cada uma como
+      // uma entrega concluída e a taxa dela (`pagarEntregador` soma assim depois do recebimento).
+      const ab = abertas?.porEntregador.get(String(e.id)) ?? null;
+      const depois = ab && ab.comandas > 0 ? this.calcular(cfg, entregas + ab.comandas, taxasReaisCentavos + ab.taxasCentavos) : null;
       linhas.push({
         colaboradorId: e.id,
         nome: e.nome,
@@ -1492,6 +1509,15 @@ export class EntregadorService implements OnModuleInit {
         turnoAberto: !!sessaoId, // sem caixa de entregas aberto não há como pagar (sangria)
         pagoNoTurno: pagoCentavos > 0, // já pago neste turno → botão "Pago" (disable até novo turno)
         pagoCentavos,
+        emAberto: abertas
+          ? {
+              comandas: ab?.comandas ?? 0,
+              apresentar: ab?.soma.total.apresentar ?? 0,
+              formas: (ab?.soma.formas ?? []).map((f) => ({ grupo: f.grupo, rotulo: f.rotulo, apresentar: f.apresentar })),
+              incompleto: abertas.incompleto,
+            }
+          : null,
+        depoisDeReceber: depois ? { entregas: entregas + ab!.comandas, ...depois } : null,
       });
     }
     return linhas;

@@ -50,6 +50,9 @@ import {
   SENHA_SEM_CODIGO_INVALIDA,
 } from './codigo-na-conclusao';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
+import { MINUTOS_PARA_FINALIZAR_O_PAGO, aReceberNoDespacho, aReceberNoPainel, pedeQuemLeva, type ParteNoDespacho } from './acerto-entregador';
+import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
+import { rawDoPagamento } from './raw-do-pagamento';
 import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
 import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alteracao';
@@ -1846,6 +1849,33 @@ export class DeliveryService {
     return { ok: true };
   }
 
+  /**
+   * O ACERTO DO ENTREGADOR (AE-7): a senha do gerente digitada UMA vez para as comandas em rota sem o código. Conferida antes de
+   * qualquer gravação do lote (V86) — errada, nada é recebido. O presidente libera sem senha.
+   */
+  liberarSemCodigo(tenantId: string, quem: QuemConclui, senha?: string | null) {
+    return this.quemLiberaSemCodigo(tenantId, quem, senha);
+  }
+
+  /**
+   * Uma comanda do acerto em rota, sem o código, com a liberação já conferida no lote (`liberarSemCodigo`): marca ENTREGUE e a
+   * auditoria registra cada pedido, como a rota de um pedido só (`confirmarEntregaSemCodigo`).
+   */
+  async entregueSemCodigoLiberado(
+    tenantId: string,
+    quem: QuemConclui,
+    id: string,
+    autorizou: { id: string | null; nome: string | null; como: 'presidente' | 'senha' },
+  ): Promise<{ ok: true; jaFeito?: boolean }> {
+    const ped = await this.carregar(tenantId, id);
+    if (ped.status === 'entregue' || ped.status === 'concluido') return { ok: true, jaFeito: true };
+    if (ped.status !== 'despachado') throw new BadRequestException('O pedido precisa estar em rota para confirmar a entrega.');
+    if (!pedeCodigoNaEntrega(ped)) return { ok: true, jaFeito: true }; // não pede o código: a conclusão segue livre
+    await this.marcarEntregue(tenantId, quem.colaboradorId ?? '', id);
+    await this.auditarSemCodigo(tenantId, ped, quem, 'entregue_sem_codigo', autorizou);
+    return { ok: true };
+  }
+
   /** O presidente libera sem senha; os outros, só com a senha de um gerente ou do presidente. */
   private async quemLiberaSemCodigo(
     tenantId: string,
@@ -2210,7 +2240,11 @@ export class DeliveryService {
     // não sai e não conclui enquanto o cliente confere a mudança pelo WhatsApp — 409 `PEDIDO_EM_ALTERACAO` com a hora e o
     // que ele quer (a tela oferece "Esperar | Liberar o pedido"). Despachado e entregue seguem (já saiu).
     if (ped.status === 'confirmado' || ped.status === 'pronto') await this.travas?.exigirSemTrava(tenantId, id);
-    if (novo === 'despachado') await this.conferirEntregador(tenantId, dados?.entregadorId);
+    if (novo === 'despachado') {
+      await this.conferirEntregador(tenantId, dados?.entregadorId);
+      // AE-8: o pedido a receber só sai com quem leva (a mesma regra do "Despachar" e do despacho de vários).
+      await this.exigirQuemLeva(tenantId, ped, dados?.entregadorId);
+    }
     // O CÓDIGO DE ENTREGA na conclusão pela tela: antes de gravar (V86) — o "Avançar" do cartão em rota não pula o código.
     const presidenteSemCodigo = presidenteConcluiSemCodigo(ped, dados?.quem);
     const patch: any = { status: novo };
@@ -2331,6 +2365,10 @@ export class DeliveryService {
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): o despacho direto também espera.
     await this.travas?.exigirSemTrava(tenantId, id);
     await this.conferirEntregador(tenantId, dados?.entregadorId);
+    // AE-8: o pedido a receber só sai com quem leva — antes de gravar (V86).
+    await this.exigirQuemLeva(tenantId, ped, dados?.entregadorId);
+    // Gravação CONDICIONAL à etapa lida (V43): dois "Despachar" juntos (dois cliques, o despacho de vários com o painel de
+    // outra pessoa) mandavam o "saiu" duas vezes ao canal e ao cliente. Só um grava; o outro relê.
     const [row] = await this.db
       .update(pedidoExterno)
       .set({
@@ -2346,8 +2384,14 @@ export class DeliveryService {
             : ped.entregadorTelefone,
         updatedAt: new Date(),
       })
-      .where(eq(pedidoExterno.id, id))
+      .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, ped.status)))
       .returning();
+    if (!row) {
+      // O outro despacho levou o pedido para onde este queria: a mesma intenção, já cumprida (sem repetir os avisos).
+      const agora = await this.carregar(tenantId, id);
+      if (agora.status === 'despachado') return agora;
+      throw new ConflictException('O pedido mudou de etapa enquanto você despachava. A tela vai atualizar.');
+    }
     void this.flash.flashPedidos([row.id]); // push imediato → app do entregador vê em segundos
     void this.dispararWebhook(tenantId, row);
     // Despacho direto do painel → link de rastreio+código ao cliente (evento ouvido
@@ -2590,24 +2634,15 @@ export class DeliveryService {
     }
     if (!formaFinal) return { precisaConferencia: true };
     // Registra o recebimento no caixa de entregas aberto.
-    const [sessao] = await this.db
-      .select({ id: caixaSessao.id })
-      .from(caixaSessao)
-      .where(
-        and(
-          eq(caixaSessao.tenantId, tenantId),
-          eq(caixaSessao.status, 'aberta'),
-          eq(caixaSessao.origem, 'delivery'),
-        ),
-      );
-    if (!sessao)
+    const sessaoId = await this.caixaDeEntregasAberto(tenantId);
+    if (!sessaoId)
       throw new BadRequestException(
         'Abra o caixa de entregas para registrar o recebimento do entregador.',
       );
     // A divisão, o pedido pago e o lançamento no caixa de entregas entram juntos, ou nenhum (ERR-579).
     // O valor que o entregador trouxe vai junto: menos que o devido não quita o pedido (CAR-C-04).
     const recebido = await this.gravarRecebimento(tenantId, id, {
-      sessaoId: sessao.id,
+      sessaoId,
       forma: formaFinal,
       pagamentos: opts.pagamentos,
       valorRecebido: !opts.pagamentos?.length && formaFinal === 'dinheiro' ? opts.valorRecebido ?? null : null,
@@ -2630,6 +2665,19 @@ export class DeliveryService {
       }
       throw e;
     }
+  }
+
+  /**
+   * O caixa de entregas aberto que recebe o que o entregador traz: o do "Finalizar" de um pedido e o do acerto do entregador
+   * (frente 2), pela MESMA régua (V74) — a conferência do acerto antes da primeira gravação (V86) e o recebimento de cada comanda
+   * dizem a mesma coisa. `null` = nenhum aberto.
+   */
+  async caixaDeEntregasAberto(tenantId: string): Promise<string | null> {
+    const [sessao] = await this.db
+      .select({ id: caixaSessao.id })
+      .from(caixaSessao)
+      .where(and(eq(caixaSessao.tenantId, tenantId), eq(caixaSessao.status, 'aberta'), eq(caixaSessao.origem, 'delivery')));
+    return sessao?.id ?? null;
   }
 
   // ===== Hub "Retirada / Encomendas" (Fase 1, mig 132) =====
@@ -2703,6 +2751,14 @@ export class DeliveryService {
   // ordem de subida não importa.
   onModuleInit(): void {
     this.whatsappQr?.definirPrevisaoDoPedido?.((tenantId, pedidoId) => this.horaPrevistaDoPedido(tenantId, pedidoId));
+    // O "Quem leva?" do KDS de despacho (AE-8): a produção não pode depender deste serviço (seria circular), então ele se
+    // apresenta a ela — o a receber de cada cartão, a lista de entregadores, a conferência antes de gravar e o despacho.
+    this.producao?.definirDespachante?.({
+      entregasDasComandas: (t, c) => this.entregasDasComandas(t, c),
+      entregadores: (t) => this.entregadoresParaDespacho(t),
+      conferirQuemLeva: (t, c, e) => this.conferirQuemLevaDoKds(t, c, e),
+      despacharPeloKds: (t, p, e) => this.despacharPeloKds(t, p, e),
+    });
   }
 
   /** "20h15": o instante arredondado PARA CIMA em 5 min, no fuso da operação (melhor chegar antes do que depois). */
@@ -6422,6 +6478,32 @@ export class DeliveryService {
     if (!achados.length) throw new BadRequestException('Este entregador não é desta empresa.');
   }
 
+  /**
+   * AE-8 ("Quem leva?"): o pedido A RECEBER na porta, entregue pela loja, só sai com o entregador escolhido — senão o dinheiro
+   * dele não cai no acerto de ninguém. Não pede: retirada, entrega da plataforma (iFood/99 levam), pedido pago (nada a acertar)
+   * e a loja sem nenhum entregador cadastrado (a loja pequena despacha como sempre).
+   */
+  private async exigirQuemLeva(tenantId: string, ped: any, entregadorId?: string | null) {
+    if (entregadorId || ped?.entregadorId) return;
+    // A régua é a mesma que o KDS de despacho mostra (`pedeQuemLeva`, V74).
+    if (!pedeQuemLeva(ped)) return;
+    if (!(await this.temEntregadorCadastrado(tenantId))) return;
+    throw new BadRequestException({
+      code: 'QUEM_LEVA',
+      message: 'Escolha quem leva este pedido: o pedido a receber na porta só sai com um entregador.',
+    });
+  }
+
+  private async temEntregadorCadastrado(tenantId: string): Promise<boolean> {
+    const r = await this.db.execute(sql`
+      select 1
+        from colaborador c
+        join funcao f on f.id = c.funcao_id
+       where c.tenant_id = ${tenantId} and c.status = 'ativo' and f.nome ilike '%entregador%'
+       limit 1`);
+    return ((r as any).rows ?? r).length > 0;
+  }
+
   async listarEntregadores(tenantId: string) {
     return this.db
       .select({
@@ -6439,6 +6521,463 @@ export class DeliveryService {
         ),
       )
       .orderBy(colaborador.nome);
+  }
+
+  /**
+   * O "QUEM LEVA?" (AE-8): os entregadores da empresa (a mesma régua do `listarEntregadores`), cada um com o que está EM ROTA
+   * com ele agora — os pedidos que saíram com ele nas últimas 12 h e ainda não foram entregues — e a hora da saída mais antiga
+   * deles ("em rota com 2 pedidos (saiu 18:30)"); sem nenhum, "na loja". A conta é uma só, agrupada, e unida aos nomes (V39).
+   */
+  async entregadoresParaDespacho(tenantId: string): Promise<{ id: string; nome: string; emRota: number; saiuEm: string | null }[]> {
+    const r: any = await this.db.execute(sql`
+      with rota as (
+        select p.entregador_id, count(*)::int as em_rota, min(p.despachado_em) as saiu_em
+          from pedido_externo p
+         where p.tenant_id = ${tenantId}::uuid and p.status = 'despachado' and p.entregador_id is not null
+           and p.despachado_em > now() - interval '12 hours'
+         group by p.entregador_id)
+      select c.id::text as id, c.nome, coalesce(r.em_rota, 0)::int as em_rota, r.saiu_em
+        from colaborador c
+        join funcao f on f.id = c.funcao_id
+        left join rota r on r.entregador_id = c.id
+       where c.tenant_id = ${tenantId}::uuid and c.status = 'ativo' and f.nome ilike '%entregador%'
+       order by c.nome, c.id`);
+    return ((r.rows ?? r) as any[]).map((x) => ({
+      id: String(x.id),
+      nome: String(x.nome ?? ''),
+      emRota: Number(x.em_rota) || 0,
+      saiuEm: x.saiu_em ? new Date(x.saiu_em).toISOString() : null,
+    }));
+  }
+
+  /**
+   * O "QUEM LEVA?" DO PAINEL (AE-8): o que cada pedido escolhido tem a receber na porta — a MESMA comanda do acerto e do cartão do
+   * KDS de despacho (`aReceberNoPainel`, V74) —, para o diálogo dizer "a receber R$ 55,00 em dinheiro · troco para R$ 100,00 ·
+   * levar troco R$ 45,00" e se o pedido pode sair "Sem entregador (de fora)" (`pedeQuemLeva`, a régua do "Despachar"). Da loja em
+   * uso (V4), até 50 de uma vez (o despacho de vários). Uma leitura só, com o `raw` enxuto. Sem nome de pessoa.
+   */
+  async aReceberParaDespacho(
+    tenantId: string,
+    atual: string | null,
+    ids: string[],
+  ): Promise<{
+    pedidos: {
+      pedidoId: string;
+      numero: number | null;
+      displayId: string | null;
+      status: string;
+      pago: boolean;
+      pedeQuemLeva: boolean;
+      aReceber: number;
+      troco: number;
+      partes: ParteNoDespacho[];
+    }[];
+  }> {
+    const unicos = [...new Set(ids.filter(Boolean).map(String))];
+    if (!unicos.length) return { pedidos: [] };
+    const linhas = await this.db
+      .select({
+        id: pedidoExterno.id,
+        numero: pedidoExterno.numero,
+        displayId: pedidoExterno.displayId,
+        tipo: pedidoExterno.tipo,
+        canal: pedidoExterno.canal,
+        status: pedidoExterno.status,
+        pago: pedidoExterno.pago,
+        total: pedidoExterno.total,
+        valorPagoCliente: pedidoExterno.valorPagoCliente,
+        trocoPara: pedidoExterno.trocoPara,
+        pagamentos: pedidoExterno.pagamentos,
+        formaPagamento: pedidoExterno.formaPagamento,
+        bandeira: pedidoExterno.bandeira,
+        sinalValor: pedidoExterno.sinalValor,
+        sinalStatus: pedidoExterno.sinalStatus,
+        raw: rawDoPagamento(),
+      })
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, tenantId),
+          inArray(pedidoExterno.id, unicos),
+          isNull(pedidoExterno.deletedAt),
+          condUnidadeOuRede(pedidoExterno.unidadeId, atual),
+        ),
+      );
+    const porId = new Map(linhas.map((p) => [String(p.id), p]));
+    // Na ordem que a tela pediu; o pedido de outra loja ou apagado não volta (a tela diz "não li").
+    return {
+      pedidos: unicos
+        .filter((id) => porId.has(id))
+        .map((id) => {
+          const p = porId.get(id)!;
+          return {
+            pedidoId: id,
+            numero: p.numero != null ? Number(p.numero) : null,
+            displayId: p.displayId ?? null,
+            status: String(p.status),
+            pago: p.pago === true,
+            ...aReceberNoPainel(p),
+          };
+        }),
+    };
+  }
+
+  /**
+   * O KDS DE DESPACHO (AE-8): o cartão de cada pedido de entrega da loja mostra o que há a receber na porta, as formas e o troco a
+   * levar, e se o "Entregue ao entregador" pergunta quem leva — a MESMA comanda do acerto (`aReceberNoDespacho`). A fila do
+   * despacho é lida a toda hora e o `raw` do iFood é grande: vêm só as colunas da conta e o `raw` enxuto (`rawDoPagamento`, o
+   * mesmo do relatório dos pedidos). Uma leitura para a fila inteira (V39). Ficam fora: a retirada, a entrega da plataforma e a
+   * comanda com dois pedidos de entrega vivos (o Painel despacha cada um; o KDS só entrega os cartões). Sem nome de pessoa.
+   */
+  async entregasDasComandas(tenantId: string, comandaIds: string[]): Promise<Map<string, EntregaNoDespacho>> {
+    const ids = [...new Set(comandaIds.filter(Boolean).map(String))];
+    const m = new Map<string, EntregaNoDespacho>();
+    if (!ids.length) return m;
+    const linhas = await this.db
+      .select({
+        id: pedidoExterno.id,
+        comandaId: pedidoExterno.comandaId,
+        tipo: pedidoExterno.tipo,
+        canal: pedidoExterno.canal,
+        status: pedidoExterno.status,
+        pago: pedidoExterno.pago,
+        total: pedidoExterno.total,
+        valorPagoCliente: pedidoExterno.valorPagoCliente,
+        trocoPara: pedidoExterno.trocoPara,
+        pagamentos: pedidoExterno.pagamentos,
+        formaPagamento: pedidoExterno.formaPagamento,
+        bandeira: pedidoExterno.bandeira,
+        sinalValor: pedidoExterno.sinalValor,
+        sinalStatus: pedidoExterno.sinalStatus,
+        raw: rawDoPagamento(),
+      })
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, tenantId),
+          inArray(pedidoExterno.comandaId, ids),
+          isNull(pedidoExterno.deletedAt),
+          inArray(pedidoExterno.status, ['confirmado', 'pronto', 'despachado']),
+        ),
+      );
+    const porComanda = new Map<string, any[]>();
+    for (const p of linhas) {
+      const modo = modoEntrega(p);
+      if (modo === 'retirada' || modo === 'logistica_canal') continue;
+      const c = String(p.comandaId);
+      porComanda.set(c, [...(porComanda.get(c) ?? []), p]);
+    }
+    for (const [comandaId, ps] of porComanda) {
+      if (ps.length !== 1) continue;
+      m.set(comandaId, { status: String(ps[0].status), ...aReceberNoDespacho(ps[0]) });
+    }
+    return m;
+  }
+
+  /**
+   * O "QUEM LEVA?" DO KDS, ANTES DE O KDS GRAVAR (AE-8, V86): o pedido de entrega da loja desta comanda, com as MESMAS recusas do
+   * "Despachar" do Painel — a trava do cliente (mig 517), o entregador de outra empresa (S3-01) e o pedido a receber sem quem leva.
+   * `null` = nada a despachar por aqui (retirada, a plataforma leva, comanda do balcão, pedido já concluído): o KDS só entrega os
+   * cartões, como antes. O pedido que já saiu (o QR do entregador) não recusa: o despacho depois diz com quem ele foi. Dois pedidos
+   * de entrega vivos na mesma comanda: 409 — o Painel despacha cada um.
+   */
+  async conferirQuemLevaDoKds(tenantId: string, comandaId: string, entregadorId: string | null): Promise<{ pedidoId: string } | null> {
+    const lidos = await this.db
+      .select()
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.comandaId, comandaId),
+          isNull(pedidoExterno.deletedAt),
+          inArray(pedidoExterno.status, ['confirmado', 'pronto', 'despachado']),
+        ),
+      );
+    const daLoja = lidos.filter((p) => {
+      const modo = modoEntrega(p);
+      return modo !== 'retirada' && modo !== 'logistica_canal';
+    });
+    if (!daLoja.length) return null;
+    if (daLoja.length > 1)
+      throw new ConflictException({ code: 'DOIS_PEDIDOS', message: 'Esta comanda tem dois pedidos de entrega: despache cada um pelo Painel.' });
+    const ped = daLoja[0];
+    await this.conferirEntregador(tenantId, entregadorId);
+    if (ped.status === 'despachado') return { pedidoId: String(ped.id) };
+    await this.travas?.exigirSemTrava(tenantId, ped.id);
+    await this.exigirQuemLeva(tenantId, ped, entregadorId);
+    return { pedidoId: String(ped.id) };
+  }
+
+  /**
+   * O "ENTREGUE AO ENTREGADOR" DO KDS COM QUEM LEVA (AE-8), depois de o KDS entregar os cartões: o MESMO `despachar` do Painel (a
+   * trava, a gravação condicional, os avisos ao cliente e ao canal), com o nome e o telefone lidos do cadastro — nunca do corpo.
+   * O pedido que já saiu com outro (o QR do entregador chegou antes) fica com ele: a resposta diz com quem, e a troca é pelo Painel
+   * (AE-9). Nunca lança: os cartões já saíram do KDS, então o que não deu volta com o motivo (o Painel despacha); o erro que não
+   * é de regra vai ao log (V11) e à tela com a frase comum.
+   */
+  async despacharPeloKds(tenantId: string, pedidoId: string, entregadorId: string | null): Promise<ResultadoDoDespachoNoKds> {
+    const jaSaiu = (nome: string | null): ResultadoDoDespachoNoKds => ({
+      ok: false,
+      code: 'JA_SAIU',
+      erro: `O pedido já tinha saído${nome ? ` com ${nome}` : ''}. Para trocar quem leva, use o Painel.`,
+      entregadorNome: nome,
+    });
+    try {
+      let ent: { nome: string; telefone: string | null } | null = null;
+      if (entregadorId) {
+        const [c] = await this.db
+          .select({ nome: colaborador.nome, telefone: colaborador.telefone })
+          .from(colaborador)
+          .where(and(eq(colaborador.id, entregadorId), eq(colaborador.tenantId, tenantId)));
+        if (!c) throw new BadRequestException('Este entregador não é desta empresa.');
+        ent = { nome: String(c.nome ?? ''), telefone: c.telefone ?? null };
+      }
+      const antes = await this.carregar(tenantId, pedidoId);
+      if (antes.status === 'despachado') {
+        if (!entregadorId || (antes.entregadorId ?? null) === entregadorId)
+          return { ok: true, jaFeito: true, entregadorNome: antes.entregadorNome ?? null };
+        return jaSaiu(antes.entregadorNome ?? null);
+      }
+      const row: any = await this.despachar(tenantId, pedidoId, {
+        entregadorId,
+        entregadorNome: ent?.nome ?? null,
+        entregadorTelefone: ent?.telefone ?? null,
+      });
+      // O `despachar` devolve o pedido que OUTRO despacho levou no meio (o QR): com outro entregador, ele fica com quem o levou.
+      if (entregadorId && (row?.entregadorId ?? null) !== entregadorId) return jaSaiu(row?.entregadorNome ?? null);
+      return { ok: true, entregadorNome: row?.entregadorNome ?? ent?.nome ?? null };
+    } catch (e: any) {
+      if (e instanceof HttpException) {
+        const resp: any = e.getResponse();
+        return { ok: false, code: (resp && typeof resp === 'object' ? resp.code : null) ?? null, erro: String(e.message), entregadorNome: null };
+      }
+      this.logger.error(`despacho pelo KDS do pedido ${pedidoId}: ${e?.message ?? e}`, e?.stack);
+      return { ok: false, code: 'FALHA', erro: 'Não deu para despachar agora. Despache pelo Painel.', entregadorNome: null };
+    }
+  }
+
+  /**
+   * DESPACHAR VÁRIOS de uma vez (AE-8): uma chamada só, com quem leva. As recusas do lote inteiro vêm antes da primeira
+   * gravação (V86): nenhum pedido, mais de 50, o mesmo pedido duas vezes, o entregador de outra empresa (S3-01) e o pedido a
+   * receber sem quem leva. Depois, cada pedido é gravado como o "Despachar" de um (`despachar`: a trava do cliente, a gravação
+   * condicional e os avisos), conferido contra a etapa que a tela viu (`de`, V141); o que não saiu volta com o motivo e os
+   * outros seguem. O nome e o telefone de quem leva saem do cadastro, nunca do corpo da chamada.
+   */
+  async despacharVarios(
+    tenantId: string,
+    pedidos: { id: string; de: string }[],
+    entregadorId: string | null,
+  ): Promise<{ despachados: number; resultados: { id: string; ok: boolean; jaFeito?: boolean; code?: string | null; erro?: string }[] }> {
+    if (!pedidos.length) throw new BadRequestException('Escolha os pedidos a despachar.');
+    if (pedidos.length > 50) throw new BadRequestException('Despache até 50 pedidos de uma vez.');
+    if (new Set(pedidos.map((p) => p.id)).size !== pedidos.length) throw new BadRequestException('O mesmo pedido veio duas vezes.');
+    let ent: { id: string; nome: string; telefone: string | null } | null = null;
+    if (entregadorId) {
+      await this.conferirEntregador(tenantId, entregadorId);
+      const [c] = await this.db
+        .select({ id: colaborador.id, nome: colaborador.nome, telefone: colaborador.telefone })
+        .from(colaborador)
+        .where(and(eq(colaborador.id, entregadorId), eq(colaborador.tenantId, tenantId)));
+      ent = c ? { id: String(c.id), nome: String(c.nome ?? ''), telefone: c.telefone ?? null } : null;
+    } else {
+      // "Sem entregador (de fora)" só serve ao pedido pago: o a receber recusa o lote inteiro antes de gravar (V86).
+      const lidos = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), inArray(pedidoExterno.id, pedidos.map((p) => p.id))));
+      for (const p of lidos) await this.exigirQuemLeva(tenantId, p, null);
+    }
+    const resultados: { id: string; ok: boolean; jaFeito?: boolean; code?: string | null; erro?: string }[] = [];
+    // O pedido que já saiu com OUTRO (o QR do entregador chegou antes): fica com quem o levou — a resposta diz com quem (V150),
+    // nunca "despachado" calado. A mesma regra do "Quem leva?" do KDS (`despacharPeloKds`); a troca é pelo acerto (AE-9).
+    const jaSaiu = (id: string, nome: string | null) => ({
+      id,
+      ok: false,
+      code: 'JA_SAIU',
+      erro: `O pedido já tinha saído${nome ? ` com ${nome}` : ''}: ele fica com quem o levou.`,
+    });
+    for (const p of pedidos) {
+      try {
+        const atual = await this.carregar(tenantId, p.id);
+        if (atual.status !== p.de) {
+          if (atual.status === 'despachado') {
+            // Já saiu com quem a tela escolheu (outro toque, o mesmo lote repetido) ou "sem entregador" e ele saiu: a mesma
+            // intenção, já cumprida.
+            if (!ent || (atual.entregadorId ?? null) === ent.id) resultados.push({ id: p.id, ok: true, jaFeito: true });
+            else resultados.push(jaSaiu(p.id, atual.entregadorNome ?? null));
+            continue;
+          }
+          throw new ConflictException('O pedido mudou de etapa enquanto você despachava. A tela vai atualizar.');
+        }
+        const row: any = await this.despachar(tenantId, p.id, {
+          entregadorId: ent?.id ?? null,
+          entregadorNome: ent?.nome ?? null,
+          entregadorTelefone: ent?.telefone ?? null,
+        });
+        // O `despachar` devolve o pedido que OUTRO despacho levou no meio (o QR entre a leitura e a gravação).
+        if (ent && (row?.entregadorId ?? null) !== ent.id) {
+          resultados.push(jaSaiu(p.id, row?.entregadorNome ?? null));
+          continue;
+        }
+        resultados.push({ id: p.id, ok: true });
+      } catch (e: any) {
+        const resp = e?.getResponse?.();
+        resultados.push({ id: p.id, ok: false, code: (resp && typeof resp === 'object' ? resp.code : null) ?? null, erro: String(e?.message ?? e) });
+      }
+    }
+    return { despachados: resultados.filter((r) => r.ok).length, resultados };
+  }
+
+  /**
+   * "É DO CARLOS" / "NÃO ESTÁ COM O CARLOS" (AE-9): marca ou troca quem levou um pedido A RECEBER que já saiu (em rota ou
+   * entregue, ainda não recebido) — é por ele que o débito cai no acerto certo. Conferido contra o entregador que a tela viu
+   * (`de`, V141): outro já trocou → 409 com o motivo. O novo é desta empresa (S3-01); o nome e o telefone saem do cadastro; a
+   * auditoria guarda o de e o para. A saída de várias paradas do app fica como está: quem monta a saída é o próprio entregador,
+   * pelo QR, e ela já leva o nome dele.
+   */
+  async trocarEntregador(
+    tenantId: string,
+    quem: QuemConclui,
+    id: string,
+    dados: { entregadorId: string; de: string | null },
+  ): Promise<{ ok: true; jaFeito?: boolean; pedidoId: string; entregadorId: string; entregadorNome: string | null }> {
+    await this.conferirEntregador(tenantId, dados.entregadorId);
+    const ped = await this.carregar(tenantId, id);
+    if (ped.tipo === 'retirada' || modoEntrega(ped) === 'logistica_canal')
+      throw new BadRequestException('Este pedido não é entregue pelo entregador da loja.');
+    if (ped.status !== 'despachado' && ped.status !== 'entregue')
+      throw new BadRequestException('Só o pedido em rota ou entregue, ainda não recebido, muda de entregador.');
+    if (ped.pago === true) throw new BadRequestException('O pedido pago não entra no acerto: ele finaliza sozinho depois de entregue.');
+    const [ent] = await this.db
+      .select({ nome: colaborador.nome, telefone: colaborador.telefone })
+      .from(colaborador)
+      .where(and(eq(colaborador.id, dados.entregadorId), eq(colaborador.tenantId, tenantId)));
+    const feito = (p: any) => ({ ok: true as const, jaFeito: true, pedidoId: String(p.id), entregadorId: dados.entregadorId, entregadorNome: p.entregadorNome ?? null });
+    if ((ped.entregadorId ?? null) === dados.entregadorId) return feito(ped);
+    const mudou = () => new ConflictException({ code: 'ENTREGADOR_MUDOU', message: 'O pedido já passou para outro entregador. A tela vai atualizar.' });
+    if ((ped.entregadorId ?? null) !== (dados.de ?? null)) throw mudou();
+    const [row] = await this.db
+      .update(pedidoExterno)
+      .set({ entregadorId: dados.entregadorId, entregadorNome: ent?.nome ?? null, entregadorTelefone: ent?.telefone ?? null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(pedidoExterno.id, id),
+          eq(pedidoExterno.tenantId, tenantId),
+          inArray(pedidoExterno.status, ['despachado', 'entregue']),
+          eq(pedidoExterno.pago, false),
+          dados.de ? eq(pedidoExterno.entregadorId, dados.de) : isNull(pedidoExterno.entregadorId),
+        ),
+      )
+      .returning();
+    if (!row) {
+      const agora = await this.carregar(tenantId, id);
+      if ((agora.entregadorId ?? null) === dados.entregadorId) return feito(agora);
+      if (agora.status !== 'despachado' && agora.status !== 'entregue')
+        throw new ConflictException('O pedido mudou de etapa enquanto você trocava o entregador. A tela vai atualizar.');
+      throw mudou();
+    }
+    await this.auditoria?.registrar({
+      tenantId,
+      unidadeId: row.unidadeId ?? null,
+      atorId: quem.colaboradorId ?? null,
+      atorPerfil: quem.nivel ?? null,
+      tipo: 'delivery',
+      acao: 'trocou_entregador',
+      entidadeTipo: 'pedido_externo',
+      entidadeId: row.id,
+      detalhe: {
+        pedido: row.numero ?? null,
+        de: { id: ped.entregadorId ?? null, nome: ped.entregadorNome ?? null },
+        para: { id: dados.entregadorId, nome: ent?.nome ?? null },
+      },
+      origem: 'web',
+    });
+    void this.flash.flashPedidos([row.id]); // o app do entregador vê a troca em segundos
+    return { ok: true, pedidoId: String(row.id), entregadorId: dados.entregadorId, entregadorNome: row.entregadorNome ?? null };
+  }
+
+  /**
+   * O PAGO ENTREGUE HÁ 30 MINUTOS FINALIZA SOZINHO (AE-14, pedido do dono de 07/12/2026): não há o que conferir, então a rotina
+   * chama o MESMO "Finalizar" da tela (a baixa do estoque, a venda e o aviso ao canal). Só o pago e só o "entregue": o em rota
+   * não, porque o código do cliente continua valendo. Os 30 minutos se contam pela hora do banco (V144). Na NUVEM, a loja com o
+   * servidor ligado fica com ele (V53) — o pulo vai no `where` (V84), a mesma régua do `edgeAtivo`. A empresa vai na frente da
+   * consulta: o índice dos pedidos começa por ela (`idx_pedext_tenant_status`). Na ordem da entrega, até `limite` por volta;
+   * `pular` são os que falharam há pouco (a falha não segura a fila — V84) — o pedido continua "entregue" e pago no banco, que é
+   * a pendência durável (V147). O que mudou no meio (cancelado, finalizado por alguém) fica como está e não conta como falha.
+   * Cada um finalizado fica na auditoria (`finalizou_sozinho`), que o relatório dos pedidos lê.
+   */
+  // `soEmpresas`: só para o teste (no CI as specs dividem o banco); a rotina não passa nada.
+  async finalizarPagosEntregues(
+    o: { limite?: number; soEmpresas?: string[]; pular?: string[] } = {},
+  ): Promise<{ finalizados: string[]; falhas: { id: string; tenantId: string; erro: string }[] }> {
+    const limite = Math.min(Math.max(Math.trunc(Number(o.limite ?? 50)) || 50, 1), 200);
+    const ehUuid = (x: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(x));
+    const pular = (o.pular ?? []).filter(ehUuid);
+    const linhas: any = await this.db.execute(sql`
+      select p.tenant_id::text as tenant_id, p.id::text as id, p.unidade_id::text as unidade_id, p.numero
+        from empresa e
+        join pedido_externo p on p.tenant_id = e.id and p.status = 'entregue'
+       where p.pago = true
+         and p.deleted_at is null
+         and p.entregue_em is not null
+         and p.entregue_em <= now() - make_interval(mins => ${MINUTOS_PARA_FINALIZAR_O_PAGO})
+         ${o.soEmpresas?.length ? sql`and e.id in (${sql.join(o.soEmpresas.filter(ehUuid).map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}
+         ${pular.length ? sql`and p.id not in (${sql.join(pular.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``}
+         ${
+           ehServidorLocal()
+             ? sql``
+             : sql`and not exists (select 1 from edge_status es
+                                    where es.tenant_id = p.tenant_id and es.recebido_em >= now() - make_interval(mins => ${EDGE_JANELA_MIN})
+                                      and (p.unidade_id is null or es.unidade_id = p.unidade_id or es.unidade_id is null))
+                   and not exists (select 1 from edge_heartbeat h
+                                    where h.tenant_id = p.tenant_id and h.recebido_em >= now() - make_interval(mins => ${EDGE_JANELA_MIN})
+                                      and (p.unidade_id is null or h.unidade_id = p.unidade_id or h.unidade_id is null))`
+         }
+       order by p.entregue_em, p.id
+       limit ${limite}`);
+    const finalizados: string[] = [];
+    const falhas: { id: string; tenantId: string; erro: string }[] = [];
+    for (const l of (linhas.rows ?? linhas) as any[]) {
+      const tenantId = String(l.tenant_id);
+      const id = String(l.id);
+      try {
+        // A gravação do "Finalizar" do pago (`finalizar` → `avancar`: entregue → concluído, condicional à etapa lida), feita
+        // aqui para saber se foi ESTA volta que concluiu — o pedido concluído por alguém no meio não vira "finalizou sozinho".
+        const [row] = await this.db
+          .update(pedidoExterno)
+          .set({ status: 'concluido', concluidoEm: new Date(), updatedAt: new Date() })
+          .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, 'entregue'), eq(pedidoExterno.pago, true)))
+          .returning();
+        if (!row) continue; // mudou no meio (cancelado, finalizado por alguém): fica como está
+        finalizados.push(id);
+        await this.auditoria
+          ?.registrar({
+            tenantId,
+            unidadeId: row.unidadeId ?? null,
+            atorId: null,
+            atorPerfil: null,
+            tipo: 'delivery',
+            acao: 'finalizou_sozinho',
+            entidadeTipo: 'pedido_externo',
+            entidadeId: id,
+            detalhe: { pedido: row.numero ?? null, minutosDepoisDeEntregue: MINUTOS_PARA_FINALIZAR_O_PAGO },
+            origem: 'sistema',
+          })
+          .catch((e: any) => this.logger.warn(`pedido ${id} finalizou sozinho, mas a auditoria falhou: ${e?.message ?? e}`));
+        // Os MESMOS efeitos do "Finalizar" (`depoisDoAvanco`): a baixa do estoque, a gaveta, o envio à nuvem e o aviso a cada canal.
+        await this.depoisDoAvanco(tenantId, 'entregue', row, 'concluido');
+      } catch (e: any) {
+        // O que mudou no meio (cancelado, finalizado por alguém) fica como está: não é falha.
+        const [agora] = await this.db
+          .select({ status: pedidoExterno.status, pago: pedidoExterno.pago })
+          .from(pedidoExterno)
+          .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)))
+          .catch(() => [] as any[]);
+        if (agora && (agora.status !== 'entregue' || agora.pago !== true)) continue;
+        falhas.push({ id, tenantId, erro: String(e?.message ?? e) });
+      }
+    }
+    return { finalizados, falhas };
   }
 
   // ===== Config =====

@@ -106,6 +106,7 @@ import { CARTAO_ALTERADO, lerRevisaoDoPedido, mesmaRevisao, revisaoDoPedido, sql
 import { type CartaoVisto } from './finalizar-todos';
 import { fluxoDaLoja, motivoSemProximaEtapa, proximaEtapa } from '../../common/etapas-do-kds';
 import { cartaoDoTipoVigente, origemPeloTipoDoPedido } from './tipo-vigente';
+import { lerQuemLeva, type DespachanteDoKds, type EntregaNoDespacho, type EntregadorNoDespacho } from './despachante-do-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -324,6 +325,14 @@ export class ProducaoPedidoService {
     // A trava do pedido enquanto o cliente altera (mig 517). Opcional: os testes montam sem ela (o "Pronto" segue livre).
     @Optional() private readonly travas?: PedidoTravaService,
   ) {}
+
+  // O "Quem leva?" do KDS de despacho (AE-8): quem despacha o pedido do canal é o `DeliveryService`, que depende deste serviço
+  // (o contrário seria circular) — ele se apresenta ao subir (`despachante-do-kds.ts`).
+  private despachante?: DespachanteDoKds;
+
+  definirDespachante(d: DespachanteDoKds): void {
+    this.despachante = d;
+  }
 
   /**
    * A trava do pedido enquanto o cliente altera (mig 517, TR-2): o pedido de canal da venda `comandaId` (o cartão se liga
@@ -1440,6 +1449,27 @@ export class ProducaoPedidoService {
       cfg.rodape,
     );
     return this.enfileirarViaCliente(tenantId, unidadeId, comandaId, conteudo, terminalId, null, 'caixa', perfil.impressoras);
+  }
+
+  // Papel do caixa montado fora daqui — o acerto do entregador e a lista de pedidos do relatório (frente 2, AE-12 e AE-15):
+  // quem monta já passou cada texto de fora por `textoNaVia`; aqui entra só o nome da loja no alto (a 1ª linha do cabeçalho
+  // do layout, também por `textoNaVia`). Sai onde sai o FECHAMENTO do turno (as impressoras do perfil "fechamento"; sem
+  // elas, a de cupom do terminal — a regra de sempre). Quem chama devolve o resultado para a tela avisar.
+  async imprimirTextoNoCaixa(
+    tenantId: string,
+    unidadeId: string | null,
+    terminalId: string | null,
+    linhas: string[],
+  ): Promise<{ enfileirados: number; aviso: string | null }> {
+    const cfg = await this.carregarConfigCupom(this.db, tenantId, unidadeId);
+    const perfil = perfilEfetivo('fechamento', cfg.override['fechamento']);
+    const loja = String(cfg.cabecalho ?? '')
+      .split(/\r?\n/)
+      .map((s) => textoNaVia(s).trim())
+      .find(Boolean);
+    const conteudo = [...(loja ? [`@C ${loja}`] : []), ...linhas].join('\n');
+    const r = await this.enfileirarViaCliente(tenantId, unidadeId, null, conteudo, terminalId, null, 'caixa', perfil.impressoras);
+    return { enfileirados: r.enfileirados, aviso: r.aviso };
   }
 
   // `outros` (impressora na forma "pedido completo", mig 335): os itens da mesma venda que saem em outro lugar. Com eles,
@@ -6087,17 +6117,51 @@ export class ProducaoPedidoService {
       new Logger('KDS').warn(`trava do pedido no despacho: ${e?.message ?? e}`);
       return new Map<string, { ate: string; quer: string }>();
     });
+    // O "a receber" do pedido de entrega da loja (AE-8): o cartão mostra o que o entregador cobra e o troco que leva, e o
+    // "Entregue ao entregador" pergunta quem leva. Uma leitura só para a fila inteira; nunca derruba a fila (sem ela, o cartão
+    // fica como antes e o KDS não pergunta).
+    const entregas = await this.entregasDoDespacho(
+      tenantId,
+      pedidos.filter((p) => p.origem === 'delivery').map((p) => p.comandaId as string),
+    );
     const comLogistica = pedidos.map((p) => ({
       ...p,
       logistica: logistica.get(p.comandaId) ?? null,
       travadoAte: travas.get(p.comandaId)?.ate ?? null,
       travaQuer: travas.get(p.comandaId)?.quer ?? null,
+      entrega: entregas.get(p.comandaId) ?? null,
     }));
     return {
       cores,
       pedidos: await this.comChegada(tenantId, unidadeId, comLogistica),
       nuvemComServidor: await this.abertoPelaNuvemComServidor(tenantId, unidadeId),
     };
+  }
+
+  /** O "a receber" dos pedidos de entrega das comandas (AE-8). Sem o despachante ou com a leitura falhando: vazio, com o motivo no log. */
+  private async entregasDoDespacho(tenantId: string, comandaIds: string[]): Promise<Map<string, EntregaNoDespacho>> {
+    if (!this.despachante || !comandaIds.length) return new Map();
+    return this.despachante.entregasDasComandas(tenantId, comandaIds).catch((e: any) => {
+      new Logger('KDS').warn(`a receber dos pedidos de entrega no despacho: ${e?.message ?? e}`);
+      return new Map<string, EntregaNoDespacho>();
+    });
+  }
+
+  /**
+   * Os entregadores do "Quem leva?" do KDS de despacho (AE-8): os mesmos do Painel, com o que está em rota com cada um. Só para
+   * um KDS de despacho desta empresa. Sem o despachante (um teste que monta só a produção): 503, nunca a lista vazia calada.
+   */
+  async entregadoresDoDespacho(tenantId: string, equipamentoId: string): Promise<{ entregadores: EntregadorNoDespacho[] }> {
+    const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
+    if (k.escopo !== 'despacho') throw new BadRequestException('Este KDS não é de despacho.');
+    if (!this.despachante) throw new ServiceUnavailableException('A lista de entregadores não está disponível agora. Tente de novo.');
+    return { entregadores: await this.despachante.entregadores(tenantId) };
+  }
+
+  /** O "Quem leva?" do "Entregue ao entregador", antes de gravar. Sem o despachante: 503 (nada muda; o toque seguinte refaz). */
+  private async conferirQuemLeva(tenantId: string, comandaId: string, entregadorId: string | null): Promise<{ pedidoId: string } | null> {
+    if (!this.despachante) throw new ServiceUnavailableException('O despacho do pedido não está disponível agora. Toque de novo.');
+    return this.despachante.conferirQuemLeva(tenantId, comandaId, entregadorId);
   }
 
   // Monta o pedido do despacho a partir dos cartões de KDS da comanda.
@@ -6187,6 +6251,9 @@ export class ProducaoPedidoService {
     if (typeof comandaId !== 'string' || !UUID_RE.test(comandaId)) throw new BadRequestException('Pedido inválido.');
     const acao = dto?.acao;
     if (acao !== 'pronto' && acao !== 'entregue') throw new BadRequestException('Ação inválida: pronto ou entregue.');
+    // AE-8: quem leva o pedido de entrega vem no "Entregue ao entregador" (o KDS de antes não manda nada: só os cartões).
+    const quemLeva = lerQuemLeva(dto);
+    if (acao === 'pronto' && quemLeva !== undefined) throw new BadRequestException('Quem leva se escolhe no "Entregue ao entregador".');
     // A REVISÃO do pedido (KDS-R6-01, rodada 6): a que a tela mostrava e a lida aqui, ANTES dos cartões e da ficha — a batata
     // que a alteração pôs no cartão que esperava no despacho saía pronta com o hambúrguer, e a ficha só tinha o hambúrguer.
     // Mudou (item posto ou tirado, cartão novo ou cancelado, troca de tipo) até a gravação: nada muda e a tela relê.
@@ -6216,6 +6283,9 @@ export class ProducaoPedidoService {
       if (vivos.some(aberto)) throw new ConflictException('Despache o pedido antes de entregar.');
       const lidos = vivos.filter((c) => c.status === 'pronto');
       if (!lidos.length) throw new ConflictException('O pedido já foi entregue.');
+      // AE-8: o pedido de entrega que sai com quem leva — conferido ANTES de gravar (V86: o pedido a receber sem quem leva, o
+      // entregador de outra empresa, a trava do cliente). O pedido do canal sai DEPOIS dos cartões (abaixo).
+      const saida = quemLeva === undefined ? null : await this.conferirQuemLeva(tenantId, comandaId, quemLeva.entregadorId);
       // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
       // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
       // IMP-R4-01 no despacho (auditoria da Impressão, rodada 5, 01/12/2026): a ficha era gravada DEPOIS da transação e a falha
@@ -6275,7 +6345,11 @@ export class ProducaoPedidoService {
           tenantId, unidadeId: c.unidadeId, setorId: c.setorId, destinoEquipamentoId: c.destinoEquipamentoId, pedidoId: c.id, tipo: 'status', status: 'entregue',
         });
       }
-      return { ok: true, situacao: 'entregue', cartoes: prontos.length };
+      // O pedido do canal sai com quem leva (o MESMO `despachar` do Painel). Os cartões já saíram do despacho: o que não deu
+      // volta na resposta com o motivo (o Painel despacha) — nunca um "ok" calado.
+      if (quemLeva === undefined) return { ok: true, situacao: 'entregue', cartoes: prontos.length };
+      const despacho = saida ? await this.despachante!.despacharPeloKds(tenantId, saida.pedidoId, quemLeva.entregadorId) : null;
+      return { ok: true, situacao: 'entregue', cartoes: prontos.length, despacho };
     }
 
     const esperando = vivos.filter((c) => c.destinoEquipamentoId === k.id && aberto(c));
