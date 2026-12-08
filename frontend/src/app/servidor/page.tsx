@@ -15,6 +15,7 @@ import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { estadoDoAutenticador, leituraDoCartao, situacaoDaRestauracao, textoDoEnvioDeLogs } from '@/lib/servidor-painel';
+import { motivoDaRestauracaoBloqueada, podeEnviarRestauracao } from '@/lib/servidor-acompanhamento';
 import {
   leiturasDoResumo,
   resumoDasLeituras,
@@ -95,9 +96,16 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   if (!presidente) return null; // restaurar é só do presidente/C&O
 
   async function restaurar() {
-    setConfirmando(false);
     setEnviando(true);
     setMsg('');
+    // EDGE-R1-129: reconfere ANTES de enviar — o diálogo podia estar aberto desde antes de a consulta falhar (ou de outra pedir a
+    // restauração). Sem a leitura de agora dizendo "livre", nada sai: o diálogo fica aberto com o motivo (a leitura já o pintou).
+    const releitura = await ler();
+    if (!podeEnviarRestauracao(releitura)) {
+      setEnviando(false);
+      return;
+    }
+    setConfirmando(false);
     try {
       await api.edgeRestaurar();
       setMsg('Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.');
@@ -111,6 +119,8 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   }
 
   const sit = situacaoDaRestauracao(status, naoLido, enviando);
+  // EDGE-R1-129: o botão do diálogo segue a MESMA liberação do de fora (a leitura atual) e o diálogo diz o porquê do bloqueio.
+  const bloqueioNoDialogo = motivoDaRestauracaoBloqueada(status, naoLido, enviando);
   return (
     <Card className="p-6 lg:col-span-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -171,13 +181,20 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
           rodape={
             <>
               <Button type="button" variant="outline" data-foco-inicial onClick={() => setConfirmando(false)}>Cancelar</Button>
-              <Button type="button" variant="destructive" onClick={restaurar}>Restaurar agora</Button>
+              <Button type="button" variant="destructive" onClick={restaurar} disabled={!sit.liberada}>
+                {enviando ? 'Conferindo…' : 'Restaurar agora'}
+              </Button>
             </>
           }>
           <p className="text-sm">
             Primeiro sobem as vendas locais pendentes, depois o sistema puxa o que foi feito na nuvem. É aditivo (não apaga o que é só local).{' '}
             <b>Faça com a loja parada.</b>
           </p>
+          {bloqueioNoDialogo && (
+            <p className="mt-3 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm font-medium" role="alert">
+              {bloqueioNoDialogo}
+            </p>
+          )}
         </Dialogo>
       )}
     </Card>
