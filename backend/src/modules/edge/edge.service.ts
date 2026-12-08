@@ -395,7 +395,11 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     await this.conferirSinalDeVida(); // EDGE-R5-07
     const e = await this.estadoDaAtualizacao(); // EDGE-R1-105: a falha da leitura é 503, nunca "nada agendado"
     const atual = process.env.APP_VERSION ?? '1';
-    const disp = e.get('update_disponivel') || '';
+    const guardada = e.get('update_disponivel') || '';
+    // EDGE-R1-128: a oferta guardada antes da instalação (a versão que agora já roda, ou uma mais velha) não é mais oferta — a
+    // mesma régua da nuvem (`atualizacao`: só a mais nova que a instalada, V74). Sem isso, terminada a instalação, a tela voltava a
+    // recomendar "Instalar agora" a versão instalada até a próxima verificação.
+    const disp = guardada && compararVersao(guardada, atual) > 0 ? guardada : '';
     const revertida = this.versaoRevertida();
     return {
       atual,

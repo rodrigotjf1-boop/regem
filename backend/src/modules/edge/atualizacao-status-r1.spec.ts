@@ -244,4 +244,19 @@ comBanco('no Postgres de verdade (sync_state como o sync-daemon a cria)', () => 
       expect((escritas[0].match(/\(\$\d+, \$\d+\)/g) ?? []).length).toBe(5);
     });
   });
+
+  describe('EDGE-R1-128 (servidor): a oferta da versão que já roda não volta a ser oferecida', () => {
+    it('instalada a 2.0.0, a oferta 2.0.0 guardada de antes não é "disponível"; a 2.0.1 é', async () => {
+      process.env.APP_VERSION = '2.0.0';
+      await pool.query(`insert into sync_state (chave, valor) values ('update_disponivel', '2.0.0'), ('update_notas', 'notas da 2.0.0')`);
+      const st: any = await servico(drizzle(pool) as any).statusAtualizacao();
+      expect(st).toMatchObject({ atual: '2.0.0', disponivel: false, ultima: null, revertida: false });
+      await pool.query(`update sync_state set valor = '2.0.1' where chave = 'update_disponivel'`);
+      expect(await servico(drizzle(pool) as any).statusAtualizacao()).toMatchObject({ disponivel: true, ultima: '2.0.1' });
+      // Antes de instalar (1.0.0), a 2.0.0 é oferta.
+      process.env.APP_VERSION = '1.0.0';
+      await pool.query(`update sync_state set valor = '2.0.0' where chave = 'update_disponivel'`);
+      expect(await servico(drizzle(pool) as any).statusAtualizacao()).toMatchObject({ disponivel: true, ultima: '2.0.0' });
+    });
+  });
 });

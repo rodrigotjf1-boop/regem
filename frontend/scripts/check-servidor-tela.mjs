@@ -50,6 +50,88 @@ try {
     return pagina.slice(i, j);
   };
 
+  // ===================== EDGE-R1-128 =====================
+  await caso('EDGE-R1-128: a resposta que não chegou (rede, corpo cortado, 408/502/503/504) é incerta; a do serviço decidiu', () => {
+    for (const e of [{ status: 0 }, new TypeError('Failed to fetch'), new SyntaxError('Unexpected end of JSON input'), { status: 408 }, { status: 502 }, { status: 503 }, { status: 504 }, null])
+      assert.equal(A.pedidoSemResposta(e), true, JSON.stringify(e));
+    for (const s of [400, 401, 403, 404, 409, 422, 500]) assert.equal(A.pedidoSemResposta({ status: s }), false, String(s));
+  });
+
+  await caso('EDGE-R1-128: cenário do auditor — 1.0.0 com a 2.0.0; a resposta se perde, a conexão cai e volta, 2 min depois 2.0.0: "Concluído"', () => {
+    const t0 = Date.parse('2026-12-07T03:00:00.000Z');
+    const antes = { fase: 'ok', ts: '2026-11-30T03:10:00.000Z' }; // a instalação anterior, ainda no arquivo
+    // O que a página monta no `acompanharSemResposta` (sem o id nem a hora do pedido: a versão e a leitura de antes decidem).
+    const acomp = { tentativa: null, pedidoEm: null, antes, viuEmCurso: false, versaoAntes: '1.0.0', tipo: 'instalar' };
+    let e = A.novaEspera(t0, true);
+    assert.deepEqual(e, { desdeMs: t0, caiu: true, caidaAgora: true, semResposta: true });
+    let leituras = 0;
+    const passo = (r, ms) => {
+      leituras++;
+      const p = A.passoDaEspera(r, acomp, e, t0 + ms);
+      if (p.tipo === 'segue') {
+        e = p.espera;
+        if (p.viuEmCurso) acomp.viuEmCurso = true;
+      }
+      return p;
+    };
+    // 0–100 s: a API reiniciando (as leituras falham) — nenhuma decide nada.
+    for (let ms = 2500; ms <= 100_000; ms += 2500) assert.equal(passo({ tipo: 'falhou', erro: { status: 0 } }, ms).tipo, 'segue');
+    // A comunicação volta (102,5 s) ainda com a 1.0.0 e o progresso de antes — passou de 90 s desde o pedido, mas a janela
+    // recomeça na reconexão: não encerra (antes, uma leitura só e "Instalar agora" de volta).
+    let p = passo({ tipo: 'lida', valor: { atual: '1.0.0', disponivel: true, ultima: '2.0.0', progresso: antes } }, 102_500);
+    assert.equal(p.tipo, 'segue');
+    assert.equal(e.desdeMs, t0 + 102_500);
+    assert.equal(e.caidaAgora, false);
+    // Lendo a cada 2,5 s até 2 min depois da volta: o servidor informa 2.0.0 instalada.
+    for (let ms = 105_000; ms < 160_000; ms += 2500) {
+      p = passo({ tipo: 'lida', valor: { atual: '1.0.0', disponivel: true, ultima: '2.0.0', progresso: { fase: 'instalando', ts: '2026-12-07T03:00:05.000Z' } } }, ms);
+      assert.equal(p.tipo, 'segue');
+    }
+    assert.equal(acomp.viuEmCurso, true);
+    p = passo({ tipo: 'lida', valor: { atual: '2.0.0', disponivel: false, ultima: null, progresso: { fase: 'ok', ts: '2026-12-07T03:02:40.000Z' } } }, 222_500);
+    assert.deepEqual(p, { tipo: 'fim', situacao: 'ok', mensagem: 'Concluído.' });
+    assert.ok(leituras > 3, 'reconsultou depois da reconexão');
+  });
+
+  await caso('EDGE-R1-128: sem sinal nenhum 90 s depois de reconectar, com a resposta perdida — "não deu para confirmar", nunca "não começou"', () => {
+    const t0 = Date.parse('2026-12-07T03:00:00.000Z');
+    const acomp = { tentativa: null, pedidoEm: null, antes: null, viuEmCurso: false, versaoAntes: '1.0.0', tipo: 'instalar' };
+    let e = A.novaEspera(t0, true);
+    const lida = { tipo: 'lida', valor: { atual: '1.0.0', progresso: null } };
+    let p = A.passoDaEspera(lida, acomp, e, t0 + 2500);
+    assert.equal(p.tipo, 'segue');
+    e = p.espera;
+    p = A.passoDaEspera(lida, acomp, e, t0 + 2500 + 90_001);
+    assert.equal(p.tipo, 'sem_sinal');
+    assert.match(p.mensagem, /não deu para confirmar se a atualização começou/);
+    assert.doesNotMatch(p.mensagem, /não começou \(nenhum sinal/);
+    // Com a resposta entregue e sem queda: a mensagem de sempre (EDGE-R2-10).
+    const normal = A.passoDaEspera(lida, acomp, A.novaEspera(t0), t0 + 90_001);
+    assert.equal(normal.tipo, 'sem_sinal');
+    assert.match(normal.mensagem, /^A atualização não começou/);
+    // A queda no meio (sem a resposta perdida): "a conexão caiu" (EDGE-R2-10, rodada 4).
+    const caida = A.passoDaEspera({ tipo: 'falhou', erro: {} }, acomp, A.novaEspera(t0), t0 + 2500);
+    assert.equal(caida.espera.caiu, true);
+  });
+
+  await caso('EDGE-R1-128: na página, o pedido sem resposta acompanha e reconcilia — nunca "Erro ao iniciar" com a oferta de volta', () => {
+    const instalar = trecho('async function instalar(', 'async function agendar(');
+    assert.match(instalar, /if \(pedidoSemResposta\(e\)\) \{[\s\S]*?acompanharSemResposta\(antes, 'instalar'\);/);
+    assert.ok(instalar.indexOf('pedidoSemResposta(e)') < instalar.indexOf("'Erro ao iniciar'"), 'a resposta perdida cai no "Erro ao iniciar"');
+    const reverter = trecho('async function reverter(', 'const progresso = status?.progresso;');
+    assert.match(reverter, /if \(pedidoSemResposta\(e\)\) return acompanharSemResposta\(antes, 'reverter'\);/);
+    assert.match(trecho('async function agendar(', 'async function cancelarAgenda('), /if \(pedidoSemResposta\(e\)\) \{\s*await reconciliarSemResposta\(/);
+    assert.match(trecho('async function cancelarAgenda(', 'async function reverter('), /if \(pedidoSemResposta\(e\)\) await reconciliarSemResposta\(/);
+    assert.match(trecho('async function verificar(', 'async function instalar('), /if \(pedidoSemResposta\(e\)\) await reconciliarSemResposta\(/);
+    const sem = trecho('const acompanharSemResposta = ', 'const reconciliarSemResposta = ');
+    assert.match(sem, /semRespostaRef\.current = true;/);
+    assert.match(sem, /setMonitorando\(true\);/);
+    // O laço do acompanhamento: a espera nasce com a incerteza e cada passo sai da regra pura.
+    assert.match(pagina, /esperaRef\.current = novaEspera\(Date\.now\(\), semRespostaRef\.current\);/);
+    assert.match(pagina, /const p = passoDaEspera\(r, acompRef\.current, esperaRef\.current, Date\.now\(\)\);/);
+    assert.equal(A.textoDoPedidoSemResposta('instalar'), 'A resposta do servidor não chegou: não dá para saber ainda se a instalação começou. Conferindo a versão e o progresso — não peça de novo até terminar.');
+  });
+
   // ===================== EDGE-R1-129 =====================
   await caso('EDGE-R1-129: o diálogo bloqueia com a leitura que falhou ou com a fila, e diz por quê; livre libera', () => {
     assert.equal(A.motivoDaRestauracaoBloqueada({ solicitado: false, restaurando: false, livre: true }, false), null);
@@ -187,6 +269,32 @@ try {
     assert.doesNotMatch(cartao, /setSrv\(null\)/); // a falha não apaga a última leitura conhecida
     assert.match(cartao, /if \(erro && !srv\)/);
     assert.equal(S.INTERVALO_DA_SAUDE_MS, 60_000);
+  });
+
+  // ===================== EDGE-R1-105 e EDGE-R1-126 =====================
+  await caso('EDGE-R1-105: a leitura do estado que falhou é dita, com a última leitura conhecida (nunca "nada agendado")', () => {
+    const erro = 'Não consegui ler o estado da atualização no banco do servidor da loja. Tente de novo em instantes.';
+    assert.equal(
+      A.textoDaLeituraDaAtualizacaoFalha(erro, null, 'America/Sao_Paulo'),
+      `Não deu para ler o estado da atualização agora. ${erro} Sem ele, não dá para saber se há versão nova, agendamento ou aviso da distribuição.`,
+    );
+    const t = A.textoDaLeituraDaAtualizacaoFalha(erro, Date.parse('2026-12-07T11:00:00.000Z'), 'America/Sao_Paulo');
+    assert.match(t, /O que aparece é a última leitura, de .*08:00.* \(/);
+    // Na página: a falha não apaga o status (fica a última leitura) e o aviso aparece fora do acompanhamento.
+    const falha = trecho('const carregar = useRef(', 'const depoisDoComando = ');
+    assert.doesNotMatch(falha, /setStatus\(null\)/);
+    assert.match(falha, /setErroDaLeitura\(/);
+    assert.match(pagina, /\{reconectando && !ocupado && \(/);
+    assert.match(pagina, /textoDaLeituraDaAtualizacaoFalha\(erroDaLeitura, lidoEm, fuso\)/);
+  });
+
+  await caso('EDGE-R1-126: a verificação que falhou diz que vale a última completa, e de quando', () => {
+    const erro = 'Não consegui guardar o resultado da verificação no banco do servidor da loja. Continua valendo a última verificação completa.';
+    const t = A.textoDaVerificacaoFalha(erro, '2026-12-07T10:00:00.000Z', 'America/Sao_Paulo');
+    assert.match(t, /^Não consegui guardar o resultado da verificação no banco do servidor da loja\. Continua valendo a última verificação completa, de .*07:00/);
+    assert.equal((t.match(/Continua valendo/g) ?? []).length, 1); // a frase do servidor não repete
+    assert.equal(A.textoDaVerificacaoFalha('', null, 'America/Sao_Paulo'), 'Não consegui verificar agora. Tente de novo. Continua valendo a última verificação completa.');
+    assert.match(trecho('async function verificar(', 'async function instalar('), /textoDaVerificacaoFalha\(r\.erro, st\?\.verificadoEm, fusoDaTela\(st\?\.fuso\)\)/);
   });
 
   console.log(`check-servidor-tela: ${n} casos ok`);

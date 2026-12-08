@@ -137,7 +137,9 @@ try {
     assert.equal(S.situacaoDaTentativa({ fase: 'ok', ts: '2026-11-29T10:03:00-03:00' }, S.ACOMPANHAR_A_QUE_RODA), 'ok');
     // A tela usa a regra no acompanhamento e nos botões (o `ok` antigo não destrava "Instalar agora").
     const pagina = fonte('app', 'servidor', 'page.tsx');
-    assert.match(pagina, /situacaoDaTentativa\(s\.progresso, acompRef\.current, s\.atual\)/);
+    // EDGE-R1-128 (PDF 345cb252): o passo do acompanhamento foi para `servidor-acompanhamento.ts` (`passoDaEspera`), com a mesma regra.
+    assert.match(pagina, /passoDaEspera\(r, acompRef\.current, esperaRef\.current, Date\.now\(\)\)/);
+    assert.match(fonte('lib', 'servidor-acompanhamento.ts'), /situacaoDaTentativa\(s\?\.progresso, a, s\?\.atual\)/);
     assert.match(pagina, /const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';/);
     assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'instalar'\)\)/);
     assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'reverter'\)\)/);
@@ -167,7 +169,8 @@ try {
     assert.equal(S.situacaoDaTentativa({ fase: 'erro', ts: '2026-11-29T10:00:01-03:00', tentativa: 'T-nova' }, comId), 'erro');
     // A tela marca a transição e o pedido leva o que ela tinha na mão.
     const pagina = fonte('app', 'servidor', 'page.tsx');
-    assert.match(pagina, /if \(sit === 'em_curso' && !acompRef\.current\.viuEmCurso\) setAcomp\(\{ \.\.\.acompRef\.current, viuEmCurso: true \}\)/);
+    assert.match(pagina, /if \(p\.viuEmCurso && !acompRef\.current\.viuEmCurso\) setAcomp\(\{ \.\.\.acompRef\.current, viuEmCurso: true \}\)/);
+    assert.match(fonte('lib', 'servidor-acompanhamento.ts'), /const viuEmCurso = a\.viuEmCurso \|\| sit === 'em_curso';/);
     assert.match(pagina, /const antes = status\?\.progresso \?\? null;/);
   });
 
@@ -193,8 +196,11 @@ try {
     assert.match(S.mensagemSemSinal({ ...pedida, tipo: 'reverter' }, false), /^A reversão não começou/);
     assert.match(S.mensagemSemSinal(S.ACOMPANHAR_A_QUE_RODA, false), /^A atualização não começou/);
     const pagina = fonte('app', 'servidor', 'page.tsx');
-    assert.match(pagina, /caiuNaEsperaRef\.current = true;/);
-    assert.match(pagina, /setMsg\(mensagemSemSinal\(acompRef\.current, caiuNaEsperaRef\.current\)\)/);
+    // EDGE-R1-128: a queda e a mensagem sem sinal moram no passo puro (`passoDaEspera`); a página mostra a mensagem dele.
+    const passo = fonte('lib', 'servidor-acompanhamento.ts');
+    assert.match(passo, /\{ \.\.\.e, caiu: true, caidaAgora: true \}/);
+    assert.match(passo, /if \(!e\.semResposta\) return mensagemSemSinal\(a, e\.caiu\);/);
+    assert.match(pagina, /setMonitorando\(false\);\s*setMsg\(p\.mensagem\);/);
     assert.ok(!pagina.includes("setMsg('A atualização não começou"), 'a mensagem fixa de "não começou" voltou');
     assert.match(pagina, /versaoAntes: typeof status\?\.atual === 'string' \? status\.atual : null/);
     assert.match(pagina, /situacaoDaTentativa\(progresso, acomp, status\?\.atual\)/);

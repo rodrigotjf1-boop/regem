@@ -16,7 +16,17 @@ import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { estadoDoAutenticador, leituraDoCartao, situacaoDaRestauracao, textoDoEnvioDeLogs } from '@/lib/servidor-painel';
-import { motivoDaRestauracaoBloqueada, podeEnviarRestauracao } from '@/lib/servidor-acompanhamento';
+import {
+  motivoDaRestauracaoBloqueada,
+  novaEspera,
+  passoDaEspera,
+  pedidoSemResposta,
+  podeEnviarRestauracao,
+  textoDaLeituraDaAtualizacaoFalha,
+  textoDaVerificacaoFalha,
+  textoDoPedidoSemResposta,
+  type EsperaDaTentativa,
+} from '@/lib/servidor-acompanhamento';
 import {
   INTERVALO_DA_SAUDE_MS,
   conclusaoDaSaude,
@@ -37,7 +47,6 @@ import {
   discoMedido,
   fusoDaTela,
   horaNaLoja,
-  mensagemSemSinal,
   nomeDoFuso,
   proximoHorarioNaLoja,
   quandoNaLoja,
@@ -517,8 +526,17 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     versaoAntes: typeof status?.atual === 'string' ? status.atual : null,
     tipo,
   });
-  /** A conexão com o servidor caiu durante a espera desta tentativa? (o desfecho pode ter passado sem a tela ver) */
-  const caiuNaEsperaRef = useRef(false);
+  /**
+   * A espera da tentativa acompanhada (EDGE-R1-128, `servidor-acompanhamento.ts`): de quando conta a janela sem sinal (o pedido, ou
+   * a volta da conexão), se a conexão caiu no meio (o desfecho pode ter passado sem a tela ver) e se a resposta do PRÓPRIO pedido se
+   * perdeu.
+   */
+  const esperaRef = useRef<EsperaDaTentativa>(novaEspera(0));
+  /** O pedido desta tela ficou sem resposta (EDGE-R1-128): a espera que começa leva a incerteza. */
+  const semRespostaRef = useRef(false);
+  /** EDGE-R1-105: a última leitura do estado que deu certo (a tela a conserva quando a seguinte falha) e o motivo da falha. */
+  const [lidoEm, setLidoEm] = useState<number | null>(null);
+  const [erroDaLeitura, setErroDaLeitura] = useState('');
   /** 409 porque outra instalação/reversão acabou de ser pedida (EDGE-R4-03): acompanha ESSA tentativa, não a anterior. */
   const acompanharAOutra = (d: any, antes: any) => {
     setAcomp(d?.tentativa ? doPedido(d, antes, d?.tipo === 'reverter' ? 'reverter' : 'instalar') : ACOMPANHAR_A_QUE_RODA);
@@ -536,11 +554,15 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       (s: any) => {
         setStatus(s);
         setReconectando(false);
+        setLidoEm(Date.now());
+        setErroDaLeitura('');
         aoLerRef.current?.({ ok: true, valor: s });
       },
-      () => {
-        // API fora do ar (serviços reiniciando durante a instalação) — reconecta.
+      (e) => {
+        // API fora do ar (serviços reiniciando durante a instalação) — reconecta. Fora do acompanhamento, a falha aparece com a
+        // última leitura conhecida (EDGE-R1-105: o 503 do banco que não leu nunca vira "nada agendado").
         setReconectando(true);
+        setErroDaLeitura(e instanceof Error ? e.message : '');
         aoLerRef.current?.({ ok: false });
       },
     ),
@@ -563,32 +585,44 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   // Enquanto instala/reverte: acompanha o progresso DESTA tentativa (e reconecta no reinício).
   useEffect(() => {
     if (!monitorando) return;
-    const inicio = Date.now();
-    caiuNaEsperaRef.current = false;
+    esperaRef.current = novaEspera(Date.now(), semRespostaRef.current);
+    semRespostaRef.current = false;
     const id = setInterval(async () => {
       const r = await carregar({ seLivre: true });
       if (r.tipo === 'descartada') return; // outra leitura (mais nova) é a que vale (EDGE-R1-62)
-      if (r.tipo === 'falhou') {
-        caiuNaEsperaRef.current = true; // reconectando (serviços reiniciando): o desfecho pode passar sem a tela ver
+      // O passo (`passoDaEspera`): a falha só anota a queda (reconectando — o desfecho pode passar sem a tela ver); a 1ª leitura
+      // depois dela reabre a janela dos 90 s (EDGE-R1-128: a reconsulta depois da reconexão); a versão instalada (mudou = a troca
+      // aconteceu — EDGE-R2-10, rodada 4) e o progresso DESTA tentativa decidem. Nenhum sinal conclusivo em 90 s: não fica
+      // esperando para sempre com os botões desligados (ERR-322) — com a conexão caída ou a resposta perdida, "não deu para
+      // confirmar", nunca "não começou".
+      const p = passoDaEspera(r, acompRef.current, esperaRef.current, Date.now());
+      if (p.tipo === 'segue') {
+        esperaRef.current = p.espera;
+        // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
+        if (p.viuEmCurso && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
         return;
       }
-      const s: any = r.valor;
-      // A versão instalada entra na conta (EDGE-R2-10, rodada 4): mudou = a troca aconteceu.
-      const sit = situacaoDaTentativa(s.progresso, acompRef.current, s.atual);
-      // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
-      if (sit === 'em_curso' && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
-      if (sit === 'ok' || sit === 'erro') {
-        setMonitorando(false);
-        setMsg(s.progresso?.acaoFinal || (sit === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
-      } else if ((sit === 'aguardando' || sit === 'interrompida') && Date.now() - inicio > 90_000) {
-        // Nenhum sinal conclusivo em 90 s: não fica esperando para sempre com os botões desligados (ERR-322). Com a conexão
-        // caída no meio da espera, "não deu para confirmar" — nunca "não começou" (EDGE-R2-10, rodada 4).
-        setMonitorando(false);
-        setMsg(mensagemSemSinal(acompRef.current, caiuNaEsperaRef.current));
-      }
+      setMonitorando(false);
+      setMsg(p.mensagem);
     }, 2500);
     return () => clearInterval(id);
   }, [monitorando, carregar, setAcomp]);
+
+  /** EDGE-R1-128: a resposta do pedido se perdeu — não se sabe se ele foi aceito: acompanha a tentativa e reconcilia antes de oferecer de novo. */
+  const acompanharSemResposta = (antes: any, tipo: 'instalar' | 'reverter') => {
+    depoisDoComando();
+    setBloqueio(null);
+    setAcomp(doPedido(null, antes, tipo)); // sem o id nem a hora: a versão de antes, a leitura de antes e a transição nova decidem
+    semRespostaRef.current = true;
+    setMsg(textoDoPedidoSemResposta(tipo));
+    setMonitorando(true);
+  };
+  /** EDGE-R1-128: a resposta de agendar/cancelar/verificar se perdeu — relê o estado guardado no servidor (que diz o que valeu). */
+  const reconciliarSemResposta = async (oQue: string) => {
+    depoisDoComando();
+    setMsg(`A resposta do servidor não chegou: confira abaixo se ${oQue} — o que aparece é o estado guardado no servidor agora.`);
+    await carregar();
+  };
 
   async function verificar() {
     setMsg('');
@@ -597,11 +631,14 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     try {
       const r: any = await api.edgeVerificarAtualizacao();
       depoisDoComando();
-      if (r.ok === false) setMsg(r.erro || 'Não consegui verificar agora. Tente de novo.');
+      const lido = await carregar();
+      // EDGE-R1-126: a verificação que falhou não muda a oferta guardada — vale a última completa, com a data dela.
+      const st: any = lido.tipo === 'lida' ? lido.valor : status;
+      if (r.ok === false) setMsg(textoDaVerificacaoFalha(r.erro, st?.verificadoEm, fusoDaTela(st?.fuso)));
       else if (!r.disponivel) setMsg('Você já está com a versão mais recente liberada para esta loja.');
-      await carregar();
     } catch (e) {
-      setMsg(handleApiError(e, 'Erro ao verificar'));
+      if (pedidoSemResposta(e)) await reconciliarSemResposta('a verificação mudou a versão disponível');
+      else setMsg(handleApiError(e, 'Erro ao verificar'));
     } finally {
       setCarregando(false);
     }
@@ -624,7 +661,10 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setMonitorando(true); // acompanha a barra de progresso + reconexão
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
-      if (d?.emOperacao) {
+      if (pedidoSemResposta(e)) {
+        // EDGE-R1-128: o servidor pode ter aceitado e começado — nunca "Erro ao iniciar" com "Instalar agora" de volta.
+        acompanharSemResposta(antes, 'instalar');
+      } else if (d?.emOperacao) {
         setBloqueio({ tipo: 'operacao', ...d.emOperacao, mensagem: handleApiError(e) });
       } else if (d?.operacaoNaoMedida) {
         setBloqueio({ tipo: 'nao_medida', mensagem: handleApiError(e) });
@@ -659,7 +699,9 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
       // EDGE-R5-06: a versão revertida pede a confirmação dela também para agendar (a mesma do "Instalar agora").
-      if (d?.revertida && !d?.versaoMudou) {
+      if (pedidoSemResposta(e)) {
+        await reconciliarSemResposta('o agendamento ficou'); // EDGE-R1-128
+      } else if (d?.revertida && !d?.versaoMudou) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e), versao: typeof d.versao === 'string' ? d.versao : null, agendarPara: horaAgenda });
       } else {
         setMsg(handleApiError(e, 'Não consegui agendar.'));
@@ -675,7 +717,8 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setMsg('Agendamento cancelado.');
       await carregar();
     } catch (e) {
-      setMsg(handleApiError(e, 'Não consegui cancelar o agendamento.'));
+      if (pedidoSemResposta(e)) await reconciliarSemResposta('o agendamento saiu'); // EDGE-R1-128
+      else setMsg(handleApiError(e, 'Não consegui cancelar o agendamento.'));
     }
   }
 
@@ -690,6 +733,7 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setAcomp(doPedido(r, antes, 'reverter'));
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
+      if (pedidoSemResposta(e)) return acompanharSemResposta(antes, 'reverter'); // EDGE-R1-128 (o `finally` roda)
       setMsg(handleApiError(e, 'Erro ao reverter'));
       const d: any = e instanceof ApiError ? e.details : null;
       if (d?.emCurso) acompanharAOutra(d, antes); // outra instalação/reversão rodando ou recém-pedida (EDGE-R4-03)
@@ -754,6 +798,15 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       <p className="mt-2 text-xs text-secondary-foreground">
         <strong>Reverter atualização</strong> volta o servidor à versão anterior à última atualização (código, app e dependências; o banco é mantido). Use só se algo passou a dar problema depois de atualizar.
       </p>
+
+      {/* EDGE-R1-105: a leitura do estado falhou (fora do acompanhamento — lá é o "reconectando"): "não li" nunca vira "nada
+          agendado, versão não recolhida"; fica a última leitura conhecida, com a hora dela. */}
+      {reconectando && !ocupado && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0">{textoDaLeituraDaAtualizacaoFalha(erroDaLeitura, lidoEm, fuso)}</p>
+          <Button type="button" variant="outline" onClick={() => void carregar()}>Tentar de novo</Button>
+        </div>
+      )}
 
       {status?.versaoAtualRecolhida && (
         <div className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
@@ -1119,6 +1172,7 @@ const PASSOS = [
 ];
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
+// EDGE-R1-114: três situações — a verificação sem medição não entra em "Em dia" (V153).
 const SITUACOES: Situacao<Verificacao>[] = [
   { rotulo: 'Pede atenção', filtro: (v) => estadoDaVerificacao(v) === 'atencao', tom: 'aviso' },
   { rotulo: 'Sem medição', filtro: (v) => estadoDaVerificacao(v) === 'sem_medicao' },
