@@ -23,6 +23,8 @@ import { agoraEmSaoPaulo } from '../../common/horario-da-data';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { emSaoPaulo } from '../../common/pedido-agendado';
 import { pedidoDaFerramenta } from '../atendente/atendente-ferramentas';
+import { RelatoriosService } from '../relatorios/relatorios.service';
+import { hojeISO, somarDias } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1064,8 +1066,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
   });
 
   // Os mais pedidos da loja para o atendente (.f67, o "2 pode" do dono — B4 da 11ª rodada: "o mais pedido da casa" sem fonte): a
-  // regra do Relatórios › Ranking de produtos — comanda fechada, nos últimos 30 dias pela `fechada_em`, só a loja do cardápio —,
-  // por produto, para casar com o cardápio.
+  // regra do Relatórios › Ranking de produtos — as comandas das vendas que contam (aqui, as da loja: fechadas, nos últimos 30 dias
+  // pela `fechada_em`), só a loja do cardápio —, por produto, para casar com o cardápio. O pedido de canal: o teste seguinte.
   it('os mais vendidos da loja nos últimos 30 dias: só comanda fechada, só esta loja, por produto, guardados por uma hora', async () => {
     const l = await loja();
     const cadastrados: any[] = await q(`select id, nome from produto where tenant_id = $1`, [l.t]);
@@ -1102,6 +1104,50 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(await cardapio.maisVendidosDoRobo(l.token)).toEqual(vendidos);
     // Token que não existe: lista vazia, sem erro (o atendente segue sem o dado).
     expect(await cardapio.maisVendidosDoRobo(`tk-${randomUUID()}`)).toEqual([]);
+  });
+
+  // LATERAL L1 DA AUDITORIA DE RELATÓRIOS R1 (08/12/2026, o REL-R1-03 no atendente): a conta do robô era a antiga — toda comanda
+  // FECHADA — e somava a comanda do pedido que o canal CANCELOU (a comanda segue "fechada"; o canal só muda o pedido). O atendente
+  // podia chamar de "o mais pedido da casa" o que o canal cancelou. Agora as comandas são as das vendas que contam
+  // (`comandasQueContam`), as do Relatórios › Ranking de produtos: a da loja e a do pedido que vale entram; a do cancelado, não.
+  it('L1: os mais pedidos do atendente sem a comanda do pedido que o canal cancelou; a comanda da loja e a do pedido que vale entram', async () => {
+    const l = await loja();
+    const cadastrados: any[] = await q(`select id, nome from produto where tenant_id = $1`, [l.t]);
+    const id = (nome: string) => cadastrados.find((p) => p.nome === nome).id as string;
+    /** Uma comanda FECHADA há N dias e, se pedir, o pedido de canal dela, que chegou no mesmo instante. */
+    const venda = async (haDias: number, itens: [string, number][], pedido: string | null) => {
+      const c = (
+        await q(
+          `insert into comanda (tenant_id, unidade_id, status, fechada_em) values ($1,$2,'fechada', now() - make_interval(days => $3::int)) returning id`,
+          [l.t, l.u, haDias],
+        )
+      )[0].id as string;
+      for (const [nome, qtd] of itens)
+        await q(
+          `insert into comanda_item (tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario) values ($1,$2,$3,$4,$5,10)`,
+          [l.t, c, id(nome), nome, qtd],
+        );
+      if (pedido)
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, status, total, comanda_id, criado_em)
+           values ($1,$2,'ifood','entrega',$3,100,$4, now() - make_interval(days => $5::int))`,
+          [l.t, l.u, pedido, c, haDias],
+        );
+    };
+    await venda(1, [['X-Bacon', 6]], null); // a venda da loja (balcão): entra
+    await venda(3, [['Coca lata', 7]], 'concluido'); // o pedido que vale: entra
+    await venda(2, [['Trio X-Bacon', 50]], 'cancelado'); // o pedido que o CANAL cancelou, a comanda ainda "fechada": fora
+    const vendidos = await cardapio.maisVendidosDoRobo(l.token);
+    // No código antigo: o Trio (50) em primeiro — o cancelado era "o mais pedido".
+    expect(vendidos).toEqual([
+      { produtoId: id('Coca lata'), qtd: 7 },
+      { produtoId: id('X-Bacon'), qtd: 6 },
+    ]);
+    expect(maisPedidosDoMenu(await cardapio.menu(l.token), vendidos)).toEqual(['Coca lata', 'X-Bacon']);
+    // A MESMA conta do Relatórios › Ranking de produtos, no mesmo recorte (a loja do cardápio, os 30 dias até hoje).
+    const hoje = hojeISO();
+    const ranking: any = await new RelatoriosService(db, {} as any).rankingProdutos(l.t, somarDias(hoje, -29), hoje, false, l.u);
+    expect(ranking.itens.map((i: any) => ({ produtoId: i.produtoId, qtd: i.qtd }))).toEqual(vendidos);
   });
 
   // A ferramenta do n8n descreve só adicionar/alterar/remover/limpar: a IA pode não usar as ações novas. Nada pode

@@ -48,8 +48,8 @@ import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
 import type { LinhaDaForma } from './robo-bandeiras';
-import { sqlUnidade } from '../../common/filtro-unidade';
-import { noPeriodo } from '../../common/fuso-sql';
+import { noPeriodoDeDias } from '../../common/fuso-sql';
+import { comandasQueContam } from '../../common/vendas-que-contam';
 import { type CanalDoPerfil, jeitoDoAtendente, perfisDaEmpresa } from './perfis-do-atendente';
 import { type CanalDosAssuntos, assuntoNaoEPorAqui, assuntosDaEmpresa, blocoDasInstrucoes } from './assuntos-do-atendente';
 import { blocoDoConhecimento, itensParaAsInstrucoes } from './conhecimento-do-atendente';
@@ -1093,9 +1093,14 @@ export class CardapioService {
 
   /**
    * Os mais vendidos da loja do cardápio nos últimos 30 dias, por produto, para o atendente (`robo-mais-pedidos.ts` — o dono,
-   * 03/12/2026, a 11ª rodada da avaliação). A MESMA regra do Relatórios › Ranking de produtos: comanda fechada, pela `fechada_em`
-   * no fuso da operação, só a loja (`sqlUnidade`; cardápio da empresa inteira = todas as lojas). Sem conseguir ler: lista vazia —
-   * o atendente segue sem o dado (e não diz que algo é o mais pedido).
+   * 03/12/2026, a 11ª rodada da avaliação). As comandas são as das VENDAS QUE CONTAM (`common/vendas-que-contam.ts`), as mesmas
+   * do Relatórios › Ranking de produtos: a comanda da loja fechada no período, sem pedido de canal, e a comanda do pedido que
+   * vale (`pedidoVale`), pela hora em que o pedido chegou. A comanda do pedido que o canal CANCELOU continua "fechada", mas não
+   * é venda — antes entrava aqui, e o atendente podia chamar de "o mais pedido" o que o canal cancelou (lateral L1 da auditoria
+   * de Relatórios R1, REL-R1-03). Os 30 dias são os do relógio da operação, do 29º dia antes de hoje (`hojeISO()`) até a
+   * meia-noite depois de hoje, sobre a própria coluna (`noPeriodoDeDias`, V46/V48). Só a loja do cardápio (cardápio da
+   * empresa inteira = todas as lojas). A ordem é total (o produto desempata): a posição decide quem vira "o mais pedido".
+   * Sem conseguir ler: lista vazia — o atendente segue sem o dado (e não diz que algo é o mais pedido).
    */
   async maisVendidosDoRobo(token: string): Promise<VendidoNoPeriodo[]> {
     try {
@@ -1105,15 +1110,19 @@ export class CardapioService {
       const guardado = this.cacheMaisPedidos.get(chave);
       if (guardado && guardado.exp > agora) return guardado.vendidos;
       const hoje = hojeISO();
+      const desde = somarDias(hoje, -(MAIS_PEDIDOS_DIAS - 1));
+      const vendas = comandasQueContam({
+        tenantId: cfg.tenantId,
+        unidade: cfg.unidadeId ?? null,
+        periodo: (coluna) => noPeriodoDeDias(sql.raw(coluna), desde, hoje),
+      });
       const r: any = await this.db.execute(sql`
         select ci.produto_id as id, coalesce(sum(ci.quantidade), 0) as qtd
-          from comanda_item ci
-          join comanda c on c.id = ci.comanda_id
-         where c.tenant_id = ${cfg.tenantId} ${sqlUnidade('c.unidade_id', cfg.unidadeId ?? null)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', `${somarDias(hoje, -(MAIS_PEDIDOS_DIAS - 1))} 00:00:00`, `${hoje} 23:59:59.999999`)}
-           and ci.produto_id is not null
+          from (${vendas}) x
+          join comanda_item ci on ci.comanda_id = x.comanda_id and ci.tenant_id = ${cfg.tenantId}
+         where ci.produto_id is not null
          group by ci.produto_id
-         order by qtd desc
+         order by qtd desc, ci.produto_id
          limit 10`);
       const vendidos = (Array.isArray(r) ? r : (r?.rows ?? [])).map((x: any) => ({ produtoId: String(x.id), qtd: Number(x.qtd) }));
       if (this.cacheMaisPedidos.size > 500) for (const [k, v] of this.cacheMaisPedidos) if (v.exp <= agora) this.cacheMaisPedidos.delete(k);

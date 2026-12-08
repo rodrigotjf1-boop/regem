@@ -16,6 +16,21 @@ export function diasAtrasNaLoja(n: number, agora: Date = new Date()): string {
 }
 
 /**
+ * Os atalhos de período pelo DIA DA LOJA (AAAA-MM-DD): "hoje", "semana" (de segunda-feira até hoje) e "mes" (do dia 1º até
+ * hoje). REL-R1-17 da auditoria de Relatórios (07/12/2026): Relatórios de entrega montava o "Hoje" com o relógio do
+ * computador — num navegador em UTC, às 22h30 de 02/12 em São Paulo (01h30 de 03/12 em UTC), pedia o dia 03/12.
+ */
+export function atalhoDePeriodoNaLoja(atalho: 'hoje' | 'semana' | 'mes', agora: Date = new Date()): { inicio: string; fim: string } {
+  const hoje = hojeNaLoja(agora);
+  if (atalho === 'semana') {
+    const diasDesdeSegunda = (new Date(`${hoje}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 = segunda
+    return { inicio: diasAtrasNaLoja(diasDesdeSegunda, agora), fim: hoje };
+  }
+  if (atalho === 'mes') return { inicio: `${hoje.slice(0, 7)}-01`, fim: hoje };
+  return { inicio: hoje, fim: hoje };
+}
+
+/**
  * Data e hora de um instante NO FUSO DA LOJA ("28/11, 22:30"), seja qual for o relógio do computador. FIN-R2-35 da
  * auditoria de 29/11/2026: Turnos (tela, detalhe e CSV) e o painel do TEF usavam o fuso do PC — num computador em UTC, o
  * turno fechado às 22h30 de 28/11 aparecia "29/11, 01:30". Sem instante, ou inválido: "—".

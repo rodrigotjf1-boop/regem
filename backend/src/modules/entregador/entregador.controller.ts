@@ -164,21 +164,22 @@ export class EntregadorController {
 
   // Frente 4 — relatório de entregas (por entregador, tempo médio, ganhos) num período.
   // ?inicio=YYYY-MM-DD&fim=YYYY-MM-DD (dia/semana/mês/personalizado resolvidos no front).
+  // A loja é a da régua de todos os relatórios (`@UnidadeAtual()`, V48 — REL-R1-05): quem é de uma loja, a dele; o presidente,
+  // a escolhida no seletor (ou o total, com "Somar todas as lojas"); sem loja e sem ser presidente, nenhuma. Antes ia a loja
+  // do CADASTRO (`user.unidadeId`): o presidente com a Loja A escolhida recebia a rede inteira.
+  // Os GANHOS em R$ só para quem tem "Ver valores em R$" (`ver_financeiro`, a mesma régua dos Relatórios de vendas): a rota
+  // abre para a execução e a supervisão com "Delivery", e mandava os ganhos a todos (L2 da auditoria de Relatórios R1).
   @Get('relatorio')
   @UseGuards(RolesGuard, PermissoesGuard)
   @Roles('presidente', 'gerente', 'supervisao', 'execucao')
   @RequirePerm('delivery')
   relatorio(
     @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidadeId: string | null,
     @Query('inicio') inicio: string,
     @Query('fim') fim: string,
   ) {
-    return this.service.relatorioEntregadores(
-      user.tenantId,
-      inicio,
-      fim,
-      (user as any).unidadeId ?? null,
-    );
+    return this.service.relatorioEntregadores(user.tenantId, inicio, fim, unidadeId, !!user.permissoes?.ver_financeiro);
   }
 
   // E2 — o gestor vê os entregadores ao vivo (RBAC delivery).
