@@ -35,6 +35,14 @@ $script:tentativaLida = $false
 # atualizar.ps1 so instala essa. Pedido desta execucao sem a versao (API/daemon de um pacote anterior): $script:pedidoSemVersao.
 $script:versaoPedida = $null
 $script:pedidoSemVersao = $false
+# EDGE-R1-89 (auditoria do edge, PDF 345cb252): o pedido VENCIDO (mais de 15 min) era apagado e ESQUECIDO - a tarefa que
+# comecou atrasada seguia como se tivesse sido rodada a mao e instalava a versao que o canal oferecesse (a 1.2.0 com a
+# 1.1.0 autorizada). Agora sao tres casos: sem o arquivo = execucao manual (vale a do canal, como antes); pedido de ate 15
+# min = desta execucao; pedido vencido que traz a versao autorizada = $script:pedidoVencido (o atualizar.ps1 para ANTES de
+# baixar e pede nova confirmacao). O arquivo sai do mesmo jeito (foi consumido) e a tentativa dele vai no status (a tela que
+# a acompanha ve o fim). A versao tambem fica em $script:versaoPedida: um atualizar.ps1 anterior a esta regra (com este
+# arquivo comum) ao menos confere que o canal ainda oferece a versao pedida.
+$script:pedidoVencido = $null
 function Ler-TentativaDoPedido {
   if ($script:tentativaLida) { return }
   $script:tentativaLida = $true
@@ -43,10 +51,19 @@ function Ler-TentativaDoPedido {
     if (-not (Test-Path -LiteralPath $arq)) { return }
     $p = [System.IO.File]::ReadAllText($arq) | ConvertFrom-Json
     [System.IO.File]::Delete($arq)
-    $em = [DateTime]::Parse([string]$p.em, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-    if (([DateTime]::UtcNow - $em.ToUniversalTime()).TotalMinutes -le 15 -and $p.tentativa) {
+    $comVersao = "$($p.versao)" -match '^\d+\.\d+\.\d+$'
+    $idade = $null
+    try {
+      $em = [DateTime]::Parse([string]$p.em, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+      $idade = ([DateTime]::UtcNow - $em.ToUniversalTime()).TotalMinutes
+    } catch { }
+    if ($null -ne $idade -and $idade -le 15 -and $p.tentativa) {
       $script:tentativa = [string]$p.tentativa
-      if ("$($p.versao)" -match '^\d+\.\d+\.\d+$') { $script:versaoPedida = "$($p.versao)" } else { $script:pedidoSemVersao = $true }
+      if ($comVersao) { $script:versaoPedida = "$($p.versao)" } else { $script:pedidoSemVersao = $true }
+    } elseif ($comVersao) {
+      if ($p.tentativa) { $script:tentativa = [string]$p.tentativa }
+      $script:versaoPedida = "$($p.versao)"
+      $script:pedidoVencido = @{ versao = "$($p.versao)"; minutos = $(if ($null -ne $idade) { [int][Math]::Floor($idade) } else { $null }) }
     }
   } catch {}
 }
@@ -108,22 +125,73 @@ function Svc($acao, $nome) {
   $ErrorActionPreference = $ea
 }
 
+# O processo de um servico agora ("pid@inicio", o inicio em ticks UTC) ou $null (parado, nao listado ou sem acesso). O
+# "sc.exe queryex" da o PID (o rotulo "PID" e o mesmo no Windows em portugues); o inicio do processo separa o MESMO processo
+# de um novo que reaproveitou o numero.
+function Processo-DoServico([string]$Nome) {
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    $txt = (& sc.exe queryex $Nome 2>$null) -join "`n"
+    if ($txt -match 'PID\s*:\s*(\d+)') {
+      $id = [int]$Matches[1]
+      if ($id -gt 0) {
+        $p = Get-Process -Id $id -ErrorAction Stop
+        if ($p.StartTime) { return ('{0}@{1}' -f $id, ([DateTime]$p.StartTime).ToUniversalTime().Ticks) }
+      }
+    }
+  } catch { } finally { $ErrorActionPreference = $ea }
+  return $null
+}
+
 # Para os DEPENDENTES primeiro e o Api por ultimo, e ESPERA pararem de verdade (uma pasta com
 # arquivo aberto nao pode ser renomeada).
+# EDGE-R1-87 (auditoria do edge, PDF 345cb252): o servico que o Windows NAO parava em 45 s so virava um aviso no log - a
+# troca seguia, a API subia na versao nova e o RegemEdgeSync continuava no processo da versao anterior, com a saude
+# aprovando (ele seguia "Running"). Agora a parada CONFIRMADA de cada um fica anotada: $script:ServicosQueNaoPararam (os
+# nomes) - quem chama NAO move arquivo nenhum com algum na lista. E o processo de cada servico que estava rodando fica
+# anotado ($script:ProcessosAntesDaParada): a saude reprova o servico que "subiu" no MESMO processo de antes da parada.
+# EDGE-R1-123: na PRIMEIRA parada desta operacao fica anotado quem estava rodando ($script:ServicosQueEstaOperacaoParou;
+# $null = a operacao ainda nao parou nada) - a compensacao religa so esses (Subir-Servicos -SoOsParados), nunca o servico que
+# ja estava parado antes.
+$script:ServicosQueEstaOperacaoParou = $null
+$script:ServicosQueNaoPararam = @()
+$script:ProcessosAntesDaParada = @{}
 function Parar-Servicos {
+  $rodando = @()
+  $script:ProcessosAntesDaParada = @{}
+  foreach ($s in $script:Servicos) {
+    $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
+    if ($svc -and [string]$svc.Status -ne 'Stopped') {
+      $rodando += $s
+      $proc = Processo-DoServico $s
+      if ($proc) { $script:ProcessosAntesDaParada[$s] = $proc }
+    }
+  }
+  if ($null -eq $script:ServicosQueEstaOperacaoParou) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
   foreach ($s in @('RegemEdgeWeb', 'RegemEdgeImpressao', 'RegemEdgeSync', 'RegemEdgeApi')) { Svc stop $s }
+  $script:ServicosQueNaoPararam = @()
   foreach ($s in $script:Servicos) {
     $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
     if ($svc) {
       try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45)) }
-      catch { Diga "(aviso) $s nao parou em 45s (estado: $($svc.Status))." }
+      catch { Diga "(aviso) $s nao parou em 45s (estado: $($svc.Status))."; $script:ServicosQueNaoPararam += $s }
     }
   }
   Start-Sleep -Seconds 2
 }
 
-function Subir-Servicos {
-  foreach ($s in @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')) { Svc start $s }
+# -SoOsParados (EDGE-R1-123): a COMPENSACAO de uma operacao que nao trocou nada (ou que desfez tudo) - religa so os servicos
+# que ELA parou e que pararam de fato; o que ja estava parado antes fica parado. Sem a opcao, sobe os quatro (a versao que
+# acabou de entrar ou de voltar).
+function Subir-Servicos([switch]$SoOsParados) {
+  $lista = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')
+  if ($SoOsParados) {
+    $parados = @($script:ServicosQueEstaOperacaoParou | Where-Object { $_ -and ($script:ServicosQueNaoPararam -notcontains $_) })
+    $lista = @($lista | Where-Object { $parados -contains $_ })
+    if ($lista.Count) { Diga ("Religando so o que esta operacao parou: {0}." -f ($lista -join ', ')) }
+    else { Diga "Nenhum servico a religar: esta operacao nao parou nenhum (os servicos ficam como estavam)." }
+  }
+  foreach ($s in $lista) { Svc start $s }
 }
 
 # Renomeia (mesmo disco = instantaneo). Tenta 5x: antivirus/indexador seguram arquivo por
@@ -156,14 +224,92 @@ function Apagar-Pasta($p) {
 # recuado, a pasta que ESTA operacao acabou de criar (o backup da versao que saiu; a pasta da reversao, com a copia do banco)
 # fica "mais velha" que uma antiga e era podada logo em seguida. `$preservar` (o caminho da pasta desta operacao) nunca e
 # podada e conta entre as N que ficam.
+# EDGE-R1-98 (auditoria do edge, PDF 345cb252): as DEMAIS ainda eram escolhidas pelo nome - com o relogio recuando a cada
+# atualizacao (1->2 as 03h, 2->3 as 02h, 3->4 a 01h), a poda guardava a da 3->4 e a das 03h (a 1->2) e apagava a 2->3: no
+# estado 3, "voltar uma versao" nao achava mais copia. Agora a pasta com a ORDEM da instalacao (instalacao.json: seq, que nao
+# depende do relogio) vem primeiro, da maior para a menor; as copias antigas sem essa informacao tem a vez DEPOIS delas,
+# entre si pelo nome (a unica informacao que tem) - nunca no lugar de uma com a ordem.
 function Podar($raiz, $filtro, $manter, $preservar = $null) {
   $fica = if ($preservar) { Split-Path -Leaf ([string]$preservar).TrimEnd('\') } else { $null }
   $outras = @(Get-ChildItem -LiteralPath $raiz -Directory -Filter $filtro -ErrorAction SilentlyContinue |
     Where-Object { -not $fica -or $_.Name -ne $fica })
   $restam = [int]$manter
   if ($fica -and (Test-Path -LiteralPath (Join-Path $raiz $fica))) { $restam = [Math]::Max(0, $restam - 1) }
-  $outras | Sort-Object Name -Descending | Select-Object -Skip $restam |
+  $comOrdem = @(); $semOrdem = @()
+  foreach ($d in $outras) {
+    $seq = [int64]0; $temOrdem = $false
+    try {
+      $o = [System.IO.File]::ReadAllText((Join-Path $d.FullName 'instalacao.json')) | ConvertFrom-Json
+      $temOrdem = [int64]::TryParse("$($o.seq)", [ref]$seq)
+    } catch { }
+    if ($temOrdem) { $comOrdem += , @{ pasta = $d; seq = $seq } } else { $semOrdem += $d }
+  }
+  $ordem = @($comOrdem | Sort-Object -Property @{ Expression = { $_.seq }; Descending = $true }, @{ Expression = { $_.pasta.Name }; Descending = $true } |
+    ForEach-Object { $_.pasta }) + @($semOrdem | Sort-Object Name -Descending)
+  $ordem | Select-Object -Skip $restam |
     ForEach-Object { Diga "Limpando $($_.Name)"; Apagar-Pasta $_.FullName }
+}
+
+# EDGE-R1-119 (auditoria do edge, PDF 345cb252): o backup nao dizia QUAIS partes a troca guardou nele - sem a pasta web na
+# copia, a reversao voltava o dist da 1.0.0, deixava a web da 2.0.0 e terminava "ok". Agora o atualizar.ps1 grava no backup
+# o INVENTARIO das partes que a troca substitui (inventario.json): de cada pasta, os nomes do primeiro nivel; de cada
+# arquivo, o SHA-256; da web, o BUILD_ID do Next (a identidade do build da interface). O reverter.ps1 confere presenca e
+# integridade delas ANTES de parar os servicos e, depois da troca, que o conjunto no lugar e o guardado - a web tambem.
+function BuildId-DaWeb($web) {
+  foreach ($rel in @('.next\BUILD_ID', 'frontend\.next\BUILD_ID')) {
+    $arq = Join-Path $web $rel
+    if (Test-Path -LiteralPath $arq -PathType Leaf) {
+      try { return ([System.IO.File]::ReadAllText($arq)).Trim() } catch { return $null }
+    }
+  }
+  return $null
+}
+function Sha256-DoArquivo($arq) {
+  $s = [System.IO.File]::OpenRead($arq)
+  try { return ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($s)) -replace '-', '') }
+  finally { $s.Dispose() }
+}
+function Inventario-DasPartes($pasta, $itens) {
+  $partes = @()
+  $buildId = $null
+  foreach ($it in @($itens)) {
+    if (-not $it) { continue }
+    $p = Join-Path $pasta $it
+    if (Test-Path -LiteralPath $p -PathType Container) {
+      $nomes = @([System.IO.Directory]::GetFileSystemEntries($p) | ForEach-Object { [System.IO.Path]::GetFileName($_) } | Sort-Object)
+      $partes += , @{ item = $it; tipo = 'pasta'; nomes = $nomes }
+      if ($it -eq 'web') { $buildId = BuildId-DaWeb $p }
+    } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
+      $partes += , @{ item = $it; tipo = 'arquivo'; sha256 = (Sha256-DoArquivo $p) }
+    }
+  }
+  return @{ formato = 1; partes = $partes; webBuildId = $buildId }
+}
+# O que NAO confere numa pasta (o backup antes de parar; a raiz depois da troca) contra o inventario. Lista vazia = inteiro.
+function Conferir-Partes($pasta, $inv) {
+  $faltas = @()
+  foreach ($pt in @($inv.partes)) {
+    if (-not $pt -or -not "$($pt.item)") { continue }
+    $p = Join-Path $pasta "$($pt.item)"
+    if ("$($pt.tipo)" -eq 'pasta') {
+      if (-not (Test-Path -LiteralPath $p -PathType Container)) { $faltas += "falta a pasta $($pt.item)"; continue }
+      $nomes = @($pt.nomes | Where-Object { "$_" })
+      $sem = @($nomes | Where-Object { -not (Test-Path -LiteralPath (Join-Path $p "$_")) })
+      if ($sem.Count) { $faltas += ("a pasta {0} esta incompleta ({1} de {2} item(ns) do primeiro nivel faltando, ex.: {3})" -f $pt.item, $sem.Count, $nomes.Count, $sem[0]) }
+    } else {
+      if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { $faltas += "falta o arquivo $($pt.item)"; continue }
+      $h = $null
+      try { $h = Sha256-DoArquivo $p } catch { }
+      if ($h -ne "$($pt.sha256)") { $faltas += "o arquivo $($pt.item) nao confere (SHA-256 diferente do guardado)" }
+    }
+  }
+  if ("$($inv.webBuildId)" -and (Test-Path -LiteralPath (Join-Path $pasta 'web') -PathType Container)) {
+    $b = BuildId-DaWeb (Join-Path $pasta 'web')
+    if ($b -ne "$($inv.webBuildId)") {
+      $faltas += ("a web nao e a guardada (build {0}, o guardado e {1})" -f $(if ($b) { $b } else { 'nenhum' }), $inv.webBuildId)
+    }
+  }
+  return $faltas
 }
 
 # Roda o node com prazo (uma etapa travada nao prende a atualizacao para sempre).
@@ -197,7 +343,7 @@ function Decifrar-Arquivo($de, $para) {
   [System.IO.File]::WriteAllBytes($para, $dec)
 }
 
-# Saude DEPOIS de subir (ERR-048): o /ping responde na versao ESPERADA e os 4 servicos estao
+# Saude DEPOIS de subir (ERR-048): o /ping responde na versao ESPERADA, a pagina de entrada da web responde (EDGE-R1-88) e os 4 servicos estao
 # rodando - e continuam assim 30 s depois (um servico que cai em loop fica "Paused" no NSSM).
 # Devolve $null se ok, ou o motivo.
 # EDGE-R5-03 (auditoria do edge, rodada 5): o servico que o Windows NAO listava (Get-Service sem resposta para o
@@ -205,19 +351,40 @@ function Decifrar-Arquivo($de, $para) {
 # lista e rodando; o que falta reprova pelo nome.
 # EDGE-R5-08: a versao esperada e obrigatoria - sem ela o /ping de QUALQUER versao aprovava (a reversao de um backup sem
 # versao identificada terminava "ok" com o codigo da v2 e o APP_VERSION da v3).
-function Checar-Saude($porta, $versao, $segundos = 120) {
+# EDGE-R1-88 (auditoria do edge, PDF 345cb252): a saude so consultava o /ping da API - com a pagina de entrada (/entrar, a
+# do atalho "Regem (servidor local)") respondendo HTTP 500 durante toda a estabilizacao, a atualizacao e a reversao
+# aprovavam a versao. Agora o saude-local.mjs sonda tambem a web local na porta PUBLICA da instalacao (a PORT do servico
+# RegemEdgeWeb, gravada pelo instalar-servicos.ps1; sem ela, a 3001 padrao), e so passa com 200 e conteudo - dentro do
+# mesmo prazo de inicializacao (o Next demora a subir atras do proxy: "502 App iniciando" segue tentando ate o fim).
+# EDGE-R1-87: e o servico que segue no MESMO processo de antes da parada (o Windows nao o parou) reprova pelo nome.
+function Checar-Saude($porta, $versao, $segundos = 120, $portaWeb = 0) {
   # Stop + stderr de nativo = erro fatal no PS 5.1 (licao do #457): aqui o codigo le o rc.
   $ErrorActionPreference = 'Continue'
   if (-not "$versao".Trim()) { return "a versao esperada nao foi informada - sem ela nao da para conferir se o codigo e o APP_VERSION batem" }
+  if (-not $portaWeb) {
+    $portaWeb = 3001
+    try {
+      $extra = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RegemEdgeWeb\Parameters' -Name AppEnvironmentExtra -ErrorAction Stop).AppEnvironmentExtra
+      foreach ($l in @($extra)) { if ("$l" -match '^\s*PORT\s*=\s*(\d+)\s*$') { $portaWeb = [int]$Matches[1] } }
+    } catch { }
+  }
   $saude = Join-Path $script:Raiz 'edge\saude-local.mjs'
   $fim = (Get-Date).AddSeconds($segundos)
   $ultimo = ''
   do {
     Start-Sleep -Seconds 3
-    $ultimo = (& $script:nodeExe $saude $porta $versao 2>$null | Select-Object -Last 1)
+    $ultimo = (& $script:nodeExe $saude $porta $versao $portaWeb 2>$null | Select-Object -Last 1)
     $rc = $LASTEXITCODE
   } while ($rc -ne 0 -and (Get-Date) -lt $fim)
+  $daWeb = "a pagina de entrada da web local (porta $portaWeb, /entrar)"
+  $motivoDaWeb = {
+    param($u)
+    if ("$u" -match '^web-http-(\d+)$') { return "$daWeb respondeu HTTP $($Matches[1]) (o esperado e 200 com a pagina)" }
+    if ("$u" -eq 'web-vazia') { return "$daWeb respondeu 200 VAZIA" }
+    return "$daWeb nao respondeu"
+  }
   if ($rc -eq 1) { return "a API respondeu na versao '$ultimo', esperada '$versao'" }
+  if ($rc -eq 4) { return ("{0} em {1} s" -f (& $motivoDaWeb $ultimo), $segundos) }
   if ($rc -ne 0) { return "a API nao respondeu em $segundos s" }
   Start-Sleep -Seconds 30
   foreach ($s in $script:Servicos) {
@@ -225,7 +392,16 @@ function Checar-Saude($porta, $versao, $segundos = 120) {
     if (-not $svc) { return "o servico obrigatorio $s nao foi encontrado no Windows (nao esta registrado ou nao deu para le-lo)" }
     if ([string]$svc.Status -ne 'Running') { return "o servico $s esta '$($svc.Status)'" }
   }
-  $null = (& $script:nodeExe $saude $porta $versao 2>$null)
+  if ($script:ProcessosAntesDaParada) {
+    foreach ($s in @($script:ProcessosAntesDaParada.Keys)) {
+      $antes = $script:ProcessosAntesDaParada[$s]
+      if ($antes -and ((Processo-DoServico $s) -eq $antes)) {
+        return "o servico $s segue no MESMO processo de antes da parada (pid@inicio $antes) - nao reiniciou com os arquivos desta versao"
+      }
+    }
+  }
+  $ultimo = (& $script:nodeExe $saude $porta $versao $portaWeb 2>$null | Select-Object -Last 1)
+  if ($LASTEXITCODE -eq 4) { return ("{0} depois de subir" -f (& $motivoDaWeb $ultimo)) }
   if ($LASTEXITCODE -ne 0) { return "a API parou de responder na versao $versao depois de subir" }
   return $null
 }

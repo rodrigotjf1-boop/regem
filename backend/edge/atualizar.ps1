@@ -36,6 +36,8 @@ $script:acaoFinal = $null
 # EDGE-R6-02: a orientacao e o tipo da telemetria de uma parada da preparacao com motivo proprio (a versao pedida indisponivel).
 $script:acaoDaPreparacao = $null
 $script:tipoDaFalha = $null
+# EDGE-R1-87: a orientacao quando a troca nem comecou (um servico que o Windows nao parou).
+$script:acaoDaTroca = $null
 # fase: 'baixando' | 'instalando' | 'ok' | 'erro' - a tela mostra uma barra por fase.
 function Prog($estagio, $pct, $fase = 'instalando', $erro = $null) {
   Grava-Status @{
@@ -115,6 +117,17 @@ function Novo-BackupDaVersao($raiz, $de, $para) {
   return $dir
 }
 
+# EDGE-R1-119 (auditoria do edge, PDF 345cb252): o INVENTARIO das partes que a troca vai guardar neste backup - as que o
+# pacote traz E que existem aqui (a mesma regra do laco da troca). Calculado na PREPARACAO, sobre as pastas que vao ser so
+# RENOMEADAS para o backup (o conteudo e o mesmo); falhar aqui nao mexe em nada. O reverter.ps1 confere por ele.
+function Gravar-InventarioDoBackup($bakDir, $raiz, $novo) {
+  $itens = @($script:ItensDaVersao | Where-Object {
+      (Test-Path -LiteralPath (Join-Path $novo $_)) -and (Test-Path -LiteralPath (Join-Path $raiz $_)) })
+  $inv = Inventario-DasPartes $raiz $itens
+  [System.IO.File]::WriteAllText((Join-Path $bakDir 'inventario.json'), (ConvertTo-Json -InputObject $inv -Depth 6 -Compress), $script:Utf8SemBom)
+  return $itens
+}
+
 # Os scripts do edge iguais aos guardados (SHA-256) e os que so a versao nova trouxe fora. Devolve os nomes fora do lugar.
 function Conferir-ScriptsDoEdge($edgeBak, $edgeAqui, $novos) {
   $fora = @()
@@ -152,16 +165,34 @@ function Estado-DoServico([string]$Nome) {
     return ('falha: {0}' -f $_.Exception.Message)
   }
 }
-function Garantir-ServicoImpressao([string]$Nssm, [string]$NodeExe, [string]$Raiz, [string]$Nome = 'RegemEdgeImpressao') {
-  $estado = Estado-DoServico $Nome
-  if ($estado -eq 'presente') { return 'presente' }
-  if ($estado -ne 'ausente') { throw ("nao consegui consultar o servico {0} no Windows ({1})" -f $Nome, $estado) }
+# EDGE-R1-99 (auditoria do edge, PDF 345cb252): o "install" que passava e um "set" recusado deixavam o servico REGISTRADO
+# pela metade - a tentativa seguinte o via "presente" e seguia, com o AppParameters e o AppDirectory vazios (o node subia sem
+# o daemon). Agora o servico presente que e um registro do NSSM (tem o Application, gravado pelo install) tem os parametros
+# obrigatorios conferidos na configuracao dele (o registro do Windows, onde o NSSM os guarda - $ChaveDoServico) e os que
+# faltam sao gravados de novo (com o inicio automatico), cada chamada conferida pelo codigo de saida; o valor que existe
+# nunca e trocado. Presente sem o Application (nao foi o NSSM que registrou) segue como antes.
+function Garantir-ServicoImpressao([string]$Nssm, [string]$NodeExe, [string]$Raiz, [string]$Nome = 'RegemEdgeImpressao', [string]$ChaveDoServico = '') {
+  if (-not $ChaveDoServico) { $ChaveDoServico = "HKLM:\SYSTEM\CurrentControlSet\Services\$Nome" }
   # Relativo ao AppDirectory (a raiz): pasta com espaco nao parte o caminho (EDGE-R1-06).
   $passos = @(
     @('install', $Nome, $NodeExe),
     @('set', $Nome, 'AppParameters', 'edge\impressao-daemon.mjs'),
     @('set', $Nome, 'AppDirectory', $Raiz),
     @('set', $Nome, 'Start', 'SERVICE_AUTO_START'))
+  $estado = Estado-DoServico $Nome
+  if ($estado -eq 'presente') {
+    $par = $null
+    try { $par = Get-ItemProperty -LiteralPath (Join-Path $ChaveDoServico 'Parameters') -ErrorAction Stop } catch { }
+    if (-not $par -or -not "$($par.Application)".Trim()) { return 'presente' }
+    # Array simples com a virgula (cada passo fica inteiro): o @() sobre uma List[object] de arrays falha no 5.1 ("Os tipos de
+    # argumento nao correspondem").
+    $faltam = @()
+    if (-not "$($par.AppParameters)".Trim()) { $faltam += , $passos[1] }
+    if (-not "$($par.AppDirectory)".Trim()) { $faltam += , $passos[2] }
+    if (-not $faltam.Count) { return 'presente' }
+    $faltam += , $passos[3]
+    $passos = $faltam
+  } elseif ($estado -ne 'ausente') { throw ("nao consegui consultar o servico {0} no Windows ({1})" -f $Nome, $estado) }
   foreach ($passo in $passos) {
     $rc = -1
     $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -173,6 +204,13 @@ function Garantir-ServicoImpressao([string]$Nssm, [string]$NodeExe, [string]$Rai
 
 function Desfazer-Troca($diario, $raiz, $bakDir, $stage, $edgeAtual, $envFile, $versaoAtual) {
   $falhas = @()
+  # EDGE-R1-87: nenhum arquivo e movido com um servico que o Windows nao parou (ele seguiria no processo de uma versao com os
+  # arquivos da outra) - o conjunto fica como esta e a volta inteira conta como nao desfeita (os servicos ficam PARADOS).
+  $naoPararam = @($script:ServicosQueNaoPararam | Where-Object { $_ })
+  if ($naoPararam.Count) {
+    Diga ("  (aviso) a volta nao mexeu em nada: o Windows nao parou {0}." -f ($naoPararam -join ', '))
+    return @($naoPararam | ForEach-Object { "servico $_ nao parou" })
+  }
   for ($i = $diario.Count - 1; $i -ge 0; $i--) {
     $d = $diario[$i]
     switch ($d.acao) {
@@ -237,6 +275,16 @@ try {
   $porta = if ($cfg.PORT) { $cfg.PORT } else { "3001" }
 
   # ================= PREPARACAO (nada instalado e tocado) =================
+  # EDGE-R1-89 (auditoria do edge, PDF 345cb252): a tarefa que comecou ATRASADA (o pedido com a versao autorizada passou dos
+  # 15 min) nao vira "execucao manual" - para aqui, antes de consultar o canal e de baixar, e pede nova confirmacao.
+  if ($script:pedidoVencido) {
+    $vv = $script:pedidoVencido
+    $script:versaoNova = $vv.versao
+    $script:tipoDaFalha = 'update_pedido_vencido'
+    $ha = if ($null -ne $vv.minutos) { "feito ha $($vv.minutos) min" } else { 'sem a hora do pedido' }
+    $script:acaoDaPreparacao = "O pedido de instalar a versao $($vv.versao) venceu ($ha; vale por 15 min) e a tarefa so comecou agora. Nada foi baixado nem alterado. Abra a tela Servidor, confira a versao e peca de novo."
+    throw "o pedido de instalar a versao $($vv.versao) venceu ($ha; vale por 15 min) - nada foi baixado; e preciso confirmar de novo"
+  }
   Diga "Versao instalada: $versaoAtual - consultando a nuvem..."
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $cab = @{}
@@ -363,6 +411,8 @@ try {
   Prog "backup" 25
   # O backup leva a ASSOCIACAO com a instalacao que o produziu (EDGE-R4-02): a reversao escolhe por ela, nao pelo relogio.
   $bakDir = Novo-BackupDaVersao $Raiz $versaoAtual $script:versaoNova
+  # O inventario das partes que a troca vai guardar aqui (EDGE-R1-119) - a reversao confere por ele.
+  $null = Gravar-InventarioDoBackup $bakDir $Raiz $novo
   $pgdump = Get-Command pg_dump -ErrorAction SilentlyContinue
   if ($pgdump -and $cfg.EDGE_DATABASE_URL) {
     Diga "Backup do banco (prazo 120 s)..."
@@ -407,6 +457,14 @@ catch {
 try {
   Diga "Parando servicos..."; Prog "trocando" 45
   Parar-Servicos
+  # EDGE-R1-87 (auditoria do edge, PDF 345cb252): so troca com a parada CONFIRMADA de todos. O que nao parou fica no processo
+  # da versao atual - nada e movido, os que esta atualizacao parou voltam a rodar (ainda na versao atual) e o motivo vai a tela.
+  if (@($script:ServicosQueNaoPararam).Count) {
+    $naoPararam = $script:ServicosQueNaoPararam -join ', '
+    Subir-Servicos -SoOsParados
+    $script:acaoDaTroca = "A atualizacao NAO foi aplicada: o Windows nao parou $naoPararam em 45 s, e trocar os arquivos com ele rodando deixaria o servico na versao anterior. Nada foi alterado e o servidor segue na versao $versaoAtual. Reinicie o computador e tente de novo; se persistir, fale com o suporte."
+    throw "o Windows nao parou $naoPararam em 45 s - a troca nao foi feita (nenhum arquivo movido)"
+  }
   $trocou = $true
 
   Diga "Trocando o conjunto da versao (renomear pastas)..."
@@ -589,7 +647,10 @@ catch {
     # escolhido pelo reverter.ps1.
     try { Mover $bakDir (Join-Path $Raiz ("falhou-{0}" -f (Split-Path $bakDir -Leaf).Substring(7))) } catch {}
   } else {
-    $script:acaoFinal = "A atualizacao nao foi aplicada e nada foi alterado. Tente de novo; se persistir, fale com o suporte."
+    $script:acaoFinal = if ($script:acaoDaTroca) { $script:acaoDaTroca } else { "A atualizacao nao foi aplicada e nada foi alterado. Tente de novo; se persistir, fale com o suporte." }
+    # Nada foi guardado nele (a troca nao comecou): o backup desta tentativa sai, como na falha da preparacao - senao, com o
+    # maior numero de ordem, ele tomaria na poda o lugar de uma copia de verdade (EDGE-R1-98).
+    if ($bakDir) { Apagar-Pasta $bakDir }
   }
   Prog "erro" 100 'erro' $errMsg
   Enviar-Telemetria $cloud 'update_falha' $errMsg @{ versaoNova = $script:versaoNova; versaoAtual = $versaoAtual; tenantId = $cfg.EDGE_TENANT_ID }
