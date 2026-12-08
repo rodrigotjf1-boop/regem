@@ -3,6 +3,10 @@
 //   EDGE-R1-125 — sem o IPv4 medido, o cartão descartava a resposta inteira e mandava copiar "https://regem.local:3001" fixo,
 //                 com o app instalado na 3443 e a 3443 na resposta. Agora o nome e as portas que a resposta traz valem com ou
 //                 sem o IP; só sem nada do endereço na resposta (servidor antigo) vale o padrão do instalador.
+//   EDGE-R1-112 — as datas do cartão (a medição e a troca de IP) saíam no fuso do NAVEGADOR: a loja de Manaus vista de um PC em
+//                 UTC lia "06/12 às 03h20" para a medição das 23h20 de 05/12. Agora no fuso da LOJA que a resposta traz, com o
+//                 nome dele na tela (V46 — as mesmas funções do cartão da saúde, `lib/servidor-local.ts`).
+import { desdeNaLoja, fusoDaTela, nomeDoFuso } from './servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -63,4 +67,22 @@ export function redeDaResposta(bruto: unknown): RedeNaTela | null {
 /** O endereço que os PCs usam: o nome e a porta do app da resposta; sem resposta, o padrão do instalador. */
 export function enderecoDosPcs(rede: Pick<RedeNaTela, 'nome' | 'portas'> | null): string {
   return `https://${rede?.nome ?? NOME_PADRAO}:${rede?.portas.app ?? PORTAS_PADRAO.app}`;
+}
+
+/** As datas do cartão como a loja as lê: "hoje às 23:20", "ontem às 23:20" ou "05/12 às 23:20", e o nome do fuso. */
+export type DatasDoCartao = { fuso: string; nomeDoFuso: string; medidoTxt: string | null; desdeTxt: string | null };
+
+/**
+ * EDGE-R1-112: a medição do endereço e a troca de IP no fuso da LOJA — o `fuso` que a resposta traz (`/edge/rede` no servidor da
+ * loja; `minha-loja/servidor` na nuvem). Sem o campo (servidor antigo) ou com um fuso que o navegador não conhece: São Paulo.
+ * `agoraMs` = o instante de agora, para o "hoje"/"ontem" (nunca o relógio do primeiro render — V35).
+ */
+export function datasDoCartao(rede: Pick<RedeNaTela, 'medidoEm' | 'desde'> | null, fusoDaResposta: unknown, agoraMs: number): DatasDoCartao {
+  const fuso = fusoDaTela(fusoDaResposta);
+  return {
+    fuso,
+    nomeDoFuso: nomeDoFuso(fuso),
+    medidoTxt: rede ? desdeNaLoja(rede.medidoEm, fuso, agoraMs) : null,
+    desdeTxt: rede ? desdeNaLoja(rede.desde, fuso, agoraMs) : null,
+  };
 }

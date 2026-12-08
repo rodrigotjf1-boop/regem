@@ -1,5 +1,6 @@
 // Confere o cartão "Endereço na rede" (Configurações › Servidor local) da auditoria do Edge, PDF 345cb252 (07/12/2026), frente I:
-// - EDGE-R1-125: sem o IPv4 medido, o nome e a porta da resposta valem (antes: a resposta descartada e a 3001 fixa).
+// - EDGE-R1-125: sem o IPv4 medido, o nome e a porta da resposta valem (antes: a resposta descartada e a 3001 fixa);
+// - EDGE-R1-112: as datas no fuso da LOJA que a resposta traz, com o nome dele (antes: no fuso do navegador).
 // Uso: npm run check:endereco-na-rede
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -36,7 +37,8 @@ const caso = async (nome, fn) => {
 };
 
 try {
-  const R = await carregar(join(src, 'lib', 'endereco-na-rede.ts'), 'endereco-na-rede.mjs');
+  await carregar(join(src, 'lib', 'servidor-local.ts'), 'servidor-local.mjs');
+  const R = await carregar(join(src, 'lib', 'endereco-na-rede.ts'), 'endereco-na-rede.mjs', [["from './servidor-local'", "from './servidor-local.mjs'"]]);
   const cartao = fonte('components', 'servidor', 'endereco-na-rede.tsx');
 
   // ===================== EDGE-R1-125 =====================
@@ -69,6 +71,58 @@ try {
     assert.ok(!/regem\.local:3001/.test(cartao), 'o cartão ainda tem a porta 3001 escrita');
     assert.ok(cartao.includes('redeDaResposta(r)') && cartao.includes('redeDaResposta(s.rede)'), 'o cartão não lê pela redeDaResposta');
     assert.ok(cartao.includes('enderecoDosPcs(rede)') && cartao.includes('enderecoDosPcs(null)'), 'o endereço não sai da enderecoDosPcs');
+  });
+
+  // ===================== EDGE-R1-112 =====================
+  const MEDICAO = '2026-12-06T03:20:00.000Z'; // 23h20 de 05/12 em Manaus (UTC-4)
+  await caso('EDGE-R1-112: cenário do auditor — loja de Manaus, navegador em UTC: a medição das 03:20 UTC de 06/12 sai "05/12 às 23:20"', () => {
+    const tzAntes = process.env.TZ;
+    try {
+      const vistas = [];
+      for (const tz of ['UTC', 'America/Sao_Paulo', 'Asia/Tokyo']) {
+        process.env.TZ = tz; // o fuso do "navegador" não pode mudar nada
+        vistas.push(R.datasDoCartao({ medidoEm: MEDICAO, desde: MEDICAO }, 'America/Manaus', Date.parse('2026-12-08T12:00:00.000Z')));
+      }
+      for (const d of vistas) {
+        assert.equal(d.fuso, 'America/Manaus');
+        assert.equal(d.nomeDoFuso, 'horário de Manaus');
+        assert.equal(d.medidoTxt, '05/12 às 23:20');
+        assert.equal(d.desdeTxt, '05/12 às 23:20');
+        assert.ok(!/06\/12|03:20|03h20/.test(d.medidoTxt), `o dia/hora do navegador vazou: ${d.medidoTxt}`);
+      }
+    } finally {
+      if (tzAntes === undefined) delete process.env.TZ;
+      else process.env.TZ = tzAntes;
+    }
+  });
+
+  await caso('EDGE-R1-112: o "hoje"/"ontem" também é o da loja — na manhã de 06/12 em Manaus, a medição é de ontem', () => {
+    // 12:00 UTC de 06/12 = 08:00 de 06/12 em Manaus: a medição (23:20 de 05/12 lá) é "ontem", não "hoje às 03:20".
+    const d = R.datasDoCartao({ medidoEm: MEDICAO, desde: null }, 'America/Manaus', Date.parse('2026-12-06T12:00:00.000Z'));
+    assert.equal(d.medidoTxt, 'ontem às 23:20');
+    assert.equal(d.desdeTxt, null);
+    // a mesma medição vista às 23:50 de 05/12 em Manaus (03:50 UTC de 06/12): "hoje"
+    assert.equal(R.datasDoCartao({ medidoEm: MEDICAO, desde: null }, 'America/Manaus', Date.parse('2026-12-06T03:50:00.000Z')).medidoTxt, 'hoje às 23:20');
+  });
+
+  await caso('EDGE-R1-112: servidor antigo (sem o fuso) ou fuso que o navegador não conhece — São Paulo, escrito na tela', () => {
+    for (const fuso of [undefined, null, '', 'Lua/Base_Alfa', 42]) {
+      const d = R.datasDoCartao({ medidoEm: MEDICAO, desde: null }, fuso, Date.parse('2026-12-08T12:00:00.000Z'));
+      assert.equal(d.fuso, 'America/Sao_Paulo', String(fuso));
+      assert.equal(d.nomeDoFuso, 'horário de São Paulo');
+      assert.equal(d.medidoTxt, '06/12 às 00:20');
+    }
+    const sem = R.datasDoCartao(null, 'America/Manaus', Date.parse('2026-12-08T12:00:00.000Z'));
+    assert.deepEqual([sem.medidoTxt, sem.desdeTxt], [null, null]);
+    assert.equal(R.datasDoCartao({ medidoEm: 'não é data', desde: null }, 'America/Manaus', 0).medidoTxt, null);
+  });
+
+  await caso('EDGE-R1-112: o cartão guarda o fuso das duas respostas e não formata data no fuso do navegador', () => {
+    assert.ok(!/toLocaleDateString\(|toLocaleTimeString\(/.test(cartao), 'o cartão ainda formata data no fuso do navegador');
+    assert.ok(!/function quando\(/.test(cartao), 'o cartão ainda tem a quando() do navegador');
+    assert.ok(/fuso: r\?\.fuso/.test(cartao) && /fuso: s\.fuso/.test(cartao), 'o cartão não guarda o fuso da resposta (servidor da loja e nuvem)');
+    assert.ok(/datasDoCartao\(rede, (estado|leitura)\.fuso,/.test(cartao), 'as datas não saem da datasDoCartao com o fuso da resposta');
+    assert.ok(/datas\.nomeDoFuso/.test(cartao), 'o nome do fuso não aparece na tela');
   });
 
   if (falhas.length) {

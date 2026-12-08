@@ -7,7 +7,7 @@ import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
-import { enderecoDosPcs, redeDaResposta, type RedeNaTela } from '@/lib/endereco-na-rede';
+import { datasDoCartao, enderecoDosPcs, redeDaResposta, type RedeNaTela } from '@/lib/endereco-na-rede';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,7 +17,7 @@ import { enderecoDosPcs, redeDaResposta, type RedeNaTela } from '@/lib/endereco-
 // ele reinicia: o cartão mostra o IP de antes e ensina a fixar o IP no roteador (com o MAC).
 // No servidor da loja lê `GET /edge/rede`; na nuvem, o que o servidor informou na batida
 // (`minha-loja/servidor` → `rede`) — dá para ver o IP pelo celular.
-// A parte pura (o endereço da resposta, EDGE-R1-125) fica em `lib/endereco-na-rede.ts`.
+// A parte pura (o endereço da resposta, EDGE-R1-125; as datas no fuso da loja, EDGE-R1-112) fica em `lib/endereco-na-rede.ts`.
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
 
@@ -25,17 +25,8 @@ type Estado =
   | { tipo: 'carregando' }
   | { tipo: 'erro'; msg: string }
   | { tipo: 'sem-servidor' }
-  | { tipo: 'ok'; rede: RedeNaTela | null; pcs: number; online: boolean };
-
-// "17/10 às 19h02"
-function quando(iso: string | null | undefined) {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const dia = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-  const h = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
-  return `${dia} às ${h}`;
-}
+  // EDGE-R1-112: o fuso da LOJA que a resposta traz e a hora em que ela chegou (o "hoje"/"ontem" das datas do cartão).
+  | { tipo: 'ok'; rede: RedeNaTela | null; pcs: number; online: boolean; fuso: unknown; lidoEm: number };
 
 function copiar(valor: string) {
   try {
@@ -77,11 +68,11 @@ export function EnderecoNaRede() {
       // mandava copiar a 3001 fixa).
       if (NO_EDGE) {
         const r: any = await api.edgeRede();
-        setEstado({ tipo: 'ok', rede: redeDaResposta(r), pcs: Number(r?.pcsConectados ?? 0), online: true });
+        setEstado({ tipo: 'ok', rede: redeDaResposta(r), pcs: Number(r?.pcsConectados ?? 0), online: true, fuso: r?.fuso, lidoEm: Date.now() });
       } else {
         const s: any = await api.meuServidor();
         if (!s?.instalado) return setEstado({ tipo: 'sem-servidor' });
-        setEstado({ tipo: 'ok', rede: redeDaResposta(s.rede), pcs: Number(s.pcsConectados ?? 0), online: !!s.online });
+        setEstado({ tipo: 'ok', rede: redeDaResposta(s.rede), pcs: Number(s.pcsConectados ?? 0), online: !!s.online, fuso: s.fuso, lidoEm: Date.now() });
       }
     } catch (e) {
       setEstado({ tipo: 'erro', msg: e instanceof Error ? e.message : 'Erro ao consultar o servidor' });
@@ -102,6 +93,8 @@ export function EnderecoNaRede() {
     );
 
   const { rede, pcs, online } = estado;
+  // EDGE-R1-112: a medição e a troca de IP no fuso da LOJA, com o nome dele (antes, no fuso do navegador).
+  const datas = datasDoCartao(rede, estado.fuso, estado.lidoEm);
   const titulo = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -114,7 +107,7 @@ export function EnderecoNaRede() {
         <span className="rounded-full bg-ok/15 px-2 py-0.5 text-xs font-medium">● respondendo</span>
       ) : online ? (
         <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">
-          informado {rede?.medidoEm ? `em ${quando(rede.medidoEm)}` : 'pelo servidor'}
+          informado {datas.medidoTxt ?? 'pelo servidor'}
         </span>
       ) : (
         <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium">○ servidor sem sinal</span>
@@ -135,7 +128,7 @@ export function EnderecoNaRede() {
     );
 
   const endereco = enderecoDosPcs(rede);
-  const desde = quando(rede.desde);
+  const desde = datas.desdeTxt;
   const roteador = rede.gateway ?? '192.168.0.1';
 
   return (
@@ -166,7 +159,10 @@ export function EnderecoNaRede() {
             !rede.ip ? (
               'O servidor não achou um IP dele na rede agora: confira o cabo ou o Wi-Fi do PC servidor. Os PCs da loja usam o endereço acima.'
             ) : desde && rede.anterior ? (
-              <>Desde {desde}. Antes era <span className="font-mono">{rede.anterior}</span>: o roteador trocou o IP quando o servidor reiniciou.</>
+              <>
+                Desde {desde} ({datas.nomeDoFuso}). Antes era <span className="font-mono">{rede.anterior}</span>: o roteador trocou o IP
+                quando o servidor reiniciou.
+              </>
             ) : (
               'Use numa emergência, se um PC não achar o servidor pelo nome.'
             )
@@ -182,6 +178,12 @@ export function EnderecoNaRede() {
           ajuda={`${rede.portas.app} é o app; ${rede.portas.api} é por onde as estações, o ponto e o KDS falam.`}
         />
       </dl>
+      {/* EDGE-R1-112: o fuso das datas fica escrito (o mesmo jeito do cartão da saúde). */}
+      {datas.medidoTxt && (
+        <p className="mt-2 text-xs text-secondary-foreground">
+          Medição de {datas.medidoTxt} ({datas.nomeDoFuso}).
+        </p>
+      )}
 
       {rede.outros.length > 0 && (
         <p className="mt-3 text-xs text-secondary-foreground">
