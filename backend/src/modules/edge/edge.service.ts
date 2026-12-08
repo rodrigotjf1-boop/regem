@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { Bonjour } from 'bonjour-service';
 import { hostname } from 'os';
+import { AnuncioMdns } from './anuncio-mdns';
 import { sql } from 'drizzle-orm';
 import { comandosDoServidor } from '../../common/edge-comando';
 import { execFile } from 'child_process';
@@ -23,6 +24,7 @@ import { createHash, randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MIN_CLIENT_VERSION, MIN_SERVER_VERSION } from './versao';
 import { TelemetriaBridge } from '../../common/telemetria-bridge';
+import { fetchExterno } from '../../common/fetch-externo';
 import { exigirBooleano } from '../../common/exigir';
 import { ehRelogioSemFuso, fusoValido, instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -33,6 +35,7 @@ import {
   aceitaPacote,
   compararVersao,
   escolherRelease,
+  releaseComAssinaturaVencida,
   versaoRecolhida,
 } from './release-selecao';
 import { situacaoDaNuvem } from './conexao-nuvem';
@@ -46,6 +49,7 @@ import {
 } from './progresso-atualizacao';
 import { CHAVE_DA_RESERVA, ReservaAtualizacao, novaReserva, reservaDe, reservaVale } from './reserva-atualizacao';
 import { RespostaDaNuvem, Transporte, chamarANuvem, transportePadrao } from './chamada-a-nuvem';
+import { JanelaDaTelemetria, enviarTelemetria } from './envio-da-telemetria';
 import { ArquivoDeLog, LIMITE_DO_DIAGNOSTICO, montarDiagnostico } from './diagnostico-logs';
 
 const pExecFile = promisify(execFile);
@@ -100,7 +104,7 @@ function redigirPII(s: string | null): string | null {
 export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('Edge');
   private bonjour?: InstanceType<typeof Bonjour>;
-  private ultimoAvisoMdns = 0;
+  private anuncioMdns?: AnuncioMdns;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -359,27 +363,64 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  /** As chaves do `sync_state` que formam o status da atualização — lidas JUNTAS, numa consulta (EDGE-R1-105 e 126). */
+  private static readonly CHAVES_DO_STATUS = [
+    'update_disponivel',
+    'update_notas',
+    'update_atual_recolhida',
+    'update_verificado_em',
+    'update_agendado_para',
+    'update_agendado_versao',
+  ];
+
+  // EDGE-R1-105 (auditoria do Edge, PDF 345cb252): o status lia chave a chave pelo `getState`, que engole a falha e devolve null —
+  // com o `sync_state` recusando a leitura, a tela recebia "sem versão nova, sem agendamento, versão não recolhida" e escondia o
+  // agendamento das 08:00 e o aviso de recolhimento (a restauração, na mesma falha, já respondia 503). Agora as chaves vêm JUNTAS
+  // (uma consulta = o mesmo instante, e a oferta lida como um conjunto — EDGE-R1-126) e a falha SOBE: 503, como a restauração
+  // (V37/V153); a tela conserva a última leitura com o aviso.
+  private async estadoDaAtualizacao(): Promise<Map<string, string>> {
+    try {
+      return await this.lerEstados(EdgeService.CHAVES_DO_STATUS);
+    } catch (e: any) {
+      this.logger.error(`atualização: não li o estado no banco do servidor (${e?.message ?? e}) — sem a leitura, nada é dado como "sem agendamento"`);
+      const semTabela = (e?.code ?? e?.cause?.code) === '42P01';
+      throw new ServiceUnavailableException(
+        semTabela
+          ? 'O sincronizador do servidor da loja ainda não preparou o banco: confira se o serviço do sync está rodando e tente de novo.'
+          : 'Não consegui ler o estado da atualização no banco do servidor da loja. Tente de novo em instantes.',
+      );
+    }
+  }
+
   // Estado conhecido (última verificação do daemon) + progresso da instalação + o que a tela
   // precisa para decidir (agendada? versão revertida/recolhida? loja em operação?).
   async statusAtualizacao() {
     this.garanteEdge();
     await this.conferirSinalDeVida(); // EDGE-R5-07
-    const disp = await this.getState('update_disponivel');
+    const e = await this.estadoDaAtualizacao(); // EDGE-R1-105: a falha da leitura é 503, nunca "nada agendado"
+    const atual = process.env.APP_VERSION ?? '1';
+    const guardada = e.get('update_disponivel') || '';
+    // EDGE-R1-128: a oferta guardada antes da instalação (a versão que agora já roda, ou uma mais velha) não é mais oferta — a
+    // mesma régua da nuvem (`atualizacao`: só a mais nova que a instalada, V74). Sem isso, terminada a instalação, a tela voltava a
+    // recomendar "Instalar agora" a versão instalada até a próxima verificação.
+    const disp = guardada && compararVersao(guardada, atual) > 0 ? guardada : '';
     const revertida = this.versaoRevertida();
     return {
-      atual: process.env.APP_VERSION ?? '1',
+      atual,
       disponivel: !!disp,
       ultima: disp || null,
-      notas: (await this.getState('update_notas')) || null,
-      agendadaPara: (await this.getState('update_agendado_para')) || null,
+      notas: e.get('update_notas') || null,
+      agendadaPara: e.get('update_agendado_para') || null,
       // A versão que o gestor agendou (EDGE-R4-07): outra versão não é instalada pelo horário antigo. null = agendamento antigo.
-      agendadaVersao: (await this.getState('update_agendado_versao')) || null,
+      agendadaVersao: e.get('update_agendado_versao') || null,
       // O fuso da loja (EDGE-R3-07): a tela escolhe e mostra o horário do agendamento nele.
       fuso: await this.fusoDaLoja(),
       // O gestor reverteu ESTA versão antes — instalar de novo exige confirmação.
       revertida: !!disp && revertida === disp,
       // A distribuição RECOLHEU a versão que este servidor roda (a tela avisa).
-      versaoAtualRecolhida: (await this.getState('update_atual_recolhida')) === '1',
+      versaoAtualRecolhida: e.get('update_atual_recolhida') === '1',
+      // EDGE-R1-126: quando a oferta acima foi obtida (gravada JUNTO com ela pela verificação da tela); null = gravada sem a data.
+      verificadoEm: e.get('update_verificado_em') || null,
       emOperacao: await this.operacaoEmAndamento(),
       // Parado há mais de 20 min sem terminar → `interrompida` (a tela libera os botões — ERR-322).
       progresso: progressoParaTela(this.progressoAgora()),
@@ -482,6 +523,15 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   private prazoDaVerificacaoMs = PRAZO_DA_VERIFICACAO_MS;
   private prazoDoEnvioDeLogsMs = PRAZO_DO_ENVIO_DE_LOGS_MS;
 
+  /** A oferta numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada (EDGE-R1-126). */
+  private async gravarOferta(valores: Record<string, string>): Promise<void> {
+    const linhas = Object.entries(valores).map(([chave, valor]) => sql`(${chave}, ${valor})`);
+    await this.db.execute(
+      sql`insert into sync_state (chave, valor) values ${sql.join(linhas, sql`, `)}
+          on conflict (chave) do update set valor = excluded.valor`,
+    );
+  }
+
   // Verifica AO VIVO na nuvem agora (botão "Verificar atualização"). Manda o token do
   // servidor: a nuvem decide se ESTA loja já está na fatia do release (distribuição escalonada).
   // EDGE-R1-70: com a política de rede do servidor da loja (`chamada-a-nuvem.ts` = `rede-regras.mjs` do daemon) — antes, UM
@@ -516,14 +566,28 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       this.logger.warn(`verificar atualização: resposta da nuvem ilegível — ${e?.message ?? e}`);
       return { ok: false, atual, disponivel: false, erro: 'A resposta da nuvem veio ilegível. Tente de novo em instantes.' };
     }
-    if (info.atualizar) {
-      await this.setState('update_disponivel', info.ultima ?? '');
-      await this.setState('update_url', info.url ?? '');
-      await this.setState('update_notas', info.notas ?? '');
-    } else {
-      await this.setState('update_disponivel', '');
+    // EDGE-R1-126 (auditoria do Edge, PDF 345cb252): eram quatro gravações soltas — a falha só na das notas deixava a 1.32.3 com as
+    // notas da 1.32.2 e o recolhimento de antes (falso), e a tela lia a mistura. Agora a oferta inteira (versão, endereço, notas,
+    // recolhimento) e QUANDO foi obtida vão numa instrução só (várias linhas no mesmo `insert … on conflict` = tudo ou nada): na
+    // falha, nada muda e continua valendo a última verificação completa, com a data dela.
+    const oferta: Record<string, string> = {
+      update_disponivel: info.atualizar ? String(info.ultima ?? '') : '',
+      update_url: info.atualizar ? String(info.url ?? '') : '',
+      update_notas: info.atualizar ? String(info.notas ?? '') : '',
+      update_atual_recolhida: info.versaoAtualRecolhida ? '1' : '',
+      update_verificado_em: new Date().toISOString(),
+    };
+    try {
+      await this.gravarOferta(oferta);
+    } catch (e: any) {
+      this.logger.error(`verificar atualização: não gravei a oferta (${e?.message ?? e}) — continua valendo a última verificação completa`);
+      return {
+        ok: false,
+        atual,
+        disponivel: false,
+        erro: 'Não consegui guardar o resultado da verificação no banco do servidor da loja. Continua valendo a última verificação completa.',
+      };
     }
-    await this.setState('update_atual_recolhida', info.versaoAtualRecolhida ? '1' : '');
     return {
       ok: true,
       atual,
@@ -563,12 +627,40 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  // EDGE-R1-96 (auditoria do Edge, PDF 345cb252): o pedido repetido com o 1º ainda na fila gravava um pedido NOVO — entre a
+  // leitura e a gravação daqui, o daemon pegava o 1º e consumia o pedido, e a gravação o recolocava: ao fim da 1ª, a mesma carga
+  // rodava de novo. Agora (V151): pedido já na fila → `jaNaFila`, sem gravar; e a gravação só acontece na VEZ do pedido — a mesma
+  // trava (`restaurar_solicitado`, `for update`) que o daemon pega para começar (`edge/restauracao-estado.mjs › pegarOPedido`),
+  // com o estado relido depois dela. Quem chega no meio do começo da outra espera a vez e recebe o estado de agora.
   async solicitarRestauracao() {
     this.garanteEdge();
     // Sem saber se uma restauração está rodando, nada é pedido (EDGE-R1-61).
-    if ((await this.estadoDaRestauracao()).get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
-    await this.setState('restaurar_solicitado', '1');
-    return { ok: true };
+    const antes = await this.estadoDaRestauracao();
+    if (antes.get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
+    if (antes.get('restaurar_solicitado') === '1') return { ok: true, jaNaFila: true };
+    try {
+      return await this.db.transaction(async (tx) => {
+        // As duas linhas existem antes da trava (`for update` numa linha que não existe não trava nada) — só a que falta.
+        await tx.execute(
+          sql`insert into sync_state (chave, valor)
+              select v.chave, '0' from (values ('restaurar_solicitado'), ('restaurando')) v(chave)
+               where not exists (select 1 from sync_state s where s.chave = v.chave)
+              on conflict (chave) do nothing`,
+        );
+        await tx.execute(sql`select valor from sync_state where chave = 'restaurar_solicitado' for update`);
+        const r: any = await tx.execute(
+          sql`select chave, valor from sync_state where chave in ('restaurar_solicitado', 'restaurando')`,
+        );
+        const agora = new Map(((r.rows ?? r) as any[]).map((l) => [String(l.chave), l.valor == null ? '' : String(l.valor)]));
+        if (agora.get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
+        if (agora.get('restaurar_solicitado') === '1') return { ok: true, jaNaFila: true };
+        await tx.execute(sql`update sync_state set valor = '1' where chave = 'restaurar_solicitado'`);
+        return { ok: true };
+      });
+    } catch (e: any) {
+      this.logger.error(`restauração: não gravei o pedido no banco do servidor (${e?.message ?? e})`);
+      throw new ServiceUnavailableException('Não consegui gravar o pedido de restauração no banco do servidor da loja. Tente de novo em instantes.');
+    }
   }
 
   async statusRestauracao() {
@@ -778,24 +870,35 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     this.logger.error(`[telemetria] ${nivel}/${origem} tenant=${tenantId} v=${versao}: ${mensagem}`);
     const hook = (process.env.DIST_ALERT_WEBHOOK ?? '').trim();
     if (hook && (primeira || nivel === 'fatal')) {
-      fetch(hook, {
+      // Z-L2 (auditoria do Edge, PDF 345cb252, achado lateral da integração): o alerta ia por um `fetch` solto, sem prazo (um
+      // endereço pendurado segurava a conexão sem limite) e com `.catch(() => {})` — a falha de rede E a resposta fora do 2xx (o
+      // n8n fora do ar devolvendo 500) sumiam caladas, e a distribuição não sabia que o alerta não chegou. Agora vai pelo
+      // `fetchExterno` (prazo de 10 s) e a falha ou o HTTP fora do 2xx ficam no log. O evento já está gravado; o alerta não volta a
+      // tentar (o próximo erro novo avisa). O endereço é da distribuição (variável do serviço), nunca da loja — não vai ao log.
+      void fetchExterno(hook, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ origem: 'regem-edge', tenantId, unidadeId, nivel, origemErro: origem, tipo, mensagem, versao, primeira, recebidoEm: new Date().toISOString() }),
-      }).catch(() => {});
+      })
+        .then(async (res) => {
+          if (!res.ok) this.logger.warn(`telemetria: o alerta da distribuição respondeu HTTP ${res.status} (não entregue)`);
+          await res.body?.cancel().catch(() => undefined);
+        })
+        .catch((e: any) => this.logger.warn(`telemetria: o alerta da distribuição não foi entregue: ${e?.message ?? e}`));
     }
     return { ok: true };
   }
 
   // Erro do FRONTEND (navegador). No edge, encaminha pra nuvem com o sync token
   // (tenant derivado lá); na nuvem, registra direto se vier tenantId. Dedup 5 min.
-  private static frontEnviados = new Map<string, number>();
+  // EDGE-R1-101 (auditoria do Edge, PDF 345cb252, 07/12/2026): a janela era marcada ANTES do envio, por um `fetch` solto que engolia
+  // a falha — o 1º envio com EAI_AGAIN silenciava o mesmo erro da tela pelos 5 min seguintes. Agora o aviso vai pelo cliente
+  // compartilhado do servidor da loja e a janela começa só na confirmação da nuvem (`envio-da-telemetria.ts`); na nuvem, só depois
+  // de registrar.
+  private static readonly janelaDoFront = new JanelaDaTelemetria();
   async encaminharErroCliente(dto: any): Promise<{ ok: true }> {
     const msg = String(dto?.mensagem ?? dto?.message ?? 'erro no navegador').slice(0, 800);
     const hash = createHash('sha256').update(msg.replace(/\d+/g, '#')).digest('hex').slice(0, 16);
-    const agora = Date.now();
-    if (agora - (EdgeService.frontEnviados.get(hash) ?? 0) < 5 * 60 * 1000) return { ok: true };
-    EdgeService.frontEnviados.set(hash, agora);
     const evento = {
       origem: 'frontend',
       nivel: 'error',
@@ -808,15 +911,20 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
     if (EdgeService.ehEdge && cloud && token) {
-      fetch(`${cloud}/edge/telemetria`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-sync-token': token },
-        body: JSON.stringify(evento),
-      }).catch(() => {});
-    } else if (dto?.tenantId) {
-      await this.registrarTelemetria(String(dto.tenantId), evento).catch(() => {});
-    } else {
-      this.logger.warn(`[front] ${msg}`);
+      // A tela não espera a nuvem; o envio nunca rejeita (V3).
+      void enviarTelemetria(EdgeService.janelaDoFront, hash, { cloud, token, transporte: this.transporteDaNuvem }, evento);
+      return { ok: true };
+    }
+    if (EdgeService.janelaDoFront.reservar(hash) !== true) return { ok: true };
+    let registrou = false;
+    try {
+      if (dto?.tenantId) await this.registrarTelemetria(String(dto.tenantId), evento);
+      else this.logger.warn(`[front] ${msg}`);
+      registrou = true;
+    } catch {
+      // como antes: o erro da tela não vira erro desta rota (e o próximo igual tenta de novo)
+    } finally {
+      EdgeService.janelaDoFront.concluir(hash, registrou);
     }
     return { ok: true };
   }
@@ -985,16 +1093,35 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     // nem pela tabela nem pelo env — só o instalador a atualiza. Sem url, até o atualizar.ps1
     // rodado à mão com -Forcar para na preparação, sem tocar em nada.
     const soInstalador = !aceitaPacote(atual);
-    const rel = rels.length && !soInstalador ? escolherRelease(rels, tenantId) : null;
+    // EDGE-R1-106: a assinatura v2 vencida tira a publicação da escolha (o instalador a recusaria) — vale a mais nova AINDA válida.
+    const agoraMs = Date.now();
+    const rel = rels.length && !soInstalador ? escolherRelease(rels, tenantId, agoraMs) : null;
+    const vencida = rels.length && !soInstalador ? releaseComAssinaturaVencida(rels, tenantId, atual, rel, agoraMs) : null;
     const expira = rel?.expira_em ? new Date(rel.expira_em as any).toISOString() : null;
     const doEnv = !rels.length && !soInstalador;
     const ultima =
       rel?.versao ??
       (doEnv ? (process.env.EDGE_LATEST_VERSION ?? process.env.APP_VERSION ?? '1') : atual);
+    const atualizar = compararVersao(ultima, atual) > 0;
     return {
       atual,
       ultima,
-      atualizar: compararVersao(ultima, atual) > 0,
+      atualizar,
+      // A versão mais nova publicada para esta loja que ficou de fora porque a assinatura venceu (null = nenhuma) e, quando nada
+      // válido mais novo sobrou, a mensagem que a loja vê no lugar de "sem atualização".
+      assinaturaVencida: vencida
+        ? {
+            versao: vencida.versao,
+            expiraEm: Number.isFinite(new Date(vencida.expira_em as any).getTime())
+              ? new Date(vencida.expira_em as any).toISOString()
+              : String(vencida.expira_em),
+          }
+        : null,
+      aviso:
+        vencida && !atualizar
+          ? `A versão ${vencida.versao} está publicada, mas a assinatura dela venceu — a distribuição precisa assinar de novo. ` +
+            'Nenhuma outra versão mais nova está liberada com assinatura válida.'
+          : null,
       soInstalador,
       url: rel?.url ?? (doEnv ? process.env.EDGE_UPDATE_URL ?? null : null),
       sha256: rel?.sha256 ?? (doEnv ? process.env.EDGE_UPDATE_SHA256 ?? null : null),
@@ -1022,54 +1149,31 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     try {
       const porta = Number(process.env.PORT) || 3001;
-      // Erro de rede do mDNS NÃO pode derrubar a API. O padrão da biblioteca é LANÇAR a falha de
-      // envio (ex.: EHOSTUNREACH quando a placa de rede cai ou o Wi-Fi reconecta) dentro de um
-      // callback: virava exceção não tratada, a API saía e o NSSM a reiniciava — os caixas ficavam
-      // sem servidor a cada oscilação da rede (ERR-112). Agora só avisa, no máximo 1x por minuto.
-      const avisoMdns = (e: any) => {
-        const agora = Date.now();
-        if (agora - this.ultimoAvisoMdns < 60_000) return;
-        this.ultimoAvisoMdns = agora;
-        this.logger.warn(
-          `mDNS: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e} — a API segue no ar; o anúncio volta com a rede`,
-        );
-      };
-      this.bonjour = new Bonjour({}, avisoMdns);
-      (this.bonjour as any).server?.mdns?.on?.('error', avisoMdns);
       // Nome da INSTÂNCIA único por máquina: com o nome fixo 'Regem Edge', dois servidores na
       // mesma rede (ex.: Matriz e Filial no mesmo prédio, ou um reserva) colidem e o segundo
       // DESISTE de anunciar — a biblioteca só escreve no console. Os apps procuram pelo TIPO
       // (_regem._tcp), que não muda.
       const nome = `Regem Edge ${hostname()}`.slice(0, 63);
-      const svc: any = this.bonjour.publish({
-        name: nome,
-        type: 'regem',
-        port: porta,
-        host: 'regem.local',
-        txt: { versao: process.env.APP_VERSION ?? '1', unidade: process.env.EDGE_UNIDADE_ID ?? '' },
-      });
-      // Antes logava "publicado" ANTES de saber: com conflito, o log dizia publicado e o servidor
-      // ficava invisível para o KDS/Ponto. Agora só confirma no 'up'; sem 'up' em 15 s, avisa.
-      let anunciado = false;
-      svc?.on?.('up', () => {
-        anunciado = true;
-        this.logger.log(`mDNS publicado: "${nome}" _regem._tcp em regem.local:${porta}`);
-      });
-      setTimeout(() => {
-        if (!anunciado)
-          this.logger.warn(`mDNS NÃO anunciado em 15 s ("${nome}") — nome em uso na rede ou mDNS bloqueado; KDS/Ponto não acharão o servidor sozinhos`);
-      }, 15_000).unref();
+      // EDGE-R1-90: o anúncio acompanha a rede (IP trocado pelo roteador, placa religada) — `anuncio-mdns.ts`. O erro de rede
+      // do mDNS continua virando aviso (ERR-112), e o "publicado" só sai no 'up', com o que o nome responde.
+      this.anuncioMdns = new AnuncioMdns(
+        {
+          name: nome,
+          type: 'regem',
+          port: porta,
+          host: 'regem.local',
+          txt: { versao: process.env.APP_VERSION ?? '1', unidade: process.env.EDGE_UNIDADE_ID ?? '' },
+        },
+        this.logger,
+      );
+      this.anuncioMdns.iniciar();
+      this.bonjour = this.anuncioMdns.bonjour;
     } catch (e: any) {
       this.logger.warn(`mDNS não pôde publicar: ${e?.message ?? e}`);
     }
   }
 
   onModuleDestroy() {
-    try {
-      this.bonjour?.unpublishAll();
-      this.bonjour?.destroy();
-    } catch {
-      /* ignore */
-    }
+    this.anuncioMdns?.parar();
   }
 }

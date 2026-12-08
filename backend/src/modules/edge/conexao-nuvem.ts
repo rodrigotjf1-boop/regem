@@ -12,6 +12,7 @@
 // esconde mais uma queda real (o "ok" de antes ficava no futuro e valia por mais de uma hora). A anotação ANTIGA (daemon de antes,
 // só `okEm` e `falhandoDesde`) segue pela regra de antes, com uma guarda: instante no FUTURO é de antes de o relógio voltar —
 // o "ok" no futuro não vale, e a falha no futuro é falha de duração desconhecida (aparece já).
+import { ehServidorLocal } from '../../common/modo';
 
 /** Falhando há este tempo = sem conexão (uma batida ruim é um piscar da rede). */
 export const SEM_NUVEM_APOS_MS = 2 * 60_000;
@@ -19,6 +20,68 @@ export const SEM_NUVEM_APOS_MS = 2 * 60_000;
 export const ENVIO_PARADO_APOS_MS = 5 * 60_000;
 /** Diferença de relógio que ainda não é "no futuro" (a gravação e a leitura no mesmo PC, em processos diferentes). */
 const FOLGA_DO_RELOGIO_MS = 5_000;
+
+// ===== A IDADE DE UM INSTANTE GRAVADO POR OUTRO PROCESSO (EDGE-R1-102, auditoria do Edge, PDF 345cb252 — V144) =====
+// A batida certa às 16h00 e o sync parado: aos 11 min sem batida, "conexão falhando" e "medição desatualizada". O relógio do Windows
+// recuado 60 min depois da batida: aos mesmos 11 min reais, a anotação ficava no FUTURO, o "tempo desde a gravação" virava zero
+// (`Math.max(0, …)`) e a regra dizia "ok" e "atual". Agora:
+//  • instante gravado além da folga no futuro = idade DESCONHECIDA — nunca "agora mesmo": a conexão fica "sem informação" (espera a
+//    batida nova) e a medição, desatualizada;
+//  • o instante que ESTE processo já viu antes de o relógio voltar tem a idade pelo relógio MONOTÔNICO (a de quando foi visto + o que
+//    o monotônico andou); o que ele só viu no futuro conta, no mínimo, o tempo desde essa 1ª vista — sem batida nova em 5 min, "sem
+//    notícia" mesmo com o relógio errado.
+// A memória guarda só instantes (sem dado de loja nenhum), as últimas `LIMITE_DE_VISTOS`, e só muda a resposta depois de um instante
+// ter aparecido no futuro; com o relógio coerente, vale o relógio de parede como sempre.
+
+type Vista = { mono: number; idadeMs: number | null; voltou: boolean };
+/** O relógio deste processo: o monotônico e os instantes já vistos (a 1ª vista de cada um). */
+export type RelogioDoProcesso = { mono: () => number; vistos: Map<string, Vista> };
+const LIMITE_DE_VISTOS = 64;
+
+export function criarRelogioDoProcesso(mono: () => number = () => performance.now()): RelogioDoProcesso {
+  return { mono, vistos: new Map() };
+}
+/** O relógio do processo da API (o servidor da loja: o ícone, a faixa e a medição leem por ele). */
+export const RELOGIO_DO_PROCESSO = criarRelogioDoProcesso();
+
+/**
+ * O relógio da leitura quando quem chama não diz: o do processo SÓ no servidor da loja (um processo, uma loja; os instantes são do
+ * daemon dele). Na NUVEM, nenhum — só o relógio de parede: os instantes que ela lê (`fimDeCicloEm`, `recebido_em`) são carimbados
+ * por ela mesma, e a memória do processo seria estado compartilhado entre as empresas (CLAUDE.md, escala). Lido a cada chamada.
+ */
+export function relogioPadrao(): RelogioDoProcesso | null {
+  return ehServidorLocal() ? RELOGIO_DO_PROCESSO : null;
+}
+
+export type IdadeDoInstante = {
+  /** O que se sabe com certeza: a idade (conhecida) ou o mínimo dela (desconhecida). */
+  minimaMs: number;
+  /** false = o instante está no futuro e este processo não o viu antes: a idade de verdade é no MÍNIMO `minimaMs`. */
+  conhecida: boolean;
+};
+
+/** A idade de `instanteMs` (gravado por outro processo no mesmo PC) lida em `agoraMs` — ver o bloco acima. */
+export function idadeDoInstante(instanteMs: number, agoraMs: number, relogio: RelogioDoProcesso | null = relogioPadrao()): IdadeDoInstante {
+  const parede = agoraMs - instanteMs;
+  const pelaParede = parede >= -FOLGA_DO_RELOGIO_MS ? Math.max(0, parede) : null;
+  if (!relogio) return pelaParede === null ? { minimaMs: 0, conhecida: false } : { minimaMs: pelaParede, conhecida: true };
+  const chave = String(instanteMs);
+  const mono = relogio.mono();
+  const visto = relogio.vistos.get(chave);
+  if (!visto) {
+    if (relogio.vistos.size >= LIMITE_DE_VISTOS) relogio.vistos.delete(relogio.vistos.keys().next().value as string);
+    relogio.vistos.set(chave, { mono, idadeMs: pelaParede, voltou: pelaParede === null });
+    return pelaParede === null ? { minimaMs: 0, conhecida: false } : { minimaMs: pelaParede, conhecida: true };
+  }
+  const andou = Math.max(0, mono - visto.mono);
+  const pelaMemoria = (visto.idadeMs ?? 0) + andou;
+  if (pelaParede === null) {
+    visto.voltou = true;
+    return { minimaMs: pelaMemoria, conhecida: visto.idadeMs !== null };
+  }
+  // O relógio está coerente agora. Se ele já voltou alguma vez com este instante, a memória não deixa "rejuvenescer".
+  return { minimaMs: visto.voltou ? Math.max(pelaParede, pelaMemoria) : pelaParede, conhecida: true };
+}
 
 export type SituacaoDaNuvem = {
   situacao: 'ok' | 'falhando' | 'sem_informacao';
@@ -58,21 +121,27 @@ const falhando = (motivo: 'falha' | 'sem_noticia', desde: number): SituacaoDaNuv
 const certo = (desde: number): SituacaoDaNuvem => ({ situacao: 'ok', motivo: null, desde, semConexaoDesde: null });
 const SEM_INFORMACAO: SituacaoDaNuvem = { situacao: 'sem_informacao', motivo: null, desde: null, semConexaoDesde: null };
 
-/** A situação do contato com a nuvem — a MESMA para o ícone e para a faixa. */
-export function situacaoDaNuvem(nuvemContato: unknown, agora = Date.now()): SituacaoDaNuvem {
+/**
+ * A situação do contato com a nuvem — a MESMA para o ícone e para a faixa. `relogio` = o relógio deste processo (EDGE-R1-102: a
+ * idade da anotação que ficou no futuro); `null` = só o relógio de parede.
+ */
+export function situacaoDaNuvem(nuvemContato: unknown, agora = Date.now(), relogio: RelogioDoProcesso | null = relogioPadrao()): SituacaoDaNuvem {
   const c = contatoDe(nuvemContato);
   if (!c) return SEM_INFORMACAO;
 
-  // A anotação nova: as durações do relógio monotônico + o tempo desde a gravação (nunca negativo).
+  // A anotação nova: as durações do relógio monotônico + o tempo desde a gravação (nunca negativo; no futuro, desconhecido).
   const anotado = instante(c.anotadoEm);
   const falhaMs = duracao(c.falhandoHaMs);
   const semContatoMs = duracao(c.semContatoHaMs);
   if (anotado !== null && (falhaMs !== null || semContatoMs !== null)) {
-    const desdeAGravacao = Math.max(0, agora - anotado);
+    const idade = idadeDoInstante(anotado, agora, relogio);
+    const desdeAGravacao = idade.minimaMs;
     if (falhaMs !== null && falhaMs + desdeAGravacao >= SEM_NUVEM_APOS_MS) return falhando('falha', agora - (falhaMs + desdeAGravacao));
     if (semContatoMs !== null) {
       const ms = semContatoMs + desdeAGravacao;
-      return ms >= ENVIO_PARADO_APOS_MS ? falhando('sem_noticia', agora - ms) : certo(agora - ms);
+      if (ms >= ENVIO_PARADO_APOS_MS) return falhando('sem_noticia', agora - ms);
+      // EDGE-R1-102: gravada no futuro (o relógio voltou) e nunca vista antes: não dá para afirmar "ok" — espera a batida nova.
+      return idade.conhecida ? certo(agora - ms) : SEM_INFORMACAO;
     }
     return SEM_INFORMACAO; // falhando há pouco e nenhum contato certo desde que o processo começou
   }

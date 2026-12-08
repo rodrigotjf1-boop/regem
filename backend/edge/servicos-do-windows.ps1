@@ -189,8 +189,94 @@ function Reiniciar-PgParaOLog($nssmExe, $pgIsReady, $conn, [int]$prazoS = 60, $m
   return ''
 }
 
-# Os 4 servicos node + o Postgres + as dependencias, de uma vez (a atualizacao e a reinstalacao). So mexe no que existe.
-# O que o Windows recusar fica em $script:PendenciasDosServicos (zerada aqui, no comeco).
+# I-L2 (auditoria do edge, PDF 345cb252, 08/12/2026): a gravacao do EDGE_WEB_PORT na lista da API, a MESMA na atualizacao
+# (o Ajustar-PortaDoAppNaApi, abaixo - I-L1) e no instalar-servicos.ps1 (-Instalador). O instalador do EDGE-R1-125 gravava
+# a lista INTEIRA so com o EDGE_WEB_PORT: na reinstalacao sem -Limpar o RegemEdgeApi ja registrado fica (o "nssm install"
+# dele falha e o script segue nos "set") e as outras variaveis da lista sumiam.
+# O NSSM troca a lista INTEIRA, entao a lista atual e lida do registro do servico e regravada com as outras variaveis como
+# estao, na mesma ordem (as copias do EDGE_WEB_PORT saem e entra uma), pelo Gravar-ParametroNssm (o codigo de saida
+# conferido; recusado duas vezes, vira pendencia). Sem ler a lista da API (a chave que nao existe tambem), nada e gravado
+# (gravar as cegas apagaria as outras); com aspas, ou barra no fim de um valor com espaco, tambem nao (o PowerShell 5.1
+# passaria o valor alterado ao NSSM) - pendencia com o motivo, em $script:PendenciasDosServicos (o aviso no fim).
+# Em dia, nada a gravar: o EDGE_WEB_PORT ja esta la uma vez so, escrito como aqui; e, na atualizacao, a API sem a variavel
+# com a porta 3001 (sem ela, a API usa a 3001). No instalador nao: ele deixa a variavel gravada, como sempre deixou - o
+# servico recem-criado (o "nssm install" deixa a chave sem a lista) termina so com o EDGE_WEB_PORT.
+# Devolve Situacao = 'em-dia', 'gravado', 'recusado' (pelo NSSM) ou 'nada-gravado' (Motivo = por que); a pendencia de
+# 'recusado' e de 'nada-gravado' ja fica anotada.
+function Gravar-PortaDoAppNaApi($nssmExe, [int]$porta, [switch]$Instalador) {
+  try {
+    $api = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RegemEdgeApi\Parameters' -ErrorAction Stop
+    $envApi = $api.PSObject.Properties['AppEnvironmentExtra']
+    $atuais = @()
+    if ($envApi) { $atuais = @(@($envApi.Value) | Where-Object { "$_".Trim() } | ForEach-Object { [string]$_ }) }
+    $daPorta = @($atuais | Where-Object { $_ -match '^\s*EDGE_WEB_PORT\s*=' })
+    $outras = @($atuais | Where-Object { $_ -notmatch '^\s*EDGE_WEB_PORT\s*=' })
+    if (($daPorta.Count -eq 1 -and $daPorta[0] -ceq "EDGE_WEB_PORT=$porta") -or
+        (-not $Instalador -and $daPorta.Count -eq 0 -and $porta -eq 3001)) {
+      return [pscustomobject]@{ Situacao = 'em-dia'; Motivo = '' }
+    }
+    if (@($outras | Where-Object { $_.Contains('"') -or ($_ -match '\s' -and $_.EndsWith('\')) }).Count) {
+      throw 'um valor da API tem aspas ou barra no fim (o PowerShell 5.1 o passaria alterado ao NSSM)'
+    }
+  } catch {
+    [void]$script:PendenciasDosServicos.Add(("RegemEdgeApi EDGE_WEB_PORT (nada gravado: {0})" -f $_.Exception.Message))
+    return [pscustomobject]@{ Situacao = 'nada-gravado'; Motivo = $_.Exception.Message }
+  }
+  $lista = @($outras) + @("EDGE_WEB_PORT=$porta")
+  $antes = $script:PendenciasDosServicos.Count
+  Gravar-ParametroNssm $nssmExe RegemEdgeApi AppEnvironmentExtra @lista
+  if ($script:PendenciasDosServicos.Count -gt $antes) { return [pscustomobject]@{ Situacao = 'recusado'; Motivo = '' } }
+  return [pscustomobject]@{ Situacao = 'gravado'; Motivo = '' }
+}
+
+# I-L1 (auditoria do edge, PDF 345cb252, 08/12/2026 - o EDGE-R1-125 na loja JA instalada): o instalar-servicos.ps1 passou a
+# dar a API a porta publica do app (EDGE_WEB_PORT = a PORT do RegemEdgeWeb), mas so a instalacao NOVA a recebia - a loja ja
+# instalada com -PortaWeb 3443 seguia com a API sem a variavel (o servico da rede le "Number(EDGE_WEB_PORT) || 3001") e a
+# tela "Endereco na rede" mandava copiar a 3001. A atualizacao e o caminho pelo qual a loja recebe correcao: aqui a porta do
+# app e lida do RegemEdgeWeb como a saude da atualizacao le (a ultima PORT do AppEnvironmentExtra; sem ela, a 3001 padrao do
+# edge-web) e vai a lista da API pelo Gravar-PortaDoAppNaApi (acima: so o EDGE_WEB_PORT muda, as outras variaveis ficam;
+# recusado ou nao lido, vira pendencia - o aviso no fim, e a atualizacao segue). A leitura do RegemEdgeWeb que falha tambem
+# vira pendencia (nada gravado); o RegemEdgeWeb sem a chave dele no registro (nao e um servico do NSSM) fica como esta: nao
+# ha porta a conferir - como o Garantir-ServicoImpressao e o Pg-SemRotacaoGravada fazem com a chave que nao existe.
+# Quem chama: o Ajustar-TodosOsServicos, com os servicos node PARADOS na troca - a API le a variavel na partida que a
+# atualizacao ja faz, sem reinicio a mais. A reversao nao a desfaz: e da instalacao (a porta do app), nao da versao.
+# Este arquivo e o da versao NOVA (o atualizar.ps1 instalado o carrega DEPOIS de copiar os scripts - EDGE-R2-18): o passo
+# vale ja na atualizacao que o traz, nas lojas com o atualizar.ps1 do EDGE-R2-18 em diante (1.30.17 e 1.30.18); a regra da
+# V52 (so na atualizacao seguinte) fica para a loja com um atualizar.ps1 anterior a ele.
+# Devolve 'em-dia', 'gravado', 'pendente' ou 'sem-servico'.
+function Ajustar-PortaDoAppNaApi($nssmExe) {
+  $dizer = { param($m) if (Get-Command Diga -CommandType Function -ErrorAction SilentlyContinue) { Diga $m } }
+  if (-not (Get-Service -Name RegemEdgeApi -ErrorAction SilentlyContinue) -or
+      -not (Get-Service -Name RegemEdgeWeb -ErrorAction SilentlyContinue)) { return 'sem-servico' }
+  $r = $null
+  $porta = 0
+  try {
+    try { $web = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RegemEdgeWeb\Parameters' -ErrorAction Stop }
+    catch { if ($_.Exception -is [System.Management.Automation.ItemNotFoundException]) { return 'sem-servico' } throw }
+    $txt = '3001'
+    $envWeb = $web.PSObject.Properties['AppEnvironmentExtra']
+    if ($envWeb) { foreach ($l in @($envWeb.Value)) { if ("$l" -match '^\s*PORT\s*=\s*(\d+)\s*$') { $txt = $Matches[1] } } }
+    if (-not [int]::TryParse($txt, [ref]$porta) -or $porta -lt 1 -or $porta -gt 65535) { throw "a PORT do RegemEdgeWeb ($txt) nao e uma porta" }
+  } catch {
+    $r = [pscustomobject]@{ Situacao = 'nada-gravado'; Motivo = $_.Exception.Message }
+    [void]$script:PendenciasDosServicos.Add(("RegemEdgeApi EDGE_WEB_PORT (nada gravado: {0})" -f $r.Motivo))
+  }
+  if (-not $r) { $r = Gravar-PortaDoAppNaApi $nssmExe $porta }
+  if ($r.Situacao -eq 'em-dia') { return 'em-dia' }
+  if ($r.Situacao -eq 'gravado') {
+    & $dizer ("Porta do app ({0}) gravada na API (EDGE_WEB_PORT): vale na partida dos servicos, logo a seguir." -f $porta)
+    return 'gravado'
+  }
+  if ($r.Situacao -eq 'recusado') {
+    & $dizer ("(aviso) a porta do app ({0}) NAO foi gravada na API (EDGE_WEB_PORT): a tela 'Endereco na rede' segue com a porta que a API ja usava - fica para a proxima atualizacao." -f $porta)
+  } else {
+    & $dizer ("(aviso) nao conferi a porta do app na API (EDGE_WEB_PORT): {0} - nada gravado." -f $r.Motivo)
+  }
+  return 'pendente'
+}
+
+# Os 4 servicos node + o Postgres + as dependencias + a porta do app na API (I-L1), de uma vez (a atualizacao e a
+# reinstalacao). So mexe no que existe. O que o Windows recusar fica em $script:PendenciasDosServicos (zerada aqui, no comeco).
 function Ajustar-TodosOsServicos($nssmExe, $raiz) {
   [void]$script:PendenciasDosServicos.Clear()
   foreach ($s in $script:ServicosNodeDoRegem) {
@@ -198,4 +284,5 @@ function Ajustar-TodosOsServicos($nssmExe, $raiz) {
   }
   if (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue) { Ajustar-ServicoPg $nssmExe (Join-Path $raiz 'logs') }
   [void](Ajustar-Dependencias $nssmExe)
+  [void](Ajustar-PortaDoAppNaApi $nssmExe)
 }

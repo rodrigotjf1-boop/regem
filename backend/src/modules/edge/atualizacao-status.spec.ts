@@ -23,7 +23,8 @@ describe('progresso da atualização (arquivos gravados pelo PowerShell)', () =>
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const svc = () => new EdgeService({} as any) as any;
+  // O banco responde vazio: o status lê o `sync_state` numa consulta e a falha seria 503 (EDGE-R1-105).
+  const svc = () => new EdgeService({ execute: async () => ({ rows: [] }) } as any) as any;
   const status = { fase: 'instalando', estagio: 'migrando', pct: 65, versao: '1.30.0', ts: '2026-09-18T20:00:00Z' };
 
   it('lê o status COM BOM (PS 5.1) e sem BOM (script novo)', () => {

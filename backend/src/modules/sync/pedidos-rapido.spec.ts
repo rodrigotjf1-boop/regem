@@ -63,6 +63,45 @@ describe('conferência rápida dos pedidos (edge/sync-pedidos-rapido.mjs)', () =
     const muitos = Array.from({ length: 3 }, (_, i) => ({ id: `0000000${i}-0000-4000-8000-000000000000`, v: 'x' }));
     expect(m.listaDaNuvem({ pedidos: muitos }, 2).ids).toHaveLength(2);
   });
+
+  it('EDGE-R1-81: a posição da lista paginada só vale na forma que a nuvem escreve; sem `proximo`, acabou', () => {
+    const pos = `1|2026-12-08T03:00:00.123456Z|${ID}`;
+    expect(m.CHAVE_DA_POSICAO).toBe('conferencia_pedidos_apos');
+    expect(m.posicaoDaLista(pos)).toBe(pos);
+    expect(m.posicaoDaLista(`0|2026-12-08T03:00:00.000000Z|${ID.toUpperCase()}`)).toBeTruthy();
+    for (const torta of ['', null, undefined, 'x', `2|2026-12-08T03:00:00.123456Z|${ID}`, `1|2026-12-08T03:00:00.123Z|${ID}`, `1|2026-12-08T03:00:00.123456Z|x`]) {
+      expect(m.posicaoDaLista(torta)).toBeNull();
+    }
+    expect(m.proximaPosicao({ pedidos: [], proximo: pos })).toBe(pos);
+    expect(m.proximaPosicao({ pedidos: [] })).toBeNull(); // a nuvem de antes da paginação
+    expect(m.proximaPosicao({ pedidos: [], proximo: null })).toBeNull();
+    expect(m.proximaPosicao([])).toBeNull();
+    expect(m.proximaPosicao(null)).toBeNull();
+  });
+
+  it('EDGE-R1-81: as duas páginas viram uma lista, a 1ª antes, sem repetir o que a continuação repete', () => {
+    const A = '00000001-0000-4000-8000-000000000000';
+    const B = '00000002-0000-4000-8000-000000000000';
+    const C = '00000003-0000-4000-8000-000000000000';
+    expect(m.juntarListas({ ids: [A, B], versoes: ['va', 'vb'] }, { ids: [B, C], versoes: ['vb2', 'vc'] })).toEqual({
+      ids: [A, B, C],
+      versoes: ['va', 'vb', 'vc'],
+    });
+    expect(m.juntarListas({ ids: [], versoes: [] }, { ids: [C], versoes: ['vc'] })).toEqual({ ids: [C], versoes: ['vc'] });
+  });
+
+  it('EDGE-R1-91: os pagamentos de cada pedido das páginas, em pares — só uuid, sem repetidos; sem `pg`, nenhum par', () => {
+    const P1 = '00000001-0000-4000-8000-000000000000';
+    const P2 = '00000002-0000-4000-8000-000000000000';
+    const G1 = '0000000a-0000-4000-8000-000000000000';
+    const G2 = '0000000b-0000-4000-8000-000000000000';
+    const G3 = '0000000c-0000-4000-8000-000000000000';
+    const pagina1 = { pedidos: [{ id: P1, v: 'x', pg: [G1, G2, 'nao-e-uuid', null] }, { id: 'torto', v: 'x', pg: [G3] }, { id: P2, v: 'x' }] };
+    const pagina2 = { pedidos: [{ id: P2, v: 'x', pg: [G3, G1] }] }; // G1 repetido: vale o primeiro
+    expect(m.pagamentosDaLista(pagina1, pagina2)).toEqual({ pedidos: [P1, P1, P2], pagamentos: [G1, G2, G3] });
+    expect(m.pagamentosDaLista({ pedidos: [{ id: P1, v: 'x' }] })).toEqual({ pedidos: [], pagamentos: [] }); // a nuvem de antes
+    expect(m.pagamentosDaLista(null, [], { pedidos: 'x' })).toEqual({ pedidos: [], pagamentos: [] });
+  });
 });
 
 describe('o daemon usa a conferência (edge/sync-daemon.mjs)', () => {
@@ -92,7 +131,8 @@ describe('o daemon usa a conferência (edge/sync-daemon.mjs)', () => {
     expect(corpo).not.toMatch(/gravarEstadoNa|setState\(|pull_cursor|concluirPull|registrarAusentes|aplicarExclusoes/);
     // Cliente e pagamento: só cria o que falta (sobrescrever desfaria o que a loja mudou e não subiu).
     expect(corpo).toMatch(/await criar\('cliente', tabelas\.cliente\)/);
-    expect(corpo).toMatch(/await criar\('pedido_externo_pagamento', tabelas\.pedido_externo_pagamento\)/);
+    // EDGE-R1-91: o pagamento que a loja apagou (em `sync_exclusao`, ainda não subiu) não volta.
+    expect(corpo).toMatch(/await criar\('pedido_externo_pagamento', await semOsApagadosAqui\(cli, tabelas\.pedido_externo_pagamento\)\)/);
     expect(corpo).toMatch(/inserirSeFaltar\(tabela, row, cli\)/);
   });
 });

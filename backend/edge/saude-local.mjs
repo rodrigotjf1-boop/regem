@@ -1,9 +1,14 @@
 // Saúde do servidor local depois de atualizar/reverter — usado pelo atualizar.ps1 e reverter.ps1.
 //
-// Uso: node saude-local.mjs <porta> [versao-esperada]
+// Uso: node saude-local.mjs <porta> [versao-esperada] [porta-da-web]
 //   Consulta GET /api/v1/ping (HTTPS com o certificado local; cai para HTTP) e imprime a versão.
+//   Com a porta da web (EDGE-R1-88, auditoria do edge, PDF 345cb252): depois da API na versão certa, consulta também a
+//   PÁGINA DE ENTRADA da web local (GET /entrar na porta pública da instalação, a do atalho "Regem (servidor local)") — só
+//   passa com 200 e conteúdo. Antes a atualização aprovava a versão com o /entrar respondendo 500 o tempo todo. Sem o 3º
+//   argumento (o atualizar.ps1 de um pacote anterior), nada muda.
 //   Saída: 0 = respondeu (e, se informada, na versão esperada) · 1 = respondeu em OUTRA versão
-//          · 2 = não respondeu (inclui o BANCO fora: o /ping devolve 503, e imprime "banco-fora").
+//          · 2 = não respondeu (inclui o BANCO fora: o /ping devolve 503, e imprime "banco-fora")
+//          · 4 = a API certa, mas a página de entrada não (imprime "web-http-<status>", "web-vazia" ou "web-sem-resposta").
 //
 // Antes o health-check aceitava "a porta TCP abriu" (ERR-048): o PowerShell 5.1 falha o TLS com
 // o certificado local e o fallback por porta dava OK até para um processo que caía em seguida,
@@ -15,8 +20,27 @@
 import https from 'node:https';
 import http from 'node:http';
 
-const [, , portaArg, esperada] = process.argv;
+const [, , portaArg, esperada, portaWebArg] = process.argv;
 const porta = Number(portaArg) || 3001;
+const portaWeb = Number(portaWebArg) || 0;
+
+// A página de entrada da web: { status, corpo } ou null (sem resposta HTTP).
+function entrar(mod) {
+  return new Promise((resolve) => {
+    const req = mod.get(
+      { host: '127.0.0.1', port: portaWeb, path: '/entrar', rejectUnauthorized: false, timeout: 8000, headers: { accept: 'text/html' } },
+      (res) => {
+        let corpo = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { if (corpo.length < 65536) corpo += c; });
+        res.on('end', () => resolve({ status: res.statusCode, corpo }));
+        res.on('error', () => resolve(null));
+      },
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+  });
+}
 
 function ping(mod) {
   return new Promise((resolve) => {
@@ -51,5 +75,24 @@ if (!r || r.regem !== true) {
   console.log('sem-resposta');
   process.exit(2);
 }
+if (esperada && String(r.versao) !== String(esperada)) {
+  console.log(String(r.versao ?? ''));
+  process.exit(1);
+}
+if (portaWeb) {
+  const w = (await entrar(https)) ?? (await entrar(http));
+  if (!w) {
+    console.log('web-sem-resposta');
+    process.exit(4);
+  }
+  if (w.status !== 200) {
+    console.log(`web-http-${w.status}`);
+    process.exit(4);
+  }
+  if (!w.corpo.trim()) {
+    console.log('web-vazia');
+    process.exit(4);
+  }
+}
 console.log(String(r.versao ?? ''));
-process.exit(esperada && String(r.versao) !== String(esperada) ? 1 : 0);
+process.exit(0);

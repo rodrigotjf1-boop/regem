@@ -1,7 +1,7 @@
 # Regem Edge - BACKUP agendado do banco local, cifrado em repouso (DPAPI LocalMachine).
 # Rodado pela tarefa diaria RegemEdgeBackup (registrada pelo instalador, pela atualizacao
 # e pelo corrigir-tasks.ps1).
-#   pg_dump --format=custom  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
+#   pg_dump --format=custom  ->  pg_restore --list confere  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
 # Retencao configuravel (padrao 14 dias).
 #
 # OBS de DR: este backup e para recuperacao LOCAL (corrupcao/rollback na mesma maquina).
@@ -11,7 +11,25 @@
 # SEMPRE deixa rastro (ERR-063/064/065): grava logs\backup.log e o resultado em
 # backups\ultimo-backup.json. O daemon de sync le esse arquivo e manda a idade/resultado
 # no sinal de saude - e por isso que a nuvem passa a saber que a loja parou de fazer backup.
-param([string]$Raiz = "C:\regem-edge\backend", [int]$Reter = 14, [int]$MinimoLivreMb = 1024)
+#
+# EDGE-R1-122 (auditoria do Edge, PDF 345cb252): o marcador ocupado (aberto por outro programa sem permitir substituicao)
+# deixava a falha so no log e a saude repetia o sucesso anterior. Agora a troca e repetida ($TentativasDaTroca x
+# $EsperaDaTrocaMs) e, se ainda assim nao entra, o resultado fica em backups\ultimo-backup.pendente.json - a saude le dali (a
+# data e o resultado da tentativa, a parte da ultima copia confirmada) ate a troca.
+# EDGE-R1-86: a soma SHA-256 da copia cifrada e gravada AO LADO dela (db-....dump.enc.integridade.json) e conferida no disco na
+# gravacao; o daemon a confere de novo periodicamente (marcador-backup.mjs) - um bit trocado depois deixa de ser "copia
+# confirmada".
+# EDGE-R1-85: o pg_dump que saia 0 com um arquivo incompleto (18 bytes) virava copia cifrada "ok" - nada conferia o conteudo.
+# Agora o pg_restore do MESMO lugar do pg_dump (o embutido) le o indice da copia ANTES da cifra e da retencao: recusa = falha
+# do backup (a copia nao e gravada e as antigas ficam); sem o pg_restore, a copia fica, mas NAO VERIFICADA - nunca conta como
+# copia confirmada (como no atualizar.ps1).
+param(
+  [string]$Raiz = "C:\regem-edge\backend",
+  [int]$Reter = 14,
+  [int]$MinimoLivreMb = 1024,
+  [int]$TentativasDaTroca = 20,
+  [int]$EsperaDaTrocaMs = 500
+)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Security
 
@@ -40,26 +58,49 @@ function Apagar-Temp() {
 }
 
 # Resultado em arquivo: e o UNICO jeito de alguem (nos, a nuvem, o lojista) saber que o
-# backup rodou. Escrito tanto no sucesso quanto na falha.
-function Gravar-Resultado($ok, $erro, $arquivo, $bytes) {
+# backup rodou. Escrito tanto no sucesso quanto na falha. $extra: campos a mais (a soma, se a copia foi conferida).
+function Gravar-Resultado($ok, $erro, $arquivo, $bytes, $extra = $null) {
+  $o = [ordered]@{
+    ok        = [bool]$ok
+    em        = (Get-Date).ToString('o')
+    duracao_s = [int]((Get-Date) - $inicio).TotalSeconds
+    arquivo   = $arquivo
+    bytes     = $bytes
+    erro      = $erro
+  }
+  if ($extra) { foreach ($k in @($extra.Keys)) { $o[$k] = $extra[$k] } }
+  # UTF-8 SEM BOM (ERR-305): com o [Text.Encoding]::UTF8 o arquivo saia com BOM, o JSON.parse do daemon falhava e
+  # a nuvem via "backup falhou" com o backup em dia.
+  # EDGE-R1-58: troca atomica (temporario + Replace/Move): disco cheio ou queda no meio deixam o marcador anterior
+  # inteiro, nunca um JSON pela metade. [NullString]::Value e nao $null: o PowerShell passa $null a parametro string
+  # do .NET como "" e o Replace recusa ("O caminho tem um formato invalido") - o marcador ficava o velho, calado.
+  # EDGE-R1-122: temporario -> PENDENTE -> marcador, com nova tentativa enquanto o marcador estiver ocupado. O pendente e
+  # sempre um JSON inteiro (chega por troca) e a leitura (marcador-backup.mjs) o usa quando e mais novo que o marcador.
+  $tmpM = $marcador + '.tmp'
+  $pendente = $marcador -replace '\.json$', '.pendente.json'
   try {
-    $o = [ordered]@{
-      ok        = [bool]$ok
-      em        = (Get-Date).ToString('o')
-      duracao_s = [int]((Get-Date) - $inicio).TotalSeconds
-      arquivo   = $arquivo
-      bytes     = $bytes
-      erro      = $erro
-    }
-    # UTF-8 SEM BOM (ERR-305): com o [Text.Encoding]::UTF8 o arquivo saia com BOM, o JSON.parse do daemon falhava e
-    # a nuvem via "backup falhou" com o backup em dia.
-    # EDGE-R1-58: troca atomica (temporario + Replace/Move): disco cheio ou queda no meio deixam o marcador anterior
-    # inteiro, nunca um JSON pela metade. [NullString]::Value e nao $null: o PowerShell passa $null a parametro string
-    # do .NET como "" e o Replace recusa ("O caminho tem um formato invalido") - o marcador ficava o velho, calado.
-    $tmpM = $marcador + '.tmp'
     [IO.File]::WriteAllText($tmpM, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    if ([IO.File]::Exists($marcador)) { [IO.File]::Replace($tmpM, $marcador, [NullString]::Value) } else { [IO.File]::Move($tmpM, $marcador) }
-  } catch { Reg "(aviso) nao consegui gravar $marcador : $($_.Exception.Message)" }
+  } catch { Reg "(aviso) nao consegui gravar o resultado em $tmpM : $($_.Exception.Message)"; return }
+  $vezes = if ($TentativasDaTroca -gt 0) { [int]$TentativasDaTroca } else { 20 }
+  $espera = if ($EsperaDaTrocaMs -gt 0) { [int]$EsperaDaTrocaMs } else { 500 }
+  $motivo = $null
+  for ($i = 1; $i -le $vezes; $i++) {
+    try {
+      if ([IO.File]::Exists($tmpM)) {
+        if ([IO.File]::Exists($pendente)) { [IO.File]::Replace($tmpM, $pendente, [NullString]::Value) } else { [IO.File]::Move($tmpM, $pendente) }
+      }
+      if ([IO.File]::Exists($marcador)) { [IO.File]::Replace($pendente, $marcador, [NullString]::Value) } else { [IO.File]::Move($pendente, $marcador) }
+      return
+    } catch {
+      $motivo = $_.Exception.Message
+      if ($i -lt $vezes) { Start-Sleep -Milliseconds $espera }
+    }
+  }
+  if ([IO.File]::Exists($tmpM)) {
+    Reg "(aviso) nao consegui gravar $pendente apos $vezes tentativas : $motivo"
+  } else {
+    Reg "(aviso) $marcador ocupado apos $vezes tentativas ($motivo) - o resultado desta tentativa ficou em $pendente (a saude le dali) e entra no marcador na proxima troca"
+  }
 }
 
 # EDGE-R1-07 (auditoria do edge, 28/11/2026): o pg_dump do PATH vinha ANTES do embutido - com um PostgreSQL de outra versao
@@ -76,6 +117,50 @@ function Escolher-PgDump($baseDaInstalacao) {
   throw "pg_dump nao encontrado (nem embutido em $embed nem no PATH)."
 }
 
+# EDGE-R1-85: o pg_restore que confere e o do MESMO lugar do pg_dump escolhido (o embutido, da versao do banco da loja; sem o
+# embutido, o que acompanha o pg_dump do sistema) - um pg_restore de outra versao recusaria a copia boa. Sem ele: $null.
+function Escolher-PgRestore($pgdumpExe) {
+  $irmao = Join-Path (Split-Path $pgdumpExe -Parent) 'pg_restore.exe'
+  if ([IO.File]::Exists($irmao)) { return $irmao }
+  return $null
+}
+
+# EDGE-R1-85: '' = o pg_restore leu o indice da copia (--list, como o atualizar.ps1); texto = o motivo da recusa. O stderr
+# redirecionado com 'Stop' derrubaria o script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
+function Conferir-Dump($pgrestoreExe, $arquivo) {
+  $ea = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $saida = @(& $pgrestoreExe --list $arquivo 2>&1)
+    $rc = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $ea }
+  if ($rc -eq 0) { return '' }
+  $primeiro = @($saida | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Select-Object -First 1)
+  if ($primeiro.Count) {
+    $t = [string]$primeiro[0]
+    Reg ("  pg_restore: {0}" -f $t.Substring(0, [Math]::Min(300, $t.Length)))
+  }
+  return "a copia nao passou na conferencia do pg_restore (rc=$rc)."
+}
+
+# EDGE-R1-86: SHA-256 em hexadecimal minusculo - dos bytes cifrados (na memoria) e do arquivo gravado (lido do disco, em partes).
+function Soma-DosBytes([byte[]]$b) {
+  $h = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($h.ComputeHash($b))).Replace('-', '').ToLowerInvariant() } finally { $h.Dispose() }
+}
+function Soma-DoArquivo($caminho) {
+  $h = [Security.Cryptography.SHA256]::Create()
+  $fs = [IO.File]::OpenRead($caminho)
+  try { return ([BitConverter]::ToString($h.ComputeHash($fs))).Replace('-', '').ToLowerInvariant() } finally { $fs.Dispose(); $h.Dispose() }
+}
+
+# O registro ao lado da copia (a soma e se o pg_restore a conferiu), por troca atomica: nunca um JSON pela metade.
+function Gravar-Lado($caminho, $dados) {
+  $t = $caminho + '.tmp'
+  [IO.File]::WriteAllText($t, ($dados | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+  if ([IO.File]::Exists($caminho)) { [IO.File]::Replace($t, $caminho, [NullString]::Value) } else { [IO.File]::Move($t, $caminho) }
+}
+
 function DecDpapi($v) {
   if ($v -notlike 'enc:*') { return $v }
   $b = [Convert]::FromBase64String($v.Substring(4))
@@ -83,6 +168,9 @@ function DecDpapi($v) {
   return [Text.Encoding]::UTF8.GetString($p)
 }
 
+$destino = $null
+$lado = $null
+$copiaConfirmada = $false
 try {
   $envF = Join-Path $Raiz ".env.local"
   if (-not (Test-Path $envF)) { throw ".env.local nao encontrado: $envF" }
@@ -112,23 +200,51 @@ try {
     throw ("dump de {0} MB passou do limite do metodo de cifragem (~1900 MB). O banco precisa de expurgo ou de backup por partes." -f [int]($tamanho / 1MB))
   }
 
+  # EDGE-R1-85: o conteudo conferido ANTES da cifra e da retencao (uma copia ilegivel nunca empurra as boas para fora).
+  $verificada = $false
+  $naoVerificada = $null
+  $pgrestoreExe = Escolher-PgRestore $pgdumpExe
+  if ($pgrestoreExe) {
+    $recusa = Conferir-Dump $pgrestoreExe $tmp
+    if ($recusa) { throw $recusa }
+    $verificada = $true
+  } else {
+    $naoVerificada = 'a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)'
+    Reg "(aviso) sem o pg_restore ao lado de $pgdumpExe - a copia de hoje fica NAO VERIFICADA (nao conta como copia confirmada)"
+  }
+
   $bytes = [IO.File]::ReadAllBytes($tmp)
   $enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, 'LocalMachine')
   $destino = Join-Path $bakDir ("db-{0}.dump.enc" -f $stamp)
+  # EDGE-R1-86: a soma vai ao lado ANTES da copia - uma copia ainda sendo gravada (ou cortada) nunca casa com ela.
+  $soma = Soma-DosBytes $enc
+  $lado = $destino + '.integridade.json'
+  Gravar-Lado $lado ([ordered]@{ sha256 = $soma; bytes = $enc.Length; verificada = $verificada; motivo = $naoVerificada; em = (Get-Date).ToString('o') })
   [IO.File]::WriteAllBytes($destino, $enc)
   Apagar-Temp
   # EDGE-R1-58: "feito" so com o disco confirmando - o tamanho da copia no disco e o que foi cifrado (e e esse que o
   # marcador grava; a leitura do daemon confere o arquivo por ele). Copia que nao confere sai da pasta: nao e copia.
+  # EDGE-R1-86: e a soma do que ficou no disco e a do que foi cifrado.
   $gravado = (New-Object IO.FileInfo($destino)).Length
   if ($gravado -ne $enc.Length) {
-    try { [IO.File]::Delete($destino) } catch {}
     throw ("a copia {0} ficou com {1} bytes em vez de {2}" -f (Split-Path $destino -Leaf), $gravado, $enc.Length)
   }
+  if ((Soma-DoArquivo $destino) -ne $soma) {
+    throw ("a copia {0} gravada nao confere com o que foi cifrado (soma diferente)" -f (Split-Path $destino -Leaf))
+  }
+  $copiaConfirmada = $true
 
-  # Retencao: remove backups mais antigos que -Reter dias. O filtro 'db-*' NAO pega o
+  # Retencao: remove backups mais antigos que -Reter dias (e a soma de cada um). O filtro 'db-*' NAO pega o
   # 'pre-reinstalacao-*' (a copia feita antes de apagar o banco), de proposito.
   Get-ChildItem $bakDir -Filter 'db-*.dump.enc' -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$Reter) } |
+    Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.LastWriteTime -lt (Get-Date).AddDays(-$Reter) } |
+    ForEach-Object {
+      Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath ($_.FullName + '.integridade.json') -Force -ErrorAction SilentlyContinue
+    }
+  # A soma que ficou sem a copia (apagada a mao, ou uma gravacao que falhou no meio) sai tambem.
+  Get-ChildItem $bakDir -Filter 'db-*.dump.enc.integridade.json' -ErrorAction SilentlyContinue |
+    Where-Object { -not [IO.File]::Exists($_.FullName.Substring(0, $_.FullName.Length - '.integridade.json'.Length)) } |
     Remove-Item -Force -ErrorAction SilentlyContinue
 
   # Poda dos LOGS: o NSSM rotaciona por tamanho mas nunca apaga o rotacionado; ja houve
@@ -139,13 +255,20 @@ try {
       Remove-Item -Force -ErrorAction SilentlyContinue
   } catch {}
 
-  Reg ("OK: {0} ({1} MB cifrados, retencao {2}d)" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter)
-  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado
+  $conferencia = if ($verificada) { 'conferida pelo pg_restore' } else { "NAO VERIFICADA: $naoVerificada" }
+  Reg ("OK: {0} ({1} MB cifrados, retencao {2}d, {3})" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter, $conferencia)
+  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma; verificada = $verificada; aviso = $naoVerificada })
 } catch {
   $msg = $_.Exception.Message
   Reg "FALHOU: $msg"
   # Nunca deixar o dump em texto puro para tras (era o efeito colateral do erro antigo).
   Apagar-Temp
+  # A copia (e a soma) desta tentativa que nao chegou a ser confirmada sai: nao e copia.
+  if ($destino -and -not $copiaConfirmada) {
+    try { [IO.File]::Delete($destino) } catch {}
+    try { [IO.File]::Delete($lado) } catch {}
+    try { [IO.File]::Delete($lado + '.tmp') } catch {}
+  }
   Gravar-Resultado $false $msg $null 0
   throw
 }

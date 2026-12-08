@@ -29,12 +29,17 @@ describe('restauração por arquivo não trava quando o download cai (ERR-234)',
     expect(fonte).not.toMatch(/Readable\.fromWeb\([^)]*\)\.pipe\(/);
   });
 
-  it('ao iniciar, o sync-daemon limpa a marca "restaurando" de uma restauração interrompida', () => {
-    const boot = fonte.slice(fonte.indexOf("try { await ensureState(); }"));
-    // Dentro do mesmo `if`, o pedido sai junto e ANTES da marca (a ordem da restauração, junto do EDGE-R1-61): sem isso o
-    // painel via "livre" com um pedido esperando. Comentários entre as linhas são aceitos; outra instrução no meio, não.
-    expect(boot).toMatch(
-      /getState\('restaurando', '0'\)\) === '1'\) \{(?:\s*\/\/[^\n]*)*\s*await setState\('restaurar_solicitado', '0'\);\s*await setState\('restaurando', '0'\)/,
-    );
+  it('ao iniciar, o sync-daemon confere a marca "restaurando" de uma restauração interrompida — e o ciclo repete até o banco responder', () => {
+    // O boot do SERVIÇO (depois do último `ensureState` do arquivo; o `--um-ciclo` sai antes e não solta a marca de outro processo).
+    const boot = fonte.slice(fonte.lastIndexOf('try { await ensureState(); }'));
+    // A marca e o pedido saem juntos, com o motivo, numa transação só (`conferirAMarca`, modo 'reinicio' — o comportamento está
+    // em `edge/restauracao-pedido.spec.ts`); com o banco fora agora, a conferência fica marcada (EDGE-R1-121).
+    expect(boot).toMatch(/restauracaoPresa = \{ modo: 'reinicio' \};\s*await conferirRestauracaoPresa\(\);/);
+    // E o ciclo confere a marca que sobrou ANTES de perguntar pelo pedido (a conferência 'incerta' pode devolvê-lo à fila).
+    expect(fonte).toMatch(/await conferirRestauracaoPresa\(\);(?:\s*\/\/[^\n]*)*\s*if \(\(await getState\('restaurar_solicitado', '0'\)\) === '1'\) \{/);
+    // A marca só sai da lista quando a transação que a resolveu confirmou.
+    const soltar = fonte.slice(fonte.indexOf('async function soltarAMarca('), fonte.indexOf('async function conferirRestauracaoPresa('));
+    expect(soltar).toMatch(/const acao = await conferirAMarca\(pool, presa\);\s*if \(restauracaoPresa === presa\) restauracaoPresa = null;/);
+    expect(soltar).toMatch(/catch \(e\) \{\s*restauracaoPresa = presa;/);
   });
 });

@@ -72,6 +72,21 @@ As outras rotas do agente (`GET /tef/pendentes` e `POST /tef/lote/:lote/recebido
 
 As duas regras acima passam para todas as versões.
 
+## Loja com servidor ligado, pela nuvem (M-L1, auditoria do Edge, 08/12/2026)
+
+Na nuvem, com o servidor da loja ligado, toda rota de ESCRITA desta porta responde 409 `TEF_PELO_SERVIDOR_DA_LOJA` ("Esta loja tem
+servidor local: o TEF é feito pelo servidor da loja (abra o Regem pela rede da loja).").
+
+- **Quais rotas:** `POST /tef/pagamentos`, `POST /tef/pagamentos/:id/vincular`, `/:id/cancelar`, `/:id/simular`, `GET /tef/pendentes`,
+  `POST /tef/lote/:lote/recebido` e `POST /tef/:id/resultado`.
+- **Qual loja decide:** a da cobrança (`edgeAtivo`). Na criação, vale a loja do terminal; no agente, a dele; sem loja, a empresa inteira.
+- **Em que momento:** depois da leitura do corpo (400) e do 404 da cobrança, e antes de qualquer gravação.
+- **O que segue igual:** as leituras e o `PUT /tef/config` (a configuração desce). No servidor da loja e na loja sem servidor, nada muda.
+- **Por quê:** o `pagamento_tef` só SOBE da loja. O que a nuvem gravava ficava só nela, e a mudança seguinte da loja passava por cima.
+
+A tela Financeiro › TEF / maquininha mostra a frase no aviso. Código: `backend/src/modules/tef/servidor-da-loja.ts`. Teste:
+`backend/src/modules/tef/tef-servidor-da-loja-pg.spec.ts`.
+
 ## Os fluxos que têm de passar
 
 Rodam no mesmo spec, como controle:

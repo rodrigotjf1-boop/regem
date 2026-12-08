@@ -106,6 +106,57 @@ try {
     assert.equal(cartaoCom(g, 'e2')[0].apoio, '192.168.0.30');
   });
 
+  // EDGE-R1-110 (auditoria do Edge, PDF 345cb252, 07/12/2026) — o cenário do auditor: os servidores A e B com o mesmo nome do
+  // Windows (SERVIDOR) e uma ponte do chat registrada na loja A, rodando nesse PC. "Por PC": com as duas lojas, a ponte de A ia
+  // para o cartão do servidor B (o mapa só pelo nome ficava com o último servidor lido); com A sozinha, para o de A.
+  {
+    const srvA2 = { id: 'sA', nome: 'Servidor A', tipo: 'servidor_local', ativo: true, unidadeId: 'A', servidor: { rede: { ip: '192.168.0.2', maquina: 'SERVIDOR' } } };
+    const srvB2 = { id: 'sB', nome: 'Servidor B', tipo: 'servidor_local', ativo: true, unidadeId: 'B', servidor: { rede: { ip: '192.168.0.2', maquina: 'SERVIDOR' } } };
+    const ponteA = { id: 'pcA', nome: 'Ponte da loja A', tipo: 'ponte_chat', ativo: true, pareado: true, unidadeId: 'A', ponte: { maquina: 'SERVIDOR', vistoEm: agora, viva: true, ligada: true } };
+    const todos2 = [srvA2, srvB2, ponteA];
+    caso('EDGE-R1-110: as duas lojas na tela — a ponte da loja A fica no cartão do servidor A, nunca no do B', () => {
+      for (const ordem of [todos2, [srvB2, srvA2, ponteA]]) {
+        const g = E.agruparPorPc(ordem, ordem, null, nomeDaLoja);
+        const [cartao] = cartaoCom(g, 'pcA');
+        assert.ok(cartao, 'a ponte sumiu da tela');
+        assert.deepEqual(cartao.itens.map((i) => i.id).sort(), ['pcA', 'sA'], `a ponte foi para ${cartao.chave}`);
+      }
+    });
+    caso('EDGE-R1-110: só a loja A na tela — a ponte no cartão do servidor A (como já era)', () => {
+      const g = E.agruparPorPc([srvA2, ponteA], todos2, null, nomeDaLoja);
+      assert.deepEqual(cartaoCom(g, 'pcA')[0].itens.map((i) => i.id).sort(), ['pcA', 'sA']);
+    });
+    caso('EDGE-R1-110: com MAIS DE UM candidato (a ponte sem loja e os dois "SERVIDOR"), a ponte aparece sem PC — em "Outros aparelhos"', () => {
+      const semLoja = { ...ponteA, id: 'pc0', unidadeId: null };
+      const lista = [srvA2, srvB2, semLoja];
+      const g = E.agruparPorPc(lista, lista, null, nomeDaLoja);
+      const [cartao] = cartaoCom(g, 'pc0');
+      assert.equal(cartao.chave, 'outros');
+      assert.equal(cartaoCom(g, 'sA')[0].itens.some((i) => i.id === 'pc0'), false);
+      assert.equal(cartaoCom(g, 'sB')[0].itens.some((i) => i.id === 'pc0'), false);
+    });
+    caso('EDGE-R1-110: dois PCs da MESMA loja com o mesmo nome do Windows (IPs diferentes) — a ponte não escolhe um deles', () => {
+      const e1 = { id: 'e1', nome: 'Estação 1', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.31', maquina: 'CAIXA' } };
+      const e2 = { id: 'e2', nome: 'Estação 2', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.32', maquina: 'CAIXA' } };
+      const p = { ...ponteA, id: 'pX', ponte: { ...ponteA.ponte, maquina: 'caixa' } };
+      const g = E.agruparPorPc([e1, e2, p], [e1, e2, p], null, nomeDaLoja);
+      assert.equal(cartaoCom(g, 'pX')[0].chave, 'outros');
+    });
+    caso('EDGE-R1-110: a ponte de uma loja só com o PC dela (uma loja) — vai para o PC de mesmo nome; sem PC, o cartão só dela', () => {
+      const est = { id: 'e1', nome: 'Estação delivery', tipo: 'estacao_impressao', ativo: true, unidadeId: 'A', presenca: { vistoEm: agora, ip: '192.168.0.40', maquina: 'PC-DELIVERY' } };
+      const p = { ...ponteA, id: 'pD', ponte: { ...ponteA.ponte, maquina: 'pc-delivery' } };
+      const g = E.agruparPorPc([est, p], [est, p], null, nomeDaLoja);
+      assert.deepEqual(cartaoCom(g, 'pD')[0].itens.map((i) => i.id).sort(), ['e1', 'pD']);
+      // Um PC com o mesmo nome só em OUTRA loja não é o PC desta ponte: ela fica no cartão próprio, com a loja dela.
+      const outraLoja = { ...est, unidadeId: 'B' };
+      const g2 = E.agruparPorPc([outraLoja, p], [outraLoja, p], null, nomeDaLoja);
+      const [proprio] = cartaoCom(g2, 'pD');
+      assert.match(proprio.chave, /^maq:/);
+      assert.equal(proprio.itens.length, 1);
+      assert.match(proprio.apoio, /^Loja A · só a ponte do chat neste PC/);
+    });
+  }
+
   // EDGE-R1-76 — a mesma regra do `edgeAtivo` com a loja do registro (common/edge-ativo.ts).
   caso('EDGE-R1-76: o servidor da loja A não trava o equipamento da loja B; sem loja, qualquer servidor da empresa trava', () => {
     const s = { ativo: true, unidades: ['A'], semUnidade: false };
@@ -155,6 +206,304 @@ try {
     const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
     assert.match(form, /podeCadastrarTipo\(t\.value, categoria\)/);
   });
+
+  // EDGE-R1-130 (auditoria do Edge, PDF 345cb252, 07/12/2026; V149) — o cenário do auditor: o formulário cadastra um terminal de
+  // ponto, a 1ª resposta se perde DEPOIS da gravação, o formulário libera o botão e a pessoa reenvia os mesmos valores. O servidor
+  // falso faz o que o de verdade faz com a chave (`equipamento.service.ts` › `criar`): a mesma chave e o mesmo pedido devolvem o
+  // gravado; sem chave, cada envio é um cadastro (o formulário antigo).
+  transpilar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
+  transpilar(join(src, 'lib', 'cadastro-com-chave.ts'), 'cadastro-com-chave.mjs', [["'./intencao-pendente'", "'./intencao-pendente.mjs'"]]);
+  const CC = await import(pathToFileURL(join(tmp, 'cadastro-com-chave.mjs')).href);
+  const armazemFalso = () => {
+    const m = new Map();
+    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  const servidorFalso = () => {
+    const linhas = [];
+    let perderProxima = false;
+    let recusar = null;
+    const assinatura = (c) => JSON.stringify(Object.keys(c).filter((k) => k !== 'chave' && c[k] !== undefined).sort().map((k) => [k, c[k]]));
+    return {
+      linhas,
+      perderAProxima: () => (perderProxima = true),
+      recusarAProxima: (e) => (recusar = e),
+      async criar(corpo) {
+        if (recusar) {
+          const e = recusar;
+          recusar = null;
+          throw e;
+        }
+        let r;
+        const ja = corpo.chave ? linhas.find((l) => l.chave === corpo.chave) : null;
+        if (ja) {
+          if (ja.assinatura !== assinatura(corpo)) throw Object.assign(new Error('já cadastrado'), { status: 409, code: 'EQUIPAMENTO_JA_CADASTRADO' });
+          r = { id: ja.id, token: ja.token, repetida: true };
+        } else {
+          const l = { id: `eq-${linhas.length + 1}`, token: `tok-${linhas.length + 1}`, chave: corpo.chave ?? null, assinatura: assinatura(corpo), nome: corpo.nome };
+          linhas.push(l);
+          r = { id: l.id, token: l.token };
+        }
+        if (perderProxima) {
+          perderProxima = false;
+          throw Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' }); // gravou, a resposta se perdeu
+        }
+        return r;
+      },
+    };
+  };
+  let seq = 0;
+  const novaChave = () => `chave-${String(++seq).padStart(4, '0')}`;
+  const corpoDoPonto = { tipo: 'terminal_ponto', nome: 'Ponto da entrada', unidadeId: 'A', setorId: undefined };
+  const enviar = (s, armazem, corpo = corpoDoPonto, dono = 'pessoa|A') =>
+    CC.enviarComChave({ armazem, tentativa: CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, dono, corpo, novaChave, enviar: (c) => s.criar(c) });
+  const casoAsync = async (nome, fn) => {
+    try {
+      await fn();
+      n++;
+      console.log('  ✓', nome);
+    } catch (e) {
+      falhas.push(nome);
+      console.log('  ✗', nome, '\n     ', String(e?.message ?? e).split('\n')[0]);
+    }
+  };
+
+  await casoAsync('EDGE-R1-130: o formulário ANTIGO (sem chave) — a resposta perdida e o reenvio criam DOIS terminais (o defeito)', async () => {
+    const s = servidorFalso();
+    s.perderAProxima();
+    await assert.rejects(s.criar({ ...corpoDoPonto }));
+    await s.criar({ ...corpoDoPonto });
+    assert.equal(s.linhas.length, 2);
+  });
+  await casoAsync('EDGE-R1-130: com a chave — a resposta perdida e o reenvio dos mesmos valores: UMA linha, o mesmo token', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem), /Sem conexão/);
+    const r = await enviar(s, armazem); // o botão voltou e a pessoa mandou de novo
+    assert.equal(s.linhas.length, 1);
+    assert.equal(r.id, 'eq-1');
+    assert.equal(r.token, 'tok-1');
+    assert.equal(r.repetida, true);
+  });
+  await casoAsync('EDGE-R1-130: a tentativa sem resposta sobrevive ao recarregar (a sessão da aba) e só a resposta a libera', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso(); // a sessão da aba: a gaveta nova (depois de recarregar) lê a mesma
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem));
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO) !== null, true);
+    await enviar(s, armazem);
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null); // a resposta liberou
+    // Depois da resposta, o MESMO conteúdo é outro cadastro de verdade: dois equipamentos com o mesmo nome continuam possíveis.
+    const outro = await enviar(s, armazem);
+    assert.equal(s.linhas.length, 2);
+    assert.notEqual(outro.id, 'eq-1');
+  });
+  await casoAsync('EDGE-R1-130: o 429 (limite de chamadas) não decide — a chave fica; o 409 do servidor decide — a chave sai', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem));
+    s.recusarAProxima(Object.assign(new Error('Muitas chamadas'), { status: 429, code: 'MUITAS_CHAMADAS' }));
+    await assert.rejects(enviar(s, armazem), /Muitas/);
+    const r = await enviar(s, armazem);
+    assert.equal(r.id, 'eq-1'); // a mesma chave depois do 429
+    assert.equal(s.linhas.length, 1);
+    s.recusarAProxima(Object.assign(new Error('já cadastrado'), { status: 409, code: 'EQUIPAMENTO_JA_CADASTRADO' }));
+    const e = await enviar(s, armazem).then(() => null, (x) => x);
+    assert.equal(CC.ehCadastroJaFeito(e), true);
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null);
+    assert.equal(CC.ehCadastroJaFeito({ code: 'NETWORK' }), false);
+  });
+  await casoAsync('EDGE-R1-130: outra pessoa ou outra loja na mesma aba = outra tentativa (nunca a chave de outro dono)', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem, corpoDoPonto, 'pessoa|A'));
+    await enviar(s, armazem, corpoDoPonto, 'outra|A');
+    assert.equal(s.linhas.length, 2);
+  });
+  caso('EDGE-R1-130: o formulário e o "Novo PC com impressora" cadastram pelo envio com chave (nada de `api.criarEquipamento` direto)', () => {
+    const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
+    assert.match(form, /await enviarComChave\(\{[\s\S]*?tentativa: TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO,[\s\S]*?enviar: \(c\) => api\.criarEquipamento\(c\)/);
+    assert.match(form, /dono: donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(form, /if \(novo && ehCadastroJaFeito\(err\)\) aoMudarLista\?\.\(\);/);
+    assert.equal((form.match(/api\.criarEquipamento\(/g) ?? []).length, 1, 'o formulário chama o cadastro fora do envio com chave');
+    const novoPc = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8');
+    assert.match(novoPc, /await enviarComChave\(\{[\s\S]*?enviar: \(c\) => api\.criarEquipamento\(c\)/);
+    assert.equal((novoPc.match(/api\.criarEquipamento\(/g) ?? []).length, 1);
+    const pagina = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
+    assert.match(pagina, /aoMudarLista=\{\(\) => void reload\(\)\}/);
+  });
+
+  const pagina = () => readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+
+  // EDGE-R1-111 (auditoria do Edge, PDF 345cb252, 07/12/2026; V64) — o cenário do auditor: duas edições seguidas, cada uma relê a
+  // lista; a releitura da 1ª atrasa, a da 2ª chega primeiro com "Renomeado" e a da 1ª chega por último com "Antigo".
+  transpilar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura-mais-nova.mjs');
+  const LM = await import(pathToFileURL(join(tmp, 'leitura-mais-nova.mjs')).href);
+  const adiada = () => {
+    let ok;
+    let falha;
+    const p = new Promise((res, rej) => ((ok = res), (falha = rej)));
+    return { p, ok, falha };
+  };
+  await casoAsync('EDGE-R1-111: a releitura antiga ("Antigo") que chega por último não desfaz o "Renomeado" já mostrado', async () => {
+    // O jeito ANTIGO da página (cada releitura pinta o que chegar): termina em "Antigo" — o defeito.
+    {
+      let lista = null;
+      const r1 = adiada();
+      const r2 = adiada();
+      const reloadAntigo = async (d) => {
+        lista = await d.p;
+      };
+      const a = reloadAntigo(r1);
+      const b = reloadAntigo(r2);
+      r2.ok([{ id: 'k1', nome: 'Renomeado' }]);
+      await b;
+      r1.ok([{ id: 'k1', nome: 'Antigo' }]);
+      await a;
+      assert.equal(lista[0].nome, 'Antigo');
+    }
+    // O jeito NOVO (o `soAMaisNova` da página): fica "Renomeado".
+    const ler = LM.soAMaisNova();
+    let lista = null;
+    let erro = '';
+    const r1 = adiada();
+    const r2 = adiada();
+    const a = ler(() => r1.p, (v) => (lista = v), () => (erro = 'falhou'));
+    const b = ler(() => r2.p, (v) => (lista = v), () => (erro = 'falhou'));
+    r2.ok([{ id: 'k1', nome: 'Renomeado' }]);
+    assert.equal(await b, true);
+    assert.equal(lista[0].nome, 'Renomeado');
+    r1.ok([{ id: 'k1', nome: 'Antigo' }]);
+    assert.equal(await a, false); // a antiga foi descartada (e a página não dispara as leituras de apoio dela)
+    assert.equal(lista[0].nome, 'Renomeado');
+    // O ERRO da antiga também não pinta: a 1ª falha depois de a 2ª ter dado certo.
+    const r3 = adiada();
+    const r4 = adiada();
+    const c = ler(() => r3.p, (v) => (lista = v), () => (erro = 'falhou'));
+    const d = ler(() => r4.p, (v) => (lista = v), () => (erro = 'falhou'));
+    r4.ok([{ id: 'k1', nome: 'Terceiro' }]);
+    await d;
+    r3.falha(new Error('rede'));
+    await c;
+    assert.equal(erro, '');
+    assert.equal(lista[0].nome, 'Terceiro');
+  });
+  caso('EDGE-R1-111: a página relê a lista pelo `soAMaisNova` (sucesso e erro) e só a releitura aceita dispara as de apoio', () => {
+    const p = pagina();
+    assert.match(p, /const lerListaUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => setLista\(\(r as any\[\]\) \?\? \[\]\),\n\s+\(e\) => setErroLista\(motivo\(e, 'Erro ao carregar'\)\),/);
+    assert.match(p, /if \(!leu\) return;/);
+    assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
+  });
+
+  // EDGE-R1-113 (auditoria do Edge, PDF 345cb252, 07/12/2026; V144) — o cenário do auditor: o código sai com 15 min; o diálogo
+  // na hora certa (15:00), num PC 20 min adiantado ("Este código venceu" na hora) e num 20 min atrasado (35:00).
+  transpilar(join(src, 'lib', 'prazo-do-codigo.ts'), 'prazo-do-codigo.mjs');
+  const P = await import(pathToFileURL(join(tmp, 'prazo-do-codigo.mjs')).href);
+  const real = Date.parse('2026-12-07T15:00:00Z'); // a hora do servidor ao emitir
+  const resposta = { codigo: '123456', expiraEm: new Date(real + 900_000).toISOString(), validoPorSeg: 900 };
+  const chegou = 5_000; // o relógio monotônico do navegador quando a resposta chegou
+  const antigo = (r, agoraDoPc) => Math.max(0, Math.round((new Date(r.expiraEm).getTime() - agoraDoPc) / 1000));
+  caso('EDGE-R1-113: o jeito ANTIGO (pelo relógio do PC) — adiantado 20 min "venceu" na hora; atrasado, 35:00 (o defeito)', () => {
+    assert.equal(antigo(resposta, real), 900);
+    assert.equal(antigo(resposta, real + 20 * 60_000), 0);
+    assert.equal(antigo(resposta, real - 20 * 60_000), 2100);
+  });
+  caso('EDGE-R1-113: pela duração no relógio monotônico — 15:00 nos três PCs, 14:00 um minuto depois, 0 no fim', () => {
+    for (const desvio of [0, 20 * 60_000, -20 * 60_000]) {
+      const prazo = P.prazoDoCodigo(resposta, chegou);
+      assert.equal(P.segundosQueFaltam(prazo, chegou, real + desvio), 900, `desvio ${desvio}`);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 60_000, real + desvio + 60_000), 840);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 900_000, real + desvio + 900_000), 0);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 999_000, real + desvio), 0); // nunca negativo
+    }
+  });
+  caso('EDGE-R1-113: o relógio do PC acertado NO MEIO da contagem (pulo de 20 min) não mexe no que falta', () => {
+    const prazo = P.prazoDoCodigo(resposta, chegou);
+    assert.equal(P.segundosQueFaltam(prazo, chegou + 120_000, real + 120_000 - 20 * 60_000), 780);
+  });
+  caso('EDGE-R1-113: servidor antigo (sem `validoPorSeg`) — pelo vencimento e o relógio do PC, como antes; sem nada, vencido', () => {
+    const prazo = P.prazoDoCodigo({ expiraEm: resposta.expiraEm }, chegou);
+    assert.deepEqual(prazo, { ateRelogio: real + 900_000 });
+    assert.equal(P.segundosQueFaltam(prazo, 0, real + 60_000), 840);
+    assert.equal(P.prazoDoCodigo({ expiraEm: resposta.expiraEm, validoPorSeg: null }, chegou).ateRelogio, real + 900_000);
+    assert.equal(P.segundosQueFaltam(P.prazoDoCodigo({}, chegou), chegou, real), 0);
+  });
+  caso('EDGE-R1-113: o diálogo conta pelo prazo (gerar e o código inicial da reativação); nada de `expiraEm − Date.now()`', () => {
+    const dialogos = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8');
+    assert.match(dialogos, /prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\)/);
+    assert.match(dialogos, /const prazo = codigo\.prazo \?\? prazoDoCodigo\(codigo, relogioMonotonico\(\)\);/);
+    assert.match(dialogos, /setResta\(segundosQueFaltam\(prazo, relogioMonotonico\(\), Date\.now\(\)\)\)/);
+    assert.doesNotMatch(dialogos, /new Date\(codigo\.expiraEm\)\.getTime\(\) - Date\.now\(\)/);
+    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\) \}/);
+    const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'equipamento', 'equipamento.service.ts'), 'utf8');
+    assert.match(servico, /validoPorSeg: CODIGO_VALE_MS \/ 1000, nome: alvo\.nome/, 'gerarCodigo deixou de mandar a duração');
+    assert.match(servico, /validoPorSeg: codigo \? CODIGO_VALE_MS \/ 1000 : null/, 'reativar deixou de mandar a duração');
+  });
+
+  // EDGE-R1-116 (auditoria do Edge, PDF 345cb252, 07/12/2026; V37) — o cenário do auditor: dois terminais das unidades A e B;
+  // SÓ a leitura dos nomes das unidades falha: o seletor oferecia só "Unidade fora da lista" e, escolhida, mostrava os dois.
+  {
+    const UA = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const UB = 'bbbbbbbb-2222-4222-8222-222222222222';
+    const tA = { id: 't1', nome: 'Ponto A', tipo: 'terminal_ponto', ativo: true, unidadeId: UA };
+    const tB = { id: 't2', nome: 'Ponto B', tipo: 'terminal_ponto', ativo: true, unidadeId: UB };
+    const semLoja = { id: 't3', nome: 'Ponto sem loja', tipo: 'terminal_ponto', ativo: true, unidadeId: null };
+    const lista = [tA, tB, semLoja];
+    caso('EDGE-R1-116: o jeito ANTIGO (o nome como valor, o catálogo vazio na falha) — uma opção só, com os dois terminais (o defeito)', () => {
+      const unidadeDeAntigo = (e) => (e.unidadeId ? [].find((u) => u.id === e.unidadeId)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
+      const opcoes = [...new Set(lista.map(unidadeDeAntigo).filter(Boolean))];
+      assert.deepEqual(opcoes.sort(), ['Sem unidade', 'Unidade fora da lista']);
+      assert.equal(lista.filter((e) => unidadeDeAntigo(e) === 'Unidade fora da lista').length, 2);
+    });
+    caso('EDGE-R1-116: nunca lido — uma opção POR LOJA (pelo ID, com o começo dele) e a escolhida mostra só os dela', () => {
+      const opcoes = E.opcoesPorId(lista, (e) => e.unidadeId, (id) => E.nomeDaUnidade(id, [], false));
+      assert.equal(opcoes.length, 3);
+      assert.deepEqual(opcoes.map((o) => o.v).sort(), [E.SEM_NO_FILTRO, UA, UB].sort());
+      const rotulos = opcoes.map((o) => o.rotulo);
+      assert.ok(rotulos.includes('Unidade aaaaaaaa (nome não carregado)'));
+      assert.ok(rotulos.includes('Unidade bbbbbbbb (nome não carregado)'));
+      assert.ok(rotulos.includes('Sem unidade'));
+      assert.deepEqual(lista.filter((e) => E.valorNoFiltro(e.unidadeId) === UA).map((e) => e.id), ['t1']);
+      assert.deepEqual(lista.filter((e) => E.valorNoFiltro(e.unidadeId) === E.SEM_NO_FILTRO).map((e) => e.id), ['t3']);
+    });
+    caso('EDGE-R1-116: com os nomes (da leitura de agora ou da última boa) — o nome; lida e sem a loja — "fora da lista" com o começo do ID', () => {
+      const unidades = [{ id: UA, nome: 'Loja Centro' }];
+      assert.equal(E.nomeDaUnidade(UA, unidades, true), 'Loja Centro');
+      assert.equal(E.nomeDaUnidade(UA, unidades, false), 'Loja Centro'); // a última leitura boa vale mesmo com a de agora falhando
+      assert.equal(E.nomeDaUnidade(UB, unidades, true), 'Unidade fora da lista (bbbbbbbb)');
+      assert.equal(E.nomeDaUnidade(null, unidades, true), 'Sem unidade');
+      assert.equal(E.nomeDoSetorDaLista(null, [], false), '');
+      assert.equal(E.nomeDoSetorDaLista('cccccccc-3333', [], false), 'Setor cccccccc (nome não carregado)');
+      // O setor: o equipamento sem setor não vira opção (como antes).
+      const comSetor = [{ id: 'k', setorId: 's1' }, { id: 'k2', setorId: null }];
+      assert.deepEqual(E.opcoesPorId(comSetor, (e) => e.setorId, (id) => E.nomeDoSetorDaLista(id, [{ id: 's1', nome: 'Cozinha' }], true), true), [{ v: 's1', rotulo: 'Cozinha' }]);
+    });
+    caso('EDGE-R1-116: o aviso de "não li" (V37) — qual catálogo, e se a tela segue com a última leitura ou com o começo do código', () => {
+      assert.equal(E.avisoDosNomes({ erroUnidades: false, unidadesLidas: true, erroSetores: false, setoresLidos: true }), null);
+      assert.equal(
+        E.avisoDosNomes({ erroUnidades: true, unidadesLidas: false, erroSetores: false, setoresLidos: true }),
+        'Não foi possível carregar os nomes das unidades — onde falta o nome, aparece o começo do código da loja ou do setor.',
+      );
+      assert.equal(
+        E.avisoDosNomes({ erroUnidades: true, unidadesLidas: true, erroSetores: true, setoresLidos: true }),
+        'Não foi possível carregar os nomes das unidades e dos setores — mostrando os da última leitura.',
+      );
+    });
+    caso('EDGE-R1-116: a página filtra pelo ID, guarda os nomes na falha e mostra o aviso com "Tentar de novo"', () => {
+      const p = pagina();
+      assert.match(p, /opcoes=\{opcoesPorId\(lista, \(e\) => e\.unidadeId, nomeDaLoja\)\}/);
+      assert.match(p, /\(!filtroUnidade \|\| valorNoFiltro\(e\.unidadeId\) === filtroUnidade\)/);
+      assert.match(p, /\(!filtroSetor \|\| valorNoFiltro\(e\.setorId\) === filtroSetor\)/);
+      assert.doesNotMatch(p, /catch\(\(\) => setUnidades\(\[\]\)\)/, 'a falha voltou a apagar os nomes');
+      assert.doesNotMatch(p, /catch\(\(\) => setSetores\(\[\]\)\)/, 'a falha voltou a apagar os nomes');
+      assert.match(p, /\(\) => setErroUnidades\(true\),/);
+      assert.match(p, /\{avisoNomes && \([\s\S]*?role="alert"[\s\S]*?onClick=\{lerCatalogos\}>Tentar de novo<\/Button>/);
+      assert.doesNotMatch(p, /'Unidade fora da lista'/);
+    });
+  }
 
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);

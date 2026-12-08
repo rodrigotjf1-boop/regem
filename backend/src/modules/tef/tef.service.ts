@@ -12,7 +12,9 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { comanda, equipamento, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
+import { ehServidorLocal } from '../../common/modo';
 import { configTefEfetiva } from './config-efetiva';
+import { exigirTefSemServidorDaLoja } from './servidor-da-loja';
 import { SITUACOES_APTAS, travarVendaDaCobranca } from './reserva-da-venda';
 import { CAMINHO_DO_PAINEL_TEF, exigirSemCobrancaSemVenda, telaAntiga } from './cobranca-sem-venda';
 import {
@@ -69,7 +71,11 @@ export class TefService {
     const id = chaveDaCobranca(dto.chave) ? uuidDeChave('pagamento-tef', tenantId, String(dto.chave)) : null;
     if (id) {
       const ja = await this.get(tenantId, id);
-      if (ja) return this.mesmaCobranca(ja, valor, forma);
+      if (ja) {
+        // M-L1 (auditoria do Edge, frente M): a repetição também é escrita do TEF — a loja da LINHA com o servidor ligado é dele.
+        await exigirTefSemServidorDaLoja(this.db, tenantId, ja.unidadeId);
+        return this.mesmaCobranca(ja, valor, forma);
+      }
     }
     // NADA CRIA COBRANÇA SEM VENDA (I1 — rodada 12): a chave sem a venda e a parcela (ou sem chave) é a da aba do PDV antigo — a única
     // que criava cobrança sem venda gravada. O PDV de agora sempre manda `<venda>:p<parte>:<tentativa>`, e nenhum outro caminho cria
@@ -82,6 +88,8 @@ export class TefService {
     // A loja da cobrança é a do terminal (FIN-R4-03): outra informada junto é recusada (rodada 13), nunca trocada em silêncio.
     if (dto.unidadeId && unidadeId !== dto.unidadeId)
       throw new BadRequestException({ message: 'A loja informada não é a do terminal deste PDV.', code: 'TEF_LOJA_INVALIDA' });
+    // M-L1: a loja do PEDIDO (a do terminal) com o servidor ligado cobra pelo servidor dela — na nuvem, 409 antes da transação que grava.
+    await exigirTefSemServidorDaLoja(this.db, tenantId, unidadeId);
     // UMA COBRANÇA APTA POR PARCELA DA VENDA (FIN-R10-01, auditoria do Financeiro, rodada 10): a venda com R$ 20,00 aprovados e a 2ª
     // parcela em aberto voltava em DUAS abas (a aba duplicada copia a sessão); retomada nas duas, cada uma mandava a parcela com uma
     // chave diferente (o sufixo é por tentativa) e as duas cobranças iam ao pinpad — R$ 71,80 numa venda de R$ 45,90. A trava da
@@ -261,6 +269,8 @@ export class TefService {
   async vincularComanda(tenantId: string, id: string, comandaId: string) {
     if (!comandaId || !/^[0-9a-f-]{36}$/i.test(String(comandaId)))
       throw new BadRequestException('Informe a comanda (comandaId).');
+    // M-L1: a loja da LINHA (o pagamento pelo id, nesta empresa) com o servidor ligado — o vínculo é do servidor dela.
+    await this.exigirSemServidorDaLojaDaCobranca(tenantId, id);
     const [c] = await this.db
       .select({ id: comanda.id, chave: comanda.idempotencyKey })
       .from(comanda)
@@ -308,6 +318,20 @@ export class TefService {
     return { ok: true };
   }
 
+  /**
+   * M-L1 (auditoria do Edge, frente M — V53/V130): a loja da cobrança `id` — lida pelo id NESTA empresa (a do token) — com o servidor
+   * ligado recusa a escrita feita pela nuvem. A cobrança que não existe segue para o caminho de sempre (o 404 dele). No servidor da
+   * loja, nem lê (lá nada muda).
+   */
+  private async exigirSemServidorDaLojaDaCobranca(tenantId: string, id: string): Promise<void> {
+    if (ehServidorLocal()) return;
+    const [linha] = await this.db
+      .select({ unidadeId: pagamentoTef.unidadeId })
+      .from(pagamentoTef)
+      .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId)));
+    if (linha) await exigirTefSemServidorDaLoja(this.db, tenantId, linha.unidadeId);
+  }
+
   // Cancelar uma cobrança. Dois casos (FIN-R2-25, auditoria do Financeiro, rodada 2):
   //  • `soPendente` — o que o PDV manda sozinho quando a espera acaba: cancela SÓ a cobrança que a maquininha ainda não
   //    pegou. Antes, depois de 4 min sem conseguir ler o pagamento, o PDV marcava "cancelado" uma cobrança JÁ APROVADA
@@ -324,6 +348,9 @@ export class TefService {
   ) {
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
+    // M-L1 (auditoria do Edge, frente M): o "Marcar cancelada" da tela aberta pela nuvem, e o tempo esgotado do PDV, numa loja com o
+    // servidor ligado gravavam na CÓPIA que subiu — a loja nunca sabia e a próxima mudança dela passava por cima. 409 antes de gravar.
+    await exigirTefSemServidorDaLoja(this.db, tenantId, p.unidadeId);
     // A COBRANÇA SEM VENDA (chave da venda e comanda nulas — de antes da mig 535) SÓ O GESTOR CANCELA, em qualquer situação (FIN-R13-01,
     // rodada 13): ela para a loja inteira (`exigirSemCobrancaSemVenda`) até alguém conferir NA MAQUININHA. Antes a pendente saía por
     // dois caminhos sem gestor — o tempo esgotado do PDV (a repetição de uma chave antiga devolvia a pendente antiga, e o PDV a
@@ -423,6 +450,10 @@ export class TefService {
   async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20, lote?: string | null) {
     // O teto da reserva (rodada 13): o agente nunca leva mais que `LIMITE_MAXIMO_DA_RESERVA` por leitura, venha o que vier.
     limite = Math.min(Math.max(Math.trunc(Number(limite)) || 1, 1), LIMITE_MAXIMO_DA_RESERVA);
+    // M-L1 (auditoria do Edge, frente M): o agente da loja com o servidor ligado, apontado para a NUVEM por engano, reservava a CÓPIA
+    // que subiu e a mandava ao pinpad — a loja nunca sabia, e a mudança dela passava por cima da aprovação. A loja do AGENTE (a que
+    // decide o que a reserva pega — `filtroDaLojaDoAgente`) com o servidor ligado: 409 antes de mover qualquer linha.
+    await exigirTefSemServidorDaLoja(this.db, tenantId, unidadeId);
     const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
     const comLote = loteDoAgente(lote);
     if (comLote) {
@@ -489,6 +520,8 @@ export class TefService {
    */
   async confirmarRecebimento(tenantId: string, unidadeId: string | null, lote: string, ids: unknown) {
     if (!loteDoAgente(lote)) throw new BadRequestException('Lote inválido.');
+    // M-L1: a confirmação é o que manda a cobrança ao pinpad — a do agente da loja com o servidor ligado é do servidor dela.
+    await exigirTefSemServidorDaLoja(this.db, tenantId, unidadeId);
     const lista = (Array.isArray(ids) ? ids : []).filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)).slice(0, 100);
     if (!lista.length) return { confirmadas: [] as string[] };
     const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
@@ -561,6 +594,9 @@ export class TefService {
       this.logger.warn(`TEF ${id}: resultado com campo(s) ignorado(s) (agente de outra versão): ${dto.ignorados.join(', ')}`);
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
+    // M-L1: a loja da LINHA com o servidor ligado — a cópia que subiu não recebe resultado na nuvem (a mudança da loja passaria por cima
+    // e o comprovante se perderia). O agente guarda o comprovante recusado nos `conflitos` dele, para a conciliação (FIN-R2-26).
+    await exigirTefSemServidorDaLoja(this.db, tenantId, p.unidadeId);
     const status = dto.status;
     // A MESMA resposta repetida (FIN-R2-26): o agente manda de novo quando a primeira resposta se perdeu na rede. Ela já
     // está gravada — devolve a linha, sem erro; antes vinha "não está pendente" e o agente não sabia se tinha chegado.
@@ -614,6 +650,8 @@ export class TefService {
   async simular(tenantId: string, id: string, status: 'aprovado' | 'negado') {
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
+    // M-L1: o simulador do painel aberto pela nuvem, na loja com o servidor ligado, aprovava a CÓPIA que subiu.
+    await exigirTefSemServidorDaLoja(this.db, tenantId, p.unidadeId);
     if (p.provedor !== 'mock')
       throw new ConflictException({
         message: 'O simulador só vale para a maquininha de teste. Esta cobrança é de uma maquininha de verdade: o resultado vem dela.',

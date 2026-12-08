@@ -22,6 +22,9 @@ import { CANAIS, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata 
 import { instanteDe } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
 import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
+import { uuidDeChave } from '../../common/id-deterministico';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { intencaoDoCadastro, lerChaveDoCadastro } from './cadastro-com-chave';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -47,6 +50,11 @@ export const INTEGRADORES = new Set(['gogem']);
 export const DIAS_PARA_REATIVAR = 30;
 /** O "visto" do integrador é regravado no máximo de hora em hora — o GoGeM chama a cada poucos minutos. */
 const INTEGRADOR_VISTO_MINUTOS = 60;
+/**
+ * Quanto vale o código de pareamento (gerar e reativar). A resposta leva o vencimento E a duração (`validoPorSeg`): a tela conta
+ * pela duração num relógio que não pula (EDGE-R1-113, V144) — o relógio do PC 20 min adiantado dizia "venceu" na hora.
+ */
+export const CODIGO_VALE_MS = 15 * 60 * 1000;
 
 /** Quem fez a alteração, para a auditoria (vem do usuário logado, no controller). */
 export type AtorEquipamento = { id: string; perfil: string };
@@ -218,7 +226,7 @@ export class EquipamentoService {
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
 
-    const expira = new Date(Date.now() + 15 * 60 * 1000); // 15 min é bastante
+    const expira = new Date(Date.now() + CODIGO_VALE_MS); // 15 min é bastante
     await this.db
       .update(equipamento)
       .set({ pareamentoCodigo: codigo, pareamentoExpiraEm: expira })
@@ -236,7 +244,8 @@ export class EquipamentoService {
       ...(via ? { atorTipo: via.atorTipo, origem: via.origem } : {}),
     });
     // Onde digitar (parear sem reinstalar, 22/10/2026): a tela diz o lugar certo de cada tipo, não o instalador.
-    return { codigo, expiraEm: expira, nome: alvo.nome, onde: ondeDigitar(alvo.tipo) };
+    // `validoPorSeg` (EDGE-R1-113): a tela conta o prazo pela DURAÇÃO no relógio que não pula, não pelo relógio do PC.
+    return { codigo, expiraEm: expira, validoPorSeg: CODIGO_VALE_MS / 1000, nome: alvo.nome, onde: ondeDigitar(alvo.tipo) };
   }
 
   // O PC troca o código pelo segredo. Público (o PC ainda não tem credencial),
@@ -552,6 +561,16 @@ export class EquipamentoService {
     atorPerfil: string,
     dto: CreateEquipamentoDto,
   ) {
+    // A CHAVE DA TENTATIVA (EDGE-R1-130, V149 — `cadastro-com-chave.ts`): o id sai da chave (da empresa e de quem cadastra) e a
+    // intenção fica gravada na trilha do cadastro. A chave e a intenção são conferidas ANTES de qualquer conferência de estado
+    // (servidor da loja, impressora, estação): o reenvio de um cadastro que já entrou devolve o mesmo, mesmo que o estado mude.
+    const chave = lerChaveDoCadastro((dto as any)?.chave);
+    const idDaChave = chave ? uuidDeChave('equipamento', tenantId, atorId ?? '', chave) : null;
+    const intencao = chave ? intencaoDoCadastro(dto as any) : null;
+    if (idDaChave) {
+      const ja = await this.cadastroDaChave(tenantId, idDaChave);
+      if (ja) return this.repeticaoDoCadastro(ja, intencao!);
+    }
     // F10 — impressora/KDS são config de impressão: com edge ativo, cria no edge. A estação de
     // impressão também: ela pareia e imprime pelo servidor da loja (mig 324).
     // A tela de senhas também (mig 337): ela mostra a cozinha do servidor da loja e pareia nele.
@@ -571,9 +590,7 @@ export class EquipamentoService {
       if (imp) this.exigirQueImprimaAFicha(imp);
     }
     const token = this.novoToken();
-    const [row] = await this.db
-      .insert(equipamento)
-      .values({
+    const valores = {
         tenantId,
         estacaoId: dto.tipo === 'impressora' ? dto.estacaoId ?? null : undefined,
         unidadeId: dto.unidadeId,
@@ -621,20 +638,93 @@ export class EquipamentoService {
               : 'pronto'
             : undefined,
         impressoraDestinoId: dto.tipo === 'kds' ? dto.impressoraDestinoId ?? null : undefined,
-      })
-      .returning();
-    await this.auditoria.registrar({
-      tenantId,
-      atorId,
-      atorPerfil,
-      tipo: 'modulos',
-      acao: 'cadastrou_equipamento',
-      entidadeTipo: 'equipamento',
-      entidadeId: row.id,
-      detalhe: { tipo: row.tipo, nome: row.nome },
-    });
+    };
+    if (!idDaChave) {
+      // Sem chave (cliente antigo): como sempre — cada envio é um cadastro.
+      const [row] = await this.db.insert(equipamento).values(valores).returning();
+      await this.auditoria.registrar({
+        tenantId,
+        atorId,
+        atorPerfil,
+        tipo: 'modulos',
+        acao: 'cadastrou_equipamento',
+        entidadeTipo: 'equipamento',
+        entidadeId: row.id,
+        detalhe: { tipo: row.tipo, nome: row.nome },
+      });
+      // token só aqui — para configurar o device.
+      return { ...this.publico(row), token };
+    }
+    // Com chave: o equipamento e a trilha com a intenção entram JUNTOS (ou nenhum) — a repetição decide pela intenção gravada.
+    // A chave pega a vez pela chave primária (`on conflict do nothing`): duas tentativas juntas com a mesma chave gravam uma.
+    const row = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const [r] = await tx.insert(equipamento).values({ id: idDaChave, ...valores }).onConflictDoNothing({ target: equipamento.id }).returning();
+        if (!r) return null;
+        await this.auditoria.registrarNaTransacao(tx, {
+          tenantId,
+          atorId,
+          atorPerfil,
+          tipo: 'modulos',
+          acao: 'cadastrou_equipamento',
+          entidadeTipo: 'equipamento',
+          entidadeId: r.id,
+          detalhe: { tipo: r.tipo, nome: r.nome, intencao },
+        });
+        return r;
+      }),
+    );
+    if (!row) {
+      // Outra tentativa com a mesma chave gravou enquanto esta conferia: a decisão é pela gravada.
+      const ja = await this.cadastroDaChave(tenantId, idDaChave);
+      if (!ja)
+        throw new ConflictException({ statusCode: 409, code: 'EQUIPAMENTO_JA_CADASTRADO', message: 'Este cadastro já foi feito. Feche e confira na lista.' });
+      return this.repeticaoDoCadastro(ja, intencao!);
+    }
     // token só aqui — para configurar o device.
     return { ...this.publico(row), token };
+  }
+
+  /** O equipamento gravado com o id da chave (EDGE-R1-130) e a intenção que o cadastro gravou na trilha (a 1ª linha dele). */
+  private async cadastroDaChave(tenantId: string, id: string): Promise<{ row: any; intencao: string | null } | null> {
+    const [row] = await this.db
+      .select()
+      .from(equipamento)
+      .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id)));
+    if (!row) return null;
+    const r: any = await this.db.execute(sql`
+      select detalhe ->> 'intencao' as intencao
+        from audit_log
+       where tenant_id = ${tenantId} and tipo = 'modulos' and acao = 'cadastrou_equipamento'
+         and entidade_tipo = 'equipamento' and entidade_id = ${id}::uuid
+       order by seq asc nulls last, created_at asc
+       limit 1`);
+    return { row, intencao: ((r.rows ?? r)[0]?.intencao as string | null) ?? null };
+  }
+
+  /**
+   * O reenvio da mesma tentativa (EDGE-R1-130, V149): o mesmo pedido → o que a 1ª fez, com o token (ele só aparece no cadastro, e
+   * a resposta da 1ª se perdeu); outro pedido com a mesma chave → 409 `EQUIPAMENTO_JA_CADASTRADO` com o gravado (sem o token);
+   * revogado depois do cadastro → 409 `EQUIPAMENTO_REVOGADO` (nunca o revogado como criado, nem um segundo calado).
+   */
+  private repeticaoDoCadastro(ja: { row: any; intencao: string | null }, intencao: string) {
+    const { row } = ja;
+    const gravado = this.publico(row);
+    if (!ja.intencao || ja.intencao !== intencao)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'EQUIPAMENTO_JA_CADASTRADO',
+        message: `Este cadastro já foi feito com outros dados ("${row.nome}"). Feche e confira na lista; para outro equipamento, cadastre de novo.`,
+        details: { equipamento: gravado },
+      });
+    if (!row.ativo)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'EQUIPAMENTO_REVOGADO',
+        message: `Este cadastro já foi feito ("${row.nome}") e o equipamento foi revogado depois. Reative em "Revogados" ou cadastre de novo.`,
+        details: { equipamento: gravado },
+      });
+    return { ...gravado, token: row.token as string, repetida: true as const };
   }
 
   async listar(tenantId: string) {
@@ -1104,7 +1194,7 @@ export class EquipamentoService {
       }
       if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
     }
-    const expiraEm = codigo ? new Date(Date.now() + 15 * 60 * 1000) : null;
+    const expiraEm = codigo ? new Date(Date.now() + CODIGO_VALE_MS) : null;
     const [volta] = await this.db
       .update(equipamento)
       .set({
@@ -1127,7 +1217,8 @@ export class EquipamentoService {
       detalhe: { nome: volta.nome, tipo: volta.tipo, revogadoEm: row.revogadoEm ?? null, comCodigo, ...via?.detalhe },
       ...(via ? { atorTipo: via.atorTipo, origem: via.origem } : {}),
     });
-    return { ...this.publico(volta), codigo, expiraEm, onde: codigo ? ondeDigitar(volta.tipo) : null };
+    // `validoPorSeg` (EDGE-R1-113): o código inicial da reativação também se conta pela duração, no relógio que não pula.
+    return { ...this.publico(volta), codigo, expiraEm, validoPorSeg: codigo ? CODIGO_VALE_MS / 1000 : null, onde: codigo ? ondeDigitar(volta.tipo) : null };
   }
 
   /**

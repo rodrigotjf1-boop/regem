@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { timingSafeEqual } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { createGzip } from 'node:zlib';
 import type { Response } from 'express';
 import { sql, type SQL } from 'drizzle-orm';
@@ -18,7 +19,7 @@ import {
   TABELAS_PULL,
   TABELAS_RESTORE,
   TABELAS_JANELA_MIRROR,
-  JANELA_ABERTOS,
+  JANELA_EXCECAO,
   filtroLoja,
   TABELAS_DESDE_ZERO,
   TabelaSync,
@@ -384,15 +385,30 @@ export class SyncService {
 
   // Marcador de mudança por tabela (mig 264) — uma leitura por pull. `balde` existe para a
   // gravação não serializar numa linha só; aqui pegamos o maior de cada tabela.
-  private async marcadoresDe(tenantId: string): Promise<Map<string, string>> {
+  // Devolve as tabelas SEM NOVIDADE: as que têm cursor e cujo marcador é ESTRITAMENTE anterior a ele.
+  // EDGE-R1-120 (auditoria do Edge, 07/12/2026): a comparação era de TEXTO — `max(mudou_em)::text` × o texto do cursor. O
+  // texto do timestamptz sai no fuso da SESSÃO: com o cursor lido numa conexão em UTC ("…13:00:00+00") e o marcador numa em
+  // America/Sao_Paulo ("…10:00:05-03"), a edição confirmada DEPOIS do cursor parecia anterior e a tabela era pulada (zero
+  // edições, a posição mantida). Agora o Postgres compara os INSTANTES (timestamptz × timestamptz, com o microssegundo),
+  // qualquer que seja o fuso da conexão e o formato do cursor. A falha (banco sem a mig 264, cursor que não é data) devolve
+  // vazio: nada é pulado e cada tabela é consultada — o silêncio nunca vira "não precisa sincronizar".
+  private async marcadoresDe(tenantId: string, cursores: Record<string, string>): Promise<Set<string>> {
+    const pares: Record<string, string> = {};
+    for (const [tabela, cur] of Object.entries(cursores ?? {})) {
+      const ts = String(cur ?? '').split('|')[0];
+      if (ts) pares[tabela] = ts;
+    }
+    if (!Object.keys(pares).length) return new Set();
     try {
       const r: any = await this.db.execute(sql`
-        select tabela, max(mudou_em)::text as m from sync_marcador
-         where tenant_id = ${tenantId} group by tabela`);
-      return new Map((r.rows ?? r).map((x: any) => [x.tabela as string, x.m as string]));
+        select m.tabela from sync_marcador m
+          join jsonb_each_text(${JSON.stringify(pares)}::jsonb) c on c.key = m.tabela
+         where m.tenant_id = ${tenantId}
+         group by m.tabela, c.value
+        having max(m.mudou_em) < c.value::timestamptz`);
+      return new Set((r.rows ?? r).map((x: any) => x.tabela as string));
     } catch {
-      // Sem a tabela (banco ainda sem a mig 264) o pull segue como antes.
-      return new Map();
+      return new Set();
     }
   }
 
@@ -474,19 +490,65 @@ export class SyncService {
   // mais de uma), janela de espelho. A versão é a própria `updated_at` da linha, do mesmo jeito que o pull e o pedido pelo
   // id a entregam: é com ela que a cópia da loja foi gravada, e outra forma de escrever a mesma data (milissegundo, outro
   // fuso) daria "mais velho" para sempre — o servidor pediria o mesmo pedido a cada conferência.
-  async pedidosPendentes(tenantId: string, unidadeId?: string | null) {
+  // EDGE-R1-81 (auditoria do Edge, 07/12/2026 — V84, V39): a lista parava nos 500 primeiros da ordem, e com 501 esperando a
+  // loja o mais antigo nunca aparecia — a loja via zero faltando, nunca o pedia pelo id, e ele podia passar das 24 h antes dos
+  // outros. Agora a lista é PAGINADA pela mesma ordem com o id no desempate (prioridade, data, id): a página que tem mais
+  // traz `proximo` (a posição da última linha) e a loja pede a seguinte com `apos` — guardando a posição entre as conferências
+  // para chegar aos antigos mesmo com pedidos novos entrando no começo. Lê-se uma linha além do teto: a página cheia é "talvez
+  // mais", nunca "fim". A posição leva a data inteira (microssegundo, UTC), não a da lista (`v`, que é a da cópia da loja).
+  async pedidosPendentes(tenantId: string, unidadeId?: string | null, apos?: string | null) {
+    let depois: { prio: number; v: string; id: string } | null = null;
+    if (apos != null && apos !== '') {
+      const m = /^([01])\|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d{6})Z\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+        String(apos),
+      );
+      // A data tem de existir no calendário (o "30 de fevereiro" não vira 2 de março em silêncio, nem 500 no banco).
+      const dia = m ? new Date(`${m[2]}Z`) : null;
+      if (!m || !dia || Number.isNaN(dia.getTime()) || dia.toISOString().slice(0, 19) !== m[2]) {
+        throw new BadRequestException('Posição da lista de pedidos inválida.');
+      }
+      depois = { prio: Number(m[1]), v: `${m[2]}.${m[3]}Z`, id: m[4].toLowerCase() };
+    }
     const colunas = await this.colunasDe('pedido_externo');
     const porLoja = filtroLoja('pedido_externo', colunas, await this.lojaDoEdge(tenantId, unidadeId));
     const dias = await this.mirrorDias(tenantId);
+    // EDGE-R1-91 (V66): com cada pedido vão os ids dos PAGAMENTOS dele (`pg`) — o pagamento gravado aqui com data anterior ao
+    // cursor que a loja já passou (a transação que fica visível depois de outra mais nova) não descia pelo pull, e com o pedido
+    // na mesma versão a conferência não o via. O pagamento não muda depois de gravado (a divisão refeita apaga e cria outros):
+    // o conjunto de ids basta. Agregados uma vez para a página (a página antes, `materialized`), nunca por linha.
     const r: any = await this.db.execute(sql`
-      select id, updated_at from pedido_externo
-       where tenant_id = ${tenantId}${porLoja}
-         and updated_at >= now() - (${dias} * interval '1 day')
-         and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
-              or updated_at > now() - interval '5 minutes')
-       order by (status = 'novo' and comanda_id is null) desc, updated_at desc
-       limit ${LIMITE_PEDIDOS_PENDENTES}`);
-    return { pedidos: (r.rows ?? r).map((x: any) => ({ id: String(x.id), v: x.updated_at })) };
+      with pagina as materialized (
+        select x.id, x.updated_at, x.prio
+          from (select id, updated_at, case when status = 'novo' and comanda_id is null then 1 else 0 end as prio
+                  from pedido_externo
+                 where tenant_id = ${tenantId}${porLoja}
+                   and updated_at >= now() - (${dias} * interval '1 day')
+                   and ((status = 'novo' and comanda_id is null and deleted_at is null and criado_em > now() - interval '24 hours')
+                        or updated_at > now() - interval '5 minutes')) as x
+         ${depois ? sql`where (x.prio, x.updated_at, x.id) < (${depois.prio}::int, ${depois.v}::timestamptz, ${depois.id}::uuid)` : sql``}
+         order by x.prio desc, x.updated_at desc, x.id desc
+         limit ${LIMITE_PEDIDOS_PENDENTES + 1}
+      ), pagamentos as (
+        select pp.pedido_externo_id as pedido, array_agg(pp.id::text order by pp.id) as ids
+          from pedido_externo_pagamento pp
+         where pp.tenant_id = ${tenantId} and pp.pedido_externo_id in (select id from pagina)
+         group by pp.pedido_externo_id
+      )
+      select pagina.id, pagina.updated_at, pagina.prio, pagamentos.ids as pg,
+             to_char(pagina.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as pos_v
+        from pagina left join pagamentos on pagamentos.pedido = pagina.id
+       order by pagina.prio desc, pagina.updated_at desc, pagina.id desc`);
+    const linhas: any[] = r.rows ?? r;
+    const pagina = linhas.slice(0, LIMITE_PEDIDOS_PENDENTES);
+    const ultima = linhas.length > LIMITE_PEDIDOS_PENDENTES ? pagina[pagina.length - 1] : null;
+    return {
+      pedidos: pagina.map((x: any) => ({
+        id: String(x.id),
+        v: x.updated_at,
+        ...(Array.isArray(x.pg) && x.pg.length ? { pg: x.pg.map(String) } : {}),
+      })),
+      proximo: ultima ? `${Number(ultima.prio)}|${ultima.pos_v}|${String(ultima.id)}` : null,
+    };
   }
 
   // As linhas que o servidor da loja pediu na conferência rápida: os pedidos (mesmo escopo da lista — id de outra empresa
@@ -566,6 +628,12 @@ export class SyncService {
     if (!ids.length) return { faltam: [] };
     const coluna =
       dto.coluna && COLUNAS_DE_VERSAO.has(String(dto.coluna)) && colunas.has(String(dto.coluna)) ? String(dto.coluna) : null;
+    // EDGE-R1-80: a versão chega como a loja a manda no envio — o texto com o microssegundo — e o `::timestamptz` abaixo a guarda
+    // inteira. Na coluna que o envio usa no DESEMPATE (`colunaDoDesempate`), "mais velha" compara o valor inteiro: o mesmo que
+    // decide o push (.123100 aqui < .123900 lá = falta). Na tabela que o envio não atualiza (só acrescenta) e na coluna que não é
+    // a do desempate, como antes, no milissegundo: o reenvio não muda a cópia daqui, e as linhas que subiram com a versão
+    // cortada no milissegundo (o servidor da loja de antes) faltariam para sempre.
+    const integral = coluna !== null && coluna === colunaDoDesempate(tabela, colunas);
     const versoes = Array.isArray(dto.versoes) ? dto.versoes : [];
     // Versão ilegível (ou ausente) = confere só se a linha existe.
     const versaoDe = (i: number): string | null => {
@@ -577,7 +645,11 @@ export class SyncService {
       ids.map((id, i) => sql`(${id}::uuid, ${coluna ? versaoDe(i) : null}::timestamptz)`),
       sql`, `,
     );
-    const maisVelha = coluna ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)` : sql``;
+    const maisVelha = !coluna
+      ? sql``
+      : integral
+        ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)`
+        : sql` or (x.v is not null and date_trunc('milliseconds', t.${sql.identifier(coluna)}) < date_trunc('milliseconds', x.v))`;
     const r: any = await this.db.execute(sql`
       select x.id::text as id
         from (values ${valores}) as x(id, v)
@@ -674,45 +746,81 @@ export class SyncService {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-store');
     const gz = createGzip();
-    gz.pipe(res);
+    // A FOLGA ENTRE O BANCO E A REDE (EDGE-R1-84, V167): o arquivo agora é lido numa transação só (abaixo). Sem folga, a transação
+    // esperaria a loja baixar cada pedaço — a rede da loja, até o prazo dela — com a conexão reservada e as tabelas presas para
+    // mudança de estrutura. Com até `folgaDoArquivoBytes()` na memória, a transação termina quando a leitura do banco termina e o
+    // resto segue para a loja depois do commit; só o arquivo maior que a folga espera a rede (e a loja que desiste a solta).
+    // A folga é só a do lado de LEITURA: com o mesmo valor também na escrita, a memória chegava ao DOBRO da folga.
+    const folga = new PassThrough({ readableHighWaterMark: folgaDoArquivoBytes(), writableHighWaterMark: 16 * 1024 });
+    gz.pipe(folga).pipe(res);
+    // A LOJA QUE DESISTE NO MEIO: a escrita que espera a folga esvaziar nunca terminaria (a conexão fechou) e a transação ficaria
+    // aberta para sempre, com a conexão do banco. Ao fechar, a escrita pendente e as seguintes falham e a transação volta.
+    let fechou = false;
+    const pendentes = new Set<(e: Error) => void>();
+    const fechada = () => new Error('o servidor da loja fechou a conexão antes do fim do arquivo');
+    const aoFechar = () => {
+      if (fechou) return;
+      fechou = true;
+      for (const rejeitar of pendentes) rejeitar(fechada());
+      pendentes.clear();
+      gz.destroy();
+      folga.destroy();
+    };
+    res.once('close', aoFechar);
+    // A loja que desistiu ANTES de o arquivo começar (enquanto a rota conferia o token): o 'close' já passou e não volta.
+    if (res.destroyed) aoFechar();
     const escrever = (obj: unknown) =>
       new Promise<void>((resolve, reject) => {
-        gz.write(JSON.stringify(obj) + '\n', (err) => (err ? reject(err) : resolve()));
+        if (fechou) return reject(fechada());
+        pendentes.add(reject);
+        gz.write(JSON.stringify(obj) + '\n', (err) => {
+          pendentes.delete(reject);
+          if (err) reject(err);
+          else resolve();
+        });
       });
     const UUID_MIN = '00000000-0000-0000-0000-000000000000';
     try {
       const dias = await this.mirrorDias(tenantId);
       // Mesmo escopo por loja do pull: o arquivo do restore não leva o movimento da outra loja.
       const loja = await this.lojaDoEdge(tenantId, unidadeId);
-      let total = 0;
+      // As colunas ANTES da transação (V136: dentro dela só o `tx` — a leitura das colunas é pelo pool e tem cache).
+      const tabelas: { t: TabelaSync; colunas: Set<string> }[] = [];
       for (const t of TABELAS_RESTORE) {
         const colunas = await this.colunasDe(t.tabela);
         // Segurança/robustez: precisa de `id` (keyset) e `tenant_id` (escopo). Sem um
         // deles, pula a tabela — jamais exporta sem filtro de loja.
-        if (!colunas.has('id') || !colunas.has('tenant_id')) continue;
-        const janelaCol = colunas.has('created_at') ? 'created_at' : t.cursor;
-        const janela =
-          TABELAS_JANELA_MIRROR.has(t.tabela) && colunas.has(janelaCol)
-            ? sql` and (${sql.identifier(janelaCol)} >= now() - (${dias} * interval '1 day')${abertoOu(t.tabela, colunas)})`
-            : sql``;
-        const porLoja = filtroLoja(t.tabela, colunas, loja);
-        await escrever({ __t: t.tabela });
-        let ultimoId = UUID_MIN;
-        for (;;) {
-          const r: any = await this.db.execute(sql`
-            select * from ${sql.identifier(t.tabela)}
-            where tenant_id = ${tenantId}${janela}${porLoja} and id > ${ultimoId}::uuid
-            order by id asc limit 1000`);
-          const rows = (r.rows ?? r) as any[];
-          if (!rows.length) break;
-          for (const row of rows) {
-            await escrever(row);
-            total++;
-          }
-          ultimoId = String(rows[rows.length - 1].id);
-          if (rows.length < 1000) break;
-        }
+        if (colunas.has('id') && colunas.has('tenant_id')) tabelas.push({ t, colunas });
       }
+      // UM RETRATO SÓ (EDGE-R1-84, auditoria do Edge, 07/12/2026). Cada página de 1.000 era uma consulta solta: entre a 1ª e a 2ª
+      // página de clientes, o cliente 1 mudou às 10:01 e o 1.001 às 10:02 — o arquivo saiu com o 1 ANTIGO e o 1.001 NOVO, o servidor
+      // da loja pôs o cursor de recebimento na maior linha do arquivo (10:02) e a mudança das 10:01 nunca mais descia. Agora todas
+      // as páginas e tabelas são lidas na MESMA transação REPEATABLE READ só de leitura (o mesmo instante, o mesmo `now()` da
+      // janela): o cursor que sai do arquivo nunca passa de uma mudança que ficou fora dele.
+      let total = 0;
+      await this.db.transaction(async (tx) => {
+        for (const { t, colunas } of tabelas) {
+          // A janela e a exceção do registro aberto (com os dependentes) — a mesma regra dos deltas (EDGE-R1-83).
+          const janela = janelaDoEspelho(t.tabela, colunas, t.cursor, tenantId, dias);
+          const porLoja = filtroLoja(t.tabela, colunas, loja);
+          await escrever({ __t: t.tabela });
+          let ultimoId = UUID_MIN;
+          for (;;) {
+            const r: any = await tx.execute(sql`
+              select * from ${sql.identifier(t.tabela)}
+              where tenant_id = ${tenantId}${janela}${porLoja} and id > ${ultimoId}::uuid
+              order by id asc limit 1000`);
+            const rows = (r.rows ?? r) as any[];
+            if (!rows.length) break;
+            for (const row of rows) {
+              await escrever(row);
+              total++;
+            }
+            ultimoId = String(rows[rows.length - 1].id);
+            if (rows.length < 1000) break;
+          }
+        }
+      }, RETRATO_DO_ARQUIVO);
       await escrever({ __fim: true, linhas: total });
       this.logger.log(`snapshot: loja ${tenantId} → ${total} linha(s)`);
     } catch (e: any) {
@@ -720,7 +828,7 @@ export class SyncService {
       // detecta a ausência do marcador final e DESCARTA (não aplica um snapshot parcial).
       this.logger.error(`snapshot loja ${tenantId} FALHOU: ${e?.message ?? e}`);
     } finally {
-      gz.end();
+      if (!gz.destroyed) gz.end();
     }
   }
 
@@ -759,8 +867,8 @@ export class SyncService {
     // lidas e 897 blocos para devolver ZERO (e em 5.000 lojas isso projeta ~1,4 milhão de
     // linhas por segundo). O SymmetricDS lê UMA tabela de mudanças, o AppSync lê UMA tabela
     // delta e o Firestore empurra. Aqui: uma leitura do marcador e só consultamos as tabelas
-    // cujo marcador é MAIS NOVO que o cursor daquele servidor local.
-    const marcadores = await this.marcadoresDe(tenantId);
+    // cujo marcador é MAIS NOVO que o cursor daquele servidor local (a comparação no Postgres, pelo instante — EDGE-R1-120).
+    const semNovidade = keyset ? await this.marcadoresDe(tenantId, cursores!) : new Set<string>();
     const tabelas: Record<string, any[]> = {};
     const cursoresOut: Record<string, string> = {};
     const PAGINA = 1000; // linhas por tabela por request (evita 413)
@@ -795,11 +903,9 @@ export class SyncService {
       const temDel = colunas.has('deleted_at');
       // Janela de espelho: transacional pesado só desce dos últimos `mirror_dias`
       // (por created_at quando existe — "N dias de vendas"; senão pelo cursor). A
-      // nuvem guarda tudo; isto só limita o que o edge puxa. Controle/catálogo = sem janela.
-      const janelaCol = colunas.has('created_at') ? 'created_at' : cursor;
-      const janela = TABELAS_JANELA_MIRROR.has(t.tabela)
-        ? sql` and (${sql.identifier(janelaCol)} >= now() - (${mirrorDias} * interval '1 day')${abertoOu(t.tabela, colunas)})`
-        : sql``;
+      // nuvem guarda tudo; isto só limita o que o edge puxa. Controle/catálogo = sem janela. A mesma regra do arquivo da
+      // restauração, com a exceção do registro aberto e dos dependentes dele (EDGE-R1-83).
+      const janela = janelaDoEspelho(t.tabela, colunas, cursor, tenantId, mirrorDias);
       // Filtro FIXO por tabela (constante do sync-config, nunca do usuário): ex.:
       // equipamento só sincroniza impressora/pdv/salao (nunca servidor_local).
       const filtro = t.filtroSql ? sql` and (${sql.raw(t.filtroSql)})` : sql``;
@@ -819,13 +925,12 @@ export class SyncService {
 
       if (keyset) {
         const raw0 = cursores![t.tabela];
-        const marca = marcadores.get(t.tabela);
         // Pula a tabela SEM CONSULTAR quando o marcador é estritamente anterior ao cursor: toda
         // linha dela tem `cursor <= marcador`, então não há nada depois do que este servidor já
         // tem. Na igualdade NÃO pula (pode haver linha com o mesmo instante e id maior).
         // Sem marcador (tabela nunca escrita nesta empresa, ou gatilho ausente) consulta como
         // antes — o silêncio nunca vira "não precisa sincronizar".
-        if (raw0 && marca && marca < String(raw0).split('|')[0]) {
+        if (raw0 && semNovidade.has(t.tabela)) {
           tabelas[t.tabela] = [];
           cursoresOut[t.tabela] = raw0;
           continue;
@@ -849,10 +954,11 @@ export class SyncService {
           ? sql`(${sql.identifier(cursor)} > ${kts}::timestamptz
                  or (${sql.identifier(cursor)} = ${kts}::timestamptz and ${sql.identifier('id')} > ${kid}))`
           : sql`${sql.identifier(cursor)} > ${kts}::timestamptz`;
+        // Z-L1 (auditoria do Edge 345cb252): o filtro da loja ia DUAS vezes nesta consulta — o mesmo resultado, a condição repetida.
         const r: any = await this.db.execute(sql`
           select *, ${sql.identifier(cursor)}::text as __kc
           from ${sql.identifier(t.tabela)}
-          where ${sql.identifier(escopo)} = ${tenantId} and ${cond}${janela}${filtro}${porLoja}${porLoja}
+          where ${sql.identifier(escopo)} = ${tenantId} and ${cond}${janela}${filtro}${porLoja}
           order by ${sql.identifier(cursor)} asc, ${sql.identifier('id')} asc
           limit ${PAGINA}
         `);
@@ -864,6 +970,13 @@ export class SyncService {
           avancar(last.__kc);
         } else if (raw) {
           cursoresOut[t.tabela] = raw; // sem novidade — preserva a posição da tabela
+        } else {
+          // EDGE-R1-118 (auditoria do Edge, 07/12/2026): a tabela lida VAZIA e ainda sem posição própria não ganhava cursor;
+          // na consulta seguinte ela partia do piso global (`desde` = o maior instante visto, que as OUTRAS tabelas fazem
+          // andar). O setor cadastrado logo depois da leitura vazia (e a função ligada a ele, 20 ms depois, já lida) ficava
+          // atrás do piso: a função chegava e o setor nunca. Agora ela guarda o ponto SEGURO de onde foi lida (o piso desta
+          // consulta, sem id — a comparação estrita, como o cursor rebobinado da reconciliação) e a próxima parte dele.
+          cursoresOut[t.tabela] = `${kts}|`;
         }
         continue;
       }
@@ -884,6 +997,11 @@ export class SyncService {
       // Saturou → completa os empatados do último cursor e para o teto nessa borda.
       if (rows.length === PAGINA) {
         const borda = rows[rows.length - 1]?.[cursor];
+        // A borda chega em TEXTO, com os microssegundos da coluna: o Drizzle troca o tradutor de datas do `pg` (timestamptz,
+        // timestamp, date e interval voltam como o Postgres os escreve). O `= borda` casa as empatadas exatas e o cursor sai com os
+        // microssegundos — mais de 1.000 linhas no mesmo milissegundo passam da borda (conferido na auditoria do Edge 345cb252,
+        // Z-L3: não é defeito; o `deltas-legado-r1.spec.ts` guarda). A borda como `Date` (milissegundos) repetiria a mesma página
+        // para sempre.
         if (borda) {
           const rb: any = await this.db.execute(sql`
             select * from ${sql.identifier(t.tabela)}
@@ -1399,16 +1517,19 @@ export class SyncService {
           )
             ? sql` or (excluded.status = 'fechada' and caixa_sessao.status = 'fechada' and excluded.updated_at = caixa_sessao.updated_at and ${ordemDoFechamento('excluded')} > ${ordemDoFechamento('caixa_sessao')})`
             : sql``;
-        // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável).
+        // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável). A MESMA regra que a conferência
+        // por id usa (`colunaDoDesempate`, EDGE-R1-80); a versão da loja chega com o microssegundo (o texto do envio). A coluna
+        // vem dela (lateral C-L2): na que só sobe com o cursor de alteração, o cursor (`atualizado_em` do `pagamento_tef`).
+        const desempate = colunaDoDesempate(lote.tabela, colunas);
         const conflito =
-          (modo === 'lww' || colunas.has('updated_at')) && setCols.length && colunas.has(lwwCol)
+          desempate && setCols.length
             ? sql`on conflict (id) do update set ${sql.join(
                 // + as colunas do recibo do Visto que a loja de antes da 536 não manda (`extrasDoKdsAusentes`).
                 [...setCols, ...extrasDoKdsAusentes(lote.tabela, colunas, cols)].map((c) => sql`${sql.identifier(c)} = ${valorDoPush(c)}`),
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(desempate)} < excluded.${sql.identifier(desempate)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo
@@ -1686,6 +1807,21 @@ const LIMITE_PEDIDOS_POR_ID = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // As colunas de versão que a conferência final da descarga compara (EDGE-R3-01): as do cursor do envio do servidor da loja.
 const COLUNAS_DE_VERSAO = new Set(['updated_at', 'created_at', 'atualizado_em', 'criado_em']);
+// EDGE-R1-80 (auditoria do edge, PDF 345cb252, 07/12/2026): a coluna pela qual o push DESEMPATA a linha que já existe aqui
+// (update-se-mais-nova) — ou `null`, quando o push só acrescenta (`on conflict do nothing`: a cópia daqui nunca muda pelo envio).
+// A conferência por id compara essa MESMA coluna com o mesmo valor (o texto com o microssegundo que a loja manda).
+// Lateral C-L2 (V91, família do ERR-453): a tabela que SÓ SOBE com o cursor numa coluna de ALTERAÇÃO (`atualizado_em` — o
+// `pagamento_tef`, carimbado pelo gatilho da mig 272 a cada mudança) desempata por ele. Ela era "só acrescenta" (só olhava o
+// `updated_at`, que ela não tem): o comprovante subia 'pendente' e a aprovação com o NSU, que o envio levava pelo cursor, era
+// descartada aqui para sempre — e a conferência por id a reenviava a cada passada, sem efeito.
+const CURSORES_DE_ALTERACAO = new Set(['updated_at', 'atualizado_em']);
+function colunaDoDesempate(tabela: string, colunas: Set<string>): string | null {
+  const modo = modoPush(tabela);
+  if (modo === 'lww') return colunas.has(colunaLWW(tabela)) ? colunaLWW(tabela) : null;
+  const cursor = colunaLWW(tabela); // o cursor do envio da tabela (`updated_at` quando ela não está na lista)
+  if (CURSORES_DE_ALTERACAO.has(cursor) && colunas.has(cursor)) return cursor;
+  return colunas.has('updated_at') ? 'updated_at' : null;
+}
 
 // Colunas que nunca descem (REDIGIR), fora do pull: a mesma regra para quem devolve linha inteira.
 function semSegredos(tabela: string, rows: any[]): any[] {
@@ -1698,10 +1834,35 @@ function semSegredos(tabela: string, rows: any[]): any[] {
   });
 }
 
-// Exceção da janela: registro ainda aberto desce mesmo antigo (ver JANELA_ABERTOS).
-function abertoOu(tabela: string, colunas: Set<string>) {
-  const cond = JANELA_ABERTOS[tabela];
-  return cond && colunas.has('status') ? sql` or (${sql.raw(cond)})` : sql``;
+// Exceção da janela: o registro aberto (ou que saiu do aberto dentro dela) e os DEPENDENTES dele descem mesmo antigos
+// (`JANELA_EXCECAO`, EDGE-R1-83). Sem uma coluna da regra na tabela, fica só a janela.
+function abertoOu(tabela: string, colunas: Set<string>, tenantId: string, limite: SQL) {
+  const regra = JANELA_EXCECAO[tabela];
+  return regra && regra.colunas.every((c) => colunas.has(c)) ? sql` or (${regra.cond(tenantId, limite)})` : sql``;
+}
+
+/**
+ * A janela do espelho de uma tabela — a MESMA no arquivo da restauração (`snapshot`) e nos deltas (`pull`/`restore`), EDGE-R1-83.
+ * Transacional pesado desce dos últimos `dias` (pela criação quando existe — "N dias de vendas"; senão pelo cursor), mais a
+ * exceção do registro aberto e dos dependentes dele. Controle e catálogo: sem janela.
+ */
+function janelaDoEspelho(tabela: string, colunas: Set<string>, cursor: string, tenantId: string, dias: number): SQL {
+  const janelaCol = colunas.has('created_at') ? 'created_at' : cursor;
+  if (!TABELAS_JANELA_MIRROR.has(tabela) || !colunas.has(janelaCol)) return sql``;
+  const limite = sql`now() - (${dias} * interval '1 day')`;
+  return sql` and (${sql.identifier(janelaCol)} >= ${limite}${abertoOu(tabela, colunas, tenantId, limite)})`;
+}
+
+/** O arquivo da restauração lê tudo num retrato só (EDGE-R1-84): todas as páginas e tabelas na mesma transação de leitura. */
+const RETRATO_DO_ARQUIVO = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+
+/**
+ * Quanto do arquivo da restauração (já comprimido) pode esperar na memória pela rede da loja, para a transação do retrato fechar
+ * quando a leitura do banco termina (V167). `SYNC_SNAPSHOT_FOLGA_MB` (padrão 64 MB; o mínimo é o pedaço do gzip, 16 KB).
+ */
+function folgaDoArquivoBytes(): number {
+  const mb = process.env.SYNC_SNAPSHOT_FOLGA_MB ? Number(process.env.SYNC_SNAPSHOT_FOLGA_MB) : NaN;
+  return Math.max(16 * 1024, Math.round((Number.isFinite(mb) && mb >= 0 ? mb : 64) * 1024 * 1024));
 }
 
 // jsonb/arrays viram string; o resto passa como está (pg casta pelo tipo da coluna). `undefined` no template do Drizzle

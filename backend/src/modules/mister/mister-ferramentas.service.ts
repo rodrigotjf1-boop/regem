@@ -25,6 +25,7 @@ import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { EscalaService } from '../escala/escala.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { LicencaService } from '../licenca/licenca.service';
+import { copiaDeSegurancaParaOMister } from '../licenca/saude-do-servidor';
 import { IbptService } from '../fiscal/ibpt/ibpt.service';
 import { hojeNaUf, statusIbpt } from '../fiscal/ibpt/ibpt-tabela';
 import { ModuloService } from '../modulo/modulo.service';
@@ -3357,7 +3358,9 @@ export class MisterFerramentasService {
             comSinalAgora: !!s.online,
             versao: s.versao ? String(s.versao) : null,
             ultimaSincronizacaoHaMinutos: minutosDesde(s.ultimoSync, Date.now()),
-            copiaDeSeguranca: s.backup ? { emDia: !!s.backup.ok, haHoras: s.backup.horas ?? null } : null,
+            // Z-L5 (auditoria do Edge 345cb252): pela régua da tela (V74) — a cópia velha, o servidor sem notícia e a cópia sem a
+            // soma de integridade não saem "em dia".
+            copiaDeSeguranca: copiaDeSegurancaParaOMister(s, Date.now()),
             precisaDeManutencao: !!s.precisaManutencao,
             ...(e.lojaUnica ? {} : { observacao: 'A empresa tem mais de uma loja: esta é a situação do servidor instalado mais recente.' }),
           };
