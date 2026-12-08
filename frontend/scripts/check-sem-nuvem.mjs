@@ -11,13 +11,23 @@ import ts from 'typescript';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'check-sem-nuvem-'));
-async function carregar(caminho, nome) {
-  const js = ts.transpileModule(readFileSync(caminho, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
+// Cada arquivo vai SOZINHO para a pasta temporária: o import relativo dele não existe lá. O que ele importa se transpila junto
+// e o caminho se troca no texto (`trocar`), como no check:ordem-de-producao. Import relativo que sobrar reprova com o nome dele —
+// sem isso, o arquivo que ganha um import (o `common/modo` da EDGE-R1-102) quebrava o check com ERR_MODULE_NOT_FOUND.
+async function carregar(caminho, nome, trocar = (t) => t) {
+  const js = trocar(
+    ts.transpileModule(readFileSync(caminho, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+    }).outputText,
+  );
+  const soltos = [...js.matchAll(/from ['"](\.{1,2}\/[^'"]+)['"]/g)].map((m) => m[1]).filter((c) => !c.endsWith('.mjs'));
+  if (soltos.length) {
+    throw new Error(`check:sem-nuvem — ${nome} importa ${soltos.join(', ')}, que não foi carregado aqui: transpile-o junto e troque o caminho (como o common/modo)`);
+  }
   writeFileSync(join(tmp, nome), js);
   return import(pathToFileURL(join(tmp, nome)).href);
 }
+const backend = join(aqui, '..', '..', 'backend', 'src');
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -28,7 +38,10 @@ const caso = (nome, fn) => {
 
 try {
   const T = await carregar(join(aqui, '..', 'src', 'lib', 'sem-nuvem.ts'), 'sem-nuvem.mjs');
-  const S = await carregar(join(aqui, '..', '..', 'backend', 'src', 'modules', 'edge', 'conexao-nuvem.ts'), 'conexao-nuvem.mjs');
+  await carregar(join(backend, 'common', 'modo.ts'), 'modo.mjs');
+  const S = await carregar(join(backend, 'modules', 'edge', 'conexao-nuvem.ts'), 'conexao-nuvem.mjs', (t) =>
+    t.replace(/from '\.\.\/\.\.\/common\/modo'/g, "from './modo.mjs'"),
+  );
   const agora = Date.parse('2026-11-14T22:00:00Z');
   const ha = (min) => new Date(agora - min * 60_000).toISOString();
 
