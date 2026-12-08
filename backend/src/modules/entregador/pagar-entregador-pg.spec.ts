@@ -383,4 +383,186 @@ descrever('pagar o entregador (Postgres)', () => {
       }
     });
   });
+
+  // OS DIAS DO RELATÓRIO POR ENTREGADOR PELO INTERVALO NA COLUNA (lateral L3 da auditoria de Relatórios R1, 08/12/2026): as
+  // entregas, os bairros, os dias trabalhados e as saídas comparavam a data convertida NA coluna — `(concluido_em at time zone
+  // …)::date between` — e a V48 pede o intervalo sobre a própria coluna (`noPeriodoDeDias`), a regra da R2 de Desempenho
+  // (DES-R1-25). Correção de regra, não de número: a prova é (1) a GUARDA sobre o código (no fim do arquivo, reprova no antigo)
+  // e (2) a EQUIVALÊNCIA com a cópia literal das consultas antigas, com a sessão do banco em três fusos, nas viradas do dia — a
+  // entrega e a saída às 00:00:00 entram, às 23:59:59,500 entram, as da véspera e do dia seguinte não —, com e sem a loja.
+  describe('relatório por entregador: os dias pelo intervalo na coluna (L3, V48)', () => {
+    const DIA = '2026-09-10';
+    const DIARIA = 1000; // a diária conta pelos dias trabalhados: os ganhos provam também os "dias"
+    let t: string, A: string, B: string, p: string;
+    const instante = (relogio: string) => `${relogio}-03`; // horário de Brasília
+
+    /** As consultas ANTIGAS do `relatorioEntregadores` (cópia literal: a data convertida na coluna), montadas como o serviço monta. */
+    const antigo = async (conexao: Pool, ini: string, fim: string, loja: string | null) => {
+      const sel = async (s: string, extra: any[] = []) => (await conexao.query(s, [t, ini, fim, ...extra])).rows;
+      const uni = loja ? `and unidade_id = $4` : '';
+      const daLoja = loja ? [loja] : [];
+      const [q1] = await sel(
+        `select entregador_id,
+             count(*)::int entregas,
+             coalesce(round(sum(coalesce(taxa_entrega, 0)) * 100), 0)::bigint taxas_centavos,
+             count(distinct (concluido_em at time zone 'America/Sao_Paulo')::date)::int dias
+      from pedido_externo
+      where tenant_id = $1 and entregador_id is not null and status = 'concluido'
+        and (concluido_em at time zone 'America/Sao_Paulo')::date between $2::date and $3::date
+        ${uni}
+      group by entregador_id`,
+        daLoja,
+      );
+      const q2 = await sel(
+        `select entregador_id, coalesce(nullif(trim(endereco_bairro), ''), '—') bairro, count(*)::int n
+      from pedido_externo
+      where tenant_id = $1 and entregador_id is not null and status = 'concluido'
+        and (concluido_em at time zone 'America/Sao_Paulo')::date between $2::date and $3::date
+        ${uni}
+      group by entregador_id, bairro order by n desc`,
+        daLoja,
+      );
+      const daSaida = `s.tenant_id = $1 and s.status = 'concluida' and s.concluida_em is not null
+        and (s.criado_em at time zone 'America/Sao_Paulo')::date between $2::date and $3::date`;
+      const [q3] = loja
+        ? await sel(
+            `with saida as (
+        select s.id, s.colaborador_id, extract(epoch from (s.concluida_em - s.criado_em)) as dur, s.total_paradas
+          from entregador_saida s
+         where ${daSaida}
+      ), parte as (
+        select pe.saida_id, (count(*) filter (where pe.unidade_id = $4))::numeric / count(*) as fracao
+          from pedido_externo pe
+         where pe.tenant_id = $1 and pe.saida_id in (select id from saida)
+         group by pe.saida_id
+      )
+      select s.colaborador_id,
+             coalesce(round(sum(s.dur * p.fracao)), 0)::bigint dur_seg,
+             coalesce(sum(s.total_paradas * p.fracao), 0)::float8 paradas,
+             count(*)::int ciclos
+        from saida s join parte p on p.saida_id = s.id
+       where p.fracao > 0
+       group by s.colaborador_id`,
+            daLoja,
+          )
+        : await sel(`
+      select s.colaborador_id,
+             coalesce(sum(extract(epoch from (s.concluida_em - s.criado_em))), 0)::bigint dur_seg,
+             coalesce(sum(s.total_paradas), 0)::int paradas,
+             count(*)::int ciclos
+      from entregador_saida s
+      where ${daSaida}
+      group by s.colaborador_id`);
+      // O que o serviço monta com elas (um entregador só, "diária + taxas", taxa real).
+      const entregas = Number(q1?.entregas ?? 0);
+      const dias = Number(q1?.dias ?? 0);
+      const ganhos = DIARIA * dias + (entregas > 0 ? Number(q1?.taxas_centavos ?? 0) : 0);
+      const dur = Number(q3?.dur_seg ?? 0);
+      const paradas = Number(q3?.paradas ?? 0);
+      const tempo = paradas > 0 ? Math.round(dur / paradas) : null;
+      const ciclos = Number(q3?.ciclos ?? 0);
+      const linhas =
+        entregas > 0 || ciclos > 0
+          ? [{ entregas, dias, ganhos, tempo, ciclos, bairros: ordenar(q2.map((b: any) => ({ bairro: String(b.bairro), n: Number(b.n) }))) }]
+          : [];
+      return { linhas, totais: { entregadores: linhas.length, entregas, ganhosCentavos: ganhos, tempoMedioSeg: tempo } };
+    };
+    /** Os bairros empatados saem em qualquer ordem nas duas versões (`order by n desc`): compara-se pela contagem e pelo nome. */
+    const ordenar = (bs: { bairro: string; n: number }[]) => [...bs].sort((a, b) => b.n - a.n || (a.bairro < b.bairro ? -1 : a.bairro > b.bairro ? 1 : 0));
+    const doServico = (r: any) => ({
+      linhas: r.entregadores.map((l: any) => ({
+        entregas: l.entregas, dias: l.dias, ganhos: l.ganhosCentavos, tempo: l.tempoMedioSeg, ciclos: l.ciclos, bairros: ordenar(l.bairros),
+      })),
+      totais: r.totais,
+    });
+
+    beforeAll(async () => {
+      t = (await q(`insert into empresa (nome) values ('teste relatório do entregador pelos dias') returning id`))[0].id as string;
+      empresas.push(t);
+      A = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [t]))[0].id as string;
+      B = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [t]))[0].id as string;
+      p = (await q(`insert into colaborador (tenant_id, nome) values ($1, 'Moto Dois') returning id`, [t]))[0].id as string;
+      await q(
+        `insert into entregador_perfil_pagamento (tenant_id, colaborador_id, modelo, base_taxa, periodicidade, diaria_centavos)
+         values ($1, $2, 'diaria_taxas', 'real', 'dia', $3)`,
+        [t, p, DIARIA],
+      );
+      const saida = async (de: string, ate: string, paradas: number) =>
+        (await q(
+          `insert into entregador_saida (tenant_id, colaborador_id, status, total_paradas, criado_em, concluida_em)
+           values ($1, $2, 'concluida', $3, $4::timestamptz, $5::timestamptz) returning id`,
+          [t, p, paradas, instante(de), instante(ate)],
+        ))[0].id as string;
+      const entrega = (loja: string, taxa: number, bairro: string, quando: string, saidaId: string | null, status = 'concluido') =>
+        q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, status, total, taxa_entrega, endereco_bairro, entregador_id, concluido_em, saida_id)
+           values ($1, $2, 'cardapio', 'entrega', $3, 40, $4, $5, $6, $7::timestamptz, $8)`,
+          [t, loja, status, taxa, bairro, p, instante(quando), saidaId],
+        );
+      // As viradas do dia 10, no horário de Brasília (as entregas pela conclusão; as saídas pela criação):
+      const s0 = await saida('2026-09-09 23:59:59.500', '2026-09-10 00:20:00', 1); // criada na véspera, meio segundo antes: fora do dia 10
+      await entrega(A, 3, 'Véspera', '2026-09-09 23:59:59.500', s0); // véspera: fora do dia 10
+      const s1 = await saida('2026-09-10 00:00:00', '2026-09-10 00:30:00', 1); // 00:00:00 em ponto: entra
+      await entrega(A, 4, 'Meia-noite', '2026-09-10 00:00:00', s1); // 00:00:00 em ponto: entra
+      const s2 = await saida('2026-09-10 21:00:00', '2026-09-10 21:45:00', 1); // 21h de Brasília: já é dia 11 em UTC
+      await entrega(B, 5, 'Noite', '2026-09-10 21:30:00', s2);
+      const s3 = await saida('2026-09-10 23:59:59.500', '2026-09-11 00:09:59.500', 2); // o último meio segundo do dia 10: entra
+      await entrega(A, 6, 'Fim do dia', '2026-09-10 23:59:59.500', s3); // o último meio segundo do dia 10: entra
+      await entrega(B, 7, 'Dia seguinte', '2026-09-11 00:00:00', s3); // a meia-noite seguinte: é do dia 11
+      const s4 = await saida('2026-09-11 01:50:00', '2026-09-11 02:10:00', 1);
+      await entrega(A, 8, 'Madrugada', '2026-09-11 02:00:00', s4);
+      await entrega(A, 9, 'Cancelado', '2026-09-10 12:00:00', null, 'cancelado'); // não concluído: fora de tudo
+    });
+    afterAll(async () => {
+      await pool.query('delete from pedido_externo where tenant_id = $1', [t]).catch(() => {});
+      await pool.query('delete from entregador_saida where tenant_id = $1', [t]).catch(() => {});
+    });
+
+    it.each(['UTC', 'America/Sao_Paulo', 'Asia/Tokyo'])(
+      'EQUIVALÊNCIA: entregas, dias, ganhos, bairros e saídas iguais aos das consultas antigas, nas viradas do dia (sessão em %s)',
+      async (fuso) => {
+        const p2 = new Pool({ connectionString: URL_PG, max: 2, options: `-c timezone=${fuso}` });
+        try {
+          const svc2 = new EntregadorService(drizzle(p2, { schema }) as any, { listarEntregadores: async () => [{ id: p, nome: 'Moto Dois' }] } as any, {} as any);
+          const relatorio = async (ini: string, fim: string, loja: string | null) =>
+            doServico(await svc2.relatorioEntregadores(t, ini, fim, loja, true));
+          const periodos: [string, string][] = [[DIA, DIA], ['2026-09-09', '2026-09-09'], ['2026-09-11', '2026-09-11'], ['2026-09-09', '2026-09-11'], ['2026-09-12', '2026-09-12']];
+          for (const [ini, fim] of periodos)
+            for (const loja of [null, A, B]) expect({ ini, fim, loja, r: await relatorio(ini, fim, loja) }).toEqual({ ini, fim, loja, r: await antigo(p2, ini, fim, loja) });
+          // Os números do dia 10, pela construção: as entregas das 00:00:00, das 21h30 e das 23:59:59,500 (R$ 15 de taxa + 1 diária);
+          // as saídas das 00:00 (1.800 s), das 21h (2.700 s) e das 23:59:59,500 (600 s, 2 paradas) → 5.100 s ÷ 4 paradas.
+          expect(await relatorio(DIA, DIA, null)).toEqual({
+            linhas: [{
+              entregas: 3, dias: 1, ganhos: 2500, tempo: 1275, ciclos: 3,
+              bairros: [{ bairro: 'Fim do dia', n: 1 }, { bairro: 'Meia-noite', n: 1 }, { bairro: 'Noite', n: 1 }],
+            }],
+            totais: { entregadores: 1, entregas: 3, ganhosCentavos: 2500, tempoMedioSeg: 1275 },
+          });
+          // A Loja A no dia 10: as entregas das 00:00:00 e das 23:59:59,500 (R$ 10 + 1 diária); a saída das 00:00 inteira (1.800 s,
+          // 1 parada) e a das 23:59:59,500 pela metade (300 s, 1 parada) → 1.050 s.
+          expect(await relatorio(DIA, DIA, A)).toEqual({
+            linhas: [{ entregas: 2, dias: 1, ganhos: 2000, tempo: 1050, ciclos: 2, bairros: [{ bairro: 'Fim do dia', n: 1 }, { bairro: 'Meia-noite', n: 1 }] }],
+            totais: { entregadores: 1, entregas: 2, ganhosCentavos: 2000, tempoMedioSeg: 1050 },
+          });
+          // Os dias 10 e 11 juntos: 2 dias trabalhados (a diária duas vezes) e as 5 entregas desses dias.
+          expect((await relatorio(DIA, '2026-09-11', null)).linhas[0]).toMatchObject({ entregas: 5, dias: 2, ganhos: 2000 + 3000 });
+        } finally {
+          await p2.end();
+        }
+      },
+    );
+  });
+});
+
+describe('GUARDA (V48): o relatório por entregador não compara a data convertida na coluna (L3)', () => {
+  it('nenhum `(coluna at time zone …)::date between|=` no corpo do relatorioEntregadores', () => {
+    const fonte = readFileSync(join(__dirname, 'entregador.service.ts'), 'utf8');
+    const inicio = fonte.indexOf('async relatorioEntregadores(');
+    const fim = fonte.indexOf('\n  async ', inicio + 1);
+    expect(inicio).toBeGreaterThan(0);
+    const corpo = fonte.slice(inicio, fim);
+    expect(corpo).toContain('noPeriodoDeDias(');
+    const convertidas = corpo.match(/\(\s*[a-z_][a-z0-9_.]*\s+at time zone\s+'America\/Sao_Paulo'\s*\)\s*::\s*date\s*(between|=|>=|<=|<|>)/gi) ?? [];
+    expect(convertidas).toEqual([]);
+  });
 });
