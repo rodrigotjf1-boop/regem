@@ -5,22 +5,25 @@ import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { SyncService } from './sync.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// AUDITORIA DO EDGE (PDF 345cb252, 07/12/2026) — FRENTE D, a conferência rápida dos pedidos (ERR-280):
+// AUDITORIA DO EDGE (PDF 345cb252, 07/12/2026) — FRENTE D, a conferência rápida dos pedidos (ERR-280) e os laterais da frente A:
 //  • EDGE-R1-81: a lista da nuvem parava nos 500 primeiros da ordem; com 501 esperando a loja, o mais antigo nunca aparecia —
 //    em quatro conferências a loja viu zero faltando e não o pediu. Agora a lista é paginada (prioridade, data, id) e a loja
 //    guarda a posição entre as conferências.
 //  • EDGE-R1-91: o pagamento gravado na nuvem com data anterior ao cursor da loja não descia pelo pull e, com o pedido na mesma
 //    versão dos dois lados, a conferência não o via. Agora a lista leva os ids dos pagamentos de cada pedido.
+//  • D-L2: a conta "pedidos atrás do cursor do pull" devolvia 0 quando a leitura do mapa falhava — agora "não medi" (null).
 // A nuvem é o `SyncService` de verdade (banco do teste, empresas só deste arquivo); a loja é um banco NOVO só deste arquivo,
 // com as migrations do instalador (o daemon mexe no `sync_state`, sem empresa — ERR-329, ERR-990), e o daemon roda de verdade
-// (`--conferir-pedidos`), como o `edge-r1-recebimento-daemon.spec`.
+// (`--conferir-pedidos`), como o `edge-r1-recebimento-daemon.spec`. A falha 57014 só na leitura de
+// `pull_cursores`: o `sync_state` vira tabela particionada por chave (essa chave numa partição só dela), o teste trava SÓ essa
+// partição e o vigia cancela a leitura do daemon presa atrás dela (`pg_cancel_backend`, só nas conexões dele — `PGAPPNAME`, V72).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('edge-r1-conferencia-pedidos.spec: sem TEST_PG_URL — PULADO');
@@ -31,6 +34,7 @@ const BACKEND = join(__dirname, '..', '..', '..');
 // SYNC_DAEMON_DO_TESTE: outra cópia do daemon NA MESMA pasta (a versão antiga, para provar que o teste reprova nela).
 const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(BACKEND, 'edge', 'sync-daemon.mjs');
 const APLICAR = join(BACKEND, 'scripts', 'apply-all-local.mjs');
+const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Roda um processo node ASSÍNCRONO (a nuvem de teste responde neste mesmo processo). */
 function rodar(args: string[], env: Record<string, string>, ms = 300_000): Promise<{ codigo: number; saida: string }> {
@@ -58,6 +62,7 @@ const T = randomUUID();
 const LOJA = randomUUID();
 const SERVIDOR = randomUUID();
 const TOKEN = `tok-r81-${randomUUID()}`;
+const APP = `zz-r81-${process.pid}`;
 let nuvem: Pool;
 let loja: Pool; // a sessão "como o daemon grava": marcada como sync (os gatilhos não carimbam a data nem anotam exclusão)
 let lojaUrl = '';
@@ -196,6 +201,69 @@ async function limparPedidos() {
   await loja.query('delete from pedido_externo where tenant_id = $1', [T]);
   await loja.query('delete from sync_exclusao where tenant_id = $1', [T]); // a exclusão anotada pelo teste do 91 não sobe depois
   await loja.query(`delete from sync_state where chave in ('conferencia_pedidos_apos', 'pull_cursores')`);
+}
+
+// O `sync_state` particionado por chave: `pull_cursores` numa partição só dela (a trava do teste pega só essa leitura).
+async function emTransacao(fn: (c: any) => Promise<void>) {
+  const c = await loja.connect();
+  try {
+    await c.query('begin');
+    await fn(c);
+    await c.query('commit');
+  } catch (e) {
+    await c.query('rollback').catch(() => undefined);
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+async function particionarEstado() {
+  await emTransacao(async (c) => {
+    await c.query(`create table sync_state_p (chave text not null primary key, valor text) partition by list (chave)`);
+    await c.query(`create table sync_state_cur partition of sync_state_p for values in ('pull_cursores')`);
+    await c.query(`create table sync_state_resto partition of sync_state_p default`);
+    await c.query(`insert into sync_state_p select chave, valor from sync_state`);
+    await c.query(`alter table sync_state rename to sync_state_plana`);
+    await c.query(`alter table sync_state_p rename to sync_state`);
+  });
+}
+async function desfazerParticao() {
+  await emTransacao(async (c) => {
+    await c.query(`create table sync_state_volta (chave text primary key, valor text)`);
+    await c.query(`insert into sync_state_volta select chave, valor from sync_state`);
+    await c.query(`drop table sync_state`);
+    await c.query(`drop table sync_state_plana`);
+    await c.query(`alter table sync_state_volta rename to sync_state`);
+  });
+}
+// O vigia (V72): espera a sessão do daemon (`PGAPPNAME` = APP) presa ATRÁS da trava do teste (`pg_blocking_pids` a partir do
+// pid dela) e cancela só a leitura do estado (o 57014); qualquer outra presa antes fica anotada (o teste reprova). Solta a trava.
+function vigiarECancelar(trava: Client, pidTrava: number) {
+  return (async () => {
+    const r = { cancelou: false, outraPresa: '' };
+    const fim = Date.now() + 120_000;
+    while (Date.now() < fim && !r.cancelou && !r.outraPresa) {
+      const presas = (
+        await loja.query(
+          `select pid, query from pg_stat_activity
+            where application_name = $1 and wait_event_type = 'Lock' and $2 = any(pg_blocking_pids(pid))`,
+          [APP, pidTrava],
+        )
+      ).rows;
+      for (const x of presas) {
+        if (!r.cancelou && /select valor from sync_state where chave/i.test(x.query)) {
+          await loja.query('select pg_cancel_backend($1)', [x.pid]);
+          r.cancelou = true;
+        } else if (!r.cancelou) {
+          r.outraPresa = String(x.query).slice(0, 200);
+        }
+      }
+      await espera(40);
+    }
+    await espera(300);
+    await trava.query('rollback').catch(() => undefined);
+    return r;
+  })();
 }
 
 // ── EDGE-R1-81 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -438,6 +506,51 @@ descrever('EDGE-R1-91: a conferência confere os pagamentos de cada pedido', () 
     expect(resultado(r2.saida)).toMatchObject({ faltavam: 0 });
     expect(pedidosPeloId).toHaveLength(1);
     expect(errosDaNuvem).toEqual([]);
+  });
+});
+
+// ── D-L2 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+descrever('D-L2: a conta dos pedidos atrás do cursor não vira zero quando não mediu', () => {
+  afterEach(() => limparPedidos());
+  // O cursor do pedido no mapa da loja 1 h à frente: o pedido que a conferência traz está ATRÁS dele (a conta lida dá 1).
+  const mapaAFrente = () =>
+    JSON.stringify({ pedido_externo: `${new Date(Date.now() + 3600_000).toISOString()}|ffffffff-ffff-ffff-ffff-ffffffffffff` });
+
+  it('controle — com o mapa lido, a conta mede: 1 pedido atrás do cursor', async () => {
+    await gravarEstado('pull_cursores', mapaAFrente());
+    const [id] = await pedidos(1, 0);
+    const r = await conferir();
+    expect(r.codigo).toBe(0);
+    expect(resultado(r.saida)).toMatchObject({ faltavam: 1, gravados: 1, foraDoCursor: 1 });
+    expect(await naLoja([id])).toBe(1);
+  });
+
+  it('o cancelamento (57014) só na leitura de pull_cursores: "não medi" (null), nunca 0 — e o pedido entra do mesmo jeito', async () => {
+    await gravarEstado('pull_cursores', mapaAFrente());
+    const [id] = await pedidos(1, 0);
+    await particionarEstado();
+    const trava = new Client({ connectionString: lojaUrl });
+    await trava.connect();
+    try {
+      const pidTrava = (await trava.query('select pg_backend_pid() as p')).rows[0].p as number;
+      await trava.query('begin');
+      await trava.query('lock table sync_state_cur in access exclusive mode');
+      const vigia = vigiarECancelar(trava, pidTrava);
+      const r = await conferir({ PGAPPNAME: APP });
+      const v = await vigia;
+      expect(v.outraPresa).toBe('');
+      expect(v.cancelou).toBe(true);
+      expect(r.codigo).toBe(0);
+      // antes: "foraDoCursor":0 — a telemetria recebia um zero que ninguém mediu
+      expect(resultado(r.saida)).toMatchObject({ faltavam: 1, gravados: 1, foraDoCursor: null });
+      expect(r.saida).toMatch(/não deu para medir quantos estavam atrás do cursor do pull/);
+      expect(await naLoja([id])).toBe(1); // a conta é só observação: o pedido entrou
+    } finally {
+      await trava.query('rollback').catch(() => undefined);
+      await trava.end().catch(() => undefined);
+      await desfazerParticao();
+    }
   });
 });
 

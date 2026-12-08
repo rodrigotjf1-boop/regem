@@ -3443,10 +3443,18 @@ async function gravarPedidosDaNuvem(tabelas, soPeloPagamento = new Set()) {
 // Quantos dos pedidos que a conferência trouxe estavam ATRÁS do cursor do pull — o pull já tinha passado da versão deles
 // e nunca os traria (o ERR-280 acontecendo). Vai para a telemetria: é a prova, ou não, de que isso ocorre na loja.
 // Comparação no Postgres, com a versão completa (`__v`, microssegundo) e a mesma ordem do keyset da nuvem.
+// D-L2 (lateral da frente A na auditoria do Edge, 07/12/2026 — V153): a leitura do mapa caía num `try` que devolvia 0 em
+// qualquer falha — a telemetria dizia "nenhum atrás do cursor" quando NÃO MEDIU. Agora o mapa é lido pela régua do recebimento
+// (`lerCursoresDoPull`): a falha da leitura, o mapa ilegível ou a comparação que falhou dão `null` (não medido); só o mapa lido
+// sem posição do pedido é zero medido (o pull não passou de nenhum).
 async function contarForaDoCursor(pedidos) {
   try {
-    const cursores = JSON.parse(await getState('pull_cursores', '{}')) || {};
-    const cur = String(cursores.pedido_externo ?? '');
+    const lido = await lerCursoresDoPull();
+    if (lido.ilegivel) {
+      console.warn(`  conferência de pedidos: o mapa de cursores do recebimento está ilegível (${lido.ilegivel}) — não medi quantos estavam atrás dele`);
+      return null;
+    }
+    const cur = String(lido.cursores.pedido_externo ?? '');
     if (!cur) return 0;
     const p = cur.indexOf('|');
     const ts = p >= 0 ? cur.slice(0, p) : cur;
@@ -3459,8 +3467,10 @@ async function contarForaDoCursor(pedidos) {
       [comVersao.map((x) => x.__v), comVersao.map((x) => x.id), ts, cid],
     );
     return r.rows[0]?.n ?? 0;
-  } catch {
-    return 0; // só observação: nunca derruba a conferência
+  } catch (e) {
+    // Só observação: nunca derruba a conferência — e nunca vira zero.
+    console.warn(`  conferência de pedidos: não deu para medir quantos estavam atrás do cursor do pull (${causaErro(e)})`);
+    return null;
   }
 }
 
