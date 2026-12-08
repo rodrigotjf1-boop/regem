@@ -137,7 +137,12 @@ Svc "RegemEdgeImpressao" 'edge\impressao-daemon.mjs' $Raiz
 # WEB_INNER_PORT = HTTP interno do Next (so localhost). Ambos precisam vir da env
 # do servico (o edge-web nao sobrescreve envs ja definidas).
 Svc "RegemEdgeWeb" 'edge\edge-web.mjs' $Raiz
-& $Nssm set RegemEdgeWeb AppEnvironmentExtra "PORT=$PortaWeb" "WEB_INNER_PORT=3011" | Out-Null
+# EDGE-R1-125 (auditoria do edge, 07/12/2026): a API diz a tela "Endereco na rede" e aos PCs o endereco
+# https://regem.local:<porta do app> - e lia a porta do app de EDGE_WEB_PORT, que ninguem gravava: instalado com
+# -PortaWeb 3443, o app ouvia na 3443 e a tela mandava copiar a 3001. Agora a API recebe a MESMA porta publica do app,
+# da mesma variavel, e as duas gravacoes conferem o codigo de saida (recusada = pendencia avisada no fim, EDGE-R2-18).
+Gravar-ParametroNssm $Nssm RegemEdgeWeb AppEnvironmentExtra "PORT=$PortaWeb" "WEB_INNER_PORT=3011"
+Gravar-ParametroNssm $Nssm RegemEdgeApi AppEnvironmentExtra "EDGE_WEB_PORT=$PortaWeb"
 
 # Libera as portas do app e da API só na rede local (nunca expostas à internet).
 try {

@@ -17,7 +17,7 @@
 //   csc /target:winexe /out:RegemServidor.exe /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll RegemServidor.cs
 // O arquivo e ASCII: o csc le o fonte na pagina de codigo do Windows. Os acentos da tela vao como \u00e7 etc.
 // Uso: RegemServidor.exe [--raiz "C:\regem-edge\backend"] [--api https://localhost:3002] [--web https://localhost:3001]
-//      RegemServidor.exe ... --abrir painel
+//      RegemServidor.exe ... --abrir painel   (com o icone ja aberto, o pedido vai a ele - EDGE-R1-131 - e este sai)
 //      RegemServidor.exe ... --diagnostico <arquivo>   (le o estado uma vez, grava o que o icone mostraria e sai)
 using System;
 using System.Collections;
@@ -236,15 +236,17 @@ namespace Regem.Servidor
     }
 
     // ===== os servicos do Windows deste servidor (lidos sem precisar de administrador) =====
+    // { nome no Windows, nome na tela, o que para sem ele } - a consequencia e a do papel de cada servico no instalador
+    // (instalar-servicos.ps1 e instalar-tudo.ps1).
     public static class Servicos
     {
         public static readonly string[][] Lista = new string[][]
         {
-            new string[] { "RegemEdgeApi", "Sistema" },
-            new string[] { "RegemEdgePg", "Banco de dados" },
-            new string[] { "RegemEdgeSync", "Sincroniza\u00e7\u00e3o" },
-            new string[] { "RegemEdgeImpressao", "Impress\u00e3o" },
-            new string[] { "RegemEdgeWeb", "Telas" },
+            new string[] { "RegemEdgeApi", "Sistema", "os caixas e os aparelhos da loja ficam sem ele" },
+            new string[] { "RegemEdgePg", "Banco de dados", "o sistema deste servidor fica sem os dados" },
+            new string[] { "RegemEdgeSync", "Sincroniza\u00e7\u00e3o", "esta loja e a nuvem n\u00e3o trocam dados enquanto ela estiver parada" },
+            new string[] { "RegemEdgeImpressao", "Impress\u00e3o", "a fila de impress\u00e3o deste servidor n\u00e3o anda" },
+            new string[] { "RegemEdgeWeb", "Telas", "os PCs n\u00e3o abrem o Regem pelo endere\u00e7o deste servidor" },
         };
         public static bool[] Ler()
         {
@@ -257,6 +259,14 @@ namespace Regem.Servidor
             return r;
         }
         public static int Rodando(bool[] s) { int n = 0; if (s != null) foreach (bool b in s) if (b) n++; return n; }
+        // Os indices dos servicos parados (sem leitura ainda: nenhum - nao se afirma parado o que nao foi lido).
+        public static List<int> Parados(bool[] s)
+        {
+            List<int> r = new List<int>();
+            if (s == null) return r;
+            for (int i = 0; i < Lista.Length && i < s.Length; i++) if (!s[i]) r.Add(i);
+            return r;
+        }
     }
 
     // ===== cores (o tema claro/escuro do Windows) =====
@@ -418,6 +428,64 @@ namespace Regem.Servidor
         }
     }
 
+    // ===== um icone so por sessao do Windows (EDGE-R1-131) =====
+    // A trava diz quem e o icone aberto; o sinal leva a ele o pedido de abrir o painel. Antes, a 2a chamada com --abrir painel
+    // achava a trava ocupada e saia com 0 sem abrir nem avisar ninguem. Agora ela entrega o pedido ao icone aberto (que mostra
+    // o painel) e so entao sai. O padrao e o do icone da estacao (RegemEstacao.cs, --abrir parear).
+    public static class Instancia
+    {
+        public static string Trava = "Local\\RegemServidorBandeja";
+        public static string Sinal = "Local\\RegemServidorAbrirPainel";
+
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processo);
+
+        // So o teste (--teste-entrada): os nomes com um sufixo, para nao encostar no icone de verdade deste computador.
+        public static void ComSufixo(string sufixo)
+        {
+            Trava += sufixo;
+            Sinal += sufixo;
+        }
+
+        // O icone aberto passa a ouvir o pedido de abrir; ao sair, larga o sinal (o icone novo da troca o assume inteiro).
+        public sealed class Escuta : IDisposable
+        {
+            readonly EventWaitHandle ev;
+            readonly RegisteredWaitHandle espera;
+            public Escuta(EventWaitHandle e, RegisteredWaitHandle r) { ev = e; espera = r; }
+            public void Dispose()
+            {
+                try { espera.Unregister(null); } catch { }
+                try { ev.Close(); } catch { }
+            }
+        }
+        public static Escuta Ouvir(WaitOrTimerCallback abrir)
+        {
+            EventWaitHandle ev = new EventWaitHandle(false, EventResetMode.AutoReset, Sinal);
+            return new Escuta(ev, ThreadPool.RegisterWaitForSingleObject(ev, abrir, null, -1, false));
+        }
+
+        // A 2a chamada: entrega o pedido ao icone aberto. O sinal nasce logo depois da trava - quem chega nesse intervalo
+        // tenta de novo ate esperaMs. true = entregue.
+        public static bool Encaminhar(int esperaMs)
+        {
+            try { AllowSetForegroundWindow(-1); } catch { } // ASFW_ANY: o icone aberto pode trazer o painel para a frente
+            DateTime fim = DateTime.UtcNow.AddMilliseconds(esperaMs);
+            for (;;)
+            {
+                try
+                {
+                    using (EventWaitHandle ev = EventWaitHandle.OpenExisting(Sinal)) ev.Set();
+                    return true;
+                }
+                catch (WaitHandleCannotBeOpenedException) { }
+                catch (Exception) { return false; }
+                if (DateTime.UtcNow >= fim) return false;
+                Thread.Sleep(100);
+            }
+        }
+    }
+
     public class Bandeja : ApplicationContext
     {
         readonly Api api;
@@ -436,6 +504,7 @@ namespace Regem.Servidor
         readonly Dictionary<string, string> anterior = new Dictionary<string, string>();
         readonly HashSet<string> avisados = new HashSet<string>();
         string abrirAoLer;
+        Instancia.Escuta pedidoDeAbrir;
 
         public Api Servico { get { return api; } }
 
@@ -456,6 +525,8 @@ namespace Regem.Servidor
             api = a;
             abrirAoLer = abrir;
             ui.CreateControl();
+            // EDGE-R1-131: o --abrir painel de uma 2a chamada chega aqui (ela sai depois de entregar).
+            pedidoDeAbrir = Instancia.Ouvir(delegate { try { ui.BeginInvoke(new MethodInvoker(delegate { MostrarPainel(); })); } catch { } });
             for (int i = 0; i < 3; i++) icones[i] = Desenhar(i);
             icone.Icon = icones[2];
             icone.Text = T.Titulo;
@@ -511,20 +582,34 @@ namespace Regem.Servidor
             return Icon.FromHandle(b.GetHicon());
         }
 
-        // 0 = verde, 1 = amarelo (um caixa, estacao ou KDS caiu), 2 = cinza (o sistema nao responde)
-        public static int Nivel(Dictionary<string, object> est)
+        // 0 = verde, 1 = amarelo (um servico deste computador parado, ou um caixa, estacao ou KDS caiu), 2 = cinza (o sistema
+        // nao responde).
+        // EDGE-R1-124 (auditoria do edge, 07/12/2026): o nivel olhava so a API e os aparelhos - com SO a Sincronizacao parada o
+        // painel mostrava "4 de 5 servicos rodando" com a bolinha verde e "Tudo funcionando". Agora a API E os cinco servicos
+        // decidem, e a frase separa servico parado, sistema que nao responde e aparelho sem contato.
+        public static int Nivel(Dictionary<string, object> est, bool[] servicos)
         {
             if (est == null) return 2;
+            if (Servicos.Parados(servicos).Count > 0) return 1;
             return E.Sim(E.Obj(est, "resumo"), "alerta") ? 1 : 0;
         }
 
-        public static string Situacao(Dictionary<string, object> est)
+        public static string Situacao(Dictionary<string, object> est, bool[] servicos)
         {
             if (est == null) return "O sistema deste servidor n\u00e3o responde";
-            List<string> caidos = new List<string>();
-            foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos.Add(E.Txt(a, "nome"));
-            if (caidos.Count == 0) return "Tudo funcionando";
-            return caidos.Count == 1 ? "1 aparelho parou de responder" : caidos.Count + " aparelhos pararam de responder";
+            List<string> partes = new List<string>();
+            List<int> parados = Servicos.Parados(servicos);
+            if (parados.Count == 1) partes.Add("Servi\u00e7o parado: " + Servicos.Lista[parados[0]][1]);
+            else if (parados.Count > 1)
+            {
+                List<string> nomes = new List<string>();
+                foreach (int i in parados) nomes.Add(Servicos.Lista[i][1]);
+                partes.Add(parados.Count + " servi\u00e7os parados: " + string.Join(", ", nomes.ToArray()));
+            }
+            int caidos = 0;
+            foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos++;
+            if (caidos > 0) partes.Add(caidos == 1 ? "1 aparelho parou de responder" : caidos + " aparelhos pararam de responder");
+            return partes.Count == 0 ? "Tudo funcionando" : string.Join(" \u00b7 ", partes.ToArray());
         }
 
         // Le o estado e os servicos sem travar a tela.
@@ -548,8 +633,8 @@ namespace Regem.Servidor
             ErroLeitura = erro;
             EstadoServicos = sv;
             if (novo != null) LidoEm = DateTime.UtcNow;
-            icone.Icon = icones[Nivel(Estado)];
-            string dica = "Regem servidor: " + Situacao(Estado);
+            icone.Icon = icones[Nivel(Estado, EstadoServicos)];
+            string dica = "Regem servidor: " + Situacao(Estado, EstadoServicos);
             icone.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
             Avisar();
             if (painel != null && !painel.IsDisposed && painel.Visible) painel.Mostrar();
@@ -595,11 +680,20 @@ namespace Regem.Servidor
             Ler();
         }
 
+        // O pedido de abrir que veio de outra chamada (--abrir painel com este icone aberto): mostra, nunca esconde.
+        public void MostrarPainel()
+        {
+            if (painel == null || painel.IsDisposed) painel = new PainelForm(this);
+            if (painel.Visible) { painel.Activate(); return; }
+            painel.Abrir();
+            Ler();
+        }
+
         void MontarMenu()
         {
             menu.Items.Clear();
             Rotulo(T.Titulo, true);
-            Rotulo(Estado == null ? (ErroLeitura != "" ? "N\u00e3o responde: " + ErroLeitura : "Lendo o sistema deste servidor...") : Situacao(Estado));
+            Rotulo(Estado == null ? (ErroLeitura != "" ? "N\u00e3o responde: " + ErroLeitura : "Lendo o sistema deste servidor...") : Situacao(Estado, EstadoServicos));
             menu.Items.Add(new ToolStripSeparator());
             Item("Abrir o painel", delegate { AlternarPainel(); });
             ToolStripMenuItem codigo = new ToolStripMenuItem("Gerar c\u00f3digo para parear");
@@ -722,6 +816,7 @@ namespace Regem.Servidor
         protected override void ExitThreadCore()
         {
             relogio.Stop();
+            if (pedidoDeAbrir != null) pedidoDeAbrir.Dispose();
             icone.Visible = false;
             icone.Dispose();
             base.ExitThreadCore();
@@ -908,17 +1003,24 @@ namespace Regem.Servidor
         void MontarFaixa(Dictionary<string, object> est)
         {
             faixa.Controls.Clear();
-            int nivel = Bandeja.Nivel(est);
+            int nivel = Bandeja.Nivel(est, dona.EstadoServicos);
             faixa.BackColor = nivel == 0 ? c.OkFundo : nivel == 1 ? c.AvisoFundo : c.CritFundo;
             FlowLayoutPanel col = faixa;
-            col.Controls.Add(Rot(Bandeja.Situacao(est), c.Tinta, 9.75f, FontStyle.Bold, Largura - 40));
+            col.Controls.Add(Rot(Bandeja.Situacao(est, dona.EstadoServicos), c.Tinta, 9.75f, FontStyle.Bold, Largura - 40));
             string detalhe;
             if (est == null) detalhe = "Os caixas e os aparelhos da loja tamb\u00e9m ficam sem ele." + (dona.ErroLeitura != "" && dona.ErroLeitura != Api.NaoResponde ? " (" + dona.ErroLeitura + ")" : "");
             else
             {
+                // EDGE-R1-124: o servico parado vem primeiro, com o que para sem ele e o que fazer (o texto do instalador).
+                List<string> linhas = new List<string>();
+                List<int> parados = Servicos.Parados(dona.EstadoServicos);
+                foreach (int i in parados) linhas.Add(Servicos.Lista[i][1] + ": " + Servicos.Lista[i][2] + ".");
+                if (parados.Count > 0) linhas.Add("Reinicie este computador; se continuar parado, fale com o suporte do Regem.");
                 List<string> caidos = new List<string>();
                 foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) if (E.Sim(a, "alerta")) caidos.Add(E.Txt(a, "nome"));
-                detalhe = caidos.Count > 0 ? string.Join(" \u00b7 ", caidos.ToArray()) : "Os aparelhos que avisam presen\u00e7a est\u00e3o respondendo.";
+                if (caidos.Count > 0) linhas.Add(string.Join(" \u00b7 ", caidos.ToArray()));
+                else if (parados.Count == 0) linhas.Add("Os aparelhos que avisam presen\u00e7a est\u00e3o respondendo.");
+                detalhe = string.Join("\r\n", linhas.ToArray());
             }
             col.Controls.Add(Rot(detalhe, c.Tinta, 9, FontStyle.Regular, Largura - 40));
         }
@@ -1292,13 +1394,14 @@ namespace Regem.Servidor
             // Antes de tudo: o caminho e a data deste .exe (a atualizacao pode troca-lo enquanto ele roda - ver Troca).
             Troca.Iniciar(Application.ExecutablePath, args);
             Api api = new Api();
-            string diagnostico = null, abrir = null, captura = null, tema = null, filtro = null, testeTroca = null, trocaOk = null;
+            string diagnostico = null, abrir = null, captura = null, tema = null, filtro = null, testeTroca = null, trocaOk = null, testeEntrada = null;
             bool substituir = false;
             int altura = 660;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--substituir") substituir = true;
                 else if (args[i] == "--teste-troca" && i + 1 < args.Length) testeTroca = args[++i];
+                else if (args[i] == "--teste-entrada" && i + 1 < args.Length) testeEntrada = args[++i];
                 else if (args[i] == "--troca-ok" && i + 1 < args.Length) trocaOk = args[++i];
                 else if (args[i] == "--raiz" && i + 1 < args.Length) api.Raiz = args[++i];
                 else if (args[i] == "--api" && i + 1 < args.Length) api.Base = args[++i];
@@ -1341,18 +1444,41 @@ namespace Regem.Servidor
                 return b.Estado == null ? 2 : 0;
             }
 
+            // Teste da entrada (EDGE-R1-131): a MESMA trava, o mesmo encaminhamento e a mesma escuta, com os nomes de teste e a
+            // abertura do painel trocada por uma linha num registro (TesteDaEntrada).
+            if (testeEntrada != null) Instancia.ComSufixo("-teste-" + System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(testeEntrada), "[^A-Za-z0-9-]", "-"));
             bool novo;
-            using (Mutex m = new Mutex(true, "Local\\RegemServidorBandeja", out novo))
+            using (Mutex m = new Mutex(true, Instancia.Trava, out novo))
             {
                 if (!novo)
                 {
+                    // EDGE-R1-131: o icone ja esta aberto e pediram o painel (--abrir painel) - entrega o pedido a ele antes de
+                    // sair (antes saia com 0 sem abrir nem encaminhar). 5 = nao deu para entregar (o aberto nao atendeu em 10 s).
+                    if (abrir != null && !substituir) return Instancia.Encaminhar(10000) ? 0 : 5;
                     // Aberto pelo icone antigo que a atualizacao trocou: espera ele sair (a trava fica abandonada ao sair).
                     if (!substituir) return 0;
                     try { if (!m.WaitOne(30000)) return 0; } catch (AbandonedMutexException) { }
                 }
+                if (testeEntrada != null) return TesteDaEntrada(testeEntrada, abrir);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new Bandeja(api, abrir));
+            }
+            return 0;
+        }
+
+        // So o teste (--teste-entrada <registro>): o icone "aberto" anota que esta no ar, abre o painel se veio --abrir (uma linha
+        // no registro, no lugar da janela) e atende os pedidos encaminhados pela MESMA escuta do icone de verdade, ate o
+        // <registro>.fim aparecer (no maximo 60 s).
+        static int TesteDaEntrada(string registro, string abrir)
+        {
+            object trava = new object();
+            File.AppendAllText(registro, "no ar\r\n");
+            if (abrir != null) File.AppendAllText(registro, "abriu o painel (" + abrir + ")\r\n");
+            using (Instancia.Ouvir(delegate { lock (trava) File.AppendAllText(registro, "abriu o painel (encaminhado)\r\n"); }))
+            {
+                DateTime fim = DateTime.UtcNow.AddSeconds(60);
+                while (DateTime.UtcNow < fim && !File.Exists(registro + ".fim")) Thread.Sleep(100);
             }
             return 0;
         }
@@ -1365,8 +1491,13 @@ namespace Regem.Servidor
             {
                 Dictionary<string, object> est = api.Chamar("GET", "/estado", null);
                 Dictionary<string, object> s = E.Obj(est, "servidor");
-                sb.AppendLine("nivel=" + Bandeja.Nivel(est));
-                sb.AppendLine("situacao=" + Bandeja.Situacao(est));
+                // EDGE-R1-124: o que o icone mostraria = a API E os cinco servicos deste computador.
+                bool[] sv = Servicos.Ler();
+                sb.AppendLine("nivel=" + Bandeja.Nivel(est, sv));
+                sb.AppendLine("situacao=" + Bandeja.Situacao(est, sv));
+                List<string> servicos = new List<string>();
+                for (int i = 0; i < Servicos.Lista.Length; i++) servicos.Add(Servicos.Lista[i][0] + ":" + (sv[i] ? "rodando" : "parado"));
+                sb.AppendLine("servicos=" + string.Join("|", servicos.ToArray()));
                 sb.AppendLine("servidor=" + E.Txt(s, "versao") + "|" + E.Txt(s, "loja") + "|" + E.Txt(E.Obj(s, "nuvem"), "linha"));
                 foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos"))
                 {

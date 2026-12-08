@@ -4,6 +4,9 @@ import { hostname, networkInterfaces } from 'node:os';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
+import { fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { fusoValido } from '../../common/relogio-no-fuso';
+import { FUSO_OPERACAO } from '../../common/data';
 import { PresencaService } from '../equipamento/presenca.service';
 import {
   HistoricoIp,
@@ -124,8 +127,11 @@ export class RedeLocalService implements OnApplicationBootstrap {
    * `GET /edge/rede`: o que a tela "Servidor local" mostra no servidor da loja. Medição de até 10 min
    * vale; mais velha (ou nenhuma), mede agora. Junta quantos PCs falaram com o servidor nos últimos
    * 3 min. Na nuvem a mesma informação vem pela saúde da batida (`minha-loja/servidor`).
+   * EDGE-R1-112: com o `fuso` da LOJA deste servidor — a tela mostra a medição e a troca de IP nele, nunca no do navegador. A
+   * mesma régua da nuvem (`minha-loja/servidor`, EDGE-R1-73): a loja dele (`EDGE_UNIDADE_ID`) ou a única loja da empresa; sem
+   * isso (ou com o banco fora), o fuso da operação.
    */
-  async ler(tenantId: string): Promise<RedeLocal & { pcsConectados: number }> {
+  async ler(tenantId: string): Promise<RedeLocal & { pcsConectados: number; fuso: string }> {
     if (!ehServidorLocal()) throw new ForbiddenException('Disponível apenas no servidor da loja.');
     const fresca = this.ultima && Date.now() - Date.parse(this.ultima.medidoEm) < 10 * 60_000;
     const rede = (fresca ? this.ultima : await this.medir()) ?? (await this.lerEstado<RedeLocal>('rede_info'));
@@ -142,6 +148,12 @@ export class RedeLocalService implements OnApplicationBootstrap {
       anterior: null,
       medidoEm: new Date().toISOString(),
     };
-    return { ...(rede ?? vazia), pcsConectados: this.presenca?.pcsConectados(tenantId) ?? 0 };
+    const loja = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
+    const fuso = await fusoDaLojaDoEstoque(this.db, tenantId, loja).catch(() => null);
+    return {
+      ...(rede ?? vazia),
+      pcsConectados: this.presenca?.pcsConectados(tenantId) ?? 0,
+      fuso: fusoValido(fuso) ? fuso : FUSO_OPERACAO,
+    };
   }
 }
