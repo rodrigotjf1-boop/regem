@@ -21,7 +21,7 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { EstoqueService } from './estoque.service';
-import { hojeISO } from '../../common/data';
+import { hojeISO, somarDias } from '../../common/data';
 import { ProdutosPlanilhaService } from './produtos-planilha.service';
 import { MovimentacoesService } from './movimentacoes.service';
 import { CreateItemDto } from './dto/create-item.dto';
@@ -289,13 +289,11 @@ export class EstoqueController {
     @Query('inicio') inicio: string,
     @Query('fim') fim: string,
   ) {
-    const hoje = new Date().toISOString().slice(0, 10);
-    const ini =
-      inicio ||
-      new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+    // O padrão (os últimos 30 dias) pelo dia da OPERAÇÃO (V46): o `toISOString()` dava o dia de amanhã depois das 21h.
+    const hoje = hojeISO();
     return this.service.inteligencia(
       user.tenantId,
-      ini,
+      inicio || somarDias(hoje, -29),
       fim || hoje,
       !!user.permissoes?.ver_financeiro,
       atual,

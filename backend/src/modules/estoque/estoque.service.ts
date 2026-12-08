@@ -33,6 +33,7 @@ import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
 import { furoCmv } from '../../common/regras-negocio';
 import { hojeISO, somarDias } from '../../common/data';
+import { diasCivisDoPeriodo, periodoDaTela } from '../../common/periodo';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
@@ -1116,6 +1117,13 @@ export class EstoqueService {
   async inteligencia(tenantId: string, inicio: string, fim: string, verFin = true, atual: string | null = null) {
     const LEAD_TIME_PADRAO = 7;
     const COBERTURA_ALVO_DIAS = 7;
+    // REL-R1-10: o consumo diário divide a saída do período pelo número de DATAS CIVIS dele (05/12 a 05/12 = 1 dia; a noite de
+    // 05/12 18:00 a 06/12 02:00 = 2), no relógio da operação — separado da janela que filtra os movimentos. Antes a conta saía de
+    // `new Date(…)` das pontas: com a hora da tela (`2026-12-05 23:59:59`) o fim virava o fim do dia no fuso do SERVIDOR, a
+    // diferença arredondava para mais um dia e a cobertura de 30 kg com 30 kg de saída no dia aparecia como 2 dias.
+    const periodo = periodoDaTela(inicio, fim);
+    if (!periodo.diaInicial || !periodo.diaFinal) throw new BadRequestException('Período: informe o início e o fim.');
+    const dias = diasCivisDoPeriodo(periodo.diaInicial, periodo.diaFinal);
     const res: any = await this.db.execute(sql`
       -- Saldo, consumo, compras, custo, mínimo e dias de segurança DA LOJA (migs 253 e 257)
       -- — é o que decide o ponto de pedido dela. Em "todas", soma por loja: o estoque de
@@ -1146,13 +1154,6 @@ export class EstoqueService {
       order by i.nome
     `);
     const rows = res.rows ?? res;
-
-    const d0 = new Date(inicio);
-    const d1 = new Date(fim);
-    const dias = Math.max(
-      1,
-      Math.round((d1.getTime() - d0.getTime()) / 86400000) + 1,
-    );
 
     let itens = rows.map((r: any) => {
       const saldo = Number(r.saldo);
