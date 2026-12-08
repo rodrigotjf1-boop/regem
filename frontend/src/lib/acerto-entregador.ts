@@ -856,6 +856,9 @@ export function rodapeDoAcerto(marcadas: number, fora: { numero?: number | null;
   return `${de} · ${fora.length} ficam no débito`;
 }
 
+/** O motivo do servidor entra no meio da frase, antes de ". Nada a receber." — sem o ponto final dele (evita o ".."). */
+const semPontoFinal = (t: string) => t.replace(/[\s.]+$/, '');
+
 /** A linha do resultado de uma comanda que ficou de fora: "#295 já tinha sido recebida às 21:56. Nada a fazer." */
 export function linhaDoResultado(r: ResultadoDoRecebimento, nome: string): { texto: string; tom: 'info' | 'critico'; conferir: boolean } {
   const n = numeroDoPedido(r);
@@ -864,12 +867,13 @@ export function linhaDoResultado(r: ResultadoDoRecebimento, nome: string): { tex
     case 'ja_recebida':
       return { texto: `${n} já tinha sido recebida${quando}. Nada a fazer.`, tom: 'info', conferir: false };
     case 'ja_paga':
-      return { texto: `${n}: ${r.motivo ?? 'o pedido ficou pago'}. Nada a receber.`, tom: 'info', conferir: false };
+      return { texto: `${n}: ${semPontoFinal(r.motivo ?? 'o pedido ficou pago')}. Nada a receber.`, tom: 'info', conferir: false };
     case 'cancelado':
       return { texto: `${n}: o pedido foi cancelado${quando}. Nada a receber.`, tom: 'info', conferir: false };
     default:
       return {
-        texto: `${n} não foi recebida: ${r.motivo ?? ROTULO_DO_RESULTADO[r.situacao].toLowerCase()}. Ela continua no débito de ${nome}.`,
+        // O motivo do código do cliente e o de uma exceção ("erro") chegam com ponto final.
+        texto: `${n} não foi recebida: ${semPontoFinal(r.motivo ?? ROTULO_DO_RESULTADO[r.situacao].toLowerCase())}. Ela continua no débito de ${nome}.`,
         tom: 'critico',
         conferir: r.situacao !== 'nao_achado',
       };

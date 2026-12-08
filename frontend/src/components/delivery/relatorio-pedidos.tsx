@@ -400,7 +400,14 @@ export function RelatorioPedidos() {
                     </b>
                     {veValores && dados.emAberto.apresentar != null && ' (com o troco)'}
                   </span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAcertoAberto(true)}>
+                  {/* O nome inteiro do entregador cabe no celular: o botão quebra a linha (V45; a 320 px passava da janela). */}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-auto min-h-11 whitespace-normal py-2 text-left"
+                    onClick={() => setAcertoAberto(true)}
+                  >
                     {nomeDoEntregador ? `Abrir o acerto de ${nomeDoEntregador}` : 'Abrir o acerto'}
                   </Button>
                 </>

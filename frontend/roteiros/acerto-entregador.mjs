@@ -466,8 +466,10 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     const emCartoes = (await page.locator(`ul[aria-label="${legenda}"]`).count()) > 0;
     if (w <= 414) ok(emCartoes, `pedidos ${w}: no celular a lista vira cartões`);
     if (w >= 1920) ok(!emCartoes && (await page.locator('main table').count()) > 0, `pedidos ${w}: na tela larga a lista é tabela`);
+    // A contagem é um elemento à parte na ficha (o `innerText` põe quebra entre o nome e o número; o `umaLinha` a troca por " / ").
     const situacoes = umaLinha(await page.getByRole('group', { name: 'Situação' }).innerText(), 200);
-    ok(/Todos\s*6/.test(situacoes) && /Em rota\s*3/.test(situacoes) && /Cancelados\s*1/.test(situacoes), `pedidos ${w}: as situações com a contagem do servidor (${situacoes})`);
+    const ficha = (nome, n) => new RegExp(`${nome}[\\s/]*${n}(?!\\d)`).test(situacoes);
+    ok(ficha('Todos', 6) && ficha('Em rota', 3) && ficha('Cancelados', 1), `pedidos ${w}: as situações com a contagem do servidor (${situacoes})`);
     ok(
       (await page.locator('#rel-pedidos-total').count()) === 0 && (await page.getByText('loja em uso').count()) > 0 && S.lojas.every((l) => l !== 'todas'),
       `pedidos ${w}: o gerente lê a loja em uso, sem "Somar todas as lojas" (${JSON.stringify(S.lojas)})`,
@@ -484,7 +486,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     ok(mg.length === 0, `pedidos ${w}: com a gaveta "Ver" aberta, nada fora da janela ${mg.slice(0, 3).join(' | ')}`);
     const frente = await naFrente(page, 'Pedido #301');
     ok(frente === '', `pedidos ${w}: a gaveta "Ver" fica na frente ${frente}`);
-    const tg = umaLinha(await gaveta.innerText(), 400);
+    const tg = umaLinha(await gaveta.innerText(), 10000);
     ok(/Carlos Henrique de Albuquerque Neto/.test(tg) && /Dinheiro/.test(tg) && /🖨 Reimprimir/.test(tg), `pedidos ${w}: a gaveta mostra o entregador, o pagamento e o "🖨 Reimprimir" (${tg.slice(0, 160)})`);
     if (w === 375) await page.screenshot({ path: foto(`pedidos-ver-${w}.png`) });
     await gaveta.getByRole('button', { name: 'Fechar' }).last().click();
@@ -555,14 +557,14 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     const tela = umaLinha(await page.locator('main').innerText(), 50000);
     ok(!/R\$/.test(tela), `sem valores ${w}: nenhum R$ na tela (${(tela.match(/.{0,40}R\$.{0,20}/) ?? [''])[0]})`);
     ok((await page.locator('text=Soma por forma').count()) === 0, `sem valores ${w}: o título é "Pedidos por forma", não "Soma por forma"`);
-    const soma = umaLinha(await page.locator('h3:has-text("Pedidos por forma")').locator('xpath=..').innerText(), 400);
+    const soma = umaLinha(await page.locator('h3:has-text("Pedidos por forma")').locator('xpath=..').innerText(), 10000);
     ok(/Dinheiro[\s/]*2 pedidos/.test(soma) && /Total[\s/]*5 pedidos/.test(soma), `sem valores ${w}: a contagem por forma e o total de pedidos (${soma})`);
     const legenda = 'Pedidos de entrega do período, com o entregador, o pagamento, a situação e as ações';
     const emCartoes = (await page.locator(`ul[aria-label="${legenda}"]`).count()) > 0;
     if (w <= 414) ok(emCartoes, `sem valores ${w}: no celular a lista vira cartões (a legenda sem "o total")`);
     if (w >= 1920) {
       ok(!emCartoes && (await page.locator('main table').count()) > 0, `sem valores ${w}: na tela larga a lista é tabela`);
-      const cab = umaLinha(await page.locator('main table thead').innerText(), 300);
+      const cab = umaLinha(await page.locator('main table thead').innerText(), 10000);
       ok(!/Total/.test(cab), `sem valores ${w}: a tabela sem a coluna "Total" (${cab})`);
     }
     if (w === 375 || w === 1920) await page.screenshot({ path: foto(`pedidos-sem-valores-${w}.png`), fullPage: true });
@@ -573,7 +575,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     const gaveta = page.getByRole('dialog', { name: /^Pedido #301/ });
     await gaveta.waitFor({ timeout: 8000 });
     await gaveta.locator('text=X-Burger artesanal').first().waitFor({ timeout: 8000 });
-    const tg = umaLinha(await gaveta.innerText(), 600);
+    const tg = umaLinha(await gaveta.innerText(), 10000);
     ok(!/R\$/.test(tg) && !/Total/.test(tg) && /Dinheiro/.test(tg), `sem valores ${w}: a gaveta "Ver" com a forma, sem R$ nem total (${tg.slice(0, 160)})`);
     const mg = await medir(page);
     ok(mg.length === 0, `sem valores ${w}: com a gaveta "Ver" aberta, nada fora da janela ${mg.slice(0, 3).join(' | ')}`);
@@ -586,7 +588,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     await page.selectOption('#rel-pedidos-entregador', 'e1');
     const abrirAcerto = page.getByRole('button', { name: 'Abrir o acerto de Carlos Henrique de Albuquerque Neto' });
     await abrirAcerto.waitFor({ timeout: 8000 });
-    const aberto = umaLinha(await abrirAcerto.locator('xpath=..').innerText(), 300);
+    const aberto = umaLinha(await abrirAcerto.locator('xpath=..').innerText(), 10000);
     ok(/Em aberto com a loja/.test(aberto) && /2 comandas/.test(aberto) && !/R\$|troco/.test(aberto), `sem valores ${w}: o "Em aberto" só com as comandas (${aberto})`);
     const mf = await medir(page);
     ok(mf.length === 0, `sem valores ${w}: com o filtro e o "Em aberto", nada fora da janela ${mf.slice(0, 3).join(' | ')}`);
@@ -643,7 +645,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     await page.locator('main button:has-text("Finalizar e pagar")').first().click();
     const aviso = page.getByRole('alertdialog', { name: /ainda tem 2 comandas em aberto/ });
     await aviso.waitFor({ timeout: 8000 });
-    const ta = umaLinha(await aviso.innerText(), 400);
+    const ta = umaLinha(await aviso.innerText(), 10000);
     ok(/R\$\s*174,00/.test(ta) && /Pagar só as recebidas/.test(ta) && /Receber as comandas/.test(ta), `entregadores ${w}: o aviso do pagamento com as duas saídas (${ta.slice(0, 140)})`);
     const ma = await medir(page);
     ok(ma.length === 0, `entregadores ${w}: com o aviso do pagamento aberto, nada fora da janela ${ma.slice(0, 3).join(' | ')}`);
@@ -655,17 +657,17 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     await gaveta.locator('text=O que Carlos tem a apresentar').waitFor({ timeout: 8000 });
     const mg = await medir(page);
     ok(mg.length === 0, `entregadores ${w}: com o acerto aberto, nada fora da janela ${mg.slice(0, 3).join(' | ')}`);
-    const tg = umaLinha(await gaveta.innerText(), 1200);
+    const tg = umaLinha(await gaveta.innerText(), 10000);
     // A contagem do topo conta as três comandas com ele — a "a combinar" também (ela vai pelo Finalizar, mas está com ele).
     ok(/3 comandas em aberto/.test(tg) && /Vai pelo Finalizar/.test(tg) && /Saíram sem entregador · 1/.test(tg) && /É de Carlos/.test(tg), `entregadores ${w}: o acerto com as comandas, a "a combinar" e a que saiu sem ninguém`);
     if (w === 375 || w === 1280) await page.screenshot({ path: foto(`acerto-${w}.png`) });
 
     // "Marcar todas" → "Receber 2 comandas · R$ 174,00" → a conferência, com a senha do gerente (a #301 pede o código).
-    await gaveta.getByRole('button', { name: 'Marcar todas' }).click();
+    await gaveta.getByRole('button', { name: 'Marcar todas', exact: true }).click();
     await gaveta.getByRole('button', { name: /^Receber 2 comandas · R\$\s*174,00$/ }).click();
     const conf = page.getByRole('dialog', { name: 'Receber 2 comandas de Carlos' });
     await conf.waitFor({ timeout: 8000 });
-    const tc = umaLinha(await conf.innerText(), 600);
+    const tc = umaLinha(await conf.innerText(), 10000);
     ok(/Senha de um gerente/.test(tc) && /A senha da supervisão não libera/.test(tc), `entregadores ${w}: a conferência pede a senha de um gerente (${tc.slice(0, 120)})`);
     const mc = await medir(page);
     ok(mc.length === 0, `entregadores ${w}: com a conferência aberta, nada fora da janela ${mc.slice(0, 3).join(' | ')}`);
@@ -685,8 +687,13 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
       corpo?.entregadorId === 'e1' && corpo?.senha === 'senha-de-teste' && corpo?.comandas?.length === 2 && corpo.comandas.every((c) => c.versao && 'codigo' in c),
       `entregadores ${w}: o recebimento manda o entregador, as comandas com a versão e a senha (${JSON.stringify(corpo).slice(0, 160)})`,
     );
-    const tr = umaLinha(await res.innerText(), 600);
-    ok(/Recebida/.test(tr) && /Mudou/.test(tr), `entregadores ${w}: o resultado diz o que foi feito com cada comanda (${tr.slice(0, 160)})`);
+    const tr = umaLinha(await res.innerText(), 10000);
+    // As frases do protótipo ("✓ 6 comandas recebidas agora." · "#305 não foi recebida: … Ela continua no débito do Carlos.");
+    // o motivo simulado termina em ponto, como o do código do cliente e o de uma exceção — a frase não pode sair com "..".
+    ok(
+      /✓ 1 comanda recebida agora\./.test(tr) && /#302 não foi recebida: O pedido mudou depois que a tela leu: confira de novo\. Ela continua no débito de Carlos/.test(tr) && !/\.\./.test(tr),
+      `entregadores ${w}: o resultado diz o que foi feito com cada comanda (${tr.slice(0, 160)})`,
+    );
     const mr = await medir(page);
     ok(mr.length === 0, `entregadores ${w}: com o resultado aberto, nada fora da janela ${mr.slice(0, 3).join(' | ')}`);
     await page.keyboard.press('Escape');
@@ -730,7 +737,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     ok((await dlg.locator('input[type="radio"]:checked').count()) === 0, `painel ${w}: no "Quem leva?" ninguém vem marcado (AE-8)`);
     ok(await dlg.getByRole('button', { name: 'Escolha quem leva' }).isDisabled(), `painel ${w}: o botão espera a escolha`);
     ok((await dlg.locator('text=Sem entregador (de fora)').count()) === 0, `painel ${w}: o pedido a receber não oferece "Sem entregador"`);
-    const td = umaLinha(await dlg.innerText(), 600);
+    const td = umaLinha(await dlg.innerText(), 10000);
     ok(/R\$\s*55,00 em dinheiro/.test(td) && /levar troco: R\$\s*45,00/.test(td) && /em rota com 2 pedidos/.test(td) && /na loja/.test(td), `painel ${w}: o que receber, o troco e onde cada um está (${td.slice(0, 160)})`);
     const m = await medir(page);
     ok(m.length === 0, `painel ${w}: com o "Quem leva?" aberto, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
@@ -770,7 +777,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     await page.locator('main button:has-text("Fechar turno") >> visible=true').first().click();
     const nota = page.locator('[role="note"]', { hasText: 'Ainda estão com os entregadores 4 comandas.' });
     await nota.waitFor({ timeout: 8000 });
-    const tn = umaLinha(await nota.innerText(), 600);
+    const tn = umaLinha(await nota.innerText(), 10000);
     ok(
       /Carlos: 2 · R\$\s*174,00\./.test(tn) && /Sem entregador marcado: 1 · R\$\s*50,00\./.test(tn) && /R\$\s*55,00 de troco/.test(tn) && /Receba antes de fechar/.test(tn),
       `fechar turno ${w}: o aviso diz quem está com quanto (${tn.slice(0, 200)})`,
@@ -803,7 +810,7 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
       await page.locator('.k-card button:has-text("Entregue ao entregador")').first().click();
       const dlg = page.locator('[data-kds-quem-leva]');
       await dlg.waitFor({ timeout: 8000 });
-      const td = umaLinha(await dlg.innerText(), 400);
+      const td = umaLinha(await dlg.innerText(), 10000);
       ok(/Quem leva o #310\?/.test(td) && /Carlos/.test(td) && /em rota com 2/.test(td) && /Jonas/.test(td) && /na loja/.test(td), `kds ${tema} ${w}: "Quem leva o #310?" com os entregadores (${td.slice(0, 120)})`);
       ok((await dlg.locator('[data-kds-sem-entregador]').count()) === 0, `kds ${tema} ${w}: o pedido a receber não oferece "Sem entregador"`);
       const baixos = await botoesBaixos(page, '[data-kds-quem-leva]');

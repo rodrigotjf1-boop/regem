@@ -297,6 +297,13 @@ try {
     tom: 'critico',
     conferir: false,
   });
+  // O motivo que já vem com ponto final (o do código do cliente, `delivery.service` › "Código inválido — confira com o cliente.";
+  // a mensagem de uma exceção, situação "erro") não sai com ".." — achado pelo roteiro de tela, 08/12.
+  assert.equal(
+    A.linhaDoResultado(res(311, 'codigo_invalido', 'Código inválido — confira com o cliente.'), 'Carlos').texto,
+    '#311 não foi recebida: Código inválido — confira com o cliente. Ela continua no débito de Carlos.',
+  );
+  assert.equal(A.linhaDoResultado(res(312, 'ja_paga', 'o pedido ficou pago. '), 'Carlos').texto, '#312: o pedido ficou pago. Nada a receber.');
 
   // O código na conferência (AE-7): com o código digitado, sai; sem ele, a senha de um GERENTE; o presidente, direto.
   assert.equal(A.fraseDoCodigo([], [], [], false), null, 'nenhuma em rota: sem o bloco do código');
