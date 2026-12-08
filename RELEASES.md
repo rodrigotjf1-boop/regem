@@ -16,6 +16,27 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge — PDF de `345cb252` (EDGE-R1-80 a 132, os laterais das frentes e os do integrador), tudo num PR (08/12;
+  PR #1691; ramo `fix/aud-edge-r2`; sem migration; ERR-1626 a ERR-1691).**
+  **Pede `.exe`** — mudaram o `sync-daemon.mjs` (com o `sync-reconciliacao.mjs` e o `sync-pedidos-rapido.mjs` que vão nele), o
+  `restauracao-estado.mjs` (novo), o `marcador-backup.mjs` e o `saude-local.mjs`, os scripts `atualizar.ps1`, `atualizacao-comum.ps1`, `reverter.ps1`,
+  `backup.ps1`, `servicos-do-windows.ps1` e `instalar-servicos.ps1`, e o ícone do servidor (`RegemServidor.cs`): a instalação nova
+  precisa deles. O EDGE-R1-125 (a mesma porta do app ao serviço web e à API) e o I-L2 (o instalador grava a porta sem apagar as
+  outras variáveis da API) saem no MESMO `.exe` — nunca o 125 sem o I-L2.
+  **Vai no `.zip`** — na loja já instalada: o daemon e os scripts da pasta `edge\` e os ícones da `edge\bandeja` (a atualização
+  troca os dois), a API e a tela do servidor da loja (o envio imediato em partes, os avisos de erro pelo cliente da loja, o
+  `regem.local` que acompanha a troca de IP, o "Endereço na rede", a tela Servidor local com a saúde em três estados, a oferta e
+  a resposta perdida do instalar, Equipamentos). **Atenção (ERR-253):** a tarefa da atualização roda o `atualizar.ps1` JÁ
+  instalado — as mudanças da frente H (a parada confirmada, a saúde com o `/entrar`, o pedido vencido, a retenção pelo `seq`)
+  valem na atualização SEGUINTE à que as entrega (ou já com o `.exe`); o I-L1 (a porta da loja já instalada em outra porta) vale
+  na mesma atualização quando a loja tem o `atualizar.ps1` da 1.30.17 ou da 1.30.18 (a piloto), e na seguinte com um anterior
+  (a 1.30.14 do último `.zip`). O `backup.ps1` novo vale da primeira tarefa diária depois da atualização.
+  **A nuvem** recebe no deploy do merge (antes do `.zip`): a conferência paginada (`GET /sync/pedidos-pendentes?apos=`; o daemon
+  antigo, sem o `apos`, segue como antes), o desempate do push pela coluna de alteração com o microssegundo, o arquivo da
+  restauração num retrato só e a janela do espelho com os dependentes, a oferta só da versão que a loja aceita, o 402 com o
+  motivo, a visão da rede pela régua da tela, a batida de presença, o TEF da loja com servidor só pelo servidor (409), o alerta
+  à distribuição pelo `fetchExterno` e o Mister pela régua da cópia de segurança.
+
 - **Delivery — o acerto do entregador com a loja (08/12; PR #1690; frente 2, protótipo `regem-acerto-entregador.html` v2, AE-1 a
   AE-15; sem migration; ramo `feat/acerto-entregador`).**
   **Vai no `.zip`** — na loja: o "Quem leva?" em todo despacho de entrega (Painel, um e vários, e o KDS de despacho; o pedido a

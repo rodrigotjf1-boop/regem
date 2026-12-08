@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, Post, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
+import { ApiQuery } from '@nestjs/swagger';
 import { SyncService } from './sync.service';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from './sync-token.guard';
 import { SyncPushDto } from './dto/push.dto';
@@ -39,9 +40,11 @@ export class SyncController {
   // Conferência rápida dos pedidos (ERR-280): a cada ~30 s o servidor da loja pergunta quais pedidos desta loja ele
   // precisa ter (id e versão) e pede pelo id o que falta — sem depender do cursor do pull. Só a nuvem responde: no
   // servidor da loja é 404 (`@CloudOnly`).
-  // `apos` (EDGE-R1-81): a posição que a página anterior devolveu em `proximo` — a lista é paginada.
+  // `apos` (EDGE-R1-81): a posição que a página anterior devolveu em `proximo` — a lista é paginada. Opcional: sem ele, a
+  // 1ª página (o servidor da loja de versão anterior não o manda).
   @Get('pedidos-pendentes')
   @CloudOnly()
+  @ApiQuery({ name: 'apos', required: false, description: 'A posição que a página anterior devolveu em `proximo`; sem ele, a 1ª página.' })
   pedidosPendentes(@SyncCtx() ctx: SyncCtxData, @Query('apos') apos?: string) {
     return this.service.pedidosPendentes(ctx.tenantId, ctx.unidadeId, apos);
   }
