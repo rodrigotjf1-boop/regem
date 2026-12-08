@@ -102,3 +102,49 @@ export function saudeDoLojista(
     ),
   };
 }
+
+// ===== O QUE PEDE ATENÇÃO — A MESMA REGRA DA TELA (EDGE-R1-104, auditoria do Edge, PDF 345cb252) =====
+// A visão da rede (a tela "Servidor local" sem a loja, o Mister) escolhe UM servidor: o que mais pede atenção. A conta do servidor
+// (`gravidadeDoServidor`) olhava só offline, manutenção, a cópia com problema e a medição velha; a tela marca também o disco abaixo de
+// 2 GB e a cópia com mais de 48 h. Duas lojas online — A com 12 GB e cópia de 1 h, B com 256 MB e cópia de 96 h —: a tela pedia
+// atenção em B, a conta dava zero às duas e a visão escolhia A (a batida mais antiga). Agora as verificações são as MESMAS da tela
+// (`verificacoesDaSaude` de `frontend/src/lib/servidor-local.ts`; o `ativacoes-da-empresa.spec.ts` compara as duas, V74).
+
+/** Abaixo disto o Postgres e o backup começam a falhar — o corte da tela (`DISCO_BAIXO_MB`), do console e do vigia. */
+export const DISCO_BAIXO_MB = 2048;
+/** Cópia mais velha que isto pede atenção — o corte da tela (`BACKUP_VELHO_HORAS`) e do vigia. */
+export const BACKUP_VELHO_HORAS = 48;
+
+export type EstadoDaVerificacao = 'em_dia' | 'atencao' | 'sem_medicao';
+export type VerificacaoDaSaude = { nome: 'Servidor online' | 'Backup' | 'Espaço livre' | 'Manutenção'; estado: EstadoDaVerificacao };
+
+/**
+ * As verificações da saúde de um servidor como a tela as faz (`verificacoesDaSaude` da tela, com a leitura de agora): `srv` = o que
+ * a rota da tela devolve (`online` + o `saudeDoLojista`). Servidor online · Backup (sem cópia, cópia com problema, com mais de 48 h, ou
+ * a medição velha) · Espaço livre (sem número = sem medição; abaixo de 2 GB = atenção) · Manutenção (só quando pedida).
+ */
+export function verificacoesDaSaude(srv: any, agoraMs: number): VerificacaoDaSaude[] {
+  const b = srv?.backup ?? null;
+  const tEm = typeof b?.em === 'string' && b.em ? Date.parse(b.em) : NaN;
+  const horasLidas = num(b?.horas);
+  const horas = Number.isFinite(tEm) ? Math.max(0, Math.round((agoraMs - tEm) / 36e5)) : horasLidas;
+  const med = srv?.medicao ?? null;
+  const tMed = typeof med?.em === 'string' && med.em ? Date.parse(med.em) : NaN;
+  const semNoticia = !!med && (!!med.desatualizada || !Number.isFinite(tMed) || agoraMs - tMed > MEDICAO_VELHA_MS);
+  const backupPede =
+    !b ||
+    b.problema === 'ausente' ||
+    b.problema === 'vazio' ||
+    b.problema === 'ilegivel' ||
+    b.ok === false ||
+    (horas !== null && horas > BACKUP_VELHO_HORAS) ||
+    semNoticia;
+  const disco = num(srv?.discoLivreMb);
+  const v: VerificacaoDaSaude[] = [
+    { nome: 'Servidor online', estado: srv?.online === false ? 'atencao' : srv?.online === true ? 'em_dia' : 'sem_medicao' },
+    { nome: 'Backup', estado: backupPede ? 'atencao' : 'em_dia' },
+    { nome: 'Espaço livre', estado: disco === null ? 'sem_medicao' : disco < DISCO_BAIXO_MB ? 'atencao' : 'em_dia' },
+  ];
+  if (srv?.precisaManutencao) v.push({ nome: 'Manutenção', estado: 'atencao' });
+  return v;
+}
