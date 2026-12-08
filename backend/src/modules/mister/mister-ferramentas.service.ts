@@ -184,6 +184,7 @@ import { lerCalendarioDaLoja, lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCida
 import { type CartaoDoMarketing, type RespostaDoMarketing, cartaoDoMarketing, montarMarketing, situacaoDaLoja } from './mister-marketing';
 import { lerAjustesDoMarketing, lerMarketingDasLojas, semTabelaDoMarketing } from './mister-marketing.leitura';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
+import { sqlLeituraComDiferenca } from '../contagem/diferenca-da-leitura';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
 import {
   ParteDoVencimento,
@@ -1361,14 +1362,17 @@ export class MisterFerramentasService {
     // A loja do link: a de quem recebe, quando ela é presa a uma loja; senão, a da conversa.
     const lojaDoLink = deles.presa ? { atual: deles.presa, nome: deles.lojas[0]?.nome ?? loja.nome } : loja;
     const hoje = hojeISO();
+    // "Com diferença" pela base que o fechamento usou (H3 da auditoria do Estoque, rodada 2 de 07/12/2026 — EST-R1-92, V74): o saldo
+    // no instante da leitura (`saldo_esperado`), não o da abertura — 10 kg abertos, saída de 2 kg, 8 contados não é diferença. A
+    // MESMA régua do histórico da contagem (`sqlLeituraComDiferenca`, com a tolerância do fechamento). E o item só da mesma empresa.
     const [c] = linhas(
       await this.db.execute(sql`
         select count(ci.*)::int as itens,
                (count(*) filter (where ci.contado is not null))::int as contados,
-               (count(*) filter (where ci.contado is not null and ci.contado <> ci.saldo_sistema))::int as "comDiferenca"
+               (count(*) filter (where ${sqlLeituraComDiferenca('ci')}))::int as "comDiferenca"
           from contagem_execucao x
           join contagem_lista l on l.id = x.lista_id and l.tenant_id = x.tenant_id
-          join contagem_item ci on ci.execucao_id = x.id
+          join contagem_item ci on ci.execucao_id = x.id and ci.tenant_id = x.tenant_id
          where x.tenant_id = ${e.tenantId}::uuid and x.data = ${hoje}::date ${sqlUnidade('l.unidade_id', lojaDoLink.atual)}`),
     );
     const naLoja = lojaDoLink.nome === 'todas as lojas' ? 'em nenhuma loja' : `na ${lojaDoLink.nome}`;

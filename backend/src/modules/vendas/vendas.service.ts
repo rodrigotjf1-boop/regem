@@ -1661,7 +1661,10 @@ export class VendasService {
         const ordem = await this.ordemProducao.criar(tenantId, atorId, {
           fichaId: e.fichaId,
           quantidadePlanejada: e.quantidadeDaFicha ?? e.quantidade,
-          unidade: e.unidade,
+          // A quantidade já vem em FICHAS (`quantidadeDaFicha`), não na unidade do produto: "unidade" é a conta de fichas da ordem.
+          // Com a unidade entrando na conta da ordem (EST-R1-82), mandar a do produto ("kg") leria as fichas como quilos — ou a
+          // ordem seria recusada e a venda engoliria o erro calada, sem a ordem do excedente.
+          unidade: 'unidade',
           unidadeId: res.unidadeId ?? null,
           dataProducao: (dto as any).encomendaDataEntrega,
           dataEntrega: (dto as any).encomendaDataEntrega,

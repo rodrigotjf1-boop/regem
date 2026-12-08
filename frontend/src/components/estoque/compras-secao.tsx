@@ -340,6 +340,8 @@ function NovaListaForm({ itens, fornecedores, colabs, verFin, aoFechar, aoSalvar
         custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
         marca: marcaDaLinha(marcasDe(porId.get(itemId)), l.marca) || undefined,
         marcaAlternativa: segundaMarcaDaLinha(marcasDe(porId.get(itemId)), l.marca, l.marcaAlternativa) || undefined,
+        // A unidade que a gaveta mostrou (EST-R1-72): trocada no cadastro depois de abrir, o servidor recusa (409).
+        unidade: porId.get(itemId)?.unidadeMedida || undefined,
       })),
     };
     // A INTENÇÃO deste pedido (EST-R1-44, auditoria do Estoque, prompt único; V149): o reenvio depois de a resposta se perder leva a

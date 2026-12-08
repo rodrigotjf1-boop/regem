@@ -8,6 +8,8 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -52,6 +54,13 @@ export class RecebimentoItemDto {
   @IsBoolean()
   validadePendente?: boolean;
 
+  // A unidade que a pessoa VIU na gaveta (EST-R1-72): trocada no cadastro depois de a gaveta abrir, 409 `UNIDADE_MUDOU` (a quantidade e
+  // o custo digitados são dela). Ausente (o Mister), nada a conferir.
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  unidade?: string;
+
   @IsOptional()
   @IsString()
   fotoRef?: string;
@@ -89,6 +98,15 @@ export class CreateRecebimentoDto {
   @IsOptional()
   @IsString()
   obs?: string;
+
+  /**
+   * A intenção (uma por gaveta "Nota avulsa" aberta — EST-R1-87, auditoria do Estoque R1 de 06/12/2026): a nota nasce com o id dela,
+   * e o reenvio depois de a resposta se perder devolve a nota já criada em vez de criar o segundo rascunho (V149).
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/, { message: 'Chave da operação inválida.' })
+  chave?: string;
 
   @IsArray()
   @ValidateNested({ each: true })

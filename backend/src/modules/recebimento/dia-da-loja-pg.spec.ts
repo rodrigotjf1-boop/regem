@@ -148,10 +148,11 @@ descrever('a data da entrada e da perda é a do dia da loja (EST-R4-10)', () => 
     }
   });
 
-  it('a data ESCOLHIDA na tela (nota, perda) e a marcada no pedido ficam como estão', async () => {
+  it('a data ESCOLHIDA na tela (nota, perda) fica como está; a PREVISÃO do pedido não é a data da entrada (EST-R1-83)', async () => {
     as(ENTRE);
     expect(await notaAvulsa(manaus, '2026-12-30')).toEqual({ nota: '2026-12-30', movimento: '2026-12-30' });
     expect(await perda(rio, '2026-12-30')).toEqual({ perda: '2026-12-30', saida: '2026-12-30' });
-    expect(await pedido(manaus, '2026-12-29')).toBe('2026-12-29');
+    // O pedido previsto para 29/12 e recebido às 23h30 de 31/12 em Manaus entra em 31/12, o dia em que chegou (antes: 29/12).
+    expect(await pedido(manaus, '2026-12-29')).toBe('2026-12-31');
   });
 });

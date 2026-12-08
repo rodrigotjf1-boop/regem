@@ -246,10 +246,12 @@ descrever('contagem, rodada 4: dois terminais, leitura sem hora, agenda da lista
       const sal = await produto(t, 'Sal R4 Manaus concluída');
       const l: any = await s.createLista(t, { nome: 'Diária Manaus 23h50', recorrencia: 'diaria', hora: '23:50', itemIds: [sal] } as any, manaus);
       await q(`update contagem_lista set enviar_kds = true where id = $1`, [l.id]);
-      // Concluída às 23h40 de 10/12 em Manaus = 00h40 de 11/12 em São Paulo (a `data` da execução gravou 11/12).
+      // Aberta às 23h30 e concluída às 23h40 de 10/12 em Manaus = 00h40 de 11/12 em São Paulo. A `data` da execução é o dia da LOJA
+      // na abertura (EST-R6-03): 10/12 — o dia que ela atende, a régua do lembrete desde o EST-R1-94 (antes este teste gravava 11/12,
+      // a `data` no fuso de São Paulo de antes do EST-R6-03, e o lembrete decidia pelo dia da conclusão).
       await q(
         `insert into contagem_execucao (tenant_id, lista_id, data, status, criada_por_id, concluida_em, created_at)
-         values ($1, $2, '2026-12-11', 'concluida', $3, '2026-12-11T00:40:00-03:00', '2026-12-11T00:30:00-03:00')`,
+         values ($1, $2, '2026-12-10', 'concluida', $3, '2026-12-11T00:40:00-03:00', '2026-12-11T00:30:00-03:00')`,
         [t, l.id, quem],
       );
       const sp = (iso: string) => new Date(`${iso}-03:00`);

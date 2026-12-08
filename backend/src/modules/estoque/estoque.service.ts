@@ -37,6 +37,7 @@ import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import { sqlEntradaDeCompra } from '../../common/custo-refeito';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -65,6 +66,63 @@ function alergenosDoDto(v: Record<string, unknown> | null | undefined) {
   } catch (e) {
     throw new BadRequestException((e as Error)?.message ?? 'Alérgenos inválidos.');
   }
+}
+
+/**
+ * A CATEGORIA DO PRODUTO (H2 da auditoria do Estoque, rodada 2 de 07/12/2026): criar e editar gravavam qualquer id — a categoria
+ * excluída (o seletor ainda aberto em outra tela) e a de OUTRA empresa (a lista mostrava o nome dela, V130). E o cruzamento com a
+ * exclusão (`removerCategoria`, frente B): a exclusão contava "nenhum produto ativo", o produto era ligado logo depois e ficava numa
+ * categoria excluída — a chave estrangeira pega `for key share`, que a exclusão lógica (um `update`) não respeita (ERR-1494).
+ * Lida `for share`, na transação que grava e antes da 1ª gravação (V86):
+ *  • a exclusão em curso (`for update`) termina antes e esta leitura já a vê → 409 `CATEGORIA_EXCLUIDA`;
+ *  • a exclusão que chega depois espera esta gravação e conta o produto → 409 `CATEGORIA_EM_USO` (o da frente B).
+ * Sem categoria (vazio), nada a conferir.
+ */
+/**
+ * O FORNECEDOR DO PRODUTO (lateral da frente H, auditoria do Estoque de 07/12/2026 — V130): criar e editar gravavam qualquer id em
+ * `item_estoque.fornecedor_id` e `item_fornecedor` (a chave estrangeira só confere que o fornecedor EXISTE, em qualquer empresa) e as
+ * telas que juntam o fornecedor pelo id sem a empresa (Estoque › Inteligência, a gaveta Movimentações) mostravam o nome do fornecedor
+ * de OUTRA empresa. Só os ids NOVOS se conferem (o editar reenvia os que o produto já tem, inclusive o fornecedor que depois foi
+ * excluído — ele continua editável); id que não é desta empresa → 400 `FORNECEDOR_INVALIDO`, nada salvo, antes da 1ª gravação (V86).
+ */
+async function exigirFornecedoresDaEmpresa(tx: any, tenantId: string, ids: (string | null | undefined)[], jaLigados: string[] = []): Promise<void> {
+  const novos = [...new Set(ids.filter((x): x is string => !!x))].filter((x) => !jaLigados.includes(x));
+  if (!novos.length) return;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const validos = novos.filter((x) => uuid.test(x));
+  const r: any = validos.length
+    ? await tx.execute(sql`
+        select id::text as id from fornecedor
+         where tenant_id = ${tenantId} and id in (${sql.join(validos.map((x) => sql`${x}::uuid`), sql`, `)})`)
+    : [];
+  const achados = new Set(((r.rows ?? r) as { id: string }[]).map((x) => x.id.toLowerCase()));
+  if (novos.some((x) => !achados.has(x.toLowerCase())))
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'FORNECEDOR_INVALIDO',
+      message: 'O fornecedor escolhido não existe nesta empresa: nada foi salvo. Feche, abra o produto de novo e escolha o fornecedor na lista.',
+    });
+}
+
+async function exigirCategoriaAtiva(tx: any, tenantId: string, categoriaItemId: string | null | undefined): Promise<void> {
+  if (!categoriaItemId) return;
+  const r: any = await tx.execute(sql`
+    select nome, deleted_at is not null as excluida from categoria_item
+     where id = ${categoriaItemId}::uuid and tenant_id = ${tenantId}
+       for share`);
+  const [cat] = (r.rows ?? r) as { nome: string; excluida: boolean }[];
+  if (!cat)
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'CATEGORIA_INVALIDA',
+      message: 'A categoria escolhida não existe nesta empresa: nada foi salvo. Feche, abra o produto de novo e escolha a categoria na lista.',
+    });
+  if (cat.excluida)
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'CATEGORIA_EXCLUIDA',
+      message: `A categoria "${cat.nome}" foi excluída: nada foi salvo. Escolha outra categoria (ou nenhuma).`,
+    });
 }
 
 @Injectable()
@@ -101,6 +159,8 @@ export class EstoqueService {
       const fichaId = dto.fichaId
         ? (await conferirFichaDoProduto(tx, tenantId, { fichaId: dto.fichaId, unidade: unidadeMedida, nome })).id
         : null;
+      await exigirCategoriaAtiva(tx, tenantId, dto.categoriaItemId); // H2: só a categoria ativa desta empresa, travada
+      await exigirFornecedoresDaEmpresa(tx, tenantId, [principal, ...(dto.fornecedorIds ?? [])]); // V130: só fornecedor desta empresa
       const [novo] = await tx
         .insert(itemEstoque)
         .values({
@@ -341,6 +401,42 @@ export class EstoqueService {
             `A unidade principal não muda em produto que já tem ${h.mov ? 'movimentos de estoque' : 'lotes'}: o saldo, o custo e o mínimo estão em "${velho.unidade}". ` +
               'Para usar outra unidade, crie uma conversão (ex.: 1 kg = 1000 grama) ou cadastre um produto novo na unidade certa.',
           );
+        // OS DOCUMENTOS AINDA ABERTOS (EST-R1-72 da auditoria do Estoque, rodada 1 de 06/12/2026): o pedido e a nota avulsa que ainda
+        // não entraram guardam a quantidade e o custo NA UNIDADE DE AGORA — 2 a R$ 20 eram 2 kg a R$ 20/kg; trocada para grama, a
+        // confirmação lançava 2 g a R$ 20/g (o certo: 2.000 g a R$ 0,02/g). A troca é recusada enquanto um deles estiver aberto,
+        // dizendo quais. Lido DEPOIS da trava do insumo (acima): a confirmação do documento pega a mesma trava (`compras.receber`,
+        // `recebimento.confirmar`) e a criação também (`createLista`, `recebimento.create`) — a troca e o documento ficam em fila.
+        const abertos: any = await tx.execute(sql`
+          select d.tipo, d.nome, count(*) over ()::int as total
+            from (
+              select distinct 'pedido' as tipo, l.id, ('pedido "' || l.nome || '"') as nome, l.created_at as em
+                from compra_item ci
+                join compra_lista l on l.id = ci.lista_id and l.tenant_id = ci.tenant_id
+               where ci.tenant_id = ${tenantId} and ci.item_id = ${id}
+                 and l.deleted_at is null and l.status not in ('recebida', 'cancelada')
+              union all
+              select distinct 'nota', r.id, coalesce('nota ' || nullif(btrim(r.nota_ref), ''), 'nota sem número'), r.created_at
+                from recebimento_item ri
+                join recebimento r on r.id = ri.recebimento_id and r.tenant_id = ri.tenant_id
+               where ri.tenant_id = ${tenantId} and ri.item_id = ${id}
+                 and r.deleted_at is null and r.status <> 'conferido'
+            ) d
+           order by d.em, d.id
+           limit 5`);
+        const docs = (abertos.rows ?? abertos) as { tipo: string; nome: string; total: number }[];
+        if (docs.length) {
+          const total = Number(docs[0].total);
+          const nomes = docs.map((d) => d.nome).join(', ') + (total > docs.length ? ` e mais ${total - docs.length}` : '');
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'UNIDADE_COM_DOCUMENTO_ABERTO',
+            message:
+              `A unidade principal não muda enquanto houver pedido ou nota em aberto com este produto (${nomes}): a quantidade e o custo ` +
+              `deles estão em "${velho.unidade}" e entrariam no estoque como "${patch.unidadeMedida}". Receba ou exclua esses documentos ` +
+              'antes, ou crie uma conversão (ex.: 1 kg = 1000 grama).',
+            details: { documentos: docs.map(({ tipo, nome }) => ({ tipo, nome })), total },
+          });
+        }
       }
       if (nome !== undefined) {
         // Só confere o nome quando ele MUDA: produto que já estava repetido antes desta regra
@@ -373,6 +469,29 @@ export class EstoqueService {
             unidade: (patch.unidadeMedida as string | undefined) ?? agora.unidade,
             nome: (patch.nome as string | undefined) ?? agora.nome,
           });
+      }
+      // A CATEGORIA (H2 da auditoria do Estoque, rodada 2 de 07/12/2026): conferida só quando MUDA — o produto antigo numa categoria
+      // já excluída continua editável (o mesmo id reenviado pela gaveta não liga nada de novo); a troca vai só para uma ativa desta
+      // empresa, travada contra a exclusão (`exigirCategoriaAtiva`).
+      if (patch.categoriaItemId) {
+        const [antes] = await tx.select({ categoria: itemEstoque.categoriaItemId }).from(itemEstoque).where(doItem);
+        if (!antes) throw new NotFoundException('Item não encontrado');
+        if (antes.categoria !== patch.categoriaItemId) await exigirCategoriaAtiva(tx, tenantId, patch.categoriaItemId as string);
+      }
+      // O FORNECEDOR (V130): só os ids NOVOS se conferem — os que o produto já tem (principal e N:N) seguem como estão.
+      if (dto.fornecedorIds !== undefined || dto.fornecedorId !== undefined) {
+        const [antes] = await tx.select({ fornecedor: itemEstoque.fornecedorId }).from(itemEstoque).where(doItem);
+        if (!antes) throw new NotFoundException('Item não encontrado');
+        const ligados = await tx
+          .select({ id: itemFornecedor.fornecedorId })
+          .from(itemFornecedor)
+          .where(and(eq(itemFornecedor.tenantId, tenantId), eq(itemFornecedor.itemId, id)));
+        await exigirFornecedoresDaEmpresa(
+          tx,
+          tenantId,
+          [...(dto.fornecedorIds ?? []), dto.fornecedorId],
+          [antes.fornecedor, ...ligados.map((l: { id: string }) => l.id)].filter((x): x is string => !!x),
+        );
       }
       const setores = await this.resolverSetores(tx, tenantId, dto);
       if (setores) {
@@ -581,8 +700,11 @@ export class EstoqueService {
   // compras e etiquetas aponta para ele, e o sync leva a marca para a loja). O que a exclusão
   // quebraria em silêncio é recusado ANTES, com o motivo: saldo que deixaria de aparecer, ficha
   // técnica que deixaria de dar baixa e item do cardápio que deixaria de ter custo e baixa.
-  async exclusaoDoItem(tenantId: string, id: string, atual: string | null = null) {
-    const [alvo] = await this.db
+  //
+  // `db`: a transação de `removerItem`, que já TRAVOU o insumo — a conferência roda depois da trava (EST-R1-74). Sem ela (a
+  // pergunta "pode excluir?" da tela), a leitura avulsa de sempre.
+  async exclusaoDoItem(tenantId: string, id: string, atual: string | null = null, db: any = this.db) {
+    const [alvo] = await db
       .select({ id: itemEstoque.id, nome: itemEstoque.nome, unidadeId: itemEstoque.unidadeId, unidadeMedida: itemEstoque.unidadeMedida })
       .from(itemEstoque)
       .where(
@@ -602,7 +724,7 @@ export class EstoqueService {
       motivos.push('é um cadastro compartilhado entre as lojas');
       comoResolver.push('Escolha "todas as lojas" para excluir.');
     }
-    const res: any = await this.db.execute(sql`
+    const res: any = await db.execute(sql`
       select
         (select count(*)::int from (
            select 1 from movimento_estoque m
@@ -673,18 +795,27 @@ export class EstoqueService {
   }
 
   async removerItem(tenantId: string, id: string, atual: string | null = null, ator?: Ator) {
-    const exame = await this.exclusaoDoItem(tenantId, id, atual);
-    if (!exame.pode)
-      throw new ConflictException(
-        `"${exame.nome}" não pode ser excluído agora: ${exame.motivos.join('; ')}. ${exame.comoResolver.join(' ')}`,
-      );
-    const [row] = await this.db
-      .update(itemEstoque)
-      // `updated_at` junto: é por ele que o sync leva a exclusão para a loja (e para a nuvem).
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(itemEstoque.id, id), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)))
-      .returning({ id: itemEstoque.id });
-    if (!row) throw new NotFoundException('Produto não encontrado');
+    // A conferência e a gravação na MESMA transação, com o insumo TRAVADO antes de ler (EST-R1-74 da auditoria do Estoque,
+    // 06/12/2026; V114): a conferência lia saldo 0, a entrada de 8 kg concluía no meio e a gravação tirava dos ativos um produto
+    // com 8 kg no razão. A trava é a do movimento à mão, da contagem e das notas (`travarInsumos`): quem lança espera a exclusão
+    // terminar (e relê a situação depois da trava — `createMovimento`), e a exclusão que chega atrás de um lançamento relê o
+    // saldo que ele deixou e recusa.
+    const exame = await this.db.transaction(async (tx) => {
+      await travarInsumos(tx, tenantId, [id]);
+      const exame = await this.exclusaoDoItem(tenantId, id, atual, tx);
+      if (!exame.pode)
+        throw new ConflictException(
+          `"${exame.nome}" não pode ser excluído agora: ${exame.motivos.join('; ')}. ${exame.comoResolver.join(' ')}`,
+        );
+      const [row] = await tx
+        .update(itemEstoque)
+        // `updated_at` junto: é por ele que o sync leva a exclusão para a loja (e para a nuvem).
+        .set({ deletedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(itemEstoque.id, id), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)))
+        .returning({ id: itemEstoque.id });
+      if (!row) throw new NotFoundException('Produto não encontrado');
+      return exame;
+    });
     await this.auditoria.registrar({
       tenantId,
       atorId: ator?.colaboradorId,
@@ -722,20 +853,44 @@ export class EstoqueService {
     const [ja] = await this.db.select().from(categoriaItem).where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId)));
     return ja;
   }
+  // Só sem produto ATIVO ligado (decisão do dono "Categoria excluída" da auditoria do Estoque de 06/12/2026 — a recomendada): o seletor
+  // tirava "Grãos" das categorias, mas o produto ligado continuava mostrando o nome, e ninguém sabia. Agora 409 com o motivo, quantos e
+  // até 5 nomes; nada se apaga em silêncio. A categoria TRAVADA (`for update`) antes de contar: o produto que está sendo ligado a ela
+  // agora (a chave estrangeira pega `for key share`) termina antes, e a contagem o vê.
   async removerCategoria(tenantId: string, id: string) {
-    const [row] = await this.db
-      .update(categoriaItem)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(categoriaItem.id, id),
-          eq(categoriaItem.tenantId, tenantId),
-          isNull(categoriaItem.deletedAt),
-        ),
-      )
-      .returning();
-    if (!row) throw new NotFoundException('Categoria não encontrada');
-    return { ok: true };
+    return this.db.transaction(async (tx) => {
+      const [cat] = await tx
+        .select({ id: categoriaItem.id, nome: categoriaItem.nome })
+        .from(categoriaItem)
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)))
+        .for('update');
+      if (!cat) throw new NotFoundException('Categoria não encontrada');
+      // Os nomes em ordem TOTAL (V168): o mesmo pedido mostra sempre os mesmos 5.
+      const res: any = await tx.execute(sql`
+        select count(*)::int as n,
+               coalesce((array_agg(i.nome order by i.nome collate "C", i.id))[1:5], '{}') as nomes
+          from item_estoque i
+         where i.tenant_id = ${tenantId} and i.categoria_item_id = ${id} and i.deleted_at is null`);
+      const r = (res.rows ?? res)[0] ?? {};
+      const n = Number(r.n ?? 0);
+      if (n > 0) {
+        const nomes: string[] = r.nomes ?? [];
+        const lista = nomes.map((x) => `"${x}"`).join(', ') + (n > nomes.length ? ` e mais ${n - nomes.length}` : '');
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'CATEGORIA_EM_USO',
+          message:
+            `A categoria "${cat.nome}" não pode ser excluída: ${n === 1 ? 'está em 1 produto ativo' : `está em ${n} produtos ativos`} ` +
+            `(${lista}). Mude a categoria destes produtos antes de excluir.`,
+          details: { produtos: n, nomes },
+        });
+      }
+      await tx
+        .update(categoriaItem)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)));
+      return { ok: true };
+    });
   }
 
   // Saldo derivado do ledger (entrada +, saida -, ajuste sinalizado).
@@ -771,9 +926,11 @@ export class EstoqueService {
       ${sqlLojasDoItem(atual)}
       -- O saldo de cada (insumo, loja) somado UMA vez, não uma volta no histórico por linha (DES-R1-01).
       ${sqlSaldoDaLoja(tenantId, atual)}
-      left join categoria_item cat on cat.id = i.categoria_item_id
-      left join fornecedor f on f.id = i.fornecedor_id
-      left join setor st on st.id = i.setor_id
+      -- A categoria, o fornecedor e o setor SÓ da mesma empresa (V130; H2 da auditoria do Estoque, rodada 2 de 07/12/2026): o id de
+      -- outra empresa gravado no produto (a gravação não conferia) mostrava o NOME do cadastro dela na lista desta.
+      left join categoria_item cat on cat.id = i.categoria_item_id and cat.tenant_id = i.tenant_id
+      left join fornecedor f on f.id = i.fornecedor_id and f.tenant_id = i.tenant_id
+      left join setor st on st.id = i.setor_id and st.tenant_id = i.tenant_id
       left join ficha_tecnica ft on ft.id = i.ficha_id and ft.tenant_id = i.tenant_id and ft.deleted_at is null
       -- Insumo da loja OU de cadastro compartilhado: o cadastro pode servir às duas lojas,
       -- o saldo é que é de cada uma.
@@ -971,6 +1128,12 @@ export class EstoqueService {
           .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)));
         if (ja) return aPrimeira(ja);
       }
+      // O produto AINDA ATIVO, relido depois da trava (EST-R1-74 da auditoria do Estoque, 06/12/2026): a conferência acima da
+      // transação viu o produto ativo, a exclusão (que pega a mesma trava — `removerItem`) terminou enquanto este lançamento
+      // esperava, e a entrada de 8 kg ia para um produto que não aparece mais em lista nenhuma. A recusa é a do auxiliar comum
+      // (`conferirInsumosVivos`, H1 da rodada 2 de 07/12/2026 — a mesma da nota, do pedido, da perda, da produção e do desfazer):
+      // 409 `PRODUTO_EXCLUIDO` com o nome e `details.itemIds`.
+      await conferirInsumosVivos(tx, tenantId, [dto.itemId], 'lançar este movimento');
       // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
       // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
       // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
@@ -1136,7 +1299,7 @@ export class EstoqueService {
              coalesce(bool_or(not u.orfao and mv.saldo < ${sqlMinimoDaLoja}), false) as "abaixoMinimo",
              sum(mv.compras) as "comprasValor"
       from item_estoque i
-      left join fornecedor f on f.id = i.fornecedor_id and f.deleted_at is null
+      left join fornecedor f on f.id = i.fornecedor_id and f.tenant_id = i.tenant_id and f.deleted_at is null
       ${sqlLojasDoItem(atual)}
       -- Saldo, saída e compras do período de cada (insumo, loja) somados UMA vez (DES-R1-01); a compra sem custo no
       -- movimento vale o custo da loja, como antes.
@@ -1247,7 +1410,7 @@ export class EstoqueService {
              l.custo_unitario as "custoUnitario",
              u.timezone as "fusoDaLoja"
       from lote l
-      join item_estoque i on i.id = l.item_id
+      join item_estoque i on i.id = l.item_id and i.tenant_id = l.tenant_id
       left join unidade u on u.id = l.unidade_id and u.tenant_id = l.tenant_id
       where l.tenant_id = ${tenantId} and l.esgotado = false
         and l.validade is not null and l.deleted_at is null

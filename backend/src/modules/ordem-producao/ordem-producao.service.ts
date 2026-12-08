@@ -6,7 +6,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -28,13 +30,16 @@ import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { ehServidorLocal } from '../../common/modo';
 import { normalizarUnidade, unidadeOuPadrao } from '../estoque/unidades';
-import { porcaoNoRendimento } from '../../common/conversao-unidade';
+import { porcaoNoRendimento, unidadesDoProduto } from '../../common/conversao-unidade';
 import { rendeEm } from '../fichas/fichas-carga';
+import { quantidadeNoRendimento } from './quantidade-da-ordem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** A ordem do dia de uma recorrência: a definição + o dia (o mesmo id na nuvem e no servidor da loja). */
 export const idOrdemRecorrente = (tarefaDefId: string, data: string) => uuidDeChave(tarefaDefId, data);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A chave da intenção de criar que a tela manda (um uuid por gaveta aberta) — o formato das outras chaves do Estoque. */
 const chaveDaOrdem = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
@@ -51,6 +56,8 @@ export class OrdemProducaoService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly producao: ProducaoService,
     private readonly auditoria: AuditoriaService,
+    // O aviso ao gestor da recorrência suspensa (EST-R1-100) — opcional: os testes antigos montam o serviço sem ele.
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   // Escopo multi-loja. Quem tem unidade no JWT só enxerga e só age na PRÓPRIA loja
@@ -120,17 +127,33 @@ export class OrdemProducaoService {
   //   • a porção vai para a UNIDADE DO RENDIMENTO antes da conta (EST-R1-36 da auditoria do Estoque): a ficha que rende 1 kg com
   //     porção de 100 g usava 100 como se fosse kg — a ordem de UMA porção movimentava 100 kg de farinha e 100 kg de massa. Agora
   //     100 g = 0,1 kg (`porcaoNoRendimento`, a mesma conta da gaveta da ordem); porção que não se converte é recusada (400).
-  private multiplicadorFicha(ficha: any, quantidade: number): number {
+  //   • a UNIDADE DA ORDEM entra na conta (EST-R1-82 da auditoria do Estoque, PDF R1): a quantidade era contada em porções sempre
+  //     que a ficha tinha porção — a ordem de "1 kg" da mesma massa dizia 1 kg produzido e movimentava 0,1 kg. Agora "porção" conta
+  //     porções, kg/grama (e o que se converte no rendimento) contam a medida, e o "unidade" de quem não escolhe segue como sempre
+  //     (`quantidade-da-ordem.ts`, a MESMA régua da gaveta). A unidade que não se converte no rendimento é recusada (400).
+  private multiplicadorFicha(ficha: any, quantidade: number, unidadeDaOrdem: unknown): number {
     const rende = rendeEm(ficha ?? {});
-    const porcao = porcaoNoRendimento(ficha?.porcaoTamanho, ficha?.porcaoUnidade, rende.unidade, rende.conversoes);
-    if (porcao == null)
+    const r = quantidadeNoRendimento(quantidade, unidadeDaOrdem, {
+      rendeEm: rende.unidade,
+      conversoes: rende.conversoes,
+      rendimento: Number(ficha?.rendimento) || 0,
+      porcaoTamanho: ficha?.porcaoTamanho,
+      porcaoUnidade: ficha?.porcaoUnidade,
+    });
+    if ('quantidade' in r) return r.quantidade;
+    if (r.erro === 'porcao_sem_conversao')
       throw new BadRequestException(
         `A porção da ficha "${ficha?.nome ?? ''}" (${Number(ficha?.porcaoTamanho)} ${ficha?.porcaoUnidade ?? ''}) não se converte em ` +
           `${rende.unidade}, a unidade em que ela rende. Corrija a porção ou cadastre a conversão do rendimento na ficha.`,
       );
-    const rend = Number(ficha?.rendimento) || 0;
-    if (porcao > 0) return quantidade * porcao;
-    return rend > 0 ? quantidade * rend : quantidade;
+    const porcao = porcaoNoRendimento(ficha?.porcaoTamanho, ficha?.porcaoUnidade, rende.unidade, rende.conversoes);
+    const servem = [...(porcao ? ['porção'] : []), ...unidadesDoProduto(rende.unidade, rende.conversoes).map((u) => u.unidade)];
+    throw new BadRequestException({
+      code: 'UNIDADE_DA_ORDEM',
+      message:
+        `A ordem em "${String(unidadeDaOrdem)}" não tem conta na ficha "${ficha?.nome ?? ''}", que rende em ${rende.unidade}. ` +
+        `Escolha ${[...new Set(servem)].join(', ')} — ou cadastre a conversão do rendimento na ficha.`,
+    });
   }
 
   async criar(
@@ -147,7 +170,9 @@ export class OrdemProducaoService {
     const qtd = Number(dto?.quantidadePlanejada);
     if (!(qtd > 0)) throw new BadRequestException('Informe a quantidade planejada.');
     if (!dto?.dataProducao) throw new BadRequestException('Informe a data de produção.');
-    this.multiplicadorFicha(ficha, qtd); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
+    const unidadeDaOrdem = unidadeOuPadrao(dto?.unidade, 'Unidade da ordem');
+    // A porção que não se converte no rendimento (EST-R1-36) e a unidade da ordem sem conta na ficha (EST-R1-82): recusadas já aqui.
+    this.multiplicadorFicha(ficha, qtd, unidadeDaOrdem);
     // O produto de saída na unidade em que a ficha rende (EST-F-01) e não feito por OUTRA ficha (EST-R1-52: a gaveta trocava a
     // ficha e mandava o produto da anterior — a ordem de molho de tomate dava entrada de pesto): conferido já na criação.
     if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId);
@@ -170,7 +195,7 @@ export class OrdemProducaoService {
       fichaId: dto.fichaId,
       itemSaidaId: dto?.itemSaidaId ?? null,
       quantidadePlanejada: String(qtd),
-      unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+      unidade: unidadeDaOrdem,
       dataProducao: dto.dataProducao,
       horaInicio: dto?.horaInicio ?? null,
       horaFim: dto?.horaFim ?? null,
@@ -436,6 +461,9 @@ export class OrdemProducaoService {
   /** De onde a produção pode começar: o que ainda está a fazer (`podeIniciar` da tela, `components/ordens/ordem.ts`). */
   static readonly INICIAM = ['planejada', 'liberada'];
 
+  /** De onde "Lançar depois" (via impressa) pode ir para "aguardando lançamento" (EST-R1-99) — `podeLancarDepois` da tela. */
+  static readonly LANCAM_DEPOIS = ['planejada', 'liberada', 'em_producao'];
+
   // INICIAR SÓ DO QUE ESTÁ A FAZER (EST-R1-37 da auditoria do Estoque): a guarda olhava só "cancelada" e "concluída…" — a ordem
   // assinada como NÃO concluída (falta de insumo) passava, o "Iniciar" de uma tela que ficou aberta a reabria em produção e a
   // conclusão total seguinte baixava os insumos, dava entrada no produzido e encerrava como concluída com o motivo da não
@@ -499,10 +527,25 @@ export class OrdemProducaoService {
     },
     escopoUnidadeId: string | null = null,
   ) {
-    // Via impressa: não movimenta agora; fica aguardando lançamento manual.
+    // Via impressa ("Lançar depois"): não movimenta agora; fica aguardando lançamento manual.
+    // SÓ DO QUE AINDA ESTÁ A FAZER (EST-R1-99 da auditoria do Estoque, PDF R1): a guarda olhava só "encerrada" — a ordem em
+    // PENDÊNCIA CRÍTICA (o dia da loja passou sem lançamento) voltava a "aguardando lançamento" sem desfecho nenhum e perdia a
+    // urgência até a próxima promoção. Agora: a crítica é 409 que diz o que fazer (lançar total, parcial ou não concluída, ou
+    // cancelar); "aguardando lançamento" de novo é repetição (devolve a ordem, nada muda); a que já não está a fazer é 409 com a
+    // ordem de agora (V141). A tela só mostra o botão onde o servidor aceita (`LANCAM_DEPOIS`, `podeLancarDepois` da tela).
     if (dto.viaImpressa) {
       return this.comTrava(tenantId, id, escopoUnidadeId, async (tx, o) => {
         if (this.encerrada(o)) throw new BadRequestException('Ordem já encerrada.');
+        if (o.status === 'aguardando_lancamento') return o;
+        if (o.status === 'pendencia_critica')
+          throw new ConflictException({
+            code: 'ORDEM_MUDOU',
+            message:
+              'Esta ordem está com pendência crítica: registre como a produção terminou (total, parcial ou não concluída) ou cancele-a. ' +
+              '"Lançar depois" não serve mais para ela.',
+            ordem: o,
+          });
+        if (!OrdemProducaoService.LANCAM_DEPOIS.includes(o.status)) throw this.situacaoMudou(o, 'deixada para lançar depois');
         return this.mudarStatus(tenantId, id, 'aguardando_lancamento', {}, tx);
       });
     }
@@ -553,7 +596,7 @@ export class OrdemProducaoService {
           .from(fichaTecnica)
           .where(and(eq(fichaTecnica.id, o.fichaId), eq(fichaTecnica.tenantId, tenantId)));
         if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
-        const mult = this.multiplicadorFicha(ficha, real);
+        const mult = this.multiplicadorFicha(ficha, real, o.unidade);
         // A ordem gravada com o produto de OUTRA ficha (antes da EST-R1-52) não dá entrada nele: a recusa diz como sair dela.
         if (o.itemSaidaId)
           await this.producao.exigirSaidaDaFicha(
@@ -663,9 +706,11 @@ export class OrdemProducaoService {
     const [ficha] = await this.db
       .select()
       .from(fichaTecnica)
-      .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId)));
+      // A ficha excluída não começa uma recorrência (EST-R1-100: a rotina a suspenderia na primeira passada).
+      .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId), isNull(fichaTecnica.deletedAt)));
     if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
-    this.multiplicadorFicha(ficha, 1); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
+    const unidadeDaOrdem = unidadeOuPadrao(dto?.unidade, 'Unidade da ordem');
+    this.multiplicadorFicha(ficha, 1, unidadeDaOrdem); // a porção (EST-R1-36) e a unidade (EST-R1-82) sem conta: recusadas já aqui
     if (dto?.itemSaidaId) await this.producao.exigirSaidaDaFicha(this.db, tenantId, ficha.id, dto.itemSaidaId); // EST-F-01, EST-R1-52
     await garantirImpressoraDaLoja(this.db, tenantId, dto?.impressoraId ?? null, unidadeId);
     const valores = {
@@ -681,7 +726,7 @@ export class OrdemProducaoService {
           fichaId: dto.fichaId,
           itemSaidaId: dto?.itemSaidaId ?? null,
           quantidade: Number(dto?.quantidadePlanejada) || 1,
-          unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+          unidade: unidadeDaOrdem,
           setorId: dto?.setorId ?? null,
           funcaoId: dto?.funcaoId ?? null,
           colaboradorId: dto?.colaboradorId ?? null,
@@ -796,11 +841,31 @@ export class OrdemProducaoService {
       for (const u of fusos) fusoDe.set(u.id, u.timezone ?? null);
     }
     const diaDa = (unidadeId: string | null) => data ?? dataNoFusoDaLoja(agora, unidadeId ? (fusoDe.get(unidadeId) ?? null) : null);
+    // A FICHA DE CADA DEFINIÇÃO, CONFERIDA A CADA OCORRÊNCIA (EST-R1-100 da auditoria do Estoque, PDF R1): a definição guardava o
+    // id da ficha e gerava a ordem LIBERADA todo dia, mesmo com a ficha excluída — a cozinha recebia uma ordem que não se conclui
+    // (a ficha não existe mais) e o quadro se enchia delas. Agora: uma leitura das fichas VIVAS de todas as definições; a definição
+    // cuja ficha foi excluída (ou não existe) não gera ordem e fica SUSPENSA (`recorrencia_config.suspensa`, mesclada no banco —
+    // V82; a `tarefa_def` sincroniza pelo `updated_at`), e o gestor recebe o aviso de gestão UMA vez por definição (o
+    // `kds.alerta.sistema` com id fixo e `soNovo`; só quem suspendeu agora avisa) + a auditoria. A suspensa não gera mais nada.
+    const comFicha = defs.filter((d: any) => !d.recorrenciaConfig?.suspensa && d.recorrenciaConfig?.ordemProducao?.fichaId);
+    const idsDeFicha = [...new Set(comFicha.map((d: any) => String(d.recorrenciaConfig.ordemProducao.fichaId)))].filter((id) => UUID.test(id));
+    const vivas = new Set<string>();
+    if (idsDeFicha.length) {
+      const fs = await this.db
+        .select({ id: fichaTecnica.id })
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.tenantId, tenantId), inArray(fichaTecnica.id, idsDeFicha), isNull(fichaTecnica.deletedAt)));
+      for (const f of fs) vivas.add(f.id);
+    }
+    const semFicha = comFicha.filter((d: any) => !vivas.has(String(d.recorrenciaConfig.ordemProducao.fichaId)));
+    if (semFicha.length) await this.suspenderSemFicha(tenantId, semFicha, agora);
+    const suspensas = new Set(semFicha.map((d) => d.id));
     let criadas = 0;
     for (const d of defs) {
       const cfg: any = d.recorrenciaConfig;
       const op = cfg?.ordemProducao;
       if (!op?.fichaId) continue; // não é uma def de produção
+      if (cfg?.suspensa || suspensas.has(d.id)) continue; // ficha excluída (EST-R1-100): não gera
       const dia = diaDa(d.unidadeId);
       const diaSemana = new Date(dia + 'T12:00:00Z').getUTCDay();
       if (Array.isArray(cfg?.dias) && cfg.dias.length && !cfg.dias.includes(diaSemana)) continue;
@@ -837,6 +902,56 @@ export class OrdemProducaoService {
         this.log.warn(`via da ordem recorrente não gravada agora (a rotina tenta de novo): ${e?.message ?? e}`),
       );
     return criadas;
+  }
+
+  /**
+   * Suspende as definições recorrentes cuja ficha foi excluída (EST-R1-100) — UMA gravação para todas, só as que ainda não
+   * estavam suspensas (a gravação condicional diz quem suspendeu AGORA: a nuvem e o servidor da loja rodam a mesma rotina) — e
+   * avisa o gestor de cada uma pelo caminho de aviso que já existe (aviso de gestão do KDS, id fixo por definição: o 2º lado
+   * não duplica) + a auditoria. O aviso diz onde criar de novo: Tarefas › Pedidos de produção › "Nova ordem".
+   */
+  private async suspenderSemFicha(tenantId: string, defs: any[], agora: Date) {
+    const ids = defs.map((d) => d.id as string);
+    const fichaDe = new Map(defs.map((d) => [d.id as string, String(d.recorrenciaConfig?.ordemProducao?.fichaId ?? '')]));
+    const r: any = await this.db.execute(sql`
+      update tarefa_def
+         set recorrencia_config = coalesce(recorrencia_config, '{}'::jsonb)
+               || jsonb_build_object('suspensa', jsonb_build_object(
+                    'motivo', 'ficha_excluida',
+                    'fichaId', recorrencia_config -> 'ordemProducao' -> 'fichaId',
+                    'em', ${agora.toISOString()}::text)),
+             updated_at = now()
+       where tenant_id = ${tenantId}
+         and id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+         and deleted_at is null
+         and (recorrencia_config -> 'suspensa') is null
+      returning id, unidade_id as "unidadeId", titulo`);
+    for (const def of (r.rows ?? r) as { id: string; unidadeId: string | null; titulo: string | null }[]) {
+      const titulo = String(def.titulo ?? '').replace(/^Produção:\s*/i, '') || 'ordem recorrente';
+      await this.auditoria.registrar({
+        tenantId,
+        atorPerfil: 'sistema',
+        tipo: 'ordem_producao',
+        acao: 'recorrencia_suspensa',
+        unidadeId: def.unidadeId ?? null,
+        entidadeTipo: 'tarefa_def',
+        entidadeId: def.id,
+        detalhe: { motivo: 'ficha_excluida', fichaId: fichaDe.get(def.id) || null },
+        origem: 'ordem-producao',
+      });
+      this.events?.emit('kds.alerta.sistema', {
+        tenantId,
+        unidadeId: def.unidadeId ?? null,
+        id: uuidDeChave('recorrencia-sem-ficha', def.id),
+        soNovo: true,
+        titulo: `Produção recorrente suspensa: ${titulo}`.slice(0, 200),
+        detalhe:
+          'A ficha técnica desta ordem recorrente foi excluída: ela não gera mais ordens. Se ainda for produzir, crie de novo em ' +
+          'Tarefas › Pedidos de produção › "Nova ordem", com a ficha atual.',
+        prioridade: 'alta',
+        tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
+      });
+    }
   }
 
   // A VIA EM PAPEL DA ORDEM QUE SE REPETE — uma vez por ordem, na impressora escolhida.
@@ -956,21 +1071,40 @@ export class OrdemProducaoService {
     };
   }
 
-  // Job diário: ordens em aguardando_lancamento cuja data prevista passou de 1 dia
-  // viram pendencia_critica (sobem no painel do gerente/C&O; exigem desfecho).
-  async promoverPendenciasCriticas() {
-    const corte = dataNoFuso(new Date(Date.now() - 24 * 3600 * 1000));
-    const rows = await this.db
-      .update(ordemProducao)
-      .set({ status: 'pendencia_critica', updatedAt: new Date() })
-      .where(
-        and(
-          eq(ordemProducao.status, 'aguardando_lancamento'),
-          lte(ordemProducao.dataProducao, corte),
-          isNull(ordemProducao.deletedAt),
-        ),
-      )
-      .returning({ id: ordemProducao.id, tenantId: ordemProducao.tenantId });
-    return rows.length;
+  // Job diário: ordens em aguardando_lancamento cujo dia previsto JÁ ACABOU viram pendencia_critica (sobem no painel do
+  // gerente/C&O; exigem desfecho).
+  //
+  // O DIA QUE ACABOU É O DA PRÓPRIA LOJA (EST-R1-98 da auditoria do Estoque, PDF R1): o corte era "ontem em São Paulo" para todas
+  // as ordens — às 03h30 UTC de 07/12 (23h30 de 06/12 em Manaus) a ordem de 06/12 da loja de Manaus já virava pendência crítica,
+  // com o dia dela ainda aberto. Agora cada ordem compara a data dela com o HOJE do fuso gravado da sua loja (`unidade.timezone`;
+  // sem a loja, o da única loja da empresa — a régua do `fusoDaLojaDoEstoque`; fuso ausente ou inválido = o da operação): crítica
+  // só quando `data_producao < hoje da loja`. Uma leitura dos pares (empresa, loja, fuso) que têm ordem aguardando, o dia de cada
+  // par aqui (o `Intl` do Node, como o resto do projeto) e UMA gravação para todas (`from (values …)`) — nada de laço de N.
+  // `soTenant` = só a empresa do teste (V32); o job chama sem nada (todas).
+  async promoverPendenciasCriticas(soTenant?: string, agora: Date = new Date()) {
+    const r: any = await this.db.execute(sql`
+      select distinct o.tenant_id as "tenantId", o.unidade_id as "unidadeId",
+             case when o.unidade_id is not null then u.timezone
+                  else (select case when count(*) = 1 then min(x.timezone) end
+                          from unidade x where x.tenant_id = o.tenant_id and x.deleted_at is null) end as fuso
+        from ordem_producao o
+        left join unidade u on u.id = o.unidade_id and u.tenant_id = o.tenant_id
+       where o.status = 'aguardando_lancamento'
+         and o.deleted_at is null
+         ${soTenant ? sql`and o.tenant_id = ${soTenant}` : sql``}`);
+    const pares = (r.rows ?? r) as { tenantId: string; unidadeId: string | null; fuso: string | null }[];
+    if (!pares.length) return 0;
+    const dias = pares.map((p) => sql`(${p.tenantId}::uuid, ${p.unidadeId}::uuid, ${dataNoFusoDaLoja(agora, p.fuso)}::date)`);
+    const feito: any = await this.db.execute(sql`
+      update ordem_producao o
+         set status = 'pendencia_critica', updated_at = now()
+        from (values ${sql.join(dias, sql`, `)}) as v(tenant_id, unidade_id, hoje)
+       where o.tenant_id = v.tenant_id
+         and o.unidade_id is not distinct from v.unidade_id
+         and o.status = 'aguardando_lancamento'
+         and o.deleted_at is null
+         and o.data_producao < v.hoje
+      returning o.id`);
+    return ((feito.rows ?? feito) as any[]).length;
   }
 }

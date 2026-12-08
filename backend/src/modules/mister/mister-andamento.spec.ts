@@ -78,6 +78,21 @@ describe('o que está em andamento na conversa', () => {
     expect(blocoDaConversa({ ...base, andamento: [] })).toBe(blocoDaConversa(base));
     expect(blocoDaConversa({ ...base, andamento: ['TRABALHO EM ANDAMENTO', '- x'] })).toContain('TRABALHO EM ANDAMENTO\n- x');
   });
+
+  // Frente I da auditoria do Estoque R2: a pergunta da loja numa rede (EST-R1-73) e o "Lançar" que a tela recusou (V125/V131).
+  it('frente I: a nota à espera da loja traz as lojas; a recusada traz o motivo EXATO e manda não acrescentar outro', () => {
+    const lojas = [{ id: 'c', nome: 'Loja Centro' }, { id: 'n', nome: 'Loja Norte' }];
+    const loja = linhasDoAndamento([cupom({ motivo: 'loja', nota: { ...cupom().nota, lojas } })], [], true);
+    expect(loja[1]).toContain('Pergunta em aberto: em qual loja a mercadoria entrou (cada loja tem o próprio estoque; as lojas: 1. Loja Centro; 2. Loja Norte)');
+    expect(loja[1]).toContain('nunca escolha por ela');
+    const motivo = '"Queijo" foi excluído enquanto você ia receber o pedido: nada foi lançado no estoque.';
+    const recusada = linhasDoAndamento([cupom({ situacao: 'recusado', motivo: 'nao_deu', nota: { ...cupom().nota, naoDeu: motivo } })], [], true);
+    expect(recusada[1]).toBe(
+      '- Cupom fiscal recebido às 06:33 (Distribuidora Sul, 16 itens, R$ 26.300,21): NÃO lançado — o Regem recusou o lançamento: "Queijo foi excluído enquanto você ia receber o pedido: nada foi lançado no estoque.". Nada entrou no estoque nem nas contas. Diga isso com este motivo, sem acrescentar outro; para lançar depois de resolver, a pessoa manda a foto de novo.',
+    );
+    // A recusada por outro motivo (a foto que não deu para ler) segue como antes.
+    expect(linhasDoAndamento([cupom({ situacao: 'recusado', motivo: 'ilegivel' })], [], true)[1]).toContain(': não deu para ler.');
+  });
 });
 
 describe('a resposta do fator com a unidade genérica da nota (ERR-588)', () => {

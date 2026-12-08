@@ -148,6 +148,39 @@ descrever('a perda aberta na linha do lote sai do lote (Postgres real)', () => {
     expect((await perdas.create(T, await pelaApi(base), loja)).id).toBe(primeira.id);
   });
 
+  // EST-R1-95 (auditoria do Estoque, rodada 1 de 06/12/2026): com 1 kg no lote B e 9 kg no A, a perda de 3 kg escolhendo o B baixa
+  // B = 1 e A = 2 (o PVPS completa). A conferência da repetição procurava o lote pedido entre os BAIXADOS: o reenvio escolhendo o A
+  // achava o A e respondia "sucesso" com a perda antiga, embora a escolha nova tirasse os 3 kg do A. Agora vale o lote ESCOLHIDO.
+  it('EST-R1-95: a mesma chave com o lote trocado (B → A) é recusada (409), mesmo com o A entre os que o PVPS baixou; igual (B), a mesma perda', async () => {
+    const [{ id: item }] = await q(`insert into item_estoque (tenant_id, unidade_id, nome, unidade_medida) values ($1, $2, $3, 'kg') returning id`, [
+      T, loja, `Tomate ${randomUUID().slice(0, 6)}`,
+    ]);
+    await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data) values ($1, $2, $3, 'entrada', 10, 'teste', $4)`, [
+      T, loja, item, hojeISO(),
+    ]);
+    const a = await novoLote(item, 9, 2); // 9 kg no A
+    const b = await novoLote(item, 1, 5); // 1 kg no B
+    const chave = randomUUID();
+    const base = { chave, descricao: 'Tomate passado', itemId: item, quantidade: 3, motivo: 'Validade' };
+    const primeira = await perdas.create(T, await pelaApi({ ...base, loteId: b }), loja);
+    expect([await saldoDoLote(b), await saldoDoLote(a)]).toEqual([0, 7]); // B = 1 e A = 2 baixados
+    // O reenvio da MESMA gaveta, agora escolhendo o A: outra intenção (a nova tiraria os 3 kg do A) → 409, nada sai de novo.
+    await expect(perdas.create(T, await pelaApi({ ...base, loteId: a }), loja)).rejects.toMatchObject({ status: 409 });
+    // Sem lote escolhido (o FEFO decide) também é outra intenção.
+    await expect(perdas.create(T, await pelaApi(base), loja)).rejects.toMatchObject({ status: 409 });
+    // A repetição idêntica (B) devolve a primeira — uma perda só, 3 kg de saída.
+    expect((await perdas.create(T, await pelaApi({ ...base, loteId: b }), loja)).id).toBe(primeira.id);
+    expect([await saldoDoLote(b), await saldoDoLote(a)]).toEqual([0, 7]);
+    const [{ n, saidas }] = await q(
+      `select (select count(*)::int from desperdicio where tenant_id = $1 and item_id = $2) as n,
+              (select coalesce(sum(quantidade), 0)::float from movimento_estoque where tenant_id = $1 and item_id = $2 and tipo = 'saida') as saidas`,
+      [T, item],
+    );
+    expect([n, saidas]).toEqual([1, 3]);
+    const [gravada] = await q(`select lote_id from desperdicio where id = $1`, [primeira.id]);
+    expect(gravada.lote_id).toBe(b);
+  });
+
   it('duas perdas de verdade e iguais (chaves diferentes) baixam as duas', async () => {
     const { item, a, b } = await bananaComDoisLotes();
     const corpo = { descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b };

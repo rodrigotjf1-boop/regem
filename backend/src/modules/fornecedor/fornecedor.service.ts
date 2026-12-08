@@ -71,7 +71,16 @@ export class FornecedorService {
     const busca = String(o.busca ?? '').trim().slice(0, 80);
     if (busca) {
       const padrao = `%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      conds.push(sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao})`);
+      // O CNPJ pelos DÍGITOS dos dois lados (EST-R1-106 da auditoria do Estoque, 06/12/2026): o cadastro "12.345.678/0001-90" não
+      // achava pela busca "12345678000190" (nem o cadastro só com dígitos pela busca formatada). Só quando a busca é um número (com
+      // ou sem pontuação de CNPJ) — "Atacado 2" segue pelo nome. A mesma leitura do reenvio (`mesmoFornecedorOuConflito`).
+      const digitos = /^[\d\s./-]+$/.test(busca) ? busca.replace(/\D/g, '') : '';
+      conds.push(
+        digitos
+          ? sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao}
+                 or regexp_replace(coalesce(${fornecedor.cnpj}, ''), '[^0-9]', '', 'g') like ${`%${digitos}%`})`
+          : sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao})`,
+      );
     }
     const ids = String(o.ids ?? '')
       .split(',')

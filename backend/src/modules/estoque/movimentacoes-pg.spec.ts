@@ -70,18 +70,18 @@ descrever('estoque: movimentações, corrigir e desfazer (Postgres real)', () =>
   const insumo = async (t: string, nome: string, custo: number | null = null) =>
     (await q(`insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio) values ($1, $2, 'un', coalesce($3, 0)) returning id`, [t, nome, custo]))[0]
       .id as string;
-  /** Um lançamento direto no razão, `min` minutos atrás. */
+  /** Um lançamento direto no razão, `min` minutos atrás (`data`: a data operacional; sem ela, a de hoje do banco). */
   const mov = async (
     t: string,
     loja: string,
     item: string,
-    o: { tipo: string; q: number; custo?: number | null; ref?: string | null; refId?: string | null; motivo?: string | null; min: number },
+    o: { tipo: string; q: number; custo?: number | null; ref?: string | null; refId?: string | null; motivo?: string | null; min: number; data?: string },
   ) =>
     (
       await q(
-        `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id, created_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() - make_interval(mins => $10)) returning id`,
-        [t, loja, item, o.tipo, o.q, o.custo ?? null, o.motivo ?? null, o.ref ?? null, o.ref === undefined || o.ref === null ? null : (o.refId ?? randomUUID()), o.min],
+        `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, ref_tipo, ref_id, created_at, data)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() - make_interval(mins => $10), coalesce($11::date, current_date)) returning id`,
+        [t, loja, item, o.tipo, o.q, o.custo ?? null, o.motivo ?? null, o.ref ?? null, o.ref === undefined || o.ref === null ? null : (o.refId ?? randomUUID()), o.min, o.data ?? null],
       )
     )[0].id as string;
   const saldo = async (item: string) =>
@@ -169,8 +169,10 @@ descrever('estoque: movimentações, corrigir e desfazer (Postgres real)', () =>
     const est = new (EstoqueService as any)(db, { registrar: jest.fn() }, eventos) as EstoqueService;
     const mai = await insumo(t, 'Maionese do selo', 12);
     const ok = await insumo(t, 'Ketchup do selo', 12);
-    // A entrada anterior ficou ANTES do período da gaveta (40 dias): a 1ª do período se compara com ela mesmo assim.
-    await mov(t, loja, mai, { tipo: 'entrada', q: 10, custo: 12, ref: 'compra_item', motivo: 'compra', min: 40 * 24 * 60 });
+    // A entrada anterior ficou ANTES do período da gaveta (40 dias, registrada e datada): a 1ª do período se compara com ela
+    // mesmo assim. O período é pela data operacional (EST-R1-102).
+    const quarentaDias = new Date(Date.now() - 40 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    await mov(t, loja, mai, { tipo: 'entrada', q: 10, custo: 12, ref: 'compra_item', motivo: 'compra', min: 40 * 24 * 60, data: quarentaDias });
     const errada = await mov(t, loja, mai, { tipo: 'entrada', q: 24, custo: 2, ref: 'compra_item', motivo: 'compra', min: 30 });
     await mov(t, loja, ok, { tipo: 'entrada', q: 10, custo: 12, ref: 'compra_item', motivo: 'compra', min: 60 });
     await mov(t, loja, ok, { tipo: 'entrada', q: 10, custo: 13, ref: 'compra_item', motivo: 'compra', min: 30 });

@@ -1273,7 +1273,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateContagemListaDto"
+                "$ref": "#/components/schemas/AtualizarContagemListaDto"
               }
             }
           }
@@ -2650,6 +2650,30 @@
           },
           {
             "name": "limite",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "desde",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "busca",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "todas",
             "required": true,
             "in": "query",
             "schema": {
@@ -4149,7 +4173,14 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -12671,6 +12702,26 @@
     "/api/v1/delivery/pedidos/{id}/confirmar-codigo": {
       "post": {
         "operationId": "DeliveryController_confirmarCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/entregue-sem-codigo": {
+      "post": {
+        "operationId": "DeliveryController_entregueSemCodigo",
         "parameters": [
           {
             "name": "id",
@@ -27722,6 +27773,63 @@
           "itemIds"
         ]
       },
+      "AtualizarContagemListaDto": {
+        "type": "object",
+        "properties": {
+          "nome": {
+            "type": "string",
+            "minLength": 2
+          },
+          "recorrencia": {
+            "type": "string",
+            "enum": [
+              "diaria",
+              "semanal",
+              "mensal",
+              "avulsa"
+            ]
+          },
+          "diaSemana": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 6
+          },
+          "diaMes": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 31
+          },
+          "hora": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "/^\\d{2}:\\d{2}(:\\d{2})?$/"
+          },
+          "delegadoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "enviarKds": {
+            "type": "boolean"
+          },
+          "enviarDashboard": {
+            "type": "boolean"
+          },
+          "itemIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "itemIdsAntes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ContadoPorMarcaDto": {
         "type": "object",
         "properties": {
@@ -27813,6 +27921,10 @@
           "marcaAlternativa": {
             "type": "string",
             "maxLength": 60
+          },
+          "unidade": {
+            "type": "string",
+            "maxLength": 30
           }
         },
         "required": [
@@ -28464,6 +28576,9 @@
       "CreateIngredienteDto": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string"
+          },
           "insumoNome": {
             "type": "string",
             "minLength": 1
@@ -28624,6 +28739,10 @@
             "items": {
               "$ref": "#/components/schemas/CreateIngredienteDto"
             }
+          },
+          "versaoComposicao": {
+            "type": "string",
+            "maxLength": 64
           }
         }
       },
@@ -29003,6 +29122,10 @@
           "validadePendente": {
             "type": "boolean"
           },
+          "unidade": {
+            "type": "string",
+            "maxLength": 30
+          },
           "fotoRef": {
             "type": "string"
           },
@@ -29037,6 +29160,10 @@
           },
           "obs": {
             "type": "string"
+          },
+          "chave": {
+            "type": "string",
+            "pattern": "/^[A-Za-z0-9_:-]{8,100}$/"
           },
           "itens": {
             "type": "array",

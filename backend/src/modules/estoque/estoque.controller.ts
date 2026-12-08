@@ -199,8 +199,14 @@ export class EstoqueController {
     @Query('tipo') tipo?: string,
     @Query('antesDe') antesDe?: string,
     @Query('limite') limite?: string,
+    // EST-R1-102: o "Personalizar…" manda a data de início (a data operacional, no dia da loja), não os dias.
+    @Query('desde') desde?: string,
+    // EST-R1-103: a busca no servidor, antes da página e das contagens.
+    @Query('busca') busca?: string,
+    // EST-R1-104: a planilha — o conjunto inteiro com os mesmos filtros, sem página.
+    @Query('todas') todas?: string,
   ) {
-    return this.movimentacoesSvc.listar(user.tenantId, { itemId, dias, tipo, antesDe, limite }, atual, !!user.permissoes?.ver_financeiro);
+    return this.movimentacoesSvc.listar(user.tenantId, { itemId, dias, desde, tipo, antesDe, limite, busca, todas }, atual, !!user.permissoes?.ver_financeiro);
   }
 
   // OS LANÇAMENTOS DE UM DOCUMENTO (M3, "Pela nota e pela contagem"): o pedido, a nota avulsa ou a contagem, item a item, cada um

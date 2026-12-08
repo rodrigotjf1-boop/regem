@@ -1226,11 +1226,13 @@ try {
     assert.equal(O.valorOpcionalDaEdicao('32', '32.00'), 32);
     assert.equal(O.valorOpcionalDaEdicao('', null), undefined); // ficha nova ou sem preço: nada a limpar
     const pagina = ler(join('app', 'fichas', 'page.tsx'));
-    const corpo = pagina.slice(pagina.indexOf('async function salvar('), pagina.indexOf('// Duplicar:'));
-    assert.match(corpo, /precoVenda: valorOpcionalDaEdicao\(precoVenda, editId \? precoAntes : null\),/);
+    // O corpo é montado por `corpoDoFormulario` (EST-R1-81: o salvar da edição manda só o que mudou desde que a gaveta abriu).
+    const corpo = pagina.slice(pagina.indexOf('function corpoDoFormulario('), pagina.indexOf('export default function FichasPage'));
+    assert.match(corpo, /precoVenda: valorOpcionalDaEdicao\(e\.precoVenda, editando \? e\.precoAntes : null\),/);
     assert.doesNotMatch(corpo, /precoVenda: pv \|\| undefined/); // antes: o vazio virava ausente e o preço antigo ficava
     // O "antes" é o preço que a ficha aberta trouxe do servidor — e a nova (ou o duplicar) começa sem ele.
-    assert.match(pagina, /setPrecoAntes\(f\.precoVenda != null \? String\(f\.precoVenda\) : ''\);/);
+    assert.match(pagina, /precoAntes: f\.precoVenda != null \? String\(f\.precoVenda\) : '',/);
+    assert.match(pagina.slice(pagina.indexOf('function editar('), pagina.indexOf('async function confirmarEmbalagem(')), /setPrecoAntes\(e\.precoAntes\);/);
     assert.match(pagina.slice(pagina.indexOf('function resetForm('), pagina.indexOf('function editar(')), /setPrecoAntes\(''\);/);
   });
 
@@ -1330,7 +1332,7 @@ try {
     assert.equal(F.idDoCampoDaLinha('quantidade', 3), 'ing-quantidade-3');
     // A tela: confere antes de montar o corpo, foca o campo recusado e o marca (`aria-invalid`).
     const pagina = ler(join('app', 'fichas', 'page.tsx'));
-    const salvar = pagina.slice(pagina.indexOf('async function salvar()'), pagina.indexOf('const body = {'));
+    const salvar = pagina.slice(pagina.indexOf('async function salvar()'), pagina.indexOf('const body ='));
     assert.match(salvar, /const problema = problemaDaLinha\(i, idx \+ 1\);/);
     assert.match(salvar, /document\.getElementById\(campo\)\?\.focus\(\);\s+return;/);
     assert.match(pagina, /custoUnitario: custoParaSalvar\(i\.custoUnitario\),/);

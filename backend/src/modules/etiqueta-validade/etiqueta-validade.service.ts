@@ -389,90 +389,16 @@ export class EtiquetaValidadeService {
     if (dto.fabricacao != null && dto.fabricacao !== '' && !ehDia(dto.fabricacao))
       throw new BadRequestException('Data de fabricação inválida: use uma data do calendário (AAAA-MM-DD).');
     const fabricacao = dto.fabricacao || hoje;
-
-    // Nome + validade da fonte. Produto/ficha usam DIAS (fechado/aberto); insumo
-    // (item_estoque) tem uma DATA de validade absoluta cadastrada.
-    let descricao = 'Produto';
-    let unidadeMedida: string | null = null;
-    let validade: string;
-    let loteIdOk: string | null = null;
-    let itemIdOk: string | null = dto.itemId ?? null;
-    if (dto.loteId) {
-      // O lote e o insumo dele têm de servir à LOJA DA ETIQUETA (EST-R1-31, V4): o da loja ou o sem loja. O lote da loja B
-      // pedido pela loja A (id na mão, tela antiga, outra aba) é "não encontrado" — a etiqueta não nasce com a validade da B.
-      const [lt] = await this.db
-        .select({
-          id: lote.id, itemId: lote.itemId, validade: lote.validade,
-          nome: itemEstoque.nome, unidadeMedida: itemEstoque.unidadeMedida, diasAberto: itemEstoque.validadeAbertoDias,
-        })
-        .from(lote)
-        .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
-        .where(
-          and(
-            eq(lote.id, dto.loteId),
-            eq(lote.tenantId, tenantId),
-            // O lote EXCLUÍDO não se recusa aqui (EST-R1-56): a recusa, com o motivo, é a da transação (`exigirFonteViva`), DEPOIS
-            // da vez da chave — o reenvio idêntico de uma geração que deu certo devolve o conjunto mesmo com o lote excluído depois.
-            condUnidadeOuRede(lote.unidadeId, lojaDaEtiqueta),
-            condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta),
-          ),
-        );
-      if (!lt) throw new NotFoundException('Lote não encontrado nesta loja.');
-      if (!lt.validade)
-        throw new BadRequestException(
-          'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
-        );
-      // O saldo de AGORA (EST-R2-09) é conferido DENTRO da transação que grava, com o lote travado (abaixo).
-      descricao = lt.nome;
-      unidadeMedida = lt.unidadeMedida;
-      validade = validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null, hoje);
-      // O insumo vai junto: é por ele que `abrir()` recalcula a validade após aberto.
-      itemIdOk = lt.itemId;
-      loteIdOk = lt.id;
-    } else if (dto.itemId) {
-      // O insumo desta loja ou o da rede (EST-R1-31): o exclusivo da loja B não dá a validade da etiqueta da loja A.
-      const [it] = await this.db
-        .select()
-        .from(itemEstoque)
-        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta)));
-      if (!it) throw new NotFoundException('Insumo não encontrado nesta loja.');
-      if (!it.validade)
-        throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
-      descricao = it.nome;
-      unidadeMedida = it.unidadeMedida;
-      validade = validadeJaAberta(String(it.validade).slice(0, 10), usado ? it.validadeAbertoDias : null, hoje);
-    } else {
-      let diasFechado: number | null = null;
-      let diasAberto: number | null = null;
-      if (dto.produtoId) {
-        const [p] = await this.db.select().from(produto).where(and(eq(produto.id, dto.produtoId), eq(produto.tenantId, tenantId)));
-        if (!p) throw new NotFoundException('Produto não encontrado.');
-        descricao = p.nome;
-        unidadeMedida = p.unidadeMedida;
-        diasFechado = p.validadeFechadoDias ?? p.validadeDias ?? null;
-        diasAberto = p.validadeAbertoDias ?? null;
-      } else {
-        const [f] = await this.db.select().from(fichaTecnica).where(and(eq(fichaTecnica.id, dto.fichaId as string), eq(fichaTecnica.tenantId, tenantId)));
-        if (!f) throw new NotFoundException('Ficha não encontrada.');
-        descricao = f.nome;
-        unidadeMedida = f.rendimentoUnidade;
-        diasFechado = f.validadeDias ?? null;
-        diasAberto = f.validadeAbertoDias ?? null;
-      }
-      const dias = usado ? diasAberto : diasFechado;
-      if (dias == null)
-        throw new BadRequestException(
-          usado ? 'Cadastre a validade após aberto no produto/ficha.' : 'Cadastre a validade fechado no produto/ficha.',
-        );
-      // Aberto: nunca depois da validade de fechado contada da fabricação (EST-R1-54 — a régua de `abrir()`).
-      validade = usado ? validadeDoUsado(fabricacao, diasFechado, dias, hoje) : addDias(fabricacao, dias);
-    }
     const qtd = Math.max(1, Math.min(50, Number(dto.quantidade) || 1));
 
+    // A FONTE (nome, unidade e validade) é lida DENTRO da transação, DEPOIS da vez da chave (EST-R1-96 da auditoria do Estoque,
+    // rodada 1 de 06/12/2026 — `fonteDaGeracao`): antes era lida aqui, antes de tudo, e o reenvio de uma geração que já tinha dado
+    // certo dependia da situação de AGORA da fonte — o prazo apagado do cadastro depois da emissão dava 400 ao reenvio idêntico.
     const template = await this.getTemplate(tenantId);
     const nomeLoja = await this.nomeDaLojaNaEtiqueta(tenantId, atual);
+    // O lote PEDIDO (o código e o fornecedor que a etiqueta mostra): o de outra loja nem chega a gravar — a fonte recusa com 404.
     const extras = await this.extrasDaEtiqueta(tenantId, {
-      atorId, loteId: loteIdOk, fabricacao, criadaEm: new Date(), fuso,
+      atorId, loteId: dto.loteId ?? null, fabricacao, criadaEm: new Date(), fuso,
     });
     // A impressora que recebe, decidida ANTES (EST-R2-18): sem ela a etiqueta fica só no sistema — nasce SEM "impressa em" e
     // a resposta diz que nenhuma via entrou na fila. Antes nascia "impressa" e a tela dizia "enviada à impressão".
@@ -483,7 +409,7 @@ export class EtiquetaValidadeService {
     // id `chave + posição`: o reenvio depois de a resposta se perder devolve o conjunto já gerado, sem gerar nem imprimir de novo.
     const chave = chaveDoCliente(dto.chave);
     const ids = chave ? Array.from({ length: qtd }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
-    const { criadas, vias, repetida } = await this.db.transaction(async (tx) => {
+    const { criadas, vias, repetida, descricao, validade } = await this.db.transaction(async (tx) => {
       // A MESMA chave com OUTRO conteúdo (DP-10 da conferência da R2, 30/11/2026): a chave é da gaveta, não do conteúdo — a
       // resposta se perdia, a pessoa trocava o lote ou a quantidade e mandava de novo; a repetição devolvia as etiquetas do lote
       // antigo (ou gerava só as posições a mais) e a tela dizia que deu certo. Agora a repetição confere o que identifica a
@@ -493,6 +419,8 @@ export class EtiquetaValidadeService {
       // A fabricação conta quando veio no corpo (a tela manda só a que a pessoa escolheu — EST-R1-55); sem ela, o "hoje" do
       // servidor não é intenção de ninguém: o reenvio depois da meia-noite devolve o conjunto gravado na véspera.
       // TODAS as etiquetas da chave são conferidas, nas posições pedidas (EST-R1-32): só a 1ª era olhada.
+      // Pelos DADOS DA GERAÇÃO gravados e o que o PEDIDO traz — nunca pela fonte de agora (EST-R1-96): o insumo que a etiqueta
+      // guarda e o pedido não traz (o do lote, o da revenda) não entra na conta, e o `tipo` é o da geração (abrir não o muda mais).
       const dia = (d: unknown) => (d == null || d === '' ? null : String(d).slice(0, 10));
       const daChave = chave ? Array.from({ length: 50 }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
       const lerDaChave = (): Promise<any[]> =>
@@ -505,8 +433,8 @@ export class EtiquetaValidadeService {
         ids.includes(a.id) &&
         (a.produtoId ?? null) === (dto.produtoId ?? null) &&
         (a.fichaId ?? null) === (dto.fichaId ?? null) &&
-        (a.itemId ?? null) === (itemIdOk ?? null) &&
-        (a.loteId ?? null) === (loteIdOk ?? null) &&
+        (dto.loteId || !dto.itemId || (a.itemId ?? null) === dto.itemId) &&
+        (a.loteId ?? null) === (dto.loteId ?? null) &&
         a.tipo === (usado ? 'usado' : 'novo') &&
         (a.unidadeId ?? null) === lojaDaEtiqueta &&
         (!dto.fabricacao || dia(a.fabricacao) === dia(dto.fabricacao)) &&
@@ -523,7 +451,7 @@ export class EtiquetaValidadeService {
       // A repetição só é "sucesso" quando o que existe é EXATAMENTE o pedido (V149): as mesmas posições, todas com os mesmos dados.
       const repeticao = (anteriores: any[]) => {
         if (!(anteriores.length === qtd && anteriores.every(igual))) throw conflito(anteriores);
-        return { criadas: anteriores, vias: 0, repetida: true };
+        return { criadas: anteriores, vias: 0, repetida: true, descricao: anteriores[0].descricao, validade: dia(anteriores[0].validade) };
       };
       if (chave) {
         // A VEZ DA CHAVE antes de ler o histórico (EST-R1-32 da auditoria do Estoque do prompt único — V24, V98): duas tentativas com a
@@ -540,6 +468,10 @@ export class EtiquetaValidadeService {
       // (a soma é uma consulta à parte, depois da trava — em READ COMMITTED cada comando vê o que já foi confirmado). E vem DEPOIS
       // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
       // gravado, em vez de 409.
+      // A FONTE de uma geração NOVA, só agora (EST-R1-96): o nome, a unidade e a validade — com os 404/400 de sempre.
+      const { descricao, unidadeMedida, validade, itemId: itemIdOk, loteId: loteIdOk, itemFator } = await this.fonteDaGeracao(
+        tx, tenantId, dto, lojaDaEtiqueta, usado, fabricacao, hoje,
+      );
       // A FONTE AINDA VALE, travada, pela régua da lista (EST-R1-56) — e A LOJA DO LOTE de novo (EST-R1-31): o lote pode ter
       // mudado entre a leitura de cima e esta transação (a exclusão, ou a correção da loja dele chegando pelo sync).
       await this.exigirFonteViva(
@@ -572,6 +504,8 @@ export class EtiquetaValidadeService {
             fichaId: dto.fichaId ?? null,
             itemId: itemIdOk,
             loteId: loteIdOk,
+            // A conversão da revenda (EST-R1-80): a perda desta etiqueta baixa o insumo por ela.
+            itemFator,
             templateId: (template as any).id ?? null,
             descricao,
             unidadeMedida,
@@ -608,7 +542,7 @@ export class EtiquetaValidadeService {
           }, tx);
           if (entrou) n++;
         }
-      return { criadas: rows, vias: n, repetida: false };
+      return { criadas: rows, vias: n, repetida: false, descricao, validade };
     });
     if (!repetida)
       await this.auditoria.registrar({
@@ -618,6 +552,148 @@ export class EtiquetaValidadeService {
         detalhe: { descricao, qtd: criadas.length, validade, vias, etiquetas: criadas.map((e: any) => e.id) },
       });
     return { criadas: criadas.length, etiquetas: criadas, vias, semImpressora: !equipamentoId, repetida };
+  }
+
+  /**
+   * A FONTE de uma geração NOVA (EST-R1-96 da auditoria do Estoque, rodada 1 de 06/12/2026): o nome, a unidade e a validade, lidos
+   * DENTRO da transação que grava e DEPOIS da vez da chave (`criar`). Antes eram lidos antes de tudo — o reenvio de uma geração que
+   * já tinha dado certo esbarrava na situação de AGORA da fonte (o prazo apagado do cadastro → 400). Produto/ficha usam DIAS
+   * (fechado/aberto); o insumo (item_estoque) e o lote têm uma DATA de validade.
+   *
+   * TRAVADA `for share` (EST-R1-79, a mesma rodada): a leitura que dá o prazo é a que segura a fonte até o commit — a validade que
+   * se grava sai do cadastro de AGORA. Antes o prazo era lido sem trava, fora da transação: a loja encurtava o prazo de 10 para 2 dias
+   * entre essa leitura e a gravação, e a etiqueta de 06/12 saía vencendo em 16/12 (a geração seguinte, 08/12). Agora a edição que
+   * chega junto espera a geração terminar, ou a geração espera a edição e lê o prazo novo. O lote trava só a linha dele (a ordem da
+   * baixa é insumo → lote, como em `exigirFonteViva`).
+   */
+  private async fonteDaGeracao(
+    tx: any,
+    tenantId: string,
+    dto: { produtoId?: string; fichaId?: string; itemId?: string; loteId?: string },
+    loja: string | null,
+    usado: boolean,
+    fabricacao: string,
+    hoje: string,
+  ): Promise<{
+    descricao: string;
+    unidadeMedida: string | null;
+    validade: string;
+    itemId: string | null;
+    loteId: string | null;
+    itemFator: string | null;
+  }> {
+    if (dto.loteId) {
+      // O lote e o insumo dele têm de servir à LOJA DA ETIQUETA (EST-R1-31, V4): o da loja ou o sem loja. O lote da loja B
+      // pedido pela loja A (id na mão, tela antiga, outra aba) é "não encontrado" — a etiqueta não nasce com a validade da B.
+      const [lt] = await tx
+        .select({
+          id: lote.id, itemId: lote.itemId, validade: lote.validade,
+          nome: itemEstoque.nome, unidadeMedida: itemEstoque.unidadeMedida, diasAberto: itemEstoque.validadeAbertoDias,
+        })
+        .from(lote)
+        .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
+        .where(
+          and(
+            eq(lote.id, dto.loteId),
+            eq(lote.tenantId, tenantId),
+            // O lote EXCLUÍDO não se recusa aqui (EST-R1-56): a recusa, com o motivo, é a de `exigirFonteViva`, logo depois.
+            condUnidadeOuRede(lote.unidadeId, loja),
+            condUnidadeOuRede(itemEstoque.unidadeId, loja),
+          ),
+        )
+        .for('share', { of: lote });
+      if (!lt) throw new NotFoundException('Lote não encontrado nesta loja.');
+      if (!lt.validade)
+        throw new BadRequestException(
+          'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
+        );
+      // O saldo de AGORA (EST-R2-09) é conferido em `criar`, com o lote travado.
+      // O insumo vai junto: é por ele que `abrir()` recalcula a validade após aberto.
+      return {
+        descricao: lt.nome,
+        unidadeMedida: lt.unidadeMedida,
+        validade: validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null, hoje),
+        itemId: lt.itemId,
+        loteId: lt.id,
+        itemFator: null,
+      };
+    }
+    if (dto.itemId) {
+      // O insumo desta loja ou o da rede (EST-R1-31): o exclusivo da loja B não dá a validade da etiqueta da loja A.
+      const [it] = await tx
+        .select()
+        .from(itemEstoque)
+        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, loja)))
+        .for('share');
+      if (!it) throw new NotFoundException('Insumo não encontrado nesta loja.');
+      if (!it.validade)
+        throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
+      return {
+        descricao: it.nome,
+        unidadeMedida: it.unidadeMedida,
+        validade: validadeJaAberta(String(it.validade).slice(0, 10), usado ? it.validadeAbertoDias : null, hoje),
+        itemId: dto.itemId,
+        loteId: null,
+        itemFator: null,
+      };
+    }
+    let descricao: string;
+    let unidadeMedida: string | null;
+    let diasFechado: number | null = null;
+    let diasAberto: number | null = null;
+    let revenda: { itemId: string; itemFator: string } | null = null;
+    if (dto.produtoId) {
+      const [p] = await tx.select().from(produto).where(and(eq(produto.id, dto.produtoId), eq(produto.tenantId, tenantId))).for('share');
+      if (!p) throw new NotFoundException('Produto não encontrado.');
+      descricao = p.nome;
+      unidadeMedida = p.unidadeMedida;
+      diasFechado = p.validadeFechadoDias ?? p.validadeDias ?? null;
+      diasAberto = p.validadeAbertoDias ?? null;
+      revenda = await this.insumoDaRevenda(tx, tenantId, p, loja);
+    } else {
+      const [f] = await tx
+        .select()
+        .from(fichaTecnica)
+        .where(and(eq(fichaTecnica.id, dto.fichaId as string), eq(fichaTecnica.tenantId, tenantId)))
+        .for('share');
+      if (!f) throw new NotFoundException('Ficha não encontrada.');
+      descricao = f.nome;
+      unidadeMedida = f.rendimentoUnidade;
+      diasFechado = f.validadeDias ?? null;
+      diasAberto = f.validadeAbertoDias ?? null;
+    }
+    const dias = usado ? diasAberto : diasFechado;
+    if (dias == null)
+      throw new BadRequestException(
+        usado ? 'Cadastre a validade após aberto no produto/ficha.' : 'Cadastre a validade fechado no produto/ficha.',
+      );
+    // Aberto: nunca depois da validade de fechado contada da fabricação (EST-R1-54 — a régua de `abrir()`).
+    const validade = usado ? validadeDoUsado(fabricacao, diasFechado, dias, hoje) : addDias(fabricacao, dias);
+    return { descricao, unidadeMedida, validade, itemId: revenda?.itemId ?? null, loteId: null, itemFator: revenda?.itemFator ?? null };
+  }
+
+  /**
+   * O INSUMO DE REVENDA do produto (EST-R1-80 da auditoria do Estoque, rodada 1 de 06/12/2026): o produto simples, sem ficha,
+   * ligado a um insumo (`produto.item_id`, mig 148 — a garrafa de vinho, a lata) e que controla estoque — a MESMA régua da baixa da
+   * venda (`acumularProduto`: combo e ficha vêm antes; `controla_estoque` desligado não move o insumo). Com o insumo vivo desta loja
+   * ou da rede, a etiqueta guarda o insumo e a conversão daquela hora (`item_fator`: quanto da unidade do estoque sai a cada unidade
+   * vendida — o fardo de 12 vendido por unidade é 1/12). Antes a etiqueta do produto nascia sem o insumo e a perda dela não baixava
+   * nada: o vinho com 5 garrafas seguia com 5 (pela etiqueta do próprio insumo ia a 4). Sem revenda, `null` (como sempre).
+   */
+  private async insumoDaRevenda(
+    tx: any,
+    tenantId: string,
+    p: { tipo: string; fichaId: string | null; itemId: string | null; itemFator: string | null; controlaEstoque: boolean },
+    loja: string | null,
+  ): Promise<{ itemId: string; itemFator: string } | null> {
+    if (p.tipo === 'combo' || p.fichaId || !p.itemId || !p.controlaEstoque) return null;
+    const [it] = await tx
+      .select({ id: itemEstoque.id })
+      .from(itemEstoque)
+      .where(and(eq(itemEstoque.id, p.itemId), eq(itemEstoque.tenantId, tenantId), insumoVivo(loja)));
+    if (!it) return null;
+    const fator = Number(p.itemFator);
+    return { itemId: it.id, itemFator: String(Number.isFinite(fator) && fator > 0 ? p.itemFator : '1') };
   }
 
   /**
@@ -988,6 +1064,8 @@ export class EtiquetaValidadeService {
           itemId: e.itemId ?? null,
           // O lote vai junto (EST-F-02): a substituta é o MESMO pote — a perda dela baixa o lote dele.
           loteId: e.loteId ?? null,
+          // E a conversão da revenda (EST-R1-80): a perda da substituta baixa o insumo como a da original.
+          itemFator: e.itemFator ?? null,
           templateId: e.templateId ?? null,
           descricao: e.descricao,
           unidadeMedida: e.unidadeMedida,
@@ -1008,10 +1086,12 @@ export class EtiquetaValidadeService {
         .where(eq(etiquetaValidade.id, e.id));
       return { acao: 'aberto', reimpresso: true, substituida: true, etiqueta: nova, anteriorId: e.id };
     }
-    // Não encurta → só abre a MESMA etiqueta (a via física continua válida).
+    // Não encurta → só abre a MESMA etiqueta (a via física continua válida). O `tipo` fica o da GERAÇÃO (EST-R1-96 da auditoria do
+    // Estoque, rodada 1 de 06/12/2026): virava "usado" aqui, e o reenvio do pedido original ("novo") com a mesma chave dava 409 —
+    // a situação de agora é o `status` (em_uso); ninguém lê o `tipo` além da conferência da intenção (`criar`).
     const [row] = await tx
       .update(etiquetaValidade)
-      .set({ status: 'em_uso', tipo: 'usado', abertura: new Date(), baixadoPorId: atorId, leituraChave, updatedAt: new Date() })
+      .set({ status: 'em_uso', abertura: new Date(), baixadoPorId: atorId, leituraChave, updatedAt: new Date() })
       .where(eq(etiquetaValidade.id, e.id))
       .returning();
     return { acao: 'aberto', reimpresso: false, substituida: false, etiqueta: row };
@@ -1243,6 +1323,11 @@ export class EtiquetaValidadeService {
       this.exigirViva(e, 'registrar perda');
       const qtd = Number(quantidade);
       const baixa = !!e.itemId && qtd > 0;
+      // A etiqueta do produto de REVENDA (EST-R1-80): a quantidade vem na unidade da etiqueta (a do produto — "1 un") e sai do insumo
+      // pela conversão guardada na geração (`item_fator`); o registro fica na unidade do insumo. Sem a conversão, a etiqueta é do
+      // próprio insumo ou do lote: a quantidade já é a do estoque, como sempre. Decimal com `toPrecision(12)` (V157).
+      const revenda = e.itemFator != null && Number(e.itemFator) > 0;
+      const qtdNoEstoque = baixa ? (revenda ? Number((qtd * Number(e.itemFator)).toPrecision(12)) : qtd) : undefined;
 
       const d: any = await this.desperdicios.create(
         tenantId,
@@ -1250,8 +1335,8 @@ export class EtiquetaValidadeService {
           itemId: baixa ? e.itemId : undefined,
           // O lote da etiqueta (EST-F-02): a perda do pote do lote B baixa o lote B, não o que vence primeiro.
           loteId: baixa ? e.loteId ?? undefined : undefined,
-          quantidade: baixa ? qtd : undefined,
-          unidadeMedida: e.unidadeMedida ?? undefined,
+          quantidade: qtdNoEstoque,
+          unidadeMedida: baixa && revenda ? undefined : e.unidadeMedida ?? undefined,
           descricao: `Etiqueta vencida: ${e.descricao}`,
           motivo: 'Validade',
           colaboradorId: atorId ?? undefined,
@@ -1267,13 +1352,13 @@ export class EtiquetaValidadeService {
         .set({ status: 'vencido', virouPerda: true, desperdicioId: d.id, baixadoEm: new Date(), baixadoPorId: atorId, leituraChave: null, updatedAt: new Date() })
         .where(eq(etiquetaValidade.id, id))
         .returning();
-      return { row, baixouEstoque: baixa, descricao: e.descricao, itemId: e.itemId };
+      return { row, baixouEstoque: baixa, descricao: e.descricao, itemId: e.itemId, noEstoque: qtdNoEstoque ?? null };
     });
 
     await this.auditoria.registrar({
       tenantId, atorId: atorId ?? undefined, atorPerfil: 'gestao',
       tipo: 'estoque', acao: 'etiqueta_perda', entidadeTipo: 'etiqueta_validade', entidadeId: id,
-      detalhe: { descricao: res.descricao, quantidade: quantidade ?? null, baixouEstoque: res.baixouEstoque },
+      detalhe: { descricao: res.descricao, quantidade: quantidade ?? null, baixouEstoque: res.baixouEstoque, quantidadeNoEstoque: res.noEstoque },
     });
     return { ...res.row, baixouEstoque: res.baixouEstoque };
   }

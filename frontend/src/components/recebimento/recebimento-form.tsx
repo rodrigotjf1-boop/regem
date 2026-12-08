@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, getColaboradorDaSessao, getUnidadeAtual } from '@/lib/api';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { uuid } from '@/lib/uuid';
 import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { Button } from '@/components/ui/button';
@@ -15,7 +17,9 @@ import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
 import { problemaNosNumeros, validadeDaLinha } from '@/lib/recebimento-avulso';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Item = { id: string; nome: string; nomeComercial?: string | null; unidadeMedida?: string; validadeObrigatoria?: boolean };
+/** A gaveta "Nota avulsa" na sessão da aba (`intencao-pendente.ts`, EST-R1-87). */
+const TIPO_DA_NOTA = 'nota-avulsa';
+type Item ={ id: string; nome: string; nomeComercial?: string | null; unidadeMedida?: string; validadeObrigatoria?: boolean };
 type Fornecedor = { id: string; nome: string };
 type Linha = {
   itemId: string;
@@ -98,36 +102,53 @@ export function RecebimentoForm({
     setLinhas((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   }
   const obrigatoria = (itemId: string) => itens.find((it) => it.id === itemId)?.validadeObrigatoria === true;
+  const unidadeDe = (itemId: string) => itens.find((it) => it.id === itemId)?.unidadeMedida || undefined;
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setErro('');
+    const validas = linhas.filter((l) => l.itemId);
+    if (validas.length === 0) return setErro('Adicione ao menos um item.');
+    // Nada negativo (EST-R1-41): custo −R$ 30 deixava o custo médio negativo; R$ 0 vale (bonificação). O servidor confere de novo.
+    const problema = problemaNosNumeros(validas);
+    if (problema) return setErro(problema);
+    const corpo = {
+      fornecedorId: fornecedorId || undefined,
+      data: dataParaEnviar(data, dataEscolhida.current),
+      vencimento: vencimento || undefined,
+      notaRef: notaRef || undefined,
+      notaFotoRef: notaFotoRef || undefined,
+      obs: obs || undefined,
+      itens: validas.map((l) => ({
+        itemId: l.itemId,
+        qtdEsperada: l.qtdEsperada ? Number(l.qtdEsperada) : 0,
+        qtdRecebida: l.qtdRecebida ? Number(l.qtdRecebida) : 0,
+        custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
+        divergencia: l.divergencia,
+        ...validadeDaLinha(l, obrigatoria(l.itemId)),
+        obs: l.obs || undefined,
+        // A unidade que a gaveta mostrou (EST-R1-72): trocada no cadastro depois de abrir, o servidor recusa (409) em vez de
+        // guardar "2" digitado em kg num produto que já está em grama.
+        unidade: unidadeDe(l.itemId),
+      })),
+    };
+    // A INTENÇÃO desta nota (EST-R1-87, auditoria do Estoque, rodada 1 de 06/12/2026; V149): a resposta se perdia depois de salvar,
+    // a pessoa salvava o mesmo formulário de novo e nasciam dois rascunhos (a nota 909, 80 g a R$ 0,02/g, duas vezes). Agora o
+    // reenvio leva a MESMA chave e o servidor devolve a nota já criada (outro conteúdo = 409 com o gravado); a chave sobrevive ao
+    // recarregar (`intencao-pendente.ts`) e só a resposta (ou a recusa) a libera. Abrir "Nota avulsa" de novo depois da resposta é
+    // outra nota, de propósito.
+    const armazem = sessaoDoNavegador();
+    const chave = chaveDaIntencao(armazem, TIPO_DA_NOTA, donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, {
+      qualquerConteudo: true,
+    }); // ANTES do envio
     setSaving(true);
     try {
-      const validas = linhas.filter((l) => l.itemId);
-      if (validas.length === 0) throw new Error('Adicione ao menos um item.');
-      // Nada negativo (EST-R1-41): custo −R$ 30 deixava o custo médio negativo; R$ 0 vale (bonificação). O servidor confere de novo.
-      const problema = problemaNosNumeros(validas);
-      if (problema) throw new Error(problema);
-      await api.criarRecebimento({
-        fornecedorId: fornecedorId || undefined,
-        data: dataParaEnviar(data, dataEscolhida.current),
-        vencimento: vencimento || undefined,
-        notaRef: notaRef || undefined,
-        notaFotoRef: notaFotoRef || undefined,
-        obs: obs || undefined,
-        itens: validas.map((l) => ({
-          itemId: l.itemId,
-          qtdEsperada: l.qtdEsperada ? Number(l.qtdEsperada) : 0,
-          qtdRecebida: l.qtdRecebida ? Number(l.qtdRecebida) : 0,
-          custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
-          divergencia: l.divergencia,
-          ...validadeDaLinha(l, obrigatoria(l.itemId)),
-          obs: l.obs || undefined,
-        })),
-      });
+      await api.criarRecebimento({ chave, ...corpo });
+      liberarIntencao(armazem, TIPO_DA_NOTA, chave);
       onCreated();
     } catch (err) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_NOTA, chave); // recusado (4xx): a próxima é outra intenção
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');
     } finally {
       setSaving(false);

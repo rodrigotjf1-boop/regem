@@ -9,7 +9,9 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ConversaoDto } from '../../estoque/dto/create-item.dto';
@@ -81,10 +83,17 @@ export class UpdateFichaDto {
   @Type(() => ConversaoDto)
   conversoes?: ConversaoDto[];
 
-  // Se enviado, SUBSTITUI todos os ingredientes da ficha (replace-all).
+  // Se enviado, SUBSTITUI os ingredientes da ficha pela lista (a linha com o `id` que a tela abriu fica com o mesmo id — EST-R1-76).
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateIngredienteDto)
   ingredientes?: CreateIngredienteDto[];
+
+  // A versão da composição que a tela abriu (`versaoComposicao` de GET /fichas — EST-R1-81). Obrigatória quando os ingredientes vêm:
+  // o serviço confere com a gravada, com a ficha travada, e devolve 409 (com a ficha atual) se outra pessoa mudou a composição.
+  @ValidateIf((o) => o.ingredientes !== undefined)
+  @IsString({ message: 'A tela está desatualizada: recarregue a página e salve a ficha de novo.' })
+  @MaxLength(64)
+  versaoComposicao?: string;
 }

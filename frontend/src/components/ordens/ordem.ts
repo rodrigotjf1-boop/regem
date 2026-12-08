@@ -1,4 +1,4 @@
-import { dataBr, hojeIso, num, type Tom } from '@/components/ui/lista';
+import { dataBr, num, type Tom } from '@/components/ui/lista';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -61,8 +61,3 @@ export const podeLiberar = (o: any) => o.status === 'planejada';
 export const podeIniciar = (o: any) => ['planejada', 'liberada'].includes(o.status);
 export const podeConcluir = (o: any) => ['liberada', 'em_producao', 'aguardando_lancamento', 'pendencia_critica'].includes(o.status);
 export const podeCancelar = (o: any) => grupoDe(o) !== ENCERRADA;
-
-/** yyyy-mm-dd de `n` dias atrás, no fuso da loja (com `toISOString()` a noite já seria amanhã). */
-export function diasAtras(n: number): string {
-  return new Date(Date.parse(`${hojeIso()}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
-}

@@ -38,3 +38,32 @@ export async function diaDaLojaDoEstoque(
   const fuso = await fusoDaLojaDoEstoque(exec, tenantId, unidadeId);
   return fuso ? dataNoFusoDaLoja(agora, fuso) : hojeISO();
 }
+
+/** "AAAA-MM-DD" que é um dia do calendário (31/02 não é); senão null. Sem fuso: é só a leitura da data escrita. */
+function diaDoCalendario(v: unknown): string | null {
+  const t = String(v ?? '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return null;
+  const [a, me, di] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const d = new Date(Date.UTC(a, me - 1, di));
+  return d.getUTCFullYear() === a && d.getUTCMonth() === me - 1 && d.getUTCDate() === di ? t : null;
+}
+
+/**
+ * A DATA EFETIVA DE UMA ENTRADA DE MERCADORIA (frente I da auditoria do Estoque R2, 07/12/2026 — o EST-R1-83 no caminho do Mister,
+ * reincidência do EST-R4-10/ERR-1001): a data que quem chama informa (a do cupom fiscal de compra) vale só se for um dia do
+ * calendário (AAAA-MM-DD) e não passar do DIA DA LOJA de agora; sem ela, inválida ou no futuro, o dia da loja (`diaDaLojaDoEstoque`)
+ * — nunca o `hojeISO()` (o dia de São Paulo) nem o dia UTC. O cupom lido "09/12" no dia 07/12 entrava no estoque em 09/12, e a nota
+ * do Mister às 23h30 de Manaus entrava no dia seguinte.
+ */
+export async function dataEfetivaDaEntrada(
+  exec: any,
+  tenantId: string,
+  unidadeId: string | null | undefined,
+  informada: string | null | undefined,
+  agora: Date = new Date(),
+): Promise<string> {
+  const hoje = await diaDaLojaDoEstoque(exec, tenantId, unidadeId, agora);
+  const dia = diaDoCalendario(informada);
+  return dia && dia <= hoje ? dia : hoje;
+}

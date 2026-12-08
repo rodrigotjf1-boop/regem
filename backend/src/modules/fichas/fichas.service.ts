@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -61,6 +63,55 @@ function conferirPorcao(tamanho: unknown, unidade: unknown, rende: Rendimento): 
     );
   return { porcaoTamanho, porcaoUnidade };
 }
+// Em que unidade a ficha rende e as conversões dela, como uma régua comparável: mudou, a porção e as linhas das fichas que usam
+// esta como sub-receita são refeitas/conferidas de novo.
+function assinaturaDoRendimento(r: Rendimento): string {
+  return JSON.stringify([chaveUnidade(r.unidade), r.conversoes.map((c) => [chaveUnidade(c.unidadeDe), Number(c.fator), chaveUnidade(c.unidadePara)])]);
+}
+
+/**
+ * A VERSÃO da composição de uma ficha (EST-R1-81): um resumo das linhas vivas — o id e tudo o que a tela edita em cada uma. A tela
+ * guarda a versão que abriu (`versaoComposicao` de GET /fichas) e a devolve junto com os ingredientes; o serviço confere com a de
+ * AGORA, lida com a ficha travada. Outra pessoa mudou a composição no meio (acrescentou o queijo): 409, nada se grava. Qualquer
+ * escritor de linha (editar, acrescentar, excluir, a reconversão por unidade) muda a versão sem precisar de contador. O nome da linha
+ * ligada a produto ou sub-receita não entra: o servidor grava o nome atual dela de qualquer jeito (ERR-231).
+ */
+export function versaoDaComposicao(linhas: any[]): string {
+  const n = (v: unknown) => (v == null || v === '' ? '' : String(Number(v)));
+  const partes = linhas
+    .map((l) => {
+      const ligada = !!(l.subFichaId || l.itemId);
+      return JSON.stringify([
+        String(l.id),
+        l.subFichaId ? '' : String(l.itemId ?? ''),
+        String(l.subFichaId ?? ''),
+        ligada ? '' : String(l.insumoNome ?? ''),
+        n(l.quantidade),
+        String(l.unidade ?? ''),
+        n(l.fatorCorrecao),
+        n(l.custoUnitario),
+        !!l.somenteDelivery,
+        !!l.somenteBalcao,
+        Number(l.ordem) || 0,
+      ]);
+    })
+    .sort();
+  return createHash('sha256').update(partes.join('\n')).digest('hex').slice(0, 32);
+}
+
+// O INGREDIENTE de uma linha (EST-R1-76): o produto do estoque, a sub-receita ou, na linha escrita à mão, o nome. É por ele que a
+// linha que a tela reenvia casa com a gravada (e fica com o mesmo id) e que a opção "Sem pão" acha a linha que ficou no lugar.
+function ingredienteDaLinha(l: { itemId?: string | null; subFichaId?: string | null; insumoNome?: string | null }): string {
+  if (l.subFichaId) return `sub:${l.subFichaId}`;
+  if (l.itemId) return `item:${l.itemId}`;
+  return `livre:${String(l.insumoNome ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()}`;
+}
+const blocoDaLinha = (l: { somenteDelivery?: boolean | null; somenteBalcao?: boolean | null }) =>
+  l.somenteDelivery ? 'delivery' : l.somenteBalcao ? 'balcao' : 'ingrediente';
+
+// A composição mudou no meio da edição (EST-R1-81): sai da transação sem gravar nada; quem chama responde 409 com a ficha atual.
+class ComposicaoMudou extends Error {}
+
 // custoTotal já resolvido (recursivo, com sub-fichas) → deriva porção, CMV, preço.
 function computar(f: any, custoTotal: number) {
   const rendimento = Number(f.rendimento) || 1;
@@ -407,6 +458,9 @@ export class FichasService {
   async list(tenantId: string, unidadeAtual: string | null = null) {
     const { fichas, ings, mapa, nome, feitos, fichaDoItem, mesmaEmbalagem, custoMedio } = await this.carregarTudo(tenantId, unidadeAtual);
     const linhas = await this.enriquecer(tenantId, ings, nome, mapa, fichaDoItem, fichas, custoMedio);
+    // As linhas GRAVADAS de cada ficha, numa passada, para a versão da composição (EST-R1-81).
+    const gravadas = new Map<string, any[]>();
+    for (const i of ings) (gravadas.get(i.fichaId) ?? gravadas.set(i.fichaId, []).get(i.fichaId)!).push(i);
     return fichas.map((f) => {
       const fi = linhas
         .filter((i) => i.fichaId === f.id)
@@ -415,6 +469,7 @@ export class FichasService {
       const custoDelivery = custoTotalFicha(f.id, mapa, 'delivery', mesmaEmbalagem);
       return {
         ...f,
+        versaoComposicao: versaoDaComposicao(gravadas.get(f.id) ?? []),
         ingredientes: fi,
         // Os produtos do estoque que esta ficha PRODUZ (feitos na loja — mig 314).
         produtosFeitos: feitos.filter((p) => p.fichaId === f.id).map((p) => ({ id: p.itemId, nome: p.nome })),
@@ -434,6 +489,7 @@ export class FichasService {
     const custoDelivery = custoTotalFicha(id, mapa, 'delivery', mesmaEmbalagem);
     return {
       ...f,
+      versaoComposicao: versaoDaComposicao(fi),
       ingredientes: await this.enriquecer(tenantId, fi, nome, mapa, fichaDoItem, fichas, custoMedio),
       produtosFeitos: feitos.filter((p) => p.fichaId === id).map((p) => ({ id: p.itemId, nome: p.nome })),
       ...computarDois(f, custoBalcao, custoDelivery, custoTotalFicha(id, mapa, 'nenhum', mesmaEmbalagem)),
@@ -494,54 +550,196 @@ export class FichasService {
     // uma falha ao gravar as linhas novas deixava a ficha SEM ingrediente nenhum (a venda seguinte não baixava nada), e
     // duas edições ao mesmo tempo podiam misturar as linhas das duas. A trava também faz duas edições partirem uma do
     // resultado da outra.
-    const subReceitasAjustadas = await this.db.transaction(async (tx) => {
-      if (dto.ingredientes) await this.travarEstrutura(tx, tenantId);
-      const [antes] = await tx
-        .select({ ...colunas, porcaoTamanho: fichaTecnica.porcaoTamanho, porcaoUnidade: fichaTecnica.porcaoUnidade })
-        .from(fichaTecnica)
-        .where(doRegistro)
-        .for('update');
-      if (!antes) throw new NotFoundException('Ficha não encontrada');
-      if (mexeNaPorcao)
-        Object.assign(
-          patch,
-          conferirPorcao(
+    // As opções de retirar ("Sem pão") cujo ingrediente saiu da ficha neste salvamento (EST-R1-76): a tela avisa.
+    let opcoesSemIngrediente: string[] = [];
+    let subReceitasAjustadas = 0;
+    try {
+      subReceitasAjustadas = await this.db.transaction(async (tx) => {
+        if (dto.ingredientes) await this.travarEstrutura(tx, tenantId);
+        const [antes] = await tx
+          .select({ ...colunas, porcaoTamanho: fichaTecnica.porcaoTamanho, porcaoUnidade: fichaTecnica.porcaoUnidade })
+          .from(fichaTecnica)
+          .where(doRegistro)
+          .for('update');
+        if (!antes) throw new NotFoundException('Ficha não encontrada');
+        // A composição gravada AGORA, com as linhas travadas (EST-R1-81): a tela que abriu a ficha antes de outra pessoa acrescentar
+        // o queijo mandava a lista velha e a troca apagava o queijo, sem aviso. Com a versão que a tela abriu, a diferença vira 409
+        // ANTES de gravar qualquer coisa (o preço também não entra). A trava da estrutura (acima) e a das linhas seguram quem
+        // acrescenta ou exclui um ingrediente até esta troca terminar.
+        const atuais: any[] = dto.ingredientes
+          ? await tx
+              .select()
+              .from(fichaIngrediente)
+              .where(and(eq(fichaIngrediente.tenantId, tenantId), eq(fichaIngrediente.fichaId, id), isNull(fichaIngrediente.deletedAt)))
+              .for('update')
+          : [];
+        if (dto.ingredientes && dto.versaoComposicao !== undefined && dto.versaoComposicao !== versaoDaComposicao(atuais))
+          throw new ComposicaoMudou();
+        // A porção (EST-R1-36) conferida também quando a unidade do rendimento ou as conversões MUDAM (EST-R1-91): a ficha que rende
+        // 1 kg com porção de 100 g passava a render em litro com a porção intacta, e a ordem de produção (`multiplicadorFicha`, a
+        // mesma `porcaoNoRendimento`) recusava toda ordem dela depois. Agora a troca que deixa a porção sem conversão é recusada
+        // (400 com o motivo) antes de gravar.
+        const rendeDepois = rendeEm({
+          rendimentoUnidade: patch.rendimentoUnidade ?? antes.rendimentoUnidade,
+          conversoes: patch.conversoes ?? antes.conversoes,
+        });
+        const mudaARegua = mexeNaUnidade && assinaturaDoRendimento(rendeEm(antes)) !== assinaturaDoRendimento(rendeDepois);
+        if (mexeNaPorcao || mudaARegua) {
+          const porcao = conferirPorcao(
             dto.porcaoTamanho !== undefined ? dto.porcaoTamanho : antes.porcaoTamanho,
             dto.porcaoUnidade !== undefined ? dto.porcaoUnidade : antes.porcaoUnidade,
-            rendeEm({
-              rendimentoUnidade: patch.rendimentoUnidade ?? antes.rendimentoUnidade,
-              conversoes: patch.conversoes ?? antes.conversoes,
-            }),
-          ),
-        );
-      await conferirEstrutura(tx);
-      if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes, tx);
-      let ajustadas = 0;
-      if (Object.keys(patch).length) {
-        // A unidade do rendimento ou as conversões mudaram: as linhas das fichas que usam esta como
-        // sub-receita são refeitas na MESMA transação (`reconverterSubReceitas`).
-        const [depois] = await tx.update(fichaTecnica).set(patch).where(doRegistro).returning(colunas);
-        if (mexeNaUnidade && depois) ajustadas = await this.reconverterSubReceitas(tx, tenantId, id, rendeEm(antes), rendeEm(depois));
-      }
-      if (linhas) {
-        // SOFT-delete (mig 242), não delete físico: a tabela sincroniza para o servidor
-        // local por delta de linha. Apagar de verdade some da nuvem mas NÃO some do edge
-        // — ele ficaria com o ingrediente antigo somado ao novo e baixaria insumo a mais.
-        await tx
-          .update(fichaIngrediente)
-          .set({ deletedAt: new Date() })
-          .where(
-            and(
-              eq(fichaIngrediente.fichaId, id),
-              eq(fichaIngrediente.tenantId, tenantId),
-              isNull(fichaIngrediente.deletedAt),
-            ),
+            rendeDepois,
           );
-        if (linhas.length) await tx.insert(fichaIngrediente).values(this.valoresDasLinhas(tenantId, id, linhas));
-      }
-      return ajustadas;
+          if (mexeNaPorcao) Object.assign(patch, porcao);
+        }
+        await conferirEstrutura(tx);
+        if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes, tx);
+        let ajustadas = 0;
+        if (Object.keys(patch).length) {
+          // A unidade do rendimento ou as conversões mudaram: as linhas das fichas que usam esta como
+          // sub-receita são refeitas na MESMA transação (`reconverterSubReceitas`).
+          const [depois] = await tx.update(fichaTecnica).set(patch).where(doRegistro).returning(colunas);
+          if (mexeNaUnidade && depois) ajustadas = await this.reconverterSubReceitas(tx, tenantId, id, rendeEm(antes), rendeEm(depois));
+        }
+        if (linhas) opcoesSemIngrediente = await this.trocarComposicao(tx, tenantId, id, atuais, linhas);
+        return ajustadas;
+      });
+    } catch (e) {
+      if (!(e instanceof ComposicaoMudou)) throw e;
+      throw new ConflictException({
+        code: 'FICHA_ALTERADA',
+        message:
+          'Outra pessoa mudou os ingredientes desta ficha depois que você a abriu. Nada foi salvo: abra a versão atual, refaça a ' +
+          'sua alteração e salve de novo.',
+        details: { atual: await this.getOne(tenantId, id, unidadeAtual) },
+      });
+    }
+    return { ...(await this.getOne(tenantId, id, unidadeAtual)), subReceitasAjustadas, opcoesSemIngrediente };
+  }
+
+  /**
+   * Troca a composição de uma ficha pela lista nova (EST-R1-76), na transação de quem edita, com `atuais` = as linhas vivas lidas e
+   * travadas por ela. Antes TODA edição apagava as linhas e gravava outras, com outro id: a opção "Sem pão" do cardápio aponta a
+   * LINHA (`complemento_opcao.ficha_ingrediente_id`) e deixava de valer — mudar só o nome da ficha pela tela fazia a venda seguinte
+   * com "Sem pão" baixar 1 pão. Agora a linha que continua (o id que a tela abriu, ou o mesmo ingrediente no mesmo bloco) é regravada
+   * NO LUGAR, com o mesmo id, e só se algo mudou; a que saiu ganha a exclusão lógica (mig 242: a exclusão desce para o servidor da
+   * loja); a nova entra. Depois, as opções que apontavam uma linha que saiu são conciliadas (`conciliarOpcoes`). Devolve os nomes das
+   * opções de retirar que ficaram sem o ingrediente na ficha.
+   */
+  private async trocarComposicao(
+    tx: any,
+    tenantId: string,
+    fichaId: string,
+    atuais: any[],
+    linhas: CreateIngredienteDto[],
+  ): Promise<string[]> {
+    const novas = this.valoresDasLinhas(tenantId, fichaId, linhas);
+    const livres = new Map<string, any>(atuais.map((a) => [String(a.id), a]));
+    const par: (any | null)[] = novas.map(() => null);
+    // 1) A linha que a tela abriu (o id que ela devolve), se ainda é o mesmo ingrediente. Na linha escrita à mão o nome pode mudar.
+    linhas.forEach((l, idx) => {
+      const a = l.id ? livres.get(String(l.id)) : undefined;
+      if (!a) return;
+      const ligada = !!(a.itemId || a.subFichaId || novas[idx].itemId || novas[idx].subFichaId);
+      if (ligada && ingredienteDaLinha(a) !== ingredienteDaLinha(novas[idx])) return; // trocou o ingrediente: é outra linha
+      par[idx] = a;
+      livres.delete(String(a.id));
     });
-    return { ...(await this.getOne(tenantId, id, unidadeAtual)), subReceitasAjustadas };
+    // 2) Sem o id (tela antiga, linha refeita na tela): o mesmo ingrediente no mesmo bloco; depois o mesmo ingrediente.
+    const ordenadas = [...atuais].sort((x, y) => Number(x.ordem) - Number(y.ordem) || String(x.id).localeCompare(String(y.id)));
+    for (const mesmoBloco of [true, false])
+      novas.forEach((nv, idx) => {
+        if (par[idx]) return;
+        const a = ordenadas.find(
+          (x) =>
+            livres.has(String(x.id)) &&
+            ingredienteDaLinha(x) === ingredienteDaLinha(nv) &&
+            (!mesmoBloco || blocoDaLinha(x) === blocoDaLinha(nv)),
+        );
+        if (!a) return;
+        par[idx] = a;
+        livres.delete(String(a.id));
+      });
+    // 3) Gravar: as que saíram, as que mudaram (no lugar) e as novas.
+    const sairam = [...livres.keys()];
+    if (sairam.length)
+      await tx
+        .update(fichaIngrediente)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(fichaIngrediente.tenantId, tenantId), eq(fichaIngrediente.fichaId, fichaId), inArray(fichaIngrediente.id, sairam)));
+    const num = (v: unknown) => Number(v);
+    const txt = (v: unknown) => (v == null ? '' : String(v));
+    const mudam = novas
+      .map((nv, idx) => ({ nv, a: par[idx] }))
+      .filter(
+        ({ nv, a }) =>
+          a &&
+          (txt(a.itemId) !== txt(nv.itemId) ||
+            txt(a.subFichaId) !== txt(nv.subFichaId) ||
+            txt(a.insumoNome) !== txt(nv.insumoNome) ||
+            num(a.quantidade) !== num(nv.quantidade) ||
+            txt(a.unidade) !== txt(nv.unidade) ||
+            num(a.fatorCorrecao) !== num(nv.fatorCorrecao) ||
+            num(a.custoUnitario) !== num(nv.custoUnitario) ||
+            !!a.somenteDelivery !== !!nv.somenteDelivery ||
+            !!a.somenteBalcao !== !!nv.somenteBalcao ||
+            num(a.ordem) !== num(nv.ordem)),
+      );
+    // Uma instrução só para todas as que mudaram (o gatilho da mig 242 carimba o `updated_at` e o sync leva a mudança).
+    if (mudam.length) {
+      const valores = sql.join(
+        mudam.map(
+          ({ nv, a }) =>
+            sql`(${String(a.id)}::uuid, ${nv.itemId ?? null}::uuid, ${nv.subFichaId ?? null}::uuid, ${nv.insumoNome}::text,
+                 ${nv.quantidade}::numeric, ${nv.unidade ?? null}::text, ${nv.fatorCorrecao}::numeric, ${nv.custoUnitario}::numeric,
+                 ${nv.somenteDelivery}::boolean, ${nv.somenteBalcao}::boolean, ${nv.ordem}::integer)`,
+        ),
+        sql`, `,
+      );
+      await tx.execute(sql`
+        update ficha_ingrediente fi
+           set item_id = v.item_id, sub_ficha_id = v.sub_ficha_id, insumo_nome = v.insumo_nome, quantidade = v.quantidade,
+               unidade = v.unidade, fator_correcao = v.fator_correcao, custo_unitario = v.custo_unitario,
+               somente_delivery = v.somente_delivery, somente_balcao = v.somente_balcao, ordem = v.ordem
+          from (values ${valores}) as v (id, item_id, sub_ficha_id, insumo_nome, quantidade, unidade, fator_correcao, custo_unitario,
+                                         somente_delivery, somente_balcao, ordem)
+         where fi.id = v.id and fi.tenant_id = ${tenantId} and fi.ficha_id = ${fichaId}`);
+    }
+    const entram = novas.filter((_, idx) => !par[idx]);
+    if (entram.length) await tx.insert(fichaIngrediente).values(entram);
+    return this.conciliarOpcoes(tx, tenantId, fichaId, sairam);
+  }
+
+  /**
+   * As opções de RETIRAR ("Sem pão") que apontam uma linha APAGADA desta ficha (EST-R1-76): passam a apontar a linha viva do MESMO
+   * ingrediente, quando há uma só — a linha refeita (ingrediente excluído e acrescentado de novo) volta a valer para a opção. Sem
+   * linha do ingrediente na ficha, a opção fica como está (não baixa nada a mais: a linha apagada não sai na venda) e o nome dela
+   * volta na lista, para a tela avisar. `sairam` = as linhas que saíram AGORA (as opções delas são as que a tela avisa).
+   */
+  private async conciliarOpcoes(tx: any, tenantId: string, fichaId: string, sairam: string[]): Promise<string[]> {
+    await tx.execute(sql`
+      with alvo as (
+        select o.id as opcao_id, (array_agg(n.id))[1] as nova, count(n.id) as quantas
+          from complemento_opcao o
+          join ficha_ingrediente v on v.id = o.ficha_ingrediente_id and v.tenant_id = o.tenant_id
+          join ficha_ingrediente n on n.tenant_id = v.tenant_id and n.ficha_id = v.ficha_id and n.deleted_at is null
+                                  and n.item_id is not distinct from v.item_id and n.sub_ficha_id is not distinct from v.sub_ficha_id
+         where o.tenant_id = ${tenantId} and o.deleted_at is null
+           and v.ficha_id = ${fichaId} and v.deleted_at is not null
+           and (v.item_id is not null or v.sub_ficha_id is not null)
+         group by o.id
+      )
+      update complemento_opcao o set ficha_ingrediente_id = alvo.nova
+        from alvo
+       where o.id = alvo.opcao_id and o.tenant_id = ${tenantId} and alvo.quantas = 1`);
+    if (!sairam.length) return [];
+    const r: any = await tx.execute(sql`
+      select distinct o.nome
+        from complemento_opcao o
+       where o.tenant_id = ${tenantId} and o.deleted_at is null
+         and o.ficha_ingrediente_id = any(${`{${sairam.join(',')}}`}::uuid[])
+       order by o.nome`);
+    return (r.rows ?? r).map((x: any) => String(x.nome));
   }
 
   /** As linhas convertidas como vão para `ficha_ingrediente` (a mesma forma na criação e na edição). */
@@ -570,9 +768,7 @@ export class FichasService {
   // de custo e de baixa não muda). Mesma regra de `estoque.service › reconverterFichas`, para o
   // produto do estoque. Devolve quantas linhas foram regravadas.
   private async reconverterSubReceitas(tx: any, tenantId: string, fichaId: string, antes: Rendimento, depois: Rendimento): Promise<number> {
-    const assinatura = (r: Rendimento) =>
-      JSON.stringify([chaveUnidade(r.unidade), r.conversoes.map((c) => [chaveUnidade(c.unidadeDe), Number(c.fator), chaveUnidade(c.unidadePara)])]);
-    if (assinatura(antes) === assinatura(depois)) return 0; // salvou sem mexer na unidade nem nas conversões
+    if (assinaturaDoRendimento(antes) === assinaturaDoRendimento(depois)) return 0; // salvou sem mexer na unidade nem nas conversões
     const linhas = await tx
       .select({ id: fichaIngrediente.id, unidade: fichaIngrediente.unidade })
       .from(fichaIngrediente)
@@ -725,6 +921,8 @@ export class FichasService {
         somenteBalcao: dto.somenteBalcao ?? false,
         ordem: dto.ordem ?? 0,
       });
+      // O ingrediente que volta à ficha devolve à opção "Sem …" a linha dela (EST-R1-76).
+      await this.conciliarOpcoes(tx, tenantId, fichaId, []);
     });
     return this.getOne(tenantId, fichaId, unidadeAtual);
   }

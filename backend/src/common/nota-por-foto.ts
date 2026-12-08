@@ -397,7 +397,30 @@ export interface NotaNoMister {
    * recebimento?". Ausente ou null = a nota segue sozinha, como sempre.
    */
   pedido?: PedidoDaNota | null;
+  /**
+   * EST-R1-73 no Mister (frente I da auditoria do Estoque R2, 07/12/2026): numa REDE, as lojas da empresa na leitura (a ordem é a
+   * do Mister: nome, id) e a loja em que a mercadoria entra — a de quem mandou, ou a que a pessoa disse pela conversa. Cada loja tem
+   * o próprio estoque: sem a loja, o "Lançar" não sai (a pergunta "em qual loja?" vem antes). Ausentes = uma loja só (ela vale).
+   */
+  lojas?: Array<{ id: string; nome: string }>;
+  loja?: { id: string; nome: string } | null;
+  /** Frente I (V125/V131): o motivo EXATO da recusa do lançamento, guardado no documento fechado como "não deu". */
+  naoDeu?: string | null;
 }
+
+/**
+ * EST-R1-73 no Mister: numa rede, a loja em que a entrada da nota cai — a do pedido recebido (o `receber` usa a dele), senão a
+ * escolhida. Null numa empresa de uma loja só (não há o que dizer) ou quando ainda falta a loja.
+ */
+export function lojaDaEntradaDaNota(n: Pick<NotaNoMister, 'lojas' | 'loja' | 'pedido'>): { id: string; nome: string } | null {
+  if (!n.lojas?.length) return null;
+  const doPedido = n.pedido?.resposta === 'receber' && n.pedido.unidadeId ? (n.lojas.find((l) => l.id === n.pedido!.unidadeId) ?? null) : null;
+  return doPedido ?? n.loja ?? null;
+}
+const naLoja = (n: NotaNoMister): string => {
+  const l = lojaDaEntradaDaNota(n);
+  return l ? ` da loja ${l.nome}` : '';
+};
 
 /** P4 de "Pedidos e recebimento": o pedido aberto que bate com a nota (metade ou mais dos itens dele estão nela). */
 export interface PedidoDaNota {
@@ -413,6 +436,8 @@ export interface PedidoDaNota {
   resposta: 'receber' | 'nao' | null;
   /** PR-8: o pedido NASCEU da nota (não havia pedido aberto que batesse) e foi recebido no lançamento. */
   criadoPelaNota?: boolean;
+  /** EST-R1-73 no Mister: a loja do pedido (null = feito em "Todas as lojas": numa rede, a loja vem da pessoa). */
+  unidadeId?: string | null;
   /**
    * Versão 10, C1b: os itens do pedido no momento em que ele bateu (a quantidade na unidade do estoque), para comparar com a
    * nota sem ler o banco a cada passo. Sem eles (documento antigo), não há conversa das diferenças.
@@ -905,8 +930,16 @@ export const FRASES_DA_NOTA = {
     const pagamento = n.duplicatas.length
       ? `Pagamento: ${n.duplicatas.map((d) => `R$ ${reaisDe(d.valorCentavos)} para ${dataCurta(d.vencimento)}`).join('; ')}.`
       : 'Sem parcelas na nota: a conta a pagar entra sem vencimento.';
-    return `${FRASES_DA_NOTA.cabecalho(n)}${comModelo(n)}\n${linhas.join('\n')}\n\n${pagamento}\n\nLanço a entrada no estoque e a conta a pagar de R$ ${reaisDe(n.valorTotalCentavos)}?`;
+    return `${FRASES_DA_NOTA.cabecalho(n)}${comModelo(n)}\n${linhas.join('\n')}\n\n${pagamento}\n\nLanço a entrada no estoque${naLoja(n)} e a conta a pagar de R$ ${reaisDe(n.valorTotalCentavos)}?`;
   },
+  /**
+   * EST-R1-73 no Mister (frente I da auditoria do Estoque R2): numa rede, quem mandou não está numa loja e a mercadoria entra no
+   * estoque — a pergunta vem ANTES do "Lançar" (o mesmo começo do lançamento de estoque pela conversa: "Cada loja tem o próprio
+   * estoque"). A resposta vai pela conversa (a IA grava com `documento_em_andamento`, `alterar` com `loja`).
+   */
+  perguntaDaLoja: (n: NotaNoMister): string =>
+    `Cada loja tem o próprio estoque: em qual loja ${n.especie === 'cupom' ? 'entrou a compra deste cupom' : 'entrou a mercadoria desta nota'}?\n` +
+    `${(n.lojas ?? []).map((l, i) => `${i + 1}. ${l.nome}`).join('\n')}\n\nResponda o nome ou o número da loja.`,
   lancada: (n: NotaNoMister, contas: number, custos: string[] = [], onde = 'Estoque › Recebimento'): string =>
     `Lancei em ${onde} e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}: ${n.itens.filter((x) => x.estado === 'ligado').length} itens no estoque.` +
     (custos.length ? `\n\n${custos.join('\n')}` : ''),
@@ -933,7 +966,7 @@ export const FRASES_DA_NOTA = {
       return `${FRASES_DA_NOTA.cabecalhoDoCupom(n)}\n\nLanço a despesa de R$ ${reaisDe(n.valorTotalCentavos)} como já paga${forma}${n.dataEmissao ? ` em ${dataCurta(n.dataEmissao)}` : ''}? O estoque não muda.`;
     }
     const linhas = destinosDosItens(n).map((d) => `• ${d.descricao}, ${d.quanto} → ${d.destino}`);
-    return `${FRASES_DA_NOTA.cabecalhoDoCupom(n)}${comModelo(n)}\n${linhas.join('\n')}\n\nLanço a entrada no estoque e a despesa de R$ ${reaisDe(n.valorTotalCentavos)} como já paga${forma}?`;
+    return `${FRASES_DA_NOTA.cabecalhoDoCupom(n)}${comModelo(n)}\n${linhas.join('\n')}\n\nLanço a entrada no estoque${naLoja(n)} e a despesa de R$ ${reaisDe(n.valorTotalCentavos)} como já paga${forma}?`;
   },
   cupomLancado: (n: NotaNoMister, custos: string[] = [], onde = 'Estoque › Recebimento'): string =>
     (n.comoLancar === 'estoque'

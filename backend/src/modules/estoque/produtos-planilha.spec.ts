@@ -88,7 +88,7 @@ describe('planilha de produtos — leitura e classificação', () => {
 
   it('números: o valor cru do Excel (ponto) e a célula vazia', () => {
     const p = previaDe(ALO_CHEFIA);
-    expect(p.linhas[1]).toMatchObject({ quantidade: 11.6, custo: 23.060345, estoqueMinimo: 5 });
+    expect(p.linhas[1]).toMatchObject({ quantidade: 11.6, custo: 23.06034483, estoqueMinimo: 5 }); // as casas do arquivo (EST-R1-88)
     expect(p.linhas[4]).toMatchObject({ quantidade: 0, custo: null, estoqueMinimo: 2 }); // sem preço médio
     expect(p.linhas[6].estoqueMinimo).toBe(0.5);
   });
@@ -139,7 +139,7 @@ describe('planilha de produtos — leitura e classificação', () => {
   });
 
   it('numeroDaCelula: formatos do Excel e do CSV brasileiro', () => {
-    expect(numeroDaCelula('23.06034483', true)).toBe(23.060345);
+    expect(numeroDaCelula('23.06034483', true)).toBe(23.06034483); // antes 23.060345: 6 casas fixas (EST-R1-88)
     expect(numeroDaCelula('1.2E-2', true)).toBe(0.012);
     expect(numeroDaCelula('0,5', true)).toBe(0.5); // Excel salvo como texto com vírgula
     expect(numeroDaCelula('R$ 5,49', false)).toBe(5.49);
@@ -332,7 +332,7 @@ describe('planilha de produtos — exportação', () => {
     const com = tabelaDeExportacao(ITENS, true);
     expect(com.linhas[0]).toEqual(['Produto', 'Nome comercial', 'Marcas', 'Categoria', 'Unidade', 'Estoque mínimo', 'Saldo', 'Custo médio', 'Valor em estoque', 'Fornecedores', 'Setores', 'Conversões', 'Validade após aberto (dias)']);
     expect(com.linhas[1]).toEqual(['Refri Zeta lata 350 ml', '', '', 'Bebidas', 'fardo', 5, 3, 39.9, 119.7, 'Atacado de teste, Distribuidora de teste', 'Depósito, Bar', '1 fardo = 12 unidade', null]);
-    expect(com.linhas[2]).toEqual(['Queijo de teste', '', '', '', 'kg', 5, 11.6, 23.0603, 267.5, '', '', '1 peça = 2,5 kg', 3]);
+    expect(com.linhas[2]).toEqual(['Queijo de teste', '', '', '', 'kg', 5, 11.6, 23.060345, 267.5, '', '', '1 peça = 2,5 kg', 3]); // antes 23.0603 (EST-R1-88)
     expect(com.larguras).toHaveLength(com.linhas[0].length);
 
     const sem = tabelaDeExportacao(ITENS.map((i) => ({ ...i, custoMedio: null, valorEstoque: null })), false);
@@ -350,7 +350,7 @@ describe('planilha de produtos — exportação', () => {
       expect([nome, p.formato]).toEqual([nome, 'regem']);
       expect(p.linhas).toEqual([
         expect.objectContaining({ nome: 'Refri Zeta lata 350 ml', unidade: 'fardo', categoria: 'Bebidas', estoqueMinimo: 5, quantidade: 3, custo: 39.9, situacao: 'novo' }),
-        expect.objectContaining({ nome: 'Queijo de teste', unidade: 'kg', categoria: '', estoqueMinimo: 5, quantidade: 11.6, custo: 23.0603, situacao: 'novo' }),
+        expect.objectContaining({ nome: 'Queijo de teste', unidade: 'kg', categoria: '', estoqueMinimo: 5, quantidade: 11.6, custo: 23.060345, situacao: 'novo' }), // antes 23.0603
       ]);
       expect(p.categoriasNovas).toEqual([]);
     }
@@ -391,5 +391,157 @@ describe('planilha de produtos — exportação', () => {
     const { tabela, decimalPonto } = lerTabela(escreverXlsx(linhas), 'p.xlsx');
     const p = montarPrevia(tabela, decimalPonto, ITENS.map((i) => ({ id: i.id, nome: i.nome })), []);
     expect(p.resumo).toMatchObject({ total: 2, iguais: 2, novos: 0, parecidos: 0 });
+  });
+});
+
+// AUDITORIA DO ESTOQUE ("Rodada 1" do PDF de 06/12/2026) — FRENTE B, a parte da planilha que não toca o banco.
+/** Um .xlsx montado à mão (ZIP sem compressão), para pôr as linhas onde o Excel põe: a linha vazia NÃO é gravada. */
+function xlsxComLinhas(linhasXml: string): Buffer {
+  const arquivos: Record<string, string> = {
+    'xl/worksheets/sheet1.xml': `<?xml version="1.0"?><worksheet><sheetData>${linhasXml}</sheetData></worksheet>`,
+  };
+  const locais: Buffer[] = [];
+  const centrais: Buffer[] = [];
+  let offset = 0;
+  for (const [nome, conteudo] of Object.entries(arquivos)) {
+    const dados = Buffer.from(conteudo, 'utf8');
+    const nomeB = Buffer.from(nome, 'utf8');
+    const l = Buffer.alloc(30);
+    l.writeUInt32LE(0x04034b50, 0);
+    l.writeUInt32LE(dados.length, 18);
+    l.writeUInt32LE(dados.length, 22);
+    l.writeUInt16LE(nomeB.length, 26);
+    locais.push(l, nomeB, dados);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt32LE(dados.length, 20);
+    c.writeUInt32LE(dados.length, 24);
+    c.writeUInt16LE(nomeB.length, 28);
+    c.writeUInt32LE(offset, 42);
+    centrais.push(c, nomeB);
+    offset += 30 + nomeB.length + dados.length;
+  }
+  const dir = Buffer.concat(centrais);
+  const fim = Buffer.alloc(22);
+  fim.writeUInt32LE(0x06054b50, 0);
+  fim.writeUInt16LE(1, 8);
+  fim.writeUInt16LE(1, 10);
+  fim.writeUInt32LE(dir.length, 12);
+  fim.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locais, dir, fim]);
+}
+/**
+ * A prévia como o serviço a monta: com a leitura inteira (a linha física e, no Excel, o tipo de cada célula). Sem tipo (`any`): a
+ * prova no código antigo falha caso a caso, não na compilação.
+ */
+const previaDoArquivo = (arquivo: Buffer, nome: string): any => {
+  const leitura = lerTabela(arquivo, nome);
+  return (montarPrevia as any)(leitura.tabela, leitura.decimalPonto, [], [], leitura);
+};
+
+describe('planilha de produtos — auditoria R1 de 06/12 (frente B)', () => {
+  // EST-R1-105: a prévia contava a linha pela posição DEPOIS de tirar as vazias.
+  it('EST-R1-105: CSV com o cabeçalho na linha 1, a linha 2 vazia e "Farinha" na 3 → a prévia diz linha 3 (antes: 2)', () => {
+    const p = previaDoArquivo(Buffer.from('Produto;Unidade\r\n\r\nFarinha;kg\r\n', 'utf8'), 'farinha.csv');
+    expect(p.linhas).toEqual([expect.objectContaining({ nome: 'Farinha', linha: 3 })]);
+    // A quebra DENTRO de aspas também é linha do arquivo: o Feijão começa na 4.
+    const q = previaDoArquivo(Buffer.from('Produto;Unidade\n"Arroz\ntipo 1";kg\nFeijão;kg\n', 'utf8'), 'arroz.csv');
+    expect(q.linhas.map((l) => [l.nome, l.linha])).toEqual([['Arroz tipo 1', 2], ['Feijão', 4]]);
+  });
+
+  it('EST-R1-105: Excel sem a linha 2 (o Excel não grava a linha vazia) e "Farinha" na 3 → linha 3 (antes: 2)', () => {
+    const arquivo = xlsxComLinhas(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Produto</t></is></c><c r="B1" t="inlineStr"><is><t>Unidade</t></is></c></row>' +
+        '<row r="3"><c r="A3" t="inlineStr"><is><t>Farinha</t></is></c><c r="B3" t="inlineStr"><is><t>kg</t></is></c></row>' +
+        '<row r="7"><c r="A7" t="inlineStr"><is><t>Sal</t></is></c></row>',
+    );
+    expect(previaDoArquivo(arquivo, 'farinha.xlsx').linhas.map((l) => [l.nome, l.linha])).toEqual([['Farinha', 3], ['Sal', 7]]);
+  });
+
+  // EST-R1-89: no Excel, toda célula era lida como número cru (ponto decimal) — a de TEXTO "R$ 1.234,50" virava vazio, calado.
+  it('EST-R1-89: Excel com "R$ 1.234,50" no custo e "1.234,5 kg" no saldo em célula de TEXTO → 1234,5 (antes: vazio), como o CSV', () => {
+    const linhas = [
+      ['Produto', 'Unidade', 'Custo médio', 'Saldo', 'Estoque mínimo'],
+      ['Farinha de teste', 'kg', 'R$ 1.234,50', '1.234,5 kg', 2.5], // texto, texto e o número cru
+      ['Açúcar de teste', 'kg', '0.427', '1.500', '12,75'], // texto com ponto e sem milhar; milhar; vírgula
+    ];
+    const xlsx = previaDoArquivo(escreverXlsx(linhas), 'texto.xlsx');
+    expect(xlsx.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: 1234.5, estoqueMinimo: 2.5 });
+    expect(xlsx.linhas[0].naoLidos).toBeUndefined();
+    expect(xlsx.linhas[1]).toMatchObject({ custo: 0.427, quantidade: 1500, estoqueMinimo: 12.75 });
+    // O controle do auditor: o MESMO conteúdo em CSV.
+    const csv = previaDoArquivo(escreverCsv(linhas), 'texto.csv');
+    expect(csv.linhas[0]).toMatchObject({ custo: 1234.5, quantidade: 1234.5, estoqueMinimo: 2.5 });
+    expect(csv.linhas[1]).toMatchObject({ custo: 0.427, quantidade: 1500, estoqueMinimo: 12.75 });
+    // A célula de NÚMERO do Excel segue o valor cru com ponto (o relatório do Alô Chefia grava assim).
+    expect(previaDoArquivo(escreverXlsx([['Produto', 'Custo médio'], ['Queijo de teste', 1234.5]]), 'n.xlsx').linhas[0].custo).toBe(1234.5);
+  });
+
+  it('EST-R1-89: a célula preenchida que NÃO vira número vem em `naoLidos` com a coluna e o texto (antes: vazio, sem aviso)', () => {
+    const linhas = [
+      ['Produto', 'Unidade', 'Custo médio', 'Saldo', 'Estoque mínimo'],
+      ['Farinha de teste', 'kg', 'dez reais', '—', ''],
+      ['Sal de teste', 'kg', 3, 4, 1],
+    ];
+    for (const [nome, arquivo] of [['p.xlsx', escreverXlsx(linhas)], ['p.csv', escreverCsv(linhas)]] as [string, Buffer][]) {
+      const p = previaDoArquivo(arquivo, nome);
+      expect([nome, p.linhas[0]]).toEqual([
+        nome,
+        expect.objectContaining({
+          custo: null,
+          quantidade: null,
+          estoqueMinimo: null,
+          naoLidos: [
+            { campo: 'custo', coluna: 'Custo médio', valor: 'dez reais' },
+            { campo: 'quantidade', coluna: 'Saldo', valor: '—' },
+          ],
+        }),
+      ]);
+      expect([nome, p.linhas[1].naoLidos]).toEqual([nome, undefined]); // tudo lido: o campo nem vai
+    }
+  });
+
+  // EST-R1-88: a exportação arredondava em 4 casas e a importação em 6 — o mínimo e o saldo de 0,00004 kg voltavam 0 e o custo
+  // 22,123456 voltava 22,1235. Agora a ida e a volta guardam 15 algarismos significativos (o que o Excel guarda).
+  const PEQUENOS = [
+    {
+      id: 'r88a', nome: 'Farinha R1-88', categoriaNome: null, unidadeMedida: 'kg', estoqueMinimo: '0.00004', saldo: '0.00004',
+      custoMedio: '22.123456', valorEstoque: '0.00088493824', fornecedorNomes: [], setorNomes: [], conversoes: [], validadeAbertoDias: null,
+    },
+    {
+      id: 'r88b', nome: 'Açafrão R1-88', categoriaNome: null, unidadeMedida: 'grama', estoqueMinimo: '0.0000004', saldo: '0.0000004',
+      custoMedio: '1.23456789', valorEstoque: '0.000000493827156', fornecedorNomes: [], setorNomes: [], conversoes: [], validadeAbertoDias: null,
+    },
+  ];
+
+  it('EST-R1-88: a exportação grava o mínimo, o saldo e o custo como estão guardados (antes: 0, 0 e 22,1235)', () => {
+    const { linhas } = tabelaDeExportacao(PEQUENOS, true);
+    expect(linhas[1].slice(5, 9)).toEqual([0.00004, 0.00004, 22.123456, 0.00088493824]);
+    expect(linhas[2].slice(5, 9)).toEqual([0.0000004, 0.0000004, 1.23456789, 0.000000493827156]);
+  });
+
+  it('EST-R1-88: exportar e ler de volta, em CSV e em Excel, devolve os mesmos números (V164)', () => {
+    const { linhas } = tabelaDeExportacao(PEQUENOS, true);
+    for (const [nome, arquivo] of [['p.xlsx', escreverXlsx(linhas)], ['p.csv', escreverCsv(linhas)]] as [string, Buffer][]) {
+      const p = previaDoArquivo(arquivo, nome);
+      expect([nome, p.linhas.map((l: any) => [l.nome, l.estoqueMinimo, l.quantidade, l.custo])]).toEqual([
+        nome,
+        [
+          ['Farinha R1-88', 0.00004, 0.00004, 22.123456],
+          ['Açafrão R1-88', 0.0000004, 0.0000004, 1.23456789],
+        ],
+      ]);
+    }
+  });
+
+  it('EST-R1-88: a leitura guarda as casas da célula e tira só o ruído do ponto flutuante (15 significativos)', () => {
+    expect(numeroDaCelula('0,0000004', false)).toBe(0.0000004); // antes 0
+    expect(numeroDaCelula('4E-07', true)).toBe(0.0000004); // o Excel grava assim; antes 0
+    expect(numeroDaCelula('22,123456789', false)).toBe(22.123456789); // antes 22,123457
+    expect(numeroDaCelula('1,23456789012345678', false)).toBe(1.23456789012346); // além do que o Excel guarda
+    expect(numeroDaCelula('0.30000000000000004', true)).toBe(0.3);
+    expect(numeroDaCelula('-0', true)).toBe(0);
+    const ruido = tabelaDeExportacao([{ ...PEQUENOS[0], saldo: 0.1 + 0.2 }], false).linhas[1];
+    expect(ruido[6]).toBe(0.3);
   });
 });

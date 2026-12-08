@@ -219,7 +219,7 @@ descrever('contagem, Estoque R1b: a contagem é de UMA loja (Postgres real)', ()
     const feijao = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Feijão', 'kg') returning id`, [c.t]))[0].id;
     const lista: any = await c.contagem.createLista(c.t, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [feijao] } as any, c.a);
     const exclusao = await exclusaoEmCurso(c.arroz);
-    const editar = c.contagem.updateLista(c.t, lista.id, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [c.arroz] } as any, c.a);
+    const editar = c.contagem.updateLista(c.t, lista.id, { nome: 'Grãos', recorrencia: 'avulsa', itemIds: [c.arroz], itemIdsAntes: [feijao] } as any, c.a);
     editar.catch(() => undefined);
     const esperou = await esperarAtrasDe(exclusao.pid, editar);
     await exclusao.confirmar();
