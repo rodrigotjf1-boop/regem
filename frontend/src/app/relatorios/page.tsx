@@ -100,8 +100,9 @@ export default function RelatoriosDeVendasPage() {
 
   // As três listas que mostram a quantidade na aba são lidas com a tela.
   const turnos = useLeitura<any>(() => api.relatorioTurnos(inicioTs, fimTs, loja.total), chave, gestor, versao, acompanhar);
-  const fidelidade = useLeitura<any[]>(() => api.fidelidadeRelatorioPeriodo(de, ate) as Promise<any[]>, chave, !!perfil?.fidelidade, versao, acompanhar);
-  const cashback = useLeitura<any[]>(() => api.cashbackRelatorio(de, ate) as Promise<any[]>, chave, !!perfil?.cashback, versao, acompanhar);
+  // Fidelidades e Cashbacks com o MESMO período das outras abas, faixa de horário incluída (D2 da auditoria de Relatórios).
+  const fidelidade = useLeitura<any[]>(() => api.fidelidadeRelatorioPeriodo(inicioTs, fimTs) as Promise<any[]>, chave, !!perfil?.fidelidade, versao, acompanhar);
+  const cashback = useLeitura<any[]>(() => api.cashbackRelatorio(inicioTs, fimTs) as Promise<any[]>, chave, !!perfil?.cashback, versao, acompanhar);
 
   const contarEstoque = useCallback((n: number) => setContas((c) => ({ chave, estoque: n, producao: c.chave === chave ? c.producao : null })), [chave]);
   const contarProducao = useCallback((n: number) => setContas((c) => ({ chave, producao: n, estoque: c.chave === chave ? c.estoque : null })), [chave]);

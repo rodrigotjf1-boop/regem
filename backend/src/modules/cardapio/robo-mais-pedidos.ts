@@ -1,8 +1,10 @@
 // OS MAIS PEDIDOS DA LOJA PARA O ATENDENTE (o dono, 03/12/2026 — a 11ª rodada da avaliação, B4: o atendente chamou um lanche de
 // "o mais pedido da casa" sem a busca dizer isso; o dono aprovou dar a ele os mais pedidos de verdade). A conta é a do
-// Relatórios › Ranking de produtos (`relatorios.service.ts` › `rankingProdutos`): comanda FECHADA, pela `fechada_em` no fuso da
-// operação, só a loja do cardápio, os últimos 30 dias — agrupada pelo PRODUTO (o ranking agrupa pela descrição) para casar com o
-// cardápio. Aqui só a parte sem banco: o que entra na lista que o atendente recebe.
+// Relatórios › Ranking de produtos (`relatorios.service.ts` › `rankingProdutos`): os itens das comandas das VENDAS QUE CONTAM
+// (`common/vendas-que-contam.ts` › `comandasQueContam` — a comanda da loja fechada no período, sem pedido de canal, e a do
+// pedido que vale, pela hora em que ele chegou; a do pedido que o canal cancelou fica fora), no relógio da operação, só a loja
+// do cardápio, os últimos 30 dias — agrupados pelo PRODUTO, como o ranking, para casar com o cardápio
+// (`CardapioService.maisVendidosDoRobo`). Aqui só a parte sem banco: o que entra na lista que o atendente recebe.
 
 /** O período da conta, em dias (o mesmo padrão do Relatórios). */
 export const MAIS_PEDIDOS_DIAS = 30;

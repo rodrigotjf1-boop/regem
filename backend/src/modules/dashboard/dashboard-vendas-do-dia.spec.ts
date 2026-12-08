@@ -50,18 +50,17 @@ descrever('Lateral do DES-R1-25: vendas, balcão e canal do dia do Painel pelo i
   let lojaA = '';
   let lojaB = '';
 
-  /** As três consultas ANTIGAS do `resumo` (cópia literal: a data convertida na coluna) e a conta do bloco comercial. */
+  /**
+   * As consultas ANTIGAS do `resumo` (cópia literal: a data convertida na coluna) e a conta do bloco comercial. As "vendas do
+   * dia" são as mesmas do ticket — balcão + pedidos que valem (REL-R1-07, auditoria de Relatórios R1): a consulta que contava
+   * toda comanda fechada saiu do serviço, e com ela a cópia literal daqui.
+   */
   const antigo = async (p: Pool, tenant: string, dia: string, unidade: string | null) => {
     const uni = unidade ? sql`and unidade_id = ${unidade}` : sql``;
     const linha = async (s: SQL) => {
       const { sql: texto, params } = dialeto.sqlToQuery(s);
       return (await p.query(texto, params as any[])).rows[0];
     };
-    const vend = await linha(sql`
-      select count(*)::int as vendas
-      from comanda
-      where tenant_id = ${tenant} and status = 'fechada' ${uni}
-        and (fechada_em at time zone 'America/Sao_Paulo')::date = ${dia}::date`);
     const balcao = await linha(sql`
         select count(*)::int as vendas,
                coalesce(sum(${faturamentoComanda('c')}), 0) as faturado,
@@ -81,7 +80,7 @@ descrever('Lateral do DES-R1-25: vendas, balcão e canal do dia do Painel pelo i
     const faturado = n(balcao.faturado) + n(canal.faturado);
     const transacoes = n(balcao.vendas) + n(canal.pedidos);
     return {
-      vendas: Number(vend.vendas),
+      vendas: transacoes,
       faturado: Number(faturado.toFixed(2)),
       balcaoFaturado: Number(n(balcao.faturado).toFixed(2)),
       deliveryFaturado: Number(n(canal.faturado).toFixed(2)),
@@ -166,15 +165,17 @@ descrever('Lateral do DES-R1-25: vendas, balcão e canal do dia do Painel pelo i
             expect(doServico(r)).toEqual(await antigo(p, t, dia, unidade));
           }
         }
-        // Os números do dia, pela construção (a véspera, o dia seguinte, a aberta e o cancelado ficam fora).
+        // Os números do dia, pela construção (a véspera, o dia seguinte, a aberta e o cancelado ficam fora). As vendas são as
+        // do ticket (REL-R1-07): 3 do balcão + 3 pedidos que valem — antes, as 4 comandas fechadas (a do pedido entrava como
+        // comanda e os 2 pedidos sem comanda ficavam fora), e o ticket de 23,33 não era o faturado ÷ as vendas mostradas.
         expect(doServico(await painel.resumo(t, DIA, true, null))).toEqual({
-          vendas: 4, faturado: 140, balcaoFaturado: 60, deliveryFaturado: 80, gorjeta: 3, ticketMedio: 23.33,
+          vendas: 6, faturado: 140, balcaoFaturado: 60, deliveryFaturado: 80, gorjeta: 3, ticketMedio: 23.33,
         });
         expect(doServico(await painel.resumo(t, DIA, true, lojaA))).toEqual({
-          vendas: 3, faturado: 95, balcaoFaturado: 40, deliveryFaturado: 55, gorjeta: 3, ticketMedio: 23.75,
+          vendas: 4, faturado: 95, balcaoFaturado: 40, deliveryFaturado: 55, gorjeta: 3, ticketMedio: 23.75,
         });
         expect(doServico(await painel.resumo(t, DIA, true, lojaB))).toEqual({
-          vendas: 1, faturado: 45, balcaoFaturado: 20, deliveryFaturado: 25, gorjeta: 0, ticketMedio: 22.5,
+          vendas: 2, faturado: 45, balcaoFaturado: 20, deliveryFaturado: 25, gorjeta: 0, ticketMedio: 22.5,
         });
       } finally {
         await p.end();

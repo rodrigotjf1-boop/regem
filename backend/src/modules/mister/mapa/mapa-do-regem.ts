@@ -646,7 +646,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/vendas/cupons/busca', marca: 'le', frase: 'Achar uma venda pela senha do pedido', consulta: ['senha'] },
   { rota: 'GET /api/v1/vendas/mesas', marca: 'le', frase: 'As mesas da loja e a situação de cada uma (livre, ocupada, fechando)', consulta: ['unidadeId'] },
   { rota: 'GET /api/v1/vendas/mesas/{id}', marca: 'le', frase: 'Uma mesa: a comanda aberta e o consumo' },
-  { rota: 'GET /api/v1/vendas/remocoes', marca: 'le', frase: 'Itens retirados (cancelados) de comandas e vendas no período, com o motivo e quem retirou', consulta: ['inicio', 'fim'] },
+  { rota: 'GET /api/v1/vendas/remocoes', marca: 'le', frase: 'Itens retirados (cancelados) de comandas e vendas no período, com o motivo e quem retirou; com busca, situacao (sem_justificativa ou com_justificativa), operador ou limite, a lista em páginas com o total e as contagens', consulta: ['inicio', 'fim', 'busca', 'situacao', 'operador', 'apos', 'limite'] },
   { rota: 'GET /api/v1/vistorias', marca: 'le', frase: 'Vistorias feitas no período: a nota e o que foi apontado', consulta: ['inicio', 'fim'] },
   { rota: 'GET /api/v1/vistorias/hoje', marca: 'le', frase: 'O dia de hoje na loja (pelo fuso dela), a data padrão do registro de vistoria' },
   { rota: 'GET /api/v1/whatsapp/cardapios', marca: 'le', frase: 'whatsapp caixa: cardapios', pessoal: true },

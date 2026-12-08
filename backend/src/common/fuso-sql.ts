@@ -48,7 +48,25 @@ export function noPeriodoDeDias(col: AnyColumn | SQL, inicio: string | null, fim
   return partes.length ? sql.join(partes, sql` and `) : sql`true`;
 }
 
-/** `col` (instante) dentro do período escolhido na tela, que é hora de Brasília. */
+/**
+ * `col` (instante) dentro do período escolhido na tela, que é hora de Brasília — com `between`, as duas pontas INCLUSIVAS. Fica
+ * para quem monta as pontas à mão (o Mister, o cardápio, o Clube, as taxas da conferência). As telas de Relatórios usam
+ * `noPeriodoAte`, com o fim exclusivo.
+ */
 export function noPeriodo(col: string, inicio: string, fim: string): SQL {
   return sql`${sql.raw(col)} between ${instanteDe(inicio)} and ${instanteDe(fim)}`;
+}
+
+/**
+ * `col` (instante) de `inicio` (INCLUSIVO) até `fimExclusivo` (EXCLUSIVO), os dois no relógio da operação — o período das telas de
+ * Relatórios, com as pontas de `common/periodo.ts` `periodoDaTela` (REL-R1-06). O fim exclusivo não perde o instante com fração
+ * de segundo: o `between … '23:59:59'` deixava de fora a venda das 23:59:59,5. `col` é o nome da coluna, a coluna do drizzle ou um
+ * trecho SQL. Uma ponta `null` = sem aquele limite (as listas de Fidelidades e Cashbacks aceitam o período aberto).
+ */
+export function noPeriodoAte(col: string | AnyColumn | SQL, inicio: string | null, fimExclusivo: string | null): SQL {
+  const c = typeof col === 'string' ? sql.raw(col) : col;
+  const partes: SQL[] = [];
+  if (inicio) partes.push(sql`${c} >= ${instanteDe(inicio)}`);
+  if (fimExclusivo) partes.push(sql`${c} < ${instanteDe(fimExclusivo)}`);
+  return partes.length ? sql`(${sql.join(partes, sql` and `)})` : sql`true`;
 }

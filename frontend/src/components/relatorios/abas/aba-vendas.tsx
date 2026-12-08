@@ -99,7 +99,9 @@ export function AbaVendas({ inicio, fim, todas, chave, versao, verFin, acompanha
                       <ListaDados
                         legenda="Vendas por atendente"
                         linhas={lista}
-                        chave={(x) => String(x.nome)}
+                        // Uma linha por colaborador (REL-R1-11): dois com o mesmo nome são duas linhas, cada uma pelo id; a venda
+                        // sem quem abriu (e o pedido de canal ainda sem comanda) fica em "—".
+                        chave={(x) => (x.id ? String(x.id) : 'sem-operador')}
                         nome={(x) => String(x.nome)}
                         colunas={[
                           { titulo: 'Atendente', celula: (x) => <span className="break-words font-bold">{x.nome}</span> },

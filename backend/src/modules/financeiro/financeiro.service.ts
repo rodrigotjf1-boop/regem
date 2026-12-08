@@ -34,6 +34,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
+import { esperadoPorFormaDaSessao, lerMovimentoDaSessao } from '../../common/apuracao-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
@@ -2025,16 +2026,10 @@ export class FinanceiroService {
       if (!(trava.rows ?? trava).length)
         throw new ConflictException({ message: 'Este caixa acabou de ser fechado (outro fechamento terminou antes).', code: 'CAIXA_JA_FECHADO', codigo: 'CAIXA_JA_FECHADO' });
       const fechouComPendencias = await conferirPendenciasDoDelivery(tx);
-      const rf: any = await tx.execute(sql`
-        select coalesce(forma,'dinheiro') as forma,
-               coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as mov
-        from lancamento_caixa where sessao_id=${s.id}
-        group by coalesce(forma,'dinheiro')`);
-      const crus: Record<string, number> = {};
-      for (const x of rf.rows ?? rf) crus[x.forma] = paraCentavos(x.mov);
-      // "Dinheiro" (venda do balcão) e "dinheiro" (delivery, sangria) são a mesma linha (PDV-C-01).
-      const espCent = somarPorFormaDoCaixa(crus);
-      espCent['dinheiro'] = somarCentavos(espCent['dinheiro'] ?? 0, paraCentavos(s.valorAbertura));
+      // A apuração do turno é a de `common/apuracao-do-caixa.ts` — a mesma que o cupom do turno em Relatórios mostra
+      // (REL-R1-02): entrada − saída por forma, pela chave de conferência ("Dinheiro" e "dinheiro" são a mesma linha,
+      // PDV-C-01), com a abertura no dinheiro.
+      const espCent = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(tx, tenantId, s.id), s.valorAbertura);
 
       const formas = Array.from(new Set([...Object.keys(espCent), ...Object.keys(informados)])).sort();
       const esperadoPorForma: Record<string, number> = {};
@@ -2267,17 +2262,10 @@ export class FinanceiroService {
     if (s.status !== 'fechada')
       throw new BadRequestException('Só é possível reconciliar uma sessão já fechada.');
 
-    // Recompute idêntico ao fecharSessao: (entrada − saída) por forma + abertura em dinheiro.
-    const rf: any = await this.db.execute(sql`
-      select coalesce(forma,'dinheiro') as forma,
-             coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as mov
-      from lancamento_caixa where sessao_id=${s.id}
-      group by coalesce(forma,'dinheiro')`);
-    const recalcCrus: Record<string, number> = {};
-    for (const x of rf.rows ?? rf) recalcCrus[x.forma] = paraCentavos(x.mov);
-    // Pela chave de conferência dos dois lados (PDV-C-01): o fechamento antigo gravou "Dinheiro" e "dinheiro" separados.
-    const recalcCent = somarPorFormaDoCaixa(recalcCrus);
-    recalcCent['dinheiro'] = somarCentavos(recalcCent['dinheiro'] ?? 0, paraCentavos(s.valorAbertura));
+    // Recompute idêntico ao fecharSessao — a MESMA função (`common/apuracao-do-caixa.ts`): (entrada − saída) por forma, pela
+    // chave de conferência dos dois lados (PDV-C-01: o fechamento antigo gravou "Dinheiro" e "dinheiro" separados), + abertura
+    // em dinheiro.
+    const recalcCent = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(this.db, tenantId, s.id), s.valorAbertura);
 
     // Gravado no fechamento (jsonb por forma; fallback legado = só dinheiro).
     const gravado: Record<string, number> =

@@ -8,7 +8,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, Situacoes, TituloLista, Vazio, brl, distintos, semAcento, type Situacao,
 } from '@/components/ui/lista';
-import { AvisoDeLimite, ErroDeLeitura } from '@/components/relatorios/pecas';
+import { AvisoDeAtualizacao, AvisoDeLimite, ErroDeLeitura } from '@/components/relatorios/pecas';
 import type { Leitura } from '@/components/relatorios/leitura';
 import { SemDados } from '@/components/relatorios/bloco';
 import { dataHora } from '@/components/relatorios/formatos';
@@ -99,6 +99,7 @@ export function AbaResgates({ tipo, pode, leitura }: { tipo: TipoDeResgate; pode
       <TituloLista id={idTitulo} titulo={tipo.titulo} total={todos.length} mostrando={linhas.length} um="resgate" varios="resgates">
         {linhas.length > 0 && <Button type="button" variant="outline" onClick={exportar}><Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV</Button>}
       </TituloLista>
+      {leitura.falhaAoAtualizar && <AvisoDeAtualizacao oQue={tipo.oQue} motivo={leitura.falhaAoAtualizar} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />}
       <AvisoDeLimite linhas={todos.length} limite={LIMITE} oQue="os resgates" />
       {tipo.situacoes.length > 0 && <Situacoes base={base} opcoes={tipo.situacoes} valor={sit} aoMudar={setSit} />}
       <Filtros>
