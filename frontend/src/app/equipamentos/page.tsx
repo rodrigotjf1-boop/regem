@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { prazoDoCodigo, relogioMonotonico } from '@/lib/prazo-do-codigo';
 import { useRouter } from 'next/navigation';
 import { Ban, KeyRound, Plus, Printer, RotateCcw, Settings2, Tv } from 'lucide-react';
 import { api, getCategoria, getToken, getUnidadeAtual } from '@/lib/api';
@@ -25,8 +26,8 @@ import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
 import { FaixaDaPonteNosPcs } from '@/components/equipamentos/faixa-da-ponte-pcs';
 import { TelaSenhasGaveta } from '@/components/senhas/tela-senhas-gaveta';
 import {
-  agruparPorPc, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, podeReativar, seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe,
-  TIPOS_DO_SERVIDOR_DA_LOJA, type ServidorAtivo,
+  agruparPorPc, avisoDosNomes, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, nomeDaUnidade, nomeDoSetorDaLista, opcoesPorId, podeReativar,
+  seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe, TIPOS_DO_SERVIDOR_DA_LOJA, valorNoFiltro, type ServidorAtivo,
 } from '@/components/equipamentos/equipamento';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
@@ -48,6 +49,11 @@ export default function EquipamentosPage() {
   const [erroLista, setErroLista] = useState('');
   const [unidades, setUnidades] = useState<any[]>([]);
   const [setores, setSetores] = useState<any[]>([]);
+  // "Não li" ≠ vazio (EDGE-R1-116): a falha da leitura dos nomes não apaga os da última leitura boa.
+  const [unidadesLidas, setUnidadesLidas] = useState(false);
+  const [erroUnidades, setErroUnidades] = useState(false);
+  const [setoresLidos, setSetoresLidos] = useState(false);
+  const [erroSetores, setErroSetores] = useState(false);
   // Estado de cada impressora (última impressão / sem responder); `null` = não deu para ler.
   const [estado, setEstado] = useState<Record<string, any> | null>(null);
   const [erroEstado, setErroEstado] = useState(false);
@@ -122,24 +128,53 @@ export default function EquipamentosPage() {
       () => setErroEstado(true),
     );
   }, [lerEstadoUm]);
+  // OS NOMES DAS UNIDADES E DOS SETORES (EDGE-R1-116, auditoria do Edge, PDF 345cb252, 07/12/2026; V37): a falha da leitura
+  // virava catálogo vazio, todas as lojas viravam "Unidade fora da lista" e o filtro juntava os terminais de A e de B sem aviso.
+  // Agora a falha guarda os nomes da última leitura boa, avisa e oferece "Tentar de novo"; o filtro é pelo ID. Só a leitura mais
+  // nova de cada catálogo vale (V64).
+  const lerUnidadesUma = useRef(soAMaisNova()).current;
+  const lerSetoresUma = useRef(soAMaisNova()).current;
+  const lerCatalogos = useCallback(() => {
+    void lerUnidadesUma(
+      () => api.unidades(),
+      (u: any) => {
+        setUnidades(Array.isArray(u) ? u : []);
+        setUnidadesLidas(true);
+        setErroUnidades(false);
+      },
+      () => setErroUnidades(true),
+    );
+    void lerSetoresUma(
+      () => api.setores(),
+      (s: any) => {
+        setSetores(Array.isArray(s) ? s : []);
+        setSetoresLidos(true);
+        setErroSetores(false);
+      },
+      () => setErroSetores(true),
+    );
+  }, [lerUnidadesUma, lerSetoresUma]);
+  // SÓ A LEITURA MAIS NOVA DA LISTA VALE (EDGE-R1-111, auditoria do Edge, PDF 345cb252, 07/12/2026; V64): duas edições seguidas
+  // releem a lista; a releitura da 1ª voltava por último com o nome "Antigo" e desfazia na tela o "Renomeado" que já aparecia
+  // salvo. Cada releitura descarta as que ainda estão no caminho (o sucesso e o erro delas).
+  const lerListaUma = useRef(soAMaisNova()).current;
   const reload = useCallback(async () => {
     setErroLista('');
-    try {
-      setLista(((await api.equipamentos()) as any[]) ?? []);
-    } catch (e) {
-      setErroLista(motivo(e, 'Erro ao carregar'));
-      return;
-    }
+    const leu = await lerListaUma(
+      () => api.equipamentos(),
+      (r: any) => setLista((r as any[]) ?? []),
+      (e) => setErroLista(motivo(e, 'Erro ao carregar')),
+    );
+    if (!leu) return;
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
-    api.unidades().then((u) => setUnidades((u as any[]) ?? [])).catch(() => setUnidades([]));
-    api.setores().then((s) => setSetores((s as any[]) ?? [])).catch(() => setSetores([]));
+    lerCatalogos();
     api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
     api.avisosRoteamento().then((r: any) => setAvisosRota((r as any[]) ?? [])).catch(() => setAvisosRota([]));
     // No servidor da loja, o endereço dele para o grupo "Servidor da loja" (só gestão com a permissão).
     if (process.env.NEXT_PUBLIC_EDGE === '1') api.edgeRede().then((r: any) => setServidorRede(r ?? null)).catch(() => setServidorRede(null));
     lerEstado();
     void lerFila();
-  }, [lerEstado, lerFila]);
+  }, [lerListaUma, lerCatalogos, lerEstado, lerFila]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -194,9 +229,11 @@ export default function EquipamentosPage() {
   const est = estado ?? (erroEstado ? { [ESTADO_NAO_LIDO]: true } : {});
   // Na nuvem, o endereço de cada servidor da loja vem da saúde da batida (`servidor.rede` na linha dele) — o "Por PC" lê o do
   // servidor de cada cartão, já filtrado (EDGE-R1-64); no servidor da loja, `servidorRede` é o desta máquina.
-  const nomeDaLoja = (u: string | null) => (u ? unidades.find((x) => x.id === u)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
-  const unidadeDe = (e: any) => (e.unidadeId ? unidades.find((u) => u.id === e.unidadeId)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
-  const setorDe = (e: any) => (e.setorId ? setores.find((s) => s.id === e.setorId)?.nome ?? 'Setor fora da lista' : '');
+  // O nome de cada loja e setor (EDGE-R1-116): sem o nome, o começo do ID distingue uma loja da outra; o filtro é pelo ID.
+  const nomeDaLoja = (u: string | null) => nomeDaUnidade(u, unidades, unidadesLidas);
+  const unidadeDe = (e: any) => nomeDaUnidade(e.unidadeId, unidades, unidadesLidas);
+  const setorDe = (e: any) => nomeDoSetorDaLista(e.setorId, setores, setoresLidos);
+  const avisoNomes = avisoDosNomes({ erroUnidades, unidadesLidas, erroSetores, setoresLidos });
   const SITUACOES: Situacao<any>[] = [
     { rotulo: 'Ativos', filtro: (e) => situacaoDe(e, est, lista) === 'ativo' },
     { rotulo: 'Precisam de atenção', filtro: (e) => situacaoDe(e, est, lista) === 'atencao', tom: 'aviso' },
@@ -209,8 +246,8 @@ export default function EquipamentosPage() {
     (e) =>
       (!b || semAcento(e.nome).includes(b)) &&
       (!filtroTipo || tipoDe(e) === filtroTipo) &&
-      (!filtroUnidade || unidadeDe(e) === filtroUnidade) &&
-      (!filtroSetor || setorDe(e) === filtroSetor),
+      (!filtroUnidade || valorNoFiltro(e.unidadeId) === filtroUnidade) &&
+      (!filtroSetor || valorNoFiltro(e.setorId) === filtroSetor),
   );
   // Revogado não sai do banco (o NSR do ponto, as vendas, a auditoria e a fila apontam para ele), mas
   // sai do caminho: a 1ª ficha é "Em uso" e os revogados ficam só na ficha "Revogados" — a cada
@@ -309,7 +346,7 @@ export default function EquipamentosPage() {
               </p>
             )}
             {/* A ponte do chat em ordem ou com aviso, por loja (peça 6 do protótipo de conexão) — vem com a lista, só na nuvem. */}
-            <FaixaDaPonteNosPcs lista={lista} nomeDaLoja={(u) => (u ? unidades.find((x) => x.id === u)?.nome ?? 'Loja fora da lista' : 'Todas as lojas')} />
+            <FaixaDaPonteNosPcs lista={lista} nomeDaLoja={(u) => (u ? nomeDaLoja(u) : 'Todas as lojas')} />
             {avisosRota.length > 0 && (
               <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
                 <span>
@@ -337,11 +374,17 @@ export default function EquipamentosPage() {
                   : ' — a situação delas está como "estado não lido".'}
               </p>
             )}
+            {avisoNomes && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                <span className="min-w-0">{avisoNomes}</span>
+                <Button type="button" variant="outline" size="sm" onClick={lerCatalogos}>Tentar de novo</Button>
+              </div>
+            )}
             <Filtros>
               <FiltroBusca id="equipamentos-busca" valor={busca} aoMudar={setBusca} placeholder="Nome do equipamento" />
               <FiltroSelect id="equipamentos-tipo" rotulo="Tipo" todos="Todos os tipos" opcoes={distintos(lista, tipoDe)} valor={filtroTipo} aoMudar={setFiltroTipo} />
-              <FiltroSelect id="equipamentos-unidade" rotulo="Unidade" todos="Todas as unidades" opcoes={distintos(lista, unidadeDe)} valor={filtroUnidade} aoMudar={setFiltroUnidade} />
-              <FiltroSelect id="equipamentos-setor" rotulo="Setor" todos="Todos os setores" opcoes={distintos(lista, setorDe)} valor={filtroSetor} aoMudar={setFiltroSetor} />
+              <FiltroSelect id="equipamentos-unidade" rotulo="Unidade" todos="Todas as unidades" opcoes={opcoesPorId(lista, (e) => e.unidadeId, nomeDaLoja)} valor={filtroUnidade} aoMudar={setFiltroUnidade} />
+              <FiltroSelect id="equipamentos-setor" rotulo="Setor" todos="Todos os setores" opcoes={opcoesPorId(lista, (e) => e.setorId, (id) => nomeDoSetorDaLista(id, setores, setoresLidos), true)} valor={filtroSetor} aoMudar={setFiltroSetor} />
             </Filtros>
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Forma de ver os equipamentos">
               <span className={`text-sm ${texto2}`}>Ver:</span>
@@ -429,6 +472,7 @@ export default function EquipamentosPage() {
             void reload();
           }}
           aoSalvar={() => { setForm(null); toast.success('Equipamento atualizado.'); void reload(); }}
+          aoMudarLista={() => void reload()}
         />
       )}
       {tokenNovo && <TokenDoEquipamento nome={tokenNovo.nome} token={tokenNovo.token} aviso={tokenNovo.aviso} voltarPara={ID_TITULO} aoFechar={() => setTokenNovo(null)} />}
@@ -445,7 +489,9 @@ export default function EquipamentosPage() {
           aoReativar={(r) => {
             setReativando(null);
             // PDV, salão e estação voltam com código novo: o PC pareia de novo.
-            if (r?.codigo) setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null } });
+            // O prazo pela duração, a partir de agora (EDGE-R1-113): o relógio do PC não decide se o código venceu.
+            if (r?.codigo)
+              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) } });
             void reload();
           }} />
       )}

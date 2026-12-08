@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
 } from 'class-validator';
 
 export class CreateEquipamentoDto {
@@ -121,4 +122,11 @@ export class CreateEquipamentoDto {
   @IsOptional()
   @IsUUID('loose')
   estacaoId?: string;
+
+  // EDGE-R1-130 (V149): a chave da TENTATIVA de cadastro — a mesma até a resposta chegar (`lib/intencao-pendente.ts` na tela).
+  // O reenvio com a mesma chave devolve o que a 1ª fez, em vez de criar o segundo equipamento (`cadastro-com-chave.ts`).
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{8,100}$/, { message: 'A chave do cadastro veio fora do formato: recarregue a tela e cadastre de novo.' })
+  chave?: string;
 }

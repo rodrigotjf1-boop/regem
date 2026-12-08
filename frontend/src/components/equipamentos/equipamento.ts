@@ -407,21 +407,30 @@ export function agruparPorPc(
     itens.find((x) => x.tipo === 'servidor_local' && x.ativo && !ehGogem(x) && x.servidor?.rede)?.servidor?.rede ??
     (servidoresDaEmpresa.length <= 1 && cartoesDeServidor.length === 1 ? servidor ?? null : null);
   if (pontes.length) {
-    const grupoDaMaquina = new Map<string, string>();
+    // Os cartões que cada nome do Windows pode ser, COM A LOJA de cada um (EDGE-R1-110, auditoria do Edge, PDF 345cb252,
+    // 07/12/2026): o nome se repete entre lojas — os servidores A e B chamados "SERVIDOR" —, e o mapa só pelo nome ficava com o
+    // último servidor lido: a ponte da loja A ia para o cartão do servidor da B. Agora a ponte só vai para um cartão da loja DELA
+    // (ou sem loja — o servidor sem loja vale para todas; a ponte sem loja, de qualquer uma), o servidor antes do PC, como antes.
+    // Com MAIS DE UM candidato, ela aparece sem PC (em "Outros aparelhos"): nunca no PC errado.
+    type Candidato = { chave: string; loja: string; servidor: boolean };
+    const porNome = new Map<string, Candidato[]>();
+    const anotar = (m: string, c: Candidato) => {
+      if (!m) return;
+      const l = porNome.get(m) ?? [];
+      if (!l.some((x) => x.chave === c.chave)) l.push(c);
+      porNome.set(m, l);
+    };
     for (const [chave, itens] of grupos) {
-      if (chave.startsWith('pc:')) {
-        const m = nomeDoPc(itens.map((x) => x.presenca?.maquina).find(Boolean));
-        const l = lojaDe(itens.find((x) => x.presenca?.ip));
-        if (m && !grupoDaMaquina.has(`${l}|${m}`)) grupoDaMaquina.set(`${l}|${m}`, chave);
-        if (m && !grupoDaMaquina.has(m)) grupoDaMaquina.set(m, chave);
-      } else if (chave.startsWith('servidor:')) {
-        const m = nomeDoPc(redeDoServidor(itens)?.maquina);
-        if (m) grupoDaMaquina.set(`srv|${m}`, chave);
-      }
+      if (chave.startsWith('pc:')) anotar(nomeDoPc(itens.map((x) => x.presenca?.maquina).find(Boolean)), { chave, loja: chave.slice(3, chave.indexOf('|')), servidor: false });
+      else if (chave.startsWith('servidor:')) anotar(nomeDoPc(redeDoServidor(itens)?.maquina), { chave, loja: chave.slice(9), servidor: true });
     }
     for (const e of pontes) {
       const m = nomeDoPc(e.ponte.maquina);
-      por(grupoDaMaquina.get(`srv|${m}`) ?? grupoDaMaquina.get(`${lojaDe(e)}|${m}`) ?? grupoDaMaquina.get(m) ?? `maq:${m}`, e);
+      const loja = lojaDe(e);
+      const candidatos = (porNome.get(m) ?? []).filter((c) => !loja || !c.loja || c.loja === loja);
+      const servidores = candidatos.filter((c) => c.servidor);
+      const doPc = servidores.length ? servidores : candidatos;
+      por(doPc.length === 1 ? doPc[0].chave : doPc.length > 1 ? 'outros' : `maq:${loja}|${m}`, e);
     }
   }
   const mais = (itens: any[]) =>
@@ -470,14 +479,14 @@ export function agruparPorPc(
     out.push({
       chave,
       titulo: itens[0].ponte.maquina,
-      apoio: 'só a ponte do chat neste PC (sem estação nem terminal do Regem)',
+      apoio: [daLojaNoCartao(chave.slice(4, chave.indexOf('|'))), 'só a ponte do chat neste PC (sem estação nem terminal do Regem)'].filter(Boolean).join(' · '),
       selo: visto ? { tom: viva ? 'ok' : 'aviso', rotulo: viva ? 'conectado agora' : `visto ${haQuanto(visto)}` } : null,
       itens,
     });
   }
   const resto: Array<[string, string, string]> = [
     ['sem-sinal', 'Sem sinal agora', 'terminais e estações que não falaram com o servidor nos últimos 10 min (ou nunca)'],
-    ['outros', 'Outros aparelhos', 'KDS, ponto, celulares e a ponte do chat que ainda não deu sinal'],
+    ['outros', 'Outros aparelhos', 'KDS, ponto, celulares e a ponte do chat que ainda não deu sinal (ou cujo PC tem o nome de outro)'],
     ['revogados', 'Revogados', 'dá para reativar em até 30 dias'],
   ];
   for (const [chave, titulo, apoio] of resto) {
@@ -492,6 +501,67 @@ export function agruparPorPc(
     });
   }
   return out;
+}
+
+// ───────────── Os filtros "Unidade" e "Setor" pelo ID (EDGE-R1-116, auditoria do Edge, PDF 345cb252, 07/12/2026; V37) ─────────────
+// O filtro guardava o NOME: com a leitura dos nomes das unidades falhando, todas as lojas viravam "Unidade fora da lista" — uma
+// opção só, que mostrava os terminais de A e de B juntos, sem aviso. Agora a opção é o ID (o nome só rotula), a tela guarda os
+// nomes da última leitura boa e diz quando não leu; o ID sem nome se distingue pelo começo dele.
+
+/** O valor da opção "sem unidade" / "sem setor" no filtro (o ID vazio não serve de opção). */
+export const SEM_NO_FILTRO = '__sem__';
+const comecoDoId = (id: string) => id.slice(0, 8);
+
+/**
+ * O nome de uma loja (ou setor) para a tela: o do catálogo; sem ele, "fora da lista" (o catálogo foi lido e ela não está) ou
+ * "nome não carregado" (o catálogo nunca foi lido) — os dois com o começo do ID, para duas lojas nunca virarem uma.
+ */
+export function nomeNoCatalogo(
+  id: string | null | undefined,
+  catalogo: readonly any[],
+  lido: boolean,
+  o: { oQue: 'Unidade' | 'Setor'; sem: string },
+): string {
+  if (!id) return o.sem;
+  const nome = catalogo.find((x) => x?.id === id)?.nome;
+  if (nome) return String(nome);
+  return lido ? `${o.oQue} fora da lista (${comecoDoId(id)})` : `${o.oQue} ${comecoDoId(id)} (nome não carregado)`;
+}
+export const nomeDaUnidade = (id: string | null | undefined, unidades: readonly any[], lido: boolean) =>
+  nomeNoCatalogo(id, unidades, lido, { oQue: 'Unidade', sem: 'Sem unidade' });
+export const nomeDoSetorDaLista = (id: string | null | undefined, setores: readonly any[], lido: boolean) =>
+  nomeNoCatalogo(id, setores, lido, { oQue: 'Setor', sem: '' });
+
+/** O valor do filtro de um equipamento (o ID; sem ele, `SEM_NO_FILTRO`). */
+export const valorNoFiltro = (id: string | null | undefined) => (id ? String(id) : SEM_NO_FILTRO);
+
+/**
+ * As opções de um filtro por ID: uma por loja (ou setor) dos equipamentos, rotulada pelo nome, em ordem alfabética.
+ * `semOpcaoVazia`: o equipamento sem o campo não vira opção (o setor: "sem setor" não se filtra).
+ */
+export function opcoesPorId(
+  lista: readonly any[],
+  campo: (e: any) => string | null | undefined,
+  rotulo: (id: string | null) => string,
+  semOpcaoVazia = false,
+): { v: string; rotulo: string }[] {
+  const ids = [...new Set(lista.map((e) => valorNoFiltro(campo(e))))].filter((v) => !(semOpcaoVazia && v === SEM_NO_FILTRO));
+  return ids
+    .map((v) => ({ v, rotulo: rotulo(v === SEM_NO_FILTRO ? null : v) }))
+    .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR') || a.v.localeCompare(b.v));
+}
+
+/**
+ * O aviso de que os nomes não foram lidos (V37: "não li" ≠ vazio), ou `null` com as duas leituras em dia. Com uma leitura boa
+ * antes, a tela segue com os nomes dela; sem nenhuma, o lugar do nome mostra o começo do código.
+ */
+export function avisoDosNomes(s: { erroUnidades: boolean; unidadesLidas: boolean; erroSetores: boolean; setoresLidos: boolean }): string | null {
+  const quais = [s.erroUnidades ? 'das unidades' : '', s.erroSetores ? 'dos setores' : ''].filter(Boolean);
+  if (!quais.length) return null;
+  const nuncaLido = (s.erroUnidades && !s.unidadesLidas) || (s.erroSetores && !s.setoresLidos);
+  return `Não foi possível carregar os nomes ${quais.join(' e ')}${
+    nuncaLido ? ' — onde falta o nome, aparece o começo do código da loja ou do setor.' : ' — mostrando os da última leitura.'
+  }`;
 }
 
 /** "há 6 min", "há 3 h", "há 2 dias" — para a frase do diálogo de revogar. */

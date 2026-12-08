@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, getColaboradorDaSessao, getUnidadeAtual } from '@/lib/api';
+import { TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, enviarComChave } from '@/lib/cadastro-com-chave';
+import { donoDaIntencao, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -109,7 +112,17 @@ export function NovoPcComImpressora({
         // código — antes, repetir criava outra estação com o mesmo nome (IMP-R1-27 da auditoria da Impressão, 28/11/2026). Rodada 4:
         // a tentativa é da LOJA escolhida (`estacaoDaTentativa`) — trocar de A para B não reusa mais a estação de A.
         const jaCriada = estacaoDaTentativa(criadasPorLoja, unidadeId, nome, existentes);
-        const nova: any = jaCriada ?? (await api.criarEquipamento({ tipo: 'estacao_impressao', nome: nome.trim(), unidadeId: unidadeId || null }));
+        // E a resposta do cadastro que se perdeu (EDGE-R1-130, V149): a chave da tentativa faz o reenvio devolver a MESMA estação.
+        const nova: any =
+          jaCriada ??
+          (await enviarComChave({
+            armazem: sessaoDoNavegador(),
+            tentativa: TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO,
+            dono: donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()),
+            corpo: { tipo: 'estacao_impressao', nome: nome.trim(), unidadeId: unidadeId || null },
+            novaChave: uuid,
+            enviar: (c) => api.criarEquipamento(c),
+          }));
         setCriadasPorLoja((m) => ({ ...m, [lojaDaTentativa(unidadeId)]: nova }));
         setEstacao(nova);
         setPareadoAntes(nova.pareadoEm ?? null);

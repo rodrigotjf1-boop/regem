@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { Input } from '@/components/ui/input';
+import { prazoDoCodigo, relogioMonotonico, segundosQueFaltam, type PrazoDoCodigo } from '@/lib/prazo-do-codigo';
 import { DIAS_PARA_REATIVAR, conectadoAgora, ehGogem, haQuanto, minutosDesde, tipoDe, ultimoSinal } from './equipamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -54,7 +55,8 @@ const relogio = (seg: number) => `${String(Math.floor(seg / 60)).padStart(2, '0'
 
 /** Onde digitar o código, como o servidor manda (`common/onde-digitar.ts`) — o mesmo texto do ícone do servidor. */
 export type OndeDigitar = { titulo: string; passos: string[]; obs?: string };
-export type CodigoGerado = { codigo: string; expiraEm: string; onde?: OndeDigitar | null };
+/** `prazo` (EDGE-R1-113): de onde contar — a duração que o servidor mandou, a partir da chegada da resposta (`prazoDoCodigo`). */
+export type CodigoGerado = { codigo: string; expiraEm: string; onde?: OndeDigitar | null; prazo?: PrazoDoCodigo };
 
 /** Gera o código de 6 dígitos do terminal e mostra quanto tempo ele ainda vale. */
 export function CodigoDePareamento({
@@ -76,7 +78,7 @@ export function CodigoDePareamento({
     setGerando(true);
     try {
       const r: any = await api.gerarCodigoTerminal(equipamento.id);
-      setCodigo({ codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null });
+      setCodigo({ codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) });
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao gerar o código');
     } finally {
@@ -91,7 +93,10 @@ export function CodigoDePareamento({
   }, []);
   useEffect(() => {
     if (!codigo) return;
-    const contar = () => setResta(Math.max(0, Math.round((new Date(codigo.expiraEm).getTime() - Date.now()) / 1000)));
+    // Pela duração, no relógio que não pula (EDGE-R1-113, V144) — nunca `expiraEm − Date.now()`: o relógio do PC adiantado dizia
+    // "venceu" para o código que acabava de sair. O código que chegou sem o prazo (quem o montou antes) conta daqui.
+    const prazo = codigo.prazo ?? prazoDoCodigo(codigo, relogioMonotonico());
+    const contar = () => setResta(segundosQueFaltam(prazo, relogioMonotonico(), Date.now()));
     contar();
     const t = setInterval(contar, 1000);
     return () => clearInterval(t);
