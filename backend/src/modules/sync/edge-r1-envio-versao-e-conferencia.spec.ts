@@ -19,7 +19,8 @@ import { SyncService } from './sync.service';
 //    eram conferidas. Agora a rodada guarda a tabela em que parou e o ciclo seguinte continua dali.
 //  • EDGE-R1-92: a falha ao ler a fila do reenvio (57014) valia "nada a reenviar" e o ciclo dizia "sync ok". Agora só a fila
 //    ausente (42P01) vale vazia; o resto sobe e o ciclo registra a falha.
-//  • Lateral (08/12/2026): C-L1 — o reprocessamento da fila na descarga também lê a versão inteira.
+//  • Laterais (08/12/2026): C-L1 — o reprocessamento da fila na descarga também lê a versão inteira; C-L2 — o `pagamento_tef`
+//    (só sobe, cursor `atualizado_em`) desempata pela mais nova: a aprovação depois do 1º envio chega à nuvem.
 // O daemon de verdade (processo filho) num banco de LOJA só deste arquivo (o daemon mexe no `sync_state`, sem empresa —
 // ERR-329/ERR-451/ERR-990); a nuvem é o SyncService de verdade sobre o banco do teste, filtrado pela empresa deste arquivo.
 const URL_PG = process.env.TEST_PG_URL;
@@ -204,9 +205,9 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
 
   afterAll(async () => {
     if (srv?.listening) await new Promise((ok) => srv.close(ok));
-    await q(`delete from comanda where tenant_id = $1`, [T]).catch(() => undefined);
+    for (const t of ['pagamento_tef', 'comanda']) await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await qn('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
-    for (const t of ['pagamento_tef', 'comanda', 'sync_exclusao', 'equipamento', 'unidade'])
+    for (const t of ['pagamento_tef', 'movimento_lote', 'comanda', 'sync_exclusao', 'equipamento', 'unidade'])
       await qn(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await qn('delete from empresa where id = $1', [T]).catch(() => undefined);
   });
@@ -279,16 +280,67 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
     expect((await conferir('comanda', 'updated_at', [id], ['2026-12-07T15:00:02.123100Z'])).faltam).toEqual([]);
     // O servidor da loja antigo (a versão cortada no milissegundo) continua sem acusar a mais nova da nuvem.
     expect((await conferir('comanda', 'updated_at', [id], ['2026-12-07T15:00:02.123Z'])).faltam).toEqual([]);
-    // O comprovante do TEF só acrescenta (`on conflict do nothing`): o que subiu com a versão cortada no milissegundo (o servidor
-    // de antes) não falta pela versão com o microssegundo — o reenvio não mudaria a cópia daqui e ela faltaria para sempre.
+    // A tabela que só acrescenta (`on conflict do nothing`, sem coluna de alteração — a baixa por lote): o que subiu com a versão
+    // cortada no milissegundo (o servidor de antes) não falta pela versão com o microssegundo — o reenvio não mudaria a cópia
+    // daqui e ela faltaria para sempre.
+    const mov = randomUUID();
+    await comCarimbo(geral, async (c) => {
+      await c.query(`insert into movimento_lote (id, tenant_id, movimento_id, lote_id, quantidade, created_at) values ($1, $2, $3, $4, 1, $5)`, [
+        mov, T, randomUUID(), randomUUID(), '2026-12-07T15:00:03.123Z',
+      ]);
+    });
+    expect((await conferir('movimento_lote', 'created_at', [mov], ['2026-12-07T15:00:03.123900Z'])).faltam).toEqual([]);
+    expect((await conferir('movimento_lote', 'created_at', [mov], ['2026-12-07T15:00:04.000000Z'])).faltam).toEqual([mov]);
+    // O comprovante do TEF (lateral C-L2) sobe pela coluna de ALTERAÇÃO dele (`atualizado_em`): é a coluna do desempate, pelo
+    // valor inteiro — a cópia daqui em .123100 falta diante da loja em .123900 (o reenvio agora a atualiza).
     const tef = randomUUID();
     await comCarimbo(geral, async (c) => {
       await c.query(`insert into pagamento_tef (id, tenant_id, valor, criado_em, atualizado_em) values ($1, $2, 10, $3, $3)`, [
-        tef, T, '2026-12-07T15:00:03.123Z',
+        tef, T, '2026-12-07T15:00:03.123100Z',
       ]);
     });
-    expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:03.123900Z'])).faltam).toEqual([]);
-    expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:04.000000Z'])).faltam).toEqual([tef]);
+    expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:03.123900Z'])).faltam).toEqual([tef]);
+    expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:03.123100Z'])).faltam).toEqual([]);
+  });
+
+  // Lateral C-L2 (V91, família do ERR-453): o comprovante do TEF sobe 'pendente' e, depois do 1º envio, o agente o aprova na loja
+  // com o NSU — o gatilho da mig 272 carimba o `atualizado_em` e o envio leva a mudança pelo cursor. A nuvem a descartava
+  // (`on conflict do nothing`): ficava 'pendente', sem o NSU, para sempre.
+  it('C-L2: o pagamento_tef aprovado na loja depois do 1º envio chega à nuvem (a mais nova pelo atualizado_em)', async () => {
+    const tef = randomUUID();
+    await q(`insert into pagamento_tef (id, tenant_id, unidade_id, valor, forma, status) values ($1, $2, $3, 25.5, 'credito', 'pendente')`, [
+      tef, T, LOJA,
+    ]);
+    await gravarEstado('push_pagamento_tef', `${umaHoraAtras}|${ZERO}`); // sobe neste ciclo, pelo cursor
+    const naNuvemTef = async () =>
+      (await qn(`select status, nsu, autorizacao, bandeira, ${VERSAO_SQL('atualizado_em')} as v from pagamento_tef where id = $1 and tenant_id = $2`, [
+        tef, T,
+      ]))[0];
+    const r1 = await daemon('--um-ciclo');
+    expect(r1.saida).toMatch(/sync ok/);
+    const primeira = await naNuvemTef();
+    expect(primeira).toMatchObject({ status: 'pendente', nsu: null });
+    // O agente aprova na loja (como o `TefService.resultado`: sem a marca do sync, o gatilho carimba o `atualizado_em`).
+    await q(
+      `update pagamento_tef set status = 'aprovado', nsu = '000123', autorizacao = 'A1B2C3', bandeira = 'VISA', processado_em = now()
+        where id = $1`,
+      [tef],
+    );
+    const daLoja = (await q(`select ${VERSAO_SQL('atualizado_em')} as v from pagamento_tef where id = $1`, [tef]))[0].v as string;
+    expect(daLoja > primeira.v).toBe(true);
+    const r2 = await daemon('--um-ciclo');
+    expect(r2.saida).toMatch(/sync ok/);
+    // Antes: a nuvem ficava com { status: 'pendente', nsu: null, … } e a versão do 1º envio.
+    expect(await naNuvemTef()).toEqual({ status: 'aprovado', nsu: '000123', autorizacao: 'A1B2C3', bandeira: 'VISA', v: daLoja });
+    // A conferência por id usa a mesma coluna e a mesma precisão do push: nada falta (antes: faltava a cada passada, e o reenvio
+    // não mudava nada).
+    expect((await svc.conferirEnvio(T, { tabela: 'pagamento_tef', coluna: 'atualizado_em', ids: [tef], versoes: [daLoja] })).faltam).toEqual([]);
+    // A cópia MAIS VELHA (a do 1º envio, chegando atrasada) não desfaz a aprovação: a mais nova vence.
+    const velha = { id: tef, tenant_id: T, unidade_id: LOJA, valor: '25.5', forma: 'credito', status: 'pendente', nsu: null, atualizado_em: primeira.v };
+    const rv: any = await svc.push(ctx as any, [{ tabela: 'pagamento_tef', linhas: [velha] }] as any);
+    expect(rv.resultado.pagamento_tef).toMatchObject({ aplicadas: 0, ignoradas: 1 });
+    expect(await naNuvemTef()).toMatchObject({ status: 'aprovado', nsu: '000123', v: daLoja });
+    expect(errosDaNuvem).toEqual([]);
   });
 });
 
