@@ -954,10 +954,11 @@ export class SyncService {
           ? sql`(${sql.identifier(cursor)} > ${kts}::timestamptz
                  or (${sql.identifier(cursor)} = ${kts}::timestamptz and ${sql.identifier('id')} > ${kid}))`
           : sql`${sql.identifier(cursor)} > ${kts}::timestamptz`;
+        // Z-L1 (auditoria do Edge 345cb252): o filtro da loja ia DUAS vezes nesta consulta — o mesmo resultado, a condição repetida.
         const r: any = await this.db.execute(sql`
           select *, ${sql.identifier(cursor)}::text as __kc
           from ${sql.identifier(t.tabela)}
-          where ${sql.identifier(escopo)} = ${tenantId} and ${cond}${janela}${filtro}${porLoja}${porLoja}
+          where ${sql.identifier(escopo)} = ${tenantId} and ${cond}${janela}${filtro}${porLoja}
           order by ${sql.identifier(cursor)} asc, ${sql.identifier('id')} asc
           limit ${PAGINA}
         `);
@@ -996,6 +997,11 @@ export class SyncService {
       // Saturou → completa os empatados do último cursor e para o teto nessa borda.
       if (rows.length === PAGINA) {
         const borda = rows[rows.length - 1]?.[cursor];
+        // A borda chega em TEXTO, com os microssegundos da coluna: o Drizzle troca o tradutor de datas do `pg` (timestamptz,
+        // timestamp, date e interval voltam como o Postgres os escreve). O `= borda` casa as empatadas exatas e o cursor sai com os
+        // microssegundos — mais de 1.000 linhas no mesmo milissegundo passam da borda (conferido na auditoria do Edge 345cb252,
+        // Z-L3: não é defeito; o `deltas-legado-r1.spec.ts` guarda). A borda como `Date` (milissegundos) repetiria a mesma página
+        // para sempre.
         if (borda) {
           const rb: any = await this.db.execute(sql`
             select * from ${sql.identifier(t.tabela)}
