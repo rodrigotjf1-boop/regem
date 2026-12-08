@@ -37,6 +37,7 @@ import { pontoDaLoja } from '../../common/ponto-da-loja';
 import { calcularCobranca } from './cobranca';
 import { hojeISO } from '../../common/data';
 import { sqlUnidade } from '../../common/filtro-unidade';
+import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
 import { avisarEntregadorDoCancelado } from '../../common/cancelamento-pelo-cliente';
 import {
   SEM_LOGISTICA_DO_CANAL,
@@ -760,16 +761,23 @@ export class EntregadorService implements OnModuleInit {
     if (!okData(inicio) || !okData(fim))
       throw new BadRequestException('Período inválido (use YYYY-MM-DD).');
     const uni = sqlUnidade('unidade_id', unidadeId);
+    // Os dias da tela no relógio da operação, como INTERVALO sobre a própria coluna — da meia-noite do primeiro dia à do dia
+    // seguinte ao último, fim exclusivo (`noPeriodoDeDias`, V48; lateral L3 da auditoria de Relatórios R1). Antes era a data
+    // convertida NA coluna (`(col at time zone …)::date between`): o mesmo resultado (a spec compara com a cópia literal, a sessão
+    // em três fusos), mas a expressão na coluna nunca desce um índice pelo período (DES-R1-25) — a coluna crua é a que um índice
+    // pode usar (hoje nenhum de `pedido_externo` nem de `entregador_saida` começa pela data). Os "dias trabalhados" seguem
+    // contados pelo dia da operação (`noFuso`).
+    const concluidaNoPeriodo = noPeriodoDeDias(sql`concluido_em`, inicio, fim);
 
     // 1) entregas + taxa real + dias trabalhados por entregador (concluídas no período).
     const q1: any = await this.db.execute(sql`
       select entregador_id,
              count(*)::int entregas,
              coalesce(round(sum(coalesce(taxa_entrega, 0)) * 100), 0)::bigint taxas_centavos,
-             count(distinct (concluido_em at time zone 'America/Sao_Paulo')::date)::int dias
+             count(distinct ${noFuso('concluido_em')}::date)::int dias
       from pedido_externo
       where tenant_id = ${tenantId} and entregador_id is not null and status = 'concluido'
-        and (concluido_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date
+        and ${concluidaNoPeriodo}
         ${uni}
       group by entregador_id`);
 
@@ -778,7 +786,7 @@ export class EntregadorService implements OnModuleInit {
       select entregador_id, coalesce(nullif(trim(endereco_bairro), ''), '—') bairro, count(*)::int n
       from pedido_externo
       where tenant_id = ${tenantId} and entregador_id is not null and status = 'concluido'
-        and (concluido_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date
+        and ${concluidaNoPeriodo}
         ${uni}
       group by entregador_id, bairro order by n desc`);
 
@@ -788,7 +796,7 @@ export class EntregadorService implements OnModuleInit {
     // (entregador sem loja fixa), dividida —, e o tempo e as paradas na mesma proporção: o tempo médio de cada saída se
     // mantém e as lojas somadas dão o total. Sem loja (o total), todas as saídas, como sempre (REL-R1-05).
     const daSaida = sql`s.tenant_id = ${tenantId} and s.status = 'concluida' and s.concluida_em is not null
-        and (s.criado_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date`;
+        and ${noPeriodoDeDias(sql`s.criado_em`, inicio, fim)}`;
     const q3: any = await this.db.execute(
       unidadeId
         ? sql`

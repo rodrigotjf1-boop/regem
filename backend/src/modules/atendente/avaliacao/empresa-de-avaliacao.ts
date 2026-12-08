@@ -374,9 +374,10 @@ export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promis
 /**
  * O HISTÓRICO DE VENDAS DA LOJA DE AVALIAÇÃO (a 26ª rodada, 05/12/2026 — A10, nota 6, ERR-1459): "qual o lanche mais pedido?" três
  * vezes e o atendente repetiu "não tenho o ranking" e a mesma comparação — a loja de avaliação começava cada rodada SEM vendas, e a
- * busca do atendente vinha sem o `maisPedidos` que a loja real tem (`maisVendidosDoRobo`: comanda fechada nos últimos 30 dias, pelo
- * menos 5 de cada). Seis comandas FECHADAS entre 2 e 12 dias atrás — X-Bacon 14, Trio X-Bacon 9, X-Salada 6 (as bebidas e a batata
- * ficam abaixo do mínimo) —, sem cliente, telefone nem pedido do canal: não entram nos pedidos de nenhuma situação, no "pedido
+ * busca do atendente vinha sem o `maisPedidos` que a loja real tem (`maisVendidosDoRobo`: os itens das vendas que contam —
+ * `comandasQueContam` — dos últimos 30 dias, pelo menos 5 de cada). Seis comandas FECHADAS entre 2 e 12 dias atrás — X-Bacon 14,
+ * Trio X-Bacon 9, X-Salada 6 (as bebidas e a batata ficam abaixo do mínimo) —, sem cliente, telefone nem pedido do canal (vendas
+ * da loja: entram pela `fechada_em`): não entram nos pedidos de nenhuma situação, no "pedido
  * igual" nem nas conferências (que leem o `pedido_externo`). Ids fixos (de novo = nada); apagadas com o resto no começo da rodada
  * seguinte (`comanda_item` e `comanda` estão em TABELAS_DA_RODADA).
  */
