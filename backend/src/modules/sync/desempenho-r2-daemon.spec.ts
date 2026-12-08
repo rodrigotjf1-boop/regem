@@ -114,6 +114,14 @@ const ANTES_BUSCA_DA_DESCARGA = (tabela: string) => `select * from "${tabela}" w
  */
 function buscaDaDescarga(fonte: string, sql: Consultas): (tabela: string, tipo: string | null, id: string) => { texto: string; valores: any[] } {
   const corpo = corpoDaFuncao(fonte, 'async function reprocessarFilaPresa(');
+  // EDGE-R1-80 (lateral C-L1): a mesma consulta por fora, com a versão inteira em colunas calculadas (`linhasPorIdComVersao`) — o
+  // plano é o da consulta de dentro (a subconsulta é achatada; as colunas calculadas não mudam os nós sobre a tabela).
+  if (/linhasPorIdComVersao\(pool, tabela, await tipoDoId\(tabela\), \[id\], await colunas\(tabela\)\)/.test(corpo)) {
+    return (tabela, tipo, id) => {
+      const c = sql.consultaDasLinhasPorId(tabela, tipo, [id]);
+      return { texto: `select x.* from (${c.texto}) x`, valores: c.valores };
+    };
+  }
   if (/linhasPorId\(pool, tabela, await tipoDoId\(tabela\), \[id\]\)/.test(corpo)) {
     return (tabela, tipo, id) => sql.consultaDasLinhasPorId(tabela, tipo, [id]);
   }
@@ -375,7 +383,8 @@ describe('servidor da loja — rodada 2 de desempenho, sem banco (DES-R1-26, DES
     // antes: `select * from ${q(tabela)} where ${q('id')}::text = $1` — a tabela inteira por linha presa (booleanos: falhando, não
     // despeja o daemon inteiro)
     expect(corpo.includes('::text = $1')).toBe(false);
-    expect(/linhasPorId\(pool, tabela, await tipoDoId\(tabela\), \[id\]\)/.test(corpo)).toBe(true);
+    // (EDGE-R1-80, lateral C-L1: `linhasPorIdComVersao` é a mesma busca pela chave, com a versão inteira na mesma consulta)
+    expect(/linhasPorId(?:ComVersao)?\(pool, tabela, await tipoDoId\(tabela\), \[id\](?:, await colunas\(tabela\))?\)/.test(corpo)).toBe(true);
     // No arquivo inteiro: nenhuma IGUALDADE com o `id` convertido em texto (a varredura do DES-R1-04 só procurava a forma
     // `::text = any($1::text[])` — a da descarga, `::text = $1`, escapou dela). A paginação por id em texto (`> $1`, `collate "C"`)
     // é outra coisa e fica.
