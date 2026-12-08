@@ -6,6 +6,8 @@
 // - EDGE-R1-109 (cartão de saúde): o cartão relê de minuto em minuto (aba visível) e conta a idade até AGORA;
 // - EDGE-R1-114: cada verificação em dia | pede atenção | sem medição — "Está tudo em dia" só com TODAS em dia;
 // - EDGE-R1-105 / 126: os avisos da leitura do estado e da verificação que falharam, com a última leitura/verificação conhecida.
+// - Lateral K-L2 (frente K): o selo do cartão do app autenticador pela mesma régua do cartão da saúde (relê com a aba visível;
+//   sem leitura recente, "◌ sem leitura recente" — nunca "● servidor online" da única leitura).
 // Uso: npm run check:servidor-tela
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -283,6 +285,30 @@ try {
     assert.doesNotMatch(cartao, /setSrv\(null\)/); // a falha não apaga a última leitura conhecida
     assert.match(cartao, /if \(erro && !srv\)/);
     assert.equal(S.INTERVALO_DA_SAUDE_MS, 60_000);
+  });
+
+  // ===================== Lateral K-L2 (frente K): o selo do app autenticador =====================
+  await caso('K-L2: o selo do app autenticador — lido online em T0; 11 min depois sem leitura nova, "sem leitura recente"', () => {
+    // O que `api.meuServidor()` devolve (só os campos do selo): instalado e online, como na leitura de T0.
+    const srv = { instalado: true, online: true, versao: '1.30.18', travaAtiva: true, metodo: 'totp', temTotp: true };
+    assert.equal(S.seloDoServidor(S.verificacoesDaSaude(srv, T0, T0)), 'online');
+    assert.equal(S.seloDoServidor(S.verificacoesDaSaude(srv, T0 + S.LEITURA_DA_SAUDE_VALE_MS, T0)), 'online');
+    assert.equal(S.seloDoServidor(S.verificacoesDaSaude(srv, T0 + 11 * 60_000, T0)), 'sem_leitura'); // antes: "● servidor online"
+    assert.equal(S.seloDoServidor(S.verificacoesDaSaude({ ...srv, online: false }, T0 + 11 * 60_000, T0)), 'offline');
+  });
+
+  await caso('K-L2: na página, o cartão do autenticador relê com a aba visível, guarda a última leitura e pinta o selo pela régua da saúde', () => {
+    const cartao = trecho('function AutenticadorAntiClone()', 'async function iniciar()');
+    assert.match(cartao, /lerComAbaVisivel\(\(\) => \{\s*setAgora\(Date\.now\(\)\);\s*void carregar\(\);\s*\}, INTERVALO_DA_SAUDE_MS\)/);
+    assert.match(cartao, /if \(!presidente\) return;\s*return lerComAbaVisivel\(/);
+    assert.match(cartao, /const selo = seloDoServidor\(verificacoesDaSaude\(srv, Math\.max\(agora, lidoEm\), lidoEm\)\);/);
+    assert.match(cartao, /jaLeu\.current = true;\s*setSrv\(s\);\s*setErro\(''\);\s*setLidoEm\(em\);\s*setAgora\(em\);/);
+    // A releitura que falha não apaga o servidor; a primeira continua "não li" (EDGE-R1-68).
+    assert.match(cartao, /\(e\) => \{\s*setAgora\(Date\.now\(\)\);[\s\S]{0,400}?if \(jaLeu\.current\) return;\s*setSrv\(null\);\s*setErro\(/);
+    const inteiro = trecho('function AutenticadorAntiClone()', 'function useVerificacoes()');
+    assert.match(inteiro, /\{selo === 'online' \? '● servidor online' : selo === 'offline' \? '○ servidor offline' : '◌ sem leitura recente'\}/);
+    assert.match(inteiro, /\$\{selo === 'online' \? 'bg-ok\/15 text-foreground' : 'bg-secondary'\}/);
+    assert.doesNotMatch(inteiro, /srv\.online \?/); // o selo antigo, da única leitura
   });
 
   // ===================== EDGE-R1-105 e EDGE-R1-126 =====================
