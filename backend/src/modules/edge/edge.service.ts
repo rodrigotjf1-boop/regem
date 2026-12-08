@@ -46,6 +46,7 @@ import {
 } from './progresso-atualizacao';
 import { CHAVE_DA_RESERVA, ReservaAtualizacao, novaReserva, reservaDe, reservaVale } from './reserva-atualizacao';
 import { RespostaDaNuvem, Transporte, chamarANuvem, transportePadrao } from './chamada-a-nuvem';
+import { JanelaDaTelemetria, enviarTelemetria } from './envio-da-telemetria';
 import { ArquivoDeLog, LIMITE_DO_DIAGNOSTICO, montarDiagnostico } from './diagnostico-logs';
 
 const pExecFile = promisify(execFile);
@@ -877,13 +878,14 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // Erro do FRONTEND (navegador). No edge, encaminha pra nuvem com o sync token
   // (tenant derivado lá); na nuvem, registra direto se vier tenantId. Dedup 5 min.
-  private static frontEnviados = new Map<string, number>();
+  // EDGE-R1-101 (auditoria do Edge, PDF 345cb252, 07/12/2026): a janela era marcada ANTES do envio, por um `fetch` solto que engolia
+  // a falha — o 1º envio com EAI_AGAIN silenciava o mesmo erro da tela pelos 5 min seguintes. Agora o aviso vai pelo cliente
+  // compartilhado do servidor da loja e a janela começa só na confirmação da nuvem (`envio-da-telemetria.ts`); na nuvem, só depois
+  // de registrar.
+  private static readonly janelaDoFront = new JanelaDaTelemetria();
   async encaminharErroCliente(dto: any): Promise<{ ok: true }> {
     const msg = String(dto?.mensagem ?? dto?.message ?? 'erro no navegador').slice(0, 800);
     const hash = createHash('sha256').update(msg.replace(/\d+/g, '#')).digest('hex').slice(0, 16);
-    const agora = Date.now();
-    if (agora - (EdgeService.frontEnviados.get(hash) ?? 0) < 5 * 60 * 1000) return { ok: true };
-    EdgeService.frontEnviados.set(hash, agora);
     const evento = {
       origem: 'frontend',
       nivel: 'error',
@@ -896,15 +898,20 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
     if (EdgeService.ehEdge && cloud && token) {
-      fetch(`${cloud}/edge/telemetria`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-sync-token': token },
-        body: JSON.stringify(evento),
-      }).catch(() => {});
-    } else if (dto?.tenantId) {
-      await this.registrarTelemetria(String(dto.tenantId), evento).catch(() => {});
-    } else {
-      this.logger.warn(`[front] ${msg}`);
+      // A tela não espera a nuvem; o envio nunca rejeita (V3).
+      void enviarTelemetria(EdgeService.janelaDoFront, hash, { cloud, token, transporte: this.transporteDaNuvem }, evento);
+      return { ok: true };
+    }
+    if (EdgeService.janelaDoFront.reservar(hash) !== true) return { ok: true };
+    let registrou = false;
+    try {
+      if (dto?.tenantId) await this.registrarTelemetria(String(dto.tenantId), evento);
+      else this.logger.warn(`[front] ${msg}`);
+      registrou = true;
+    } catch {
+      // como antes: o erro da tela não vira erro desta rota (e o próximo igual tenta de novo)
+    } finally {
+      EdgeService.janelaDoFront.concluir(hash, registrou);
     }
     return { ok: true };
   }

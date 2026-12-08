@@ -3,6 +3,8 @@ import { ConsoleLogger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { TelemetriaBridge } from './telemetria-bridge';
 import { getRequestId } from './request-context';
+import { Transporte, transportePadrao } from '../modules/edge/chamada-a-nuvem';
+import { JanelaDaTelemetria, enviarTelemetria } from '../modules/edge/envio-da-telemetria';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Logger do app que, além de logar no console, leva os erros (error/fatal) para a
@@ -10,8 +12,16 @@ import { getRequestId } from './request-context';
 // sistema — services, pollers, jobs e erros não tratados — não só o HTTP 5xx (que o
 // filtro/interceptor cobrem). No EDGE envia por HTTP para a nuvem; na NUVEM grava
 // direto no store (TelemetriaBridge, sem HTTP pra si mesma). Dedup em memória (5 min).
+// EDGE-R1-101 (auditoria do Edge, PDF 345cb252, 07/12/2026): no EDGE a janela era marcada ANTES do envio, por um `fetch` solto que
+// engolia a falha — o 1º envio com EAI_AGAIN silenciava o mesmo erro pelos 5 min seguintes (o 5xx da API passa por aqui também, pelo
+// filtro de exceções). Agora vai pelo cliente compartilhado do servidor da loja e a janela começa só na confirmação da nuvem
+// (`envio-da-telemetria.ts`). Na nuvem, como antes.
 export class TelemetriaLogger extends ConsoleLogger {
   private static enviados = new Map<string, number>();
+  /** Edge: a reserva do aviso em andamento e a janela de 5 min, contada da CONFIRMAÇÃO da nuvem. */
+  private static readonly janelaDoEdge = new JanelaDaTelemetria();
+  /** Quem leva o aviso à nuvem: o agente único do servidor da loja (o spec troca pelo transporte falso). */
+  static transporteDaNuvem: Transporte = transportePadrao;
   private static get ehEdge(): boolean {
     return ehServidorLocal();
   }
@@ -41,9 +51,6 @@ export class TelemetriaLogger extends ConsoleLogger {
       .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>')
       .replace(/\d+/g, '#');
     const hash = createHash('sha256').update(`${ctx}|${norm}`).digest('hex').slice(0, 16);
-    const agora = Date.now();
-    if (agora - (TelemetriaLogger.enviados.get(hash) ?? 0) < 5 * 60 * 1000) return;
-    TelemetriaLogger.enviados.set(hash, agora);
 
     const tipo = ctx ? `log:${ctx}`.slice(0, 60) : 'log';
     const stackCurto = stack ? String(stack).slice(0, 4000) : null;
@@ -51,6 +58,9 @@ export class TelemetriaLogger extends ConsoleLogger {
 
     // Nuvem: grava direto no store da telemetria (sem tenant = erro global da nuvem).
     if (!TelemetriaLogger.ehEdge) {
+      const agora = Date.now();
+      if (agora - (TelemetriaLogger.enviados.get(hash) ?? 0) < 5 * 60 * 1000) return;
+      TelemetriaLogger.enviados.set(hash, agora);
       TelemetriaBridge.reportar(null, {
         origem: 'backend',
         nivel,
@@ -63,14 +73,15 @@ export class TelemetriaLogger extends ConsoleLogger {
       return;
     }
 
-    // Edge: envia por HTTP para a nuvem (a tabela vive na nuvem).
+    // Edge: envia por HTTP para a nuvem (a tabela vive na nuvem) — a janela só na confirmação; nunca rejeita (V3).
     const cloud = (process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
     if (!cloud || !token) return;
-    fetch(`${cloud}/edge/telemetria`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-sync-token': token },
-      body: JSON.stringify({
+    void enviarTelemetria(
+      TelemetriaLogger.janelaDoEdge,
+      hash,
+      { cloud, token, transporte: TelemetriaLogger.transporteDaNuvem },
+      {
         origem: 'backend',
         nivel,
         tipo,
@@ -78,7 +89,7 @@ export class TelemetriaLogger extends ConsoleLogger {
         stack: stackCurto,
         versao: process.env.APP_VERSION ?? null,
         contexto: { context: ctx, requestId },
-      }),
-    }).catch(() => {});
+      },
+    );
   }
 }
