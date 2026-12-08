@@ -9,17 +9,19 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { LicencaService } from './licenca.service';
+import { recusaDaLicenca, type StatusDaLicenca } from './mensagem-da-licenca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Bloqueio duro (G-1): quando o trial/assinatura da conta expira, corta as
 // operações de ESCRITA na NUVEM. Leitura (GET) e rotas públicas continuam, para
 // o cliente ver o aviso e renovar. O edge tem verificação própria (via sync_state),
 // por isso aqui saímos quando EDGE_MODE=true.
+// EDGE-R1-103: a recusa diz o MOTIVO (`mensagem-da-licenca.ts`) — antes era sempre "Seu teste do Regem expirou".
 @Injectable()
 export class LicenseInterceptor implements NestInterceptor {
-  // Cache curto por tenant (nuvem) e um global (edge) para não bater no banco a cada escrita.
-  private readonly cache = new Map<string, { ativa: boolean; exp: number }>();
-  private edgeCache?: { ativa: boolean; exp: number };
+  // Cache curto por tenant (nuvem) e um global (edge) para não bater no banco a cada escrita — com o motivo junto.
+  private readonly cache = new Map<string, { status: StatusDaLicenca; exp: number }>();
+  private edgeCache?: { status: StatusDaLicenca; exp: number };
 
   constructor(private readonly licenca: LicencaService) {}
 
@@ -36,19 +38,20 @@ export class LicenseInterceptor implements NestInterceptor {
     }
 
     const isEdge = ehServidorLocal();
-    let ativa: boolean;
+    let status: StatusDaLicenca;
 
     if (isEdge) {
       // EDGE: licença é global do servidor local (via sync_state/lease).
       if (this.edgeCache && this.edgeCache.exp > Date.now()) {
-        ativa = this.edgeCache.ativa;
+        status = this.edgeCache.status;
       } else {
         try {
-          ativa = !!(await this.licenca.statusEdge()).ativa;
+          const st: any = await this.licenca.statusEdge();
+          status = { ativa: !!st?.ativa, tipo: st?.tipo ?? null, motivo: st?.motivo ?? null };
         } catch {
-          ativa = true; // fail-open
+          status = { ativa: true }; // fail-open
         }
-        this.edgeCache = { ativa, exp: Date.now() + 30000 };
+        this.edgeCache = { status, exp: Date.now() + 30000 };
       }
     } else {
       // NUVEM: licença é por conta (trial/assinatura).
@@ -56,22 +59,21 @@ export class LicenseInterceptor implements NestInterceptor {
       if (!user?.tenantId) return next.handle();
       const cached = this.cache.get(user.tenantId);
       if (cached && cached.exp > Date.now()) {
-        ativa = cached.ativa;
+        status = cached.status;
       } else {
         try {
-          ativa = !!(await this.licenca.statusConta(user.tenantId)).ativa;
+          const st: any = await this.licenca.statusConta(user.tenantId);
+          status = { ativa: !!st?.ativa, tipo: st?.tipo ?? null };
         } catch {
-          ativa = true; // fail-open
+          status = { ativa: true }; // fail-open
         }
-        this.cache.set(user.tenantId, { ativa, exp: Date.now() + 60000 });
+        this.cache.set(user.tenantId, { status, exp: Date.now() + 60000 });
       }
     }
 
-    if (!ativa) {
-      throw new HttpException(
-        { message: 'Seu teste do Regem expirou. Assine para reativar.', licenca: 'expirado' },
-        HttpStatus.PAYMENT_REQUIRED,
-      );
+    if (!status.ativa) {
+      const recusa = recusaDaLicenca(status, isEdge ? 'servidor' : 'nuvem');
+      throw new HttpException({ message: recusa.message, licenca: recusa.licenca }, HttpStatus.PAYMENT_REQUIRED);
     }
     return next.handle();
   }

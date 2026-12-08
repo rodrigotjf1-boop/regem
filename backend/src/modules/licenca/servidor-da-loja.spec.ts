@@ -347,8 +347,17 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       const inicioFuncao = FONTE_DAEMON.indexOf('async function licenca()');
       const fim = FONTE_DAEMON.indexOf('\n}\n', inicioFuncao);
       if (ini < 0 || inicioFuncao < ini || fim < 0) throw new Error('sync-daemon.mjs mudou: GRACE_MS / licenca() não encontrados');
+      // O `pool` do daemon: a gravação de várias chaves numa instrução (`gravarEstados`, EDGE-R1-103) grava os pares no mesmo
+      // mapa do `setState` (o daemon de antes não o usa aqui).
+      const pool = {
+        query: async (texto: string, params: any[] = []) => {
+          if (!/insert into sync_state/i.test(texto)) throw new Error(`consulta inesperada no teste: ${texto}`);
+          for (let i = 0; i + 1 < params.length; i += 2) dep.estado.set(String(params[i]), String(params[i + 1]));
+          return { rows: [] };
+        },
+      };
       const fabrica = new Function(
-        'fetchT', 'getState', 'setState', 'CLOUD', 'TOKEN', 'fingerprintForte', 'hostname', 'process',
+        'fetchT', 'getState', 'setState', 'CLOUD', 'TOKEN', 'fingerprintForte', 'hostname', 'process', 'pool',
         `${FONTE_DAEMON.slice(ini, fim + 2)}\nreturn licenca;`,
       );
       return fabrica(
@@ -360,8 +369,15 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
         () => dep.fp,
         () => dep.nomeDoPc,
         { env: {} },
+        pool,
       ) as () => Promise<void>;
     }
+    /** O `sync_state` do servidor da loja como o banco o devolve (uma linha por chave) — para o `statusEdge` de verdade. */
+    const comoSyncState = (estado: Map<string, string>) => ({
+      execute: async () => ({
+        rows: ['lic_ativa', 'lic_motivo'].filter((k) => estado.has(k)).map((chave) => ({ chave, valor: estado.get(chave) })),
+      }),
+    });
 
     const controller = new LicencaController(svc);
     const guarda = new SyncTokenGuard(equip);
@@ -446,7 +462,7 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       const anterior = process.env.EDGE_MODE;
       process.env.EDGE_MODE = 'true';
       try {
-        const doServidor = new LicencaService({ execute: async () => ({ rows: [{ valor: estado.get('lic_ativa') }] }) } as any, equip, {} as any);
+        const doServidor = new LicencaService(comoSyncState(estado) as any, equip, {} as any);
         const intercept = (i: LicenseInterceptor) =>
           i.intercept(
             { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', originalUrl: '/api/v1/comanda' }) }) } as any,
@@ -529,6 +545,85 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
       await licenca();
       expect(estado.get('lic_ativa')).toBe('1');
       expect(Number(estado.get('lic_grace_ate'))).toBeGreaterThanOrEqual(antes + 30 * 86_400_000);
+    });
+
+    // EDGE-R1-103 (auditoria do Edge, PDF 345cb252): todo 402 dizia "Seu teste do Regem expirou. Assine para reativar." — também a
+    // empresa com a assinatura paga e o acesso bloqueado pela distribuição. Agora o daemon grava o MOTIVO da recusa junto da marca
+    // e o 402 do servidor (e o da nuvem) diz o motivo de verdade. O caminho inteiro: a nuvem recusa a renovação → o `licenca()` de
+    // verdade do daemon grava → o `statusEdge` de verdade lê → o interceptor responde.
+    it('EDGE-R1-103: a empresa bloqueada pela distribuição — o 402 do servidor e o da nuvem dizem o bloqueio, nunca "seu teste expirou"', async () => {
+      const p = await duasLojas();
+      const DIA = 86_400_000;
+      const estado = new Map<string, string>([
+        ['lic_ativa', '1'],
+        ['lic_grace_ate', String(Date.now() + 30 * DIA)],
+      ]);
+      let offline = false;
+      const fetchT = async (_url: string, opts: any) => {
+        if (offline) throw new Error('rede indisponível');
+        const h = opts.headers;
+        const corpo = await renovarPelaRota(h['x-sync-token'], h['x-sync-fp'], h['x-sync-fp-legacy']);
+        return { ok: true, json: async () => corpo };
+      };
+      const licenca = licencaDoDaemon({ fetchT, estado, token: p.eB.token, fp: 'fp-maquina-b', nomeDoPc: 'PC-B' });
+      const anterior = process.env.EDGE_MODE;
+      const gravar = (i: LicenseInterceptor, user?: any) =>
+        i.intercept(
+          { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', originalUrl: '/api/v1/comanda', user }) }) } as any,
+          { handle: () => of('gravou') },
+        );
+      const recusa = async (pr: Promise<any>) => {
+        try {
+          await pr;
+          return null;
+        } catch (e: any) {
+          return { status: e.getStatus?.(), ...(e.getResponse?.() ?? {}) };
+        }
+      };
+      const BLOQUEIO = 'O acesso desta empresa ao Regem está bloqueado pela distribuição. Fale com o suporte para reativar.';
+      try {
+        // A distribuição bloqueia a empresa (o "Revogar" do console) — a assinatura continua paga.
+        await q(`update empresa set status = 'bloqueado' where id = $1`, [p.t]);
+        await licenca();
+        expect([estado.get('lic_ativa'), estado.get('lic_motivo')]).toEqual(['0', 'revogada']);
+
+        process.env.EDGE_MODE = 'true';
+        const doServidor = new LicencaService(comoSyncState(estado) as any, equip, {} as any);
+        // Antes: { licenca: 'expirado', message: 'Seu teste do Regem expirou. Assine para reativar.' }.
+        expect(await recusa(gravar(new LicenseInterceptor(doServidor)))).toEqual({ status: 402, licenca: 'bloqueado', message: BLOQUEIO });
+
+        // Sem rede e com a tolerância vencida, o motivo da nuvem continua (não vira "sem renovação").
+        offline = true;
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([estado.get('lic_ativa'), estado.get('lic_motivo')]).toEqual(['0', 'revogada']);
+
+        // Na nuvem, o status da conta de verdade: o mesmo bloqueio.
+        delete process.env.EDGE_MODE;
+        const daNuvem = new LicencaService(db, equip, {} as any);
+        expect(await recusa(gravar(new LicenseInterceptor(daNuvem), { tenantId: p.t }))).toEqual({ status: 402, licenca: 'bloqueado', message: BLOQUEIO });
+
+        // A distribuição desbloqueia e a rede volta: a renovação limpa o motivo junto da marca e a gravação passa.
+        await q(`update empresa set status = 'ativo' where id = $1`, [p.t]);
+        offline = false;
+        await licenca();
+        expect([estado.get('lic_ativa'), estado.get('lic_motivo')]).toEqual(['1', '']);
+        process.env.EDGE_MODE = 'true';
+        await expect(gravar(new LicenseInterceptor(doServidor))).resolves.toBeDefined();
+
+        // O servidor ativo que fica sem renovar até o fim da tolerância: "sem renovar", com os dias — nunca "assine".
+        offline = true;
+        estado.set('lic_grace_ate', String(Date.now() - 1000));
+        await licenca();
+        expect([estado.get('lic_ativa'), estado.get('lic_motivo')]).toEqual(['0', 'sem_renovacao']);
+        const semRenovar = await recusa(gravar(new LicenseInterceptor(doServidor)));
+        expect(semRenovar).toMatchObject({ status: 402, licenca: 'sem_renovacao' });
+        expect(semRenovar?.message).toMatch(/^Este servidor está há mais de 30 dias sem renovar a licença com a nuvem\./);
+      } finally {
+        if (anterior === undefined) delete process.env.EDGE_MODE;
+        else process.env.EDGE_MODE = anterior;
+        await q(`update empresa set status = 'ativo' where id = $1`, [p.t]);
+      }
     });
 
     // Lateral da frente C: a batida gravava o histórico (`edge_heartbeat.ativacao_id`) na ativação "da empresa"

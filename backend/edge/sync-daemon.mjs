@@ -2334,13 +2334,29 @@ async function push(limiteMs = null) {
 
 const GRACE_MS = (Number(process.env.LICENSE_GRACE_DAYS) || 30) * 86400000;
 
+// Várias chaves do `sync_state` numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada. Com `setState`
+// soltos, a falha no meio deixava a marca nova com o motivo de antes (EDGE-R1-103) ou a versão nova com as notas e o endereço da
+// anterior (K-L1, a mistura do EDGE-R1-126). A mesma forma do `EdgeService.gravarOferta` da API.
+async function gravarEstados(valores) {
+  const chaves = Object.keys(valores);
+  if (!chaves.length) return;
+  const linhas = chaves.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`).join(', ');
+  await pool.query(
+    `insert into sync_state(chave,valor) values ${linhas} on conflict(chave) do update set valor=excluded.valor`,
+    chaves.flatMap((k) => [k, String(valores[k] ?? '')]),
+  );
+}
+
 // SEM RENOVAÇÃO (sem rede, ou a nuvem respondeu erro): mantém o status até o fim da tolerância, contada da última
 // renovação; passou, desativa. Quem nunca renovou começa a contar agora — antes, sem a marca, nunca cortava.
+// EDGE-R1-103: desativa com o MOTIVO "sem renovação" (a loja lê "confira a internet", não "assine"); a recusa que a nuvem já deu
+// (revogada, expirada…) continua sendo o motivo — o servidor bloqueado que perdeu a rede não vira "sem renovação".
 let licencaUltimoErro = null;
 async function licencaSemRenovacao() {
   const graceAte = Number(await getState('lic_grace_ate', '0'));
   if (!graceAte) await setState('lic_grace_ate', String(Date.now() + GRACE_MS));
-  else if (Date.now() > graceAte) await setState('lic_ativa', '0');
+  else if (Date.now() > graceAte && (await getState('lic_ativa', '')) !== '0')
+    await gravarEstados({ lic_ativa: '0', lic_motivo: 'sem_renovacao' });
 }
 
 // Licença: busca o lease na nuvem, guarda local com GRACE (offline continua até
@@ -2364,11 +2380,12 @@ async function licenca() {
           if (payload.srv && payload.srv >= srvMax) await setState('lic_srv_max', String(payload.srv));
           else if (Date.now() < srvMax) console.warn('  ⚠️ relógio local voltou no tempo (rollback)');
         } catch { /* ignore */ }
-        await setState('lic_lease', j.lease);
-        await setState('lic_ativa', '1');
-        await setState('lic_grace_ate', String(Date.now() + GRACE_MS));
+        // O lease, a marca, o motivo (limpo) e a tolerância juntos (EDGE-R1-103).
+        await gravarEstados({ lic_lease: j.lease, lic_ativa: '1', lic_motivo: '', lic_grace_ate: String(Date.now() + GRACE_MS) });
       } else {
-        await setState('lic_ativa', '0'); // suspensa/expirada/revogada
+        // Suspensa/expirada/revogada/máquina errada: a marca e o MOTIVO que a nuvem deu, juntos (EDGE-R1-103) — o 402 do servidor
+        // diz o motivo de verdade; antes, todo bloqueio virava "Seu teste do Regem expirou. Assine para reativar.".
+        await gravarEstados({ lic_ativa: '0', lic_motivo: String(j?.motivo ?? '').trim().slice(0, 40) });
       }
       return;
     }

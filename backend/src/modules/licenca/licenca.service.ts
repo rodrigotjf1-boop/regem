@@ -1412,15 +1412,20 @@ export class LicencaService {
 
   // Status da licença no EDGE (servidor local): lê o sync_state que o daemon
   // mantém (lic_ativa 1/0). Sem registro ainda (antes do 1º ciclo) = libera.
-  async statusEdge() {
+  // EDGE-R1-103: com o MOTIVO que o daemon grava junto (`lic_motivo`: o da recusa da nuvem ou `sem_renovacao`) — lidos numa
+  // consulta só, o mesmo instante; o interceptor escreve a mensagem por ele (`mensagem-da-licenca.ts`).
+  async statusEdge(): Promise<{ ativa: boolean; tipo: string; motivo?: string | null }> {
     try {
       const r: any = await this.db.execute(
-        sql`select valor from sync_state where chave = 'lic_ativa' limit 1`,
+        sql`select chave, valor from sync_state where chave in ('lic_ativa', 'lic_motivo')`,
       );
-      const rows = r.rows ?? r;
-      const v = rows?.[0]?.valor;
+      const rows: any[] = r.rows ?? r ?? [];
+      const de = (chave: string) => rows.find((x) => x?.chave === chave)?.valor;
+      const v = de('lic_ativa');
       if (v == null) return { ativa: true, tipo: 'edge_sem_status' };
-      return v === '1' ? { ativa: true, tipo: 'ativa' } : { ativa: false, tipo: 'edge_bloqueado' };
+      return v === '1'
+        ? { ativa: true, tipo: 'ativa' }
+        : { ativa: false, tipo: 'edge_bloqueado', motivo: String(de('lic_motivo') ?? '').trim() || null };
     } catch {
       return { ativa: true, tipo: 'edge_erro' }; // fail-open
     }
