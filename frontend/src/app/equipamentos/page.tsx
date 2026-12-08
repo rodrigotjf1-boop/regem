@@ -122,14 +122,18 @@ export default function EquipamentosPage() {
       () => setErroEstado(true),
     );
   }, [lerEstadoUm]);
+  // SÓ A LEITURA MAIS NOVA DA LISTA VALE (EDGE-R1-111, auditoria do Edge, PDF 345cb252, 07/12/2026; V64): duas edições seguidas
+  // releem a lista; a releitura da 1ª voltava por último com o nome "Antigo" e desfazia na tela o "Renomeado" que já aparecia
+  // salvo. Cada releitura descarta as que ainda estão no caminho (o sucesso e o erro delas).
+  const lerListaUma = useRef(soAMaisNova()).current;
   const reload = useCallback(async () => {
     setErroLista('');
-    try {
-      setLista(((await api.equipamentos()) as any[]) ?? []);
-    } catch (e) {
-      setErroLista(motivo(e, 'Erro ao carregar'));
-      return;
-    }
+    const leu = await lerListaUma(
+      () => api.equipamentos(),
+      (r: any) => setLista((r as any[]) ?? []),
+      (e) => setErroLista(motivo(e, 'Erro ao carregar')),
+    );
+    if (!leu) return;
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
     api.unidades().then((u) => setUnidades((u as any[]) ?? [])).catch(() => setUnidades([]));
     api.setores().then((s) => setSetores((s as any[]) ?? [])).catch(() => setSetores([]));
@@ -139,7 +143,7 @@ export default function EquipamentosPage() {
     if (process.env.NEXT_PUBLIC_EDGE === '1') api.edgeRede().then((r: any) => setServidorRede(r ?? null)).catch(() => setServidorRede(null));
     lerEstado();
     void lerFila();
-  }, [lerEstado, lerFila]);
+  }, [lerListaUma, lerEstado, lerFila]);
 
   useEffect(() => {
     if (!getToken()) {

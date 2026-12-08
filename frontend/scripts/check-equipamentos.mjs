@@ -335,6 +335,69 @@ try {
     assert.match(pagina, /aoMudarLista=\{\(\) => void reload\(\)\}/);
   });
 
+  const pagina = () => readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+
+  // EDGE-R1-111 (auditoria do Edge, PDF 345cb252, 07/12/2026; V64) — o cenário do auditor: duas edições seguidas, cada uma relê a
+  // lista; a releitura da 1ª atrasa, a da 2ª chega primeiro com "Renomeado" e a da 1ª chega por último com "Antigo".
+  transpilar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura-mais-nova.mjs');
+  const LM = await import(pathToFileURL(join(tmp, 'leitura-mais-nova.mjs')).href);
+  const adiada = () => {
+    let ok;
+    let falha;
+    const p = new Promise((res, rej) => ((ok = res), (falha = rej)));
+    return { p, ok, falha };
+  };
+  await casoAsync('EDGE-R1-111: a releitura antiga ("Antigo") que chega por último não desfaz o "Renomeado" já mostrado', async () => {
+    // O jeito ANTIGO da página (cada releitura pinta o que chegar): termina em "Antigo" — o defeito.
+    {
+      let lista = null;
+      const r1 = adiada();
+      const r2 = adiada();
+      const reloadAntigo = async (d) => {
+        lista = await d.p;
+      };
+      const a = reloadAntigo(r1);
+      const b = reloadAntigo(r2);
+      r2.ok([{ id: 'k1', nome: 'Renomeado' }]);
+      await b;
+      r1.ok([{ id: 'k1', nome: 'Antigo' }]);
+      await a;
+      assert.equal(lista[0].nome, 'Antigo');
+    }
+    // O jeito NOVO (o `soAMaisNova` da página): fica "Renomeado".
+    const ler = LM.soAMaisNova();
+    let lista = null;
+    let erro = '';
+    const r1 = adiada();
+    const r2 = adiada();
+    const a = ler(() => r1.p, (v) => (lista = v), () => (erro = 'falhou'));
+    const b = ler(() => r2.p, (v) => (lista = v), () => (erro = 'falhou'));
+    r2.ok([{ id: 'k1', nome: 'Renomeado' }]);
+    assert.equal(await b, true);
+    assert.equal(lista[0].nome, 'Renomeado');
+    r1.ok([{ id: 'k1', nome: 'Antigo' }]);
+    assert.equal(await a, false); // a antiga foi descartada (e a página não dispara as leituras de apoio dela)
+    assert.equal(lista[0].nome, 'Renomeado');
+    // O ERRO da antiga também não pinta: a 1ª falha depois de a 2ª ter dado certo.
+    const r3 = adiada();
+    const r4 = adiada();
+    const c = ler(() => r3.p, (v) => (lista = v), () => (erro = 'falhou'));
+    const d = ler(() => r4.p, (v) => (lista = v), () => (erro = 'falhou'));
+    r4.ok([{ id: 'k1', nome: 'Terceiro' }]);
+    await d;
+    r3.falha(new Error('rede'));
+    await c;
+    assert.equal(erro, '');
+    assert.equal(lista[0].nome, 'Terceiro');
+  });
+  caso('EDGE-R1-111: a página relê a lista pelo `soAMaisNova` (sucesso e erro) e só a releitura aceita dispara as de apoio', () => {
+    const p = pagina();
+    assert.match(p, /const lerListaUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => setLista\(\(r as any\[\]\) \?\? \[\]\),\n\s+\(e\) => setErroLista\(motivo\(e, 'Erro ao carregar'\)\),/);
+    assert.match(p, /if \(!leu\) return;/);
+    assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
+  });
+
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);
     process.exitCode = 1;
