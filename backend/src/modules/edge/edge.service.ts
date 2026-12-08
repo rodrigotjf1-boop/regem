@@ -24,6 +24,7 @@ import { createHash, randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MIN_CLIENT_VERSION, MIN_SERVER_VERSION } from './versao';
 import { TelemetriaBridge } from '../../common/telemetria-bridge';
+import { fetchExterno } from '../../common/fetch-externo';
 import { exigirBooleano } from '../../common/exigir';
 import { ehRelogioSemFuso, fusoValido, instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { FUSO_OPERACAO } from '../../common/data';
@@ -868,11 +869,21 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     this.logger.error(`[telemetria] ${nivel}/${origem} tenant=${tenantId} v=${versao}: ${mensagem}`);
     const hook = (process.env.DIST_ALERT_WEBHOOK ?? '').trim();
     if (hook && (primeira || nivel === 'fatal')) {
-      fetch(hook, {
+      // Z-L2 (auditoria do Edge, PDF 345cb252, achado lateral da integração): o alerta ia por um `fetch` solto, sem prazo (um
+      // endereço pendurado segurava a conexão sem limite) e com `.catch(() => {})` — a falha de rede E a resposta fora do 2xx (o
+      // n8n fora do ar devolvendo 500) sumiam caladas, e a distribuição não sabia que o alerta não chegou. Agora vai pelo
+      // `fetchExterno` (prazo de 10 s) e a falha ou o HTTP fora do 2xx ficam no log. O evento já está gravado; o alerta não volta a
+      // tentar (o próximo erro novo avisa). O endereço é da distribuição (variável do serviço), nunca da loja — não vai ao log.
+      void fetchExterno(hook, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ origem: 'regem-edge', tenantId, unidadeId, nivel, origemErro: origem, tipo, mensagem, versao, primeira, recebidoEm: new Date().toISOString() }),
-      }).catch(() => {});
+      })
+        .then(async (res) => {
+          if (!res.ok) this.logger.warn(`telemetria: o alerta da distribuição respondeu HTTP ${res.status} (não entregue)`);
+          await res.body?.cancel().catch(() => undefined);
+        })
+        .catch((e: any) => this.logger.warn(`telemetria: o alerta da distribuição não foi entregue: ${e?.message ?? e}`));
     }
     return { ok: true };
   }

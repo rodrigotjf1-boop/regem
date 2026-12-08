@@ -249,6 +249,83 @@ describe('EDGE-R1-101: a janela e a espera', () => {
   });
 });
 
+// Z-L2 (auditoria do Edge, PDF 345cb252, achado lateral da integração): na NUVEM, o `registrarTelemetria` avisava a distribuição
+// (DIST_ALERT_WEBHOOK) por um `fetch` solto, sem prazo e com `.catch(() => {})` — o gancho fora do ar (500) ou a rede que falhava não
+// deixavam rastro, e um endereço pendurado segurava a conexão sem limite. Agora: `fetchExterno` (prazo) e o log da falha.
+describe('Z-L2: o alerta da distribuição pelo `registrarTelemetria` (nuvem)', () => {
+  const GANCHO = 'https://alertas.distribuicao.teste/gancho';
+  const EMPRESA = '00000000-0000-4000-8000-0000000000a1';
+  let ganchoAntes: string | undefined;
+  beforeAll(() => {
+    ganchoAntes = process.env.DIST_ALERT_WEBHOOK;
+    process.env.DIST_ALERT_WEBHOOK = GANCHO;
+  });
+  afterAll(() => {
+    if (ganchoAntes === undefined) delete process.env.DIST_ALERT_WEBHOOK;
+    else process.env.DIST_ALERT_WEBHOOK = ganchoAntes;
+    (global as any).fetch = fetchOriginal;
+  });
+
+  /** O banco falso responde se o insert foi a 1ª ocorrência (`inserido`) — só a 1ª (ou o `fatal`) avisa a distribuição. */
+  function servico(primeira = true) {
+    const db = { execute: jest.fn(async () => ({ rows: [{ inserido: primeira }] })) };
+    const s: any = new EdgeService(db as any);
+    const avisos: string[] = [];
+    jest.spyOn(s.logger, 'warn').mockImplementation((m: any) => {
+      avisos.push(String(m));
+    });
+    jest.spyOn(s.logger, 'error').mockImplementation(() => undefined);
+    return { s, avisos };
+  }
+  const doAlerta = (avisos: string[]) => avisos.filter((a) => /alerta da distribuição/.test(a));
+
+  it('o gancho responde 500: a falha fica no log, sem o endereço (antes: calada)', async () => {
+    const chamadas: string[] = [];
+    (global as any).fetch = jest.fn(async (url: string) => {
+      chamadas.push(url);
+      return resposta(500, 'erro interno');
+    });
+    const { s, avisos } = servico();
+    expect(await s.registrarTelemetria(EMPRESA, { origem: 'sync', mensagem: 'o ciclo falhou' })).toEqual({ ok: true });
+    await assentar();
+    expect(chamadas).toEqual([GANCHO]);
+    expect(doAlerta(avisos)).toEqual([expect.stringMatching(/HTTP 500/)]);
+    expect(avisos.join('\n')).not.toContain('alertas.distribuicao.teste');
+  });
+
+  it('a rede falha: a falha fica no log (antes: calada)', async () => {
+    (global as any).fetch = jest.fn(async () => {
+      throw falhaDeNome();
+    });
+    const { s, avisos } = servico();
+    expect(await s.registrarTelemetria(EMPRESA, { origem: 'sync', mensagem: 'o ciclo falhou de novo' })).toEqual({ ok: true });
+    await assentar();
+    expect(doAlerta(avisos)).toEqual([expect.stringMatching(/não foi entregue/)]);
+  });
+
+  it('o envio leva prazo — o gancho pendurado não segura a conexão sem limite (antes: sem `signal`)', async () => {
+    let sinal: unknown;
+    (global as any).fetch = jest.fn(async (_url: string, pedido: any) => {
+      sinal = pedido?.signal;
+      return resposta(204, '');
+    });
+    const { s, avisos } = servico();
+    await s.registrarTelemetria(EMPRESA, { origem: 'api', nivel: 'fatal', mensagem: 'a API caiu' });
+    await assentar();
+    expect(sinal).toBeInstanceOf(AbortSignal);
+    expect(doAlerta(avisos)).toEqual([]); // entregue: nada no log
+  });
+
+  it('a 2ª ocorrência do mesmo erro (não fatal) não chama o gancho', async () => {
+    const transporte = jest.fn(async () => resposta(204, ''));
+    (global as any).fetch = transporte;
+    const { s } = servico(false);
+    await s.registrarTelemetria(EMPRESA, { origem: 'sync', mensagem: 'o ciclo falhou' });
+    await assentar();
+    expect(transporte).not.toHaveBeenCalled();
+  });
+});
+
 describe('EDGE-R1-101: a rede pelo cliente compartilhado (V121, ERR-1423)', () => {
   const semComentarios = (texto: string) => texto.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const fetchSolto = (texto: string) => texto.match(/(?<![\w.$])fetch\(/g) ?? [];
@@ -264,5 +341,13 @@ describe('EDGE-R1-101: a rede pelo cliente compartilhado (V121, ERR-1423)', () =
     expect(corpo.length).toBeGreaterThan(200);
     expect(fetchSolto(corpo)).toEqual([]);
     expect(corpo).toMatch(/enviarTelemetria\(/);
+  });
+
+  it('nenhum `fetch` solto no alerta da distribuição (`registrarTelemetria`, Z-L2)', () => {
+    const svc = semComentarios(readFileSync(join(__dirname, 'edge.service.ts'), 'utf8'));
+    const corpo = svc.slice(svc.indexOf('async registrarTelemetria('), svc.indexOf('async encaminharErroCliente('));
+    expect(corpo.length).toBeGreaterThan(200);
+    expect(fetchSolto(corpo)).toEqual([]);
+    expect(corpo).toMatch(/fetchExterno\(/);
   });
 });
