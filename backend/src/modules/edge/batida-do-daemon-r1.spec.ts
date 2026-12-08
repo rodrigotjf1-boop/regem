@@ -49,18 +49,25 @@ describe('a batida do daemon (EDGE-R1-127 e EDGE-R1-108)', () => {
     ) as (pullN: number, pushN: number, erro: string | null, comSaude?: boolean, o?: { presenca?: boolean }) => Promise<any>;
   }
 
+  // O último ciclo concluído 8 min antes da batida (18h00 × 18h08), ANCORADO no relógio de verdade: a batida do daemon carimba
+  // `batidaEm` com o `Date` real — uma data fixa ficava no futuro conforme a hora em que o teste roda (V46, ERR-155).
+  const oitoMinutosAtras = () => new Date(Date.now() - 8 * 60_000).toISOString();
+
   it('EDGE-R1-127: a do ciclo que falhou leva o último ciclo CONCLUÍDO (18h00), não a hora da batida (18h08)', async () => {
-    const estado = new Map([['sync_ultimo_ok', '2026-12-08T21:00:00.000Z']]);
+    const ultimoOk = oitoMinutosAtras();
+    const estado = new Map([['sync_ultimo_ok', ultimoOk]]);
     const enviados: any[] = [];
     const antes = Date.now();
     await batidaDoDaemon({ estado, enviados })(1, 0, 'push: HTTP 502', true);
     const [{ url, corpo }] = enviados;
     expect(url).toBe('https://nuvem.teste/api/v1/edge/heartbeat');
     expect([corpo.estado, corpo.erro, corpo.comSaude]).toEqual(['erro', 'push: HTTP 502', true]);
-    expect(corpo.ultimoSync).toBe('2026-12-08T21:00:00.000Z'); // antes: a hora desta batida
+    expect(corpo.ultimoSync).toBe(ultimoOk); // antes: a hora desta batida
     // A hora da batida vai à parte, pelo MESMO relógio: a nuvem conta a idade pela diferença.
     expect(Date.parse(corpo.batidaEm)).toBeGreaterThanOrEqual(antes);
-    expect(ultimoSyncDaBatida(corpo)).toEqual({ tipo: 'idade', idadeMs: Date.parse(corpo.batidaEm) - Date.parse('2026-12-08T21:00:00.000Z') });
+    const idadeMs = Date.parse(corpo.batidaEm) - Date.parse(ultimoOk);
+    expect(idadeMs).toBeGreaterThanOrEqual(8 * 60_000);
+    expect(ultimoSyncDaBatida(corpo)).toEqual({ tipo: 'idade', idadeMs });
     expect(corpo.presenca).toBeUndefined();
     expect(batidaDePresenca(corpo)).toBe(false);
   });
@@ -77,7 +84,7 @@ describe('a batida do daemon (EDGE-R1-127 e EDGE-R1-108)', () => {
 
   it('EDGE-R1-108: a antecipada e a de antes da restauração vão marcadas como presença, sem a saúde', async () => {
     const enviados: any[] = [];
-    const batida = batidaDoDaemon({ estado: new Map([['sync_ultimo_ok', '2026-12-08T21:00:00.000Z']]), enviados });
+    const batida = batidaDoDaemon({ estado: new Map([['sync_ultimo_ok', oitoMinutosAtras()]]), enviados });
     await batida(0, 0, null, false, { presenca: true });
     const { corpo } = enviados[0];
     expect([corpo.presenca, corpo.comSaude, corpo.saude, corpo.fingerprint]).toEqual([true, false, undefined, undefined]);
