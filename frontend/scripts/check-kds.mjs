@@ -1084,7 +1084,8 @@ try {
     assert.match(tela, /const revisao = revisaoDoCartao\(p\);/);
     assert.match(tela, /api\.kdsAparelhoAvancar\(aparelho, id, de, revisao\)/, 'o KDS físico manda a revisão');
     assert.match(tela, /api\.producaoAvancar\(id, kdsSel \|\| undefined, de, modoEntrega \? 'entrega' : undefined, revisao\)/, 'o KDS com login manda a revisão');
-    assert.match(tela, /api\.kdsDespachoAcao\(kdsSel, \{ comandaId: p\.comandaId, acao, \.\.\.revisao,/, 'o despacho manda a revisão do pedido');
+    // (Em várias linhas desde o "Quem leva?" do acerto do entregador, AE-8: o corpo leva também quem leva.)
+    assert.match(tela, /api\.kdsDespachoAcao\(kdsSel, \{\s*comandaId: p\.comandaId,\s*acao,\s*\.\.\.revisao,/, 'o despacho manda a revisão do pedido');
     const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
     assert.match(api, /JSON\.stringify\(\{ equipamentoId, de, escopo, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
     assert.match(api, /JSON\.stringify\(\{ de, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);

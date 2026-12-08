@@ -24,6 +24,24 @@ const RELATORIO = {
     { colaboradorId: 'e2', nome: 'Juca', entregas: 13, dias: 1, tempoMedioSeg: 1680, ganhosCentavos: 17850, bairros: [] },
   ],
 };
+// A parte "Pedidos" (AE-15) num dia sem pedidos — o roteiro mede a lista da parte "Por entregador", que vem depois.
+const PEDIDOS_VAZIO = () => ({
+  periodo: {
+    tipo: 'hoje',
+    dia: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+    inicio: null,
+    fim: null,
+    turno: null,
+  },
+  turnos: [],
+  entregadores: [],
+  contagem: { todos: 0, na_loja: 0, em_rota: 0, entregue: 0, finalizado: 0, cancelado: 0 },
+  soma: { formas: [], total: { pedidos: 0, valor: 0 } },
+  total: 0,
+  pedidos: [],
+  emAberto: null,
+});
+const POR_ENTREGADOR = '[aria-label="Partes do relatório"] button:has-text("Por entregador")';
 
 const ORDENS = {
   resumo: { ordens: 3, planejadoTotal: 42, produzidoTotal: 39.5, aderenciaMedia: 94 },
@@ -71,6 +89,8 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
       const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
       if (p === '/financeiro/formas-pagamento') return responder(route, FORMAS);
       if (p === '/entregador/relatorio') return responder(route, RELATORIO);
+      // A parte "Pedidos" dos Relatórios de entrega (AE-15) abre primeiro e lê esta rota: vazia, como num dia sem pedidos.
+      if (p === '/delivery/relatorio/pedidos') return responder(route, PEDIDOS_VAZIO());
       if (p === '/ordens-producao/relatorio') return responder(route, ORDENS);
       if (p === '/ordens-producao') return responder(route, []);
       return responder(route, {});
@@ -83,7 +103,17 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
 
   const TELAS = [
     { nome: 'formas', caminho: '/formas-pagamento', esperar: 'text=Cartão de crédito na entrega', cartoes: '[data-formas-cartoes]' },
-    { nome: 'entregas', caminho: '/delivery/relatorios', esperar: 'text=Rogério Santos', cartoes: '[data-entregadores-cartoes]' },
+    // Relatórios de entrega: a parte "Pedidos" (AE-15) abre primeiro; a lista dos entregadores é a parte "Por entregador".
+    {
+      nome: 'entregas',
+      caminho: '/delivery/relatorios',
+      esperar: POR_ENTREGADOR,
+      antes: async (page) => {
+        await page.click(POR_ENTREGADOR);
+        await page.waitForSelector('text=Rogério Santos', { timeout: 10000 });
+      },
+      cartoes: '[data-entregadores-cartoes]',
+    },
     // Ordens de produção › Relatório: a lista do modelo do Estoque (cartões = a `ul` com a legenda).
     {
       nome: 'ordens',
@@ -170,7 +200,9 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
     await ctx.close();
   }
   {
-    const { ctx, page, erros } = await abrir(375, '/delivery/relatorios', 'text=Rogério Santos');
+    const { ctx, page, erros } = await abrir(375, '/delivery/relatorios', POR_ENTREGADOR);
+    await page.click(POR_ENTREGADOR);
+    await page.waitForSelector('text=Rogério Santos', { timeout: 10000 });
     const botao = page.locator('[data-entregadores-cartoes] button:has-text("3 bairro(s)")');
     await botao.click();
     ok((await page.locator('[data-entregadores-cartoes] button[aria-expanded="true"]').count()) === 1 && (await page.locator('[data-entregadores-cartoes] >> text=Vila da Penha').isVisible()), 'entregas: "3 bairro(s)" abre os bairros no cartão');
