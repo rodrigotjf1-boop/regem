@@ -9,6 +9,7 @@ import {
   NotFoundException,
   OnModuleInit,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
@@ -1496,6 +1497,18 @@ export class EntregadorService implements OnModuleInit {
       periodo: { inicio, fim },
       ...v,
     };
+  }
+
+  /**
+   * AE-12 (08/12/2026) — o cartão "A acertar com a loja" do app: as MINHAS comandas em aberto e a soma por forma com o troco, o
+   * mesmo número da gaveta do acerto na loja (`AcertoEntregadorService.doAppDoEntregador`). O entregador é o do token — a rota
+   * não recebe id nenhum, nem na URL nem no corpo: ninguém lê o acerto de outro pelo app.
+   */
+  async aAcertarComALoja(user: AuthUser) {
+    if (!this.ehEntregador(user)) throw new ForbiddenException('Apenas entregadores.');
+    // O módulo do delivery exporta o serviço (o `app-sobe.spec` cobra a dependência opcional preenchida); sem ele, "não li".
+    if (!this.acerto) throw new ServiceUnavailableException('O acerto com a loja não está disponível agora. Tente de novo.');
+    return this.acerto.doAppDoEntregador(user.tenantId, user.colaboradorId);
   }
 
   // ===== E5 (gestor) — fechamento e pagamento do entregador =====

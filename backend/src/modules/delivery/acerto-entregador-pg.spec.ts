@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
 import { Reflector } from '@nestjs/core';
@@ -11,6 +11,8 @@ import { hojeISO } from '../../common/data';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { EntregadorController } from '../entregador/entregador.controller';
+import { EntregadorService } from '../entregador/entregador.service';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { AcertoEntregadorService, type ConsultaDoRelatorio } from './acerto-entregador.service';
@@ -29,6 +31,8 @@ import { linhaComValor } from './relatorio-pedidos';
 //  · o "Receber do entregador" (AE-1 a AE-7): as comandas entram no caixa de entregas pelo MESMO "Finalizar" (só a venda; o troco
 //    volta para a gaveta), conferidas contra a versão que a tela mostrou (V141), com o código do cliente ou a senha de um gerente,
 //    e o lote inteiro na auditoria — de onde sai a folha impressa (AE-12);
+//  · o cartão "A acertar com a loja" do app do entregador (AE-12): a mesma conta da gaveta, só o que é dele (V169), pela rota que
+//    lê o entregador do token;
 //  · o pago entregue que finaliza sozinho 30 minutos depois (AE-14), uma vez, fora da loja com o servidor ligado (V53);
 //  · os pedidos do dia e do turno (AE-15): os filtros sobre o período inteiro (V39) e a soma por forma sem os cancelados.
 // Só os efeitos para fora são trocados (o aviso a cada canal, a baixa do estoque, a impressora). Cada grupo tem a sua empresa (o CI
@@ -1243,6 +1247,201 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
         expect(com).not.toContain('Sem os valores em R$.');
         expect(com).toContain(linhaComValor('TOTAL 6 pedidos', '288,50'));
       });
+    });
+  });
+
+  // ── O cartão "A acertar com a loja" no app do entregador (AE-12) ────────────────────────────────────────────────────────
+
+  // A rota do app lê as comandas do entregador do TOKEN pela MESMA conta da gaveta (o número é o da tela) e devolve só o que é dele
+  // (V169): a empresa inteira, a soma de cada loja quando a empresa tem mais de uma, o aviso do teto e, sem nada em aberto, o último
+  // acerto (a auditoria do "Receber do entregador", até 30 dias).
+  describe('o cartão "A acertar com a loja" no app do entregador (AE-12)', () => {
+    let T: string;
+    let U1: string;
+    let U2: string;
+    let ana: QuemConclui;
+
+    beforeAll(async () => {
+      ({
+        t: T,
+        lojas: [U1, U2],
+      } = await empresa('teste acerto · app', 2));
+      await q(`insert into caixa_sessao (tenant_id, unidade_id, status, origem) values ($1,$2,'aberta','delivery')`, [T, U1]);
+      ana = { colaboradorId: await pessoa(T, 'execucao', 'Ana atendente'), nivel: 'execucao' };
+    });
+
+    /** Um lote do "Receber do entregador" gravado direto na auditoria, há o tempo pedido (a janela dos 30 dias). */
+    const loteNaAuditoria = (ent: string, ha: string, soma: { comandas: number; apresentar: number }) =>
+      q(
+        `insert into audit_log (tenant_id, unidade_id, tipo, acao, entidade_tipo, entidade_id, detalhe, created_at)
+         values ($1,$2,'delivery','recebeu_do_entregador','colaborador',$3,$4::jsonb, now() - $5::interval)`,
+        [T, U1, ent, JSON.stringify({ lote: randomUUID(), soma: { ...soma, vendas: soma.apresentar, troco: 0 } }), ha],
+      );
+    /** Todo valor da resposta (texto e número), para conferir o que NÃO pode sair. */
+    const valores = (x: any, saida: string[] = []): string[] => {
+      if (Array.isArray(x)) x.forEach((y) => valores(y, saida));
+      else if (x && typeof x === 'object') Object.values(x).forEach((y) => valores(y, saida));
+      else if (x != null) saida.push(String(x));
+      return saida;
+    };
+
+    it('a mesma conta da gaveta, só com o que é dele: nada de outro entregador, do "sem entregador", do cliente nem do código', async () => {
+      const carlos = { id: await entregador(T, 'Carlos'), nome: 'Carlos' };
+      const jonas = { id: await entregador(T, 'Jonas'), nome: 'Jonas' };
+      const din = await pedido(T, { unidade: U1, status: 'entregue', total: 55, trocoPara: 100, entregador: carlos, bairro: 'Centro' });
+      const div = await pedido(T, { unidade: U1, status: 'entregue', total: 88.5, pagamentos: DIVIDIDO, entregador: carlos });
+      const rota = await pedido(T, { unidade: U1, status: 'despachado', total: 40, codigo: '4821', entregador: carlos });
+      const doJonas = await pedido(T, { unidade: U1, status: 'entregue', total: 30, entregador: jonas });
+      const semEntregador = await pedido(T, { unidade: U1, status: 'entregue', total: 25 });
+      const pagoOnline = await pedido(T, { unidade: U1, status: 'entregue', total: 70, pago: true, entregador: carlos });
+
+      const app = await acerto.doAppDoEntregador(T, carlos.id);
+      // O número é o da tela: a mesma soma da gaveta do acerto.
+      expect(app.soma).toEqual((await acerto.doEntregador(T, U1, carlos.id)).soma);
+      expect(app.soma.total).toEqual({ comandas: 3, vendas: 183.5, troco: 65, apresentar: 248.5 });
+      expect(app.soma.formas.map((f) => [f.grupo, f.comandas, f.troco, f.apresentar])).toEqual([
+        ['dinheiro', 3, 65, 190],
+        ['credito', 1, 0, 58.5],
+      ]);
+      expect(new Set(app.comandas.map((c) => c.pedidoId))).toEqual(new Set([din.id, div.id, rota.id]));
+      // "R$ 55 com troco para R$ 100" = R$ 100 em notas.
+      expect(app.comandas.find((c) => c.pedidoId === din.id)).toEqual(
+        expect.objectContaining({
+          status: 'entregue',
+          lojaId: U1,
+          apresentar: 100,
+          aConferir: null,
+          partes: [{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 55, troco: 45, trocoPara: 100, apresentar: 100 }],
+        }),
+      );
+      expect(app.comandas.find((c) => c.pedidoId === rota.id)?.status).toBe('despachado');
+
+      // Só o que é dele: o pedido do Jonas, o que saiu sem entregador e o pago online ficam de fora; nada do cliente nem o código.
+      const tudo = JSON.stringify(app);
+      for (const fora of [doJonas.id, semEntregador.id, pagoOnline.id]) expect(tudo).not.toContain(fora);
+      for (const fora of ['Jonas', 'Cliente de teste', 'Centro', '4821']) expect(valores(app)).not.toContain(fora);
+      expect(Object.keys(app).sort()).toEqual(['comandas', 'incompleto', 'lojas', 'soma', 'ultimoAcerto']);
+      expect(Object.keys(app.comandas[0]).sort()).toEqual([
+        'aConferir',
+        'apresentar',
+        'canal',
+        'displayId',
+        'lojaId',
+        'numero',
+        'partes',
+        'pedidoId',
+        'status',
+      ]);
+      // A empresa tem duas lojas: a soma de cada uma (aqui, só a Loja 1). Com comandas em aberto, o último acerto não é lido.
+      expect(app.lojas).toEqual([{ id: U1, nome: 'Loja 1', comandas: 3, apresentar: 248.5 }]);
+      expect(app).toMatchObject({ ultimoAcerto: null, incompleto: false });
+    });
+
+    it('a empresa inteira: com mais de uma loja, a soma de cada uma — a da gaveta dela, fora os pedidos sem loja (que toda gaveta conta)', async () => {
+      const bruno = { id: await entregador(T, 'Bruno'), nome: 'Bruno' };
+      const l1 = await pedido(T, { unidade: U1, status: 'entregue', total: 30, entregador: bruno });
+      const l2 = await pedido(T, { unidade: U2, status: 'despachado', total: 20, entregador: bruno });
+      const sem = await pedido(T, { unidade: null, status: 'entregue', total: 10, entregador: bruno });
+
+      const app = await acerto.doAppDoEntregador(T, bruno.id);
+      expect(app.soma.total).toMatchObject({ comandas: 3, apresentar: 60 });
+      expect(app.lojas).toEqual([
+        { id: U1, nome: 'Loja 1', comandas: 1, apresentar: 30 },
+        { id: U2, nome: 'Loja 2', comandas: 1, apresentar: 20 },
+        { id: null, nome: null, comandas: 1, apresentar: 10 },
+      ]);
+      expect(Object.fromEntries(app.comandas.map((c) => [c.pedidoId, c.lojaId]))).toEqual({ [l1.id]: U1, [l2.id]: U2, [sem.id]: null });
+      // A gaveta de cada loja conta a dela e as sem loja (V4): por isso as sem loja vêm à parte no app.
+      expect((await acerto.doEntregador(T, U1, bruno.id)).soma.total.apresentar).toBe(40);
+      expect((await acerto.doEntregador(T, U2, bruno.id)).soma.total.apresentar).toBe(30);
+
+      // A empresa de uma loja só: o cartão não separa — o total já é o da gaveta dela (com as sem loja).
+      const {
+        t: T1,
+        lojas: [V],
+      } = await empresa('teste acerto · app de uma loja');
+      const davi = { id: await entregador(T1, 'Davi'), nome: 'Davi' };
+      await pedido(T1, { unidade: V, status: 'entregue', total: 30, entregador: davi });
+      await pedido(T1, { unidade: null, status: 'entregue', total: 10, entregador: davi });
+      const umaLoja = await acerto.doAppDoEntregador(T1, davi.id);
+      expect(umaLoja.lojas).toEqual([]);
+      expect(umaLoja.soma).toEqual((await acerto.doEntregador(T1, V, davi.id)).soma);
+      expect(umaLoja.soma.total.apresentar).toBe(40);
+    });
+
+    it('nada em aberto: o último acerto DELE (a hora, as comandas e o total do lote), só dos últimos 30 dias', async () => {
+      const dani = { id: await entregador(T, 'Dani'), nome: 'Dani' };
+      const p = await pedido(T, { unidade: U1, status: 'entregue', total: 35, entregador: dani });
+      expect(await acerto.doAppDoEntregador(T, dani.id)).toMatchObject({ comandas: [expect.objectContaining({ pedidoId: p.id })], ultimoAcerto: null });
+
+      const gaveta = await acerto.doEntregador(T, U1, dani.id);
+      const r = await acerto.receber(T, ana, U1, {
+        entregadorId: dani.id,
+        comandas: gaveta.comandas.map((c) => ({ pedidoId: c.pedidoId, versao: c.versao, codigo: null })),
+        senha: null,
+      });
+      expect(r.recebidas).toBe(1);
+      // O lote de outro entregador, gravado depois, não entra no cartão dela.
+      await loteNaAuditoria(await entregador(T, 'Elias'), '0 seconds', { comandas: 9, apresentar: 999 });
+      const [{ em }] = await q(`select created_at as em from audit_log where tenant_id = $1 and acao = 'recebeu_do_entregador' and detalhe->>'lote' = $2`, [
+        T,
+        r.lote,
+      ]);
+
+      const depois = await acerto.doAppDoEntregador(T, dani.id);
+      expect(depois).toMatchObject({ comandas: [], lojas: [], incompleto: false });
+      expect(depois.soma.total).toEqual({ comandas: 0, vendas: 0, troco: 0, apresentar: 0 });
+      expect(depois.ultimoAcerto).toEqual({ em: new Date(em).toISOString(), comandas: 1, apresentar: 35 });
+
+      // A janela: o lote de 29 dias aparece; o de 31, não; quem nunca acertou não tem último acerto.
+      const fabio = await entregador(T, 'Fabio');
+      await loteNaAuditoria(fabio, '29 days', { comandas: 2, apresentar: 80 });
+      expect((await acerto.doAppDoEntregador(T, fabio)).ultimoAcerto).toMatchObject({ comandas: 2, apresentar: 80 });
+      const gil = await entregador(T, 'Gil');
+      await loteNaAuditoria(gil, '31 days', { comandas: 2, apresentar: 80 });
+      expect((await acerto.doAppDoEntregador(T, gil)).ultimoAcerto).toBeNull();
+      expect((await acerto.doAppDoEntregador(T, await entregador(T, 'Hugo'))).ultimoAcerto).toBeNull();
+    });
+
+    it('mais de 1.000 comandas em aberto: o cartão recebe o aviso (incompleto), nunca a soma cortada como se fosse a inteira', async () => {
+      const ivo = await entregador(T, 'Ivo');
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, status, pago, status_pagamento, confirmado_em, total,
+                                     forma_pagamento, entregador_id, entregador_nome, numero, despachado_em, entregue_em, itens)
+         select $1, $2, 'cardapio', gen_random_uuid()::text, 'entrega', 'entregue', false, 'na_entrega', now(), 10,
+                'dinheiro', $3, 'Ivo', 20000 + g, now(), now(), '[]'::jsonb
+           from generate_series(1, 1001) g`,
+        [T, U1, ivo],
+      );
+      const app = await acerto.doAppDoEntregador(T, ivo);
+      expect(app.incompleto).toBe(true);
+      expect(app.comandas).toHaveLength(1000);
+      expect(app.ultimoAcerto).toBeNull();
+    });
+
+    it('a rota do app: o entregador é o do token — um id na URL, na consulta ou no corpo não muda nada; quem não é entregador, 403', async () => {
+      const servico = new EntregadorService(db, delivery, {} as any, auditoria, undefined, undefined, undefined, acerto);
+      const rota = new EntregadorController(servico, {} as any, {} as any);
+      // O único argumento da rota é o usuário do token (`@CurrentUser()`): nenhum `@Param`, `@Query` nem `@Body`.
+      const meta: Record<string, any> = Reflect.getMetadata(ROUTE_ARGS_METADATA, EntregadorController, 'aAcertarComALoja') ?? {};
+      expect(Object.values(meta)).toHaveLength(1);
+      const [arg] = Object.values(meta);
+      expect(typeof arg.factory).toBe('function');
+      const pelaRota = (req: any) => rota.aAcertarComALoja(arg.factory(arg.data, { switchToHttp: () => ({ getRequest: () => req }) }));
+
+      const kaio = await entregador(T, 'Kaio');
+      const outro = await entregador(T, 'Outro');
+      await pedido(T, { unidade: U1, status: 'entregue', total: 45, entregador: { id: kaio, nome: 'Kaio' } });
+      await pedido(T, { unidade: U1, status: 'entregue', total: 99, entregador: { id: outro, nome: 'Outro' } });
+      const token = { tenantId: T, colaboradorId: kaio, categoria: 'execucao', funcaoNome: 'Entregador', unidadeId: null, permissoes: {} };
+      const x = await pelaRota({ user: token, params: { id: outro }, query: { entregadorId: outro }, body: { entregadorId: outro } });
+      expect(x).toEqual(await acerto.doAppDoEntregador(T, kaio));
+      expect(x.soma.total).toMatchObject({ comandas: 1, apresentar: 45 });
+
+      // Quem não é entregador (pela função do token) não lê pelo app; sem o serviço do acerto, "não li" (503), nunca "nada em aberto".
+      expect(await erroDe(pelaRota({ user: { ...token, funcaoNome: 'Atendente' } }))).toBeInstanceOf(ForbiddenException);
+      const semAcerto = new EntregadorController(new EntregadorService(db, delivery, {} as any), {} as any, {} as any);
+      expect(await erroDe(semAcerto.aAcertarComALoja(token as any))).toBeInstanceOf(ServiceUnavailableException);
     });
   });
 });
