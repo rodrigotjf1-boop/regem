@@ -166,15 +166,16 @@ export interface RespostaDoRecebimento {
   emAberto: { comandas: number; apresentar: number };
 }
 
+/** Uma forma do pedido. Sem "Ver valores em R$", o servidor manda o valor e o "troco para" nulos (V48 c). */
 export interface ParteDoPedido {
   grupo: GrupoDoRelatorio;
   rotulo: string;
-  valor: number;
+  valor: number | null;
   trocoPara: number | null;
   bandeira: string | null;
 }
 
-/** Um pedido como o relatório mostra. */
+/** Um pedido como o relatório mostra (sem "Ver valores em R$", o `total` e o valor das formas vêm nulos). */
 export interface PedidoDoRelatorio {
   pedidoId: string;
   numero: number | null;
@@ -191,7 +192,7 @@ export interface PedidoDoRelatorio {
   entregaDoCanal: string | null;
   semEntregador: boolean;
   partes: ParteDoPedido[];
-  total: number;
+  total: number | null;
   detalheOnline: string | null;
   recebidoEm: string | null;
   finalizaSozinhoEm: string | null;
@@ -214,14 +215,15 @@ export interface PeriodoDoRelatorio {
   turno: TurnoDeEntrega | null;
 }
 
+/** A soma por forma (sem "Ver valores em R$", só os pedidos: o valor vem nulo). */
 export interface SomaDoRelatorio {
-  formas: { grupo: GrupoDoRelatorio; rotulo: string; pedidos: number; valor: number }[];
-  total: { pedidos: number; valor: number };
+  formas: { grupo: GrupoDoRelatorio; rotulo: string; pedidos: number; valor: number | null }[];
+  total: { pedidos: number; valor: number | null };
 }
 
 export type ContagemDoRelatorio = Record<'todos' | SituacaoDoRelatorio, number>;
 
-/** `GET /delivery/relatorio/pedidos`. */
+/** `GET /delivery/relatorio/pedidos`. `verFinanceiro`: o servidor disse se mandou os valores em R$ (V48 c). */
 export interface RelatorioDePedidos {
   periodo: PeriodoDoRelatorio;
   turnos: TurnoDeEntrega[];
@@ -230,7 +232,8 @@ export interface RelatorioDePedidos {
   soma: SomaDoRelatorio;
   total: number;
   pedidos: PedidoDoRelatorio[];
-  emAberto: { comandas: number; apresentar: number } | null;
+  emAberto: { comandas: number; apresentar: number | null } | null;
+  verFinanceiro?: boolean;
 }
 
 /** O período e os filtros do relatório, como a porta do servidor aceita (`acerto-entregador.porta.ts`). */
@@ -414,19 +417,18 @@ export const SITUACOES: { valor: 'todos' | SituacaoDoRelatorio; rotulo: string }
   { valor: 'cancelado', rotulo: 'Cancelados' },
 ];
 
-/** O pagamento na linha: "💵 Dinheiro · troco para R$ 60,00", "🧾 Pago online · Pix no cardápio", "Dividido: …". */
-export function pagamentoNaLinha(p: Pick<PedidoDoRelatorio, 'partes' | 'detalheOnline'>): string {
+/**
+ * O pagamento na linha: "💵 Dinheiro · troco para R$ 60,00", "🧾 Pago online · Pix no cardápio", "Dividido: …". `comValores`:
+ * "Ver valores em R$" (a permissão E o que o servidor disse — V48 c); sem ela, as formas sem nenhum valor ("Dividido: 💵 em
+ * dinheiro + 💳 no crédito"). O valor que vem nulo também não aparece: nunca "R$ 0,00" no lugar do que o servidor ocultou.
+ */
+export function pagamentoNaLinha(p: Pick<PedidoDoRelatorio, 'partes' | 'detalheOnline'>, comValores = true): string {
   if (!p.partes.length) return '—';
+  const emReais = (v: number | null) => (comValores && v != null ? brl(v) : null);
   if (p.partes.length === 1) {
     const x = p.partes[0];
-    const extra =
-      x.grupo === 'online'
-        ? p.detalheOnline
-        : x.grupo === 'dinheiro'
-          ? x.trocoPara != null
-            ? `troco para ${brl(x.trocoPara)}`
-            : null
-          : x.bandeira;
+    const troco = x.grupo === 'dinheiro' ? emReais(x.trocoPara) : null;
+    const extra = x.grupo === 'online' ? p.detalheOnline : x.grupo === 'dinheiro' ? (troco ? `troco para ${troco}` : null) : x.bandeira;
     return `${formaComIcone(x.grupo, x.rotulo)}${extra ? ` · ${extra}` : ''}`;
   }
   const partes = p.partes.map((x) => {
@@ -434,8 +436,9 @@ export function pagamentoNaLinha(p: Pick<PedidoDoRelatorio, 'partes' | 'detalheO
     // "no Pix na maquininha": o Pix é nome próprio, fica com a maiúscula; as outras formas vão em minúscula ("no crédito").
     const nome = x.grupo === 'pix' ? x.rotulo : x.rotulo.toLowerCase();
     const como = x.grupo === 'online' ? 'pago online' : x.grupo === 'outro' ? 'a combinar' : `${x.grupo === 'dinheiro' ? 'em' : 'no'} ${nome}`;
-    const nota = x.grupo === 'dinheiro' && x.trocoPara != null ? ` (troco para ${brl(x.trocoPara)})` : '';
-    return `${icone}${brl(x.valor)} ${como}${nota}`;
+    const troco = x.grupo === 'dinheiro' ? emReais(x.trocoPara) : null;
+    const valor = emReais(x.valor);
+    return `${icone}${valor ? `${valor} ` : ''}${como}${troco ? ` (troco para ${troco})` : ''}`;
   });
   return `Dividido: ${partes.join(' + ')}`;
 }

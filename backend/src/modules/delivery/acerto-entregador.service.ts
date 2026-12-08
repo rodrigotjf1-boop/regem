@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { colaborador, pedidoExterno, pedidoExternoPagamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
-import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { dataNoFuso, hojeISO } from '../../common/data';
 import { FUSO_SQL, noPeriodoDeDias } from '../../common/fuso-sql';
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -29,15 +29,18 @@ import {
   linhasDaLista,
   linhasDoAcerto,
   montarRelatorio,
+  pedidoSemValores,
+  somaSemValores,
   type ContagemDoRelatorio,
   type FiltrosDoRelatorio,
   type ForaDoAcerto,
   type GrupoDoRelatorio,
   type PedidoDoRelatorio,
+  type PedidoNaResposta,
   type PeriodoDoRelatorio,
   type RecebidaNoAcerto,
   type SituacaoDoRelatorio,
-  type SomaDoRelatorio,
+  type SomaNaResposta,
 } from './relatorio-pedidos';
 
 // O ACERTO DO ENTREGADOR COM A LOJA e OS PEDIDOS DO DIA E DO TURNO (frente 2 — `mockups/regem-acerto-entregador.html`, aprovado
@@ -556,6 +559,9 @@ export class AcertoEntregadorService {
    * Os pedidos de entrega do período, TODOS (o teto é de segurança: mais que ele, a consulta recusa em vez de somar pela metade —
    * V153), sem os que ainda esperam o Pix ou nunca chegaram à loja (V170), da loja em uso, com as formas recebidas e a marca do
    * "finalizou sozinho". O `raw` vem só com o que a regra lê (quem entrega e o detalhe do cartão): ele é grande.
+   * A loja é ESTRITA (`condUnidade`, V48 — a régua dos relatórios de pedido, ERR-1606): o relatório SOMA, e o pedido sem loja
+   * entrando em toda loja faria as lojas somadas passarem do total; ele aparece só com "todas" (o presidente). O Painel e o
+   * acerto seguem com "da loja ou sem loja" — lá o pedido sem loja não pode sumir do quadro nem ficar sem receber.
    */
   private async pedidosDoPeriodo(tenantId: string, atual: string | null, per: PeriodoDoRelatorio): Promise<PedidoDoRelatorio[]> {
     const { raw: _raw, itens: _itens, ...colunas } = getTableColumns(pedidoExterno);
@@ -573,7 +579,7 @@ export class AcertoEntregadorService {
           sql`${pedidoExterno.tipo} <> 'retirada'`,
           isNull(pedidoExterno.deletedAt),
           sql`not ${sqlEsperaOPagamentoOnline('pedido_externo')}`,
-          condUnidadeOuRede(pedidoExterno.unidadeId, atual),
+          condUnidade(pedidoExterno.unidadeId, atual),
         ),
       )
       .orderBy(desc(pedidoExterno.criadoEm), desc(pedidoExterno.id))
@@ -634,36 +640,53 @@ export class AcertoEntregadorService {
    * dividido entra com a parte de cada forma), por entregador (com "sem" e "canal"), a busca e a situação; as contagens de cada
    * situação dentro dos outros filtros; a soma por forma, fora os cancelados; a página (`limite`) — os filtros e as contagens
    * valem para o período inteiro, antes da página (V39).
+   * `verFin` = "Ver valores em R$" (`ver_financeiro`, V48 c — a régua do relatório de entregas, ERR-1616): sem ela, o total e o
+   * valor de cada forma do pedido, a soma e o "em aberto" vêm NULOS e `verFinanceiro: false` — as formas, as situações e as
+   * quantidades seguem iguais, e a ordem é a da hora (nunca o valor). Padrão `false`: quem esquece de passar não entrega R$.
    */
   async relatorioPedidos(
     tenantId: string,
     atual: string | null,
     q: ConsultaDoRelatorio,
+    verFin = false,
   ): Promise<{
     periodo: PeriodoDoRelatorio;
     turnos: TurnoDeEntrega[];
     entregadores: { id: string; nome: string | null }[];
     contagem: ContagemDoRelatorio;
-    soma: SomaDoRelatorio;
+    soma: SomaNaResposta;
     total: number;
-    pedidos: PedidoDoRelatorio[];
-    emAberto: { comandas: number; apresentar: number } | null;
+    pedidos: PedidoNaResposta[];
+    emAberto: { comandas: number; apresentar: number | null } | null;
+    verFinanceiro: boolean;
   }> {
     const m = await this.montar(tenantId, atual, q);
+    const pagina = m.lista.slice(0, q.limite);
     return {
       periodo: m.periodo,
       turnos: m.turnos,
       entregadores: m.entregadores,
       contagem: m.contagem,
-      soma: m.soma,
+      soma: verFin ? m.soma : somaSemValores(m.soma),
       total: m.lista.length,
-      pedidos: m.lista.slice(0, q.limite),
-      emAberto: m.emAberto,
+      pedidos: verFin ? pagina : pagina.map(pedidoSemValores),
+      emAberto: m.emAberto && { comandas: m.emAberto.comandas, apresentar: verFin ? m.emAberto.apresentar : null },
+      verFinanceiro: verFin,
     };
   }
 
-  /** "🖨 IMPRIMIR A LISTA" (AE-15): todos os pedidos do filtro, montados no servidor, na impressora do caixa. */
-  async imprimirLista(tenantId: string, atual: string | null, terminalId: string | null, quem: QuemConclui, q: ConsultaDoRelatorio) {
+  /**
+   * "🖨 IMPRIMIR A LISTA" (AE-15): todos os pedidos do filtro, montados no servidor, na impressora do caixa. `verFin`: a mesma
+   * régua da tela — sem "Ver valores em R$", a lista sai sem nenhum valor (padrão `false`).
+   */
+  async imprimirLista(
+    tenantId: string,
+    atual: string | null,
+    terminalId: string | null,
+    quem: QuemConclui,
+    q: ConsultaDoRelatorio,
+    verFin = false,
+  ) {
     const m = await this.montar(tenantId, atual, q);
     const linhas = linhasDaLista({
       periodo: m.periodo,
@@ -675,6 +698,7 @@ export class AcertoEntregadorService {
       emAberto: m.emAberto,
       impressoPor: await this.nomeDe(tenantId, quem.colaboradorId),
       agora: new Date(),
+      comValores: verFin,
     });
     return this.producao.imprimirTextoNoCaixa(tenantId, atual, terminalId, linhas);
   }

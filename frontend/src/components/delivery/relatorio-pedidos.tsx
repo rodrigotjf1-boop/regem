@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, Printer } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { ondeSaiu } from '@/lib/reimpressao';
@@ -56,6 +57,9 @@ import {
 // entregadores, com opção de reimpressão"). O modelo do Estoque: o título com a contagem, as situações com a quantidade que
 // filtram, os filtros, a soma por forma e as ações na linha; sem espaço, a tabela vira cartões. As contagens e a soma vêm do
 // servidor (valem para o período inteiro, antes da página — V39); a lista chega de 50 em 50.
+// A régua dos relatórios (V48): a loja em uso, escrita junto do período, e "Somar todas as lojas" para o presidente com mais de
+// uma; os valores em R$ só com "Ver valores em R$" — a permissão E o que o servidor disse (`verFinanceiro`), que já manda nulo
+// a quem não a tem. Sem ela, a soma vira a contagem por forma e a coluna "Total" sai.
 
 const PAGINA = 50;
 /** O teto da porta (`LIMITE_MAXIMO_DA_LISTA`): a tela mostra até ele; "Imprimir a lista" sai com todos. */
@@ -77,6 +81,9 @@ type ComoLer = 'novo' | 'mais' | 'silencioso';
 
 export function RelatorioPedidos() {
   const router = useRouter();
+  const loja = useEscopoDeLoja();
+  // A permissão "Ver valores em R$" vem do token: lida só no navegador, depois da montagem (como o dia da loja).
+  const [verFin, setVerFin] = useState(false);
   // O dia da loja só no navegador, depois da montagem (V35): a página é desenhada antes no servidor.
   const [hoje, setHoje] = useState('');
   const [periodo, setPeriodo] = useState<Periodo>('hoje');
@@ -110,6 +117,7 @@ export function RelatorioPedidos() {
   useEffect(() => {
     setHoje(hojeNaLoja());
     setDia(diasAtrasNaLoja(1)); // "Outro dia" abre em ontem
+    setVerFin(podeVerFinanceiro());
   }, []);
 
   // A busca espera a pessoa parar de digitar.
@@ -136,7 +144,7 @@ export function RelatorioPedidos() {
     if (como === 'novo') setEstado('lendo');
     if (como === 'mais') setLendoMais(true);
     void ler(
-      () => api.relatorioPedidosDelivery(q, lim),
+      () => api.relatorioPedidosDelivery(q, lim, loja.total),
       (r) => {
         setDados(r);
         setErro('');
@@ -156,8 +164,8 @@ export function RelatorioPedidos() {
     );
   }
 
-  // A consulta mudou: volta à primeira página e lê de novo.
-  const chave = JSON.stringify(consulta);
+  // A consulta (ou a loja: "Somar todas as lojas") mudou: volta à primeira página e lê de novo.
+  const chave = JSON.stringify({ ...consulta, todas: loja.total });
   useEffect(() => {
     setLimite(PAGINA);
     setAviso(null);
@@ -207,14 +215,18 @@ export function RelatorioPedidos() {
     if (imprimindoLista) return;
     setImprimindoLista(true);
     try {
-      const r = await api.relatorioPedidosImprimir(consulta);
+      const r = await api.relatorioPedidosImprimir(consulta, loja.total);
       if (!r || r.enfileirados === 0) {
         toast.error(r?.aviso || 'Nenhuma impressora do caixa recebeu a lista. Confira em Configurações › Impressoras e cupons.');
         return;
       }
       setAviso({
         titulo: 'A lista foi para a impressora do caixa.',
-        texto: r.aviso ? String(r.aviso) : 'Todos os pedidos do filtro (não só os da tela), com a soma por forma.',
+        texto: r.aviso
+          ? String(r.aviso)
+          : veValores
+            ? 'Todos os pedidos do filtro (não só os da tela), com a soma por forma.'
+            : 'Todos os pedidos do filtro (não só os da tela), com a contagem por forma, sem os valores.',
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não deu para imprimir a lista agora.');
@@ -231,6 +243,9 @@ export function RelatorioPedidos() {
   const comFiltro = !!(forma || entregador || busca);
   const indiceDaSituacao = situacao ? OPCOES_DE_SITUACAO.findIndex((s) => s.valor === situacao) : -1;
   const atualizando = estado === 'lendo' && !!dados;
+  // Os valores em R$ só com a permissão E com o servidor dizendo que mandou (V48 c): quem não a tem recebe nulo.
+  const veValores = verFin && dados?.verFinanceiro !== false;
+  const nPedidos = (n: number) => (n === 1 ? '1 pedido' : `${n} pedidos`);
 
   return (
     <div className="flex flex-col gap-4">
@@ -282,8 +297,24 @@ export function RelatorioPedidos() {
               />
             </div>
           )}
+          {loja.opcao && (
+            <label htmlFor="rel-pedidos-total" className="flex min-h-10 items-center gap-2 text-sm font-semibold">
+              <input
+                id="rel-pedidos-total"
+                type="checkbox"
+                className="h-5 w-5 flex-none accent-[hsl(var(--ok))]"
+                checked={loja.opcao.ligado}
+                onChange={(e) => loja.opcao?.aoMudar(e.target.checked)}
+              />
+              Somar todas as lojas
+            </label>
+          )}
         </div>
-        {dados && <p className={`text-xs ${texto2}`}>{linhaDoPeriodo(dados.periodo, hoje)}</p>}
+        {dados && (
+          <p className={`text-xs ${texto2}`}>
+            {linhaDoPeriodo(dados.periodo, hoje)} · {loja.texto}
+          </p>
+        )}
       </Card>
 
       {estado === 'erro' && (
@@ -364,9 +395,10 @@ export function RelatorioPedidos() {
                   <span>
                     🧾 Em aberto com a loja:{' '}
                     <b className="font-mono">
-                      {dados.emAberto.comandas === 1 ? '1 comanda' : `${dados.emAberto.comandas} comandas`} · {brl(dados.emAberto.apresentar)}
-                    </b>{' '}
-                    (com o troco)
+                      {dados.emAberto.comandas === 1 ? '1 comanda' : `${dados.emAberto.comandas} comandas`}
+                      {veValores && dados.emAberto.apresentar != null && ` · ${brl(dados.emAberto.apresentar)}`}
+                    </b>
+                    {veValores && dados.emAberto.apresentar != null && ' (com o troco)'}
                   </span>
                   <Button type="button" size="sm" variant="outline" onClick={() => setAcertoAberto(true)}>
                     {nomeDoEntregador ? `Abrir o acerto de ${nomeDoEntregador}` : 'Abrir o acerto'}
@@ -393,40 +425,61 @@ export function RelatorioPedidos() {
             )
           ) : (
             <>
-              {/* A soma por forma, fora os cancelados: do filtro inteiro, não só da página. */}
+              {/* A soma por forma, fora os cancelados: do filtro inteiro, não só da página. Sem "Ver valores em R$", a contagem. */}
               <Card className="p-4">
                 <h3 className="font-display text-sm font-bold">
-                  Soma por forma · fora os cancelados
+                  {veValores ? 'Soma por forma · fora os cancelados' : 'Pedidos por forma · fora os cancelados'}
                 </h3>
                 <ul className="mt-2 text-sm">
                   {dados.soma.formas.map((f) => (
                     <li key={f.grupo} className="flex items-baseline justify-between gap-3 border-b border-border/60 py-1.5">
                       <span className="min-w-0">
-                        {formaComIcone(f.grupo, f.rotulo)}{' '}
-                        <span className="ml-1 rounded-full bg-secondary px-2 py-px font-mono text-xs">{f.pedidos}</span>
+                        {formaComIcone(f.grupo, f.rotulo)}
+                        {veValores && (
+                          <>
+                            {' '}
+                            <span className="ml-1 rounded-full bg-secondary px-2 py-px font-mono text-xs">{f.pedidos}</span>
+                          </>
+                        )}
                       </span>
-                      <span className="whitespace-nowrap font-mono font-semibold">{brl(f.valor)}</span>
+                      <span className="whitespace-nowrap font-mono font-semibold">
+                        {veValores && f.valor != null ? brl(f.valor) : nPedidos(f.pedidos)}
+                      </span>
                     </li>
                   ))}
                   <li className="flex items-baseline justify-between gap-3 py-1.5 font-bold">
-                    <span>
-                      Total{' '}
-                      <span className={`ml-1 text-xs font-normal ${texto2}`}>
-                        {dados.soma.total.pedidos === 1 ? '1 pedido' : `${dados.soma.total.pedidos} pedidos`}
-                      </span>
-                    </span>
-                    <span className="whitespace-nowrap font-mono">{brl(dados.soma.total.valor)}</span>
+                    {veValores && dados.soma.total.valor != null ? (
+                      <>
+                        <span>
+                          Total <span className={`ml-1 text-xs font-normal ${texto2}`}>{nPedidos(dados.soma.total.pedidos)}</span>
+                        </span>
+                        <span className="whitespace-nowrap font-mono">{brl(dados.soma.total.valor)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Total</span>
+                        <span className="whitespace-nowrap font-mono">{nPedidos(dados.soma.total.pedidos)}</span>
+                      </>
+                    )}
                   </li>
                 </ul>
                 <p className={`mt-2 text-xs ${texto2}`}>
                   {forma
-                    ? `Com o filtro, a soma é só da parte de cada pedido em ${formaComIcone(forma, rotuloDaForma)}.`
-                    : 'O pedido dividido entra em cada forma com a sua parte.'}
+                    ? veValores
+                      ? `Com o filtro, a soma é só da parte de cada pedido em ${formaComIcone(forma, rotuloDaForma)}.`
+                      : `Com o filtro, contam só os pedidos com uma parte em ${formaComIcone(forma, rotuloDaForma)}.`
+                    : veValores
+                      ? 'O pedido dividido entra em cada forma com a sua parte.'
+                      : 'O pedido dividido conta em cada forma em que foi pago.'}
                 </p>
               </Card>
 
               <ListaDados<PedidoDoRelatorio>
-                legenda="Pedidos de entrega do período, com o entregador, o pagamento, o total, a situação e as ações"
+                legenda={
+                  veValores
+                    ? 'Pedidos de entrega do período, com o entregador, o pagamento, o total, a situação e as ações'
+                    : 'Pedidos de entrega do período, com o entregador, o pagamento, a situação e as ações'
+                }
                 linhas={dados.pedidos}
                 chave={(p) => p.pedidoId}
                 nome={(p) => numeroDoPedido(p)}
@@ -448,8 +501,16 @@ export function RelatorioPedidos() {
                       return e.alerta ? <Selo tom="aviso">{e.texto}</Selo> : e.texto;
                     },
                   },
-                  { titulo: 'Pagamento', celula: (p) => <span className="block min-w-0 break-words">{pagamentoNaLinha(p)}</span> },
-                  { titulo: 'Total', celula: (p) => <span className="whitespace-nowrap font-mono">{brl(p.total)}</span>, classe: 'text-right' },
+                  { titulo: 'Pagamento', celula: (p) => <span className="block min-w-0 break-words">{pagamentoNaLinha(p, veValores)}</span> },
+                  ...(veValores
+                    ? [
+                        {
+                          titulo: 'Total',
+                          celula: (p: PedidoDoRelatorio) => <span className="whitespace-nowrap font-mono">{p.total != null ? brl(p.total) : '—'}</span>,
+                          classe: 'text-right',
+                        },
+                      ]
+                    : []),
                   {
                     titulo: 'Situação',
                     celula: (p) => {
@@ -501,6 +562,7 @@ export function RelatorioPedidos() {
       {ver && (
         <RelatorioPedidoGaveta
           pedido={ver}
+          comValores={veValores}
           reimprimindo={reimprimindo === ver.pedidoId}
           aoReimprimir={(p) => void reimprimir(p, true)}
           aoFechar={() => setVer(null)}

@@ -281,6 +281,32 @@ export function somarPorForma(pedidos: PedidoDoRelatorio[], forma?: GrupoDoRelat
   };
 }
 
+// ── Sem "Ver valores em R$" (V48 c — a régua do relatório de entregas, ERR-1616) ─────────────────────────────────────────────
+
+/** Uma forma do pedido na resposta: sem "Ver valores em R$", o valor e a nota do cliente ("troco para") vêm nulos. */
+export type ParteNaResposta = Omit<ParteDoPedido, 'valor' | 'trocoPara'> & { valor: number | null; trocoPara: number | null };
+/** O pedido na resposta da rota: sem "Ver valores em R$", sem o total e sem o valor de cada forma. */
+export type PedidoNaResposta = Omit<PedidoDoRelatorio, 'total' | 'partes'> & { total: number | null; partes: ParteNaResposta[] };
+/** A soma na resposta: sem "Ver valores em R$", só quantos pedidos em cada forma e no total. */
+export interface SomaNaResposta {
+  formas: { grupo: GrupoDoRelatorio; rotulo: string; pedidos: number; valor: number | null }[];
+  total: { pedidos: number; valor: number | null };
+}
+
+/**
+ * O pedido para quem não tem "Ver valores em R$" (`ver_financeiro`): as formas ficam — o filtro, o "Dividido" e a bandeira
+ * seguem —, e o total, o valor de cada forma e a nota do cliente vêm nulos. RBAC no servidor; a tela só esconde. A soma do
+ * turno em dinheiro é a conta que a contagem cega do caixa de entregas guarda de quem fecha o caixa.
+ */
+export function pedidoSemValores(p: PedidoDoRelatorio): PedidoNaResposta {
+  return { ...p, total: null, partes: p.partes.map((x) => ({ ...x, valor: null, trocoPara: null })) };
+}
+
+/** A soma sem "Ver valores em R$": quantos pedidos em cada forma e no total, sem o valor. */
+export function somaSemValores(s: SomaDoRelatorio): SomaNaResposta {
+  return { formas: s.formas.map((f) => ({ ...f, valor: null })), total: { pedidos: s.total.pedidos, valor: null } };
+}
+
 export type ContagemDoRelatorio = Record<'todos' | SituacaoDoRelatorio, number>;
 
 /**
@@ -358,6 +384,8 @@ function linhaDoEntregador(entregador: string, nome: string | null): string {
  * "IMPRIMIR A LISTA" (AE-15): todos os pedidos do filtro (não só os da tela), do mais antigo ao mais novo, a soma por forma, os
  * cancelados e, com um entregador escolhido, o que ele tem em aberto com a loja. O nome da loja sai no alto pela impressão do
  * caixa (`imprimirTextoNoCaixa`); o texto que vem de fora (o nome do entregador, de quem imprime) passa pelo `textoNaVia`.
+ * `comValores` = "Ver valores em R$" de quem imprime (V48 c): sem ela, a mesma lista com as formas, as situações e as
+ * quantidades, e nenhum valor — nem do pedido, nem da soma, nem do "em aberto". Obrigatório: quem chama decide às claras.
  */
 export function linhasDaLista(o: {
   periodo: PeriodoDoRelatorio;
@@ -369,12 +397,15 @@ export function linhasDaLista(o: {
   emAberto: { comandas: number; apresentar: number } | null;
   impressoPor: string | null;
   agora: Date;
+  comValores: boolean;
 }): string[] {
+  const comValores = o.comValores === true;
   const l: string[] = ['@CB PEDIDOS DE ENTREGA', linhaDoPeriodo(o.periodo, o.agora)];
   if (o.filtros.entregador) l.push(linhaDoEntregador(o.filtros.entregador, o.nomeDoEntregador));
   if (o.filtros.forma) l.push(`Forma: ${ROTULO_DO_RELATORIO[o.filtros.forma]}`);
   if (o.filtros.situacao) l.push(`Situação: ${ROTULO_DA_SITUACAO[o.filtros.situacao]}`);
   if (o.filtros.busca) l.push(`Busca: ${textoNaVia(o.filtros.busca)}`);
+  if (!comValores) l.push('Sem os valores em R$.');
   l.push(TRACO);
   if (!o.pedidos.length) l.push('Nenhum pedido neste filtro.');
   const recuo = '     ';
@@ -383,22 +414,29 @@ export function linhasDaLista(o: {
     const partes = o.filtros.forma ? p.partes.filter((x) => x.grupo === o.filtros.forma) : p.partes;
     const valor = o.filtros.forma ? reais(partes.reduce((s, x) => s + cent(x.valor), 0)) : p.total;
     const forma = partes.length === 1 ? NA_LINHA[partes[0].grupo] : partes.length ? 'Dividido' : '—';
-    l.push(linhaComValor(`#${p.numero ?? '—'} ${hora} ${forma}`, `${valorNaVia(valor)} ${SITUACAO_NA_LINHA[p.situacao].padEnd(4)}`));
+    const situacao = SITUACAO_NA_LINHA[p.situacao].padEnd(4);
+    l.push(linhaComValor(`#${p.numero ?? '—'} ${hora} ${forma}`, comValores ? `${valorNaVia(valor)} ${situacao}` : situacao));
     if (partes.length > 1)
       for (const x of partes) {
-        l.push(`${recuo}${NA_LINHA[x.grupo]} ${valorNaVia(x.valor)}`);
-        if (x.trocoPara != null) l.push(`${recuo}  troco para ${valorNaVia(x.trocoPara)}`);
+        l.push(comValores ? `${recuo}${NA_LINHA[x.grupo]} ${valorNaVia(x.valor)}` : `${recuo}${NA_LINHA[x.grupo]}`);
+        if (comValores && x.trocoPara != null) l.push(`${recuo}  troco para ${valorNaVia(x.trocoPara)}`);
       }
-    else if (partes[0]?.trocoPara != null) l.push(`${recuo}troco para ${valorNaVia(partes[0].trocoPara)}`);
+    else if (comValores && partes[0]?.trocoPara != null) l.push(`${recuo}troco para ${valorNaVia(partes[0].trocoPara)}`);
   }
   l.push(TRACO);
+  const nPedidos = (n: number) => `${n} ${n === 1 ? 'pedido' : 'pedidos'}`;
   // Com uma forma escolhida, a soma é só dela: o TOTAL basta (o protótipo).
-  if (!o.filtros.forma) for (const f of o.soma.formas) l.push(linhaComValor(`${NA_SOMA[f.grupo]} (${f.pedidos})`, valorNaVia(f.valor)));
-  l.push(linhaComValor(`TOTAL ${o.soma.total.pedidos} ${o.soma.total.pedidos === 1 ? 'pedido' : 'pedidos'}`, valorNaVia(o.soma.total.valor)));
+  if (!o.filtros.forma)
+    for (const f of o.soma.formas)
+      l.push(comValores ? linhaComValor(`${NA_SOMA[f.grupo]} (${f.pedidos})`, valorNaVia(f.valor)) : linhaComValor(NA_SOMA[f.grupo], nPedidos(f.pedidos)));
+  l.push(comValores ? linhaComValor(`TOTAL ${nPedidos(o.soma.total.pedidos)}`, valorNaVia(o.soma.total.valor)) : `TOTAL ${nPedidos(o.soma.total.pedidos)}`);
   if (o.cancelados > 0) l.push(`Cancelados: ${o.cancelados}`);
   if (o.emAberto) {
-    l.push(`Em aberto: ${o.emAberto.comandas} · ${valorNaVia(o.emAberto.apresentar)}`);
-    if (o.emAberto.comandas > 0) l.push('  (com o troco)');
+    const n = o.emAberto.comandas;
+    if (comValores) {
+      l.push(`Em aberto: ${n} · ${valorNaVia(o.emAberto.apresentar)}`);
+      if (n > 0) l.push('  (com o troco)');
+    } else l.push(`Em aberto: ${n} ${n === 1 ? 'comanda' : 'comandas'}`);
   }
   l.push(TRACO);
   l.push(`Impresso por ${textoNaVia(o.impressoPor) || '—'} · ${horaNoFuso(o.agora)}`);

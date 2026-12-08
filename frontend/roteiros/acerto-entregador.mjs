@@ -3,7 +3,9 @@
 // e cada peça ABERTA e NA FRENTE (o que está pintado no meio do título é dela):
 //  1. Delivery › Relatórios de entrega › Pedidos (AE-15): as situações com a contagem, a soma por forma, a lista (cartões no
 //     celular, tabela na tela larga), a gaveta "Ver" com os itens, o "Turno" com o seletor, o filtro de entregador com o "Em
-//     aberto com a loja" e o acerto aberto dali, e o que cada filtro manda ao servidor;
+//     aberto com a loja" e o acerto aberto dali, e o que cada filtro manda ao servidor; sem "Ver valores em R$" (V48 c), a
+//     contagem no lugar da soma e nenhum R$ (nem na gaveta, nem no "Em aberto"); e o presidente com duas lojas, o "Somar
+//     todas as lojas" com o cabeçalho que vai ao servidor (V48);
 //  2. Delivery › Entregadores (AE-1 a AE-10): o fechamento com "Em aberto com a loja", o aviso do "Finalizar e pagar", a
 //     gaveta do acerto ("Receber"), a conferência "Receber 2 comandas" com a senha do gerente, o resultado e o "Não está com";
 //  3. Delivery › Painel (AE-8 e AE-1): o "Quem leva?" do AVANÇAR (nada marcado; o "Sem entregador" só no pago) e o
@@ -20,8 +22,17 @@ const daqui = (min) => new Date(Date.now() + min * 60_000).toISOString();
 const diaNaLoja = (ms = Date.now()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
 
-const PERM = { delivery: { ver: true, editar: true }, pedidos: { ver: true } };
+const PERM_SEM_VALORES = { delivery: { ver: true, editar: true }, pedidos: { ver: true } };
+const PERM = { ...PERM_SEM_VALORES, ver_financeiro: true };
 const TOKEN = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: PERM });
+/** O gerente sem "Ver valores em R$": o relatório chega com nulo no lugar de cada valor (V48 c). */
+const TOKEN_SEM_VALORES = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: PERM_SEM_VALORES });
+/** O presidente com duas lojas: o "Somar todas as lojas" (V48). */
+const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: PERM });
+const DUAS_LOJAS = [
+  { id: 'u1', nome: 'Centro' },
+  { id: 'u2', nome: 'Penha' },
+];
 const TOKEN_KDS = tokenFalso({ perfil: 'gerente', perm: { producao_kds: { ver: true, editar: true } } });
 
 // ── Relatórios de entrega › Pedidos (AE-15) ──
@@ -110,8 +121,17 @@ function relatorioPedidos(q) {
     total: pedidos.length,
     pedidos,
     emAberto: q.entregador === 'e1' ? { comandas: 2, apresentar: 174 } : q.entregador === 'e2' ? { comandas: 0, apresentar: 0 } : null,
+    verFinanceiro: true,
   };
 }
+/** A mesma resposta para quem não tem "Ver valores em R$" (V48 c): o servidor manda nulo no lugar de cada valor. */
+const semValores = (r) => ({
+  ...r,
+  soma: { formas: r.soma.formas.map((f) => ({ ...f, valor: null })), total: { pedidos: r.soma.total.pedidos, valor: null } },
+  pedidos: r.pedidos.map((p) => ({ ...p, total: null, partes: p.partes.map((x) => ({ ...x, valor: null, trocoPara: null })) })),
+  emAberto: r.emAberto && { comandas: r.emAberto.comandas, apresentar: null },
+  verFinanceiro: false,
+});
 const ITENS = [
   { quantidade: 2, descricao: 'X-Burger artesanal com cheddar cremoso e cebola caramelizada', precoUnitario: 22.5, observacao: 'sem cebola, por favor' },
   { quantidade: 1, descricao: 'Coca-Cola 2 L', precoUnitario: 10 },
@@ -323,10 +343,13 @@ const botoesBaixos = (page, sel) =>
 export default async function roteiroAcertoEntregador({ nav, base, ok, foto, larguras }) {
   /**
    * Abre uma tela do app com a API simulada. `S` anota o que a tela pediu (consultas e corpos); `caixa` = o caixa de entregas
-   * aberto (o "Fechar turno" do AE-11); `kds` = a tela do KDS de despacho, no tema pedido.
+   * aberto (o "Fechar turno" do AE-11); `kds` = a tela do KDS de despacho, no tema pedido; `token` = quem entra (o gerente
+   * com "Ver valores em R$", sem ela, ou o presidente); `valores` = false responde o relatório como o servidor responde a
+   * quem não tem a permissão; `lojas` = as lojas da empresa (a primeira em uso). `S.lojas` anota o cabeçalho de loja de cada
+   * leitura do relatório e `S.impressoes`, o de cada "Imprimir a lista".
    */
-  async function abrir(w, caminho, { caixa = false, kds = null } = {}) {
-    const S = { consultas: [], recebimentos: [], despachos: [], despachosKds: [], trocas: [] };
+  async function abrir(w, caminho, { caixa = false, kds = null, token = TOKEN, valores = true, lojas = null } = {}) {
+    const S = { consultas: [], recebimentos: [], despachos: [], despachosKds: [], trocas: [], lojas: [], impressoes: [] };
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     if (kds) {
       await ctx.addInitScript(
@@ -341,7 +364,13 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
         [TOKEN_KDS, kds],
       );
     } else {
-      await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+      await ctx.addInitScript(
+        ([jwt, loja]) => {
+          localStorage.setItem('regen_token', jwt);
+          if (loja) localStorage.setItem('regen_unidade_atual', loja);
+        },
+        [token, lojas?.[0]?.id ?? null],
+      );
     }
     const page = await ctx.newPage();
     const erros = [];
@@ -356,12 +385,18 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
       if (p === '/delivery/relatorio/pedidos') {
         const q = Object.fromEntries(url.searchParams);
         S.consultas.push(q);
-        return responder(route, relatorioPedidos(q));
+        S.lojas.push(req.headers()['x-unidade-id'] ?? null);
+        return responder(route, valores ? relatorioPedidos(q) : semValores(relatorioPedidos(q)));
       }
-      if (p === '/delivery/relatorio/pedidos/imprimir' && req.method() === 'POST') return responder(route, { enfileirados: 1 });
+      if (p === '/delivery/relatorio/pedidos/imprimir' && req.method() === 'POST') {
+        S.impressoes.push({ ...corpo(), loja: req.headers()['x-unidade-id'] ?? null });
+        return responder(route, { enfileirados: 1 });
+      }
+      if (lojas && p === '/unidades') return responder(route, lojas);
       if (/^\/delivery\/pedidos\/[^/]+\/itens$/.test(p)) return responder(route, ITENS);
       if (/^\/delivery\/pedidos\/[^/]+\/reimprimir$/.test(p)) return responder(route, { enfileirados: 1 });
-      if (p === '/entregador/relatorio') return responder(route, { periodo: { inicio: diaNaLoja(), fim: diaNaLoja() }, totais: { entregas: 0, tempoMedioSeg: 0, ganhosCentavos: 0 }, entregadores: [] });
+      if (p === '/entregador/relatorio')
+        return responder(route, { periodo: { inicio: diaNaLoja(), fim: diaNaLoja() }, totais: { entregas: 0, tempoMedioSeg: 0, ganhosCentavos: 0 }, entregadores: [], verFinanceiro: valores });
       // O acerto
       if (p === '/delivery/acerto/resumo') return responder(route, RESUMO);
       const acerto = p.match(/^\/delivery\/acerto\/entregador\/([^/]+)$/);
@@ -433,6 +468,10 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     if (w >= 1920) ok(!emCartoes && (await page.locator('main table').count()) > 0, `pedidos ${w}: na tela larga a lista é tabela`);
     const situacoes = umaLinha(await page.getByRole('group', { name: 'Situação' }).innerText(), 200);
     ok(/Todos\s*6/.test(situacoes) && /Em rota\s*3/.test(situacoes) && /Cancelados\s*1/.test(situacoes), `pedidos ${w}: as situações com a contagem do servidor (${situacoes})`);
+    ok(
+      (await page.locator('#rel-pedidos-total').count()) === 0 && (await page.getByText('loja em uso').count()) > 0 && S.lojas.every((l) => l !== 'todas'),
+      `pedidos ${w}: o gerente lê a loja em uso, sem "Somar todas as lojas" (${JSON.stringify(S.lojas)})`,
+    );
     if (w === 375 || w === 1920) await page.screenshot({ path: foto(`pedidos-${w}.png`), fullPage: true });
 
     // "Ver": a gaveta do pedido, com os itens — aberta, na frente e inteira na janela.
@@ -503,6 +542,90 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     await page.waitForSelector('text=Nenhuma entrega', { timeout: 8000 }).catch(() => {});
     ok((await page.locator('text=Soma por forma').count()) === 0, 'por entregador 375: a parte "Pedidos" sai da tela');
     ok(erros.length === 0, `por entregador 375: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── 1d. sem "Ver valores em R$" (V48 c): a contagem por forma e nenhum R$ — na lista, na gaveta "Ver" e no "Em aberto" ──
+  for (const w of larguras) {
+    const { ctx, page, erros, S } = await abrir(w, '/delivery/relatorios', { token: TOKEN_SEM_VALORES, valores: false });
+    await page.waitForSelector('text=Pedidos por forma', { timeout: 20000 });
+    await page.waitForTimeout(250);
+    const m = await medir(page);
+    ok(m.length === 0, `sem valores ${w}: nenhuma barra lateral e nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    const tela = umaLinha(await page.locator('main').innerText(), 50000);
+    ok(!/R\$/.test(tela), `sem valores ${w}: nenhum R$ na tela (${(tela.match(/.{0,40}R\$.{0,20}/) ?? [''])[0]})`);
+    ok((await page.locator('text=Soma por forma').count()) === 0, `sem valores ${w}: o título é "Pedidos por forma", não "Soma por forma"`);
+    const soma = umaLinha(await page.locator('h3:has-text("Pedidos por forma")').locator('xpath=..').innerText(), 400);
+    ok(/Dinheiro[\s/]*2 pedidos/.test(soma) && /Total[\s/]*5 pedidos/.test(soma), `sem valores ${w}: a contagem por forma e o total de pedidos (${soma})`);
+    const legenda = 'Pedidos de entrega do período, com o entregador, o pagamento, a situação e as ações';
+    const emCartoes = (await page.locator(`ul[aria-label="${legenda}"]`).count()) > 0;
+    if (w <= 414) ok(emCartoes, `sem valores ${w}: no celular a lista vira cartões (a legenda sem "o total")`);
+    if (w >= 1920) {
+      ok(!emCartoes && (await page.locator('main table').count()) > 0, `sem valores ${w}: na tela larga a lista é tabela`);
+      const cab = umaLinha(await page.locator('main table thead').innerText(), 300);
+      ok(!/Total/.test(cab), `sem valores ${w}: a tabela sem a coluna "Total" (${cab})`);
+    }
+    if (w === 375 || w === 1920) await page.screenshot({ path: foto(`pedidos-sem-valores-${w}.png`), fullPage: true });
+
+    // "Ver": a gaveta com a forma, sem o total e sem o valor dos itens.
+    const linha = emCartoes ? page.locator(`ul[aria-label="${legenda}"] > li`).first() : page.locator('main table tbody tr').first();
+    await linha.getByRole('button', { name: /^Ver/ }).first().click();
+    const gaveta = page.getByRole('dialog', { name: /^Pedido #301/ });
+    await gaveta.waitFor({ timeout: 8000 });
+    await gaveta.locator('text=X-Burger artesanal').first().waitFor({ timeout: 8000 });
+    const tg = umaLinha(await gaveta.innerText(), 600);
+    ok(!/R\$/.test(tg) && !/Total/.test(tg) && /Dinheiro/.test(tg), `sem valores ${w}: a gaveta "Ver" com a forma, sem R$ nem total (${tg.slice(0, 160)})`);
+    const mg = await medir(page);
+    ok(mg.length === 0, `sem valores ${w}: com a gaveta "Ver" aberta, nada fora da janela ${mg.slice(0, 3).join(' | ')}`);
+    const frente = await naFrente(page, 'Pedido #301');
+    ok(frente === '', `sem valores ${w}: a gaveta "Ver" fica na frente ${frente}`);
+    await gaveta.getByRole('button', { name: 'Fechar' }).last().click();
+    await gaveta.waitFor({ state: 'detached', timeout: 5000 });
+
+    // O filtro de entregador: o "Em aberto com a loja" só com as comandas (o acerto, que é a operação, segue com os valores).
+    await page.selectOption('#rel-pedidos-entregador', 'e1');
+    const abrirAcerto = page.getByRole('button', { name: 'Abrir o acerto de Carlos Henrique de Albuquerque Neto' });
+    await abrirAcerto.waitFor({ timeout: 8000 });
+    const aberto = umaLinha(await abrirAcerto.locator('xpath=..').innerText(), 300);
+    ok(/Em aberto com a loja/.test(aberto) && /2 comandas/.test(aberto) && !/R\$|troco/.test(aberto), `sem valores ${w}: o "Em aberto" só com as comandas (${aberto})`);
+    const mf = await medir(page);
+    ok(mf.length === 0, `sem valores ${w}: com o filtro e o "Em aberto", nada fora da janela ${mf.slice(0, 3).join(' | ')}`);
+    if (w === 1280) {
+      await page.getByRole('button', { name: '🖨 Imprimir a lista' }).click();
+      await page.getByText('com a contagem por forma, sem os valores').waitFor({ timeout: 8000 });
+      ok(S.impressoes.length === 1 && S.impressoes[0].entregador === 'e1', `sem valores 1280: "🖨 Imprimir a lista" avisa que sai sem os valores (${JSON.stringify(S.impressoes)})`);
+    }
+    ok(erros.length === 0, `sem valores ${w}: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── 1e. o presidente com duas lojas: o "Somar todas as lojas" e a loja de cada leitura e da lista impressa (V48) ──
+  for (const w of larguras) {
+    const { ctx, page, erros, S } = await abrir(w, '/delivery/relatorios', { token: TOKEN_PRESIDENTE, lojas: DUAS_LOJAS });
+    await page.waitForSelector('text=Soma por forma', { timeout: 20000 });
+    const somar = page.locator('#rel-pedidos-total');
+    await somar.waitFor({ timeout: 8000 });
+    await page.getByText('loja Centro').first().waitFor({ timeout: 8000 });
+    ok(S.lojas.length > 0 && S.lojas.every((l) => l === 'u1'), `lojas ${w}: a leitura vai só com a loja em uso (${JSON.stringify(S.lojas)})`);
+    const m = await medir(page);
+    ok(m.length === 0, `lojas ${w}: com o "Somar todas as lojas", nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    const lerTodas = page.waitForRequest(
+      (r) => new URL(r.url()).pathname.endsWith('/delivery/relatorio/pedidos') && r.headers()['x-unidade-id'] === 'todas',
+      { timeout: 8000 },
+    );
+    await somar.check();
+    await lerTodas;
+    await page.getByText('todas as lojas somadas').first().waitFor({ timeout: 8000 });
+    ok(S.lojas.at(-1) === 'todas', `lojas ${w}: com a caixa marcada, a leitura vai com "todas" (${JSON.stringify(S.lojas)})`);
+    const mt = await medir(page);
+    ok(mt.length === 0, `lojas ${w}: somando as lojas, nada fora da janela ${mt.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1920) await page.screenshot({ path: foto(`pedidos-lojas-${w}.png`), fullPage: true });
+    if (w === 1280) {
+      await page.getByRole('button', { name: '🖨 Imprimir a lista' }).click();
+      await page.waitForSelector('text=A lista foi para a impressora do caixa.', { timeout: 8000 });
+      ok(S.impressoes.at(-1)?.loja === 'todas', `lojas 1280: a lista impressa soma as lojas também (${JSON.stringify(S.impressoes)})`);
+    }
+    ok(erros.length === 0, `lojas ${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

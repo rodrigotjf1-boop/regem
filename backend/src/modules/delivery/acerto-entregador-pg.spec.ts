@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
+import { Reflector } from '@nestjs/core';
 import * as bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { hojeISO } from '../../common/data';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { AcertoEntregadorService, type ConsultaDoRelatorio } from './acerto-entregador.service';
+import { DeliveryAcertoController } from './delivery-acerto.controller';
 import { SENHA_SEM_CODIGO_INVALIDA, type QuemConclui } from './codigo-na-conclusao';
 import { DeliveryService } from './delivery.service';
 import { linhaComValor } from './relatorio-pedidos';
@@ -1042,7 +1047,8 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
     });
 
     it('o dia: os pedidos de entrega da loja, do mais novo ao mais antigo, com as contagens e a soma por forma sem os cancelados', async () => {
-      const x = await acerto.relatorioPedidos(T, U, consulta());
+      const x = await acerto.relatorioPedidos(T, U, consulta(), true);
+      expect(x.verFinanceiro).toBe(true);
       expect(ids(x)).toEqual([r.r6, r.r11, r.r5, r.r4, r.r3, r.r2, r.r1]);
       expect(x.total).toBe(7);
       expect(x.contagem).toEqual({ todos: 7, na_loja: 1, em_rota: 1, entregue: 1, finalizado: 3, cancelado: 1 });
@@ -1066,7 +1072,7 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
     });
 
     it('os filtros valem para o dia inteiro, antes da página; com um entregador, o que ele tem em aberto com a loja', async () => {
-      const doCarlos = await acerto.relatorioPedidos(T, U, consulta({ entregador: CARLOS }));
+      const doCarlos = await acerto.relatorioPedidos(T, U, consulta({ entregador: CARLOS }), true);
       expect(ids(doCarlos)).toEqual([r.r4, r.r1]);
       expect(doCarlos.soma.total).toEqual({ pedidos: 1, valor: 55 });
       expect(doCarlos.emAberto).toEqual({ comandas: 1, apresentar: 100 });
@@ -1074,10 +1080,10 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       expect(ids(await acerto.relatorioPedidos(T, U, consulta({ entregador: 'canal' })))).toEqual([r.r5]);
       expect(ids(await acerto.relatorioPedidos(T, U, consulta({ entregador: JONAS })))).toEqual([r.r11, r.r2]);
 
-      const noCredito = await acerto.relatorioPedidos(T, U, consulta({ forma: 'credito' }));
+      const noCredito = await acerto.relatorioPedidos(T, U, consulta({ forma: 'credito' }), true);
       expect(ids(noCredito)).toEqual([r.r2]);
       expect(noCredito.soma.total).toEqual({ pedidos: 1, valor: 58.5 });
-      const noDinheiro = await acerto.relatorioPedidos(T, U, consulta({ forma: 'dinheiro' }));
+      const noDinheiro = await acerto.relatorioPedidos(T, U, consulta({ forma: 'dinheiro' }), true);
       expect(noDinheiro.contagem.todos).toBe(5);
       expect(noDinheiro.soma.total).toEqual({ pedidos: 4, valor: 115 });
 
@@ -1103,8 +1109,140 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       expect(e).toBeInstanceOf(NotFoundException);
 
       impressos.length = 0;
-      await acerto.imprimirLista(T, U, null, { colaboradorId: null, nivel: 'gerente' }, consulta({ forma: 'credito' }));
+      await acerto.imprimirLista(T, U, null, { colaboradorId: null, nivel: 'gerente' }, consulta({ forma: 'credito' }), true);
       expect(impressos[0].linhas).toEqual(expect.arrayContaining(['Forma: Crédito', linhaComValor('TOTAL 1 pedido', '58,50')]));
+    });
+
+    // A loja do relatório é ESTRITA (V48 — a régua dos relatórios de pedido, ERR-1606): o pedido da outra loja nunca entra, e o
+    // pedido SEM loja só entra no total (o presidente com "todas") — se entrasse em toda loja, as lojas somadas passariam do total.
+    it('a loja é estrita: o pedido sem loja e o da outra loja só entram com "todas"', async () => {
+      const semLoja = (await pedido(T, { unidade: null, status: 'confirmado', total: 30, numero: 296, criadoEm: em('23:05') })).id;
+      try {
+        const daLoja = await acerto.relatorioPedidos(T, U, consulta(), true);
+        expect(ids(daLoja)).not.toContain(semLoja);
+        expect(daLoja.total).toBe(7);
+        const todas = await acerto.relatorioPedidos(T, null, consulta(), true);
+        expect(ids(todas)).toEqual(expect.arrayContaining([semLoja, r.r1, r.r6]));
+        // A loja A (7) + a outra loja (o #292) + o sem loja = o total.
+        expect(todas.total).toBe(9);
+      } finally {
+        // Fora dos casos seguintes (as contagens deles são as do dia sem ele): o relatório não lê o excluído.
+        await q(`update pedido_externo set deleted_at = now() where id = $1`, [semLoja]);
+      }
+    });
+
+    // V48 c (a régua do relatório de entregas, ERR-1616): a rota abre para quem tem "Delivery" — a execução também —, e a soma do
+    // turno em dinheiro é a conta que a contagem cega do caixa de entregas guarda. Sem "Ver valores em R$", nenhum valor em R$ na
+    // resposta nem na lista impressa; as formas, as situações e as quantidades seguem. A chamada passa pela ROTA de verdade: os
+    // argumentos saem dos decoradores do Nest (`@CurrentUser()`, `@UnidadeAtual()`, `@Query()`, `@Body()`).
+    describe('"Ver valores em R$" pela rota (V48 c)', () => {
+      /** Chama o método da rota como o Nest chama: cada argumento pelo seu decorador. */
+      function pelaRota(metodo: 'relatorioPedidos' | 'imprimirLista', req: any) {
+        const rota: any = new DeliveryAcertoController(delivery, acerto);
+        const meta: Record<string, any> = Reflect.getMetadata(ROUTE_ARGS_METADATA, DeliveryAcertoController, metodo) ?? {};
+        const ctx: any = { switchToHttp: () => ({ getRequest: () => req }) };
+        const args: any[] = [];
+        for (const [chave, m] of Object.entries(meta)) {
+          if (m.factory) args[m.index] = m.factory(m.data, ctx);
+          else if (chave.startsWith(`${RouteParamtypes.QUERY}:`)) args[m.index] = m.data ? req.query?.[m.data] : req.query;
+          else if (chave.startsWith(`${RouteParamtypes.BODY}:`)) args[m.index] = m.data ? req.body?.[m.data] : req.body;
+          else throw new Error(`argumento da rota sem tratamento no teste: ${chave}`);
+        }
+        return rota[metodo](...args);
+      }
+      /** A consulta como a tela manda (texto, como chega pela URL). */
+      const QUERY = { periodo: 'dia', dia: D };
+      const req = (user: any, loja?: string) => ({ user, headers: loja ? { 'x-unidade-id': loja } : {}, query: QUERY, body: QUERY });
+      /** Toda folha numérica da resposta, com o caminho (sem os índices das listas). */
+      const folhas = (x: any, caminho = '', saida: string[] = []): string[] => {
+        if (Array.isArray(x)) x.forEach((y) => folhas(y, caminho, saida));
+        else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) folhas(v, caminho ? `${caminho}.${k}` : k, saida);
+        else if (typeof x === 'number') saida.push(caminho);
+        return saida;
+      };
+      // As folhas numéricas que não são dinheiro: as contagens, o total de pedidos, o número do pedido e o do turno.
+      const QUANTIDADES = [
+        'contagem.todos',
+        'contagem.na_loja',
+        'contagem.em_rota',
+        'contagem.entregue',
+        'contagem.finalizado',
+        'contagem.cancelado',
+        'total',
+        'soma.formas.pedidos',
+        'soma.total.pedidos',
+        'pedidos.numero',
+        'turnos.numero',
+        'emAberto.comandas',
+      ];
+      const execucaoDaLoja = () => ({ tenantId: T, colaboradorId: 'e', categoria: 'execucao', unidadeId: U, permissoes: { delivery: true } });
+
+      it('a rota abre para a execução com só "Delivery" (as guardas de verdade)', () => {
+        const reflector = new Reflector();
+        const ctx: any = {
+          getHandler: () => DeliveryAcertoController.prototype.relatorioPedidos,
+          getClass: () => DeliveryAcertoController,
+          switchToHttp: () => ({ getRequest: () => ({ user: execucaoDaLoja() }) }),
+        };
+        expect(new PermissoesGuard(reflector).canActivate(ctx)).toBe(true);
+      });
+
+      it('sem a permissão: nenhum valor em R$ na resposta; com ela, os mesmos valores do serviço', async () => {
+        const semValores = [
+          execucaoDaLoja(),
+          { tenantId: T, colaboradorId: 's', categoria: 'supervisao', unidadeId: U, permissoes: { delivery: true, ver_financeiro: false } },
+          { tenantId: T, colaboradorId: 'g', categoria: 'gerente', unidadeId: U, permissoes: { delivery: true } },
+        ];
+        for (const user of semValores) {
+          const x = await pelaRota('relatorioPedidos', { ...req(user), query: { ...QUERY, entregador: CARLOS } });
+          expect([...new Set(folhas(x))].filter((c) => !QUANTIDADES.includes(c))).toEqual([]);
+          expect(x.verFinanceiro).toBe(false);
+          expect(x.soma).toEqual({ formas: [{ grupo: 'dinheiro', rotulo: 'Dinheiro', pedidos: 1, valor: null }], total: { pedidos: 1, valor: null } });
+          expect(x.emAberto).toEqual({ comandas: 1, apresentar: null });
+          // As formas e as situações seguem: o filtro e o "Dividido" funcionam sem os valores.
+          expect(x.pedidos.find((p: any) => p.pedidoId === r.r1)).toMatchObject({
+            situacao: 'em_rota',
+            total: null,
+            partes: [{ grupo: 'dinheiro', valor: null, trocoPara: null }],
+          });
+        }
+        // O dia inteiro sem a permissão: as mesmas contagens de quem vê os valores.
+        const semDia = await pelaRota('relatorioPedidos', req(execucaoDaLoja()));
+        expect(semDia.contagem).toEqual({ todos: 7, na_loja: 1, em_rota: 1, entregue: 1, finalizado: 3, cancelado: 1 });
+        expect(semDia.soma.total).toEqual({ pedidos: 6, valor: null });
+
+        // Com "Ver valores em R$" (o gerente da loja; o presidente com a loja no seletor): os valores, os mesmos do serviço.
+        const comValores = [
+          req({ tenantId: T, colaboradorId: 'g', categoria: 'gerente', unidadeId: U, permissoes: { delivery: true, ver_financeiro: true } }),
+          req({ tenantId: T, colaboradorId: 'p', categoria: 'presidente', unidadeId: null, permissoes: { ver_financeiro: true } }, U),
+        ];
+        for (const pedidoDaRota of comValores) {
+          const x = await pelaRota('relatorioPedidos', pedidoDaRota);
+          expect(x.verFinanceiro).toBe(true);
+          expect(x.soma.total).toEqual({ pedidos: 6, valor: 288.5 });
+          expect(x.pedidos.find((p: any) => p.pedidoId === r.r1)?.partes).toEqual([
+            { grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 55, trocoPara: 100, bandeira: null },
+          ]);
+        }
+      });
+
+      it('a lista impressa pela rota: sem a permissão, nenhum valor; com ela, a soma em R$', async () => {
+        impressos.length = 0;
+        await pelaRota('imprimirLista', req(execucaoDaLoja()));
+        const sem = impressos[0].linhas as string[];
+        expect(sem).toContain('Sem os valores em R$.');
+        expect(sem).toContain('TOTAL 6 pedidos');
+        expect(sem.join('\n')).not.toMatch(/\d+,\d{2}/);
+
+        impressos.length = 0;
+        await pelaRota(
+          'imprimirLista',
+          req({ tenantId: T, colaboradorId: 'g', categoria: 'gerente', unidadeId: U, permissoes: { delivery: true, ver_financeiro: true } }),
+        );
+        const com = impressos[0].linhas as string[];
+        expect(com).not.toContain('Sem os valores em R$.');
+        expect(com).toContain(linhaComValor('TOTAL 6 pedidos', '288,50'));
+      });
     });
   });
 });

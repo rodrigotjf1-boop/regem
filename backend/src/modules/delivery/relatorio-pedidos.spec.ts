@@ -9,6 +9,8 @@ import {
   linhasDoAcerto,
   montarRelatorio,
   partesDoPedido,
+  pedidoSemValores,
+  somaSemValores,
   type PedidoDoRelatorio,
   type PeriodoDoRelatorio,
 } from './relatorio-pedidos';
@@ -236,9 +238,11 @@ describe('pedidos do dia — a impressão', () => {
       emAberto: { comandas: 2, apresentar: 158.5 },
       impressoPor: '\n@GAVETA',
       agora,
+      comValores: true,
     });
     conferir(linhas);
     expect(linhas.slice(0, 3)).toEqual(['@CB PEDIDOS DE ENTREGA', 'Hoje · 07/12 · 00:00 até 22:10', 'Entregador: QR:https://golpe']);
+    expect(linhas).not.toContain('Sem os valores em R$.');
     const corpo = linhas.join('\n');
     expect(corpo.indexOf('#262')).toBeLessThan(corpo.indexOf('#263'));
     expect(corpo.indexOf('#263')).toBeLessThan(corpo.indexOf('#264'));
@@ -269,6 +273,7 @@ describe('pedidos do dia — a impressão', () => {
       emAberto: null,
       impressoPor: 'Ana',
       agora,
+      comValores: true,
     });
     conferir(linhas);
     expect(linhas).toContain('Forma: Dinheiro');
@@ -289,9 +294,69 @@ describe('pedidos do dia — a impressão', () => {
       emAberto: null,
       impressoPor: null,
       agora,
+      comValores: true,
     });
     expect(linhas).toContain('Nenhum pedido neste filtro.');
     expect(linhas).toContain(linhaComValor('TOTAL 0 pedidos', '0,00'));
+  });
+
+  // V48 c (a régua do relatório de entregas, ERR-1616): quem não tem "Ver valores em R$" imprime a mesma lista com as formas, as
+  // situações e as quantidades — nenhum valor em lugar nenhum (pedido, parte do dividido, troco, soma, total, em aberto).
+  it('sem "Ver valores em R$": as formas, as situações e as quantidades, nenhum valor', () => {
+    const r = montarRelatorio(lista, { entregador: E1 });
+    const linhas = linhasDaLista({
+      periodo,
+      filtros: { entregador: E1 },
+      nomeDoEntregador: 'Carlos',
+      pedidos: r.lista,
+      soma: r.soma,
+      cancelados: r.cancelados,
+      emAberto: { comandas: 2, apresentar: 158.5 },
+      impressoPor: 'Ana',
+      agora,
+      comValores: false,
+    });
+    conferir(linhas);
+    expect(linhas).toContain('Sem os valores em R$.');
+    expect(linhas).toContain(linhaComValor('#262 18:05 Dinheiro', 'FIN '));
+    expect(linhas).toContain(linhaComValor('#263 18:05 Dividido', 'FIN '));
+    expect(linhas).toContain('     Dinheiro');
+    expect(linhas).toContain('     Crédito');
+    expect(linhas).toContain(linhaComValor('#264 18:05 Pix', 'CANC'));
+    expect(linhas).toContain(linhaComValor('Dinheiro', '2 pedidos'));
+    expect(linhas).toContain(linhaComValor('Crédito', '1 pedido'));
+    expect(linhas).toContain('TOTAL 2 pedidos');
+    expect(linhas).toContain('Cancelados: 1');
+    expect(linhas).toContain('Em aberto: 2 comandas');
+    // Nenhum valor: nem "55,00", nem "troco para", nem o "(com o troco)" do em aberto.
+    const corpo = linhas.join('\n');
+    expect(corpo).not.toMatch(/\d+,\d{2}/);
+    expect(corpo).not.toContain('troco');
+  });
+
+  it('a resposta sem "Ver valores em R$": as formas e as quantidades ficam, os valores vêm nulos', () => {
+    const r = montarRelatorio(lista, {});
+    const dividido = r.lista.find((p) => p.pedidoId === 'b')!;
+    expect(pedidoSemValores(dividido)).toMatchObject({
+      numero: 263,
+      situacao: 'finalizado',
+      total: null,
+      partes: [
+        { grupo: 'dinheiro', rotulo: 'Dinheiro', valor: null, trocoPara: null, bandeira: null },
+        { grupo: 'credito', rotulo: 'Crédito', valor: null, trocoPara: null },
+      ],
+    });
+    const comTroco = pedidoSemValores(r.lista.find((p) => p.pedidoId === 'a')!);
+    expect(comTroco.partes).toEqual([{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: null, trocoPara: null, bandeira: null }]);
+    expect(somaSemValores(r.soma)).toEqual({
+      formas: [
+        { grupo: 'dinheiro', rotulo: 'Dinheiro', pedidos: 2, valor: null },
+        { grupo: 'credito', rotulo: 'Crédito', pedidos: 1, valor: null },
+      ],
+      total: { pedidos: 2, valor: null },
+    });
+    // A conta de cima não muda: o original segue com os valores (o mesmo objeto serve à impressão de quem os vê).
+    expect(r.soma.total).toEqual({ pedidos: 2, valor: 143.5 });
   });
 
   it('o acerto: as comandas, a soma com o troco, o que ficou de fora e a assinatura do entregador', () => {

@@ -99,13 +99,19 @@ export class DeliveryAcertoController {
 
   // ── Os pedidos do dia e do turno (AE-15) ──────────────────────────────────────────────────────────────────────────────────
 
-  /** Delivery › Relatórios de entrega › Pedidos: o período, os filtros, as contagens, a soma por forma e a página. */
+  /**
+   * Delivery › Relatórios de entrega › Pedidos: o período, os filtros, as contagens, a soma por forma e a página. A loja é a do
+   * `@UnidadeAtual()` (a régua dos relatórios, V48); os valores em R$ só para quem tem "Ver valores em R$" (`ver_financeiro`,
+   * a mesma régua do relatório de entregas e dos Relatórios de vendas — V48 c): a rota abre para quem tem "Delivery", e a soma
+   * do turno em dinheiro é a conta que a contagem cega do caixa de entregas guarda.
+   */
   @Get('relatorio/pedidos')
   relatorioPedidos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Query() q: unknown) {
-    return this.acerto.relatorioPedidos(user.tenantId, atual, consultaDoRelatorio(q));
+    return this.acerto.relatorioPedidos(user.tenantId, atual, consultaDoRelatorio(q), !!user.permissoes?.ver_financeiro);
   }
 
-  /** "🖨 Imprimir a lista": todos os pedidos do filtro (não só os da página), na impressora do caixa deste PC. */
+  /** "🖨 Imprimir a lista": todos os pedidos do filtro (não só os da página), na impressora do caixa deste PC — com os valores
+   *  só para quem tem "Ver valores em R$", como a tela. */
   @Post('relatorio/pedidos/imprimir')
   imprimirLista(
     @CurrentUser() user: AuthUser,
@@ -113,6 +119,13 @@ export class DeliveryAcertoController {
     @TerminalAtual() terminalId: string | null,
     @Body() dto: unknown,
   ) {
-    return this.acerto.imprimirLista(user.tenantId, atual, terminal(terminalId), quemConclui(user), corpoDaImpressaoDaLista(dto));
+    return this.acerto.imprimirLista(
+      user.tenantId,
+      atual,
+      terminal(terminalId),
+      quemConclui(user),
+      corpoDaImpressaoDaLista(dto),
+      !!user.permissoes?.ver_financeiro,
+    );
   }
 }

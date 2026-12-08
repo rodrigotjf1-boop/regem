@@ -1698,12 +1698,16 @@ export const api = {
   // "Imprimir o acerto": a folha do lote recebido (até 30 dias), na impressora do caixa.
   acertoImprimir: (lote: string) =>
     req('/delivery/acerto/imprimir', { method: 'POST', body: JSON.stringify({ lote }) }) as Promise<{ enfileirados: number; aviso?: string | null }>,
-  // Os pedidos do dia e do turno (AE-15): hoje, outro dia ou um turno do caixa de entregas, com os filtros e a página.
-  relatorioPedidosDelivery: (q: ConsultaDoRelatorio, limite: number) =>
-    req(`/delivery/relatorio/pedidos?${new URLSearchParams({ ...camposDaConsulta(q), limite: String(limite) }).toString()}`) as Promise<RelatorioDePedidos>,
-  // "Imprimir a lista": todos os pedidos do filtro, montados no servidor, na impressora do caixa.
-  relatorioPedidosImprimir: (q: ConsultaDoRelatorio) =>
-    req('/delivery/relatorio/pedidos/imprimir', { method: 'POST', body: JSON.stringify(camposDaConsulta(q)) }) as Promise<{
+  // Os pedidos do dia e do turno (AE-15): hoje, outro dia ou um turno do caixa de entregas, com os filtros e a página — da
+  // loja em uso; `todas` = o total das lojas (só o presidente, como os outros relatórios — V48).
+  relatorioPedidosDelivery: (q: ConsultaDoRelatorio, limite: number, todas?: boolean) =>
+    req(
+      `/delivery/relatorio/pedidos?${new URLSearchParams({ ...camposDaConsulta(q), limite: String(limite) }).toString()}`,
+      daRede(todas),
+    ) as Promise<RelatorioDePedidos>,
+  // "Imprimir a lista": todos os pedidos do filtro, montados no servidor, na impressora do caixa (a mesma loja da tela).
+  relatorioPedidosImprimir: (q: ConsultaDoRelatorio, todas?: boolean) =>
+    req('/delivery/relatorio/pedidos/imprimir', { method: 'POST', body: JSON.stringify(camposDaConsulta(q)), ...daRede(todas) }) as Promise<{
       enfileirados: number;
       aviso?: string | null;
     }>,

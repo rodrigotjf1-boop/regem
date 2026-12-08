@@ -399,6 +399,19 @@ try {
     'Dividido: 🧾 R$ 20,00 pago online + ⚡ R$ 15,00 no Pix na maquininha + 🎫 R$ 10,00 no vale + R$ 5,00 a combinar',
   );
   assert.equal(pagamento([]), '—');
+  // Sem "Ver valores em R$" (V48 c — a régua do relatório de entregas, ERR-1616): as formas, nenhum valor; e o valor que vem NULO
+  // do servidor nunca vira "R$ 0,00" (o `brl` de nulo dá zero).
+  const semValores = (partes, detalheOnline = null) => A.pagamentoNaLinha({ partes, detalheOnline }, false);
+  assert.equal(semValores([pp('dinheiro', 'Dinheiro', 52.9, { trocoPara: 60 })]), '💵 Dinheiro');
+  assert.equal(semValores([pp('credito', 'Crédito', 74, { bandeira: 'Visa' })]), '💳 Crédito · Visa');
+  assert.equal(semValores([pp('online', 'Pago online', 40)], 'Pix no cardápio'), '🧾 Pago online · Pix no cardápio');
+  assert.equal(
+    semValores([pp('dinheiro', 'Dinheiro', 30, { trocoPara: 50 }), pp('credito', 'Crédito', 58.5)]),
+    'Dividido: 💵 em dinheiro + 💳 no crédito',
+  );
+  assert.equal(pagamento([pp('dinheiro', 'Dinheiro', null), pp('credito', 'Crédito', null)]), 'Dividido: 💵 em dinheiro + 💳 no crédito');
+  assert.equal(pagamento([pp('dinheiro', 'Dinheiro', null)]), '💵 Dinheiro');
+  assert.equal(pagamento([pp('outro', 'A combinar', null), pp('pix', 'Pix na maquininha', null)]), 'Dividido: a combinar + ⚡ no Pix na maquininha');
 
   const ent = (extra) => ({ entregaDoCanal: null, semEntregador: false, entregadorNome: null, entregadorId: null, ...extra });
   assert.deepEqual(A.entregadorNaLinha(ent({ entregaDoCanal: 'iFood' })), { texto: 'Entregador do iFood', alerta: false });
@@ -637,17 +650,18 @@ try {
     assert.equal(Number(/const LIMITE_MAXIMO = (\d+);/.exec(pedidosTsx)?.[1]), porta.LIMITE_MAXIMO_DA_LISTA, 'o máximo da lista: o da porta');
   }
 
-  // A tela manda a consulta pela mesma função (a lista com a página; a impressão sem ela).
+  // A tela manda a consulta pela mesma função (a lista com a página; a impressão sem ela) e a mesma loja nas duas: a em uso, ou
+  // o total das lojas com "Somar todas as lojas" (`daRede`, V48).
   const api = ler('lib', 'api.ts');
   assert.match(
     api,
-    /relatorioPedidosDelivery: \(q: ConsultaDoRelatorio, limite: number\) =>\s*req\(`\/delivery\/relatorio\/pedidos\?\$\{new URLSearchParams\(\{ \.\.\.camposDaConsulta\(q\), limite: String\(limite\) \}\)/,
-    'api: a lista não monta a consulta por camposDaConsulta',
+    /relatorioPedidosDelivery: \(q: ConsultaDoRelatorio, limite: number, todas\?: boolean\) =>\s*req\(\s*`\/delivery\/relatorio\/pedidos\?\$\{new URLSearchParams\(\{ \.\.\.camposDaConsulta\(q\), limite: String\(limite\) \}\)\.toString\(\)\}`,\s*daRede\(todas\),\s*\)/,
+    'api: a lista não monta a consulta por camposDaConsulta (ou não leva a loja)',
   );
   assert.match(
     api,
-    /relatorioPedidosImprimir: \(q: ConsultaDoRelatorio\) =>\s*req\('\/delivery\/relatorio\/pedidos\/imprimir', \{ method: 'POST', body: JSON\.stringify\(camposDaConsulta\(q\)\) \}\)/,
-    'api: a impressão da lista não manda os mesmos campos (sem o limite)',
+    /relatorioPedidosImprimir: \(q: ConsultaDoRelatorio, todas\?: boolean\) =>\s*req\('\/delivery\/relatorio\/pedidos\/imprimir', \{ method: 'POST', body: JSON\.stringify\(camposDaConsulta\(q\)\), \.\.\.daRede\(todas\) \}\)/,
+    'api: a impressão da lista não manda os mesmos campos (sem o limite) e a mesma loja',
   );
 
   // ── 4) as telas ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -742,6 +756,30 @@ try {
   assert.match(pedidos, /n: dados\.contagem\.todos/, 'relatório: a contagem das situações não é a do servidor');
   assert.match(pedidos, /aria-pressed=\{periodo === p\.valor\}/, 'relatório: o período sem aria-pressed');
   assert.match(pedidos, /<ListaDados<PedidoDoRelatorio>/, 'relatório: a lista não decide tabela × cartões pelo espaço (V45)');
+  // A régua dos relatórios (V48): a loja em uso escrita junto do período, "Somar todas as lojas" (só o presidente com mais de uma)
+  // e a mesma loja na lista e na impressão; os valores em R$ só com "Ver valores em R$" — a permissão E o servidor dizendo que
+  // mandou (V48 c, ERR-1616): sem ela, a contagem por forma, sem a coluna Total, sem o valor do "em aberto" e da gaveta.
+  assert.match(pedidos, /const loja = useEscopoDeLoja\(\);/, 'relatório: sem o escopo de loja dos relatórios');
+  assert.match(pedidos, /api\.relatorioPedidosDelivery\(q, lim, loja\.total\)/, 'relatório: a lista não leva a loja ("Somar todas as lojas")');
+  assert.match(pedidos, /api\.relatorioPedidosImprimir\(consulta, loja\.total\)/, 'relatório: a impressão não leva a mesma loja da tela');
+  assert.match(pedidos, /const chave = JSON\.stringify\(\{ \.\.\.consulta, todas: loja\.total \}\);/, 'relatório: trocar a loja não relê');
+  assert.match(pedidos, /\{linhaDoPeriodo\(dados\.periodo, hoje\)\} · \{loja\.texto\}/, 'relatório: a tela não escreve de qual loja são os números (V48)');
+  assert.match(pedidos, /\{loja\.opcao && \(/, 'relatório: falta o "Somar todas as lojas"');
+  assert.match(pedidos, /setVerFin\(podeVerFinanceiro\(\)\);/, 'relatório: a permissão "Ver valores em R$" não é lida');
+  assert.match(pedidos, /const veValores = verFin && dados\?\.verFinanceiro !== false;/, 'relatório: os valores sem a régua da permissão E do servidor');
+  assert.match(pedidos, /\.\.\.\(veValores\s*\?\s*\[\s*\{\s*titulo: 'Total',/, 'relatório: a coluna Total aparece sem "Ver valores em R$"');
+  assert.match(pedidos, /pagamentoNaLinha\(p, veValores\)/, 'relatório: o pagamento na linha mostra valores sem a permissão');
+  assert.match(pedidos, /comValores=\{veValores\}/, 'relatório: a gaveta do pedido sem a régua dos valores');
+  assert.match(pedidos, /\{veValores && f\.valor != null \? brl\(f\.valor\) : nPedidos\(f\.pedidos\)\}/, 'relatório: a soma por forma sem a régua');
+  assert.match(pedidos, /\{veValores && dados\.soma\.total\.valor != null \? \(/, 'relatório: o total da soma sem a régua');
+  assert.match(pedidos, /\{veValores && dados\.emAberto\.apresentar != null && ` · \$\{brl\(dados\.emAberto\.apresentar\)\}`\}/, 'relatório: o "em aberto" sem a régua');
+  // Cada `brl(` da aba fica dentro da régua: contados os que existem, todos conferidos acima (um novo pede a conferência dele).
+  assert.equal((pedidos.match(/brl\(/g) ?? []).length, 4, 'relatório: um valor em R$ novo na aba — ponha-o na régua do "Ver valores em R$" e confira aqui');
+  const gavetaDoPedido = ler('components', 'delivery', 'relatorio-pedido-gaveta.tsx');
+  assert.match(gavetaDoPedido, /pagamentoNaLinha\(p, comValores\)/, 'gaveta do pedido: o pagamento com valores sem a permissão');
+  assert.match(gavetaDoPedido, /\{comValores && p\.total != null && \(/, 'gaveta do pedido: o Total sem a permissão');
+  assert.match(gavetaDoPedido, /comValores && it\.precoUnitario != null \?/, 'gaveta do pedido: o preço dos itens sem a permissão');
+  assert.equal((gavetaDoPedido.match(/brl\(/g) ?? []).length, 1, 'gaveta do pedido: um valor em R$ novo — ponha-o na régua e confira aqui');
 
   const porEntregador = ler('components', 'delivery', 'relatorio-por-entregador.tsx');
   assert.match(porEntregador, /soAMaisNova/, 'por entregador: a leitura mais nova (V64)');

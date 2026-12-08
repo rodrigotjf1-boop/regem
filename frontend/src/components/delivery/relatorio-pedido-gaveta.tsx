@@ -26,15 +26,18 @@ import {
 // "VER" NA LINHA DOS PEDIDOS DO DIA E DO TURNO (AE-15): o pedido em gaveta — o modelo dos Relatórios, o detalhe ao lado da
 // lista — com o que a linha mostra, os itens da venda e a linha do tempo, as mesmas peças do detalhe do Painel. O Painel só
 // tem os pedidos abertos e os finalizados das últimas horas; o relatório chega a qualquer dia. Só mostra: a única ação é
-// reimprimir a via, a mesma da linha.
+// reimprimir a via, a mesma da linha. `comValores`: a régua da lista ("Ver valores em R$" — V48 c); sem ela, nem o total,
+// nem o valor das formas, nem o preço dos itens.
 
 export function RelatorioPedidoGaveta({
   pedido: p,
+  comValores,
   reimprimindo,
   aoReimprimir,
   aoFechar,
 }: {
   pedido: PedidoDoRelatorio;
+  comValores: boolean;
   reimprimindo: boolean;
   aoReimprimir: (p: PedidoDoRelatorio) => void;
   aoFechar: () => void;
@@ -89,9 +92,13 @@ export function RelatorioPedidoGaveta({
         <dt className={`text-xs font-bold ${texto2}`}>Entregador</dt>
         <dd className="m-0">{ent.alerta ? <Selo tom="aviso">{ent.texto}</Selo> : ent.texto}</dd>
         <dt className={`text-xs font-bold ${texto2}`}>Pagamento</dt>
-        <dd className="m-0 min-w-0 break-words">{pagamentoNaLinha(p)}</dd>
-        <dt className={`text-xs font-bold ${texto2}`}>Total</dt>
-        <dd className="m-0 font-mono font-bold">{brl(p.total)}</dd>
+        <dd className="m-0 min-w-0 break-words">{pagamentoNaLinha(p, comValores)}</dd>
+        {comValores && p.total != null && (
+          <>
+            <dt className={`text-xs font-bold ${texto2}`}>Total</dt>
+            <dd className="m-0 font-mono font-bold">{brl(p.total)}</dd>
+          </>
+        )}
         <dt className={`text-xs font-bold ${texto2}`}>Situação</dt>
         <dd className="m-0">
           <Selo tom={sit.tom} quebrar>
@@ -121,7 +128,7 @@ export function RelatorioPedidoGaveta({
         ) : (
           <ItensDoPedido
             itens={itens}
-            valor={(it) => (it.precoUnitario != null ? Number(it.precoUnitario) * Number(it.quantidade ?? 1) : null)}
+            valor={(it) => (comValores && it.precoUnitario != null ? Number(it.precoUnitario) * Number(it.quantidade ?? 1) : null)}
           />
         )}
       </section>
