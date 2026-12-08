@@ -255,6 +255,8 @@ describe('EDGE-R1-70: "Verificar atualização" com a política de rede do servi
     const s = servico({ execute: jest.fn() });
     s.transporteDaNuvem = transporte;
     s.setState = async (k: string, v: string) => void (estado[k] = v);
+    // EDGE-R1-126: a oferta vai numa instrução só (`gravarOferta`) — a de verdade: atualizacao-status-r1.spec.ts.
+    s.gravarOferta = async (v: Record<string, string>) => void Object.assign(estado, v);
     return { s, estado };
   }
 

@@ -364,6 +364,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     'update_disponivel',
     'update_notas',
     'update_atual_recolhida',
+    'update_verificado_em',
     'update_agendado_para',
     'update_agendado_versao',
   ];
@@ -410,6 +411,8 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       revertida: !!disp && revertida === disp,
       // A distribuição RECOLHEU a versão que este servidor roda (a tela avisa).
       versaoAtualRecolhida: e.get('update_atual_recolhida') === '1',
+      // EDGE-R1-126: quando a oferta acima foi obtida (gravada JUNTO com ela pela verificação da tela); null = gravada sem a data.
+      verificadoEm: e.get('update_verificado_em') || null,
       emOperacao: await this.operacaoEmAndamento(),
       // Parado há mais de 20 min sem terminar → `interrompida` (a tela libera os botões — ERR-322).
       progresso: progressoParaTela(this.progressoAgora()),
@@ -512,6 +515,15 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   private prazoDaVerificacaoMs = PRAZO_DA_VERIFICACAO_MS;
   private prazoDoEnvioDeLogsMs = PRAZO_DO_ENVIO_DE_LOGS_MS;
 
+  /** A oferta numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada (EDGE-R1-126). */
+  private async gravarOferta(valores: Record<string, string>): Promise<void> {
+    const linhas = Object.entries(valores).map(([chave, valor]) => sql`(${chave}, ${valor})`);
+    await this.db.execute(
+      sql`insert into sync_state (chave, valor) values ${sql.join(linhas, sql`, `)}
+          on conflict (chave) do update set valor = excluded.valor`,
+    );
+  }
+
   // Verifica AO VIVO na nuvem agora (botão "Verificar atualização"). Manda o token do
   // servidor: a nuvem decide se ESTA loja já está na fatia do release (distribuição escalonada).
   // EDGE-R1-70: com a política de rede do servidor da loja (`chamada-a-nuvem.ts` = `rede-regras.mjs` do daemon) — antes, UM
@@ -546,14 +558,28 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       this.logger.warn(`verificar atualização: resposta da nuvem ilegível — ${e?.message ?? e}`);
       return { ok: false, atual, disponivel: false, erro: 'A resposta da nuvem veio ilegível. Tente de novo em instantes.' };
     }
-    if (info.atualizar) {
-      await this.setState('update_disponivel', info.ultima ?? '');
-      await this.setState('update_url', info.url ?? '');
-      await this.setState('update_notas', info.notas ?? '');
-    } else {
-      await this.setState('update_disponivel', '');
+    // EDGE-R1-126 (auditoria do Edge, PDF 345cb252): eram quatro gravações soltas — a falha só na das notas deixava a 1.32.3 com as
+    // notas da 1.32.2 e o recolhimento de antes (falso), e a tela lia a mistura. Agora a oferta inteira (versão, endereço, notas,
+    // recolhimento) e QUANDO foi obtida vão numa instrução só (várias linhas no mesmo `insert … on conflict` = tudo ou nada): na
+    // falha, nada muda e continua valendo a última verificação completa, com a data dela.
+    const oferta: Record<string, string> = {
+      update_disponivel: info.atualizar ? String(info.ultima ?? '') : '',
+      update_url: info.atualizar ? String(info.url ?? '') : '',
+      update_notas: info.atualizar ? String(info.notas ?? '') : '',
+      update_atual_recolhida: info.versaoAtualRecolhida ? '1' : '',
+      update_verificado_em: new Date().toISOString(),
+    };
+    try {
+      await this.gravarOferta(oferta);
+    } catch (e: any) {
+      this.logger.error(`verificar atualização: não gravei a oferta (${e?.message ?? e}) — continua valendo a última verificação completa`);
+      return {
+        ok: false,
+        atual,
+        disponivel: false,
+        erro: 'Não consegui guardar o resultado da verificação no banco do servidor da loja. Continua valendo a última verificação completa.',
+      };
     }
-    await this.setState('update_atual_recolhida', info.versaoAtualRecolhida ? '1' : '');
     return {
       ok: true,
       atual,

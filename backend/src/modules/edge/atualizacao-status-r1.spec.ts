@@ -159,4 +159,89 @@ comBanco('no Postgres de verdade (sync_state como o sync-daemon a cria)', () => 
       expect(avisos.join('\n')).toMatch(/não li o estado no banco do servidor/);
     });
   });
+
+  describe('EDGE-R1-126', () => {
+    beforeEach(async () => {
+      // A oferta 1.32.2 já guardada (por uma verificação completa anterior), sem recolhimento.
+      await pool.query(
+        `insert into sync_state (chave, valor) values ('update_disponivel', '1.32.2'), ('update_url', 'https://pacote.teste/1.32.2.zip'),
+           ('update_notas', 'notas da 1.32.2'), ('update_atual_recolhida', ''), ('update_verificado_em', '2026-12-07T10:00:00.000Z')`,
+      );
+    });
+    const oferta132_3 = {
+      atualizar: true,
+      ultima: '1.32.3',
+      url: 'https://pacote.teste/1.32.3.zip',
+      notas: 'notas da 1.32.3',
+      versaoAtualRecolhida: true,
+    };
+
+    it('a gravação das notas interrompida: nada muda — a 1.32.2 com as notas dela e sem recolhimento (antes: 1.32.3 com as notas da 1.32.2)', async () => {
+      // Interrompe SÓ a gravação das notas novas no banco da loja.
+      await pool.query(`
+        create or replace function falha_nas_notas() returns trigger language plpgsql as $f$
+        begin
+          if new.chave = 'update_notas' and new.valor = 'notas da 1.32.3' then
+            raise exception 'could not extend file "base/16384/2619": No space left on device';
+          end if;
+          return new;
+        end $f$`);
+      await pool.query(`create trigger falha_nas_notas before insert or update on sync_state for each row execute function falha_nas_notas()`);
+      const avisos: string[] = [];
+      const s = servico(drizzle(pool) as any, avisos);
+      s.transporteDaNuvem = nuvemQueOferece(oferta132_3);
+      const r: any = await s.verificarAtualizacao().catch((x: any) => ({ lancou: x }));
+      // A consulta manual falha, dizendo que vale a última verificação completa.
+      expect(r.ok).toBe(false);
+      expect(r.erro).toMatch(/Continua valendo a última verificação completa/);
+      expect(avisos.join('\n')).toMatch(/No space left on device/);
+      // Ao reabrir o estado: a oferta inteira é a de antes, com a data dela.
+      const st: any = await servico(drizzle(pool) as any).statusAtualizacao();
+      expect(st).toMatchObject({
+        disponivel: true,
+        ultima: '1.32.2',
+        notas: 'notas da 1.32.2',
+        versaoAtualRecolhida: false,
+        verificadoEm: '2026-12-07T10:00:00.000Z',
+      });
+      expect((await estado()).update_url).toBe('https://pacote.teste/1.32.2.zip');
+    });
+
+    it('controle sem a falha: a 1.32.3 com as notas dela, o recolhimento e a hora da verificação', async () => {
+      const s = servico(drizzle(pool) as any);
+      s.transporteDaNuvem = nuvemQueOferece(oferta132_3);
+      const antes = Date.now();
+      const r: any = await s.verificarAtualizacao();
+      expect(r).toMatchObject({ ok: true, disponivel: true, ultima: '1.32.3', versaoAtualRecolhida: true });
+      const st: any = await servico(drizzle(pool) as any).statusAtualizacao();
+      expect(st).toMatchObject({ disponivel: true, ultima: '1.32.3', notas: 'notas da 1.32.3', versaoAtualRecolhida: true });
+      expect(Date.parse(st.verificadoEm)).toBeGreaterThanOrEqual(antes - 1000);
+      expect((await estado()).update_url).toBe('https://pacote.teste/1.32.3.zip');
+    });
+
+    it('a nuvem diz que não há versão nova: a oferta inteira sai junto (versão, endereço, notas) e o recolhimento é o de agora', async () => {
+      const s = servico(drizzle(pool) as any);
+      s.transporteDaNuvem = nuvemQueOferece({ atualizar: false, ultima: '1.32.1', versaoAtualRecolhida: false });
+      await s.verificarAtualizacao();
+      const e = await estado();
+      expect([e.update_disponivel, e.update_url, e.update_notas, e.update_atual_recolhida]).toEqual(['', '', '', '']);
+      const st: any = await servico(drizzle(pool) as any).statusAtualizacao();
+      expect(st).toMatchObject({ disponivel: false, ultima: null, notas: null, versaoAtualRecolhida: false });
+    });
+
+    it('a gravação é UMA instrução (as cinco chaves juntas)', async () => {
+      const escritas: string[] = [];
+      const s = servico({
+        execute: jest.fn(async (q: any) => {
+          const t = textoDo(q);
+          if (/insert into sync_state/i.test(t)) escritas.push(t);
+          return { rows: [] };
+        }),
+      });
+      s.transporteDaNuvem = nuvemQueOferece(oferta132_3);
+      await s.verificarAtualizacao();
+      expect(escritas).toHaveLength(1);
+      expect((escritas[0].match(/\(\$\d+, \$\d+\)/g) ?? []).length).toBe(5);
+    });
+  });
 });
