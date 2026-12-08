@@ -398,6 +398,51 @@ try {
     assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
   });
 
+  // EDGE-R1-113 (auditoria do Edge, PDF 345cb252, 07/12/2026; V144) — o cenário do auditor: o código sai com 15 min; o diálogo
+  // na hora certa (15:00), num PC 20 min adiantado ("Este código venceu" na hora) e num 20 min atrasado (35:00).
+  transpilar(join(src, 'lib', 'prazo-do-codigo.ts'), 'prazo-do-codigo.mjs');
+  const P = await import(pathToFileURL(join(tmp, 'prazo-do-codigo.mjs')).href);
+  const real = Date.parse('2026-12-07T15:00:00Z'); // a hora do servidor ao emitir
+  const resposta = { codigo: '123456', expiraEm: new Date(real + 900_000).toISOString(), validoPorSeg: 900 };
+  const chegou = 5_000; // o relógio monotônico do navegador quando a resposta chegou
+  const antigo = (r, agoraDoPc) => Math.max(0, Math.round((new Date(r.expiraEm).getTime() - agoraDoPc) / 1000));
+  caso('EDGE-R1-113: o jeito ANTIGO (pelo relógio do PC) — adiantado 20 min "venceu" na hora; atrasado, 35:00 (o defeito)', () => {
+    assert.equal(antigo(resposta, real), 900);
+    assert.equal(antigo(resposta, real + 20 * 60_000), 0);
+    assert.equal(antigo(resposta, real - 20 * 60_000), 2100);
+  });
+  caso('EDGE-R1-113: pela duração no relógio monotônico — 15:00 nos três PCs, 14:00 um minuto depois, 0 no fim', () => {
+    for (const desvio of [0, 20 * 60_000, -20 * 60_000]) {
+      const prazo = P.prazoDoCodigo(resposta, chegou);
+      assert.equal(P.segundosQueFaltam(prazo, chegou, real + desvio), 900, `desvio ${desvio}`);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 60_000, real + desvio + 60_000), 840);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 900_000, real + desvio + 900_000), 0);
+      assert.equal(P.segundosQueFaltam(prazo, chegou + 999_000, real + desvio), 0); // nunca negativo
+    }
+  });
+  caso('EDGE-R1-113: o relógio do PC acertado NO MEIO da contagem (pulo de 20 min) não mexe no que falta', () => {
+    const prazo = P.prazoDoCodigo(resposta, chegou);
+    assert.equal(P.segundosQueFaltam(prazo, chegou + 120_000, real + 120_000 - 20 * 60_000), 780);
+  });
+  caso('EDGE-R1-113: servidor antigo (sem `validoPorSeg`) — pelo vencimento e o relógio do PC, como antes; sem nada, vencido', () => {
+    const prazo = P.prazoDoCodigo({ expiraEm: resposta.expiraEm }, chegou);
+    assert.deepEqual(prazo, { ateRelogio: real + 900_000 });
+    assert.equal(P.segundosQueFaltam(prazo, 0, real + 60_000), 840);
+    assert.equal(P.prazoDoCodigo({ expiraEm: resposta.expiraEm, validoPorSeg: null }, chegou).ateRelogio, real + 900_000);
+    assert.equal(P.segundosQueFaltam(P.prazoDoCodigo({}, chegou), chegou, real), 0);
+  });
+  caso('EDGE-R1-113: o diálogo conta pelo prazo (gerar e o código inicial da reativação); nada de `expiraEm − Date.now()`', () => {
+    const dialogos = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8');
+    assert.match(dialogos, /prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\)/);
+    assert.match(dialogos, /const prazo = codigo\.prazo \?\? prazoDoCodigo\(codigo, relogioMonotonico\(\)\);/);
+    assert.match(dialogos, /setResta\(segundosQueFaltam\(prazo, relogioMonotonico\(\), Date\.now\(\)\)\)/);
+    assert.doesNotMatch(dialogos, /new Date\(codigo\.expiraEm\)\.getTime\(\) - Date\.now\(\)/);
+    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\) \}/);
+    const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'equipamento', 'equipamento.service.ts'), 'utf8');
+    assert.match(servico, /validoPorSeg: CODIGO_VALE_MS \/ 1000, nome: alvo\.nome/, 'gerarCodigo deixou de mandar a duração');
+    assert.match(servico, /validoPorSeg: codigo \? CODIGO_VALE_MS \/ 1000 : null/, 'reativar deixou de mandar a duração');
+  });
+
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);
     process.exitCode = 1;

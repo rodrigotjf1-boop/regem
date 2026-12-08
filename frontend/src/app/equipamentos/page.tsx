@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { prazoDoCodigo, relogioMonotonico } from '@/lib/prazo-do-codigo';
 import { useRouter } from 'next/navigation';
 import { Ban, KeyRound, Plus, Printer, RotateCcw, Settings2, Tv } from 'lucide-react';
 import { api, getCategoria, getToken, getUnidadeAtual } from '@/lib/api';
@@ -450,7 +451,9 @@ export default function EquipamentosPage() {
           aoReativar={(r) => {
             setReativando(null);
             // PDV, salão e estação voltam com código novo: o PC pareia de novo.
-            if (r?.codigo) setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null } });
+            // O prazo pela duração, a partir de agora (EDGE-R1-113): o relógio do PC não decide se o código venceu.
+            if (r?.codigo)
+              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) } });
             void reload();
           }} />
       )}

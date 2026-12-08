@@ -50,6 +50,11 @@ export const INTEGRADORES = new Set(['gogem']);
 export const DIAS_PARA_REATIVAR = 30;
 /** O "visto" do integrador é regravado no máximo de hora em hora — o GoGeM chama a cada poucos minutos. */
 const INTEGRADOR_VISTO_MINUTOS = 60;
+/**
+ * Quanto vale o código de pareamento (gerar e reativar). A resposta leva o vencimento E a duração (`validoPorSeg`): a tela conta
+ * pela duração num relógio que não pula (EDGE-R1-113, V144) — o relógio do PC 20 min adiantado dizia "venceu" na hora.
+ */
+export const CODIGO_VALE_MS = 15 * 60 * 1000;
 
 /** Quem fez a alteração, para a auditoria (vem do usuário logado, no controller). */
 export type AtorEquipamento = { id: string; perfil: string };
@@ -221,7 +226,7 @@ export class EquipamentoService {
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
 
-    const expira = new Date(Date.now() + 15 * 60 * 1000); // 15 min é bastante
+    const expira = new Date(Date.now() + CODIGO_VALE_MS); // 15 min é bastante
     await this.db
       .update(equipamento)
       .set({ pareamentoCodigo: codigo, pareamentoExpiraEm: expira })
@@ -239,7 +244,8 @@ export class EquipamentoService {
       ...(via ? { atorTipo: via.atorTipo, origem: via.origem } : {}),
     });
     // Onde digitar (parear sem reinstalar, 22/10/2026): a tela diz o lugar certo de cada tipo, não o instalador.
-    return { codigo, expiraEm: expira, nome: alvo.nome, onde: ondeDigitar(alvo.tipo) };
+    // `validoPorSeg` (EDGE-R1-113): a tela conta o prazo pela DURAÇÃO no relógio que não pula, não pelo relógio do PC.
+    return { codigo, expiraEm: expira, validoPorSeg: CODIGO_VALE_MS / 1000, nome: alvo.nome, onde: ondeDigitar(alvo.tipo) };
   }
 
   // O PC troca o código pelo segredo. Público (o PC ainda não tem credencial),
@@ -1188,7 +1194,7 @@ export class EquipamentoService {
       }
       if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
     }
-    const expiraEm = codigo ? new Date(Date.now() + 15 * 60 * 1000) : null;
+    const expiraEm = codigo ? new Date(Date.now() + CODIGO_VALE_MS) : null;
     const [volta] = await this.db
       .update(equipamento)
       .set({
@@ -1211,7 +1217,8 @@ export class EquipamentoService {
       detalhe: { nome: volta.nome, tipo: volta.tipo, revogadoEm: row.revogadoEm ?? null, comCodigo, ...via?.detalhe },
       ...(via ? { atorTipo: via.atorTipo, origem: via.origem } : {}),
     });
-    return { ...this.publico(volta), codigo, expiraEm, onde: codigo ? ondeDigitar(volta.tipo) : null };
+    // `validoPorSeg` (EDGE-R1-113): o código inicial da reativação também se conta pela duração, no relógio que não pula.
+    return { ...this.publico(volta), codigo, expiraEm, validoPorSeg: codigo ? CODIGO_VALE_MS / 1000 : null, onde: codigo ? ondeDigitar(volta.tipo) : null };
   }
 
   /**
