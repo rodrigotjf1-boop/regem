@@ -28,6 +28,9 @@ const CAMPOS_DE_CUSTO = [
 export function fichaSemCusto<T extends Record<string, any>>(ficha: T) {
   const fora: Record<string, any> = { ...ficha, custoOculto: true };
   for (const campo of CAMPOS_DE_CUSTO) fora[campo] = null;
+  // A versão da composição (EST-R1-81) é um resumo que inclui o custo de cada linha: a ficha de uma linha só deixaria testar
+  // custos até achar o resumo igual. Quem não vê custo também não edita a ficha — não precisa dela.
+  if ('versaoComposicao' in fora) fora.versaoComposicao = null;
   if (Array.isArray(ficha.ingredientes))
     fora.ingredientes = ficha.ingredientes.map((i: any) => ({ ...i, custoUnitario: null }));
   return fora;

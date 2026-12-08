@@ -27,14 +27,20 @@ const linha = (n, nome, situacao, extra = {}) => ({
 const PREVIA = {
   arquivo: 'estoque-da-loja.csv',
   formato: 'generico',
-  colunas: { nome: 'Produto', comercial: 'Nome comercial', marcas: 'Marcas', unidade: 'Unidade', categoria: 'Categoria', minimo: null, custo: null, quantidade: null },
+  // A coluna do custo existe para o aviso da célula que não virou número (EST-R1-89): o "Pão" traz "dez reais".
+  colunas: { nome: 'Produto', comercial: 'Nome comercial', marcas: 'Marcas', unidade: 'Unidade', categoria: 'Categoria', minimo: null, custo: 'Custo médio', quantidade: null },
   linhas: [
     linha(2, 'Refrigerante de cola lata 350 ml', 'novo', { nomeComercial: 'REFRI COLA LT 350ML CX C/12', marcas: ['Coca-Cola', 'Pepsi'] }),
     linha(3, 'Água mineral sem gás 500 ml', 'novo'),
     linha(4, 'Farinha de trigo tipo 1', 'parecido', { unidadeArquivo: 'KG', unidade: 'kg', categoria: 'Secos', existente: { id: 'i1', nome: 'Farinha de trigo' } }),
     linha(5, 'Farinha de trigo', 'igual', { unidadeArquivo: 'KG', unidade: 'kg', categoria: 'Secos', existente: { id: 'i1', nome: 'Farinha de trigo' } }),
     linha(6, 'Água mineral sem gás 500 ml', 'repetido'),
-    linha(7, 'Pão de hambúrguer brioche com gergelim', 'novo', { unidadeArquivo: 'PCT', unidade: 'pct', categoria: 'Padaria' }),
+    linha(7, 'Pão de hambúrguer brioche com gergelim', 'novo', {
+      unidadeArquivo: 'PCT',
+      unidade: 'pct',
+      categoria: 'Padaria',
+      naoLidos: [{ campo: 'custo', coluna: 'Custo médio', valor: 'dez reais' }],
+    }),
   ],
   unidades: [
     { noArquivo: 'UN', sugestao: 'un', produtos: 3 },
@@ -103,12 +109,20 @@ export default async function roteiroImportar({ nav, base, ok, foto, larguras })
     await ateOPasso2(page);
     let m = await medir(page);
     ok(m.length === 0, `${w}: passo 2 (unidades) sem barra lateral e nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    // A célula de número que o servidor não leu (EST-R1-89): o aviso diz a linha, a coluna e o que veio, ANTES de importar.
+    const aviso = page.locator('[role="dialog"] [role="alert"]', { hasText: 'Não consegui ler o número' }).first();
+    const tAviso2 = (await aviso.isVisible()) ? await aviso.innerText() : '';
+    ok(/linha 7, coluna "Custo médio": "dez reais"/.test(tAviso2), `${w}: passo 2 avisa a célula não lida (${tAviso2.slice(0, 120)})`);
 
     await page.click('[role="dialog"] button:has-text("Conferir")');
     await page.waitForSelector('[role="dialog"] >> text=Pão de hambúrguer brioche com gergelim', { timeout: 10000 });
     await page.waitForTimeout(200);
     m = await medir(page);
     ok(m.length === 0, `${w}: passo 3 (conferência) sem barra lateral e nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    const tAviso3 = (await aviso.isVisible()) ? await aviso.innerText() : '';
+    ok(/linha 7, coluna "Custo médio": "dez reais"/.test(tAviso3), `${w}: passo 3 avisa a célula não lida (${tAviso3.slice(0, 120)})`);
+    const tLinha = await page.locator('[role="dialog"] tbody tr', { hasText: 'Pão de hambúrguer' }).first().innerText();
+    ok(/Custo médio: "dez reais" não é número — entra vazio/.test(tLinha), `${w}: a linha do produto diz que a célula entra vazia (${tLinha.replace(/\s+/g, ' ').slice(0, 140)})`);
 
     // Colunas ou empilhada: a coluna "Situação" visível OU a situação de cada produto dentro da célula dele — nunca as
     // duas, nunca nenhuma.

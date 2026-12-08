@@ -123,4 +123,24 @@ descrever('fornecedor: a mesma intenção cria um só (Postgres real)', () => {
     expect(dto.chave).toBe(chave);
     await expect(pipe.transform({ nome: 'Fornecedor teste', chave: 'x y' }, { type: 'body', metatype: CreateFornecedorDto })).rejects.toBeDefined();
   });
+
+  // EST-R1-106 (auditoria do Estoque, PDF de 06/12/2026): a busca comparava o texto cru — o CNPJ gravado com pontuação só era achado
+  // pela busca com a MESMA pontuação.
+  it('EST-R1-106: o CNPJ gravado "12.345.678/0001-90" é achado pelos dígitos sem pontuação (antes: nada), e o gravado só com dígitos pela busca formatada', async () => {
+    const t = await empresa();
+    await s.create(t, { nome: 'Atacado Formatado', cnpj: '12.345.678/0001-90' } as any);
+    await s.create(t, { nome: 'Atacado Cru', cnpj: '98765432000110' } as any);
+    await s.create(t, { nome: 'Distribuidora 2000', cnpj: '11.111.111/0001-11' } as any);
+    const nomes = async (busca: string) => ((await s.findAll(t, { busca })) as any[]).map((f) => f.nome);
+    expect(await nomes('12345678000190')).toEqual(['Atacado Formatado']); // antes: []
+    expect(await nomes('12.345.678/0001-90')).toEqual(['Atacado Formatado']); // o controle: igual a antes
+    expect(await nomes('98.765.432/0001-10')).toEqual(['Atacado Cru']); // antes: []
+    expect(await nomes('345678')).toEqual(['Atacado Formatado']); // parte dos dígitos
+    // Busca com letras segue pelo nome (o "2000" do nome não vira busca de dígitos no CNPJ).
+    expect(await nomes('Distribuidora 2000')).toEqual(['Distribuidora 2000']);
+    expect(await nomes('atacado')).toEqual(['Atacado Cru', 'Atacado Formatado']);
+    // Outra empresa não aparece.
+    const outra = await empresa();
+    expect(await s.findAll(outra, { busca: '12345678000190' })).toEqual([]);
+  });
 });

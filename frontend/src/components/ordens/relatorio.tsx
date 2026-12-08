@@ -5,8 +5,8 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
-import { FiltroSelect, Filtros, ListaDados, Vazio, dataBr, hojeIso, num, texto2 } from '@/components/ui/lista';
-import { diasAtras } from './ordem';
+import { FiltroSelect, Filtros, ListaDados, Vazio, dataBr, num, texto2 } from '@/components/ui/lista';
+import { periodoDosUltimosDias } from '@/lib/periodo-da-lista';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const PERIODOS = [
@@ -26,7 +26,9 @@ export function RelatorioOrdens() {
     setErro('');
     setDados(null);
     try {
-      setDados(await api.ordensRelatorio(diasAtras(Number(dias)), hojeIso()));
+      // "Últimos 7 dias" = sete datas contando hoje (EST-R1-97: o início era hoje − 7 e o de 06/12 trazia as ordens de 29/11).
+      const { inicio, fim } = periodoDosUltimosDias(Number(dias));
+      setDados(await api.ordensRelatorio(inicio, fim));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar o relatório');
     }

@@ -1984,6 +1984,10 @@ export class CardapioService {
           -- A embalagem do BALCÃO (mig 317) não sai no pedido do cardápio online: a falta dela
           -- não pode marcar o produto como "Esgotado" aqui.
           and fi.somente_balcao = false
+          -- Só a linha que a venda BAIXA (EST-R1-77): a mesma regra de vendas.acumularFicha — quantidade × fator de correção ÷
+          -- rendimento (0 ou vazio vale 1) maior que zero; a sub-receita com consumo 0 nem é aberta. Antes o insumo sem saldo
+          -- acrescentado com consumo 0 pausava o produto que a venda vendia sem tocar nele.
+          and fi.quantidade * fi.fator_correcao / coalesce(nullif(ft.rendimento, 0), 1) > 0
       `),
       // Itens de combo -> componentes. Traz TAMBÉM o item de revenda e o
       // `controla_estoque` do componente, para espelhar exatamente o que a venda
