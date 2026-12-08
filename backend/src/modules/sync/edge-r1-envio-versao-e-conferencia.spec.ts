@@ -15,6 +15,8 @@ import { SyncService } from './sync.service';
 //  • EDGE-R1-80: a versão da linha viajava em MILISSEGUNDO (o `Date` do pg pelo JSON) e o banco guarda MICROSSEGUNDO. A comanda
 //    editada na nuvem às .123100 e aqui às .123900 subia como .123: a nuvem ignorava a edição daqui (a mais nova) e as duas
 //    conferências por id (a contínua e a da descarga) diziam "nada falta". Agora a versão viaja como texto com o microssegundo.
+//  • EDGE-R1-82: a conferência contínua recomeçava SEMPRE na primeira tabela — a 1ª lenta estourava o prazo e as seguintes nunca
+//    eram conferidas. Agora a rodada guarda a tabela em que parou e o ciclo seguinte continua dali.
 // O daemon de verdade (processo filho) num banco de LOJA só deste arquivo (o daemon mexe no `sync_state`, sem empresa —
 // ERR-329/ERR-451/ERR-990); a nuvem é o SyncService de verdade sobre o banco do teste, filtrado pela empresa deste arquivo.
 const URL_PG = process.env.TEST_PG_URL;
@@ -284,5 +286,130 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
     });
     expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:03.123900Z'])).faltam).toEqual([]);
     expect((await conferir('pagamento_tef', 'atualizado_em', [tef], ['2026-12-07T15:00:04.000000Z'])).faltam).toEqual([tef]);
+  });
+});
+
+// ── A nuvem falsa (EDGE-R1-82) ────────────────────────────────────────────────────────────────────────────────────────
+
+type Nuvem = { srv: Server; url: string; conferidas: string[]; envios: any[][] };
+
+/** `atraso(tabela)`: quanto a conferência daquela tabela demora (e depois responde "nada falta"). `aoEnviar(lotes)`: chamado
+ *  (e esperado) antes de responder o envio. */
+async function nuvemFalsa(op: { atraso?: (tabela: string) => number; aoEnviar?: (lotes: any[]) => Promise<void> } = {}): Promise<Nuvem> {
+  const conferidas: string[] = [];
+  const envios: any[][] = [];
+  const srv = createServer(async (req, res) => {
+    let b = '';
+    for await (const c of req) b += c;
+    const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+    const json = (status: number, corpo: any) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(corpo));
+    };
+    try {
+      if (caminho === '/sync/push') {
+        const lotes: any[] = JSON.parse(b || '{}').lotes ?? [];
+        envios.push(lotes);
+        if (op.aoEnviar) await op.aoEnviar(lotes);
+        return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+      }
+      if (caminho === '/sync/conferir-envio') {
+        const c = JSON.parse(b || '{}');
+        conferidas.push(String(c.tabela));
+        const ms = op.atraso?.(String(c.tabela)) ?? 0;
+        if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+        return json(200, { faltam: [] });
+      }
+      if (caminho === '/sync/pull') return json(200, { tabelas: {}, cursores: {} });
+      if (caminho.startsWith('/edge/comandos')) return json(200, []);
+      return json(200, {});
+    } catch (e: any) {
+      return json(500, { message: String(e?.message ?? e) });
+    }
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+  return { srv, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`, conferidas, envios };
+}
+
+const daemonNaNuvemFalsa = (modo: string, cloud: string, extra: Record<string, string> = {}) =>
+  rodarNode([DAEMON, modo], {
+    EDGE_DATABASE_URL: URL_LOJA,
+    DATABASE_URL: URL_LOJA,
+    CLOUD_API: cloud,
+    SYNC_TOKEN: 'token-do-servidor',
+    SYNC_FETCH_RETRIES: '1',
+    EDGE_UNIDADE_ID: '',
+    ...extra,
+  });
+
+// ── EDGE-R1-82 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// O cenário do auditor: duas tabelas elegíveis com linha (comanda e comanda_item), o prazo padrão de 10 s e a resposta da 1ª
+// levando 11 s (com sucesso). Cada `--um-ciclo` é um processo novo (a memória da última rodada recomeça, como num reinício).
+descrever('EDGE-R1-82: a conferência por id continua da tabela em que parou', () => {
+  const T = randomUUID();
+
+  beforeAll(async () => {
+    await q(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-82')`, [T]);
+    const comanda = (await q(`insert into comanda (tenant_id, status, obs) values ($1, 'aberta', 'r1-82') returning id`, [T]))[0].id;
+    await q(`insert into comanda_item (tenant_id, comanda_id, descricao) values ($1, $2, 'Hambúrguer')`, [T, comanda]);
+  });
+
+  afterAll(async () => {
+    await q(`delete from comanda_item where tenant_id = $1`, [T]).catch(() => undefined);
+    await q(`delete from comanda where tenant_id = $1`, [T]).catch(() => undefined);
+  });
+
+  beforeEach(estadoLimpo);
+
+  it('a 1ª tabela leva 11 s: o ciclo seguinte confere a comanda_item (antes: a comanda em todo ciclo e a comanda_item nunca)', async () => {
+    const nuvem = await nuvemFalsa({ atraso: (t) => (t === 'comanda' ? 11_000 : 0) });
+    try {
+      const porCiclo: string[][] = [];
+      const rodada: (string | null)[] = []; // `conferencia_envio__rodada` depois de cada ciclo
+      const okDaComandaItem: unknown[] = []; // `okEm` da passada da comanda_item depois de cada ciclo
+      for (let i = 0; i < 3; i++) {
+        const antes = nuvem.conferidas.length;
+        const r = await daemonNaNuvemFalsa('--um-ciclo', nuvem.url);
+        expect(r.saida).toMatch(/sync ok/);
+        porCiclo.push(nuvem.conferidas.slice(antes));
+        rodada.push(await estado('conferencia_envio__rodada'));
+        okDaComandaItem.push(JSON.parse((await estado('conferencia_envio_comanda_item')) || '{}').okEm ?? null);
+      }
+      // O que cada ciclo conferiu. Ciclo 1: a comanda (11 s) e o prazo estoura. Ciclo 2: continua DALI — a comanda_item (antes:
+      // recomeçava na comanda, estourava de novo e a comanda_item nunca era conferida). Ciclo 3: rodada nova, da primeira tabela.
+      expect(porCiclo).toEqual([['comanda'], ['comanda_item'], ['comanda']]);
+      expect(okDaComandaItem[0]).toBeNull();
+      expect(okDaComandaItem[1]).toBeTruthy(); // a passada da comanda_item terminou no ciclo 2
+      // A rodada: guarda onde parou (ciclo 1), fecha depois de cobrir todas (ciclo 2) e guarda de novo (ciclo 3).
+      expect(rodada).toEqual([JSON.stringify({ proxima: 'comanda_item' }), '', JSON.stringify({ proxima: 'comanda_item' })]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('a tabela grande que estoura o prazo no meio continua da posição gravada dela, e depois as seguintes', async () => {
+    // Uma página por vez (`SYNC_CONFERENCIA_POR_PAGINA=1`) e cada resposta da comanda levando mais que o prazo: a comanda tem duas
+    // linhas — a 2ª página fica para o ciclo seguinte, que depois segue para a comanda_item.
+    await q(`insert into comanda (tenant_id, status, obs) values ($1, 'aberta', 'r1-82 b')`, [T]);
+    const nuvem = await nuvemFalsa({ atraso: (t) => (t === 'comanda' ? 1_100 : 0) });
+    const extra = { SYNC_CONFERENCIA_POR_PAGINA: '1', SYNC_CONFERENCIA_CONTINUA_LIMITE_MS: '1000' };
+    try {
+      const porCiclo: string[][] = [];
+      for (let i = 0; i < 3; i++) {
+        const antes = nuvem.conferidas.length;
+        const r = await daemonNaNuvemFalsa('--um-ciclo', nuvem.url, extra);
+        expect(r.saida).toMatch(/sync ok/);
+        porCiclo.push(nuvem.conferidas.slice(antes));
+      }
+      // Cada ciclo: uma página da comanda (1,1 s > 1 s) — a 3ª página (vazia) fecha a passada e segue para a comanda_item.
+      expect(porCiclo[0]).toEqual(['comanda']);
+      expect(porCiclo[1]).toEqual(['comanda']);
+      expect(porCiclo[2]).toEqual(['comanda_item']);
+      expect(JSON.parse((await estado('conferencia_envio_comanda_item')) ?? '{}').okEm).toBeTruthy();
+    } finally {
+      nuvem.srv.close();
+    }
   });
 });

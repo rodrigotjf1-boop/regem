@@ -4230,6 +4230,14 @@ async function lerPassadaDaConferencia(chave) {
   }
 }
 
+// EDGE-R1-82 (auditoria do edge, PDF 345cb252, 07/12/2026): a rodada recomeçava SEMPRE na primeira tabela. Com o prazo de 10 s
+// e a resposta da 1ª (comanda) levando 11 s, o prazo estourava logo depois dela: em seis ciclos a comanda foi conferida seis
+// vezes e a comanda_item nenhuma (a posição dela nem chegou a ser gravada). Agora a rodada guarda a tabela em que parou
+// (`conferencia_envio__rodada`, ao lado da posição dentro de cada tabela, `conferencia_envio_<tabela>`) e o ciclo seguinte
+// continua dali até cobrir todas — cada ciclo faz ao menos uma consulta, mesmo que ela passe do prazo; só então a rodada fecha e
+// a próxima (depois do intervalo) recomeça da primeira. Estado ilegível ou tabela que saiu da lista = recomeça da primeira.
+const CHAVE_DA_RODADA = 'conferencia_envio__rodada';
+
 // Uma rodada. Nunca rejeita (o envio já foi feito; a conferência é o reparo dele). Devolve quantas linhas reenviou.
 async function conferirEnvioContinuo(fila) {
   if (!(CONFERENCIA_CONTINUA_MS > 0)) return 0;
@@ -4237,8 +4245,10 @@ async function conferirEnvioContinuo(fila) {
   if (comeco - conferenciaContinuaEm < CONFERENCIA_CONTINUA_MS || comeco < conferenciaContinuaPausadaAte) return 0;
   let reenviadas = 0;
   try {
-    for (const t of PUSH_TABLES) {
-      if (!CONFERENCIA_CONTINUA_TABELAS.has(t.tabela)) continue;
+    const lista = PUSH_TABLES.filter((t) => CONFERENCIA_CONTINUA_TABELAS.has(t.tabela));
+    const parou = (await lerPassadaDaConferencia(CHAVE_DA_RODADA)).proxima;
+    const daqui = Math.max(0, parou ? lista.findIndex((t) => t.tabela === parou) : 0);
+    for (const t of lista.slice(daqui)) {
       const locais = await colunas(t.tabela);
       if (!locais.has('id') || !locais.has(t.cursor)) continue;
       const modo = await recon.modoPush(t.tabela, fila);
@@ -4259,7 +4269,11 @@ async function conferirEnvioContinuo(fila) {
       }
       const filtro = t.filtro ? ` and (${t.filtro})` : ''; // constante do PUSH_TABLES
       for (;;) {
-        if (Date.now() - comeco > CONFERENCIA_CONTINUA_LIMITE_MS) return reenviadas; // continua no próximo ciclo
+        if (Date.now() - comeco > CONFERENCIA_CONTINUA_LIMITE_MS) {
+          // Continua no próximo ciclo — DESTA tabela (EDGE-R1-82), na posição gravada dela.
+          await setState(CHAVE_DA_RODADA, JSON.stringify({ proxima: t.tabela }));
+          return reenviadas;
+        }
         const p = est.passada;
         const pos = p.pos ? parseCursorPush(p.pos) : null;
         // Keyset (coluna do cursor, id) como o envio; só o que o cursor do envio já passou.
@@ -4298,6 +4312,8 @@ async function conferirEnvioContinuo(fila) {
         await setState(chave, JSON.stringify(est)); // a posição: a passada grande continua de onde parou
       }
     }
+    // A rodada cobriu todas as tabelas (EDGE-R1-82): fecha — a próxima, depois do intervalo, recomeça da primeira.
+    if (parou) await setState(CHAVE_DA_RODADA, '');
     conferenciaContinuaEm = Date.now();
     if (conferenciaContinuaFalhas) console.log(`  conferência do envio voltou (${conferenciaContinuaFalhas} falha(s) antes)`);
     conferenciaContinuaFalhas = 0;
