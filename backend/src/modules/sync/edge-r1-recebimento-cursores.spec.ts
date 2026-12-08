@@ -51,6 +51,75 @@ function comGancho(pool: Pool, gancho: { fn: ((texto: string) => Promise<void>) 
   });
 }
 
+// ── EDGE-R1-118 ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+descrever('EDGE-R1-118: a tabela lida vazia guarda o ponto de onde foi lida', () => {
+  let nuvem: Pool;
+  let svc: SyncService;
+  const gancho: { fn: ((texto: string) => Promise<void>) | null } = { fn: null };
+  const T = randomUUID();
+  const LOJA = randomUUID();
+
+  beforeAll(async () => {
+    nuvem = new Pool({ connectionString: URL_PG, max: 4 });
+    svc = new SyncService(drizzle(comGancho(nuvem, gancho), { schema }) as any);
+    await nuvem.query(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-118')`, [T]);
+    await nuvem.query(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja R1-118')`, [LOJA, T]);
+  });
+
+  afterAll(async () => {
+    gancho.fn = null;
+    await nuvem?.query(`delete from empresa where id = $1`, [T]).catch(() => undefined);
+    await nuvem?.end().catch(() => undefined);
+  });
+
+  it('o setor cadastrado logo depois da leitura vazia chega na consulta seguinte, mesmo com o piso global depois dele', async () => {
+    const setorId = randomUUID();
+    const funcaoId = randomUUID();
+    let disparou = false;
+    // Logo depois de o servidor LER a tabela de setores (vazia): o setor Chapa e, 20 ms depois, a função Chapeiro ligada a ele.
+    gancho.fn = async (texto) => {
+      if (disparou || !/from "setor"/.test(texto)) return;
+      disparou = true;
+      await nuvem.query(`insert into setor (id, tenant_id, unidade_id, nome) values ($1, $2, $3, 'Chapa')`, [setorId, T, LOJA]);
+      await espera(20);
+      await nuvem.query(`insert into funcao (id, tenant_id, setor_id, nome) values ($1, $2, $3, 'Chapeiro')`, [funcaoId, T, setorId]);
+    };
+    // A carga inicial (o servidor da loja sem posição nenhuma).
+    const r1: any = await svc.pull(T, EPOCA, {}, LOJA, null);
+    gancho.fn = null;
+    expect(disparou).toBe(true);
+    expect(r1.tabelas.setor).toEqual([]);
+    expect(r1.tabelas.funcao.map((x: any) => x.id)).toEqual([funcaoId]);
+    // O piso global (o maior instante visto, que o servidor da loja grava em `pull_cursor`) já passou do setor.
+    const setorTs = (await nuvem.query(`select updated_at::text as t from setor where id = $1`, [setorId])).rows[0].t;
+    const pisoDepois = (await nuvem.query(`select $1::timestamptz > $2::timestamptz as d`, [r1.proximoCursor, setorTs])).rows[0].d;
+    expect(pisoDepois).toBe(true);
+
+    // As três consultas seguintes, como o servidor da loja faz (`aplicarPull`: mescla os cursores devolvidos e grava o piso).
+    let cursores: Record<string, string> = { ...r1.cursores };
+    let desde: string = r1.proximoCursor;
+    const setoresPorConsulta: string[][] = [];
+    for (let i = 0; i < 3; i++) {
+      const r: any = await svc.pull(T, desde, cursores, LOJA, null);
+      setoresPorConsulta.push(r.tabelas.setor.map((x: any) => x.id));
+      cursores = { ...cursores, ...r.cursores };
+      if (r.proximoCursor) desde = r.proximoCursor;
+    }
+    // antes: as três sem o setor (a posição da função valia também para a tabela de setores)
+    expect(setoresPorConsulta[0]).toEqual([setorId]);
+    expect(setoresPorConsulta[1]).toEqual([]);
+    expect(setoresPorConsulta[2]).toEqual([]);
+    // e a tabela tem agora a posição PRÓPRIA (a do setor), não a da função
+    expect(String(cursores.setor)).toMatch(new RegExp(`\\|${setorId}$`));
+
+    // Controle: a consulta desde a origem traz os dois.
+    const desdeAOrigem: any = await svc.pull(T, EPOCA, {}, LOJA, null);
+    expect(desdeAOrigem.tabelas.setor.map((x: any) => x.id)).toEqual([setorId]);
+    expect(desdeAOrigem.tabelas.funcao.map((x: any) => x.id)).toEqual([funcaoId]);
+  });
+});
+
 // ── EDGE-R1-120 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 descrever('EDGE-R1-120: o fuso da sessão não esconde a edição confirmada', () => {

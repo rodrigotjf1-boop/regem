@@ -878,6 +878,13 @@ export class SyncService {
           avancar(last.__kc);
         } else if (raw) {
           cursoresOut[t.tabela] = raw; // sem novidade — preserva a posição da tabela
+        } else {
+          // EDGE-R1-118 (auditoria do Edge, 07/12/2026): a tabela lida VAZIA e ainda sem posição própria não ganhava cursor;
+          // na consulta seguinte ela partia do piso global (`desde` = o maior instante visto, que as OUTRAS tabelas fazem
+          // andar). O setor cadastrado logo depois da leitura vazia (e a função ligada a ele, 20 ms depois, já lida) ficava
+          // atrás do piso: a função chegava e o setor nunca. Agora ela guarda o ponto SEGURO de onde foi lida (o piso desta
+          // consulta, sem id — a comparação estrita, como o cursor rebobinado da reconciliação) e a próxima parte dele.
+          cursoresOut[t.tabela] = `${kts}|`;
         }
         continue;
       }
