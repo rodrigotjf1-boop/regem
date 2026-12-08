@@ -176,7 +176,10 @@ export const BACKUP_VELHO_HORAS = 48;
 /** Sem medição nova há mais que isto = desatualizada (o mesmo corte do servidor, `MEDICAO_VELHA_MS`). */
 export const MEDICAO_VELHA_MS = 10 * 60_000;
 
-export type MotivoDoBackup = 'nunca' | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'velha' | null;
+// EDGE-R1-122/86 (auditoria do Edge, PDF 345cb252, frente G): 'corrompida' (a cópia não casa com a soma gravada com ela) pede
+// atenção; a data da última TENTATIVA e a da conferência de integridade vêm à parte da data da cópia confirmada; a cópia de
+// antes da soma ('sem_soma') não é "em dia" — é "sem medição" (V153).
+export type MotivoDoBackup = 'nunca' | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'velha' | null;
 export type SituacaoDoBackup = {
   atencao: boolean;
   motivo: MotivoDoBackup;
@@ -187,6 +190,10 @@ export type SituacaoDoBackup = {
   /** A medição está velha: o que aparece é a última que chegou (`medidoEm`). */
   semNoticia: boolean;
   medidoEm: string | null;
+  /** EDGE-R1-86: como a cópia foi conferida — pela soma ou só pelo tamanho ('sem_soma'); null = o servidor não diz (antigo). */
+  integridade: 'conferida' | 'sem_soma' | null;
+  /** EDGE-R1-86: quando a soma da cópia foi conferida pela última vez. */
+  verificadaEm: string | null;
   /** EDGE-R1-122: quando foi a última tentativa (sucesso ou falha) — à parte da data da cópia confirmada. */
   tentativaEm: string | null;
 };
@@ -211,13 +218,14 @@ export function situacaoDoBackup(srv: any, agoraMs: number): SituacaoDoBackup {
   const problema = b?.problema;
   const motivo: MotivoDoBackup = !b
     ? 'nunca'
-    : problema === 'ausente' || problema === 'vazio' || problema === 'ilegivel'
+    : problema === 'ausente' || problema === 'vazio' || problema === 'ilegivel' || problema === 'corrompida'
       ? problema
       : b.ok === false
         ? 'falhou'
         : horas !== null && horas > BACKUP_VELHO_HORAS
           ? 'velha'
           : null;
+  const integridade = tEm !== null && (b?.integridade === 'conferida' || b?.integridade === 'sem_soma') ? b.integridade : null;
   return {
     atencao: motivo !== null || semNoticia,
     motivo,
@@ -226,8 +234,19 @@ export function situacaoDoBackup(srv: any, agoraMs: number): SituacaoDoBackup {
     mb,
     semNoticia,
     medidoEm: tMed !== null ? med.em : null,
+    integridade,
+    verificadaEm: integridade === 'conferida' && instanteValido(b?.verificadaEm) !== null ? b.verificadaEm : null,
     tentativaEm: instanteValido(b?.tentativaEm) !== null ? b.tentativaEm : null,
   };
+}
+
+/**
+ * O estado da verificação "Backup" (V74: o mesmo no cartão e no topo): pede atenção pela regra da cópia (`situacaoDoBackup`);
+ * a cópia confirmada só pelo tamanho, sem a soma de integridade (EDGE-R1-86: feita antes da soma), é "sem medição" — a
+ * integridade dela não foi medida; o servidor antigo (que não diz) segue como antes.
+ */
+export function estadoDoBackup(sit: Pick<SituacaoDoBackup, 'atencao' | 'integridade'>): EstadoDaVerificacao {
+  return sit.atencao ? 'atencao' : sit.integridade === 'sem_soma' ? 'sem_medicao' : 'em_dia';
 }
 
 /** O dia e a hora de `t` no fuso `fuso`, e quantos dias (de calendário, lá) ele está antes de `agoraMs`. */
@@ -319,8 +338,9 @@ export function verificacoesDaSaude(srv: any, agoraMs: number, lidoEmMs?: number
   const leituraVelha = typeof lidoEmMs === 'number' && Number.isFinite(lidoEmMs) && agoraMs - lidoEmMs > LEITURA_DA_SAUDE_VALE_MS;
   const v: Verificacao[] = [
     verificacao('Servidor online', 'saude', srv.online === false ? 'atencao' : srv.online === true && !leituraVelha ? 'em_dia' : 'sem_medicao'),
-    // A mesma regra do cartão (EDGE-R1-58/59): idade pela data, a cópia que sumiu e a medição velha pedem atenção.
-    verificacao('Backup', 'saude', situacaoDoBackup(srv, agoraMs).atencao ? 'atencao' : 'em_dia'),
+    // A mesma regra do cartão (EDGE-R1-58/59): idade pela data, a cópia que sumiu e a medição velha pedem atenção; a cópia
+    // sem a soma de integridade fica sem medição (EDGE-R1-86).
+    verificacao('Backup', 'saude', estadoDoBackup(situacaoDoBackup(srv, agoraMs))),
     verificacao('Espaço livre', 'saude', discoMedido(srv.discoLivreMb) === null ? 'sem_medicao' : discoBaixo(srv.discoLivreMb) ? 'atencao' : 'em_dia'),
   ];
   if (srv.precisaManutencao) v.push(verificacao('Manutenção', 'saude', 'atencao'));

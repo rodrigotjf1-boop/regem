@@ -16,17 +16,102 @@
 // o motivo (`problema`) — "não medido" não é "ok" (V153). `medidoEm` = quando esta leitura foi feita (o relógio do PC).
 //
 // Auditoria do Edge, PDF 345cb252 (frente G):
+//  • EDGE-R1-86 — um bit trocado na cópia cifrada seguia "cópia confirmada" (decifrar já falhava). O backup.ps1 grava a soma
+//    SHA-256 da cópia AO LADO dela (`<cópia>.integridade.json`); aqui a soma é conferida de novo a cada `INTEGRIDADE_VALE_MS`
+//    (ou na hora, se o tamanho ou a data do arquivo mudam) e a cópia que não casa não é confirmada (`problema: 'corrompida'`).
+//    `copia.verificadaEm` = quando a soma foi conferida (o painel mostra à parte da data da cópia); `copia.integridade` =
+//    'conferida' ou 'sem_soma' (cópia de antes desta versão: confirmada só pelo tamanho, como era).
 //  • EDGE-R1-122 — com o marcador ocupado na troca, o resultado da tentativa fica em `ultimo-backup.pendente.json`: o MAIS NOVO
 //    dos dois é a última tentativa (antes, a saúde repetia o sucesso anterior até outra tentativa com o arquivo livre).
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /** Só os dumps diários (o `pre-reinstalacao-*` e o backup da atualização ficam de fora, como na retenção do backup.ps1). */
 const DUMP_DIARIO = /^db-.+\.dump\.enc$/;
+/** EDGE-R1-86: o registro que o backup.ps1 grava ao lado de cada cópia (a soma). */
+const LADO = '.integridade.json';
 /** EDGE-R1-122: o resultado que não entrou no marcador (ocupado) espera aqui pela troca. */
 const PENDENTE = 'ultimo-backup.pendente.json';
+/** EDGE-R1-86: de quanto em quanto a soma de cada cópia é conferida de novo (a conta lê o arquivo inteiro; o daemon lê a cada ciclo). */
+export const INTEGRIDADE_VALE_MS = 6 * 3600e3;
+
+/** A última conferência de cada cópia NESTE processo (o sync-daemon): caminho → { tamanho, data, soma, confere, em }. */
+const conferidas = new Map();
 
 const mbDe = (bytes) => Math.round(Number(bytes) / 1048576);
+
+/** SHA-256 do arquivo, lido em partes de 1 MiB (a cópia pode ter perto de 2 GB). */
+function somaDoArquivo(caminho) {
+  const h = createHash('sha256');
+  const fd = openSync(caminho, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let n;
+    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return h.digest('hex');
+}
+
+const SOMA = /^[0-9a-f]{64}$/i;
+
+/** O registro ao lado da cópia: null = não existe (cópia de antes da soma); `{ erro }` = ilegível. */
+function lerLado(dirBk, nome) {
+  let txt;
+  try {
+    txt = readFileSync(join(dirBk, nome + LADO), 'utf8');
+  } catch (e) {
+    return e?.code === 'ENOENT' ? null : { erro: e?.message ?? 'não consegui ler' };
+  }
+  try {
+    const o = JSON.parse(txt.replace(/^﻿/, ''));
+    if (!o || typeof o.sha256 !== 'string' || !SOMA.test(o.sha256)) return { erro: 'sem a soma' };
+    return { sha256: o.sha256.toLowerCase(), bytes: Number(o.bytes) };
+  } catch (e) {
+    return { erro: e.message };
+  }
+}
+
+/** A soma que o marcador novo também traz — vale se o registro ao lado sumiu. */
+function somaDoMarcador(m) {
+  if (typeof m?.sha256 !== 'string' || !SOMA.test(m.sha256)) return null;
+  return { sha256: m.sha256.toLowerCase(), bytes: Number(m.bytes) };
+}
+
+/**
+ * A integridade de uma cópia que existe (`st` = o stat dela): a soma que casa, conferida agora ou há menos de
+ * `INTEGRIDADE_VALE_MS` com o mesmo tamanho e a mesma data (EDGE-R1-86).
+ * Devolve `{ problema: null, integridade, verificadaEm }` ou `{ problema, motivo }`. Nunca lança.
+ */
+function conferirIntegridade(dirBk, nome, st, agoraMs, reserva = null) {
+  const lado = lerLado(dirBk, nome) ?? reserva;
+  if (!lado) return { problema: null, integridade: 'sem_soma', verificadaEm: null };
+  if (lado.erro) return { problema: 'ilegivel', motivo: `o registro de integridade dela está ilegível (${lado.erro})` };
+  if (Number.isFinite(lado.bytes) && lado.bytes > 0 && lado.bytes !== st.size) {
+    return { problema: 'ilegivel', motivo: `tem ${st.size} bytes em vez de ${lado.bytes}` };
+  }
+  const caminho = join(dirBk, nome);
+  const data = Math.trunc(st.mtimeMs);
+  const antes = conferidas.get(caminho);
+  let r =
+    antes && antes.tamanho === st.size && antes.data === data && antes.soma === lado.sha256 && agoraMs >= antes.em && agoraMs - antes.em < INTEGRIDADE_VALE_MS
+      ? antes
+      : null;
+  if (!r) {
+    let confere;
+    try {
+      confere = somaDoArquivo(caminho) === lado.sha256;
+    } catch (e) {
+      return { problema: 'ilegivel', motivo: e?.message };
+    }
+    r = { tamanho: st.size, data, soma: lado.sha256, confere, em: agoraMs };
+    conferidas.set(caminho, r);
+  }
+  if (!r.confere) return { problema: 'corrompida', motivo: null };
+  return { problema: null, integridade: 'conferida', verificadaEm: new Date(r.em).toISOString() };
+}
 
 /** O arquivo que a execução disse ter gravado está lá, com conteúdo e com o tamanho gravado? */
 function conferirArquivo(dirBk, nome, bytesGravados) {
@@ -43,18 +128,21 @@ function conferirArquivo(dirBk, nome, bytesGravados) {
   if (Number.isFinite(esperado) && esperado > 0 && st.size !== esperado) {
     return { problema: 'ilegivel', motivo: `tem ${st.size} bytes em vez de ${esperado}` };
   }
-  return { problema: null, bytes: st.size, mtimeMs: st.mtimeMs };
+  return { problema: null, st };
 }
 
-/** A cópia mais nova da pasta que existe e tem conteúdo (fora a que não conferiu). Nunca lança. */
-function copiaMaisNova(dirBk, fora) {
-  let melhor = null;
+/**
+ * A cópia mais nova da pasta que existe, tem conteúdo e passa na integridade (fora a que não conferiu). A corrompida e a de
+ * registro ilegível não são cópia confirmada. Nunca lança.
+ */
+function copiaMaisNova(dirBk, fora, agoraMs) {
   let nomes = [];
   try {
     nomes = readdirSync(dirBk);
   } catch {
     return null;
   }
+  const candidatas = [];
   for (const f of nomes) {
     if (!DUMP_DIARIO.test(f) || f === fora) continue;
     let st;
@@ -64,14 +152,21 @@ function copiaMaisNova(dirBk, fora) {
       continue;
     }
     if (!st.isFile() || st.size <= 0) continue;
-    if (!melhor || st.mtimeMs > melhor.mtimeMs) melhor = { arquivo: f, mtimeMs: st.mtimeMs, bytes: st.size };
+    candidatas.push({ arquivo: f, st });
   }
-  return melhor ? { em: new Date(melhor.mtimeMs).toISOString(), arquivo: melhor.arquivo, mb: mbDe(melhor.bytes) } : null;
+  candidatas.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);
+  for (const c of candidatas) {
+    const i = conferirIntegridade(dirBk, c.arquivo, c.st, agoraMs);
+    if (i.problema) continue;
+    return { em: new Date(c.st.mtimeMs).toISOString(), arquivo: c.arquivo, mb: mbDe(c.st.size), integridade: i.integridade, verificadaEm: i.verificadaEm };
+  }
+  return null;
 }
 
 function textoDoProblema(problema, arquivo, motivo) {
   if (problema === 'ausente') return arquivo ? `a cópia ${arquivo} não está mais na pasta de backups` : 'a execução não disse qual cópia gravou';
   if (problema === 'vazio') return `a cópia ${arquivo} está vazia (0 bytes)`;
+  if (problema === 'corrompida') return `a cópia ${arquivo} não confere com a soma de integridade gravada com ela (mudou no disco depois da gravação)`;
   return `não deu para conferir a cópia ${arquivo}${motivo ? `: ${motivo}` : ''}`;
 }
 
@@ -107,10 +202,10 @@ function lerResultado(dirBk) {
 /**
  * `dirBk` = a pasta backups (irmã da raiz do backend). Devolve
  * `{ ok, em, horas, mb, erro, problema, copia, medidoEm }`. Nunca lança.
- *  • `ok` — a última execução terminou E a cópia dela está no disco, conferida;
+ *  • `ok` — a última execução terminou E a cópia dela está no disco, conferida (tamanho e soma);
  *  • `em` — quando foi a última execução (sucesso ou falha) — a do pendente, se ele é o mais novo;
- *  • `copia` — `{ em, arquivo, mb }` da última cópia CONFIRMADA (null = nenhuma); `horas`/`mb` são dela;
- *  • `problema` — null | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'nenhum'.
+ *  • `copia` — `{ em, arquivo, mb, integridade, verificadaEm }` da última cópia CONFIRMADA (null = nenhuma); `horas`/`mb` são dela;
+ *  • `problema` — null | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nenhum'.
  */
 export function lerStatusDoBackup(dirBk, agoraMs = Date.now()) {
   const medidoEm = new Date(agoraMs).toISOString();
@@ -132,25 +227,26 @@ export function lerStatusDoBackup(dirBk, agoraMs = Date.now()) {
     const r = lerResultado(dirBk);
     if (r) {
       // O resultado estragado não apaga as cópias que estão na pasta: a última confirmada continua valendo como tal.
-      if (r.erro) return resposta(false, null, copiaMaisNova(dirBk, null), 'ilegivel', `não consegui ler: ${r.erro}`);
+      if (r.erro) return resposta(false, null, copiaMaisNova(dirBk, null, agoraMs), 'ilegivel', `não consegui ler: ${r.erro}`);
       const m = r.m;
       const em = m?.em ?? null;
-      if (!m?.ok) return resposta(false, em, copiaMaisNova(dirBk, null), 'falhou', m?.erro ?? null);
+      if (!m?.ok) return resposta(false, em, copiaMaisNova(dirBk, null, agoraMs), 'falhou', m?.erro ?? null);
       if (!m.arquivo) {
         // Marcador sem o nome do arquivo: a cópia mais nova da pasta é a confirmação possível.
-        const copia = copiaMaisNova(dirBk, null);
+        const copia = copiaMaisNova(dirBk, null, agoraMs);
         return copia ? resposta(true, em, copia, null, null) : resposta(false, em, null, 'ausente', textoDoProblema('ausente', null));
       }
       const c = conferirArquivo(dirBk, m.arquivo, m.bytes);
-      if (!c.problema) {
-        const copia = { em: em ?? new Date(c.mtimeMs).toISOString(), arquivo: m.arquivo, mb: mbDe(c.bytes) };
+      const i = c.problema ? c : conferirIntegridade(dirBk, m.arquivo, c.st, agoraMs, somaDoMarcador(m));
+      if (!i.problema) {
+        const copia = { em: em ?? new Date(c.st.mtimeMs).toISOString(), arquivo: m.arquivo, mb: mbDe(c.st.size), integridade: i.integridade, verificadaEm: i.verificadaEm };
         return resposta(true, em, copia, null, null);
       }
-      return resposta(false, em, copiaMaisNova(dirBk, m.arquivo), c.problema, textoDoProblema(c.problema, m.arquivo, c.motivo));
+      return resposta(false, em, copiaMaisNova(dirBk, m.arquivo, agoraMs), i.problema, textoDoProblema(i.problema, m.arquivo, i.motivo));
     }
     if (existsSync(dirBk)) {
-      // Instalação anterior ao marcador: o arquivo mais novo da pasta (que existe e tem conteúdo).
-      const copia = copiaMaisNova(dirBk, null);
+      // Instalação anterior ao marcador: o arquivo mais novo da pasta (que existe, tem conteúdo e passa na integridade).
+      const copia = copiaMaisNova(dirBk, null, agoraMs);
       return copia ? resposta(true, copia.em, copia, null, null) : resposta(false, null, null, 'nenhum', 'nenhum backup encontrado');
     }
     return resposta(false, null, null, 'nenhum', 'pasta de backups inexistente');

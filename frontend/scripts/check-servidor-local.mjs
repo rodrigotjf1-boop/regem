@@ -816,6 +816,33 @@ try {
     assert.match(cartao, /Última tentativa: \{tentativaTxt\}\./);
   });
 
+  await caso('EDGE-R1-86: a cópia corrompida pede atenção; a sem soma fica "sem medição"; a data da conferência à parte', () => {
+    // A cópia de ontem confirmada pela soma (conferida às 09:00 UTC); a de hoje com um bit trocado.
+    const corrompida = S.situacaoDoBackup(
+      { ...baseG, backup: { ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'corrompida', tentativaEm: '2026-12-04T06:00:00.000Z', integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z' } },
+      agoraG,
+    );
+    assert.equal(corrompida.motivo, 'corrompida'); // antes: 'falhou' (o motivo novo caía no genérico)
+    assert.equal(corrompida.atencao, true);
+    assert.equal(corrompida.verificadaEm, '2026-12-04T09:00:00.000Z');
+    assert.equal(S.desdeNaLoja(corrompida.verificadaEm, 'America/Sao_Paulo', agoraG), 'hoje às 06:00');
+    // A cópia sem a soma (feita antes da conferência): não é "em dia" — fica sem medição, no cartão e no topo.
+    const semSoma = { ...baseG, backup: { ok: true, em: '2026-12-04T06:00:00.000Z', horas: 6, mb: 3, problema: null, tentativaEm: '2026-12-04T06:00:00.000Z', integridade: 'sem_soma', verificadaEm: null } };
+    const v = S.verificacoesDaSaude(semSoma, agoraG, agoraG);
+    assert.equal(S.estadoDaVerificacao(v.find((x) => x.nome === 'Backup')), 'sem_medicao');
+    assert.equal(S.conclusaoDaSaude(v).tudoEmDia, false);
+    // Conferida pela soma: em dia. O servidor antigo (sem o campo) segue como antes.
+    const conferida = { ...semSoma, backup: { ...semSoma.backup, integridade: 'conferida', verificadaEm: '2026-12-04T11:00:00.000Z' } };
+    assert.equal(S.estadoDaVerificacao(S.verificacoesDaSaude(conferida, agoraG, agoraG).find((x) => x.nome === 'Backup')), 'em_dia');
+    const antigo = { ...semSoma, backup: { ok: true, em: '2026-12-04T06:00:00.000Z', horas: 6, mb: 3, problema: null } };
+    assert.equal(S.estadoDaVerificacao(S.verificacoesDaSaude(antigo, agoraG, agoraG).find((x) => x.nome === 'Backup')), 'em_dia');
+    // Na página: a data da conferência à parte da data da cópia, e a frase do motivo novo.
+    const { pagina, cartao } = paginaG();
+    assert.match(cartao, /const verificadaTxt = desdeNaLoja\(sit\.verificadaEm, fuso, agoraMs\);/);
+    assert.match(cartao, /Integridade conferida \{verificadaTxt\}/);
+    assert.match(pagina, /\n  corrompida: '/);
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

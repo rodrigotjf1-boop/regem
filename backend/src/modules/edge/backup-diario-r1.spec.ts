@@ -1,18 +1,24 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { backupDoLojista } from '../licenca/saude-do-servidor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O BACKUP DIÁRIO DO SERVIDOR DA LOJA (auditoria do Edge, PDF 345cb252, frente G):
 // EDGE-R1-122 — o marcador `ultimo-backup.json` ocupado na troca: a falha da tentativa ficava só no log e a saúde repetia o
-//               sucesso anterior (data antiga, erro nulo) até uma tentativa seguinte com o arquivo livre.
+//               sucesso anterior (data antiga, erro nulo) até uma tentativa seguinte com o arquivo livre;
+// EDGE-R1-86  — um bit trocado na cópia cifrada (decifrar passa a falhar) seguia "cópia confirmada" — nada guardava uma soma.
 const EDGE = join(__dirname, '..', '..', '..', 'edge');
 const BACKUP = join(EDGE, 'backup.ps1');
 const MODULO = join(EDGE, 'marcador-backup.mjs');
+const LADO = '.integridade.json';
 jest.setTimeout(240_000);
+
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** Roda a leitura de verdade (ESM) num Node à parte: o jest roda em CommonJS. `corpo` = os passos, com `args`. */
 function rodarLeitura(corpo: string, args: string[]): any {
@@ -35,16 +41,28 @@ function rodarLeitura(corpo: string, args: string[]): any {
 const ler = (dirBk: string, agoraMs: number) =>
   rodarLeitura('console.log(JSON.stringify(lerStatusDoBackup(args[0], Number(args[1]))));', [dirBk, String(agoraMs)]);
 
-/** Uma cópia como o backup.ps1 deixa: o arquivo e (opcional) o marcador apontando para ela. */
+/** Uma cópia como o backup.ps1 novo deixa: o arquivo, a soma ao lado e (opcional) o marcador apontando para ela. */
 function gravarCopia(dirBk: string, nome: string, conteudo: Buffer, emIso: string, opcoes: { marcador?: boolean } = {}) {
   writeFileSync(join(dirBk, nome), conteudo);
   const t = Math.floor(Date.parse(emIso) / 1000); // segundo inteiro: a data volta exata depois de mexer no arquivo
   utimesSync(join(dirBk, nome), t, t);
+  writeFileSync(join(dirBk, nome + LADO), JSON.stringify({ sha256: sha(conteudo), bytes: conteudo.length, em: emIso }));
   if (opcoes.marcador !== false)
     writeFileSync(join(dirBk, 'ultimo-backup.json'), JSON.stringify({ ok: true, em: emIso, duracao_s: 2, arquivo: nome, bytes: conteudo.length, erro: null }));
 }
 
-describe('a leitura do backup — resultado pendente (qualquer sistema)', () => {
+/** Troca UM bit no fim do arquivo (a avaria do auditor). `manterData`: devolve a data de antes (a avaria do disco não a muda). */
+function trocarUmBit(arquivo: string, manterData = false) {
+  const b = readFileSync(arquivo);
+  b[b.length - 1] ^= 0x01;
+  writeFileSync(arquivo, b);
+  if (manterData) {
+    const t = Math.floor(Date.parse('2026-12-04T06:00:00.000Z') / 1000);
+    utimesSync(arquivo, t, t);
+  }
+}
+
+describe('a leitura do backup — soma de integridade e resultado pendente (qualquer sistema)', () => {
   let raiz: string;
   beforeEach(() => {
     raiz = mkdtempSync(join(tmpdir(), 'regem-bkr1-'));
@@ -53,6 +71,59 @@ describe('a leitura do backup — resultado pendente (qualquer sistema)', () => 
 
   const T0 = Date.parse('2026-12-04T06:00:00.000Z');
   const cifrada = Buffer.alloc(310, 0x5a); // o tamanho da cópia cifrada do auditor
+
+  it('EDGE-R1-86: UM bit trocado no fim da cópia cifrada — deixa de ser "cópia confirmada" (era ok=true e problema=null)', () => {
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z');
+    const antes = ler(raiz, T0);
+    expect(antes).toMatchObject({ ok: true, problema: null, copia: { arquivo: 'db-20261204-030000.dump.enc', integridade: 'conferida', verificadaEm: new Date(T0).toISOString() } });
+
+    trocarUmBit(join(raiz, 'db-20261204-030000.dump.enc'));
+    const depois = ler(raiz, T0 + 60_000);
+    expect(depois).toMatchObject({ ok: false, problema: 'corrompida', copia: null, horas: null, mb: null });
+    expect(depois.erro).toMatch(/integridade/);
+  });
+
+  it('EDGE-R1-86: com uma cópia anterior íntegra, ela é a última confirmada (com a data dela e a da conferência)', () => {
+    gravarCopia(raiz, 'db-20261203-030000.dump.enc', Buffer.alloc(300, 1), '2026-12-03T06:00:00.000Z', { marcador: false });
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z');
+    trocarUmBit(join(raiz, 'db-20261204-030000.dump.enc'));
+    expect(ler(raiz, T0)).toMatchObject({
+      ok: false, problema: 'corrompida', em: '2026-12-04T06:00:00.000Z', horas: 24,
+      copia: { arquivo: 'db-20261203-030000.dump.enc', integridade: 'conferida', verificadaEm: new Date(T0).toISOString() },
+    });
+  });
+
+  it('EDGE-R1-86: a conferência é periódica — no mesmo processo a soma vale 6 h; a avaria sem mudar a data aparece na seguinte', () => {
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z');
+    const arq = join(raiz, 'db-20261204-030000.dump.enc');
+    const [r1, r2, r3] = rodarLeitura(
+      [
+        'const t0 = Number(args[2]);',
+        'const r1 = lerStatusDoBackup(args[0], t0);',
+        // a avaria do disco: o conteúdo muda, a data e o tamanho não
+        'const b = readFileSync(args[1]); b[b.length - 1] ^= 1; writeFileSync(args[1], b);',
+        'const t = Math.floor(Date.parse("2026-12-04T06:00:00.000Z") / 1000); utimesSync(args[1], t, t);',
+        'const r2 = lerStatusDoBackup(args[0], t0 + 3600e3);',
+        'const r3 = lerStatusDoBackup(args[0], t0 + 6 * 3600e3 + 60e3);',
+        'console.log(JSON.stringify([r1, r2, r3]));',
+      ].join('\n'),
+      [raiz, arq, String(T0)],
+    );
+    expect(r1).toMatchObject({ ok: true, copia: { integridade: 'conferida', verificadaEm: new Date(T0).toISOString() } });
+    // 1 h depois: a conferência de 1 h atrás, com a DATA dela (o painel mostra "integridade conferida às 03:00").
+    expect(r2).toMatchObject({ ok: true, copia: { integridade: 'conferida', verificadaEm: new Date(T0).toISOString() } });
+    // 6 h depois: conferida de novo — a avaria aparece.
+    expect(r3).toMatchObject({ ok: false, problema: 'corrompida', copia: null });
+  });
+
+  it('EDGE-R1-86: a cópia sem soma (feita antes desta versão) segue confirmada pelo tamanho, dita "sem_soma" e sem data de conferência', () => {
+    writeFileSync(join(raiz, 'db-20261204-030000.dump.enc'), cifrada);
+    writeFileSync(join(raiz, 'ultimo-backup.json'), JSON.stringify({ ok: true, em: '2026-12-04T06:00:00.000Z', arquivo: 'db-20261204-030000.dump.enc', bytes: 310 }));
+    expect(ler(raiz, T0)).toMatchObject({ ok: true, problema: null, copia: { integridade: 'sem_soma', verificadaEm: null } });
+    // O registro da soma estragado não confirma a cópia.
+    writeFileSync(join(raiz, 'db-20261204-030000.dump.enc' + LADO), '{ "sha256": ');
+    expect(ler(raiz, T0)).toMatchObject({ ok: false, problema: 'ilegivel', copia: null });
+  });
 
   it('EDGE-R1-122: o resultado que não entrou no marcador (pendente) é o da ÚLTIMA tentativa, separado da última cópia confirmada', () => {
     gravarCopia(raiz, 'db-20261203-030000.dump.enc', cifrada, '2026-12-03T06:00:00.000Z');
@@ -78,14 +149,47 @@ describe('a leitura do backup — resultado pendente (qualquer sistema)', () => 
   });
 });
 
+describe('a saúde que a loja vê (licenca/saude-do-servidor) — EDGE-R1-86 e 122', () => {
+  const agora = Date.parse('2026-12-04T12:00:00.000Z');
+  it('o motivo novo chega à tela (antes virava "falhou"); a integridade, a conferência e a tentativa vêm à parte da cópia', () => {
+    const copia = { em: '2026-12-03T06:00:00.000Z', arquivo: 'db-20261203-030000.dump.enc', mb: 3, integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z' };
+    expect(backupDoLojista({ ok: false, em: '2026-12-04T06:00:00.000Z', problema: 'corrompida', erro: 'a cópia não confere com a soma', copia }, agora)).toEqual({
+      ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'corrompida', tentativaEm: '2026-12-04T06:00:00.000Z',
+      integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z',
+    });
+    // A cópia sem a soma (feita antes dela): sem data de conferência. O daemon antigo (sem o campo): nada inventado.
+    const semSoma = { ok: true, em: '2026-12-04T06:00:00.000Z', problema: null, copia: { em: '2026-12-04T06:00:00.000Z', mb: 2, integridade: 'sem_soma', verificadaEm: null } };
+    expect(backupDoLojista(semSoma, agora)).toMatchObject({ ok: true, integridade: 'sem_soma', verificadaEm: null });
+    const antigo = backupDoLojista({ ok: true, em: '2026-12-04T06:00:00.000Z', horas: 0, mb: 2, erro: null }, agora);
+    expect(antigo).not.toHaveProperty('integridade');
+    expect(antigo).not.toHaveProperty('verificadaEm');
+  });
+});
+
 // ── O backup.ps1 de verdade, no PowerShell 5.1, numa instalação simulada (Windows) ─────────────────────────────────────
 const PS = 'powershell.exe';
 const noWindows = process.platform === 'win32';
 const temPs = noWindows && spawnSync(PS, ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' }).status === 0;
 const CSC = process.env.SystemRoot ? join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe') : '';
 const temCsc = temPs && !!CSC && existsSync(CSC);
+
+/** O pg_restore (e o pg_dump) de verdade desta máquina, da maior versão instalada — o auditor usou o 18.4. */
+function binarioDoPostgres(nome: string): string | null {
+  if (!noWindows) return null;
+  const raizPg = 'C:\\Program Files\\PostgreSQL';
+  try {
+    const versoes = readdirSync(raizPg).filter((v) => /^\d+$/.test(v)).sort((a, b) => Number(b) - Number(a));
+    for (const v of versoes) if (existsSync(join(raizPg, v, 'bin', `${nome}.exe`))) return join(raizPg, v, 'bin', `${nome}.exe`);
+  } catch {
+    /* sem PostgreSQL instalado */
+  }
+  return null;
+}
+const PG_RESTORE = binarioDoPostgres('pg_restore');
+const PG_DUMP = binarioDoPostgres('pg_dump');
 if (!temCsc) console.warn('backup-diario-r1.spec: sem PowerShell 5.1 ou csc — a execução do backup.ps1 fica PULADA');
 const comBackup = temCsc ? it : it.skip;
+const comBanco = temCsc && PG_RESTORE && PG_DUMP && process.env.TEST_PG_URL ? it : it.skip;
 
 // O dublê do pg_dump EMBUTIDO (pgsql\bin): copia o arquivo de REGEM_TESTE_DUMP para o --file e sai com REGEM_TESTE_DUMP_RC.
 const DUBLE_CS = [
@@ -106,7 +210,7 @@ const DUBLE_CS = [
   '}',
 ].join('\r\n');
 
-describe('o backup.ps1 de verdade — EDGE-R1-122 (PowerShell 5.1)', () => {
+describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => {
   let pasta = '';
   let duble = '';
   let ruim = '';
@@ -142,6 +246,44 @@ describe('o backup.ps1 de verdade — EDGE-R1-122 (PowerShell 5.1)', () => {
       env: { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc) },
     });
   }
+  /** Decifra a cópia com a DPAPI desta máquina: devolve os bytes ou null (decifrar falhou). */
+  function decifrar(arquivo: string): Buffer | null {
+    const saida = join(pasta, `decifrado-${++n}.bin`);
+    const r = spawnSync(
+      PS,
+      [
+        '-NoProfile', '-Command',
+        `Add-Type -AssemblyName System.Security; $b = [IO.File]::ReadAllBytes('${arquivo}'); ` +
+          `try { [IO.File]::WriteAllBytes('${saida}', [Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'LocalMachine')); exit 0 } catch { exit 3 }`,
+      ],
+      { encoding: 'utf8' },
+    );
+    return r.status === 0 ? readFileSync(saida) : null;
+  }
+  const copiasDiarias = (inst: Inst) => (existsSync(inst.backups) ? readdirSync(inst.backups).filter((f) => /^db-.+\.dump\.enc$/.test(f)) : []);
+
+  comBanco('EDGE-R1-86: backup de um arquivo custom que o pg_restore lista; um bit trocado na cópia cifrada — a saúde deixa de confirmar', () => {
+    // O arquivo custom de verdade: o banco "postgres" (vazio) desta máquina, só o esquema.
+    const valido = join(pasta, 'valido.dump');
+    const urlPostgres = String(process.env.TEST_PG_URL).replace(/\/[^/?]+(\?|$)/, '/postgres$1');
+    execFileSync(PG_DUMP as string, ['--format=custom', '--schema-only', '--file', valido, urlPostgres], { stdio: 'pipe', timeout: 60_000 });
+    expect(spawnSync(PG_RESTORE as string, ['--list', valido]).status).toBe(0);
+
+    const inst = instalacao();
+    const r = rodarBackup(inst, valido);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const [nome] = copiasDiarias(inst);
+    const copia = join(inst.backups, nome);
+    expect(decifrar(copia)?.equals(readFileSync(valido))).toBe(true); // a 1ª decifragem recupera o legível
+    const lado = JSON.parse(readFileSync(copia + LADO, 'utf8'));
+    expect(lado).toMatchObject({ sha256: sha(readFileSync(copia)), bytes: readFileSync(copia).length });
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: true, problema: null, copia: { arquivo: nome, integridade: 'conferida' } });
+
+    trocarUmBit(copia);
+    expect(decifrar(copia)).toBeNull(); // decifrar agora falha
+    const depois = ler(inst.backups, Date.now());
+    expect(depois).toMatchObject({ ok: false, problema: 'corrompida', copia: null }); // antes: ok=true, problema=null
+  });
 
   comBackup('EDGE-R1-122: o marcador ocupado na tentativa que falha (pg_dump rc=7) — a saúde diz a falha na hora, com a cópia confirmada à parte', async () => {
     const inst = instalacao();
