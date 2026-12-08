@@ -945,17 +945,42 @@ async function semearPushInstalacaoNova(cursores) {
   await setState('push_instalacao_nova', 'feito');
 }
 
+// EDGE-R1-117 (auditoria do Edge, 07/12/2026): o mapa de cursores do recebimento era lido dentro de um `try` que engolia
+// QUALQUER falha e seguia com o mapa vazio. Uma falha passageira só nessa leitura (o cancelamento 57014) mandava o pedido sem
+// as posições: a tabela no meio de uma carga (1.000 de 1.001 produtos) partia do piso global — já depois dela —, nada descia,
+// e o mapa regravado no fim saía SEM a posição dela: o resto nunca mais descia. Agora a falha da LEITURA sobe (o recebimento
+// não roda; o próximo ciclo lê de novo o mapa gravado); só a AUSÊNCIA da chave é "instalação sem posição"; o conteúdo
+// ilegível (só por edição à mão: não é JSON, não é um objeto, posição que não é texto) vem marcado — e o recebimento recomeça
+// do começo, com o piso também (a regra da mais nova não deixa a cópia velha vencer: nada fica para trás).
+async function lerCursoresDoPull() {
+  const bruto = await getState('pull_cursores', null);
+  if (bruto == null || bruto === '') return { cursores: {}, ilegivel: null };
+  let v;
+  try {
+    v = JSON.parse(bruto);
+  } catch (e) {
+    return { cursores: {}, ilegivel: `não é JSON: ${e?.message ?? e}` };
+  }
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return { cursores: {}, ilegivel: 'não é um objeto' };
+  const errada = Object.keys(v).find((t) => typeof v[t] !== 'string');
+  if (errada) return { cursores: {}, ilegivel: `a posição de ${errada} não é texto` };
+  return { cursores: v, ilegivel: null };
+}
+
 async function pull() {
-  const desde = await getState('pull_cursor', '1970-01-01T00:00:00Z');
+  let desde = await getState('pull_cursor', '1970-01-01T00:00:00Z');
   // Keyset por tabela: mapa tabela→"<ts>|<id>" no sync_state. Enviamos SEMPRE o param
   // `cursores` (mesmo {} no 1º pull) p/ optar pelo caminho keyset da nuvem — assim cada
   // tabela avança pela sua própria posição e nenhuma "pula". `desde` (cursor legado)
   // segue como PISO p/ tabelas ainda sem entrada no mapa (migração sem re-pull do zero).
-  let cursores = {};
-  try {
-    cursores = JSON.parse(await getState('pull_cursores', '{}')) || {};
-  } catch {
-    cursores = {};
+  // EDGE-R1-117: a falha da leitura derruba o recebimento (nada é gravado; o mapa fica como estava).
+  const lido = await lerCursoresDoPull();
+  let cursores = lido.cursores;
+  if (lido.ilegivel) {
+    desde = '1970-01-01T00:00:00Z';
+    const msg = `o mapa de cursores do recebimento está ilegível (${lido.ilegivel}) — recomeçando todas as tabelas do começo`;
+    console.warn(`  ⚠ Sync: ${msg}`);
+    await reportarTelemetria('sync', 'pull_cursores_ilegivel', msg); // nunca rejeita; nenhuma transação aberta aqui
   }
   // Nunca deixa um reparo derrubar o ciclo de sync — na falha, segue com o cursor atual.
   try {
