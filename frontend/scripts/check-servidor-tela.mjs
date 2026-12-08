@@ -193,6 +193,20 @@ try {
     assert.match(cartao, /\{bloqueioNoDialogo && \(/);
   });
 
+  await caso('EDGE-R1-129 + frente E: a frase depois do pedido segue o que o servidor fez (iniciada, já na fila, já em andamento)', () => {
+    // A resposta nova do `POST /edge/restaurar` (frente E): já na fila / já em andamento não gravam nada — antes, "iniciada" nos três.
+    assert.match(A.textoDaRestauracaoPedida({ ok: true, jaNaFila: true }), /^A restauração já estava pedida e espera a vez/);
+    assert.match(A.textoDaRestauracaoPedida({ ok: true, jaEmAndamento: true }), /^Já há uma restauração em andamento/);
+    for (const r of [{ ok: true, jaNaFila: true }, { ok: true, jaEmAndamento: true }])
+      assert.doesNotMatch(A.textoDaRestauracaoPedida(r), /iniciada/);
+    // O corpo antigo (servidor sem os campos) continua valendo como "iniciada".
+    for (const r of [{ ok: true }, undefined, null, { ok: true, jaNaFila: false, jaEmAndamento: false }])
+      assert.equal(A.textoDaRestauracaoPedida(r), 'Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.');
+    const fn = trecho('async function restaurar()', 'const sit = situacaoDaRestauracao(');
+    assert.match(fn, /const r = await api\.edgeRestaurar\(\);\s*setMsg\(textoDaRestauracaoPedida\(r\)\);/);
+    assert.doesNotMatch(fn, /setMsg\('Restauração iniciada/);
+  });
+
   // ===================== EDGE-R1-114 =====================
   const T0 = Date.parse('2026-12-07T15:00:00.000Z');
   const base = {

@@ -23,6 +23,7 @@ import {
   pedidoSemResposta,
   podeEnviarRestauracao,
   textoDaLeituraDaAtualizacaoFalha,
+  textoDaRestauracaoPedida,
   textoDaVerificacaoFalha,
   textoDoPedidoSemResposta,
   type EsperaDaTentativa,
@@ -122,8 +123,9 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     }
     setConfirmando(false);
     try {
-      await api.edgeRestaurar();
-      setMsg('Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.');
+      // A frase pelo que o servidor FEZ: iniciada, já na fila ou já em andamento (os dois últimos não gravam nada).
+      const r = await api.edgeRestaurar();
+      setMsg(textoDaRestauracaoPedida(r));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Erro ao iniciar restauração');
     } finally {

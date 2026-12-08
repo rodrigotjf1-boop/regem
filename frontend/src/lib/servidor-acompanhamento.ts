@@ -123,3 +123,16 @@ export function motivoDaRestauracaoBloqueada(st: any, naoLido: boolean, enviando
 export function podeEnviarRestauracao(releitura: ResultadoDaLeitura<any>): boolean {
   return releitura.tipo === 'lida' && situacaoDaRestauracao(releitura.valor, false).liberada;
 }
+
+/**
+ * A frase depois do pedido, pelo que o SERVIDOR fez (frente E da mesma auditoria): o `POST /edge/restaurar` responde
+ * `{ ok: true, jaNaFila: true }` quando já havia um pedido na fila e `{ ok: true, jaEmAndamento: true }` com uma restauração
+ * rodando — nos dois casos, sem gravar nada. Antes a tela dizia "Restauração iniciada" para os três. O corpo antigo
+ * (`{ ok: true }`, servidor sem os campos) continua valendo como "iniciada".
+ */
+export function textoDaRestauracaoPedida(r: unknown): string {
+  const x = (r ?? {}) as { jaNaFila?: unknown; jaEmAndamento?: unknown };
+  if (x.jaEmAndamento === true) return 'Já há uma restauração em andamento — nada novo foi pedido. Acompanhe o andamento abaixo.';
+  if (x.jaNaFila === true) return 'A restauração já estava pedida e espera a vez: começa no próximo ciclo de sync. Nada novo foi pedido.';
+  return 'Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.';
+}
