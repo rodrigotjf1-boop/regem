@@ -238,6 +238,9 @@ const FRASE_DO_MOTIVO: Record<string, string> = {
   ausente: 'A cópia mais recente não está mais no computador (foi apagada).',
   vazio: 'A cópia mais recente ficou vazia.',
   ilegivel: 'A cópia mais recente está danificada (o tamanho não confere).',
+  // EDGE-R1-86 e EDGE-R1-85 (auditoria do Edge, PDF 345cb252).
+  corrompida: 'A cópia mais recente está danificada (não confere com a soma de integridade gravada com ela).',
+  nao_verificada: 'A cópia mais recente não foi conferida (falta a ferramenta de conferência no computador da loja).',
   velha: 'A última cópia tem mais de dois dias.',
 };
 
@@ -316,6 +319,10 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   const discoAcabando = discoBaixo(srv.discoLivreMb);
   const quandoTxt = quandoNaLoja(sit.em, fuso, agoraMs);
   const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, agoraMs);
+  // EDGE-R1-122: a data da última tentativa, quando ela não é a cópia confirmada (falhou, ou a cópia dela não conferiu);
+  // EDGE-R1-86: a data da conferência de integridade, à parte da data da cópia.
+  const tentativaTxt = sit.motivo && sit.motivo !== 'velha' && sit.motivo !== 'nunca' ? quandoNaLoja(sit.tentativaEm, fuso, agoraMs) : null;
+  const verificadaTxt = desdeNaLoja(sit.verificadaEm, fuso, agoraMs);
   // EDGE-R1-114: as MESMAS verificações do resumo do topo, cada uma em dia, pedindo atenção ou sem medição (V74, V153).
   const verificacoes = verificacoesDaSaude(srv, agoraMs, lidoEm);
   const conclusao = conclusaoDaSaude(verificacoes);
@@ -358,9 +365,15 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
           {quandoTxt && sit.mb ? (
             <p className="mt-1 text-xs text-secondary-foreground">Cópia de {espaco(sit.mb)}</p>
           ) : null}
+          {quandoTxt && sit.integridade === 'conferida' && verificadaTxt ? (
+            <p className="mt-1 text-xs text-secondary-foreground">Integridade conferida {verificadaTxt}</p>
+          ) : quandoTxt && sit.integridade === 'sem_soma' ? (
+            <p className="mt-1 text-xs text-secondary-foreground">Integridade ainda não conferida (cópia feita antes da conferência).</p>
+          ) : null}
           {b && sit.motivo && sit.motivo !== 'velha' && sit.motivo !== 'nunca' && (
             <p className="mt-1 text-xs font-semibold">{FRASE_DO_MOTIVO[sit.motivo]}</p>
           )}
+          {tentativaTxt ? <p className="mt-1 text-xs text-secondary-foreground">Última tentativa: {tentativaTxt}.</p> : null}
         </div>
 
         <div className="rounded-lg border border-border p-3">

@@ -46,9 +46,10 @@ describe('status do backup no sinal de saúde (ERR-305)', () => {
   it('o arquivo COM BOM (o backup.ps1 antigo, ainda instalado nas lojas) é lido como backup em dia', () => {
     gravarCopia();
     writeFileSync(join(raiz, 'ultimo-backup.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(marcador))]));
+    // EDGE-R1-86: a cópia diz como foi conferida — sem o registro da soma ao lado (cópia de antes dela), só pelo tamanho.
     expect(ler(raiz, agora)).toEqual({
       ok: true, em: marcador.em, horas: 6, mb: 2, erro: null, problema: null,
-      copia: { em: marcador.em, arquivo: marcador.arquivo, mb: 2 }, medidoEm: new Date(agora).toISOString(),
+      copia: { em: marcador.em, arquivo: marcador.arquivo, mb: 2, integridade: 'sem_soma', verificadaEm: null }, medidoEm: new Date(agora).toISOString(),
     });
   });
 

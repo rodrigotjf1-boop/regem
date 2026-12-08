@@ -24,8 +24,11 @@ export const CHAVE_SAUDE_DO_PAINEL = 'saude_do_painel';
 /** Sem medição nova há mais que isto = desatualizada. A batida rica sai a cada ciclo (~1 min); 10 min = folga para o ciclo longo. */
 export const MEDICAO_VELHA_MS = 10 * 60_000;
 
-export type ProblemaDoBackup = 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'nenhum';
-const PROBLEMAS = new Set<ProblemaDoBackup>(['falhou', 'ausente', 'vazio', 'ilegivel', 'nenhum']);
+// EDGE-R1-86/85 (auditoria do Edge, PDF 345cb252): 'corrompida' = a cópia não casa com a soma gravada com ela; 'nao_verificada' =
+// o pg_restore não conferiu a cópia na gravação (sem a ferramenta) — nenhuma das duas é cópia confirmada.
+export type ProblemaDoBackup = 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nao_verificada' | 'nenhum';
+const PROBLEMAS = new Set<ProblemaDoBackup>(['falhou', 'ausente', 'vazio', 'ilegivel', 'corrompida', 'nao_verificada', 'nenhum']);
+export type IntegridadeDaCopia = 'conferida' | 'sem_soma';
 
 export type BackupDoLojista = {
   /** A última execução terminou E a cópia dela está no disco (conferida no servidor, daemon novo). */
@@ -39,6 +42,13 @@ export type BackupDoLojista = {
   problema: ProblemaDoBackup | null;
   /** Quando foi a última execução (sucesso ou falha). */
   tentativaEm: string | null;
+  /**
+   * EDGE-R1-86: como a última cópia confirmada foi conferida — pela soma de integridade ('conferida') ou só pelo tamanho
+   * ('sem_soma': cópia feita antes da soma). Ausente = o servidor (daemon antigo) não diz.
+   */
+  integridade?: IntegridadeDaCopia;
+  /** EDGE-R1-86: quando a soma dessa cópia foi conferida pela última vez — à parte da data da cópia. */
+  verificadaEm?: string | null;
 };
 
 export type MedicaoDaSaude = { em: string | null; desatualizada: boolean };
@@ -60,7 +70,16 @@ export function backupDoLojista(b: any, agoraMs: number): BackupDoLojista | null
   const em = instante(copia?.em);
   const horas = em ? Math.max(0, Math.round((agoraMs - Date.parse(em)) / 36e5)) : null;
   const problema: ProblemaDoBackup | null = PROBLEMAS.has(b.problema) ? b.problema : ok ? null : 'falhou';
-  return { ok: !problema, em, horas, mb: em ? num(copia?.mb) : null, problema, tentativaEm: instante(b.em) };
+  const integridade: IntegridadeDaCopia | null = em && (copia?.integridade === 'conferida' || copia?.integridade === 'sem_soma') ? copia.integridade : null;
+  return {
+    ok: !problema,
+    em,
+    horas,
+    mb: em ? num(copia?.mb) : null,
+    problema,
+    tentativaEm: instante(b.em),
+    ...(integridade ? { integridade, verificadaEm: integridade === 'conferida' ? instante(copia?.verificadaEm) : null } : {}),
+  };
 }
 
 /**

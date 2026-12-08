@@ -791,6 +791,65 @@ try {
     assert.ok(!/Throttler/.test(limite.falha.mensagem));
   });
 
+  // ===== O backup diário — auditoria do Edge, PDF 345cb252, frente G =====
+  const agoraG = Date.parse('2026-12-04T12:00:00.000Z');
+  const baseG = { instalado: true, online: true, discoLivreMb: 8192, medicao: { em: '2026-12-04T11:59:30.000Z', desatualizada: false } };
+  const paginaG = () => {
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    return { pagina, cartao: pagina.slice(pagina.indexOf('function SaudeServidor('), pagina.indexOf('function SuporteServidor()')) };
+  };
+
+  await caso('EDGE-R1-122: a data da última tentativa vem à parte da data da última cópia confirmada', () => {
+    // A tentativa de hoje falhou (o resultado ficou no pendente, com o marcador ocupado); a última cópia confirmada é a de ontem.
+    const falhou = S.situacaoDoBackup(
+      { ...baseG, backup: { ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'falhou', tentativaEm: '2026-12-04T06:00:00.000Z' } },
+      agoraG,
+    );
+    assert.equal(falhou.motivo, 'falhou');
+    assert.equal(falhou.atencao, true);
+    assert.equal(falhou.em, '2026-12-03T06:00:00.000Z');
+    assert.equal(falhou.tentativaEm, '2026-12-04T06:00:00.000Z'); // antes: a tela não recebia a data da tentativa
+    assert.equal(S.quandoNaLoja(falhou.tentativaEm, 'America/Sao_Paulo', agoraG), 'hoje às 03:00');
+    // Na página: "Última tentativa" só quando ela não é a cópia confirmada (falhou, ou a cópia dela não conferiu).
+    const { cartao } = paginaG();
+    assert.match(cartao, /const tentativaTxt = sit\.motivo && sit\.motivo !== 'velha' && sit\.motivo !== 'nunca' \? quandoNaLoja\(sit\.tentativaEm, fuso, agoraMs\) : null;/);
+    assert.match(cartao, /Última tentativa: \{tentativaTxt\}\./);
+  });
+
+  await caso('EDGE-R1-86: a cópia corrompida pede atenção; a sem soma fica "sem medição"; a data da conferência à parte', () => {
+    // A cópia de ontem confirmada pela soma (conferida às 09:00 UTC); a de hoje com um bit trocado.
+    const corrompida = S.situacaoDoBackup(
+      { ...baseG, backup: { ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'corrompida', tentativaEm: '2026-12-04T06:00:00.000Z', integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z' } },
+      agoraG,
+    );
+    assert.equal(corrompida.motivo, 'corrompida'); // antes: 'falhou' (o motivo novo caía no genérico)
+    assert.equal(corrompida.atencao, true);
+    assert.equal(corrompida.verificadaEm, '2026-12-04T09:00:00.000Z');
+    assert.equal(S.desdeNaLoja(corrompida.verificadaEm, 'America/Sao_Paulo', agoraG), 'hoje às 06:00');
+    // A cópia sem a soma (feita antes da conferência): não é "em dia" — fica sem medição, no cartão e no topo.
+    const semSoma = { ...baseG, backup: { ok: true, em: '2026-12-04T06:00:00.000Z', horas: 6, mb: 3, problema: null, tentativaEm: '2026-12-04T06:00:00.000Z', integridade: 'sem_soma', verificadaEm: null } };
+    const v = S.verificacoesDaSaude(semSoma, agoraG, agoraG);
+    assert.equal(S.estadoDaVerificacao(v.find((x) => x.nome === 'Backup')), 'sem_medicao');
+    assert.equal(S.conclusaoDaSaude(v).tudoEmDia, false);
+    // Conferida pela soma: em dia. O servidor antigo (sem o campo) segue como antes.
+    const conferida = { ...semSoma, backup: { ...semSoma.backup, integridade: 'conferida', verificadaEm: '2026-12-04T11:00:00.000Z' } };
+    assert.equal(S.estadoDaVerificacao(S.verificacoesDaSaude(conferida, agoraG, agoraG).find((x) => x.nome === 'Backup')), 'em_dia');
+    const antigo = { ...semSoma, backup: { ok: true, em: '2026-12-04T06:00:00.000Z', horas: 6, mb: 3, problema: null } };
+    assert.equal(S.estadoDaVerificacao(S.verificacoesDaSaude(antigo, agoraG, agoraG).find((x) => x.nome === 'Backup')), 'em_dia');
+    // Na página: a data da conferência à parte da data da cópia, e a frase do motivo novo.
+    const { pagina, cartao } = paginaG();
+    assert.match(cartao, /const verificadaTxt = desdeNaLoja\(sit\.verificadaEm, fuso, agoraMs\);/);
+    assert.match(cartao, /Integridade conferida \{verificadaTxt\}/);
+    assert.match(pagina, /\n  corrompida: '/);
+  });
+
+  await caso('EDGE-R1-85: a cópia que o pg_restore não conferiu pede atenção, com a frase dela', () => {
+    const naoConferida = S.situacaoDoBackup({ ...baseG, backup: { ok: false, em: null, problema: 'nao_verificada', tentativaEm: '2026-12-04T06:00:00.000Z' } }, agoraG);
+    assert.equal(naoConferida.motivo, 'nao_verificada'); // antes: 'falhou' (o motivo novo caía no genérico)
+    assert.equal(naoConferida.atencao, true);
+    assert.match(paginaG().pagina, /\n  nao_verificada: '/);
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
