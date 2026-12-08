@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
 import { Client, Pool } from 'pg';
@@ -19,9 +20,10 @@ import { SyncService } from './sync.service';
 //  • EDGE-R1-91: o pagamento gravado na nuvem com data anterior ao cursor da loja não descia pelo pull e, com o pedido na mesma
 //    versão dos dois lados, a conferência não o via. Agora a lista leva os ids dos pagamentos de cada pedido.
 //  • D-L2: a conta "pedidos atrás do cursor do pull" devolvia 0 quando a leitura do mapa falhava — agora "não medi" (null).
+//  • D-L1: na restauração, a falha passageira ao ler o mapa de cursores regravava o mapa só com as tabelas do snapshot.
 // A nuvem é o `SyncService` de verdade (banco do teste, empresas só deste arquivo); a loja é um banco NOVO só deste arquivo,
 // com as migrations do instalador (o daemon mexe no `sync_state`, sem empresa — ERR-329, ERR-990), e o daemon roda de verdade
-// (`--conferir-pedidos`), como o `edge-r1-recebimento-daemon.spec`. A falha 57014 só na leitura de
+// (`--conferir-pedidos`, `--um-ciclo`), como o `edge-r1-recebimento-daemon.spec`. A falha 57014 só na leitura de
 // `pull_cursores`: o `sync_state` vira tabela particionada por chave (essa chave numa partição só dela), o teste trava SÓ essa
 // partição e o vigia cancela a leitura do daemon presa atrás dela (`pg_cancel_backend`, só nas conexões dele — `PGAPPNAME`, V72).
 const URL_PG = process.env.TEST_PG_URL;
@@ -34,6 +36,7 @@ const BACKEND = join(__dirname, '..', '..', '..');
 // SYNC_DAEMON_DO_TESTE: outra cópia do daemon NA MESMA pasta (a versão antiga, para provar que o teste reprova nela).
 const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(BACKEND, 'edge', 'sync-daemon.mjs');
 const APLICAR = join(BACKEND, 'scripts', 'apply-all-local.mjs');
+const FUTURO = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff';
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Roda um processo node ASSÍNCRONO (a nuvem de teste responde neste mesmo processo). */
@@ -73,6 +76,8 @@ let cloud = '';
 const errosDaNuvem: string[] = [];
 const pedidosPeloId: string[][] = []; // o que a loja pediu pelo id, por conferência
 const listas: string[] = []; // as consultas da lista (o `apos` de cada uma; '' = a 1ª página)
+let snapshotAtual: Buffer | null = null;
+let aoPedirSnapshot: (() => Promise<void>) | null = null;
 
 if (URL_PG) {
   beforeAll(async () => {
@@ -99,7 +104,8 @@ if (URL_PG) {
     await loja.query(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-81')`, [T]);
     await loja.query(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja R1-81')`, [LOJA, T]);
 
-    // A NUVEM DE TESTE: a conferência no SyncService DE VERDADE (a lista e o pedido pelo id).
+    // A NUVEM DE TESTE: a conferência no SyncService DE VERDADE (a lista e o pedido pelo id); o recebimento e o envio respondem
+    // vazio (o ciclo da restauração só precisa passar por eles); o arquivo da restauração é o do teste.
     srv = http.createServer(async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://x');
       const caminho = url.pathname.replace(/^\/api\/v1/, '');
@@ -120,6 +126,17 @@ if (URL_PG) {
           const ids = JSON.parse(corpo || '{}').ids ?? [];
           pedidosPeloId.push(ids);
           return json(201, await svc.pedidosPorId(T, ids, LOJA));
+        }
+        if (caminho === '/sync/pull') return json(200, { tabelas: {}, cursores: {} });
+        if (caminho === '/sync/push') return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+        if (caminho === '/sync/conferir-envio') return json(200, { faltam: [], porAlvo: true });
+        if (caminho === '/sync/snapshot') {
+          if (!snapshotAtual) return json(404, { message: 'sem arquivo de restauração no teste' });
+          if (aoPedirSnapshot) await aoPedirSnapshot();
+          // Como a nuvem manda: gzip como corpo OPACO (octet-stream), sem Content-Encoding.
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+          res.end(snapshotAtual);
+          return;
         }
         if (caminho === '/edge/telemetria') return json(201, {});
         if (caminho.startsWith('/edge/comandos')) return json(200, []);
@@ -159,6 +176,7 @@ const ambienteDoDaemon = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 const conferir = (extra: Record<string, string> = {}) => rodar([DAEMON, '--conferir-pedidos'], ambienteDoDaemon(extra));
+const umCiclo = (extra: Record<string, string> = {}) => rodar([DAEMON, '--um-ciclo'], ambienteDoDaemon(extra));
 const naLoja = async (ids: string[]) =>
   Number((await loja.query(`select count(*)::int as n from pedido_externo where id = any($1::uuid[])`, [ids])).rows[0].n);
 const pagamentoNaLoja = async (id: string) =>
@@ -554,3 +572,123 @@ descrever('D-L2: a conta dos pedidos atrás do cursor não vira zero quando não
   });
 });
 
+// ── D-L1 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+descrever('D-L1: a falha ao ler o mapa na restauração não apaga a posição das outras tabelas', () => {
+  const MAPA = { produto: `2026-12-07 10:00:00.123456+00|${randomUUID()}` }; // o catálogo no meio de uma carga
+  // O arquivo da restauração: uma linha de `cliente` e o marcador de fim.
+  const arquivoDeRestauracao = (linha: any) =>
+    gzipSync(Buffer.from([JSON.stringify({ __t: 'cliente' }), JSON.stringify(linha), JSON.stringify({ __fim: true })].join('\n') + '\n', 'utf8'));
+  const clienteNaLoja = async (id: string) =>
+    Number((await loja.query(`select count(*)::int as n from cliente where id = $1`, [id])).rows[0].n) === 1;
+
+  // A restauração pedida, com as rotinas de uma vez só já feitas e o envio de cada tabela no fim (nada a enviar).
+  async function pedirRestauracao() {
+    // (sem `reconciliacao_pos_1_29_v1`, a reconciliação rebobinaria o catálogo; sem as de reparo, o reparo apagaria posições)
+    for (const marca of [
+      'reconciliacao_pos_1_29_v1',
+      'push_instalacao_nova',
+      'limpeza_escopo_v1',
+      'reenvio_lancamento_caixa_v1',
+      'tv_no_envio',
+      'reparo_ledger_completo_v1',
+      'reparo_item_fornecedor_chave_v1',
+    ]) {
+      await gravarEstado(marca, 'feito');
+    }
+    await loja.query(
+      `insert into sync_state (chave, valor)
+       select 'push_' || t.table_name, $1 from (select distinct table_name from information_schema.columns
+                                                where table_schema = current_schema() and column_name = 'tenant_id') t
+       union all
+       select 'push_' || t.table_name || '__id', 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+         from (select distinct table_name from information_schema.columns
+                where table_schema = current_schema() and column_name = 'tenant_id') t
+       on conflict (chave) do update set valor = excluded.valor`,
+      [FUTURO],
+    );
+    await loja.query(`delete from sync_state where chave = any($1::text[])`, [
+      ['restauracao_tentativa', 'restaurado_em', 'restore_progresso', 'restore_erro', 'sync_falhando_desde'],
+    ]);
+    await gravarEstado('restaurar_solicitado', '1');
+    await gravarEstado('restaurando', '0');
+    await gravarEstado('pull_cursores', JSON.stringify(MAPA));
+    const linha = { id: randomUUID(), tenant_id: T, nome: 'Cliente da restauração', atualizado_em: new Date().toISOString() };
+    snapshotAtual = arquivoDeRestauracao(linha);
+    return linha;
+  }
+  afterEach(async () => {
+    snapshotAtual = null;
+    aoPedirSnapshot = null;
+    await loja.query(`delete from sync_state where chave = 'pull_cursores'`).catch(() => undefined);
+  });
+
+  it('controle — com o mapa lido, a restauração acrescenta a posição do cliente e mantém a do catálogo', async () => {
+    const linha = await pedirRestauracao();
+    const r = await umCiclo();
+    expect(r.saida).toMatch(/Restore \(snapshot\) CONCLUÍDO — 1 linha\(s\) aplicadas/);
+    expect(await clienteNaLoja(linha.id)).toBe(true);
+    const mapa = JSON.parse((await estado('pull_cursores')) ?? '{}');
+    expect(mapa.produto).toBe(MAPA.produto);
+    expect(mapa.cliente).toBeTruthy();
+  });
+
+  it('o cancelamento (57014) só na leitura do mapa: nada é regravado — a posição do catálogo fica e a restauração segue concluída', async () => {
+    const linha = await pedirRestauracao();
+    await particionarEstado();
+    const trava = new Client({ connectionString: lojaUrl });
+    await trava.connect();
+    const travado: { vigia?: Promise<{ cancelou: boolean; outraPresa: string }> } = {};
+    try {
+      const pidTrava = (await trava.query('select pg_backend_pid() as p')).rows[0].p as number;
+      // A trava entra quando o daemon pede o arquivo: o recebimento do mesmo ciclo (antes) lê o mapa sem falha.
+      aoPedirSnapshot = async () => {
+        aoPedirSnapshot = null;
+        await trava.query('begin');
+        await trava.query('lock table sync_state_cur in access exclusive mode');
+        travado.vigia = vigiarECancelar(trava, pidTrava);
+      };
+      const r = await umCiclo({ PGAPPNAME: APP });
+      expect(travado.vigia).toBeDefined();
+      const v = await travado.vigia!;
+      expect(v.outraPresa).toBe('');
+      expect(v.cancelou).toBe(true);
+      expect(r.saida).toMatch(/Restore \(snapshot\) CONCLUÍDO — 1 linha\(s\) aplicadas/);
+      expect(r.saida).toMatch(/Restore: não posicionou cursores/);
+      // antes: o mapa regravado SÓ com o cliente — a posição do catálogo sumia (o defeito do EDGE-R1-117)
+      expect(JSON.parse((await estado('pull_cursores')) ?? '{}')).toEqual(MAPA);
+      // A restauração segue concluída e coerente: o resultado entrou na transação da carga.
+      expect(await clienteNaLoja(linha.id)).toBe(true);
+      expect(await estado('restaurando')).toBe('0');
+      expect(await estado('restore_erro')).toBe('');
+      expect(await estado('restore_progresso')).toBe('1');
+      expect(await estado('restaurado_em')).toBeTruthy();
+      expect(await estado('restaurar_solicitado')).toBe('0');
+      expect(await estado('restauracao_tentativa')).toMatch(/^[0-9a-z]+-[0-9a-z]+$/); // a tentativa desta restauração, marcada no começo
+    } finally {
+      await trava.query('rollback').catch(() => undefined);
+      await trava.end().catch(() => undefined);
+      await desfazerParticao();
+    }
+  });
+
+  it('o mapa ilegível (só por edição à mão) não é regravado pela restauração: o recebimento seguinte recomeça do começo', async () => {
+    const linha = await pedirRestauracao();
+    // O mapa fica ilegível depois do recebimento do mesmo ciclo (que o lê antes) e antes da posição semeada.
+    aoPedirSnapshot = async () => {
+      aoPedirSnapshot = null;
+      await gravarEstado('pull_cursores', 'isto não é JSON');
+    };
+    const r = await umCiclo();
+    expect(r.saida).toMatch(/Restore \(snapshot\) CONCLUÍDO — 1 linha\(s\) aplicadas/);
+    expect(r.saida).toMatch(/Restore: o mapa de cursores do recebimento está ilegível/);
+    // antes: regravado SÓ com o cliente — o recebimento o via legível e as tabelas fora da restauração partiam do piso antigo
+    expect(await estado('pull_cursores')).toBe('isto não é JSON');
+    expect(await clienteNaLoja(linha.id)).toBe(true);
+    expect(await estado('restaurando')).toBe('0');
+    expect(await estado('restore_erro')).toBe('');
+    // O ciclo seguinte: o recebimento vê o mapa ilegível e recomeça TODAS as tabelas do começo (a regra do EDGE-R1-117).
+    const r2 = await umCiclo();
+    expect(r2.saida).toMatch(/mapa de cursores do recebimento está ilegível .*recomeçando todas as tabelas do começo/);
+  });
+});

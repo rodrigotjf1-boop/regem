@@ -2901,8 +2901,14 @@ async function restaurarSnapshot() {
       //  • recebimento = a maior linha do snapshot (o ponto que a nuvem confirmou);
       //  • envio (só nas tabelas vazias antes da carga) = a maior linha do snapshot ANTES da primeira que não veio dele.
       try {
-        let _cur = {};
-        try { _cur = JSON.parse(await getState('pull_cursores', '{}')) || {}; } catch { _cur = {}; }
+        // D-L1 (lateral da frente A na auditoria do Edge, 07/12/2026 — o defeito do EDGE-R1-117): o mapa era lido num `try` que
+        // seguia com `{}` em qualquer falha, e uma falha passageira SÓ nessa leitura regravava o mapa com as tabelas do snapshot —
+        // as posições das outras (o catálogo no meio de uma carga) se perdiam. Agora pela régua do recebimento (`lerCursoresDoPull`):
+        // a falha da leitura cai no aviso abaixo sem gravar nada (os cursores ficam como estavam e a restauração segue concluída
+        // — o resultado já entrou na transação da carga); o mapa ilegível (só por edição à mão) não é regravado — o recebimento o
+        // trata, recomeçando do começo, e o envio é posicionado do mesmo jeito.
+        const lido = await lerCursoresDoPull();
+        const _cur = { ...lido.cursores };
         let _n = 0, _envio = 0;
         for (const [tb] of SNAPSHOT_TABELAS) {
           let receb;
@@ -2926,8 +2932,12 @@ async function restaurarSnapshot() {
             } catch { /* banco sem a coluna do envio: o envio dela é por id e segue como estava */ }
           }
         }
-        await setState('pull_cursores', JSON.stringify(_cur));
-        console.log(`Restore: cursores posicionados (recebimento em ${_n} tabela(s), envio em ${_envio}) — próximo ciclo baixa só o novo.`);
+        if (lido.ilegivel) {
+          console.warn(`Restore: o mapa de cursores do recebimento está ilegível (${lido.ilegivel}) — fica como está (o recebimento recomeça do começo); envio posicionado em ${_envio} tabela(s).`);
+        } else {
+          await setState('pull_cursores', JSON.stringify(_cur));
+          console.log(`Restore: cursores posicionados (recebimento em ${_n} tabela(s), envio em ${_envio}) — próximo ciclo baixa só o novo.`);
+        }
       } catch (e) {
         console.warn(`Restore: não posicionou cursores (segue no crawl normal): ${e.message}`);
       }
