@@ -18,7 +18,7 @@ import {
   TABELAS_PULL,
   TABELAS_RESTORE,
   TABELAS_JANELA_MIRROR,
-  JANELA_ABERTOS,
+  JANELA_EXCECAO,
   filtroLoja,
   TABELAS_DESDE_ZERO,
   TabelaSync,
@@ -690,11 +690,8 @@ export class SyncService {
         // Segurança/robustez: precisa de `id` (keyset) e `tenant_id` (escopo). Sem um
         // deles, pula a tabela — jamais exporta sem filtro de loja.
         if (!colunas.has('id') || !colunas.has('tenant_id')) continue;
-        const janelaCol = colunas.has('created_at') ? 'created_at' : t.cursor;
-        const janela =
-          TABELAS_JANELA_MIRROR.has(t.tabela) && colunas.has(janelaCol)
-            ? sql` and (${sql.identifier(janelaCol)} >= now() - (${dias} * interval '1 day')${abertoOu(t.tabela, colunas)})`
-            : sql``;
+        // A janela e a exceção do registro aberto (com os dependentes) — a mesma regra dos deltas (EDGE-R1-83).
+        const janela = janelaDoEspelho(t.tabela, colunas, t.cursor, tenantId, dias);
         const porLoja = filtroLoja(t.tabela, colunas, loja);
         await escrever({ __t: t.tabela });
         let ultimoId = UUID_MIN;
@@ -795,11 +792,9 @@ export class SyncService {
       const temDel = colunas.has('deleted_at');
       // Janela de espelho: transacional pesado só desce dos últimos `mirror_dias`
       // (por created_at quando existe — "N dias de vendas"; senão pelo cursor). A
-      // nuvem guarda tudo; isto só limita o que o edge puxa. Controle/catálogo = sem janela.
-      const janelaCol = colunas.has('created_at') ? 'created_at' : cursor;
-      const janela = TABELAS_JANELA_MIRROR.has(t.tabela)
-        ? sql` and (${sql.identifier(janelaCol)} >= now() - (${mirrorDias} * interval '1 day')${abertoOu(t.tabela, colunas)})`
-        : sql``;
+      // nuvem guarda tudo; isto só limita o que o edge puxa. Controle/catálogo = sem janela. A mesma regra do arquivo da
+      // restauração, com a exceção do registro aberto e dos dependentes dele (EDGE-R1-83).
+      const janela = janelaDoEspelho(t.tabela, colunas, cursor, tenantId, mirrorDias);
       // Filtro FIXO por tabela (constante do sync-config, nunca do usuário): ex.:
       // equipamento só sincroniza impressora/pdv/salao (nunca servidor_local).
       const filtro = t.filtroSql ? sql` and (${sql.raw(t.filtroSql)})` : sql``;
@@ -1698,10 +1693,23 @@ function semSegredos(tabela: string, rows: any[]): any[] {
   });
 }
 
-// Exceção da janela: registro ainda aberto desce mesmo antigo (ver JANELA_ABERTOS).
-function abertoOu(tabela: string, colunas: Set<string>) {
-  const cond = JANELA_ABERTOS[tabela];
-  return cond && colunas.has('status') ? sql` or (${sql.raw(cond)})` : sql``;
+// Exceção da janela: o registro aberto (ou que saiu do aberto dentro dela) e os DEPENDENTES dele descem mesmo antigos
+// (`JANELA_EXCECAO`, EDGE-R1-83). Sem uma coluna da regra na tabela, fica só a janela.
+function abertoOu(tabela: string, colunas: Set<string>, tenantId: string, limite: SQL) {
+  const regra = JANELA_EXCECAO[tabela];
+  return regra && regra.colunas.every((c) => colunas.has(c)) ? sql` or (${regra.cond(tenantId, limite)})` : sql``;
+}
+
+/**
+ * A janela do espelho de uma tabela — a MESMA no arquivo da restauração (`snapshot`) e nos deltas (`pull`/`restore`), EDGE-R1-83.
+ * Transacional pesado desce dos últimos `dias` (pela criação quando existe — "N dias de vendas"; senão pelo cursor), mais a
+ * exceção do registro aberto e dos dependentes dele. Controle e catálogo: sem janela.
+ */
+function janelaDoEspelho(tabela: string, colunas: Set<string>, cursor: string, tenantId: string, dias: number): SQL {
+  const janelaCol = colunas.has('created_at') ? 'created_at' : cursor;
+  if (!TABELAS_JANELA_MIRROR.has(tabela) || !colunas.has(janelaCol)) return sql``;
+  const limite = sql`now() - (${dias} * interval '1 day')`;
+  return sql` and (${sql.identifier(janelaCol)} >= ${limite}${abertoOu(tabela, colunas, tenantId, limite)})`;
 }
 
 // jsonb/arrays viram string; o resto passa como está (pg casta pelo tipo da coluna). `undefined` no template do Drizzle
