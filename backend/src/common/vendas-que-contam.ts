@@ -30,7 +30,7 @@ export type RecorteDasVendas = {
   tenantId: string;
   unidade: string | null;
   /**
-   * O período sobre a coluna (`c.fechada_em`, `pe.criado_em`) — `noPeriodo` nos relatórios, `noPeriodoDeDias` no Painel. O
+   * O período sobre a coluna (`c.fechada_em`, `pe.criado_em`) — `noPeriodoAte` (fim exclusivo, REL-R1-06) nos relatórios, `noPeriodoDeDias` no Painel. O
    * filtro fica SOBRE a própria coluna (V48), para descer os índices de período (mig 559).
    */
   periodo: (coluna: string) => SQL;
