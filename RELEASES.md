@@ -16,8 +16,8 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Delivery — o acerto do entregador com a loja (08/12; frente 2, protótipo `regem-acerto-entregador.html` v2, AE-1 a AE-15;
-  sem migration; ramo `feat/acerto-entregador`).**
+- **Delivery — o acerto do entregador com a loja (08/12; PR #1690; frente 2, protótipo `regem-acerto-entregador.html` v2, AE-1 a
+  AE-15; sem migration; ramo `feat/acerto-entregador`).**
   **Vai no `.zip`** — na loja: o "Quem leva?" em todo despacho de entrega (Painel, um e vários, e o KDS de despacho; o pedido a
   receber só sai com um entregador; o que o entregador já pegou pelo QR na fila sai sem o diálogo, e a escolha que trocaria quem
   leu o QR é recusada — `JA_TEM_QUEM_LEVA`), a gaveta do acerto (Delivery › Entregadores e o "🧾 Receber do entregador" do Painel) com o
