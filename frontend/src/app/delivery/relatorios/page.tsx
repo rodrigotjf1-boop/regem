@@ -7,11 +7,13 @@ import { getToken, getCategoria } from '@/lib/api';
 import { Shell } from '@/components/app-shell/shell';
 import { Partes } from '@/components/ui/partes';
 import { RelatorioPedidos } from '@/components/delivery/relatorio-pedidos';
-import { RelatorioPorEntregador } from '@/components/delivery/relatorio-por-entregador';
+import { PERFIS_DE_ENTREGA, RelatorioPorEntregador } from '@/components/delivery/relatorio-por-entregador';
 
 // DELIVERY › RELATÓRIOS DE ENTREGA (AE-15, protótipo `regem-acerto-entregador.html`): entra no menu e tem duas partes —
 // "Pedidos" (os pedidos do dia e do turno, com os filtros, a soma por forma e a reimpressão) e "Por entregador" (as entregas,
-// o tempo e os ganhos de cada entregador, a de antes). Quem vê é quem já via: a permissão `delivery` das duas rotas.
+// o tempo e os ganhos de cada entregador, a de antes). Quem vê é quem já via: a permissão `delivery` das duas rotas. As duas
+// partes somam a loja em uso (o presidente com mais de uma loja pode somar todas) e só mostram R$ com "Ver valores em R$"
+// (V48, a auditoria de Relatórios R1 e ERR-1622/1623).
 
 type Parte = 'pedidos' | 'entregador';
 const PARTES: { key: Parte; label: string }[] = [
@@ -28,10 +30,7 @@ export default function RelatoriosEntregaPage() {
       router.replace('/entrar');
       return;
     }
-    const cat = getCategoria();
-    if (!['presidente', 'gerente', 'supervisao', 'execucao'].includes(cat ?? '')) {
-      router.replace('/painel');
-    }
+    if (!PERFIS_DE_ENTREGA.includes(getCategoria() ?? '')) router.replace('/painel');
   }, [router]);
 
   return (

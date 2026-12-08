@@ -22,11 +22,25 @@
   receber só sai com um entregador; o que o entregador já pegou pelo QR na fila sai sem o diálogo, e a escolha que trocaria quem
   leu o QR é recusada — `JA_TEM_QUEM_LEVA`), a gaveta do acerto (Delivery › Entregadores e o "🧾 Receber do entregador" do Painel) com o
   recebimento conferido comanda por comanda, o aviso do "Finalizar e pagar" e o do "Fechar turno" do caixa de entregas,
-  Delivery › Relatórios de entrega › Pedidos (com o "🖨 Reimprimir" e a lista impressa no caixa) e a rotina que fecha sozinho o
+  Delivery › Relatórios de entrega › Pedidos (com o "🖨 Reimprimir" e a lista impressa no caixa; só a loja em uso, com "Somar
+  todas as lojas" para o presidente; sem "Ver valores em R$", sem os valores — também no papel) e a rotina que fecha sozinho o
   pedido PAGO 30 min depois de entregue (AE-14). Na loja com servidor, quem fecha é o servidor: até o `.zip`, o pedido pago
   entregue espera o "Finalizar", como hoje. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do
   instalador mudou; nenhuma tabela nova nem `tenant_id` novo). **APK do entregador:** o cartão "A acertar com a loja" (AE-12) vai
   com o APK, na frente do app (A3).
+
+- **Auditoria de Relatórios — PDF de `6fe4f369` (REL-R1-01 a 19 e os laterais L1 a L3), tudo num PR (08/12; ramo `fix/aud-rel-r1`;
+  sem migration; ERR-1596 a ERR-1609 e ERR-1611 a ERR-1617).** **Vai no `.zip`** (servidor e tela) — na loja: os relatórios de
+  vendas, o Painel e os "mais pedidos" do atendente pela mesma base das vendas que contam (sem a comanda de pedido cancelado
+  pelo canal; pessoa e produto pelo id; ranking e Mais vendidos inteiros); o cupom e a lista de Turnos pela apuração do
+  fechamento (o estorno do turno sai das formas; coluna "Estornos"); Operações de caixa pela data do cancelamento e pela hora do
+  lançamento; o fim do período EXCLUSIVO em todas as abas, Turnos, Fidelidades, Cashbacks e Cancelamentos de itens (a venda das
+  23:59:59,5 entra no dia); a cobertura do Estoque pelos dias do calendário; Cancelamentos de itens com a busca no servidor,
+  "Mostrar mais" e a planilha inteira; a Conferência de valores e os Ganhos do entregador sem R$ para quem não tem "Ver valores
+  em R$"; o relatório por entregador pela loja escolhida; as telas que guardam os números da última leitura quando o "Atualizar"
+  falha de passagem. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do instalador mudou; nenhuma
+  tabela nem coluna nova). **Até o `.zip`:** a tela nova num servidor de loja ainda antigo manda Fidelidades e Cashbacks com
+  a faixa de horário que ele recusa (400, com "Tentar de novo"); sem a faixa, tudo segue como antes.
 
 - **Auditoria do Estoque — PDF de `c5dbae14` (EST-R1-72 a 106), tudo num PR (07/12; ramo `fix/aud-est-r2`; migrations 569 e 570, aditivas, nos dois lados; ERR-1548 a ERR-1595).**
   **Vai no `.zip`** — na loja: a entrada de mercadoria sempre numa loja física e no dia da loja; o produto excluído no meio recusado

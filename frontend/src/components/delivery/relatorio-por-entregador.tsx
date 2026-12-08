@@ -1,20 +1,25 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '@/lib/api';
-import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { api, getToken, getCategoria, podeVerFinanceiro } from '@/lib/api';
+import { atalhoDePeriodoNaLoja } from '@/lib/hoje-na-loja';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useModoDaLista } from '@/components/ui/lista';
+import { useEscopoDeLoja } from '@/components/relatorios/escopo';
+import { useLeitura } from '@/components/relatorios/leitura';
+import { AvisoDeAtualizacao, ErroDeLeitura } from '@/components/relatorios/pecas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // DELIVERY › RELATÓRIOS DE ENTREGA › POR ENTREGADOR (Frente 4): as entregas, o tempo médio e os ganhos de cada entregador no
-// período. Era a página inteira; com a parte "Pedidos" (AE-15, protótipo `regem-acerto-entregador.html`) virou a 2ª parte.
-// O "hoje" e a semana saem do dia da loja (V46, ERR-551); só a leitura mais nova pinta a tela (V64); e o "não li" não se
-// confunde com "sem entregas" (V37).
+// período. Era a página inteira; com a parte "Pedidos" (AE-15, protótipo `regem-acerto-entregador.html`) virou a 2ª parte,
+// com o que a auditoria de Relatórios R1 (#1689) acertou nela: a loja em uso e "Somar todas as lojas" (REL-R1-05), os ganhos
+// só com "Ver valores em R$" (L2), carregando × erro × vazio (REL-R1-16) e o período pelo dia da loja (REL-R1-17).
+
+/** Quem abre "Relatórios de entrega" — a página manda os outros embora; esta parte só lê depois de conferir. */
+export const PERFIS_DE_ENTREGA = ['presidente', 'gerente', 'supervisao', 'execucao'];
 
 const brlC = (centavos: number) =>
   Number((centavos || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -39,65 +44,57 @@ const PRESETS: { id: Preset; label: string }[] = [
   { id: 'custom', label: 'Personalizado' },
 ];
 
-/** O período do atalho, pelo dia da loja: a semana começa na segunda; o mês, no dia 1. */
-function periodoDoPreset(preset: Preset, inicio: string, fim: string): { inicio: string; fim: string } {
-  if (preset === 'custom') return { inicio, fim };
-  const hoje = hojeNaLoja();
-  if (preset === 'hoje') return { inicio: hoje, fim: hoje };
-  if (preset === 'semana') {
-    const desdeSegunda = (new Date(`${hoje}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 = segunda
-    return { inicio: diasAtrasNaLoja(desdeSegunda), fim: hoje };
-  }
-  return { inicio: `${hoje.slice(0, 8)}01`, fim: hoje };
-}
-
 export function RelatorioPorEntregador() {
   const [preset, setPreset] = useState<Preset>('hoje');
   const [inicio, setInicio] = useState('');
   const [fim, setFim] = useState('');
-  const [dados, setDados] = useState<any>(null);
-  const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState('');
   const [expandido, setExpandido] = useState<string | null>(null);
-  const ler = useRef(soAMaisNova()).current;
   // A lista nunca rola para o lado (V45, como o ERR-430): a tabela pede 640 px; sem esse espaço, cartões.
   const { caixa, modo } = useModoDaLista('entregas-por-entregador');
+  // De qual loja são os números (REL-R1-05): a loja em uso; o presidente com mais de uma loja pode somar todas.
+  const loja = useEscopoDeLoja();
+  // Quem é o usuário e que horas são só se sabem no navegador (V35): até lá, nada é pedido.
+  const [acesso, setAcesso] = useState({ pode: false, verFin: false });
+  const [agora, setAgora] = useState<Date | null>(null);
+  const [versao, setVersao] = useState(0);
 
-  const periodo = useMemo(() => periodoDoPreset(preset, inicio, fim), [preset, inicio, fim]);
+  // Hoje, Semana e Mês pelo DIA DA LOJA (REL-R1-17, V46) — nunca pelo relógio do computador: num navegador em UTC, às
+  // 22h30 de São Paulo o "Hoje" já pedia o dia seguinte. "Atualizar" lê o relógio de novo (passou da meia-noite: o dia novo).
+  const periodo = useMemo(
+    () => (preset === 'custom' ? { inicio, fim } : agora ? atalhoDePeriodoNaLoja(preset, agora) : { inicio: '', fim: '' }),
+    [preset, inicio, fim, agora],
+  );
 
-  function carregar() {
-    if (!periodo.inicio || !periodo.fim) return;
-    setCarregando(true);
-    setErro('');
-    void ler(
-      () => api.relatorioEntregas(periodo.inicio, periodo.fim),
-      (r) => setDados(r),
-      (e) => {
-        setDados(null);
-        setErro(e instanceof Error ? e.message : 'A conexão com o servidor falhou.');
-      },
-      () => setCarregando(false),
-    );
-  }
-
-  // Recarrega ao trocar o atalho; no personalizado, só com as duas datas.
   useEffect(() => {
-    if (preset !== 'custom' || (inicio && fim)) carregar();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodo.inicio, periodo.fim, preset]);
+    // A página leva a `/entrar` ou ao `/painel` quem não pode estar aqui; esta parte só confere antes de pedir.
+    if (!getToken() || !PERFIS_DE_ENTREGA.includes(getCategoria() ?? '')) return;
+    setAcesso({ pode: true, verFin: podeVerFinanceiro() });
+    setAgora(new Date());
+  }, []);
 
+  // Uma leitura por recorte (período + loja), só a mais nova vale (V64). Carregando, erro e vazio são três estados (REL-R1-16,
+  // V37): a falha da primeira leitura mostra o erro com "Tentar de novo" — nunca "Sem entregas" nem indicadores zerados; a
+  // falha de um "Atualizar" do mesmo recorte mantém os números da última leitura com o aviso. No personalizado, só com as
+  // duas datas.
+  const chave = periodo.inicio && periodo.fim ? `${periodo.inicio}|${periodo.fim}|${loja.total ? 'total' : 'loja'}` : '';
+  const leitura = useLeitura<any>(() => api.relatorioEntregas(periodo.inicio, periodo.fim, loja.total), chave, acesso.pode, versao);
+  const atualizar = () => {
+    setAgora(new Date());
+    setVersao((v) => v + 1);
+  };
+
+  const dados = leitura.dados;
+  // "Ganhos" em R$ só para quem tem "Ver valores em R$" — o servidor já manda nulo para os outros (L2 da auditoria R1).
+  const veValores = acesso.verFin && dados?.verFinanceiro !== false;
   const linhas = (dados?.entregadores ?? []) as any[];
   const tot = dados?.totais ?? {};
-  const semLinhas = carregando ? 'Carregando…' : erro ? null : 'Sem entregas no período selecionado.';
-  const naoLeu = !carregando && erro && (
-    <div role="alert" className="space-y-2">
-      <p className="font-semibold text-foreground">Não deu para ler as entregas agora.</p>
-      <p className="text-xs">{erro}</p>
-      <Button type="button" size="sm" variant="outline" onClick={carregar}>
-        Tentar de novo
-      </Button>
-    </div>
-  );
+  const semLinhas = !chave
+    ? 'Escolha as duas datas do período.'
+    : dados === null
+      ? leitura.erro || leitura.semAcesso
+        ? 'O relatório não carregou.'
+        : 'Carregando…'
+      : 'Sem entregas no período selecionado.';
 
   return (
     <>
@@ -138,45 +135,64 @@ export function RelatorioPorEntregador() {
               />
             </div>
           )}
+          {loja.opcao && (
+            <label className="flex min-h-10 items-center gap-2 text-sm font-semibold">
+              <input id="entregas-total" type="checkbox" className="h-5 w-5 flex-none accent-[hsl(var(--ok))]" checked={loja.opcao.ligado} onChange={(e) => loja.opcao?.aoMudar(e.target.checked)} />
+              Somar todas as lojas
+            </label>
+          )}
           <div className="ml-auto flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={carregar} disabled={carregando}>
-              {carregando ? 'Carregando…' : 'Atualizar'}
+            <Button type="button" variant="outline" onClick={atualizar} disabled={leitura.carregando || !chave}>
+              {leitura.carregando ? 'Carregando…' : 'Atualizar'}
             </Button>
           </div>
         </div>
         {dados?.periodo && (
           <p className="mt-2 text-xs text-muted-foreground">
-            Período: {dataBR(dados.periodo.inicio)} a {dataBR(dados.periodo.fim)}
+            Período: {dataBR(dados.periodo.inicio)} a {dataBR(dados.periodo.fim)} · {loja.texto}
           </p>
         )}
       </Card>
 
-      {/* Totais (as 3 dimensões: entregas · tempo/entrega · ganhos) */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {/* Não leu ≠ vazio (REL-R1-16): o erro com "Tentar de novo"; a atualização que falhou fica com os números de antes. */}
+      {leitura.semAcesso ? (
+        <p className="rounded-md border border-dashed border-input bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+          Seu perfil não tem acesso ao relatório de entregas: ele pede a permissão “Delivery”.
+        </p>
+      ) : leitura.erro ? (
+        <ErroDeLeitura oQue="o relatório de entregas" motivo={leitura.erro} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />
+      ) : leitura.falhaAoAtualizar ? (
+        <AvisoDeAtualizacao oQue="o relatório de entregas" motivo={leitura.falhaAoAtualizar} aoTentar={leitura.recarregar} ocupado={leitura.carregando} />
+      ) : null}
+
+      {/* Totais (as 3 dimensões: entregas · tempo/entrega · ganhos). Sem a leitura confirmada, "—" — nunca um zero de mentira. */}
+      <div className={`grid grid-cols-1 gap-3 ${veValores ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
         <Card className="p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Entregas</p>
-          <p className="font-mono text-2xl font-bold">{tot.entregas ?? 0}</p>
-          <p className="text-xs text-muted-foreground">{tot.entregadores ?? 0} entregador(es) com movimento</p>
+          <p className="font-mono text-2xl font-bold">{dados ? tot.entregas : '—'}</p>
+          <p className="text-xs text-muted-foreground">{dados ? `${tot.entregadores} entregador(es) com movimento` : 'entregadores com movimento'}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tempo médio / entrega</p>
-          <p className="font-mono text-2xl font-bold">{dur(tot.tempoMedioSeg)}</p>
+          <p className="font-mono text-2xl font-bold">{dados ? dur(tot.tempoMedioSeg) : '—'}</p>
           <p className="text-xs text-muted-foreground">ciclo (saída → volta) ÷ entregas</p>
         </Card>
-        <Card className="p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Ganhos no período</p>
-          <p className="font-mono text-2xl font-bold">{brlC(tot.ganhosCentavos ?? 0)}</p>
-          <p className="text-xs text-muted-foreground">diária × dias + taxas do modelo</p>
-        </Card>
+        {veValores && (
+          <Card className="p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Ganhos no período</p>
+            <p className="font-mono text-2xl font-bold">{dados ? brlC(tot.ganhosCentavos) : '—'}</p>
+            <p className="text-xs text-muted-foreground">diária × dias + taxas do modelo</p>
+          </Card>
+        )}
       </div>
 
       {/* Tabela por entregador */}
       <Card className="p-0">
         <div ref={caixa} className="overflow-x-auto">
           {modo === 2 ? (
-            <ul className="divide-y divide-border/60" aria-label="Entregas, tempo médio e ganhos por entregador no período" data-entregadores-cartoes>
+            <ul className="divide-y divide-border/60" aria-label={veValores ? 'Entregas, tempo médio e ganhos por entregador no período' : 'Entregas e tempo médio por entregador no período'} data-entregadores-cartoes>
               {linhas.length === 0 && (
-                <li className="px-4 py-10 text-center text-sm text-muted-foreground">{semLinhas ?? naoLeu}</li>
+                <li className="px-4 py-10 text-center text-sm text-muted-foreground">{semLinhas}</li>
               )}
               {linhas.map((l) => {
                 const aberto = expandido === l.colaboradorId;
@@ -185,7 +201,7 @@ export function RelatorioPorEntregador() {
                   <li key={l.colaboradorId} className="space-y-2 px-4 py-3 text-sm">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                       <span className="min-w-0 break-words font-medium">{l.nome ?? '—'}</span>
-                      <span className="font-mono font-semibold">{brlC(l.ganhosCentavos)}</span>
+                      {veValores && <span className="font-mono font-semibold">{brlC(l.ganhosCentavos)}</span>}
                     </div>
                     <dl className="grid grid-cols-3 gap-2 text-xs">
                       <div><dt className="font-semibold text-muted-foreground">Entregas</dt><dd className="m-0 font-mono">{l.entregas}</dd></div>
@@ -219,22 +235,22 @@ export function RelatorioPorEntregador() {
             </ul>
           ) : (
             <table className="w-full min-w-[640px] text-sm">
-              <caption className="sr-only">Entregas, tempo médio e ganhos por entregador no período</caption>
+              <caption className="sr-only">{veValores ? 'Entregas, tempo médio e ganhos por entregador no período' : 'Entregas e tempo médio por entregador no período'}</caption>
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-2 font-semibold">Entregador</th>
                   <th className="px-4 py-2 text-right font-semibold">Entregas</th>
                   <th className="px-4 py-2 text-right font-semibold">Dias</th>
                   <th className="px-4 py-2 text-right font-semibold">Tempo médio</th>
-                  <th className="px-4 py-2 text-right font-semibold">Ganhos</th>
+                  {veValores && <th className="px-4 py-2 text-right font-semibold">Ganhos</th>}
                   <th className="px-4 py-2 text-right font-semibold">Bairros</th>
                 </tr>
               </thead>
               <tbody>
                 {linhas.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
-                      {semLinhas ?? naoLeu}
+                    <td colSpan={veValores ? 6 : 5} className="px-4 py-10 text-center text-muted-foreground">
+                      {semLinhas}
                     </td>
                   </tr>
                 )}
@@ -248,7 +264,7 @@ export function RelatorioPorEntregador() {
                         <td className="px-4 py-2.5 text-right font-mono">{l.entregas}</td>
                         <td className="px-4 py-2.5 text-right font-mono text-muted-foreground">{l.dias}</td>
                         <td className="px-4 py-2.5 text-right font-mono">{dur(l.tempoMedioSeg)}</td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold">{brlC(l.ganhosCentavos)}</td>
+                        {veValores && <td className="px-4 py-2.5 text-right font-mono font-semibold">{brlC(l.ganhosCentavos)}</td>}
                         <td className="px-4 py-2.5 text-right">
                           {bairros.length > 0 ? (
                             <button
@@ -266,7 +282,7 @@ export function RelatorioPorEntregador() {
                       </tr>
                       {aberto && bairros.length > 0 && (
                         <tr className="border-b border-border/60 bg-muted/40">
-                          <td colSpan={6} className="px-4 py-2">
+                          <td colSpan={veValores ? 6 : 5} className="px-4 py-2">
                             <div className="flex flex-wrap gap-1.5">
                               {bairros.map((b, i) => (
                                 <span key={i} className="rounded-full border border-border bg-card px-2.5 py-1 text-xs">

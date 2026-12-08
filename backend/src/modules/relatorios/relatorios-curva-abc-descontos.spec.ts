@@ -27,6 +27,13 @@ import { RelatoriosService } from './relatorios.service';
 // e anual, com e sem loja, com a sessão do banco em três fusos (V48) — com pedido cancelado, pedido "novo", dois pedidos na
 // mesma comanda, desconto do marketplace, desconto no frete, JSON que não é lista, comanda cancelada e pedido de OUTRA empresa
 // apontando para uma comanda desta. Um caso pequeno, feito à mão, confere os números do rateio.
+//
+// Auditoria de Relatórios R1 (REL-R1-03, 07/12/2026): as comandas da Curva ABC passaram a ser as das VENDAS QUE CONTAM
+// (`common/vendas-que-contam.ts`) — a da loja fechada no período e sem pedido, e a do pedido que vale, pela hora em que o pedido
+// chegou. A comanda do pedido que o canal cancelou (que segue "fechada") saiu, como sai do faturamento. A referência da
+// EQUIVALÊNCIA é a cópia literal da consulta antiga com a escolha das comandas trocada pela regra nova, escrita aqui por fora
+// do serviço; e a CONTAGEM mede o conjunto novo (a sonda "tem pedido?" das comandas fechadas, os pedidos do período e os
+// pedidos das comandas escolhidas).
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -40,7 +47,11 @@ const JANELA_1H: [string, string] = ['2026-01-02 18:00:00', '2026-01-02 18:59:59
 const JANELA_1D: [string, string] = ['2026-01-02', '2026-01-02'];
 const JANELA_ANO: [string, string] = ['2026-01-01', '2026-12-31'];
 
-/** A consulta ANTIGA da Curva ABC, copiada literalmente do `produtos` antes do DES-R1-24 (o período já completado). */
+/**
+ * A consulta ANTIGA da Curva ABC, copiada literalmente do `produtos` antes do DES-R1-24 (o período já completado) — com a
+ * escolha das comandas do REL-R1-03: a da loja (fechada no período, sem pedido de canal da empresa) ou a de um pedido que vale
+ * criado no período (a loja pela do pedido).
+ */
 function consultaAntiga(tenantId: string, ini: string, f: string, atual: string | null): SQL {
   return sql`
       with pedido_desc as (
@@ -59,8 +70,13 @@ function consultaAntiga(tenantId: string, ini: string, f: string, atual: string 
           from comanda_item ci
           join comanda c on c.id = ci.comanda_id
           left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+         where c.tenant_id = ${tenantId}
+           and ((true ${sqlUnidade('c.unidade_id', atual)}
+                 and c.status = 'fechada' and ${noPeriodo('c.fechada_em', ini, f)}
+                 and not exists (select 1 from pedido_externo px where px.tenant_id = c.tenant_id and px.comanda_id = c.id))
+             or exists (select 1 from pedido_externo pv
+                         where pv.tenant_id = ${tenantId} and pv.comanda_id = c.id ${sqlUnidade('pv.unidade_id', atual)}
+                           and ${pedidoVale('pv')} and ${noPeriodo('pv.criado_em', ini, f)}))
       )
       select max(descricao) as descricao,
              max(produto_id::text) as produto_id,
@@ -241,19 +257,27 @@ descrever('DES-R1-24: a Curva ABC soma só os descontos das comandas do período
 
     // O caso pequeno (10/03/2026, Brasília), conferido à mão no teste "os números do rateio".
     const [p1, p2] = produtos;
-    const comanda = async (loja: string, hora: string, status = 'fechada') =>
-      (await q(
+    // A loja e a hora de cada comanda: o pedido dela é da mesma loja e chega 10 minutos antes do fechamento (é a hora do
+    // pedido que põe a comanda no período — REL-R1-03).
+    const daComanda = new Map<string, { loja: string; hora: string }>();
+    const comanda = async (loja: string, hora: string, status = 'fechada') => {
+      const id = (await q(
         `insert into comanda (tenant_id, unidade_id, status, total, forma, aberta_em, fechada_em)
          values ($1, $2, $3, 0, 'dinheiro', ($4::timestamp at time zone 'America/Sao_Paulo') - interval '10 minutes',
                  case when $3 = 'fechada' then ($4::timestamp at time zone 'America/Sao_Paulo') end) returning id`,
         [t, loja, status, `${DIA_PEQUENO} ${hora}`],
       ))[0].id as string;
+      daComanda.set(id, { loja, hora });
+      return id;
+    };
     const item = (c: string, produto: string, descricao: string, qtd: number, preco: number) =>
       q(`insert into comanda_item (tenant_id, comanda_id, produto_id, descricao, quantidade, preco_unitario) values ($1, $2, $3, $4, $5, $6)`,
         [t, c, produto, descricao, qtd, preco]);
     const pedido = (c: string, status: string, descontoLoja: number, descontos: any) =>
-      q(`insert into pedido_externo (tenant_id, canal, status, tipo, total, desconto_loja, descontos, comanda_id) values ($1, 'ifood', $2, 'entrega', 0, $3, $4::jsonb, $5)`,
-        [t, status, descontoLoja, descontos == null ? null : JSON.stringify(descontos), c]);
+      q(`insert into pedido_externo (tenant_id, unidade_id, canal, status, tipo, total, desconto_loja, descontos, comanda_id, criado_em)
+         values ($1, $2, 'ifood', $3, 'entrega', 0, $4, $5::jsonb, $6, ($7::timestamp at time zone 'America/Sao_Paulo') - interval '10 minutes')`,
+        [t, daComanda.get(c)!.loja, status, descontoLoja, descontos == null ? null : JSON.stringify(descontos), c,
+          `${DIA_PEQUENO} ${daComanda.get(c)!.hora}`]);
     // C1: R$ 100 (Burger 2×30 + Batata 40) com R$ 10 de desconto da loja → 6 no Burger e 4 na Batata.
     const c1 = await comanda(lojaA, '12:00:00');
     await item(c1, p1, 'Burger', 2, 30);
@@ -264,7 +288,7 @@ descrever('DES-R1-24: a Curva ABC soma só os descontos das comandas do período
     await item(c2, p1, 'Burger', 1, 30);
     await pedido(c2, 'confirmado', 0, [{ valor: 20, quemBanca: 'loja' }]);
     await pedido(c2, 'concluido', 15, null);
-    // C3: pedido cancelado e pedido "novo": nenhum desconto.
+    // C3: pedido cancelado e pedido "novo": nenhum desconto — e, sem pedido que vale, a comanda não é venda (REL-R1-03).
     const c3 = await comanda(lojaA, '13:00:00');
     await item(c3, p2, 'Batata', 1, 40);
     await pedido(c3, 'cancelado', 0, [{ valor: 40, quemBanca: 'loja' }]);
@@ -310,40 +334,61 @@ descrever('DES-R1-24: a Curva ABC soma só os descontos das comandas do período
     const porNome = Object.fromEntries(r.itens.map((i: any) => [i.descricao, i]));
     expect(Object.keys(porNome).sort()).toEqual(['Batata', 'Burger']);
     expect(porNome.Burger).toMatchObject({ qtd: 4, bruto: 120, desconto: 36, faturamento: 84, classe: 'A' });
-    expect(porNome.Batata).toMatchObject({ qtd: 2, bruto: 80, desconto: 4, faturamento: 76, classe: 'A' });
+    // A Batata da C3 (só pedido cancelado e "novo") não é venda (REL-R1-03): antes, 2 / 80 / 4 / 76.
+    expect(porNome.Batata).toMatchObject({ qtd: 1, bruto: 40, desconto: 4, faturamento: 36, classe: 'A' });
     const daLoja: any = await relatorios.produtos(t, DIA_PEQUENO, DIA_PEQUENO, true, lojaA);
     const daLojaPorNome = Object.fromEntries(daLoja.itens.map((i: any) => [i.descricao, i]));
     expect(daLojaPorNome.Burger).toMatchObject({ qtd: 3, bruto: 90, desconto: 36, faturamento: 54 });
-    expect(daLojaPorNome.Batata).toMatchObject({ qtd: 2, bruto: 80, desconto: 4, faturamento: 76 });
+    expect(daLojaPorNome.Batata).toMatchObject({ qtd: 1, bruto: 40, desconto: 4, faturamento: 36 });
   });
 
-  /** As comandas que o relatório usa na janela (empresa, loja, fechadas no período) e os pedidos de canal ligados a elas. */
+  /**
+   * O que o relatório precisa ler na janela: as comandas fechadas no período (a sonda "tem pedido?" de cada uma), os pedidos
+   * da empresa criados no período, as comandas escolhidas (as das vendas que contam) e os pedidos ligados a elas.
+   */
   const daJanela = async (janela: [string, string], loja: string | null) => {
     const [ini, fim] = completar(janela);
     const [r] = await q(
-      `with c as (
+      `with fechadas as (
          select id from comanda
           where tenant_id = $1 and status = 'fechada' ${loja ? 'and unidade_id = $4' : ''}
             and fechada_em between ($2::timestamp at time zone 'America/Sao_Paulo') and ($3::timestamp at time zone 'America/Sao_Paulo')
+       ),
+       do_periodo as (
+         select id, comanda_id, unidade_id, status from pedido_externo
+          where tenant_id = $1
+            and criado_em between ($2::timestamp at time zone 'America/Sao_Paulo') and ($3::timestamp at time zone 'America/Sao_Paulo')
+       ),
+       c as (
+         select f.id from fechadas f
+          where not exists (select 1 from pedido_externo px where px.tenant_id = $1 and px.comanda_id = f.id)
+         union
+         select d.comanda_id from do_periodo d
+          where d.comanda_id is not null ${loja ? 'and d.unidade_id = $4' : ''} and d.status not in ('novo', 'cancelado')
+            and not exists (select 1 from comanda cc where cc.id = d.comanda_id and cc.status = 'cancelada')
        )
-       select (select count(*) from c)::int as comandas,
+       select (select count(*) from fechadas)::int as fechadas,
+              (select count(*) from do_periodo)::int as "pedidosDoPeriodo",
+              (select count(*) from c)::int as comandas,
               (select count(*) from pedido_externo pe join c on c.id = pe.comanda_id where pe.tenant_id = $1)::int as pedidos`,
       loja ? [t, ini, fim, loja] : [t, ini, fim],
     );
-    return r as { comandas: number; pedidos: number };
+    return r as { fechadas: number; pedidosDoPeriodo: number; comandas: number; pedidos: number };
   };
 
   it('CONTAGEM: numa janela de 1 hora, a soma dos descontos lê só os pedidos das comandas do período', async () => {
     // As comandas 630 a 644 fecham das 18h00 às 18h56; a 638 está cancelada; 1 em 3 é da loja B.
     const janelas = [await daJanela(JANELA_1H, null), await daJanela(JANELA_1H, lojaA)];
-    expect(janelas.map((j) => j.comandas)).toEqual([14, 9]);
+    expect(janelas.map((j) => j.fechadas)).toEqual([14, 9]);
+    janelas.forEach((j) => expect(j.comandas).toBeGreaterThan(0));
     medidas.length = 0;
     await relatorios.produtos(t, JANELA_1H[0], JANELA_1H[1], true, null);
     await relatorios.produtos(t, JANELA_1H[0], JANELA_1H[1], true, lojaA);
     expect(medidas).toHaveLength(2);
-    // Antes: as duas chamadas liam os ~6.700 pedidos da empresa (todo o histórico) e abriam o JSON de ~5.000. Agora: só os
-    // pedidos das 14 (e 9) comandas da janela — no máximo 2 por comanda com o arredondamento por volta do Postgres 16/17 —, e
-    // o JSON só deles.
+    // Antes do DES-R1-24: as duas chamadas liam os ~6.700 pedidos da empresa (todo o histórico) e abriam o JSON de ~5.000.
+    // Agora: a sonda das comandas fechadas na janela (no máximo 1 por comanda), os pedidos criados na janela (pelo índice de
+    // período) e os pedidos das comandas escolhidas — no máximo 2 por comanda com o arredondamento por volta do Postgres
+    // 16/17 —, e o JSON só deles.
     expect(pedidosDaEmpresa).toBeGreaterThan(6000);
     // O mesmo nome tem duas definições: (tenant_id, comanda_id) na loja e no CI (mig 521) e (comanda_id) where comanda_id is
     // not null na nuvem (mig 297, a 521 não a troca). A condição do índice tem de ter a coluna INICIAL dele — a descida comum da
@@ -354,7 +399,9 @@ descrever('DES-R1-24: a Curva ABC soma só os descontos das comandas do período
     );
     expect(['tenant_id', 'comanda_id']).toContain(inicial);
     medidas.forEach((m, i) => {
-      expect(m.linhas).toBeLessThanOrEqual(2 * janelas[i].comandas);
+      const j = janelas[i];
+      expect(j.fechadas + j.pedidosDoPeriodo + 2 * j.comandas).toBeLessThan(200);
+      expect(m.linhas).toBeLessThanOrEqual(j.fechadas + j.pedidosDoPeriodo + 2 * j.comandas);
       expect(m.jsonAberto).toBeLessThanOrEqual(janelas[i].pedidos);
       expect(m.indices).toContain('idx_pedido_externo_comanda');
       expect(m.condicoes.join(' ')).toContain(inicial);
@@ -366,7 +413,7 @@ descrever('DES-R1-24: a Curva ABC soma só os descontos das comandas do período
     // Num dia o planejador pode ler os pedidos por hash (o caminho de acesso não é o assunto aqui); o que não pode é abrir o
     // JSON dos pedidos de fora do dia — a conta das voltas do `jsonb_array_elements` é exata em qualquer versão.
     const janelas = [await daJanela(JANELA_1D, null), await daJanela(JANELA_1D, lojaA)];
-    expect(janelas.map((j) => j.comandas)).toEqual([348, 232]);
+    expect(janelas.map((j) => j.fechadas)).toEqual([348, 232]);
     medidas.length = 0;
     await relatorios.produtos(t, JANELA_1D[0], JANELA_1D[1], true, null);
     await relatorios.produtos(t, JANELA_1D[0], JANELA_1D[1], true, lojaA);

@@ -12,9 +12,14 @@ import { diaCurto, plural, rs, type PropsDaAba } from '@/components/relatorios/f
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // ABAS BALCÃO / SALÃO e DELIVERY — o detalhe de um canal (`/relatorios/balcao` ou
-// `/relatorios/delivery`): indicadores, por dia, por hora e os mais vendidos (o servidor manda os
-// 20 primeiros). No delivery entram plataforma e bairro; no balcão, o ranking dos dois canais
-// juntos (`/relatorios/ranking-produtos`, os 30 primeiros).
+// `/relatorios/delivery`): indicadores, por dia, por hora e os mais vendidos. No delivery entram
+// plataforma e bairro; no balcão, o ranking dos dois canais juntos (`/relatorios/ranking-produtos`).
+// O servidor manda TODOS os produtos, um por linha de produto (REL-R1-12 e 13): a tabela mostra os 10
+// primeiros e "Mostrar os N" (`TabelaCurta`), e a chave da linha é o produto — a linha sem produto
+// cadastrado se identifica pela descrição.
+
+/** A chave estável de uma linha de produto: o id do produto, ou a descrição quando a venda não tem produto cadastrado. */
+const chaveDoProduto = (p: any) => (p.produtoId ? String(p.produtoId) : `sem-produto:${p.descricao}`);
 
 const dinheiro = (verFin: boolean, titulo: string, celula: Coluna<any>['celula']): Coluna<any>[] => (verFin ? [{ titulo, celula, classe: 'whitespace-nowrap font-mono' }] : []);
 
@@ -127,14 +132,14 @@ export function AbaCanal({ canal, podeMapa, inicio, fim, todas, chave, versao, v
               <Bloco
                 id="mais-titulo"
                 titulo="Mais vendidos"
-                apoio={mais.length ? 'os 20 primeiros em quantidade' : undefined}
+                apoio={mais.length ? 'em ordem de quantidade' : undefined}
                 acoes={<BotaoCsv nome={`mais-vendidos-${canal}`} linhas={mais.map((p, i) => ({ posição: i + 1, produto: p.descricao, quantidade: p.qtd, ...(verFin ? { faturamento: p.faturamento } : {}) }))} />}
               >
                 {mais.length ? (
                   <TabelaCurta
                     legenda="Mais vendidos"
                     linhas={mais}
-                    chave={(p, i) => `${i}-${p.descricao}`}
+                    chave={chaveDoProduto}
                     nome={(p) => String(p.descricao)}
                     oQue="produtos"
                     colunas={[
@@ -161,13 +166,13 @@ export function AbaCanal({ canal, podeMapa, inicio, fim, todas, chave, versao, v
               <Bloco
                 id="ranking-titulo"
                 titulo="Ranking de produtos — balcão + delivery"
-                apoio="os 30 primeiros em quantidade"
+                apoio="em ordem de quantidade"
                 acoes={<BotaoCsv nome="ranking-global" linhas={itens.map((p, i) => ({ posição: i + 1, produto: p.descricao, balcão: p.qtdBalcao, delivery: p.qtdDelivery, total: p.qtd, ...(verFin ? { faturamento: p.faturamento } : {}) }))} />}
               >
                 <TabelaCurta
                   legenda="Ranking de produtos"
                   linhas={itens}
-                  chave={(p, i) => `${i}-${p.descricao}`}
+                  chave={chaveDoProduto}
                   nome={(p) => String(p.descricao)}
                   oQue="produtos"
                   colunas={[

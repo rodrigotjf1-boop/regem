@@ -86,6 +86,8 @@ export class RelatoriosController {
 
   // Conferência de valores por canal (mig 241): venda bruta, desconto por quem banca,
   // taxas e faturamento. Só lê as colunas novas — não altera nenhum relatório existente.
+  // Quem vê relatórios mas não "Ver valores em R$" recebe só as quantidades: os valores vêm
+  // anulados pelo servidor, como nas outras abas (REL-R1-04).
   @Get('conferencia-valores')
   conferenciaValores(
     @CurrentUser() user: AuthUser,
@@ -93,7 +95,7 @@ export class RelatoriosController {
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
   ) {
-    return this.service.conferenciaValores(user.tenantId, inicio, fim, atual);
+    return this.service.conferenciaValores(user.tenantId, inicio, fim, this.verFin(user), atual);
   }
 
   @Get('ranking-produtos')

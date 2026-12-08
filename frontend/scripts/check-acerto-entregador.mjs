@@ -781,10 +781,19 @@ try {
   assert.match(gavetaDoPedido, /comValores && it\.precoUnitario != null \?/, 'gaveta do pedido: o preço dos itens sem a permissão');
   assert.equal((gavetaDoPedido.match(/brl\(/g) ?? []).length, 1, 'gaveta do pedido: um valor em R$ novo — ponha-o na régua e confira aqui');
 
+  // A parte "Por entregador" é a da auditoria de Relatórios R1 (#1689), levada para o componente: a leitura pelo `useLeitura`
+  // (só a mais nova vale, V64; carregando × erro × vazio, V37), o período pelo dia da loja (V46) e a loja do recorte (V48).
+  // O comportamento é provado na tela de verdade por `check:relatorios-acesso` e `check:relatorios-leitura` (`tela-falsa.mjs`).
   const porEntregador = ler('components', 'delivery', 'relatorio-por-entregador.tsx');
-  assert.match(porEntregador, /soAMaisNova/, 'por entregador: a leitura mais nova (V64)');
-  assert.match(porEntregador, /hojeNaLoja/, 'por entregador: o "hoje" da loja (V46)');
-  assert.match(porEntregador, /Tentar de novo/, 'por entregador: o "Tentar de novo" (V37)');
+  assert.match(
+    porEntregador,
+    /useLeitura<any>\(\(\) => api\.relatorioEntregas\(periodo\.inicio, periodo\.fim, loja\.total\), chave, acesso\.pode, versao\)/,
+    'por entregador: a leitura do recorte pelo useLeitura (V64, V37)',
+  );
+  assert.match(porEntregador, /atalhoDePeriodoNaLoja\(preset, agora\)/, 'por entregador: o "hoje" da loja (V46)');
+  assert.match(porEntregador, /<ErroDeLeitura /, 'por entregador: o erro com "Tentar de novo" (V37)');
+  const paginaDasPartes = ler('app', 'delivery', 'relatorios', 'page.tsx');
+  assert.match(paginaDasPartes, /PERFIS_DE_ENTREGA\.includes\(getCategoria\(\) \?\? ''\)/, 'a página e a parte conferem os mesmos perfis');
 
   // O KDS de despacho: o "Entregue ao entregador" do pedido de entrega da loja pergunta quem leva e manda a escolha (AE-8).
   const kds = ler('app', 'kds', 'page.tsx');

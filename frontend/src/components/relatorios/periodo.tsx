@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { dataBr, hojeIso, texto2 } from '@/components/ui/lista';
+import { carimbosDoPeriodo, textoDoPeriodo } from '@/lib/periodo-da-tela';
 
 // PERÍODO das telas do menu Relatórios (mockup `mockups/regem-relatorios.html`): atalhos em vez de
 // duas datas soltas, e a tela ESCREVE de quando a quando são os números, de qual loja e a que
@@ -54,9 +55,12 @@ export type Periodo = {
   invalido: string;
   /** Pronto para consultar: montou no navegador e as datas valem. */
   pronto: boolean;
-  /** "08/09 a 07/10" (ou "07/10" quando é um dia só), com a faixa de horário se houver. */
+  /** "08/09 a 07/10" (ou "07/10" quando é um dia só); com a faixa, as pontas — "de 05/12 às 18:00 a 06/12 às 02:00" (D2). */
   texto: string;
-  /** Carimbos para as rotas que aceitam hora: "yyyy-mm-dd hh:mm:ss". */
+  /**
+   * O período para as rotas de Relatórios (`lib/periodo-da-tela.ts`): sem a faixa, as datas puras ("yyyy-mm-dd"); com ela,
+   * "yyyy-mm-dd hh:mm:00" e "yyyy-mm-dd hh:mm:59". O servidor corta com o fim EXCLUSIVO (REL-R1-06).
+   */
   inicioTs: string;
   fimTs: string;
   escolher: (v: Atalho) => void;
@@ -77,14 +81,14 @@ export function usePeriodo(inicial: Atalho = '30'): Periodo {
     const de = datas?.de ?? '';
     const ate = datas?.ate ?? '';
     const invalido = !hoje ? '' : !de || !ate ? 'Informe as duas datas.' : de > ate ? 'A data inicial é depois da final.' : hora.comHora && de === ate && hora.horaDe > hora.horaAte ? 'A hora inicial é depois da final.' : '';
-    const hDe = hora.comHora ? hora.horaDe || '00:00' : '00:00';
-    const hAte = hora.comHora ? hora.horaAte || '23:59' : '23:59';
+    // A faixa vale nas PONTAS (D2): começa no 1º dia na hora inicial e acaba no último na hora final — por isso a hora inicial
+    // depois da final só é erro num dia só (a noite de 05/12 18:00 a 06/12 02:00 é um pedido válido).
+    const faixa = hora.comHora ? { horaDe: hora.horaDe, horaAte: hora.horaAte } : null;
     return {
       atalho, de, ate, ...hora, invalido,
       pronto: !!hoje && !invalido,
-      texto: !de || !ate ? '' : `${de === ate ? dataBr(de) : `${dataBr(de)} a ${dataBr(ate)}`}${hora.comHora ? `, das ${hDe} às ${hAte}` : ''}`,
-      inicioTs: de ? `${de} ${hDe}:00` : '',
-      fimTs: ate ? `${ate} ${hAte}:59` : '',
+      texto: textoDoPeriodo(de, ate, faixa, dataBr),
+      ...carimbosDoPeriodo(de, ate, faixa),
       escolher: (v: Atalho) => {
         // "Personalizado" começa nas datas que estavam na tela — a pessoa só ajusta.
         if (v === 'outro' && hoje) setProprio(datasDoAtalho(atalho === 'outro' ? '30' : atalho, hoje) ?? { de: hoje, ate: hoje });

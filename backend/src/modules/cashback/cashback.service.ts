@@ -4,8 +4,8 @@ import { Cron, Interval } from '@nestjs/schedule';
 import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
-import { noPeriodoDeDias } from '../../common/fuso-sql';
-import { periodoDaConsulta } from '../../common/periodo';
+import { noPeriodoAte } from '../../common/fuso-sql';
+import { periodoDaTela } from '../../common/periodo';
 import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
 import {
   cashbackMovimento,
@@ -422,12 +422,14 @@ export class CashbackService {
   // Relatório de resgates (uso de saldo/pontos/vale) por período + cliente.
   async relatorioResgates(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
     const tel = soDigitos(telefone);
-    // O período é de DIAS da operação (PROMO-R1-12, V46): da meia-noite de Brasília do início à do dia seguinte ao fim.
-    const periodo = periodoDaConsulta(inicio, fim);
+    // O período no fuso da operação (PROMO-R1-12, V46): da meia-noite de Brasília do início à do dia seguinte ao fim. Com a
+    // faixa de horário da tela, as pontas levam a hora como nas outras abas de Relatórios (D2, REL-R1-06): a hora final entra
+    // inteira — o fim é o início do minuto seguinte.
+    const periodo = periodoDaTela(inicio, fim);
     const cond = [
       eq(cashbackMovimento.tenantId, tenantId),
       eq(cashbackMovimento.origem, 'resgate'),
-      noPeriodoDeDias(cashbackMovimento.criadoEm, periodo.inicio, periodo.fim),
+      noPeriodoAte(cashbackMovimento.criadoEm, periodo.inicio, periodo.fimExclusivo),
     ];
     if (tel) cond.push(sql`${cashbackMovimento.telefone} like ${'%' + tel + '%'}`);
     const movs = await this.db

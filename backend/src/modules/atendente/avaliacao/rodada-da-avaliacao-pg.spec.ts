@@ -133,6 +133,9 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   beforeAll(async () => {
     process.env.BOT_RESOLVER_SECRET = SENHA;
     delete process.env.EDGE_MODE; // como NUVEM (V44)
+    // A 561 (na lista) altera a `tempo_loja_foto`, que a 560 cria: sem ela, a spec dependia de a do tempo estimado ter rodado
+    // antes no mesmo banco (ERR-273). Só se faltar, como as de baixo (a 560 trava a tabela mais de uma vez — ERR-539).
+    if (!(await tem('tempo_loja_foto'))) await aplicar('560_tempo_estimado.sql');
     for (const m of DA_NUVEM) await aplicar(m);
     if (!(await tem('pedido_alteracao'))) await aplicar('362_pedido_alteracao.sql');
     if (!(await tem('pedido_trava'))) await aplicar('517_pedido_trava.sql');
