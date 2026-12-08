@@ -14,6 +14,7 @@
 // Diagnóstico de infraestrutura (falha de checksum de página, proximidade do limite de transações do Postgres) é da DISTRIBUIÇÃO:
 // não sai daqui em número nem em nome — vira só `precisaManutencao`. O texto do erro do backup também não (traz caminho da máquina).
 import { pcsConectadosDaSaude, redeDaSaude } from '../edge/rede-local';
+import { idadeDoInstante, relogioPadrao, type RelogioDoProcesso } from '../edge/conexao-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,14 +63,26 @@ export function backupDoLojista(b: any, agoraMs: number): BackupDoLojista | null
   return { ok: !problema, em, horas, mb: em ? num(copia?.mb) : null, problema, tentativaEm: instante(b.em) };
 }
 
-/** A data da medição e se ela está velha em `agoraMs` (sem medição = desatualizada: "não medido" não é "em dia", V153). */
-export function medicaoDaSaude(medidoEm: unknown, agoraMs: number): MedicaoDaSaude {
+/**
+ * A data da medição e se ela está velha em `agoraMs` (sem medição = desatualizada: "não medido" não é "em dia", V153).
+ * EDGE-R1-102: a medição gravada no FUTURO (o relógio do Windows voltou depois dela) tem idade desconhecida = desatualizada, até a
+ * batida nova — antes a diferença negativa dizia "atual" com o sync parado; a já vista por este processo conta pelo monotônico
+ * (`idadeDoInstante`, a mesma régua da conexão com a nuvem). `relogio` null = só o relógio de parede; sem ele, o `relogioPadrao()`
+ * (o do processo só no servidor da loja; na nuvem, só o de parede).
+ */
+export function medicaoDaSaude(medidoEm: unknown, agoraMs: number, relogio: RelogioDoProcesso | null = relogioPadrao()): MedicaoDaSaude {
   const em = instante(medidoEm);
-  return { em, desatualizada: !em || agoraMs - Date.parse(em) > MEDICAO_VELHA_MS };
+  if (!em) return { em, desatualizada: true };
+  const idade = idadeDoInstante(Date.parse(em), agoraMs, relogio);
+  return { em, desatualizada: !idade.conhecida || idade.minimaMs > MEDICAO_VELHA_MS };
 }
 
 /** Traduz o `saude` da medição para o que a LOJA pode ver na tela "Servidor local". */
-export function saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm?: unknown; agoraMs?: number } = {}) {
+export function saudeDoLojista(
+  saude: any,
+  discoLivreMb: any,
+  opcoes: { medidoEm?: unknown; agoraMs?: number; relogio?: RelogioDoProcesso | null } = {},
+) {
   const agoraMs = opcoes.agoraMs ?? Date.now();
   const checksum = num(saude?.bancoFalhasChecksum) ?? 0;
   const pctTransacoes = num(saude?.bancoPctTransacoes) ?? 0;
@@ -82,6 +95,10 @@ export function saudeDoLojista(saude: any, discoLivreMb: any, opcoes: { medidoEm
     // loja — o dono precisa do IP numa emergência e do MAC para fixar o IP no roteador.
     rede: redeDaSaude(saude?.rede),
     pcsConectados: pcsConectadosDaSaude(saude?.presenca),
-    medicao: medicaoDaSaude(opcoes.medidoEm !== undefined ? opcoes.medidoEm : saude?.fimDeCicloEm, agoraMs),
+    medicao: medicaoDaSaude(
+      opcoes.medidoEm !== undefined ? opcoes.medidoEm : saude?.fimDeCicloEm,
+      agoraMs,
+      opcoes.relogio === undefined ? relogioPadrao() : opcoes.relogio,
+    ),
   };
 }
