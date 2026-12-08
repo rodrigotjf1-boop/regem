@@ -22,6 +22,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { VendasService } from './vendas.service';
 import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { exigirBooleano } from '../../common/exigir';
+import { lerConsultaDasRetiradas, pedePagina } from './consulta-das-retiradas';
 
 // PDV — operador de balcão. Guarda de perfil no servidor: as áreas pdv/mesas/cupons
 // exigem a permissão do perfil (@RequirePerm). Sem @RequirePerm/@Roles no método,
@@ -184,6 +185,9 @@ export class VendasController {
   }
 
   // D2: relatório de retiradas de item (gestão) — permissão "cancelamentos".
+  // Com `busca`, `situacao`, `operador`, `apos` ou `limite` (REL-R1-19), a lista em PÁGINAS, com os filtros aplicados aqui e o total:
+  // `{ itens, total, filtrados, contagens, operadores, proxima }`. Sem nenhum deles, a lista de sempre (as 300 mais recentes) — a
+  // que o Mister e a tela de versão anterior leem.
   @Get('remocoes')
   @UseGuards(RolesGuard, PermissoesGuard)
   @Roles('presidente', 'gerente', 'supervisao')
@@ -193,8 +197,15 @@ export class VendasController {
     @UnidadeAtual() atual: string | null,
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
+    @Query('busca') busca?: string,
+    @Query('situacao') situacao?: string,
+    @Query('operador') operador?: string,
+    @Query('apos') apos?: string,
+    @Query('limite') limite?: string,
   ) {
-    return this.service.remocoesItens(user.tenantId, inicio, fim, atual);
+    const q = { busca, situacao, operador, apos, limite };
+    if (!pedePagina(q)) return this.service.remocoesItens(user.tenantId, inicio, fim, atual);
+    return this.service.remocoesItensPagina(user.tenantId, inicio, fim, lerConsultaDasRetiradas(q), atual);
   }
 
   @Post('comandas/:id/fechar')

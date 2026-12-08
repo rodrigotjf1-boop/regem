@@ -143,6 +143,7 @@ export function Situacoes<T>({
   valor,
   aoMudar,
   todas,
+  contagens,
 }: {
   /** Linhas já passadas pela busca e pelos outros filtros — é sobre elas que cada situação conta. */
   base: T[];
@@ -152,6 +153,11 @@ export function Situacoes<T>({
   aoMudar: (i: number) => void;
   /** A 1ª ficha quando ela não é "todas" (ex.: Equipamentos → "Em uso", sem os revogados). */
   todas?: { rotulo: string; filtro: (r: T) => boolean };
+  /**
+   * As contagens que o SERVIDOR devolveu (a lista em páginas: a tela tem só uma parte, contar as linhas dela daria o número
+   * errado) — `todas` e uma por opção, na ordem de `opcoes`. Ausente = conta sobre `base`.
+   */
+  contagens?: { todas: number; porOpcao: readonly number[] };
 }) {
   const ficha = (ligada: boolean) =>
     cn(
@@ -166,11 +172,11 @@ export function Situacoes<T>({
   return (
     <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
       <button type="button" aria-pressed={valor < 0} className={ficha(valor < 0)} onClick={() => aoMudar(-1)}>
-        {todas?.rotulo ?? 'Todas'} <span className={conta(valor < 0)}>{todas ? base.filter(todas.filtro).length : base.length}</span>
+        {todas?.rotulo ?? 'Todas'} <span className={conta(valor < 0)}>{contagens ? contagens.todas : todas ? base.filter(todas.filtro).length : base.length}</span>
       </button>
       {opcoes.map((o, i) => (
         <button key={o.rotulo} type="button" aria-pressed={valor === i} className={ficha(valor === i)} onClick={() => aoMudar(valor === i ? -1 : i)}>
-          {o.rotulo} <span className={conta(valor === i, o.tom)}>{base.filter(o.filtro).length}</span>
+          {o.rotulo} <span className={conta(valor === i, o.tom)}>{contagens ? (contagens.porOpcao[i] ?? 0) : base.filter(o.filtro).length}</span>
         </button>
       ))}
     </div>

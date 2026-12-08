@@ -24,7 +24,7 @@ import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ehGestor } from '../../auth/niveis';
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
@@ -53,7 +53,6 @@ import {
   entitlement,
   colaborador,
   equipamento,
-  auditLog,
   deliveryConfig,
   produtoFaixaPreco,
   producaoPedido,
@@ -103,6 +102,8 @@ import { EVENTO_CANCELADOS_NA_BAIXA } from '../delivery/pendencias-turno';
 import { linhaEntra, PEDIDO_EXTERNO, SO_INGREDIENTES, type VendaDaFicha } from '../../common/embalagem-da-ficha';
 import { mesmaEmbalagemDaEmpresa } from '../fichas/fichas-carga';
 import { instanteDe } from '../../common/fuso-sql';
+import { periodoDaTela } from '../../common/periodo';
+import { SEM_OPERADOR, termoDaBusca, type ConsultaDasRetiradas } from './consulta-das-retiradas';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
@@ -4667,39 +4668,122 @@ export class VendasService {
     return { ok: true };
   }
 
-  // D2: relatório de retiradas de item (com justificativa), lido da auditoria.
-  async remocoesItens(tenantId: string, inicio?: string, fim?: string, atual: string | null = null) {
-    const cond = [eq(auditLog.tenantId, tenantId), eq(auditLog.acao, 'removeu_item_comanda')];
-    // O período é dia da operação, não da sessão do banco (ERR-120).
-    if (inicio) cond.push(sql`${auditLog.createdAt} >= ${instanteDe(inicio)}`);
-    if (fim) cond.push(sql`${auditLog.createdAt} <= ${instanteDe(fim + ' 23:59:59')}`);
-    // Loja em uso (ERR-187): o registro da auditoria não guarda a loja — vale a da comanda de
-    // onde o item saiu. Sem loja (presidente pedindo o total, ou empresa de uma loja), vem tudo.
-    if (atual)
-      cond.push(
-        sql`exists (select 1 from comanda c
+  /**
+   * As retiradas de item do período e da loja (o `from … where` das duas leituras abaixo), lidas da auditoria. O PERÍODO é o das
+   * telas de Relatórios (`common/periodo.ts` `periodoDaTela`, REL-R1-06): a data pura vai até a meia-noite do dia seguinte, fim
+   * EXCLUSIVO, no relógio da operação (ERR-120) — antes o fim era `23:59:59` e a retirada das 23:59:59,5 ficava fora. Ausente =
+   * sem aquele limite. A LOJA (ERR-187): o registro da auditoria não guarda a loja — vale a da comanda de onde o item saiu; sem
+   * loja (presidente pedindo o total, ou empresa de uma loja), vem tudo. Quem retirou: o colaborador DA EMPRESA (V130).
+   */
+  private retiradasDoPeriodo(tenantId: string, inicio: string | undefined, fim: string | undefined, atual: string | null) {
+    const p = periodoDaTela(inicio, fim);
+    return sql`from audit_log a
+      left join colaborador col on col.id = a.actor_id and col.tenant_id = a.tenant_id
+     where a.tenant_id = ${tenantId} and a.acao = 'removeu_item_comanda'
+       ${p.inicio ? sql`and a.created_at >= ${instanteDe(p.inicio)}` : sql``}
+       ${p.fimExclusivo ? sql`and a.created_at < ${instanteDe(p.fimExclusivo)}` : sql``}
+       ${
+         atual
+           ? sql`and exists (select 1 from comanda c
                      where c.tenant_id = ${tenantId} and c.unidade_id = ${atual}
-                       and c.id = case when ${auditLog.detalhe}->>'comandaId' ~ '^[0-9a-fA-F-]{36}$' then (${auditLog.detalhe}->>'comandaId')::uuid end)`,
-      );
-    const rows = await this.db
-      .select({
-        id: auditLog.id,
-        createdAt: auditLog.createdAt,
-        detalhe: auditLog.detalhe,
-        ator: colaborador.nome,
-      })
-      .from(auditLog)
-      .leftJoin(colaborador, eq(colaborador.id, auditLog.actorId))
-      .where(and(...cond))
-      .orderBy(desc(auditLog.createdAt))
-      .limit(300);
-    return rows.map((r: any) => ({
-      id: r.id,
-      data: r.createdAt,
-      ator: r.ator ?? '—',
-      descricao: r.detalhe?.descricao ?? '—',
-      justificativa: r.detalhe?.justificativa ?? '',
+                       and c.id = case when a.detalhe->>'comandaId' ~ '^[0-9a-fA-F-]{36}$' then (a.detalhe->>'comandaId')::uuid end)`
+           : sql``
+       }`;
+  }
+
+  // D2: relatório de retiradas de item (com justificativa), lido da auditoria — a lista de sempre, as 300 mais recentes: é a que
+  // o Mister lê (`cancelamentos`) e a que a tela de versão anterior pede. A tela de agora pede em páginas (`remocoesItensPagina`).
+  async remocoesItens(tenantId: string, inicio?: string, fim?: string, atual: string | null = null) {
+    const r: any = await this.db.execute(sql`
+      select a.id, a.created_at, col.nome as ator,
+             coalesce(a.detalhe->>'descricao', '—') as descricao, coalesce(a.detalhe->>'justificativa', '') as justificativa
+        ${this.retiradasDoPeriodo(tenantId, inicio, fim, atual)}
+       order by a.created_at desc, a.id desc
+       limit 300`);
+    return ((r.rows ?? r) as any[]).map((x) => ({
+      id: x.id,
+      data: x.created_at,
+      ator: x.ator ?? '—',
+      descricao: x.descricao,
+      justificativa: x.justificativa,
     }));
+  }
+
+  /**
+   * CANCELAMENTOS DE ITENS EM PÁGINAS (REL-R1-19, V39): a busca (o item, quem retirou ou a justificativa, sem acento), a situação
+   * (com ou sem justificativa) e quem retirou valem no `where`, ANTES da página — antes a rota parava nas 300 mais recentes e a tela
+   * buscava só nelas (a retirada mais antiga de 301 não aparecia na tela nem no CSV). A página segue a posição da última linha
+   * (`created_at desc, id desc`: ordem total, os instantes iguais não se repetem nem somem — V168). As contagens são lidas no
+   * MESMO retrato da página (transação REPEATABLE READ só de leitura, V64):
+   *  · `total` — as retiradas do período e da loja, sem filtro;
+   *  · `contagens` — com a busca e quem retirou, por situação (as fichas da tela);
+   *  · `filtrados` — com todos os filtros (o "N de M" da tela);
+   *  · `operadores` — quem retirou no período e na loja (as opções do filtro), pelo id (dois "Alex Silva" são duas pessoas).
+   * `proxima` = a posição para "Mostrar mais" (null = acabou).
+   */
+  async remocoesItensPagina(tenantId: string, inicio: string | undefined, fim: string | undefined, consulta: ConsultaDasRetiradas, atual: string | null = null) {
+    const { busca, situacao, operador, apos, limite } = consulta;
+    const base = this.retiradasDoPeriodo(tenantId, inicio, fim, atual);
+    // Sem acento e sem diferença de maiúsculas: o acento sai ANTES do `lower` (no banco da loja, de `locale=C`, o `lower` não
+    // mexe em "Á").
+    const semAcento = (x: SQL) =>
+      sql`lower(translate(regexp_replace(${x}, '[[:space:]]+', ' ', 'g'), 'áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ', 'aaaaaeeeeiiiiooooouuuucnAAAAAEEEEIIIIOOOOOUUUUCN'))`;
+    const termo = busca ? termoDaBusca(busca) : '';
+    const padrao = `%${termo.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const daBusca = termo
+      ? sql`and (${semAcento(sql`coalesce(a.detalhe->>'descricao', '')`)} like ${padrao}
+             or ${semAcento(sql`coalesce(col.nome, '')`)} like ${padrao}
+             or ${semAcento(sql`coalesce(a.detalhe->>'justificativa', '')`)} like ${padrao})`
+      : sql``;
+    const doOperador = !operador ? sql`` : operador === SEM_OPERADOR ? sql`and col.id is null` : sql`and col.id = ${operador}::uuid`;
+    const comJustificativa = sql`(coalesce(a.detalhe->>'justificativa', '') ~ '[^[:space:]]')`;
+    const daSituacao =
+      situacao === 'com_justificativa' ? sql`and ${comJustificativa}` : situacao === 'sem_justificativa' ? sql`and not ${comJustificativa}` : sql``;
+    const { linhas, conta, operadores } = await this.db.transaction(
+      async (tx) => {
+        const r: any = await tx.execute(sql`
+          select a.id, a.created_at, a.actor_id, col.id as col_id, col.nome as ator,
+                 coalesce(a.detalhe->>'descricao', '—') as descricao, coalesce(a.detalhe->>'justificativa', '') as justificativa,
+                 to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || a.id::text as posicao
+            ${base} ${daBusca} ${doOperador} ${daSituacao}
+            ${apos ? sql`and (a.created_at, a.id) < (${apos.criado}::timestamptz, ${apos.id}::uuid)` : sql``}
+           order by a.created_at desc, a.id desc
+           limit ${limite + 1}`);
+        const c: any = await tx.execute(sql`
+          select count(*)::int as total,
+                 (count(*) filter (where true ${daBusca} ${doOperador}))::int as todas,
+                 (count(*) filter (where not ${comJustificativa} ${daBusca} ${doOperador}))::int as sem,
+                 (count(*) filter (where ${comJustificativa} ${daBusca} ${doOperador}))::int as com
+            ${base}`);
+        const o: any = await tx.execute(sql`
+          select x.id, x.nome from (
+            select case when col.id is null then ${SEM_OPERADOR} else col.id::text end as id, coalesce(min(col.nome), '—') as nome
+              ${base}
+             group by 1) x
+           order by x.nome collate "C", x.id`);
+        return { linhas: (r.rows ?? r) as any[], conta: ((c.rows ?? c)[0] ?? {}) as Record<string, number>, operadores: (o.rows ?? o) as any[] };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    const pagina = linhas.slice(0, limite);
+    const contagens = { todas: Number(conta.todas) || 0, semJustificativa: Number(conta.sem) || 0, comJustificativa: Number(conta.com) || 0 };
+    return {
+      itens: pagina.map((x) => ({
+        id: x.id,
+        data: x.created_at,
+        atorId: x.col_id ?? null,
+        ator: x.ator ?? '—',
+        descricao: x.descricao,
+        justificativa: x.justificativa,
+      })),
+      /** As retiradas do período e da loja, sem filtro. */
+      total: Number(conta.total) || 0,
+      /** Com a busca, quem retirou e a situação. */
+      filtrados: situacao === 'com_justificativa' ? contagens.comJustificativa : situacao === 'sem_justificativa' ? contagens.semJustificativa : contagens.todas,
+      contagens,
+      operadores: operadores.map((x) => ({ id: String(x.id), nome: String(x.nome) })),
+      proxima: linhas.length > limite && pagina.length ? String(pagina[pagina.length - 1].posicao) : null,
+    };
   }
 
   private async cancelamentoLivre(tenantId: string): Promise<boolean> {
