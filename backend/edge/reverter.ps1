@@ -493,10 +493,10 @@ catch {
     Diga "(aviso) os servicos ficam PARADOS: o conjunto nao voltou inteiro ($($naoDesfeitos -join ', '))."
     Prog "erro" 100 'erro' $erro ("O rollback nao foi concluido e NAO consegui desfazer tudo ({0}): o servidor ficou com partes de duas versoes e os servicos foram deixados PARADOS para nao rodar assim. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
   } else {
+    Subir-Servicos -SoOsParados
     # EDGE-R1-123 (auditoria do edge, PDF 345cb252): a compensacao religava os QUATRO - a reversao recusada antes da troca
     # ("Nada para reverter") ligava o sincronizador que estava parado. Agora religa so o que esta reversao parou (nada, se
     # ela nao chegou a parar), e o que ja estava parado fica parado.
-    Subir-Servicos -SoOsParados
     Prog "erro" 100 'erro' $erro "O rollback nao foi concluido e o servidor seguiu na versao atual. Fale com o suporte."
   }
   throw
