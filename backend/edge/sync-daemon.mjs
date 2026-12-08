@@ -2404,6 +2404,12 @@ async function licenca() {
 // Fase E-D: pergunta à nuvem se há versão nova. NÃO aplica sozinho (troca de
 // binário/serviço é do instalador) — só registra e loga um aviso claro para o
 // operador. Guarda em sync_state pra a UI/painel poder mostrar depois.
+// K-L1 (lateral da frente J — a mistura do EDGE-R1-126): a oferta inteira (versão, endereço, notas, recolhimento) e QUANDO foi
+// obtida vão numa instrução só, como a verificação da tela (`EdgeService.gravarOferta`): eram quatro `setState` soltos a cada
+// batida, sem a data — a falha no meio deixava a versão nova com as notas e o endereço da anterior, e a tela lia a mistura. Sem
+// versão nova, o endereço e as notas também saem. O aviso da nuvem (EDGE-R1-106: a versão publicada com a assinatura vencida)
+// vai ao log quando muda.
+let ultimoAvisoDaAtualizacao = '';
 async function updateCheck(jaRecebido) {
   try {
     const atual = process.env.APP_VERSION || '1';
@@ -2417,15 +2423,18 @@ async function updateCheck(jaRecebido) {
       if (!res.ok) return;
       j = await res.json();
     }
-    if (j.atualizar) {
-      await setState('update_disponivel', j.ultima || '');
-      await setState('update_url', j.url || '');
-      await setState('update_notas', j.notas || '');
+    await gravarEstados({
+      update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
+      update_url: j.atualizar ? String(j.url ?? '') : '',
+      update_notas: j.atualizar ? String(j.notas ?? '') : '',
+      update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
+      update_verificado_em: new Date().toISOString(),
+    });
+    if (j.atualizar)
       console.warn(`  ⬆️ atualização disponível: ${atual} → ${j.ultima}${j.url ? ` (${j.url})` : ''}. Rode a atualização do edge quando a loja estiver fechada.`);
-    } else {
-      await setState('update_disponivel', '');
-    }
-    await setState('update_atual_recolhida', j.versaoAtualRecolhida ? '1' : '');
+    const aviso = typeof j.aviso === 'string' ? j.aviso.trim() : '';
+    if (aviso && aviso !== ultimoAvisoDaAtualizacao) console.warn(`  ⚠️ atualização: ${aviso}`);
+    ultimoAvisoDaAtualizacao = aviso;
   } catch { /* best-effort: sem rede, ignora */ }
 }
 
