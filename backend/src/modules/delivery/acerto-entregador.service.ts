@@ -3,7 +3,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { randomUUID } from 'crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { colaborador, pedidoExterno, pedidoExternoPagamento } from '../../db/schema';
+import { colaborador, pedidoExterno, pedidoExternoPagamento, unidade } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
@@ -322,6 +322,105 @@ export class AcertoEntregadorService {
       caixaAberto: !!caixa,
       incompleto: dele.incompleto || sem.incompleto,
     };
+  }
+
+  /**
+   * O CARTÃO "A ACERTAR COM A LOJA" DO APP DO ENTREGADOR (AE-12): as comandas DELE em aberto e a soma por forma com o troco — a
+   * MESMA leitura e a MESMA conta da gaveta (`linhasEmAberto` + `comandaDoAcerto` + `somarComandas`), então o número é o da tela.
+   * Quem chama passa o id do TOKEN (`EntregadorService.aAcertarComALoja`; a rota não recebe id nenhum) e a resposta leva só o que
+   * é dele: nada do seletor com o em aberto dos outros entregadores, nem das comandas que saíram sem entregador, nem o nome do
+   * cliente, o bairro ou o código de entrega (V169). A empresa inteira, como o pagamento dele (AE-10) e "Meus ganhos": o débito do
+   * entregador não é por loja. Na empresa com mais de uma loja, a soma de cada uma (`lojas`, e a loja de cada comanda) — o número
+   * da gaveta daquela loja, fora os pedidos sem loja: a gaveta de TODA loja conta esses (V4), então aqui eles vêm à parte, com o
+   * `id` nulo, em vez de entrar na soma de uma loja escolhida ao acaso. `incompleto` = a leitura bateu no teto (o app avisa, nunca
+   * mostra a soma cortada como se fosse a inteira). Sem nada em aberto, o último acerto (a auditoria do "Receber do entregador"
+   * dos últimos 30 dias) — a consulta só roda nesse caso, o único em que o cartão o mostra. Os valores são os DELE (o que recebeu
+   * na porta e o troco que levou), como cada cobrança que o app já mostra: o "Ver valores em R$" é da equipe da loja, não daqui.
+   */
+  async doAppDoEntregador(tenantId: string, entregadorId: string) {
+    const ent = await this.entregadorDaEmpresa(tenantId, entregadorId);
+    const { linhas, incompleto } = await this.linhasEmAberto(tenantId, null, { id: ent.id });
+    const comandas = linhas.map(comandaDoAcerto);
+    const lojaDe = (p: any): string | null => (p?.unidadeId ? String(p.unidadeId) : null);
+    return {
+      comandas: comandas.map((c, i) => ({
+        pedidoId: c.pedidoId,
+        numero: c.numero,
+        displayId: c.displayId,
+        canal: c.canal,
+        status: c.status,
+        lojaId: lojaDe(linhas[i]),
+        apresentar: c.apresentar,
+        aConferir: c.aConferir,
+        partes: c.partes.map((x) => ({
+          grupo: x.grupo,
+          rotulo: x.rotulo,
+          valor: x.valor,
+          troco: x.troco,
+          trocoPara: x.trocoPara,
+          apresentar: x.apresentar,
+        })),
+      })),
+      soma: somarComandas(comandas),
+      lojas: comandas.length ? await this.somaPorLoja(tenantId, linhas.map(lojaDe), comandas) : [],
+      ultimoAcerto: comandas.length ? null : await this.ultimoAcertoDe(tenantId, ent.id),
+      incompleto,
+    };
+  }
+
+  /**
+   * A soma de cada loja das comandas do entregador, só na empresa com mais de uma loja ativa (com uma só, o cartão não separa: o
+   * total já é o da gaveta dela). Uma consulta às lojas da empresa (poucas linhas); a ordem pelo nome, e os pedidos sem loja por
+   * último. `lojas[i]` é a loja de `comandas[i]`.
+   */
+  private async somaPorLoja(
+    tenantId: string,
+    lojas: (string | null)[],
+    comandas: ComandaDoAcerto[],
+  ): Promise<{ id: string | null; nome: string | null; comandas: number; apresentar: number }[]> {
+    const daEmpresa = await this.db
+      .select({ id: unidade.id, nome: unidade.nome, deletedAt: unidade.deletedAt })
+      .from(unidade)
+      .where(eq(unidade.tenantId, tenantId));
+    if (daEmpresa.filter((u: any) => !u.deletedAt).length < 2) return [];
+    const nomes = new Map(daEmpresa.map((u: any) => [String(u.id), String(u.nome ?? '')] as const));
+    const porLoja = new Map<string | null, ComandaDoAcerto[]>();
+    comandas.forEach((c, i) => porLoja.set(lojas[i], [...(porLoja.get(lojas[i]) ?? []), c]));
+    const semLojaPorUltimo = (id: string | null) => (id === null ? 1 : 0);
+    return [...porLoja.entries()]
+      .map(([id, cs]) => {
+        const s = somarComandas(cs);
+        return { id, nome: id ? (nomes.get(id) ?? null) : null, comandas: s.total.comandas, apresentar: s.total.apresentar };
+      })
+      .sort(
+        (a, b) =>
+          semLojaPorUltimo(a.id) - semLojaPorUltimo(b.id) ||
+          String(a.nome ?? '').localeCompare(String(b.nome ?? ''), 'pt-BR') ||
+          String(a.id).localeCompare(String(b.id)),
+      );
+  }
+
+  /**
+   * O último "Receber do entregador" dele: a hora, as comandas e o total que a auditoria do lote guardou. Só os últimos 30 dias (a
+   * mesma janela da reimpressão do acerto): a busca anda pelo índice (empresa, hora), da mais nova para trás, e para no primeiro
+   * lote dele — nunca a auditoria inteira da empresa.
+   */
+  private async ultimoAcertoDe(
+    tenantId: string,
+    entregadorId: string,
+  ): Promise<{ em: string; comandas: number; apresentar: number } | null> {
+    const r: any = await this.db.execute(sql`
+      select created_at, detalhe->'soma' as soma
+        from audit_log
+       where tenant_id = ${tenantId}::uuid and tipo = 'delivery' and acao = 'recebeu_do_entregador'
+         and entidade_id = ${entregadorId}::uuid and created_at > now() - interval '30 days'
+       order by created_at desc
+       limit 1`);
+    const row = (r.rows ?? r)[0];
+    const em = iso(row?.created_at);
+    if (!em) return null;
+    const soma = row.soma ?? {};
+    return { em, comandas: Number(soma.comandas) || 0, apresentar: Number(soma.apresentar) || 0 };
   }
 
   /** A comanda fica de fora do lote? A situação e o motivo (nulo = pode receber). */

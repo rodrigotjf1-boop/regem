@@ -204,6 +204,13 @@ export class EntregadorController {
     return this.service.entregas(user);
   }
 
+  // AE-12 (08/12/2026) — o cartão "A acertar com a loja": as minhas comandas em aberto e a soma por forma com o troco (o número
+  // da gaveta do acerto). Sem id na rota, na consulta nem no corpo: o entregador é SEMPRE o do token.
+  @Get('acerto')
+  aAcertarComALoja(@CurrentUser() user: AuthUser) {
+    return this.service.aAcertarComALoja(user);
+  }
+
   // 10/11/2026 (mig 391) — os avisos do atendimento ao entregador: os abertos dele, "vi" e a resposta (a caminho,
   // cheguei, imprevisto — saem ao cliente pelo canal do pedido; ligou, mensagem, ok — só registram).
   @Get('avisos')

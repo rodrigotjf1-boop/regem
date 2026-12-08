@@ -16,6 +16,15 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Delivery — o cartão "A acertar com a loja" no app do entregador (08/12; PR #1691; AE-12 do protótipo
+  `regem-acerto-entregador.html` v2; sem migration; ramo `feat/ae12-cartao-acerto`).**
+  **APK do entregador `0.1.0+20` (a gerar sob comando do dono):** o cartão na tela inicial, antes de "Meus ganhos" — o que ele tem
+  a apresentar por forma (com o troco que a loja deu), a soma de cada loja quando a empresa tem mais de uma, as comandas, "Nada em
+  aberto ✓ · último acerto às HH:MM" e o aviso no lugar da soma com mais de 1.000 comandas. O APK 0.1.0+19 não tem o cartão; o novo
+  com a API antiga (antes do deploy) o esconde. A rota `GET /entregador/acerto` só roda na NUVEM (`@CloudOnly`, como todo o app do
+  entregador): sobe com o deploy da API e vai no `.zip` sem efeito na loja. **Não pede `.exe`** (nada do `edge/`, do sync nem do
+  instalador; nenhuma tabela nova).
+
 - **Delivery — o acerto do entregador com a loja (08/12; PR #1690; frente 2, protótipo `regem-acerto-entregador.html` v2, AE-1 a
   AE-15; sem migration; ramo `feat/acerto-entregador`).**
   **Vai no `.zip`** — na loja: o "Quem leva?" em todo despacho de entrega (Painel, um e vários, e o KDS de despacho; o pedido a
@@ -26,8 +35,8 @@
   todas as lojas" para o presidente; sem "Ver valores em R$", sem os valores — também no papel) e a rotina que fecha sozinho o
   pedido PAGO 30 min depois de entregue (AE-14). Na loja com servidor, quem fecha é o servidor: até o `.zip`, o pedido pago
   entregue espera o "Finalizar", como hoje. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do
-  instalador mudou; nenhuma tabela nova nem `tenant_id` novo). **APK do entregador:** o cartão "A acertar com a loja" (AE-12) vai
-  com o APK, na frente do app (A3).
+  instalador mudou; nenhuma tabela nova nem `tenant_id` novo). **APK do entregador:** o cartão "A acertar com a loja" (AE-12) veio
+  no #1691 (acima), com o APK 0.1.0+20.
 
 - **Auditoria de Relatórios — PDF de `6fe4f369` (REL-R1-01 a 19 e os laterais L1 a L3), tudo num PR (08/12; ramo `fix/aud-rel-r1`;
   sem migration; ERR-1596 a ERR-1609 e ERR-1611 a ERR-1617).** **Vai no `.zip`** (servidor e tela) — na loja: os relatórios de
