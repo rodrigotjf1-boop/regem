@@ -35,6 +35,12 @@ const PEDIDOS_POR_DIA = 30;
 // são da véspera. Total do dia: 41 comandas fechadas e 31 pedidos da empresa.
 const FECHADAS_NO_DIA = FECHADAS_POR_DIA + 1;
 const PEDIDOS_NO_DIA = PEDIDOS_POR_DIA + 1;
+// As "vendas do dia" do Painel são as do ticket: as comandas do balcão + os pedidos que valem (REL-R1-07, auditoria de
+// Relatórios R1). Dos 30 pedidos do dia, 24 valem (fora 1 em 10 cancelado e 1 em 10 "novo"), 8 deles na loja B (k % 3 = 0:
+// 3, 6, 9, 12, 15, 18, 24 e 27); mais o do último microssegundo, na A. As comandas não têm pedido.
+const VENDAS_NO_DIA = FECHADAS_NO_DIA + 25;
+const VENDAS_NO_DIA_A = 31 + 17;
+const VENDAS_NO_DIA_B = 10 + 8;
 
 type Leitura = { linhas: number; indices: string[]; condicoes: string[] };
 
@@ -77,7 +83,8 @@ descrever('Migration 559: as vendas e o canal do dia do Painel leem só o dia, p
       return async (a: any, b?: any) => {
         const texto: string = typeof a === 'string' ? a : a?.text;
         const valores: any[] = (typeof a === 'string' ? undefined : a?.values) ?? b ?? [];
-        const ehVendas = !!texto && /count\(\*\)::int as vendas\s+from comanda\s+where/i.test(texto);
+        // As vendas do dia são as do balcão + as do canal (REL-R1-07): a leitura das comandas é a do balcão.
+        const ehVendas = !!texto && /count\(\*\)::int as vendas,/i.test(texto) && /from comanda c\s+where/i.test(texto);
         const ehCanal = !!texto && /count\(\*\)::int as pedidos,/i.test(texto) && /from pedido_externo pe/i.test(texto);
         if (ehVendas || ehCanal) {
           const r = await alvo.query(`explain (analyze, format json) ${texto}`, valores);
@@ -228,10 +235,11 @@ descrever('Migration 559: as vendas e o canal do dia do Painel leem só o dia, p
             expect(numeros(await dashCom.resumo(t, dia, true, unidade))).toEqual(numeros(await dashSem.resumo(t, dia, true, unidade)));
           }
         }
-        // Pela construção: 41 vendas no dia (40 + a do último microssegundo; a da véspera fora), 31 na loja A e 10 na B.
-        expect((await dashCom.resumo(t, DIA, true, null)).vendas.total).toBe(FECHADAS_NO_DIA);
-        expect((await dashCom.resumo(t, DIA, true, lojaA)).vendas.total).toBe(31);
-        expect((await dashCom.resumo(t, DIA, true, lojaB)).vendas.total).toBe(10);
+        // Pela construção: 41 comandas no dia (40 + a do último microssegundo; a da véspera fora), 31 na loja A e 10 na B, e os
+        // pedidos que valem (25: 17 na A e 8 na B).
+        expect((await dashCom.resumo(t, DIA, true, null)).vendas.total).toBe(VENDAS_NO_DIA);
+        expect((await dashCom.resumo(t, DIA, true, lojaA)).vendas.total).toBe(VENDAS_NO_DIA_A);
+        expect((await dashCom.resumo(t, DIA, true, lojaB)).vendas.total).toBe(VENDAS_NO_DIA_B);
         expect((await dashCom.resumo(t, '2026-01-31', true, null)).vendas.total).toBe(0);
       } finally {
         await comIndice.end();

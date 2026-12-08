@@ -1,14 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import {
-  comandaEhDeCanal,
-  faturamentoComanda,
-  faturamentoPedido,
-  gorjetaComanda,
-  gorjetaPedido,
-  pedidoVale,
-} from '../../common/faturamento';
+import { faturamentoComanda, faturamentoPedido, gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
+import { comandaDaLojaConta, pedidoDoCanalConta, type RecorteDasVendas } from '../../common/vendas-que-contam';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
@@ -68,14 +62,31 @@ export class DashboardService {
          ${unidadeId ? sql`and (i.unidade_id = ${unidadeId} or i.unidade_id is null)` : sql``}
          and not u.orfao and mv.saldo < ${sqlMinimoDaLoja}`);
 
-    // Comercial: vendas do dia (comandas fechadas, no fuso SP) + delivery ativo.
+    // Comercial: as vendas do dia são as VENDAS QUE CONTAM (`common/vendas-que-contam.ts`) — a comanda da loja fechada no dia
+    // e o pedido que vale que chegou no dia —, as MESMAS do faturado e do ticket (REL-R1-07: "Vendas hoje" contava toda comanda
+    // fechada, inclusive a do pedido que o canal cancelou e a do pedido que já conta pelo canal, e o ticket dividia por outra
+    // base). A contagem vale para todo perfil; os valores em R$ só para quem vê o financeiro (abaixo).
     // O dia é o intervalo entre as duas meias-noites da operação sobre a PRÓPRIA coluna (V48), como a produção abaixo:
     // a data convertida na coluna não desce índice nenhum pelo fechamento (lateral da auditoria de Desempenho, rodada 2).
-    const vend = await this.row(sql`
-      select count(*)::int as vendas
-      from comanda
-      where tenant_id = ${tenantId} and status = 'fechada' ${uni}
-        and ${noPeriodoDeDias(sql`fechada_em`, data, data)}`);
+    const recorte: RecorteDasVendas = {
+      tenantId,
+      unidade: unidadeId ?? null,
+      periodo: (coluna) => noPeriodoDeDias(sql.raw(coluna), data, data),
+    };
+    // Balcão e canais, cada um UMA vez: o canal é um recorte do faturado, não um segundo total.
+    const balcao = await this.row(sql`
+      select count(*)::int as vendas,
+             coalesce(sum(${faturamentoComanda('c')}), 0) as faturado,
+             coalesce(sum(${gorjetaComanda('c')}), 0) as gorjeta
+      from comanda c
+      where ${comandaDaLojaConta(recorte)}`);
+    const canal = await this.row(sql`
+      select count(*)::int as pedidos,
+             coalesce(sum(${faturamentoPedido('pe')}), 0) as faturado,
+             coalesce(sum(${gorjetaPedido('pe')}), 0) as gorjeta
+      from pedido_externo pe
+      where ${pedidoDoCanalConta(recorte)}`);
+    const transacoes = Number(balcao.vendas) + Number(canal.pedidos);
 
     // O pedido que ainda espera o Pix não chegou à loja (07/12/2026) — a mesma regra do quadro do Delivery.
     const deliv = await this.row(sql`
@@ -113,8 +124,8 @@ export class DashboardService {
       desperdicio: { total: Number(d.total), quantidade: Number(d.qtd) },
       vistorias: Number(v.total),
       estoqueAbaixoMinimo: Number(est.total),
-      // Volume operacional (sem valores em R$): nº de vendas, produção e delivery aberto.
-      vendas: { total: Number(vend.vendas) },
+      // Volume operacional (sem valores em R$): nº de vendas (balcão + pedidos que valem), produção e delivery aberto.
+      vendas: { total: transacoes },
       producaoHoje: { producoes: Number(prod.producoes), unidades: Number(Number(prod.unidades).toFixed(3)) },
       deliveryPendentes: Number(deliv.pendentes),
     };
@@ -127,25 +138,10 @@ export class DashboardService {
       // (que embute a gorjeta do garçom) e "Delivery faturado" somava `pedido_externo.total`
       // (o que o CLIENTE pagou, já com desconto do marketplace e taxa de terceiro dentro).
       // Eram dois números de bases diferentes, e o de delivery já estava dentro do outro.
-      // Agora o delivery é um RECORTE do faturado, não um segundo total.
-      const balcao = await this.row(sql`
-        select count(*)::int as vendas,
-               coalesce(sum(${faturamentoComanda('c')}), 0) as faturado,
-               coalesce(sum(${gorjetaComanda('c')}), 0) as gorjeta
-        from comanda c
-        where c.tenant_id = ${tenantId} and c.status = 'fechada' ${uni}
-          and ${noPeriodoDeDias(sql`c.fechada_em`, data, data)}
-          and not ${comandaEhDeCanal('c')}`);
-      const canal = await this.row(sql`
-        select count(*)::int as pedidos,
-               coalesce(sum(${faturamentoPedido('pe')}), 0) as faturado,
-               coalesce(sum(${gorjetaPedido('pe')}), 0) as gorjeta
-        from pedido_externo pe
-        where pe.tenant_id = ${tenantId} and ${pedidoVale('pe')} ${uni}
-          and ${noPeriodoDeDias(sql`pe.criado_em`, data, data)}`);
+      // Agora o delivery é um RECORTE do faturado, não um segundo total — e o ticket divide pelas mesmas vendas do
+      // "Vendas hoje" (as duas leituras acima).
       const n = (v: any) => Number(v) || 0;
       const faturado = n(balcao.faturado) + n(canal.faturado);
-      const transacoes = n(balcao.vendas) + n(canal.pedidos);
       base.comercial = {
         faturado: Number(faturado.toFixed(2)),
         balcaoFaturado: Number(n(balcao.faturado).toFixed(2)),

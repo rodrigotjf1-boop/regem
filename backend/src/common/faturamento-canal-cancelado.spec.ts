@@ -158,8 +158,10 @@ descrever('comanda de pedido cancelado pelo canal não conta como balcão', () =
     const por = (d: string) => r.itens.find((i: any) => i.descricao === d);
     expect(por('Prato do balcão')).toMatchObject({ qtdBalcao: 1, qtdDelivery: 0 });
     expect(por('Burger do iFood')).toMatchObject({ qtdBalcao: 0, qtdDelivery: 1 });
-    expect(por('Burger cancelado no iFood')).toMatchObject({ qtdBalcao: 0 });
-    expect(por('Encomenda cancelada')).toMatchObject({ qtdBalcao: 0 });
+    // A comanda do pedido que o canal cancelou não é venda em lugar nenhum — nem no balcão nem no delivery (REL-R1-03 da
+    // auditoria de Relatórios R1: antes o item ia para a coluna de delivery).
+    expect(por('Burger cancelado no iFood')).toBeUndefined();
+    expect(por('Encomenda cancelada')).toBeUndefined();
   }, 60000);
 
   it('Visão C&O: o faturamento do mês da loja não leva o pedido cancelado pelo canal', async () => {

@@ -8,8 +8,6 @@ import { hojeISO, somarDias } from '../../common/data';
 import { noFuso, noPeriodo } from '../../common/fuso-sql';
 import {
   brutoPedido,
-  comandaDePedidoVale,
-  comandaEhDeCanal,
   descontoLojaFrete,
   descontoLojaProduto,
   faturamentoComanda,
@@ -23,6 +21,7 @@ import {
   taxaExtraEhDaPlataforma,
   taxasServicoPedido,
 } from '../../common/faturamento';
+import { comandasQueContam, vendasQueContam, type RecorteDasVendas } from '../../common/vendas-que-contam';
 
 // Re-agrupa linhas {forma,qtd,total} pelo rótulo UNIFICADO (dinheiro/pix/crédito/…)
 // — os canais gravavam N nomes p/ o mesmo método. '—' (sem forma) fica separado.
@@ -75,6 +74,11 @@ export class RelatoriosService {
   private async rows(q: any): Promise<any[]> {
     const r: any = await this.db.execute(q);
     return r.rows ?? r;
+  }
+
+  /** O recorte das vendas que contam (`common/vendas-que-contam.ts`): a empresa, a loja em uso e o período da tela. */
+  private recorte(tenantId: string, atual: string | null, ini: string, f: string): RecorteDasVendas {
+    return { tenantId, unidade: atual, periodo: (coluna) => noPeriodo(coluna, ini, f) };
   }
 
   // Oculta valores em R$ para quem não pode ver financeiro (gerente vê só volume).
@@ -219,20 +223,12 @@ export class RelatoriosService {
    */
   async linhasDaVendaOficial(tenantId: string, inicio?: string, fim?: string, atual: string | null = null): Promise<any[]> {
     const { ini, fim: f } = this.periodo(inicio, fim);
+    // As vendas que contam (`common/vendas-que-contam.ts`): a mesma base da aba Delivery, da Curva ABC, do ranking, dos
+    // atendentes e do Painel — a comanda da loja pela hora em que fechou, o pedido que vale pela hora em que chegou.
     return this.rows(sql`
       with v as (
-        select case when c.mesa_id is not null then 'mesa' else 'balcão' end as canal,
-               ${noFuso('c.fechada_em')} as quando,
-               ${faturamentoComanda('c')} as fat,
-               ${gorjetaComanda('c')} as gorj
-          from comanda c
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)} and not ${comandaEhDeCanal('c')}
-        union all
-        select 'delivery/app', ${noFuso('pe.criado_em')}, ${faturamentoPedido('pe')}, ${gorjetaPedido('pe')}
-          from pedido_externo pe
-         where pe.tenant_id = ${tenantId} ${sqlUnidade('pe.unidade_id', atual)} and ${pedidoVale('pe')}
-           and ${noPeriodo('pe.criado_em', ini, f)}
+        select b.canal, ${noFuso('b.quando')} as quando, b.fat, b.gorj
+          from (${vendasQueContam(this.recorte(tenantId, atual, ini, f))}) b
       )
       select canal, to_char(quando, 'YYYY-MM-DD') as chave, quando::date as dia, extract(hour from quando)::int as hora,
              count(*)::int as qtd, coalesce(sum(fat), 0) as fat, coalesce(sum(gorj), 0) as gorj
@@ -255,12 +251,13 @@ export class RelatoriosService {
     // só os das comandas do período — um relatório de uma hora lia milhares de pedidos (DES-R1-24). O resultado é o mesmo:
     // a junção dos itens só usava as somas das comandas do período. `materialized`: a comanda não tem índice pelo
     // fechamento, então é lida uma vez só para os dois lados; `pe.comanda_id is not null` fica escrito para o índice parcial.
+    //
+    // As comandas são as das VENDAS QUE CONTAM (`common/vendas-que-contam.ts`, REL-R1-03): a da loja fechada no período e a do
+    // pedido que vale, pela hora em que o pedido chegou — a do pedido que o canal cancelou (que segue "fechada") fica fora,
+    // como fica do faturamento. Antes entravam todas as comandas fechadas do período.
     const rows = await this.rows(sql`
       with periodo as materialized (
-        select c.id
-          from comanda c
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+        select x.comanda_id as id from (${comandasQueContam(this.recorte(tenantId, atual, ini, f))}) x
       ),
       pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
@@ -277,7 +274,7 @@ export class RelatoriosService {
                least(coalesce(pd.desc_loja, 0),
                      sum(ci.quantidade * ci.preco_unitario) over (partition by p.id)) as desc_comanda
           from periodo p
-          join comanda_item ci on ci.comanda_id = p.id
+          join comanda_item ci on ci.comanda_id = p.id and ci.tenant_id = ${tenantId}
           left join pedido_desc pd on pd.comanda_id = p.id
       )
       -- Uma linha por PRODUTO (PDV-G-02 da revisão de 25/11/2026): agrupar pela descrição juntava produtos diferentes com o
@@ -347,22 +344,29 @@ export class RelatoriosService {
     const m = (v: any) => this.oc(v, verFin);
     // Faturamento sem a gorjeta (ver `vendas`): comparar atendentes por um número que
     // embute a taxa de serviço premiava quem atendeu mesa, não quem vendeu mais.
+    //
+    // As vendas são as que CONTAM (`common/vendas-que-contam.ts`, REL-R1-03), com o valor da conta oficial: a soma dos
+    // atendentes é o faturado de Relatórios › Vendas. A comanda do pedido que o canal cancelou fica fora; o pedido que vale
+    // é de quem abriu a comanda dele, e o pedido ainda sem comanda fica em "sem operador".
+    // Uma linha por COLABORADOR (REL-R1-11): pelo nome, dois "Alex Silva" viravam uma pessoa só. O nome é só o rótulo; a
+    // chave da linha é o `id` (nulo em "sem operador").
     const rows = await this.rows(sql`
-      select coalesce(col.nome,'—') as nome,
+      select col.id::text as id,
+             coalesce(col.nome,'—') as nome,
              count(*)::int as vendas,
-             coalesce(sum(${faturamentoComanda('c')}),0) as total,
-             coalesce(sum(${gorjetaComanda('c')}),0) as gorjeta,
-             coalesce(avg(${faturamentoComanda('c')}),0) as ticket_medio
-      from comanda c
-      left join colaborador col on col.id = c.aberta_por_id
-      where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-        and ${noPeriodo('c.fechada_em', ini, f)}
-      group by col.nome
-      order by total desc`);
+             coalesce(sum(v.fat),0) as total,
+             coalesce(sum(v.gorj),0) as gorjeta,
+             coalesce(avg(v.fat),0) as ticket_medio
+      from (${vendasQueContam(this.recorte(tenantId, atual, ini, f))}) v
+      left join comanda c on c.id = v.comanda_id and c.tenant_id = ${tenantId}
+      left join colaborador col on col.id = c.aberta_por_id and col.tenant_id = ${tenantId}
+      group by col.id, col.nome
+      order by total desc, coalesce(col.nome, '—') collate "C", col.id::text collate "C" nulls last`);
     return {
       periodo: { inicio: ini, fim: f },
       verFinanceiro: verFin,
       atendentes: rows.map((r) => ({
+        id: (r.id as string | null) ?? null,
         nome: r.nome,
         vendas: Number(r.vendas),
         total: m(r.total),
@@ -472,10 +476,11 @@ export class RelatoriosService {
     };
   }
 
-  // Detalhe por canal: 'balcao' (local: balcão/salão) ou 'delivery'. Delivery =
-  // comanda com pedido externo que vale (aceito, não cancelado); balcão = comanda SEM
-  // nenhum pedido externo. A comanda de pedido cancelado pelo canal (que continua fechada)
-  // não entra em nenhum dos dois — ver `comandaEhDeCanal`.
+  // Detalhe por canal: 'balcao' (local: balcão/salão) ou 'delivery', pelas VENDAS QUE CONTAM (`common/vendas-que-contam.ts`):
+  // balcão = a comanda da loja, sem pedido de canal nenhum, pela hora em que fechou; delivery = o pedido que vale, pela hora em
+  // que CHEGOU, com o valor da conta oficial (produto, entrega e serviço da loja) — tenha ele comanda ou não (REL-R1-01: a aba
+  // contava só a comanda, pela hora em que fechou, e perdia o pedido aceito sem comanda e a entrega da loja). A comanda de
+  // pedido cancelado pelo canal (que continua fechada) não entra em nenhum dos dois. Os itens se detalham pela comanda.
   async detalheCanal(
     tenantId: string,
     canal: 'balcao' | 'delivery',
@@ -487,46 +492,48 @@ export class RelatoriosService {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const m = (v: any) => this.oc(v, verFin);
     const deliv = canal === 'delivery';
-    const cond = deliv ? sql`and ${comandaDePedidoVale('c')}` : sql`and not ${comandaEhDeCanal('c')}`;
-    const base = sql`from comanda c
-      where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-        and ${noPeriodo('c.fechada_em', ini, f)} ${cond}`;
-    const fat = faturamentoComanda('c'); // sem gorjeta — mesma base do relatório de Vendas
+    const recorte = this.recorte(tenantId, atual, ini, f);
+    const parte = deliv ? 'canal' : 'loja';
+    const vendas = vendasQueContam(recorte, parte); // `fat` sem gorjeta — a mesma base do relatório de Vendas
     const [resumo] = await this.rows(sql`
-      select count(*)::int as vendas, coalesce(sum(${fat}),0) as faturado,
-             coalesce(sum(${gorjetaComanda('c')}),0) as gorjeta,
-             coalesce(avg(${fat}),0) as ticket_medio ${base}`);
+      select count(*)::int as vendas, coalesce(sum(v.fat),0) as faturado,
+             coalesce(sum(v.gorj),0) as gorjeta,
+             coalesce(avg(v.fat),0) as ticket_medio
+        from (${vendas}) v`);
     const porDia = await this.rows(sql`
-      select ${noFuso('c.fechada_em')}::date as dia, count(*)::int as qtd, coalesce(sum(${fat}),0) as total
-      ${base} group by 1 order by 1`);
+      select ${noFuso('v.quando')}::date as dia, count(*)::int as qtd, coalesce(sum(v.fat),0) as total
+        from (${vendas}) v group by 1 order by 1`);
     const porHora = await this.rows(sql`
-      select extract(hour from ${noFuso('c.fechada_em')})::int as hora, count(*)::int as qtd, coalesce(sum(${fat}),0) as total
-      ${base} group by 1 order by 1`);
-    // O corte dos 20 mais vendidos tem ordem TOTAL: no empate de quantidade, a descrição — a chave do agrupamento — em ordem
-    // de bytes (`collate "C"`, igual em qualquer banco). Sem isso, quem entrava no empate do corte era o que o plano deixava:
-    // a ordem do hash, ou a da colação do banco (bytes no servidor da loja, ICU en_US na nuvem).
+      select extract(hour from ${noFuso('v.quando')})::int as hora, count(*)::int as qtd, coalesce(sum(v.fat),0) as total
+        from (${vendas}) v group by 1 order by 1`);
+    // Uma linha por PRODUTO (REL-R1-12), como a Curva ABC: pela descrição, o produto renomeado virava duas linhas e outro
+    // produto com o nome antigo se juntava a ele. A linha sem produto cadastrado fica pela descrição.
+    // TODOS os produtos do recorte (REL-R1-13): o corte em 20 fazia a tela dizer "de 20" com mais vendidos; a tela mostra os
+    // 10 primeiros e "Mostrar os N", como na Curva ABC. A ordem é TOTAL: no empate de quantidade, o nome em ordem de bytes
+    // (`collate "C"`, igual em qualquer banco) e, com o mesmo nome, a chave do agrupamento.
     const maisVendidos = await this.rows(sql`
-      select ci.descricao, coalesce(sum(ci.quantidade),0) as qtd,
+      select max(ci.descricao) as descricao,
+             max(ci.produto_id::text) as produto_id,
+             coalesce(sum(ci.quantidade),0) as qtd,
              coalesce(sum(ci.quantidade * ci.preco_unitario),0) as fat
-      from comanda_item ci join comanda c on c.id = ci.comanda_id
-      where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-        and ${noPeriodo('c.fechada_em', ini, f)} ${cond}
-      group by ci.descricao order by qtd desc, ci.descricao collate "C" limit 20`);
+      from (${comandasQueContam(recorte, parte)}) x
+      join comanda_item ci on ci.comanda_id = x.comanda_id and ci.tenant_id = ${tenantId}
+      group by coalesce(ci.produto_id::text, 'sem-produto:' || ci.descricao)
+      order by qtd desc,
+               max(ci.descricao collate "C"),
+               coalesce(ci.produto_id::text, 'sem-produto:' || ci.descricao) collate "C"`);
     let porRegiao: any[] = [];
     let porPlataforma: any[] = [];
     if (deliv) {
-      const baseD = sql`from comanda c
-        join pedido_externo pe on pe.comanda_id = c.id
-        where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-          and ${noPeriodo('c.fechada_em', ini, f)}
-          and pe.status not in ('novo','cancelado')`;
       porRegiao = await this.rows(sql`
-        select coalesce(nullif(pe.endereco_bairro,''),'—') as regiao,
-               count(*)::int as qtd, coalesce(sum(${fat}),0) as total
-        ${baseD} group by 1 order by total desc`);
+        select coalesce(nullif(v.bairro,''),'—') as regiao,
+               count(*)::int as qtd, coalesce(sum(v.fat),0) as total
+          from (${vendas}) v
+         group by 1 order by total desc, coalesce(nullif(v.bairro,''),'—') collate "C"`);
       porPlataforma = await this.rows(sql`
-        select pe.canal as plataforma, count(*)::int as qtd, coalesce(sum(${fat}),0) as total
-        ${baseD} group by 1 order by total desc`);
+        select v.plataforma, count(*)::int as qtd, coalesce(sum(v.fat),0) as total
+          from (${vendas}) v
+         group by 1 order by total desc, v.plataforma collate "C"`);
     }
     return {
       periodo: { inicio: ini, fim: f },
@@ -540,7 +547,13 @@ export class RelatoriosService {
       },
       porDia: porDia.map((r) => ({ dia: r.dia, qtd: Number(r.qtd), total: m(r.total) })),
       porHora: porHora.map((r) => ({ hora: Number(r.hora), qtd: Number(r.qtd), total: m(r.total) })),
-      maisVendidos: maisVendidos.map((r) => ({ descricao: r.descricao, qtd: Number(r.qtd), faturamento: m(r.fat) })),
+      maisVendidos: maisVendidos.map((r) => ({
+        // A identidade da linha: o produto; a linha sem produto cadastrado (id nulo) se identifica pela descrição.
+        produtoId: (r.produto_id as string | null) ?? null,
+        descricao: r.descricao,
+        qtd: Number(r.qtd),
+        faturamento: m(r.fat),
+      })),
       porRegiao: porRegiao.map((r) => ({ regiao: r.regiao, qtd: Number(r.qtd), total: m(r.total) })),
       porPlataforma: porPlataforma.map((r) => ({ plataforma: r.plataforma, qtd: Number(r.qtd), total: m(r.total) })),
     };
@@ -553,15 +566,19 @@ export class RelatoriosService {
     // Faturamento por produto já LÍQUIDO do desconto rateado (mesma base da curva ABC).
     // As comandas do relatório saem UMA vez e a soma dos descontos parte delas, como na Curva ABC (DES-R1-24): antes a soma
     // abria o JSON de descontos de todos os pedidos de canal da empresa, do histórico inteiro, para usar só os do período.
-    // Na junção a CTE se chama `c` porque o `comandaEhDeCanal('c')` lê a comanda por esse apelido (o id e a empresa).
-    // O corte dos 30 tem ordem TOTAL (como o dos mais vendidos do detalhe por canal): no empate de quantidade, a descrição —
-    // a chave do agrupamento — em ordem de bytes; quem entra no empate do corte não depende do plano nem da colação do banco.
+    //
+    // As comandas são as das VENDAS QUE CONTAM (`common/vendas-que-contam.ts`, REL-R1-03), como na Curva ABC: a comanda do
+    // pedido que o canal cancelou (que segue "fechada") fica fora — antes ia para a coluna de delivery. A coluna de balcão ×
+    // delivery sai da própria base: a comanda da loja não tem pedido nenhum; a do canal é a de um pedido que vale.
+    // Uma linha por PRODUTO (REL-R1-12), como a Curva ABC: pela descrição, o produto renomeado virava duas linhas e outro
+    // produto com o nome antigo se juntava a ele. A linha sem produto cadastrado fica pela descrição.
+    // TODOS os produtos do recorte (REL-R1-13): o corte em 30 fazia a tela dizer "de 30" com 37 vendidos; a tela mostra os 10
+    // primeiros e "Mostrar os N", como na Curva ABC (que já devolvia todos). A ordem é TOTAL: no empate de quantidade, o nome
+    // em ordem de bytes (`collate "C"`, igual em qualquer banco) e, com o mesmo nome, a chave do agrupamento.
     const rows = await this.rows(sql`
       with periodo as materialized (
-        select c.id, c.tenant_id
-          from comanda c
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+        select x.comanda_id as id, x.do_canal as is_deliv
+          from (${comandasQueContam(this.recorte(tenantId, atual, ini, f))}) x
       ),
       pedido_desc as (
         select pe.comanda_id, sum(${descontoLojaProduto('pe')}) as desc_loja
@@ -571,19 +588,18 @@ export class RelatoriosService {
          group by pe.comanda_id
       ),
       linhas as (
-        select ci.descricao, ci.quantidade,
+        select ci.descricao, ci.produto_id, ci.quantidade,
                ci.quantidade * ci.preco_unitario as bruto,
                sum(ci.quantidade * ci.preco_unitario) over (partition by c.id) as bruto_comanda,
                least(coalesce(pd.desc_loja, 0),
                      sum(ci.quantidade * ci.preco_unitario) over (partition by c.id)) as desc_comanda,
-               -- Coluna de balcão × delivery pela regra única: comanda de QUALQUER pedido
-               -- (inclusive o cancelado pelo canal, cuja comanda segue fechada) não é balcão.
-               ${comandaEhDeCanal('c')} as is_deliv
+               c.is_deliv
           from periodo c
-          join comanda_item ci on ci.comanda_id = c.id
+          join comanda_item ci on ci.comanda_id = c.id and ci.tenant_id = ${tenantId}
           left join pedido_desc pd on pd.comanda_id = c.id
       )
-      select descricao,
+      select max(descricao) as descricao,
+             max(produto_id::text) as produto_id,
              coalesce(sum(quantidade),0) as qtd,
              coalesce(sum(bruto),0)
                - coalesce(sum(case when bruto_comanda > 0
@@ -591,11 +607,16 @@ export class RelatoriosService {
              coalesce(sum(case when is_deliv then quantidade else 0 end),0) as qtd_delivery,
              coalesce(sum(case when is_deliv then 0 else quantidade end),0) as qtd_balcao
       from linhas
-      group by descricao order by qtd desc, descricao collate "C" limit 30`);
+      group by coalesce(produto_id::text, 'sem-produto:' || descricao)
+      order by qtd desc,
+               max(descricao collate "C"),
+               coalesce(produto_id::text, 'sem-produto:' || descricao) collate "C"`);
     return {
       periodo: { inicio: ini, fim: f },
       verFinanceiro: verFin,
       itens: rows.map((r) => ({
+        // A identidade da linha: o produto; a linha sem produto cadastrado (id nulo) se identifica pela descrição.
+        produtoId: (r.produto_id as string | null) ?? null,
         descricao: r.descricao,
         qtd: Number(r.qtd),
         faturamento: m(r.fat),

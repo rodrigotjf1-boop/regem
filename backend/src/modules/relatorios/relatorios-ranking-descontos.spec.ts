@@ -22,6 +22,10 @@ import { RelatoriosService } from './relatorios.service';
 // pode ler `pedido_externo` por varredura (é pequena) — a contagem não depende disso: a descida pelo índice da comanda é
 // provada no spec da Curva ABC (o mesmo formato, com 12.000 comandas). A EQUIVALÊNCIA confere a resposta contra a CÓPIA
 // LITERAL da consulta antiga em 1 hora, 1 dia e no ano, com e sem loja, com a sessão do banco em três fusos (V48).
+//
+// Auditoria de Relatórios R1 (07/12/2026): as comandas do ranking passaram a ser as das VENDAS QUE CONTAM (REL-R1-03 — a do
+// pedido que o canal cancelou saiu; a do pedido que vale entra pela hora em que o pedido chegou) e a lista não corta mais em 30
+// (REL-R1-13). A cópia literal leva as duas mudanças, escritas aqui por fora do serviço; a contagem mede o conjunto novo.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -36,7 +40,9 @@ const JANELA_ANO: [string, string] = ['2026-01-01', '2026-12-31'];
 
 /**
  * A consulta ANTIGA do ranking, copiada literalmente do `rankingProdutos` antes da correção (o período já completado). A coluna
- * balcão × delivery leva o texto que o `comandaEhDeCanal('c')` tinha na época, para a cópia não mudar junto com a função.
+ * balcão × delivery leva o texto que o `comandaEhDeCanal('c')` tinha na época, para a cópia não mudar junto com a função. A
+ * escolha das comandas é a do REL-R1-03 (a da loja: fechada no período, sem pedido de canal da empresa; ou a de um pedido que
+ * vale criado no período, a loja pela do pedido) e sem o `limit 30` (REL-R1-13).
  */
 function consultaAntiga(tenantId: string, ini: string, f: string, atual: string | null): SQL {
   return sql`
@@ -56,8 +62,13 @@ function consultaAntiga(tenantId: string, ini: string, f: string, atual: string 
           from comanda_item ci
           join comanda c on c.id = ci.comanda_id
           left join pedido_desc pd on pd.comanda_id = c.id
-         where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'fechada'
-           and ${noPeriodo('c.fechada_em', ini, f)}
+         where c.tenant_id = ${tenantId}
+           and ((true ${sqlUnidade('c.unidade_id', atual)}
+                 and c.status = 'fechada' and ${noPeriodo('c.fechada_em', ini, f)}
+                 and not exists (select 1 from pedido_externo px where px.tenant_id = c.tenant_id and px.comanda_id = c.id))
+             or exists (select 1 from pedido_externo pv
+                         where pv.tenant_id = ${tenantId} and pv.comanda_id = c.id ${sqlUnidade('pv.unidade_id', atual)}
+                           and ${pedidoVale('pv')} and ${noPeriodo('pv.criado_em', ini, f)}))
       )
       select descricao,
              coalesce(sum(quantidade),0) as qtd,
@@ -67,7 +78,7 @@ function consultaAntiga(tenantId: string, ini: string, f: string, atual: string 
              coalesce(sum(case when is_deliv then quantidade else 0 end),0) as qtd_delivery,
              coalesce(sum(case when is_deliv then 0 else quantidade end),0) as qtd_balcao
       from linhas
-      group by descricao order by qtd desc limit 30`;
+      group by descricao order by qtd desc`;
 }
 
 /** Num plano `explain (analyze, format json)`: quantas vezes o JSON de descontos foi aberto (voltas do `jsonb_array_elements`). */
@@ -149,20 +160,34 @@ descrever('Irmã do DES-R1-24: o ranking de produtos soma só os descontos das c
     const resposta: any = await svc.rankingProdutos(t, janela[0], janela[1], true, loja);
     return { linhas, resposta };
   };
-  /** As comandas que o relatório usa na janela e os pedidos de canal ligados a elas. */
+  /**
+   * As comandas fechadas na janela e as que o relatório usa (as das vendas que contam: a da loja sem pedido, e a do pedido que
+   * vale criado na janela), com os pedidos de canal ligados a estas.
+   */
   const daJanela = async (janela: [string, string], loja: string | null) => {
     const [ini, fim] = completar(janela);
     const [r] = await q(
-      `with c as (
+      `with fechadas as (
          select id from comanda
           where tenant_id = $1 and status = 'fechada' ${loja ? 'and unidade_id = $4' : ''}
             and fechada_em between ($2::timestamp at time zone 'America/Sao_Paulo') and ($3::timestamp at time zone 'America/Sao_Paulo')
+       ),
+       c as (
+         select f.id from fechadas f
+          where not exists (select 1 from pedido_externo px where px.tenant_id = $1 and px.comanda_id = f.id)
+         union
+         select d.comanda_id from pedido_externo d
+          where d.tenant_id = $1 and d.comanda_id is not null ${loja ? 'and d.unidade_id = $4' : ''}
+            and d.status not in ('novo', 'cancelado')
+            and not exists (select 1 from comanda cc where cc.id = d.comanda_id and cc.status = 'cancelada')
+            and d.criado_em between ($2::timestamp at time zone 'America/Sao_Paulo') and ($3::timestamp at time zone 'America/Sao_Paulo')
        )
-       select (select count(*) from c)::int as comandas,
+       select (select count(*) from fechadas)::int as fechadas,
+              (select count(*) from c)::int as comandas,
               (select count(*) from pedido_externo pe join c on c.id = pe.comanda_id where pe.tenant_id = $1)::int as pedidos`,
       loja ? [t, ini, fim, loja] : [t, ini, fim],
     );
-    return r as { comandas: number; pedidos: number };
+    return r as { fechadas: number; comandas: number; pedidos: number };
   };
 
   beforeAll(async () => {
@@ -235,7 +260,8 @@ descrever('Irmã do DES-R1-24: o ranking de produtos soma só os descontos das c
       await daJanela(JANELA_1D, null), await daJanela(JANELA_1D, lojaA),
     ];
     // As comandas 630 a 644 fecham das 18h00 às 18h56 de 02/01; a 638 está cancelada; 1 em 3 é da loja B.
-    expect(janelas.map((j) => j.comandas)).toEqual([14, 9, 348, 232]);
+    expect(janelas.map((j) => j.fechadas)).toEqual([14, 9, 348, 232]);
+    janelas.forEach((j) => expect(j.comandas).toBeGreaterThan(0));
     medidas.length = 0;
     await relatorios.rankingProdutos(t, JANELA_1H[0], JANELA_1H[1], true, null);
     await relatorios.rankingProdutos(t, JANELA_1H[0], JANELA_1H[1], true, lojaA);
