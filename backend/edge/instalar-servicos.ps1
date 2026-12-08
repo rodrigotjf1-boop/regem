@@ -142,7 +142,12 @@ Svc "RegemEdgeWeb" 'edge\edge-web.mjs' $Raiz
 # -PortaWeb 3443, o app ouvia na 3443 e a tela mandava copiar a 3001. Agora a API recebe a MESMA porta publica do app,
 # da mesma variavel, e as duas gravacoes conferem o codigo de saida (recusada = pendencia avisada no fim, EDGE-R2-18).
 Gravar-ParametroNssm $Nssm RegemEdgeWeb AppEnvironmentExtra "PORT=$PortaWeb" "WEB_INNER_PORT=3011"
-Gravar-ParametroNssm $Nssm RegemEdgeApi AppEnvironmentExtra "EDGE_WEB_PORT=$PortaWeb"
+# I-L2 (auditoria do edge, 08/12/2026): na reinstalacao sem -Limpar o RegemEdgeApi ja registrado fica (o "nssm install"
+# dele falha e o script segue nos "set"), e gravar a lista INTEIRA so com o EDGE_WEB_PORT apagava as outras variaveis dela.
+# Agora so o EDGE_WEB_PORT muda - a MESMA mescla da atualizacao (Gravar-PortaDoAppNaApi, servicos-do-windows.ps1); o
+# servico recem-criado (sem lista) termina so com ele. Lista nao lida, ou valor que o 5.1 passaria alterado ao NSSM: nada
+# gravado, pendencia com o motivo no aviso logo abaixo (Texto-DasPendenciasDosServicos).
+[void](Gravar-PortaDoAppNaApi $Nssm $PortaWeb -Instalador)
 
 # Libera as portas do app e da API só na rede local (nunca expostas à internet).
 try {
