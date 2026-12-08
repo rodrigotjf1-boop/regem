@@ -53,7 +53,8 @@ describe('a conexão com a nuvem (edge/rede-regras.mjs)', () => {
     expect(daemon).toMatch(/const conectarNaNuvem = conectorDoUndici\(OPCOES_NUVEM\.connect\);/);
     expect(daemon).toMatch(/contagemNuvem\.aberturas \+= 1;\s*conectarNaNuvem\(opcoes, \(erro, socket\) => \{\s*if \(erro\) contagemNuvem\.falhas \+= 1;/);
     expect(daemon).toMatch(/contagemNuvem\.novasTentativas \+= 1;/);
-    expect(daemon).toMatch(/fetchDoUndici\(url, \{ \.\.\.opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal\.timeout\(ms\) \}\)/);
+    // EDGE-R1-100: cada tentativa recebe só o que sobrou do prazo TOTAL (o comportamento está em `edge-r1-transporte.spec.ts`).
+    expect(daemon).toMatch(/fetchDoUndici\(url, \{ \.\.\.opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal\.timeout\(prazo\) \}\)/);
     // EDGE-R5-12: a batida anota a contagem pelo relógio MONOTÔNICO (nunca pelo relógio do Windows)
     expect(daemon).toMatch(/saude\.conexoesNuvem = anotarBatidaDaRede\(historicoNuvem, contagemNuvem, relogioDaMedida\(\)\);/);
     expect(daemon).not.toMatch(/historicoNuvem\.push\(/);

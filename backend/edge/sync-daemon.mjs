@@ -173,16 +173,32 @@ const AGENTE_NUVEM = new AgenteDoUndici({
     });
   },
 });
+// EDGE-R1-100 (auditoria do Edge, 07/12/2026 — V106, reincidência do ERR-525): o prazo `ms` é TOTAL, somadas as tentativas e as
+// pausas. Antes cada tentativa recebia o prazo inteiro: a conferência rápida dos pedidos, com 20 s prometidos por pergunta, ocupava
+// 61,8 s numa rede lenta (três vezes 20 s e as pausas de 0,6 e 1,2 s) — e o ciclo espera por ela antes do recebimento. Agora o fim
+// é fixado ao entrar, pelo relógio MONOTÔNICO (`performance.now()`: o acerto do relógio do Windows não o estica nem encurta); a nova
+// tentativa recebe só o que sobrou, e a pausa que não cabe no que sobrou não acontece — no 502/503/504 fica a resposta do gateway
+// (quem chama a vê, como na `chamada-a-nuvem.ts` da API). A primeira tentativa recebe o prazo inteiro, como antes.
 async function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
   const metodo = (opts.method || 'GET').toUpperCase();
   const idempotente = metodo === 'GET' || metodo === 'HEAD';
+  const fim = performance.now() + Math.max(0, Number(ms) || 0);
+  const restante = () => Math.floor(fim - performance.now());
   let ultimo;
+  let esgotou = false;
   for (let tent = 1; tent <= FETCH_TENTATIVAS; tent++) {
+    const prazo = restante();
+    if (prazo <= 0) {
+      esgotou = true;
+      break;
+    }
     try {
-      const res = await fetchDoUndici(url, { ...opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal.timeout(ms) });
+      const res = await fetchDoUndici(url, { ...opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal.timeout(prazo) });
       if (idempotente && GATEWAY_5XX.has(res.status) && tent < FETCH_TENTATIVAS) {
+        const pausa = 600 * tent;
+        if (restante() <= pausa) return res; // sem tempo para a pausa e outra tentativa: fica esta resposta
         ultimo = new Error(`HTTP ${res.status} (gateway)`);
-        await new Promise((r) => setTimeout(r, 600 * tent));
+        await new Promise((r) => setTimeout(r, pausa));
         continue;
       }
       return res;
@@ -195,13 +211,19 @@ async function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
       // batia na trava dele (429) e o ciclo inteiro falhava (ERR-278). O lote volta no próximo ciclo.
       if (!abertura && !idempotente && ehTempoEsgotado(causa)) break;
       if ((!abertura && !ehTransitorio(e)) || tent === FETCH_TENTATIVAS) break;
-      contagemNuvem.novasTentativas += 1;
       const pausa = pausaAntesDeTentarDeNovo(causa, tent); // 0 na abertura; 0,6 s × n no resto (socket novo)
+      // A pausa e a tentativa depois dela só se cabem no que sobrou do prazo total.
+      if (restante() <= pausa) {
+        esgotou = true;
+        break;
+      }
+      contagemNuvem.novasTentativas += 1;
       if (pausa) await new Promise((r) => setTimeout(r, pausa));
     }
   }
   // Propaga a mensagem JÁ com a causa real (a telemetria/log param de esconder o motivo).
-  const err = new Error(`${ultimo?.message || 'fetch falhou'} | causa: ${causaErro(ultimo)}`);
+  const fimDoPrazo = esgotou ? ` (prazo total de ${Math.round(Number(ms) / 100) / 10} s esgotado)` : '';
+  const err = new Error(`${ultimo?.message || 'fetch falhou'} | causa: ${causaErro(ultimo)}${fimDoPrazo}`);
   err.cause = ultimo;
   throw err;
 }
