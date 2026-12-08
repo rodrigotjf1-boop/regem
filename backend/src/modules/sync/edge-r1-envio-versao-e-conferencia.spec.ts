@@ -17,6 +17,8 @@ import { SyncService } from './sync.service';
 //    conferências por id (a contínua e a da descarga) diziam "nada falta". Agora a versão viaja como texto com o microssegundo.
 //  • EDGE-R1-82: a conferência contínua recomeçava SEMPRE na primeira tabela — a 1ª lenta estourava o prazo e as seguintes nunca
 //    eram conferidas. Agora a rodada guarda a tabela em que parou e o ciclo seguinte continua dali.
+//  • EDGE-R1-92: a falha ao ler a fila do reenvio (57014) valia "nada a reenviar" e o ciclo dizia "sync ok". Agora só a fila
+//    ausente (42P01) vale vazia; o resto sobe e o ciclo registra a falha.
 // O daemon de verdade (processo filho) num banco de LOJA só deste arquivo (o daemon mexe no `sync_state`, sem empresa —
 // ERR-329/ERR-451/ERR-990); a nuvem é o SyncService de verdade sobre o banco do teste, filtrado pela empresa deste arquivo.
 const URL_PG = process.env.TEST_PG_URL;
@@ -289,7 +291,7 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
   });
 });
 
-// ── A nuvem falsa (EDGE-R1-82) ────────────────────────────────────────────────────────────────────────────────────────
+// ── A nuvem falsa (EDGE-R1-82 e EDGE-R1-92) ───────────────────────────────────────────────────────────────────────────
 
 type Nuvem = { srv: Server; url: string; conferidas: string[]; envios: any[][] };
 
@@ -409,6 +411,94 @@ descrever('EDGE-R1-82: a conferência por id continua da tabela em que parou', (
       expect(porCiclo[2]).toEqual(['comanda_item']);
       expect(JSON.parse((await estado('conferencia_envio_comanda_item')) ?? '{}').okEm).toBeTruthy();
     } finally {
+      nuvem.srv.close();
+    }
+  });
+});
+
+// ── EDGE-R1-92 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// O cenário do auditor: a leitura de `sync_fila` em `reenviarPendentes` devolve 57014 (comando cancelado). Para chegar lá de
+// verdade: quando a comanda chega à nuvem falsa, o teste trava a `sync_fila` (access exclusive) e um vigia cancela SÓ a consulta
+// da fila do reenvio presa atrás da trava do teste (`pg_blocking_pids` a partir do pid da conexão do teste — V72); depois solta.
+descrever('EDGE-R1-92: a fila do reenvio que não pôde ser lida não vira "nada a reenviar"', () => {
+  const T = randomUUID();
+  let comanda = '';
+
+  beforeAll(async () => {
+    await q(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R1-92')`, [T]);
+    comanda = (await q(`insert into comanda (tenant_id, status, obs) values ($1, 'aberta', 'r1-92') returning id`, [T]))[0].id;
+  });
+
+  afterAll(async () => {
+    await q(`delete from comanda where tenant_id = $1`, [T]).catch(() => undefined);
+  });
+
+  beforeEach(async () => {
+    await estadoLimpo();
+    // Só a comanda deste caso sobe pelo cursor (as outras tabelas com o cursor no fim).
+    await gravarEstado('push_comanda', `${new Date(Date.now() - 3600_000).toISOString()}|${ZERO}`);
+  });
+
+  it('57014 na leitura da fila: o ciclo registra a falha (antes: "sync ok" com o reenvio sem ler)', async () => {
+    let cancelada = false;
+    let vigia: Promise<void> = Promise.resolve();
+    const nuvem = await nuvemFalsa({
+      aoEnviar: async (lotes) => {
+        if (!lotes.some((l: any) => l.tabela === 'comanda' && l.linhas?.some((x: any) => x.id === comanda))) return;
+        const c = await pool.connect();
+        await c.query('begin');
+        await c.query('lock table sync_fila in access exclusive mode');
+        const meuPid = (await c.query('select pg_backend_pid() as p')).rows[0].p;
+        // O vigia: cancela a consulta da fila do reenvio quando ela estiver presa atrás DESTA conexão; depois solta a trava.
+        vigia = (async () => {
+          try {
+            const ate = Date.now() + 90_000;
+            while (Date.now() < ate && !cancelada) {
+              const presa = await q(
+                `select pid from pg_stat_activity
+                  where datname = current_database() and pid <> pg_backend_pid()
+                    and query like '%tipo = ''reenvio'' and tabela <> all%'
+                    and $1 = any(pg_blocking_pids(pid))`,
+                [meuPid],
+              );
+              if (presa.length) {
+                await q(`select pg_cancel_backend($1)`, [presa[0].pid]);
+                cancelada = true;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 100));
+            }
+          } finally {
+            await c.query('commit').catch(() => undefined);
+            c.release();
+          }
+        })();
+      },
+    });
+    try {
+      const r = await daemonNaNuvemFalsa('--um-ciclo', nuvem.url, { SYNC_CONFERENCIA_CONTINUA_MS: '0' });
+      await vigia;
+      expect(cancelada).toBe(true); // a leitura da fila do reenvio foi MESMO cancelada (57014)
+      expect(r.saida).toMatch(/sync FALHOU: .*a fila dos que esperam o pai \(sync_fila\) não pôde ser lida.*57014/);
+      expect(r.saida).not.toMatch(/sync ok/);
+      expect(r.codigo).toBe(1);
+      expect(await estado('sync_falhando_desde')).toBeTruthy(); // a saúde vê (antes: vazio — "sincronizando")
+      expect(await estado('sync_ultimo_erro')).toMatch(/57014/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('a fila que não existe (banco antigo, 42P01) continua valendo "nada a reenviar"', async () => {
+    const nuvem = await nuvemFalsa();
+    await q(`alter table sync_fila rename to sync_fila_r1_92`);
+    try {
+      const r = await daemonNaNuvemFalsa('--um-ciclo', nuvem.url, { SYNC_CONFERENCIA_CONTINUA_MS: '0' });
+      expect(r.saida).toMatch(/sync ok/);
+      expect(r.codigo).toBe(0);
+    } finally {
+      await q(`alter table sync_fila_r1_92 rename to sync_fila`);
       nuvem.srv.close();
     }
   });

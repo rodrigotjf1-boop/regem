@@ -1905,8 +1905,13 @@ async function reenviarPendentes(fila) {
         order by atualizado_em, tabela, registro_id limit 1000`,
       [await tabelasEmEspera(fila)],
     );
-  } catch {
-    return 0; // banco antigo sem a fila: nada a reenviar
+  } catch (e) {
+    // Só o banco antigo SEM a fila (42P01) é "nada a reenviar". EDGE-R1-92 (auditoria do edge, PDF 345cb252, 07/12/2026): qualquer
+    // falha da leitura (57014 tempo esgotado, conexão caída, trava) também virava 0 — o mesmo retorno da fila vazia — e o ciclo
+    // registrava "sync ok" com as linhas que esperavam o pai paradas na fila. Agora a falha sobe: o ciclo registra a falha (saúde,
+    // `sync_falhando_desde`) e tenta de novo no próximo; na descarga, sai 1 e o banco fica (V140, como o EDGE-R1-71).
+    if (e?.code === '42P01') return 0;
+    throw new Error(`reenvio: a fila dos que esperam o pai (sync_fila) não pôde ser lida — ${e?.message ?? e}`, { cause: e });
   }
   if (!r.rows.length) return 0;
   const porTabela = new Map();
