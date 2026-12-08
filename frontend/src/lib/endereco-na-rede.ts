@@ -6,7 +6,10 @@
 //   EDGE-R1-112 — as datas do cartão (a medição e a troca de IP) saíam no fuso do NAVEGADOR: a loja de Manaus vista de um PC em
 //                 UTC lia "06/12 às 03h20" para a medição das 23h20 de 05/12. Agora no fuso da LOJA que a resposta traz, com o
 //                 nome dele na tela (V46 — as mesmas funções do cartão da saúde, `lib/servidor-local.ts`).
-import { desdeNaLoja, fusoDaTela, nomeDoFuso } from './servidor-local';
+//   EDGE-R1-109 — com a página aberta, o cartão lia UMA vez: 11 min sem batida nova e ele ainda dizia "3 PCs conectados agora".
+//                 Agora relê de minuto em minuto com a aba visível (V102) e conta a idade da leitura até o instante ATUAL; a
+//                 leitura velha deixa de ser "agora" e o servidor sem sinal mostra desde quando (a régua do cartão da saúde).
+import { desdeNaLoja, fusoDaTela, horaNaLoja, LEITURA_DA_SAUDE_VALE_MS, nomeDoFuso } from './servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -84,5 +87,50 @@ export function datasDoCartao(rede: Pick<RedeNaTela, 'medidoEm' | 'desde'> | nul
     nomeDoFuso: nomeDoFuso(fuso),
     medidoTxt: rede ? desdeNaLoja(rede.medidoEm, fuso, agoraMs) : null,
     desdeTxt: rede ? desdeNaLoja(rede.desde, fuso, agoraMs) : null,
+  };
+}
+
+/** O selo do topo do cartão: o servidor respondeu (no próprio servidor), informou (na nuvem), está sem sinal ou a leitura ficou velha. */
+export type SeloDaRede = 'respondendo' | 'informado' | 'sem_sinal' | 'sem_leitura_recente';
+
+/** O que o cartão diz da conexão — da última leitura, de quando ela chegou e do instante ATUAL (EDGE-R1-109). */
+export type ConexaoDoCartao = {
+  /** A leitura ainda vale como "agora": chegou há até `LEITURA_DA_SAUDE_VALE_MS` (a régua do cartão da saúde). */
+  recente: boolean;
+  selo: SeloDaRede;
+  /** Na nuvem, a última leitura disse que o servidor não manda sinal: a faixa fica no lugar dos PCs (protótipo, peça 1). */
+  semSinal: boolean;
+  /** A linha dos PCs: "agora" só com a leitura recente; com ela velha, "na leitura de …"; sem sinal, nenhuma (null). */
+  pcs: string | null;
+  /** A hora da leitura que está na tela, no fuso da loja ("08/12, 08:00") — o aviso quando a releitura falha. */
+  lidaTxt: string | null;
+  /** Desde quando o servidor não manda sinal (a última medição dele), no fuso da loja; null sem sinal conhecido. */
+  ultimoSinalTxt: string | null;
+};
+
+/**
+ * EDGE-R1-109: a conexão que o cartão mostra. `lidoEmMs` = quando a leitura na tela chegou; `agoraMs` = o instante atual (o
+ * relógio da releitura o renova a cada volta). `ultimoSinal` = a última medição que o servidor mandou à nuvem (`medicao.em`).
+ */
+export function conexaoDoCartao(
+  l: { noEdge: boolean; online: boolean; pcs: number; fuso: unknown; ultimoSinal?: unknown },
+  lidoEmMs: number,
+  agoraMs: number,
+): ConexaoDoCartao {
+  const fuso = fusoDaTela(l.fuso);
+  const lida = Number.isFinite(lidoEmMs) && lidoEmMs > 0;
+  const agora = Math.max(Number.isFinite(agoraMs) ? agoraMs : 0, lida ? lidoEmMs : 0);
+  const recente = lida && agora - lidoEmMs <= LEITURA_DA_SAUDE_VALE_MS;
+  const semSinal = !l.noEdge && !l.online;
+  const lidaTxt = lida ? horaNaLoja(new Date(lidoEmMs).toISOString(), fuso) : null;
+  const n = Number.isFinite(l.pcs) && l.pcs > 0 ? Math.floor(l.pcs) : 0;
+  return {
+    recente,
+    // O "sem sinal" que o servidor disse fica mesmo com a leitura velha (o mesmo do selo do cartão da saúde).
+    selo: semSinal ? 'sem_sinal' : !recente ? 'sem_leitura_recente' : l.noEdge ? 'respondendo' : 'informado',
+    semSinal,
+    pcs: semSinal ? null : recente ? `PCs conectados agora: ${n}` : lidaTxt ? `PCs conectados na leitura de ${lidaTxt} (${nomeDoFuso(fuso)}): ${n}` : null,
+    lidaTxt,
+    ultimoSinalTxt: semSinal ? desdeNaLoja(l.ultimoSinal, fuso, agora) : null,
   };
 }
