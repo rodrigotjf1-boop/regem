@@ -67,18 +67,55 @@ export function elegivel(rel: ReleaseLinha, tenantId: string | null): boolean {
   return sorteioDaLoja(tenantId, rel.versao) < pct;
 }
 
-export function escolherRelease(rels: ReleaseLinha[], tenantId: string | null): ReleaseLinha | null {
+/**
+ * EDGE-R1-106 (auditoria do Edge, PDF 345cb252): a assinatura v2 (com validade) já VENCIDA — o `verify-update.mjs` do servidor da
+ * loja devolve 3 e o `atualizar.ps1` recusa o pacote. A MESMA conta do verificador: só com a v2 e a validade (é o que o script
+ * confere quando as duas vêm); validade ilegível ou já passada = vencida. Sem a v2, nada a vencer (o script segue pela v1).
+ */
+export function assinaturaVencida(rel: ReleaseLinha, agoraMs: number = Date.now()): boolean {
+  if (!rel.assinatura_v2 || !rel.expira_em) return false;
+  const t = new Date(rel.expira_em as any).getTime();
+  return !Number.isFinite(t) || t <= agoraMs;
+}
+
+function maisNovaQue(r: ReleaseLinha, melhor: ReleaseLinha): boolean {
+  const c = compararVersao(r.versao, melhor.versao);
+  return c > 0 || (c === 0 && new Date(r.publicado_em ?? 0).getTime() > new Date(melhor.publicado_em ?? 0).getTime());
+}
+
+/**
+ * A versão que a loja recebe: entre as elegíveis (recolhimento, pausa, piloto e percentual) e com a assinatura ainda VÁLIDA, a mais
+ * nova. EDGE-R1-106: antes a validade não entrava — com a 1.32.3 vencida há 1 h e a 1.32.2 válida por 24 h, a nuvem oferecia a
+ * 1.32.3, o instalador a recusava (3, vencida) e a loja nunca recebia a 1.32.2, que instalaria.
+ */
+export function escolherRelease(rels: ReleaseLinha[], tenantId: string | null, agoraMs: number = Date.now()): ReleaseLinha | null {
   let melhor: ReleaseLinha | null = null;
   for (const r of rels) {
-    if (!elegivel(r, tenantId)) continue;
-    if (!melhor) { melhor = r; continue; }
-    const c = compararVersao(r.versao, melhor.versao);
-    const maisNovo =
-      c > 0 ||
-      (c === 0 && new Date(r.publicado_em ?? 0).getTime() > new Date(melhor.publicado_em ?? 0).getTime());
-    if (maisNovo) melhor = r;
+    if (!elegivel(r, tenantId) || assinaturaVencida(r, agoraMs)) continue;
+    if (!melhor || maisNovaQue(r, melhor)) melhor = r;
   }
   return melhor;
+}
+
+/**
+ * A publicação elegível MAIS NOVA que a escolhida (e que a versão da loja) que ficou de fora só porque a assinatura venceu — para a
+ * mensagem específica ("a distribuição precisa assinar de novo"). null = nenhuma.
+ */
+export function releaseComAssinaturaVencida(
+  rels: ReleaseLinha[],
+  tenantId: string | null,
+  versaoDaLoja: string,
+  escolhida: ReleaseLinha | null,
+  agoraMs: number = Date.now(),
+): ReleaseLinha | null {
+  let vencida: ReleaseLinha | null = null;
+  for (const r of rels) {
+    if (!elegivel(r, tenantId) || !assinaturaVencida(r, agoraMs)) continue;
+    if (compararVersao(r.versao, versaoDaLoja) <= 0) continue;
+    if (escolhida && compararVersao(r.versao, escolhida.versao) <= 0) continue;
+    if (!vencida || maisNovaQue(r, vencida)) vencida = r;
+  }
+  return vencida;
 }
 
 // A versão que a loja está rodando foi RECOLHIDA? (a tela avisa o gestor)
