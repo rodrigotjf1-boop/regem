@@ -5,7 +5,8 @@ import { normalizarFormaPagamento } from '../../common/formas-pagamento-normaliz
 import { ProdutoService } from '../produto/produto.service';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { hojeISO, somarDias } from '../../common/data';
-import { noFuso, noPeriodo } from '../../common/fuso-sql';
+import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
+import { periodoDaTela } from '../../common/periodo';
 import { apurarPorFormaDoCaixa, lerMovimentoDaSessao, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
 import { paraCentavos } from '../../util/dinheiro';
 import {
@@ -56,22 +57,19 @@ export class RelatoriosService {
     private readonly produtoSvc: ProdutoService,
   ) {}
 
+  /**
+   * As pontas do período da tela (`common/periodo.ts` `periodoDaTela`, REL-R1-06): `ini` inclusivo e `fim` EXCLUSIVO, no relógio
+   * da operação — a data pura vai até a meia-noite do dia seguinte; a faixa de horário, até o início do minuto seguinte ao da hora
+   * final (o `:59` que a tela manda no fim não muda nada). Toda consulta deste arquivo corta com `noPeriodoAte(col, ini, fim)`.
+   * Sem início, os últimos 30 dias; sem fim, até o fim de hoje. Antes o fim era o carimbo cru com `between`: o `23:59:59` da tela
+   * deixava de fora a venda das 23:59:59,5 (G-02 tinha resolvido só a data pura, com o último microssegundo).
+   */
   private periodo(inicio?: string, fim?: string) {
-    // ini/f agora filtram por TIMESTAMP (a coluna não é mais truncada com ::date),
-    // então o filtro honra hora inicial/final vinda do front (ex.: "2026-08-05 14:30:00").
-    // Se vier só a data (sem hora) ou nada, completamos o dia inteiro para não excluir
-    // o próprio dia — mantendo o comportamento antigo de filtro só-por-data.
     const hoje = hojeISO();
-    const comHoraIni = (d?: string) =>
-      !d ? null : d.length <= 10 ? `${d} 00:00:00` : d;
-    // Até o último MICROSSEGUNDO do dia (G-02 da revisão de 24/11/2026): o instante guarda fração de segundo, e o corte em
-    // 23:59:59 deixava de fora a venda das 23:59:59,5 — que o Painel conta no mesmo dia.
-    const comHoraFim = (d?: string) =>
-      !d ? null : d.length <= 10 ? `${d} 23:59:59.999999` : d;
-    const ini =
-      comHoraIni(inicio) ||
-      `${somarDias(hoje, -29)} 00:00:00`;
-    return { ini, fim: comHoraFim(fim) || `${hoje} 23:59:59.999999` };
+    const p = periodoDaTela(inicio, fim);
+    const ini = p.inicio ?? `${somarDias(hoje, -29)} 00:00:00`;
+    const f = p.fimExclusivo ?? `${somarDias(hoje, 1)} 00:00:00`;
+    return { ini, fim: f };
   }
   private async rows(q: any): Promise<any[]> {
     const r: any = await this.db.execute(q);
@@ -80,7 +78,7 @@ export class RelatoriosService {
 
   /** O recorte das vendas que contam (`common/vendas-que-contam.ts`): a empresa, a loja em uso e o período da tela. */
   private recorte(tenantId: string, atual: string | null, ini: string, f: string): RecorteDasVendas {
-    return { tenantId, unidade: atual, periodo: (coluna) => noPeriodo(coluna, ini, f) };
+    return { tenantId, unidade: atual, periodo: (coluna) => noPeriodoAte(coluna, ini, f) };
   }
 
   // Oculta valores em R$ para quem não pode ver financeiro (gerente vê só volume).
@@ -95,7 +93,7 @@ export class RelatoriosService {
     const base = sql`from comanda c
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)}
         and c.status = 'fechada'
-        and ${noPeriodo('c.fechada_em', ini, f)}`;
+        and ${noPeriodoAte('c.fechada_em', ini, f)}`;
 
     // FATURAMENTO = total da comanda SEM a taxa de serviço. `comanda.total` é gravado
     // como subtotal × (1 + taxa_servico_pct/100), então somá-lo cru contava a gorjeta
@@ -112,7 +110,7 @@ export class RelatoriosService {
     const [{ canceladas }] = await this.rows(sql`
       select count(*)::int as canceladas from comanda c
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status='cancelada'
-        and ${noPeriodo('c.cancelada_em', ini, f)}`);
+        and ${noPeriodoAte('c.cancelada_em', ini, f)}`);
 
     // Por forma (G-05 da revisão de 24/11/2026): a venda dividida aparece em CADA forma que pagou, com o faturamento
     // rateado pelo valor de cada parte (`comanda_pagamento`) — antes caía inteira em "Múltiplo". A venda de forma única
@@ -176,8 +174,9 @@ export class RelatoriosService {
    */
   async vendasOficiais(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
     const r = await this.vendas(tenantId, inicio, fim, verFin, atual);
+    // As pontas JÁ prontas (fim exclusivo): passá-las de novo por `periodo()` somaria mais um minuto ao fim.
     const { inicio: ini, fim: f } = r.periodo;
-    const linhas = await this.linhasDaVendaOficial(tenantId, ini, f, atual);
+    const linhas = await this.linhasOficiaisNoRecorte(tenantId, ini, f, atual);
     // Em centavos: somar reais em ponto flutuante deixaria o total diferente do Painel por um centavo.
     const centavos = (v: unknown) => Math.round(Number(v) * 100);
     const juntar = <K>(chave: (l: any) => K) => {
@@ -225,6 +224,11 @@ export class RelatoriosService {
    */
   async linhasDaVendaOficial(tenantId: string, inicio?: string, fim?: string, atual: string | null = null): Promise<any[]> {
     const { ini, fim: f } = this.periodo(inicio, fim);
+    return this.linhasOficiaisNoRecorte(tenantId, ini, f, atual);
+  }
+
+  /** As linhas oficiais com as pontas já prontas de `periodo()` (`ini` inclusivo, `f` exclusivo). */
+  private async linhasOficiaisNoRecorte(tenantId: string, ini: string, f: string, atual: string | null): Promise<any[]> {
     // As vendas que contam (`common/vendas-que-contam.ts`): a mesma base da aba Delivery, da Curva ABC, do ranking, dos
     // atendentes e do Painel — a comanda da loja pela hora em que fechou, o pedido que vale pela hora em que chegou.
     return this.rows(sql`
@@ -395,7 +399,7 @@ export class RelatoriosService {
       from comanda c
       left join colaborador col on col.id = c.cancelada_por_id
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status = 'cancelada'
-        and ${noPeriodo('c.cancelada_em', ini, f)}
+        and ${noPeriodoAte('c.cancelada_em', ini, f)}
       group by col.nome order by qtd desc`);
 
     // Sangrias e suprimentos: lançamentos de caixa por operador, no INSTANTE do lançamento (`created_at`) pelo relógio da
@@ -411,7 +415,7 @@ export class RelatoriosService {
       from lancamento_caixa l
       left join colaborador col on col.id = l.criado_por_id
       where l.tenant_id = ${tenantId} ${sqlUnidade('l.unidade_id', atual)} and l.categoria in ('sangria','suprimento')
-        and ${noPeriodo('l.created_at', ini, f)}
+        and ${noPeriodoAte('l.created_at', ini, f)}
       group by col.nome order by operador`);
 
     return {
@@ -446,7 +450,7 @@ export class RelatoriosService {
     // Série histórica pela conta OFICIAL (G-01 da revisão de 24/11/2026): as mesmas linhas de `vendasOficiais`, do Painel e
     // da Visão C&O — balcão e mesa pela comanda, canal pelo pedido, com a taxa de entrega da loja e sem a gorjeta. Antes a
     // série somava só as comandas: o mesmo mês saía com outro faturamento que o total oficial.
-    const linhas = await this.linhasDaVendaOficial(tenantId, ini, f, atual);
+    const linhas = await this.linhasOficiaisNoRecorte(tenantId, ini, f, atual);
     const meses = new Map<string, { total: number; gorjeta: number; vendas: number }>();
     for (const l of linhas) {
       const ym = String(l.chave).slice(0, 7);
@@ -647,7 +651,7 @@ export class RelatoriosService {
     const rows = await this.rows(sql`
       with s as materialized (
         select s.* from caixa_sessao s
-         where s.tenant_id = ${tenantId} ${sqlUnidade('s.unidade_id', atual)} and ${noPeriodo('s.aberta_em', ini, f)}
+         where s.tenant_id = ${tenantId} ${sqlUnidade('s.unidade_id', atual)} and ${noPeriodoAte('s.aberta_em', ini, f)}
       ), mov as (
         select l.sessao_id,
                coalesce(sum(l.valor) filter (where l.tipo = 'entrada' and l.estorno_de is null and not ${interno}), 0) as vendas,
@@ -798,7 +802,7 @@ export class RelatoriosService {
     const { ini, fim: f } = this.periodo(inicio, fim);
     const janela = sql`pe.tenant_id = ${tenantId} ${sqlUnidade('pe.unidade_id', atual)}
         and ${pedidoVale('pe')}
-        and ${noPeriodo('pe.criado_em', ini, f)}`;
+        and ${noPeriodoAte('pe.criado_em', ini, f)}`;
     const linhas = await this.rows(sql`
       with base as (
         select pe.canal,
@@ -909,7 +913,7 @@ export class RelatoriosService {
     const base = sql`from pedido_externo pe
       where pe.tenant_id = ${tenantId} ${sqlUnidade('pe.unidade_id', atual)}
         and ${pedidoVale('pe')}
-        and ${noPeriodo('pe.criado_em', ini, f)}`;
+        and ${noPeriodoAte('pe.criado_em', ini, f)}`;
     const fat = faturamentoPedido('pe');
     const porPlataforma = await this.rows(sql`
       select pe.canal as plataforma, count(*)::int as pedidos,
@@ -986,7 +990,7 @@ export class RelatoriosService {
       where a.tenant_id = ${tenantId}
         and a.acao = 'produziu_ficha'
         ${daLoja}
-        and ${noPeriodo('a.created_at', ini, f)}`;
+        and ${noPeriodoAte('a.created_at', ini, f)}`;
     const qtd = sql`coalesce((a.detalhe->>'quantidade')::numeric, 0)`;
     const custo = sql`coalesce((a.detalhe->>'custoTotal')::numeric, 0)`;
 

@@ -2665,8 +2665,9 @@ export const api = {
     req(`/fidelidade/planos/${id}/pontos`, { method: 'PUT', body: JSON.stringify(body) }),
   fidelidadeRelatorio: (periodo = 'dia') =>
     req(`/fidelidade/relatorio?periodo=${encodeURIComponent(periodo)}`),
+  // O período pode levar a hora da faixa ("2026-12-05 18:00:00", D2 da auditoria de Relatórios): vai codificado.
   fidelidadeRelatorioPeriodo: (inicio = '', fim = '', telefone = '') =>
-    req(`/fidelidade/relatorio/periodo?inicio=${inicio}&fim=${fim}&telefone=${encodeURIComponent(telefone)}`),
+    req(`/fidelidade/relatorio/periodo?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}&telefone=${encodeURIComponent(telefone)}`),
   // Cashback (gestão)
   cashbackPlanos: () => req('/cashback/planos'),
   salvarCashbackPlano: (body: Record<string, unknown>) =>
@@ -2675,7 +2676,7 @@ export const api = {
   finalizarCashbackPlano: (id: string) =>
     req(`/cashback/planos/${id}/finalizar`, { method: 'POST', body: '{}' }),
   cashbackRelatorio: (inicio = '', fim = '', telefone = '') =>
-    req(`/cashback/relatorio?inicio=${inicio}&fim=${fim}&telefone=${encodeURIComponent(telefone)}`),
+    req(`/cashback/relatorio?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}&telefone=${encodeURIComponent(telefone)}`),
   // Cashback (público, cardápio) — identificado pelo TOKEN do cliente.
   cardapioCashback: (token: string, clienteToken?: string) =>
     pub(`/publico/cardapio/${token}/cashback${clienteToken ? `?ct=${encodeURIComponent(clienteToken)}` : ''}`),
@@ -2694,10 +2695,13 @@ export const api = {
   removerComandaItem: (itemId: string, justificativa: string) =>
     req(`/vendas/comandas/itens/${itemId}`, { method: 'DELETE', body: JSON.stringify({ justificativa }) }),
   excluirMesa: (id: string) => req(`/vendas/mesas/${id}`, { method: 'DELETE' }),
-  remocoesItens: (inicio?: string, fim?: string, todas?: boolean) => {
+  // `pagina` (REL-R1-19): a busca, a situação, quem retirou e o cursor vão ao servidor, que devolve a página com o total e as
+  // contagens (`lib/retiradas.ts`). Sem ela, a lista de sempre (as 300 mais recentes) — a do Mister e a do servidor antigo.
+  remocoesItens: (inicio?: string, fim?: string, todas?: boolean, pagina?: Record<string, string>) => {
     const p = new URLSearchParams();
     if (inicio) p.set('inicio', inicio);
     if (fim) p.set('fim', fim);
+    for (const [k, v] of Object.entries(pagina ?? {})) p.set(k, v);
     const q = p.toString();
     return req(`/vendas/remocoes${q ? `?${q}` : ''}`, daRede(todas));
   },

@@ -4,8 +4,8 @@ import { and, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { uuidDeChave } from '../../common/id-deterministico';
-import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
-import { periodoDaConsulta } from '../../common/periodo';
+import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
+import { periodoDaTela } from '../../common/periodo';
 import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
 import {
   categoriaProduto,
@@ -310,12 +310,14 @@ export class FidelidadeService {
   // Relatório detalhado de resgates por período (data início/fim) + cliente.
   async relatorioPeriodo(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
     const tel = soDigitos(telefone);
-    // A irmã do PROMO-R1-12 (a mesma aba de Relatórios): o período é de DIAS da operação, no fuso dela, fim exclusivo (V46).
-    const periodo = periodoDaConsulta(inicio, fim);
+    // A irmã do PROMO-R1-12 (a mesma aba de Relatórios): o período no fuso da operação, fim exclusivo (V46). Com a faixa de
+    // horário da tela, as pontas levam a hora como nas outras abas (D2 da auditoria de Relatórios, REL-R1-06): a data pura vai
+    // até a meia-noite do dia seguinte; a hora final entra inteira (o fim é o início do minuto seguinte).
+    const periodo = periodoDaTela(inicio, fim);
     const cond = [
       eq(fidelidadeResgate.tenantId, tenantId),
       eq(fidelidadeResgate.status, 'resgatado'),
-      noPeriodoDeDias(fidelidadeResgate.resgatadoEm, periodo.inicio, periodo.fim),
+      noPeriodoAte(fidelidadeResgate.resgatadoEm, periodo.inicio, periodo.fimExclusivo),
     ];
     if (tel) cond.push(sql`${fidelidadeResgate.telefone} like ${'%' + tel + '%'}`);
     const rows = await this.db
