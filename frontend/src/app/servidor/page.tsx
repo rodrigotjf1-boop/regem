@@ -14,10 +14,28 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { estadoDoAutenticador, leituraDoCartao, situacaoDaRestauracao, textoDoEnvioDeLogs } from '@/lib/servidor-painel';
 import {
+  motivoDaRestauracaoBloqueada,
+  novaEspera,
+  passoDaEspera,
+  pedidoSemResposta,
+  podeEnviarRestauracao,
+  textoDaLeituraDaAtualizacaoFalha,
+  textoDaRestauracaoPedida,
+  textoDaVerificacaoFalha,
+  textoDoPedidoSemResposta,
+  type EsperaDaTentativa,
+} from '@/lib/servidor-acompanhamento';
+import {
+  INTERVALO_DA_SAUDE_MS,
+  conclusaoDaSaude,
+  estadoDaVerificacao,
   leiturasDoResumo,
   resumoDasLeituras,
+  seloDoServidor,
+  verificacoesDaSaude,
   type ChaveDaLeitura,
   type LeituraDoCartao,
   type LeiturasDoServidor,
@@ -30,7 +48,6 @@ import {
   discoMedido,
   fusoDaTela,
   horaNaLoja,
-  mensagemSemSinal,
   nomeDoFuso,
   proximoHorarioNaLoja,
   quandoNaLoja,
@@ -95,12 +112,20 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   if (!presidente) return null; // restaurar é só do presidente/C&O
 
   async function restaurar() {
-    setConfirmando(false);
     setEnviando(true);
     setMsg('');
+    // EDGE-R1-129: reconfere ANTES de enviar — o diálogo podia estar aberto desde antes de a consulta falhar (ou de outra pedir a
+    // restauração). Sem a leitura de agora dizendo "livre", nada sai: o diálogo fica aberto com o motivo (a leitura já o pintou).
+    const releitura = await ler();
+    if (!podeEnviarRestauracao(releitura)) {
+      setEnviando(false);
+      return;
+    }
+    setConfirmando(false);
     try {
-      await api.edgeRestaurar();
-      setMsg('Restauração iniciada. Ela roda no próximo ciclo de sync — acompanhe o status abaixo.');
+      // A frase pelo que o servidor FEZ: iniciada, já na fila ou já em andamento (os dois últimos não gravam nada).
+      const r = await api.edgeRestaurar();
+      setMsg(textoDaRestauracaoPedida(r));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Erro ao iniciar restauração');
     } finally {
@@ -111,6 +136,8 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   }
 
   const sit = situacaoDaRestauracao(status, naoLido, enviando);
+  // EDGE-R1-129: o botão do diálogo segue a MESMA liberação do de fora (a leitura atual) e o diálogo diz o porquê do bloqueio.
+  const bloqueioNoDialogo = motivoDaRestauracaoBloqueada(status, naoLido, enviando);
   return (
     <Card className="p-6 lg:col-span-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -171,13 +198,20 @@ function RestaurarServidor({ aoLer, vez = 0 }: PropsDoCartao) {
           rodape={
             <>
               <Button type="button" variant="outline" data-foco-inicial onClick={() => setConfirmando(false)}>Cancelar</Button>
-              <Button type="button" variant="destructive" onClick={restaurar}>Restaurar agora</Button>
+              <Button type="button" variant="destructive" onClick={restaurar} disabled={!sit.liberada}>
+                {enviando ? 'Conferindo…' : 'Restaurar agora'}
+              </Button>
             </>
           }>
           <p className="text-sm">
             Primeiro sobem as vendas locais pendentes, depois o sistema puxa o que foi feito na nuvem. É aditivo (não apaga o que é só local).{' '}
             <b>Faça com a loja parada.</b>
           </p>
+          {bloqueioNoDialogo && (
+            <p className="mt-3 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm font-medium" role="alert">
+              {bloqueioNoDialogo}
+            </p>
+          )}
         </Dialogo>
       )}
     </Card>
@@ -211,8 +245,11 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   const [srv, setSrv] = useState<any>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
-  // A hora da leitura (fora do primeiro render — V35): a idade da cópia e a "medição velha" contam a partir dela.
+  // A hora da leitura (fora do primeiro render — V35): quando a medição chegou.
   const [lidoEm, setLidoEm] = useState(0);
+  // EDGE-R1-109: o instante ATUAL, renovado a cada volta do relógio da leitura — com o painel aberto, a idade da medição e da cópia
+  // conta até agora (antes, até a única leitura: 11 min depois, ainda "servidor online" e "Está tudo em dia").
+  const [agora, setAgora] = useState(0);
   const aoLerRef = useRef(aoLer);
   aoLerRef.current = aoLer;
 
@@ -222,14 +259,18 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
     leituraDoCartao(
       () => api.saudeDoServidor(),
       (s: any) => {
+        const em = Date.now();
         setSrv(s);
         setErro('');
-        setLidoEm(Date.now());
-        aoLerRef.current?.({ ok: true, valor: s });
+        setLidoEm(em);
+        setAgora(em);
+        aoLerRef.current?.({ ok: true, valor: s, em });
       },
       (e) => {
-        setSrv(null);
+        // EDGE-R1-109: a falha NÃO apaga a última leitura conhecida — o cartão a mantém, com o aviso e a hora dela (o topo a conta
+        // como "não deu para ler").
         setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
+        setAgora(Date.now());
         aoLerRef.current?.({ ok: false });
       },
     ),
@@ -242,10 +283,19 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   useEffect(() => {
     void carregar();
   }, [carregar, vez]);
+  // EDGE-R1-109: relê de minuto em minuto com a aba visível; oculta, para; ao voltar, lê na hora (V102).
+  useEffect(
+    () =>
+      lerComAbaVisivel(() => {
+        setAgora(Date.now());
+        void ler({ seLivre: true });
+      }, INTERVALO_DA_SAUDE_MS),
+    [ler],
+  );
 
-  if (carregando) return <Card className="p-6 lg:col-span-3"><SkeletonList rows={2} /></Card>;
+  if (carregando && !srv) return <Card className="p-6 lg:col-span-3"><SkeletonList rows={2} /></Card>;
   // Falha de leitura não é "sem servidor": antes o cartão sumia nos dois casos.
-  if (erro)
+  if (erro && !srv)
     return (
       <Card className="flex flex-wrap items-center justify-between gap-3 p-6 lg:col-span-3">
         <p className="text-sm" role="alert"><b>Não deu para ver a saúde do servidor agora.</b> {erro}</p>
@@ -255,15 +305,23 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   if (!srv?.instalado) return null; // sem servidor local não há o que mostrar
 
   const b = srv.backup ?? null;
-  // EDGE-R1-58/59/73: a última cópia CONFIRMADA com a data dela (no fuso da loja), a idade contada agora e a medição velha.
+  // EDGE-R1-58/59/73: a última cópia CONFIRMADA com a data dela (no fuso da loja), a idade contada AGORA (EDGE-R1-109) e a
+  // medição velha.
   const fuso = fusoDaTela(srv.fuso);
-  const sit = situacaoDoBackup(srv, lidoEm);
+  const agoraMs = Math.max(agora, lidoEm);
+  const sit = situacaoDoBackup(srv, agoraMs);
   const backupAtrasado = sit.motivo !== null;
   // Sem medição (null) não é "0 MB": antes `Number(null)` acendia "Está acabando o espaço" (EDGE-R2-14).
   const discoMb = discoMedido(srv.discoLivreMb);
   const discoAcabando = discoBaixo(srv.discoLivreMb);
-  const quandoTxt = quandoNaLoja(sit.em, fuso, lidoEm);
-  const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, lidoEm);
+  const quandoTxt = quandoNaLoja(sit.em, fuso, agoraMs);
+  const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, agoraMs);
+  // EDGE-R1-114: as MESMAS verificações do resumo do topo, cada uma em dia, pedindo atenção ou sem medição (V74, V153).
+  const verificacoes = verificacoesDaSaude(srv, agoraMs, lidoEm);
+  const conclusao = conclusaoDaSaude(verificacoes);
+  const selo = seloDoServidor(verificacoes);
+  const offline = selo === 'offline';
+  const lidaTxt = lidoEm ? horaNaLoja(new Date(lidoEm).toISOString(), fuso) : null;
 
   return (
     <Card className="p-6 lg:col-span-3">
@@ -274,10 +332,21 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
             O computador da loja guarda uma cópia dos seus dados todo dia. Aqui você confere se está tudo em dia.
           </p>
         </div>
-        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${srv.online ? 'bg-ok/15' : 'bg-secondary text-secondary-foreground'}`}>
-          {srv.online ? '● servidor online' : '○ servidor offline'}
+        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${selo === 'online' ? 'bg-ok/15' : 'bg-secondary text-secondary-foreground'}`}>
+          {selo === 'online' ? '● servidor online' : selo === 'offline' ? '○ servidor offline' : '◌ sem leitura recente'}
         </span>
       </div>
+
+      {/* EDGE-R1-109: a releitura falhou — fica a última leitura conhecida, com a hora dela (não some nem finge que é de agora). */}
+      {erro && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0">
+            <b>Não deu para atualizar a saúde do servidor agora.</b> {erro}
+            {lidaTxt ? ` O que aparece é a leitura de ${lidaTxt} (${nomeDoFuso(fuso)}).` : ''}
+          </p>
+          <Button type="button" variant="outline" onClick={() => void carregar()}>Tentar de novo</Button>
+        </div>
+      )}
 
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-border p-3">
@@ -311,7 +380,7 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
 
       {sit.semNoticia && (
         <div className="mt-4 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
-          <p className="font-semibold">{textoSemNoticia(sit, fuso, lidoEm, srv.fonte)}</p>
+          <p className="font-semibold">{textoSemNoticia(sit, fuso, agoraMs, srv.fonte)}</p>
         </div>
       )}
 
@@ -342,9 +411,20 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
         </p>
       )}
 
-      {!sit.atencao && !discoAcabando && !srv.precisaManutencao && (
-        <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
+      {/* EDGE-R1-114: o selo dizia "offline" e o cartão seguia "Está tudo em dia". */}
+      {offline && !sit.semNoticia && (
+        <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm font-medium" role="alert">
+          O servidor da loja está offline agora: confira se o computador da loja está ligado e com internet.
+        </p>
       )}
+
+      {conclusao.tudoEmDia ? (
+        <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
+      ) : !conclusao.atencao.length && conclusao.semMedicao.length ? (
+        <p className="mt-4 text-sm font-medium" role="status">
+          Não dá para confirmar que está tudo em dia — sem medição agora: {conclusao.semMedicao.join(', ')}.
+        </p>
+      ) : null}
     </Card>
   );
 }
@@ -448,8 +528,17 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     versaoAntes: typeof status?.atual === 'string' ? status.atual : null,
     tipo,
   });
-  /** A conexão com o servidor caiu durante a espera desta tentativa? (o desfecho pode ter passado sem a tela ver) */
-  const caiuNaEsperaRef = useRef(false);
+  /**
+   * A espera da tentativa acompanhada (EDGE-R1-128, `servidor-acompanhamento.ts`): de quando conta a janela sem sinal (o pedido, ou
+   * a volta da conexão), se a conexão caiu no meio (o desfecho pode ter passado sem a tela ver) e se a resposta do PRÓPRIO pedido se
+   * perdeu.
+   */
+  const esperaRef = useRef<EsperaDaTentativa>(novaEspera(0));
+  /** O pedido desta tela ficou sem resposta (EDGE-R1-128): a espera que começa leva a incerteza. */
+  const semRespostaRef = useRef(false);
+  /** EDGE-R1-105: a última leitura do estado que deu certo (a tela a conserva quando a seguinte falha) e o motivo da falha. */
+  const [lidoEm, setLidoEm] = useState<number | null>(null);
+  const [erroDaLeitura, setErroDaLeitura] = useState('');
   /** 409 porque outra instalação/reversão acabou de ser pedida (EDGE-R4-03): acompanha ESSA tentativa, não a anterior. */
   const acompanharAOutra = (d: any, antes: any) => {
     setAcomp(d?.tentativa ? doPedido(d, antes, d?.tipo === 'reverter' ? 'reverter' : 'instalar') : ACOMPANHAR_A_QUE_RODA);
@@ -467,11 +556,15 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       (s: any) => {
         setStatus(s);
         setReconectando(false);
+        setLidoEm(Date.now());
+        setErroDaLeitura('');
         aoLerRef.current?.({ ok: true, valor: s });
       },
-      () => {
-        // API fora do ar (serviços reiniciando durante a instalação) — reconecta.
+      (e) => {
+        // API fora do ar (serviços reiniciando durante a instalação) — reconecta. Fora do acompanhamento, a falha aparece com a
+        // última leitura conhecida (EDGE-R1-105: o 503 do banco que não leu nunca vira "nada agendado").
         setReconectando(true);
+        setErroDaLeitura(e instanceof Error ? e.message : '');
         aoLerRef.current?.({ ok: false });
       },
     ),
@@ -494,32 +587,44 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
   // Enquanto instala/reverte: acompanha o progresso DESTA tentativa (e reconecta no reinício).
   useEffect(() => {
     if (!monitorando) return;
-    const inicio = Date.now();
-    caiuNaEsperaRef.current = false;
+    esperaRef.current = novaEspera(Date.now(), semRespostaRef.current);
+    semRespostaRef.current = false;
     const id = setInterval(async () => {
       const r = await carregar({ seLivre: true });
       if (r.tipo === 'descartada') return; // outra leitura (mais nova) é a que vale (EDGE-R1-62)
-      if (r.tipo === 'falhou') {
-        caiuNaEsperaRef.current = true; // reconectando (serviços reiniciando): o desfecho pode passar sem a tela ver
+      // O passo (`passoDaEspera`): a falha só anota a queda (reconectando — o desfecho pode passar sem a tela ver); a 1ª leitura
+      // depois dela reabre a janela dos 90 s (EDGE-R1-128: a reconsulta depois da reconexão); a versão instalada (mudou = a troca
+      // aconteceu — EDGE-R2-10, rodada 4) e o progresso DESTA tentativa decidem. Nenhum sinal conclusivo em 90 s: não fica
+      // esperando para sempre com os botões desligados (ERR-322) — com a conexão caída ou a resposta perdida, "não deu para
+      // confirmar", nunca "não começou".
+      const p = passoDaEspera(r, acompRef.current, esperaRef.current, Date.now());
+      if (p.tipo === 'segue') {
+        esperaRef.current = p.espera;
+        // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
+        if (p.viuEmCurso && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
         return;
       }
-      const s: any = r.valor;
-      // A versão instalada entra na conta (EDGE-R2-10, rodada 4): mudou = a troca aconteceu.
-      const sit = situacaoDaTentativa(s.progresso, acompRef.current, s.atual);
-      // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
-      if (sit === 'em_curso' && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
-      if (sit === 'ok' || sit === 'erro') {
-        setMonitorando(false);
-        setMsg(s.progresso?.acaoFinal || (sit === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
-      } else if ((sit === 'aguardando' || sit === 'interrompida') && Date.now() - inicio > 90_000) {
-        // Nenhum sinal conclusivo em 90 s: não fica esperando para sempre com os botões desligados (ERR-322). Com a conexão
-        // caída no meio da espera, "não deu para confirmar" — nunca "não começou" (EDGE-R2-10, rodada 4).
-        setMonitorando(false);
-        setMsg(mensagemSemSinal(acompRef.current, caiuNaEsperaRef.current));
-      }
+      setMonitorando(false);
+      setMsg(p.mensagem);
     }, 2500);
     return () => clearInterval(id);
   }, [monitorando, carregar, setAcomp]);
+
+  /** EDGE-R1-128: a resposta do pedido se perdeu — não se sabe se ele foi aceito: acompanha a tentativa e reconcilia antes de oferecer de novo. */
+  const acompanharSemResposta = (antes: any, tipo: 'instalar' | 'reverter') => {
+    depoisDoComando();
+    setBloqueio(null);
+    setAcomp(doPedido(null, antes, tipo)); // sem o id nem a hora: a versão de antes, a leitura de antes e a transição nova decidem
+    semRespostaRef.current = true;
+    setMsg(textoDoPedidoSemResposta(tipo));
+    setMonitorando(true);
+  };
+  /** EDGE-R1-128: a resposta de agendar/cancelar/verificar se perdeu — relê o estado guardado no servidor (que diz o que valeu). */
+  const reconciliarSemResposta = async (oQue: string) => {
+    depoisDoComando();
+    setMsg(`A resposta do servidor não chegou: confira abaixo se ${oQue} — o que aparece é o estado guardado no servidor agora.`);
+    await carregar();
+  };
 
   async function verificar() {
     setMsg('');
@@ -528,11 +633,14 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     try {
       const r: any = await api.edgeVerificarAtualizacao();
       depoisDoComando();
-      if (r.ok === false) setMsg(r.erro || 'Não consegui verificar agora. Tente de novo.');
+      const lido = await carregar();
+      // EDGE-R1-126: a verificação que falhou não muda a oferta guardada — vale a última completa, com a data dela.
+      const st: any = lido.tipo === 'lida' ? lido.valor : status;
+      if (r.ok === false) setMsg(textoDaVerificacaoFalha(r.erro, st?.verificadoEm, fusoDaTela(st?.fuso)));
       else if (!r.disponivel) setMsg('Você já está com a versão mais recente liberada para esta loja.');
-      await carregar();
     } catch (e) {
-      setMsg(handleApiError(e, 'Erro ao verificar'));
+      if (pedidoSemResposta(e)) await reconciliarSemResposta('a verificação mudou a versão disponível');
+      else setMsg(handleApiError(e, 'Erro ao verificar'));
     } finally {
       setCarregando(false);
     }
@@ -555,7 +663,10 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setMonitorando(true); // acompanha a barra de progresso + reconexão
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
-      if (d?.emOperacao) {
+      if (pedidoSemResposta(e)) {
+        // EDGE-R1-128: o servidor pode ter aceitado e começado — nunca "Erro ao iniciar" com "Instalar agora" de volta.
+        acompanharSemResposta(antes, 'instalar');
+      } else if (d?.emOperacao) {
         setBloqueio({ tipo: 'operacao', ...d.emOperacao, mensagem: handleApiError(e) });
       } else if (d?.operacaoNaoMedida) {
         setBloqueio({ tipo: 'nao_medida', mensagem: handleApiError(e) });
@@ -590,7 +701,9 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
       // EDGE-R5-06: a versão revertida pede a confirmação dela também para agendar (a mesma do "Instalar agora").
-      if (d?.revertida && !d?.versaoMudou) {
+      if (pedidoSemResposta(e)) {
+        await reconciliarSemResposta('o agendamento ficou'); // EDGE-R1-128
+      } else if (d?.revertida && !d?.versaoMudou) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e), versao: typeof d.versao === 'string' ? d.versao : null, agendarPara: horaAgenda });
       } else {
         setMsg(handleApiError(e, 'Não consegui agendar.'));
@@ -606,7 +719,8 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setMsg('Agendamento cancelado.');
       await carregar();
     } catch (e) {
-      setMsg(handleApiError(e, 'Não consegui cancelar o agendamento.'));
+      if (pedidoSemResposta(e)) await reconciliarSemResposta('o agendamento saiu'); // EDGE-R1-128
+      else setMsg(handleApiError(e, 'Não consegui cancelar o agendamento.'));
     }
   }
 
@@ -621,6 +735,7 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       setAcomp(doPedido(r, antes, 'reverter'));
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
+      if (pedidoSemResposta(e)) return acompanharSemResposta(antes, 'reverter'); // EDGE-R1-128 (o `finally` roda)
       setMsg(handleApiError(e, 'Erro ao reverter'));
       const d: any = e instanceof ApiError ? e.details : null;
       if (d?.emCurso) acompanharAOutra(d, antes); // outra instalação/reversão rodando ou recém-pedida (EDGE-R4-03)
@@ -685,6 +800,15 @@ function AtualizacaoServidor({ aoLer, vez = 0 }: PropsDoCartao) {
       <p className="mt-2 text-xs text-secondary-foreground">
         <strong>Reverter atualização</strong> volta o servidor à versão anterior à última atualização (código, app e dependências; o banco é mantido). Use só se algo passou a dar problema depois de atualizar.
       </p>
+
+      {/* EDGE-R1-105: a leitura do estado falhou (fora do acompanhamento — lá é o "reconectando"): "não li" nunca vira "nada
+          agendado, versão não recolhida"; fica a última leitura conhecida, com a hora dela. */}
+      {reconectando && !ocupado && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0">{textoDaLeituraDaAtualizacaoFalha(erroDaLeitura, lidoEm, fuso)}</p>
+          <Button type="button" variant="outline" onClick={() => void carregar()}>Tentar de novo</Button>
+        </div>
+      )}
 
       {status?.versaoAtualRecolhida && (
         <div className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
@@ -1050,9 +1174,11 @@ const PASSOS = [
 ];
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
+// EDGE-R1-114: três situações — a verificação sem medição não entra em "Em dia" (V153).
 const SITUACOES: Situacao<Verificacao>[] = [
-  { rotulo: 'Pede atenção', filtro: (v) => v.atencao, tom: 'aviso' },
-  { rotulo: 'Em dia', filtro: (v) => !v.atencao },
+  { rotulo: 'Pede atenção', filtro: (v) => estadoDaVerificacao(v) === 'atencao', tom: 'aviso' },
+  { rotulo: 'Sem medição', filtro: (v) => estadoDaVerificacao(v) === 'sem_medicao' },
+  { rotulo: 'Em dia', filtro: (v) => estadoDaVerificacao(v) === 'em_dia' },
 ];
 
 // O que o resumo do topo confere: as MESMAS leituras dos cartões (EDGE-R1-63). A atualização e a restauração mandam aqui cada
