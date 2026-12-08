@@ -22,6 +22,10 @@ import { RelatoriosService } from './relatorios.service';
 // os 4 para as 2 últimas vagas dos mais vendidos do balcão. Lido no plano padrão, com a agregação ordenada e com a agregação
 // por hash forçada: a mesma lista nos três, com "Azeite" e "Pastel" (os primeiros em bytes) no corte.
 // EQUIVALÊNCIA: num dia sem empate, as duas listas iguais, na ordem, às das cópias literais das consultas antigas.
+//
+// Auditoria de Relatórios R1 (REL-R1-13): o ranking e os mais vendidos não cortam mais em 30 e 20 — devolvem TODOS os produtos
+// do recorte (a tela mostra os 10 primeiros e "Mostrar os N", como na Curva ABC). A ordem continua TOTAL, e é ela que se prova
+// aqui: os empatados ficam sempre na mesma posição, e as primeiras 30 (20) linhas são as que o corte antigo devolvia.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -39,8 +43,9 @@ const ITENS_RANKING: [string, number][] = [...produtos(28, 100), ...EMPATADOS.ma
 const ITENS_CANAL: [string, number][] = [...produtos(18, 100), ...EMPATADOS.map((d) => [d, 5] as [string, number])];
 const ITENS_SEM_EMPATE: [string, number][] = Array.from({ length: 35 }, (_, i) => [`Item ${String(i + 1).padStart(2, '0')}`, i + 1]);
 // Em bytes, "Azeite" < "Pastel" < "Pão" < "Água"; a colação que ignora o acento dá "Água" < "Azeite" < "Pão" < "Pastel".
-const ESPERADO_RANKING = [...produtos(28, 100).map(([d]) => d), 'Azeite', 'Pastel'];
-const ESPERADO_CANAL = [...produtos(18, 100).map(([d]) => d), 'Azeite', 'Pastel'];
+// A lista inteira (REL-R1-13): no corte antigo, ficavam só "Azeite" e "Pastel" nas 2 últimas vagas.
+const ESPERADO_RANKING = [...produtos(28, 100).map(([d]) => d), 'Azeite', 'Pastel', 'Pão', 'Água'];
+const ESPERADO_CANAL = [...produtos(18, 100).map(([d]) => d), 'Azeite', 'Pastel', 'Pão', 'Água'];
 
 const completar = (dia: string): [string, string] => [`${dia} 00:00:00`, `${dia} 23:59:59.999999`];
 
@@ -166,18 +171,23 @@ descrever('Top N com desempate: o empatado no corte do ranking e dos mais vendid
     const rankingAntes = await rodar(rankingAntigo(t, ini, fim));
     const ranking: any = await svc.rankingProdutos(t, DIA_SEM_EMPATE, DIA_SEM_EMPATE, true, null);
     expect(rankingAntes).toHaveLength(30);
-    expect(ranking.itens.map((i: any) => [i.descricao, i.qtd, i.faturamento, i.qtdDelivery, i.qtdBalcao])).toEqual(
+    // Os 35 itens do dia (REL-R1-13); os 30 primeiros, na ordem, os do corte antigo.
+    expect(ranking.itens).toHaveLength(35);
+    expect(ranking.itens.slice(0, 30).map((i: any) => [i.descricao, i.qtd, i.faturamento, i.qtdDelivery, i.qtdBalcao])).toEqual(
       rankingAntes.map((r: any) => [r.descricao, Number(r.qtd), Number(r.fat), Number(r.qtd_delivery), Number(r.qtd_balcao)]),
     );
     const maisAntes = await rodar(maisVendidosAntigo(t, ini, fim));
     const balcao: any = await svc.detalheCanal(t, 'balcao', DIA_SEM_EMPATE, DIA_SEM_EMPATE, true, null);
     expect(maisAntes).toHaveLength(20);
-    expect(balcao.maisVendidos.map((i: any) => [i.descricao, i.qtd, i.faturamento])).toEqual(
+    expect(balcao.maisVendidos).toHaveLength(35);
+    expect(balcao.maisVendidos.slice(0, 20).map((i: any) => [i.descricao, i.qtd, i.faturamento])).toEqual(
       maisAntes.map((r: any) => [r.descricao, Number(r.qtd), Number(r.fat)]),
     );
-    // Pela construção: do Item 35 ao Item 06 no ranking e do Item 35 ao Item 16 nos mais vendidos.
+    // Pela construção: do Item 35 ao Item 01, nas duas listas (o corte antigo parava no Item 06 e no Item 16).
     expect(ranking.itens[0].descricao).toBe('Item 35');
     expect(ranking.itens[29].descricao).toBe('Item 06');
+    expect(ranking.itens[34].descricao).toBe('Item 01');
     expect(balcao.maisVendidos[19].descricao).toBe('Item 16');
+    expect(balcao.maisVendidos[34].descricao).toBe('Item 01');
   });
 });
