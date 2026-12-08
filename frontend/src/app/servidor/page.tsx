@@ -316,6 +316,8 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   const discoAcabando = discoBaixo(srv.discoLivreMb);
   const quandoTxt = quandoNaLoja(sit.em, fuso, agoraMs);
   const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, agoraMs);
+  // EDGE-R1-122: a data da última tentativa, quando ela não é a cópia confirmada (falhou, ou a cópia dela não conferiu).
+  const tentativaTxt = sit.motivo && sit.motivo !== 'velha' && sit.motivo !== 'nunca' ? quandoNaLoja(sit.tentativaEm, fuso, agoraMs) : null;
   // EDGE-R1-114: as MESMAS verificações do resumo do topo, cada uma em dia, pedindo atenção ou sem medição (V74, V153).
   const verificacoes = verificacoesDaSaude(srv, agoraMs, lidoEm);
   const conclusao = conclusaoDaSaude(verificacoes);
@@ -361,6 +363,7 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
           {b && sit.motivo && sit.motivo !== 'velha' && sit.motivo !== 'nunca' && (
             <p className="mt-1 text-xs font-semibold">{FRASE_DO_MOTIVO[sit.motivo]}</p>
           )}
+          {tentativaTxt ? <p className="mt-1 text-xs text-secondary-foreground">Última tentativa: {tentativaTxt}.</p> : null}
         </div>
 
         <div className="rounded-lg border border-border p-3">

@@ -14,11 +14,17 @@
 // ÚLTIMA CÓPIA CONFIRMADA no disco (`copia`: a dessa execução ou, sem ela, a mais nova da pasta que existe e não está vazia)
 // com a data dela. `horas` e `mb` passam a ser os DESSA cópia. Cópia ausente, vazia ou que não confere = `ok: false` com
 // o motivo (`problema`) — "não medido" não é "ok" (V153). `medidoEm` = quando esta leitura foi feita (o relógio do PC).
+//
+// Auditoria do Edge, PDF 345cb252 (frente G):
+//  • EDGE-R1-122 — com o marcador ocupado na troca, o resultado da tentativa fica em `ultimo-backup.pendente.json`: o MAIS NOVO
+//    dos dois é a última tentativa (antes, a saúde repetia o sucesso anterior até outra tentativa com o arquivo livre).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /** Só os dumps diários (o `pre-reinstalacao-*` e o backup da atualização ficam de fora, como na retenção do backup.ps1). */
 const DUMP_DIARIO = /^db-.+\.dump\.enc$/;
+/** EDGE-R1-122: o resultado que não entrou no marcador (ocupado) espera aqui pela troca. */
+const PENDENTE = 'ultimo-backup.pendente.json';
 
 const mbDe = (bytes) => Math.round(Number(bytes) / 1048576);
 
@@ -70,10 +76,39 @@ function textoDoProblema(problema, arquivo, motivo) {
 }
 
 /**
+ * EDGE-R1-122: o resultado da última tentativa — o marcador ou, mais novo que ele, o pendente. `null` = nenhum dos dois;
+ * `{ erro }` = o que vale está ilegível. O pendente é lido PRIMEIRO: se ele entrar no marcador no meio da leitura, o marcador
+ * lido depois já é o novo.
+ */
+function lerResultado(dirBk) {
+  const ler = (nome) => {
+    let txt;
+    try {
+      txt = readFileSync(join(dirBk, nome), 'utf8');
+    } catch (e) {
+      return e?.code === 'ENOENT' ? null : { erro: e?.message ?? 'não consegui ler' };
+    }
+    try {
+      return { m: JSON.parse(txt.replace(/^﻿/, '')) };
+    } catch (e) {
+      return { erro: e.message };
+    }
+  };
+  const pendente = ler(PENDENTE);
+  const marcador = ler('ultimo-backup.json');
+  if (!pendente) return marcador;
+  if (pendente.erro || !marcador || marcador.erro) return pendente;
+  const tP = Date.parse(pendente.m?.em);
+  const tM = Date.parse(marcador.m?.em);
+  // O pendente nasce da última tentativa; só um marcador MAIS NOVO (o script anterior, depois de uma volta de versão) o vence.
+  return Number.isFinite(tP) && Number.isFinite(tM) && tM > tP ? marcador : pendente;
+}
+
+/**
  * `dirBk` = a pasta backups (irmã da raiz do backend). Devolve
  * `{ ok, em, horas, mb, erro, problema, copia, medidoEm }`. Nunca lança.
  *  • `ok` — a última execução terminou E a cópia dela está no disco, conferida;
- *  • `em` — quando foi a última execução (sucesso ou falha);
+ *  • `em` — quando foi a última execução (sucesso ou falha) — a do pendente, se ele é o mais novo;
  *  • `copia` — `{ em, arquivo, mb }` da última cópia CONFIRMADA (null = nenhuma); `horas`/`mb` são dela;
  *  • `problema` — null | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'nenhum'.
  */
@@ -94,15 +129,11 @@ export function lerStatusDoBackup(dirBk, agoraMs = Date.now()) {
     medidoEm,
   });
   try {
-    const marcador = join(dirBk, 'ultimo-backup.json');
-    if (existsSync(marcador)) {
-      let m;
-      try {
-        m = JSON.parse(readFileSync(marcador, 'utf8').replace(/^﻿/, ''));
-      } catch (e) {
-        // O marcador estragado não apaga as cópias que estão na pasta: a última confirmada continua valendo como tal.
-        return resposta(false, null, copiaMaisNova(dirBk, null), 'ilegivel', `não consegui ler: ${e.message}`);
-      }
+    const r = lerResultado(dirBk);
+    if (r) {
+      // O resultado estragado não apaga as cópias que estão na pasta: a última confirmada continua valendo como tal.
+      if (r.erro) return resposta(false, null, copiaMaisNova(dirBk, null), 'ilegivel', `não consegui ler: ${r.erro}`);
+      const m = r.m;
       const em = m?.em ?? null;
       if (!m?.ok) return resposta(false, em, copiaMaisNova(dirBk, null), 'falhou', m?.erro ?? null);
       if (!m.arquivo) {

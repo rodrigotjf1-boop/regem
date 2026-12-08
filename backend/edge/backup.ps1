@@ -11,7 +11,18 @@
 # SEMPRE deixa rastro (ERR-063/064/065): grava logs\backup.log e o resultado em
 # backups\ultimo-backup.json. O daemon de sync le esse arquivo e manda a idade/resultado
 # no sinal de saude - e por isso que a nuvem passa a saber que a loja parou de fazer backup.
-param([string]$Raiz = "C:\regem-edge\backend", [int]$Reter = 14, [int]$MinimoLivreMb = 1024)
+#
+# EDGE-R1-122 (auditoria do Edge, PDF 345cb252): o marcador ocupado (aberto por outro programa sem permitir substituicao)
+# deixava a falha so no log e a saude repetia o sucesso anterior. Agora a troca e repetida ($TentativasDaTroca x
+# $EsperaDaTrocaMs) e, se ainda assim nao entra, o resultado fica em backups\ultimo-backup.pendente.json - a saude le dali (a
+# data e o resultado da tentativa, a parte da ultima copia confirmada) ate a troca.
+param(
+  [string]$Raiz = "C:\regem-edge\backend",
+  [int]$Reter = 14,
+  [int]$MinimoLivreMb = 1024,
+  [int]$TentativasDaTroca = 20,
+  [int]$EsperaDaTrocaMs = 500
+)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Security
 
@@ -42,24 +53,46 @@ function Apagar-Temp() {
 # Resultado em arquivo: e o UNICO jeito de alguem (nos, a nuvem, o lojista) saber que o
 # backup rodou. Escrito tanto no sucesso quanto na falha.
 function Gravar-Resultado($ok, $erro, $arquivo, $bytes) {
+  $o = [ordered]@{
+    ok        = [bool]$ok
+    em        = (Get-Date).ToString('o')
+    duracao_s = [int]((Get-Date) - $inicio).TotalSeconds
+    arquivo   = $arquivo
+    bytes     = $bytes
+    erro      = $erro
+  }
+  # UTF-8 SEM BOM (ERR-305): com o [Text.Encoding]::UTF8 o arquivo saia com BOM, o JSON.parse do daemon falhava e
+  # a nuvem via "backup falhou" com o backup em dia.
+  # EDGE-R1-58: troca atomica (temporario + Replace/Move): disco cheio ou queda no meio deixam o marcador anterior
+  # inteiro, nunca um JSON pela metade. [NullString]::Value e nao $null: o PowerShell passa $null a parametro string
+  # do .NET como "" e o Replace recusa ("O caminho tem um formato invalido") - o marcador ficava o velho, calado.
+  # EDGE-R1-122: temporario -> PENDENTE -> marcador, com nova tentativa enquanto o marcador estiver ocupado. O pendente e
+  # sempre um JSON inteiro (chega por troca) e a leitura (marcador-backup.mjs) o usa quando e mais novo que o marcador.
+  $tmpM = $marcador + '.tmp'
+  $pendente = $marcador -replace '\.json$', '.pendente.json'
   try {
-    $o = [ordered]@{
-      ok        = [bool]$ok
-      em        = (Get-Date).ToString('o')
-      duracao_s = [int]((Get-Date) - $inicio).TotalSeconds
-      arquivo   = $arquivo
-      bytes     = $bytes
-      erro      = $erro
-    }
-    # UTF-8 SEM BOM (ERR-305): com o [Text.Encoding]::UTF8 o arquivo saia com BOM, o JSON.parse do daemon falhava e
-    # a nuvem via "backup falhou" com o backup em dia.
-    # EDGE-R1-58: troca atomica (temporario + Replace/Move): disco cheio ou queda no meio deixam o marcador anterior
-    # inteiro, nunca um JSON pela metade. [NullString]::Value e nao $null: o PowerShell passa $null a parametro string
-    # do .NET como "" e o Replace recusa ("O caminho tem um formato invalido") - o marcador ficava o velho, calado.
-    $tmpM = $marcador + '.tmp'
     [IO.File]::WriteAllText($tmpM, ($o | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    if ([IO.File]::Exists($marcador)) { [IO.File]::Replace($tmpM, $marcador, [NullString]::Value) } else { [IO.File]::Move($tmpM, $marcador) }
-  } catch { Reg "(aviso) nao consegui gravar $marcador : $($_.Exception.Message)" }
+  } catch { Reg "(aviso) nao consegui gravar o resultado em $tmpM : $($_.Exception.Message)"; return }
+  $vezes = if ($TentativasDaTroca -gt 0) { [int]$TentativasDaTroca } else { 20 }
+  $espera = if ($EsperaDaTrocaMs -gt 0) { [int]$EsperaDaTrocaMs } else { 500 }
+  $motivo = $null
+  for ($i = 1; $i -le $vezes; $i++) {
+    try {
+      if ([IO.File]::Exists($tmpM)) {
+        if ([IO.File]::Exists($pendente)) { [IO.File]::Replace($tmpM, $pendente, [NullString]::Value) } else { [IO.File]::Move($tmpM, $pendente) }
+      }
+      if ([IO.File]::Exists($marcador)) { [IO.File]::Replace($pendente, $marcador, [NullString]::Value) } else { [IO.File]::Move($pendente, $marcador) }
+      return
+    } catch {
+      $motivo = $_.Exception.Message
+      if ($i -lt $vezes) { Start-Sleep -Milliseconds $espera }
+    }
+  }
+  if ([IO.File]::Exists($tmpM)) {
+    Reg "(aviso) nao consegui gravar $pendente apos $vezes tentativas : $motivo"
+  } else {
+    Reg "(aviso) $marcador ocupado apos $vezes tentativas ($motivo) - o resultado desta tentativa ficou em $pendente (a saude le dali) e entra no marcador na proxima troca"
+  }
 }
 
 # EDGE-R1-07 (auditoria do edge, 28/11/2026): o pg_dump do PATH vinha ANTES do embutido - com um PostgreSQL de outra versao

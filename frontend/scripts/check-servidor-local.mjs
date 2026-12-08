@@ -791,6 +791,31 @@ try {
     assert.ok(!/Throttler/.test(limite.falha.mensagem));
   });
 
+  // ===== O backup diário — auditoria do Edge, PDF 345cb252, frente G =====
+  const agoraG = Date.parse('2026-12-04T12:00:00.000Z');
+  const baseG = { instalado: true, online: true, discoLivreMb: 8192, medicao: { em: '2026-12-04T11:59:30.000Z', desatualizada: false } };
+  const paginaG = () => {
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    return { pagina, cartao: pagina.slice(pagina.indexOf('function SaudeServidor('), pagina.indexOf('function SuporteServidor()')) };
+  };
+
+  await caso('EDGE-R1-122: a data da última tentativa vem à parte da data da última cópia confirmada', () => {
+    // A tentativa de hoje falhou (o resultado ficou no pendente, com o marcador ocupado); a última cópia confirmada é a de ontem.
+    const falhou = S.situacaoDoBackup(
+      { ...baseG, backup: { ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'falhou', tentativaEm: '2026-12-04T06:00:00.000Z' } },
+      agoraG,
+    );
+    assert.equal(falhou.motivo, 'falhou');
+    assert.equal(falhou.atencao, true);
+    assert.equal(falhou.em, '2026-12-03T06:00:00.000Z');
+    assert.equal(falhou.tentativaEm, '2026-12-04T06:00:00.000Z'); // antes: a tela não recebia a data da tentativa
+    assert.equal(S.quandoNaLoja(falhou.tentativaEm, 'America/Sao_Paulo', agoraG), 'hoje às 03:00');
+    // Na página: "Última tentativa" só quando ela não é a cópia confirmada (falhou, ou a cópia dela não conferiu).
+    const { cartao } = paginaG();
+    assert.match(cartao, /const tentativaTxt = sit\.motivo && sit\.motivo !== 'velha' && sit\.motivo !== 'nunca' \? quandoNaLoja\(sit\.tentativaEm, fuso, agoraMs\) : null;/);
+    assert.match(cartao, /Última tentativa: \{tentativaTxt\}\./);
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

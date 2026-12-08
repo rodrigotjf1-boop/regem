@@ -187,6 +187,8 @@ export type SituacaoDoBackup = {
   /** A medição está velha: o que aparece é a última que chegou (`medidoEm`). */
   semNoticia: boolean;
   medidoEm: string | null;
+  /** EDGE-R1-122: quando foi a última tentativa (sucesso ou falha) — à parte da data da cópia confirmada. */
+  tentativaEm: string | null;
 };
 
 const instanteValido = (v: unknown): number | null => {
@@ -216,7 +218,16 @@ export function situacaoDoBackup(srv: any, agoraMs: number): SituacaoDoBackup {
         : horas !== null && horas > BACKUP_VELHO_HORAS
           ? 'velha'
           : null;
-  return { atencao: motivo !== null || semNoticia, motivo, em: tEm !== null ? b.em : null, horas, mb, semNoticia, medidoEm: tMed !== null ? med.em : null };
+  return {
+    atencao: motivo !== null || semNoticia,
+    motivo,
+    em: tEm !== null ? b.em : null,
+    horas,
+    mb,
+    semNoticia,
+    medidoEm: tMed !== null ? med.em : null,
+    tentativaEm: instanteValido(b?.tentativaEm) !== null ? b.tentativaEm : null,
+  };
 }
 
 /** O dia e a hora de `t` no fuso `fuso`, e quantos dias (de calendário, lá) ele está antes de `agoraMs`. */
