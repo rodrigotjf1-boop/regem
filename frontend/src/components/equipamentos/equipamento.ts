@@ -503,6 +503,67 @@ export function agruparPorPc(
   return out;
 }
 
+// ───────────── Os filtros "Unidade" e "Setor" pelo ID (EDGE-R1-116, auditoria do Edge, PDF 345cb252, 07/12/2026; V37) ─────────────
+// O filtro guardava o NOME: com a leitura dos nomes das unidades falhando, todas as lojas viravam "Unidade fora da lista" — uma
+// opção só, que mostrava os terminais de A e de B juntos, sem aviso. Agora a opção é o ID (o nome só rotula), a tela guarda os
+// nomes da última leitura boa e diz quando não leu; o ID sem nome se distingue pelo começo dele.
+
+/** O valor da opção "sem unidade" / "sem setor" no filtro (o ID vazio não serve de opção). */
+export const SEM_NO_FILTRO = '__sem__';
+const comecoDoId = (id: string) => id.slice(0, 8);
+
+/**
+ * O nome de uma loja (ou setor) para a tela: o do catálogo; sem ele, "fora da lista" (o catálogo foi lido e ela não está) ou
+ * "nome não carregado" (o catálogo nunca foi lido) — os dois com o começo do ID, para duas lojas nunca virarem uma.
+ */
+export function nomeNoCatalogo(
+  id: string | null | undefined,
+  catalogo: readonly any[],
+  lido: boolean,
+  o: { oQue: 'Unidade' | 'Setor'; sem: string },
+): string {
+  if (!id) return o.sem;
+  const nome = catalogo.find((x) => x?.id === id)?.nome;
+  if (nome) return String(nome);
+  return lido ? `${o.oQue} fora da lista (${comecoDoId(id)})` : `${o.oQue} ${comecoDoId(id)} (nome não carregado)`;
+}
+export const nomeDaUnidade = (id: string | null | undefined, unidades: readonly any[], lido: boolean) =>
+  nomeNoCatalogo(id, unidades, lido, { oQue: 'Unidade', sem: 'Sem unidade' });
+export const nomeDoSetorDaLista = (id: string | null | undefined, setores: readonly any[], lido: boolean) =>
+  nomeNoCatalogo(id, setores, lido, { oQue: 'Setor', sem: '' });
+
+/** O valor do filtro de um equipamento (o ID; sem ele, `SEM_NO_FILTRO`). */
+export const valorNoFiltro = (id: string | null | undefined) => (id ? String(id) : SEM_NO_FILTRO);
+
+/**
+ * As opções de um filtro por ID: uma por loja (ou setor) dos equipamentos, rotulada pelo nome, em ordem alfabética.
+ * `semOpcaoVazia`: o equipamento sem o campo não vira opção (o setor: "sem setor" não se filtra).
+ */
+export function opcoesPorId(
+  lista: readonly any[],
+  campo: (e: any) => string | null | undefined,
+  rotulo: (id: string | null) => string,
+  semOpcaoVazia = false,
+): { v: string; rotulo: string }[] {
+  const ids = [...new Set(lista.map((e) => valorNoFiltro(campo(e))))].filter((v) => !(semOpcaoVazia && v === SEM_NO_FILTRO));
+  return ids
+    .map((v) => ({ v, rotulo: rotulo(v === SEM_NO_FILTRO ? null : v) }))
+    .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR') || a.v.localeCompare(b.v));
+}
+
+/**
+ * O aviso de que os nomes não foram lidos (V37: "não li" ≠ vazio), ou `null` com as duas leituras em dia. Com uma leitura boa
+ * antes, a tela segue com os nomes dela; sem nenhuma, o lugar do nome mostra o começo do código.
+ */
+export function avisoDosNomes(s: { erroUnidades: boolean; unidadesLidas: boolean; erroSetores: boolean; setoresLidos: boolean }): string | null {
+  const quais = [s.erroUnidades ? 'das unidades' : '', s.erroSetores ? 'dos setores' : ''].filter(Boolean);
+  if (!quais.length) return null;
+  const nuncaLido = (s.erroUnidades && !s.unidadesLidas) || (s.erroSetores && !s.setoresLidos);
+  return `Não foi possível carregar os nomes ${quais.join(' e ')}${
+    nuncaLido ? ' — onde falta o nome, aparece o começo do código da loja ou do setor.' : ' — mostrando os da última leitura.'
+  }`;
+}
+
 /** "há 6 min", "há 3 h", "há 2 dias" — para a frase do diálogo de revogar. */
 export const haQuanto = (iso: string) => `há ${tempoDesde(iso)}`;
 

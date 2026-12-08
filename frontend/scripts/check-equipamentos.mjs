@@ -443,6 +443,68 @@ try {
     assert.match(servico, /validoPorSeg: codigo \? CODIGO_VALE_MS \/ 1000 : null/, 'reativar deixou de mandar a duração');
   });
 
+  // EDGE-R1-116 (auditoria do Edge, PDF 345cb252, 07/12/2026; V37) — o cenário do auditor: dois terminais das unidades A e B;
+  // SÓ a leitura dos nomes das unidades falha: o seletor oferecia só "Unidade fora da lista" e, escolhida, mostrava os dois.
+  {
+    const UA = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const UB = 'bbbbbbbb-2222-4222-8222-222222222222';
+    const tA = { id: 't1', nome: 'Ponto A', tipo: 'terminal_ponto', ativo: true, unidadeId: UA };
+    const tB = { id: 't2', nome: 'Ponto B', tipo: 'terminal_ponto', ativo: true, unidadeId: UB };
+    const semLoja = { id: 't3', nome: 'Ponto sem loja', tipo: 'terminal_ponto', ativo: true, unidadeId: null };
+    const lista = [tA, tB, semLoja];
+    caso('EDGE-R1-116: o jeito ANTIGO (o nome como valor, o catálogo vazio na falha) — uma opção só, com os dois terminais (o defeito)', () => {
+      const unidadeDeAntigo = (e) => (e.unidadeId ? [].find((u) => u.id === e.unidadeId)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
+      const opcoes = [...new Set(lista.map(unidadeDeAntigo).filter(Boolean))];
+      assert.deepEqual(opcoes.sort(), ['Sem unidade', 'Unidade fora da lista']);
+      assert.equal(lista.filter((e) => unidadeDeAntigo(e) === 'Unidade fora da lista').length, 2);
+    });
+    caso('EDGE-R1-116: nunca lido — uma opção POR LOJA (pelo ID, com o começo dele) e a escolhida mostra só os dela', () => {
+      const opcoes = E.opcoesPorId(lista, (e) => e.unidadeId, (id) => E.nomeDaUnidade(id, [], false));
+      assert.equal(opcoes.length, 3);
+      assert.deepEqual(opcoes.map((o) => o.v).sort(), [E.SEM_NO_FILTRO, UA, UB].sort());
+      const rotulos = opcoes.map((o) => o.rotulo);
+      assert.ok(rotulos.includes('Unidade aaaaaaaa (nome não carregado)'));
+      assert.ok(rotulos.includes('Unidade bbbbbbbb (nome não carregado)'));
+      assert.ok(rotulos.includes('Sem unidade'));
+      assert.deepEqual(lista.filter((e) => E.valorNoFiltro(e.unidadeId) === UA).map((e) => e.id), ['t1']);
+      assert.deepEqual(lista.filter((e) => E.valorNoFiltro(e.unidadeId) === E.SEM_NO_FILTRO).map((e) => e.id), ['t3']);
+    });
+    caso('EDGE-R1-116: com os nomes (da leitura de agora ou da última boa) — o nome; lida e sem a loja — "fora da lista" com o começo do ID', () => {
+      const unidades = [{ id: UA, nome: 'Loja Centro' }];
+      assert.equal(E.nomeDaUnidade(UA, unidades, true), 'Loja Centro');
+      assert.equal(E.nomeDaUnidade(UA, unidades, false), 'Loja Centro'); // a última leitura boa vale mesmo com a de agora falhando
+      assert.equal(E.nomeDaUnidade(UB, unidades, true), 'Unidade fora da lista (bbbbbbbb)');
+      assert.equal(E.nomeDaUnidade(null, unidades, true), 'Sem unidade');
+      assert.equal(E.nomeDoSetorDaLista(null, [], false), '');
+      assert.equal(E.nomeDoSetorDaLista('cccccccc-3333', [], false), 'Setor cccccccc (nome não carregado)');
+      // O setor: o equipamento sem setor não vira opção (como antes).
+      const comSetor = [{ id: 'k', setorId: 's1' }, { id: 'k2', setorId: null }];
+      assert.deepEqual(E.opcoesPorId(comSetor, (e) => e.setorId, (id) => E.nomeDoSetorDaLista(id, [{ id: 's1', nome: 'Cozinha' }], true), true), [{ v: 's1', rotulo: 'Cozinha' }]);
+    });
+    caso('EDGE-R1-116: o aviso de "não li" (V37) — qual catálogo, e se a tela segue com a última leitura ou com o começo do código', () => {
+      assert.equal(E.avisoDosNomes({ erroUnidades: false, unidadesLidas: true, erroSetores: false, setoresLidos: true }), null);
+      assert.equal(
+        E.avisoDosNomes({ erroUnidades: true, unidadesLidas: false, erroSetores: false, setoresLidos: true }),
+        'Não foi possível carregar os nomes das unidades — onde falta o nome, aparece o começo do código da loja ou do setor.',
+      );
+      assert.equal(
+        E.avisoDosNomes({ erroUnidades: true, unidadesLidas: true, erroSetores: true, setoresLidos: true }),
+        'Não foi possível carregar os nomes das unidades e dos setores — mostrando os da última leitura.',
+      );
+    });
+    caso('EDGE-R1-116: a página filtra pelo ID, guarda os nomes na falha e mostra o aviso com "Tentar de novo"', () => {
+      const p = pagina();
+      assert.match(p, /opcoes=\{opcoesPorId\(lista, \(e\) => e\.unidadeId, nomeDaLoja\)\}/);
+      assert.match(p, /\(!filtroUnidade \|\| valorNoFiltro\(e\.unidadeId\) === filtroUnidade\)/);
+      assert.match(p, /\(!filtroSetor \|\| valorNoFiltro\(e\.setorId\) === filtroSetor\)/);
+      assert.doesNotMatch(p, /catch\(\(\) => setUnidades\(\[\]\)\)/, 'a falha voltou a apagar os nomes');
+      assert.doesNotMatch(p, /catch\(\(\) => setSetores\(\[\]\)\)/, 'a falha voltou a apagar os nomes');
+      assert.match(p, /\(\) => setErroUnidades\(true\),/);
+      assert.match(p, /\{avisoNomes && \([\s\S]*?role="alert"[\s\S]*?onClick=\{lerCatalogos\}>Tentar de novo<\/Button>/);
+      assert.doesNotMatch(p, /'Unidade fora da lista'/);
+    });
+  }
+
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);
     process.exitCode = 1;
