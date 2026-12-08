@@ -8,13 +8,16 @@
 //    lojas" (`useEscopoDeLoja`) e passa a escolha à leitura.
 //  · L2 (lateral, corrigido pela frente E) — "Relatórios de entrega" sem "Ver valores em R$": a tela de verdade (React falso
 //    com ganchos, `tela-falsa.mjs`) sem o indicador nem a coluna de ganhos, em tabela e em cartões.
+//  · AE-15 (V48, ERR-1622 e ERR-1623) — a parte "Pedidos" da mesma tela e a gaveta "Ver": nenhum R$ sem "Ver valores em R$"
+//    (a soma vira a contagem, a coluna "Total" sai, nem o troco, nem o "Em aberto", nem o aviso da lista impressa), e a leitura
+//    da loja em uso, com o total só por "Somar todas as lojas".
 // Transpila com o TypeScript do projeto e roda asserts do Node. Uso: npm run check:relatorios-acesso
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { esvaziar as esvaziarTela, telaDeEntregas } from './tela-falsa.mjs';
+import { ARQUIVO_DAS_ENTREGAS, esvaziar as esvaziarTela, gavetaDoPedido, telaDeEntregas, telaDePedidos } from './tela-falsa.mjs';
 
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 // O fim de linha vira LF: no Windows (autocrlf) a cópia de trabalho vem com CRLF; no CI, com LF.
@@ -178,7 +181,8 @@ await caso('REL-R1-05: `api.relatorioEntregas(…, todas)` pede o total pelo cab
 });
 
 await caso('REL-R1-05: "Relatórios de entrega" oferece "Somar todas as lojas" e passa a escolha à leitura', () => {
-  const arquivo = 'app/delivery/relatorios/page.tsx';
+  // A parte "Por entregador" (o componente: a página virou as partes "Pedidos" e "Por entregador" no AE-15).
+  const arquivo = ARQUIVO_DAS_ENTREGAS;
   const sf = arvore(arquivo);
   const importa = sf.statements.some(
     (s) => ts.isImportDeclaration(s) && s.moduleSpecifier.text === '@/components/relatorios/escopo' && /\buseEscopoDeLoja\b/.test(s.importClause?.getText(sf) ?? ''),
@@ -251,6 +255,201 @@ await caso('L2: com "Ver valores em R$": o indicador e a coluna de ganhos, com o
   // O token diz que vê, mas o servidor (a régua) diz que não: vale o servidor.
   const d = await desenharEntregas(true, false, 1);
   assert.ok(!d.titulos.includes('Ganhos') && !d.rotulos.includes('Ganhos no período'));
+});
+
+// ═══ AE-15 (V48, ERR-1622 e ERR-1623) — a parte "Pedidos" de "Relatórios de entrega" ═══════════════════════════════════
+// A rota `GET /delivery/relatorio/pedidos` soma só a loja em uso e manda os valores nulos a quem não tem "Ver valores em R$"
+// (`relatorio-pedidos.spec.ts`, pela rota). A tela de verdade (React falso de `tela-falsa.mjs`), sem a permissão, não mostra
+// nenhum R$ — nem com uma resposta que ainda trouxesse os valores: a soma vira a contagem por forma, a coluna "Total" sai, o
+// pagamento fica sem o "troco para", o "Em aberto com a loja" fica só com as comandas, o aviso da lista impressa diz "sem os
+// valores" e a gaveta "Ver" abre (e desenha) sem valores. A leitura e a lista impressa pedem a loja em uso; o total, só com
+// "Somar todas as lojas" marcado — o que só o presidente com duas lojas ou mais vê.
+
+/**
+ * Todo texto que a tela mostra: o desenhado, as props de texto das peças e as células de cada linha da lista. O dado cru que
+ * vai a uma peça-filha (as `linhas` da lista, o `pedido` da gaveta) não é texto: a lista entra pelas células, a gaveta tem o
+ * caso dela.
+ */
+const DADO_CRU = new Set(['className', 'linhas', 'pedido']);
+function todoTexto(a) {
+  const partes = [textoDe(a)];
+  for (const x of elementos(a)) {
+    for (const [k, v] of Object.entries(x.props)) {
+      if (DADO_CRU.has(k) || typeof v === 'function' || ehElemento(v)) continue;
+      if (typeof v === 'string') partes.push(v);
+      else if (v && typeof v === 'object') partes.push(JSON.stringify(v, (_, y) => (ehElemento(y) ? undefined : y)));
+    }
+    if (x.type === 'ListaDados')
+      for (const linha of x.props.linhas) {
+        for (const c of x.props.colunas) partes.push(c.titulo, todoTexto(c.celula(linha)));
+        for (const acao of x.props.acoes?.(linha) ?? []) partes.push(acao.rotulo);
+      }
+  }
+  return partes.join(' | ');
+}
+const peca = (a, tipo, id) => elementos(a).find((x) => x.type === tipo && (id === undefined || x.props.id === id));
+const botao = (a, texto) => elementos(a).find((x) => x.type === 'Button' && textoDe(x).trim() === texto);
+
+const LINHA_DO_PEDIDO = {
+  pedidoId: '', numero: null, displayId: null, canal: 'cardapio', cliente: 'Ana', bairro: 'Centro', criadoEm: '2026-12-07T23:10:00.000Z',
+  status: 'despachado', situacao: 'em_rota', pago: false, entregadorId: 'e1', entregadorNome: 'Carlos', entregaDoCanal: null,
+  semEntregador: false, partes: [], total: null, detalheOnline: null, recebidoEm: null, finalizaSozinhoEm: null, finalizouSozinho: false,
+};
+/** A resposta da rota: com os valores (quem vê) ou anulada pelo servidor (quem não vê). */
+function respostaDosPedidos(comValores, { emAberto = false } = {}) {
+  const v = (x) => (comValores ? x : null);
+  const parte = (grupo, rotulo, valor, extra = {}) => ({ grupo, rotulo, valor: v(valor), trocoPara: null, bandeira: null, ...extra });
+  const pedido = (pedidoId, numero, partes, total, extra = {}) => ({ ...LINHA_DO_PEDIDO, pedidoId, numero, partes, total: v(total), ...extra });
+  return {
+    periodo: { tipo: 'hoje', dia: '2026-12-07', inicio: null, fim: null, turno: null },
+    turnos: [],
+    entregadores: [{ id: 'e1', nome: 'Carlos' }, { id: 'e2', nome: 'Jonas' }],
+    contagem: { todos: 3, na_loja: 0, em_rota: 2, entregue: 1, finalizado: 0, cancelado: 0 },
+    soma: {
+      formas: [
+        { grupo: 'dinheiro', rotulo: 'Dinheiro', pedidos: 2, valor: v(65.5) },
+        { grupo: 'credito', rotulo: 'Crédito', pedidos: 1, valor: v(22) },
+        { grupo: 'pix', rotulo: 'Pix', pedidos: 1, valor: v(42) },
+      ],
+      total: { pedidos: 3, valor: v(129.5) },
+    },
+    total: 3,
+    pedidos: [
+      pedido('p1', 101, [parte('dinheiro', 'Dinheiro', 45.5, { trocoPara: v(50) })], 45.5),
+      pedido('p2', 102, [parte('dinheiro', 'Dinheiro', 20, { trocoPara: v(50) }), parte('credito', 'Crédito', 22, { bandeira: 'Visa' })], 42),
+      pedido('p3', 103, [parte('pix', 'Pix', 42)], 42, { status: 'entregue', situacao: 'entregue', pago: true, finalizaSozinhoEm: '2026-12-07T23:50:00.000Z' }),
+    ],
+    emAberto: emAberto ? { comandas: 2, apresentar: v(115.5) } : null,
+    verFinanceiro: comValores,
+  };
+}
+
+/** Abre a parte "Pedidos", escolhe um entregador, imprime a lista e abre o "Ver" da primeira linha — o texto de cada passo. */
+async function percorrerPedidos({ verFin, comValores }) {
+  const e = telaDePedidos({ verFin, categoria: verFin ? 'gerente' : 'execucao' });
+  await esvaziarTela();
+  assert.equal(e.pedidos.length, 1, 'uma leitura ao abrir');
+  e.pedidos[0].resolver(respostaDosPedidos(comValores));
+  await esvaziarTela();
+  const a = e.tela.arvore();
+  const lista = peca(a, 'ListaDados');
+  assert.ok(lista, 'a lista dos pedidos');
+  const r = { lista: todoTexto(a), titulos: lista.props.colunas.map((c) => c.titulo), legenda: String(lista.props.legenda) };
+  // Um entregador: o que ele tem em aberto com a loja.
+  peca(a, 'FiltroSelect', 'rel-pedidos-entregador').props.aoMudar('e1');
+  await esvaziarTela();
+  assert.equal(e.pedidos.length, 2, 'o filtro relê');
+  assert.equal(e.pedidos[1].args[0].entregador, 'e1');
+  e.pedidos[1].resolver(respostaDosPedidos(comValores, { emAberto: true }));
+  await esvaziarTela();
+  r.emAberto = todoTexto(e.tela.arvore());
+  assert.match(r.emAberto, /Abrir o acerto de Carlos/, 'o "Em aberto" do entregador escolhido');
+  // "🖨 Imprimir a lista" e o "Ver" da primeira linha.
+  botao(e.tela.arvore(), '🖨 Imprimir a lista').props.onClick();
+  await esvaziarTela();
+  assert.equal(e.impressoes.length, 1, 'a lista foi à impressão');
+  const l2 = peca(e.tela.arvore(), 'ListaDados');
+  l2.props.acoes(l2.props.linhas[0]).find((x) => x.rotulo === 'Ver').aoClicar(l2.props.linhas[0]);
+  r.final = todoTexto(e.tela.arvore());
+  r.gaveta = peca(e.tela.arvore(), 'RelatorioPedidoGaveta');
+  r.impressao = e.impressoes[0];
+  return r;
+}
+
+for (const [rotulo, comValores] of [['a resposta anulada pelo servidor', false], ['uma resposta que ainda trouxesse os valores', true]]) {
+  await caso(`AE-15: "Pedidos" sem "Ver valores em R$" (${rotulo}): nenhum R$, a contagem no lugar da soma`, async () => {
+    const r = await percorrerPedidos({ verFin: false, comValores });
+    for (const [onde, t] of [['a lista', r.lista], ['com um entregador', r.emAberto], ['depois de imprimir e abrir o "Ver"', r.final]])
+      assert.ok(!/R\$|troco/i.test(t), `${onde}: nenhum valor em R$ nem troco — ${t.match(/.{0,40}(R\$|troco).{0,30}/i)?.[0]}`);
+    assert.ok(!r.titulos.includes('Total'), `sem a coluna "Total": ${r.titulos.join(', ')}`);
+    assert.ok(!/total/i.test(r.legenda), `a legenda da lista sem "o total": ${r.legenda}`);
+    assert.match(r.lista, /Pedidos por forma · fora os cancelados/);
+    assert.match(r.lista, /Dinheiro[^|]*\| 2 pedidos|Dinheiro2 pedidos/, 'a forma com a contagem');
+    assert.match(r.emAberto, /Em aberto com a loja/);
+    assert.match(r.emAberto, /2 comandas/);
+    assert.match(r.final, /com a contagem por forma, sem os valores/, 'o aviso da lista impressa');
+    assert.equal(r.gaveta?.props.comValores, false, 'a gaveta "Ver" abre sem valores');
+    assert.equal(r.impressao[1], false, 'a lista impressa da loja em uso');
+  });
+}
+
+await caso('AE-15: "Pedidos" com "Ver valores em R$": a soma, a coluna "Total", o troco, o "Em aberto" e a gaveta com valores', async () => {
+  const r = await percorrerPedidos({ verFin: true, comValores: true });
+  assert.match(r.lista, /Soma por forma · fora os cancelados/);
+  assert.match(r.lista, /R\$ 129,50/, 'o total da soma');
+  assert.ok(r.titulos.includes('Total'), 'a coluna "Total"');
+  assert.match(r.lista, /R\$ 45,50/, 'o total da linha');
+  assert.match(r.lista, /troco para R\$ 50,00/, 'o troco no pagamento');
+  assert.match(r.emAberto, /R\$ 115,50/);
+  assert.match(r.emAberto, /\(com o troco\)/);
+  assert.match(r.final, /com a soma por forma\./);
+  assert.equal(r.gaveta?.props.comValores, true);
+  // O token diz que vê, mas o servidor (a régua) diz que não: vale o servidor.
+  const s = await percorrerPedidos({ verFin: true, comValores: false });
+  assert.ok(!/R\$/.test(s.lista + s.emAberto + s.final), 'nenhum R$ quando o servidor não mandou');
+  assert.ok(!s.titulos.includes('Total'));
+  assert.equal(s.gaveta?.props.comValores, false);
+});
+
+await caso('AE-15: a gaveta "Ver" sem "Ver valores em R$": nem o total, nem o troco, nem o preço dos itens', async () => {
+  for (const comValores of [false, true]) {
+    // O pedido com os valores: quem esconde é a gaveta (a régua que a lista passa).
+    const g = gavetaDoPedido(respostaDosPedidos(true).pedidos[1], comValores);
+    await esvaziarTela();
+    assert.equal(g.itens.length, 1, 'lê os itens do pedido');
+    assert.deepEqual(g.itens[0].args, ['p2']);
+    g.itens[0].resolver([{ nome: 'X-Burguer', quantidade: 2, precoUnitario: 21 }]);
+    await esvaziarTela();
+    const a = g.tela.arvore();
+    const t = todoTexto(a);
+    const itens = peca(a, 'ItensDoPedido');
+    assert.ok(itens, 'a lista dos itens');
+    const valores = itens.props.itens.map((it) => itens.props.valor(it));
+    const rotulos = elementos(a).filter((x) => x.type === 'dt').map((x) => textoDe(x).trim());
+    if (comValores) {
+      assert.match(t, /R\$ 42,00/, 'o total');
+      assert.ok(rotulos.includes('Total'));
+      assert.deepEqual(valores, [42], 'o preço dos itens');
+    } else {
+      assert.ok(!/R\$|troco/i.test(t), `nenhum valor em R$ nem troco — ${t.match(/.{0,40}(R\$|troco).{0,30}/i)?.[0]}`);
+      assert.ok(!rotulos.includes('Total'), 'sem o "Total"');
+      assert.deepEqual(valores, [null], 'sem o preço dos itens');
+      assert.match(t, /Dividido: 💵 em dinheiro \+ 💳 no crédito/, 'as formas, sem os valores');
+    }
+  }
+});
+
+await caso('AE-15 (ERR-1622): a parte "Pedidos" lê a loja em uso; o total só com "Somar todas as lojas"', async () => {
+  // Quem não é o presidente: sem a opção; a leitura e o texto da loja em uso.
+  const g = telaDePedidos({ verFin: true, categoria: 'gerente' });
+  await esvaziarTela();
+  assert.equal(g.pedidos.length, 1);
+  assert.equal(g.pedidos[0].args[2], false, 'a leitura da loja em uso');
+  g.pedidos[0].resolver(respostaDosPedidos(true));
+  await esvaziarTela();
+  assert.ok(!peca(g.tela.arvore(), 'input', 'rel-pedidos-total'), 'sem "Somar todas as lojas"');
+  assert.match(textoDe(g.tela.arvore()), /· loja em uso/);
+  // O presidente com duas lojas: a opção aparece; a leitura começa pela loja em uso; marcada, pede o total — a impressão também.
+  const p = telaDePedidos({ verFin: true, categoria: 'presidente', lojas: [{ id: 'u1', nome: 'Centro' }, { id: 'u2', nome: 'Penha' }] });
+  await esvaziarTela();
+  assert.equal(p.pedidos.length, 1, 'saber das lojas não relê');
+  assert.equal(p.pedidos[0].args[2], false, 'a leitura começa pela loja em uso');
+  p.pedidos[0].resolver(respostaDosPedidos(true));
+  await esvaziarTela();
+  assert.match(textoDe(p.tela.arvore()), /· loja Centro/);
+  const caixa = peca(p.tela.arvore(), 'input', 'rel-pedidos-total');
+  assert.ok(caixa, 'a opção "Somar todas as lojas"');
+  assert.equal(caixa.props.checked, false);
+  caixa.props.onChange({ target: { checked: true } });
+  await esvaziarTela();
+  assert.equal(p.pedidos.length, 2, 'marcar relê');
+  assert.equal(p.pedidos[1].args[2], true, 'a leitura pede o total');
+  p.pedidos[1].resolver(respostaDosPedidos(true));
+  await esvaziarTela();
+  assert.match(textoDe(p.tela.arvore()), /· todas as lojas somadas/);
+  botao(p.tela.arvore(), '🖨 Imprimir a lista').props.onClick();
+  await esvaziarTela();
+  assert.equal(p.impressoes.at(-1)?.[1], true, 'a lista impressa com o mesmo total');
 });
 
 if (falhas.length) {

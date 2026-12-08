@@ -16,6 +16,19 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Delivery — o acerto do entregador com a loja (08/12; PR #1690; frente 2, protótipo `regem-acerto-entregador.html` v2, AE-1 a
+  AE-15; sem migration; ramo `feat/acerto-entregador`).**
+  **Vai no `.zip`** — na loja: o "Quem leva?" em todo despacho de entrega (Painel, um e vários, e o KDS de despacho; o pedido a
+  receber só sai com um entregador; o que o entregador já pegou pelo QR na fila sai sem o diálogo, e a escolha que trocaria quem
+  leu o QR é recusada — `JA_TEM_QUEM_LEVA`), a gaveta do acerto (Delivery › Entregadores e o "🧾 Receber do entregador" do Painel) com o
+  recebimento conferido comanda por comanda, o aviso do "Finalizar e pagar" e o do "Fechar turno" do caixa de entregas,
+  Delivery › Relatórios de entrega › Pedidos (com o "🖨 Reimprimir" e a lista impressa no caixa; só a loja em uso, com "Somar
+  todas as lojas" para o presidente; sem "Ver valores em R$", sem os valores — também no papel) e a rotina que fecha sozinho o
+  pedido PAGO 30 min depois de entregue (AE-14). Na loja com servidor, quem fecha é o servidor: até o `.zip`, o pedido pago
+  entregue espera o "Finalizar", como hoje. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do
+  instalador mudou; nenhuma tabela nova nem `tenant_id` novo). **APK do entregador:** o cartão "A acertar com a loja" (AE-12) vai
+  com o APK, na frente do app (A3).
+
 - **Auditoria de Relatórios — PDF de `6fe4f369` (REL-R1-01 a 19 e os laterais L1 a L3), tudo num PR (08/12; ramo `fix/aud-rel-r1`;
   sem migration; ERR-1596 a ERR-1609 e ERR-1611 a ERR-1617).** **Vai no `.zip`** (servidor e tela) — na loja: os relatórios de
   vendas, o Painel e os "mais pedidos" do atendente pela mesma base das vendas que contam (sem a comanda de pedido cancelado

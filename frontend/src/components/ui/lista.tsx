@@ -140,6 +140,46 @@ export function TituloLista({
 
 // ── situações com quantidade ────────────────────────────────────────────────────────────────
 export type Situacao<T> = { rotulo: string; filtro: (r: T) => boolean; tom?: 'aviso' | 'critico' };
+const fichaDaSituacao = (ligada: boolean) =>
+  cn(
+    'inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+    ligada ? 'border-foreground bg-foreground text-background' : `border-input bg-card ${texto2} hover:border-secondary-foreground hover:text-foreground`,
+  );
+const contaDaSituacao = (ligada: boolean, tom?: 'aviso' | 'critico') =>
+  cn(
+    'rounded-full px-2 py-px font-mono text-xs',
+    ligada ? 'bg-background/20 text-background' : tom === 'critico' ? 'bg-destructive/15 text-foreground' : tom === 'aviso' ? 'bg-warn/15 text-foreground' : 'bg-secondary text-foreground',
+  );
+
+/**
+ * As situações quando a CONTAGEM vem do servidor (a lista vem por páginas e a tela não tem todas as linhas para contar — os
+ * Pedidos dos Relatórios de entrega, AE-15). O mesmo desenho do `Situacoes`; `valor` = o índice ligado, -1 = todas.
+ */
+export function SituacoesContadas({
+  todas,
+  opcoes,
+  valor,
+  aoMudar,
+}: {
+  todas: { rotulo: string; n: number };
+  opcoes: { rotulo: string; n: number; tom?: 'aviso' | 'critico' }[];
+  valor: number;
+  aoMudar: (i: number) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
+      <button type="button" aria-pressed={valor < 0} className={fichaDaSituacao(valor < 0)} onClick={() => aoMudar(-1)}>
+        {todas.rotulo} <span className={contaDaSituacao(valor < 0)}>{todas.n}</span>
+      </button>
+      {opcoes.map((o, i) => (
+        <button key={o.rotulo} type="button" aria-pressed={valor === i} className={fichaDaSituacao(valor === i)} onClick={() => aoMudar(valor === i ? -1 : i)}>
+          {o.rotulo} <span className={contaDaSituacao(valor === i, o.tom)}>{o.n}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Situacoes<T>({
   base,
   opcoes,
@@ -162,16 +202,8 @@ export function Situacoes<T>({
    */
   contagens?: { todas: number; porOpcao: readonly number[] };
 }) {
-  const ficha = (ligada: boolean) =>
-    cn(
-      'inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-      ligada ? 'border-foreground bg-foreground text-background' : `border-input bg-card ${texto2} hover:border-secondary-foreground hover:text-foreground`,
-    );
-  const conta = (ligada: boolean, tom?: 'aviso' | 'critico') =>
-    cn(
-      'rounded-full px-2 py-px font-mono text-xs',
-      ligada ? 'bg-background/20 text-background' : tom === 'critico' ? 'bg-destructive/15 text-foreground' : tom === 'aviso' ? 'bg-warn/15 text-foreground' : 'bg-secondary text-foreground',
-    );
+  const ficha = fichaDaSituacao;
+  const conta = contaDaSituacao;
   return (
     <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
       <button type="button" aria-pressed={valor < 0} className={ficha(valor < 0)} onClick={() => aoMudar(-1)}>

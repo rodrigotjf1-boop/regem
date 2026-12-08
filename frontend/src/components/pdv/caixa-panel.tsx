@@ -16,6 +16,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PendenciasTurno, type PendenciasDoTurno } from '@/components/pdv/pendencias-turno';
 import { AgendadosDoTurno } from '@/components/pdv/agendados-do-turno';
+import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
+import { avisoDoFecharTurno } from '@/lib/acerto-entregador';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -37,12 +40,15 @@ export function CaixaPanel({
   origem = 'pdv',
   avisoVazio = 'Nenhum turno aberto — abra o caixa para vender.',
   embedded = false,
+  aoConferirPedido,
 }: {
   caixa: any;
   onChange: () => void;
   origem?: string;
   avisoVazio?: string;
   embedded?: boolean;
+  /** O caixa de entregas no Painel: o "Conferir esta" do acerto abre a conferência ali mesmo (sem ela, vai ao Painel). */
+  aoConferirPedido?: (pedidoId: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [mov, setMov] = useState<null | 'sangria' | 'suprimento'>(null);
@@ -54,6 +60,10 @@ export function CaixaPanel({
   const campoSenha = useSenhaSemSalvar();
   const [pedeSenha, setPedeSenha] = useState(() => getCategoria() !== 'presidente' && !!(getPermissoes() as any)?.sangria_pede_senha);
   const [fechar, setFechar] = useState(false);
+  // AE-11 (só o caixa de entregas): o que ainda está com os entregadores ao fechar o turno — `false` = não deu para ler (V37).
+  const [naRua, setNaRua] = useState<{ titulo: string; texto: string } | null | false>(null);
+  const [acertoAberto, setAcertoAberto] = useState(false);
+  const lerResumo = useRef(soAMaisNova()).current;
   // Conferência cega POR FORMA — o operador informa o contado sem ver o esperado.
   const [informados, setInformados] = useState<Record<string, string>>({ dinheiro: '', cartao: '', pix: '' });
   const [obs, setObs] = useState('');
@@ -128,6 +138,24 @@ export function CaixaPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caixa?.id]);
 
+  /** O que ainda está com os entregadores (AE-11): lido ao abrir o fechamento e de novo depois de receber. */
+  function lerNaRua() {
+    if (origem !== 'delivery') return;
+    void lerResumo(
+      () => api.acertoResumo(),
+      (r) => setNaRua(avisoDoFecharTurno(r)),
+      () => setNaRua(false),
+    );
+  }
+
+  /** "Conferir esta" na gaveta: sai do fechamento para conferir o pedido no Painel (como o "Resolver" das pendências). */
+  function conferirDoFechamento(pedidoId: string) {
+    setAcertoAberto(false);
+    setFechar(false);
+    if (aoConferirPedido) aoConferirPedido(pedidoId);
+    else router.push(`/delivery?conferir=${encodeURIComponent(pedidoId)}`);
+  }
+
   async function abrirFechamento() {
     rascunhoDoTurnoDaTela();
     fecharIntencao.current = novaIntencao(caixa?.id, uuid);
@@ -135,6 +163,8 @@ export function CaixaPanel({
     setJustificativa('');
     setFechar(true);
     setConferindo(true);
+    setNaRua(null);
+    lerNaRua();
     try {
       const p = (await api.caixaPendencias(origem)) as PendenciasDoTurno;
       setPend(p?.total > 0 ? p : null);
@@ -476,6 +506,39 @@ export function CaixaPanel({
             ) : !resultado ? (
               <>
                 <h3 className="font-display font-semibold">Fechar turno {String(caixa.turnoNumero ?? '').padStart(2, '0')}</h3>
+                {/* AE-11: o que ainda está com os entregadores. A contagem continua cega e fechar assim mesmo continua permitido. */}
+                {origem === 'delivery' && naRua && (
+                  <div role="note" className="mb-1 mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
+                    <p className="font-semibold">{naRua.titulo}</p>
+                    <p className="mt-0.5">{naRua.texto}</p>
+                    <Button type="button" size="sm" variant="outline" className="mt-2 h-8" onClick={() => setAcertoAberto(true)}>
+                      Receber do entregador
+                    </Button>
+                  </div>
+                )}
+                {origem === 'delivery' && naRua === false && (
+                  <div role="note" className="mb-1 mt-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
+                    <p className="font-semibold">Não deu para conferir agora o que ainda está com os entregadores.</p>
+                    <p className="mt-0.5">Abra &quot;Receber do entregador&quot; para ver as comandas antes de fechar, ou tente de novo.</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => setAcertoAberto(true)}>
+                        Receber do entregador
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8"
+                        onClick={() => {
+                          setNaRua(null);
+                          lerNaRua();
+                        }}
+                      >
+                        Tentar de novo
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <p className="mb-3 mt-0.5 text-xs text-muted-foreground">Conte cada forma e informe o valor. Você não vê o esperado — o sistema mostra a comparação depois de confirmar.</p>
                 <div className="space-y-3">
                   {/* As formas que o servidor manda contar: as três de sempre e as ativas do cadastro (vale-refeição, formas da
@@ -553,6 +616,21 @@ export function CaixaPanel({
             )}
           </Card>
         </div>
+      )}
+
+      {/* AE-11: "Receber do entregador" de dentro do fechamento. Fica FORA do fundo do fechamento (o clique não fecha a
+          contagem) e por cima dele (a gaveta é z-50). Depois de receber, a tela de trás e o aviso releem. */}
+      {acertoAberto && (
+        <AcertoGaveta
+          entregadorId={null}
+          comSeletor
+          aoFechar={() => setAcertoAberto(false)}
+          aoConferir={conferirDoFechamento}
+          aoMudar={() => {
+            onChange();
+            lerNaRua();
+          }}
+        />
       )}
     </>
   );

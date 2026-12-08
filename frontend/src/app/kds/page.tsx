@@ -16,7 +16,8 @@ import { KdsCartaoPedido } from '@/components/kds/kds-cartao-pedido';
 import { KdsCartaoItem } from '@/components/kds/kds-cartao-item';
 import { KdsResumoItens } from '@/components/kds/kds-resumo-itens';
 import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
-import { KdsDespacho } from '@/components/kds/kds-despacho';
+import { KdsDespacho, type KdsDespachoUi, type QuemLevaNoKds, type ResultadoNoDespacho } from '@/components/kds/kds-despacho';
+import { kdsPerguntaQuemLeva } from '@/lib/acerto-entregador';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
@@ -1294,20 +1295,33 @@ export default function KdsPage() {
   }
 
   // Despacho: a ação vale para o PEDIDO inteiro (todos os cartões, numa requisição). Devolve o motivo da recusa (ex.:
-  // "Falta: Montagem.", "Senha de gestor inválida.") para a tela mostrar, ou null.
-  async function acaoDespacho(p: any, acao: 'pronto' | 'entregue', senha?: string): Promise<string | null> {
-    if (!kdsSel) return 'Escolha qual KDS é este aparelho no ⚙.';
+  // "Falta: Montagem.", "Senha de gestor inválida.") para a tela mostrar e, no "Entregue ao entregador" com quem leva (AE-8), o
+  // que aconteceu com o pedido do canal (saiu com quem, ou por que não saiu).
+  async function acaoDespacho(p: any, acao: 'pronto' | 'entregue', senha?: string, quem?: QuemLevaNoKds): Promise<ResultadoNoDespacho> {
+    if (!kdsSel) return { erro: 'Escolha qual KDS é este aparelho no ⚙.' };
     try {
       // A revisão do pedido que esta tela mostra (KDS-R6-01): o pedido alterado depois da leitura não é confirmado calado.
       const revisao = typeof p.revisao === 'string' && p.revisao ? { revisao: p.revisao } : {};
-      await api.kdsDespachoAcao(kdsSel, { comandaId: p.comandaId, acao, ...revisao, ...(senha ? { forcar: true, senha } : {}) });
+      const r = await api.kdsDespachoAcao(kdsSel, {
+        comandaId: p.comandaId,
+        acao,
+        ...revisao,
+        ...(senha ? { forcar: true, senha } : {}),
+        ...(quem ?? {}),
+      });
       await carregarFila();
-      return null;
+      return { erro: null, despacho: r?.despacho ?? null };
     } catch (e: any) {
       void carregarFila();
-      return e?.message || 'Não consegui agora. Tente de novo.';
+      return { erro: e?.message || 'Não consegui agora. Tente de novo.', code: typeof e?.code === 'string' ? e.code : null };
     }
   }
+  // Os entregadores do "Quem leva?" deste KDS de despacho (AE-8).
+  const lerEntregadoresDoDespacho = useCallback(
+    () => api.kdsDespachoEntregadores(kdsSel).then((r) => (Array.isArray(r?.entregadores) ? r.entregadores : [])),
+    [kdsSel],
+  );
+  const despachoUi = useRef<KdsDespachoUi | null>(null);
 
   // Um segundo do rodapé: só o aviso mostrado conta; o que fica até o "Ciente" não conta (regra em `passarUmSegundo`).
   useEffect(() => {
@@ -1468,8 +1482,13 @@ export default function KdsPage() {
         return;
       }
       setSenhaDigitada('');
-      void acaoDespacho(alvo, principal.acao).then((erro) =>
-        erro ? avisarSenha(`${identPedido(alvo)}: ${erro}`, true) : avisarSenha(`${identPedido(alvo)}: ${principal.rotulo.toLowerCase()}`, false),
+      // "Entregue ao entregador" do pedido de entrega da loja (AE-8): o Enter abre o mesmo "Quem leva?" do toque.
+      if (principal.acao === 'entregue' && kdsPerguntaQuemLeva(alvo) && despachoUi.current) {
+        despachoUi.current.perguntarQuemLeva(alvo);
+        return;
+      }
+      void acaoDespacho(alvo, principal.acao).then((r) =>
+        r.erro ? avisarSenha(`${identPedido(alvo)}: ${r.erro}`, true) : avisarSenha(`${identPedido(alvo)}: ${principal.rotulo.toLowerCase()}`, false),
       );
       if (usoRef.current === 'teclado') senhaRef.current?.focus({ preventScroll: true });
       return;
@@ -1961,6 +1980,7 @@ export default function KdsPage() {
             <KdsMapaEntregadores T={T} escuro={!claro} esc={esc} onDesligado={mapaDesligado} />
           ) : modoDespacho ? (
             <KdsDespacho
+              ref={despachoUi}
               pedidos={pedidosOrigem}
               limites={cores}
               agoraMs={nowMs}
@@ -1969,6 +1989,7 @@ export default function KdsPage() {
               carregando={temSessao === null || fila.situacao === 'carregando'}
               onAcao={acaoDespacho}
               onDialogo={setDialogoDespacho}
+              lerEntregadores={kdsSel ? lerEntregadoresDoDespacho : undefined}
             />
           ) : modoEntrega ? (
             <EntregaBoard pedidos={pedidosOrigem} onEntregar={avancar} T={T} esc={esc} />
