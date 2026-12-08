@@ -36,6 +36,7 @@ import { geocode, montarEndereco } from '../../common/geocode';
 import { pontoDaLoja } from '../../common/ponto-da-loja';
 import { calcularCobranca } from './cobranca';
 import { hojeISO } from '../../common/data';
+import { sqlUnidade } from '../../common/filtro-unidade';
 import { avisarEntregadorDoCancelado } from '../../common/cancelamento-pelo-cliente';
 import {
   SEM_LOGISTICA_DO_CANAL,
@@ -742,16 +743,19 @@ export class EntregadorService implements OnModuleInit {
   // ===== Frente 4 — relatório de entregas (por entregador, tempo médio, ganhos) =====
   // Consolidado por entregador num período [inicio, fim] (YYYY-MM-DD, fuso SP). Tudo SET-BASED
   // (4 queries agregadas), montado em memória — nada de loop de N queries por entregador.
+  // `unidadeId` = a loja do `@UnidadeAtual()` (REL-R1-05): com ela, só os pedidos DESSA loja, como os outros relatórios de
+  // pedido (`sqlUnidade`, V48 — o pedido sem loja, em empresa de várias lojas, conta só no total; na de uma loja o
+  // `@UnidadeAtual()` já dá `null`); `null` = o total das lojas (o presidente que pediu "Somar todas as lojas").
   async relatorioEntregadores(
     tenantId: string,
     inicio: string,
     fim: string,
-    unidadeId?: string | null,
+    unidadeId: string | null = null,
   ) {
     const okData = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(s ?? ''));
     if (!okData(inicio) || !okData(fim))
       throw new BadRequestException('Período inválido (use YYYY-MM-DD).');
-    const uni = unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``;
+    const uni = sqlUnidade('unidade_id', unidadeId);
 
     // 1) entregas + taxa real + dias trabalhados por entregador (concluídas no período).
     const q1: any = await this.db.execute(sql`
@@ -775,15 +779,41 @@ export class EntregadorService implements OnModuleInit {
       group by entregador_id, bairro order by n desc`);
 
     // 3) tempo de ciclo (saída → volta à fila) por entregador.
-    const q3: any = await this.db.execute(sql`
-      select colaborador_id,
-             coalesce(sum(extract(epoch from (concluida_em - criado_em))), 0)::bigint dur_seg,
-             coalesce(sum(total_paradas), 0)::int paradas,
+    // A saída não guarda a loja: ela vem dos pedidos que levou (`pedido_externo.saida_id`). Com uma loja, cada saída entra
+    // com a PARTE dos pedidos dela que são da loja — a saída de uma loja só, inteira; a que levou pedidos de duas lojas
+    // (entregador sem loja fixa), dividida —, e o tempo e as paradas na mesma proporção: o tempo médio de cada saída se
+    // mantém e as lojas somadas dão o total. Sem loja (o total), todas as saídas, como sempre (REL-R1-05).
+    const daSaida = sql`s.tenant_id = ${tenantId} and s.status = 'concluida' and s.concluida_em is not null
+        and (s.criado_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date`;
+    const q3: any = await this.db.execute(
+      unidadeId
+        ? sql`
+      with saida as (
+        select s.id, s.colaborador_id, extract(epoch from (s.concluida_em - s.criado_em)) as dur, s.total_paradas
+          from entregador_saida s
+         where ${daSaida}
+      ), parte as (
+        select pe.saida_id, (count(*) filter (where pe.unidade_id = ${unidadeId}))::numeric / count(*) as fracao
+          from pedido_externo pe
+         where pe.tenant_id = ${tenantId} and pe.saida_id in (select id from saida)
+         group by pe.saida_id
+      )
+      select s.colaborador_id,
+             coalesce(round(sum(s.dur * p.fracao)), 0)::bigint dur_seg,
+             coalesce(sum(s.total_paradas * p.fracao), 0)::float8 paradas,
              count(*)::int ciclos
-      from entregador_saida
-      where tenant_id = ${tenantId} and status = 'concluida' and concluida_em is not null
-        and (criado_em at time zone 'America/Sao_Paulo')::date between ${inicio}::date and ${fim}::date
-      group by colaborador_id`);
+        from saida s join parte p on p.saida_id = s.id
+       where p.fracao > 0
+       group by s.colaborador_id`
+        : sql`
+      select s.colaborador_id,
+             coalesce(sum(extract(epoch from (s.concluida_em - s.criado_em))), 0)::bigint dur_seg,
+             coalesce(sum(s.total_paradas), 0)::int paradas,
+             count(*)::int ciclos
+      from entregador_saida s
+      where ${daSaida}
+      group by s.colaborador_id`,
+    );
 
     // 4) perfis próprios (p/ ganhos) + padrão da loja.
     const padrao = await this.configPagamento(tenantId);

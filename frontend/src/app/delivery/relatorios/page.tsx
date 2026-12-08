@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useModoDaLista } from '@/components/ui/lista';
+import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brlC = (centavos: number) =>
@@ -47,6 +48,8 @@ export default function RelatoriosEntregaPage() {
   const [expandido, setExpandido] = useState<string | null>(null);
   // A lista nunca rola para o lado (V45, como o ERR-430): a tabela pede 640 px; sem esse espaço, cartões.
   const { caixa, modo } = useModoDaLista('entregas-por-entregador');
+  // De qual loja são os números (REL-R1-05): a loja em uso; o presidente com mais de uma loja pode somar todas.
+  const loja = useEscopoDeLoja();
 
   // Período resolvido a partir do preset (fuso do navegador = "hoje" do usuário).
   const periodo = useMemo(() => {
@@ -69,14 +72,14 @@ export default function RelatoriosEntregaPage() {
     if (!periodo.inicio || !periodo.fim) return;
     setCarregando(true);
     try {
-      const r = await api.relatorioEntregas(periodo.inicio, periodo.fim);
+      const r = await api.relatorioEntregas(periodo.inicio, periodo.fim, loja.total);
       setDados(r);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao carregar o relatório');
     } finally {
       setCarregando(false);
     }
-  }, [periodo]);
+  }, [periodo, loja.total]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -139,6 +142,12 @@ export default function RelatoriosEntregaPage() {
                 />
               </div>
             )}
+            {loja.opcao && (
+              <label className="flex min-h-10 items-center gap-2 text-sm font-semibold">
+                <input id="entregas-total" type="checkbox" className="h-5 w-5 flex-none accent-[hsl(var(--ok))]" checked={loja.opcao.ligado} onChange={(e) => loja.opcao?.aoMudar(e.target.checked)} />
+                Somar todas as lojas
+              </label>
+            )}
             <div className="ml-auto flex items-center gap-2">
               <Button type="button" variant="outline" onClick={carregar} disabled={carregando}>
                 {carregando ? 'Carregando…' : 'Atualizar'}
@@ -147,7 +156,7 @@ export default function RelatoriosEntregaPage() {
           </div>
           {dados?.periodo && (
             <p className="mt-2 text-xs text-muted-foreground">
-              Período: {dataBR(dados.periodo.inicio)} a {dataBR(dados.periodo.fim)}
+              Período: {dataBR(dados.periodo.inicio)} a {dataBR(dados.periodo.fim)} · {loja.texto}
             </p>
           )}
         </Card>
