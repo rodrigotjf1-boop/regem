@@ -10,7 +10,7 @@ import { SyncService } from './sync.service';
 describe('SyncService.snapshot — F1 (Trilha A)', () => {
   it('streama NDJSON gzip com __t por tabela + linha + __fim', async () => {
     let chamada = 0;
-    const db = {
+    const db: any = {
       // 1ª consulta devolve 1 linha; as demais vazio (encerra a paginação de cada tabela).
       execute: async () => ({
         rows:
@@ -18,6 +18,8 @@ describe('SyncService.snapshot — F1 (Trilha A)', () => {
             ? [{ id: '11111111-1111-1111-1111-111111111111', tenant_id: 't1', x: 1 }]
             : [],
       }),
+      // O arquivo é lido numa transação só (EDGE-R1-84): o `tx` é o próprio falso.
+      transaction: async (fn: (tx: any) => Promise<unknown>) => fn(db),
     };
     const svc = new SyncService(db as any);
     (svc as any).colunasDe = async () => new Set(['id', 'tenant_id', 'created_at', 'updated_at']);

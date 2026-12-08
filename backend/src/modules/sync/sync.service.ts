@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { timingSafeEqual } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { createGzip } from 'node:zlib';
 import type { Response } from 'express';
 import { sql, type SQL } from 'drizzle-orm';
@@ -674,42 +675,81 @@ export class SyncService {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-store');
     const gz = createGzip();
-    gz.pipe(res);
+    // A FOLGA ENTRE O BANCO E A REDE (EDGE-R1-84, V167): o arquivo agora é lido numa transação só (abaixo). Sem folga, a transação
+    // esperaria a loja baixar cada pedaço — a rede da loja, até o prazo dela — com a conexão reservada e as tabelas presas para
+    // mudança de estrutura. Com até `folgaDoArquivoBytes()` na memória, a transação termina quando a leitura do banco termina e o
+    // resto segue para a loja depois do commit; só o arquivo maior que a folga espera a rede (e a loja que desiste a solta).
+    // A folga é só a do lado de LEITURA: com o mesmo valor também na escrita, a memória chegava ao DOBRO da folga.
+    const folga = new PassThrough({ readableHighWaterMark: folgaDoArquivoBytes(), writableHighWaterMark: 16 * 1024 });
+    gz.pipe(folga).pipe(res);
+    // A LOJA QUE DESISTE NO MEIO: a escrita que espera a folga esvaziar nunca terminaria (a conexão fechou) e a transação ficaria
+    // aberta para sempre, com a conexão do banco. Ao fechar, a escrita pendente e as seguintes falham e a transação volta.
+    let fechou = false;
+    const pendentes = new Set<(e: Error) => void>();
+    const fechada = () => new Error('o servidor da loja fechou a conexão antes do fim do arquivo');
+    const aoFechar = () => {
+      if (fechou) return;
+      fechou = true;
+      for (const rejeitar of pendentes) rejeitar(fechada());
+      pendentes.clear();
+      gz.destroy();
+      folga.destroy();
+    };
+    res.once('close', aoFechar);
+    // A loja que desistiu ANTES de o arquivo começar (enquanto a rota conferia o token): o 'close' já passou e não volta.
+    if (res.destroyed) aoFechar();
     const escrever = (obj: unknown) =>
       new Promise<void>((resolve, reject) => {
-        gz.write(JSON.stringify(obj) + '\n', (err) => (err ? reject(err) : resolve()));
+        if (fechou) return reject(fechada());
+        pendentes.add(reject);
+        gz.write(JSON.stringify(obj) + '\n', (err) => {
+          pendentes.delete(reject);
+          if (err) reject(err);
+          else resolve();
+        });
       });
     const UUID_MIN = '00000000-0000-0000-0000-000000000000';
     try {
       const dias = await this.mirrorDias(tenantId);
       // Mesmo escopo por loja do pull: o arquivo do restore não leva o movimento da outra loja.
       const loja = await this.lojaDoEdge(tenantId, unidadeId);
-      let total = 0;
+      // As colunas ANTES da transação (V136: dentro dela só o `tx` — a leitura das colunas é pelo pool e tem cache).
+      const tabelas: { t: TabelaSync; colunas: Set<string> }[] = [];
       for (const t of TABELAS_RESTORE) {
         const colunas = await this.colunasDe(t.tabela);
         // Segurança/robustez: precisa de `id` (keyset) e `tenant_id` (escopo). Sem um
         // deles, pula a tabela — jamais exporta sem filtro de loja.
-        if (!colunas.has('id') || !colunas.has('tenant_id')) continue;
-        // A janela e a exceção do registro aberto (com os dependentes) — a mesma regra dos deltas (EDGE-R1-83).
-        const janela = janelaDoEspelho(t.tabela, colunas, t.cursor, tenantId, dias);
-        const porLoja = filtroLoja(t.tabela, colunas, loja);
-        await escrever({ __t: t.tabela });
-        let ultimoId = UUID_MIN;
-        for (;;) {
-          const r: any = await this.db.execute(sql`
-            select * from ${sql.identifier(t.tabela)}
-            where tenant_id = ${tenantId}${janela}${porLoja} and id > ${ultimoId}::uuid
-            order by id asc limit 1000`);
-          const rows = (r.rows ?? r) as any[];
-          if (!rows.length) break;
-          for (const row of rows) {
-            await escrever(row);
-            total++;
-          }
-          ultimoId = String(rows[rows.length - 1].id);
-          if (rows.length < 1000) break;
-        }
+        if (colunas.has('id') && colunas.has('tenant_id')) tabelas.push({ t, colunas });
       }
+      // UM RETRATO SÓ (EDGE-R1-84, auditoria do Edge, 07/12/2026). Cada página de 1.000 era uma consulta solta: entre a 1ª e a 2ª
+      // página de clientes, o cliente 1 mudou às 10:01 e o 1.001 às 10:02 — o arquivo saiu com o 1 ANTIGO e o 1.001 NOVO, o servidor
+      // da loja pôs o cursor de recebimento na maior linha do arquivo (10:02) e a mudança das 10:01 nunca mais descia. Agora todas
+      // as páginas e tabelas são lidas na MESMA transação REPEATABLE READ só de leitura (o mesmo instante, o mesmo `now()` da
+      // janela): o cursor que sai do arquivo nunca passa de uma mudança que ficou fora dele.
+      let total = 0;
+      await this.db.transaction(async (tx) => {
+        for (const { t, colunas } of tabelas) {
+          // A janela e a exceção do registro aberto (com os dependentes) — a mesma regra dos deltas (EDGE-R1-83).
+          const janela = janelaDoEspelho(t.tabela, colunas, t.cursor, tenantId, dias);
+          const porLoja = filtroLoja(t.tabela, colunas, loja);
+          await escrever({ __t: t.tabela });
+          let ultimoId = UUID_MIN;
+          for (;;) {
+            const r: any = await tx.execute(sql`
+              select * from ${sql.identifier(t.tabela)}
+              where tenant_id = ${tenantId}${janela}${porLoja} and id > ${ultimoId}::uuid
+              order by id asc limit 1000`);
+            const rows = (r.rows ?? r) as any[];
+            if (!rows.length) break;
+            for (const row of rows) {
+              await escrever(row);
+              total++;
+            }
+            ultimoId = String(rows[rows.length - 1].id);
+            if (rows.length < 1000) break;
+          }
+        }
+      }, RETRATO_DO_ARQUIVO);
       await escrever({ __fim: true, linhas: total });
       this.logger.log(`snapshot: loja ${tenantId} → ${total} linha(s)`);
     } catch (e: any) {
@@ -717,7 +757,7 @@ export class SyncService {
       // detecta a ausência do marcador final e DESCARTA (não aplica um snapshot parcial).
       this.logger.error(`snapshot loja ${tenantId} FALHOU: ${e?.message ?? e}`);
     } finally {
-      gz.end();
+      if (!gz.destroyed) gz.end();
     }
   }
 
@@ -1710,6 +1750,18 @@ function janelaDoEspelho(tabela: string, colunas: Set<string>, cursor: string, t
   if (!TABELAS_JANELA_MIRROR.has(tabela) || !colunas.has(janelaCol)) return sql``;
   const limite = sql`now() - (${dias} * interval '1 day')`;
   return sql` and (${sql.identifier(janelaCol)} >= ${limite}${abertoOu(tabela, colunas, tenantId, limite)})`;
+}
+
+/** O arquivo da restauração lê tudo num retrato só (EDGE-R1-84): todas as páginas e tabelas na mesma transação de leitura. */
+const RETRATO_DO_ARQUIVO = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+
+/**
+ * Quanto do arquivo da restauração (já comprimido) pode esperar na memória pela rede da loja, para a transação do retrato fechar
+ * quando a leitura do banco termina (V167). `SYNC_SNAPSHOT_FOLGA_MB` (padrão 64 MB; o mínimo é o pedaço do gzip, 16 KB).
+ */
+function folgaDoArquivoBytes(): number {
+  const mb = process.env.SYNC_SNAPSHOT_FOLGA_MB ? Number(process.env.SYNC_SNAPSHOT_FOLGA_MB) : NaN;
+  return Math.max(16 * 1024, Math.round((Number.isFinite(mb) && mb >= 0 ? mb : 64) * 1024 * 1024));
 }
 
 // jsonb/arrays viram string; o resto passa como está (pg casta pelo tipo da coluna). `undefined` no template do Drizzle
