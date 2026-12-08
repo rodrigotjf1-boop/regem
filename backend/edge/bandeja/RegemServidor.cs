@@ -17,7 +17,7 @@
 //   csc /target:winexe /out:RegemServidor.exe /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll RegemServidor.cs
 // O arquivo e ASCII: o csc le o fonte na pagina de codigo do Windows. Os acentos da tela vao como \u00e7 etc.
 // Uso: RegemServidor.exe [--raiz "C:\regem-edge\backend"] [--api https://localhost:3002] [--web https://localhost:3001]
-//      RegemServidor.exe ... --abrir painel
+//      RegemServidor.exe ... --abrir painel   (com o icone ja aberto, o pedido vai a ele - EDGE-R1-131 - e este sai)
 //      RegemServidor.exe ... --diagnostico <arquivo>   (le o estado uma vez, grava o que o icone mostraria e sai)
 using System;
 using System.Collections;
@@ -428,6 +428,64 @@ namespace Regem.Servidor
         }
     }
 
+    // ===== um icone so por sessao do Windows (EDGE-R1-131) =====
+    // A trava diz quem e o icone aberto; o sinal leva a ele o pedido de abrir o painel. Antes, a 2a chamada com --abrir painel
+    // achava a trava ocupada e saia com 0 sem abrir nem avisar ninguem. Agora ela entrega o pedido ao icone aberto (que mostra
+    // o painel) e so entao sai. O padrao e o do icone da estacao (RegemEstacao.cs, --abrir parear).
+    public static class Instancia
+    {
+        public static string Trava = "Local\\RegemServidorBandeja";
+        public static string Sinal = "Local\\RegemServidorAbrirPainel";
+
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processo);
+
+        // So o teste (--teste-entrada): os nomes com um sufixo, para nao encostar no icone de verdade deste computador.
+        public static void ComSufixo(string sufixo)
+        {
+            Trava += sufixo;
+            Sinal += sufixo;
+        }
+
+        // O icone aberto passa a ouvir o pedido de abrir; ao sair, larga o sinal (o icone novo da troca o assume inteiro).
+        public sealed class Escuta : IDisposable
+        {
+            readonly EventWaitHandle ev;
+            readonly RegisteredWaitHandle espera;
+            public Escuta(EventWaitHandle e, RegisteredWaitHandle r) { ev = e; espera = r; }
+            public void Dispose()
+            {
+                try { espera.Unregister(null); } catch { }
+                try { ev.Close(); } catch { }
+            }
+        }
+        public static Escuta Ouvir(WaitOrTimerCallback abrir)
+        {
+            EventWaitHandle ev = new EventWaitHandle(false, EventResetMode.AutoReset, Sinal);
+            return new Escuta(ev, ThreadPool.RegisterWaitForSingleObject(ev, abrir, null, -1, false));
+        }
+
+        // A 2a chamada: entrega o pedido ao icone aberto. O sinal nasce logo depois da trava - quem chega nesse intervalo
+        // tenta de novo ate esperaMs. true = entregue.
+        public static bool Encaminhar(int esperaMs)
+        {
+            try { AllowSetForegroundWindow(-1); } catch { } // ASFW_ANY: o icone aberto pode trazer o painel para a frente
+            DateTime fim = DateTime.UtcNow.AddMilliseconds(esperaMs);
+            for (;;)
+            {
+                try
+                {
+                    using (EventWaitHandle ev = EventWaitHandle.OpenExisting(Sinal)) ev.Set();
+                    return true;
+                }
+                catch (WaitHandleCannotBeOpenedException) { }
+                catch (Exception) { return false; }
+                if (DateTime.UtcNow >= fim) return false;
+                Thread.Sleep(100);
+            }
+        }
+    }
+
     public class Bandeja : ApplicationContext
     {
         readonly Api api;
@@ -446,6 +504,7 @@ namespace Regem.Servidor
         readonly Dictionary<string, string> anterior = new Dictionary<string, string>();
         readonly HashSet<string> avisados = new HashSet<string>();
         string abrirAoLer;
+        Instancia.Escuta pedidoDeAbrir;
 
         public Api Servico { get { return api; } }
 
@@ -466,6 +525,8 @@ namespace Regem.Servidor
             api = a;
             abrirAoLer = abrir;
             ui.CreateControl();
+            // EDGE-R1-131: o --abrir painel de uma 2a chamada chega aqui (ela sai depois de entregar).
+            pedidoDeAbrir = Instancia.Ouvir(delegate { try { ui.BeginInvoke(new MethodInvoker(delegate { MostrarPainel(); })); } catch { } });
             for (int i = 0; i < 3; i++) icones[i] = Desenhar(i);
             icone.Icon = icones[2];
             icone.Text = T.Titulo;
@@ -619,6 +680,15 @@ namespace Regem.Servidor
             Ler();
         }
 
+        // O pedido de abrir que veio de outra chamada (--abrir painel com este icone aberto): mostra, nunca esconde.
+        public void MostrarPainel()
+        {
+            if (painel == null || painel.IsDisposed) painel = new PainelForm(this);
+            if (painel.Visible) { painel.Activate(); return; }
+            painel.Abrir();
+            Ler();
+        }
+
         void MontarMenu()
         {
             menu.Items.Clear();
@@ -746,6 +816,7 @@ namespace Regem.Servidor
         protected override void ExitThreadCore()
         {
             relogio.Stop();
+            if (pedidoDeAbrir != null) pedidoDeAbrir.Dispose();
             icone.Visible = false;
             icone.Dispose();
             base.ExitThreadCore();
@@ -1323,13 +1394,14 @@ namespace Regem.Servidor
             // Antes de tudo: o caminho e a data deste .exe (a atualizacao pode troca-lo enquanto ele roda - ver Troca).
             Troca.Iniciar(Application.ExecutablePath, args);
             Api api = new Api();
-            string diagnostico = null, abrir = null, captura = null, tema = null, filtro = null, testeTroca = null, trocaOk = null;
+            string diagnostico = null, abrir = null, captura = null, tema = null, filtro = null, testeTroca = null, trocaOk = null, testeEntrada = null;
             bool substituir = false;
             int altura = 660;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--substituir") substituir = true;
                 else if (args[i] == "--teste-troca" && i + 1 < args.Length) testeTroca = args[++i];
+                else if (args[i] == "--teste-entrada" && i + 1 < args.Length) testeEntrada = args[++i];
                 else if (args[i] == "--troca-ok" && i + 1 < args.Length) trocaOk = args[++i];
                 else if (args[i] == "--raiz" && i + 1 < args.Length) api.Raiz = args[++i];
                 else if (args[i] == "--api" && i + 1 < args.Length) api.Base = args[++i];
@@ -1372,18 +1444,41 @@ namespace Regem.Servidor
                 return b.Estado == null ? 2 : 0;
             }
 
+            // Teste da entrada (EDGE-R1-131): a MESMA trava, o mesmo encaminhamento e a mesma escuta, com os nomes de teste e a
+            // abertura do painel trocada por uma linha num registro (TesteDaEntrada).
+            if (testeEntrada != null) Instancia.ComSufixo("-teste-" + System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(testeEntrada), "[^A-Za-z0-9-]", "-"));
             bool novo;
-            using (Mutex m = new Mutex(true, "Local\\RegemServidorBandeja", out novo))
+            using (Mutex m = new Mutex(true, Instancia.Trava, out novo))
             {
                 if (!novo)
                 {
+                    // EDGE-R1-131: o icone ja esta aberto e pediram o painel (--abrir painel) - entrega o pedido a ele antes de
+                    // sair (antes saia com 0 sem abrir nem encaminhar). 5 = nao deu para entregar (o aberto nao atendeu em 10 s).
+                    if (abrir != null && !substituir) return Instancia.Encaminhar(10000) ? 0 : 5;
                     // Aberto pelo icone antigo que a atualizacao trocou: espera ele sair (a trava fica abandonada ao sair).
                     if (!substituir) return 0;
                     try { if (!m.WaitOne(30000)) return 0; } catch (AbandonedMutexException) { }
                 }
+                if (testeEntrada != null) return TesteDaEntrada(testeEntrada, abrir);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new Bandeja(api, abrir));
+            }
+            return 0;
+        }
+
+        // So o teste (--teste-entrada <registro>): o icone "aberto" anota que esta no ar, abre o painel se veio --abrir (uma linha
+        // no registro, no lugar da janela) e atende os pedidos encaminhados pela MESMA escuta do icone de verdade, ate o
+        // <registro>.fim aparecer (no maximo 60 s).
+        static int TesteDaEntrada(string registro, string abrir)
+        {
+            object trava = new object();
+            File.AppendAllText(registro, "no ar\r\n");
+            if (abrir != null) File.AppendAllText(registro, "abriu o painel (" + abrir + ")\r\n");
+            using (Instancia.Ouvir(delegate { lock (trava) File.AppendAllText(registro, "abriu o painel (encaminhado)\r\n"); }))
+            {
+                DateTime fim = DateTime.UtcNow.AddSeconds(60);
+                while (DateTime.UtcNow < fim && !File.Exists(registro + ".fim")) Thread.Sleep(100);
             }
             return 0;
         }

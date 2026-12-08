@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,9 +6,12 @@ import { join } from 'node:path';
 // O ÍCONE "Regem — servidor da loja" (backend/edge/bandeja/RegemServidor.cs) — auditoria do edge, PDF 345cb252 (07/12/2026):
 //   EDGE-R1-124 — o nível e a frase olhavam só a API e os aparelhos: com SÓ o RegemEdgeSync parado, o painel dizia "4 de 5
 //                 serviços rodando" com a bolinha verde e "Tudo funcionando". Agora a API E os cinco serviços decidem.
+//   EDGE-R1-131 — a 2ª chamada com `--abrir painel` achava a trava ocupada e saía com 0 sem abrir nem avisar o ícone aberto.
+//                 Agora entrega o pedido ao ícone aberto (que mostra o painel) e só então sai.
 // O .cs é compilado como o package.mjs compila. O nível é lido por um programa de teste que carrega o .exe e chama
-// Bandeja.Nivel/Situacao (a versão antiga só recebia o estado: o teste roda nas duas). BANDEJA_DO_TESTE: outro .cs (o antigo,
-// para a prova de que o teste reprova nele).
+// Bandeja.Nivel/Situacao (a versão antiga só recebia o estado: o teste roda nas duas). A entrada é a de verdade com
+// `--teste-entrada`: a mesma trava, o mesmo encaminhamento e a mesma escuta, com nomes de teste e o painel trocado por uma linha
+// num registro. BANDEJA_DO_TESTE: outro .cs (o antigo, para a prova de que o teste reprova nele).
 const EDGE = join(__dirname, '..', '..', '..', 'edge');
 const CS = process.env.BANDEJA_DO_TESTE || join(EDGE, 'bandeja', 'RegemServidor.cs');
 const csc = process.env.SystemRoot ? join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe') : '';
@@ -137,5 +140,71 @@ describe('EDGE-R1-124: o nível do ícone sai da API E dos cinco serviços', () 
     expect(cs).toMatch(/bool\[\] sv = Servicos\.Ler\(\);\s*sb\.AppendLine\("nivel=" \+ Bandeja\.Nivel\(est, sv\)\);/);
     expect(cs).toContain('sb.AppendLine("servicos=" +');
     expect([...cs].filter((c) => c.charCodeAt(0) > 127)).toEqual([]); // o csc lê na página de código do Windows
+  });
+});
+
+// ===================== EDGE-R1-131 =====================
+const ler = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
+const esperar = async (cond: () => boolean, ms: number) => {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) {
+    if (cond()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return cond();
+};
+/** Roda o ícone e devolve o código de saída (-1 se nem terminou no prazo). */
+const rodar = (args: string[]) =>
+  new Promise<number>((ok) =>
+    execFile(exe, ['--raiz', pasta, ...args], { timeout: 70_000 }, (e: any) => ok(e ? (typeof e.code === 'number' ? e.code : -1) : 0)),
+  );
+
+describe('EDGE-R1-131: o --abrir painel com o ícone aberto vai ao ícone aberto', () => {
+  comCsc('sem ícone aberto: a chamada com --abrir painel vira o ícone e abre o painel', async () => {
+    const reg = join(pasta, `sem-instancia-${process.pid}.txt`);
+    const saiu = rodar(['--teste-entrada', reg, '--abrir', 'painel']);
+    expect(await esperar(() => ler(reg).includes('abriu o painel (painel)'), 30_000)).toBe(true);
+    writeFileSync(`${reg}.fim`, 'sim');
+    expect(await saiu).toBe(0);
+  });
+
+  comCsc('o cenário do auditor: com o ícone aberto, a 2ª chamada entrega o pedido e sai com 0 — o aberto mostra o painel (antes: nada)', async () => {
+    const reg = join(pasta, `com-instancia-${process.pid}.txt`);
+    const aberto = rodar(['--teste-entrada', reg]);
+    try {
+      expect(await esperar(() => ler(reg).includes('no ar'), 30_000)).toBe(true);
+      expect(await rodar(['--teste-entrada', reg, '--abrir', 'painel'])).toBe(0);
+      expect(await esperar(() => ler(reg).includes('abriu o painel (encaminhado)'), 5_000)).toBe(true);
+      // o ícone aberto é um só: a 2ª chamada não virou outro ícone
+      expect(ler(reg).match(/no ar/g)).toHaveLength(1);
+    } finally {
+      writeFileSync(`${reg}.fim`, 'sim');
+      await aberto;
+    }
+  });
+
+  comCsc('controle: a 2ª chamada SEM --abrir (o início do Windows com o ícone aberto) só sai — não abre o painel', async () => {
+    const reg = join(pasta, `sem-abrir-${process.pid}.txt`);
+    const aberto = rodar(['--teste-entrada', reg]);
+    try {
+      expect(await esperar(() => ler(reg).includes('no ar'), 30_000)).toBe(true);
+      expect(await rodar(['--teste-entrada', reg])).toBe(0);
+      await new Promise((r) => setTimeout(r, 1_000));
+      expect(ler(reg)).not.toContain('abriu o painel');
+    } finally {
+      writeFileSync(`${reg}.fim`, 'sim');
+      await aberto;
+    }
+  });
+
+  it('as peças no fonte (roda também no CI): a 2ª chamada encaminha ANTES de sair, e o ícone de verdade escuta', () => {
+    const cs = readFileSync(CS, 'utf8');
+    expect(cs).toMatch(
+      /if \(!novo\)\s*\{[^}]*?if \(abrir != null && !substituir\) return Instancia\.Encaminhar\(10000\) \? 0 : 5;[\s\S]*?if \(!substituir\) return 0;/,
+    );
+    expect(cs).toMatch(/new Mutex\(true, Instancia\.Trava, out novo\)/);
+    expect(cs).toMatch(/pedidoDeAbrir = Instancia\.Ouvir\(delegate \{ try \{ ui\.BeginInvoke\(new MethodInvoker\(delegate \{ MostrarPainel\(\); \}\)\); \} catch \{ \} \}\);/);
+    // o teste da entrada usa a MESMA escuta do ícone (só a abertura vira uma linha no registro)
+    expect(cs).toMatch(/static int TesteDaEntrada\(string registro, string abrir\)[\s\S]*?using \(Instancia\.Ouvir\(/);
   });
 });
