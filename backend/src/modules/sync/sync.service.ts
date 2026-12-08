@@ -566,6 +566,12 @@ export class SyncService {
     if (!ids.length) return { faltam: [] };
     const coluna =
       dto.coluna && COLUNAS_DE_VERSAO.has(String(dto.coluna)) && colunas.has(String(dto.coluna)) ? String(dto.coluna) : null;
+    // EDGE-R1-80: a versão chega como a loja a manda no envio — o texto com o microssegundo — e o `::timestamptz` abaixo a guarda
+    // inteira. Na coluna que o envio usa no DESEMPATE (`colunaDoDesempate`), "mais velha" compara o valor inteiro: o mesmo que
+    // decide o push (.123100 aqui < .123900 lá = falta). Na tabela que o envio não atualiza (só acrescenta) e na coluna que não é
+    // a do desempate, como antes, no milissegundo: o reenvio não muda a cópia daqui, e as linhas que subiram com a versão
+    // cortada no milissegundo (o servidor da loja de antes) faltariam para sempre.
+    const integral = coluna !== null && coluna === colunaDoDesempate(tabela, colunas);
     const versoes = Array.isArray(dto.versoes) ? dto.versoes : [];
     // Versão ilegível (ou ausente) = confere só se a linha existe.
     const versaoDe = (i: number): string | null => {
@@ -577,7 +583,11 @@ export class SyncService {
       ids.map((id, i) => sql`(${id}::uuid, ${coluna ? versaoDe(i) : null}::timestamptz)`),
       sql`, `,
     );
-    const maisVelha = coluna ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)` : sql``;
+    const maisVelha = !coluna
+      ? sql``
+      : integral
+        ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)`
+        : sql` or (x.v is not null and date_trunc('milliseconds', t.${sql.identifier(coluna)}) < date_trunc('milliseconds', x.v))`;
     const r: any = await this.db.execute(sql`
       select x.id::text as id
         from (values ${valores}) as x(id, v)
@@ -1399,9 +1409,10 @@ export class SyncService {
           )
             ? sql` or (excluded.status = 'fechada' and caixa_sessao.status = 'fechada' and excluded.updated_at = caixa_sessao.updated_at and ${ordemDoFechamento('excluded')} > ${ordemDoFechamento('caixa_sessao')})`
             : sql``;
-        // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável).
+        // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável). A MESMA regra que a conferência
+        // por id usa (`colunaDoDesempate`, EDGE-R1-80); a versão da loja chega com o microssegundo (o texto do envio).
         const conflito =
-          (modo === 'lww' || colunas.has('updated_at')) && setCols.length && colunas.has(lwwCol)
+          colunaDoDesempate(lote.tabela, colunas) === lwwCol && setCols.length
             ? sql`on conflict (id) do update set ${sql.join(
                 // + as colunas do recibo do Visto que a loja de antes da 536 não manda (`extrasDoKdsAusentes`).
                 [...setCols, ...extrasDoKdsAusentes(lote.tabela, colunas, cols)].map((c) => sql`${sql.identifier(c)} = ${valorDoPush(c)}`),
@@ -1686,6 +1697,14 @@ const LIMITE_PEDIDOS_POR_ID = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // As colunas de versão que a conferência final da descarga compara (EDGE-R3-01): as do cursor do envio do servidor da loja.
 const COLUNAS_DE_VERSAO = new Set(['updated_at', 'created_at', 'atualizado_em', 'criado_em']);
+// EDGE-R1-80 (auditoria do edge, PDF 345cb252, 07/12/2026): a coluna pela qual o push DESEMPATA a linha que já existe aqui
+// (update-se-mais-nova) — ou `null`, quando o push só acrescenta (`on conflict do nothing`: a cópia daqui nunca muda pelo envio).
+// A conferência por id compara essa MESMA coluna com o mesmo valor (o texto com o microssegundo que a loja manda).
+function colunaDoDesempate(tabela: string, colunas: Set<string>): string | null {
+  const modo = modoPush(tabela);
+  const lwwCol = modo === 'lww' ? colunaLWW(tabela) : 'updated_at';
+  return (modo === 'lww' || colunas.has('updated_at')) && colunas.has(lwwCol) ? lwwCol : null;
+}
 
 // Colunas que nunca descem (REDIGIR), fora do pull: a mesma regra para quem devolve linha inteira.
 function semSegredos(tabela: string, rows: any[]): any[] {

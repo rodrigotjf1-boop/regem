@@ -1857,6 +1857,43 @@ function emBlocos(linhas, maxLinhas, maxBytes = REENVIO_MAX_BYTES) {
   return blocos;
 }
 
+// EDGE-R1-80 (auditoria do edge, PDF 345cb252, 07/12/2026): a VERSÃO da linha viajava em MILISSEGUNDO — o `Date` do pg pelo
+// JSON — e o banco guarda MICROSSEGUNDO. A comanda editada na nuvem às 15:00:00.123100 e aqui às .123900 (o mesmo milissegundo)
+// subia como .123: a nuvem comparava .123100 < .123000, IGNORAVA a edição daqui (a mais nova) e ficava com o texto antigo; a
+// conferência por id mandava o mesmo .123 e dizia "nada falta" (a descarga liberava apagar o banco com a edição). Agora cada
+// coluna de versão sai do banco como TEXTO com o microssegundo, em UTC (`2026-12-07T15:00:00.123900Z`: o Postgres e o
+// `Date.parse` leem), na MESMA consulta do conteúdo — nunca relida depois: outra leitura casaria o conteúdo velho com a versão
+// nova — e viaja assim no envio, nos reenvios e nas duas conferências: o mesmo valor que a nuvem compara no desempate (V66).
+const COLUNAS_DE_VERSAO_DO_ENVIO = ['updated_at', 'atualizado_em', 'created_at', 'criado_em'];
+const AUX_VERSAO_INTEGRAL = '__versao_integral_';
+const versaoIntegralSql = (expr) => `to_char((${expr})::timestamptz at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+// `, to_char(...) as "__versao_integral_<coluna>"` — uma por coluna de versão que a tabela tem (`locais`). `apelido`: o da
+// subconsulta.
+function versoesIntegraisNoSelect(locais, apelido = null) {
+  return COLUNAS_DE_VERSAO_DO_ENVIO.filter((c) => locais?.has(c))
+    .map((c) => `, ${versaoIntegralSql(apelido ? `${apelido}.${q(c)}` : q(c))} as ${q(AUX_VERSAO_INTEGRAL + c)}`)
+    .join('');
+}
+// A linha como sobe: cada coluna de versão com o texto integral lido junto; as auxiliares saem (uma cópia).
+function comVersaoIntegral(row) {
+  const c = { ...row };
+  for (const k of Object.keys(c)) {
+    if (!k.startsWith(AUX_VERSAO_INTEGRAL)) continue;
+    const col = k.slice(AUX_VERSAO_INTEGRAL.length);
+    if (c[k] != null && col in c) c[col] = c[k];
+    delete c[k];
+  }
+  return c;
+}
+// As linhas pelo id (`linhasPorId`) com a versão integral, numa consulta só (subconsulta: o mesmo instantâneo). `locais` = as
+// colunas da tabela, lidas ANTES (quem está numa transação não usa o pool dentro dela — V136).
+async function linhasPorIdComVersao(exec, tabela, tipo, ids, locais) {
+  const extras = versoesIntegraisNoSelect(locais, 'x');
+  if (!extras) return linhasPorId(exec, tabela, tipo, ids);
+  const c = consultaDasLinhasPorId(tabela, tipo, ids);
+  return (await exec.query(`select x.*${extras} from (${c.texto}) x`, c.valores)).rows.map(comVersaoIntegral);
+}
+
 async function reenviarPendentes(fila) {
   let r;
   try {
@@ -1884,7 +1921,7 @@ async function reenviarPendentes(fila) {
     if (modo === 'esperar') continue;
     const tirar = Array.isArray(modo) ? modo : null;
     const ids = todosItens.map((x) => String(x.registro_id));
-    const todasLinhas = (await linhasPorId(pool, tabela, await tipoDoId(tabela), ids)).map((row) => {
+    const todasLinhas = (await linhasPorIdComVersao(pool, tabela, await tipoDoId(tabela), ids, await colunas(tabela))).map((row) => {
       const c = { ...row };
       if (tirar) for (const k of tirar) delete c[k];
       return c;
@@ -2208,9 +2245,11 @@ async function push(limiteMs = null) {
     const modo = await recon.modoPush(t.tabela, fila);
     if (modo === 'esperar') continue;
     const tirar = Array.isArray(modo) ? modo : null;
+    // EDGE-R1-80: as versões vão com o microssegundo lido na mesma consulta (`comVersaoIntegral`).
+    const versoesIntegrais = versoesIntegraisNoSelect(locais);
     const semColunas = (rows) =>
       rows.map((row) => {
-        const c = { ...row };
+        const c = comVersaoIntegral(row);
         delete c.__kc_push; // auxiliar do cursor, não é coluna
         if (tirar) for (const k of tirar) delete c[k];
         return c;
@@ -2238,7 +2277,7 @@ async function push(limiteMs = null) {
       const foto = t.tabela === 'item_estoque' && !porId ? await abrirFotografia(pool) : null;
       if (porId) {
         r = await pool.query(
-          `select * from ${q(t.tabela)} where ${q('id')}::text > $1${filtro} order by ${q('id')}::text asc limit $2`,
+          `select *${versoesIntegrais} from ${q(t.tabela)} where ${q('id')}::text > $1${filtro} order by ${q('id')}::text asc limit $2`,
           [cur, lim],
         );
       } else {
@@ -2248,7 +2287,7 @@ async function push(limiteMs = null) {
         // PULADAS pra sempre (perda silenciosa): now()=início da tx → uma transação grande
         // (audit_log, movimento_estoque, comanda_item…) gera muitos timestamps idênticos.
         r = await (foto ?? pool).query(
-          `select *, ${q(t.cursor)}::text as __kc_push from ${q(t.tabela)}
+          `select *, ${q(t.cursor)}::text as __kc_push${versoesIntegrais} from ${q(t.tabela)}
              where (${q(t.cursor)} > $1::timestamptz
                     or (${q(t.cursor)} = $1::timestamptz and ${q('id')} > $2))${filtro}
              order by ${q(t.cursor)} asc, ${q('id')} asc limit $3`,
@@ -3963,7 +4002,7 @@ const CONFERENCIA_POR_PAGINA = Math.max(1, Math.min(2000, Number(process.env.SYN
 const CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS = 25;
 const CONFERENCIA_EXTRAS = { sync_exclusao: ', tabela as alvo_tabela, registro_id::text as alvo_id' }; // constantes
 
-// A versão como o envio a manda (o `Date` do pg vira texto pelo JSON: milissegundo) — a mesma que a nuvem gravou.
+// A versão como o envio a manda — o texto com o microssegundo (`versaoIntegralSql`, EDGE-R1-80) — a mesma que a nuvem gravou.
 const versaoDoEnvio = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
 // Uma página: os ids que a nuvem não tem ou tem mais velhos. É só leitura: o 429 (o limite por IP da nuvem) espera e tenta de
@@ -4033,8 +4072,10 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     return c;
   };
   let reenviadas = 0;
-  // O tipo do id ANTES da fotografia (DES-R1-04, V136): dentro dela, só a conexão dela.
+  // O tipo do id ANTES da fotografia (DES-R1-04, V136): dentro dela, só a conexão dela. As colunas também (EDGE-R1-80: a versão
+  // integral sai na mesma consulta do conteúdo).
   const tipo = await tipoDoId(tabela);
+  const locais = await colunas(tabela);
   // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_POR_ENVIO`).
   const PARTE = tabela === 'item_estoque' ? 20 : 1000;
   const partes = [];
@@ -4045,7 +4086,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     let entradas = [];
     if (tabela === 'item_estoque') {
       const foto = await abrirFotografia(pool); // a falha da leitura já devolve a conexão
-      linhas = await linhasPorId(foto, tabela, tipo, parte);
+      linhas = await linhasPorIdComVersao(foto, tabela, tipo, parte, locais);
       // EDGE-R5-05 (auditoria do edge, rodada 5, 01/12/2026): o MESMO agrupamento do envio normal. Acima do teto por requisição
       // a parte se divide ao meio (um insumo sozinho acima dele sobe sem as entradas, com aviso, como no envio normal).
       const lidas = await foto.lerEntradasDosNovos(linhas, '1970-01-01T00:00:00Z');
@@ -4058,7 +4099,7 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
         console.warn(`  conferência: item_estoque ${parte[0]} — as entradas do insumo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
       entradas = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
     } else {
-      linhas = await linhasPorId(pool, tabela, tipo, parte);
+      linhas = await linhasPorIdComVersao(pool, tabela, tipo, parte, locais);
     }
     // EDGE-R5-05: as entradas em lotes internos de `TETO_ENTRADAS_DOS_NOVOS` na MESMA requisição do cadastro (`lotesDasEntradas`,
     // como o envio normal). Antes iam num lote ÚNICO: com 5.001 entradas a nuvem recusava (no máximo 5.000 linhas por lote —
@@ -4115,7 +4156,7 @@ async function conferirEnvioPorId(fila) {
       // Pelo texto do id em ordem binária (`collate "C"`): a mesma ordem na comparação e no `order by`, qualquer que seja o
       // tipo da coluna.
       const r = await pool.query(
-        `select ${q('id')}::text as id${coluna ? `, ${q(coluna)} as v` : ''}${extras} from ${q(t.tabela)}
+        `select ${q('id')}::text as id${coluna ? `, ${versaoIntegralSql(q(coluna))} as v` : ''}${extras} from ${q(t.tabela)}
           where ($1::text is null or ${q('id')}::text collate "C" > $1::text collate "C")${filtros}
           order by ${q('id')}::text collate "C" limit $2`,
         [depoisDe, CONFERENCIA_POR_PAGINA],
@@ -4223,7 +4264,7 @@ async function conferirEnvioContinuo(fila) {
         const pos = p.pos ? parseCursorPush(p.pos) : null;
         // Keyset (coluna do cursor, id) como o envio; só o que o cursor do envio já passou.
         const r = await pool.query(
-          `select ${q('id')}::text as id, ${q(t.cursor)} as v, ${q(t.cursor)}::text as kc from ${q(t.tabela)}
+          `select ${q('id')}::text as id, ${versaoIntegralSql(q(t.cursor))} as v, ${q(t.cursor)}::text as kc from ${q(t.tabela)}
             where ($1::timestamptz is null or ${q(t.cursor)} >= $1::timestamptz)
               and ($2::timestamptz is null or ${q(t.cursor)} > $2::timestamptz
                    or (${q(t.cursor)} = $2::timestamptz and ${q('id')} > $3))
