@@ -41,6 +41,8 @@ export type QuemLevaNoKds = { entregadorId: string } | { semEntregador: true };
 /** O que a ação respondeu: o erro (nada mudou) ou, no "Entregue" com quem leva, o que aconteceu com o pedido do canal. */
 export interface ResultadoNoDespacho {
   erro: string | null;
+  /** O código da recusa do servidor (`JA_TEM_QUEM_LEVA`…), quando houver. */
+  code?: string | null;
   despacho?: { ok: boolean; jaFeito?: boolean; entregadorNome: string | null; code?: string | null; erro?: string } | null;
 }
 
@@ -110,6 +112,9 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
     setOcupado('');
     if (r.erro) {
       setMsg({ texto: r.erro, erro: true });
+      // Alguém leu o QR do pedido com o "Quem leva?" aberto (a reserva da fila): a fila relida não pergunta mais — o diálogo fecha
+      // e o motivo fica no topo ("Jonas leu o QR deste pedido e vai levá-lo.").
+      if (r.code === 'JA_TEM_QUEM_LEVA') setQuemLeva(null);
       if (senhaGestor !== undefined) {
         // Senha recusada: o foco volta ao campo, pronta para digitar de novo.
         setSenha('');

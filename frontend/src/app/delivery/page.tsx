@@ -40,7 +40,7 @@ import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
-import { entregaDaPlataforma, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
+import { entregaDaPlataforma, jaTemQuemLeva, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -395,9 +395,12 @@ export default function DeliveryPage() {
   }
   // Despacha a entrega para "em rota" (AVANÇAR do delivery — pula 'pronto') — o "Quem leva?" (AE-8):
   //  • a entrega da plataforma (o entregador do iFood ou da 99) sai direto: não é de ninguém da loja;
+  //  • o pedido que um entregador já pegou pelo QR (a reserva da fila) sai direto com ele — "Se o entregador ler o QR antes do
+  //    despacho, ele leva sem o diálogo";
   //  • a entrega da loja, com entregador cadastrado, abre o "Quem leva?" — também com o QR do cupom ligado; nada vem marcado;
   //  • a loja sem entregador cadastrado despacha como sempre e orienta como passar a escolher quem leva.
-  // Um pedido ou vários: a mesma chamada (`despachar-varios`), com a etapa que a tela viu (V141).
+  // Um pedido ou vários: a mesma chamada (`despachar-varios`), com a etapa que a tela viu (V141). Cada grupo é uma chamada; a
+  // resposta de uma não fecha o "Quem leva?" aberto para outro.
   function despacharFlow(lista: any[]) {
     if (!lista.length) return;
     if (lista.length > 50) {
@@ -406,21 +409,29 @@ export default function DeliveryPage() {
     }
     const daPlataforma = lista.filter((p) => entregaDaPlataforma(p));
     const daLoja = lista.filter((p) => !entregaDaPlataforma(p));
+    const reservados = daLoja.filter((p) => jaTemQuemLeva(p));
+    const semQuemLeva = daLoja.filter((p) => !jaTemQuemLeva(p));
     if (daPlataforma.length) void despacharSemPerguntar(daPlataforma);
-    if (!daLoja.length) return;
+    if (reservados.length) {
+      // O nome no aviso só quando é um entregador só ("Pedido despachado com Carlos — em rota.").
+      const nomes = [...new Set(reservados.map((p) => String(p.entregadorNome ?? '').trim()).filter(Boolean))];
+      void despacharSemPerguntar(reservados, undefined, nomes.length === 1 ? nomes[0] : null);
+    }
+    if (!semQuemLeva.length) return;
     if (entregadores.length > 0) {
-      setQuemLeva(daLoja);
+      setQuemLeva(semQuemLeva);
       return;
     }
-    void despacharSemPerguntar(daLoja, 'Para escolher quem leva, cadastre um colaborador com a função "Entregador".');
+    void despacharSemPerguntar(semQuemLeva, 'Para escolher quem leva, cadastre um colaborador com a função "Entregador".');
   }
 
-  // Sem o diálogo: a entrega da plataforma e a loja sem entregador. O servidor pediu quem leva (alguém acabou de cadastrar um
-  // entregador): abre o "Quem leva?".
-  async function despacharSemPerguntar(lista: any[], dica?: string) {
+  // Sem o diálogo: a entrega da plataforma, o pedido que o entregador já pegou pelo QR (o servidor mantém quem o reservou) e a
+  // loja sem entregador. O servidor pediu quem leva (alguém acabou de cadastrar um entregador, ou a reserva foi desfeita): abre o
+  // "Quem leva?".
+  async function despacharSemPerguntar(lista: any[], dica?: string, nome: string | null = null) {
     try {
       const r = await api.despacharVarios(lista.map((p) => ({ id: p.id, de: p.status })), null);
-      depoisDoDespacho(lista, r, null, dica);
+      depoisDoDespacho(lista, r, nome, dica);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'QUEM_LEVA') {
         setQuemLeva(lista);
@@ -434,7 +445,6 @@ export default function DeliveryPage() {
   // O que saiu e o que não saiu, pedido a pedido (a resposta diz o que foi feito — V150): o QR que chegou antes, o cliente
   // alterando (o diálogo de sempre, com um pedido só), a etapa que mudou.
   function depoisDoDespacho(lista: any[], r: RespostaDoDespachoDeVarios, nome: string | null, dica?: string) {
-    setQuemLeva(null);
     const com = nome ? ` com ${nome}` : '';
     if (r.despachados > 0)
       toast.success(
@@ -993,7 +1003,12 @@ export default function DeliveryPage() {
         <QuemLevaDialogo
           pedidos={quemLeva}
           aoFechar={() => setQuemLeva(null)}
-          aoTerminar={(r, nome) => depoisDoDespacho(quemLeva, r, nome)}
+          aoTerminar={(r, nome) => {
+            // Só o fim do próprio diálogo o fecha: a resposta de um despacho "sem perguntar" (o iFood da mesma seleção) não.
+            const doDialogo = quemLeva;
+            setQuemLeva(null);
+            depoisDoDespacho(doDialogo, r, nome);
+          }}
         />
       )}
 

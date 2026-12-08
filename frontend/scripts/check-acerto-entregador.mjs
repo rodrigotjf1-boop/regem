@@ -128,6 +128,17 @@ try {
   assert.equal(A.kdsPerguntaQuemLeva(entrega('despachado')), false, 'o QR já levou: não pergunta de novo');
   assert.equal(A.kdsPerguntaQuemLeva({ entrega: null }), false, 'retirada e entrega da plataforma: não pergunta');
   assert.equal(A.kdsPerguntaQuemLeva(null), false);
+  // "Se o entregador ler o QR antes do despacho, ele leva sem o diálogo" (AE-8): a reserva da fila, no KDS e no Painel.
+  assert.equal(
+    A.kdsPerguntaQuemLeva({ entrega: { ...entrega('pronto').entrega, jaTemQuemLeva: true } }),
+    false,
+    'KDS: o QR lido na fila (a reserva) leva sem o diálogo',
+  );
+  assert.equal(A.kdsPerguntaQuemLeva({ entrega: { ...entrega('pronto').entrega, jaTemQuemLeva: false } }), true);
+  assert.equal(A.jaTemQuemLeva({ entregadorId: 'e1' }), true, 'Painel: o pedido reservado pelo QR sai sem o diálogo');
+  assert.equal(A.jaTemQuemLeva({ entregadorId: null }), false);
+  assert.equal(A.jaTemQuemLeva({}), false);
+  assert.equal(A.jaTemQuemLeva(null), false);
   assert.equal(A.entregadorNoKds({ emRota: 0 }), 'na loja');
   assert.equal(A.entregadorNoKds({ emRota: 2 }), 'em rota com 2');
 
@@ -163,6 +174,14 @@ try {
   );
   assert.equal(A.apresentarDaComanda({ partes: [pc('outro', 'A combinar', 20)] }), 'Apresentar R$ 20,00 (a combinar)');
   assert.equal(A.apresentarDaComanda({ partes: [] }), 'Nada a apresentar');
+  // A desmarcada com outras marcadas (o dinheiro dela não veio): fica no débito, sem o troco que a loja deu (P:651).
+  assert.equal(A.fraseDaDesmarcada({ partes: [dinC(56.5, 3.5, 60)] }, 'Carlos'), 'Desmarcada: fica no débito de Carlos (R$ 60,00 em notas)');
+  assert.equal(
+    A.fraseDaDesmarcada(dividida, 'Ana'),
+    'Desmarcada: fica no débito de Ana (R$ 50,00 em notas e o comprovante de R$ 58,50)',
+  );
+  assert.equal(A.fraseDaDesmarcada({ partes: [pc('outro', 'A combinar', 20)] }, 'Ana'), 'Desmarcada: fica no débito de Ana (R$ 20,00 a combinar)');
+  assert.equal(A.fraseDaDesmarcada({ partes: [] }, 'Ana'), 'Desmarcada: fica no débito de Ana');
 
   const andamento = (extra) => ({ status: 'despachado', despachadoEm: null, entregueEm: null, pedeCodigo: false, codigoDoCanal: null, ...extra });
   assert.deepEqual(
@@ -682,6 +701,29 @@ try {
       });
   const painel = ler('app', 'delivery', 'page.tsx');
   assert.match(painel, /Confira em Delivery › Relatórios de entrega\./, 'painel: o pedido fora do Painel não aponta os Relatórios de entrega');
+  // O "Despachar": o pedido que o entregador já pegou pelo QR sai sem o diálogo, e só o fim do diálogo o fecha (AE-8).
+  assert.match(painel, /const reservados = daLoja\.filter\(\(p\) => jaTemQuemLeva\(p\)\);/, 'painel: o pedido reservado pelo QR abre o "Quem leva?"');
+  assert.match(painel, /setQuemLeva\(semQuemLeva\);/, 'painel: o "Quem leva?" não leva só os pedidos sem quem leva');
+  const corpoDoDepois = painel.slice(painel.indexOf('function depoisDoDespacho('), painel.indexOf('function retornar('));
+  assert.ok(
+    corpoDoDepois.length > 0 && !corpoDoDepois.includes('setQuemLeva('),
+    'painel: a resposta de um despacho "sem perguntar" fecha o "Quem leva?" aberto para outro grupo',
+  );
+
+  // A gaveta do acerto: a comanda desmarcada com outras marcadas diz que fica no débito (P:651); a que nunca foi marcada segue
+  // com o "Apresentar …" (as comandas abrem sem marca, AE-5), e o "Desmarcar todas" recomeça.
+  const gaveta = ler('components', 'delivery', 'acerto-gaveta.tsx');
+  assert.match(
+    gaveta,
+    /const desmarcada = !c\.aConferir && !marcada && parcial && jaMarcadas\.has\(c\.pedidoId\);/,
+    'gaveta: a linha desmarcada não segue a regra (marcada antes, com outras marcadas)',
+  );
+  assert.match(gaveta, /\?\s*fraseDaDesmarcada\(c, nome\)\s*:\s*apresentarDaComanda\(c\)/, 'gaveta: a desmarcada não diz que fica no débito');
+  const corpoDoDesmarcar = gaveta.slice(gaveta.indexOf('const desmarcarTodas = () => {'), gaveta.indexOf('async function eDeste('));
+  assert.ok(
+    corpoDoDesmarcar.includes('setMarcadas(new Map());') && corpoDoDesmarcar.includes('setJaMarcadas(new Set());'),
+    'gaveta: o "Desmarcar todas" não recomeça a conferência',
+  );
 
   // O relatório: as duas partes — os pedidos do dia e do turno (AE-15) e as entregas por entregador.
   const pagina = ler('app', 'delivery', 'relatorios', 'page.tsx');
@@ -714,6 +756,10 @@ try {
     'KDS de despacho: o "Entregue ao entregador" não manda quem leva (AE-8)',
   );
   assert.match(api, /kdsDespachoAcao: \([\s\S]*?entregadorId\?: string;\s*semEntregador\?: true;/, 'api: o despacho do KDS sem o quem leva');
+  // A recusa "fulano leu o QR" (a reserva da fila no meio) fecha o "Quem leva?": a fila relida não pergunta mais.
+  const kdsDespacho = ler('components', 'kds', 'kds-despacho.tsx');
+  assert.match(kdsDespacho, /if \(r\.code === 'JA_TEM_QUEM_LEVA'\) setQuemLeva\(null\);/, 'KDS: a recusa "leu o QR" deixa o "Quem leva?" aberto');
+  assert.match(kds, /code: typeof e\?\.code === 'string' \? e\.code : null/, 'KDS: o código da recusa não chega ao despacho');
 
   // O "Fechar turno" do caixa de entregas (AE-11): avisa o que está na rua, sem travar o fechamento nem mostrar o esperado.
   const caixa = ler('components', 'pdv', 'caixa-panel.tsx');

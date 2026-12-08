@@ -235,6 +235,16 @@ export function pedeQuemLeva(p: any): boolean {
   return p?.pago !== true && centavosDevidosNaPorta(p?.total, p?.pagamentos, p) > 0;
 }
 
+/**
+ * A escolha do "Quem leva?" que trocaria quem já leu o QR do pedido (a reserva da fila, AE-8 — "Se o entregador ler o QR antes do
+ * despacho, ele leva sem o diálogo"): quem leu está com o pedido na mão, e o débito iria para quem não levou. A recusa diz quem:
+ * "Carlos leu o QR deste pedido e vai levá-lo." — sem o nome, "Alguém leu…".
+ */
+export function fraseJaTemQuemLeva(nome: string | null | undefined): string {
+  const n = String(nome ?? '').trim();
+  return `${n || 'Alguém'} leu o QR deste pedido e vai levá-lo.`;
+}
+
 /** O cartão do pedido no KDS de despacho (AE-8): a MESMA comanda do acerto ("A receber: R$ 55,00 · Dinheiro · levar troco R$ 45,00"). */
 export function aReceberNoDespacho(p: any): { pedeQuemLeva: boolean; aReceber: number; troco: number; formas: string[] } {
   const pede = pedeQuemLeva(p);

@@ -50,7 +50,14 @@ import {
   SENHA_SEM_CODIGO_INVALIDA,
 } from './codigo-na-conclusao';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
-import { MINUTOS_PARA_FINALIZAR_O_PAGO, aReceberNoDespacho, aReceberNoPainel, pedeQuemLeva, type ParteNoDespacho } from './acerto-entregador';
+import {
+  MINUTOS_PARA_FINALIZAR_O_PAGO,
+  aReceberNoDespacho,
+  aReceberNoPainel,
+  fraseJaTemQuemLeva,
+  pedeQuemLeva,
+  type ParteNoDespacho,
+} from './acerto-entregador';
 import type { EntregaNoDespacho, ResultadoDoDespachoNoKds } from '../producao-pedido/despachante-do-kds';
 import { rawDoPagamento } from './raw-do-pagamento';
 import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
@@ -248,6 +255,16 @@ const EVENTO_CODIGO = 'codigo_entrega';
  * cardápio online.
  */
 export type OpcoesDoAceite = { avisoNoResumo?: boolean };
+
+/**
+ * A gravação do despacho confere QUEM LEVA (V141, AE-8): o entregador do pedido como foi lido — ou já o escolhido agora (o mesmo
+ * entregador que leu o QR no meio e o escolhido pela tela: a mesma intenção). O QR lido entre a leitura e a gravação (a reserva da
+ * fila) faz a gravação não acontecer, e o `despachar` diz quem leu.
+ */
+function quemLevaComoLido(lido: string | null, escolhido: string | null): SQL {
+  const comoLido = lido ? eq(pedidoExterno.entregadorId, lido) : isNull(pedidoExterno.entregadorId);
+  return escolhido ? (or(comoLido, eq(pedidoExterno.entregadorId, escolhido)) as SQL) : comoLido;
+}
 
 @Injectable()
 export class DeliveryService {
@@ -2365,6 +2382,10 @@ export class DeliveryService {
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): o despacho direto também espera.
     await this.travas?.exigirSemTrava(tenantId, id);
     await this.conferirEntregador(tenantId, dados?.entregadorId);
+    // AE-8: o entregador que leu o QR (a reserva da fila) leva — a escolha de outro não o troca, nesta porta também (a mesma
+    // régua do despacho de vários e do KDS, V74; a rota de um pedido só segue aberta). Sem escolha, sai com quem leu.
+    if (dados?.entregadorId && ped.entregadorId && String(ped.entregadorId) !== String(dados.entregadorId))
+      throw new ConflictException({ code: 'JA_TEM_QUEM_LEVA', message: fraseJaTemQuemLeva(ped.entregadorNome) });
     // AE-8: o pedido a receber só sai com quem leva — antes de gravar (V86).
     await this.exigirQuemLeva(tenantId, ped, dados?.entregadorId);
     // Gravação CONDICIONAL à etapa lida (V43): dois "Despachar" juntos (dois cliques, o despacho de vários com o painel de
@@ -2384,12 +2405,24 @@ export class DeliveryService {
             : ped.entregadorTelefone,
         updatedAt: new Date(),
       })
-      .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, ped.status)))
+      .where(
+        and(
+          eq(pedidoExterno.id, id),
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.status, ped.status),
+          // Quem leva também é condição (V141): o entregador que leu o QR entre a leitura e a gravação (a reserva da fila) não é
+          // trocado calado — vale o entregador lido ou o escolhido agora.
+          quemLevaComoLido(ped.entregadorId ?? null, dados?.entregadorId || null),
+        ),
+      )
       .returning();
     if (!row) {
       // O outro despacho levou o pedido para onde este queria: a mesma intenção, já cumprida (sem repetir os avisos).
       const agora = await this.carregar(tenantId, id);
       if (agora.status === 'despachado') return agora;
+      // O entregador leu o QR do pedido no meio (a reserva da fila): ele leva — a escolha não o troca (AE-8).
+      if (agora.status === ped.status && (agora.entregadorId ?? null) !== (ped.entregadorId ?? null))
+        throw new ConflictException({ code: 'JA_TEM_QUEM_LEVA', message: fraseJaTemQuemLeva(agora.entregadorNome) });
       throw new ConflictException('O pedido mudou de etapa enquanto você despachava. A tela vai atualizar.');
     }
     void this.flash.flashPedidos([row.id]); // push imediato → app do entregador vê em segundos
@@ -6640,6 +6673,7 @@ export class DeliveryService {
         tipo: pedidoExterno.tipo,
         canal: pedidoExterno.canal,
         status: pedidoExterno.status,
+        entregadorId: pedidoExterno.entregadorId,
         pago: pedidoExterno.pago,
         total: pedidoExterno.total,
         valorPagoCliente: pedidoExterno.valorPagoCliente,
@@ -6669,7 +6703,8 @@ export class DeliveryService {
     }
     for (const [comandaId, ps] of porComanda) {
       if (ps.length !== 1) continue;
-      m.set(comandaId, { status: String(ps[0].status), ...aReceberNoDespacho(ps[0]) });
+      // `jaTemQuemLeva`: o entregador leu o QR antes do despacho (a reserva da fila) — o KDS não pergunta, como o Painel (AE-8).
+      m.set(comandaId, { status: String(ps[0].status), jaTemQuemLeva: !!ps[0].entregadorId, ...aReceberNoDespacho(ps[0]) });
     }
     return m;
   }
@@ -6703,6 +6738,10 @@ export class DeliveryService {
     const ped = daLoja[0];
     await this.conferirEntregador(tenantId, entregadorId);
     if (ped.status === 'despachado') return { pedidoId: String(ped.id) };
+    // O entregador leu o QR deste pedido depois que o KDS mostrou o cartão (a reserva da fila): ele está com o pedido na mão — a
+    // escolha não o troca (o débito iria para quem não levou). Recusa ANTES de gravar os cartões (V86); a fila relida não pergunta.
+    if (entregadorId && ped.entregadorId && String(ped.entregadorId) !== entregadorId)
+      throw new ConflictException({ code: 'JA_TEM_QUEM_LEVA', message: fraseJaTemQuemLeva(ped.entregadorNome) });
     await this.travas?.exigirSemTrava(tenantId, ped.id);
     await this.exigirQuemLeva(tenantId, ped, entregadorId);
     return { pedidoId: String(ped.id) };
@@ -6738,6 +6777,9 @@ export class DeliveryService {
           return { ok: true, jaFeito: true, entregadorNome: antes.entregadorNome ?? null };
         return jaSaiu(antes.entregadorNome ?? null);
       }
+      // O entregador que leu o QR depois da conferência (a reserva da fila) fica com o pedido: a resposta diz com quem (V150).
+      if (entregadorId && antes.entregadorId && String(antes.entregadorId) !== entregadorId)
+        return { ok: false, code: 'JA_TEM_QUEM_LEVA', erro: fraseJaTemQuemLeva(antes.entregadorNome), entregadorNome: antes.entregadorNome ?? null };
       const row: any = await this.despachar(tenantId, pedidoId, {
         entregadorId,
         entregadorNome: ent?.nome ?? null,
@@ -6808,6 +6850,12 @@ export class DeliveryService {
             continue;
           }
           throw new ConflictException('O pedido mudou de etapa enquanto você despachava. A tela vai atualizar.');
+        }
+        // O entregador leu o QR deste pedido depois que a tela abriu o "Quem leva?" (a reserva da fila): ele está com o pedido na
+        // mão — a escolha não o troca (o débito iria para quem não levou). A tela relê e o pedido sai sem o diálogo (AE-8).
+        if (ent && atual.entregadorId && String(atual.entregadorId) !== ent.id) {
+          resultados.push({ id: p.id, ok: false, code: 'JA_TEM_QUEM_LEVA', erro: fraseJaTemQuemLeva(atual.entregadorNome) });
+          continue;
         }
         const row: any = await this.despachar(tenantId, p.id, {
           entregadorId: ent?.id ?? null,

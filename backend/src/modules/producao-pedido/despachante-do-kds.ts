@@ -23,6 +23,13 @@ export interface EntregaNoDespacho {
    * sempre: a tela sabe pela lista vazia.
    */
   pedeQuemLeva: boolean;
+  /**
+   * O pedido já tem quem leva: o entregador leu o QR do cupom antes do despacho (a reserva da fila — só ela grava o entregador num
+   * pedido que ainda não saiu, e desfazer a reserva limpa os dois juntos). O "Entregue ao entregador" não pergunta: os cartões
+   * saem e o pedido segue com quem o reservou, como antes (AE-8). A MESMA régua do "Despachar" do servidor (`exigirQuemLeva`: o
+   * pedido com entregador não pede a escolha — V74). Sem o nome: a fila do despacho não leva dado pessoal.
+   */
+  jaTemQuemLeva: boolean;
   /** O que o entregador recebe na porta (0 = nada: pago antes). */
   aReceber: number;
   /** O troco que a loja manda junto (a nota do cliente menos a parte em dinheiro). */

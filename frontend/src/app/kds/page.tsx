@@ -1313,7 +1313,7 @@ export default function KdsPage() {
       return { erro: null, despacho: r?.despacho ?? null };
     } catch (e: any) {
       void carregarFila();
-      return { erro: e?.message || 'Não consegui agora. Tente de novo.' };
+      return { erro: e?.message || 'Não consegui agora. Tente de novo.', code: typeof e?.code === 'string' ? e.code : null };
     }
   }
   // Os entregadores do "Quem leva?" deste KDS de despacho (AE-8).

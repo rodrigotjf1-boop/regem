@@ -3,6 +3,7 @@ import {
   aReceberNoPainel,
   comandaDoAcerto,
   finalizaSozinhoEm,
+  fraseJaTemQuemLeva,
   grupoDaForma,
   oQueMudou,
   pedeQuemLeva,
@@ -222,6 +223,13 @@ describe('acerto do entregador — o pago finaliza sozinho 30 minutos depois de 
 // pergunta segue a régua do "Despachar" do servidor (`pedeQuemLeva`, V74).
 describe('acerto do entregador — o cartão do KDS de despacho e o "Quem leva?" (AE-8)', () => {
   const entrega = { id: 'p9', status: 'pronto', pago: false, tipo: 'entrega', canal: 'cardapio', entregadorId: null };
+
+  it('a escolha que trocaria quem leu o QR é recusada dizendo quem leu, sem inventar nome', () => {
+    expect(fraseJaTemQuemLeva('Carlos')).toBe('Carlos leu o QR deste pedido e vai levá-lo.');
+    expect(fraseJaTemQuemLeva('  Ana  ')).toBe('Ana leu o QR deste pedido e vai levá-lo.');
+    expect(fraseJaTemQuemLeva('   ')).toBe('Alguém leu o QR deste pedido e vai levá-lo.');
+    expect(fraseJaTemQuemLeva(null)).toBe('Alguém leu o QR deste pedido e vai levá-lo.');
+  });
 
   it('dinheiro com troco: "A receber: R$ 55,00 · Dinheiro · levar troco R$ 45,00" e pergunta quem leva', () => {
     expect(aReceberNoDespacho({ ...entrega, total: '55.00', formaPagamento: 'Dinheiro', trocoPara: '100.00' })).toEqual({

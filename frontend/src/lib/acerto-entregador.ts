@@ -335,6 +335,9 @@ export function oQueLevar(aReceberes: AReceberDoPedido[], nome: string): string 
 /** O pedido de entrega da loja no cartão do KDS de despacho (o campo `entrega` da fila — AE-8). */
 export interface EntregaNoCartao {
   status: string;
+  /** O entregador leu o QR do cupom antes do despacho (a reserva da fila): o "Entregue ao entregador" não pergunta. Ausente = o
+   *  servidor de antes (pergunta, como antes desta mudança). */
+  jaTemQuemLeva?: boolean;
   pedeQuemLeva: boolean;
   aReceber: number;
   troco: number;
@@ -349,9 +352,20 @@ export function aReceberNoCartao(e: Pick<EntregaNoCartao, 'aReceber' | 'troco' |
   return `A receber: ${brl(e.aReceber)}${formas}${troco}`;
 }
 
-/** O "Entregue ao entregador" pergunta quem leva: o pedido de entrega da loja que ainda não saiu (o QR não o levou antes). */
+/**
+ * O "Entregue ao entregador" pergunta quem leva: o pedido de entrega da loja que ainda não saiu e que nenhum entregador pegou pelo
+ * QR — nem despachando (fora da fila), nem reservando (o 1º da fila). "Se o entregador ler o QR antes do despacho, ele leva sem o
+ * diálogo" (AE-8): os cartões saem e o pedido segue com quem leu.
+ */
 export const kdsPerguntaQuemLeva = (p: { entrega?: EntregaNoCartao | null } | null | undefined) =>
-  !!p?.entrega && p.entrega.status !== 'despachado';
+  !!p?.entrega && p.entrega.status !== 'despachado' && !p.entrega.jaTemQuemLeva;
+
+/**
+ * O pedido do Painel que já tem quem leva: o entregador leu o QR do cupom antes do despacho (a reserva da fila — só ela grava o
+ * entregador num pedido que ainda não saiu). O "Despachar" não abre o "Quem leva?": o pedido sai com quem o reservou. A MESMA régua
+ * do servidor (`exigirQuemLeva`: o pedido com entregador não pede a escolha — V74).
+ */
+export const jaTemQuemLeva = (p: { entregadorId?: string | null } | null | undefined) => !!p?.entregadorId;
 
 /** O botão do entregador no KDS: "na loja" · "em rota com 2". */
 export const entregadorNoKds = (e: Pick<EntregadorParaDespacho, 'emRota'>) => (e.emRota ? `em rota com ${e.emRota}` : 'na loja');
@@ -650,6 +664,21 @@ export function apresentarDaComanda(c: Pick<ComandaDoAcerto, 'partes'>): string 
   if (!itens.length) return 'Nada a apresentar';
   const lista = itens.length === 1 ? itens[0] : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`;
   return `Apresentar ${lista}`;
+}
+
+/**
+ * A comanda que a pessoa marcou e depois desmarcou, com outras marcadas (o dinheiro dela não veio): "Desmarcada: fica no débito de
+ * Carlos (R$ 60,00 em notas)". A que nunca foi marcada segue com o "Apresentar …" — as comandas abrem sem marca (AE-5).
+ */
+export function fraseDaDesmarcada(c: Pick<ComandaDoAcerto, 'partes'>, nome: string): string {
+  const itens = c.partes.map((x) => {
+    if (x.grupo === 'dinheiro') return `${brl(x.apresentar)} em notas`;
+    if (x.grupo === 'outro') return `${brl(x.apresentar)} a combinar`;
+    return `o comprovante de ${brl(x.apresentar)}`;
+  });
+  if (!itens.length) return `Desmarcada: fica no débito de ${nome}`;
+  const lista = itens.length === 1 ? itens[0] : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`;
+  return `Desmarcada: fica no débito de ${nome} (${lista})`;
 }
 
 /** "saiu 18:42 · em rota · pede o código do cliente" · "saiu 19:20 · entregue 19:41". */

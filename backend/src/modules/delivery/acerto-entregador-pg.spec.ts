@@ -345,11 +345,18 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       const div = await noDespacho({ total: 88.5, pagamentos: DIVIDIDO });
       const fila: any = await producao.filaDespacho(T, DESP, { unidadeId: U });
       const entrega = (comanda: string) => fila.pedidos.find((p: any) => p.comandaId === comanda)?.entrega;
-      expect(entrega(din.comanda)).toEqual({ status: 'pronto', pedeQuemLeva: true, aReceber: 55, troco: 45, formas: ['Dinheiro'] });
-      expect(entrega(pago.comanda)).toEqual({ status: 'pronto', pedeQuemLeva: false, aReceber: 0, troco: 0, formas: [] });
-      expect(entrega(div.comanda)).toEqual({ status: 'pronto', pedeQuemLeva: true, aReceber: 88.5, troco: 20, formas: ['Dinheiro', 'Crédito'] });
-      // Só estas cinco: nem o nome do cliente, nem o código de entrega dele.
-      expect(Object.keys(entrega(din.comanda)).sort()).toEqual(['aReceber', 'formas', 'pedeQuemLeva', 'status', 'troco']);
+      expect(entrega(din.comanda)).toEqual({ status: 'pronto', jaTemQuemLeva: false, pedeQuemLeva: true, aReceber: 55, troco: 45, formas: ['Dinheiro'] });
+      expect(entrega(pago.comanda)).toEqual({ status: 'pronto', jaTemQuemLeva: false, pedeQuemLeva: false, aReceber: 0, troco: 0, formas: [] });
+      expect(entrega(div.comanda)).toEqual({
+        status: 'pronto',
+        jaTemQuemLeva: false,
+        pedeQuemLeva: true,
+        aReceber: 88.5,
+        troco: 20,
+        formas: ['Dinheiro', 'Crédito'],
+      });
+      // Só estas seis: nem o nome do cliente, nem o código de entrega dele, nem o nome de quem leva.
+      expect(Object.keys(entrega(din.comanda)).sort()).toEqual(['aReceber', 'formas', 'jaTemQuemLeva', 'pedeQuemLeva', 'status', 'troco']);
       const { entregadores } = await producao.entregadoresDoDespacho(T, DESP);
       expect(entregadores.map((e) => e.nome)).toEqual(['Carlos', 'Jonas']);
     });
@@ -429,6 +436,31 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       expect(await lerPedido(a.id)).toMatchObject({ status: 'despachado', entregador: JONAS });
       const b = await saiuComJonas();
       expect((await entregue(b.comanda, { entregadorId: JONAS })).despacho).toEqual({ ok: true, jaFeito: true, entregadorNome: 'Jonas' });
+    });
+
+    it('o QR lido na fila antes do despacho (a reserva): o KDS não pergunta, e a escolha de outro é recusada antes de gravar', async () => {
+      // A reserva da fila (o QR lido pelo 1º da fila): o entregador fica no pedido, que segue pronto até o "Iniciar entrega(s)".
+      const x = await noDespacho({ total: 30 });
+      await q(`update pedido_externo set entregador_id = $2, entregador_nome = 'Jonas', reservado_em = now() where id = $1`, [x.id, JONAS]);
+      const fila: any = await producao.filaDespacho(T, DESP, { unidadeId: U });
+      expect(fila.pedidos.find((p: any) => p.comandaId === x.comanda)?.entrega).toMatchObject({ status: 'pronto', jaTemQuemLeva: true });
+      // A tela de antes (aberta antes da leitura) escolheu outro: nada muda — nem o cartão, nem quem leva.
+      const e = await erroDe(entregue(x.comanda, { entregadorId: CARLOS }));
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(codigoDe(e)).toBe('JA_TEM_QUEM_LEVA');
+      expect(e.message).toBe('Jonas leu o QR deste pedido e vai levá-lo.');
+      expect(await situacaoDoCartao(x.comanda)).toEqual(['pronto']);
+      expect(await lerPedido(x.id)).toMatchObject({ status: 'pronto', entregador: JONAS });
+      // Lido entre a conferência e o despacho (os cartões já saíram): fica com quem leu, e a resposta diz com quem (V150).
+      expect(await delivery.despacharPeloKds(T, x.id, CARLOS)).toEqual({
+        ok: false,
+        code: 'JA_TEM_QUEM_LEVA',
+        erro: 'Jonas leu o QR deste pedido e vai levá-lo.',
+        entregadorNome: 'Jonas',
+      });
+      // Sem o diálogo (o KDS não pergunta): os cartões saem e o pedido segue com quem o reservou, como antes.
+      expect(await entregue(x.comanda)).toEqual({ ok: true, situacao: 'entregue', cartoes: 1 });
+      expect(await lerPedido(x.id)).toMatchObject({ status: 'pronto', entregador: JONAS });
     });
 
     it('o entregador de outra empresa é recusado antes de gravar', async () => {
@@ -553,6 +585,72 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
         despachados: 1,
         resultados: [{ id: comCarlos.id, ok: true, jaFeito: true }],
       });
+    });
+
+    it('"Despachar vários": o QR lido na fila (a reserva) — a escolha de outro é recusada, antes ou no meio; sem escolha, sai com quem leu', async () => {
+      const RUI = await entregador(T, 'Rui');
+      const reservar = (id: string) =>
+        q(`update pedido_externo set entregador_id = $2, entregador_nome = 'Rui', reservado_em = now() where id = $1`, [id, RUI]);
+      const recusa = (id: string) => ({ id, ok: false, code: 'JA_TEM_QUEM_LEVA', erro: 'Rui leu o QR deste pedido e vai levá-lo.' });
+      // Antes: o QR foi lido depois que a tela abriu o "Quem leva?".
+      const antes = await pedido(T);
+      await reservar(antes.id);
+      // No meio: entre a leitura do `despachar` e a gravação condicional (a trava do cliente é conferida nesse intervalo).
+      const noMeio = await pedido(T);
+      const travas = (delivery as any).travas;
+      const original = travas.exigirSemTrava.bind(travas);
+      const espiao = jest.spyOn(travas, 'exigirSemTrava').mockImplementation(async (t: any, id: any) => {
+        if (id === noMeio.id) await reservar(noMeio.id);
+        return original(t, id);
+      });
+      try {
+        const r = await delivery.despacharVarios(
+          T,
+          [
+            { id: antes.id, de: 'pronto' },
+            { id: noMeio.id, de: 'pronto' },
+          ],
+          CARLOS,
+        );
+        expect(r).toEqual({ despachados: 0, resultados: [recusa(antes.id), recusa(noMeio.id)] });
+      } finally {
+        espiao.mockRestore();
+      }
+      for (const x of [antes, noMeio]) expect(await lerPedido(x.id)).toMatchObject({ status: 'pronto', entregador: RUI });
+      // Sem escolha (o Painel não pergunta ao pedido que já tem quem leva): sai com quem leu o QR.
+      expect(await delivery.despacharVarios(T, [{ id: antes.id, de: 'pronto' }], null)).toEqual({
+        despachados: 1,
+        resultados: [{ id: antes.id, ok: true }],
+      });
+      expect(await lerPedido(antes.id)).toMatchObject({ status: 'despachado', entregador: RUI });
+      // A mesma pessoa escolhida: a mesma intenção, sai com ela.
+      expect(await delivery.despacharVarios(T, [{ id: noMeio.id, de: 'pronto' }], RUI)).toEqual({
+        despachados: 1,
+        resultados: [{ id: noMeio.id, ok: true }],
+      });
+      expect(await lerPedido(noMeio.id)).toMatchObject({ status: 'despachado', entregador: RUI });
+    });
+
+    it('o "Despachar" de um pedido só (a rota segue aberta): a escolha de outro para o QR lido é recusada antes de gravar; sem escolha ou com quem leu, sai com ele', async () => {
+      const LIA = await entregador(T, 'Lia');
+      const reservar = (id: string) =>
+        q(`update pedido_externo set entregador_id = $2, entregador_nome = 'Lia', reservado_em = now() where id = $1`, [id, LIA]);
+      const a = await pedido(T);
+      await reservar(a.id);
+      // Uma tela de antes (ou outra porta) escolheu outro: nada muda — o pedido segue pronto com quem leu o QR.
+      const e = await erroDe(delivery.despachar(T, a.id, { entregadorId: CARLOS, entregadorNome: 'Carlos' }));
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(codigoDe(e)).toBe('JA_TEM_QUEM_LEVA');
+      expect(e.message).toBe('Lia leu o QR deste pedido e vai levá-lo.');
+      expect(await lerPedido(a.id)).toMatchObject({ status: 'pronto', entregador: LIA, entregador_nome: 'Lia' });
+      // Sem escolha: sai com quem leu o QR.
+      await delivery.despachar(T, a.id);
+      expect(await lerPedido(a.id)).toMatchObject({ status: 'despachado', entregador: LIA, entregador_nome: 'Lia' });
+      // A mesma pessoa escolhida: a mesma intenção, sai com ela.
+      const b = await pedido(T);
+      await reservar(b.id);
+      await delivery.despachar(T, b.id, { entregadorId: LIA, entregadorNome: 'Lia' });
+      expect(await lerPedido(b.id)).toMatchObject({ status: 'despachado', entregador: LIA, entregador_nome: 'Lia' });
     });
 
     it('o a receber do diálogo: a mesma conta do KDS, na ordem pedida, só da loja em uso e sem nome de pessoa', async () => {

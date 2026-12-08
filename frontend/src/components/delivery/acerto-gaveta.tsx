@@ -19,6 +19,7 @@ import {
   clienteDaComanda,
   detalheDaForma,
   formaDoAcerto,
+  fraseDaDesmarcada,
   fraseDosPagos,
   MOTIVO_DE_CONFERIR,
   numeroDoPedido,
@@ -73,6 +74,9 @@ export function AcertoGaveta({
   const [seletor, setSeletor] = useState<AcertoDoEntregador['entregadores']>([]);
   /** pedidoId → a versão que a pessoa marcou (mudou a versão, a marca cai: a comanda é outra). */
   const [marcadas, setMarcadas] = useState<Map<string, string>>(new Map());
+  /** As que a pessoa já marcou alguma vez (desde o "Desmarcar todas"): desmarcada com outras marcadas, a linha diz que fica no
+   *  débito (o dinheiro dela não veio); a que nunca foi marcada segue com o "Apresentar …". */
+  const [jaMarcadas, setJaMarcadas] = useState<Set<string>>(new Set());
   const [codigos, setCodigos] = useState<Record<string, string>>({});
   const [conferindo, setConferindo] = useState(false);
   const [resultado, setResultado] = useState<{ resposta: RespostaDoRecebimento; nome: string; pagos: Pagos } | null>(null);
@@ -95,6 +99,11 @@ export function AcertoGaveta({
           setMarcadas((m) => {
             const x = new Map<string, string>();
             if (mesmo) for (const c of d.comandas) if (!c.aConferir && m.get(c.pedidoId) === c.versao) x.set(c.pedidoId, c.versao);
+            return x;
+          });
+          setJaMarcadas((s) => {
+            const x = new Set<string>();
+            if (mesmo) for (const c of d.comandas) if (!c.aConferir && s.has(c.pedidoId)) x.add(c.pedidoId);
             return x;
           });
           setCodigos((cs) => {
@@ -176,13 +185,25 @@ export function AcertoGaveta({
   const ocupado = conferindo || !!trocando;
   const n = marcadasLista.length;
 
-  const alternar = (c: ComandaDoAcerto) =>
+  const alternar = (c: ComandaDoAcerto) => {
     setMarcadas((m) => {
       const x = new Map(m);
       if (x.get(c.pedidoId) === c.versao) x.delete(c.pedidoId);
       else x.set(c.pedidoId, c.versao);
       return x;
     });
+    // Marcar põe na lista; desmarcar a mantém (só se desmarca o que já foi marcado).
+    setJaMarcadas((s) => new Set(s).add(c.pedidoId));
+  };
+  const marcarTodas = () => {
+    setMarcadas(new Map(marcaveis.map((c) => [c.pedidoId, c.versao])));
+    setJaMarcadas(new Set(marcaveis.map((c) => c.pedidoId)));
+  };
+  // "Desmarcar todas" recomeça a conferência: nenhuma linha diz "Desmarcada".
+  const desmarcarTodas = () => {
+    setMarcadas(new Map());
+    setJaMarcadas(new Set());
+  };
 
   async function eDeste(c: ComandaDoAcerto) {
     if (!escolhido || trocando) return;
@@ -379,12 +400,12 @@ export function AcertoGaveta({
                           size="sm"
                           variant="ghost"
                           disabled={ocupado}
-                          onClick={() => setMarcadas(new Map(marcaveis.map((c) => [c.pedidoId, c.versao])))}
+                          onClick={marcarTodas}
                         >
                           Marcar todas
                         </Button>
                         <span aria-hidden="true">·</span>
-                        <Button type="button" size="sm" variant="ghost" disabled={ocupado} onClick={() => setMarcadas(new Map())}>
+                        <Button type="button" size="sm" variant="ghost" disabled={ocupado} onClick={desmarcarTodas}>
                           Desmarcar todas
                         </Button>
                       </span>
@@ -397,6 +418,8 @@ export function AcertoGaveta({
                       const idCod = `${base}-cod-${c.pedidoId}`;
                       const and = andamentoDaComanda(c);
                       const marcada = marcadas.get(c.pedidoId) === c.versao;
+                      // Desmarcada com outras marcadas: o recebimento a deixa de fora — a linha diz que fica no débito (P:651).
+                      const desmarcada = !c.aConferir && !marcada && parcial && jaMarcadas.has(c.pedidoId);
                       const codigo = codigos[c.pedidoId] ?? '';
                       const digitado = codigo.trim().length > 0;
                       return (
@@ -429,7 +452,11 @@ export function AcertoGaveta({
                             </p>
                             <p className="break-words">{pagamentoDaComanda(c)}</p>
                             <p id={idApres} className="break-words font-medium">
-                              {c.aConferir ? `Vai pelo Finalizar: ${MOTIVO_DE_CONFERIR[c.aConferir]}.` : apresentarDaComanda(c)}
+                              {c.aConferir
+                                ? `Vai pelo Finalizar: ${MOTIVO_DE_CONFERIR[c.aConferir]}.`
+                                : desmarcada
+                                  ? fraseDaDesmarcada(c, nome)
+                                  : apresentarDaComanda(c)}
                             </p>
                             <div className={LINHA_DE_ACAO}>
                               {c.pedeCodigo && !c.aConferir && (
