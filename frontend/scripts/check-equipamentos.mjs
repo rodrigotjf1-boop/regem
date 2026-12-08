@@ -156,6 +156,134 @@ try {
     assert.match(form, /podeCadastrarTipo\(t\.value, categoria\)/);
   });
 
+  // EDGE-R1-130 (auditoria do Edge, PDF 345cb252, 07/12/2026; V149) — o cenário do auditor: o formulário cadastra um terminal de
+  // ponto, a 1ª resposta se perde DEPOIS da gravação, o formulário libera o botão e a pessoa reenvia os mesmos valores. O servidor
+  // falso faz o que o de verdade faz com a chave (`equipamento.service.ts` › `criar`): a mesma chave e o mesmo pedido devolvem o
+  // gravado; sem chave, cada envio é um cadastro (o formulário antigo).
+  transpilar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
+  transpilar(join(src, 'lib', 'cadastro-com-chave.ts'), 'cadastro-com-chave.mjs', [["'./intencao-pendente'", "'./intencao-pendente.mjs'"]]);
+  const CC = await import(pathToFileURL(join(tmp, 'cadastro-com-chave.mjs')).href);
+  const armazemFalso = () => {
+    const m = new Map();
+    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  const servidorFalso = () => {
+    const linhas = [];
+    let perderProxima = false;
+    let recusar = null;
+    const assinatura = (c) => JSON.stringify(Object.keys(c).filter((k) => k !== 'chave' && c[k] !== undefined).sort().map((k) => [k, c[k]]));
+    return {
+      linhas,
+      perderAProxima: () => (perderProxima = true),
+      recusarAProxima: (e) => (recusar = e),
+      async criar(corpo) {
+        if (recusar) {
+          const e = recusar;
+          recusar = null;
+          throw e;
+        }
+        let r;
+        const ja = corpo.chave ? linhas.find((l) => l.chave === corpo.chave) : null;
+        if (ja) {
+          if (ja.assinatura !== assinatura(corpo)) throw Object.assign(new Error('já cadastrado'), { status: 409, code: 'EQUIPAMENTO_JA_CADASTRADO' });
+          r = { id: ja.id, token: ja.token, repetida: true };
+        } else {
+          const l = { id: `eq-${linhas.length + 1}`, token: `tok-${linhas.length + 1}`, chave: corpo.chave ?? null, assinatura: assinatura(corpo), nome: corpo.nome };
+          linhas.push(l);
+          r = { id: l.id, token: l.token };
+        }
+        if (perderProxima) {
+          perderProxima = false;
+          throw Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' }); // gravou, a resposta se perdeu
+        }
+        return r;
+      },
+    };
+  };
+  let seq = 0;
+  const novaChave = () => `chave-${String(++seq).padStart(4, '0')}`;
+  const corpoDoPonto = { tipo: 'terminal_ponto', nome: 'Ponto da entrada', unidadeId: 'A', setorId: undefined };
+  const enviar = (s, armazem, corpo = corpoDoPonto, dono = 'pessoa|A') =>
+    CC.enviarComChave({ armazem, tentativa: CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, dono, corpo, novaChave, enviar: (c) => s.criar(c) });
+  const casoAsync = async (nome, fn) => {
+    try {
+      await fn();
+      n++;
+      console.log('  ✓', nome);
+    } catch (e) {
+      falhas.push(nome);
+      console.log('  ✗', nome, '\n     ', String(e?.message ?? e).split('\n')[0]);
+    }
+  };
+
+  await casoAsync('EDGE-R1-130: o formulário ANTIGO (sem chave) — a resposta perdida e o reenvio criam DOIS terminais (o defeito)', async () => {
+    const s = servidorFalso();
+    s.perderAProxima();
+    await assert.rejects(s.criar({ ...corpoDoPonto }));
+    await s.criar({ ...corpoDoPonto });
+    assert.equal(s.linhas.length, 2);
+  });
+  await casoAsync('EDGE-R1-130: com a chave — a resposta perdida e o reenvio dos mesmos valores: UMA linha, o mesmo token', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem), /Sem conexão/);
+    const r = await enviar(s, armazem); // o botão voltou e a pessoa mandou de novo
+    assert.equal(s.linhas.length, 1);
+    assert.equal(r.id, 'eq-1');
+    assert.equal(r.token, 'tok-1');
+    assert.equal(r.repetida, true);
+  });
+  await casoAsync('EDGE-R1-130: a tentativa sem resposta sobrevive ao recarregar (a sessão da aba) e só a resposta a libera', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso(); // a sessão da aba: a gaveta nova (depois de recarregar) lê a mesma
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem));
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO) !== null, true);
+    await enviar(s, armazem);
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null); // a resposta liberou
+    // Depois da resposta, o MESMO conteúdo é outro cadastro de verdade: dois equipamentos com o mesmo nome continuam possíveis.
+    const outro = await enviar(s, armazem);
+    assert.equal(s.linhas.length, 2);
+    assert.notEqual(outro.id, 'eq-1');
+  });
+  await casoAsync('EDGE-R1-130: o 429 (limite de chamadas) não decide — a chave fica; o 409 do servidor decide — a chave sai', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem));
+    s.recusarAProxima(Object.assign(new Error('Muitas chamadas'), { status: 429, code: 'MUITAS_CHAMADAS' }));
+    await assert.rejects(enviar(s, armazem), /Muitas/);
+    const r = await enviar(s, armazem);
+    assert.equal(r.id, 'eq-1'); // a mesma chave depois do 429
+    assert.equal(s.linhas.length, 1);
+    s.recusarAProxima(Object.assign(new Error('já cadastrado'), { status: 409, code: 'EQUIPAMENTO_JA_CADASTRADO' }));
+    const e = await enviar(s, armazem).then(() => null, (x) => x);
+    assert.equal(CC.ehCadastroJaFeito(e), true);
+    assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null);
+    assert.equal(CC.ehCadastroJaFeito({ code: 'NETWORK' }), false);
+  });
+  await casoAsync('EDGE-R1-130: outra pessoa ou outra loja na mesma aba = outra tentativa (nunca a chave de outro dono)', async () => {
+    const s = servidorFalso();
+    const armazem = armazemFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, armazem, corpoDoPonto, 'pessoa|A'));
+    await enviar(s, armazem, corpoDoPonto, 'outra|A');
+    assert.equal(s.linhas.length, 2);
+  });
+  caso('EDGE-R1-130: o formulário e o "Novo PC com impressora" cadastram pelo envio com chave (nada de `api.criarEquipamento` direto)', () => {
+    const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
+    assert.match(form, /await enviarComChave\(\{[\s\S]*?tentativa: TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO,[\s\S]*?enviar: \(c\) => api\.criarEquipamento\(c\)/);
+    assert.match(form, /dono: donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(form, /if \(novo && ehCadastroJaFeito\(err\)\) aoMudarLista\?\.\(\);/);
+    assert.equal((form.match(/api\.criarEquipamento\(/g) ?? []).length, 1, 'o formulário chama o cadastro fora do envio com chave');
+    const novoPc = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8');
+    assert.match(novoPc, /await enviarComChave\(\{[\s\S]*?enviar: \(c\) => api\.criarEquipamento\(c\)/);
+    assert.equal((novoPc.match(/api\.criarEquipamento\(/g) ?? []).length, 1);
+    const pagina = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
+    assert.match(pagina, /aoMudarLista=\{\(\) => void reload\(\)\}/);
+  });
+
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);
     process.exitCode = 1;

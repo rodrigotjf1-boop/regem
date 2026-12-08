@@ -1,7 +1,10 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { api, getUnidadeAtual } from '@/lib/api';
+import { api, getColaboradorDaSessao, getUnidadeAtual } from '@/lib/api';
+import { TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, ehCadastroJaFeito, enviarComChave } from '@/lib/cadastro-com-chave';
+import { donoDaIntencao, sessaoDoNavegador } from '@/lib/intencao-pendente';
+import { uuid } from '@/lib/uuid';
 import { Button } from '@/components/ui/button';
 import { Chave } from '@/components/ui/chave';
 import { Input } from '@/components/ui/input';
@@ -44,7 +47,7 @@ const FORMAS_DA_VIA: { v: 'itens' | 'completo'; rotulo: string; exemplo: LinhaDe
 //    cadastro, a impressora de cupom do caixa, a impressão por etapa e o próximo KDS, a impressora);
 //    um só "Salvar alterações" chama as que mudaram, e só com o que mudou.
 export function EquipamentoForm({
-  item, todos, unidades, setores, servidorAtivo, categoria, voltarPara, aoFechar, aoCadastrar, aoSalvar,
+  item, todos, unidades, setores, servidorAtivo, categoria, voltarPara, aoFechar, aoCadastrar, aoSalvar, aoMudarLista,
 }: {
   /** `null` = novo equipamento. */
   item: any | null;
@@ -61,6 +64,8 @@ export function EquipamentoForm({
   aoCadastrar: (novo: { id: string; tipo: string; nome: string; token: string }, aviso: string) => void;
   /** `algo` = alguma parte foi gravada (mesmo que outra tenha falhado). */
   aoSalvar: () => void;
+  /** O cadastro desta tentativa já existia (409 da chave — EDGE-R1-130): a lista relê, a gaveta fica com o aviso. */
+  aoMudarLista?: () => void;
 }) {
   const formId = useId();
   const novo = !item;
@@ -135,7 +140,7 @@ export function EquipamentoForm({
   const conexaoParaSalvar = () => (local ? { conexao: 'local', dispositivo: f.dispositivo.trim() || null } : { conexao: 'rede', host: f.host.trim() || null, porta: f.porta ? Number(f.porta) : null });
 
   async function cadastrar() {
-    const criado: any = await api.criarEquipamento({
+    const corpo: Record<string, unknown> = {
       tipo: f.tipo,
       nome: f.nome.trim(),
       unidadeId: f.unidadeId || undefined,
@@ -158,6 +163,16 @@ export function EquipamentoForm({
       formaProducao: imp && f.fazProducao ? f.formaProducao : undefined,
       impressoraPadraoId: pdv && f.impressoraPadraoId ? f.impressoraPadraoId : undefined,
       pdvMainId: salao && f.pdvMainId ? f.pdvMainId : undefined,
+    };
+    // A CHAVE DA TENTATIVA (EDGE-R1-130, V149): a resposta que se perde depois da gravação não vira um segundo equipamento — o
+    // reenvio com os mesmos valores (também depois de recarregar) leva a mesma chave e o servidor devolve o mesmo, com o token.
+    const criado: any = await enviarComChave({
+      armazem: sessaoDoNavegador(),
+      tentativa: TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO,
+      dono: donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()),
+      corpo,
+      novaChave: uuid,
+      enviar: (c) => api.criarEquipamento(c),
     });
     // O próximo KDS tem rota própria: se ela falhar, o equipamento JÁ existe e o token tem de aparecer.
     let aviso = '';
@@ -228,6 +243,8 @@ export function EquipamentoForm({
       aoSalvar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');
+      // A chave desta tentativa achou o cadastro já feito (EDGE-R1-130): a lista atrás da gaveta relê para mostrá-lo.
+      if (novo && ehCadastroJaFeito(err)) aoMudarLista?.();
       setSalvando(false);
     }
   }

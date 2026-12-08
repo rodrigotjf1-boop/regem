@@ -429,6 +429,7 @@ export default function EquipamentosPage() {
             void reload();
           }}
           aoSalvar={() => { setForm(null); toast.success('Equipamento atualizado.'); void reload(); }}
+          aoMudarLista={() => void reload()}
         />
       )}
       {tokenNovo && <TokenDoEquipamento nome={tokenNovo.nome} token={tokenNovo.token} aviso={tokenNovo.aviso} voltarPara={ID_TITULO} aoFechar={() => setTokenNovo(null)} />}
