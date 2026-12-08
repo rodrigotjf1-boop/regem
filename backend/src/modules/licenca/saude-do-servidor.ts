@@ -139,8 +139,9 @@ export type VerificacaoDaSaude = { nome: 'Servidor online' | 'Backup' | 'Espaço
 
 /**
  * As verificações da saúde de um servidor como a tela as faz (`verificacoesDaSaude` da tela, com a leitura de agora): `srv` = o que
- * a rota da tela devolve (`online` + o `saudeDoLojista`). Servidor online · Backup (sem cópia, cópia com problema, com mais de 48 h, ou
- * a medição velha) · Espaço livre (sem número = sem medição; abaixo de 2 GB = atenção) · Manutenção (só quando pedida).
+ * a rota da tela devolve (`online` + o `saudeDoLojista`). Servidor online · Backup (sem cópia, cópia com problema — inclusive a que
+ * não confere com a soma e a que o pg_restore não conferiu —, com mais de 48 h, ou a medição velha; a cópia sem a soma de integridade
+ * é "sem medição") · Espaço livre (sem número = sem medição; abaixo de 2 GB = atenção) · Manutenção (só quando pedida).
  */
 export function verificacoesDaSaude(srv: any, agoraMs: number): VerificacaoDaSaude[] {
   const b = srv?.backup ?? null;
@@ -150,20 +151,43 @@ export function verificacoesDaSaude(srv: any, agoraMs: number): VerificacaoDaSau
   const med = srv?.medicao ?? null;
   const tMed = typeof med?.em === 'string' && med.em ? Date.parse(med.em) : NaN;
   const semNoticia = !!med && (!!med.desatualizada || !Number.isFinite(tMed) || agoraMs - tMed > MEDICAO_VELHA_MS);
+  // Z-L4 (auditoria do Edge 345cb252, depois de juntar a frente G à K): os motivos novos da cópia (`corrompida`, `nao_verificada`)
+  // pedem atenção pela lista, como na tela — não só pelo `ok` —; e a cópia confirmada só pelo tamanho, sem a soma de integridade
+  // (`sem_soma`, de antes da soma), é "sem medição", como no `estadoDoBackup` da tela (só com a data da cópia válida, como lá).
   const backupPede =
     !b ||
     b.problema === 'ausente' ||
     b.problema === 'vazio' ||
     b.problema === 'ilegivel' ||
+    b.problema === 'corrompida' ||
+    b.problema === 'nao_verificada' ||
     b.ok === false ||
     (horas !== null && horas > BACKUP_VELHO_HORAS) ||
     semNoticia;
+  const semSoma = Number.isFinite(tEm) && b?.integridade === 'sem_soma';
   const disco = num(srv?.discoLivreMb);
   const v: VerificacaoDaSaude[] = [
     { nome: 'Servidor online', estado: srv?.online === false ? 'atencao' : srv?.online === true ? 'em_dia' : 'sem_medicao' },
-    { nome: 'Backup', estado: backupPede ? 'atencao' : 'em_dia' },
+    { nome: 'Backup', estado: backupPede ? 'atencao' : semSoma ? 'sem_medicao' : 'em_dia' },
     { nome: 'Espaço livre', estado: disco === null ? 'sem_medicao' : disco < DISCO_BAIXO_MB ? 'atencao' : 'em_dia' },
   ];
   if (srv?.precisaManutencao) v.push({ nome: 'Manutenção', estado: 'atencao' });
   return v;
+}
+
+export type CopiaDeSegurancaParaOMister = { emDia: boolean; situacao: 'em dia' | 'pede atenção' | 'sem medição'; haHoras: number | null };
+
+/**
+ * Z-L5 (auditoria do Edge 345cb252): a cópia de segurança que o Mister conta ao presidente (`servidor_e_incidentes`) pela MESMA
+ * régua da tela (a verificação "Backup" acima, V74) — antes era só o `ok` da última execução: a cópia de 72 h, o servidor sem
+ * notícia há horas e a cópia sem a soma de integridade saíam "em dia" enquanto a tela pedia atenção. Sem nenhuma cópia conhecida,
+ * "pede atenção", como na tela. `haHoras` = a idade da cópia contada agora (a do `backupDoLojista`).
+ */
+export function copiaDeSegurancaParaOMister(srv: any, agoraMs: number): CopiaDeSegurancaParaOMister {
+  const estado = verificacoesDaSaude(srv, agoraMs).find((v) => v.nome === 'Backup')?.estado ?? 'atencao';
+  return {
+    emDia: estado === 'em_dia',
+    situacao: estado === 'em_dia' ? 'em dia' : estado === 'sem_medicao' ? 'sem medição' : 'pede atenção',
+    haHoras: num(srv?.backup?.horas),
+  };
 }
