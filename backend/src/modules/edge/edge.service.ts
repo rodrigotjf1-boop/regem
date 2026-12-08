@@ -563,12 +563,40 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  // EDGE-R1-96 (auditoria do Edge, PDF 345cb252): o pedido repetido com o 1º ainda na fila gravava um pedido NOVO — entre a
+  // leitura e a gravação daqui, o daemon pegava o 1º e consumia o pedido, e a gravação o recolocava: ao fim da 1ª, a mesma carga
+  // rodava de novo. Agora (V151): pedido já na fila → `jaNaFila`, sem gravar; e a gravação só acontece na VEZ do pedido — a mesma
+  // trava (`restaurar_solicitado`, `for update`) que o daemon pega para começar (`edge/restauracao-estado.mjs › pegarOPedido`),
+  // com o estado relido depois dela. Quem chega no meio do começo da outra espera a vez e recebe o estado de agora.
   async solicitarRestauracao() {
     this.garanteEdge();
     // Sem saber se uma restauração está rodando, nada é pedido (EDGE-R1-61).
-    if ((await this.estadoDaRestauracao()).get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
-    await this.setState('restaurar_solicitado', '1');
-    return { ok: true };
+    const antes = await this.estadoDaRestauracao();
+    if (antes.get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
+    if (antes.get('restaurar_solicitado') === '1') return { ok: true, jaNaFila: true };
+    try {
+      return await this.db.transaction(async (tx) => {
+        // As duas linhas existem antes da trava (`for update` numa linha que não existe não trava nada) — só a que falta.
+        await tx.execute(
+          sql`insert into sync_state (chave, valor)
+              select v.chave, '0' from (values ('restaurar_solicitado'), ('restaurando')) v(chave)
+               where not exists (select 1 from sync_state s where s.chave = v.chave)
+              on conflict (chave) do nothing`,
+        );
+        await tx.execute(sql`select valor from sync_state where chave = 'restaurar_solicitado' for update`);
+        const r: any = await tx.execute(
+          sql`select chave, valor from sync_state where chave in ('restaurar_solicitado', 'restaurando')`,
+        );
+        const agora = new Map(((r.rows ?? r) as any[]).map((l) => [String(l.chave), l.valor == null ? '' : String(l.valor)]));
+        if (agora.get('restaurando') === '1') return { ok: true, jaEmAndamento: true };
+        if (agora.get('restaurar_solicitado') === '1') return { ok: true, jaNaFila: true };
+        await tx.execute(sql`update sync_state set valor = '1' where chave = 'restaurar_solicitado'`);
+        return { ok: true };
+      });
+    } catch (e: any) {
+      this.logger.error(`restauração: não gravei o pedido no banco do servidor (${e?.message ?? e})`);
+      throw new ServiceUnavailableException('Não consegui gravar o pedido de restauração no banco do servidor da loja. Tente de novo em instantes.');
+    }
   }
 
   async statusRestauracao() {
