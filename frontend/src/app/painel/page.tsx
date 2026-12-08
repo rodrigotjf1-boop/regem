@@ -115,7 +115,9 @@ export default function DashboardPage() {
     ? [
         { label: 'Conclusão', value: `${d.tarefas.pctConclusao}%`, sub: `${d.tarefas.feitas}/${d.tarefas.total} tarefas`, color: 'var(--ok)' },
         { label: 'Escalados hoje', value: `${d.escala.preenchidas}/${d.escala.vagas}`, sub: 'vagas preenchidas', color: 'var(--info)' },
-        { label: 'Vendas hoje', value: d.vendas?.total ?? 0, sub: 'comandas fechadas', color: 'var(--ok)' },
+        // As vendas que contam (REL-R1-07): balcão e mesas fechados e os pedidos de canal aceitos — o mesmo conjunto do
+        // faturamento e do ticket médio. Antes contava toda comanda fechada (inclusive a do pedido que o canal cancelou).
+        { label: 'Vendas hoje', value: d.vendas?.total ?? 0, sub: 'balcão, mesas e delivery', color: 'var(--ok)' },
         { label: 'Produção hoje', value: d.producaoHoje?.unidades ?? 0, sub: `${d.producaoHoje?.producoes ?? 0} produção(ões)`, color: 'var(--info)' },
         { label: 'Delivery aberto', value: d.deliveryPendentes ?? 0, sub: 'pedidos pendentes', color: 'var(--warn)' },
         { label: 'Pendentes', value: d.tarefas.pendentes, sub: 'tarefas do dia', color: 'var(--warn)' },
