@@ -77,6 +77,13 @@ function Sobrepor-ScriptsDoEdge($edgeBak, $edgeAqui, $guardar, $diario) {
 # Desfaz o que o rollback ja tinha trocado, do ultimo para o primeiro. Devolve a lista do que NAO conseguiu desfazer.
 function Desfazer-Diario($diario, $raiz, $bakDir, $desfeito, $edgeAqui, $envFile) {
   $falhas = @()
+  # EDGE-R1-87: nenhum arquivo e movido com um servico que o Windows nao parou - o conjunto fica como esta e conta como nao
+  # desfeito (os servicos ficam PARADOS).
+  $naoPararam = @($script:ServicosQueNaoPararam | Where-Object { $_ })
+  if ($naoPararam.Count) {
+    Diga ("  (aviso) o desfazer nao mexeu em nada: o Windows nao parou {0}." -f ($naoPararam -join ', '))
+    return @($naoPararam | ForEach-Object { "servico $_ nao parou" })
+  }
   for ($i = $diario.Count - 1; $i -ge 0; $i--) {
     $d = $diario[$i]
     try {
@@ -232,6 +239,28 @@ function Restaurar-WebDoTar($webTar, $raiz, $desfeito, $diario, $tarExe) {
   Mover $extraido $webAtual
 }
 
+# EDGE-R1-119 (auditoria do edge, PDF 345cb252): as partes guardadas no backup conferidas ANTES de parar qualquer servico.
+# Com o inventario que o atualizar.ps1 grava (inventario.json): cada parte presente e integra (os nomes do primeiro nivel de
+# cada pasta, o SHA-256 de cada arquivo, o build da web). Copia de um atualizar.ps1 anterior ao inventario: o minimo que toda
+# versao guarda - o codigo (dist) e, se este servidor tem a interface (web), a web guardada (a pasta, ou o web.tar das copias
+# muito antigas). Devolve o que falta (lista vazia = inteiro); o inventario lido fica em $script:InventarioDoBackup.
+function Conferir-PartesDoBackup($bakDir, $temWeb) {
+  $script:InventarioDoBackup = $null
+  $arq = Join-Path $bakDir 'inventario.json'
+  if (Test-Path -LiteralPath $arq) {
+    $inv = $null
+    try { $inv = [System.IO.File]::ReadAllText($arq) | ConvertFrom-Json } catch { }
+    if (-not $inv -or -not @($inv.partes).Count) { return @('o inventario das partes guardadas (inventario.json) esta vazio ou ilegivel') }
+    $script:InventarioDoBackup = $inv
+    return @(Conferir-Partes $bakDir $inv)
+  }
+  $faltas = @()
+  if (-not (Test-Path -LiteralPath (Join-Path $bakDir 'dist') -PathType Container)) { $faltas += 'falta a pasta dist' }
+  if ($temWeb -and -not (Test-Path -LiteralPath (Join-Path $bakDir 'web') -PathType Container) -and
+      -not (Test-Path -LiteralPath (Join-Path $bakDir 'web.tar') -PathType Leaf)) { $faltas += 'falta a pasta web' }
+  return $faltas
+}
+
 # A versao "X.Y.Z" como texto comparavel (cada parte com 6 digitos); $null se nao e uma versao.
 function Chave-DaVersao($v) {
   if ("$v".Trim() -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return $null }
@@ -339,6 +368,12 @@ try {
     $script:alvo = $null
     throw ("nao deu para identificar a versao guardada no backup $($bak.Name) (sem versao.txt e sem o log da atualizacao que o gravou) - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao $versaoAtual. Fale com o suporte.")
   }
+  # EDGE-R1-119: as partes guardadas no backup, conferidas ANTES de parar os servicos - a que falta (a web perdida) para aqui.
+  $tinhaWeb = Test-Path -LiteralPath (Join-Path $Raiz 'web')
+  $faltasDoBackup = @(Conferir-PartesDoBackup $bak.FullName $tinhaWeb)
+  if ($faltasDoBackup.Count) {
+    throw ("o backup {0} esta incompleto ({1}) - a reversao foi interrompida ANTES de parar os servicos e de trocar qualquer arquivo; o servidor segue na versao {2}. Fale com o suporte." -f $bak.Name, ($faltasDoBackup -join '; '), $versaoAtual)
+  }
   Diga ("Revertendo {0} -> {1} a partir de {2}" -f $versaoAtual, $(if ($script:alvo) { $script:alvo } else { '(versao nao registrada)' }), $bak.Name)
   Prog "revertendo" 20
 
@@ -346,6 +381,12 @@ try {
   # Nome exclusivo: com o relogio recuado, a data pode repetir a de uma reversao anterior (EDGE-R3-03, rodada 4).
   $desfeito = Destino-Exclusivo (Join-Path $Raiz ("revertido-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss")))
   New-Item -ItemType Directory -Force $desfeito | Out-Null
+  # EDGE-R1-87 (auditoria do edge, PDF 345cb252): so troca com a parada CONFIRMADA de todos - nada e movido com um servico no
+  # processo da versao atual; os que esta reversao parou voltam a rodar (a compensacao do catch).
+  if (@($script:ServicosQueNaoPararam).Count) {
+    Apagar-Pasta $desfeito
+    throw ("o Windows nao parou {0} em 45 s - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao {1}." -f ($script:ServicosQueNaoPararam -join ', '), $versaoAtual)
+  }
 
   foreach ($it in $script:ItensDaVersao) {
     $guardado = Join-Path $bak.FullName $it
@@ -365,6 +406,15 @@ try {
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'; if (-not (Test-Path $tarExe)) { $tarExe = 'tar' }
     Restaurar-WebDoTar $webTar $Raiz $desfeito $diario $tarExe
   }
+
+  # EDGE-R1-119: so aprova com o CONJUNTO no lugar - a interface tambem. Com o inventario, cada parte agora na raiz (e o build
+  # da web) e a guardada; sem ele, a web que este servidor tinha tem de ter vindo do backup.
+  $foraDoLugar = @()
+  if ($script:InventarioDoBackup) { $foraDoLugar = @(Conferir-Partes $Raiz $script:InventarioDoBackup) }
+  elseif ($tinhaWeb -and -not @($diario | Where-Object { $_.item -eq 'web' -and ($_.acao -eq 'restaurado' -or $_.acao -eq 'extraido') }).Count) {
+    $foraDoLugar = @('a web nao voltou do backup')
+  }
+  if ($foraDoLugar.Count) { throw ("o conjunto da versao {0} nao ficou inteiro no lugar ({1})" -f $script:alvo, ($foraDoLugar -join '; ')) }
 
   # Scripts do edge da versao anterior (sobrepoe; os que so existem na nova ficam, inofensivos). EDGE-R2-06: com volta.
   $edgeBak = Join-Path $bak.FullName 'edge'
@@ -443,7 +493,10 @@ catch {
     Diga "(aviso) os servicos ficam PARADOS: o conjunto nao voltou inteiro ($($naoDesfeitos -join ', '))."
     Prog "erro" 100 'erro' $erro ("O rollback nao foi concluido e NAO consegui desfazer tudo ({0}): o servidor ficou com partes de duas versoes e os servicos foram deixados PARADOS para nao rodar assim. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
   } else {
-    Subir-Servicos
+    # EDGE-R1-123 (auditoria do edge, PDF 345cb252): a compensacao religava os QUATRO - a reversao recusada antes da troca
+    # ("Nada para reverter") ligava o sincronizador que estava parado. Agora religa so o que esta reversao parou (nada, se
+    # ela nao chegou a parar), e o que ja estava parado fica parado.
+    Subir-Servicos -SoOsParados
     Prog "erro" 100 'erro' $erro "O rollback nao foi concluido e o servidor seguiu na versao atual. Fale com o suporte."
   }
   throw
