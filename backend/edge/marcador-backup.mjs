@@ -21,6 +21,8 @@
 //    (ou na hora, se o tamanho ou a data do arquivo mudam) e a cópia que não casa não é confirmada (`problema: 'corrompida'`).
 //    `copia.verificadaEm` = quando a soma foi conferida (o painel mostra à parte da data da cópia); `copia.integridade` =
 //    'conferida' ou 'sem_soma' (cópia de antes desta versão: confirmada só pelo tamanho, como era).
+//  • EDGE-R1-85 — a cópia que o pg_restore não conferiu na gravação (sem a ferramenta) é `problema: 'nao_verificada'` e nunca
+//    vale como última cópia confirmada.
 //  • EDGE-R1-122 — com o marcador ocupado na troca, o resultado da tentativa fica em `ultimo-backup.pendente.json`: o MAIS NOVO
 //    dos dois é a última tentativa (antes, a saúde repetia o sucesso anterior até outra tentativa com o arquivo livre).
 import { createHash } from 'node:crypto';
@@ -29,7 +31,7 @@ import { basename, join } from 'node:path';
 
 /** Só os dumps diários (o `pre-reinstalacao-*` e o backup da atualização ficam de fora, como na retenção do backup.ps1). */
 const DUMP_DIARIO = /^db-.+\.dump\.enc$/;
-/** EDGE-R1-86: o registro que o backup.ps1 grava ao lado de cada cópia (a soma). */
+/** EDGE-R1-86: o registro que o backup.ps1 grava ao lado de cada cópia (a soma e se o pg_restore a conferiu). */
 const LADO = '.integridade.json';
 /** EDGE-R1-122: o resultado que não entrou no marcador (ocupado) espera aqui pela troca. */
 const PENDENTE = 'ultimo-backup.pendente.json';
@@ -68,7 +70,7 @@ function lerLado(dirBk, nome) {
   try {
     const o = JSON.parse(txt.replace(/^﻿/, ''));
     if (!o || typeof o.sha256 !== 'string' || !SOMA.test(o.sha256)) return { erro: 'sem a soma' };
-    return { sha256: o.sha256.toLowerCase(), bytes: Number(o.bytes) };
+    return { sha256: o.sha256.toLowerCase(), bytes: Number(o.bytes), verificada: o.verificada !== false, motivo: typeof o.motivo === 'string' ? o.motivo : null };
   } catch (e) {
     return { erro: e.message };
   }
@@ -77,18 +79,19 @@ function lerLado(dirBk, nome) {
 /** A soma que o marcador novo também traz — vale se o registro ao lado sumiu. */
 function somaDoMarcador(m) {
   if (typeof m?.sha256 !== 'string' || !SOMA.test(m.sha256)) return null;
-  return { sha256: m.sha256.toLowerCase(), bytes: Number(m.bytes) };
+  return { sha256: m.sha256.toLowerCase(), bytes: Number(m.bytes), verificada: m.verificada !== false, motivo: typeof m.aviso === 'string' ? m.aviso : null };
 }
 
 /**
- * A integridade de uma cópia que existe (`st` = o stat dela): a soma que casa, conferida agora ou há menos de
- * `INTEGRIDADE_VALE_MS` com o mesmo tamanho e a mesma data (EDGE-R1-86).
+ * A integridade de uma cópia que existe (`st` = o stat dela): conferida pelo pg_restore na gravação (EDGE-R1-85) e a soma que
+ * casa, conferida agora ou há menos de `INTEGRIDADE_VALE_MS` com o mesmo tamanho e a mesma data (EDGE-R1-86).
  * Devolve `{ problema: null, integridade, verificadaEm }` ou `{ problema, motivo }`. Nunca lança.
  */
 function conferirIntegridade(dirBk, nome, st, agoraMs, reserva = null) {
   const lado = lerLado(dirBk, nome) ?? reserva;
   if (!lado) return { problema: null, integridade: 'sem_soma', verificadaEm: null };
   if (lado.erro) return { problema: 'ilegivel', motivo: `o registro de integridade dela está ilegível (${lado.erro})` };
+  if (!lado.verificada) return { problema: 'nao_verificada', motivo: lado.motivo };
   if (Number.isFinite(lado.bytes) && lado.bytes > 0 && lado.bytes !== st.size) {
     return { problema: 'ilegivel', motivo: `tem ${st.size} bytes em vez de ${lado.bytes}` };
   }
@@ -132,8 +135,8 @@ function conferirArquivo(dirBk, nome, bytesGravados) {
 }
 
 /**
- * A cópia mais nova da pasta que existe, tem conteúdo e passa na integridade (fora a que não conferiu). A corrompida e a de
- * registro ilegível não são cópia confirmada. Nunca lança.
+ * A cópia mais nova da pasta que existe, tem conteúdo e passa na integridade (fora a que não conferiu). A corrompida, a não
+ * conferida pelo pg_restore e a de registro ilegível não são cópia confirmada. Nunca lança.
  */
 function copiaMaisNova(dirBk, fora, agoraMs) {
   let nomes = [];
@@ -167,6 +170,7 @@ function textoDoProblema(problema, arquivo, motivo) {
   if (problema === 'ausente') return arquivo ? `a cópia ${arquivo} não está mais na pasta de backups` : 'a execução não disse qual cópia gravou';
   if (problema === 'vazio') return `a cópia ${arquivo} está vazia (0 bytes)`;
   if (problema === 'corrompida') return `a cópia ${arquivo} não confere com a soma de integridade gravada com ela (mudou no disco depois da gravação)`;
+  if (problema === 'nao_verificada') return `a cópia ${arquivo} não foi conferida pelo pg_restore na gravação${motivo ? ` (${motivo})` : ''}`;
   return `não deu para conferir a cópia ${arquivo}${motivo ? `: ${motivo}` : ''}`;
 }
 
@@ -202,10 +206,10 @@ function lerResultado(dirBk) {
 /**
  * `dirBk` = a pasta backups (irmã da raiz do backend). Devolve
  * `{ ok, em, horas, mb, erro, problema, copia, medidoEm }`. Nunca lança.
- *  • `ok` — a última execução terminou E a cópia dela está no disco, conferida (tamanho e soma);
+ *  • `ok` — a última execução terminou E a cópia dela está no disco, conferida (tamanho, pg_restore e soma);
  *  • `em` — quando foi a última execução (sucesso ou falha) — a do pendente, se ele é o mais novo;
  *  • `copia` — `{ em, arquivo, mb, integridade, verificadaEm }` da última cópia CONFIRMADA (null = nenhuma); `horas`/`mb` são dela;
- *  • `problema` — null | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nenhum'.
+ *  • `problema` — null | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nao_verificada' | 'nenhum'.
  */
 export function lerStatusDoBackup(dirBk, agoraMs = Date.now()) {
   const medidoEm = new Date(agoraMs).toISOString();

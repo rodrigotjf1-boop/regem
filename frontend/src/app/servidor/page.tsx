@@ -238,8 +238,9 @@ const FRASE_DO_MOTIVO: Record<string, string> = {
   ausente: 'A cópia mais recente não está mais no computador (foi apagada).',
   vazio: 'A cópia mais recente ficou vazia.',
   ilegivel: 'A cópia mais recente está danificada (o tamanho não confere).',
-  // EDGE-R1-86 (auditoria do Edge, PDF 345cb252).
+  // EDGE-R1-86 e EDGE-R1-85 (auditoria do Edge, PDF 345cb252).
   corrompida: 'A cópia mais recente está danificada (não confere com a soma de integridade gravada com ela).',
+  nao_verificada: 'A cópia mais recente não foi conferida (falta a ferramenta de conferência no computador da loja).',
   velha: 'A última cópia tem mais de dois dias.',
 };
 

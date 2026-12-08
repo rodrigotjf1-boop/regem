@@ -176,10 +176,10 @@ export const BACKUP_VELHO_HORAS = 48;
 /** Sem medição nova há mais que isto = desatualizada (o mesmo corte do servidor, `MEDICAO_VELHA_MS`). */
 export const MEDICAO_VELHA_MS = 10 * 60_000;
 
-// EDGE-R1-122/86 (auditoria do Edge, PDF 345cb252, frente G): 'corrompida' (a cópia não casa com a soma gravada com ela) pede
-// atenção; a data da última TENTATIVA e a da conferência de integridade vêm à parte da data da cópia confirmada; a cópia de
-// antes da soma ('sem_soma') não é "em dia" — é "sem medição" (V153).
-export type MotivoDoBackup = 'nunca' | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'velha' | null;
+// EDGE-R1-122/86/85 (auditoria do Edge, PDF 345cb252, frente G): 'corrompida' (a cópia não casa com a soma gravada com ela) e
+// 'nao_verificada' (o pg_restore não a conferiu) pedem atenção; a data da última TENTATIVA e a da conferência de integridade
+// vêm à parte da data da cópia confirmada; a cópia de antes da soma ('sem_soma') não é "em dia" — é "sem medição" (V153).
+export type MotivoDoBackup = 'nunca' | 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nao_verificada' | 'velha' | null;
 export type SituacaoDoBackup = {
   atencao: boolean;
   motivo: MotivoDoBackup;
@@ -218,7 +218,7 @@ export function situacaoDoBackup(srv: any, agoraMs: number): SituacaoDoBackup {
   const problema = b?.problema;
   const motivo: MotivoDoBackup = !b
     ? 'nunca'
-    : problema === 'ausente' || problema === 'vazio' || problema === 'ilegivel' || problema === 'corrompida'
+    : problema === 'ausente' || problema === 'vazio' || problema === 'ilegivel' || problema === 'corrompida' || problema === 'nao_verificada'
       ? problema
       : b.ok === false
         ? 'falhou'

@@ -11,7 +11,8 @@ import { backupDoLojista } from '../licenca/saude-do-servidor';
 // O BACKUP DIÁRIO DO SERVIDOR DA LOJA (auditoria do Edge, PDF 345cb252, frente G):
 // EDGE-R1-122 — o marcador `ultimo-backup.json` ocupado na troca: a falha da tentativa ficava só no log e a saúde repetia o
 //               sucesso anterior (data antiga, erro nulo) até uma tentativa seguinte com o arquivo livre;
-// EDGE-R1-86  — um bit trocado na cópia cifrada (decifrar passa a falhar) seguia "cópia confirmada" — nada guardava uma soma.
+// EDGE-R1-86  — um bit trocado na cópia cifrada (decifrar passa a falhar) seguia "cópia confirmada" — nada guardava uma soma;
+// EDGE-R1-85  — o pg_dump que sai 0 com 18 bytes ilegíveis virava cópia cifrada "ok" — nada conferia o conteúdo.
 const EDGE = join(__dirname, '..', '..', '..', 'edge');
 const BACKUP = join(EDGE, 'backup.ps1');
 const MODULO = join(EDGE, 'marcador-backup.mjs');
@@ -42,11 +43,15 @@ const ler = (dirBk: string, agoraMs: number) =>
   rodarLeitura('console.log(JSON.stringify(lerStatusDoBackup(args[0], Number(args[1]))));', [dirBk, String(agoraMs)]);
 
 /** Uma cópia como o backup.ps1 novo deixa: o arquivo, a soma ao lado e (opcional) o marcador apontando para ela. */
-function gravarCopia(dirBk: string, nome: string, conteudo: Buffer, emIso: string, opcoes: { marcador?: boolean } = {}) {
+function gravarCopia(dirBk: string, nome: string, conteudo: Buffer, emIso: string, opcoes: { marcador?: boolean; verificada?: boolean } = {}) {
   writeFileSync(join(dirBk, nome), conteudo);
   const t = Math.floor(Date.parse(emIso) / 1000); // segundo inteiro: a data volta exata depois de mexer no arquivo
   utimesSync(join(dirBk, nome), t, t);
-  writeFileSync(join(dirBk, nome + LADO), JSON.stringify({ sha256: sha(conteudo), bytes: conteudo.length, em: emIso }));
+  const verificada = opcoes.verificada !== false;
+  writeFileSync(
+    join(dirBk, nome + LADO),
+    JSON.stringify({ sha256: sha(conteudo), bytes: conteudo.length, verificada, motivo: verificada ? null : 'a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)', em: emIso }),
+  );
   if (opcoes.marcador !== false)
     writeFileSync(join(dirBk, 'ultimo-backup.json'), JSON.stringify({ ok: true, em: emIso, duracao_s: 2, arquivo: nome, bytes: conteudo.length, erro: null }));
 }
@@ -62,7 +67,7 @@ function trocarUmBit(arquivo: string, manterData = false) {
   }
 }
 
-describe('a leitura do backup — soma de integridade e resultado pendente (qualquer sistema)', () => {
+describe('a leitura do backup — soma de integridade, resultado pendente e cópia não conferida (qualquer sistema)', () => {
   let raiz: string;
   beforeEach(() => {
     raiz = mkdtempSync(join(tmpdir(), 'regem-bkr1-'));
@@ -125,6 +130,14 @@ describe('a leitura do backup — soma de integridade e resultado pendente (qual
     expect(ler(raiz, T0)).toMatchObject({ ok: false, problema: 'ilegivel', copia: null });
   });
 
+  it('EDGE-R1-85: a cópia gravada sem a conferência do pg_restore não é cópia confirmada ("nao_verificada"), nem como reserva', () => {
+    gravarCopia(raiz, 'db-20261203-030000.dump.enc', Buffer.alloc(300, 1), '2026-12-03T06:00:00.000Z', { marcador: false, verificada: false });
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z', { verificada: false });
+    const r = ler(raiz, T0);
+    expect(r).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null });
+    expect(r.erro).toMatch(/pg_restore/);
+  });
+
   it('EDGE-R1-122: o resultado que não entrou no marcador (pendente) é o da ÚLTIMA tentativa, separado da última cópia confirmada', () => {
     gravarCopia(raiz, 'db-20261203-030000.dump.enc', cifrada, '2026-12-03T06:00:00.000Z');
     // A 2ª tentativa falhou e o marcador estava ocupado: o resultado ficou no pendente.
@@ -149,13 +162,16 @@ describe('a leitura do backup — soma de integridade e resultado pendente (qual
   });
 });
 
-describe('a saúde que a loja vê (licenca/saude-do-servidor) — EDGE-R1-86 e 122', () => {
+describe('a saúde que a loja vê (licenca/saude-do-servidor) — EDGE-R1-85, 86 e 122', () => {
   const agora = Date.parse('2026-12-04T12:00:00.000Z');
-  it('o motivo novo chega à tela (antes virava "falhou"); a integridade, a conferência e a tentativa vêm à parte da cópia', () => {
+  it('os motivos novos chegam à tela (antes viravam "falhou"); a integridade, a conferência e a tentativa vêm à parte da cópia', () => {
     const copia = { em: '2026-12-03T06:00:00.000Z', arquivo: 'db-20261203-030000.dump.enc', mb: 3, integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z' };
     expect(backupDoLojista({ ok: false, em: '2026-12-04T06:00:00.000Z', problema: 'corrompida', erro: 'a cópia não confere com a soma', copia }, agora)).toEqual({
       ok: false, em: '2026-12-03T06:00:00.000Z', horas: 30, mb: 3, problema: 'corrompida', tentativaEm: '2026-12-04T06:00:00.000Z',
       integridade: 'conferida', verificadaEm: '2026-12-04T09:00:00.000Z',
+    });
+    expect(backupDoLojista({ ok: false, em: '2026-12-04T06:00:00.000Z', problema: 'nao_verificada', erro: 'sem o pg_restore', copia: null }, agora)).toMatchObject({
+      ok: false, problema: 'nao_verificada', em: null,
     });
     // A cópia sem a soma (feita antes dela): sem data de conferência. O daemon antigo (sem o campo): nada inventado.
     const semSoma = { ok: true, em: '2026-12-04T06:00:00.000Z', problema: null, copia: { em: '2026-12-04T06:00:00.000Z', mb: 2, integridade: 'sem_soma', verificadaEm: null } };
@@ -187,30 +203,43 @@ function binarioDoPostgres(nome: string): string | null {
 }
 const PG_RESTORE = binarioDoPostgres('pg_restore');
 const PG_DUMP = binarioDoPostgres('pg_dump');
-if (!temCsc) console.warn('backup-diario-r1.spec: sem PowerShell 5.1 ou csc — a execução do backup.ps1 fica PULADA');
-const comBackup = temCsc ? it : it.skip;
+if (!temCsc || !PG_RESTORE) console.warn('backup-diario-r1.spec: sem PowerShell 5.1, csc ou pg_restore — a execução do backup.ps1 fica PULADA');
+const comBackup = temCsc && PG_RESTORE ? it : it.skip;
 const comBanco = temCsc && PG_RESTORE && PG_DUMP && process.env.TEST_PG_URL ? it : it.skip;
 
-// O dublê do pg_dump EMBUTIDO (pgsql\bin): copia o arquivo de REGEM_TESTE_DUMP para o --file e sai com REGEM_TESTE_DUMP_RC.
+// Os dublês do pg_dump e do pg_restore EMBUTIDOS (pgsql\bin): o mesmo .exe, que age pelo próprio nome. O pg_dump copia o arquivo
+// de REGEM_TESTE_DUMP para o --file e sai com REGEM_TESTE_DUMP_RC; o pg_restore repassa os argumentos ao de verdade.
 const DUBLE_CS = [
   'using System;',
+  'using System.Diagnostics;',
   'using System.IO;',
+  'using System.Text;',
   'static class Duble {',
   '  static int Main(string[] args) {',
-  '    string destino = null;',
-  '    for (int i = 0; i < args.Length; i++) {',
-  '      if (args[i] == "--file" && i + 1 < args.Length) destino = args[i + 1];',
-  '      else if (args[i].StartsWith("--file=")) destino = args[i].Substring(7);',
+  '    string eu = Path.GetFileNameWithoutExtension(Process.GetCurrentProcess().MainModule.FileName).ToLowerInvariant();',
+  '    if (eu == "pg_dump") {',
+  '      string destino = null;',
+  '      for (int i = 0; i < args.Length; i++) {',
+  '        if (args[i] == "--file" && i + 1 < args.Length) destino = args[i + 1];',
+  '        else if (args[i].StartsWith("--file=")) destino = args[i].Substring(7);',
+  '      }',
+  '      string origem = Environment.GetEnvironmentVariable("REGEM_TESTE_DUMP");',
+  '      if (destino != null && !string.IsNullOrEmpty(origem)) File.Copy(origem, destino, true);',
+  '      string rc = Environment.GetEnvironmentVariable("REGEM_TESTE_DUMP_RC");',
+  '      return string.IsNullOrEmpty(rc) ? 0 : int.Parse(rc);',
   '    }',
-  '    string origem = Environment.GetEnvironmentVariable("REGEM_TESTE_DUMP");',
-  '    if (destino != null && !string.IsNullOrEmpty(origem)) File.Copy(origem, destino, true);',
-  '    string rc = Environment.GetEnvironmentVariable("REGEM_TESTE_DUMP_RC");',
-  '    return string.IsNullOrEmpty(rc) ? 0 : int.Parse(rc);',
+  '    string real = Environment.GetEnvironmentVariable("REGEM_TESTE_PG_RESTORE");',
+  '    if (string.IsNullOrEmpty(real)) return 99;',
+  '    StringBuilder linha = new StringBuilder();',
+  '    foreach (string a in args) { if (linha.Length > 0) linha.Append(\' \'); linha.Append(\'"\').Append(a.Replace("\\"", "\\\\\\"")).Append(\'"\'); }',
+  '    ProcessStartInfo psi = new ProcessStartInfo(real, linha.ToString());',
+  '    psi.UseShellExecute = false;',
+  '    using (Process p = Process.Start(psi)) { p.WaitForExit(); return p.ExitCode; }',
   '  }',
   '}',
 ].join('\r\n');
 
-describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => {
+describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', () => {
   let pasta = '';
   let duble = '';
   let ruim = '';
@@ -221,15 +250,15 @@ describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => 
     writeFileSync(join(pasta, 'duble.cs'), DUBLE_CS);
     duble = join(pasta, 'duble.exe');
     execFileSync(CSC, ['-nologo', '-target:exe', `-out:${duble}`, join(pasta, 'duble.cs')], { stdio: 'pipe' });
-    // O que o pg_dump dublê deixa no --file antes de sair com erro.
+    // Os 18 bytes do auditor: o começo de um arquivo custom (assinatura + versão 1.16 + formato) e nada mais.
     ruim = join(pasta, 'ruim.dump');
-    writeFileSync(ruim, Buffer.from('PGDMP', 'ascii'));
+    writeFileSync(ruim, Buffer.concat([Buffer.from('PGDMP', 'ascii'), Buffer.from([1, 16, 0, 4, 8, 1, 0, 0, 0, 0, 0, 0, 0])]));
   });
   afterAll(() => rmSync(pasta, { recursive: true, force: true }));
 
   type Inst = { base: string; backend: string; backups: string; temp: string };
   let n = 0;
-  function instalacao(): Inst {
+  function instalacao(comPgRestore = true): Inst {
     const base = join(pasta, `loja-${++n}`, 'regem-edge');
     const backend = join(base, 'backend');
     const temp = join(pasta, `loja-${n}`, 'temp');
@@ -238,12 +267,16 @@ describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => 
     mkdirSync(temp, { recursive: true });
     writeFileSync(join(backend, '.env.local'), 'EDGE_DATABASE_URL=postgresql://teste@127.0.0.1:9/nada\r\n');
     copyFileSync(duble, join(base, 'pgsql', 'bin', 'pg_dump.exe'));
+    if (comPgRestore) copyFileSync(duble, join(base, 'pgsql', 'bin', 'pg_restore.exe'));
     return { base, backend, backups: join(base, 'backups'), temp };
+  }
+  function ambiente(inst: Inst, dump: string, rc = 0) {
+    return { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
   }
   function rodarBackup(inst: Inst, dump: string, rc = 0) {
     return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', '0'], {
       encoding: 'utf8',
-      env: { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc) },
+      env: ambiente(inst, dump, rc),
     });
   }
   /** Decifra a cópia com a DPAPI desta máquina: devolve os bytes ou null (decifrar falhou). */
@@ -262,6 +295,29 @@ describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => 
   }
   const copiasDiarias = (inst: Inst) => (existsSync(inst.backups) ? readdirSync(inst.backups).filter((f) => /^db-.+\.dump\.enc$/.test(f)) : []);
 
+  comBackup('EDGE-R1-85: o pg_dump grava 18 bytes e sai 0 — o pg_restore embutido recusa e o backup é FALHA (era cópia cifrada "ok")', () => {
+    const inst = instalacao();
+    const r = rodarBackup(inst, ruim);
+    expect(r.status).not.toBe(0);
+    expect(copiasDiarias(inst)).toEqual([]); // nada cifrado, nada na retenção
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]); // o dump em texto puro não fica para trás
+    const marcador = JSON.parse(readFileSync(join(inst.backups, 'ultimo-backup.json'), 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, erro: expect.stringMatching(/pg_restore \(rc=1\)/) });
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'falhou', copia: null });
+    expect(readFileSync(join(inst.backend, 'logs', 'backup.log'), 'utf8')).toMatch(/FALHOU: .*pg_restore/);
+  });
+
+  comBackup('EDGE-R1-85: sem o pg_restore embutido, a cópia fica mas é "nao_verificada" — nunca cópia confirmada', () => {
+    const inst = instalacao(false);
+    const r = rodarBackup(inst, ruim);
+    expect(r.status).toBe(0);
+    expect(copiasDiarias(inst)).toHaveLength(1);
+    const st = ler(inst.backups, Date.now());
+    expect(st).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null });
+    expect(st.erro).toMatch(/pg_restore/);
+    expect(readFileSync(join(inst.backend, 'logs', 'backup.log'), 'utf8')).toMatch(/NAO VERIFICADA/);
+  });
+
   comBanco('EDGE-R1-86: backup de um arquivo custom que o pg_restore lista; um bit trocado na cópia cifrada — a saúde deixa de confirmar', () => {
     // O arquivo custom de verdade: o banco "postgres" (vazio) desta máquina, só o esquema.
     const valido = join(pasta, 'valido.dump');
@@ -276,7 +332,7 @@ describe('o backup.ps1 de verdade — EDGE-R1-86 e 122 (PowerShell 5.1)', () => 
     const copia = join(inst.backups, nome);
     expect(decifrar(copia)?.equals(readFileSync(valido))).toBe(true); // a 1ª decifragem recupera o legível
     const lado = JSON.parse(readFileSync(copia + LADO, 'utf8'));
-    expect(lado).toMatchObject({ sha256: sha(readFileSync(copia)), bytes: readFileSync(copia).length });
+    expect(lado).toMatchObject({ sha256: sha(readFileSync(copia)), bytes: readFileSync(copia).length, verificada: true });
     expect(ler(inst.backups, Date.now())).toMatchObject({ ok: true, problema: null, copia: { arquivo: nome, integridade: 'conferida' } });
 
     trocarUmBit(copia);

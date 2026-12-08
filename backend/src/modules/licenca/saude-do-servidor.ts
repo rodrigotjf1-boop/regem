@@ -23,10 +23,10 @@ export const CHAVE_SAUDE_DO_PAINEL = 'saude_do_painel';
 /** Sem medição nova há mais que isto = desatualizada. A batida rica sai a cada ciclo (~1 min); 10 min = folga para o ciclo longo. */
 export const MEDICAO_VELHA_MS = 10 * 60_000;
 
-// EDGE-R1-86 (auditoria do Edge, PDF 345cb252): 'corrompida' = a cópia não casa com a soma gravada com ela — não é cópia
-// confirmada.
-export type ProblemaDoBackup = 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nenhum';
-const PROBLEMAS = new Set<ProblemaDoBackup>(['falhou', 'ausente', 'vazio', 'ilegivel', 'corrompida', 'nenhum']);
+// EDGE-R1-86/85 (auditoria do Edge, PDF 345cb252): 'corrompida' = a cópia não casa com a soma gravada com ela; 'nao_verificada' =
+// o pg_restore não conferiu a cópia na gravação (sem a ferramenta) — nenhuma das duas é cópia confirmada.
+export type ProblemaDoBackup = 'falhou' | 'ausente' | 'vazio' | 'ilegivel' | 'corrompida' | 'nao_verificada' | 'nenhum';
+const PROBLEMAS = new Set<ProblemaDoBackup>(['falhou', 'ausente', 'vazio', 'ilegivel', 'corrompida', 'nao_verificada', 'nenhum']);
 export type IntegridadeDaCopia = 'conferida' | 'sem_soma';
 
 export type BackupDoLojista = {

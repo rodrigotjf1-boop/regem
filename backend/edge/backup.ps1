@@ -1,7 +1,7 @@
 # Regem Edge - BACKUP agendado do banco local, cifrado em repouso (DPAPI LocalMachine).
 # Rodado pela tarefa diaria RegemEdgeBackup (registrada pelo instalador, pela atualizacao
 # e pelo corrigir-tasks.ps1).
-#   pg_dump --format=custom  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
+#   pg_dump --format=custom  ->  pg_restore --list confere  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
 # Retencao configuravel (padrao 14 dias).
 #
 # OBS de DR: este backup e para recuperacao LOCAL (corrupcao/rollback na mesma maquina).
@@ -19,6 +19,10 @@
 # EDGE-R1-86: a soma SHA-256 da copia cifrada e gravada AO LADO dela (db-....dump.enc.integridade.json) e conferida no disco na
 # gravacao; o daemon a confere de novo periodicamente (marcador-backup.mjs) - um bit trocado depois deixa de ser "copia
 # confirmada".
+# EDGE-R1-85: o pg_dump que saia 0 com um arquivo incompleto (18 bytes) virava copia cifrada "ok" - nada conferia o conteudo.
+# Agora o pg_restore do MESMO lugar do pg_dump (o embutido) le o indice da copia ANTES da cifra e da retencao: recusa = falha
+# do backup (a copia nao e gravada e as antigas ficam); sem o pg_restore, a copia fica, mas NAO VERIFICADA - nunca conta como
+# copia confirmada (como no atualizar.ps1).
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -54,7 +58,7 @@ function Apagar-Temp() {
 }
 
 # Resultado em arquivo: e o UNICO jeito de alguem (nos, a nuvem, o lojista) saber que o
-# backup rodou. Escrito tanto no sucesso quanto na falha. $extra: campos a mais (a soma da copia).
+# backup rodou. Escrito tanto no sucesso quanto na falha. $extra: campos a mais (a soma, se a copia foi conferida).
 function Gravar-Resultado($ok, $erro, $arquivo, $bytes, $extra = $null) {
   $o = [ordered]@{
     ok        = [bool]$ok
@@ -113,6 +117,32 @@ function Escolher-PgDump($baseDaInstalacao) {
   throw "pg_dump nao encontrado (nem embutido em $embed nem no PATH)."
 }
 
+# EDGE-R1-85: o pg_restore que confere e o do MESMO lugar do pg_dump escolhido (o embutido, da versao do banco da loja; sem o
+# embutido, o que acompanha o pg_dump do sistema) - um pg_restore de outra versao recusaria a copia boa. Sem ele: $null.
+function Escolher-PgRestore($pgdumpExe) {
+  $irmao = Join-Path (Split-Path $pgdumpExe -Parent) 'pg_restore.exe'
+  if ([IO.File]::Exists($irmao)) { return $irmao }
+  return $null
+}
+
+# EDGE-R1-85: '' = o pg_restore leu o indice da copia (--list, como o atualizar.ps1); texto = o motivo da recusa. O stderr
+# redirecionado com 'Stop' derrubaria o script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
+function Conferir-Dump($pgrestoreExe, $arquivo) {
+  $ea = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $saida = @(& $pgrestoreExe --list $arquivo 2>&1)
+    $rc = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $ea }
+  if ($rc -eq 0) { return '' }
+  $primeiro = @($saida | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Select-Object -First 1)
+  if ($primeiro.Count) {
+    $t = [string]$primeiro[0]
+    Reg ("  pg_restore: {0}" -f $t.Substring(0, [Math]::Min(300, $t.Length)))
+  }
+  return "a copia nao passou na conferencia do pg_restore (rc=$rc)."
+}
+
 # EDGE-R1-86: SHA-256 em hexadecimal minusculo - dos bytes cifrados (na memoria) e do arquivo gravado (lido do disco, em partes).
 function Soma-DosBytes([byte[]]$b) {
   $h = [Security.Cryptography.SHA256]::Create()
@@ -124,7 +154,7 @@ function Soma-DoArquivo($caminho) {
   try { return ([BitConverter]::ToString($h.ComputeHash($fs))).Replace('-', '').ToLowerInvariant() } finally { $fs.Dispose(); $h.Dispose() }
 }
 
-# O registro ao lado da copia (a soma), por troca atomica: nunca um JSON pela metade.
+# O registro ao lado da copia (a soma e se o pg_restore a conferiu), por troca atomica: nunca um JSON pela metade.
 function Gravar-Lado($caminho, $dados) {
   $t = $caminho + '.tmp'
   [IO.File]::WriteAllText($t, ($dados | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
@@ -170,13 +200,26 @@ try {
     throw ("dump de {0} MB passou do limite do metodo de cifragem (~1900 MB). O banco precisa de expurgo ou de backup por partes." -f [int]($tamanho / 1MB))
   }
 
+  # EDGE-R1-85: o conteudo conferido ANTES da cifra e da retencao (uma copia ilegivel nunca empurra as boas para fora).
+  $verificada = $false
+  $naoVerificada = $null
+  $pgrestoreExe = Escolher-PgRestore $pgdumpExe
+  if ($pgrestoreExe) {
+    $recusa = Conferir-Dump $pgrestoreExe $tmp
+    if ($recusa) { throw $recusa }
+    $verificada = $true
+  } else {
+    $naoVerificada = 'a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)'
+    Reg "(aviso) sem o pg_restore ao lado de $pgdumpExe - a copia de hoje fica NAO VERIFICADA (nao conta como copia confirmada)"
+  }
+
   $bytes = [IO.File]::ReadAllBytes($tmp)
   $enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, 'LocalMachine')
   $destino = Join-Path $bakDir ("db-{0}.dump.enc" -f $stamp)
   # EDGE-R1-86: a soma vai ao lado ANTES da copia - uma copia ainda sendo gravada (ou cortada) nunca casa com ela.
   $soma = Soma-DosBytes $enc
   $lado = $destino + '.integridade.json'
-  Gravar-Lado $lado ([ordered]@{ sha256 = $soma; bytes = $enc.Length; em = (Get-Date).ToString('o') })
+  Gravar-Lado $lado ([ordered]@{ sha256 = $soma; bytes = $enc.Length; verificada = $verificada; motivo = $naoVerificada; em = (Get-Date).ToString('o') })
   [IO.File]::WriteAllBytes($destino, $enc)
   Apagar-Temp
   # EDGE-R1-58: "feito" so com o disco confirmando - o tamanho da copia no disco e o que foi cifrado (e e esse que o
@@ -212,8 +255,9 @@ try {
       Remove-Item -Force -ErrorAction SilentlyContinue
   } catch {}
 
-  Reg ("OK: {0} ({1} MB cifrados, retencao {2}d)" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter)
-  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma })
+  $conferencia = if ($verificada) { 'conferida pelo pg_restore' } else { "NAO VERIFICADA: $naoVerificada" }
+  Reg ("OK: {0} ({1} MB cifrados, retencao {2}d, {3})" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter, $conferencia)
+  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma; verificada = $verificada; aviso = $naoVerificada })
 } catch {
   $msg = $_.Exception.Message
   Reg "FALHOU: $msg"

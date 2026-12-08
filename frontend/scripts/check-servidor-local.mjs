@@ -843,6 +843,13 @@ try {
     assert.match(pagina, /\n  corrompida: '/);
   });
 
+  await caso('EDGE-R1-85: a cópia que o pg_restore não conferiu pede atenção, com a frase dela', () => {
+    const naoConferida = S.situacaoDoBackup({ ...baseG, backup: { ok: false, em: null, problema: 'nao_verificada', tentativaEm: '2026-12-04T06:00:00.000Z' } }, agoraG);
+    assert.equal(naoConferida.motivo, 'nao_verificada'); // antes: 'falhou' (o motivo novo caía no genérico)
+    assert.equal(naoConferida.atencao, true);
+    assert.match(paginaG().pagina, /\n  nao_verificada: '/);
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
