@@ -93,6 +93,7 @@ import { conferirAMarca, gravarOResultado, novaTentativa, pegarOPedido } from '.
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
+  CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas, pagamentosDaLista,
 } from './sync-pedidos-rapido.mjs';
 import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
@@ -173,16 +174,36 @@ const AGENTE_NUVEM = new AgenteDoUndici({
     });
   },
 });
+// EDGE-R1-100 (auditoria do Edge, 07/12/2026 — V106, reincidência do ERR-525): o prazo `ms` é TOTAL, somadas as tentativas e as
+// pausas. Antes cada tentativa recebia o prazo inteiro: a conferência rápida dos pedidos, com 20 s prometidos por pergunta, ocupava
+// 61,8 s numa rede lenta (três vezes 20 s e as pausas de 0,6 e 1,2 s) — e o ciclo espera por ela antes do recebimento. Agora o fim
+// é fixado ao entrar, pelo relógio MONOTÔNICO (`performance.now()`: o acerto do relógio do Windows não o estica nem encurta); a nova
+// tentativa recebe só o que sobrou, e a pausa que não cabe no que sobrou não acontece — no 502/503/504 fica a resposta do gateway
+// (quem chama a vê, como na `chamada-a-nuvem.ts` da API). A primeira tentativa recebe o prazo inteiro, como antes.
 async function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
   const metodo = (opts.method || 'GET').toUpperCase();
   const idempotente = metodo === 'GET' || metodo === 'HEAD';
+  const fim = performance.now() + Math.max(0, Number(ms) || 0);
+  const restante = () => Math.floor(fim - performance.now());
   let ultimo;
+  let esgotou = false;
   for (let tent = 1; tent <= FETCH_TENTATIVAS; tent++) {
+    const prazo = restante();
+    if (prazo <= 0) {
+      esgotou = true;
+      break;
+    }
     try {
-      const res = await fetchDoUndici(url, { ...opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal.timeout(ms) });
+      const res = await fetchDoUndici(url, { ...opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal.timeout(prazo) });
       if (idempotente && GATEWAY_5XX.has(res.status) && tent < FETCH_TENTATIVAS) {
+        const pausa = 600 * tent;
+        if (restante() <= pausa) return res; // sem tempo para a pausa e outra tentativa: fica esta resposta
         ultimo = new Error(`HTTP ${res.status} (gateway)`);
-        await new Promise((r) => setTimeout(r, 600 * tent));
+        // EDGE-R1-115: a nova tentativa pelo gateway também entra na medida da batida (`conexoesNuvem.novasTentativas`) — antes
+        // só a do erro de transporte contava, e a rede que respondia 502/503/504 parecia limpa. As falhas de ABERTURA seguem à
+        // parte (o conector conta), e o 5xx não é falha de abertura: a conexão abriu e a resposta veio.
+        contagemNuvem.novasTentativas += 1;
+        await new Promise((r) => setTimeout(r, pausa));
         continue;
       }
       return res;
@@ -195,13 +216,19 @@ async function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
       // batia na trava dele (429) e o ciclo inteiro falhava (ERR-278). O lote volta no próximo ciclo.
       if (!abertura && !idempotente && ehTempoEsgotado(causa)) break;
       if ((!abertura && !ehTransitorio(e)) || tent === FETCH_TENTATIVAS) break;
-      contagemNuvem.novasTentativas += 1;
       const pausa = pausaAntesDeTentarDeNovo(causa, tent); // 0 na abertura; 0,6 s × n no resto (socket novo)
+      // A pausa e a tentativa depois dela só se cabem no que sobrou do prazo total.
+      if (restante() <= pausa) {
+        esgotou = true;
+        break;
+      }
+      contagemNuvem.novasTentativas += 1;
       if (pausa) await new Promise((r) => setTimeout(r, pausa));
     }
   }
   // Propaga a mensagem JÁ com a causa real (a telemetria/log param de esconder o motivo).
-  const err = new Error(`${ultimo?.message || 'fetch falhou'} | causa: ${causaErro(ultimo)}`);
+  const fimDoPrazo = esgotou ? ` (prazo total de ${Math.round(Number(ms) / 100) / 10} s esgotado)` : '';
+  const err = new Error(`${ultimo?.message || 'fetch falhou'} | causa: ${causaErro(ultimo)}${fimDoPrazo}`);
   err.cause = ultimo;
   throw err;
 }
@@ -2956,8 +2983,14 @@ async function restaurarSnapshot() {
       //  • recebimento = a maior linha do snapshot (o ponto que a nuvem confirmou);
       //  • envio (só nas tabelas vazias antes da carga) = a maior linha do snapshot ANTES da primeira que não veio dele.
       try {
-        let _cur = {};
-        try { _cur = JSON.parse(await getState('pull_cursores', '{}')) || {}; } catch { _cur = {}; }
+        // D-L1 (lateral da frente A na auditoria do Edge, 07/12/2026 — o defeito do EDGE-R1-117): o mapa era lido num `try` que
+        // seguia com `{}` em qualquer falha, e uma falha passageira SÓ nessa leitura regravava o mapa com as tabelas do snapshot —
+        // as posições das outras (o catálogo no meio de uma carga) se perdiam. Agora pela régua do recebimento (`lerCursoresDoPull`):
+        // a falha da leitura cai no aviso abaixo sem gravar nada (os cursores ficam como estavam e a restauração segue concluída
+        // — o resultado já entrou na transação da carga); o mapa ilegível (só por edição à mão) não é regravado — o recebimento o
+        // trata, recomeçando do começo, e o envio é posicionado do mesmo jeito.
+        const lido = await lerCursoresDoPull();
+        const _cur = { ...lido.cursores };
         let _n = 0, _envio = 0;
         for (const [tb] of SNAPSHOT_TABELAS) {
           let receb;
@@ -2981,8 +3014,12 @@ async function restaurarSnapshot() {
             } catch { /* banco sem a coluna do envio: o envio dela é por id e segue como estava */ }
           }
         }
-        await setState('pull_cursores', JSON.stringify(_cur));
-        console.log(`Restore: cursores posicionados (recebimento em ${_n} tabela(s), envio em ${_envio}) — próximo ciclo baixa só o novo.`);
+        if (lido.ilegivel) {
+          console.warn(`Restore: o mapa de cursores do recebimento está ilegível (${lido.ilegivel}) — fica como está (o recebimento recomeça do começo); envio posicionado em ${_envio} tabela(s).`);
+        } else {
+          await setState('pull_cursores', JSON.stringify(_cur));
+          console.log(`Restore: cursores posicionados (recebimento em ${_n} tabela(s), envio em ${_envio}) — próximo ciclo baixa só o novo.`);
+        }
       } catch (e) {
         console.warn(`Restore: não posicionou cursores (segue no crawl normal): ${e.message}`);
       }
@@ -3358,6 +3395,18 @@ let conferenciaEmCurso = null; // a promessa da conferência em curso — o cicl
 let conferenciaFalhasSeguidas = 0;
 let conferenciaPausadaAte = 0;
 let conferenciaOkEm = null;
+// EDGE-R1-81: a posição da lista paginada como está gravada (`CHAVE_DA_POSICAO`); undefined = ainda não lida neste processo.
+let posicaoGravada;
+// Grava de onde a próxima conferência continua. A falha não perde nada: a próxima relê a mesma página.
+async function guardarPosicaoDaLista(posicao) {
+  if (posicao === posicaoGravada) return;
+  try {
+    await setState(CHAVE_DA_POSICAO, posicao);
+    posicaoGravada = posicao;
+  } catch (e) {
+    console.warn(`pedidos: não gravei a posição da lista (${causaErro(e)}) — a próxima conferência relê a mesma página`);
+  }
+}
 // O pedido que a LOJA já tocou (aceitou, cancelou) a conferência NUNCA sobrescreve — nem escolhe para pedir. Com o
 // relógio daqui atrasado (−11 s na loja em 22/10), o aceite sai com data ANTERIOR a uma mudança recente da nuvem
 // (pagamento aprovado, por exemplo): pela data, a versão da nuvem pareceria mais nova, a conferência a traria de volta
@@ -3365,14 +3414,37 @@ let conferenciaOkEm = null;
 // reaplica a versão que já trouxe). O que a loja já tocou segue só pelo pull, como antes.
 const PEDIDO_AINDA_NAO_TOCADO = "pedido_externo.status = 'novo' and pedido_externo.comanda_id is null";
 
+// EDGE-R1-91: o pagamento que a LOJA apagou (refez a divisão do pagamento; a exclusão está em `sync_exclusao` e ainda não subiu)
+// não volta pela conferência — o pedido pelo id devolve os pagamentos da nuvem, inclusive o que daqui saiu. Lido pela conexão
+// da transação da gravação; a falha da leitura derruba o lote (volta inteiro na próxima conferência). Linha sem id ou empresa
+// em forma de uuid passa adiante: a gravação a recusa e a avisa, como antes.
+const UUID_DA_LINHA = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function semOsApagadosAqui(cli, rows) {
+  const lista = Array.isArray(rows) ? rows : [];
+  const conferir = lista.filter((x) => UUID_DA_LINHA.test(String(x?.id ?? '')) && UUID_DA_LINHA.test(String(x?.tenant_id ?? '')));
+  if (!conferir.length) return lista;
+  const r = await cli.query(
+    `select x.id::text as id
+       from unnest($1::uuid[], $2::uuid[]) as x(id, tenant)
+      where exists (select 1 from sync_exclusao e
+                     where e.tenant_id = x.tenant and e.tabela = 'pedido_externo_pagamento' and e.registro_id = x.id)`,
+    [conferir.map((x) => x.id), conferir.map((x) => x.tenant_id)],
+  );
+  if (!r.rows.length) return lista;
+  const apagados = new Set(r.rows.map((x) => x.id));
+  console.log(`  conferência de pedidos: ${apagados.size} pagamento(s) que a loja apagou não volta(m)`);
+  return lista.filter((x) => !apagados.has(String(x?.id ?? '').toLowerCase()));
+}
+
 // Grava o que a conferência trouxe numa transação: o cliente e o pagamento que FALTAM (só cria — `inserirSeFaltar`) e o
 // pedido com a regra do pull (a mais nova vence, colunas em reconciliação). NUNCA mexe no cursor nem fecha
 // reconciliação: é um pedaço do que o pull traria, não o pull (fechar a tabela com uma resposta parcial a daria por
 // completa). Linha com erro do próprio dado é pulada e avisada; erro de recurso do banco derruba e tenta na próxima vez.
-async function gravarPedidosDaNuvem(tabelas) {
+async function gravarPedidosDaNuvem(tabelas, soPeloPagamento = new Set()) {
   const pedidos = Array.isArray(tabelas?.pedido_externo) ? tabelas.pedido_externo : [];
-  if (!pedidos.length) return { gravados: 0, foraDoCursor: 0 };
+  if (!pedidos.length) return { gravados: 0, pagamentos: 0, foraDoCursor: 0 };
   let gravados = 0;
+  let pagamentos = 0;
   const falhas = [];
   // Lateral do DES-R1-30 (auditoria de desempenho, rodada 2, 05/12/2026): o aviso da fila da reconciliação ilegível fica guardado
   // aqui e sai DEPOIS do commit, com a conexão devolvida, como no `pull()` — antes saía com a transação do lote aberta (as travas
@@ -3397,14 +3469,20 @@ async function gravarPedidosDaNuvem(tabelas) {
       avisos.push(() => reportarTelemetria('sync', 'reconciliacao_ilegivel', motivo)); // depois do commit (DES-R1-30)
     }
     const criar = async (tabela, rows) => {
+      let n = 0;
       for (const row of Array.isArray(rows) ? rows : []) {
         try {
-          await tx.tentar(() => inserirSeFaltar(tabela, row, cli));
+          let k = 0;
+          await tx.tentar(async () => {
+            k = await inserirSeFaltar(tabela, row, cli);
+          });
+          n += k;
         } catch (e) {
           if (ehErroDeRecurso(e)) throw e;
           falhas.push([tabela, e]);
         }
       }
+      return n;
     };
     await criar('cliente', tabelas.cliente); // antes do pedido: a chave estrangeira cliente_id
     for (const row of pedidos) {
@@ -3436,7 +3514,7 @@ async function gravarPedidosDaNuvem(tabelas) {
         falhas.push(['pedido_externo', e]);
       }
     }
-    await criar('pedido_externo_pagamento', tabelas.pedido_externo_pagamento);
+    pagamentos = await criar('pedido_externo_pagamento', await semOsApagadosAqui(cli, tabelas.pedido_externo_pagamento));
     await cli.query('commit');
   } catch (e) {
     try { await cli.query('rollback'); } catch { /* ignore */ }
@@ -3450,16 +3528,25 @@ async function gravarPedidosDaNuvem(tabelas) {
     console.error(`  ⚠ conferência de pedidos: ${falhas.length} linha(s) não gravada(s) — ${amostra}`);
     await reportarTelemetria('sync', 'conferencia_pedidos_linha', `${falhas.length} linha(s): ${amostra}`);
   }
-  return { gravados, foraDoCursor: await contarForaDoCursor(pedidos) };
+  // O pedido que veio só pelo pagamento (EDGE-R1-91) já estava aqui na versão da nuvem: não é o pedido que o pull deixou para trás.
+  return { gravados, pagamentos, foraDoCursor: await contarForaDoCursor(pedidos.filter((p) => !soPeloPagamento.has(String(p?.id)))) };
 }
 
 // Quantos dos pedidos que a conferência trouxe estavam ATRÁS do cursor do pull — o pull já tinha passado da versão deles
 // e nunca os traria (o ERR-280 acontecendo). Vai para a telemetria: é a prova, ou não, de que isso ocorre na loja.
 // Comparação no Postgres, com a versão completa (`__v`, microssegundo) e a mesma ordem do keyset da nuvem.
+// D-L2 (lateral da frente A na auditoria do Edge, 07/12/2026 — V153): a leitura do mapa caía num `try` que devolvia 0 em
+// qualquer falha — a telemetria dizia "nenhum atrás do cursor" quando NÃO MEDIU. Agora o mapa é lido pela régua do recebimento
+// (`lerCursoresDoPull`): a falha da leitura, o mapa ilegível ou a comparação que falhou dão `null` (não medido); só o mapa lido
+// sem posição do pedido é zero medido (o pull não passou de nenhum).
 async function contarForaDoCursor(pedidos) {
   try {
-    const cursores = JSON.parse(await getState('pull_cursores', '{}')) || {};
-    const cur = String(cursores.pedido_externo ?? '');
+    const lido = await lerCursoresDoPull();
+    if (lido.ilegivel) {
+      console.warn(`  conferência de pedidos: o mapa de cursores do recebimento está ilegível (${lido.ilegivel}) — não medi quantos estavam atrás dele`);
+      return null;
+    }
+    const cur = String(lido.cursores.pedido_externo ?? '');
     if (!cur) return 0;
     const p = cur.indexOf('|');
     const ts = p >= 0 ? cur.slice(0, p) : cur;
@@ -3472,8 +3559,10 @@ async function contarForaDoCursor(pedidos) {
       [comVersao.map((x) => x.__v), comVersao.map((x) => x.id), ts, cid],
     );
     return r.rows[0]?.n ?? 0;
-  } catch {
-    return 0; // só observação: nunca derruba a conferência
+  } catch (e) {
+    // Só observação: nunca derruba a conferência — e nunca vira zero.
+    console.warn(`  conferência de pedidos: não deu para medir quantos estavam atrás do cursor do pull (${causaErro(e)})`);
+    return null;
   }
 }
 
@@ -3496,24 +3585,71 @@ async function conferirPedidos({ forcar = false } = {}) {
       return { semRota: true };
     }
     if (!res.ok) throw new Error(`lista dos pedidos HTTP ${res.status}: ${String(await res.text()).slice(0, 200)}`);
-    const { ids, versoes } = listaDaNuvem(await res.json());
+    const corpo = await res.json();
+    let { ids, versoes } = listaDaNuvem(corpo);
+    const corpos = [corpo]; // as páginas lidas (os pagamentos de cada pedido vêm nelas — EDGE-R1-91)
+    // EDGE-R1-81 (auditoria do Edge, 07/12/2026 — V84): a lista parava nos 500 primeiros e, com 501 esperando a loja, o mais
+    // antigo nunca era visto. Agora, com mais de uma página, vem também uma CONTINUAÇÃO a partir da posição guardada (ou logo
+    // depois da 1ª página): a 1ª — onde entra o pedido novo — é lida toda vez, e a continuação anda uma página por conferência
+    // até o fim e recomeça. Sem `proximo` (tudo coube, ou a nuvem é de antes da paginação) é como antes.
+    let posicao = null; // de onde a próxima conferência continua: null = não mexer; '' = logo depois da 1ª página
+    const depoisDaPrimeira = proximaPosicao(corpo);
+    if (depoisDaPrimeira) {
+      const lida = await getState(CHAVE_DA_POSICAO, ''); // a falha da leitura derruba a conferência — "não li" não é "do começo"
+      posicaoGravada = lida;
+      const guardada = posicaoDaLista(lida);
+      const res2 = await fetchT(
+        `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
+        { headers: { 'x-sync-token': TOKEN } },
+        CONFERENCIA_TIMEOUT_MS,
+      );
+      if (!res2.ok) {
+        // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
+        if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
+        throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+      }
+      const corpo2 = await res2.json();
+      corpos.push(corpo2);
+      ({ ids, versoes } = juntarListas({ ids, versoes }, listaDaNuvem(corpo2)));
+      posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+    } else if (posicaoGravada) {
+      posicao = ''; // a lista voltou a caber numa página: a posição velha sai
+    }
     let gravados = 0;
     let foraDoCursor = 0;
     let faltavam = 0;
+    let tudoPedido = true; // todos os que faltavam couberam neste pedido pelo id
     if (ids.length) {
       // O que falta aqui ou está mais velho — no Postgres, com a versão inteira (a nuvem manda como o pull manda).
       // Falta aqui, ou está mais velho E a loja ainda não tocou nele (`PEDIDO_AINDA_NAO_TOCADO`). Na ordem da lista: o que
       // espera a loja vem primeiro (a nuvem ordena).
+      // EDGE-R1-91 (V66): e o pedido que está aqui, mas a que falta um PAGAMENTO da lista — o que a loja apagou (refez a
+      // divisão; a exclusão ainda não subiu, `sync_exclusao`) não conta. Também no pedido que a loja já tocou: dele só
+      // entra o pagamento que falta (a linha do pedido continua protegida na gravação).
+      const pg = pagamentosDaLista(...corpos);
       const r = await pool.query(
-        `select x.id::text as id
+        `with falta_pagamento as (
+           select distinct y.pedido
+             from unnest($3::uuid[], $4::uuid[]) as y(pedido, pagamento)
+             join pedido_externo p on p.id = y.pedido
+            where not exists (select 1 from pedido_externo_pagamento pp where pp.id = y.pagamento)
+              and not exists (select 1 from sync_exclusao e
+                               where e.tenant_id = p.tenant_id and e.tabela = 'pedido_externo_pagamento' and e.registro_id = y.pagamento)
+         )
+         select x.id::text as id,
+                (pedido_externo.id is not null and not coalesce(pedido_externo.updated_at < x.v and ${PEDIDO_AINDA_NAO_TOCADO}, false))
+                  as so_pagamento
            from unnest($1::uuid[], $2::timestamptz[]) with ordinality as x(id, v, ordem)
            left join pedido_externo on pedido_externo.id = x.id
           where pedido_externo.id is null
              or (pedido_externo.updated_at < x.v and ${PEDIDO_AINDA_NAO_TOCADO})
+             or x.id in (select pedido from falta_pagamento)
           order by x.ordem`,
-        [ids, versoes],
+        [ids, versoes, pg.pedidos, pg.pagamentos],
       );
       const faltam = r.rows.map((x) => x.id).slice(0, LIMITE_POR_ID);
+      const soPeloPagamento = new Set(r.rows.slice(0, LIMITE_POR_ID).filter((x) => x.so_pagamento).map((x) => x.id));
+      tudoPedido = r.rows.length <= LIMITE_POR_ID;
       faltavam = faltam.length;
       if (faltam.length) {
         const res2 = await fetchT(`${CLOUD}/sync/pedidos-pendentes`, {
@@ -3523,10 +3659,13 @@ async function conferirPedidos({ forcar = false } = {}) {
         }, CONFERENCIA_TIMEOUT_MS);
         if (!res2.ok) throw new Error(`pedidos pelo id HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
         const data = await res2.json();
-        ({ gravados, foraDoCursor } = await gravarPedidosDaNuvem(data?.tabelas ?? {}));
+        let pagamentos = 0;
+        ({ gravados, pagamentos, foraDoCursor } = await gravarPedidosDaNuvem(data?.tabelas ?? {}, soPeloPagamento));
         console.log(
           `pedidos: ${gravados} pedido(s) gravado(s) pela conferência rápida (faltavam ${faltam.length})` +
-            (foraDoCursor ? ` — ${foraDoCursor} estava(m) ATRÁS do cursor do pull (não desceria(m) por ele)` : ''),
+            (foraDoCursor ? ` — ${foraDoCursor} estava(m) ATRÁS do cursor do pull (não desceria(m) por ele)` : '') +
+            (pagamentos ? `; ${pagamentos} pagamento(s) que faltava(m) aqui` : '') +
+            (soPeloPagamento.size ? ` (${soPeloPagamento.size} pedido(s) já estava(m) aqui: pedido(s) só pelo pagamento)` : ''),
         );
         if (foraDoCursor) {
           await reportarTelemetria(
@@ -3536,6 +3675,9 @@ async function conferirPedidos({ forcar = false } = {}) {
         }
       }
     }
+    // A posição só anda com a página tratada inteira (V84): sobrando faltantes além do teto do pedido pelo id, a mesma
+    // continuação volta na próxima conferência (o que já chegou não é pedido de novo).
+    if (posicao != null && tudoPedido) await guardarPosicaoDaLista(posicao);
     if (conferenciaFalhasSeguidas > 0) console.log(`pedidos: conferência rápida voltou (${conferenciaFalhasSeguidas} falha(s) antes)`);
     conferenciaFalhasSeguidas = 0;
     conferenciaOkEm = new Date();
