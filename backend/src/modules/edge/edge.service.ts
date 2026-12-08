@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { Bonjour } from 'bonjour-service';
 import { hostname } from 'os';
+import { AnuncioMdns } from './anuncio-mdns';
 import { sql } from 'drizzle-orm';
 import { comandosDoServidor } from '../../common/edge-comando';
 import { execFile } from 'child_process';
@@ -100,7 +101,7 @@ function redigirPII(s: string | null): string | null {
 export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('Edge');
   private bonjour?: InstanceType<typeof Bonjour>;
-  private ultimoAvisoMdns = 0;
+  private anuncioMdns?: AnuncioMdns;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
@@ -1110,54 +1111,31 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     try {
       const porta = Number(process.env.PORT) || 3001;
-      // Erro de rede do mDNS NÃO pode derrubar a API. O padrão da biblioteca é LANÇAR a falha de
-      // envio (ex.: EHOSTUNREACH quando a placa de rede cai ou o Wi-Fi reconecta) dentro de um
-      // callback: virava exceção não tratada, a API saía e o NSSM a reiniciava — os caixas ficavam
-      // sem servidor a cada oscilação da rede (ERR-112). Agora só avisa, no máximo 1x por minuto.
-      const avisoMdns = (e: any) => {
-        const agora = Date.now();
-        if (agora - this.ultimoAvisoMdns < 60_000) return;
-        this.ultimoAvisoMdns = agora;
-        this.logger.warn(
-          `mDNS: ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e} — a API segue no ar; o anúncio volta com a rede`,
-        );
-      };
-      this.bonjour = new Bonjour({}, avisoMdns);
-      (this.bonjour as any).server?.mdns?.on?.('error', avisoMdns);
       // Nome da INSTÂNCIA único por máquina: com o nome fixo 'Regem Edge', dois servidores na
       // mesma rede (ex.: Matriz e Filial no mesmo prédio, ou um reserva) colidem e o segundo
       // DESISTE de anunciar — a biblioteca só escreve no console. Os apps procuram pelo TIPO
       // (_regem._tcp), que não muda.
       const nome = `Regem Edge ${hostname()}`.slice(0, 63);
-      const svc: any = this.bonjour.publish({
-        name: nome,
-        type: 'regem',
-        port: porta,
-        host: 'regem.local',
-        txt: { versao: process.env.APP_VERSION ?? '1', unidade: process.env.EDGE_UNIDADE_ID ?? '' },
-      });
-      // Antes logava "publicado" ANTES de saber: com conflito, o log dizia publicado e o servidor
-      // ficava invisível para o KDS/Ponto. Agora só confirma no 'up'; sem 'up' em 15 s, avisa.
-      let anunciado = false;
-      svc?.on?.('up', () => {
-        anunciado = true;
-        this.logger.log(`mDNS publicado: "${nome}" _regem._tcp em regem.local:${porta}`);
-      });
-      setTimeout(() => {
-        if (!anunciado)
-          this.logger.warn(`mDNS NÃO anunciado em 15 s ("${nome}") — nome em uso na rede ou mDNS bloqueado; KDS/Ponto não acharão o servidor sozinhos`);
-      }, 15_000).unref();
+      // EDGE-R1-90: o anúncio acompanha a rede (IP trocado pelo roteador, placa religada) — `anuncio-mdns.ts`. O erro de rede
+      // do mDNS continua virando aviso (ERR-112), e o "publicado" só sai no 'up', com o que o nome responde.
+      this.anuncioMdns = new AnuncioMdns(
+        {
+          name: nome,
+          type: 'regem',
+          port: porta,
+          host: 'regem.local',
+          txt: { versao: process.env.APP_VERSION ?? '1', unidade: process.env.EDGE_UNIDADE_ID ?? '' },
+        },
+        this.logger,
+      );
+      this.anuncioMdns.iniciar();
+      this.bonjour = this.anuncioMdns.bonjour;
     } catch (e: any) {
       this.logger.warn(`mDNS não pôde publicar: ${e?.message ?? e}`);
     }
   }
 
   onModuleDestroy() {
-    try {
-      this.bonjour?.unpublishAll();
-      this.bonjour?.destroy();
-    } catch {
-      /* ignore */
-    }
+    this.anuncioMdns?.parar();
   }
 }
