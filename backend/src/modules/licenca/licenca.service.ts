@@ -1239,14 +1239,17 @@ export class LicencaService {
           saude = coalesce(excluded.saude, edge_status.saude),
           erro = case when ${completa}::boolean then excluded.erro else edge_status.erro end,
           recebido_em = now()
-        returning ultimo_sync`);
+        returning ultimo_sync, fingerprint`);
       if (!completa) return { ok: true, ...extra };
       const agora = (r0.rows ?? r0)[0] ?? {};
-      // Histórico amostrado: só grava se a última linha deste servidor tem mais de 30 min.
+      // Histórico amostrado: só grava se a última linha DESTA MÁQUINA tem mais de 30 min (EDGE-R1-107). Antes a janela era da
+      // empresa e da loja: na troca de servidor, a batida da máquina velha suprimia a amostra da nova (e vice-versa) — o
+      // histórico guardava uma só. A máquina é a impressão digital que a batida completa manda (a mesma da ativação).
       const r: any = await this.db.execute(sql`
         select 1 from edge_heartbeat
          where tenant_id = ${tenantId} and recebido_em > now() - interval '30 minutes'
            and (${unidadeId ?? null}::uuid is null or unidade_id is not distinct from ${unidadeId ?? null}::uuid)
+           and fingerprint is not distinct from ${agora.fingerprint ?? null}::text
          limit 1`);
       if ((r.rows ?? r).length) return { ok: true, ...extra };
       return this.gravarAmostra(
@@ -1254,7 +1257,7 @@ export class LicencaService {
         unidadeId,
         dto,
         equipamentoId,
-        { ultimoSync: agora.ultimo_sync ? new Date(agora.ultimo_sync) : null, fingerprint: estado.fingerprint },
+        { ultimoSync: agora.ultimo_sync ? new Date(agora.ultimo_sync) : null, fingerprint: agora.fingerprint ?? null },
         extra,
       );
     }
@@ -1274,7 +1277,7 @@ export class LicencaService {
     );
   }
 
-  /** A amostra de 30 min da batida completa (`edge_heartbeat`), com o último sync que o estado corrente guarda. */
+  /** A amostra de 30 min da batida completa (`edge_heartbeat`), com o último sync e a máquina que o estado corrente guarda. */
   private async gravarAmostra(
     tenantId: string,
     unidadeId: string | null,
@@ -1299,7 +1302,8 @@ export class LicencaService {
       ultimoSync: amostra.ultimoSync as any,
       discoLivreMb: dto?.discoLivreMb != null ? Number(dto.discoLivreMb) : null,
       clientes: dto?.clientes != null ? Number(dto.clientes) : null,
-      fingerprint: amostra.fingerprint ?? null, // base do controle de instalação (F3)
+      // base do controle de instalação (F3) — e a máquina da janela de 30 min (EDGE-R1-107)
+      fingerprint: amostra.fingerprint ?? null,
       saude: dto?.saude ?? null, // status dos 5 serviços + uptime + restore + impressora
       erro: dto?.erro ?? null,
     });

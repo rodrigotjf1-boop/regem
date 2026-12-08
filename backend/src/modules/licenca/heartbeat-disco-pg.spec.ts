@@ -46,6 +46,7 @@ descrever('heartbeat — a batida antecipada não apaga o disco medido (DP-4)', 
     for (const t of criadas) {
       await q('delete from edge_status where tenant_id = $1', [t]).catch(() => {});
       await q('delete from edge_heartbeat where tenant_id = $1', [t]).catch(() => {});
+      await q('delete from unidade where tenant_id = $1', [t]).catch(() => {});
       await q('delete from empresa where id = $1', [t]).catch(() => {});
     }
     await pool.end();
@@ -181,5 +182,20 @@ descrever('heartbeat — a batida antecipada não apaga o disco medido (DP-4)', 
     expect(perto(l.recebido_em, Date.now())).toBe(true); // a presença conta: o servidor está vivo
     expect(perto(l.ultimo_sync, Date.parse(ok), 1_000)).toBe(true); // e não vira "último sync"
     expect(await amostras(t)).toHaveLength(1);
+  });
+
+  // EDGE-R1-107: a janela de 30 min da amostra era da empresa e da loja — na troca do servidor da loja, a batida da máquina velha
+  // suprimia a amostra da nova (e vice-versa): o histórico guardava uma só.
+  it('EDGE-R1-107: duas máquinas na mesma loja — cada uma com a sua amostra; a mesma máquina dentro dos 30 min, nenhuma nova', async () => {
+    const t = await novaEmpresa('teste duas maquinas 107');
+    const u = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja da troca') returning id`, [t])).rows[0].id;
+    const velha = randomUUID();
+    const nova = randomUUID();
+    const batida = (fp: string) => ({ versao: '1.30.19', estado: 'sync_ok', comSaude: true, saude: {}, discoLivreMb: 5000, fingerprint: fp });
+    await licenca.heartbeat(t, u, batida('fp-velha'), velha);
+    await licenca.heartbeat(t, u, batida('fp-nova'), nova);
+    await licenca.heartbeat(t, u, batida('fp-velha'), velha);
+    await licenca.heartbeat(t, u, batida('fp-nova'), nova);
+    expect((await amostras(t)).map((a: any) => a.fingerprint)).toEqual(['fp-velha', 'fp-nova']); // antes: ['fp-velha']
   });
 });

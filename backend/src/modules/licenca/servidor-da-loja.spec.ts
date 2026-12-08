@@ -655,6 +655,31 @@ descrever('qual servidor_local é o desta instalação (ERR-108)', () => {
         await q(`delete from edge_status where tenant_id = $1`, [p.t]);
       }
     });
+
+    // EDGE-R1-107 (auditoria do Edge, PDF 345cb252): a janela de 30 min da amostra era da empresa e da loja — na troca do servidor
+    // da loja (a máquina nova na mesma loja, a velha ainda batendo), a batida de uma suprimia a amostra da outra e o histórico
+    // guardava uma só. Agora a janela é da MÁQUINA.
+    it('EDGE-R1-107: dois servidores na MESMA loja — cada batida com a sua amostra, na ativação da sua máquina', async () => {
+      for (const [col, tipo] of [['unidade_id', 'uuid'], ['fingerprint', 'text'], ['saude', 'jsonb']])
+        await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
+      const p = await duasLojas();
+      try {
+        // A máquina nova (B) instalada na loja A, com a velha (A) ainda batendo; depois as duas de novo dentro dos 30 min.
+        const batida = (fp: string) => ({ versao: '1', estado: 'sync_ok', comSaude: true, fingerprint: fp });
+        await svc.heartbeat(p.t, p.u1, batida('fp-maquina-a'), p.eA.id);
+        await svc.heartbeat(p.t, p.u1, batida('fp-maquina-b'), p.eB.id);
+        await svc.heartbeat(p.t, p.u1, batida('fp-maquina-a'), p.eA.id);
+        await svc.heartbeat(p.t, p.u1, batida('fp-maquina-b'), p.eB.id);
+        const h = await q(`select ativacao_id, unidade_id, fingerprint from edge_heartbeat where tenant_id = $1 order by recebido_em, id`, [p.t]);
+        // Antes: só a da máquina A.
+        expect(h).toEqual([
+          { ativacao_id: p.aA, unidade_id: p.u1, fingerprint: 'fp-maquina-a' },
+          { ativacao_id: p.aB, unidade_id: p.u1, fingerprint: 'fp-maquina-b' },
+        ]);
+      } finally {
+        await q(`delete from edge_status where tenant_id = $1`, [p.t]);
+      }
+    });
   });
 
   // Lateral da frente C, 2ª parte: a instalação passou a criar UMA ativação por servidor de loja. O que é da EMPRESA (a trava
