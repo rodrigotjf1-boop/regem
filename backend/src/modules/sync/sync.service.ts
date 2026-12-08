@@ -384,15 +384,30 @@ export class SyncService {
 
   // Marcador de mudança por tabela (mig 264) — uma leitura por pull. `balde` existe para a
   // gravação não serializar numa linha só; aqui pegamos o maior de cada tabela.
-  private async marcadoresDe(tenantId: string): Promise<Map<string, string>> {
+  // Devolve as tabelas SEM NOVIDADE: as que têm cursor e cujo marcador é ESTRITAMENTE anterior a ele.
+  // EDGE-R1-120 (auditoria do Edge, 07/12/2026): a comparação era de TEXTO — `max(mudou_em)::text` × o texto do cursor. O
+  // texto do timestamptz sai no fuso da SESSÃO: com o cursor lido numa conexão em UTC ("…13:00:00+00") e o marcador numa em
+  // America/Sao_Paulo ("…10:00:05-03"), a edição confirmada DEPOIS do cursor parecia anterior e a tabela era pulada (zero
+  // edições, a posição mantida). Agora o Postgres compara os INSTANTES (timestamptz × timestamptz, com o microssegundo),
+  // qualquer que seja o fuso da conexão e o formato do cursor. A falha (banco sem a mig 264, cursor que não é data) devolve
+  // vazio: nada é pulado e cada tabela é consultada — o silêncio nunca vira "não precisa sincronizar".
+  private async marcadoresDe(tenantId: string, cursores: Record<string, string>): Promise<Set<string>> {
+    const pares: Record<string, string> = {};
+    for (const [tabela, cur] of Object.entries(cursores ?? {})) {
+      const ts = String(cur ?? '').split('|')[0];
+      if (ts) pares[tabela] = ts;
+    }
+    if (!Object.keys(pares).length) return new Set();
     try {
       const r: any = await this.db.execute(sql`
-        select tabela, max(mudou_em)::text as m from sync_marcador
-         where tenant_id = ${tenantId} group by tabela`);
-      return new Map((r.rows ?? r).map((x: any) => [x.tabela as string, x.m as string]));
+        select m.tabela from sync_marcador m
+          join jsonb_each_text(${JSON.stringify(pares)}::jsonb) c on c.key = m.tabela
+         where m.tenant_id = ${tenantId}
+         group by m.tabela, c.value
+        having max(m.mudou_em) < c.value::timestamptz`);
+      return new Set((r.rows ?? r).map((x: any) => x.tabela as string));
     } catch {
-      // Sem a tabela (banco ainda sem a mig 264) o pull segue como antes.
-      return new Map();
+      return new Set();
     }
   }
 
@@ -759,8 +774,8 @@ export class SyncService {
     // lidas e 897 blocos para devolver ZERO (e em 5.000 lojas isso projeta ~1,4 milhão de
     // linhas por segundo). O SymmetricDS lê UMA tabela de mudanças, o AppSync lê UMA tabela
     // delta e o Firestore empurra. Aqui: uma leitura do marcador e só consultamos as tabelas
-    // cujo marcador é MAIS NOVO que o cursor daquele servidor local.
-    const marcadores = await this.marcadoresDe(tenantId);
+    // cujo marcador é MAIS NOVO que o cursor daquele servidor local (a comparação no Postgres, pelo instante — EDGE-R1-120).
+    const semNovidade = keyset ? await this.marcadoresDe(tenantId, cursores!) : new Set<string>();
     const tabelas: Record<string, any[]> = {};
     const cursoresOut: Record<string, string> = {};
     const PAGINA = 1000; // linhas por tabela por request (evita 413)
@@ -819,13 +834,12 @@ export class SyncService {
 
       if (keyset) {
         const raw0 = cursores![t.tabela];
-        const marca = marcadores.get(t.tabela);
         // Pula a tabela SEM CONSULTAR quando o marcador é estritamente anterior ao cursor: toda
         // linha dela tem `cursor <= marcador`, então não há nada depois do que este servidor já
         // tem. Na igualdade NÃO pula (pode haver linha com o mesmo instante e id maior).
         // Sem marcador (tabela nunca escrita nesta empresa, ou gatilho ausente) consulta como
         // antes — o silêncio nunca vira "não precisa sincronizar".
-        if (raw0 && marca && marca < String(raw0).split('|')[0]) {
+        if (raw0 && semNovidade.has(t.tabela)) {
           tabelas[t.tabela] = [];
           cursoresOut[t.tabela] = raw0;
           continue;
