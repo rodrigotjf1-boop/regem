@@ -16,6 +16,19 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria de Relatórios — PDF de `6fe4f369` (REL-R1-01 a 19 e os laterais L1 a L3), tudo num PR (08/12; ramo `fix/aud-rel-r1`;
+  sem migration; ERR-1596 a ERR-1609 e ERR-1611 a ERR-1617).** **Vai no `.zip`** (servidor e tela) — na loja: os relatórios de
+  vendas, o Painel e os "mais pedidos" do atendente pela mesma base das vendas que contam (sem a comanda de pedido cancelado
+  pelo canal; pessoa e produto pelo id; ranking e Mais vendidos inteiros); o cupom e a lista de Turnos pela apuração do
+  fechamento (o estorno do turno sai das formas; coluna "Estornos"); Operações de caixa pela data do cancelamento e pela hora do
+  lançamento; o fim do período EXCLUSIVO em todas as abas, Turnos, Fidelidades, Cashbacks e Cancelamentos de itens (a venda das
+  23:59:59,5 entra no dia); a cobertura do Estoque pelos dias do calendário; Cancelamentos de itens com a busca no servidor,
+  "Mostrar mais" e a planilha inteira; a Conferência de valores e os Ganhos do entregador sem R$ para quem não tem "Ver valores
+  em R$"; o relatório por entregador pela loja escolhida; as telas que guardam os números da última leitura quando o "Atualizar"
+  falha de passagem. **Não pede `.exe`** (nada do `edge/`, `sync-daemon`, `sync-config` nem do instalador mudou; nenhuma
+  tabela nem coluna nova). **Até o `.zip`:** a tela nova num servidor de loja ainda antigo manda Fidelidades e Cashbacks com
+  a faixa de horário que ele recusa (400, com "Tentar de novo"); sem a faixa, tudo segue como antes.
+
 - **Auditoria do Estoque — PDF de `c5dbae14` (EST-R1-72 a 106), tudo num PR (07/12; ramo `fix/aud-est-r2`; migrations 569 e 570, aditivas, nos dois lados; ERR-1548 a ERR-1595).**
   **Vai no `.zip`** — na loja: a entrada de mercadoria sempre numa loja física e no dia da loja; o produto excluído no meio recusado
   em toda entrada, perda, produção, contagem e movimento (409 `PRODUTO_EXCLUIDO`); a unidade que não muda com documento aberto; a
