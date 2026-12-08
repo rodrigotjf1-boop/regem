@@ -101,7 +101,8 @@ try {
     const pagina = fonte('app', 'servidor', 'page.tsx');
     const cartao = pagina.slice(pagina.indexOf('function SaudeServidor('), pagina.indexOf('function SuporteServidor()'));
     assert.match(cartao, /const fuso = fusoDaTela\(srv\.fuso\);/);
-    assert.match(cartao, /quandoNaLoja\(sit\.em, fuso, lidoEm\)/);
+    // EDGE-R1-109 (PDF 345cb252): a referência é o instante ATUAL (`agoraMs`), não mais o da leitura.
+    assert.match(cartao, /quandoNaLoja\(sit\.em, fuso, agoraMs\)/);
     assert.doesNotMatch(pagina, /function quandoBackup/);
     assert.doesNotMatch(cartao, /toLocale(Time|Date)?String\(/);
   });

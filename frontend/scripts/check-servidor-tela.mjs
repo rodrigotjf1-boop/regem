@@ -111,6 +111,84 @@ try {
     assert.match(cartao, /\{bloqueioNoDialogo && \(/);
   });
 
+  // ===================== EDGE-R1-114 =====================
+  const T0 = Date.parse('2026-12-07T15:00:00.000Z');
+  const base = {
+    instalado: true, online: true, fonte: 'nuvem', fuso: 'America/Sao_Paulo', bancoMb: 900,
+    backup: { ok: true, em: '2026-12-07T06:00:00.000Z', horas: 9, mb: 120, problema: null },
+    medicao: { em: '2026-12-07T14:59:30.000Z', desatualizada: false },
+  };
+
+  await caso('EDGE-R1-114 (1): online com o disco desconhecido — "sem medição", nada de "3 de 3" nem "Está tudo em dia"', () => {
+    const srv = { ...base, discoLivreMb: null };
+    const v = S.verificacoesDaSaude(srv, T0, T0);
+    assert.equal(S.estadoDaVerificacao(v.find((x) => x.nome === 'Espaço livre')), 'sem_medicao');
+    const c = S.conclusaoDaSaude(v);
+    assert.equal(c.tudoEmDia, false); // antes: "Está tudo em dia" ao lado de "Medição indisponível"
+    assert.deepEqual(c.semMedicao, ['Espaço livre']);
+    assert.deepEqual(c.atencao, []);
+    const topo = S.textoDoResumo({ lista: S.verificacoesDoServidor(srv, null, null, T0, T0), naoLidas: [] });
+    assert.equal(topo, '2 de 3 verificações em dia · sem medição: Espaço livre'); // antes: "3 de 3"
+  });
+
+  await caso('EDGE-R1-114 (2): 8 GB livres e o servidor offline — selo, cartão e topo dizem o mesmo (pede atenção)', () => {
+    const srv = { ...base, online: false, discoLivreMb: 8192 };
+    const v = S.verificacoesDaSaude(srv, T0, T0);
+    assert.equal(S.seloDoServidor(v), 'offline');
+    const c = S.conclusaoDaSaude(v);
+    assert.equal(c.tudoEmDia, false); // antes: o cartão seguia "tudo em dia"
+    assert.deepEqual(c.atencao, ['Servidor online']);
+    assert.match(S.textoDoResumo({ lista: S.verificacoesDoServidor(srv, null, null, T0, T0), naoLidas: [] }), /pede atenção: Servidor online/);
+  });
+
+  await caso('EDGE-R1-114 (controle): online com 8 GB medidos — tudo em dia, nos dois lugares', () => {
+    const srv = { ...base, discoLivreMb: 8192 };
+    const v = S.verificacoesDaSaude(srv, T0, T0);
+    assert.equal(S.seloDoServidor(v), 'online');
+    assert.equal(S.conclusaoDaSaude(v).tudoEmDia, true);
+    assert.equal(S.textoDoResumo({ lista: S.verificacoesDoServidor(srv, null, null, T0, T0), naoLidas: [] }), '3 de 3 verificações em dia');
+  });
+
+  await caso('EDGE-R1-114: na página, a conclusão, o selo e o aviso de offline saem das mesmas verificações', () => {
+    const cartao = trecho('function SaudeServidor(', 'function SuporteServidor()');
+    assert.match(cartao, /const verificacoes = verificacoesDaSaude\(srv, agoraMs, lidoEm\);/);
+    assert.match(cartao, /const conclusao = conclusaoDaSaude\(verificacoes\);/);
+    assert.match(cartao, /const selo = seloDoServidor\(verificacoes\);/);
+    assert.match(cartao, /\{conclusao\.tudoEmDia \? \(/);
+    assert.doesNotMatch(cartao, /!backupAtrasado && !discoAcabando/); // a conclusão antiga, que ignorava o offline e o disco sem medição
+    assert.match(pagina, /rotulo: 'Sem medição', filtro: \(v\) => estadoDaVerificacao\(v\) === 'sem_medicao'/);
+  });
+
+  // ===================== EDGE-R1-109 (cartão de saúde) =====================
+  await caso('EDGE-R1-109: lida em T0 (online, cópia válida, 16 GB); 11 min depois sem leitura nova — não segue "online" nem "tudo em dia"', () => {
+    const srv = { ...base, discoLivreMb: 16384 };
+    // Na hora da leitura: tudo em dia (controle).
+    assert.equal(S.conclusaoDaSaude(S.verificacoesDaSaude(srv, T0, T0)).tudoEmDia, true);
+    const agora = T0 + 11 * 60_000;
+    const v = S.verificacoesDaSaude(srv, agora, T0);
+    assert.equal(S.estadoDaVerificacao(v.find((x) => x.nome === 'Servidor online')), 'sem_medicao');
+    assert.equal(S.seloDoServidor(v), 'sem_leitura'); // antes: "● servidor online"
+    assert.equal(S.estadoDaVerificacao(v.find((x) => x.nome === 'Backup')), 'atencao'); // a medição venceu (EDGE-R1-59)
+    assert.equal(S.situacaoDoBackup(srv, agora).semNoticia, true);
+    assert.equal(S.conclusaoDaSaude(v).tudoEmDia, false); // antes: "Está tudo em dia"
+    // O topo, pela leitura que o cartão relatou (com a hora dela), conta o mesmo.
+    const resumo = S.resumoDasLeituras({ saude: { ok: true, valor: srv, em: T0 } }, ['saude'], agora);
+    assert.equal(S.textoDoResumo(resumo), '1 de 3 verificações em dia · pede atenção: Backup · sem medição: Servidor online');
+    // Até 2 min sem leitura nova, a leitura vale como agora.
+    assert.equal(S.seloDoServidor(S.verificacoesDaSaude(srv, T0 + S.LEITURA_DA_SAUDE_VALE_MS, T0)), 'online');
+  });
+
+  await caso('EDGE-R1-109: na página, o cartão relê com a aba visível, conta até agora e guarda a última leitura na falha', () => {
+    const cartao = trecho('function SaudeServidor(', 'function SuporteServidor()');
+    assert.match(cartao, /lerComAbaVisivel\(\(\) => \{\s*setAgora\(Date\.now\(\)\);\s*void ler\(\{ seLivre: true \}\);\s*\}, INTERVALO_DA_SAUDE_MS\)/);
+    assert.match(cartao, /const agoraMs = Math\.max\(agora, lidoEm\);/);
+    assert.match(cartao, /const sit = situacaoDoBackup\(srv, agoraMs\);/);
+    assert.match(cartao, /aoLerRef\.current\?\.\(\{ ok: true, valor: s, em \}\);/);
+    assert.doesNotMatch(cartao, /setSrv\(null\)/); // a falha não apaga a última leitura conhecida
+    assert.match(cartao, /if \(erro && !srv\)/);
+    assert.equal(S.INTERVALO_DA_SAUDE_MS, 60_000);
+  });
+
   console.log(`check-servidor-tela: ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

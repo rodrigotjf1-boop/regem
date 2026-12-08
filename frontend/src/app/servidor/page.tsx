@@ -14,11 +14,17 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { estadoDoAutenticador, leituraDoCartao, situacaoDaRestauracao, textoDoEnvioDeLogs } from '@/lib/servidor-painel';
 import { motivoDaRestauracaoBloqueada, podeEnviarRestauracao } from '@/lib/servidor-acompanhamento';
 import {
+  INTERVALO_DA_SAUDE_MS,
+  conclusaoDaSaude,
+  estadoDaVerificacao,
   leiturasDoResumo,
   resumoDasLeituras,
+  seloDoServidor,
+  verificacoesDaSaude,
   type ChaveDaLeitura,
   type LeituraDoCartao,
   type LeiturasDoServidor,
@@ -228,8 +234,11 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   const [srv, setSrv] = useState<any>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
-  // A hora da leitura (fora do primeiro render — V35): a idade da cópia e a "medição velha" contam a partir dela.
+  // A hora da leitura (fora do primeiro render — V35): quando a medição chegou.
   const [lidoEm, setLidoEm] = useState(0);
+  // EDGE-R1-109: o instante ATUAL, renovado a cada volta do relógio da leitura — com o painel aberto, a idade da medição e da cópia
+  // conta até agora (antes, até a única leitura: 11 min depois, ainda "servidor online" e "Está tudo em dia").
+  const [agora, setAgora] = useState(0);
   const aoLerRef = useRef(aoLer);
   aoLerRef.current = aoLer;
 
@@ -239,14 +248,18 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
     leituraDoCartao(
       () => api.saudeDoServidor(),
       (s: any) => {
+        const em = Date.now();
         setSrv(s);
         setErro('');
-        setLidoEm(Date.now());
-        aoLerRef.current?.({ ok: true, valor: s });
+        setLidoEm(em);
+        setAgora(em);
+        aoLerRef.current?.({ ok: true, valor: s, em });
       },
       (e) => {
-        setSrv(null);
+        // EDGE-R1-109: a falha NÃO apaga a última leitura conhecida — o cartão a mantém, com o aviso e a hora dela (o topo a conta
+        // como "não deu para ler").
         setErro(e instanceof Error ? e.message : 'Erro ao consultar o servidor');
+        setAgora(Date.now());
         aoLerRef.current?.({ ok: false });
       },
     ),
@@ -259,10 +272,19 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   useEffect(() => {
     void carregar();
   }, [carregar, vez]);
+  // EDGE-R1-109: relê de minuto em minuto com a aba visível; oculta, para; ao voltar, lê na hora (V102).
+  useEffect(
+    () =>
+      lerComAbaVisivel(() => {
+        setAgora(Date.now());
+        void ler({ seLivre: true });
+      }, INTERVALO_DA_SAUDE_MS),
+    [ler],
+  );
 
-  if (carregando) return <Card className="p-6 lg:col-span-3"><SkeletonList rows={2} /></Card>;
+  if (carregando && !srv) return <Card className="p-6 lg:col-span-3"><SkeletonList rows={2} /></Card>;
   // Falha de leitura não é "sem servidor": antes o cartão sumia nos dois casos.
-  if (erro)
+  if (erro && !srv)
     return (
       <Card className="flex flex-wrap items-center justify-between gap-3 p-6 lg:col-span-3">
         <p className="text-sm" role="alert"><b>Não deu para ver a saúde do servidor agora.</b> {erro}</p>
@@ -272,15 +294,23 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
   if (!srv?.instalado) return null; // sem servidor local não há o que mostrar
 
   const b = srv.backup ?? null;
-  // EDGE-R1-58/59/73: a última cópia CONFIRMADA com a data dela (no fuso da loja), a idade contada agora e a medição velha.
+  // EDGE-R1-58/59/73: a última cópia CONFIRMADA com a data dela (no fuso da loja), a idade contada AGORA (EDGE-R1-109) e a
+  // medição velha.
   const fuso = fusoDaTela(srv.fuso);
-  const sit = situacaoDoBackup(srv, lidoEm);
+  const agoraMs = Math.max(agora, lidoEm);
+  const sit = situacaoDoBackup(srv, agoraMs);
   const backupAtrasado = sit.motivo !== null;
   // Sem medição (null) não é "0 MB": antes `Number(null)` acendia "Está acabando o espaço" (EDGE-R2-14).
   const discoMb = discoMedido(srv.discoLivreMb);
   const discoAcabando = discoBaixo(srv.discoLivreMb);
-  const quandoTxt = quandoNaLoja(sit.em, fuso, lidoEm);
-  const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, lidoEm);
+  const quandoTxt = quandoNaLoja(sit.em, fuso, agoraMs);
+  const medidoTxt = desdeNaLoja(sit.medidoEm, fuso, agoraMs);
+  // EDGE-R1-114: as MESMAS verificações do resumo do topo, cada uma em dia, pedindo atenção ou sem medição (V74, V153).
+  const verificacoes = verificacoesDaSaude(srv, agoraMs, lidoEm);
+  const conclusao = conclusaoDaSaude(verificacoes);
+  const selo = seloDoServidor(verificacoes);
+  const offline = selo === 'offline';
+  const lidaTxt = lidoEm ? horaNaLoja(new Date(lidoEm).toISOString(), fuso) : null;
 
   return (
     <Card className="p-6 lg:col-span-3">
@@ -291,10 +321,21 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
             O computador da loja guarda uma cópia dos seus dados todo dia. Aqui você confere se está tudo em dia.
           </p>
         </div>
-        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${srv.online ? 'bg-ok/15' : 'bg-secondary text-secondary-foreground'}`}>
-          {srv.online ? '● servidor online' : '○ servidor offline'}
+        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${selo === 'online' ? 'bg-ok/15' : 'bg-secondary text-secondary-foreground'}`}>
+          {selo === 'online' ? '● servidor online' : selo === 'offline' ? '○ servidor offline' : '◌ sem leitura recente'}
         </span>
       </div>
+
+      {/* EDGE-R1-109: a releitura falhou — fica a última leitura conhecida, com a hora dela (não some nem finge que é de agora). */}
+      {erro && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
+          <p className="min-w-0">
+            <b>Não deu para atualizar a saúde do servidor agora.</b> {erro}
+            {lidaTxt ? ` O que aparece é a leitura de ${lidaTxt} (${nomeDoFuso(fuso)}).` : ''}
+          </p>
+          <Button type="button" variant="outline" onClick={() => void carregar()}>Tentar de novo</Button>
+        </div>
+      )}
 
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-border p-3">
@@ -328,7 +369,7 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
 
       {sit.semNoticia && (
         <div className="mt-4 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
-          <p className="font-semibold">{textoSemNoticia(sit, fuso, lidoEm, srv.fonte)}</p>
+          <p className="font-semibold">{textoSemNoticia(sit, fuso, agoraMs, srv.fonte)}</p>
         </div>
       )}
 
@@ -359,9 +400,20 @@ function SaudeServidor({ aoLer, vez }: PropsDoCartao = {}) {
         </p>
       )}
 
-      {!sit.atencao && !discoAcabando && !srv.precisaManutencao && (
-        <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
+      {/* EDGE-R1-114: o selo dizia "offline" e o cartão seguia "Está tudo em dia". */}
+      {offline && !sit.semNoticia && (
+        <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm font-medium" role="alert">
+          O servidor da loja está offline agora: confira se o computador da loja está ligado e com internet.
+        </p>
       )}
+
+      {conclusao.tudoEmDia ? (
+        <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
+      ) : !conclusao.atencao.length && conclusao.semMedicao.length ? (
+        <p className="mt-4 text-sm font-medium" role="status">
+          Não dá para confirmar que está tudo em dia — sem medição agora: {conclusao.semMedicao.join(', ')}.
+        </p>
+      ) : null}
     </Card>
   );
 }
@@ -1068,8 +1120,9 @@ const PASSOS = [
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
 const SITUACOES: Situacao<Verificacao>[] = [
-  { rotulo: 'Pede atenção', filtro: (v) => v.atencao, tom: 'aviso' },
-  { rotulo: 'Em dia', filtro: (v) => !v.atencao },
+  { rotulo: 'Pede atenção', filtro: (v) => estadoDaVerificacao(v) === 'atencao', tom: 'aviso' },
+  { rotulo: 'Sem medição', filtro: (v) => estadoDaVerificacao(v) === 'sem_medicao' },
+  { rotulo: 'Em dia', filtro: (v) => estadoDaVerificacao(v) === 'em_dia' },
 ];
 
 // O que o resumo do topo confere: as MESMAS leituras dos cartões (EDGE-R1-63). A atualização e a restauração mandam aqui cada

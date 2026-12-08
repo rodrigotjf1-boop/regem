@@ -265,35 +265,108 @@ export function textoSemNoticia(sit: Pick<SituacaoDoBackup, 'medidoEm'>, fuso: s
 }
 
 export type CartaoDoServidor = 'saude' | 'atualizacao' | 'restaurar';
-export type Verificacao = { nome: string; cartao: CartaoDoServidor; atencao: boolean };
+/**
+ * EDGE-R1-114 (auditoria do Edge, PDF 345cb252): cada verificação tem TRÊS estados — em dia, pede atenção ou sem medição (V153:
+ * "não medido" ≠ "ok"). Antes era só `atencao`: o disco sem medição contava como "em dia" (o topo "3 de 3" e o cartão "Está tudo
+ * em dia" ao lado de "Medição indisponível"). `atencao` fica (= estado 'atencao') para quem só pergunta isso.
+ */
+export type EstadoDaVerificacao = 'em_dia' | 'atencao' | 'sem_medicao';
+export type Verificacao = { nome: string; cartao: CartaoDoServidor; atencao: boolean; estado?: EstadoDaVerificacao };
 
-/** As verificações do resumo do topo, a partir das três leituras (null = não lida ou não se aplica). */
-export function verificacoesDoServidor(srv: any, atu: any, rest: any, agoraMs: number = Date.now()): Verificacao[] {
-  const v: Verificacao[] = [];
-  if (srv?.instalado) {
-    v.push({ nome: 'Servidor online', cartao: 'saude', atencao: !srv.online });
+/** O estado de uma verificação (a de formato antigo, só com `atencao`, vale como em dia ou pede atenção). */
+export function estadoDaVerificacao(v: Pick<Verificacao, 'atencao' | 'estado'>): EstadoDaVerificacao {
+  return v.estado ?? (v.atencao ? 'atencao' : 'em_dia');
+}
+
+const verificacao = (nome: string, cartao: CartaoDoServidor, estado: EstadoDaVerificacao): Verificacao => ({
+  nome,
+  cartao,
+  estado,
+  atencao: estado === 'atencao',
+});
+
+/**
+ * EDGE-R1-109: a leitura da saúde vale como "agora" por até isto — o cartão relê a cada minuto (com a aba visível) e, passado
+ * isto sem uma leitura nova, "servidor online" deixa de ser afirmado (vira "sem medição": a última leitura conhecida, sem sinal).
+ */
+export const LEITURA_DA_SAUDE_VALE_MS = 2 * 60_000;
+/** De quanto em quanto o cartão da saúde relê (com a aba visível — V102). */
+export const INTERVALO_DA_SAUDE_MS = 60_000;
+
+/**
+ * As verificações da saúde — a MESMA regra no cartão e no resumo do topo (V74). `agoraMs` = o instante ATUAL (EDGE-R1-109: com o
+ * painel aberto, a idade da medição e da cópia conta até agora, não até a leitura); `lidoEmMs` = quando a leitura chegou (sem
+ * ela, a leitura conta como de agora).
+ *  • Servidor online: `online === false` pede atenção; `online === true` só vale com a leitura recente; sem leitura recente ou
+ *    sem o campo, sem medição;
+ *  • Backup: a regra da cópia e da medição velha (`situacaoDoBackup`, EDGE-R1-58/59);
+ *  • Espaço livre: sem número medido = sem medição (nunca "0 MB" nem "em dia" — EDGE-R2-14 e EDGE-R1-114);
+ *  • Manutenção: só aparece quando pedida.
+ */
+export function verificacoesDaSaude(srv: any, agoraMs: number, lidoEmMs?: number | null): Verificacao[] {
+  if (!srv?.instalado) return [];
+  const leituraVelha = typeof lidoEmMs === 'number' && Number.isFinite(lidoEmMs) && agoraMs - lidoEmMs > LEITURA_DA_SAUDE_VALE_MS;
+  const v: Verificacao[] = [
+    verificacao('Servidor online', 'saude', srv.online === false ? 'atencao' : srv.online === true && !leituraVelha ? 'em_dia' : 'sem_medicao'),
     // A mesma regra do cartão (EDGE-R1-58/59): idade pela data, a cópia que sumiu e a medição velha pedem atenção.
-    v.push({ nome: 'Backup', cartao: 'saude', atencao: situacaoDoBackup(srv, agoraMs).atencao });
-    v.push({ nome: 'Espaço livre', cartao: 'saude', atencao: discoBaixo(srv.discoLivreMb) });
-    if (srv.precisaManutencao) v.push({ nome: 'Manutenção', cartao: 'saude', atencao: true });
-  }
-  if (atu) v.push({ nome: 'Versão do servidor', cartao: 'atualizacao', atencao: !!atu.disponivel || !!atu.versaoAtualRecolhida || atu.progresso?.fase === 'erro' });
-  if (rest) v.push({ nome: 'Restauração', cartao: 'restaurar', atencao: !!rest.erro && !rest.restaurando && !rest.solicitado });
+    verificacao('Backup', 'saude', situacaoDoBackup(srv, agoraMs).atencao ? 'atencao' : 'em_dia'),
+    verificacao('Espaço livre', 'saude', discoMedido(srv.discoLivreMb) === null ? 'sem_medicao' : discoBaixo(srv.discoLivreMb) ? 'atencao' : 'em_dia'),
+  ];
+  if (srv.precisaManutencao) v.push(verificacao('Manutenção', 'saude', 'atencao'));
+  return v;
+}
+
+/** O selo do cartão: online (leitura recente), offline (o servidor disse) ou sem leitura recente — o mesmo estado da verificação. */
+export function seloDoServidor(lista: Verificacao[]): 'online' | 'offline' | 'sem_leitura' {
+  const e = lista.find((x) => x.nome === 'Servidor online');
+  const estado = e ? estadoDaVerificacao(e) : 'sem_medicao';
+  return estado === 'em_dia' ? 'online' : estado === 'atencao' ? 'offline' : 'sem_leitura';
+}
+
+/**
+ * A conclusão do cartão da saúde (EDGE-R1-114): "Está tudo em dia" SÓ com todas as verificações em dia; com alguma sem medição e
+ * nenhuma pedindo atenção, o que falta medir. Antes o cartão confirmava "tudo em dia" com o disco sem medição e com o servidor
+ * offline (o selo dizia offline e o topo pedia atenção).
+ */
+export function conclusaoDaSaude(lista: Verificacao[]): { tudoEmDia: boolean; atencao: string[]; semMedicao: string[] } {
+  const de = (e: EstadoDaVerificacao) => lista.filter((x) => estadoDaVerificacao(x) === e).map((x) => x.nome);
+  const atencao = de('atencao');
+  const semMedicao = de('sem_medicao');
+  return { tudoEmDia: lista.length > 0 && !atencao.length && !semMedicao.length, atencao, semMedicao };
+}
+
+/**
+ * As verificações do resumo do topo, a partir das três leituras (null = não lida ou não se aplica). `saudeLidaEm` = quando a
+ * leitura da saúde chegou (EDGE-R1-109).
+ */
+export function verificacoesDoServidor(srv: any, atu: any, rest: any, agoraMs: number = Date.now(), saudeLidaEm?: number | null): Verificacao[] {
+  const v: Verificacao[] = verificacoesDaSaude(srv, agoraMs, saudeLidaEm);
+  if (atu)
+    v.push(verificacao('Versão do servidor', 'atualizacao', atu.disponivel || atu.versaoAtualRecolhida || atu.progresso?.fase === 'erro' ? 'atencao' : 'em_dia'));
+  if (rest) v.push(verificacao('Restauração', 'restaurar', rest.erro && !rest.restaurando && !rest.solicitado ? 'atencao' : 'em_dia'));
   return v;
 }
 
 /** O resumo do topo: o resultado das leituras e QUAIS falharam (não lidas ≠ sem servidor). */
 export type ResumoDoServidor = { lista: Verificacao[]; naoLidas: string[] };
 
-/** A frase do topo da tela. `null` = ainda conferindo. */
+/** A frase do topo da tela. `null` = ainda conferindo. Em dia = SÓ as em dia (a sem medição não conta — EDGE-R1-114). */
 export function textoDoResumo(r: ResumoDoServidor | null): string {
   if (r === null) return 'Conferindo o servidor…';
   const { lista, naoLidas } = r;
   if (!lista.length && naoLidas.length) return `Não deu para conferir o servidor agora (sem resposta: ${naoLidas.join(', ')}).`;
   if (!lista.length) return 'Nenhum servidor local instalado nesta empresa.';
-  const atencao = lista.filter((x) => x.atencao);
+  const nomes = (e: EstadoDaVerificacao) => lista.filter((x) => estadoDaVerificacao(x) === e).map((x) => x.nome);
+  const emDia = nomes('em_dia').length;
+  const atencao = nomes('atencao');
+  const semMedicao = nomes('sem_medicao');
   const falta = naoLidas.length ? ` · não deu para ler: ${naoLidas.join(', ')}` : '';
-  return `${lista.length - atencao.length} de ${lista.length} verificações em dia${atencao.length ? ` · pede atenção: ${atencao.map((x) => x.nome).join(', ')}` : ''}${falta}`;
+  return (
+    `${emDia} de ${lista.length} verificações em dia` +
+    (atencao.length ? ` · pede atenção: ${atencao.join(', ')}` : '') +
+    (semMedicao.length ? ` · sem medição: ${semMedicao.join(', ')}` : '') +
+    falta
+  );
 }
 
 // ===== O RESUMO PELA MESMA LEITURA DOS CARTÕES (EDGE-R1-63, auditoria do Edge, rodada 1 do prompt único) =====
@@ -301,8 +374,8 @@ export function textoDoResumo(r: ResumoDoServidor | null): string {
 // restauração falhando no intervalo seguinte (disco cheio), o cartão mostrava a falha, o topo continuava "5 de 5" e o filtro
 // "Pede atenção" ESCONDIA o cartão. Agora cada cartão manda a leitura que o pintou e o topo e o filtro saem dela.
 
-/** Uma leitura de um cartão para o resumo: o que veio, ou a falha (não lida). */
-export type LeituraDoCartao = { ok: true; valor: unknown } | { ok: false };
+/** Uma leitura de um cartão para o resumo: o que veio (e quando chegou — EDGE-R1-109), ou a falha (não lida). */
+export type LeituraDoCartao = { ok: true; valor: unknown; em?: number } | { ok: false };
 export type ChaveDaLeitura = 'saude' | 'atualizacao' | 'restauracao';
 export type LeiturasDoServidor = Partial<Record<ChaveDaLeitura, LeituraDoCartao>>;
 
@@ -313,13 +386,20 @@ export function leiturasDoResumo(noEdge: boolean, presidente: boolean): ChaveDaL
   return ['saude', ...(noEdge ? (['atualizacao'] as const) : []), ...(noEdge && presidente ? (['restauracao'] as const) : [])];
 }
 
-/** O resumo pela leitura ATUAL de cada cartão; null enquanto falta alguma das esperadas ("Conferindo o servidor…"). */
-export function resumoDasLeituras(l: LeiturasDoServidor, esperadas: ChaveDaLeitura[]): ResumoDoServidor | null {
+/**
+ * O resumo pela leitura ATUAL de cada cartão; null enquanto falta alguma das esperadas ("Conferindo o servidor…"). `agoraMs` = o
+ * instante atual (EDGE-R1-109: a idade conta até agora, com a hora em que a leitura da saúde chegou).
+ */
+export function resumoDasLeituras(l: LeiturasDoServidor, esperadas: ChaveDaLeitura[], agoraMs: number = Date.now()): ResumoDoServidor | null {
   if (esperadas.some((k) => !l[k])) return null;
-  const valor = (k: ChaveDaLeitura) => {
+  const lida = (k: ChaveDaLeitura) => {
     const x = esperadas.includes(k) ? l[k] : undefined;
-    return x && x.ok ? x.valor : null;
+    return x && x.ok ? x : null;
   };
   const naoLidas = esperadas.filter((k) => l[k]?.ok === false).map((k) => NOME_DA_LEITURA[k]);
-  return { lista: verificacoesDoServidor(valor('saude'), valor('atualizacao'), valor('restauracao')), naoLidas };
+  const saude = lida('saude');
+  return {
+    lista: verificacoesDoServidor(saude?.valor ?? null, lida('atualizacao')?.valor ?? null, lida('restauracao')?.valor ?? null, agoraMs, saude?.em ?? null),
+    naoLidas,
+  };
 }
