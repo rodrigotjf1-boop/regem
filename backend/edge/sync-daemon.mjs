@@ -89,6 +89,7 @@ import {
   criarLeitorDeLinhas, SQL_MARCAS_DO_SNAPSHOT, SQL_MARCAR_LOTE, SQL_SEM_MARCAS, paramsDoLote, sqlCursorDoRecebimento,
   sqlCursorDoEnvio,
 } from './snapshot-carga.mjs';
+import { conferirAMarca, gravarOResultado, novaTentativa, pegarOPedido } from './restauracao-estado.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -2719,19 +2720,61 @@ async function anotarContatoNuvem(ok) {
   } catch { /* best-effort: sem o banco, o ícone diz "sem informação" */ }
 }
 
+// A MARCA "restaurando" QUE PODE TER SOBRADO (EDGE-R1-95 e EDGE-R1-121, `restauracao-estado.mjs`): o reinício do processo no
+// meio de uma restauração, o começo sem a confirmação do banco, ou a carga que falhou sem conseguir soltar a marca. Antes a
+// limpeza do reinício rodava UMA vez, no boot, e o banco fora naquele instante a perdia para sempre: o painel dizia "já em
+// andamento" e recusava outro pedido enquanto o processo vivesse. Agora fica aqui até a transação que a resolve (com o motivo)
+// confirmar — o ciclo confere de novo a cada volta até o banco responder.
+let restauracaoPresa = null; // { modo: 'reinicio' | 'incerta' | 'falhou', tentativa?, em?, motivo? }
+const ACAO_NA_MARCA = {
+  liberou: 'a marca "restaurando" que tinha sobrado saiu (o motivo fica no painel)',
+  voltou_para_a_fila: 'o começo não tinha sido confirmado e nada foi carregado — o pedido voltou à fila',
+  carga_entrou: 'a resposta do banco ao fim da carga se perdeu, mas a carga entrou — concluída',
+};
+/** Confere a marca presa; nunca rejeita (V3). Devolve a ação, ou null quando o banco não respondeu (fica para o próximo ciclo). */
+async function soltarAMarca(presa) {
+  try {
+    const acao = await conferirAMarca(pool, presa);
+    if (restauracaoPresa === presa) restauracaoPresa = null;
+    if (acao !== 'nada') console.warn(`Restauração (${presa.modo}): ${ACAO_NA_MARCA[acao] ?? acao}.`);
+    return acao;
+  } catch (e) {
+    restauracaoPresa = presa;
+    console.warn(`Restauração: não consegui conferir a marca "restaurando" agora (${causaErro(e)}) — confiro de novo no próximo ciclo.`);
+    return null;
+  }
+}
+async function conferirRestauracaoPresa() {
+  if (restauracaoPresa) await soltarAMarca(restauracaoPresa);
+}
+
 // Restore por SNAPSHOT (Trilha A) — robusto. Baixa /sync/snapshot (NDJSON gzip, corpo
 // OPACO → gunzip explícito) com TODO o transacional da loja (escopado pelo token) e carrega
 // numa TRANSAÇÃO com session_replication_role=replica (FK/triggers OFF → sem ordem
 // pai/filho, fim do "sem pai (FK)"). Substitui o restore linha-a-linha; se falhar, o
 // chamador loga e o gestor re-dispara. Só COMMITA se recebeu o __fim (parcial = rollback).
 async function restaurarSnapshot() {
+  // O COMEÇO numa transação só, na vez do pedido (EDGE-R1-95/96, `pegarOPedido`): consome o pedido e marca a execução (com a
+  // tentativa) juntos, travando a mesma linha que a API trava ao pedir. Antes eram quatro gravações soltas antes do `try`: a
+  // resposta perdida da que soltava o pedido saía daqui com `restaurando = 1` e o pedido consumido — presos enquanto o processo
+  // vivesse; e um pedido repetido no meio virava uma 2ª restauração.
+  const tentativa = novaTentativa();
+  const pego = await pegarOPedido(pool, tentativa);
+  if (pego.incerta) {
+    // Nem a releitura respondeu: o próximo ciclo confere a marca desta tentativa e, se ficou, devolve o pedido à fila.
+    restauracaoPresa = { modo: 'incerta', tentativa };
+    console.warn(`Restore: não deu para confirmar o começo (${causaErro(pego.erro)}) — confiro no próximo ciclo.`);
+    return 0;
+  }
+  if (!pego.pegou) {
+    if (pego.erro) throw pego.erro; // o começo não entrou (a releitura conferiu): o pedido segue na fila para o próximo ciclo
+    return 0; // nada pedido, ou outra restauração já marcada
+  }
+  if (pego.confirmadoNaReleitura) {
+    console.warn(`Restore: a resposta do banco ao começo se perdeu (${causaErro(pego.erro)}), mas a releitura mostra esta restauração marcada — segue.`);
+  }
   console.log('Restore (snapshot): baixando o arquivo da nuvem…');
-  // `restaurando = 1` ANTES de soltar o pedido: o painel libera "Restaurar agora" só com nada pedido e nada rodando — na ordem
-  // inversa, no intervalo entre os dois comandos a tela lia os dois em zero e liberava um 2º pedido (Edge R1, junto do 61).
-  await setState('restaurando', '1');
-  await setState('restore_erro', ''); // limpa erro anterior — a UI mostra progresso/erro
-  await setState('restore_progresso', '0');
-  await setState('restaurar_solicitado', '0');
+  let total = 0, em = null, confirmada = false;
   try {
     const res = await fetchT(`${CLOUD}/sync/snapshot`, { headers: { 'x-sync-token': TOKEN } }, SNAPSHOT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`snapshot HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -2742,7 +2785,7 @@ async function restaurarSnapshot() {
     // engolia, e o `for await` esperava para sempre — o servidor ficou mudo por 2 h (14/10/2026).
     pipeline(Readable.fromWeb(res.body), gunzip, () => { /* o erro sai pelo for await */ });
     const client = await pool.connect();
-    let total = 0, fimOk = false, tabelaAtual = null;
+    let fimOk = false, tabelaAtual = null, conexaoFalhou = false;
     // As tabelas do snapshot VAZIAS antes da carga (EDGE-R1-32): só nelas o cursor de ENVIO é posicionado ao fim — nas outras ele
     // fica como estava. Antes, a base contava como "vazia" só sem comanda e sem pedido externo, e uma entrada de estoque só da
     // loja ficava atrás do cursor de envio. ANTES do `begin`: um erro aqui (tabela ausente) não pode envenenar a carga.
@@ -2787,9 +2830,14 @@ async function restaurarSnapshot() {
       for (const linha of leitor.fim()) await aplicar(linha);
       await flush(); // último bloco
       if (!fimOk) throw new Error('snapshot incompleto (sem marcador __fim) — carga descartada');
+      // EDGE-R1-97: o resultado (a data, o total, o erro limpo e `restaurando = 0`) entra na MESMA transação dos dados. Antes a
+      // data era gravada DEPOIS do commit: a falha só dela (ou de soltar a marca) mandava o rollback de uma carga já confirmada e
+      // a restauração constava como falha com os dados no banco. A data desta carga (`em`) é também por onde um commit sem
+      // resposta se confere (V142): se ela está no banco, a carga entrou.
+      em = new Date().toISOString();
+      await gravarOResultado(client, { em, total });
       await client.query('commit');
-      await setState('restaurado_em', new Date().toISOString());
-      await setState('restore_progresso', String(total));
+      confirmada = true;
       console.log(`Restore (snapshot) CONCLUÍDO — ${total} linha(s) aplicadas.`);
       // SEED dos cursores (fecha a Solução A): o snapshot já trouxe TODO o transacional.
       // Sem posicionar, o -Limpar deixa o cursor em 1970 e o próximo ciclo RE-BAIXA/RE-ENVIA
@@ -2832,18 +2880,32 @@ async function restaurarSnapshot() {
         console.warn(`Restore: não posicionou cursores (segue no crawl normal): ${e.message}`);
       }
     } catch (e) {
+      conexaoFalhou = true;
       try { await client.query('rollback'); } catch { /* ignore */ }
       throw e;
     } finally {
       try { await client.query('set session_replication_role = origin'); } catch { /* ignore */ }
       try { await client.query(SQL_SEM_MARCAS); } catch { /* a conexão volta ao pool sem a tabela das marcas */ }
-      client.release();
+      client.release(conexaoFalhou ? true : undefined); // a que falhou sai do pool: pode ter caído no meio
     }
     // Push do pendente por último — best-effort, NUNCA trava o download.
     try { await push(); } catch (e) { console.warn(`  push pós-snapshot (best-effort): ${e.message}`); }
     return total;
-  } finally {
-    await setState('restaurando', '0');
+  } catch (e) {
+    // Depois do commit confirmado nada mais é falha da restauração (os cursores e o envio têm o seu próprio aviso).
+    if (confirmada) {
+      console.warn(`Restore: concluída; o que veio depois falhou (${causaErro(e)}) — segue no próximo ciclo.`);
+      return total;
+    }
+    // A carga não terminou, ou o commit ficou sem resposta: a marca sai com o motivo — e, se a data desta carga está no banco, o
+    // commit entrou e não é falha (EDGE-R1-97, V142). Sem o banco agora, o próximo ciclo confere (`restauracaoPresa`).
+    const acao = await soltarAMarca({ modo: 'falhou', tentativa, em, motivo: String(causaErro(e)).slice(0, 500) });
+    if (acao === 'carga_entrou') {
+      // Os cursores ficam como estavam (a conexão com as marcas da carga caiu): o recebimento segue pelo caminho normal.
+      try { await push(); } catch (e2) { console.warn(`  push pós-snapshot (best-effort): ${e2.message}`); }
+      return total;
+    }
+    throw e;
   }
 }
 
@@ -3486,6 +3548,10 @@ async function ciclo() {
       await marcarSync(false, causaErro(e));
       await reportarTelemetria('sync', 'sync_erro', causaErro(e));
     }
+    // A marca "restaurando" que sobrou (reinício do serviço com o banco fora, começo sem confirmação, falha sem soltar a marca):
+    // conferida a cada ciclo até o banco responder — antes da pergunta do pedido, que o 'incerta' pode devolver à fila
+    // (EDGE-R1-121, EDGE-R1-95). Nunca rejeita.
+    await conferirRestauracaoPresa();
     // Restauração sob demanda (botão do app grava a flag em sync_state).
     if ((await getState('restaurar_solicitado', '0')) === '1') {
       await heartbeat(p, u, erro); // ping ANTES do restore longo (mantém a nuvem deferindo)
@@ -4640,16 +4706,13 @@ try { await ensureState(); } catch (e) { console.error(`ensureState falhou no bo
 await lerFalhandoDesde();
 // Nenhuma restauração está em andamento quando o processo começa: a marca `restaurando` que ficou
 // de uma restauração interrompida (o serviço caiu, o PC reiniciou) prendia o botão "Restaurar
-// agora" em "já em andamento" e a saúde em "restaurando" para sempre (ERR-234).
-try {
-  if ((await getState('restaurando', '0')) === '1') {
-    // o pedido sai junto: o começo grava `restaurando` antes de soltá-lo, e a mensagem diz "peça de novo" (não roda sozinho)
-    await setState('restaurar_solicitado', '0');
-    await setState('restaurando', '0');
-    await setState('restore_erro', 'a restauração anterior foi interrompida (o serviço reiniciou no meio) — peça de novo se precisar');
-    console.warn('Restauração anterior interrompida: marca "restaurando" limpa no início.');
-  }
-} catch { /* banco fora agora: o ciclo segue e tenta de novo depois */ }
+// agora" em "já em andamento" e a saúde em "restaurando" para sempre (ERR-234). Ela sai junto com o
+// pedido, com o motivo ("peça de novo" — não roda sozinha), numa transação só (`conferirAMarca`, modo
+// 'reinicio'). EDGE-R1-121: com o banco fora AGORA, a conferência fica marcada e o ciclo a repete até o
+// banco responder e a transação confirmar — antes ela se perdia aqui e a marca ficava enquanto o processo vivesse.
+// Só o serviço confere: o `--um-ciclo` (acima) roda ao lado dele e não pode soltar a marca de uma restauração dele em curso.
+restauracaoPresa = { modo: 'reinicio' };
+await conferirRestauracaoPresa();
 // Primeiro ciclo com atraso aleatório curto: 5.000 lojas voltando juntas depois de uma queda
 // não podem bater no mesmo segundo.
 setTimeout(agendar, Math.round(Math.random() * Math.min(INTERVAL, 15000)));
