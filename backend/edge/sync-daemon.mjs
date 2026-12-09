@@ -3393,6 +3393,7 @@ let gravandoDaNuvem = false; // pull ou restauração gravando aqui: a conferên
 let bancoPronto = false; // a empresa já está aqui (instalação nova: só depois da primeira carga)
 let conferenciaEmCurso = null; // a promessa da conferência em curso — o ciclo espera por ela antes do pull
 let conferenciaFalhasSeguidas = 0;
+let conferenciaContinuacaoFalhas = 0; // EDGE-R2-24: as falhas seguidas só da continuação da lista (a 1ª página foi conferida)
 let conferenciaPausadaAte = 0;
 let conferenciaOkEm = null;
 // EDGE-R1-81: a posição da lista paginada como está gravada (`CHAVE_DA_POSICAO`); undefined = ainda não lida neste processo.
@@ -3593,25 +3594,55 @@ async function conferirPedidos({ forcar = false } = {}) {
     // depois da 1ª página): a 1ª — onde entra o pedido novo — é lida toda vez, e a continuação anda uma página por conferência
     // até o fim e recomeça. Sem `proximo` (tudo coube, ou a nuvem é de antes da paginação) é como antes.
     let posicao = null; // de onde a próxima conferência continua: null = não mexer; '' = logo depois da 1ª página
+    // EDGE-R2-24 (auditoria do Edge R2, 09/12/2026 — V84, V140): a continuação que falhava (503, sem rede, corpo torto) saía
+    // por um `throw` ANTES de a 1ª página ser conferida — os pedidos que faltavam nela também não vinham (zero consultas locais,
+    // zero pedidos pelo id). Agora a falha da continuação fica só nela: a 1ª página é conferida e aplicada do mesmo jeito, a
+    // posição guardada não anda (a próxima conferência tenta a mesma continuação) e a falha sai à parte no resultado e no log.
+    let continuacao = null; // a causa da falha da continuação (null = deu certo ou não precisou)
     const depoisDaPrimeira = proximaPosicao(corpo);
     if (depoisDaPrimeira) {
       const lida = await getState(CHAVE_DA_POSICAO, ''); // a falha da leitura derruba a conferência — "não li" não é "do começo"
       posicaoGravada = lida;
       const guardada = posicaoDaLista(lida);
-      const res2 = await fetchT(
-        `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
-        { headers: { 'x-sync-token': TOKEN } },
-        CONFERENCIA_TIMEOUT_MS,
-      );
-      if (!res2.ok) {
-        // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
-        if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
-        throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+      try {
+        const res2 = await fetchT(
+          `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
+          { headers: { 'x-sync-token': TOKEN } },
+          CONFERENCIA_TIMEOUT_MS,
+        );
+        if (!res2.ok) {
+          // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
+          if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
+          throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+        }
+        const corpo2 = await res2.json();
+        const lista2 = listaDaNuvem(corpo2); // o corpo torto falha aqui, antes de entrar na lista e nos pagamentos
+        corpos.push(corpo2);
+        ({ ids, versoes } = juntarListas({ ids, versoes }, lista2));
+        posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+      } catch (e) {
+        continuacao = causaErro(e);
       }
-      const corpo2 = await res2.json();
-      corpos.push(corpo2);
-      ({ ids, versoes } = juntarListas({ ids, versoes }, listaDaNuvem(corpo2)));
-      posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+      if (continuacao) {
+        conferenciaContinuacaoFalhas++;
+        if (conferenciaContinuacaoFalhas === 1 || conferenciaContinuacaoFalhas % 10 === 0) {
+          console.warn(
+            `pedidos: a continuação da lista falhou (${conferenciaContinuacaoFalhas}× seguida(s)) — a 1ª página é conferida ` +
+              `do mesmo jeito e a posição fica para a próxima: ${continuacao}`,
+          );
+        }
+        if (avisarFalha(conferenciaContinuacaoFalhas)) {
+          await reportarTelemetria(
+            'sync', 'conferencia_pedidos_continuacao_falhando',
+            `${conferenciaContinuacaoFalhas} falhas seguidas na continuação da lista: ${continuacao}`,
+          );
+        }
+      } else {
+        if (conferenciaContinuacaoFalhas > 0) {
+          console.log(`pedidos: a continuação da lista voltou (${conferenciaContinuacaoFalhas} falha(s) antes)`);
+        }
+        conferenciaContinuacaoFalhas = 0;
+      }
     } else if (posicaoGravada) {
       posicao = ''; // a lista voltou a caber numa página: a posição velha sai
     }
@@ -3681,7 +3712,7 @@ async function conferirPedidos({ forcar = false } = {}) {
     if (conferenciaFalhasSeguidas > 0) console.log(`pedidos: conferência rápida voltou (${conferenciaFalhasSeguidas} falha(s) antes)`);
     conferenciaFalhasSeguidas = 0;
     conferenciaOkEm = new Date();
-    return { lista: ids.length, faltavam, gravados, foraDoCursor };
+    return { lista: ids.length, faltavam, gravados, foraDoCursor, ...(continuacao ? { continuacao: { erro: continuacao } } : {}) };
   } catch (e) {
     conferenciaFalhasSeguidas++;
     const causa = causaErro(e);

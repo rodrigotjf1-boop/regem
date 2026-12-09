@@ -375,17 +375,24 @@ describe('EDGE-R1-93 e EDGE-R1-94: as partes e a resposta, sem Postgres', () => 
     (global as any).fetch = fetchOriginal;
   });
 
-  /** O banco da loja falso: a `sync_state` vazia, as linhas pelos ids pedidos e o que a fila de reenvio gravou. */
-  function bancoFalso() {
+  /**
+   * O banco da loja falso: a `sync_state` vazia, as linhas pelos ids pedidos e o que a fila de reenvio gravou. `falharNaLeitura`
+   * (EDGE-R2-25): a leitura de linhas de número N (1 = a do 1º grupo) lança, como uma consulta que cai no meio.
+   */
+  function bancoFalso(opcoes: { falharNaLeitura?: number } = {}) {
     const fila: { tabela: string; id: string }[] = [];
+    let leituras = 0;
     const db = {
       execute: jest.fn(async (q: any) => {
         const { sql: texto, params } = dialeto.sqlToQuery(q);
         if (/from sync_state/.test(texto)) return { rows: [] };
         // As colunas de versão da tabela (F-L1): a linha falsa traz a versão já em texto — nenhuma coluna a converter aqui.
         if (/from information_schema\.columns/.test(texto)) return { rows: [] };
-        if (/^select \* from/.test(texto.trim()))
+        if (/^select \* from/.test(texto.trim())) {
+          leituras++;
+          if (leituras === opcoes.falharNaLeitura) throw new Error('Connection terminated unexpectedly (simulado)');
           return { rows: params.map((id: any) => ({ id: String(id), tenant_id: T, nome: `Produto ${id}`, updated_at: '2026-12-07T10:00:00.000Z' })) };
+        }
         if (/insert into sync_fila/.test(texto)) {
           const [tabela, lista] = params as [string, string];
           for (const id of String(lista).replace(/^\{|\}$/g, '').split(',')) fila.push({ tabela, id });
@@ -407,12 +414,12 @@ describe('EDGE-R1-93 e EDGE-R1-94: as partes e a resposta, sem Postgres', () => 
       text: async () => JSON.stringify({ serverTime: new Date().toISOString(), resultado: { [tabela]: { aplicadas: n, ignoradas: 0 } } }),
     };
   };
-  function montar(transporte: any) {
+  function montar(transporte: any, opcoes: { falharNaLeitura?: number } = {}) {
     const envAntes = { EDGE_MODE: process.env.EDGE_MODE, CLOUD_API: process.env.CLOUD_API, SYNC_TOKEN: process.env.SYNC_TOKEN };
     process.env.EDGE_MODE = 'true';
     process.env.CLOUD_API = 'https://nuvem.teste/api/v1';
     process.env.SYNC_TOKEN = 'tok-teste';
-    const banco = bancoFalso();
+    const banco = bancoFalso(opcoes);
     let s: any;
     try {
       s = new EdgeFlashSyncService(banco.db as any);
@@ -481,6 +488,68 @@ describe('EDGE-R1-93 e EDGE-R1-94: as partes e a resposta, sem Postgres', () => 
     const { s, fila } = montar(transporte);
     expect(await s.enviarAgora('pedido_externo', lista, 'pedido(s)')).toBe('falhou'); // antes: 'enviado' nos dois 201
     expect(fila.map((x) => x.id).sort()).toEqual([...lista].sort());
+  });
+
+  // EDGE-R2-25 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026 — V147, V142): "Com 201 pausas, a exceção ao ler o 2º grupo perde
+  // o pendente da 1ª parte". A 1ª parte saiu e voltou com um id PENDENTE (espera o pai na nuvem); a leitura do 2º grupo lançou e o
+  // `catch` geral devolvia 'falhou' sem gravar nada na fila: o pendente da parte 1 nunca ia para a `sync_fila` (só o ciclo pelo
+  // cursor o salvaria). Agora o que cada parte não confirmou vai para a fila LOGO depois da resposta dela, e a leitura que falha põe
+  // na fila o grupo dela e os seguintes — o que as partes anteriores confirmaram não volta.
+  it('EDGE-R2-25: 201 pausas, a 1ª parte volta com um pendente e a leitura do 2º grupo lança — o pendente e o 2º grupo vão para a fila', async () => {
+    const lista = ids(201);
+    const pendente = lista[5];
+    const corpos: any[] = [];
+    const transporte = jest.fn(async (_url: string, pedido: any) => {
+      const corpo = JSON.parse(pedido.body);
+      corpos.push(corpo);
+      const n = corpo.lotes[0].linhas.length;
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({}),
+        text: async () =>
+          JSON.stringify({ resultado: { produto_pausa_estoque: { aplicadas: n - 1, ignoradas: 1, pendentes: [pendente] } } }),
+      };
+    });
+    const { s, fila, avisos } = montar(transporte, { falharNaLeitura: 2 });
+    const situacao = await s.enviarAgora('produto_pausa_estoque', lista, 'pausa(s) por loja');
+    expect(corpos.map((c) => c.lotes[0].linhas.length)).toEqual([200]); // a 1ª parte saiu; o 2º grupo não foi lido
+    expect(situacao).toBe('falhou');
+    // Antes: a fila vazia. Agora o pendente da parte 1 e o id do grupo que não foi lido — e nenhum dos 199 confirmados.
+    expect(fila.map((x) => x.id).sort()).toEqual([pendente, lista[200]].sort());
+    expect(fila.every((x) => x.tabela === 'produto_pausa_estoque')).toBe(true);
+    expect(avisos.some((a) => /199 pausa\(s\) por loja/.test(a))).toBe(true); // a confirmação da parte 1 segue no log
+    expect(avisos.some((a) => /1 linha\(s\) sem confirmação/.test(a) && /Connection terminated/.test(a))).toBe(true);
+  });
+
+  it('EDGE-R2-25: a fila que não grava numa parte não para as outras — a situação é "falhou" e o log diz quantas ficaram de fora', async () => {
+    const lista = ids(201);
+    const transporte = jest.fn(async (_url: string, pedido: any) => {
+      const linhas = JSON.parse(pedido.body).lotes[0].linhas;
+      const primeira = linhas.length === 200;
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({}),
+        text: async () =>
+          JSON.stringify({
+            resultado: {
+              produto_pausa_estoque: primeira
+                ? { aplicadas: 199, ignoradas: 1, pendentes: [linhas[0].id] }
+                : { aplicadas: linhas.length, ignoradas: 0 },
+            },
+          }),
+      };
+    });
+    const { s, db, avisos } = montar(transporte);
+    const executar = db.execute.getMockImplementation()!;
+    db.execute.mockImplementation(async (q: any) => {
+      if (/insert into sync_fila/.test(dialeto.sqlToQuery(q).sql)) throw new Error('disco cheio (simulado)');
+      return executar(q);
+    });
+    expect(await s.enviarAgora('produto_pausa_estoque', lista, 'pausa(s) por loja')).toBe('falhou');
+    expect(transporte).toHaveBeenCalledTimes(2); // a 2ª parte saiu mesmo com a fila da 1ª falhando
+    expect(avisos.some((a) => /1 linha\(s\) sem confirmação da nuvem e a fila de reenvio não gravou/.test(a) && /disco cheio/.test(a))).toBe(true);
   });
 
   it('a rede pelo cliente compartilhado do servidor da loja (V121, ERR-1423): nenhum `fetch` solto', () => {
