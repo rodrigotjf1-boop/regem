@@ -21,6 +21,7 @@ import { IntegracaoApiModule } from './integracao-api.module';
 import { IntegracaoTokenService } from './integracao-token.service';
 import { VendasIntegracaoService } from './vendas-integracao.service';
 import { CarimbadorIntegracaoService } from './carimbador-integracao.service';
+import { manifestoDaPorta } from './manifesto-integracao';
 import { BASE_TIPO_PROBLEMA } from './problema';
 import { errosClienteAnonimizado, errosPagina, errosPedidoRegem } from './contrato-liame.teste-spec';
 import { gravarOrigemPedido, medicaoDeAnuncios } from '../cardapio/origem-pedido';
@@ -1389,6 +1390,40 @@ descrever('API de integração — vendas (GET /pedidos e /clientes/anonimizados
       } finally {
         vendas.atrasoSeg = 0;
       }
+    });
+
+    it('o cliente montado SÓ pelo manifesto faz a consulta por bairro e lê a segunda página dos pedidos (INT-R1-90)', async () => {
+      const m = manifestoDaPorta() as any;
+      const consulta = (caminho: string) =>
+        ((m.paths[`/api/v1/integracao/${caminho}`].get.parameters ?? []) as any[]).filter((p) => p.in === 'query');
+      // os obrigatórios da rota, cada um com o exemplo do manifesto: sem inventar nome nem formato
+      const obrigatorios = consulta('pedidos/bairros').filter((p) => p.required);
+      expect(obrigatorios.map((p) => p.name)).toEqual(['de', 'ate']);
+      const qs = obrigatorios.map((p) => `${encodeURIComponent(p.name)}=${encodeURIComponent(String(p.example))}`).join('&');
+      const r = await bairros(tP, qs);
+      expect(r.status).toBe(200);
+      const corpo: any = await r.json();
+      // a janela do exemplo (01/08 a 30/10) pega também a Penha de 31/08: 6 de setembro + 1
+      expect(corpo).toMatchObject({ de: '2026-08-01', ate: '2026-10-30' });
+      expect(corpo.bairros[0]).toMatchObject({ bairro: 'Penha', pedidos: 7 });
+      // sem os obrigatórios do manifesto, a recusa que ele anuncia
+      expect((await bairros(tP, '')).status).toBe(400);
+      // a página seguinte das vendas: o limite e o cursor pelos nomes e limites do manifesto
+      const doPedido = consulta('pedidos');
+      const limite = doPedido.find((p) => p.schema?.type === 'integer' && p.schema.minimum === 1);
+      const cursor = doPedido.find((p) => p.name === 'cursor');
+      expect([limite?.name, cursor?.name]).toEqual(['limite', 'cursor']);
+      const ler = async (extra: string) => {
+        const resp = await chamar(`/integracao/pedidos?${limite.name}=${limite.schema.minimum}${extra}`, tP);
+        expect(resp.status).toBe(200);
+        return (await resp.json()) as any;
+      };
+      const p1 = await ler('');
+      expect(p1.itens).toHaveLength(1);
+      expect(p1.tem_mais).toBe(true);
+      const p2 = await ler(`&${cursor.name}=${encodeURIComponent(p1.proximo_cursor)}`);
+      expect(p2.itens).toHaveLength(1);
+      expect(p2.itens[0].id).not.toBe(p1.itens[0].id);
     });
 
     it('sem pedidos.ler: 403; sem a janela, janela de 93 dias ou de depois de ate: 400 (problem+json)', async () => {

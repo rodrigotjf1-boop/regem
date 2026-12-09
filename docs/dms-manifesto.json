@@ -197,6 +197,41 @@
         "operationId": "get_api_v1_integracao_pedidos",
         "summary": "Vendas da loja com cursor (ordem por atualizado_em e id; só o carimbado há mais de 15 s).",
         "x-dms-permissao": "pedidos.ler",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "description": "Itens por página: inteiro de 1 a 500 (padrão 200).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 200
+            }
+          },
+          {
+            "name": "confirmados_desde",
+            "in": "query",
+            "required": false,
+            "description": "Instante ISO 8601 com fuso (a confirmação da venda), até microssegundos (mais de 6 casas arredonda para cima); data ou hora que não existe → 400. Só na primeira página da carga inicial (sem cursor): depois segue dentro do cursor.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -258,6 +293,32 @@
         "x-dms-classes": [
           "dms"
         ],
+        "parameters": [
+          {
+            "name": "de",
+            "in": "query",
+            "required": true,
+            "description": "Primeiro dia (AAAA-MM-DD), no fuso da loja.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "example": "2026-08-01"
+          },
+          {
+            "name": "ate",
+            "in": "query",
+            "required": true,
+            "description": "Último dia (AAAA-MM-DD), inclusive; a janela vai até 92 dias, contando os dois.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "example": "2026-10-30"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -312,6 +373,30 @@
         "operationId": "get_api_v1_integracao_clientes_anonimizados",
         "summary": "Clientes anonimizados (excluídos) da empresa, com cursor: só o id.",
         "x-dms-permissao": "clientes.anonimizacao.ler",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "description": "Itens por página: inteiro de 1 a 500 (padrão 200).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -350,6 +435,30 @@
         "operationId": "get_api_v1_integracao_clientes",
         "summary": "Clientes da empresa com cursor (ordem por atualizado_em e id; só o carimbado há mais de 15 s).",
         "x-dms-permissao": "clientes.ler",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "description": "Itens por página: inteiro de 1 a 500 (padrão 200).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -407,6 +516,17 @@
         "operationId": "get_api_v1_integracao_catalogo",
         "summary": "Catálogo da loja: categorias, setores, produtos, variações, combos e adicionais, sem preço. Com catalogo.ifood.ler também, o produto traz preco_ifood_centavos e no_ifood, e a opção, preco_ifood_centavos.",
         "x-dms-permissao": "catalogo.ler",
+        "parameters": [
+          {
+            "name": "versao",
+            "in": "query",
+            "required": false,
+            "description": "A versao da última resposta que você guardou: igual à atual, a resposta é só { versao, atualizado: false }.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -473,6 +593,17 @@
         "operationId": "get_api_v1_integracao_fichas",
         "summary": "Fichas técnicas da loja, com os ingredientes de cada uma, sem custo.",
         "x-dms-permissao": "fichas.ler",
+        "parameters": [
+          {
+            "name": "versao",
+            "in": "query",
+            "required": false,
+            "description": "A versao da última resposta que você guardou: igual à atual, a resposta é só { versao, atualizado: false }.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -534,6 +665,17 @@
         "operationId": "get_api_v1_integracao_producao",
         "summary": "Fila de produção da loja: os pedidos em produção e os concluídos das últimas 2 horas, sem o cliente e sem valores.",
         "x-dms-permissao": "producao.ler",
+        "parameters": [
+          {
+            "name": "versao",
+            "in": "query",
+            "required": false,
+            "description": "A versao da última resposta que você guardou: igual à atual, a resposta é só { versao, atualizado: false }.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -681,6 +823,30 @@
         "operationId": "get_api_v1_integracao_cupons",
         "summary": "Cupons da loja com regra, validade e usos, com cursor (só o carimbado há mais de 15 s).",
         "x-dms-permissao": "cupons.ler",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "description": "Itens por página: inteiro de 1 a 500 (padrão 200).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",
@@ -821,6 +987,41 @@
         "operationId": "get_api_v1_integracao_cupons_usos",
         "summary": "Usos de cupom nos pedidos da loja, com cursor, sem dado do cliente.",
         "x-dms-permissao": "cupons.uso.ler",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "description": "Itens por página: inteiro de 1 a 500 (padrão 200).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 200
+            }
+          },
+          {
+            "name": "desde",
+            "in": "query",
+            "required": false,
+            "description": "Instante ISO 8601 com fuso (o uso do cupom, usado_em), até microssegundos (mais de 6 casas arredonda para cima); data ou hora que não existe → 400. Só na primeira página da carga inicial (sem cursor): depois segue dentro do cursor.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Sucesso",

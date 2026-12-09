@@ -124,11 +124,16 @@ na nuvem. É a documentação pública da porta de integração: OpenAPI 3.1 com
 F4: os pedidos, o catálogo, as fichas, a produção, os cupons, a anonimização e, sensíveis, o telefone no pedido e o
 custo; criar cupom, a lista de clientes, a 99Food e os usos de cupom ficam só `dms`; o Regem só aceita aplicativo de
 parceiro com a chave `PARCEIROS_LIGADOS`, seção 10), o limite (60 por minuto por ligação, para todos; 300 por minuto por
-empresa, que só o aplicativo de parceiro tem), as 15 rotas de `/integracao` com exemplos fictícios, os
-6 avisos (o corpo sai de `corpoDoAviso`) e a credencial do DMS ID. Fora dele, de propósito: a troca pela ligação e o
-OAuth (o ciclo da credencial), as rotas do totem e os avisos assinados ao GoGeM. O arquivo `docs/dms-manifesto.json` é o
-que o código monta; o teste `manifesto-integracao.spec.ts` confere, lê as rotas e as permissões dos decoradores do
-controller (nenhuma a mais nem a menos) e, com `ATUALIZAR_MANIFESTO=1`, regrava o arquivo.
+empresa, que só o aplicativo de parceiro tem), as 19 rotas de `/integracao` com exemplos fictícios, os
+7 avisos (o corpo sai de `corpoDoAviso`) e a credencial do DMS ID. Cada rota traz também os parâmetros de consulta
+(`in: query`) com a obrigatoriedade, o formato e os limites do controller (INT-R1-90, 09/12/2026): `de` e `ate`
+obrigatórios nos pedidos por bairro (dia AAAA-MM-DD, janela de até 92 dias); `cursor` e `limite` (1 a 500, padrão 200)
+nas listas com cursor; `confirmados_desde` nas vendas e `desde` nos usos de cupom (só na primeira página); `versao` no
+catálogo, nas fichas e na produção. O pacote comum ainda não gera parâmetro de consulta: o `manifesto-integracao.ts` os
+põe depois de montar. Fora dele, de propósito: a troca pela ligação e o OAuth (o ciclo da credencial), as rotas do totem
+e os avisos assinados ao GoGeM. O arquivo `docs/dms-manifesto.json` é o que o código monta; o teste
+`manifesto-integracao.spec.ts` confere, lê as rotas, as permissões e os parâmetros de consulta dos decoradores do
+controller (nenhum a mais nem a menos) e, com `ATUALIZAR_MANIFESTO=1`, regrava o arquivo.
 
 ## 7. Registro no hub e parada (F3, parte A2)
 
