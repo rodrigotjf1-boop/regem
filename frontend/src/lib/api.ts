@@ -1024,10 +1024,11 @@ export const api = {
   // Usar o preço do app no Regem (uma linha ou várias; pede "Ver valores em R$"): o que não deu volta em `recusas`.
   // INT-R1-59: cada linha leva o preço do app que a tela MOSTROU, e `lidoEm` a leitura dela; o servidor só grava o que a pessoa
   // aprovou (o valor que mudou volta em `recusas` com `precoAgora`) e diz em `gravados` o que FOI gravado.
-  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; lidoEm: string | null; linhas: { chave: string; preco: number }[] }) =>
+  // INT-R1-77: e o produto que a linha mostrava (`regemId`) — o código que mudou de produto volta em `recusas` (`PRODUTO_MUDOU`).
+  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; lidoEm: string | null; linhas: { chave: string; preco: number; regemId: string }[] }) =>
     req('/catalogo/conferencia/usar-preco-do-app', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{
       feitos: number;
-      recusas: { chave: string; motivo: string; codigo?: 'PRECO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null }[];
+      recusas: { chave: string; motivo: string; codigo?: 'PRECO_MUDOU' | 'PRODUTO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null }[];
       gravados: { chave: string; regemId: string; nome: string; de: number | null; para: number }[];
       leituraMudou?: boolean;
     }>,
@@ -1080,8 +1081,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...(typeof alvo === 'string' ? { produtoId: alvo } : alvo), canal }),
     }) as Promise<{ ok: boolean; url: string; frase: string }>,
-  conferenciaLigar: (dto: { canal: CanalConferido; chave: string; produtoId: string }) =>
-    req('/catalogo/conferencia/ligar', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean; frase: string }>,
+  // INT-R1-86: com a prévia que a gaveta mostrou (`previaDoLigar`) e a leitura dela; o que mudou volta 409 `PREVIA_MUDOU`.
+  conferenciaLigar: (dto: {
+    canal: CanalConferido;
+    chave: string;
+    produtoId: string;
+    lidoEm: string | null;
+    previa: { pdv: string; preco: number | null; pausado: boolean };
+  }) =>
+    req('/catalogo/conferencia/ligar', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean; frase: string; leituraMudou?: boolean }>,
   // "Publicar nas integrações" (Cadastros › Cardápio): a situação de cada integração que usa o cardápio e o publicar
   // (GoGeM na hora; quem lê pela porta lê de novo; o iFood já vai sozinho). Só gestão; no servidor da loja vem da nuvem.
   integracoesDoCardapio: () => req('/integracoes/publicar') as Promise<SituacaoIntegracoes>,
@@ -1985,7 +1993,9 @@ export const api = {
   food99Conectar: () => req('/integracoes/99food/conectar', { method: 'POST', body: '{}' }),
   food99Vincular: (appShopId?: string) =>
     req('/integracoes/99food/vincular', { method: 'POST', body: JSON.stringify({ appShopId: appShopId ?? '' }) }),
-  food99RecusarBind: () => req('/integracoes/99food/recusar-bind', { method: 'POST', body: '{}' }),
+  // INT-R1-93: a recusa diz QUAL candidata (o id e a versão que o cartão mostrou) — `corpoDaRecusaDa99` em `lib/vinculo-da-99.ts`.
+  food99RecusarBind: (corpo: { appShopId: string; recebidoEm?: number }) =>
+    req('/integracoes/99food/recusar-bind', { method: 'POST', body: JSON.stringify(corpo) }),
   food99LojasAutorizadas: () => req('/integracoes/99food/lojas-autorizadas'),
   food99Token: () => req('/integracoes/99food/token'),
   food99CardapioTeste: () => req('/integracoes/99food/cardapio-teste', { method: 'POST', body: '{}' }),

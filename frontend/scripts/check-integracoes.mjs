@@ -105,6 +105,100 @@ try {
     assert.match(r.texto, /IA da empresa/);
   });
 
+  // ── INT-R1-92: a releitura que falha de passagem não apaga a lista nem os cartões (V37, LIC-852) ──
+  const L = await carregar(join(aqui, '..', 'src', 'lib', 'leitura-guardada.ts'), 'leitura-guardada.mjs');
+  caso('INT-R1-92: a lista de Aplicativos conectados guarda a última leitura na falha de passagem; a recusa invalida', () => {
+    for (const st of [null, 0, 408, 429, 500, 502, 503]) assert.equal(L.listaDepoisDaFalha(st, true), 'guarda', `status ${st}`);
+    // sem lista boa: a página do erro (com "Tentar de novo"), como antes
+    assert.equal(L.listaDepoisDaFalha(503, false), 'erro');
+    assert.equal(L.listaDepoisDaFalha(403, true), 'sem_acesso');
+    assert.equal(L.listaDepoisDaFalha(404, true), 'so_nuvem');
+    assert.equal(L.listaDepoisDaFalha(401, true), 'sessao');
+    assert.equal(L.listaDepoisDaFalha(400, true), 'erro');
+    assert.equal(L.statusDaFalha({ status: 503 }), 503);
+    assert.equal(L.statusDaFalha(new TypeError('Failed to fetch')), null);
+    // revogar o A: só o A fica "a conferir"; revogar em todas as lojas: os ativos do aplicativo
+    const app = { acessos: [{ id: 'A', ativo: true }, { id: 'B', ativo: true }, { id: 'C', ativo: false }] };
+    assert.deepEqual(L.idsAConferir(app, 'A'), ['A']);
+    assert.deepEqual(L.idsAConferir(app, null), ['A', 'B']);
+    // a página usa a regra e não troca mais a lista pelo erro em qualquer falha
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'integracoes', 'page.tsx'), 'utf8');
+    assert.match(pagina, /listaDepoisDaFalha\(statusDaFalha\(e\), temListaBoa\.current\)/);
+    assert.match(pagina, /await carregar\(idsAConferir\(app, acesso\?\.id \?\? null\)\)/);
+    assert.match(pagina, /await carregar\(\[acesso\.id\]\)/);
+    assert.match(pagina, /aConferir\.has\(l\.acesso\.id\) \? \(\s*<Selo tom="aviso">a conferir<\/Selo>/);
+    assert.doesNotMatch(pagina, /else setEstado\(\{ fase: 'erro', mensagem: e instanceof Error \? e\.message/);
+  });
+
+  caso('INT-R1-92: o cartão do DMS Graph e o do Orzuni somem só quando o servidor diz que não estão liberados', () => {
+    const rec = { recusada: true };
+    const passou = { recusada: false };
+    // a releitura que falha de passagem mantém o cartão, com o aviso; depois de uma mudança, "a conferir"
+    assert.deepEqual(L.cartaoDoRecurso(true, passou), { mostra: 'cartao', aviso: 'desatualizado' });
+    assert.deepEqual(L.cartaoDoRecurso(true, passou, true), { mostra: 'cartao', aviso: 'a_conferir' });
+    assert.deepEqual(L.cartaoDoRecurso(true, null, true), { mostra: 'cartao', aviso: null });
+    assert.deepEqual(L.cartaoDoRecurso(true, null), { mostra: 'cartao', aviso: null });
+    // a primeira leitura que falha: "não deu para ler", com "Tentar de novo" — não some como se não estivesse liberado
+    assert.deepEqual(L.cartaoDoRecurso(null, passou), { mostra: 'nao_lido', aviso: null });
+    assert.deepEqual(L.cartaoDoRecurso(null, null), { mostra: 'nada', aviso: null });
+    // some: o servidor disse "não liberado", ou recusou
+    assert.deepEqual(L.cartaoDoRecurso(false, null), { mostra: 'nada', aviso: null });
+    assert.deepEqual(L.cartaoDoRecurso(false, passou), { mostra: 'nada', aviso: null });
+    assert.deepEqual(L.cartaoDoRecurso(null, rec), { mostra: 'nada', aviso: null });
+    assert.match(L.fraseDoAviso('a_conferir', 'Orzuni'), /A mudança foi feita, mas não deu para reler a situação do Orzuni/);
+    assert.match(L.fraseDoAviso('desatualizado', 'DMS Graph'), /Não deu para atualizar a situação do DMS Graph agora/);
+    // os dois cartões usam a regra e a situação guardada (antes: `.catch(() => setS(null))` apagava o cartão e a janela)
+    const graph = readFileSync(join(aqui, '..', 'src', 'components', 'integracoes', 'graph-clique.tsx'), 'utf8');
+    const orzuni = readFileSync(join(aqui, '..', 'src', 'components', 'integracoes', 'orzuni-clique.tsx'), 'utf8');
+    assert.match(graph, /cartaoDoRecurso\(s \? s\.ligado : null, falha, aConferir\)/);
+    assert.match(graph, /onMudou=\{relerDepoisDeMudar\} aviso=\{cartao\.aviso\} aoTentarDeNovo=\{reler\}/);
+    assert.doesNotMatch(graph, /graphCliqueSituacao\(\)[\s\S]{0,80}\.catch\(\(\) => setS\(null\)\)/);
+    const doCartao = orzuni.slice(orzuni.indexOf('export function OrzuniIntegracao'), orzuni.indexOf('export function AtalhoOrzuni'));
+    assert.match(doCartao, /cartaoDoRecurso\(s \? s\.liberado : null, falha, aConferir\)/);
+    assert.match(doCartao, /onMudou=\{relerDepoisDeMudar\} aviso=\{cartao\.aviso\} aoTentarDeNovo=\{reler\}/);
+    assert.doesNotMatch(doCartao, /setS\(null\)/);
+    // a situação guardada: a falha passageira mantém a anterior (valorDepois), a recusa esquece, só a mais nova pinta
+    const hook = readFileSync(join(aqui, '..', 'src', 'components', 'integracoes', 'situacao-guardada.ts'), 'utf8');
+    assert.match(hook, /setS\(\(antes\) => valorDepois\(antes, l\)\)/);
+    assert.match(hook, /useRef\(soAMaisNova\(\)\)\.current/);
+  });
+
+  caso('INT-R1-94: a franquia do Graph (uma só: fotos, documentos e áudios) não se chama "fotos"', () => {
+    // um áudio ouvido conta 1 na franquia: a ajuda não pode dizer "1 de 500 fotos"
+    const umAudio = { ligacao: { franquia: { mes, usados: 1, total: 500, em: '', doMesAtual: true } }, reservaIa: true };
+    const r = G.quemLeAgora(umAudio);
+    assert.doesNotMatch(r.texto, /\d+ de \d+ fotos/);
+    assert.match(r.texto, /1 de 500 da franquia do mês, que soma fotos, documentos e áudios/);
+    assert.equal(G.NOME_DA_FRANQUIA, 'Fotos, documentos e áudios');
+    assert.match(G.FRANQUIA_SEM_USO, /nenhuma foto, documento ou áudio/);
+    // o medidor usa o nome único — no cartão E no Mister (antes: "Fotos lidas" e "Fotos e áudios lidos")
+    const cartao = readFileSync(join(aqui, '..', 'src', 'components', 'integracoes', 'graph-clique.tsx'), 'utf8');
+    assert.match(cartao, /const nome = NOME_DA_FRANQUIA;/);
+    assert.doesNotMatch(cartao, /nome = 'Fotos lidas'|Neste mês, o DMS Graph ainda não leu nenhuma foto/);
+    const mister = readFileSync(join(aqui, '..', 'src', 'components', 'mister', 'fotos-e-audios.tsx'), 'utf8');
+    assert.match(mister, /<Franquia f=\{f\} \/>/);
+    assert.doesNotMatch(mister, /Fotos e áudios lidos/);
+  });
+
+  caso('INT-R1-95: o "Pedir mais" recusado diz que a empresa CONTINUA ligada, não "não foi ligada"', () => {
+    const mais = G.tituloDaVolta(true);
+    assert.equal(mais.titulo, 'A empresa continua ligada ao DMS Graph');
+    assert.doesNotMatch(mais.titulo + ' ' + mais.nota, /não foi ligada/);
+    assert.match(mais.nota, /já estava liberado segue igual/);
+    // a primeira ligação recusada: aí sim, "não foi ligada"
+    assert.equal(G.tituloDaVolta(false).titulo, 'A empresa não foi ligada ao DMS Graph');
+    // sem a resposta do servidor (a leitura falhou, a sessão terminou, a rede caiu): não afirma nenhum dos dois
+    for (const v of [null, undefined]) {
+      const t = G.tituloDaVolta(v);
+      assert.doesNotMatch(t.titulo, /não foi ligada|continua ligada/);
+    }
+    // a página usa o que o servidor devolveu, não o título fixo de antes
+    const volta = readFileSync(join(aqui, '..', 'src', 'app', 'integracoes', 'graph', 'volta', 'page.tsx'), 'utf8');
+    assert.match(volta, /tituloDaVolta\(falha\.continuaLigada\)/);
+    assert.match(volta, /continuaLigada: typeof r\?\.continuaLigada === 'boolean' \? r\.continuaLigada : null/);
+    assert.doesNotMatch(volta, /<b[^>]*>A empresa não foi ligada ao DMS Graph<\/b>/);
+  });
+
   // ── auditoria de Integrações, rodada 2 (04/12/2026): os cartões de Delivery › Configurações › Integrações ──
   const C = await carregar(join(aqui, '..', 'src', 'lib', 'cartoes-de-integracao.ts'), 'cartoes-de-integracao.mjs');
   const painel = readFileSync(join(aqui, '..', 'src', 'components', 'delivery', 'config-panel.tsx'), 'utf8');
@@ -139,6 +233,51 @@ try {
     assert.match(painel, /setIfoodLocal\('pendente_remocao'\);\s*aoMudar\?\.\(\);/);
     assert.match(painel, /\{cartaoIfood\.podeDesativar \? \(/);
     assert.match(painel, /<IntegracaoCard it=\{itemAberto\} onSalvar=\{onSalvar\} pode=\{pode\} aoMudar=\{aoTentarDeNovo\} \/>/);
+  });
+
+  // ── auditoria de Integrações R1 (d8e23ffe, 08/12/2026), frente C: o "Não é minha" do cartão da 99 ──
+  const V = await carregar(join(aqui, '..', 'src', 'lib', 'vinculo-da-99.ts'), 'vinculo-da-99.mjs');
+
+  caso('INT-R1-93: a recusa leva o id e a versão da candidata EXIBIDA (antes: corpo vazio, o servidor apagava a que estivesse lá)', () => {
+    const norte = { appShopId: 'shop-norte', nome: 'Unidade Norte', addr: 'Rua A', recebidoEm: 1765200000000 };
+    assert.deepEqual(V.corpoDaRecusaDa99(norte), { appShopId: 'shop-norte', recebidoEm: 1765200000000 });
+    // a candidata de antes da versão (sem recebidoEm): só o id
+    assert.deepEqual(V.corpoDaRecusaDa99({ appShopId: 'shop-velha', nome: 'Velha' }), { appShopId: 'shop-velha' });
+    assert.deepEqual(V.corpoDaRecusaDa99({ appShopId: 'x', recebidoEm: 'ontem' }), { appShopId: 'x' });
+    // o cartão manda o corpo da regra (antes: `food99RecusarBind()` sem nada e `body: '{}'`)
+    assert.match(painel, /api\.food99RecusarBind\(corpoDaRecusaDa99\(candidata\)\)/);
+    const apiTs = readFileSync(join(aqui, '..', 'src', 'lib', 'api.ts'), 'utf8');
+    assert.match(apiTs, /food99RecusarBind: \(corpo: \{ appShopId: string; recebidoEm\?: number \}\) =>\s*req\('\/integracoes\/99food\/recusar-bind', \{ method: 'POST', body: JSON\.stringify\(corpo\) \}\)/);
+    // a porta aceita exatamente estes dois campos (o DTO do servidor)
+    const controller = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracoes', 'food99', 'food99.controller.ts'), 'utf8');
+    const dto = controller.slice(controller.indexOf('export class RecusarBind99Dto'), controller.indexOf('}', controller.indexOf('export class RecusarBind99Dto')));
+    assert.deepEqual([...dto.matchAll(/^\s+(\w+)[!?]:/gm)].map((m) => m[1]), ['appShopId', 'recebidoEm']);
+  });
+
+  caso('INT-R1-93: a candidata que mudou (409) relê o cartão e diz a de agora; a recusa repetida não diz "descartei"', () => {
+    const sul = { appShopId: 'shop-sul', nome: 'Unidade Sul' };
+    const mudou = V.resultadoDaRecusaDa99({ appShopId: 'shop-norte', nome: 'Unidade Norte' }, {
+      erro: { status: 409, code: 'CANDIDATA_MUDOU', message: 'A loja aguardando a sua confirmação mudou: agora é Unidade Sul. Confira antes de responder.' },
+    });
+    assert.deepEqual(mudou, { tipo: 'mudou', texto: 'A loja aguardando a sua confirmação mudou: agora é Unidade Sul. Confira antes de responder.' });
+    assert.deepEqual(V.resultadoDaRecusaDa99(sul, { resposta: { ok: true } }), {
+      tipo: 'feito',
+      texto: 'Ok, descartei a loja Unidade Sul. Clique em "Conectar com 99Food" de novo se precisar.',
+    });
+    assert.equal(V.resultadoDaRecusaDa99(sul, { resposta: { ok: true, jaSemCandidata: true } }).tipo, 'ja_sem');
+    assert.match(painel, /if \(r\.tipo === 'mudou'\) \{\s*setF99Msg\(r\.texto\);\s*await carregarStatusF99\(\);/);
+    // o botão citado no texto existe no cartão (V65)
+    assert.match(painel, />Conectar com 99Food<\/Button>/);
+  });
+
+  caso('INT-R1-96: a recusa que falha AVISA, mantém a candidata e oferece "Tentar de novo" (antes: `catch {}` calado)', () => {
+    const r = V.resultadoDaRecusaDa99({ appShopId: 'shop-norte', nome: 'Filial Norte' }, { erro: { status: 503, message: 'Erro 503' } });
+    assert.deepEqual(r, { tipo: 'falhou', texto: 'Não consegui descartar a loja Filial Norte agora (Erro 503). Ela continua aguardando a sua resposta.' });
+    assert.equal(V.resultadoDaRecusaDa99({ appShopId: 'shop-norte' }, { erro: {} }).texto, 'Não consegui descartar a loja shop-norte agora (sem resposta do servidor). Ela continua aguardando a sua resposta.');
+    assert.doesNotMatch(painel, /catch \{ \/\* ignore \*\/ \}/);
+    assert.match(painel, /setF99Recusa\(\{ appShopId: candidata\.appShopId, texto: r\.texto \}\)/);
+    assert.match(painel, /f99Recusa && f99Recusa\.appShopId === f99Status\.pendingBind\.appShopId && \(\s*<div role="alert"/);
+    assert.match(painel, /onClick=\{\(\) => void recusarF99\(\)\}>Tentar de novo<\/Button>/);
   });
 
   console.log(`check-integracoes: ${n} casos OK`);

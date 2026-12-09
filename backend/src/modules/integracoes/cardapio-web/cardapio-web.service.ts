@@ -20,7 +20,8 @@ import { custoDaImportacao } from '../../../common/custo-importado';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { codigoDoItemCW, gruposDoItemCW, planoDosComplementosCW, type GrupoLocalCW, type TrocaDeCodigoCW } from './catalogo-cw';
-import type { AcaoCardapioWeb } from './acoes-do-status';
+import { operacaoDoCardapioWeb, type AcaoCardapioWeb } from './acoes-do-status';
+import { NaoEnviado } from '../../delivery/pedido-envio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API Aberta do Cardápio Web (docs.cardapioweb.com).
@@ -447,21 +448,35 @@ export class CardapioWebService {
   }
 
   // ===== 5) Status de volta (Regem → Cardápio Web) =====
-  // Endpoints reais do CW (docs.cardapioweb.com › Pedidos): confirm | ready (preparado na cozinha, NÃO liberado) |
-  // dispatch (libera a retirada — waiting_to_catch — ou a saída para entrega — released) | delivered (só delivery já
-  // released) | finalize | cancel. Qual mandar em cada etapa do Regem: `acoesDoCardapioWeb` (INT-R1-13).
-  // Chamado pelo DeliveryService a cada transição do pedido. Best-effort.
+  // Endpoints reais do CW (docs.cardapioweb.com › Pedidos): confirm | start_preparation (o agendado: scheduled_confirmed →
+  // confirmed) | prepared (a etapa `ready` do Regem: preparado na cozinha, NÃO liberado) | dispatch (libera a retirada —
+  // waiting_to_catch — ou a saída para entrega — released) | delivered (só delivery já released) | finalize | cancel. Qual
+  // mandar em cada etapa do Regem: `acoesDoCardapioWeb` (INT-R1-13); o caminho de cada uma: `operacaoDoCardapioWeb`
+  // (INT-R1-71). Chamado pelo DeliveryService a cada transição do pedido. Best-effort.
   async statusBack(
     tenantId: string,
     orderId: string,
     acao: AcaoCardapioWeb,
     motivo?: string,
-  ): Promise<boolean> {
+  ): Promise<boolean | NaoEnviado> {
+    const operacao = operacaoDoCardapioWeb(acao);
+    if (!operacao) return new NaoEnviado(`ação "${acao}" não existe no Cardápio Web`);
     const ig = await this.doTenant(tenantId);
     if (!this.autenticavel(ig)) return false;
+    if (acao === 'start_preparation') {
+      // INT-R1-78: "Iniciar preparação" só vale para o agendado AINDA em `scheduled_confirmed` (documentação: "O pedido deve ser
+      // um pedido agendado e deve estar no status scheduled_confirmed"). O que já começou lá (a loja iniciou pelo portal, ou a
+      // etapa repetiu) não leva a operação de novo — a repetição seria recusada (4003) e apareceria como falha. Sem a leitura
+      // do detalhe (null, rede), manda: o canal decide.
+      const atual = await this.pedido(tenantId, orderId).catch(() => null);
+      const situacao = String(atual?.status ?? '').trim().toLowerCase();
+      if (situacao && situacao !== 'scheduled_confirmed') {
+        return new NaoEnviado(`o preparo já tinha começado no Cardápio Web (${situacao})`, false);
+      }
+    }
     const body =
       acao === 'cancel' && motivo ? JSON.stringify({ cancellation_reason: motivo }) : '{}';
-    const res = await this.req(ig, `/api/partner/v1/orders/${orderId}/${acao}`, {
+    const res = await this.req(ig, `/api/partner/v1/orders/${orderId}/${operacao}`, {
       method: 'POST',
       body,
     }).catch(() => null);

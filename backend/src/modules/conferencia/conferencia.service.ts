@@ -34,12 +34,15 @@ import {
   pendentes,
   precisaLer,
   precosParaUsar,
+  previaDoLigar,
+  previaMudou,
   type CanalConferido,
   type DoApp,
   type DoRegem,
   type LeituraDoApp,
   type Linha,
   type PrecoAprovado,
+  type PreviaDoLigar,
   type TipoConferido,
 } from './conferencia.regras';
 
@@ -111,6 +114,7 @@ const brl = (n: number | null) => (n == null ? 'em branco' : `R$ ${n.toFixed(2).
 const DO_APP: Record<CanalConferido, string> = { ifood: 'do iFood', '99food': 'da 99' };
 const AO_APP: Record<CanalConferido, string> = { ifood: 'ao iFood', '99food': 'à 99' };
 const O_APP: Record<CanalConferido, string> = { ifood: 'o iFood', '99food': 'a 99' };
+const NO_APP: Record<CanalConferido, string> = { ifood: 'no iFood', '99food': 'na 99' };
 const MARCA_DO_APP: Record<CanalConferido, string> = { ifood: 'Está no iFood', '99food': 'Está na 99' };
 
 /**
@@ -592,21 +596,29 @@ export class ConferenciaService {
     if (!usar.length) return { feitos: 0, recusas, gravados: [], leituraMudou };
     const tabela = sql.raw(tipo === 'item' ? 'produto' : 'opcao');
     const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
+    const colunaDoCodigo = sql.raw(tipo === 'item' ? 'codigo' : 'codigo_pdv');
     const valores = sql.join(
-      usar.map((u) => sql`(${u.regemId}::uuid, ${u.de == null ? null : u.de.toFixed(2)}::numeric, ${u.para.toFixed(2)}::numeric)`),
+      usar.map(
+        (u) => sql`(${u.regemId}::uuid, ${u.pdv}::text, ${u.de == null ? null : u.de.toFixed(2)}::numeric, ${u.para.toFixed(2)}::numeric)`,
+      ),
       sql`, `,
     );
+    // INT-R1-77: grava só se o produto (o que a pessoa aprovou, conferido acima) AINDA tem o código da linha — o código comparado
+    // como a conferência o lê (`codigoDe`: espaços juntados e aparados; barra dobrada — V31). Quem trocou o código no meio fica de
+    // fora com o motivo, como quem mudou o preço.
     const feitos = await this.rows(sql`
       update ${tabela} t
          set ${coluna} = v.para, updated_at = now()
-        from (values ${valores}) as v(id, de, para)
+        from (values ${valores}) as v(id, pdv, de, para)
        where t.id = v.id and t.tenant_id = ${tenantId} and t.deleted_at is null
          and t.${coluna} is not distinct from v.de
+         and regexp_replace(btrim(coalesce(t.${colunaDoCodigo}, '')), '\\s+', ' ', 'g') = v.pdv
       returning t.id`);
     const ids = new Set(feitos.map((f) => String(f.id)));
     const gravados = usar.filter((u) => ids.has(u.regemId));
     for (const u of usar)
-      if (!ids.has(u.regemId)) recusas.push({ chave: u.chave, motivo: `O preço de "${u.nome}" no Regem acabou de mudar — confira de novo.` });
+      if (!ids.has(u.regemId))
+        recusas.push({ chave: u.chave, motivo: `O preço ou o código de "${u.nome}" no Regem acabou de mudar — confira de novo.` });
     if (gravados.length)
       await this.auditar(tenantId, loja, ator, 'conferencia_usou_preco_do_app', {
         canal,
@@ -648,12 +660,26 @@ export class ConferenciaService {
       return Math.round(v * 100) / 100;
     };
     const vistas = new Set<string>();
-    return brutas.map((b: any) => {
+    let semProduto = false;
+    const aprovados = brutas.map((b: any) => {
       const chave = this.chaveDoPedido(b?.chave);
       if (vistas.has(chave)) throw new BadRequestException('A mesma linha veio duas vezes.');
       vistas.add(chave);
-      return { chave, preco: valor(b?.preco, 'preço do app') };
+      const preco = valor(b?.preco, 'preço do app');
+      // INT-R1-77: o produto (ou a opção) do Regem que a linha mostrava. Ausente = a tela da INT-R1-59 (o `.zip` da loja sem esta
+      // versão): o código pode ter passado a outro produto e não há como saber qual a pessoa viu (409 abaixo, depois do 400).
+      if (b?.regemId === undefined) semProduto = true;
+      else if (typeof b.regemId !== 'string' || !UUID.test(b.regemId)) throw new BadRequestException('O produto confirmado está inválido — leia o app de novo.');
+      return { chave, preco, regemId: typeof b?.regemId === 'string' ? b.regemId.toLowerCase() : '' };
     });
+    if (semProduto)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CONFIRME_O_PRODUTO',
+        message:
+          'Esta tela não mandou o produto que você confirmou: leia o app de novo e confirme. Se for o computador da loja, ele precisa da atualização do Regem.',
+      });
+    return aprovados;
   }
 
   /**
@@ -715,14 +741,33 @@ export class ConferenciaService {
     const chave = this.chaveDoPedido(dto?.chave);
     const produtoId = typeof dto?.produtoId === 'string' && UUID.test(dto.produtoId) ? dto.produtoId : null;
     if (!produtoId) throw new BadRequestException('Escolha o produto do Regem.');
-    const { canal, loja, linhas } = await this.contextoDaAcao(tenantId, unidade, { ...dto, tipo: 'item' });
+    // INT-R1-86 (auditoria de Integrações R1, 09/12/2026): a gaveta manda a prévia que a pessoa VIU (o código, o preço e a pausa
+    // que a ação vai copiar) e a leitura dela. Antes vinham só a linha e o produto: outra leitura do app entre a prévia e o
+    // "Ligar" trouxe R$ 22 e pausado, e o Regem gravou isso para quem tinha visto R$ 14 e disponível.
+    const vista = this.previaVista(dto);
+    const lidoEmDaTela = typeof dto?.lidoEm === 'string' && Number.isFinite(Date.parse(dto.lidoEm)) ? new Date(dto.lidoEm) : null;
+    if (!lidoEmDaTela) throw new BadRequestException('Falta a leitura que a tela mostrou — leia o app de novo.');
+    const { canal, loja, linhas, lidoEm } = await this.contextoDaAcao(tenantId, unidade, { ...dto, tipo: 'item' });
     const l = linhas.find((x) => x.chave === chave);
     if (!l || l.situacao !== 'soApp' || !l.pdv)
       throw new ConflictException('Só o item que está só no app (com código) se liga a um produto do Regem — leia de novo.');
+    // A prévia e a gravação pela MESMA função (V74): o que mudou desde a prévia volta como prévia nova — nada grava.
+    const previa = previaDoLigar(l);
+    const mudou = previaMudou(vista, previa);
+    if (mudou.length) {
+      const como = (p: PreviaDoLigar) =>
+        `${p.preco == null ? 'sem um preço único (o do Regem fica)' : brl(p.preco)}, ${p.pausado ? 'pausado' : 'disponível'}, código ${p.pdv}`;
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'PREVIA_MUDOU',
+        message: `"${l.nome}" mudou ${NO_APP[canal]} depois da prévia: agora ${como(previa)} — você viu ${como(vista)}. Confira a prévia nova e ligue de novo.`,
+        details: { mudou, agora: previa, vista },
+      });
+    }
     const marca = sql.raw(canal === 'ifood' ? 'no_ifood' : 'na_99');
     const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
     // Um preço só no app vem para o Regem; sem preço (ou preços diferentes nos grupos) o do Regem fica como está.
-    const precoDoApp = l.precos.length === 1 ? l.precos[0].toFixed(2) : null;
+    const precoDoApp = previa.preco == null ? null : previa.preco.toFixed(2);
     let antes: any;
     try {
       antes = await this.db.transaction(async (tx: any) => {
@@ -742,7 +787,7 @@ export class ConferenciaService {
                  ${marca} = true,
                  ${coluna} = coalesce(${precoDoApp}::numeric, ${coluna}),
                  canais_pausados = case
-                   when not ${l.pausado === true} then coalesce(canais_pausados, '[]'::jsonb) - ${canal}::text
+                   when not ${previa.pausado} then coalesce(canais_pausados, '[]'::jsonb) - ${canal}::text
                    when jsonb_exists(coalesce(canais_pausados, '[]'::jsonb), ${canal}) then canais_pausados
                    else coalesce(canais_pausados, '[]'::jsonb) || to_jsonb(${canal}::text) end,
                  updated_at = now()
@@ -761,12 +806,41 @@ export class ConferenciaService {
       item: l.nome,
       codigo: { de: antes.codigo ?? null, para: l.pdv },
       preco: { de: numeroOuNulo(antes.preco), para: precoDoApp == null ? numeroOuNulo(antes.preco) : Number(precoDoApp) },
-      pausado: { de: antes.pausado === true, para: l.pausado === true },
+      pausado: { de: antes.pausado === true, para: previa.pausado },
     });
     return {
       ok: true,
       frase: `"${antes.nome}" está ligado a "${l.nome}" ${canal === 'ifood' ? 'do iFood' : 'da 99'} (código ${l.pdv}). Nada mudou ${canal === 'ifood' ? 'no iFood' : 'na 99'}.`,
+      // A leitura mudou desde a tela (com o mesmo código, preço e pausa — senão era a 409 acima): só informativo, como no INT-R1-59.
+      leituraMudou: lidoEm.getTime() !== lidoEmDaTela.getTime(),
     };
+  }
+
+  /**
+   * A prévia que a gaveta do "Ligar"/"Corrigir o código" mostrou (INT-R1-86; V158: só os campos que a tela manda, cada um com o
+   * valor exato). A tela de antes (o `.zip` da loja sem esta versão) não manda a prévia: não há como saber o que a pessoa viu —
+   * 409 pedindo para ler de novo, nunca o que a leitura de agora diz calado.
+   */
+  private previaVista(dto: any): PreviaDoLigar {
+    const p = dto?.previa;
+    if (p === undefined)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CONFIRME_A_PREVIA',
+        message:
+          'Esta tela não mandou o que você viu na prévia: leia o app de novo e ligue. Se for o computador da loja, ele precisa da atualização do Regem.',
+      });
+    if (!p || typeof p !== 'object') throw new BadRequestException('A prévia está inválida — leia o app de novo.');
+    const pdv = typeof p.pdv === 'string' ? p.pdv.trim() : '';
+    if (!pdv || pdv.length > 300) throw new BadRequestException('O código da prévia está inválido — leia o app de novo.');
+    const preco = p.preco;
+    if (
+      preco !== null &&
+      (typeof preco !== 'number' || !Number.isFinite(preco) || preco < 0 || preco > 999_999.99 || Math.abs(preco * 100 - Math.round(preco * 100)) > 1e-6)
+    )
+      throw new BadRequestException('O preço da prévia está inválido — leia o app de novo.');
+    if (typeof p.pausado !== 'boolean') throw new BadRequestException('A pausa da prévia está inválida — leia o app de novo.');
+    return { pdv, preco: preco == null ? null : Math.round(preco * 100) / 100, pausado: p.pausado };
   }
 
   /**

@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, Plug, Unplug } from 'lucide-react';
-import { ApiError, api, getToken } from '@/lib/api';
+import { api, getToken } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { idsAConferir, listaDepoisDaFalha, statusDaFalha } from '@/lib/leitura-guardada';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -66,20 +68,51 @@ export default function AplicativosConectadosPage() {
   const [sit, setSit] = useState(-1);
   const [filtroApp, setFiltroApp] = useState('');
   const [filtroLoja, setFiltroLoja] = useState('');
+  // INT-R1-92 (V37, LIC-852): a releitura que falha de passagem mantém a última lista boa, com o aviso e "Tentar de novo";
+  // só a recusa (403/404) ou a falha sem lista boa trocam a página. Os acessos que mudaram aqui e não foram relidos ficam
+  // "a conferir" (sem as ações) até uma leitura dar certo. Antes, a falha depois de revogar o A apagava a página — o B, que
+  // seguia ativo, sumia junto.
+  const [falhaAoAtualizar, setFalhaAoAtualizar] = useState('');
+  const [aConferir, setAConferir] = useState<ReadonlySet<string>>(() => new Set());
+  const temListaBoa = useRef(false);
+  const ler = useRef(soAMaisNova()).current;
 
-  const carregar = useCallback(async () => {
-    try {
-      const r: any = await api.get('/aplicativos-conectados');
-      setAgora(new Date());
-      setEstado({ fase: 'pronto', aplicativos: r.aplicativos ?? [] });
-    } catch (e) {
-      const status = e instanceof ApiError ? e.status : -1;
-      if (status === 401) return;
-      if (status === 403) setEstado({ fase: 'sem_acesso' });
-      else if (status === 404) setEstado({ fase: 'so_nuvem' });
-      else setEstado({ fase: 'erro', mensagem: e instanceof Error ? e.message : 'Não foi possível carregar.' });
-    }
-  }, []);
+  /** Lê a lista; devolve se leu. `mudados` = os acessos que esta tela acabou de mudar (ficam "a conferir" se não reler). */
+  const carregar = useCallback(
+    async (mudados: string[] = []): Promise<boolean> => {
+      let leu = false;
+      await ler(
+        () => api.get('/aplicativos-conectados') as Promise<any>,
+        (r) => {
+          leu = true;
+          temListaBoa.current = true;
+          setAgora(new Date());
+          setFalhaAoAtualizar('');
+          setAConferir(new Set());
+          setEstado({ fase: 'pronto', aplicativos: r?.aplicativos ?? [] });
+        },
+        (e) => {
+          const mensagem = e instanceof Error && e.message ? e.message : 'Não foi possível carregar.';
+          const desfecho = listaDepoisDaFalha(statusDaFalha(e), temListaBoa.current);
+          if (desfecho === 'sessao') return;
+          if (desfecho === 'guarda') {
+            setFalhaAoAtualizar(mensagem);
+            if (mudados.length) setAConferir((a) => new Set([...a, ...mudados]));
+            return;
+          }
+          // recusa (ou nada para guardar): a lista de antes deixa de valer
+          temListaBoa.current = false;
+          setFalhaAoAtualizar('');
+          setAConferir(new Set());
+          if (desfecho === 'sem_acesso') setEstado({ fase: 'sem_acesso' });
+          else if (desfecho === 'so_nuvem') setEstado({ fase: 'so_nuvem' });
+          else setEstado({ fase: 'erro', mensagem });
+        },
+      );
+      return leu;
+    },
+    [ler],
+  );
 
   useEffect(() => {
     if (!getToken()) {
@@ -104,9 +137,9 @@ export default function AplicativosConectadosPage() {
         acesso?.lojaNome ? `Revogado. O ${app.rotulo} não lê mais a ${acesso.lojaNome}.` : `Revogado. O ${app.rotulo} não lê mais nenhuma loja.`,
       );
       setPedido(null);
-      await carregar();
+      await carregar(idsAConferir(app, acesso?.id ?? null));
       // A linha deixou de ter o botão que abriu o diálogo: o foco vai para o título da lista (com a gaveta aberta,
-      // o foco volta para ela, que agora mostra o acesso revogado).
+      // o foco volta para ela, que agora mostra o acesso revogado — ou "a conferir", se a releitura falhou).
       if (!detalhe) document.getElementById(ID_TITULO)?.focus();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível revogar. Tente de novo.');
@@ -123,7 +156,7 @@ export default function AplicativosConectadosPage() {
       await api.post(`/aplicativos-conectados/${acesso.id}/parar-de-receber`, { permissao });
       toast.success(PARAR_DE_RECEBER[permissao]?.feito ?? 'Pronto: a permissão foi retirada.');
       setParando(null);
-      await carregar();
+      await carregar([acesso.id]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível parar de receber. Tente de novo.');
     } finally {
@@ -164,12 +197,25 @@ export default function AplicativosConectadosPage() {
       <section className="space-y-3" aria-labelledby={ID_TITULO}>
         <TituloLista id={ID_TITULO} titulo="Aplicativos conectados" total={todas.length} mostrando={linhas.length} um="acesso" varios="acessos"
           extra="ferramentas que leem dados das suas lojas com a sua autorização · você revoga quando quiser">
-          {apps.filter((a) => a.ativos > 1).map((a) => (
+          {apps.filter((a) => a.ativos > 1 && !a.acessos.some((x) => aConferir.has(x.id))).map((a) => (
             <Button key={a.cliente} type="button" variant="outline" onClick={() => setPedido({ app: a, acesso: null })}>
               <Unplug className="h-4 w-4" aria-hidden="true" /> Revogar o {a.rotulo} em todas as lojas
             </Button>
           ))}
         </TituloLista>
+
+        {/* INT-R1-92: a releitura que falhou não apaga a lista — fica a última leitura, com o aviso e "Tentar de novo". */}
+        {falhaAoAtualizar && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+            <p className="min-w-0 flex-1 basis-60">
+              Não deu para atualizar a lista agora ({falhaAoAtualizar}). Ela mostra a última leitura
+              {aConferir.size > 0 ? '; os acessos "a conferir" mudaram e ainda não foram relidos.' : '.'}
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => void carregar()}>
+              Tentar de novo
+            </Button>
+          </div>
+        )}
 
         {todas.length === 0 ? (
           <EmptyState
@@ -218,16 +264,22 @@ export default function AplicativosConectadosPage() {
                   {
                     titulo: 'Situação',
                     // O acesso de parceiro parado há 90 dias está ativo, mas não lê nada até a loja autorizar de novo.
-                    celula: (l) => (
-                      <Selo tom={l.acesso.ativo && !l.acesso.suspenso ? 'ok' : 'neutro'}>
-                        {!l.acesso.ativo ? 'revogado' : l.acesso.suspenso ? 'suspenso' : 'ativo'}
-                      </Selo>
-                    ),
+                    // "a conferir": o acesso mudou aqui e a releitura falhou — a linha guardada é a de antes (INT-R1-92).
+                    celula: (l) =>
+                      aConferir.has(l.acesso.id) ? (
+                        <Selo tom="aviso">a conferir</Selo>
+                      ) : (
+                        <Selo tom={l.acesso.ativo && !l.acesso.suspenso ? 'ok' : 'neutro'}>
+                          {!l.acesso.ativo ? 'revogado' : l.acesso.suspenso ? 'suspenso' : 'ativo'}
+                        </Selo>
+                      ),
                   },
                 ]}
                 acoes={(l) => [
                   { rotulo: 'Detalhes', icone: Eye, aoClicar: (x: Linha) => setDetalhe(x.acesso.id) },
-                  ...(l.acesso.ativo ? [{ rotulo: 'Revogar', icone: Unplug, aoClicar: (x: Linha) => setPedido({ app: x.app, acesso: x.acesso }), tom: 'perigo' as const }] : []),
+                  ...(l.acesso.ativo && !aConferir.has(l.acesso.id)
+                    ? [{ rotulo: 'Revogar', icone: Unplug, aoClicar: (x: Linha) => setPedido({ app: x.app, acesso: x.acesso }), tom: 'perigo' as const }]
+                    : []),
                 ]}
               />
             )}
@@ -255,9 +307,10 @@ export default function AplicativosConectadosPage() {
             acesso={aberta.acesso}
             agora={agora}
             voltarPara={ID_TITULO}
+            aConferir={aConferir.has(aberta.acesso.id)}
             aoFechar={() => setDetalhe(null)}
             aoRevogar={() => setPedido({ app: aberta.app, acesso: aberta.acesso })}
-            aoPararDeReceber={(permissao) => setParando({ acesso: aberta.acesso, permissao })}
+            aoPararDeReceber={aConferir.has(aberta.acesso.id) ? undefined : (permissao) => setParando({ acesso: aberta.acesso, permissao })}
           />
         );
       })()}

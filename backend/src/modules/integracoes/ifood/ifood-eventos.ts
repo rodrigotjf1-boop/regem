@@ -16,11 +16,13 @@ export const EVENTOS_TRATADOS = new Set([
   'CAN', 'CANCELLED', 'HSD', 'HANDSHAKE_DISPUTE', 'HSS', 'HANDSHAKE_SETTLEMENT',
   // 29/11/2026 (INT-R1-08, 21): o pedido alterado e o pedido de mudança de endereço viram caso na central.
   'OPA', 'ORDER_PATCHED', 'DAR',
+  // 09/12/2026 (INT-R1-73): o cancelamento que o iFood RECUSOU vira caso na central (era "só informativo" e confirmado).
+  'CARF', 'CANCELLATION_REQUEST_FAILED',
 ]);
 
 /** Só informativos para o Regem: confirmados sem anotar (o andamento do entregador do iFood, o preparo, o pedido de cancelar). */
 export const EVENTOS_SO_INFORMATIVOS = new Set([
-  'SPS', 'SEPARATION_STARTED', 'SPE', 'SEPARATION_ENDED', 'CAR', 'CANCELLATION_REQUESTED', 'CARF', 'CANCELLATION_REQUEST_FAILED',
+  'SPS', 'SEPARATION_STARTED', 'SPE', 'SEPARATION_ENDED', 'CAR', 'CANCELLATION_REQUESTED',
   'ADR', 'ASSIGN_DRIVER', 'GTO', 'GOING_TO_ORIGIN', 'AAO', 'ARRIVED_AT_ORIGIN', 'CLT', 'COLLECTED', 'AAD', 'ARRIVED_AT_DESTINATION',
   'RPS', 'RECOMMENDED_PREPARATION_START', 'PRS', 'PREPARATION_STARTED', 'DGAC', 'DELIVERY_GROUP_ASSOCIATED', 'KEEPALIVE',
 ]);

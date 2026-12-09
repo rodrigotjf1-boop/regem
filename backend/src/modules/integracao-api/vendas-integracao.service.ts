@@ -210,6 +210,8 @@ export class VendasIntegracaoService {
 
     // Uma ida ao banco: as vendas da janela (o limite de baixo pelo carimbo usa o índice da leitura — a venda é carimbada
     // DEPOIS de faturada; a margem cobre o relógio da loja adiantado, como no `confirmados_desde`) e a soma por bairro.
+    // O limite de CIMA é o mesmo da GET /pedidos (INT-R1-91): só a venda carimbada há mais de `atrasoSeg` — sem ele, a
+    // soma contava a venda que o detalhe ainda não publicou (seis no bairro, cinco nos pedidos, no mesmo instante).
     const grupos = this.rows(
       await this.db.execute(sql`
         with cidade_da_loja as (
@@ -229,6 +231,7 @@ export class VendasIntegracaoService {
            where v.tenant_id = ${ctx.tenantId}::uuid and v.recurso = 'venda' and v.situacao = 'confirmado'
              and v.atualizado_em is not null
              and v.atualizado_em >= (${de}::date::timestamp at time zone ${fuso}) - make_interval(days => ${MARGEM_CARIMBO_DIAS})
+             and v.atualizado_em <= now() - make_interval(secs => ${this.atrasoSeg})
              ${ctx.lojaUnica ? sql`` : sql`and v.unidade_id = ${ctx.unidadeId}::uuid`}
              and ((coalesce(v.foto->>'faturado_em', v.foto->>'confirmado_em'))::timestamptz at time zone ${fuso})::date
                  between ${de}::date and ${ate}::date
@@ -380,7 +383,14 @@ export class VendasIntegracaoService {
   }
 }
 
-/** Custo do item em centavos: custo unitário vigente × quantidade; sem custo (ou sem mapa) → `null`. */
+/**
+ * Custo do item em centavos: custo unitário vigente × quantidade; sem custo (ou sem mapa) → `null`.
+ *
+ * A conta é EXATA em decimal (INT-R1-89, auditoria de Integrações R1): R$ 4,35 × 0,5 em ponto flutuante dá 217,4999… e o
+ * `Math.round` mandava 217 ao parceiro, quando o decimal é 2,175 → 218 (o `round(numeric, 2)` do Postgres). O custo
+ * unitário guarda TODA a precisão que tem (o número do mapa pela sua forma decimal mais curta, sem cortar casas) até o
+ * arredondamento final, meio-para-cima, em centavos.
+ */
 export function custoDoItem(
   mapa: Record<string, number> | null,
   produtoId: string | null | undefined,
@@ -390,8 +400,34 @@ export function custoDoItem(
   const unitario = Number(mapa[produtoId]);
   const q = Number(quantidade);
   if (!Number.isFinite(unitario) || unitario < 0 || !Number.isFinite(q) || q < 0) return null;
-  const c = Math.round(unitario * q * 100);
+  const u = decimalExato(unitario);
+  const qt = decimalExato(quantidade);
+  if (!u || !qt) return null;
+  const c = Number(centavosMeioParaCima(u.n * qt.n, u.casas + qt.casas));
   return Number.isSafeInteger(c) && c >= 0 ? c : null;
+}
+
+/** Número não negativo (o número JS pela forma decimal mais curta, ou o texto do banco) → inteiro + casas, sem perda. */
+function decimalExato(v: number | string): { n: bigint; casas: number } | null {
+  const s = (typeof v === 'number' ? String(v) : String(v ?? '')).trim();
+  const m = /^\+?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(s);
+  if (!m || (!m[1] && !m[2])) return null;
+  const fracao = m[2] ?? '';
+  let digitos = (m[1] || '0') + fracao;
+  let casas = fracao.length - Number(m[3] ?? 0);
+  if (casas < 0) {
+    digitos += '0'.repeat(-casas);
+    casas = 0;
+  }
+  return { n: BigInt(digitos), casas };
+}
+
+/** Reais com `casas` casas (inteiro não negativo) → centavos, meio-para-cima. */
+function centavosMeioParaCima(reais: bigint, casas: number): bigint {
+  const dez = BigInt(10);
+  if (casas <= 2) return reais * dez ** BigInt(2 - casas);
+  const d = dez ** BigInt(casas - 2);
+  return (reais * BigInt(2) + d) / (d * BigInt(2));
 }
 
 /**

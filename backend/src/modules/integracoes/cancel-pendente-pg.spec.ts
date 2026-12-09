@@ -208,10 +208,66 @@ descrever('a configuração da integração: cada escritor grava só a sua chave
     let c = await config(id);
     expect(c).toMatchObject({ pendingBind: { appShopId: 'shop-1', nome: 'Loja da esquina', addr: 'Rua A, 1' }, bindPending: null, situacaoDaLoja: { aberta: true } });
     expect(c.pendingCancels['ped-99']).toEqual({ reasonId: 1010, attempts: 1 });
-    await svc.recusarBind(tenant);
+    expect(typeof c.pendingBind.recebidoEm).toBe('number'); // a versão da candidata (INT-R1-93)
+    expect(await svc.recusarBind(tenant, { appShopId: 'shop-1', recebidoEm: c.pendingBind.recebidoEm })).toEqual({ ok: true });
     c = await config(id);
     expect(c.pendingBind).toBeNull();
     expect(Object.keys(c.pendingCancels)).toEqual(['ped-99']);
+  });
+
+  // INT-R1-93 (auditoria de Integrações R1 d8e23ffe): a tela 1 ainda mostrava a Unidade Norte; a tela 2 recusou Norte e um
+  // vínculo novo deixou a Unidade Sul aguardando. O "Não é minha" da tela 1 não dizia qual loja recusava e apagava a Sul.
+  it('INT-R1-93: a recusa da candidata ANTIGA (Norte) não descarta a nova (Sul); a da atual limpa só ela', async () => {
+    const { tenant, id } = await integracao('99food', { situacaoDaLoja: { aberta: true } });
+    const svc: any = Object.create(Food99Service.prototype);
+    svc.db = db;
+    svc.logger = log;
+    const chegaVinculo = async (loja: string, nome: string) => {
+      await mesclarNoConfigDaIntegracao(db, id, { bindPending: Date.now() });
+      svc.tenantBindPendente = async () => (await q(`select * from integracao where id = $1`, [id]))[0];
+      svc.shopDetail = async () => ({ shop_name: nome, shop_addr: 'Rua B, 2' });
+      await svc.tratarBind(`{"bindStatus":"bind","appShopIDList":["${loja}"]}`, true);
+      return (await config(id)).pendingBind;
+    };
+    const norte = await chegaVinculo('shop-norte', 'Unidade Norte'); // a tela 1 guarda esta
+    expect(await svc.recusarBind(tenant, { appShopId: norte.appShopId, recebidoEm: norte.recebidoEm })).toEqual({ ok: true }); // tela 2
+    await new Promise((r) => setTimeout(r, 2));
+    const sul = await chegaVinculo('shop-sul', 'Unidade Sul');
+    // A tela 1 recusa a Norte que ainda mostrava: 409 com a candidata de agora; a Sul continua aguardando.
+    await expect(svc.recusarBind(tenant, { appShopId: norte.appShopId, recebidoEm: norte.recebidoEm })).rejects.toMatchObject({
+      response: { code: 'CANDIDATA_MUDOU', details: { pendingBind: { appShopId: 'shop-sul', nome: 'Unidade Sul' } } },
+    });
+    expect((await config(id)).pendingBind).toEqual(sul);
+    // A mesma loja oferecida de novo (versão nova): a recusa da versão velha também não a apaga.
+    await expect(svc.recusarBind(tenant, { appShopId: 'shop-sul', recebidoEm: sul.recebidoEm - 1 })).rejects.toMatchObject({
+      response: { code: 'CANDIDATA_MUDOU' },
+    });
+    // Sem dizer qual: recusada (400), nada muda.
+    await expect(svc.recusarBind(tenant, {})).rejects.toMatchObject({ response: { code: 'CANDIDATA_SEM_ID' } });
+    expect((await config(id)).pendingBind).toEqual(sul);
+    // A recusa da candidata ATUAL limpa só o vínculo; a outra chave da configuração fica.
+    expect(await svc.recusarBind(tenant, { appShopId: 'shop-sul', recebidoEm: sul.recebidoEm })).toEqual({ ok: true });
+    let c = await config(id);
+    expect(c.pendingBind).toBeNull();
+    expect(c.situacaoDaLoja).toEqual({ aberta: true });
+    // Repetir (a resposta perdida): nada a limpar — não é erro.
+    expect(await svc.recusarBind(tenant, { appShopId: 'shop-sul', recebidoEm: sul.recebidoEm })).toEqual({ ok: true, jaSemCandidata: true });
+    // A candidata gravada antes da versão (sem recebidoEm) confere só pelo id.
+    await mesclarNoConfigDaIntegracao(db, id, { pendingBind: { appShopId: 'shop-velha', nome: 'Velha', addr: null } });
+    expect(await svc.recusarBind(tenant, { appShopId: 'shop-velha' })).toEqual({ ok: true });
+    c = await config(id);
+    expect(c.pendingBind).toBeNull();
+  });
+
+  it('INT-R1-93: a rota só aceita o id e a versão da candidata (o DTO passa pelo ValidationPipe da API)', async () => {
+    const { ValidationPipe } = await import('@nestjs/common');
+    const { RecusarBind99Dto } = (await import('./food99/food99.controller')) as any; // `as any`: a prova no código antigo compila
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const meta = { type: 'body' as const, metatype: RecusarBind99Dto };
+    expect(await pipe.transform({ appShopId: 'shop-1', recebidoEm: 1733700000000, outro: 'x' }, meta)).toEqual({ appShopId: 'shop-1', recebidoEm: 1733700000000 });
+    expect(await pipe.transform({ appShopId: 'shop-1' }, meta)).toEqual({ appShopId: 'shop-1' });
+    await expect(pipe.transform({}, meta)).rejects.toBeTruthy();
+    await expect(pipe.transform({ appShopId: 'shop-1', recebidoEm: 'ontem' }, meta)).rejects.toBeTruthy();
   });
 
   it('iFood e tela de Integrações: pedir, desligar e trocar a cor mexem só na própria chave; a cor vazia sai', async () => {

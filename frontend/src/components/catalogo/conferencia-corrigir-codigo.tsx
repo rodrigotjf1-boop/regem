@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
-import { APP, itemDoCodigo, reais, type CanalConferido, type LinhaConferida } from '@/lib/conferencia-apps';
+import { APP, itemDoCodigo, previaDoLigar, reais, type CanalConferido, type LinhaConferida } from '@/lib/conferencia-apps';
 
 // "Conferir com os apps" (R3 F4b) — a gaveta "Corrigir o código" da linha "só no Regem": o produto marcado "Está no <app>"
 // que o app não tem pelo código dele. Se o item existe lá com outro código, a pessoa digita o código de lá; a tela diz qual
@@ -28,6 +28,9 @@ export function ConferenciaCorrigirCodigo({
   const [codigo, setCodigo] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const achado = itemDoCodigo(itens, codigo, canal);
+  // INT-R1-86: a prévia que a gaveta mostra é a que o "Salvar o código" manda (a mesma função) — `itens` vem da leitura mais
+  // nova, então a prévia se refaz sozinha quando a tela relê.
+  const previa = achado.linha ? previaDoLigar(achado.linha) : null;
 
   return (
     <Gaveta
@@ -74,11 +77,11 @@ export function ConferenciaCorrigirCodigo({
             {achado.frase}
           </p>
         </div>
-        {achado.linha && (
+        {previa && (
           <p className={`text-xs ${texto2}`}>
-            O código de &quot;{l.nome}&quot; passa a ser {achado.linha.pdv}
-            {achado.linha.precos.length === 1 ? `, e o preço ${a.do} no Regem fica o de lá (${reais(achado.linha.precos[0])})` : ''}
-            {achado.linha.pausado ? ', pausado como lá' : ''}. Nada muda {a.no}. O código vale para todos os canais.
+            O código de &quot;{l.nome}&quot; passa a ser {previa.pdv}
+            {previa.preco != null ? `, e o preço ${a.do} no Regem fica o de lá (${reais(previa.preco)})` : ''}
+            {previa.pausado ? ', pausado como lá' : ''}. Nada muda {a.no}. O código vale para todos os canais.
           </p>
         )}
       </div>

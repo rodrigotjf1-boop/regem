@@ -84,24 +84,47 @@ export class TaxasService {
     };
   }
 
-  /** Grava as taxas da loja (o que não veio fica como estava — V16), com auditoria do que mudou. */
+  /**
+   * Grava as taxas da loja (o que não veio fica como estava — V16), com auditoria do que mudou.
+   *
+   * INT-R1-87 (auditoria de Integrações R1, 09/12/2026): dois gestores com a gaveta aberta na mesma leitura (comissão 12%) —
+   * um salvou a comissão do iFood em 18%, o outro só a margem em 28%, e a comissão voltou a 12%: a gaveta mandava o conjunto
+   * inteiro e aqui se lia SEM trava e gravava o documento todo por cima. Agora a tela manda só o que mudou e a mescla é feita
+   * sob a trava da linha (V82, V114): a linha nasce vazia se ainda não existe (o primeiro cadastro também passa pela trava —
+   * quem chega junto espera a primeira gravar), é relida com `for update` e só então o pedido entra por cima do que ESTÁ lá.
+   */
   async salvar(tenantId: string, unidade: string | null, dto: any, ator: Ator): Promise<RespostaDasTaxas> {
     if (ehServidorLocal()) return this.pelaNuvem(tenantId, 'PUT', unidade, ator, dto);
     const loja = await this.loja(tenantId, unidade);
-    const [linha] = await this.rows(sql`select taxas from catalogo_taxas where tenant_id = ${tenantId} and unidade_id = ${loja.id}`);
-    const antes = completarTaxas(linha?.taxas);
-    let depois: Taxas;
-    try {
-      depois = conferirTaxas(dto?.taxas ?? dto, antes);
-    } catch (e: any) {
-      throw new BadRequestException(e?.message ?? 'Taxas inválidas.');
-    }
-    await this.db.execute(sql`
-      insert into catalogo_taxas (tenant_id, unidade_id, taxas, atualizado_em, atualizado_por)
-      values (${tenantId}, ${loja.id}, ${JSON.stringify(depois)}::jsonb, clock_timestamp(), ${ator.id})
-      on conflict (unidade_id) do update
-         set taxas = excluded.taxas, atualizado_em = excluded.atualizado_em, atualizado_por = excluded.atualizado_por`);
-    if (JSON.stringify(antes) !== JSON.stringify(depois) || !linha)
+    const { antes, depois, primeira } = await this.db.transaction(async (tx: any) => {
+      const naTx = async (q: any) => {
+        const r: any = await tx.execute(q);
+        return (r.rows ?? r) as any[];
+      };
+      const criada = await naTx(sql`
+        insert into catalogo_taxas (tenant_id, unidade_id, taxas, atualizado_em, atualizado_por)
+        values (${tenantId}, ${loja.id}, '{}'::jsonb, clock_timestamp(), ${ator.id})
+        on conflict (unidade_id) do nothing
+        returning id`);
+      const [linha] = await naTx(sql`
+        select taxas from catalogo_taxas where tenant_id = ${tenantId} and unidade_id = ${loja.id} for update`);
+      if (!linha) throw new ConflictException('As taxas desta loja estão em outra empresa: nada foi gravado.');
+      const antesTx = completarTaxas(criada.length ? null : linha.taxas);
+      let depoisTx: Taxas;
+      try {
+        depoisTx = conferirTaxas(dto?.taxas ?? dto, antesTx);
+      } catch (e: any) {
+        throw new BadRequestException(e?.message ?? 'Taxas inválidas.');
+      }
+      // Nada mudou numa linha que já existia: nada grava (nem a data de quem salvou).
+      if (criada.length || JSON.stringify(antesTx) !== JSON.stringify(depoisTx))
+        await tx.execute(sql`
+          update catalogo_taxas
+             set taxas = ${JSON.stringify(depoisTx)}::jsonb, atualizado_em = clock_timestamp(), atualizado_por = ${ator.id}
+           where tenant_id = ${tenantId} and unidade_id = ${loja.id}`);
+      return { antes: antesTx, depois: depoisTx, primeira: criada.length > 0 };
+    });
+    if (JSON.stringify(antes) !== JSON.stringify(depois) || primeira)
       await this.auditoria.registrar({
         tenantId,
         unidadeId: loja.id,

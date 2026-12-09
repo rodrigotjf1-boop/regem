@@ -16,6 +16,24 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria de Integrações R1 — PDF de `d8e23ffe` (INT-R1-70 a 96), tudo num PR (09/12; PR #1698; ramo `fix/aud-int-r3`;
+  sem migration; ERR-1708 a ERR-1735).**
+  **Só `.zip`, não pede `.exe`** (nada do `edge/`, do `sync-daemon` nem do instalador) nem APK. **Vai no `.zip`** — na loja
+  instalada: a entrada do pedido do Cardápio Web (o Pix automático pendente entra esperando o pagamento, sem aceite; o pronto
+  como `prepared` e o agendado com o `start_preparation`; a observação geral; o número do dia sob trava), o adaptador do iFood
+  (as escolhas dentro da opção do combo), a pausa nos canais (a faixa "Conferindo no canal" no Painel) e as telas que o servidor
+  da loja serve (Gestão do catálogo › Conferir com os apps e Taxas e margem, o cartão da 99, Aplicativos conectados, os cartões
+  do DMS Graph e do Orzuni, a volta do Graph). **Atenção até o `.zip`:** a tela de antes que o servidor da loja serve manda o
+  "Usar o preço do app" sem o produto e o "Ligar" sem a prévia — a nuvem responde 409 ("o computador da loja precisa da
+  atualização do Regem") e nada grava; o "Não é minha" da 99 sem o id recebe 400 e nada é apagado; o "Salvar" das taxas manda o
+  conjunto inteiro (a mescla é sob trava, mas sobrescreve os campos que abriu).
+  **A nuvem** recebe no deploy do merge: as rotinas do iFood (o cancelamento recusado — CARF — e o sem motivo viram caso na
+  central; o código do motivo sai da lista do pedido; o fim da disputa com os minutos), da 99 (a fila do despacho adiado anda; a
+  pausa marca a tentativa antes de mandar e a reabertura confere no canal) e do Anota Aí (o detalhe decide a situação, um caso por
+  solicitação, a falha do caso não vira volta boa, o `success=false` é recusa); a porta de integração (o custo por peso exato, a
+  soma por bairro com o atraso da lista, o manifesto com os parâmetros de consulta — `docs/dms-manifesto.json` regerado, contrato
+  1.0.0) e a volta do Graph (`continuaLigada`).
+
 - **Atendente — nunca responde instantâneo: o piso pelo tamanho da resposta (09/12; Q7c; sem migration;
   #1697).**
   A resposta de texto do WhatsApp espera 2,5 s + 35 ms por letra (até 10 s; o cliente impaciente, 1,5 s + 10 ms, até 4 s),

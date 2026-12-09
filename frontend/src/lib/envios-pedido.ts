@@ -28,6 +28,8 @@ const CLIENTE: Record<string, string> = {
 // O que foi dito ao CANAL.
 const ACAO_CANAL: Record<string, string> = {
   confirm: 'pedido aceito',
+  // Cardápio Web: o agendado sai do "agendado e aceito" para "em preparo" antes do pronto (INT-R1-78).
+  start_preparation: 'preparo do agendado iniciado',
   ready: 'pedido pronto',
   dispatch: 'saiu para entrega',
   delivered: 'pedido entregue',

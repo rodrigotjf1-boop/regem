@@ -320,6 +320,26 @@ describe('montagem da venda (foto) e situação', () => {
     expect(custoDoItem({ p: 1 }, '__proto__', '1')).toBeNull();
   });
 
+  it('custo do item por peso e com preço fracionário: conta decimal exata, meio-para-cima (INT-R1-89)', () => {
+    // O caso da auditoria: R$ 4,35 × 0,5 = 2,175 → 218 (em ponto flutuante dava 217,4999… → 217).
+    expect(custoDoItem({ p: 4.35 }, 'p', '0.5')).toBe(218);
+    // 500 g a R$ 19,99/kg = 9,995 → 1000; R$ 1,005 × 1 = 1,005 → 101 (o float dava 100).
+    expect(custoDoItem({ p: 19.99 }, 'p', '0.5')).toBe(1000);
+    expect(custoDoItem({ p: 1.005 }, 'p', '1')).toBe(101);
+    expect(custoDoItem({ p: 8.175 }, 'p', '1')).toBe(818);
+    // Quantidade com 3 casas (o formato do contrato) e custo com muitas casas (a ficha dividida pelo rendimento).
+    expect(custoDoItem({ p: 2.5 }, 'p', '0.333')).toBe(83); // 0,8325
+    expect(custoDoItem({ p: 2.1666666667 }, 'p', '3')).toBe(650); // 6,5000000001
+    // A precisão do custo unitário fica até o fim: 0,0049999999 × 1 = 0,49999999 centavo → 0 (cortar a 6 casas daria 1).
+    expect(custoDoItem({ p: 0.0049999999 }, 'p', '1')).toBe(0);
+    // Forma exponencial do número JS e quantidade inteira grande.
+    expect(custoDoItem({ p: 1e-7 }, 'p', '1000')).toBe(0);
+    expect(custoDoItem({ p: 12.34 }, 'p', '250')).toBe(308500);
+    // Inválidos continuam nulos (margem desconhecida não é zero — ERR-576).
+    expect(custoDoItem({ p: 4.35 }, 'p', 'abc')).toBeNull();
+    expect(custoDoItem({ p: 4.35 }, 'p', '-0.5')).toBeNull();
+  });
+
   it('texto canônico não depende da ordem das chaves (o jsonb reordena)', () => {
     expect(textoCanonico({ b: 1, a: [{ y: 2, x: null }] })).toBe(textoCanonico({ a: [{ x: null, y: 2 }], b: 1 }));
     expect(textoCanonico({ a: 1 })).not.toBe(textoCanonico({ a: 2 }));

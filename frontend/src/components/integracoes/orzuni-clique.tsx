@@ -1,9 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { cartaoDoRecurso, fraseDoAviso } from '@/lib/leitura-guardada';
 import { Button } from '@/components/ui/button';
+import { useSituacaoGuardada } from '@/components/integracoes/situacao-guardada';
+import { CartaoNaoLido } from '@/components/integracoes/cartao-nao-lido';
 
 // O CLIQUE REGEM → ORZUNI (mig 416; plano "Clique Regem → Orzuni", R2; mockup `mockups/regem-orzuni-clique.html`,
 // aprovado em 13/11/2026): o cartão "Orzuni" na grade de Delivery › Configurações › Integrações e a janela dele. Só o
@@ -46,7 +49,16 @@ function LogoOrzuni({ grande = false }: { grande?: boolean }) {
   );
 }
 
-function Selo({ ligado }: { ligado: boolean }) {
+/** `atencao` = a releitura falhou (INT-R1-92): o selo diz isso ("a conferir", "não atualizou") no lugar da situação. */
+function Selo({ ligado, atencao }: { ligado: boolean; atencao?: string }) {
+  if (atencao) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+        <span className="h-2 w-2 rounded-full bg-warn" />
+        {atencao}
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${ligado ? 'bg-ok/15 text-ok' : 'bg-secondary text-muted-foreground'}`}>
       <span className={`h-2 w-2 rounded-full ${ligado ? 'bg-ok' : 'bg-muted-foreground/40'}`} />
@@ -54,6 +66,8 @@ function Selo({ ligado }: { ligado: boolean }) {
     </span>
   );
 }
+
+const seloDoAviso = (aviso: 'desatualizado' | 'a_conferir' | null) => (aviso === 'a_conferir' ? 'a conferir' : aviso ? 'não atualizou' : undefined);
 
 function Aviso({ tipo, titulo, children }: { tipo: 'info' | 'erro'; titulo: string; children?: React.ReactNode }) {
   return (
@@ -65,7 +79,20 @@ function Aviso({ tipo, titulo, children }: { tipo: 'info' | 'erro'; titulo: stri
 }
 
 /** A janela do Orzuni (o modelo da janela das outras integrações). Esc e o fundo fecham. */
-function Janela({ s, onClose, onMudou }: { s: Situacao; onClose: () => void; onMudou: () => void }) {
+function Janela({
+  s,
+  onClose,
+  onMudou,
+  aviso = null,
+  aoTentarDeNovo,
+}: {
+  s: Situacao;
+  onClose: () => void;
+  onMudou: () => void;
+  /** A releitura falhou (INT-R1-92): a janela segue com a última situação e diz isso, com "Tentar de novo". */
+  aviso?: 'desatualizado' | 'a_conferir' | null;
+  aoTentarDeNovo?: () => void;
+}) {
   const [indo, setIndo] = useState(false);
   const [mais, setMais] = useState<string[]>([]);
   const [confirmarDesligar, setConfirmarDesligar] = useState(false);
@@ -114,12 +141,23 @@ function Janela({ s, onClose, onMudou }: { s: Situacao; onClose: () => void; onM
         <div className="flex items-center gap-3 border-b border-border px-4 py-3" style={{ boxShadow: `inset 0 3px 0 ${COR_ORZUNI}` }}>
           <LogoOrzuni />
           <div className="font-display text-base font-bold">Orzuni</div>
-          <Selo ligado={!!l} />
+          <Selo ligado={!!l} atencao={aviso === 'a_conferir' ? 'a conferir' : undefined} />
           <button type="button" onClick={onClose} className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-secondary" aria-label="Fechar">
             ✕
           </button>
         </div>
         <div className="grid gap-4 overflow-y-auto p-4">
+          {aviso && (
+            <div role="alert" className="rounded-lg border-l-4 border-warn bg-warn/10 px-3 py-2.5 text-sm text-foreground">
+              <b className="block">{aviso === 'a_conferir' ? 'A situação não foi relida' : 'A situação não foi atualizada'}</b>
+              <span className="block">{fraseDoAviso(aviso, 'Orzuni')}</span>
+              {aoTentarDeNovo && (
+                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={aoTentarDeNovo}>
+                  Tentar de novo
+                </Button>
+              )}
+            </div>
+          )}
           {!s.naNuvem ? (
             <Aviso tipo="info" titulo="A ligação com o Orzuni se faz no Regem na nuvem">
               Abra o Regem em app.dmsregem.com, entre com a sua conta e volte a esta tela.
@@ -248,21 +286,17 @@ function Janela({ s, onClose, onMudou }: { s: Situacao; onClose: () => void; onM
   );
 }
 
-/** O cartão do Orzuni na grade das integrações (só com o iFood pelo Orzuni liberado) e a janela dele. */
+/**
+ * O cartão do Orzuni na grade das integrações e a janela dele. Some só quando o servidor diz que o iFood pelo Orzuni não está
+ * liberado (`liberado` falso) ou recusa a leitura; a falha de passagem mantém o cartão com a última situação (INT-R1-92 —
+ * antes, `.catch(() => setS(null))` fazia o cartão sumir, com a janela aberta junto).
+ */
 export function OrzuniIntegracao() {
-  const [s, setS] = useState<Situacao | null>(null);
+  const { s, falha, aConferir, reler, relerDepoisDeMudar } = useSituacaoGuardada<Situacao>(() => api.orzuniCliqueSituacao() as Promise<Situacao>);
   const [aberto, setAberto] = useState(false);
-  const carregar = useCallback(() => {
-    api
-      .orzuniCliqueSituacao()
-      .then((r: Situacao) => setS(r))
-      .catch(() => setS(null)); // sem a situação, o cartão não aparece (o resto da grade segue)
-  }, []);
-  useEffect(() => {
-    carregar();
-  }, [carregar]);
-
-  if (!s?.liberado) return null;
+  const cartao = cartaoDoRecurso(s ? s.liberado : null, falha, aConferir);
+  if (cartao.mostra === 'nao_lido') return <CartaoNaoLido nome="Orzuni" logo={<LogoOrzuni grande />} aoTentarDeNovo={reler} />;
+  if (cartao.mostra === 'nada' || !s) return null;
   return (
     <>
       <button
@@ -271,20 +305,12 @@ export function OrzuniIntegracao() {
         aria-label="Configurar Orzuni"
         className="group flex w-[200px] max-w-full flex-col items-center justify-center gap-3 rounded-2xl border border-border bg-card px-4 py-5 text-center transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
       >
-        <Selo ligado={!!s.ligacao} />
+        <Selo ligado={!!s.ligacao} atencao={seloDoAviso(cartao.aviso)} />
         <LogoOrzuni grande />
         <span className="text-center text-base font-semibold leading-tight">Orzuni</span>
         <small className="text-xs text-muted-foreground">Preço e pausa do Regem direto no cardápio do iFood</small>
       </button>
-      {aberto && (
-        <Janela
-          s={s}
-          onClose={() => setAberto(false)}
-          onMudou={() => {
-            carregar();
-          }}
-        />
-      )}
+      {aberto && <Janela s={s} onClose={() => setAberto(false)} onMudou={relerDepoisDeMudar} aviso={cartao.aviso} aoTentarDeNovo={reler} />}
     </>
   );
 }

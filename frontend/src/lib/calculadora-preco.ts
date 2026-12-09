@@ -224,3 +224,21 @@ export function numeroDigitado(v: string): number | null {
   const n = Number(limpo);
   return Number.isFinite(n) ? n : null;
 }
+
+/**
+ * Só o que mudou entre dois pedidos de salvar as taxas (INT-R1-87, V16/V82/V171): folha a folha, o que a pessoa não mexeu
+ * não vai. A gaveta mandava o conjunto inteiro — o gestor que só mudou a margem desfazia a comissão que outro tinha acabado
+ * de salvar. `base` = o pedido montado com o que a gaveta abriu; `{}` = nada mudou.
+ */
+export function soOQueMudou(pedido: Record<string, unknown>, base: Record<string, unknown>): Record<string, unknown> {
+  const objeto = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const saida: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(pedido)) {
+    const b = base?.[k];
+    if (objeto(v) && objeto(b)) {
+      const sub = soOQueMudou(v, b);
+      if (Object.keys(sub).length) saida[k] = sub;
+    } else if (!Object.is(v, b)) saida[k] = v;
+  }
+  return saida;
+}

@@ -40,8 +40,12 @@ type Envio = {
   dados: Record<string, unknown> | null;
 };
 
-/** O que mandar à porta (ou por que não mandar). */
-type Chamada = { ferramenta: string; argumentos: Record<string, unknown> } | { dispensar: string };
+/**
+ * O que mandar à porta (ou por que não mandar). `pedeAcao`: a dispensa é um IMPEDIMENTO que só a loja resolve (o nome acima
+ * do limite, o preço zero…) — o iFood fica com o de antes até ela corrigir; o resumo da publicação conta como problema
+ * (INT-R1-88). Sem a marca, a dispensa é a esperada (fora do cardápio do iFood, sem código, preço em branco…).
+ */
+type Chamada = { ferramenta: string; argumentos: Record<string, unknown> } | { dispensar: string; pedeAcao?: true };
 
 export type ResumoDoDespacho = { enviados: number; dispensados: number; adiados: number; desistidos: number };
 
@@ -303,7 +307,7 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
     if (espera !== undefined) return this.adiar(envio, espera, 'limite de chamadas da ligação');
 
     const chamada = await this.montarChamada(envio);
-    if ('dispensar' in chamada) return this.dispensar(envio, chamada.dispensar);
+    if ('dispensar' in chamada) return this.dispensar(envio, chamada.dispensar, chamada.pedeAcao === true);
 
     let segredo: string;
     try {
@@ -393,8 +397,8 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
     return this.adiar(envio, recuoMinutos(envio.tentativas), String(e?.message ?? e).slice(0, 200));
   }
 
-  private async dispensar(envio: Envio, motivo: string): Promise<'dispensados'> {
-    await this.finalizar(envio, { resultado: 'dispensado', repetir: false, resposta: { motivo }, erro: null });
+  private async dispensar(envio: Envio, motivo: string, pedeAcao = false): Promise<'dispensados'> {
+    await this.finalizar(envio, { resultado: 'dispensado', repetir: false, resposta: pedeAcao ? { motivo, pedeAcao: true } : { motivo }, erro: null });
     return 'dispensados';
   }
 
@@ -447,7 +451,7 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
       if (envio.tipo === 'preco_item') {
         if (p.preco == null) return { dispensar: 'sem preço no iFood (em branco: o Regem não mexe no preço de lá)' };
         const valor = Number(p.preco);
-        if (!(valor > 0)) return { dispensar: 'o iFood não aceita item com preço zero' };
+        if (!(valor > 0)) return { dispensar: 'o iFood não aceita item com preço zero', pedeAcao: true };
         return { ferramenta: 'preco_definir', argumentos: { codigo_pdv: codigo, valor } };
       }
       // Pausado no iFood se QUALQUER pausa DO iFood vale: o "Pausado no iFood" (canais_pausados) ou o esgotado do estoque
@@ -501,14 +505,15 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
     const vaiNome = dados.nome === true || !Object.keys(dados).length;
     if (vaiNome) {
       const nome = String(p.nome ?? '').trim();
-      if (!nome) return { dispensar: 'produto sem nome' };
-      if (nome.length > LIMITE_NOME_IFOOD) return { dispensar: `o nome tem ${nome.length} caracteres e o iFood aceita até ${LIMITE_NOME_IFOOD}: encurte o nome` };
+      if (!nome) return { dispensar: 'produto sem nome', pedeAcao: true };
+      if (nome.length > LIMITE_NOME_IFOOD)
+        return { dispensar: `o nome tem ${nome.length} caracteres e o iFood aceita até ${LIMITE_NOME_IFOOD}: encurte o nome`, pedeAcao: true };
       argumentos.nome = nome;
     }
     if (dados.descricao === true) {
       const descricao = String(p.descricao ?? '').trim();
       if (descricao.length > LIMITE_DESCRICAO_IFOOD)
-        return { dispensar: `a descrição tem ${descricao.length} caracteres e o iFood aceita até ${LIMITE_DESCRICAO_IFOOD}: encurte a descrição` };
+        return { dispensar: `a descrição tem ${descricao.length} caracteres e o iFood aceita até ${LIMITE_DESCRICAO_IFOOD}: encurte a descrição`, pedeAcao: true };
       argumentos.descricao = descricao;
     }
     return { ferramenta: 'item_editar', argumentos };

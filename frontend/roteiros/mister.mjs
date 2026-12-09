@@ -2372,7 +2372,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       await quadro.waitFor({ timeout: 20000 });
       await quadro.scrollIntoViewIfNeeded();
       const texto = await quadro.innerText();
-      if (g === 'ligado') ok(/Fotos e áudios lidos em [a-zç]+/.test(texto) && /137/.test(texto) && /500/.test(texto), `${w}px: ligado — "Fotos e áudios lidos em <mês>", 137 de 500`);
+      if (g === 'ligado') ok(/Fotos, documentos e áudios em [a-zç]+/.test(texto) && /137/.test(texto) && /500/.test(texto), `${w}px: ligado — "Fotos, documentos e áudios em <mês>" (INT-R1-94), 137 de 500`);
       if (g === 'acabou') ok((await quadro.locator('[role="alert"]').innerText()).includes('acabou') && /não ouve áudios/.test(texto), `${w}px: a franquia acabou — o aviso diz que o Mister não ouve áudios até o dia 1º`);
       if (g === 'sem') ok((await quadro.locator('a[href="/delivery/configuracoes?aba=integracoes"]').innerText()).includes('Delivery › Configurações › Integrações'), `${w}px: sem o Graph — o caminho para ligar, com o link`);
       const m = await medir(page);

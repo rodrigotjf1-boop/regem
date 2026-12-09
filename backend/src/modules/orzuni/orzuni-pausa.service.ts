@@ -126,6 +126,37 @@ export class OrzuniPausaService {
     });
   }
 
+  /**
+   * As pausas da loja no iFood AGORA (INT-R1-72, auditoria de Integrações R1 d8e23ffe): `interrupcoes_listar` (`[{ id,
+   * descricao, inicio, fim }]`) com a ligação da loja lida na hora (V75) — a reabertura confere por aqui se a pausa cuja
+   * resposta se perdeu ficou no iFood. Nunca rejeita: a falha volta como as outras idas (`repetir`); a resposta sem a lista
+   * é falha, nunca "nenhuma pausa" (V37).
+   */
+  async pausasDaLoja(tenantId: string, unidadeId: string): Promise<{ ok: true; pausas: PausaNoIfood[] } | { ok: false; repetir: boolean; erro: string }> {
+    const cfg = lerConfigOrzuni();
+    if (ehServidorLocal() || !cfg.envioLigado)
+      return { ok: false, repetir: false, erro: 'O iFood pelo Orzuni não está ligado nesta instalação.' };
+    const lig = await this.ligacao(tenantId, unidadeId);
+    if ('motivo' in lig) return { ok: false, repetir: false, erro: lig.motivo };
+    try {
+      const v: any = await this.cliente(cfg, lig.segredo).chamar('interrupcoes_listar', {}, { leitura: true });
+      const lista: any[] | null = Array.isArray(v) ? v : Array.isArray(v?.interrupcoes) ? v.interrupcoes : null;
+      if (!lista) {
+        this.log.warn(`interrupcoes_listar (loja ${unidadeId}): a resposta veio sem a lista`);
+        return { ok: false, repetir: true, erro: 'O Orzuni respondeu sem a lista de pausas — o Regem confere de novo.' };
+      }
+      return {
+        ok: true,
+        pausas: lista
+          .filter((i) => i && typeof i === 'object' && i.id != null)
+          .map((i) => ({ id: String(i.id), inicio: i.inicio ?? null, fim: i.fim ?? null, descricao: i.descricao ?? null })),
+      };
+    } catch (e: any) {
+      const r = this.recusa('interrupcoes_listar', e);
+      return { ok: false, repetir: r.ok ? true : r.repetir, erro: r.ok ? 'O Orzuni não respondeu agora — o Regem tenta de novo.' : r.erro };
+    }
+  }
+
   /** Reabre: remove a pausa pelo id (já removida = sucesso, no contrato do Orzuni). */
   remover(tenantId: string, unidadeId: string, interrupcaoId: string) {
     return this.chamar(tenantId, unidadeId, 'interrupcao_remover', {

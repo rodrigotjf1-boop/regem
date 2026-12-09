@@ -162,6 +162,34 @@ descrever('INT-R2-05 — o encerramento da disputa do iFood sem a abertura (Post
     expect(cs[0]).toMatchObject({ status: 'resolvido', decisao: 'recusado', prazo_em: null });
   });
 
+  // INT-R1-83 (auditoria de Integrações d8e23ffe, 09/12/2026): o HSS de MAIS TEMPO como no "Guia de negociação" do iFood
+  // (`selectedDisputeAlternative.metadata.additionalTimeMinutes`) gravava os minutos NULOS — o Regem lia só
+  // `additionalTimeInMinutes`. Os dois caminhos: o caso criado JÁ resolvido (sem a abertura) e o caso aberto que o HSS resolve.
+  const hssMaisTempo = (disputa: string, meta: Record<string, unknown>) => ({
+    id: `hss-${disputa}`,
+    code: 'HSS',
+    fullCode: 'HANDSHAKE_SETTLEMENT',
+    orderId: PEDIDO,
+    createdAt: '2026-12-09T20:05:00.000Z',
+    metadata: { disputeId: disputa, status: 'ALTERNATIVE_REPLIED', selectedDisputeAlternative: { id: 'alt-9', type: 'ADDITIONAL_TIME', metadata: meta } },
+  });
+
+  it('INT-R1-83: o HSS de mais tempo guarda os 10 minutos do campo da doc — no caso criado resolvido e no caso aberto que ele resolve', async () => {
+    // Sem a abertura: o encerramento cria o caso já resolvido.
+    expect(await volta([hssMaisTempo('d-6', { additionalTimeReason: 'HIGH_STORE_DEMAND', additionalTimeMinutes: 10 })])).toEqual(['hss-d-6']);
+    // Com a abertura antes: o encerramento atualiza o caso aberto.
+    expect(await volta([hsd('d-7')])).toEqual(['hsd-d-7']);
+    expect(await volta([hssMaisTempo('d-7', { additionalTimeReason: 'HIGH_STORE_DEMAND', additionalTimeMinutes: 10 })])).toEqual(['hss-d-7']);
+    // A grafia da página "Plataforma de negociação" (`additionalTimeInMinutes`) continua valendo.
+    expect(await volta([hssMaisTempo('d-8', { reason: 'HIGH_STORE_DEMAND', additionalTimeInMinutes: 30 })])).toEqual(['hss-d-8']);
+    const porDisputa = Object.fromEntries((await casos()).map((c: any) => [c.externo_id, c]));
+    expect(porDisputa['d-6']).toMatchObject({ status: 'resolvido', decisao: 'proposta_aceita' });
+    expect(porDisputa['d-6'].detalhe.encerramento.proposta).toEqual({ tipo: 'ADDITIONAL_TIME', centavos: null, minutos: 10 });
+    expect(porDisputa['d-7']).toMatchObject({ status: 'resolvido', decisao: 'proposta_aceita', mensagem: 'Faltou a batata.' });
+    expect(porDisputa['d-7'].detalhe.encerramento.proposta).toEqual({ tipo: 'ADDITIONAL_TIME', centavos: null, minutos: 10 });
+    expect(porDisputa['d-8'].detalhe.encerramento.proposta).toEqual({ tipo: 'ADDITIONAL_TIME', centavos: null, minutos: 30 });
+  });
+
   it('o encerramento sem o id da disputa: a forma vai à telemetria ANTES da confirmação; não gravou → sem confirmação', async () => {
     anotarGrava = false;
     expect(await volta([hss(null, 'ACCEPTED', 'hss-sem-id')])).toEqual([]);

@@ -498,6 +498,24 @@ try {
     assert.equal(sem.frases[0], '"Combo da casa" ganha o código 3000 e passa a ser marcado "Está na 99": a venda pela 99 baixa o estoque dele.');
     assert.match(sem.frases[1], /e ele fica pausado, como lá: nada muda na 99\.$/);
   });
+  caso('INT-R1-86: a gaveta manda a prévia que mostrou (a mesma função do texto); INT-R1-77: o "Usar o preço" manda o produto confirmado', () => {
+    // A prévia do "Ligar" é a mesma do servidor (conferencia.regras.ts › previaDoLigar): o código, o preço único e a pausa.
+    assert.deepEqual(cf.previaDoLigar(APPL), { pdv: '3000', preco: 59.9, pausado: false });
+    assert.deepEqual(cf.previaDoLigar({ ...APPL, precos: [10, 12], pausado: true }), { pdv: '3000', preco: null, pausado: true });
+    // O texto da gaveta sai da mesma prévia que o pedido leva: R$ 22 e pausado na leitura = o texto diz R$ 22 e pausado.
+    const nova = cf.efeitoDeLigar({ id: 'p', nome: 'Batata', codigo: '' }, { ...APPL, pdv: '909', precos: [22], pausado: true }, 'ifood');
+    assert.match(nova.frases.join(' '), /R\$\s22,00/);
+    assert.match(nova.frases.join(' '), /fica pausado/);
+    // "Usar o preço do app": a linha aprovada leva o produto do Regem que a tela mostrou (o servidor recusa se o código mudou de dono).
+    assert.deepEqual(cf.precoAprovado(L({ chave: 'pdv:101', precos: [25], regem: { id: 'pA', nome: 'Hambúrguer A', preco: 19, ativo: true } })), {
+      chave: 'pdv:101',
+      preco: 25,
+      regemId: 'pA',
+    });
+    const fonteTela = readFileSync(join(raiz, '..', 'components', 'catalogo', 'conferir-apps.tsx'), 'utf8');
+    assert.match(fonteTela, /previa: previaDoLigar\(alvo\)/, 'o "Ligar" manda a prévia da linha que a gaveta mostrou');
+    assert.match(fonteTela, /code === 'PREVIA_MUDOU'/, 'a prévia que mudou relê e mostra a nova');
+  });
   caso('F4b: "Corrigir o código" só aceita o código de um item "só no app"; diz qual é e por que não', () => {
     const itens = [
       APPL,
@@ -677,6 +695,27 @@ try {
     const caro = calc.calcular({ custo: 5, emb: 0 }, 'ifood', 'app', TAXAS, VENDAS, calc.PROMO_PADRAO, 80);
     assert.equal(caro.recomendado, null);
     assert.deepEqual([calc.numeroDigitado('540.000,00'), calc.numeroDigitado('12,5'), calc.numeroDigitado('12.5'), calc.numeroDigitado('abc'), calc.numeroDigitado('')], [540000, 12.5, 12.5, null, null]);
+  });
+  caso('INT-R1-87: a gaveta das taxas manda só o que a pessoa mudou — só a margem não leva a comissão que ela abriu', () => {
+    // O pedido como a gaveta monta (`pedidoDe`): a comissão de 12% que ela abriu e a margem de 20%.
+    const abriu = {
+      ifood: { plano: 'loja', baseComissao: 'loja', parteNaEntrega: null, loja: { com: 12, pag: 3.2 }, app: { com: 23, pag: 3.2, taxaFixa: 0 } },
+      geral: { impostoModo: 'simples', imposto: 6, rbt12: null, maquininha: 2.9, itensPedido: null, margem: 20, antecipa: false, antec: 2.5, entregaLoja: 0.8, arred: true },
+    };
+    const soMargem = JSON.parse(JSON.stringify(abriu));
+    soMargem.geral.margem = 28;
+    assert.deepEqual(calc.soOQueMudou(soMargem, abriu), { geral: { margem: 28 } });
+    // Nada mudou: nada vai (o servidor não grava por cima).
+    assert.deepEqual(calc.soOQueMudou(JSON.parse(JSON.stringify(abriu)), abriu), {});
+    // Uma folha dentro do jeito de entregar; voltar a "das vendas" (null) também é mudança; o número inválido vai como digitado.
+    const varias = JSON.parse(JSON.stringify(abriu));
+    varias.ifood.loja.com = 18;
+    varias.ifood.parteNaEntrega = 30;
+    varias.geral.imposto = 'abc';
+    assert.deepEqual(calc.soOQueMudou(varias, abriu), { ifood: { parteNaEntrega: 30, loja: { com: 18 } }, geral: { imposto: 'abc' } });
+    const tela = readFileSync(join(raiz, '..', 'components', 'catalogo', 'taxas-e-margem.tsx'), 'utf8');
+    assert.match(tela, /api\.salvarTaxas\(soOQueMudou\(pedidoDe\(f, canais\), base\)\)/, 'o "Salvar" da gaveta manda só o que mudou');
+    assert.match(tela, /const \[base\] = useState\(\(\) => pedidoDe\(formDe\(dados\), canais\)\)/, 'a base é o que a gaveta abriu');
   });
 
   caso('F7: "Onde vende" ao criar — Regem = balcão E cardápio digital; o campo de um app só vai com o app ligado', () => {

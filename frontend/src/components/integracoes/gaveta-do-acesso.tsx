@@ -43,6 +43,7 @@ export function GavetaDoAcesso({
   aoRevogar,
   aoPararDeReceber,
   voltarPara,
+  aConferir = false,
 }: {
   app: Aplicativo;
   acesso: Acesso;
@@ -52,6 +53,8 @@ export function GavetaDoAcesso({
   /** PC11c (D-PC-48): tirar só uma permissão opcional (o resumo do marketing) sem revogar o acesso. */
   aoPararDeReceber?: (permissao: string) => void;
   voltarPara?: string;
+  /** INT-R1-92: o acesso mudou nesta tela e a releitura falhou — o que aparece é o de antes; sem "Revogar". */
+  aConferir?: boolean;
 }) {
   const [verTexto, setVerTexto] = useState(false);
   const aut = acesso.autorizacao ?? null;
@@ -73,7 +76,7 @@ export function GavetaDoAcesso({
       voltarPara={voltarPara}
       rodape={
         <>
-          {acesso.ativo && (
+          {acesso.ativo && !aConferir && (
             <Button type="button" variant="outline" className="border-destructive/40 font-bold text-destructive hover:bg-destructive/10" onClick={aoRevogar}>
               Revogar
             </Button>
@@ -95,8 +98,17 @@ export function GavetaDoAcesso({
               ) : (
                 app.cliente !== 'gogem' && <Selo tom="ok">Produto da DMS</Selo>
               )}
-              <Selo tom={acesso.ativo && !acesso.suspenso ? 'ok' : 'neutro'}>{!acesso.ativo ? 'revogado' : acesso.suspenso ? 'suspenso' : 'ativo'}</Selo>
+              {aConferir ? (
+                <Selo tom="aviso">a conferir</Selo>
+              ) : (
+                <Selo tom={acesso.ativo && !acesso.suspenso ? 'ok' : 'neutro'}>{!acesso.ativo ? 'revogado' : acesso.suspenso ? 'suspenso' : 'ativo'}</Selo>
+              )}
             </span>
+            {aConferir && (
+              <span role="status" className="text-[13px] text-secondary-foreground">
+                Este acesso mudou e a lista não foi relida: o que aparece aqui é o de antes da mudança. Use &quot;Tentar de novo&quot; na lista.
+              </span>
+            )}
             {app.descricao && <span className="text-[13px] text-secondary-foreground">{app.descricao}</span>}
           </div>
         </div>
