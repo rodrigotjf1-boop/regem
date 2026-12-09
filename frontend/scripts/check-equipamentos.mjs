@@ -447,6 +447,59 @@ try {
     assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
   });
 
+  // EDGE-R2-29 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V64) — o cenário do auditor: duas recargas; cada uma, com a lista
+  // aceita, lê a presença do servidor da loja. A da recarga NOVA chega primeiro e põe a faixa "servidor local (edge) ativo"; a da
+  // VELHA chega depois com o retrato de antes (sem servidor) e apagava a faixa.
+  await casoAsync('EDGE-R2-29: a presença da recarga velha que chega por último não tira a faixa "servidor ativo" que a nova pôs', async () => {
+    const ativo = { ativo: true, unidades: ['A'], semUnidade: false };
+    const semServidor = { ativo: false, unidades: [], semUnidade: false };
+    const duasRecargas = async (lerPresenca) => {
+      let servidorAtivo = null;
+      const velha = adiada();
+      const nova = adiada();
+      const a = lerPresenca(velha, (r) => (servidorAtivo = r ?? null));
+      const b = lerPresenca(nova, (r) => (servidorAtivo = r ?? null));
+      nova.ok(ativo);
+      await b;
+      assert.equal(servidorAtivo?.ativo, true, 'a recarga nova não pôs a faixa');
+      velha.ok(semServidor);
+      await a;
+      return servidorAtivo;
+    };
+    // O jeito ANTIGO da página (`api.edgeAtivo().then(set).catch(() => {})`): a faixa some — o defeito.
+    const antigo = await duasRecargas((d, set) => d.p.then(set).catch(() => {}));
+    assert.equal(antigo?.ativo, false);
+    // O jeito NOVO (uma fila `soAMaisNova` para a presença, como na página): a faixa fica.
+    const fila = LM.soAMaisNova();
+    const novo = await duasRecargas((d, set) => fila(() => d.p, set));
+    assert.equal(novo?.ativo, true, 'a resposta velha da presença tirou a faixa "servidor ativo"');
+    assert.deepEqual(novo?.unidades, ['A']);
+    // A FALHA da presença velha também não mexe (e a falha da mais nova guarda a faixa da última leitura boa).
+    const r1 = adiada();
+    const r2 = adiada();
+    let s = null;
+    const c = fila(() => r1.p, (r) => (s = r));
+    const d = fila(() => r2.p, (r) => (s = r));
+    r2.ok(ativo);
+    await d;
+    r1.falha(new Error('rede'));
+    await c;
+    assert.equal(s?.ativo, true);
+  });
+  caso('EDGE-R2-29: a página lê a presença, os avisos e o endereço do servidor pelo `soAMaisNova` (cada leitura presa à recarga)', () => {
+    const p = pagina();
+    assert.match(p, /const lerPresencaUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const lerAvisosUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const lerRedeUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /void lerPresencaUma\(\(\) => api\.edgeAtivo\(\), \(r: any\) => setServidorAtivo\(r \?\? null\)\);/);
+    assert.match(p, /void lerAvisosUma\(\(\) => api\.avisosRoteamento\(\),/);
+    assert.match(p, /void lerRedeUma\(\(\) => api\.edgeRede\(\),/);
+    for (const cru of ['api.edgeAtivo().then(', 'api.avisosRoteamento().then(', 'api.edgeRede().then(', 'setServidorAtivo(r ?? null)).catch'])
+      assert.ok(!p.includes(cru), `a leitura de apoio voltou a pintar o que chegar: ${cru}`);
+    // As de apoio só saem da recarga aceita (depois do `if (!leu) return;`).
+    assert.ok(p.indexOf('if (!leu) return;') < p.indexOf('void lerPresencaUma('));
+  });
+
   // EDGE-R1-113 (auditoria do Edge, PDF 345cb252, 07/12/2026; V144) — o cenário do auditor: o código sai com 15 min; o diálogo
   // na hora certa (15:00), num PC 20 min adiantado ("Este código venceu" na hora) e num 20 min atrasado (35:00).
   transpilar(join(src, 'lib', 'prazo-do-codigo.ts'), 'prazo-do-codigo.mjs');

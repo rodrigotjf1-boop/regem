@@ -158,6 +158,13 @@ export default function EquipamentosPage() {
   // releem a lista; a releitura da 1ª voltava por último com o nome "Antigo" e desfazia na tela o "Renomeado" que já aparecia
   // salvo. Cada releitura descarta as que ainda estão no caminho (o sucesso e o erro delas).
   const lerListaUma = useRef(soAMaisNova()).current;
+  // SÓ A LEITURA MAIS NOVA DE CADA APOIO VALE (EDGE-R2-29, auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V64): duas recargas
+  // seguidas, cada uma lê a presença do servidor da loja; a da recarga VELHA chegava depois e apagava a faixa "servidor local
+  // (edge) ativo" que a nova tinha posto. Cada leitura de apoio é presa à recarga que a disparou: a de uma recarga mais nova
+  // descarta as que ainda estão no caminho (o sucesso e o erro delas). Os avisos de roteamento e o endereço do servidor também.
+  const lerPresencaUma = useRef(soAMaisNova()).current;
+  const lerAvisosUma = useRef(soAMaisNova()).current;
+  const lerRedeUma = useRef(soAMaisNova()).current;
   const reload = useCallback(async () => {
     setErroLista('');
     const leu = await lerListaUma(
@@ -168,13 +175,14 @@ export default function EquipamentosPage() {
     if (!leu) return;
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
     lerCatalogos();
-    api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
-    api.avisosRoteamento().then((r: any) => setAvisosRota((r as any[]) ?? [])).catch(() => setAvisosRota([]));
+    // A falha da presença não apaga a faixa: fica a da última leitura boa (como antes).
+    void lerPresencaUma(() => api.edgeAtivo(), (r: any) => setServidorAtivo(r ?? null));
+    void lerAvisosUma(() => api.avisosRoteamento(), (r: any) => setAvisosRota((r as any[]) ?? []), () => setAvisosRota([]));
     // No servidor da loja, o endereço dele para o grupo "Servidor da loja" (só gestão com a permissão).
-    if (process.env.NEXT_PUBLIC_EDGE === '1') api.edgeRede().then((r: any) => setServidorRede(r ?? null)).catch(() => setServidorRede(null));
+    if (process.env.NEXT_PUBLIC_EDGE === '1') void lerRedeUma(() => api.edgeRede(), (r: any) => setServidorRede(r ?? null), () => setServidorRede(null));
     lerEstado();
     void lerFila();
-  }, [lerListaUma, lerCatalogos, lerEstado, lerFila]);
+  }, [lerListaUma, lerCatalogos, lerPresencaUma, lerAvisosUma, lerRedeUma, lerEstado, lerFila]);
 
   useEffect(() => {
     if (!getToken()) {
