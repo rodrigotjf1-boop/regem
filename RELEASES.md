@@ -16,7 +16,7 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1694;
+- **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1695;
   ramo `fix/aud-edge-r3`; sem migration; ERR-1693 a ERR-1706).**
   **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a conferência rápida dos pedidos com a continuação que falha; a oferta de
   atualização pela revisão da nuvem), o `saude-local.mjs` (pede os recursos da página de entrada) e os scripts `backup.ps1`,
@@ -31,6 +31,12 @@
   oferta sem a revisão (efeito limitado).
   **A nuvem** recebe no deploy do merge: a janela do espelho que não vira 60 calado (503 sem a leitura; a loja de hoje já tenta de
   novo no 503 e já descarta o arquivo sem `__fim`) e o "último sync" da frota pelo maior instante (`greatest`).
+
+- **Atendente — no chat do iFood e da 99, a IA recebe o pedido da conversa (09/12; PR #1694; ERR-1707; sem migration; ramo
+  `fix/atendente-chat-pedido`).**
+  O resumo do pedido que a ponte monta (situação, quem entrega, saiu às, previsão) não chegava à IA, e ela passava à equipe o
+  "já saiu?". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja); na nuvem vale com o merge.
+  **Não pede `.exe`** (nada do `edge/`, do sync nem do instalador) nem APK.
 
 - **Delivery — o "Agora:" do resultado do acerto conta as entregas recebidas (09/12; PR #1693; o que ficou para depois no
   #1690; sem migration; ramo `feat/acerto-agora-entregas`).**

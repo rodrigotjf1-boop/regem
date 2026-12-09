@@ -25,6 +25,7 @@ import {
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
+  pedidoDoChatParaAIa,
   textoQueOSistemaMandou,
   tirarLinkRepetido,
   tirarODesdizer,
@@ -855,6 +856,59 @@ describe('o contexto e a mensagem do sistema', () => {
       'O cliente está IMPACIENTE: mandou 4 mensagens seguidas sem resposta. Responda CURTO — no máximo duas frases, primeiro exatamente o que ele quer saber —, sem cumprimentar de novo e sem rodeio. Se precisar de mais de uma coisa dele, peça uma só.',
     );
     expect(com.endsWith('CONTEXTO')).toBe(true);
+  });
+});
+
+describe('ERR-1707: o pedido do chat do iFood e da 99 chega à IA', () => {
+  const chat = (pedido: unknown) => ({ provedor: 'instagram', tenantId: 'x', instancia: 'chat:abc', de: 'chat:abc', texto: 'já saiu?', pedido });
+  const saiu = {
+    numero: '6838',
+    status: 'despachado',
+    situacao: 'saiu para entrega com o entregador da loja',
+    quemEntrega: 'loja',
+    saiuAs: '20h05',
+    previsao: '20h32',
+    respostaPronta: 'Seu pedido saiu às 20h05 e deve chegar por volta de 20h32.',
+  };
+  it('o campo pedido vira o bloco da conversa com os campos que as instruções citam (e nada além deles)', () => {
+    const t = pedidoDoChatParaAIa(chat({ ...saiu, raw: { segredo: 'nao-vai' } }));
+    expect(t.split('\n')[0]).toBe('O PEDIDO DESTA CONVERSA (o campo pedido, lido pelo Regem quando a mensagem chegou):');
+    expect(JSON.parse(t.split('\n')[1])).toEqual({
+      numero: '6838',
+      situacao: 'saiu para entrega com o entregador da loja',
+      quemEntrega: 'loja',
+      saiuAs: '20h05',
+      previsao: '20h32',
+      respostaPronta: 'Seu pedido saiu às 20h05 e deve chegar por volta de 20h32.',
+    });
+    expect(t).not.toContain('segredo');
+    expect(t).not.toContain('despachado');
+  });
+  it('campo ausente vira null; texto longo é cortado', () => {
+    const t = pedidoDoChatParaAIa(chat({ situacao: 'em preparo na loja', quemEntrega: 'plataforma', respostaPronta: 'x'.repeat(900) }));
+    const c = JSON.parse(t.split('\n')[1]);
+    expect(c.numero).toBeNull();
+    expect(c.saiuAs).toBeNull();
+    expect(c.previsao).toBeNull();
+    expect(c.respostaPronta).toHaveLength(500);
+  });
+  it('no chat sem pedido (null, vazio, sem situação), a IA lê que veio vazio — as instruções dizem o que fazer', () => {
+    for (const p of [null, undefined, {}, { situacao: '  ' }, 'texto']) {
+      expect(pedidoDoChatParaAIa(chat(p))).toBe('O PEDIDO DESTA CONVERSA (o campo pedido): vazio — o Regem não achou o pedido desta conversa.');
+    }
+  });
+  it('fora do chat, nada — nem com um campo pedido na mensagem', () => {
+    expect(pedidoDoChatParaAIa({ provedor: 'cloud', tenantId: 'x', de: '5511999990000', pedido: saiu })).toBe('');
+    expect(pedidoDoChatParaAIa({ provedor: 'instagram', instancia: 'ig:1', de: 'ig:1', pedido: saiu })).toBe('');
+    expect(pedidoDoChatParaAIa({ provedor: 'instagram', instancia: 'teste:1', de: 'teste:1', pedido: saiu })).toBe('');
+  });
+  it('o bloco da conversa leva o pedido no fim, depois do resumo; sem ele, o bloco não muda', () => {
+    const agora = new Date('2026-11-29T23:05:00Z');
+    const sem = sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: '' });
+    expect(sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: '', pedidoDoChat: '' })).toBe(sem);
+    const com = sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: '', pedidoDoChat: pedidoDoChatParaAIa(chat(saiu)) });
+    expect(com.startsWith(sem)).toBe(true);
+    expect(com).toContain('"saiuAs":"20h05"');
   });
 });
 

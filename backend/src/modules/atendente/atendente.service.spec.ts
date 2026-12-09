@@ -137,6 +137,34 @@ describe('o atendente dentro do Regem', () => {
     expect(trilha).toMatchObject({ chamadas: 2, trava: null, falha: null, falou: false });
   });
 
+  it('ERR-1707: no chat do iFood e da 99, o campo pedido da mensagem chega ao que a IA lê (antes, só o texto da fala)', async () => {
+    // A recusa das ferramentas de pedido no chat (`chat_da_plataforma`) é o contexto que o motor lê ali.
+    const recusa = { ok: false, motivo: 'chat_da_plataforma', mensagem: 'Use o campo pedido da mensagem para dizer a situação' };
+    const m = montar([texto('Seu pedido saiu às 20h05 com o entregador da loja e chega por volta de 20h32.')], { contexto: recusa });
+    const doChat = {
+      provedor: 'instagram',
+      tenantId: EMPRESA,
+      instancia: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      de: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      nome: 'Ana',
+      tipo: 'text',
+      texto: 'já saiu?',
+      mensagemId: 'c1',
+      cardapioToken: 'tok',
+      conversa: null,
+      plataforma: 'ifood',
+      pedido: { numero: '6838', status: 'despachado', situacao: 'saiu para entrega com o entregador da loja', quemEntrega: 'loja', saiuAs: '20h05', previsao: '20h32', respostaPronta: null },
+    };
+    await m.servico.responder(doChat);
+    const daConversa = m.perguntas[0].system[1].text;
+    expect(daConversa).toContain('O PEDIDO DESTA CONVERSA');
+    expect(daConversa).toContain('"situacao":"saiu para entrega com o entregador da loja"');
+    expect(daConversa).toContain('"previsao":"20h32"');
+    // O WhatsApp de telefone segue sem o bloco (o pedido dele vem das ferramentas).
+    const w = montar([texto('Temos sim!')]);
+    await w.servico.responder({ ...msg, pedido: doChat.pedido });
+    expect(w.perguntas[0].system[1].text).not.toContain('O PEDIDO DESTA CONVERSA');
+  });
   it('Q1 (a avaliação): a IA da resposta pode vir de fora — a chave da distribuição, sem passar pela IA da empresa', async () => {
     const m = montar([]); // a IA da empresa não tem resposta nenhuma: se fosse chamada, lançaria
     const pedidas: any[] = [];
