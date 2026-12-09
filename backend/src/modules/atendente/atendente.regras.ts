@@ -894,10 +894,16 @@ export function dicaDaConfirmacaoDaMudanca(texto: unknown, contexto: any): strin
   const conferencia = contexto?.pedidoFeito?.mudancaEmConferencia;
   if (!conferencia || conferencia.esperandoOTroco || conferencia.esperandoOEndereco || contexto?.emCurso) return '';
   const t = String(texto ?? '');
+  // O botão da devolução no Pix (mig 557): "Devolver R$ 32,00" (o valor no botão — 09/12/2026) ou "Tirar e devolver".
+  if (BOTAO_DE_DEVOLVER.test(t))
+    return '[o cliente confirmou a mudança que está em conferência (pedidoFeito.mudancaEmConferencia): é o botão de devolver no Pix — mexer_no_pedido com acao = confirmar_mudanca]';
   const podeAlterar = /^\s*(?:1\s*[).:-]?\s*)?(?:sim,?\s*)?pode\s+alterar\b[\s!.]*$/i.test(t);
   if (!podeAlterar && !ehConfirmacaoDoResumo(t)) return '';
   return '[o cliente confirmou a mudança que está em conferência (pedidoFeito.mudancaEmConferencia): é o "Pode alterar" — mexer_no_pedido com acao = confirmar_mudanca]';
 }
+// O título do botão e o que o cliente digita com ele (ERR-1299: a fala inteira, com o "sim"/"pode" antes e a cortesia depois).
+const BOTAO_DE_DEVOLVER =
+  /^\s*(?:1\s*[).:-]?\s*)?(?:(?:sim|ok|pode|beleza|isso)[\s,!.]+)*(?:tirar\s+e\s+)?devolv(?:er|e|a)(?:\s+r\$\s*\d{1,3}(?:\.\d{3})*,\d{2})?(?:[\s,!.]+(?:sim|por\s+favor|pf|pfv|obrigad[oa]))*[\s!.]*$/i;
 
 // ───────────────── a resposta depois da mensagem do passo (Q3, o jeito — 02/12/2026) ─────────────────
 

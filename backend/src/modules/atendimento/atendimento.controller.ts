@@ -16,7 +16,10 @@ import {
   ServiceUnavailableException,
   StreamableFile,
   UseGuards,
+  HttpCode,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { DevolucaoPixService, lerAcaoDoCaso } from '../cardapio/devolucao-pix.service';
 import { ClubeDesculpasService } from '../clube/clube-desculpas.service';
 import { repassarParaNuvem } from '../whatsapp/repasse-da-loja';
 import { CloudOnly } from '../../common/cloud-only.decorator';
@@ -106,7 +109,58 @@ export class AtendimentoController {
     // O prêmio de desculpas do Clube (A1b): o módulo do Clube é só da nuvem (e global lá); no servidor da loja não existe
     // e as duas rotas repassam à nuvem.
     @Optional() private readonly desculpas?: ClubeDesculpasService,
+    // A devolução no Pix que não saiu (09/12/2026): o serviço mora no módulo do cardápio (só nuvem, que importa este módulo) —
+    // pego na hora pelo ModuleRef; no servidor da loja as rotas repassam à nuvem.
+    @Optional() private readonly modulos?: ModuleRef,
   ) {}
+
+  private devolucoesPix(): DevolucaoPixService {
+    let s: DevolucaoPixService | null = null;
+    try {
+      s = this.modulos?.get(DevolucaoPixService, { strict: false }) ?? null;
+    } catch {
+      s = null;
+    }
+    if (!s) throw new ServiceUnavailableException('A devolução no Pix não está disponível neste servidor.');
+    return s;
+  }
+
+  // A DEVOLUÇÃO NO PIX QUE NÃO SAIU (mig 557; protótipo `mockups/regem-estorno-parcial-pix.html`, "Atendimento · o caso quando a
+  // devolução não sai"): a devolução do caso e as ações — conferir no banco, "Já devolvi à mão" e "Tentar de novo pelo Regem".
+  // Quem atende a fila (os quatro níveis); o "outro meio" pede a senha de um gerente (o serviço confere). A fila da devolução
+  // mora só na nuvem: no servidor da loja, repassa (V37). `devolucao: null` = o caso não é de devolução no Pix.
+  @Get(':id/devolucao-pix')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
+  devolucaoPixDoCaso(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    if (ehServidorLocal())
+      return repassarParaNuvem({
+        metodo: 'GET',
+        base: 'atendimento',
+        caminho: 'devolucao-pix-da-loja',
+        query: { chamado: id },
+        usuario: { tenantId: user.tenantId, colaboradorId: user.colaboradorId },
+        oQue: 'a devolução no Pix',
+      });
+    return this.devolucoesPix().doCaso(user.tenantId, id);
+  }
+
+  @Post(':id/devolucao-pix')
+  @HttpCode(200)
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
+  agirNaDevolucaoPix(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: unknown) {
+    const acao = lerAcaoDoCaso(dto); // V158: o corpo conferido aqui, antes de repassar
+    const perfil = user.categoria === 'suporte' ? 'gerente' : String(user.categoria ?? '');
+    if (ehServidorLocal())
+      return repassarParaNuvem({
+        metodo: 'POST',
+        base: 'atendimento',
+        caminho: 'devolucao-pix-da-loja',
+        corpo: { chamadoId: id, perfil, ...acao },
+        usuario: { tenantId: user.tenantId, colaboradorId: user.colaboradorId },
+        oQue: 'a devolução no Pix',
+      });
+    return this.devolucoesPix().agirNoCaso({ tenantId: user.tenantId, colaboradorId: user.colaboradorId, perfil }, id, acao);
+  }
 
   // O PRÊMIO DE DESCULPAS DO CLUBE no caso (A1b; protótipo `mockups/regem-clube-banner.html`, "Atendimento"). Quem atende a
   // fila vê o botão; quem pode MANDAR é o perfil que o presidente escolheu no Clube (o serviço confere — "suporte" vale como
