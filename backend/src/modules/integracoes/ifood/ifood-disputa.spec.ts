@@ -1,4 +1,4 @@
-import { lerDisputa } from './ifood-disputa';
+import { lerDisputa, lerEncerramento, minutosDoEncerramento } from './ifood-disputa';
 import { IfoodService } from './ifood.service';
 import { montarRespostaAoIfood } from '../../atendimento/disputa-ifood.service';
 
@@ -154,5 +154,32 @@ describe('a resposta conferida antes de ir ao iFood', () => {
 
   it('sem ação conhecida: recusa', () => {
     expect(() => montarRespostaAoIfood(total, {})).toThrow('Escolha aceitar, recusar ou propor.');
+  });
+});
+
+// INT-R1-83 (auditoria de Integrações d8e23ffe, 09/12/2026): os minutos da proposta de mais tempo no ENCERRAMENTO (HSS). O
+// "Guia de negociação" do iFood traz `additionalTimeMinutes`; a página "Plataforma de negociação", `additionalTimeInMinutes`.
+describe('o encerramento da disputa (HSS): os minutos da proposta de mais tempo', () => {
+  it('as duas grafias da doc; ausente, zero ou texto inválido = sem minutos', () => {
+    expect(minutosDoEncerramento({ additionalTimeMinutes: 10, additionalTimeReason: 'HIGH_STORE_DEMAND' })).toBe(10);
+    expect(minutosDoEncerramento({ additionalTimeInMinutes: 30, reason: 'HIGH_STORE_DEMAND' })).toBe(30);
+    expect(minutosDoEncerramento({ additionalTimeMinutes: '15' })).toBe(15);
+    for (const m of [{}, { additionalTimeMinutes: 0 }, { additionalTimeMinutes: 'dez' }, null, undefined]) expect(minutosDoEncerramento(m)).toBeNull();
+  });
+
+  it('uma leitura só do HSS: o id da disputa, o resultado e a proposta', () => {
+    const ev = {
+      createdAt: '2026-12-09T20:05:00.000Z',
+      metadata: {
+        disputeId: 'd-1',
+        status: 'ALTERNATIVE_REPLIED',
+        selectedDisputeAlternative: { type: 'ADDITIONAL_TIME', metadata: { additionalTimeReason: 'HIGH_STORE_DEMAND', additionalTimeMinutes: 10 } },
+      },
+    };
+    expect(lerEncerramento(ev)).toEqual({
+      disputa: 'd-1',
+      encerramento: { status: 'ALTERNATIVE_REPLIED', motivo: null, proposta: { tipo: 'ADDITIONAL_TIME', centavos: null, minutos: 10 }, em: '2026-12-09T20:05:00.000Z' },
+    });
+    expect(lerEncerramento({ metadata: { status: 'ACCEPTED' } })).toBeNull();
   });
 });
