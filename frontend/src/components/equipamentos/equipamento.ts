@@ -130,15 +130,39 @@ export function acoesDoEquipamento(
   return acoes;
 }
 
+/** O que espera a presença em Configurações › Equipamentos (o padrão do aviso) e em Impressoras e cupons › Impressoras. */
+export const SUSPENSO_EM_EQUIPAMENTOS = 'gerar código, configurar e reativar impressoras, KDS, estações de impressão e telas de senhas';
+export const SUSPENSO_EM_IMPRESSORAS = 'cadastrar, editar, ativar e excluir impressoras';
+
 /**
  * O aviso da presença que não foi lida (V37: "não li" ≠ desligada), ou `null` com a leitura em dia. Sem leitura boa, diz o que fica
- * suspenso; com uma, que a tela segue com ela.
+ * suspenso (`suspenso`: o que a tela oferece que depende da presença); com uma, que a tela segue com ela.
  */
-export function avisoDaPresenca(p: PresencaLida): string | null {
+export function avisoDaPresenca(p: PresencaLida, suspenso: string = SUSPENSO_EM_EQUIPAMENTOS): string | null {
   if (!p.falhou) return null;
   return p.lida
     ? 'Não foi possível atualizar quais lojas têm servidor local (edge) ligado — mostrando a última leitura.'
-    : 'Não foi possível saber quais lojas têm servidor local (edge) ligado. Até conseguir, gerar código, configurar e reativar impressoras, KDS, estações de impressão e telas de senhas ficam suspensos — na loja com servidor, isso se faz nele, não aqui.';
+    : `Não foi possível saber quais lojas têm servidor local (edge) ligado. Até conseguir, ${suspenso} ficam suspensos — na loja com servidor, isso se faz nele, não aqui.`;
+}
+
+/**
+ * Impressoras e cupons › Impressoras (lateral F-L1 do EDGE-R3-12, auditoria do Edge R3, 09/12/2026; V37): o que a lista oferece,
+ * pela MESMA regra de Equipamentos (`ondeSeConfigura` com o tipo `impressora`) — antes a página lia a presença com
+ * `.catch(() => {})`, e a 1ª falha deixava as impressoras da loja com servidor editáveis na nuvem, sem aviso.
+ *  • `travada`: o servidor está ligado na loja dela (a faixa "somente leitura" e a edição no servidor da loja);
+ *  • `podeEditar` (a chave "Ativa", "Editar" e "Excluir"): só onde ela se configura AQUI — nunca com a presença desconhecida. O
+ *    servidor confere pela loja da impressora (`salvarImpressora`/`removerImpressora` → `garantirConfigLocalDoEquipamento`);
+ *  • `podeCriar` (o "＋ Impressora"): a impressora nova daqui vai SEM loja, e o servidor a confere pela empresa inteira
+ *    (`salvarImpressora` → `garantirConfigLocal(tenantId, undefined, null)`) — por isso pergunta sem loja.
+ * O "Imprimir teste" não depende do lugar e fica fora daqui.
+ */
+export function regraDasImpressoras(c: { pode: boolean; presenca: PresencaLida; noServidorDaLoja: boolean }) {
+  const onde = (unidadeId: unknown) => ondeSeConfigura({ tipo: 'impressora', unidadeId: unidadeId ? String(unidadeId) : null }, c.presenca, c.noServidorDaLoja);
+  return {
+    travada: (i: any) => onde(i?.unidadeId) === 'no_servidor_da_loja',
+    podeEditar: (i: any) => c.pode && onde(i?.unidadeId) === 'aqui',
+    podeCriar: c.pode && onde(null) === 'aqui',
+  };
 }
 
 const TIPO_LABEL: Record<string, string> = {
