@@ -442,7 +442,8 @@ try {
   caso('EDGE-R1-111: a página relê a lista pelo `soAMaisNova` (sucesso e erro) e só a releitura aceita dispara as de apoio', () => {
     const p = pagina();
     assert.match(p, /const lerListaUma = useRef\(soAMaisNova\(\)\)\.current;/);
-    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => setLista\(\(r as any\[\]\) \?\? \[\]\),\n\s+\(e\) => setErroLista\(motivo\(e, 'Erro ao carregar'\)\),/);
+    // EDGE-R2-31: o sucesso também limpa o erro; a falha guarda a lista (de passagem) ou a esquece (recusa) — pela mesma fila.
+    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => \{\n\s+setLista\(\(r as any\[\]\) \?\? \[\]\);\n\s+setErroLista\(''\);\n\s+\},\n\s+\(e\) => \{\n\s+setLista\(\(l\) => listaDepoisDaFalha\(l, e\)\);\n\s+setErroLista\(motivo\(e, 'Erro ao carregar'\)\);\n\s+\},/);
     assert.match(p, /if \(!leu\) return;/);
     assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
   });
@@ -646,6 +647,73 @@ try {
       assert.match(p, /\(\) => setErroUnidades\(true\),/);
       assert.match(p, /\{avisoNomes && \([\s\S]*?role="alert"[\s\S]*?onClick=\{lerCatalogos\}>Tentar de novo<\/Button>/);
       assert.doesNotMatch(p, /'Unidade fora da lista'/);
+    });
+  }
+
+  // EDGE-R2-31 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V37) — o cenário do auditor: editar um equipamento, a releitura da
+  // lista falha → a tela trocava a lista inteira pela tela de erro.
+  {
+    const lida = [{ id: 'k1', nome: 'Caixa 1' }, { id: 'k2', nome: 'KDS cozinha' }];
+    const semConexao = () => Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' });
+    caso('EDGE-R2-31: a releitura que falha de passagem guarda a última lista (desatualizada); a tela de erro só sem lista ou na recusa', () => {
+      // O jeito ANTIGO da página (`if (erroLista) return <tela de erro>`): qualquer falha escondia a lista — o defeito.
+      const telaAntiga = (lista, erro) => (erro ? 'erro' : lista ? 'ok' : 'carregando');
+      assert.equal(telaAntiga(lida, 'Sem conexão'), 'erro');
+      // Rede, 408, 429, 5xx e o erro do navegador sem status: a lista fica, desatualizada.
+      for (const falha of [semConexao(), { status: 503 }, { status: 502 }, { status: 500 }, { status: 408 }, { status: 429, code: 'MUITAS_CHAMADAS' }, new TypeError('Failed to fetch')]) {
+        const depois = E.listaDepoisDaFalha(lida, falha);
+        assert.equal(depois, lida, `${falha.status ?? falha.name}: a lista sumiu`);
+        assert.equal(E.estadoDaListaDeEquipamentos(depois, 'Sem conexão com o servidor.'), 'desatualizada');
+      }
+      // A recusa do servidor (perdeu o acesso, a sessão venceu, a rota não existe mais): a lista deixa de valer — a tela de erro.
+      for (const recusa of [{ status: 403 }, { status: 401 }, { status: 404 }, { status: 400 }]) {
+        const depois = E.listaDepoisDaFalha(lida, recusa);
+        assert.equal(depois, null, `${recusa.status}: a lista ficou depois da recusa`);
+        assert.equal(E.estadoDaListaDeEquipamentos(depois, 'Sem acesso.'), 'erro');
+      }
+      // Sem lista ainda: a falha é a tela de erro; sem erro, carregando; a leitura boa: ok. A lista vazia lida antes também fica.
+      assert.equal(E.estadoDaListaDeEquipamentos(E.listaDepoisDaFalha(null, semConexao()), 'Sem conexão'), 'erro');
+      assert.equal(E.estadoDaListaDeEquipamentos(null, ''), 'carregando');
+      assert.equal(E.estadoDaListaDeEquipamentos(lida, ''), 'ok');
+      assert.equal(E.estadoDaListaDeEquipamentos([], 'Sem conexão'), 'desatualizada');
+      assert.equal(
+        E.avisoDaListaDesatualizada('Sem conexão com o servidor. Verifique a internet.'),
+        'Não foi possível atualizar a lista de equipamentos: Sem conexão com o servidor. Verifique a internet. Mostrando a última leitura, só para consulta — para cadastrar, configurar ou revogar, tente de novo.',
+      );
+      assert.equal(
+        E.avisoDaListaDesatualizada('Erro ao carregar'),
+        'Não foi possível atualizar a lista de equipamentos: Erro ao carregar. Mostrando a última leitura, só para consulta — para cadastrar, configurar ou revogar, tente de novo.',
+      );
+      assert.match(E.avisoDaListaDesatualizada(''), /^Não foi possível atualizar a lista de equipamentos\. Mostrando/);
+    });
+    await casoAsync('EDGE-R2-31: o fluxo da página — lida, editar, a releitura falha (a lista fica com o aviso), "Tentar de novo" lê e o aviso sai', async () => {
+      // Os mesmos passos do `reload` da página (a fila `soAMaisNova` com o sucesso e a falha dela).
+      const ler = LM.soAMaisNova();
+      let lista = null;
+      let erro = '';
+      const reload = (buscar) =>
+        ler(buscar, (r) => ((lista = r ?? []), (erro = '')), (e) => ((lista = E.listaDepoisDaFalha(lista, e)), (erro = e.message)));
+      await reload(async () => lida);
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'ok');
+      await reload(async () => { throw semConexao(); }); // editou; a releitura falhou
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'desatualizada', 'a falha ao recarregar escondeu a lista');
+      assert.deepEqual(lista.map((e) => e.nome), ['Caixa 1', 'KDS cozinha']);
+      await reload(async () => [{ id: 'k1', nome: 'Caixa 1 renomeado' }, lida[1]]); // "Tentar de novo"
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'ok');
+      assert.equal(lista[0].nome, 'Caixa 1 renomeado');
+    });
+    caso('EDGE-R2-31: a página — a tela de erro só sem lista; a lista desatualizada com o aviso, "Tentar de novo" e sem ações', () => {
+      const p = pagina();
+      assert.match(p, /const estadoDaLista = estadoDaListaDeEquipamentos\(lista, erroLista\);\n\s+if \(estadoDaLista === 'erro'\)\n\s+return \(/);
+      assert.doesNotMatch(p, /if \(erroLista\)\n\s+return \(/, 'a falha ao recarregar voltou a esconder a lista inteira');
+      assert.match(p, /const desatualizada = estadoDaLista === 'desatualizada';/);
+      assert.match(p, /if \(!pode \|\| desatualizada \|\| soPelaNuvem\(e\)\) return \[\];/);
+      assert.match(p, /\{pode && !desatualizada && <Button type="button" variant="outline" onClick=\{\(\) => setNovoPc\(true\)\}>/);
+      assert.match(p, /\{pode && !desatualizada && <Button type="button" onClick=\{\(\) => setForm\(\{ item: null \}\)\}>/);
+      assert.match(p, /\{desatualizada && \(\n\s+<div role="alert"[^>]*>\n\s+<span className="min-w-0">\{avisoDaListaDesatualizada\(erroLista\)\}<\/span>\n\s+<Button type="button" variant="outline" size="sm" disabled=\{relendo\} onClick=\{\(\) => void reload\(\)\}>\{relendo \? 'Tentando…' : 'Tentar de novo'\}<\/Button>/);
+      // O erro só sai com uma leitura boa (não no começo da releitura): a lista não volta a aceitar ações enquanto relê.
+      assert.match(p, /const reload = useCallback\(async \(\) => \{\n\s+setRelendo\(true\);\n\s+const leu = await lerListaUma\(/);
+      assert.match(p, /\(\) => setRelendo\(false\),\n\s+\);/);
     });
   }
 
