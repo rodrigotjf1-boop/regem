@@ -603,6 +603,89 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(ler(inst.backups, Date.now())).toMatchObject({ copia: { arquivo: conferida16.nome, integridade: 'conferida' } });
   });
 
+  // ── EDGE-R3-10 (auditoria do Edge R3, PDF 6062b7b7) ─────────────────────────────────────────────────────────────────────
+  // Sem cópia conferida, o arquivo de um backup VENCIDO aberto para leitura por outro programa durante a retenção: o Windows o
+  // preservava (o Remove-Item falhava calado) e a linha seguinte tirava o registro de integridade dele. A saúde passava a mostrá-lo
+  // como a última cópia ("de antes da soma", 384 h) — e o pg_restore recusa os 18 bytes dele.
+  comBackup('EDGE-R3-10: a cópia VENCIDA aberta por outro programa não sai — o registro dela FICA e a saúde não a mostra como a última (era "sem_soma", 384 h)', async () => {
+    const inst = instalacao(false);
+    // A cópia vencida: um backup de verdade sem o pg_restore (o dump truncado de 18 bytes, cifrado), envelhecido para 16 dias.
+    const vencida = executarEEnvelhecer(inst, ruim, 16);
+    expect(ladoDe(inst, vencida)).toMatchObject({ verificada: false });
+    // O pg_restore de verdade recusa o conteúdo dela (código 1).
+    const claro = decifrar(join(inst.backups, vencida));
+    expect(claro?.length).toBe(18);
+    const arqClaro = join(pasta, `vencida-${++n}.dump`);
+    writeFileSync(arqClaro, claro as Buffer);
+    expect(spawnSync(PG_RESTORE as string, ['--list', arqClaro]).status).toBe(1);
+
+    const soltar = await segurar(join(inst.backups, vencida), 'Read');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    } finally {
+      await soltar();
+    }
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const [hoje] = copiasDiarias(inst).filter((f) => f !== vencida);
+    // O Windows preservou a cópia em uso; o registro dela FICA, ainda "não verificada" (antes: apagado).
+    expect(copiasDiarias(inst).sort()).toEqual([vencida, hoje].sort());
+    expect(ladoDe(inst, vencida)).toMatchObject({ verificada: false });
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(vencida)} passou da retencao de 14d mas nao saiu da pasta`))).toHaveLength(1);
+    // A saúde: nenhuma cópia confirmada (antes: a vencida, "sem_soma", 384 h).
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null, horas: null });
+
+    // A execução seguinte, com a cópia livre, repete a limpeza: ela e o registro saem (o controle do auditor: o campo vazio).
+    const r2 = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    if (r2.status !== 0) throw new Error(`backup saiu ${r2.status}: ${r2.stdout}\n${r2.stderr}`);
+    expect(copiasDiarias(inst)).not.toContain(vencida);
+    expect(existsSync(join(inst.backups, vencida + LADO))).toBe(false);
+    expect(ler(inst.backups, Date.now())).toMatchObject({ copia: null });
+  });
+
+  (temPs ? it : it.skip)('EDGE-R3-10: Apagar-Copia — a cópia presa fica com o registro (volta o motivo); a livre e a que nem foi criada levam o registro', async () => {
+    const dir = join(pasta, `apagar-${++n}`);
+    mkdirSync(dir, { recursive: true });
+    const presa = join(dir, 'db-20261120-030000.dump.enc');
+    const livre = join(dir, 'db-20261121-030000.dump.enc');
+    const naoCriada = join(dir, 'db-20261122-030000.dump.enc'); // a gravação que falhou antes de criar a cópia: só o registro
+    for (const c of [presa, livre]) writeFileSync(c, Buffer.alloc(10, 1));
+    for (const c of [presa, livre, naoCriada]) writeFileSync(c + LADO, JSON.stringify({ sha256: 'a'.repeat(64), bytes: 10, verificada: true }));
+    const roteiro = join(dir, 'roteiro.ps1');
+    writeFileSync(
+      roteiro,
+      [
+        'param([string]$Script, [string]$Presa, [string]$Livre, [string]$NaoCriada)',
+        "$ErrorActionPreference = 'Stop'",
+        '$t = $null; $e = $null',
+        '$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$t, [ref]$e)',
+        "$f = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Apagar-Copia' }, $true)",
+        '. ([ScriptBlock]::Create($f.Extent.Text))',
+        "Write-Output ('PRESA=[' + (Apagar-Copia $Presa) + ']')",
+        "Write-Output ('LIVRE=[' + (Apagar-Copia $Livre) + ']')",
+        "Write-Output ('NAOCRIADA=[' + (Apagar-Copia $NaoCriada) + ']')",
+      ].join('\r\n'),
+    );
+    const soltar = await segurar(presa, 'Read');
+    let r: ReturnType<typeof spawnSync>;
+    try {
+      r = spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', roteiro, '-Script', BACKUP, '-Presa', presa, '-Livre', livre, '-NaoCriada', naoCriada], { encoding: 'utf8' });
+    } finally {
+      await soltar();
+    }
+    if (r.status !== 0) throw new Error(`PowerShell saiu com ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const saida = String(r.stdout);
+    expect(saida).toMatch(/PRESA=\[[^\]\r\n]+\]/); // o motivo de ter ficado
+    expect(saida).toContain('LIVRE=[]');
+    expect(saida).toContain('NAOCRIADA=[]');
+    // A presa e o registro dela ficam; a livre sai com o registro; o registro da que nem foi criada sai.
+    expect(existsSync(presa)).toBe(true);
+    expect(existsSync(presa + LADO)).toBe(true);
+    expect(existsSync(livre)).toBe(false);
+    expect(existsSync(livre + LADO)).toBe(false);
+    expect(existsSync(naoCriada + LADO)).toBe(false);
+  });
+
   (temPs ? it : it.skip)('o backup.ps1 segue em ASCII e o PowerShell 5.1 o lê sem erro de sintaxe', () => {
     expect([...readFileSync(BACKUP, 'utf8')].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
     const r = spawnSync(

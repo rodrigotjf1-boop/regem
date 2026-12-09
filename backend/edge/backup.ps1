@@ -31,6 +31,9 @@
 # EDGE-R2-22 (reteste, PDF 6062b7b7): com o registro ao lado da UNICA copia conferida aberto por outro programa sem compartilhamento,
 # a busca pulava a copia (como se nao fosse confirmada) e a retencao a apagava. Agora "nao deu para ler" (o registro ou a copia) e
 # leitura INCONCLUSIVA, diferente de lido e invalido: a poda e suspensa nesta execucao, com o aviso no log.
+# EDGE-R3-10 (PDF 6062b7b7): a copia vencida aberta por outro programa nao saia (o Remove-Item falhava calado) e o registro dela saia
+# - a saude passava a mostra-la como a ultima copia ("de antes da soma"), mesmo recusada pelo pg_restore. Agora o registro so sai
+# com a exclusao da copia confirmada (Apagar-Copia), na retencao e na falha da gravacao; a que ficou e tentada de novo amanha.
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -214,6 +217,20 @@ function Copia-ConferidaMaisNova($dir, $fora) {
   return @{ copia = $null; inconclusiva = $null }
 }
 
+# EDGE-R3-10 (auditoria do Edge R3, PDF 6062b7b7): a copia sai e o registro ao lado dela so sai DEPOIS, com a exclusao da copia
+# confirmada (o arquivo nao esta mais na pasta). Antes, o Remove-Item da copia aberta por outro programa falhava calado e a linha
+# seguinte tirava o registro: a copia ficava SEM registro e a leitura (marcador-backup.mjs) a tomava por "de antes da soma" - valida
+# pelo tamanho -, mostrando como a ultima copia uma que o pg_restore recusa. Devolve '' = a copia nao esta mais na pasta (o registro
+# sai junto); texto = o motivo de ela ter ficado (o registro FICA - a leitura segue sabendo o que ela e - e quem chama avisa no log).
+function Apagar-Copia($caminho) {
+  if ([IO.File]::Exists($caminho)) {
+    try { Remove-Item -LiteralPath $caminho -Force -ErrorAction Stop } catch { return $_.Exception.Message }
+    if ([IO.File]::Exists($caminho)) { return 'o arquivo continua na pasta depois da exclusao' }
+  }
+  try { [IO.File]::Delete($caminho + '.integridade.json') } catch {}
+  return ''
+}
+
 # EDGE-R2-22: com o pg_restore neste servidor, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora, como
 # a de hoje: o tamanho e a soma do registro casam com o arquivo, a copia decifra (DPAPI desta maquina) e o pg_restore le o indice.
 # Conferida: o registro ao lado passa a 'verificada' (a leitura a confirma). Recusada (tamanho, soma, decifrar ou pg_restore): segue
@@ -372,11 +389,15 @@ try {
           Reg ("(aviso) a copia confirmada mais nova ({0}, de {1}) passou da retencao de {2}d e FICA: a de hoje nao foi conferida (sem o pg_restore)" -f $_.Name, $_.LastWriteTime.ToString('yyyy-MM-dd'), $Reter)
           return
         }
-        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath ($_.FullName + '.integridade.json') -Force -ErrorAction SilentlyContinue
+        # EDGE-R3-10: a copia vencida que nao sai (aberta por outro programa) fica COM o registro dela; a proxima execucao tenta de novo.
+        $ficou = Apagar-Copia $_.FullName
+        if ($ficou) {
+          Reg ("(aviso) a copia {0} passou da retencao de {1}d mas nao saiu da pasta ({2}) - o registro de integridade dela FICA (a leitura segue sabendo o que ela e) e a proxima execucao tenta de novo" -f $_.Name, $Reter, $ficou)
+        }
       }
   }
-  # A soma que ficou sem a copia (apagada a mao, ou uma gravacao que falhou no meio) sai tambem.
+  # A soma que ficou sem a copia (apagada a mao, ou uma gravacao que falhou no meio) sai tambem. EDGE-R3-10: "sem a copia" pelo
+  # disco - com a copia presa por outro programa ela existe e o registro fica.
   Get-ChildItem $bakDir -Filter 'db-*.dump.enc.integridade.json' -ErrorAction SilentlyContinue |
     Where-Object { -not [IO.File]::Exists($_.FullName.Substring(0, $_.FullName.Length - '.integridade.json'.Length)) } |
     Remove-Item -Force -ErrorAction SilentlyContinue
@@ -404,10 +425,12 @@ try {
   # Nunca deixar o dump em texto puro para tras (era o efeito colateral do erro antigo).
   Apagar-Temp
   # A copia (e a soma) desta tentativa que nao chegou a ser confirmada sai: nao e copia.
+  # EDGE-R3-10: a soma so sai com a copia fora da pasta - a copia que ficou (presa por outro programa) mantem o registro, e a leitura
+  # a confere por ele (tamanho e soma), nunca a toma por "de antes da soma".
   if ($destino -and -not $copiaConfirmada) {
-    try { [IO.File]::Delete($destino) } catch {}
-    try { [IO.File]::Delete($lado) } catch {}
-    try { [IO.File]::Delete($lado + '.tmp') } catch {}
+    $ficou = Apagar-Copia $destino
+    if ($ficou) { Reg ("(aviso) a copia desta tentativa ({0}) nao saiu da pasta ({1}) - o registro de integridade dela fica e a retencao tenta de novo" -f (Split-Path $destino -Leaf), $ficou) }
+    try { [IO.File]::Delete($destino + '.integridade.json.tmp') } catch {}
   }
   Gravar-Resultado $false $msg $null 0
   throw
