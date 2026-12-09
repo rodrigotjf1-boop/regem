@@ -10,6 +10,8 @@ import { VendasService } from '../../vendas/vendas.service';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { IfoodService } from './ifood.service';
 import { IfoodPoller } from './ifood.poller';
+import * as alterado from './ifood-alterado';
+import { NaoEnviado } from '../../delivery/pedido-envio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,6 +19,10 @@ import { IfoodPoller } from './ifood.poller';
 // verdade (o poller, o delivery, a produção, as vendas e o serviço do iFood); o iFood é de mentira: a lista de eventos, a
 // confirmação de leitura e as respostas HTTP. O que se confere é o que SAI ao iFood e o que fica GRAVADO (V20).
 //  · INT-R1-80 — a retirada a cobrar finalizada pelo iFood (CON) com o cartão da cozinha que não fecha: o CON era confirmado.
+//  · INT-R1-74 — as personalizações dentro da opção do combo (o 3º nível do item) sumiam do pedido, da venda e da cozinha.
+//  · INT-R1-82 — o código do motivo do cancelamento: sempre o 501, mesmo com o "Item indisponível" (503) oferecido; a leitura
+//    dos motivos que falhava mandava o 501 assim mesmo; a lista vazia também.
+//  · INT-R1-73 — o CARF (o iFood recusou o cancelamento) era confirmado como "só informativo": cancelado no Regem, ativo no iFood.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('ifood-auditoria-d8e23ffe-pg.spec: sem TEST_PG_URL — PULADO');
@@ -301,5 +307,245 @@ descrever('iFood — auditoria de Integrações d8e23ffe (Postgres real)', () =>
         expect(cartao.complementos_texto).toBe('Hambúrguer (Bem passado, 2x Queijo extra) · Batata');
       },
     );
+  });
+
+  // ── o cancelamento: os motivos que o iFood oferece (a lista da doc "Cancelamento"), os casos na central e os envios ──
+  const MOTIVOS_DA_DOC = [
+    { code: '501', description: 'PROBLEMAS DE SISTEMA' },
+    { code: '502', description: 'PEDIDO EM DUPLICIDADE' },
+    { code: '503', description: 'ITEM INDISPONÍVEL' },
+    { code: '504', description: 'RESTAURANTE SEM MOTOBOY' },
+    { code: '506', description: 'PEDIDO FORA DA ÁREA DE ENTREGA' },
+    { code: '509', description: 'DIFICULDADES INTERNAS DO RESTAURANTE' },
+  ];
+  const json = (status: number, corpo: unknown) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
+  /** O iFood de mentira do cancelamento: a resposta da consulta de motivos; o pedido de cancelar recebe o 202 da doc. */
+  const iFoodDoCancelamento = (motivos: () => Response) => {
+    responder = (caminho) => (caminho.endsWith('/cancellationReasons') ? motivos() : json(202, { status: 'ACCEPTED' }));
+  };
+  const pedidosDeCancelar = () => chamadas.filter((c) => c.caminho.endsWith('/requestCancellation'));
+  const casos = async (t: string) =>
+    q(`select tipo, canal, prioridade, status, mensagem, externo_id, pedido_id, detalhe from atendimento_chamado where tenant_id = $1 order by criado_em, id`, [t]);
+  const envios = async (pedidoId: string) =>
+    q(`select acao, resultado, motivo from pedido_envio where pedido_id = $1 order by criado_em, id`, [pedidoId]);
+  const pendentes = async (igId: string) => (await q(`select config -> 'pendingCancels' as p from integracao where id = $1`, [igId]))[0]?.p ?? {};
+
+  // ══════════════════════════════════════════════════════════════════════════════════════════
+  // INT-R1-82: o código do motivo. O `cancelar` escolhia o 501 ("problemas de sistema") sempre que o iFood o oferecia — também
+  // para o "Item indisponível" com o 503 na lista; a consulta de motivos que FALHAVA virava lista vazia e o POST saía com o 501
+  // que o iFood não tinha oferecido; a lista VAZIA também.
+  describe('INT-R1-82 — o motivo do cancelamento ao iFood', () => {
+    it('"Item indisponível": o POST leva o 503 da lista deste pedido, e o texto sem o "(autorizado por …)"', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      iFoodDoCancelamento(() => json(200, { reasons: MOTIVOS_DA_DOC }));
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, 'Item indisponível (autorizado por Gestora)')).toBe(true);
+      expect(pedidosDeCancelar()).toEqual([
+        { caminho: `/order/v1.0/orders/${p.externalId}/requestCancellation`, metodo: 'POST', corpo: { cancellationCode: '503', reason: 'Item indisponível' } },
+      ]);
+      expect(await pendentes(l.ig.id)).toEqual({});
+    });
+
+    it.each([
+      ['acabou o pão', '503'],
+      ['sem entregador agora', '504'],
+      ['pedido repetido', '502'],
+      ['endereço fora da área de entrega', '506'],
+      ['cozinha sobrecarregada', '509'],
+      // Nada que case: o 501 se o iFood o ofereceu (o de antes) — sempre de DENTRO da lista.
+      ['cliente desistiu', '501'],
+    ])('"%s" → %s', async (texto, codigo) => {
+      const l = await loja();
+      const p = await chegou(l);
+      iFoodDoCancelamento(() => json(200, { reasons: MOTIVOS_DA_DOC }));
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, `${texto} (autorizado por Gestora)`)).toBe(true);
+      expect(pedidosDeCancelar().map((c) => c.corpo)).toEqual([{ cancellationCode: codigo, reason: texto }]);
+    });
+
+    it('sem o 501 na lista e sem motivo que case: o primeiro da lista, nunca um código de fora', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      iFoodDoCancelamento(() => json(200, { reasons: [{ code: '508', description: 'FORA DO HORÁRIO DO DELIVERY' }, { code: '509', description: 'DIFICULDADES INTERNAS DO RESTAURANTE' }] }));
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, 'cliente desistiu')).toBe(true);
+      expect(pedidosDeCancelar().map((c) => c.corpo.cancellationCode)).toEqual(['508']);
+    });
+
+    it('a consulta de motivos que FALHA (503): nada de POST — o cancelamento fica pendente e a reconciliação tenta de novo', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      iFoodDoCancelamento(() => json(503, { message: 'indisponível' }));
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, 'Item indisponível')).toBe(false);
+      expect(pedidosDeCancelar()).toEqual([]);
+      expect(await pendentes(l.ig.id)).toEqual({ [p.externalId]: { motivo: 'Item indisponível', attempts: 1 } });
+      // A consulta volta: a reconciliação manda o código certo e tira o pendente.
+      iFoodDoCancelamento(() => json(200, { reasons: MOTIVOS_DA_DOC }));
+      const ig = await ifood.integracaoDoTenant(l.t);
+      expect(await (IfoodService.prototype.reconciliarCancels as any).call(ifood, ig)).toBe(1);
+      expect(pedidosDeCancelar().map((c) => c.corpo)).toEqual([{ cancellationCode: '503', reason: 'Item indisponível' }]);
+      expect(await pendentes(l.ig.id)).toEqual({});
+    });
+
+    it('o corpo 200 sem a lista não é "sem motivo": é leitura que falhou (pendente, sem POST, sem caso)', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      iFoodDoCancelamento(() => json(200, { mensagem: 'outra forma' }));
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, 'Item indisponível')).toBe(false);
+      expect(pedidosDeCancelar()).toEqual([]);
+      expect(Object.keys(await pendentes(l.ig.id))).toEqual([p.externalId]);
+      expect(await casos(l.t)).toEqual([]);
+    });
+
+    it.each([
+      ['204 (nenhuma política encontrada)', () => new Response(null, { status: 204 })],
+      ['reasons: []', () => json(200, { reasons: [] })],
+    ])('o iFood sem motivo para o pedido — %s: nada de POST nem pendente; o caso na central e o envio dizem por quê', async (_r, resposta) => {
+      const l = await loja();
+      const p = await chegou(l);
+      await q(`update pedido_externo set status = 'cancelado', cancelado_em = now(), motivo_cancelamento = 'Item indisponível (autorizado por Gestora)' where id = $1`, [p.id]);
+      iFoodDoCancelamento(resposta);
+      (delivery as any).ifood = ifood;
+      try {
+        const r: any = await (delivery as any).statusBackIfood(l.t, { id: p.id, canal: 'ifood', externalId: p.externalId, motivoCancelamento: 'Item indisponível (autorizado por Gestora)' }, 'cancel');
+        expect(r).toMatchObject({ resultado: 'nao_enviado' });
+        expect(r.motivo).toMatch(/não ofereceu motivo de cancelamento/);
+      } finally {
+        (delivery as any).ifood = undefined;
+      }
+      expect(pedidosDeCancelar()).toEqual([]);
+      expect(await pendentes(l.ig.id)).toEqual({});
+      expect(await envios(p.id)).toEqual([{ acao: 'cancel', resultado: 'nao_enviado', motivo: expect.stringMatching(/não ofereceu motivo/) }]);
+      const [caso, ...outros] = await casos(l.t);
+      expect(outros).toEqual([]);
+      expect(caso).toMatchObject({ tipo: 'mudanca', canal: 'ifood', prioridade: 'urgente', status: 'aberto', pedido_id: p.id });
+      expect(caso.mensagem).toMatch(/não ofereceu nenhum motivo de cancelamento/);
+      expect(caso.mensagem).toMatch(/No Regem o pedido está cancelado, mas no iFood ele continua ativo/);
+      expect(caso.detalhe.cancelamentoNaoFeitoIfood).toMatchObject({ pedidoExterno: p.externalId, tipo: 'sem-motivo' });
+      // O mesmo pedido de novo (o operador repete): o mesmo caso, nenhum outro.
+      expect(await ifood.cancelarComBlindagem(l.t, p.externalId, 'Item indisponível')).toBeInstanceOf(NaoEnviado);
+      expect(await casos(l.t)).toHaveLength(1);
+    });
+
+    it('a reconciliação: o pendente que o iFood passa a responder "sem motivo" sai com o caso; o que passa de 20 tentativas também (V147)', async () => {
+      const l = await loja();
+      const semMotivo = await chegou(l);
+      const desistido = await chegou(l);
+      await q(`update integracao set config = jsonb_build_object('pendingCancels', jsonb_build_object($2::text, '{"motivo":"x","attempts":3}'::jsonb, $3::text, '{"motivo":"y","attempts":20}'::jsonb)) where id = $1`, [
+        l.ig.id,
+        semMotivo.externalId,
+        desistido.externalId,
+      ]);
+      iFoodDoCancelamento(() => new Response(null, { status: 204 }));
+      const ig = await ifood.integracaoDoTenant(l.t);
+      expect(await (IfoodService.prototype.reconciliarCancels as any).call(ifood, ig)).toBe(0);
+      expect(pedidosDeCancelar()).toEqual([]);
+      expect(await pendentes(l.ig.id)).toEqual({});
+      const lista = await casos(l.t);
+      expect(lista.map((c) => [c.pedido_id, c.detalhe.cancelamentoNaoFeitoIfood.tipo]).sort()).toEqual(
+        [
+          [semMotivo.id, 'sem-motivo'],
+          [desistido.id, 'desistido'],
+        ].sort(),
+      );
+      expect(lista.find((c) => c.pedido_id === desistido.id).mensagem).toMatch(/não chegou ao iFood depois de 20 tentativas/);
+    });
+
+    it('a desistência cujo caso NÃO grava: o pendente fica para o próximo ciclo (antes saía só com a linha de log)', async () => {
+      const l = await loja();
+      const p = await chegou(l);
+      await q(`update integracao set config = jsonb_build_object('pendingCancels', jsonb_build_object($2::text, '{"attempts":20}'::jsonb)) where id = $1`, [l.ig.id, p.externalId]);
+      jest.spyOn(alterado, 'abrirCaso').mockRejectedValueOnce(new Error('conexão perdida'));
+      const ig = await ifood.integracaoDoTenant(l.t);
+      await (IfoodService.prototype.reconciliarCancels as any).call(ifood, ig);
+      expect(await pendentes(l.ig.id)).toEqual({ [p.externalId]: { attempts: 20 } });
+      expect(await casos(l.t)).toEqual([]);
+      await (IfoodService.prototype.reconciliarCancels as any).call(ifood, await ifood.integracaoDoTenant(l.t));
+      expect(await pendentes(l.ig.id)).toEqual({});
+      expect(await casos(l.t)).toHaveLength(1);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════════════════
+  // INT-R1-73: o 202 do `requestCancellation` só diz que o pedido de cancelar chegou; o resultado vem por evento (CAN ou CARF).
+  // O CARF ("Cancelamento rejeitado") era "só informativo" e confirmado — o pedido ficava cancelado no Regem e ativo no iFood.
+  describe('INT-R1-73 — o iFood recusou o cancelamento (CARF)', () => {
+    // O `metadata` do exemplo da doc "Order events".
+    const carf = (orderId: string, pedidoDoCancelamento = 'evento-0010', id = `CARF-${orderId.slice(0, 8)}-${pedidoDoCancelamento}`) =>
+      evento('CARF', orderId, id, {
+        CANCEL_CODE: '503',
+        TIMEOUT_EVENT: false,
+        CANCELLATION_REQUESTED_EVENT_ID: pedidoDoCancelamento,
+        CANCELLATION_REQUEST_FAILED_REASON: 'ACCOUNT_IS_NOT_LINKED_TO_THE_STORE',
+      });
+    async function canceladoNoRegem(l: Loja) {
+      const p = await aceito(l);
+      await q(`update pedido_externo set status = 'cancelado', cancelado_em = now(), motivo_cancelamento = 'Item indisponível (autorizado por Gestora)' where id = $1`, [p.id]);
+      return p;
+    }
+
+    it('o CARF vira caso urgente na central ANTES da confirmação; repetido, não abre outro; o CAN de depois resolve o caso', async () => {
+      const l = await loja();
+      const p = await canceladoNoRegem(l);
+      const ev = carf(p.externalId);
+      expect(await volta(l.ig, [ev])).toEqual([ev.id]);
+      const [caso, ...outros] = await casos(l.t);
+      expect(outros).toEqual([]);
+      expect(caso).toMatchObject({ tipo: 'mudanca', canal: 'ifood', prioridade: 'urgente', status: 'aberto', pedido_id: p.id });
+      expect(caso.mensagem).toMatch(/O iFood recusou o cancelamento do pedido/);
+      expect(caso.mensagem).toMatch(/ACCOUNT_IS_NOT_LINKED_TO_THE_STORE/);
+      expect(caso.mensagem).toMatch(/No Regem o pedido está cancelado, mas no iFood ele continua ativo/);
+      expect(caso.mensagem).toMatch(/Gestor de Pedidos do iFood/);
+      expect(caso.detalhe.cancelamentoNaoFeitoIfood).toMatchObject({
+        pedidoExterno: p.externalId,
+        tipo: 'recusado',
+        motivo: 'ACCOUNT_IS_NOT_LINKED_TO_THE_STORE',
+        codigo: '503',
+        porTempo: false,
+        pedidoDoCancelamento: 'evento-0010',
+      });
+      expect(emitidos.filter((e) => e.nome === 'atendimento.novo')).toHaveLength(1);
+      // A linha do tempo do pedido mostra a recusa (o 202 tinha ficado "enviado").
+      expect(await envios(p.id)).toEqual(expect.arrayContaining([{ acao: 'cancel', resultado: 'falhou', motivo: 'o iFood recusou o cancelamento (ACCOUNT_IS_NOT_LINKED_TO_THE_STORE)' }]));
+      // O iFood repete o mesmo CARF: confirmado, sem outro caso.
+      expect(await volta(l.ig, [ev])).toEqual([ev.id]);
+      expect(await casos(l.t)).toHaveLength(1);
+      // A loja cancela pelo Gestor de Pedidos: o CAN chega e o caso sai da fila.
+      const can = evento('CAN', p.externalId);
+      expect(await volta(l.ig, [can])).toEqual([can.id]);
+      expect((await casos(l.t)).map((c) => c.status)).toEqual(['resolvido']);
+      expect(emitidos.filter((e) => e.nome === 'atendimento.mudou' && e.dado?.motivo === 'ifood_cancelou')).toHaveLength(1);
+    });
+
+    it('o caso que NÃO grava: o CARF fica sem confirmação e o iFood repete; a repetição grava e confirma', async () => {
+      const l = await loja();
+      const p = await canceladoNoRegem(l);
+      const ev = carf(p.externalId);
+      jest.spyOn(alterado, 'abrirCaso').mockRejectedValueOnce(new Error('conexão perdida no meio da gravação'));
+      // Antes: o CARF entrava na confirmação sem nada gravado.
+      expect(await volta(l.ig, [ev])).toEqual([]);
+      expect(await casos(l.t)).toEqual([]);
+      expect(await volta(l.ig, [ev])).toEqual([ev.id]);
+      expect(await casos(l.t)).toHaveLength(1);
+    });
+
+    it('dois pedidos de cancelar recusados (o CARF de cada um): dois casos; o pedido que não está no Regem só é confirmado', async () => {
+      const l = await loja();
+      const p = await canceladoNoRegem(l);
+      const a = carf(p.externalId, 'evento-A');
+      const b = carf(p.externalId, 'evento-B');
+      const fora = carf(randomUUID(), 'evento-C');
+      expect(await volta(l.ig, [a, b, fora])).toEqual([a.id, b.id, fora.id]);
+      expect((await casos(l.t)).map((c) => c.detalhe.cancelamentoNaoFeitoIfood.pedidoDoCancelamento).sort()).toEqual(['evento-A', 'evento-B']);
+    });
+
+    it('o pedido que voltou a valer no Regem (não está cancelado): o caso é "normal", sem dizer que está cancelado', async () => {
+      const l = await loja();
+      const p = await aceito(l);
+      const ev = carf(p.externalId);
+      expect(await volta(l.ig, [ev])).toEqual([ev.id]);
+      const [caso] = await casos(l.t);
+      expect(caso.prioridade).toBe('normal');
+      expect(caso.mensagem).not.toMatch(/No Regem o pedido está cancelado/);
+      expect(caso.mensagem).toMatch(/O pedido continua ativo no iFood/);
+    });
   });
 });

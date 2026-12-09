@@ -14,7 +14,15 @@ import {
 import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
-import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
+import { pedidoDoIfood, registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
+import {
+  abrirCasoDoCancelamento,
+  escolherMotivoDoCancelamento,
+  motivoParaOCanal,
+  registrarCancelamentoRecusadoIfood,
+  resolverCancelamentoNaoFeito,
+} from './ifood-cancelamento';
+import { NaoEnviado } from '../../delivery/pedido-envio';
 import { aceitesAntesDoPedido, AceitesAntesDoPedido } from './ifood-aceite-antes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -589,47 +597,78 @@ export class IfoodService {
   // essa consulta antes de cancelar (homologação) — o código válido varia por
   // pedido/estado. Resposta oficial: { reasons: [{ code, description }] } (algumas
   // contas retornam o array direto). Normalizamos para [{ code, description }].
-  async motivosCancelamento(ig: IntegIfood, orderId: string): Promise<Array<{ code: string; description: string }>> {
+  // O resultado é EXPLÍCITO (INT-R1-82): a lista lida (inclusive a VAZIA — o 204 "nenhuma política encontrada" da doc
+  // "Cancelamento", ou `reasons: []`) × a leitura que falhou (rede, 4xx/5xx, corpo sem a lista). Antes a falha virava lista
+  // vazia, e o cancelamento saía mesmo assim com o 501 — o código que o iFood não tinha oferecido.
+  async motivosCancelamento(
+    ig: IntegIfood,
+    orderId: string,
+  ): Promise<{ ok: true; lista: Array<{ code: string; description: string }> } | { ok: false; erro: string }> {
     try {
       const res = await this.req(ig, `/order/v1.0/orders/${orderId}/cancellationReasons`, { method: 'GET' });
+      if (res.status === 204) {
+        this.logger.warn(`cancellationReasons ${orderId.slice(0, 8)} 204: o iFood não ofereceu motivo`);
+        return { ok: true, lista: [] };
+      }
       if (!res.ok) {
         this.logger.warn(`cancellationReasons ${orderId.slice(0, 8)} ${res.status}`);
-        return [];
+        return { ok: false, erro: `HTTP ${res.status}` };
       }
-      const j: any = await res.json().catch(() => ({}));
-      const bruto = Array.isArray(j) ? j : Array.isArray(j?.reasons) ? j.reasons : [];
+      const j: any = await res.json().catch(() => undefined);
+      const bruto: any[] | null = Array.isArray(j) ? j : Array.isArray(j?.reasons) ? j.reasons : null;
+      if (!bruto) {
+        this.logger.warn(`cancellationReasons ${orderId.slice(0, 8)}: resposta sem a lista de motivos`);
+        return { ok: false, erro: 'resposta sem a lista de motivos' };
+      }
       const lista = bruto
         .map((m: any) => ({
           code: String(m?.code ?? m?.cancelCodeId ?? m?.cancellationCode ?? ''),
           description: String(m?.description ?? m?.reason ?? ''),
         }))
         .filter((m: { code: string }) => m.code);
+      // A lista com itens que não se leem (nenhum com código) não é "o iFood não ofereceu motivo": é leitura que falhou.
+      if (bruto.length && !lista.length) return { ok: false, erro: 'motivos sem código' };
       this.logger.log(`cancellationReasons ${orderId.slice(0, 8)} OK (${lista.length} motivos)`);
-      return lista;
+      return { ok: true, lista };
     } catch (e: any) {
       this.logger.warn(`cancellationReasons ${orderId.slice(0, 8)} falhou: ${e?.message ?? e}`);
-      return [];
+      return { ok: false, erro: String(e?.message ?? e) };
     }
   }
 
-  async cancelar(ig: IntegIfood, orderId: string, _motivo?: string): Promise<boolean> {
+  /**
+   * Pede o cancelamento ao iFood. `true` = o iFood aceitou o PEDIDO de cancelar (202 — o resultado vem depois, pelo CAN ou
+   * pelo CARF); `false` = não saiu ou foi recusado na hora (fica pendente e a reconciliação tenta de novo); `'sem_motivo'` = o
+   * iFood respondeu que não há motivo de cancelamento para este pedido — não há como pedir (INT-R1-82).
+   */
+  async cancelar(ig: IntegIfood, orderId: string, _motivo?: string): Promise<boolean | 'sem_motivo'> {
     // 0) Consulta os detalhes do pedido antes de cancelar (requisito do iFood:
     //    confirmação/cancelamento só são permitidos após consultar o pedido).
     await this.pedido(ig, orderId).catch(() => null);
-    // 1) Consulta os motivos válidos para o pedido (exigido pela homologação).
+    // 1) Consulta os motivos válidos para o pedido (exigido pela homologação). A leitura que falhou NÃO envia (INT-R1-82):
+    //    antes saía o 501 sem o iFood o ter oferecido; agora fica pendente e a reconciliação tenta de novo.
     const motivos = await this.motivosCancelamento(ig, orderId);
-    // 2) O corpo do requestCancellation exige DOIS campos: `cancellationCode` (o
+    if (!motivos.ok) {
+      this.logger.warn(`requestCancellation ${orderId.slice(0, 8)} não enviado: os motivos não foram lidos (${motivos.erro}) — fica pendente`);
+      return false;
+    }
+    // 2) O código sai SEMPRE da lista deste pedido, pelo que a loja escreveu (INT-R1-82: "Item indisponível" saía com o 501
+    //    — "problemas de sistema" — mesmo com o 503 oferecido). Lista vazia: não há o que pedir.
+    const motivo = escolherMotivoDoCancelamento(motivos.lista, _motivo);
+    if (!motivo) {
+      this.logger.warn(`requestCancellation ${orderId.slice(0, 8)} não enviado: o iFood não ofereceu motivo de cancelamento`);
+      return 'sem_motivo';
+    }
+    // 3) O corpo do requestCancellation exige DOIS campos: `cancellationCode` (o
     //    CÓDIGO do motivo, ex.: "501") e `reason` (a DESCRIÇÃO/texto). Mandar só
-    //    `reason` dá 400 "Field 'cancellationCode' is required". Prefere 501
-    //    (problema no estabelecimento); senão o 1º motivo válido; fallback "501".
-    const motivo = motivos.find((m) => m.code === '501') ?? motivos[0];
-    const cancellationCode = motivo?.code ?? '501';
-    const reason = _motivo || motivo?.description || 'Problema no estabelecimento';
+    //    `reason` dá 400 "Field 'cancellationCode' is required". O texto da loja vai SEM
+    //    o "(autorizado por …)" — o nome de quem autorizou não é do iFood.
+    const reason = motivoParaOCanal(_motivo) || motivo.description || 'Problema no estabelecimento';
     return this.acao(
       ig,
       orderId,
       'requestCancellation',
-      JSON.stringify({ cancellationCode, reason }),
+      JSON.stringify({ cancellationCode: motivo.code, reason }),
     );
   }
 
@@ -639,13 +678,63 @@ export class IfoodService {
   // com backoff até o iFood aceitar. Evita "cancelado local, não cancelado no iFood".
   // Devolve se o iFood aceitou AGORA (false = ficou pendente para o reenvio) — só para o registro
   // do envio na linha do tempo do pedido; o envio e a blindagem são os mesmos.
-  async cancelarComBlindagem(tenantId: string, orderId: string, motivo?: string): Promise<boolean> {
+  // O iFood sem motivo para o pedido (INT-R1-82): não há o que reenviar — o caso na central, e o registro do envio diz por quê.
+  async cancelarComBlindagem(tenantId: string, orderId: string, motivo?: string): Promise<boolean | NaoEnviado> {
     const ig = await this.integracaoDoTenant(tenantId);
     if (!ig) return false;
-    const ok = await this.cancelar(ig, orderId, motivo);
-    if (ok) await this.limparCancelPendente(ig, orderId);
-    else await this.marcarCancelPendente(ig, orderId, motivo);
-    return ok;
+    const r = await this.cancelar(ig, orderId, motivo);
+    if (r === true) {
+      await this.limparCancelPendente(ig, orderId);
+      return true;
+    }
+    if (r === 'sem_motivo' && (await this.avisarCancelamentoNaoFeito(ig, orderId, 'sem-motivo'))) {
+      await this.limparCancelPendente(ig, orderId);
+      return new NaoEnviado('o iFood não ofereceu motivo de cancelamento para este pedido — ele segue ativo no iFood (caso na central)');
+    }
+    // A falha (ou o caso do "sem motivo" que não gravou): pendente, e a reconciliação tenta de novo.
+    await this.marcarCancelPendente(ig, orderId, motivo);
+    return false;
+  }
+
+  /**
+   * O caso na central do cancelamento que não valeu no iFood (`ifood-cancelamento.ts`). `true` = gravado (ou já existia, ou o
+   * pedido não está no Regem); `false` = a gravação falhou — quem chama mantém o pendente e tenta de novo (V147).
+   */
+  private async avisarCancelamentoNaoFeito(
+    ig: IntegIfood,
+    orderId: string,
+    tipo: 'sem-motivo' | 'desistido',
+    info: { tentativas?: number } = {},
+  ): Promise<boolean> {
+    try {
+      const ped = await pedidoDoIfood(this.db, ig.tenantId, orderId);
+      if (!ped) {
+        this.logger.warn(`cancel ${orderId.slice(0, 8)} (${tipo}): o pedido não está no Regem — sem caso`);
+        return true;
+      }
+      const r = await abrirCasoDoCancelamento(this.db, (e, p) => this.events?.emit(e, p), ig, orderId, ped, tipo, tipo, info);
+      if (r.aberto) this.logger.warn(`cancel ${orderId.slice(0, 8)} (${tipo}): o pedido segue ativo no iFood — caso na central`);
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`cancel ${orderId.slice(0, 8)} (${tipo}): o caso não gravou — ${e?.message ?? e} — fica pendente`);
+      return false;
+    }
+  }
+
+  /**
+   * O CARF — o iFood RECUSOU o cancelamento (INT-R1-73): o caso na central, gravado antes da confirmação. `gravado = false`: não
+   * gravou (o poller não confirma e o evento volta). Sem o id do pedido no evento: a forma vai à telemetria (ERR-421).
+   */
+  async registrarCancelamentoRecusado(ig: IntegIfood, ev: any): Promise<{ gravado: boolean; aberto: boolean }> {
+    if (!String(ev?.orderId ?? '').trim()) return { gravado: await this.anotarEventoNaoTratado(ig, ev), aberto: false };
+    const r = await registrarCancelamentoRecusadoIfood(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
+    if (!r.achou) this.logger.warn(`cancelamento recusado pelo iFood do pedido ${String(ev.orderId).slice(0, 8)}, que não está no Regem`);
+    return { gravado: true, aberto: r.aberto };
+  }
+
+  /** O CAN chegou: os casos do cancelamento que não valeu deste pedido saem da fila. Lança se não gravou (o CAN volta). */
+  resolverCancelamentoNaoFeito(ig: IntegIfood, orderId: string): Promise<number> {
+    return resolverCancelamentoNaoFeito(this.db, (e, p) => this.events?.emit(e, p), ig.tenantId, orderId);
   }
 
   /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
@@ -673,7 +762,9 @@ export class IfoodService {
   }
 
   // Reenvia os cancelamentos pendentes de uma loja (chamado pelo poller a cada 30s).
-  // Desiste após 20 tentativas (log), pra não reenviar eternamente. Cada pedido grava só a entrada dele (ERR-474).
+  // Desiste após 20 tentativas, pra não reenviar eternamente — e a desistência vira caso na central ANTES de o pendente sair
+  // (antes era só uma linha de log: o pedido ficava cancelado no Regem e ativo no iFood sem ninguém saber — V147). O "sem
+  // motivo" do iFood (INT-R1-82) também sai do pendente com o caso. Cada pedido grava só a entrada dele (ERR-474).
   async reconciliarCancels(ig: IntegIfood): Promise<number> {
     const pend = { ...(ig.config?.pendingCancels ?? {}) };
     const ids = Object.keys(pend);
@@ -683,13 +774,20 @@ export class IfoodService {
       const p = pend[orderId] ?? {};
       let agora: Record<string, any> | null;
       if ((p.attempts ?? 0) >= 20) {
+        // O caso não gravou: o pendente fica e o próximo ciclo tenta de novo (sem somar tentativa).
+        if (!(await this.avisarCancelamentoNaoFeito(ig, orderId, 'desistido', { tentativas: Number(p.attempts) || 20 }))) continue;
         agora = await tirarCancelPendente(this.db, ig.id, orderId);
-        this.logger.warn(`cancel ${orderId.slice(0, 8)} DESISTIDO após 20 tentativas`);
-      } else if (await this.cancelar(ig, orderId, p.motivo)) {
-        agora = await tirarCancelPendente(this.db, ig.id, orderId);
-        feitos++;
+        this.logger.warn(`cancel ${orderId.slice(0, 8)} DESISTIDO após 20 tentativas — caso na central`);
       } else {
-        agora = await marcarCancelPendenteNoBanco(this.db, ig.id, orderId, {});
+        const r = await this.cancelar(ig, orderId, p.motivo);
+        if (r === true) {
+          agora = await tirarCancelPendente(this.db, ig.id, orderId);
+          feitos++;
+        } else if (r === 'sem_motivo' && (await this.avisarCancelamentoNaoFeito(ig, orderId, 'sem-motivo'))) {
+          agora = await tirarCancelPendente(this.db, ig.id, orderId);
+        } else {
+          agora = await marcarCancelPendenteNoBanco(this.db, ig.id, orderId, {});
+        }
       }
       if (agora) ig.config = { ...(ig.config ?? {}), pendingCancels: agora };
     }
