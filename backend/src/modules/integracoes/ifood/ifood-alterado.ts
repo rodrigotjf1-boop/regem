@@ -132,7 +132,7 @@ type Emitir = (evento: string, dados: any) => unknown;
 /** Situações em que o pedido ainda está na loja (a cozinha e quem embala ainda podem deixar de mandar o item). */
 const NA_LOJA = ['novo', 'confirmado', 'pronto'];
 
-async function pedidoDoIfood(db: any, tenantId: string, pedidoExterno: string) {
+export async function pedidoDoIfood(db: any, tenantId: string, pedidoExterno: string) {
   return ((
     await db.execute(sql`
       select id, unidade_id, numero, cliente_nome, status, raw from pedido_externo
@@ -142,7 +142,7 @@ async function pedidoDoIfood(db: any, tenantId: string, pedidoExterno: string) {
   ).rows ?? [])[0];
 }
 
-async function abrirCaso(
+export async function abrirCaso(
   db: any,
   emitir: Emitir,
   ig: { tenantId: string; unidadeId: string | null },

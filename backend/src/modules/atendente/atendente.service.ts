@@ -62,6 +62,7 @@ import { AtendenteFerramentasService } from './atendente-ferramentas.service';
 import { FimDoLaco, TrilhaDoLaco, responderNoLaco } from './atendente-laco';
 import { AtendenteRespostasService, TENTATIVAS_DA_RESPOSTA, conversaDoRegistro } from './atendente-respostas.service';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
+import { esperarOPiso } from './piso-da-resposta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,6 +75,8 @@ export interface TrilhaDaResposta {
   msContexto: number;
   msAudio: number | null;
   msVoz: number | null;
+  /** O que a resposta de texto esperou pelo piso "nunca instantâneo" (Q7 — `piso-da-resposta.ts`); fora do `msResposta`. */
+  msPiso: number;
   msResposta: number;
   chamadas: number;
   tokensEntrada: number;
@@ -470,6 +473,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).
     const paraEnviar = veioDeAudio ? respostaDaIa : tirarMenuRepetido(respostaDaIa, vezes[vezes.length - 1]);
     let msVoz: number | null = null;
+    let msPiso = 0;
     let falou = false;
     const t4 = Date.now();
     try {
@@ -493,13 +497,20 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           falou = true;
           await this.ferramentas.responder({ ...base, texto: prep.textoJuntoDaVoz || undefined, audio: { base64: audioBase64, mime: 'audio/ogg' } });
         } else {
+          // NUNCA INSTANTÂNEO (Q7, o dono — 09/12/2026): a resposta de texto do WhatsApp espera o piso pelo tamanho, contado
+          // da última mensagem do cliente, com o "digitando" ainda no ar (ele só para no `responder`); o impaciente, um piso
+          // menor. A voz fica fora (a geração dela já leva o tempo, com o "gravando"). O que o cliente escrever nessa espera
+          // segue a regra de sempre da resposta em andamento (`fimDaResposta`).
+          if (canalDaMensagem(msg) === 'whatsapp') {
+            msPiso = await esperarOPiso({ texto: prep.texto, impaciente: !!msg?.impaciente, timestamp: msg?.timestamp });
+          }
           await this.ferramentas.responder({ ...base, texto: prep.texto });
         }
       }
     } catch (e: any) {
       this.logger.error(`a resposta do atendente não saiu: ${e?.message ?? e}`);
     }
-    const msResposta = Date.now() - t4;
+    const msResposta = Math.max(0, Date.now() - t4 - msPiso);
 
     // 5. A memória e a trilha.
     const trilha: TrilhaDaResposta = {
@@ -510,6 +521,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       msContexto,
       msAudio: audio ? audio[1] : null,
       msVoz,
+      msPiso,
       msResposta,
       chamadas: trilhaDoLaco.chamadas,
       tokensEntrada: trilhaDoLaco.tokensEntrada,

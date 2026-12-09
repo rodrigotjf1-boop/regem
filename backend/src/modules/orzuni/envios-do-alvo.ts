@@ -36,6 +36,15 @@ export const ehIdDoAlvo = (v: unknown): v is string => typeof v === 'string' && 
 
 const numero = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+/**
+ * A frase do "não enviado" (a dispensa gravada na fila) para o LOJISTA — a mesma no "Último envio ao iFood" do produto e no
+ * resumo da publicação (INT-R1-88). A ligação da loja é coisa da distribuição (o console): para o lojista, chamar o suporte.
+ */
+export function fraseDaDispensa(motivo: unknown): string | null {
+  const m = typeof motivo === 'string' ? motivo : '';
+  return /ligação|segredo/i.test(m) ? 'A ligação desta loja com o iFood precisa ser refeita pelo suporte do Regem.' : m || null;
+}
+
 /** A linha da fila como a tela mostra. */
 export function envioParaTela(r: any): EnvioDoAlvo {
   const resp = r.resposta && typeof r.resposta === 'object' ? r.resposta : {};
@@ -51,11 +60,7 @@ export function envioParaTela(r: any): EnvioDoAlvo {
     frase = 'O iFood não respondeu por 24 horas; o Regem parou de tentar. Salve de novo para mandar outra vez.';
   } else if (r.resultado === 'dispensado') {
     situacao = 'nao_enviado';
-    const motivo = typeof resp.motivo === 'string' ? resp.motivo : '';
-    // A ligação da loja é coisa da distribuição (o console): para o lojista, o que fazer é chamar o suporte.
-    frase = /ligação|segredo/i.test(motivo)
-      ? 'A ligação desta loja com o iFood precisa ser refeita pelo suporte do Regem.'
-      : motivo || null;
+    frase = fraseDaDispensa(resp.motivo);
   } else {
     situacao = String(r.resultado ?? 'aplicado');
     if (typeof resp.frase === 'string' && resp.frase.trim()) frase = resp.frase.trim().slice(0, 300);

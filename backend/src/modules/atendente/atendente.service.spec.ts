@@ -6,6 +6,8 @@ import { definirMotorDoAtendente, entregarAoRobo } from '../whatsapp/entregar-ao
 import { andamentoDe, entregarSegurando, esquecerAndamentos, fimDaResposta } from '../whatsapp/resposta-em-andamento';
 import { AVISO_DO_QUE_CHEGOU } from './atendente-laco';
 import { AVISO_DA_RETOMADA, AtendenteService } from './atendente.service';
+import { pisoDaResposta, trocarDormirDoPiso } from './piso-da-resposta';
+import { chaveDoTeste } from '../../common/conversa-do-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -562,5 +564,67 @@ describe('a entrega ao robô com o motor registrado', () => {
     expect(await entregarAoRobo(msg, buscar as any)).toBe(true);
     expect(buscar).toHaveBeenCalledTimes(2);
     delete process.env.N8N_ROBO_WEBHOOK_URL;
+  });
+});
+
+describe('Q7: nunca instantâneo — o piso pelo tamanho, contado da mensagem do cliente (o dono, 09/12/2026)', () => {
+  afterEach(() => {
+    trocarDormirDoPiso(null);
+    esquecerAndamentos();
+  });
+
+  /** A espera de mentira: anota quanto esperou e quantas respostas já tinham saído naquela hora. */
+  function comEspera(m: ReturnType<typeof montar>) {
+    const esperas: Array<{ ms: number; jaSaiu: number }> = [];
+    trocarDormirDoPiso(async (ms) => void esperas.push({ ms, jaSaiu: m.respondidos.length }));
+    return esperas;
+  }
+  const agoraEmSegundos = () => Math.floor(Date.now() / 1000);
+
+  it('a resposta de texto pronta cedo espera o que falta do piso ANTES de sair (o "digitando" segue no ar), e a trilha separa a espera', async () => {
+    const m = montar([texto('Temos sim! A Coca 2L sai R$ 12. Quer que eu ponha no pedido?')]);
+    const esperas = comEspera(m);
+    const trilha = await m.servico.responder({ ...msg, timestamp: agoraEmSegundos() });
+    expect(m.respondidos).toHaveLength(1);
+    const piso = pisoDaResposta(m.respondidos[0].texto, false);
+    expect(esperas).toHaveLength(1);
+    expect(esperas[0].jaSaiu).toBe(0); // esperou antes do envio
+    // a hora da Meta vem cortada no segundo: falta entre o piso − 1 s (e o tempo do teste) e o piso inteiro
+    expect(esperas[0].ms).toBeGreaterThan(piso - 1_500);
+    expect(esperas[0].ms).toBeLessThanOrEqual(piso);
+    expect(trilha.msPiso).toBe(esperas[0].ms);
+    expect(trilha.msResposta).toBeLessThan(esperas[0].ms); // a espera não entra no tempo de envio
+  });
+
+  it('o cliente impaciente espera o piso menor', async () => {
+    const m = montar([texto('Já está saindo, uns 10 minutos!')]);
+    const esperas = comEspera(m);
+    await m.servico.responder({ ...msg, timestamp: agoraEmSegundos(), impaciente: { seguidas: 3, audio: false } });
+    expect(esperas).toHaveLength(1);
+    expect(esperas[0].ms).toBeLessThanOrEqual(pisoDaResposta(m.respondidos[0].texto, true));
+    expect(esperas[0].ms).toBeLessThan(pisoDaResposta(m.respondidos[0].texto, false) - 1_500);
+  });
+
+  it('a resposta em áudio não espera o piso (a voz já leva o tempo, com o "gravando")', async () => {
+    const m = montar([texto('Temos sim, o X-Bacon sai vinte e seis reais.')], { ouvido: { transcricao: 'tem x-bacon?', inaudivel: false, tom: 'animado' } });
+    const esperas = comEspera(m);
+    const trilha = await m.servico.responder({ ...msg, tipo: 'audio', texto: '', midiaId: 'm1', timestamp: agoraEmSegundos() });
+    expect(m.respondidos[0].audio).toBeDefined();
+    expect(esperas).toEqual([]);
+    expect(trilha.msPiso).toBe(0);
+  });
+
+  it('a conversa de TESTE do atendente e a mensagem sem a hora saem sem piso', async () => {
+    const teste = montar([texto('Temos sim.')]);
+    const esperasDoTeste = comEspera(teste);
+    await teste.servico.responder({ ...msg, instancia: chaveDoTeste('t1'), timestamp: agoraEmSegundos() });
+    expect(teste.respondidos).toHaveLength(1);
+    expect(esperasDoTeste).toEqual([]);
+
+    const semHora = montar([texto('Temos sim.')]);
+    const esperasSemHora = comEspera(semHora);
+    await semHora.servico.responder(msg);
+    expect(semHora.respondidos).toHaveLength(1);
+    expect(esperasSemHora).toEqual([]);
   });
 });

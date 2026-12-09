@@ -228,6 +228,19 @@ export class IfoodPoller {
             'cancelado',
           );
           if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: cancelado pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
+          // O cancelamento que o iFood tinha recusado (CARF), que ficou sem motivo ou que a reconciliação desistiu de mandar
+          // (INT-R1-73/82): agora o iFood cancelou — o caso sai da fila. Não gravou → lança: sem ACK, o CAN volta.
+          const resolvidos = await this.ifood.resolverCancelamentoNaoFeito(ig, String(ev.orderId));
+          if (resolvidos) this.logger.log(`pedido ${String(ev.orderId).slice(0, 8)}: o iFood cancelou — ${resolvidos} caso(s) do cancelamento resolvido(s)`);
+        } else if (code === 'CARF' || code === 'CANCELLATION_REQUEST_FAILED') {
+          // O iFood RECUSOU o cancelamento que o Regem pediu (INT-R1-73). O 202 do `requestCancellation` só diz que o pedido de
+          // cancelar chegou; o resultado vem por evento (doc "Cancelamento" e "Order events": CAN = cancelado, CARF =
+          // "Cancelamento rejeitado"). Antes o CARF era "só informativo" e confirmado: o pedido ficava cancelado no Regem e
+          // ativo no iFood, sem ninguém saber. Agora vira caso urgente na central (o motivo do iFood, o que fazer), gravado
+          // ANTES da confirmação; não gravou → sem ACK, volta. O Regem não reenvia sozinho: a doc não diz quais motivos passam.
+          const r = await this.ifood.registrarCancelamentoRecusado(ig, ev);
+          if (!r.gravado) continue;
+          if (r.aberto) this.logger.warn(`loja ${ig.tenantId}: o iFood recusou o cancelamento do pedido ${String(ev.orderId).slice(0, 8)} — caso na central`);
         } else if (code === 'HSD' || code === 'HANDSHAKE_DISPUTE') {
           // DISPUTA (cliente pede cancelamento, reembolso ou mais tempo): vira caso na central de atendimento, com o
           // prazo do iFood. Gravado ANTES da confirmação de leitura; repetido, não abre outro (idempotente). Antes era

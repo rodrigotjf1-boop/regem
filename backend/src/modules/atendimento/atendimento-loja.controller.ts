@@ -1,5 +1,8 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Optional, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, NotFoundException, Optional, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import type { Response } from 'express';
+import { DevolucaoPixService } from '../cardapio/devolucao-pix.service';
+import { CABECALHO_USUARIO_DA_LOJA, EmpresaDaLojaGuard } from '../whatsapp/whatsapp-da-loja.controller';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { DisputaIfoodService, RespostaDaDisputa } from './disputa-ifood.service';
@@ -37,6 +40,8 @@ export class AtendimentoLojaController {
     @Optional() private readonly messenger?: MessengerService,
     // Os avisos ao entregador (mig 391): moram só na nuvem (o app do entregador fala com ela).
     @Optional() private readonly avisarEntregador?: AvisarOEntregadorService,
+    // A devolução no Pix que não saiu (09/12/2026): o serviço mora no módulo do cardápio — pego na hora pelo ModuleRef.
+    @Optional() private readonly modulos?: ModuleRef,
   ) {}
 
   // O entregador do pedido do caso e os avisos dele, para a tela do servidor da loja (a tabela mora só na nuvem — V37).
@@ -258,6 +263,42 @@ export class AtendimentoLojaController {
   @UseGuards(SyncTokenGuard)
   disputaDaLoja(@SyncCtx() ctx: SyncCtxData, @Body() dto: RespostaDaDisputa & { chamadoId?: string; liberadorId?: string; liberadorNome?: string; atorId?: string }) {
     return this.disputa.responderVindoDaLoja(ctx.tenantId, dto);
+  }
+
+  // A DEVOLUÇÃO NO PIX QUE NÃO SAIU pedida pelo SERVIDOR DA LOJA (V37 — a fila da devolução e os bancos moram só na nuvem): a
+  // empresa vem do token do servidor e tem de ser a do colaborador logado lá (`EmpresaDaLojaGuard`); quem age vem do cabeçalho
+  // `x-regem-usuario` e o perfil, do corpo (o servidor da loja conferiu no JWT dele — como o prêmio de desculpas do Clube).
+  @Get('devolucao-pix-da-loja')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard, EmpresaDaLojaGuard)
+  devolucaoPixDaLoja(@SyncCtx() ctx: SyncCtxData, @Query('chamado') chamado: string) {
+    return this.devolucoesPix().doCaso(ctx.tenantId, String(chamado ?? ''));
+  }
+
+  @Post('devolucao-pix-da-loja')
+  @HttpCode(200)
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard, EmpresaDaLojaGuard)
+  agirNaDevolucaoPixDaLoja(@SyncCtx() ctx: SyncCtxData, @Body() dto: any, @Headers(CABECALHO_USUARIO_DA_LOJA) quem?: string) {
+    const { chamadoId, perfil, ...acao } = (dto && typeof dto === 'object' ? dto : {}) as Record<string, unknown>;
+    if (typeof chamadoId !== 'string' || !UUID_RE.test(chamadoId)) throw new NotFoundException('Caso não encontrado.');
+    const colaboradorId = typeof quem === 'string' && UUID_RE.test(quem) ? quem : null;
+    return this.devolucoesPix().agirNoCaso(
+      { tenantId: ctx.tenantId, colaboradorId, perfil: typeof perfil === 'string' ? perfil : null },
+      chamadoId,
+      acao,
+    );
+  }
+
+  private devolucoesPix(): DevolucaoPixService {
+    let s: DevolucaoPixService | null = null;
+    try {
+      s = this.modulos?.get(DevolucaoPixService, { strict: false }) ?? null;
+    } catch {
+      s = null;
+    }
+    if (!s) throw new NotFoundException('A devolução no Pix não está disponível agora.');
+    return s;
   }
 
   // A foto que o cliente mandou na disputa (o iFood só entrega com a credencial da loja, que mora na nuvem).

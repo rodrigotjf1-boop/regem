@@ -127,6 +127,8 @@ descrever('o canal avança ou cancela e a venda acompanha (Postgres, loja só na
       polling: async () => (acked.includes('e1') ? [] : [{ id: 'e1', code: 'CAN', orderId: ext }]),
       acknowledge: async (_ig: any, evs: any[]) => void acked.push(...evs.map((e) => e.id)),
       reconciliarCancels: async () => 0,
+      // O CAN resolve o caso do cancelamento que o iFood tinha recusado (INT-R1-73), como o serviço real sem caso aberto.
+      resolverCancelamentoNaoFeito: async () => 0,
     };
     const p = new IfoodPoller(ifood, s);
     (p as any).logger = log;

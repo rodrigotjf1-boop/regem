@@ -10,9 +10,11 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { PublicarIntegracoesService } from './publicar-integracoes.service';
 import { PublicarIntegracoesLojaController } from './publicar-integracoes.controller';
 import { respostaDaPublicacao } from '../gogem/gogem-publish.service';
+import { OrzuniEnvioService } from '../orzuni/orzuni-envio.service';
 import {
   linhaDoGogemPublicado,
   linhaDoIfood,
+  motivoDoProblema,
   oQueDoEnvio,
   linhaDoLeitor,
   ordenarLinhas,
@@ -79,6 +81,19 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
       ],
     });
     expect(l.detalhes).toEqual(['A (cadastro): recusado pelo iFood', 'B (código): recusado pelo iFood', 'C: recusado pelo iFood']);
+  });
+
+  it('INT-R1-88: o "não enviado" que pede a loja diz o motivo gravado na fila, com a frase do "Último envio ao iFood"', () => {
+    const encurte = 'o nome tem 112 caracteres e o iFood aceita até 100: encurte o nome';
+    expect(motivoDoProblema({ situacao: 'feito', resultado: 'dispensado', motivo: encurte })).toBe(`não enviado: ${encurte}`);
+    expect(motivoDoProblema({ situacao: 'feito', resultado: 'dispensado', motivo: null })).toBe('não enviado: corrija o produto e salve de novo');
+    // A ligação é com o suporte (a mesma frase da tela do produto).
+    expect(motivoDoProblema({ situacao: 'feito', resultado: 'dispensado', motivo: 'o segredo da ligação não abre' })).toBe(
+      'não enviado: A ligação desta loja com o iFood precisa ser refeita pelo suporte do Regem.',
+    );
+    const l = linhaDoIfood({ aCaminho: 0, comProblema: 1, problemas: [{ nome: 'X', situacao: 'feito', resultado: 'dispensado', oQue: 'cadastro', motivo: encurte }] });
+    expect(l).toMatchObject({ tom: 'problema', detalhes: [`X (cadastro): não enviado: ${encurte}`] });
+    expect(l.frase).not.toMatch(/Tudo em dia/);
   });
 
   it('GoGeM: o resultado do publicar em palavras; a recusa vira a frase do serviço', () => {
@@ -345,6 +360,55 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
       'Pausa recusada (pausa): recusado pelo iFood',
       'Preço recusado (preço): recusado pelo iFood',
     ]);
+  });
+
+  it('INT-R1-88: o nome de 112 caracteres que o despachante não manda ("encurte o nome") — a linha do iFood diz o problema com o motivo, nunca "Tudo em dia"', async () => {
+    const { t, us } = await empresa(1);
+    await direito(t);
+    await ligar(t, us[0]);
+    await q(`update orzuni_ligacao set permissoes = '["catalogo.ler","catalogo.escrever","preco.escrever","status.escrever"]'::jsonb where tenant_id = $1`, [t]);
+    const p = (await q(`insert into produto (tenant_id, nome, codigo, preco_venda, no_ifood) values ($1, 'X-Burguer', 'CAT1', 10, true) returning id`, [t]))[0].id as string;
+    await q(`delete from orzuni_envio where tenant_id = $1`, [t]); // só o que o nome novo marca
+    const nomeLongo = 'X'.repeat(112);
+    await q(`update produto set nome = $2 where id = $1`, [p, nomeLongo]);
+    expect((await svc.situacao(t, us[0])).linhas[0].frase).toMatch(/1 envio a caminho\./);
+    // O despachante de verdade: dispensa pelo limite do iFood, sem chamar nada lá fora.
+    const chamadas: string[] = [];
+    const despachante = new OrzuniEnvioService(db, auditoria);
+    despachante.buscar = (async (url: any) => {
+      chamadas.push(String(url));
+      throw new Error('nenhuma chamada externa neste teste');
+    }) as any;
+    expect(await despachante.processar({ tenantIds: [t] })).toMatchObject({ enviados: 0, dispensados: 1 });
+    expect(chamadas).toEqual([]);
+    const motivo = 'o nome tem 112 caracteres e o iFood aceita até 100: encurte o nome';
+    // Antes: verde, "Tudo em dia." — o nome continuava o antigo no iFood e ninguém via que precisava encurtar.
+    let linha = (await svc.situacao(t, us[0])).linhas[0];
+    expect(linha.frase).not.toMatch(/Tudo em dia/);
+    expect(linha).toMatchObject({ tom: 'problema', detalhes: [`${nomeLongo} (cadastro): não enviado: ${motivo}`] });
+    expect(linha.frase).toMatch(/1 item com problema/);
+    expect(await q(`select tipo, situacao, resultado, resposta from orzuni_envio where tenant_id = $1`, [t])).toEqual([
+      { tipo: 'cadastro_item', situacao: 'feito', resultado: 'dispensado', resposta: { motivo, pedeAcao: true } },
+    ]);
+    // A linha gravada antes desta versão (só o motivo, sem a marca) também conta.
+    await q(`update orzuni_envio set resposta = resposta - 'pedeAcao' where tenant_id = $1`, [t]);
+    expect((await svc.situacao(t, us[0])).linhas[0]).toMatchObject({ tom: 'problema' });
+    // O nome encurtado: a mesma linha da fila volta a "pendente" — a caminho, não problema.
+    await q(`update produto set nome = 'X-Burguer da casa' where id = $1`, [p]);
+    linha = (await svc.situacao(t, us[0])).linhas[0];
+    expect(linha).toMatchObject({ tom: 'atencao' });
+    expect(linha.frase).toMatch(/1 envio a caminho\./);
+    // A dispensa ESPERADA não é problema: o produto marcado fora do cardápio do iFood.
+    await q(`update orzuni_envio set situacao = 'feito', resultado = 'dispensado', resposta = '{"motivo": "produto marcado fora do cardápio do iFood"}' where tenant_id = $1`, [t]);
+    expect((await svc.situacao(t, us[0])).linhas[0]).toMatchObject({ tom: 'ok' });
+    // E o "encurte o nome" de um produto que saiu do cardápio do iFood depois: não pede mais nada à loja.
+    await q(`update orzuni_envio set resposta = jsonb_build_object('motivo', $2::text, 'pedeAcao', true) where tenant_id = $1`, [t, motivo]);
+    await q(`update produto set no_ifood = false where id = $1`, [p]);
+    await q(`delete from orzuni_envio where tenant_id = $1 and situacao = 'pendente'`, [t]); // a pausa que a marca nova pede
+    expect(await q(`select tipo, resposta ->> 'pedeAcao' as pede from orzuni_envio where tenant_id = $1 and situacao = 'feito'`, [t])).toEqual([
+      { tipo: 'cadastro_item', pede: 'true' },
+    ]);
+    expect((await svc.situacao(t, us[0])).linhas[0]).toMatchObject({ tom: 'ok' });
   });
 
   it('iFood: sem o envio ligado, sem o direito ou sem ligação viva da loja, a linha não aparece', async () => {

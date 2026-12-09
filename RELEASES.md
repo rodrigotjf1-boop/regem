@@ -16,6 +16,54 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria de Integrações R1 — PDF de `d8e23ffe` (INT-R1-70 a 96), tudo num PR (09/12; PR #1698; ramo `fix/aud-int-r3`;
+  sem migration; ERR-1708 a ERR-1735).**
+  **Só `.zip`, não pede `.exe`** (nada do `edge/`, do `sync-daemon` nem do instalador) nem APK. **Vai no `.zip`** — na loja
+  instalada: a entrada do pedido do Cardápio Web (o Pix automático pendente entra esperando o pagamento, sem aceite; o pronto
+  como `prepared` e o agendado com o `start_preparation`; a observação geral; o número do dia sob trava), o adaptador do iFood
+  (as escolhas dentro da opção do combo), a pausa nos canais (a faixa "Conferindo no canal" no Painel) e as telas que o servidor
+  da loja serve (Gestão do catálogo › Conferir com os apps e Taxas e margem, o cartão da 99, Aplicativos conectados, os cartões
+  do DMS Graph e do Orzuni, a volta do Graph). **Atenção até o `.zip`:** a tela de antes que o servidor da loja serve manda o
+  "Usar o preço do app" sem o produto e o "Ligar" sem a prévia — a nuvem responde 409 ("o computador da loja precisa da
+  atualização do Regem") e nada grava; o "Não é minha" da 99 sem o id recebe 400 e nada é apagado; o "Salvar" das taxas manda o
+  conjunto inteiro (a mescla é sob trava, mas sobrescreve os campos que abriu).
+  **A nuvem** recebe no deploy do merge: as rotinas do iFood (o cancelamento recusado — CARF — e o sem motivo viram caso na
+  central; o código do motivo sai da lista do pedido; o fim da disputa com os minutos), da 99 (a fila do despacho adiado anda; a
+  pausa marca a tentativa antes de mandar e a reabertura confere no canal) e do Anota Aí (o detalhe decide a situação, um caso por
+  solicitação, a falha do caso não vira volta boa, o `success=false` é recusa); a porta de integração (o custo por peso exato, a
+  soma por bairro com o atraso da lista, o manifesto com os parâmetros de consulta — `docs/dms-manifesto.json` regerado, contrato
+  1.0.0) e a volta do Graph (`continuaLigada`).
+
+- **Atendente — nunca responde instantâneo: o piso pelo tamanho da resposta (09/12; Q7c; sem migration;
+  #1697).**
+  A resposta de texto do WhatsApp espera 2,5 s + 35 ms por letra (até 10 s; o cliente impaciente, 1,5 s + 10 ms, até 4 s),
+  contados da mensagem do cliente; `ATENDENTE_PISO=0` desliga. Vai no `.zip` sem efeito na loja (o motor do atendente não liga
+  no servidor da loja); na nuvem vale com o merge. **Não pede `.exe`** (nada do `edge/`, do sync nem do instalador) nem APK.
+
+- **Atendente — devolução parcial do Pix: o botão com o valor, o "Pronto" com o que saiu e o total, e as ações do caso que não
+  saiu (09/12; sem migration; instruções .f90; #1696).**
+  O botão da conferência mostra o valor que volta ("Devolver R$ 28,80"), o "Pronto" diz o que saiu e o total de agora, e o caso
+  "Devolver R$ X no Pix" em Atendimento ganha "Conferir no banco", "Já devolvi à mão" e "Tentar de novo pelo Regem". Na nuvem
+  vale com o merge (a fila da devolução e o atendente moram lá). **Vai no `.zip`**: a tela do caso no PC da loja e as rotas
+  `atendimento/:id/devolucao-pix` do servidor da loja, que repassam à nuvem. **Não pede `.exe`** (nada do `edge/`, do sync nem
+  do instalador) nem APK.
+
+- **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1695;
+  ramo `fix/aud-edge-r3`; sem migration; ERR-1693 a ERR-1706).**
+  **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a conferência rápida dos pedidos com a continuação que falha; a oferta de
+  atualização pela revisão da nuvem), o `saude-local.mjs` (pede os recursos da página de entrada) e os scripts `backup.ps1`,
+  `atualizacao-comum.ps1`, `reverter.ps1` e `atualizar.ps1`: a instalação nova precisa deles.
+  **Vai no `.zip`** — na loja já instalada: o daemon e os scripts da pasta `edge\`, a API do servidor da loja (o envio imediato que
+  grava a pendência de cada parte, a oferta pela revisão, a idade pelo monotônico, o mDNS que sonda de novo com o nome em uso) e as
+  telas (Equipamentos, o cartão da janela em Financeiro). **Atenção (ERR-253):** a tarefa da atualização roda o `atualizar.ps1` e o
+  `atualizacao-comum.ps1` JÁ instalados — a parada confirmada só com o objeto do Windows (R1-87) e o manifesto da página de entrada
+  (R2-23, formato 2 do `inventario.json`) valem na atualização SEGUINTE à que os entrega; a cópia feita ao instalar ESTA versão sai
+  no formato 1 (coberta pela conferência de presença, sem SHA-256). O `reverter.ps1` novo vale assim que esta versão estiver
+  instalada. O `backup.ps1` novo vale da primeira tarefa diária depois da atualização. Até o `.exe`/`.zip`, o daemon antigo grava a
+  oferta sem a revisão (efeito limitado).
+  **A nuvem** recebe no deploy do merge: a janela do espelho que não vira 60 calado (503 sem a leitura; a loja de hoje já tenta de
+  novo no 503 e já descarta o arquivo sem `__fim`) e o "último sync" da frota pelo maior instante (`greatest`).
+
 - **Atendente — no chat do iFood e da 99, a IA recebe o pedido da conversa (09/12; PR #1694; ERR-1707; sem migration; ramo
   `fix/atendente-chat-pedido`).**
   O resumo do pedido que a ponte monta (situação, quem entrega, saiu às, previsão) não chegava à IA, e ela passava à equipe o

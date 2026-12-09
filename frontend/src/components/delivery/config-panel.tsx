@@ -12,6 +12,7 @@ import { MapaAreaEntrega } from '@/components/delivery/mapa-area';
 import { AreasDesenhadas } from '@/components/delivery/area-entrega/areas-desenhadas';
 import { OrzuniIntegracao } from '@/components/integracoes/orzuni-clique';
 import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
+import { corpoDaRecusaDa99, resultadoDaRecusaDa99, type CandidataDa99 } from '@/lib/vinculo-da-99';
 import { cartaoDoIfood, corpoDoSalvarCw } from '@/lib/cartoes-de-integracao';
 import { GraphIntegracao } from '@/components/integracoes/graph-clique';
 import { Label } from '@/components/ui/label';
@@ -2171,13 +2172,26 @@ function IntegracaoCard({
       setF99Busy(false);
     }
   }
+  // "Não é minha" (INT-R1-93/96): recusa a candidata que o cartão MOSTRA (id e versão) — a que mudou volta 409 e o cartão relê;
+  // a falha diz que não deu, mantém a candidata e oferece "Tentar de novo" (antes o erro era engolido e nada aparecia).
+  const [f99Recusa, setF99Recusa] = useState<{ appShopId: string; texto: string } | null>(null);
   async function recusarF99() {
-    setF99Busy(true); setF99Msg('');
+    const candidata = f99Status?.pendingBind as CandidataDa99 | null | undefined;
+    if (!candidata?.appShopId) return;
+    setF99Busy(true); setF99Msg(''); setF99Recusa(null);
     try {
-      await api.food99RecusarBind();
-      setF99Msg('Ok, descartei essa loja. Clique em "Conectar" de novo se precisar.');
+      const r = resultadoDaRecusaDa99(candidata, { resposta: await api.food99RecusarBind(corpoDaRecusaDa99(candidata)) });
+      setF99Msg(r.texto);
       await carregarStatusF99();
-    } catch { /* ignore */ } finally {
+    } catch (e: any) {
+      const r = resultadoDaRecusaDa99(candidata, { erro: e });
+      if (r.tipo === 'mudou') {
+        setF99Msg(r.texto);
+        await carregarStatusF99();
+      } else {
+        setF99Recusa({ appShopId: candidata.appShopId, texto: r.texto });
+      }
+    } finally {
       setF99Busy(false);
     }
   }
@@ -2385,6 +2399,14 @@ function IntegracaoCard({
                 <div className="mt-1 flex flex-wrap gap-2">
                   <Button type="button" size="sm" disabled={f99Busy} onClick={() => vincularF99()}>Sim, é a minha</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={f99Busy} onClick={recusarF99}>Não é minha</Button>
+                </div>
+              )}
+              {f99Recusa && f99Recusa.appShopId === f99Status.pendingBind.appShopId && (
+                <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[11px]">
+                  <span className="min-w-0 flex-1 basis-48">{f99Recusa.texto}</span>
+                  {pode && (
+                    <Button type="button" size="sm" variant="outline" disabled={f99Busy} onClick={() => void recusarF99()}>Tentar de novo</Button>
+                  )}
                 </div>
               )}
             </div>

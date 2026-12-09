@@ -22,7 +22,7 @@ import { horaDaTrava, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedi
 import { carrinhosDoAtendente, listaDoAtendente, negocioDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { vistoCobreAlteracao } from '../../common/visto-do-kds';
 import { estadoDaPausa, pausarConversa } from '../whatsapp/robo-pausa';
-import { DevolucaoPixService } from './devolucao-pix.service';
+import { DevolucaoPixService, idDoCasoDaDevolucao, lerAcaoDoCaso } from './devolucao-pix.service';
 import { EstornoPixService } from './estorno-pix.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -2271,7 +2271,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(v.pedidoFeito.podeMudar).toBe(true);
 
       let r: any = await roboDev.mexerNosItens(c, { acao: 'pedido_tirar', produto: 'x-bacon', quantidade: 1 });
-      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Tirar e devolver', 'Deixar como estava'] } });
+      // O botão mostra o valor que volta (cabe nas 20 letras do WhatsApp).
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Devolver R$ 28,80', 'Deixar como estava'] } });
       // 7,10 de cupom em R$ 71: a parte dos R$ 32 que saem é R$ 3,20 → voltam R$ 28,80; o total cai de 63,90 para 35,10.
       expect(ultimo().texto).toContain('💠 Volta para você no Pix: R$ 28,80');
       expect(ultimo().texto).toContain('parte do cupom: − R$ 3,20');
@@ -2289,6 +2290,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(pedidosAoBanco).toEqual([{ pagamento: p.pagamento, valor: 28.8, chave: `refund-${p.pagamento}-dev-${a.id}` }]);
       const falado = [JSON.stringify(r), ...enviados.filter((e) => e.para === l.celular).map((e) => e.texto)].join('\n');
       expect(falado).toContain('devolvi R$ 28,80');
+      // O que saiu e o total de agora, como no protótipo.
+      expect(falado).toMatch(/Tirei 1 X-Bacon de teste do pedido/);
+      expect(falado).toContain('que agora fica em R$ 35,10');
       // O pedido: R$ 35,10, a parcela do Pix junto; a venda com 1 X-Bacon e o Suco.
       expect(await valoresDe(p.id)).toMatchObject({ total: 35.1, pago: 35.1, pagamentos: [expect.objectContaining({ valor: 35.1, prepago: true })] });
       expect((await daVenda(p.comandaId)).map((i: any) => `${i.quantidade} ${i.descricao}`).sort()).toEqual(['1 Suco de teste', '1 X-Bacon de teste']);
@@ -2399,6 +2403,160 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const doCliente = enviados.filter((e) => e.para.endsWith(l.celular.slice(2))).map((e) => e.texto).join('\n');
       expect(doCliente).toContain('não saiu pelo sistema');
       expect(doCliente).not.toMatch(/devolvi/);
+    });
+
+    // O detalhe 3 do "5 ok" (09/12/2026, protótipo "Atendimento · o caso quando a devolução não sai"): no caso urgente, a equipe
+    // CONFERE no banco, marca "Já devolvi à mão" (o Regem confere de novo; o que o banco não mostra só com "outro meio" e a senha de
+    // um gerente) ou manda "Tentar de novo pelo Regem" (só Mercado Pago e PagBank, que deixam ler o que já voltou). Auditado.
+    describe('o caso da devolução que não saiu: conferir, "Já devolvi à mão" e "Tentar de novo"', () => {
+      const auditados: any[] = [];
+      const auditoria = { registrar: async (e: any) => void auditados.push(e) };
+      const noCaso = new DevolucaoPixService(db, devolvedor as any, whats, oficial, undefined, auditoria as any);
+      beforeEach(() => {
+        auditados.length = 0;
+      });
+
+      /** Um pedido com a devolução de R$ 57,60 que não saiu (3 recusas do banco) e o caso urgente dela. */
+      async function devolucaoQueFalhou() {
+        const l = await loja();
+        await ligar(l);
+        await q(`update colaborador set senha_hash = $1 where id = $2`, [await bcrypt.hash('4321', 4), l.gestor]);
+        // O banco falso é um só: o pagamento novo começa sem nada devolvido.
+        banco.devolvido = 0;
+        const p = await pedidoPagoNoPix(l);
+        const idAlteracao = randomUUID();
+        await delivery.alterar({ tenantId: l.t, colaboradorId: l.gestor }, p.id, { idAlteracao, remover: [p.xBacon], origem: 'equipe' }, { devolverNoPix: 57.6 });
+        banco.situacao = 'erro';
+        for (let i = 0; i < 3; i++) {
+          await noCaso.volta(l.t);
+          await q(`update pedido_devolucao_pix set atualizado_em = now() - interval '10 minutes' where pedido_id = $1 and situacao = 'pendente'`, [p.id]);
+        }
+        banco.situacao = 'feito';
+        expect((await filaDe(p.id))[0]).toMatchObject({ id: idAlteracao, situacao: 'falhou', tentativas: 3 });
+        const caso = idDoCasoDaDevolucao(idAlteracao);
+        expect(await q(`select id from atendimento_chamado where id = $1 and tenant_id = $2`, [caso, l.t])).toHaveLength(1);
+        pedidosAoBanco.length = 0;
+        return { l, p, idAlteracao, caso, quem: { tenantId: l.t, colaboradorId: l.gestor, perfil: 'gerente' } };
+      }
+
+      it('a tela lê a devolução do caso; outro caso, outra empresa ou id sem forma: nada', async () => {
+        const { l, caso } = await devolucaoQueFalhou();
+        const v: any = await noCaso.doCaso(l.t, caso);
+        expect(v.devolucao).toMatchObject({ valor: 57.6, provedor: 'mercadopago', nomeDoBanco: 'Mercado Pago', situacao: 'falhou', bancoLe: true, semTentarDeNovo: null });
+        const outra = await loja();
+        expect(await noCaso.doCaso(outra.t, caso)).toEqual({ devolucao: null });
+        expect(await noCaso.doCaso(l.t, randomUUID())).toEqual({ devolucao: null });
+        expect(await noCaso.doCaso(l.t, 'nao-e-uuid')).toEqual({ devolucao: null });
+        expect(await erroDe(noCaso.agirNoCaso({ tenantId: outra.t, colaboradorId: outra.gestor, perfil: 'gerente' }, caso, { acao: 'conferir' }))).toBe(
+          'Este caso não tem uma devolução no Pix.',
+        );
+      });
+
+      it('o corpo: só os campos da ação, cada um com o valor exato (V158)', () => {
+        expect(lerAcaoDoCaso({ acao: 'conferir' })).toEqual({ acao: 'conferir', outroMeio: false, senha: null });
+        expect(lerAcaoDoCaso({ acao: 'ja_devolvi', outroMeio: true, senha: '4321' })).toEqual({ acao: 'ja_devolvi', outroMeio: true, senha: '4321' });
+        expect(() => lerAcaoDoCaso({ acao: 'conferir', valor: 10 })).toThrow('Campo que esta ação não usa: valor.');
+        expect(() => lerAcaoDoCaso({ acao: 'devolver' })).toThrow('Escolha a ação');
+        expect(() => lerAcaoDoCaso({})).toThrow('Escolha a ação');
+        expect(() => lerAcaoDoCaso({ acao: 'ja_devolvi', outroMeio: 'sim' })).toThrow('outroMeio é sim ou não');
+        expect(() => lerAcaoDoCaso({ acao: 'ja_devolvi', senha: 4321 })).toThrow('A senha vai como texto.');
+        expect(() => lerAcaoDoCaso({ acao: 'tentar_de_novo', outroMeio: true })).toThrow('valem só no "Já devolvi à mão"');
+        expect(() => lerAcaoDoCaso({ acao: 'conferir', senha: '4321' })).toThrow('valem só no "Já devolvi à mão"');
+        // A tela manda outroMeio: false e senha vazia nas outras ações: aceito.
+        expect(lerAcaoDoCaso({ acao: 'tentar_de_novo', outroMeio: false, senha: '' })).toEqual({ acao: 'tentar_de_novo', outroMeio: false, senha: null });
+      });
+
+      it('conferir: o banco não mostra → segue "não saiu"; o banco mostra → feita, auditada, uma vez — e nada é pedido ao banco', async () => {
+        const { p, caso, quem } = await devolucaoQueFalhou();
+        let r: any = await noCaso.agirNoCaso(quem, caso, { acao: 'conferir' });
+        expect(r).toMatchObject({ ok: true, banco: { lido: true, jaSaiu: false, esperado: 57.6 }, devolucao: { situacao: 'falhou' } });
+        expect(r.feito).toBe('O Mercado Pago ainda não mostra a devolução de R$ 57,60.');
+        expect(auditados).toHaveLength(0);
+        // A equipe devolveu pelo app do banco: a conferência vê e marca.
+        banco.devolvido = 57.6;
+        r = await noCaso.agirNoCaso(quem, caso, { acao: 'conferir' });
+        expect(r).toMatchObject({ ok: true, banco: { lido: true, jaSaiu: true }, devolucao: { situacao: 'feito' } });
+        expect(r.feito).toMatch(/o Regem marcou como feita/);
+        expect((await filaDe(p.id))[0]).toMatchObject({ situacao: 'feito' });
+        expect(auditados).toEqual([expect.objectContaining({ acao: 'devolucao_pix_conferida_no_banco', entidadeId: p.id, atorPerfil: 'gerente' })]);
+        // Conferir de novo: só lê; o "Já devolvi" e o "Tentar de novo" recusam (já está feita).
+        r = await noCaso.agirNoCaso(quem, caso, { acao: 'conferir' });
+        expect(r.devolucao.situacao).toBe('feito');
+        expect(auditados).toHaveLength(1);
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi' }))).toBe('DEVOLUCAO_NAO_FALHOU');
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'tentar_de_novo' }))).toBe('DEVOLUCAO_NAO_FALHOU');
+        expect(pedidosAoBanco).toHaveLength(0);
+      });
+
+      it('"Já devolvi à mão": o banco não mostra → 409; "outro meio" só com a senha de um gerente; o presidente libera sem senha', async () => {
+        const { p, caso, quem } = await devolucaoQueFalhou();
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi' }))).toBe('BANCO_SEM_A_DEVOLUCAO');
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi', outroMeio: true }))).toBe('Informe a senha de autorização.');
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi', outroMeio: true, senha: 'errada' }))).toBe('Senha de gestor inválida.');
+        expect((await filaDe(p.id))[0].situacao).toBe('falhou');
+        expect(auditados).toHaveLength(0);
+        const r: any = await noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi', outroMeio: true, senha: '4321' });
+        expect(r).toMatchObject({ ok: true, devolucao: { situacao: 'feito' } });
+        expect(auditados).toEqual([
+          expect.objectContaining({
+            acao: 'devolucao_pix_devolvida_a_mao',
+            detalhe: expect.objectContaining({ conferidoNoBanco: false, outroMeio: true, bancoLido: true, liberouId: quem.colaboradorId, liberouComo: 'senha' }),
+          }),
+        ]);
+        // Repetido: já feita.
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'ja_devolvi', outroMeio: true, senha: '4321' }))).toBe('DEVOLUCAO_NAO_FALHOU');
+
+        // O banco mostra: marca sem senha. O presidente com "outro meio": sem senha.
+        const b = await devolucaoQueFalhou();
+        banco.devolvido = 57.6;
+        expect(await noCaso.agirNoCaso(b.quem, b.caso, { acao: 'ja_devolvi' })).toMatchObject({ ok: true, devolucao: { situacao: 'feito' } });
+        expect(auditados.at(-1)).toMatchObject({ acao: 'devolucao_pix_devolvida_a_mao', detalhe: expect.objectContaining({ conferidoNoBanco: true }) });
+        const c = await devolucaoQueFalhou();
+        const presidente = { ...c.quem, perfil: 'presidente' };
+        expect(await noCaso.agirNoCaso(presidente, c.caso, { acao: 'ja_devolvi', outroMeio: true })).toMatchObject({ ok: true, devolucao: { situacao: 'feito' } });
+        expect(auditados.at(-1)).toMatchObject({ detalhe: expect.objectContaining({ liberouComo: 'presidente' }) });
+        expect(pedidosAoBanco).toHaveLength(0);
+      });
+
+      it('"Tentar de novo": pede uma vez com a MESMA chave, e o banco que já devolveu não recebe outro pedido; a Rede não tenta', async () => {
+        const { p, idAlteracao, caso, quem } = await devolucaoQueFalhou();
+        const r: any = await noCaso.agirNoCaso(quem, caso, { acao: 'tentar_de_novo' });
+        expect(r).toMatchObject({ ok: true, devolucao: { situacao: 'feito' } });
+        expect(r.feito).toBe('O Mercado Pago confirmou a devolução de R$ 57,60. Avise o cliente pela conversa e resolva o caso.');
+        expect(pedidosAoBanco).toEqual([{ pagamento: p.pagamento, valor: 57.6, chave: `refund-${p.pagamento}-dev-${idAlteracao}` }]);
+        expect(auditados).toEqual([expect.objectContaining({ acao: 'devolucao_pix_tentar_de_novo' })]);
+        expect(await erroDe(noCaso.agirNoCaso(quem, caso, { acao: 'tentar_de_novo' }))).toBe('DEVOLUCAO_NAO_FALHOU');
+        // A rotina não pede de novo.
+        await noCaso.volta(quem.tenantId);
+        expect(pedidosAoBanco).toHaveLength(1);
+
+        // Saiu tarde (o banco já mostra): o "Tentar de novo" lê antes e só marca — nenhum pedido novo.
+        const b = await devolucaoQueFalhou();
+        banco.devolvido = 57.6;
+        expect(await noCaso.agirNoCaso(b.quem, b.caso, { acao: 'tentar_de_novo' })).toMatchObject({ ok: true, devolucao: { situacao: 'feito' } });
+        expect(pedidosAoBanco).toHaveLength(0);
+
+        // Recusou de novo: volta a "não saiu" (uma tentativa a mais), sem outro caso e sem outro aviso ao cliente.
+        const c = await devolucaoQueFalhou();
+        banco.situacao = 'erro';
+        const avisos = enviados.length;
+        const r3: any = await noCaso.agirNoCaso(c.quem, c.caso, { acao: 'tentar_de_novo' });
+        expect(r3.devolucao.situacao).toBe('falhou');
+        expect(r3.feito).toMatch(/não saiu de novo/);
+        expect((await filaDe(c.p.id))[0]).toMatchObject({ situacao: 'falhou', tentativas: 3 });
+        expect(await q(`select id from atendimento_chamado where tenant_id = $1 and pedido_id = $2`, [c.l.t, c.p.id])).toHaveLength(1);
+        expect(enviados.length).toBe(avisos);
+
+        // A Rede não deixa ler o que já voltou: pedir de novo poderia devolver duas vezes.
+        const d = await devolucaoQueFalhou();
+        await q(`update pedido_devolucao_pix set provedor = 'rede' where id = $1`, [d.idAlteracao]);
+        expect((await noCaso.doCaso(d.l.t, d.caso)).devolucao).toMatchObject({ bancoLe: false, semTentarDeNovo: expect.stringMatching(/A Rede não deixa/) });
+        expect(await erroDe(noCaso.agirNoCaso(d.quem, d.caso, { acao: 'tentar_de_novo' }))).toBe('SEM_TENTAR_DE_NOVO');
+        const conf: any = await noCaso.agirNoCaso(d.quem, d.caso, { acao: 'conferir' });
+        expect(conf.banco).toMatchObject({ lido: false, jaSaiu: null });
+        expect(await erroDe(noCaso.agirNoCaso(d.quem, d.caso, { acao: 'ja_devolvi' }))).toBe('BANCO_SEM_LEITURA');
+        expect((await filaDe(d.p.id))[0].situacao).toBe('falhou');
+      });
     });
 
     it('cancelar depois (EP-7): o estorno total espera a devolução aberta e depois pede só o resto', async () => {

@@ -50,6 +50,7 @@ import {
   SENHA_SEM_CODIGO_INVALIDA,
 } from './codigo-na-conclusao';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
+import { FUSO_SQL } from '../../common/fuso-sql';
 import {
   MINUTOS_PARA_FINALIZAR_O_PAGO,
   aReceberNoDespacho,
@@ -210,7 +211,7 @@ import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
-import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
+import { acoesDoCardapioWeb, agendadoNoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
@@ -619,10 +620,17 @@ export class DeliveryService {
     if (retiradaFinalizadaPeloCanal && !DeliveryService.retiradaPaga(row)) {
       novoStatus = 'pronto';
       // Só os cartões ABERTOS fecham (o cancelado fica cancelado — `fecharCartoesEntregues`).
+      // O fechamento é o EFEITO que o "finalizado" do canal pede (INT-R1-80, auditoria de Integrações d8e23ffe, V20/V43): antes a
+      // falha ficava só no log, o reflexo seguia ("já está pronto" = 'ignorado') e o iFood recebia a confirmação de leitura do CON
+      // com o cartão aberto na cozinha. Agora a falha LANÇA: o aviso não é confirmado, o canal repete e a repetição fecha o que
+      // ficou aberto (idempotente: só mexe no aberto). A cobrança da retirada a pagar continua no balcão.
       if (row.comandaId) {
-        await this.producao
-          .fecharCartoesEntregues(tenantId, row.comandaId)
-          .catch((e: any) => this.logger.warn(`retirada ${externalId.slice(0, 8)} finalizada pelo ${canal}: cartão não fechou — ${e?.message ?? e}`));
+        try {
+          await this.producao.fecharCartoesEntregues(tenantId, row.comandaId);
+        } catch (e: any) {
+          this.logger.warn(`retirada ${externalId.slice(0, 8)} finalizada pelo ${canal}: cartão não fechou — ${e?.message ?? e} — o canal repete`);
+          throw new ServiceUnavailableException(`A retirada ${row.displayId ?? row.id} foi finalizada pelo ${canal}, mas o cartão da cozinha não fechou. Tente de novo.`);
+        }
       }
     }
     // O CANCELAMENTO JÁ GRAVADO com a venda AINDA de pé (INT-R1-03): o estorno da primeira vez caiu depois de o "cancelado"
@@ -1084,15 +1092,10 @@ export class DeliveryService {
             eq(pedidoExterno.externalId, norm.externalId),
           ),
         );
-      if (ja) return ja; // idempotente: webhook duplicado
+      // idempotente: webhook duplicado — e o pagamento online que o canal confirmou depois sai daqui (INT-R1-70)
+      if (ja) return this.pagamentoConfirmadoPeloCanal(tenantId, unidadeId, ja, norm, extra);
     }
-    // Nº sequencial do dia (fuso SP) — o "#284" do card.
-    const nq: any = await this.db.execute(sql`
-      select coalesce(max(numero), 0) + 1 as n from pedido_externo
-      where tenant_id = ${tenantId}
-        and (criado_em at time zone 'America/Sao_Paulo')::date
-            = (now() at time zone 'America/Sao_Paulo')::date`);
-    const numero = Number((nq.rows ?? nq)[0].n) || 1;
+    // O Nº do dia (o "#284" do card) é reservado NA TRANSAÇÃO que grava o pedido (`reservarNumeroDoDia`, INT-R1-81).
     // PEDIDO IGUAL EM ATÉ 30 MIN (mig 360, decisão 2A do dono): nos canais de fora o Regem não conversa com o cliente —
     // o pedido entra MARCADO e o painel, o KDS e a via avisam a equipe. A marca nasce NESTA gravação (nunca num update
     // depois: o servidor da loja poderia puxar o pedido no meio e aceitá-lo sem ela). "Mesmo cliente" = o cadastro,
@@ -1119,7 +1122,11 @@ export class DeliveryService {
     }
     let row: typeof pedidoExterno.$inferSelect;
     try {
-      [row] = await this.db
+      // A trava, o número e a gravação numa transação só (INT-R1-81): o número sai depois da trava e a trava só solta no
+      // commit — dois pedidos que chegam juntos (o iFood e a Anota Aí da mesma loja, a 5 s um do outro) não leem o mesmo máximo.
+      [row] = await this.db.transaction(async (tx) => {
+        const numero = await this.reservarNumeroDoDia(tx, tenantId);
+        return tx
       .insert(pedidoExterno)
       .values({
         tenantId,
@@ -1144,9 +1151,12 @@ export class DeliveryService {
         desconto: String(Number(extra?.desconto ?? 0).toFixed(2)),
         trocoPara: extra?.trocoPara != null ? String(extra.trocoPara) : null,
         // Pago online (PIX/cartão/carteira) NÃO é "a pagar". extra.statusPagamento
-        // (cardápio/gateway) tem precedência; senão usa o `pago` detectado no adapter.
-        pago: extra?.statusPagamento === 'aprovado' ? true : norm.pago ?? false,
-        statusPagamento: extra?.statusPagamento ?? (norm.pago ? 'aprovado' : 'na_entrega'),
+        // (cardápio/gateway) tem precedência; senão usa o `pago` detectado no adapter. O pagamento online que o CANAL ainda
+        // não confirmou (o Pix automático do Cardápio Web — INT-R1-70) entra 'aguardando': a mesma régua do Pix do nosso
+        // cardápio (`sqlEsperaOPagamentoOnline`, `aguardandoPagamentoOnline`) — fora do painel e sem aceite até o canal confirmar.
+        pago: extra?.statusPagamento === 'aprovado' ? true : norm.aguardaPagamentoOnline ? false : norm.pago ?? false,
+        statusPagamento:
+          extra?.statusPagamento ?? (norm.aguardaPagamentoOnline ? 'aguardando' : norm.pago ? 'aprovado' : 'na_entrega'),
         agendamento: extra?.agendamento ? new Date(extra.agendamento) : null,
         retiradaTipo: extra?.retiradaTipo ?? null, // encomenda (mig 186) — pedido p/ data futura
         profissional: extra?.profissional ?? null,
@@ -1164,7 +1174,8 @@ export class DeliveryService {
         enderecoCep: norm.enderecoFiscal?.cep ?? null,
         documentoCliente: soDigitos(extra?.documentoCliente ?? norm.documentoCliente) || null,
         bandeira: extra?.bandeira ?? null,
-        observacao: textoDaObservacao(extra?.observacao),
+        // A observação geral: a do nosso cardápio e do robô (`extra`) ou a que o canal manda no pedido (INT-R1-79).
+        observacao: textoDaObservacao(extra?.observacao ?? norm.observacao),
         // ===== Valores separados por origem (mig 241) =====
         // Aditivo: `total`, `desconto` e `taxa_entrega` acima seguem intocados. Estes campos
         // só são preenchidos pelos canais que informam o detalhe — quem não informa fica
@@ -1173,6 +1184,7 @@ export class DeliveryService {
         raw: raw as any,
       })
       .returning();
+      });
     } catch (e: any) {
       // CORRIDA. A checagem "já existe?" lá em cima não protege nada sozinha: entre ela e este
       // insert cabe outra requisição. Acontece de verdade — o webhook da 99Food reenvia depois
@@ -1206,7 +1218,7 @@ export class DeliveryService {
                 eq(pedidoExterno.externalId, norm.externalId),
               ),
             );
-          if (ja) return ja;
+          if (ja) return this.pagamentoConfirmadoPeloCanal(tenantId, unidadeId, ja, norm, extra);
         }
       }
       throw e;
@@ -1255,6 +1267,71 @@ export class DeliveryService {
       const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
       return agora ?? row;
     }
+  }
+
+  /**
+   * O NÚMERO DO DIA do pedido (o "#284" do card e dos avisos; mig 052), reservado DENTRO da transação que grava o pedido
+   * (INT-R1-81, auditoria de Integrações R1 d8e23ffe). Antes o máximo era lido fora de qualquer transação e o pedido gravado
+   * depois (com a procura do cliente e do pedido igual no meio): dois pedidos que chegavam juntos — na produção, um da Anota Aí
+   * e um do iFood da mesma loja, a até 5 s um do outro, 32 vezes em 30 dias — liam o mesmo máximo e saíam com o mesmo número.
+   *  · a trava é a LINHA da empresa (`for no key update`, nunca advisory lock — V10): serializa só os números da mesma empresa
+   *    e não segura nenhuma gravação com chave estrangeira para ela (essas pedem `for key share`, compatível);
+   *  · a ordem é trava → máximo + 1 → gravação, e a trava solta no commit;
+   *  · o "hoje" é o dia da OPERAÇÃO no relógio do banco (`now()` da transação = o `criado_em` que a gravação vai ter), como
+   *    intervalo desde a meia-noite (V46; a mesma régua de `producao_pedido`), nunca o fuso da sessão.
+   * Sem índice único (empresa, dia, número): a produção já tem 107 grupos repetidos e corrigir número de venda antiga não cabe.
+   */
+  private async reservarNumeroDoDia(tx: any, tenantId: string): Promise<number> {
+    await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for no key update`);
+    const nq: any = await tx.execute(sql`
+      select coalesce(max(numero), 0) + 1 as n from pedido_externo
+       where tenant_id = ${tenantId}::uuid
+         and criado_em >= (((now() at time zone ${FUSO_SQL})::date)::timestamp at time zone ${FUSO_SQL})`);
+    return Number((nq.rows ?? nq)[0].n) || 1;
+  }
+
+  /**
+   * O PAGAMENTO ONLINE QUE O CANAL CONFIRMOU DEPOIS (INT-R1-70). O pedido entrou esperando o pagamento (o Pix automático do
+   * Cardápio Web em `pending_online_payment` → `status_pagamento = 'aguardando'`) e o MESMO pedido volta do canal — o aviso de
+   * mudança de situação ou a consulta — já sem a espera e com o pagamento liquidado. A confirmação é uma gravação condicional
+   * (`pago = false` e `aguardando`, o pedido não cancelado — V116): só uma das chegadas repetidas ou simultâneas a faz, e só ela
+   * libera o aceite automático, uma vez. O que o canal ainda não confirmou, o já pago, o cancelado e os canais que não informam
+   * a espera (`aguardaPagamentoOnline` ausente) seguem como estão.
+   */
+  private async pagamentoConfirmadoPeloCanal(
+    tenantId: string,
+    unidadeId: string | null,
+    ja: typeof pedidoExterno.$inferSelect,
+    norm: PedidoNormalizado,
+    extra?: { naoAutoAceitar?: boolean; antesDoAceite?: (row: typeof pedidoExterno.$inferSelect) => Promise<boolean> },
+  ): Promise<any> {
+    if (ja.statusPagamento !== 'aguardando' || ja.pago === true) return ja;
+    if (norm.aguardaPagamentoOnline !== false || norm.pago !== true) return ja;
+    const [pago] = await this.db
+      .update(pedidoExterno)
+      .set({ pago: true, statusPagamento: 'aprovado' })
+      .where(
+        and(
+          eq(pedidoExterno.id, ja.id),
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.pago, false),
+          eq(pedidoExterno.statusPagamento, 'aguardando'),
+          ne(pedidoExterno.status, 'cancelado'),
+        ),
+      )
+      .returning();
+    if (!pago) {
+      // Outra chegada confirmou antes (ou o pedido foi cancelado no meio): vale o que está gravado.
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, ja.id));
+      return agora ?? ja;
+    }
+    this.logger.log(`pedido ${pago.id} (${pago.canal}): o canal confirmou o pagamento online — liberado para o aceite`);
+    if (pago.status !== 'novo' || extra?.naoAutoAceitar) return pago;
+    if (extra?.antesDoAceite && (await extra.antesDoAceite(pago))) {
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, pago.id));
+      return agora ?? pago;
+    }
+    return this.aceitarSeAutomatico(tenantId, pago.unidadeId ?? unidadeId, pago);
   }
 
   // Normaliza telefone BR p/ chave do cliente: só dígitos, sem DDI 55 (fica DDD+numero).
@@ -2348,8 +2425,9 @@ export class DeliveryService {
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
-    // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, antes, novo));
+    // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá. O agendado leva o
+    // "Iniciar preparação" antes do primeiro preparado (INT-R1-78).
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, antes, novo, agendadoNoCardapioWeb(row)));
     // iFood: pronto → readyToPickup; despachado → dispatch.
     if (novo === 'pronto') void this.statusBackIfood(tenantId, row, 'ready');
     else if (novo === 'despachado') void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -2431,7 +2509,7 @@ export class DeliveryService {
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado', agendadoNoCardapioWeb(row)));
     void this.statusBackIfood(tenantId, row, 'dispatch');
     // Consistência de canal (S4): o despacho pula 'pronto', mas 99food/Anota Aí não
     // têm etapa de "despacho" — avisamos 'ready' para todos os canais receberem o
@@ -3195,7 +3273,7 @@ export class DeliveryService {
     // Status-back de conclusão aos canais.
     void this.dispararWebhook(tenantId, row);
     // CW: retirada → finalize; entrega → delivered, com o dispatch antes se o pedido não tinha saído (INT-R1-13).
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido'));
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido', agendadoNoCardapioWeb(row)));
     void this.statusBackFood99(tenantId, row, 'delivered');
     void this.statusBackAnotaAi(tenantId, row, 'finalizar');
     return row;

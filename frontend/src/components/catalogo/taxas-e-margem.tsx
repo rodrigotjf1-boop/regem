@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
-import { JEITOS, brl, numeroDigitado, pct, simples, type CanalCalc, type RespostaDasTaxas, type Taxas } from '@/lib/calculadora-preco';
+import { JEITOS, brl, numeroDigitado, pct, simples, soOQueMudou, type CanalCalc, type RespostaDasTaxas, type Taxas } from '@/lib/calculadora-preco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -128,6 +128,9 @@ export function TaxasEMargem({
   aoSalvar: (r: RespostaDasTaxas) => void;
 }) {
   const [f, setF] = useState<Form>(() => formDe(dados));
+  // INT-R1-87: o pedido com o que a gaveta abriu — ao salvar, vai só o que a pessoa mudou (o resto o servidor mantém como ESTÁ,
+  // inclusive o que outro gestor salvou com esta gaveta aberta).
+  const [base] = useState(() => pedidoDe(formDe(dados), canais));
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const v = dados.vendas;
@@ -140,7 +143,7 @@ export function TaxasEMargem({
     setErro('');
     setOcupado(true);
     try {
-      const r = await api.salvarTaxas(pedidoDe(f, canais));
+      const r = await api.salvarTaxas(soOQueMudou(pedidoDe(f, canais), base));
       toast.success(`Taxas e margem da loja ${r.loja.nome} salvas.`);
       aoSalvar(r);
     } catch (e) {

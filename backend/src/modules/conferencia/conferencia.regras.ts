@@ -507,15 +507,29 @@ export const pendentes = (linhas: readonly Linha[]) => linhas.filter((l) => l.si
 
 // ── as ações ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type PrecoAUsar = { chave: string; regemId: string; nome: string; de: number | null; para: number };
+/** `pdv`: o código que ligou a linha ao produto — a gravação confere que o produto AINDA tem esse código (INT-R1-77). */
+export type PrecoAUsar = { chave: string; regemId: string; nome: string; pdv: string; de: number | null; para: number };
 /**
  * O que a pessoa APROVOU numa linha do "Usar o preço do app" (INT-R1-59): o preço do app que a tela mostrava — o valor que vai
  * ser gravado. O servidor só grava se a leitura de agora diz o mesmo — senão volta a recusa com o valor de agora, para confirmar
  * de novo. (O preço do Regem que mudou no meio não impede: a pessoa pediu o preço de lá, e a trilha guarda o "de" verdadeiro.)
+ * INT-R1-77: e o produto (ou a opção) do Regem que a linha mostrava (`regemId`) — a chave da linha é o código PDV, e o código
+ * pode ter passado a outro produto depois que a tela leu.
  */
-export type PrecoAprovado = { chave: string; preco: number };
-/** A recusa de uma linha; a do valor que mudou leva o valor de agora (`precoAgora`, `regemAgora`) e `codigo: 'PRECO_MUDOU'`. */
-export type RecusaDoPreco = { chave: string; motivo: string; codigo?: 'PRECO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null };
+export type PrecoAprovado = { chave: string; preco: number; regemId: string };
+/**
+ * A recusa de uma linha; a do valor que mudou leva o valor de agora (`precoAgora`, `regemAgora`) e `codigo: 'PRECO_MUDOU'`; a do
+ * produto que mudou (o código passou a outro produto, INT-R1-77) leva `codigo: 'PRODUTO_MUDOU'` e o produto de agora.
+ */
+export type RecusaDoPreco = {
+  chave: string;
+  motivo: string;
+  codigo?: 'PRECO_MUDOU' | 'PRODUTO_MUDOU';
+  precoAgora?: number | null;
+  regemAgora?: number | null;
+  regemIdAgora?: string | null;
+  regemNomeAgora?: string | null;
+};
 /** Um produto do "Marcar os que batem pelo código": o que a última leitura do app tem dele. */
 export type AMarcar = { chave: string; regemId: string; nome: string; pdv: string; precoDoApp: number | null; pausadoNoApp: boolean | null };
 export type Recusa = { chave: string; motivo: string };
@@ -534,6 +548,19 @@ export function precosParaUsar(linhas: readonly Linha[], aprovados: readonly Pre
     const { chave } = a;
     const l = porChave.get(chave);
     if (!l) recusas.push({ chave, motivo: 'Não está na última leitura do app — leia de novo.' });
+    // INT-R1-77 (auditoria de Integrações R1, 09/12/2026): a chave é o código PDV, e o código pode ter passado a OUTRO produto
+    // depois que a tela leu (A liberou o 101 e o B ficou com ele). Antes o servidor gravava o preço no produto que tem o código
+    // AGORA — a pessoa aprovou R$ 25 para o Hambúrguer A e quem passou a R$ 25 foi o B. Produto diferente do aprovado: nada grava.
+    else if ((l.regem?.id ?? null) !== a.regemId)
+      recusas.push({
+        chave,
+        codigo: 'PRODUTO_MUDOU',
+        regemIdAgora: l.regem?.id ?? null,
+        regemNomeAgora: l.regem?.nome ?? null,
+        motivo: l.regem
+          ? `O código ${l.pdv ?? ''} de "${l.nome}" agora é de "${l.regem.nome}" no Regem, não do produto que você confirmou — confira e confirme de novo.`
+          : `"${l.nome}" não liga mais ao produto que você confirmou (o código mudou no Regem) — leia de novo.`,
+      });
     else if (l.situacao !== 'preco' || !l.regem) recusas.push({ chave, motivo: `"${l.nome}" não está com o preço diferente.` });
     else if (l.precos.length !== 1)
       recusas.push({
@@ -551,7 +578,7 @@ export function precosParaUsar(linhas: readonly Linha[], aprovados: readonly Pre
         regemAgora: l.regem.preco,
         motivo: `O preço do app de "${l.nome}" mudou para ${brl(l.precos[0])} (você confirmou ${brl(a.preco)}) — confira e confirme de novo.`,
       });
-    else usar.push({ chave, regemId: l.regem.id, nome: l.regem.nome, de: l.regem.preco, para: l.precos[0] });
+    else usar.push({ chave, regemId: l.regem.id, nome: l.regem.nome, pdv: l.pdv ?? '', de: l.regem.preco, para: l.precos[0] });
   }
   return { usar, recusas };
 }
@@ -581,6 +608,30 @@ export function paraMarcar(linhas: readonly Linha[], chaves: readonly string[]):
       });
   }
   return { marcar, recusas };
+}
+
+/**
+ * O que "Ligar a um produto" / "Corrigir o código" COPIA do item do app (R3 F4b, decisão 4): o código, o preço (só quando o app
+ * tem UM — sem preço ou com preços diferentes nos grupos, o do Regem fica) e a pausa. INT-R1-86: a prévia da gaveta e a gravação
+ * saem desta MESMA função (a tela tem a cópia em `lib/conferencia-apps.ts`, `previaDoLigar`) — V74.
+ */
+export type PreviaDoLigar = { pdv: string; preco: number | null; pausado: boolean };
+export const previaDoLigar = (l: Pick<Linha, 'pdv' | 'precos' | 'pausado'>): PreviaDoLigar => ({
+  pdv: l.pdv ?? '',
+  preco: l.precos.length === 1 ? l.precos[0] : null,
+  pausado: l.pausado === true,
+});
+/**
+ * O que mudou entre a prévia que a pessoa viu e a de agora (INT-R1-86): `[]` = a mesma (o preço comparado em centavos). Outra
+ * leitura do app entre a prévia e o "Ligar" trouxe R$ 22 e pausado — a Batata a R$ 14 e disponível que a pessoa viu não é o que
+ * a ação ia copiar.
+ */
+export function previaMudou(vista: PreviaDoLigar, agora: PreviaDoLigar): ('codigo' | 'preco' | 'pausa')[] {
+  const mudou: ('codigo' | 'preco' | 'pausa')[] = [];
+  if (vista.pdv !== agora.pdv) mudou.push('codigo');
+  if ((vista.preco == null ? null : centavos(vista.preco)) !== (agora.preco == null ? null : centavos(agora.preco))) mudou.push('preco');
+  if (vista.pausado !== agora.pausado) mudou.push('pausa');
+  return mudou;
 }
 
 /** Quando ler o app: o botão sempre (salvo uma leitura de segundos atrás); sozinha, uma vez por dia, e não logo depois de um erro. */

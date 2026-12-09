@@ -7,7 +7,7 @@ import { corpoDoAviso, EVENTO_DO_RECURSO, EVENTO_DO_RETRATO, type Novidade } fro
 
 // O MANIFESTO da porta de integração (Padrão DMS §13; F4, partes A e F; pacote 0.9.0): a documentação pública da porta,
 // montada das tabelas do próprio código: os escopos (a frase da tela do clique; sem ela, o rótulo do console), o limite,
-// as rotas de `/integracao` com os exemplos e os avisos (o corpo sai de `corpoDoAviso`). Servido SEM credencial em
+// as rotas de `/integracao` com os parâmetros de consulta e os exemplos, e os avisos (o corpo sai de `corpoDoAviso`). Servido SEM credencial em
 // `/.well-known/dms-manifesto` (fora do prefixo, `ROTAS_FORA_DO_PREFIXO`) e guardado em `docs/dms-manifesto.json`: o teste
 // confere que o arquivo é o mesmo que o código monta, e `ATUALIZAR_MANIFESTO=1` regrava.
 //
@@ -81,6 +81,64 @@ const CURSOR = 'cursor-opaco-da-proxima-pagina';
 
 const pagina = (item: unknown) => ({ itens: [item], proximo_cursor: CURSOR, tem_mais: false });
 
+// ─────────────────────────────── parâmetros de consulta ───────────────────────────────
+
+/**
+ * Um parâmetro de consulta (`?nome=`) da rota (INT-R1-90, auditoria de Integrações R1). O pacote comum (0.11.0 aqui, 0.12.0
+ * no hub) só gera os parâmetros de caminho e o `Idempotency-Key`: sem estes, o cliente montado do manifesto mandava a
+ * consulta por bairro sem `de` e `ate` (400) e não tinha o campo da página seguinte. A obrigatoriedade, o formato e os
+ * limites são os do controller e do serviço (`lerLimite`, `lerInstante`, `lerJanelaDeDias`); o teste do manifesto confere
+ * os nomes e a obrigatoriedade com os decoradores do controller (`@Query` e `@ApiQuery`).
+ */
+export type ParametroDeConsulta = {
+  nome: string;
+  obrigatorio: boolean;
+  descricao: string;
+  /** O esquema do OpenAPI (JSON Schema) do valor. */
+  esquema: Record<string, unknown>;
+  exemplo?: string | number;
+};
+
+/** A rota da porta com os parâmetros de consulta, que o manifesto põe no `parameters` dela (`in: query`). */
+export type RotaDaPorta = RotaNoManifesto & { consulta?: readonly ParametroDeConsulta[] };
+
+const P_CURSOR: ParametroDeConsulta = {
+  nome: 'cursor',
+  obrigatorio: false,
+  descricao: 'O proximo_cursor da página anterior (opaco, até 1.000 caracteres). Sem ele, a primeira página.',
+  esquema: { type: 'string', maxLength: 1000 },
+};
+const P_LIMITE: ParametroDeConsulta = {
+  nome: 'limite',
+  obrigatorio: false,
+  descricao: 'Itens por página: inteiro de 1 a 500 (padrão 200).',
+  esquema: { type: 'integer', minimum: 1, maximum: 500, default: 200 },
+};
+const P_VERSAO: ParametroDeConsulta = {
+  nome: 'versao',
+  obrigatorio: false,
+  descricao: 'A versao da última resposta que você guardou: igual à atual, a resposta é só { versao, atualizado: false }.',
+  esquema: { type: 'string' },
+};
+/** O instante da carga inicial (`confirmados_desde` das vendas, `desde` dos usos de cupom): só na primeira página. */
+const pInstanteInicial = (nome: string, deQue: string): ParametroDeConsulta => ({
+  nome,
+  obrigatorio: false,
+  descricao:
+    `Instante ISO 8601 com fuso (${deQue}), até microssegundos (mais de 6 casas arredonda para cima); data ou hora que não ` +
+    'existe → 400. Só na primeira página da carga inicial (sem cursor): depois segue dentro do cursor.',
+  esquema: { type: 'string', format: 'date-time', maxLength: 40 },
+});
+/** Um dia da janela dos pedidos por bairro (obrigatório, no fuso da loja). */
+const pDia = (nome: 'de' | 'ate', descricao: string, exemplo: string): ParametroDeConsulta => ({
+  nome,
+  obrigatorio: true,
+  descricao,
+  esquema: { type: 'string', format: 'date', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+  exemplo,
+});
+const CONSULTA_POR_CURSOR: readonly ParametroDeConsulta[] = [P_CURSOR, P_LIMITE];
+
 const CUPOM_EXEMPLO = {
   id: CUPOM,
   versao: 1,
@@ -118,7 +176,7 @@ const ESTADO_DO_AVISO = {
 const I = '/api/v1/integracao';
 
 /** As rotas da porta (`integracao-api.controller.ts`), na ordem do controller. */
-export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
+export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
   {
     metodo: 'GET',
     caminho: `${I}/loja`,
@@ -163,6 +221,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/pedidos`,
     resumo: 'Vendas da loja com cursor (ordem por atualizado_em e id; só o carimbado há mais de 15 s).',
     permissao: 'pedidos.ler',
+    consulta: [...CONSULTA_POR_CURSOR, pInstanteInicial('confirmados_desde', 'a confirmação da venda')],
     exemploResposta: pagina({
       id: PEDIDO,
       versao: 2,
@@ -191,6 +250,10 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     // A permissão é do parceiro também, a rota não (o controller recusa o aplicativo de parceiro com 403): o manifesto
     // diz, para o portal não mostrar ao parceiro uma rota que ele não alcança (`x-dms-classes`, pacote 0.10.2).
     classes: ['dms'],
+    consulta: [
+      pDia('de', 'Primeiro dia (AAAA-MM-DD), no fuso da loja.', '2026-08-01'),
+      pDia('ate', 'Último dia (AAAA-MM-DD), inclusive; a janela vai até 92 dias, contando os dois.', '2026-10-30'),
+    ],
     exemploResposta: {
       loja_id: LOJA,
       de: '2026-08-01',
@@ -208,6 +271,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/clientes/anonimizados`,
     resumo: 'Clientes anonimizados (excluídos) da empresa, com cursor: só o id.',
     permissao: 'clientes.anonimizacao.ler',
+    consulta: CONSULTA_POR_CURSOR,
     exemploResposta: pagina({ id: CLIENTE, anonimizado_em: QUANDO, versao: 4, atualizado_em: QUANDO }),
   },
   {
@@ -215,6 +279,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/clientes`,
     resumo: 'Clientes da empresa com cursor (ordem por atualizado_em e id; só o carimbado há mais de 15 s).',
     permissao: 'clientes.ler',
+    consulta: CONSULTA_POR_CURSOR,
     exemploResposta: pagina({
       id: CLIENTE,
       versao: 3,
@@ -237,6 +302,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
       'Catálogo da loja: categorias, setores, produtos, variações, combos e adicionais, sem preço. Com catalogo.ifood.ler ' +
       'também, o produto traz preco_ifood_centavos e no_ifood, e a opção, preco_ifood_centavos.',
     permissao: 'catalogo.ler',
+    consulta: [P_VERSAO],
     exemploResposta: {
       versao: '9f2c1a0b7d6e5f4a3b2c1d0e9f8a7b6c',
       atualizado: true,
@@ -270,6 +336,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/fichas`,
     resumo: 'Fichas técnicas da loja, com os ingredientes de cada uma, sem custo.',
     permissao: 'fichas.ler',
+    consulta: [P_VERSAO],
     exemploResposta: {
       versao: '41b7e0c9d8a7b6c5d4e3f2a1b0c9d8e7',
       atualizado: true,
@@ -299,6 +366,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/producao`,
     resumo: 'Fila de produção da loja: os pedidos em produção e os concluídos das últimas 2 horas, sem o cliente e sem valores.',
     permissao: 'producao.ler',
+    consulta: [P_VERSAO],
     exemploResposta: {
       versao: 'c07d5e1f2a3b4c5d6e7f8a9b0c1d2e3f',
       atualizado: true,
@@ -358,6 +426,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/cupons`,
     resumo: 'Cupons da loja com regra, validade e usos, com cursor (só o carimbado há mais de 15 s).',
     permissao: 'cupons.ler',
+    consulta: CONSULTA_POR_CURSOR,
     exemploResposta: pagina(CUPOM_EXEMPLO),
   },
   {
@@ -365,6 +434,7 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     caminho: `${I}/cupons/usos`,
     resumo: 'Usos de cupom nos pedidos da loja, com cursor, sem dado do cliente.',
     permissao: 'cupons.uso.ler',
+    consulta: [...CONSULTA_POR_CURSOR, pInstanteInicial('desde', 'o uso do cupom, usado_em')],
     exemploResposta: pagina({ id: USO, versao: 1, atualizado_em: QUANDO, cupom_id: CUPOM, codigo: 'COMBODASEXTA', pedido_id: PEDIDO, usado_em: QUANDO, desconto_centavos: 649, removido: false }),
   },
   {
@@ -481,11 +551,45 @@ function avisos() {
   });
 }
 
+/**
+ * Põe os parâmetros de consulta de cada rota no `parameters` da operação (`in: query`), depois dos que o pacote gerou (o
+ * de caminho e o `Idempotency-Key`). Mexe só no objeto recém-montado; rota da tabela que não está nos `paths` é defeito.
+ */
+function comAConsulta(m: ManifestoDms): ManifestoDms {
+  const paths = m.paths as Record<string, Record<string, Record<string, unknown> | undefined> | undefined>;
+  for (const r of ROTAS_DA_PORTA) {
+    if (!r.consulta?.length) continue;
+    const item = paths[r.caminho];
+    const metodo = r.metodo.toLowerCase();
+    const op = item?.[metodo];
+    if (!item || !op) throw new Error(`manifesto sem a rota ${r.metodo} ${r.caminho}`);
+    // no mesmo lugar em que o pacote põe os parâmetros: antes do corpo e das respostas
+    const { parameters, requestBody, responses, ...resto } = op;
+    item[metodo] = {
+      ...resto,
+      parameters: [
+        ...(Array.isArray(parameters) ? (parameters as unknown[]) : []),
+        ...r.consulta.map((p) => ({
+          name: p.nome,
+          in: 'query',
+          required: p.obrigatorio,
+          description: p.descricao,
+          schema: { ...p.esquema },
+          ...(p.exemplo !== undefined ? { example: p.exemplo } : {}),
+        })),
+      ],
+      ...(requestBody !== undefined ? { requestBody } : {}),
+      responses,
+    };
+  }
+  return m;
+}
+
 let guardado: ManifestoDms | null = null;
 
 /** O manifesto da porta (montado uma vez: é o mesmo enquanto o processo vive). */
 export function manifestoDaPorta(): ManifestoDms {
-  guardado ??= montarManifesto({
+  guardado ??= comAConsulta(montarManifesto({
     produto: 'regem',
     versao: VERSAO_DO_CONTRATO,
     titulo: 'Porta de integração do Regem',
@@ -502,6 +606,6 @@ export function manifestoDaPorta(): ManifestoDms {
     rotas: ROTAS_DA_PORTA,
     avisos: avisos(),
     credenciais: ['dms_id'],
-  });
+  }));
   return guardado;
 }

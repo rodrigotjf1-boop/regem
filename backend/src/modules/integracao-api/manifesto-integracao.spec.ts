@@ -2,7 +2,11 @@ import 'reflect-metadata';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { RequestMethod } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
+import { DECORATORS } from '@nestjs/swagger/dist/constants';
+import { lerJanelaDeDias } from './bairros-integracao';
+import { lerLimite } from './cursor-integracao';
 import { CAMINHO_MANIFESTO, conferirManifesto, problemasDoGatilho, VERSAO_PACOTE } from '../../dms/integracao-dms';
 import { ESCOPOS_DO_PARCEIRO, ESCOPOS_INTEGRACAO } from './escopos';
 import { IntegracaoApiController } from './integracao-api.controller';
@@ -37,6 +41,37 @@ function rotasDoController(): string[] {
   return rotas.sort();
 }
 
+/**
+ * Os parâmetros de consulta do controller da porta, lidos dos decoradores do Nest (`@Query('nome')`) com a obrigatoriedade
+ * do `@ApiQuery` (sem ele, opcional): `MÉTODO /api/v1/integracao/... ?nome obrigatório|opcional`.
+ */
+function consultaDoController(): string[] {
+  const prefixo = Reflect.getMetadata(PATH_METADATA, IntegracaoApiController) as string;
+  const proto = IntegracaoApiController.prototype as unknown as Record<string, unknown>;
+  const linhas: string[] = [];
+  for (const nome of Object.getOwnPropertyNames(proto)) {
+    const fn = proto[nome];
+    if (nome === 'constructor' || typeof fn !== 'function') continue;
+    const caminho = Reflect.getMetadata(PATH_METADATA, fn) as string | undefined;
+    const metodo = Reflect.getMetadata(METHOD_METADATA, fn) as RequestMethod | undefined;
+    if (caminho === undefined || metodo === undefined) continue;
+    const completo = `/api/v1/${prefixo}/${caminho}`.replace(/\/+$/, '').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+    const args = (Reflect.getMetadata(ROUTE_ARGS_METADATA, IntegracaoApiController, nome) ?? {}) as Record<string, { data?: unknown }>;
+    const docs = ((Reflect.getMetadata(DECORATORS.API_PARAMETERS, fn) ?? []) as Array<{ name?: string; in?: string; required?: boolean }>).filter((d) => d.in === 'query');
+    for (const [chave, a] of Object.entries(args)) {
+      if (!chave.startsWith(`${RouteParamtypes.QUERY}:`)) continue;
+      if (typeof a.data !== 'string') throw new Error(`a rota ${nome} lê a consulta inteira: o manifesto precisa do nome de cada parâmetro`);
+      const doc = docs.find((d) => d.name === a.data);
+      linhas.push(`${RequestMethod[metodo]} ${completo} ?${a.data} ${doc?.required ? 'obrigatório' : 'opcional'}`);
+    }
+    // e nenhum @ApiQuery de um parâmetro que a rota não lê
+    for (const d of docs) {
+      if (!Object.values(args).some((a) => a.data === d.name)) throw new Error(`a rota ${nome} documenta ?${d.name} sem ler`);
+    }
+  }
+  return linhas.sort();
+}
+
 describe('manifesto da porta de integração (Padrão §13)', () => {
   it('passa na conferência do pacote', () => {
     expect(conferirManifesto(manifestoDaPorta())).toEqual([]);
@@ -52,6 +87,50 @@ describe('manifesto da porta de integração (Padrão §13)', () => {
     const doManifesto = ROTAS_DA_PORTA.map((r) => `${r.metodo} ${r.caminho} ${r.permissao ?? '-'}`).sort();
     expect(doManifesto).toEqual(rotasDoController());
     expect(doManifesto.length).toBe(19); // + os canais da Central (mig 398) + os pedidos por bairro (Liame, D-RG-8) + os públicos do perfil (mig 483) + o resumo do marketing (mig 541)
+  });
+
+  it('cada parâmetro de consulta que o controller lê está no manifesto, com a obrigatoriedade do @ApiQuery: nenhum a mais, nenhum a menos (INT-R1-90)', () => {
+    const m = manifestoDaPorta() as any;
+    const doManifesto = Object.entries(m.paths as Record<string, Record<string, any>>)
+      .flatMap(([caminho, ops]) =>
+        Object.entries(ops).flatMap(([metodo, op]) =>
+          ((op.parameters ?? []) as any[]).filter((p) => p.in === 'query').map((p) => `${metodo.toUpperCase()} ${caminho} ?${p.name} ${p.required ? 'obrigatório' : 'opcional'}`),
+        ),
+      )
+      .sort();
+    expect(doManifesto).toEqual(consultaDoController());
+    // o que o achado cobrou: a janela dos bairros e a página seguinte das vendas
+    expect(doManifesto).toEqual(expect.arrayContaining([
+      'GET /api/v1/integracao/pedidos/bairros ?de obrigatório',
+      'GET /api/v1/integracao/pedidos/bairros ?ate obrigatório',
+      'GET /api/v1/integracao/pedidos ?cursor opcional',
+      'GET /api/v1/integracao/pedidos ?limite opcional',
+    ]));
+  });
+
+  it('o formato e os limites da consulta são os do serviço: o exemplo da janela passa, o limite fora da faixa não (INT-R1-90)', () => {
+    const m = manifestoDaPorta() as any;
+    const param = (caminho: string, nome: string) => (m.paths[`/api/v1/integracao/${caminho}`].get.parameters as any[]).find((p) => p.in === 'query' && p.name === nome);
+    // a consulta por bairro montada SÓ com os obrigatórios do manifesto, pelos exemplos dele, é aceita pelo serviço
+    const de = param('pedidos/bairros', 'de');
+    const ate = param('pedidos/bairros', 'ate');
+    expect([de.schema.format, ate.schema.format]).toEqual(['date', 'date']);
+    expect(lerJanelaDeDias(de.example, ate.example)).toMatchObject({ de: de.example, ate: ate.example });
+    for (const ex of [de.example, ate.example]) expect(new RegExp(de.schema.pattern).test(ex)).toBe(true);
+    // o limite: o mínimo, o máximo e o padrão do manifesto são os do `lerLimite`
+    for (const caminho of ['pedidos', 'clientes', 'clientes/anonimizados', 'cupons', 'cupons/usos']) {
+      const lim = param(caminho, 'limite');
+      expect(lim.schema).toEqual({ type: 'integer', minimum: 1, maximum: 500, default: 200 });
+      expect(lerLimite(String(lim.schema.minimum))).toBe(1);
+      expect(lerLimite(String(lim.schema.maximum))).toBe(500);
+      expect(lerLimite(undefined)).toBe(lim.schema.default);
+      expect(() => lerLimite(String(lim.schema.maximum + 1))).toThrow();
+      expect(() => lerLimite(String(lim.schema.minimum - 1))).toThrow();
+      expect(param(caminho, 'cursor').schema).toEqual({ type: 'string', maxLength: 1000 });
+    }
+    // o instante da carga inicial: formato date-time, no teto de 40 caracteres do `lerInstante`
+    expect(param('pedidos', 'confirmados_desde').schema).toEqual({ type: 'string', format: 'date-time', maxLength: 40 });
+    expect(param('cupons/usos', 'desde').schema).toEqual({ type: 'string', format: 'date-time', maxLength: 40 });
   });
 
   it('a rota só de produto da DMS com permissão de parceiro diz as classes (x-dms-classes); as outras ficam sem o campo', () => {

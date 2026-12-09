@@ -207,6 +207,22 @@ descrever('prazo do Pix do Mercado Pago e do PagBank (Postgres)', () => {
     expect(chamadasDe(noPrazo.pagamento)).toEqual([]);
   });
 
+  // INT-R1-70 (auditoria de Integrações R1, d8e23ffe): o Pix automático do Cardápio Web que espera a confirmação entra
+  // 'aguardando' (a régua do painel e do aceite), mas o prazo dele é do CANAL — o de 10 min do Regem cancelaria aqui e mandaria
+  // o "cancel" ao Cardápio Web de um pedido que o cliente ainda pode pagar lá.
+  it('INT-R1-70: o Pix do Cardápio Web que espera a confirmação não vence pelo prazo do Regem; o nosso, vencido, cancela', async () => {
+    const t = await loja();
+    const nosso = await aguardando(t, null, null, 20);
+    const r = await q(
+      `insert into pedido_externo (tenant_id, canal, external_id, tipo, itens, total, status, status_pagamento, criado_em)
+       values ($1, 'cardapio_web', $2, 'entrega', '[]', 30, 'novo', 'aguardando', now() - interval '20 minutes') returning id`,
+      [t, String(Math.floor(Math.random() * 1e9))],
+    );
+    await cardapio.expirarPixNaoPagos();
+    expect((await ler(nosso.id)).status).toBe('cancelado');
+    expect(await ler(r[0].id)).toMatchObject({ status: 'novo', pago: false, status_pagamento: 'aguardando' });
+  });
+
   it('uma volta por vez: com o provedor lento, a segunda chamada sai sem consultar de novo', async () => {
     const t = await loja();
     const p = await aguardando(t, 'mercadopago', 'pago', 12);

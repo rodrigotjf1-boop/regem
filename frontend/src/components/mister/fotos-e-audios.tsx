@@ -28,12 +28,12 @@ export function FotosEAudiosDoGraph() {
           </h2>
           <p className="m-0 mt-1 max-w-prose text-sm text-muted-foreground">
             Com o DMS Graph ligado, o Mister ouve os áudios e vê as fotos que vocês mandam, e o atendente lê as fotos dos clientes. A franquia do mês é uma
-            só, da empresa: cada foto e cada áudio contam uma leitura.
+            só, da empresa: cada foto, documento e áudio (ouvido ou respondido) conta uma leitura.
           </p>
         </div>
         {s.ligacao ? (
           <>
-            <Franquia f={f} nome="Fotos e áudios lidos" />
+            <Franquia f={f} />
             {acabou && f && (
               <div role="alert" className="rounded-lg border-l-4 border-warn bg-warn/10 px-3 py-2.5 text-sm text-foreground">
                 <b className="block">A franquia de {nomeDoMes(f.mes)} acabou</b>

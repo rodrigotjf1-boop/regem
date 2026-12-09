@@ -288,10 +288,11 @@ descrever('o DMS Graph no Regem (Postgres real, Graph e DMS ID de mentira)', () 
       expect((await clique.concluir(outro, { code: codigo(), state: String(pedidos[0].state), iss: ORIGEM })).ligada).toBe(false);
       expect(await clique.concluir(ana, { code: codigo(), state: String(pedidos[0].state), iss: 'https://malicioso.example' })).toMatchObject({ ligada: false, mensagem: expect.stringMatching(/não veio do DMS Graph/) });
       await clique.iniciar(ana);
-      expect(await clique.concluir(ana, { state: String(pedidos[1].state), error: 'access_denied', iss: ORIGEM })).toMatchObject({ ligada: false, mensagem: expect.stringMatching(/não autorizou/) });
+      // a primeira ligação recusada: a empresa NÃO está ligada (o oposto do "Pedir mais" recusado — INT-R1-95)
+      expect(await clique.concluir(ana, { state: String(pedidos[1].state), error: 'access_denied', iss: ORIGEM })).toMatchObject({ ligada: false, mensagem: expect.stringMatching(/não autorizou/), continuaLigada: false });
       await clique.iniciar(ana);
       await q(`update graph_clique_pedido set vence_em = now() - interval '1 second' where tenant_id = $1 and concluido_em is null`, [t]);
-      expect(await clique.concluir(ana, { code: codigo(), state: String(pedidos[2].state), iss: ORIGEM })).toMatchObject({ ligada: false, mensagem: expect.stringMatching(/venceu/) });
+      expect(await clique.concluir(ana, { code: codigo(), state: String(pedidos[2].state), iss: ORIGEM })).toMatchObject({ ligada: false, mensagem: expect.stringMatching(/venceu/), continuaLigada: false });
       await clique.iniciar(ana);
       expect((await clique.concluir(ana, { code: `orz_ac_${randomBytes(32).toString('base64url')}`, state: String(pedidos[3].state), iss: ORIGEM })).ligada).toBe(false);
       expect((await q(`select resultado from graph_clique_pedido where tenant_id = $1 order by criado_em`, [t])).map((r: any) => r.resultado)).toEqual(['erro', 'recusado', 'vencido', 'erro']);
@@ -380,7 +381,16 @@ descrever('o DMS Graph no Regem (Postgres real, Graph e DMS ID de mentira)', () 
       ]);
       // "Agora não" lá: a ligação segue viva, e a frase não diz que as fotos foram para a IA da empresa
       const recusou = await clique.concluir(ana, { error: 'access_denied', state: String(pedidos.at(-1).state), iss: ORIGEM });
-      expect(recusou).toEqual({ ligada: false, mensagem: expect.stringMatching(/continua com o que já estava liberado/) });
+      // e a volta diz que a empresa CONTINUA ligada: a página não pode dizer "a empresa não foi ligada" (INT-R1-95)
+      expect(recusou).toEqual({ ligada: false, mensagem: expect.stringMatching(/continua com o que já estava liberado/), continuaLigada: true });
+      // o "Pedir mais" que venceu também deixa a ligação de antes viva, e a volta diz isso
+      await clique.iniciar(ana, ['audio.ouvir']);
+      await q(`update graph_clique_pedido set vence_em = now() - interval '1 second' where tenant_id = $1 and concluido_em is null`, [t]);
+      expect(await clique.concluir(ana, { code: codigo(), state: String(pedidos.at(-1).state), iss: ORIGEM })).toEqual({
+        ligada: false,
+        mensagem: expect.stringMatching(/venceu/),
+        continuaLigada: true,
+      });
       let vivas = await q(`select segredo_cifrado, permissoes from graph_ligacao where tenant_id = $1 and revogada_em is null`, [t]);
       expect(vivas).toHaveLength(1);
       expect(decifrar(vivas[0].segredo_cifrado)).toBe(antigo);

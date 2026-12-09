@@ -1008,6 +1008,13 @@ nuvem: no servidor da loja essa parte não roda (V1).
   **nasce desligado** (a regra do custo mínimo do dono, 20/11); quem pediu por escrito recebe por escrito. Decisão tomada pela
   recomendada: o ajuste do áudio da pausa ("quando o cliente insistir") NÃO foi reaproveitado — ele é da pausa e diz isso na
   tela. Falta da Q7: o "nunca instantâneo" (depois da troca da VPS).
+- **Q7c feita em 09/12/2026 (sem migration) — nunca instantâneo.** Com a VPS e a API no Brasil e os 4 fluxos do n8n desligados
+  (o dono, 09/12), a resposta de texto do atendente no WhatsApp espera um piso pelo tamanho, contado da última mensagem do
+  cliente, com o "digitando…" no ar: 2,5 s + 35 ms por letra, até 10 s; o impaciente 1,5 s + 10 ms por letra, até 4 s. Só o que
+  falta: a junção de 3 s e o tempo da IA já contam. A voz, a conversa de teste, os outros canais e a mensagem sem a hora (ou
+  velha, ou no futuro) ficam fora. Medido antes (09/12, 3 dias, 217 respostas, só números): 173 letras na mediana (p90 328); o
+  atendente levava 2,8 s / 5,2 s / 8,7 s (p10/p50/p90) depois da junção. A trilha ganha `msPiso`; `ATENDENTE_PISO=0` desliga.
+  Regra em `atendente/piso-da-resposta.ts`. **A Q7 está completa.**
 
 ### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 

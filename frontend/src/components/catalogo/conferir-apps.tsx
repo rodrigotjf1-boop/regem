@@ -21,7 +21,7 @@ import { ConferenciaCriar } from '@/components/catalogo/conferencia-criar';
 import { ConferenciaCriarOpcao } from '@/components/catalogo/conferencia-criar-opcao';
 import type { CategoriaDaGestao } from '@/lib/catalogo-gestao';
 import {
-  APP, bateNaBusca, entraNoMarcar, entraNoUsarEmMassa, pendente, precoAprovado, precoNoApp, quandoLido, reais, seloDa, situacoesDa,
+  APP, bateNaBusca, entraNoMarcar, entraNoUsarEmMassa, pendente, precoAprovado, precoNoApp, previaDoLigar, quandoLido, reais, seloDa, situacoesDa,
   type CanalConferido, type LinhaConferida, type ProdutoParaLigar, type RespostaDaConferencia, type TipoConferido,
 } from '@/lib/conferencia-apps';
 
@@ -88,31 +88,35 @@ export function ConferirApps({
   const espera = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voltas = useRef(0);
 
+  // Devolve a resposta que a tela passou a mostrar (`null`: uma leitura mais nova venceu, ou falhou) — o "Ligar" usa para refazer
+  // a prévia da gaveta (INT-R1-86).
   const carregar = useCallback(
-    async (c: CanalConferido, ler: boolean) => {
+    async (c: CanalConferido, ler: boolean): Promise<RespostaDaConferencia | null> => {
       const meu = ++pedido.current; // só a resposta mais nova vale (V64)
       if (espera.current) clearTimeout(espera.current);
       setLendo(true);
       setErro(null);
       try {
         const r = await api.conferencia(c, ler);
-        if (meu !== pedido.current) return;
+        if (meu !== pedido.current) return null;
         // Sem a escolha da pessoa: o app desligado nesta loja cede ao outro, se ele está ligado.
         const outro = c === 'ifood' ? '99food' : 'ifood';
         if (!escolheuCanal && !ler && r.estado === 'semLigacao' && r.canais[outro]?.ligado) {
           setCanal(outro);
           void carregar(outro, false);
-          return;
+          return null;
         }
         setDados(r);
         if (r.estado === 'lendo' && voltas.current < VOLTAS_LENDO) {
           voltas.current++;
           espera.current = setTimeout(() => void carregar(c, false), ESPERA_LENDO_MS);
         } else voltas.current = 0;
+        return r;
       } catch (e) {
-        if (meu !== pedido.current) return;
+        if (meu !== pedido.current) return null;
         const loja = e instanceof ApiError && e.code === 'ESCOLHA_A_LOJA';
         setErro({ msg: e instanceof Error ? e.message : 'Não foi possível abrir a conferência.', loja });
+        return null;
       } finally {
         if (meu === pedido.current) setLendo(false);
       }
@@ -225,16 +229,26 @@ export function ConferirApps({
     }
   }
   // "Ligar a um produto" (do item "só no app") e "Corrigir o código" (do produto "só no Regem"): a mesma ligação.
+  // INT-R1-86: manda a prévia que a gaveta mostrou (o código, o preço e a pausa que vão ser copiados) e a leitura dela. Se outra
+  // leitura do app mudou isso, o servidor recusa (409 `PREVIA_MUDOU`) e nada grava: a tela relê e a gaveta continua aberta com
+  // a prévia nova, para a pessoa conferir e ligar de novo.
   async function ligar(alvo: LinhaConferida, produtoId: string) {
     try {
-      const r = await api.conferenciaLigar({ canal, chave: alvo.chave, produtoId });
+      const r = await api.conferenciaLigar({ canal, chave: alvo.chave, produtoId, lidoEm: dados?.lidoEm ?? null, previa: previaDoLigar(alvo) });
       toast.success(r.frase);
       setLigarA(null);
       setCorrigirCodigo(null);
       aoMudarRegem();
       await carregar(canal, false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível ligar o produto.');
+      toast.error(e instanceof Error ? e.message : 'Não foi possível ligar o produto.', 9000);
+      if (e instanceof ApiError && e.code === 'PREVIA_MUDOU') {
+        const nova = await carregar(canal, false);
+        if (!nova) return;
+        // A gaveta do "Ligar" segue com a linha relida (a prévia nova); se a linha saiu do "só no app", fecha — a lista mostra onde
+        // ela está agora. A do "Corrigir o código" recebe os itens relidos e refaz a prévia sozinha.
+        setLigarA((g) => (g ? nova.itens.find((x) => x.chave === g.chave && x.situacao === 'soApp') ?? null : g));
+      }
     }
   }
   async function usarEmMassa(linhas: LinhaConferida[]) {
