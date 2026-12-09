@@ -757,24 +757,36 @@ export function fraseDosPagos(pagos: AcertoDoEntregador['pagosComEle'], nome: st
 }
 
 /**
- * A linha "Agora:" do resultado: "nada em aberto com Carlos. O #312 (pago online) entra no pagamento quando finalizar sozinho, às
- * 22:14." · "ainda 2 comandas em aberto com Carlos (R$ 98,50)." — o que ficou depois de receber (o servidor mandou o em aberto).
+ * A linha "Agora:" do resultado: "nada em aberto com Carlos. As 8 entregas recebidas agora entram no pagamento, e o #312 (pago
+ * online) entra quando finalizar sozinho, às 22:14." · "ainda 2 comandas em aberto com Carlos (R$ 98,50)." — o que ficou depois de
+ * receber (o servidor mandou o em aberto) e o que o pagamento do entregador passa a contar.
+ *
+ * As recebidas, e não o total do pagamento ("conta as 11 entregas", no protótipo): cada comanda recebida vira um pedido concluído
+ * hoje, com este entregador e sem fechamento — exatamente o que o pagamento conta (`EntregadorService.agregarPeriodo`) —, então a
+ * frase vale nos dois lados. O total depende do período e do que já foi pago, e isso é só da nuvem (`entregador_fechamento`,
+ * `entregador_perfil_pagamento` e `entregador_config` são SO_NUVEM no sync): no servidor da loja, que é quem recebe, ele sairia
+ * errado ou não sairia (V37). O total continua no fechamento, em Delivery › Entregadores.
  */
 export function fraseDoAgora(
   emAberto: { comandas: number; apresentar: number },
   pagos: AcertoDoEntregador['pagosComEle'],
   nome: string,
+  recebidas: number,
 ): string {
   const aberto =
     emAberto.comandas > 0
       ? `ainda ${emAberto.comandas === 1 ? '1 comanda' : `${emAberto.comandas} comandas`} em aberto com ${nome} (${brl(emAberto.apresentar)}).`
       : `nada em aberto com ${nome}.`;
-  if (!pagos.length) return aberto;
+  const n = Number.isInteger(recebidas) && recebidas > 0 ? recebidas : 0;
+  const conta = n === 1 ? 'A entrega recebida agora entra no pagamento' : `As ${n} entregas recebidas agora entram no pagamento`;
+  if (!pagos.length) return n ? `${aberto} ${conta}.` : aberto;
   if (pagos.length === 1) {
     const p = pagos[0];
     const quando = p.finalizaSozinhoEm ? `, às ${horaNaLoja(p.finalizaSozinhoEm)}` : ', 30 minutos depois de entregue';
+    if (n) return `${aberto} ${conta}, e o ${numeroDoPedido(p)} (pago online) entra quando finalizar sozinho${quando}.`;
     return `${aberto} O ${numeroDoPedido(p)} (pago online) entra no pagamento quando finalizar sozinho${quando}.`;
   }
+  if (n) return `${aberto} ${conta}, e os ${pagos.length} pagos online entram quando finalizarem sozinhos, 30 minutos depois de entregues.`;
   return `${aberto} Os ${pagos.length} pagos online entram no pagamento quando finalizarem sozinhos, 30 minutos depois de entregues.`;
 }
 

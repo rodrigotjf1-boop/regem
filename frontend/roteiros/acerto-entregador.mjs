@@ -694,6 +694,9 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
       /✓ 1 comanda recebida agora\./.test(tr) && /#302 não foi recebida: O pedido mudou depois que a tela leu: confira de novo\. Ela continua no débito de Carlos/.test(tr) && !/\.\./.test(tr),
       `entregadores ${w}: o resultado diz o que foi feito com cada comanda (${tr.slice(0, 160)})`,
     );
+    // O "Agora:" (o protótipo, "recebido"): o que ficou em aberto, o que o pagamento passa a contar e o pago online que fecha sozinho.
+    const agora = /Agora: ainda 1 comanda em aberto com Carlos \(R\$\s*74,00\)\. A entrega recebida agora entra no pagamento, e o #309 \(pago online\) entra quando finalizar sozinho, às \d{2}:\d{2}\./;
+    ok(agora.test(tr), `entregadores ${w}: o "Agora:" conta a recebida no pagamento e o pago que fecha sozinho (${(tr.match(/Agora:.{0,200}/) ?? [tr.slice(0, 160)])[0]})`);
     const mr = await medir(page);
     ok(mr.length === 0, `entregadores ${w}: com o resultado aberto, nada fora da janela ${mr.slice(0, 3).join(' | ')}`);
     await page.keyboard.press('Escape');
