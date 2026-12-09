@@ -2508,9 +2508,45 @@ async function licenca() {
 // versão nova, o endereço e as notas também saem. O aviso da nuvem (EDGE-R1-106: a versão publicada com a assinatura vencida)
 // vai ao log quando muda.
 let ultimoAvisoDaAtualizacao = '';
+
+// EDGE-R2-27 (auditoria do Edge R2, PDF cdf7a7e3): a revisão da oferta = o `ts` que a nuvem põe na resposta (o instante em que a
+// DISTRIBUIÇÃO montou a oferta, no relógio dela — não o do Windows da loja, que volta); sem `ts` legível, o instante em que esta
+// verificação começou. A MESMA regra da API (`edge.service.ts › revisaoDaOferta`).
+function revisaoDaOferta(info, inicioMs) {
+  const ms = typeof info?.ts === 'string' ? Date.parse(info.ts) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : Math.trunc(inicioMs);
+}
+
+// EDGE-R2-27: a oferta numa instrução só (K-L1) e SÓ se for a mais nova — a resposta atrasada de uma verificação mais velha (a
+// carona da batida, o check periódico ou o botão da tela, pela API) não sobrescreve a oferta e o recolhimento de uma mais nova. A
+// linha da revisão guardada é travada (`for update`) na mesma instrução; a MESMA gravação do `EdgeService.gravarOferta` da API.
+// Devolve false = uma oferta mais nova já estava guardada.
+async function gravarOfertaDaAtualizacao(valores, revisaoMs) {
+  // A linha da revisão existe antes (a trava precisa de uma linha: sem ela, duas primeiras verificações juntas não se esperariam).
+  await pool.query(`insert into sync_state(chave,valor) values('update_oferta_revisao','') on conflict(chave) do nothing`);
+  const todas = { ...valores, update_oferta_revisao: String(revisaoMs) };
+  const chaves = Object.keys(todas);
+  const linhas = chaves.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`).join(', ');
+  const r = await pool.query(
+    `with guardada as materialized (
+       select valor from sync_state where chave = 'update_oferta_revisao' for update
+     )
+     insert into sync_state(chave,valor)
+     select v.chave, v.valor from (values ${linhas}) as v(chave, valor)
+      where not exists (
+        select 1 from guardada g
+         where (case when g.valor ~ '^[0-9]{1,15}$' then g.valor::bigint end) > $${2 * chaves.length + 1}::bigint)
+     on conflict(chave) do update set valor=excluded.valor
+     returning chave`,
+    [...chaves.flatMap((k) => [k, String(todas[k] ?? '')]), String(revisaoMs)],
+  );
+  return r.rows.length > 0;
+}
+
 async function updateCheck(jaRecebido) {
   try {
     const atual = process.env.APP_VERSION || '1';
+    const inicioMs = Date.now(); // EDGE-R2-27: a revisão de reserva, se a resposta vier sem o `ts` da nuvem
     let j = jaRecebido;
     if (!j) {
       // Com o token do servidor: a nuvem decide se esta loja já está na fatia do release
@@ -2521,13 +2557,18 @@ async function updateCheck(jaRecebido) {
       if (!res.ok) return;
       j = await res.json();
     }
-    await gravarEstados({
-      update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
-      update_url: j.atualizar ? String(j.url ?? '') : '',
-      update_notas: j.atualizar ? String(j.notas ?? '') : '',
-      update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
-      update_verificado_em: new Date().toISOString(),
-    });
+    const gravou = await gravarOfertaDaAtualizacao(
+      {
+        update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
+        update_url: j.atualizar ? String(j.url ?? '') : '',
+        update_notas: j.atualizar ? String(j.notas ?? '') : '',
+        update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
+        update_verificado_em: new Date().toISOString(),
+      },
+      revisaoDaOferta(j, inicioMs),
+    );
+    // Uma oferta mais nova já estava guardada (EDGE-R2-27): esta resposta não vale — nem para o log.
+    if (!gravou) return;
     if (j.atualizar)
       console.warn(`  ⬆️ atualização disponível: ${atual} → ${j.ultima}${j.url ? ` (${j.url})` : ''}. Rode a atualização do edge quando a loja estiver fechada.`);
     const aviso = typeof j.aviso === 'string' ? j.aviso.trim() : '';
