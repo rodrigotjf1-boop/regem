@@ -519,6 +519,90 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(linhasDoLog(inst, new RegExp(`${boa.replace(/\./g, '\\.')}.*conferida agora`))).toHaveLength(1);
   });
 
+  // ── EDGE-R2-22, reteste (auditoria do Edge R3, PDF 6062b7b7) ─────────────────────────────────────────────────────────────
+  // A única cópia boa (16 dias, -Reter 14) e a de hoje sem o pg_restore (não verificada). Com o registro ao lado da boa LEGÍVEL, ela
+  // fica (o caso acima). Com o MESMO registro aberto por outro programa SEM compartilhamento, a busca pulava a cópia ("não
+  // confirmada") e a retenção a APAGAVA — só a nova, não verificada, ficava na pasta.
+  /** Abre o arquivo num PowerShell à parte (outro programa) e o segura até o `soltar()`. `compartilhar` = o FileShare dele. */
+  async function segurar(arquivo: string, compartilhar: 'None' | 'Read'): Promise<() => Promise<void>> {
+    const p = spawn(
+      PS,
+      ['-NoProfile', '-Command', `$f = [IO.File]::Open('${arquivo}', 'Open', 'Read', '${compartilhar}'); [Console]::Out.WriteLine('PRESO'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()`],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    const saiu = new Promise<void>((ok) => p.on('exit', () => ok()));
+    await new Promise<void>((ok, falha) => {
+      p.stdout.on('data', (d) => String(d).includes('PRESO') && ok());
+      p.on('exit', (c) => falha(new Error(`quem segura ${arquivo} saiu antes (${c})`)));
+    });
+    return async () => {
+      p.stdin.write('\n');
+      await saiu;
+    };
+  }
+  const nomeNaRegex = (nome: string) => nome.replace(/\./g, '\\.');
+
+  comBackup('EDGE-R2-22 (R3): o registro ao lado da ÚNICA cópia conferida preso por outro programa (FileShare.None) — a poda é SUSPENSA e a cópia fica (era apagada)', async () => {
+    const inst = instalacao(false);
+    mkdirSync(inst.backups, { recursive: true });
+    const conferida16 = deDiasAtras(16);
+    const boa = Buffer.alloc(310, 7);
+    gravarCopia(inst.backups, conferida16.nome, boa, conferida16.iso, { marcador: false });
+    // A soma do arquivo antigo confere com a do registro (como o auditor conferiu).
+    expect(ladoDe(inst, conferida16.nome)).toMatchObject({ sha256: sha(readFileSync(join(inst.backups, conferida16.nome))), verificada: true });
+
+    const soltar = await segurar(join(inst.backups, conferida16.nome + LADO), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    } finally {
+      await soltar();
+    }
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const [hoje] = copiasDiarias(inst).filter((f) => f !== conferida16.nome);
+    expect(ladoDe(inst, hoje)).toMatchObject({ verificada: false });
+    // A boa FICA, com o registro intacto (antes: apagada — só a nova, não verificada, na pasta).
+    expect(copiasDiarias(inst).sort()).toEqual([conferida16.nome, hoje].sort());
+    expect(ladoDe(inst, conferida16.nome)).toMatchObject({ sha256: sha(boa), bytes: boa.length, verificada: true });
+    // O aviso da suspensão no log, com o registro que não deu para ler.
+    const avisos = linhasDoLog(inst, /retencao SUSPENSA/);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(new RegExp(`nao deu para ler o registro de integridade de ${nomeNaRegex(conferida16.nome)}`));
+    // Solto o registro, a saúde confirma a de 16 dias como a última cópia (antes: nenhuma).
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'nao_verificada', copia: { arquivo: conferida16.nome, integridade: 'conferida' } });
+
+    // A execução seguinte, com o registro livre: a leitura é conclusiva — a boa é a protegida (o caso da #1695), sem nova suspensão.
+    const r2 = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    if (r2.status !== 0) throw new Error(`backup saiu ${r2.status}: ${r2.stdout}\n${r2.stderr}`);
+    expect(copiasDiarias(inst)).toContain(conferida16.nome);
+    expect(linhasDoLog(inst, /retencao SUSPENSA/)).toHaveLength(1);
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(conferida16.nome)}.*FICA`))).toHaveLength(1);
+  });
+
+  comBackup('EDGE-R2-22 (R3): a ÚNICA cópia conferida presa por outro programa (a soma não dá para ler) — a poda é suspensa e o registro dela fica', async () => {
+    const inst = instalacao(false);
+    mkdirSync(inst.backups, { recursive: true });
+    const conferida16 = deDiasAtras(16);
+    const boa = Buffer.alloc(310, 7);
+    gravarCopia(inst.backups, conferida16.nome, boa, conferida16.iso, { marcador: false });
+
+    const soltar = await segurar(join(inst.backups, conferida16.nome), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    } finally {
+      await soltar();
+    }
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    // A cópia e o registro dela ficam (antes: a cópia presa ficava, mas o registro saía — e ela virava "de antes da soma").
+    expect(copiasDiarias(inst)).toContain(conferida16.nome);
+    expect(ladoDe(inst, conferida16.nome)).toMatchObject({ sha256: sha(boa), verificada: true });
+    const avisos = linhasDoLog(inst, /retencao SUSPENSA/);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(new RegExp(`nao deu para ler a copia ${nomeNaRegex(conferida16.nome)} para conferir a soma`));
+    expect(ler(inst.backups, Date.now())).toMatchObject({ copia: { arquivo: conferida16.nome, integridade: 'conferida' } });
+  });
+
   (temPs ? it : it.skip)('o backup.ps1 segue em ASCII e o PowerShell 5.1 o lê sem erro de sintaxe', () => {
     expect([...readFileSync(BACKUP, 'utf8')].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
     const r = spawnSync(

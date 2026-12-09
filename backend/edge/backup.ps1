@@ -28,6 +28,9 @@
 # enquanto a copia de hoje nao for conferida, a copia confirmada mais nova da pasta (a regra da leitura, marcador-backup.mjs)
 # FICA, mesmo passada a retencao; so uma substituta conferida a libera. E com o pg_restore de volta, a execucao seguinte confere
 # as copias que ficaram NAO VERIFICADAS e atualiza o registro ao lado (conferida -> 'verificada'; recusada -> 'recusada').
+# EDGE-R2-22 (reteste, PDF 6062b7b7): com o registro ao lado da UNICA copia conferida aberto por outro programa sem compartilhamento,
+# a busca pulava a copia (como se nao fosse confirmada) e a retencao a apagava. Agora "nao deu para ler" (o registro ou a copia) e
+# leitura INCONCLUSIVA, diferente de lido e invalido: a poda e suspensa nesta execucao, com o aviso no log.
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -168,11 +171,16 @@ function Gravar-Lado($caminho, $dados) {
 
 # EDGE-R2-22: o registro ao lado da copia como a leitura (marcador-backup.mjs, lerLado) o entende: $null = nao existe (copia de
 # antes da soma); .erro = ilegivel; senao a soma, o tamanho, 'verificada' (ausente = sim, como na leitura), 'recusada' e o lido.
+# EDGE-R2-22 (R3, PDF 6062b7b7): o registro que NAO DEU PARA LER (aberto por outro programa sem compartilhamento, sem permissao)
+# nao e o registro lido e invalido: .naoLido = a leitura ficou INCONCLUSIVA (quem decide a retencao suspende a poda); o .erro
+# continua junto, para quem so quer saber se o registro serve (a reconferencia o pula, como antes).
 function Ler-Lado($copia) {
   $caminho = $copia + '.integridade.json'
   if (-not [IO.File]::Exists($caminho)) { return $null }
+  $txt = $null
+  try { $txt = [IO.File]::ReadAllText($caminho) } catch { return @{ erro = $_.Exception.Message; naoLido = $true } }
   try {
-    $o = [IO.File]::ReadAllText($caminho) | ConvertFrom-Json
+    $o = $txt | ConvertFrom-Json
   } catch { return @{ erro = $_.Exception.Message } }
   if ($null -eq $o -or -not ($o.sha256 -is [string]) -or $o.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ erro = 'sem a soma' } }
   $tam = 0L
@@ -182,21 +190,28 @@ function Ler-Lado($copia) {
 
 # EDGE-R2-22: a copia CONFIRMADA mais nova da pasta, pela regra da leitura (marcador-backup.mjs, copiaMaisNova): tem conteudo, o
 # registro ao lado diz conferida pelo pg_restore, o tamanho e o registrado e a soma casa com o arquivo - ou nao tem registro (copia
-# de antes da soma, confirmada so pelo tamanho, como na leitura). $fora = a copia de hoje. $null = nenhuma.
+# de antes da soma, confirmada so pelo tamanho, como na leitura). $fora = a copia de hoje.
+# EDGE-R2-22 (R3, PDF 6062b7b7): o registro ao lado ou a copia que NAO DEU PARA LER nao eram "nao confirmada": o 'continue' pulava a
+# copia boa com o registro preso por outro programa e a retencao a apagava. Agora a busca (da mais nova para a mais velha) PARA na
+# primeira leitura inconclusiva antes de achar a confirmada - aquela pode ser a ultima confirmada. Devolve
+# @{ copia = a confirmada mais nova ($null = nenhuma); inconclusiva = $null, ou o motivo de nao dar para saber (quem chama suspende a poda) }.
 function Copia-ConferidaMaisNova($dir, $fora) {
   $copias = @(Get-ChildItem $dir -Filter 'db-*.dump.enc' -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.Name -ne $fora -and $_.Length -gt 0 } |
     Sort-Object LastWriteTime -Descending)
   foreach ($c in $copias) {
     $l = Ler-Lado $c.FullName
-    if ($null -eq $l) { return $c }
+    if ($null -eq $l) { return @{ copia = $c; inconclusiva = $null } }
+    if ($l.naoLido) { return @{ copia = $null; inconclusiva = ("nao deu para ler o registro de integridade de {0} ({1})" -f $c.Name, $l.erro) } }
     if ($l.erro -or -not $l.verificada) { continue }
     if ($l.bytes -gt 0 -and $l.bytes -ne $c.Length) { continue }
     $soma = $null
-    try { $soma = Soma-DoArquivo $c.FullName } catch { continue }
-    if ($soma -eq $l.sha256) { return $c }
+    try { $soma = Soma-DoArquivo $c.FullName } catch {
+      return @{ copia = $null; inconclusiva = ("nao deu para ler a copia {0} para conferir a soma ({1})" -f $c.Name, $_.Exception.Message) }
+    }
+    if ($soma -eq $l.sha256) { return @{ copia = $c; inconclusiva = $null } }
   }
-  return $null
+  return @{ copia = $null; inconclusiva = $null }
 }
 
 # EDGE-R2-22: com o pg_restore neste servidor, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora, como
@@ -333,21 +348,34 @@ try {
 
   # EDGE-R2-22: a retencao nunca deixa a pasta sem copia confirmada enquanto a de hoje nao for conferida: sem o pg_restore, a
   # copia confirmada mais nova da pasta FICA, mesmo passada a retencao, ate uma substituta conferida (a de hoje, conferida, a libera).
+  # EDGE-R2-22 (R3, PDF 6062b7b7): se a leitura que acha essa copia fica INCONCLUSIVA (o registro ao lado ou a copia nao deu para
+  # LER - diferente de lido e invalido/recusado), nao da para saber qual e a ultima copia confirmada: a poda fica SUSPENSA nesta
+  # execucao (nenhuma copia sai), com o aviso no log; a proxima execucao tenta de novo.
   $protegida = $null
-  if (-not $verificada) { $protegida = Copia-ConferidaMaisNova $bakDir (Split-Path $destino -Leaf) }
+  $podaSuspensa = $null
+  if (-not $verificada) {
+    $achada = Copia-ConferidaMaisNova $bakDir (Split-Path $destino -Leaf)
+    $protegida = $achada.copia
+    $podaSuspensa = $achada.inconclusiva
+  }
+  if ($podaSuspensa) {
+    Reg ("(aviso) retencao SUSPENSA nesta execucao: {0} - sem essa leitura nao da para saber qual e a ultima copia confirmada (a de hoje nao foi conferida); nenhuma copia sai hoje e a proxima execucao tenta de novo" -f $podaSuspensa)
+  }
 
   # Retencao: remove backups mais antigos que -Reter dias (e a soma de cada um). O filtro 'db-*' NAO pega o
   # 'pre-reinstalacao-*' (a copia feita antes de apagar o banco), de proposito.
-  Get-ChildItem $bakDir -Filter 'db-*.dump.enc' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.LastWriteTime -lt (Get-Date).AddDays(-$Reter) } |
-    ForEach-Object {
-      if ($protegida -and $_.FullName -eq $protegida.FullName) {
-        Reg ("(aviso) a copia confirmada mais nova ({0}, de {1}) passou da retencao de {2}d e FICA: a de hoje nao foi conferida (sem o pg_restore)" -f $_.Name, $_.LastWriteTime.ToString('yyyy-MM-dd'), $Reter)
-        return
+  if (-not $podaSuspensa) {
+    Get-ChildItem $bakDir -Filter 'db-*.dump.enc' -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.LastWriteTime -lt (Get-Date).AddDays(-$Reter) } |
+      ForEach-Object {
+        if ($protegida -and $_.FullName -eq $protegida.FullName) {
+          Reg ("(aviso) a copia confirmada mais nova ({0}, de {1}) passou da retencao de {2}d e FICA: a de hoje nao foi conferida (sem o pg_restore)" -f $_.Name, $_.LastWriteTime.ToString('yyyy-MM-dd'), $Reter)
+          return
+        }
+        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath ($_.FullName + '.integridade.json') -Force -ErrorAction SilentlyContinue
       }
-      Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-      Remove-Item -LiteralPath ($_.FullName + '.integridade.json') -Force -ErrorAction SilentlyContinue
-    }
+  }
   # A soma que ficou sem a copia (apagada a mao, ou uma gravacao que falhou no meio) sai tambem.
   Get-ChildItem $bakDir -Filter 'db-*.dump.enc.integridade.json' -ErrorAction SilentlyContinue |
     Where-Object { -not [IO.File]::Exists($_.FullName.Substring(0, $_.FullName.Length - '.integridade.json'.Length)) } |
