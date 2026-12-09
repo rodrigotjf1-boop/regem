@@ -443,6 +443,13 @@ export class SyncService {
   // pedidos da loja (ERR-233). O cursor só levanta a suspeita; quem decide é o status do
   // servidor (`edge_status`): parado ou falhando há mais que a janela. Sem status (servidor
   // que nunca bateu, ou banco sem a tabela), vale a regra antiga.
+  // EDGE-R3-09 (auditoria do Edge R3, PDF 6062b7b7, 09/12/2026 — V37, V153): o `catch { return true; }` tratava QUALQUER falha
+  // da leitura do status como "sem status". Com a batida e o fim de ciclo de agora e um cadastro parado há 60 dias, um
+  // cancelamento da consulta (57014) devolvia `reinicializar` e a loja em dia rebobinava tudo: `pull_cursor` em 1970, o mapa de
+  // cursores vazio e a restauração por arquivo pedida. Agora só a AUSÊNCIA comprovada vale a regra antiga — nenhuma linha, ou a
+  // tabela que não existe (42P01). A falha de passagem repete a leitura uma vez e, se falhar de novo, o pull responde 503 com o
+  // motivo: o servidor da loja não aplica nada, os cursores ficam como estão e ele tenta de novo no próximo ciclo. "Não li" nunca
+  // vira "recomece".
   private async precisaReinicializar(
     desde?: string,
     cursores?: Record<string, string>,
@@ -451,14 +458,31 @@ export class SyncService {
     if (!atrasadoDemais(desde, cursores)) return false;
     if (!equipamentoId) return true;
     let status: any;
-    try {
-      const r: any = await this.db.execute(sql`
-        select recebido_em, saude->>'fimDeCicloEm' as fim_de_ciclo_em,
-               saude->>'syncFalhandoDesde' as sync_falhando_desde
-          from edge_status where equipamento_id = ${equipamentoId}`);
-      status = (r.rows ?? r)[0];
-    } catch {
-      return true;
+    let lido = false;
+    let falha: any = null;
+    for (let tentativa = 1; tentativa <= 2 && !lido; tentativa++) {
+      try {
+        const r: any = await this.db.execute(sql`
+          select recebido_em, saude->>'fimDeCicloEm' as fim_de_ciclo_em,
+                 saude->>'syncFalhandoDesde' as sync_falhando_desde
+            from edge_status where equipamento_id = ${equipamentoId}`);
+        status = (r.rows ?? r)[0];
+        lido = true;
+      } catch (e: any) {
+        if ((e?.code ?? e?.cause?.code) === '42P01') return true; // banco sem a tabela: a regra antiga
+        falha = e;
+        if (tentativa < 2) await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    if (!lido) {
+      this.logger.warn(
+        `status do servidor da loja ${equipamentoId.slice(0, 8)} não lido (duas tentativas) — o recebimento responde 503 e nada ` +
+          `recomeça: ${falha?.code ?? ''} ${falha?.message ?? falha}`,
+      );
+      throw new HttpException(
+        'Não consegui ler o status do servidor da loja agora; o recebimento fica para o próximo ciclo, com os cursores como estão.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
     }
     if (!status) return true;
     return ausenteDemais(

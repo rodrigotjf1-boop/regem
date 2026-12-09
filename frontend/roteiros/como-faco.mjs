@@ -497,7 +497,11 @@ const TELAS = [
   { id: 'produto-do-cardapio', caminho: '/cadastros', marcas: (p) => [menu(p, '/cadastros'), cartao(p, 'Cardápio')] },
   // "Gerar escala" fica no topo da página (fora do <main>)
   { id: 'escala', caminho: '/escala', marcas: (p) => [menu(p, '/escala'), p.locator('button:has-text("Gerar escala") >> visible=true').first()] },
-  { id: 'adicionar-impressora', caminho: '/impressao', marcas: (p) => [menu(p, '/impressao'), em(p, 'button:has-text("Impressoras")'), em(p, 'button:has-text("Impressora"):not(:has-text("Impressoras"))')] },
+  // A presença do servidor da loja respondida (nenhum): o "＋ Impressora" só aparece com ela lida (lateral F-L1 do EDGE-R3-12).
+  {
+    id: 'adicionar-impressora', caminho: '/impressao', respostas: { '/equipamento/edge-ativo': { ativo: false, unidades: [], semUnidade: false } },
+    marcas: (p) => [menu(p, '/impressao'), em(p, 'button:has-text("Impressoras")'), em(p, 'button:has-text("Impressora"):not(:has-text("Impressoras"))')],
+  },
   {
     id: 'onde-cada-documento-sai', caminho: '/impressao',
     passo: async (p) => { await em(p, 'button:has-text("Onde cada documento sai")').click(); await p.waitForTimeout(600); },
@@ -688,7 +692,9 @@ const TELAS = [
   },
   {
     id: 'equipamentos', caminho: '/equipamentos',
-    respostas: { '/unidades': [{ id: 'u1', nome: 'Loja Exemplo' }] },
+    // a presença do servidor da loja no formato da rota (EDGE-R3-12: o `[]` de sempre é resposta fora do formato — a tela avisaria
+    // "Não foi possível saber quais lojas têm servidor local" na imagem do "como faço")
+    respostas: { '/unidades': [{ id: 'u1', nome: 'Loja Exemplo' }], '/equipamento/edge-ativo': { ativo: false, unidades: [], semUnidade: false } },
     respostasDinamicas: { '/equipamento': equipamentosDaLoja },
     // as ações da linha têm o nome do equipamento no rótulo ("Gerar código: Caixa 1"); a estação sem sinal conta em "Sem responder"
     marcas: (p) => [

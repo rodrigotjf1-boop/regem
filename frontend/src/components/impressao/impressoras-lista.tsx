@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
+import { regraDasImpressoras, type PresencaLida } from '@/components/equipamentos/equipamento';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
@@ -43,17 +45,16 @@ const ID_TITULO = 'impressoras-titulo';
 // impressoras, com ativar na linha, "Imprimir teste" e a edição na gaveta. A edição manda só o que
 // mudou: esta tela e a de Equipamentos editam a mesma impressora, com campos diferentes.
 //
-// `pode` = presidente/gerente. `travadaPeloServidor(loja)` = o servidor local está ativo NESSA loja: a configuração das
-// impressoras dela é dele, e a nuvem recusa a edição — a linha fica só leitura, com o teste de impressão. Lateral do
-// EDGE-R1-76 (auditoria do edge R1, 04/12/2026): antes era um sim/não da empresa inteira, e o servidor da loja A travava as
-// impressoras de todas. A regra vem da página (`servidorAtivoNaLoja`, a mesma do servidor com a loja da impressora); a
-// impressora NOVA daqui vai sem loja, e o servidor a confere pela empresa inteira — por isso o "＋ Impressora" pergunta sem loja.
+// `pode` = presidente/gerente. `presenca` = a leitura do servidor local por loja (a página lê; três estados — EDGE-R3-12): com
+// o servidor ligado NA loja da impressora, a configuração dela é dele e a nuvem recusa a edição — a linha fica só leitura, com
+// o teste de impressão. Lateral do EDGE-R1-76 (auditoria do edge R1, 04/12/2026): antes era um sim/não da empresa inteira, e o
+// servidor da loja A travava as impressoras de todas. Lateral F-L1 do EDGE-R3-12 (09/12/2026): com a presença DESCONHECIDA
+// (a leitura falhou), ativar, editar, excluir e cadastrar esperam — antes a falha virava "nenhum servidor" e tudo ficava
+// editável. A regra é a de Equipamentos (`regraDasImpressoras`); `aviso` é a faixa da página com o "Tentar de novo".
 export function ImpressorasLista({
-  impressoras, setores, pode, travadaPeloServidor, recarregar,
-}: { impressoras: any[]; setores: any[]; pode: boolean; travadaPeloServidor?: (unidadeId: string | null) => boolean; recarregar: () => Promise<void> }) {
-  const travada = (i: any) => !!travadaPeloServidor?.(i?.unidadeId ? String(i.unidadeId) : null);
-  const podeEditar = (i: any) => pode && !travada(i);
-  const podeCriar = pode && !travadaPeloServidor?.(null);
+  impressoras, setores, pode, presenca, aviso, recarregar,
+}: { impressoras: any[]; setores: any[]; pode: boolean; presenca: PresencaLida; aviso?: React.ReactNode; recarregar: () => Promise<void> }) {
+  const { travada, podeEditar, podeCriar } = regraDasImpressoras({ pode, presenca, noServidorDaLoja: NO_SERVIDOR_DA_LOJA });
   const travadas = impressoras.filter(travada).length;
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
@@ -110,6 +111,7 @@ export function ImpressorasLista({
       <TituloLista id={ID_TITULO} titulo="Impressoras" total={impressoras.length} mostrando={linhas.length} um="impressora" varios="impressoras">
         {podeCriar && <Button type="button" onClick={() => setEditando({})}><Plus className="h-4 w-4" aria-hidden="true" /> Impressora</Button>}
       </TituloLista>
+      {aviso}
       {travadas > 0 && travadas === impressoras.length && (
         <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
           Esta loja tem <strong>servidor local (edge) ativo</strong> — a configuração de impressão é gerenciada por ele. Aqui na nuvem a lista fica{' '}

@@ -35,6 +35,9 @@ export class RedeLocalService implements OnApplicationBootstrap {
   private readonly log = new Logger('RedeLocal');
   private ultima: RedeLocal | null = null;
   private historicoEmMemoria: HistoricoIp | null = null;
+  /** EDGE-R3-13: a última medição saiu sem o histórico do IP (a leitura falhou e não havia memória) — `ler()` mede de novo. */
+  private historicoIncerto = false;
+  private avisoHistorico = 0;
   private medindo: Promise<RedeLocal | null> | null = null;
   private avisoGravar = 0;
 
@@ -73,6 +76,31 @@ export class RedeLocalService implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * EDGE-R3-13 (auditoria do Edge R3, PDF 6062b7b7): o histórico do IP guardado, separando a consulta que FALHOU (`lido: false`) do
+   * histórico que ainda não existe (`lido: true, valor: null`). O `lerEstado` devolvia `null` nos dois — depois de reiniciar a API, a
+   * 1ª leitura cancelada virava "nunca teve" e a medição gravava `anterior` e `desde` nulos por cima. O valor ilegível (JSON quebrado)
+   * conta como ainda não existe: a próxima medição o regrava. O `sync_state` que ainda não existe (42P01 — o daemon não o criou)
+   * também: não há histórico guardado, e a memória deste processo acompanha a troca como antes.
+   */
+  private async lerHistoricoGuardado(): Promise<{ lido: true; valor: HistoricoIp | null } | { lido: false }> {
+    let v: unknown;
+    try {
+      const r: any = await this.db.execute(sql`select valor from sync_state where chave = 'rede_ip_hist' limit 1`);
+      v = (r.rows ?? r)[0]?.valor;
+    } catch (e: any) {
+      if ((e?.code ?? e?.cause?.code) === '42P01') return { lido: true, valor: null };
+      return { lido: false };
+    }
+    if (!v) return { lido: true, valor: null };
+    try {
+      const h = JSON.parse(String(v));
+      return { lido: true, valor: h && typeof h === 'object' && !Array.isArray(h) ? (h as HistoricoIp) : null };
+    } catch {
+      return { lido: true, valor: null };
+    }
+  }
+
   private async gravarEstado(chave: string, valor: unknown) {
     await this.db.execute(sql`
       insert into sync_state (chave, valor) values (${chave}, ${JSON.stringify(valor)})
@@ -87,9 +115,13 @@ export class RedeLocalService implements OnApplicationBootstrap {
       let rede: RedeLocal;
       let historico: HistoricoIp;
       let antes: HistoricoIp | null = null;
+      let semHistorico = false;
       try {
-        let rota: { gateway: string; ip: string } | null;
-        [rota, antes] = await Promise.all([lerRotaPadrao(), this.lerEstado<HistoricoIp>('rede_ip_hist')]);
+        const [rota, guardado] = await Promise.all([lerRotaPadrao(), this.lerHistoricoGuardado()]);
+        antes = guardado.lido ? guardado.valor : null;
+        // EDGE-R3-13: a leitura FALHOU e este processo ainda não tem o histórico (a API acabou de subir) — não se sabe o IP anterior
+        // nem desde quando: esta medição não substitui o guardado (nem o histórico, nem o endereço que a batida leva à nuvem).
+        semHistorico = !guardado.lido && this.historicoEmMemoria == null;
         const interfaces = interfacesIPv4(networkInterfaces());
         const principal = escolherPrincipal(interfaces, rota);
         // Sem o histórico guardado (servidor sem o `sync_state`), compara com a medição desta execução.
@@ -102,6 +134,17 @@ export class RedeLocalService implements OnApplicationBootstrap {
       }
       // A medição vale mesmo se guardar falhar: guardar é só para a batida levar à nuvem.
       this.ultima = rede;
+      this.historicoIncerto = semHistorico;
+      if (semHistorico) {
+        // EDGE-R3-13: o IP medido serve agora (a presença dos PCs), mas o histórico guardado fica como está; a próxima medição (e o
+        // `ler()` da tela, que não usa esta) lê de novo antes de substituí-lo (V37, V153: "não li" não é "nunca teve").
+        if (Date.now() - this.avisoHistorico > 3_600_000) {
+          this.avisoHistorico = Date.now();
+          this.log.warn('o histórico do IP do servidor não foi lido agora — o guardado fica como está até a próxima leitura');
+        }
+        this.medindo = null;
+        return rede;
+      }
       this.historicoEmMemoria = historico;
       const anteriorIp = (antes ?? null)?.ip;
       if (anteriorIp && historico.ip && anteriorIp !== historico.ip) {
@@ -133,7 +176,8 @@ export class RedeLocalService implements OnApplicationBootstrap {
    */
   async ler(tenantId: string): Promise<RedeLocal & { pcsConectados: number; fuso: string }> {
     if (!ehServidorLocal()) throw new ForbiddenException('Disponível apenas no servidor da loja.');
-    const fresca = this.ultima && Date.now() - Date.parse(this.ultima.medidoEm) < 10 * 60_000;
+    // EDGE-R3-13: a medição sem o histórico do IP (a leitura dele falhou) não serve à tela — mede de novo (e lê o histórico).
+    const fresca = this.ultima && !this.historicoIncerto && Date.now() - Date.parse(this.ultima.medidoEm) < 10 * 60_000;
     const rede = (fresca ? this.ultima : await this.medir()) ?? (await this.lerEstado<RedeLocal>('rede_info'));
     const vazia: RedeLocal = {
       nome: 'regem.local',

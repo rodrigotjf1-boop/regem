@@ -35,6 +35,32 @@ function instanteMs(v: unknown): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/**
+ * EDGE-R3-11 (auditoria do Edge R3, PDF 6062b7b7): o IDENTIFICADOR DO CICLO da batida completa — `saude.ciclo` do daemon novo
+ * (`sync-daemon.mjs › cicloDaBatida`): `epoca` = o banco da loja (muda quando ele é recriado) e `seq` = a sequência das batidas
+ * completas, gravada no `sync_state` e que só cresce (o maior entre a gravada + 1 e o relógio em ms: o relógio que volta não a
+ * faz voltar; a cópia do banco restaurada, que a voltaria, anda pelo relógio). Duas batidas COMPLETAS entregues fora de ordem —
+ * a antiga (sync ok, 12.000 MB) depois da nova (HTTP 502, 256 MB) — trocavam o estado, o erro e o disco pelos velhos: agora só a
+ * medição ATUAL os troca; a atrasada registra o contato. Ausente ou fora do formato (daemon antigo) = null: segue como antes.
+ */
+export type CicloDaBatida = { epoca: string; seq: number };
+export function cicloDaBatida(dto: any): CicloDaBatida | null {
+  const c = dto?.saude?.ciclo;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const epoca = typeof c.epoca === 'string' ? c.epoca.trim() : '';
+  const seq = typeof c.seq === 'number' ? c.seq : typeof c.seq === 'string' && /^[0-9]{1,15}$/.test(c.seq.trim()) ? Number(c.seq) : NaN;
+  if (!/^[0-9A-Za-z-]{8,64}$/.test(epoca)) return null;
+  if (!Number.isSafeInteger(seq) || seq <= 0 || seq > 999_999_999_999_999) return null;
+  return { epoca, seq };
+}
+
+/**
+ * EDGE-R3-11: a medição guardada só é trocada por uma mais nova. Passado isto sem nenhuma medição aceita (o relógio da nuvem, pelo
+ * `fimDeCicloEm` da guardada), a batida completa vale de novo mesmo com a sequência menor — a cópia do banco da loja restaurada com o
+ * relógio do Windows atrasado não deixa o servidor parado na medição velha (o daemon manda uma completa por minuto).
+ */
+export const MEDICAO_GUARDADA_VALE_MS = 10 * 60_000;
+
 export function ultimoSyncDaBatida(dto: any): UltimoSyncDaBatida {
   if (dto?.batidaEm != null) {
     const batida = instanteMs(dto.batidaEm);

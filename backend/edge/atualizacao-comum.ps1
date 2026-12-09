@@ -162,9 +162,10 @@ $script:ProcessosAntesDaParada = @{}
 # 1.0.0 com o Sync no processo da 2.0.0. Agora a leitura tem TRES desfechos (Consultar-Servico): 'presente' (o objeto do
 # Windows), 'ausente' (o Windows diz que o servico NAO existe - NoServiceFoundForGivenName: nada a parar, como o
 # RegemEdgeImpressao de um edge antigo, que a atualizacao registra depois) e 'desconhecido' (nulo sem erro, ou qualquer outro
-# erro: nao deu para consultar). Desconhecido NUNCA conta como parado: na 1a leitura e tratado como rodando (entra na
-# compensacao e o processo, se o sc.exe o der, fica anotado para a saude); na 2a, vai para $script:ServicosQueNaoPararam (quem
-# chama nao move arquivo nenhum). Parada confirmada so com o objeto e o WaitForStatus('Stopped') sem excecao.
+# erro: nao deu para consultar). Desconhecido NUNCA conta como parado: na leitura de antes da parada e consultado de novo e,
+# sem resposta tambem na 2a consulta, a operacao para antes de parar qualquer servico (EDGE-R1-123, reaberto - abaixo); na
+# leitura de confirmacao, vai para $script:ServicosQueNaoPararam (quem chama nao move arquivo nenhum). Parada confirmada so com
+# o objeto e o WaitForStatus('Stopped') sem excecao.
 function Consultar-Servico([string]$Nome) {
   try {
     $svc = Get-Service -Name $Nome -ErrorAction Stop
@@ -175,19 +176,51 @@ function Consultar-Servico([string]$Nome) {
     return @{ estado = 'desconhecido'; svc = $null; motivo = "$($_.Exception.Message)" }
   }
 }
+# EDGE-R1-123, reaberto (auditoria do edge, PDF 6062b7b7): com o RegemEdgeSync PARADO para manutencao, a web recusando a
+# parada e SO a 1a leitura do Sync sem resposta (o Get-Service nulo), o "nao sei = rodando" acima o punha na lista de quem
+# esta operacao parou - e a compensacao da volta recusada mandava "start" nele: o Sync que o operador deixou parado terminava
+# EM EXECUCAO. Agora a leitura inconclusiva de antes da parada e REPETIDA (2 s depois). Na 1a parada da operacao, se continuar
+# inconclusiva, a operacao e INTERROMPIDA antes de alterar qualquer servico: nada e parado, a lista de quem ela parou fica
+# vazia (a compensacao nao religa nada), o servico vai para $script:ServicosSemEstadoInicial (com o motivo, na frase) e para
+# $script:ServicosQueNaoPararam (quem chama nao move arquivo nenhum). So o servico CONFIRMADAMENTE em execucao (o objeto do
+# Windows com Status diferente de Stopped) entra na lista da compensacao - o "nao sei" nunca recebe "start". Nas paradas
+# SEGUINTES da mesma operacao (o desfazer, que precisa dos servicos parados para mover os arquivos de volta), o "nao sei" e
+# parado e conferido como antes (desconhecido depois da parada = nao parado), sem mexer na lista da compensacao.
+$script:ServicosSemEstadoInicial = @()
+$script:MotivoSemEstadoInicial = ''
 function Parar-Servicos {
+  $primeira = ($null -eq $script:ServicosQueEstaOperacaoParou)
   $rodando = @()
+  $semEstado = @()
   $script:ProcessosAntesDaParada = @{}
+  $script:ServicosSemEstadoInicial = @()
+  $script:MotivoSemEstadoInicial = ''
   foreach ($s in $script:Servicos) {
     $c = Consultar-Servico $s
+    if ($c.estado -eq 'desconhecido') {
+      Diga "(aviso) nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - consultando de novo."
+      Start-Sleep -Seconds 2
+      $c = Consultar-Servico $s
+    }
     if ($c.estado -eq 'ausente') { continue }
     if ($c.estado -eq 'presente' -and [string]$c.svc.Status -eq 'Stopped') { continue }
-    if ($c.estado -ne 'presente') { Diga "(aviso) nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - tratado como rodando." }
+    if ($c.estado -ne 'presente') {
+      if ($primeira) { $semEstado += ("{0} ({1})" -f $s, $c.motivo); $script:ServicosSemEstadoInicial += $s; continue }
+      Diga "(aviso) de novo nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - parado e conferido mesmo assim (esta operacao ja tinha parado os servicos)."
+    }
     $rodando += $s
     $proc = Processo-DoServico $s
     if ($proc) { $script:ProcessosAntesDaParada[$s] = $proc }
   }
-  if ($null -eq $script:ServicosQueEstaOperacaoParou) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
+  if ($primeira -and $semEstado.Count) {
+    $script:MotivoSemEstadoInicial = ($semEstado -join ', ')
+    Diga ("(aviso) de novo nao deu para consultar no Windows o estado de {0} antes da parada - sem saber se estava rodando, NENHUM servico foi parado." -f $script:MotivoSemEstadoInicial)
+    $script:ServicosQueEstaOperacaoParou = @()
+    $script:ServicosQueNaoPararam = @($script:ServicosSemEstadoInicial)
+    $script:ServicosNaoConsultados = @()
+    return
+  }
+  if ($primeira) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
   foreach ($s in @('RegemEdgeWeb', 'RegemEdgeImpressao', 'RegemEdgeSync', 'RegemEdgeApi')) { Svc stop $s }
   $script:ServicosQueNaoPararam = @()
   $script:ServicosNaoConsultados = @()
@@ -208,7 +241,11 @@ function Parar-Servicos {
 }
 $script:ServicosNaoConsultados = @()
 # A frase da parada NAO confirmada, com o motivo de cada um: os que o Windows nao parou no prazo e os que nao deu para consultar.
+# EDGE-R1-123, reaberto: a operacao interrompida ANTES de parar (o estado inicial que nao deu para consultar) diz isso.
 function Frase-DaParadaNaoConfirmada {
+  if (@($script:ServicosSemEstadoInicial | Where-Object { $_ }).Count) {
+    return ("nao deu para consultar no Windows o estado de {0} antes da parada, tambem na 2a consulta" -f $script:MotivoSemEstadoInicial)
+  }
   $naoConsultados = @($script:ServicosNaoConsultados | Where-Object { $_ })
   $noPrazo = @($script:ServicosQueNaoPararam | Where-Object { $_ -and ($naoConsultados -notcontains $_) })
   $partes = @()
@@ -307,6 +344,41 @@ function Sha256-DoArquivo($arq) {
   finally { $s.Dispose() }
 }
 
+# EDGE-R2-23, reteste (auditoria do edge, PDF 6062b7b7): com o JS da pagina de entrada (web\.next\static\chunks\entrar.js) JA
+# VAZIO (0 bytes) quando o inventario foi criado, o manifesto gravava o SHA-256 do arquivo vazio, a volta conferia ("igual ao
+# guardado") e a sonda aceitava o HTTP 200 de zero bytes - a tela de entrada voltava sem o botao "Entrar" funcionar. Agora o
+# que a pagina de entrada CARREGA tem uma regra de conteudo minimo, a mesma no inventario, na volta (antes de parar e depois de
+# restaurar) e na sonda (saude-local.mjs): o HTML do /entrar e cada JS que ela carrega em .next\static nao podem estar vazios
+# (0 bytes), so com espacos, nem (o JS) trazer uma pagina HTML no lugar do script. O CSS fica so com a presenca e o SHA-256 (um
+# CSS sem regra nenhuma nao quebra a entrada).
+function Exige-ConteudoNaEntrada([string]$rel) {
+  return ($rel -match '(^|\\)\.next\\static\\.+\.m?js$' -or $rel -match '(^|\\)\.next\\server\\app\\entrar\.html$')
+}
+# $null = tem conteudo; senao, o motivo ("vazio (0 bytes)", "so com espacos (N bytes)", "com uma pagina HTML no lugar do script").
+# Le so ate o primeiro caractere que nao e espaco (o BOM do UTF-8 no inicio conta como espaco).
+function Motivo-SemConteudo([string]$arq) {
+  $s = [System.IO.File]::OpenRead($arq)
+  try {
+    if ($s.Length -eq 0) { return 'vazio (0 bytes)' }
+    $ehScript = $arq -match '\.m?js$'
+    $bom = @(0xEF, 0xBB, 0xBF)
+    $buf = New-Object byte[] 65536
+    $pos = [int64]0
+    while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) {
+      for ($i = 0; $i -lt $n; $i++) {
+        $b = [int]$buf[$i]
+        $k = $pos + $i
+        if ($k -lt 3 -and $b -eq $bom[[int]$k]) { continue }
+        if ($b -eq 9 -or $b -eq 10 -or $b -eq 11 -or $b -eq 12 -or $b -eq 13 -or $b -eq 32) { continue }
+        if ($ehScript -and $b -eq 60) { return 'com uma pagina HTML no lugar do script' }
+        return $null
+      }
+      $pos += $n
+    }
+    return ('so com espacos ({0} bytes)' -f $s.Length)
+  } finally { $s.Dispose() }
+}
+
 # EDGE-R2-23 (auditoria do edge, PDF cdf7a7e3): a copia de volta sem web\.next\static\chunks\entrar.js passava - o inventario
 # so guardava o PRIMEIRO nivel da pasta web (o ".next" estava la) e a saude so olhava o HTML do /entrar (200): a reversao
 # devolvia 0 e a tela de entrada ficava quebrada (o JS dava 404). Agora o inventario (formato 2) leva tambem o MANIFESTO da
@@ -368,6 +440,15 @@ function Arquivos-DaEntrada($web) {
 }
 # O que NAO confere na pasta web: cada arquivo do manifesto guardado ($guardados: c = caminho relativo, sha256) presente e com o
 # mesmo SHA-256; e, alem dele, o que a propria web referencia e nao existe (a copia sem manifesto). Lista vazia = inteira; ate 5.
+# EDGE-R2-23, reteste (PDF 6062b7b7): e o que a pagina de entrada carrega COM conteudo (Exige-ConteudoNaEntrada) - o arquivo
+# vazio que "confere" com o SHA-256 guardado (o inventario criado com ele ja vazio) reprova pelo nome.
+function Falta-ConteudoNaEntrada($f, [string]$rel) {
+  if (-not (Exige-ConteudoNaEntrada $rel)) { return $null }
+  $m = $null
+  try { $m = Motivo-SemConteudo $f } catch { return "nao deu para ler o arquivo web\$rel ($($_.Exception.Message))" }
+  if ($m) { return "o arquivo web\$rel esta $m (a pagina de entrada /entrar precisa dele com conteudo)" }
+  return $null
+}
 function Conferir-EntradaDaWeb($web, $guardados) {
   $faltas = @()
   $vistos = @{}
@@ -379,19 +460,29 @@ function Conferir-EntradaDaWeb($web, $guardados) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { $faltas += "falta o arquivo web\$rel (a pagina de entrada /entrar precisa dele)"; continue }
     $h = $null
     try { $h = Sha256-DoArquivo $f } catch { }
-    if ($h -ne "$($g.sha256)") { $faltas += "o arquivo web\$rel nao confere (SHA-256 diferente do guardado)" }
+    if ($h -ne "$($g.sha256)") { $faltas += "o arquivo web\$rel nao confere (SHA-256 diferente do guardado)"; continue }
+    $sc = Falta-ConteudoNaEntrada $f $rel
+    if ($sc) { $faltas += $sc }
   }
   foreach ($rel in @(Arquivos-DaEntrada $web)) {
     if ($vistos.ContainsKey($rel)) { continue }
-    if (-not (Test-Path -LiteralPath (Join-Path $web $rel) -PathType Leaf)) { $faltas += "falta o arquivo web\$rel (a pagina de entrada /entrar o referencia)" }
+    $f = Join-Path $web $rel
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { $faltas += "falta o arquivo web\$rel (a pagina de entrada /entrar o referencia)"; continue }
+    $sc = Falta-ConteudoNaEntrada $f $rel
+    if ($sc) { $faltas += $sc }
   }
   if ($faltas.Count -gt 5) { $faltas = @($faltas[0..4]) + @(("e mais {0} arquivo(s) da pagina de entrada" -f ($faltas.Count - 5))) }
   return $faltas
 }
 
+# EDGE-R2-23, reteste (PDF 6062b7b7): o inventario so REGISTRA a copia como recuperavel (recuperavel = $true) com a web inteira
+# pela mesma regra da volta (Conferir-EntradaDaWeb: o referenciado presente e o que a entrada carrega com conteudo). A web que ja
+# esta sem condicao de voltar (o JS da entrada vazio) fica registrada como NAO recuperavel, com o nome de cada arquivo
+# (naoRecuperavel) - a atualizacao segue (ela troca justamente a versao quebrada) e avisa no log; a volta recusa essa copia.
 function Inventario-DasPartes($pasta, $itens) {
   $partes = @()
   $buildId = $null
+  $naoRecuperavel = @()
   foreach ($it in @($itens)) {
     if (-not $it) { continue }
     $p = Join-Path $pasta $it
@@ -407,13 +498,14 @@ function Inventario-DasPartes($pasta, $itens) {
           if (Test-Path -LiteralPath $f -PathType Leaf) { $arquivos += , @{ c = $rel; sha256 = (Sha256-DoArquivo $f) } }
         }
         $parte.arquivos = $arquivos
+        $naoRecuperavel += @(Conferir-EntradaDaWeb $p $arquivos)
       }
       $partes += , $parte
     } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
       $partes += , @{ item = $it; tipo = 'arquivo'; sha256 = (Sha256-DoArquivo $p) }
     }
   }
-  return @{ formato = 2; partes = $partes; webBuildId = $buildId }
+  return @{ formato = 2; partes = $partes; webBuildId = $buildId; recuperavel = (-not $naoRecuperavel.Count); naoRecuperavel = @($naoRecuperavel) }
 }
 # O que NAO confere numa pasta (o backup antes de parar; a raiz depois da troca) contra o inventario. Lista vazia = inteiro.
 function Conferir-Partes($pasta, $inv) {
@@ -440,6 +532,14 @@ function Conferir-Partes($pasta, $inv) {
     if ($b -ne "$($inv.webBuildId)") {
       $faltas += ("a web nao e a guardada (build {0}, o guardado e {1})" -f $(if ($b) { $b } else { 'nenhum' }), $inv.webBuildId)
     }
+  }
+  # EDGE-R2-23, reteste: a copia registrada como NAO recuperavel quando foi guardada nunca volta - o motivo que a conferencia de
+  # agora ja deu (o mesmo texto, pela mesma regra) nao se repete.
+  if ($inv.recuperavel -eq $false) {
+    foreach ($m in @($inv.naoRecuperavel)) {
+      if ("$m" -and ($faltas -notcontains "$m")) { $faltas += "$m (ja estava assim quando a copia foi guardada)" }
+    }
+    if (-not $faltas.Count) { $faltas += 'a copia foi registrada como sem condicao de voltar quando foi guardada' }
   }
   return $faltas
 }
@@ -491,6 +591,8 @@ function Decifrar-Arquivo($de, $para) {
 # EDGE-R1-87: e o servico que segue no MESMO processo de antes da parada (o Windows nao o parou) reprova pelo nome.
 # EDGE-R2-23 (PDF cdf7a7e3): o saude-local.mjs pede tambem cada /_next/static/... que o HTML do /entrar referencia - o JS da
 # pagina de entrada com 404 reprova pelo nome do arquivo (web-recurso-<status> <caminho>).
+# EDGE-R2-23, reteste (PDF 6062b7b7): e o JS que responde 200 VAZIO (ou so espacos, ou com HTML no lugar) tambem reprova pelo nome
+# (web-recurso-vazio / web-recurso-html <caminho>).
 function Checar-Saude($porta, $versao, $segundos = 120, $portaWeb = 0) {
   # Stop + stderr de nativo = erro fatal no PS 5.1 (licao do #457): aqui o codigo le o rc.
   $ErrorActionPreference = 'Continue'
@@ -518,6 +620,9 @@ function Checar-Saude($porta, $versao, $segundos = 120, $portaWeb = 0) {
     # EDGE-R2-23: a pagina respondeu, mas um arquivo que ela carrega (/_next/static/...) nao - o nome dele vai na frase
     if ("$u" -match '^web-recurso-(\d+) (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[2]) que ela carrega respondeu HTTP $($Matches[1]) (o esperado e 200)" }
     if ("$u" -match '^web-recurso-sem-resposta (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[1]) que ela carrega nao respondeu" }
+    # EDGE-R2-23, reteste (PDF 6062b7b7): o JS que ela carrega respondeu 200 VAZIO (ou so espacos), ou com uma pagina HTML no lugar
+    if ("$u" -match '^web-recurso-vazio (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[1]) que ela carrega veio VAZIO (HTTP 200 sem conteudo)" }
+    if ("$u" -match '^web-recurso-html (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[1]) que ela carrega veio com uma pagina HTML no lugar do script" }
     return "$daWeb nao respondeu"
   }
   if ($rc -eq 1) { return "a API respondeu na versao '$ultimo', esperada '$versao'" }

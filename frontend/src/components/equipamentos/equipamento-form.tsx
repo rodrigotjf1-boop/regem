@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
-import { ESCOPOS, ETAPAS, TIPOS, TIPOS_SO_DO_PRESIDENTE, daLoja, ehGogem, podeCadastrarTipo, servidorAtivoNaLoja, type ServidorAtivo } from './equipamento';
+import { ESCOPOS, ETAPAS, TIPOS, TIPOS_SO_DO_PRESIDENTE, daLoja, ehGogem, ondeSeConfigura, podeCadastrarTipo, type PresencaLida } from './equipamento';
 import { impressoraServeAoDocumento } from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -47,16 +47,16 @@ const FORMAS_DA_VIA: { v: 'itens' | 'completo'; rotulo: string; exemplo: LinhaDe
 //    cadastro, a impressora de cupom do caixa, a impressão por etapa e o próximo KDS, a impressora);
 //    um só "Salvar alterações" chama as que mudaram, e só com o que mudou.
 export function EquipamentoForm({
-  item, todos, unidades, setores, servidorAtivo, categoria, voltarPara, aoFechar, aoCadastrar, aoSalvar, aoMudarLista,
+  item, todos, unidades, setores, presenca, categoria, voltarPara, aoFechar, aoCadastrar, aoSalvar, aoMudarLista,
 }: {
   /** `null` = novo equipamento. */
   item: any | null;
   todos: any[];
   unidades: any[];
   setores: any[];
-  /** As lojas com servidor local ativo (`/equipamento/edge-ativo`): na loja escolhida, impressora, KDS, estação e tela de
-   *  senhas são cadastrados nele (a nuvem recusa — EDGE-R1-76). */
-  servidorAtivo: ServidorAtivo;
+  /** As lojas com servidor local ativo (`/equipamento/edge-ativo`), como a tela leu: na loja escolhida, impressora, KDS, estação
+   *  e tela de senhas são cadastrados nele (a nuvem recusa — EDGE-R1-76); com a presença desconhecida, esperam (EDGE-R3-12). */
+  presenca: PresencaLida;
   /** O perfil de quem está na tela: o tipo que o servidor recusa a este perfil não é oferecido (EDGE-R1-72). */
   categoria: string | null;
   voltarPara: string;
@@ -106,8 +106,11 @@ export function EquipamentoForm({
   const ponteChat = f.tipo === 'ponte_chat'; // o programa da ponte do chat do iFood e da 99 (mig 366)
   const local = f.conexao === 'local';
   const etiqueta = !!item?.fazEtiqueta;
-  // A loja ESCOLHIDA tem servidor ligado (a mesma regra do `edgeAtivo` com a loja; sem loja, qualquer servidor da empresa).
-  const travadoPeloServidor = novo && servidorAtivoNaLoja(servidorAtivo, f.unidadeId || null) && (kds || imp || estacao || f.tipo === 'tela_senhas');
+  // A loja ESCOLHIDA tem servidor ligado (a mesma regra do `edgeAtivo` com a loja; sem loja, qualquer servidor da empresa) — ou
+  // não se sabe (a presença não foi lida: EDGE-R3-12). Os dois travam o cadastro de impressora, KDS, estação e tela de senhas.
+  const ondeCadastra = novo ? ondeSeConfigura({ tipo: f.tipo, unidadeId: f.unidadeId || null }, presenca, NO_SERVIDOR_DA_LOJA) : 'aqui';
+  const travadoPeloServidor = ondeCadastra === 'no_servidor_da_loja';
+  const semSaberOnde = ondeCadastra === 'nao_se_sabe';
   // Os tipos que o servidor aceita deste perfil (o servidor da loja só pelo presidente); o já gravado aparece sempre.
   const tiposOferecidos = TIPOS.filter(
     (t) => !novo || (podeCadastrarTipo(t.value, categoria) && !(NO_SERVIDOR_DA_LOJA && (t.value === 'atendimento' || t.value === 'ponte_chat'))),
@@ -219,7 +222,7 @@ export function EquipamentoForm({
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
-    if (salvando || travadoPeloServidor) return;
+    if (salvando || travadoPeloServidor || semSaberOnde) return;
     if (!f.nome.trim()) return falta('Informe o nome do equipamento.', 'eq-nome');
     if (salao && !f.pdvMainId) return falta('Escolha o PDV principal do salão.', 'eq-pdv-main');
     setErro('');
@@ -266,7 +269,7 @@ export function EquipamentoForm({
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar} disabled={salvando}>Cancelar</Button>
-          <Button type="submit" form={formId} disabled={salvando || travadoPeloServidor}>{salvando ? 'Salvando…' : novo ? 'Cadastrar equipamento' : 'Salvar alterações'}</Button>
+          <Button type="submit" form={formId} disabled={salvando || travadoPeloServidor || semSaberOnde}>{salvando ? 'Salvando…' : novo ? 'Cadastrar equipamento' : 'Salvar alterações'}</Button>
         </>
       }
     >
@@ -290,6 +293,13 @@ export function EquipamentoForm({
         {travadoPeloServidor && (
           <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
             Esta loja tem servidor local ativo: impressora, KDS, estação de impressão e tela de senhas são cadastrados nele, não aqui na nuvem.
+          </p>
+        )}
+        {semSaberOnde && (
+          <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
+            Ainda não foi possível saber se esta loja tem servidor local ativo. Impressora, KDS, estação de impressão e tela de senhas só
+            são cadastrados aqui depois dessa leitura — numa loja com servidor, eles são cadastrados nele. Feche e toque em “Tentar de
+            novo” no aviso da tela de Equipamentos.
           </p>
         )}
         <div className="space-y-1.5">

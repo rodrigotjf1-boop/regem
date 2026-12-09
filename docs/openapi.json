@@ -14315,6 +14315,16 @@
       "post": {
         "operationId": "Food99Controller_recusarBind",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecusarBind99Dto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -15702,6 +15712,58 @@
         }
       }
     },
+    "/api/v1/atendimento/{id}/devolucao-pix": {
+      "get": {
+        "operationId": "AtendimentoController_devolucaoPixDoCaso",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "AtendimentoController_agirNaDevolucaoPix",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/atendimento/{id}/premio-desculpas": {
       "get": {
         "operationId": "AtendimentoController_premioDesculpas",
@@ -16890,6 +16952,51 @@
         }
       }
     },
+    "/api/v1/atendimento/devolucao-pix-da-loja": {
+      "get": {
+        "operationId": "AtendimentoLojaController_devolucaoPixDaLoja",
+        "parameters": [
+          {
+            "name": "chamado",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "operationId": "AtendimentoLojaController_agirNaDevolucaoPixDaLoja",
+        "parameters": [
+          {
+            "name": "x-regem-usuario",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/atendimento/foto-da-loja": {
       "get": {
         "operationId": "AtendimentoLojaController_fotoDaLoja",
@@ -17139,6 +17246,87 @@
         "responses": {
           "200": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/recados-da-entrega": {
+      "get": {
+        "operationId": "RecadosDaEntregaController_abertos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/recados-da-entrega/{id}/visto": {
+      "post": {
+        "operationId": "RecadosDaEntregaController_visto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/recados-da-entrega-da-loja": {
+      "get": {
+        "operationId": "RecadosDaEntregaController_abertosDaLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/delivery/recados-da-entrega-da-loja/visto": {
+      "post": {
+        "operationId": "RecadosDaEntregaController_vistoDaLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -20980,6 +21168,33 @@
           },
           {
             "name": "x-regem-conversa",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/publico/bot/pedido/recado-da-entrega": {
+      "post": {
+        "operationId": "RoboPedidoController_recadoDaEntrega",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
             "required": true,
             "in": "header",
             "schema": {
@@ -30341,6 +30556,10 @@
           "itens",
           "motivo"
         ]
+      },
+      "RecusarBind99Dto": {
+        "type": "object",
+        "properties": {}
       },
       "CreateComunicadoDto": {
         "type": "object",

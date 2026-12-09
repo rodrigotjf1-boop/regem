@@ -2831,6 +2831,44 @@ async function coletarSaude() {
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
 
+// EDGE-R3-11 (auditoria do Edge R3, PDF 6062b7b7): o IDENTIFICADOR DO CICLO de cada batida completa. Duas completas entregues fora
+// de ordem (a de 75 s antes, sync ok e 12.000 MB, chegando depois da seguinte, HTTP 502 e 256 MB) faziam a nuvem trocar o estado, o
+// erro e o disco pelos velhos. Agora a nuvem só troca a medição por uma mais nova (`batida-do-servidor.ts › cicloDaBatida`):
+// `epoca` = este banco da loja (nasce uma vez no `sync_state`; o banco recriado ganha outra) e `seq` = a sequência gravada no
+// `sync_state` numa instrução só — o maior entre a gravada + 1, o relógio em ms e a última que este processo mandou + 1: o relógio
+// do Windows que volta não a faz voltar, e a cópia do banco restaurada (que a voltaria) anda pelo relógio. Sem o banco, segue da
+// última deste processo (só na memória); sem nenhuma ainda, a batida vai sem o ciclo (a nuvem aceita, como a do daemon antigo).
+let ultimoCicloDaBatida = null; // { epoca, seq } — o último que este processo mandou
+async function cicloDaBatida() {
+  const agoraMs = Date.now();
+  try {
+    const r = await pool.query(
+      `with epoca as (
+         insert into sync_state(chave, valor) values ('batida_epoca', gen_random_uuid()::text)
+         on conflict (chave) do update
+           set valor = case when sync_state.valor ~ '^[0-9A-Za-z-]{8,64}$' then sync_state.valor else excluded.valor end
+         returning valor
+       ), seq as (
+         insert into sync_state(chave, valor) values ('batida_seq', greatest($1::bigint, $2::bigint + 1)::text)
+         on conflict (chave) do update
+           set valor = greatest((case when sync_state.valor ~ '^[0-9]{1,15}$' then sync_state.valor::bigint else 0 end) + 1,
+                                $1::bigint, $2::bigint + 1)::text
+         returning valor
+       )
+       select (select valor from epoca) as epoca, (select valor from seq) as seq`,
+      [String(Math.trunc(agoraMs)), String(ultimoCicloDaBatida?.seq ?? 0)],
+    );
+    const epoca = String(r.rows[0]?.epoca || '');
+    const seq = Number(r.rows[0]?.seq);
+    if (!epoca || !Number.isSafeInteger(seq) || seq <= 0) throw new Error('o ciclo da batida veio ilegível');
+    ultimoCicloDaBatida = { epoca, seq };
+  } catch {
+    if (!ultimoCicloDaBatida) return null;
+    ultimoCicloDaBatida = { epoca: ultimoCicloDaBatida.epoca, seq: Math.max(ultimoCicloDaBatida.seq + 1, Math.trunc(agoraMs)) };
+  }
+  return { ...ultimoCicloDaBatida };
+}
+
 async function heartbeat(pullN, pushN, erro, comSaude, { presenca = false } = {}) {
   try {
     // EDGE-R1-127: o "último sync" é o fim do último ciclo CONCLUÍDO com sucesso (`marcarSync(true)` → `sync_ultimo_ok`), nunca a
@@ -2858,6 +2896,10 @@ async function heartbeat(pullN, pushN, erro, comSaude, { presenca = false } = {}
       const { saude, discoLivreMb } = await coletarSaude();
       // + desde quando o sync falha sem parar: a nuvem só conta como vivo quem sincroniza.
       corpo.saude = { ...(saude ?? {}), syncFalhandoDesde: falhandoDesde ? falhandoDesde.toISOString() : null };
+      // EDGE-R3-11: a ordem desta medição (a nuvem não troca a mais nova por esta se ela chegar atrasada).
+      let ciclo = null;
+      try { ciclo = await cicloDaBatida(); } catch { /* sem o ciclo: a nuvem aceita, como a do daemon antigo */ }
+      if (ciclo) corpo.saude.ciclo = ciclo;
       if (discoLivreMb != null) corpo.discoLivreMb = discoLivreMb;
       // As impressoras que ainda não desceram para cá (IMP-R1-06): a nuvem deixa os comandos delas de fora da carona.
       const esperando = await impressorasEsperandoAgora().catch(() => []);

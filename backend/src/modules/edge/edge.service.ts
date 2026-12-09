@@ -69,12 +69,26 @@ export const CHAVE_DA_REVISAO_DA_OFERTA = 'update_oferta_revisao';
 
 /**
  * EDGE-R2-27: a revisão da oferta = o `ts` que a nuvem põe na resposta da verificação (`EdgeService.atualizacao`, desde a Fase E-D)
- * — o instante em que a DISTRIBUIÇÃO montou a oferta, no relógio dela. Sem `ts` legível, o instante em que esta verificação
- * começou (`inicioMs`). A mesma regra no daemon (`sync-daemon.mjs › revisaoDaOferta`).
+ * — desde o reteste da R3 (PDF 6062b7b7), o instante do BANCO da distribuição na leitura da publicação (não o da resposta). Sem `ts`
+ * legível, o instante em que esta verificação começou (`inicioMs`). A mesma regra no daemon (`sync-daemon.mjs › revisaoDaOferta`).
  */
 export function revisaoDaOferta(info: any, inicioMs: number): number {
   const ms = typeof info?.ts === 'string' ? Date.parse(info.ts) : NaN;
   return Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : Math.trunc(inicioMs);
+}
+
+/**
+ * EDGE-R2-27 (reteste, PDF 6062b7b7): as linhas da leitura da `edge_release` e o instante do BANCO em que ela foi feita (`lido_em`,
+ * a mesma instrução — a linha sem `versao` é a da tabela vazia). Sem o instante (banco de mentira dos testes antigos), o instante
+ * de ANTES de pedir (`reservaMs`): a leitura nunca é anterior a ele, então a revisão nunca sai mais nova do que o lido.
+ */
+function linhasDaLeitura(r: any, reservaMs: number): { rels: ReleaseLinha[]; lidoEmMs: number } {
+  const linhas = ((r?.rows ?? r) ?? []) as any[];
+  const lido = linhas.length && linhas[0]?.lido_em != null ? new Date(linhas[0].lido_em).getTime() : NaN;
+  const rels = linhas
+    .filter((l) => l?.versao != null)
+    .map(({ lido_em: _lidoEm, ...rel }) => rel as ReleaseLinha);
+  return { rels, lidoEmMs: Number.isFinite(lido) ? lido : reservaMs };
 }
 
 /** O fim de um arquivo (até `bytes`), sem ler o arquivo inteiro para a memória. */
@@ -121,7 +135,9 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  private static cacheReleases: { em: number; rels: ReleaseLinha[] } | null = null;
+  // EDGE-R2-27 (reteste da auditoria do Edge R3, PDF 6062b7b7): `lidoEmMs` = o instante do BANCO na leitura que trouxe `rels` — a
+  // revisão da oferta que a loja compara. Viaja com o cache: a resposta montada dele não "rejuvenesce".
+  private static cacheReleases: { em: number; rels: ReleaseLinha[]; lidoEmMs: number } | null = null;
 
   static get ehEdge(): boolean {
     return ehServidorLocal();
@@ -1115,33 +1131,66 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // Releases publicados, com cache de 30 s (o heartbeat de TODAS as lojas passa por aqui a
   // cada minuto). Sem a migration 270 (42703) lê as colunas antigas — tudo em 100%. No servidor
   // local a tabela não existe (42P01) → lista vazia → env.
-  private async carregarReleases(): Promise<ReleaseLinha[]> {
+  //
+  // EDGE-R2-27 (reteste da auditoria do Edge R3, PDF 6062b7b7): a revisão da oferta (`ts` da resposta, que a loja compara antes de
+  // gravar — `revisaoDaOferta`) era o `new Date()` da RESPOSTA. Uma consulta à `edge_release` retida logo depois de LER a publicação
+  // antiga (1.32.2, sem recolhimento) respondia depois da que já via a 1.32.3 com a 1.32.1 recolhida — com revisão MAIOR: a loja
+  // voltava à oferta velha e perdia o aviso. E a retida ainda punha a lista velha no cache, que servia mais 30 s de oferta velha.
+  // Agora a revisão nasce da LEITURA: o `clock_timestamp()` do banco na MESMA instrução que lê a tabela (avaliado antes de varrê-la,
+  // depois de a instrução tirar o retrato que ela lê), e viaja com o cache; o cache só troca por uma leitura mais nova (V64). A
+  // leitura que FALHA (fora a tabela ausente do servidor da loja) não vira "nada publicado" com revisão nova: vale a última lida, com
+  // a revisão DELA (a loja que já tem uma mais nova a recusa), por mais 30 s antes de tentar de novo; sem nenhuma lida neste
+  // processo, o erro sobe — a batida segue sem a oferta e a verificação responde erro (V37).
+  private async carregarReleases(): Promise<{ rels: ReleaseLinha[]; lidoEmMs: number }> {
     const agora = Date.now();
     const c = EdgeService.cacheReleases;
-    if (c && agora - c.em < 30_000) return c.rels;
-    let rels: ReleaseLinha[] = [];
+    if (c && agora - c.em < 30_000) return { rels: c.rels, lidoEmMs: c.lidoEmMs };
+    const codigo = (e: any) => e?.code ?? e?.cause?.code;
+    let lida: { rels: ReleaseLinha[]; lidoEmMs: number };
     try {
-      const r: any = await this.db.execute(
-        sql`select versao, url, sha256, assinatura, assinatura_v2, expira_em, notas, percentual,
-                   lojas_piloto, pausado, recolhido, publicado_em
-              from edge_release order by publicado_em desc limit 50`,
-      );
-      rels = (r.rows ?? r) as ReleaseLinha[];
+      try {
+        lida = linhasDaLeitura(
+          await this.db.execute(sql`
+            select l.lido_em, r.versao, r.url, r.sha256, r.assinatura, r.assinatura_v2, r.expira_em, r.notas, r.percentual,
+                   r.lojas_piloto, r.pausado, r.recolhido, r.publicado_em
+              from (select clock_timestamp() as lido_em) l
+              left join (select versao, url, sha256, assinatura, assinatura_v2, expira_em, notas, percentual,
+                                lojas_piloto, pausado, recolhido, publicado_em
+                           from edge_release order by publicado_em desc limit 50) r on true
+             order by r.publicado_em desc nulls last`),
+          agora,
+        );
+      } catch (e: any) {
+        if (codigo(e) !== '42703') throw e;
+        lida = linhasDaLeitura(
+          await this.db.execute(sql`
+            select l.lido_em, r.versao, r.url, r.sha256, r.assinatura, r.notas, r.publicado_em
+              from (select clock_timestamp() as lido_em) l
+              left join (select versao, url, sha256, assinatura, notas, publicado_em
+                           from edge_release order by publicado_em desc limit 50) r on true
+             order by r.publicado_em desc nulls last`),
+          agora,
+        );
+      }
     } catch (e: any) {
-      if (e?.code === '42703' || e?.cause?.code === '42703') {
-        try {
-          const r: any = await this.db.execute(
-            sql`select versao, url, sha256, assinatura, notas, publicado_em
-                  from edge_release order by publicado_em desc limit 50`,
-          );
-          rels = (r.rows ?? r) as ReleaseLinha[];
-        } catch {
-          /* segue para o env */
-        }
+      if (codigo(e) === '42P01') {
+        // O servidor da loja não tem a tabela (só da nuvem): vale o env, que não muda com o processo no ar.
+        lida = { rels: [], lidoEmMs: agora };
+      } else {
+        const ultima = EdgeService.cacheReleases;
+        this.logger.warn(
+          `publicações do servidor da loja não lidas agora (${e?.message ?? e}) — ${ultima ? 'vale a última leitura, com a revisão dela' : 'sem nenhuma leitura: a resposta é erro'}`,
+        );
+        if (!ultima) throw e;
+        EdgeService.cacheReleases = { ...ultima, em: agora };
+        return { rels: ultima.rels, lidoEmMs: ultima.lidoEmMs };
       }
     }
-    EdgeService.cacheReleases = { em: agora, rels };
-    return rels;
+    // V64: uma leitura que terminou depois de outra MAIS NOVA não volta o cache para trás — vale a mais nova.
+    const guardada = EdgeService.cacheReleases;
+    if (guardada && guardada.lidoEmMs > lida.lidoEmMs) return { rels: guardada.rels, lidoEmMs: guardada.lidoEmMs };
+    EdgeService.cacheReleases = { em: agora, rels: lida.rels, lidoEmMs: lida.lidoEmMs };
+    return lida;
   }
 
   // O edge pergunta "tem versão nova?". Sem segredo → público. Responde com o release que
@@ -1153,7 +1202,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   async atualizacao(versaoCliente?: string, tenantId: string | null = null) {
     // Prioridade: os releases publicados pelo console (tabela edge_release); sem nenhum,
     // cai no env (EDGE_LATEST_VERSION/URL/SHA/NOTAS) — compat.
-    const rels = await this.carregarReleases();
+    const { rels, lidoEmMs } = await this.carregarReleases();
     const atual = versaoCliente || '0';
     // Loja numa versão que não consegue aplicar pacote (VERSAO_MINIMA_PACOTE): nenhuma oferta,
     // nem pela tabela nem pelo env — só o instalador a atualiza. Sem url, até o atualizar.ps1
@@ -1199,7 +1248,9 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       notas: rel?.notas ?? (doEnv ? process.env.EDGE_UPDATE_NOTAS ?? null : null),
       // A versão que a loja roda foi RECOLHIDA pela distribuição (a tela avisa o gestor).
       versaoAtualRecolhida: versaoRecolhida(rels, versaoCliente),
-      ts: new Date().toISOString(),
+      // A REVISÃO da oferta (a loja grava só a mais nova — `revisaoDaOferta`): o instante em que a distribuição LEU a publicação
+      // (EDGE-R2-27, reteste) — nunca o da resposta, que fazia a leitura retida da publicação velha passar por mais nova.
+      ts: new Date(lidoEmMs).toISOString(),
     };
   }
 
