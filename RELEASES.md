@@ -16,6 +16,9 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Caixa › Turnos: o título da lista passa a "Turnos fechados no período" (09/12; ramo `fix/caixa-turnos-titulo`; sem migration;
+  só a tela).** Decisão do dono sobre a pergunta da auditoria de Relatórios R1: a lista continua pelo dia do FECHAMENTO, e o título
+  diz isso. Só `.zip` (a tela do servidor da loja); sem `.exe` nem APK.
 - **Auditoria de Integrações R1 — PDF de `d8e23ffe` (INT-R1-70 a 96), tudo num PR (09/12; PR #1698; ramo `fix/aud-int-r3`;
   sem migration; ERR-1708 a ERR-1735).**
   **Só `.zip`, não pede `.exe`** (nada do `edge/`, do `sync-daemon` nem do instalador) nem APK. **Vai no `.zip`** — na loja
