@@ -696,6 +696,27 @@ try {
     assert.equal(caro.recomendado, null);
     assert.deepEqual([calc.numeroDigitado('540.000,00'), calc.numeroDigitado('12,5'), calc.numeroDigitado('12.5'), calc.numeroDigitado('abc'), calc.numeroDigitado('')], [540000, 12.5, 12.5, null, null]);
   });
+  caso('INT-R1-87: a gaveta das taxas manda só o que a pessoa mudou — só a margem não leva a comissão que ela abriu', () => {
+    // O pedido como a gaveta monta (`pedidoDe`): a comissão de 12% que ela abriu e a margem de 20%.
+    const abriu = {
+      ifood: { plano: 'loja', baseComissao: 'loja', parteNaEntrega: null, loja: { com: 12, pag: 3.2 }, app: { com: 23, pag: 3.2, taxaFixa: 0 } },
+      geral: { impostoModo: 'simples', imposto: 6, rbt12: null, maquininha: 2.9, itensPedido: null, margem: 20, antecipa: false, antec: 2.5, entregaLoja: 0.8, arred: true },
+    };
+    const soMargem = JSON.parse(JSON.stringify(abriu));
+    soMargem.geral.margem = 28;
+    assert.deepEqual(calc.soOQueMudou(soMargem, abriu), { geral: { margem: 28 } });
+    // Nada mudou: nada vai (o servidor não grava por cima).
+    assert.deepEqual(calc.soOQueMudou(JSON.parse(JSON.stringify(abriu)), abriu), {});
+    // Uma folha dentro do jeito de entregar; voltar a "das vendas" (null) também é mudança; o número inválido vai como digitado.
+    const varias = JSON.parse(JSON.stringify(abriu));
+    varias.ifood.loja.com = 18;
+    varias.ifood.parteNaEntrega = 30;
+    varias.geral.imposto = 'abc';
+    assert.deepEqual(calc.soOQueMudou(varias, abriu), { ifood: { parteNaEntrega: 30, loja: { com: 18 } }, geral: { imposto: 'abc' } });
+    const tela = readFileSync(join(raiz, '..', 'components', 'catalogo', 'taxas-e-margem.tsx'), 'utf8');
+    assert.match(tela, /api\.salvarTaxas\(soOQueMudou\(pedidoDe\(f, canais\), base\)\)/, 'o "Salvar" da gaveta manda só o que mudou');
+    assert.match(tela, /const \[base\] = useState\(\(\) => pedidoDe\(formDe\(dados\), canais\)\)/, 'a base é o que a gaveta abriu');
+  });
 
   caso('F7: "Onde vende" ao criar — Regem = balcão E cardápio digital; o campo de um app só vai com o app ligado', () => {
     assert.deepEqual(ov.camposDoOndeVende(ov.ONDE_VENDE_NOVO, true, true), { disponivelBalcao: true, disponivelCardapio: true, noIfood: true, na99: true });
