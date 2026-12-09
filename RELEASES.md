@@ -16,8 +16,8 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
-- **Delivery — o "Agora:" do resultado do acerto conta as entregas recebidas (09/12; o que ficou para depois no #1690; sem
-  migration; ramo `feat/acerto-agora-entregas`).**
+- **Delivery — o "Agora:" do resultado do acerto conta as entregas recebidas (09/12; PR #1693; o que ficou para depois no
+  #1690; sem migration; ramo `feat/acerto-agora-entregas`).**
   **Vai no `.zip`** (só a tela): depois de "Receber N comandas", a linha "Agora:" diz quantas entregas recebidas entram no
   pagamento do entregador ("As 8 entregas recebidas agora entram no pagamento, e o #312 (pago online) entra quando finalizar
   sozinho, às 22:14."). **Não pede `.exe`** (nada do `edge/`, do sync nem do instalador) nem APK.
