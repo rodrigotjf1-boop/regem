@@ -122,6 +122,23 @@ try {
     assert.equal(p.situacaoDaReabertura('food99', undefined), null);
   });
 
+  caso('INT-R1-72: a resposta da pausa se perdeu — a faixa diz que o Regem confere no canal, nunca some como "reaberta"', () => {
+    assert.deepEqual(p.situacaoDaReabertura('food99', { situacao: 'conferindo', erro: null }), {
+      texto: 'Conferindo na 99 se a pausa do Regem ficou lá…',
+      tom: 'espera',
+    });
+    assert.deepEqual(
+      p.situacaoDaReabertura('ifood', {
+        situacao: 'conferindo',
+        erro: 'o canal ainda não mostra a pausa, e ela pode chegar em instantes — o Regem confere de novo',
+      }),
+      {
+        texto: 'Conferindo no iFood se a pausa do Regem ficou lá… (o canal ainda não mostra a pausa, e ela pode chegar em instantes — o Regem confere de novo)',
+        tom: 'espera',
+      },
+    );
+  });
+
   caso('F5: a 99 "até o fim do dia" não estende (mais de 35 min); o resto estende; a prévia do fim do dia é 23:59', () => {
     assert.equal(p.daPraEstender('food99', 30 * 60), true);
     assert.equal(p.daPraEstender('food99', 36 * 60), false);

@@ -25,8 +25,10 @@ export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro:
 /**
  * A reabertura no iFood e na 99 depois que a pausa acabou (INT-R4-07): pedida ao canal, recusada por ele (a pausa do Regem
  * continua lá) ou recém-confirmada. Ausente = nada a dizer.
+ * `conferindo` (INT-R1-72): a resposta do canal ao pedido da pausa se perdeu, e o Regem confere lá se a pausa ficou antes
+ * de dizer "reaberta" — nunca reaberta sem conferir.
  */
-export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'conferindo' | 'reaberta' | 'erro'; erro: string | null };
 
 /**
  * `motivo`: por que não dá para pausar daqui agora (o iFood e a 99: "escolha a loja", "sem conexão com a nuvem").
@@ -96,6 +98,9 @@ export function situacaoDaReabertura(canal: string, r: ReaberturaNoCanal | undef
   const ao = canal === 'food99' ? 'à 99' : 'ao iFood';
   const no = canal === 'food99' ? 'na 99' : 'no iFood';
   if (r.situacao === 'erro') return { texto: `Não reabriu ${no}: ${r.erro ?? 'o canal recusou.'}`, tom: 'erro' };
+  // INT-R1-72: o pedido da pausa ficou sem resposta — o Regem confere no canal antes de dizer "reaberta".
+  if (r.situacao === 'conferindo')
+    return { texto: `Conferindo ${no} se a pausa do Regem ficou lá…${r.erro ? ` (${r.erro})` : ''}`, tom: 'espera' };
   return { texto: `Pedindo a reabertura ${ao}…${r.erro ? ` (${r.erro})` : ''}`, tom: 'espera' };
 }
 

@@ -7,24 +7,34 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import {
+  ASSENTAR_DA_TENTATIVA_MS,
   ERRNO_FORA_DO_HORARIO_DA_99,
+  FOLGA_DA_TENTATIVA_MS,
   MOTIVOS_DA_PAUSA,
   VINCULO_DA_99_MUDOU_NA_PAUSA,
   VINCULO_DA_99_MUDOU_NA_REABERTURA,
   descricaoNoIfood,
   ehPausaDoRegemNoIfood,
+  fimDaPausaNa99,
+  fimDaSerie,
   lojaDa99NaMarca,
   lojaDaIntencao,
   lojaDaMarcaDa99,
   marcaDa99,
+  marcaDaTentativa,
   modalidadeDaLinha99,
   pauseTimeDa99,
   recusaDa99,
+  tentativaDaMarca,
   voltaDaPausa,
   type MotivoDaPausa,
+  type TentativaNoCanal,
 } from '../../common/pausa-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** O vínculo da pausa na 99 (INT-R1-45): a loja do Regem da linha, a loja da 99 da marca e a da intenção. */
+type VinculoDa99 = { unidadeId: string | null; loja99: string | null; lojaDaIntencao: string | null };
 
 /** Uma linha de `pausa_canal` do iFood ou da 99, como a rotina lê. */
 type Linha = {
@@ -55,9 +65,34 @@ type Feito = {
   situacao: 'aplicada' | 'reaberta' | 'erro' | null;
   externoId?: string | null;
   erro: string | null;
-  /** Só na auditoria: por que a reabertura terminou sem a 99 abrir agora (`fora_do_horario_na_99`). */
+  /**
+   * Só na auditoria: por que a reabertura terminou sem a 99 abrir agora (`fora_do_horario_na_99`), ou como a TENTATIVA
+   * cuja resposta se perdeu se resolveu (INT-R1-72: `tentativa_conferida` — estava lá e saiu; `tentativa_nao_ficou`;
+   * `tentativa_ja_acabou` — toda pausa que ela podia ter deixado já tinha acabado).
+   */
   nota?: string;
 };
+
+// INT-R1-72: o que a reabertura diz enquanto confere a tentativa cuja resposta se perdeu (o painel mostra "Conferindo no
+// canal se a pausa do Regem ficou lá…" com isto entre parênteses). Nunca "reaberta" antes de concluir.
+export const CONFERIR_NAO_LEU_A_99 = 'não deu para ler a situação da loja na 99 agora — o Regem confere de novo';
+export const CONFERIR_AINDA_NAO_APARECE = 'o canal ainda não mostra a pausa, e ela pode chegar em instantes — o Regem confere de novo';
+export const CONFERIR_SAIU_CONFERE_DE_NOVO = 'a pausa do Regem saiu do iFood — o Regem confere mais uma vez em instantes';
+export const CONFERIR_99_PAUSADA_COM_OUTRO_FIM =
+  'a 99 está pausada, mas com outro horário de volta — parece pausa feita no app da 99, e o Regem não reabre o que não fez. Para receber pedidos já, abra a loja no app da 99';
+export const CONFERIR_99_PAUSADA_SEM_CONFIRMAR =
+  'a 99 está pausada e não dá para confirmar se é a pausa do Regem — o Regem não reabre o que pode não ser dele. Para receber pedidos já, abra a loja no app da 99';
+const SITUACAO_QUE_ESCONDE_A_PAUSA: Record<string, string> = {
+  desconectada: 'desconectada (o app da loja caiu)',
+  bloqueada: 'bloqueada',
+  sem_entregador: 'sem entregador',
+};
+/** A 99 mostra outra situação por cima da pausa (desconectada, bloqueada, sem entregador): não dá para saber se ela ficou. */
+export const conferirComALoja99 = (estado: string) =>
+  `a 99 mostra a loja ${SITUACAO_QUE_ESCONDE_A_PAUSA[estado] ?? estado} — não dá para saber agora se a pausa do Regem ficou lá; o Regem confere de novo`;
+
+/** A reabertura com a loja fechada à mão no app da 99 (o 56101, ou o detalhe que diz "fechada"): só reabre por lá (INT-R4-07). */
+const REABERTURA_COM_A_LOJA_FECHADA_NA_99 = 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.';
 
 /**
  * Um canal de fora no "⏸ Pausar": se dá para pausar daqui e em que loja a pausa fica. `naoLido` (INT-R1-55): a conexão não
@@ -111,6 +146,14 @@ const isoOuNulo = (v: unknown): string | null => (v == null ? null : new Date(v 
  *
  * A gravação do resultado é CONDICIONAL: se a pausa mudou enquanto a chamada saía (estendeu, reabriu), o id do canal fica
  * gravado e a situação volta a nula — a volta seguinte acerta. Só nuvem; uma volta por vez neste processo.
+ *
+ * A RESPOSTA QUE SE PERDE (INT-R1-72, auditoria de Integrações R1 d8e23ffe): logo antes de pedir a pausa, a rotina grava em
+ * `externo_id` a marca da TENTATIVA (`marcaDaTentativa`: quando saiu, o fim que pode ter deixado, a loja da 99); a resposta
+ * troca pela marca de sempre, a recusa de vez devolve a de antes, e sem resposta que conclua a marca fica. Assim "a pausa
+ * pode estar no canal" (tentativa) não se confunde com "a pausa nunca saiu" (sem marca). Na reabertura, a tentativa se
+ * confere no canal — o iFood pela lista de pausas da loja (tira só as "(pelo Regem)"), a 99 pelo detalhe da loja (reabre só
+ * a pausa com o fim da tentativa) — e, até concluir, o painel mostra "conferindo", nunca "reaberta". A pausa feita fora do
+ * Regem não se toca.
  */
 @Injectable()
 export class PausaNosCanaisService {
@@ -207,25 +250,93 @@ export class PausaNosCanaisService {
     // CLIQUE (mig 551; a pausa antiga, sem ela, segue a regra de antes) e, se a pausa já ficou na 99, a loja de lá (a
     // marca). Ligada a outra loja depois: nada sai, e a marca fica (a pendência identificada).
     const vinculo = { unidadeId: l.unidade_id ?? null, loja99: lojaDaMarcaDa99(l.externo_id), lojaDaIntencao: lojaDaIntencao(l) };
+    // INT-R1-72: a marca pode ser de uma TENTATIVA cuja resposta se perdeu (a pausa pode estar na 99) — não é a marca da
+    // pausa confirmada lá.
+    const tentativa = tentativaDaMarca(l.externo_id);
     if (vigente) {
       // "10 min" × "até o fim do dia" pela MODALIDADE gravada com o fim (mig 540; INT-R1-22) — sem ela, a regra de antes.
       const pauseTime = pauseTimeDa99(new Date(l.ate as Date), agora, modalidadeDaLinha99(l));
       const motivo = MOTIVOS_DA_PAUSA[l.motivo as MotivoDaPausa]?.codigo99 ?? MOTIVOS_DA_PAUSA.outro.codigo99;
-      const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } }, vinculo, {
-        ate: new Date(l.ate as Date),
-        relogio,
-      });
+      // INT-R1-72: a tentativa se grava LOGO ANTES do POST (depois das conferências do vínculo e do prazo) — sem a resposta,
+      // é por ela que a reabertura confere a 99. A pausa já CONFIRMADA lá (a marca de sempre) já garante a reabertura: a
+      // nova ida não troca a marca antes da resposta.
+      const marcar =
+        l.externo_id && !tentativa
+          ? undefined
+          : (loja99: string) => {
+              const em = relogio();
+              return this.marcarTentativa(l, marcaDaTentativa({ em, fim: fimDaSerie(tentativa, fimDaPausaNa99(em, pauseTime)), pauseTime, loja99 }));
+            };
+      const r = await this.food99.situacaoDaLoja(
+        l.tenant_id,
+        { pausar: { pauseTime, motivo } },
+        vinculo,
+        { ate: new Date(l.ate as Date), relogio },
+        marcar,
+      );
       if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_PAUSA, nota: 'vinculo_da_99_mudou' };
       // INT-R1-62: o fim chegou antes do envio (a leitura do token, o iFood do mesmo lote): pausa nova não sai — reconcilia
       // já como a pausa acabada (sem a marca: nada a reabrir; com ela: reabre a loja de lá).
       if (r.venceu) return this.na99(l, false, relogio(), relogio);
+      // A pausa mudou entre a leitura e o envio (estendeu, reabriu): nada saiu — a volta seguinte acerta.
+      if (r.mudou) return { situacao: null, erro: null };
       if (r.ok) return { situacao: 'aplicada', externoId: marcaDa99(pauseTime, r.loja99), erro: null };
       const x = recusaDa99(r.errno, r.errmsg);
-      return { situacao: x.repetir ? null : 'erro', erro: x.erro };
+      // INT-R1-72: sem resposta que conclua (a rede, o sistema ou o limite da 99), a marca da tentativa FICA — a pausa pode
+      // ter ficado lá. A recusa de vez diz que não ficou: volta a marca de antes (a tentativa anterior, ou nada).
+      if (x.repetir) return { situacao: null, erro: x.erro };
+      return { situacao: 'erro', externoId: l.externo_id ?? null, erro: x.erro };
     }
     // Reabrir só o que o Regem pausou: sem a marca, a 99 nunca foi pausada por aqui (ou já reabriu).
     if (!l.externo_id) return { situacao: 'reaberta', erro: null };
-    const r = await this.food99.situacaoDaLoja(l.tenant_id, { reabrir: true }, vinculo);
+    // INT-R1-72: a resposta da pausa se perdeu — confere na 99 antes de reabrir (ou de dizer que reabriu).
+    if (tentativa) return this.conferirTentativaNa99(l, tentativa, vinculo, agora);
+    return this.reabrirNa99(l, vinculo);
+  }
+
+  /**
+   * INT-R1-72 (auditoria de Integrações R1 d8e23ffe): a reabertura de uma pausa cuja resposta se perdeu. A 99 não dá id de
+   * pausa: confere pelo detalhe da loja (doc 1943) da MESMA loja da 99 para onde a tentativa saiu (o vínculo). Não pausada —
+   * passado o tempo de a 99 aplicar — não há o que reabrir; pausada com o fim que a tentativa daria (10/20/30 min a partir do
+   * envio) é a do Regem: reabre; pausada com outro fim, ou sem como confirmar ("até o fim do dia"), não toca — a pausa pode
+   * ser do app da 99 — e fica conferindo até ela acabar. Toda pausa que a série podia ter deixado já acabou: nada a fazer.
+   */
+  private async conferirTentativaNa99(l: Linha, t: TentativaNoCanal, vinculo: VinculoDa99, agora: Date): Promise<Feito> {
+    if (t.fim && agora.getTime() >= t.fim.getTime() + FOLGA_DA_TENTATIVA_MS)
+      return { situacao: 'reaberta', externoId: null, erro: null, nota: 'tentativa_ja_acabou' };
+    const r = await this.food99!.situacaoDaLoja(l.tenant_id, { ler: true }, vinculo);
+    if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_REABERTURA, nota: 'vinculo_da_99_mudou' };
+    const s = r.situacao;
+    if (!s) return { situacao: null, erro: CONFERIR_NAO_LEU_A_99 };
+    // O `sub_biz_status` inteiro (doc 1943; `situacao-99.ts`), valor a valor (V20).
+    switch (s.estado) {
+      case 'aberta':
+      case 'fora_do_horario':
+        // A pausa do Regem não está lá (fora do horário a 99 segue o horário dela e volta sozinha — ERR-1255). Antes de a 99
+        // ter tempo de aplicar a tentativa, ainda não conclui.
+        if (agora.getTime() - t.em.getTime() < ASSENTAR_DA_TENTATIVA_MS) return { situacao: null, erro: CONFERIR_AINDA_NAO_APARECE };
+        return { situacao: 'reaberta', externoId: null, erro: null, nota: s.estado === 'aberta' ? 'tentativa_nao_ficou' : 'fora_do_horario_na_99' };
+      case 'fechada':
+        // Fechada à mão no app da 99: pela regra da 99 só reabre por lá — o mesmo do 56101 na reabertura (INT-R4-07).
+        return { situacao: 'erro', erro: REABERTURA_COM_A_LOJA_FECHADA_NA_99 };
+      case 'pausada': {
+        // É a do Regem? A 99 não dá id de pausa: a identidade é o fim que a última tentativa daria (10/20/30 min do envio).
+        const esperado = t.pauseTime != null ? fimDaPausaNa99(t.em, t.pauseTime) : null;
+        const fimLa = s.ate ? Date.parse(s.ate) : NaN;
+        if (!esperado || !Number.isFinite(fimLa)) return { situacao: null, erro: CONFERIR_99_PAUSADA_SEM_CONFIRMAR };
+        if (Math.abs(fimLa - esperado.getTime()) > FOLGA_DA_TENTATIVA_MS) return { situacao: null, erro: CONFERIR_99_PAUSADA_COM_OUTRO_FIM };
+        const f = await this.reabrirNa99(l, vinculo);
+        return f.situacao === 'reaberta' && !f.nota ? { ...f, nota: 'tentativa_conferida' } : f;
+      }
+      default:
+        // Desconectada, bloqueada, sem entregador: a 99 mostra outra situação por cima — não dá para saber se a pausa ficou.
+        return { situacao: null, erro: conferirComALoja99(s.estado) };
+    }
+  }
+
+  /** O `store_status` 1 (doc 1949 "Set Store Online") à loja da 99 desta pausa, e o que a resposta quer dizer. */
+  private async reabrirNa99(l: Linha, vinculo: VinculoDa99): Promise<Feito> {
+    const r = await this.food99!.situacaoDaLoja(l.tenant_id, { reabrir: true }, vinculo);
     // Nunca "reaberta" sem a 99 de ANTES reabrir: a linha fica em erro com a marca, e o painel da loja da pausa mostra.
     if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_REABERTURA, nota: 'vinculo_da_99_mudou' };
     if (r.ok) return { situacao: 'reaberta', externoId: null, erro: null };
@@ -235,7 +346,7 @@ export class PausaNosCanaisService {
     const x = recusaDa99(r.errno, r.errmsg);
     // Na reabertura, o 56101 é a loja fechada à mão no app da 99 — pela regra da 99, só reabre por lá (a frase da pausa,
     // "pause de novo", não serve aqui). O painel mostra este texto na faixa da reabertura (INT-R4-07).
-    const erro = r.errno === 56101 ? 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.' : x.erro;
+    const erro = r.errno === 56101 ? REABERTURA_COM_A_LOJA_FECHADA_NA_99 : x.erro;
     return { situacao: x.repetir ? null : 'erro', erro };
   }
 
@@ -245,26 +356,37 @@ export class PausaNosCanaisService {
     if (!this.orzuni) return { situacao: 'erro', erro: 'O iFood pelo Orzuni não está disponível nesta instalação.' };
     if (!l.unidade_id) return { situacao: 'erro', erro: 'Escolha a loja no topo da tela para pausar o iFood dela.' };
     const u = l.unidade_id;
+    // INT-R1-72: a marca pode ser de uma TENTATIVA cuja resposta se perdeu — não é id de pausa no iFood (nada a remover por
+    // ela: a pausa, se ficou, se acha pela lista ou pela recusa `interrupcao_sobreposta`).
+    const tentativa = tentativaDaMarca(l.externo_id);
     // A pausa velha sai antes de tudo (reabrir, estender ou pausar de novo).
     let removeu = false;
-    if (l.externo_id) {
+    if (l.externo_id && !tentativa) {
       const rm = await this.orzuni.remover(l.tenant_id, u, l.externo_id);
       if (!rm.ok) return { situacao: rm.repetir ? null : 'erro', erro: rm.erro };
       removeu = true;
     }
-    if (!vigente) return { situacao: 'reaberta', externoId: null, erro: null };
+    if (!vigente) return tentativa ? this.conferirTentativaNoIfood(l, u, tentativa, agora) : { situacao: 'reaberta', externoId: null, erro: null };
     const fim = new Date(l.ate as Date);
+    // Com uma tentativa que pode estar lá, não é erro de vez: a pausa acaba em instantes e a reabertura a confere.
     if (fim.getTime() - agora.getTime() < MENOS_QUE_ISTO_NAO_PAUSA_MS)
-      return { situacao: 'erro', ...(removeu ? { externoId: null } : {}), erro: 'Falta menos de um minuto: o iFood não pausa por tão pouco.' };
+      return { situacao: tentativa ? null : 'erro', ...(removeu ? { externoId: null } : {}), erro: 'Falta menos de um minuto: o iFood não pausa por tão pouco.' };
     const descricao = descricaoNoIfood(l.motivo, l.motivo_texto);
     const base = [l.id, isoOuNulo(l.pausado_em) ?? '', fim.toISOString()];
+    // INT-R1-72: a tentativa se grava LOGO ANTES de pedir a pausa ao iFood — sem a resposta, é por ela que a reabertura confere
+    // (e tira) a pausa do Regem que pode ter ficado lá. A pausa que mudou no meio não sai.
+    if (!(await this.marcarTentativa(l, marcaDaTentativa({ em: agora, fim: fimDaSerie(tentativa, fim), pauseTime: null, loja99: null }))))
+      return { situacao: null, erro: null, ...(removeu ? { externoId: null } : {}) };
+    // O que fica do Regem no iFood se esta tentativa for recusada de vez: a tentativa de antes (pode estar lá), ou nada.
+    const semEsta = tentativa ? l.externo_id : null;
     let r = await this.orzuni.criar(l.tenant_id, u, { inicio: agora, fim, descricao, chave: base });
     if (!r.ok && r.sobreposta && ehPausaDoRegemNoIfood(r.sobreposta.descricao)) {
       const s = r.sobreposta;
       // A pausa é do Regem (uma criação cuja resposta se perdeu, ou uma pausa antiga): com o mesmo fim, vale ela.
       if (s.fim && Math.abs(Date.parse(s.fim) - fim.getTime()) < 90_000) return { situacao: 'aplicada', externoId: s.id, erro: null };
       const rm = await this.orzuni.remover(l.tenant_id, u, s.id);
-      if (!rm.ok) return { situacao: rm.repetir ? null : 'erro', ...(removeu ? { externoId: null } : {}), erro: rm.erro };
+      // A pausa do Regem que está lá não saiu: a marca da tentativa FICA — a reabertura a acha pela lista e a tira.
+      if (!rm.ok) return { situacao: rm.repetir ? null : 'erro', erro: rm.erro };
       // Outra chave: o Orzuni devolveria a recusa guardada para a mesma chave e o mesmo pedido.
       r = await this.orzuni.criar(l.tenant_id, u, { inicio: agora, fim, descricao, chave: [...base, 'de-novo'] });
     }
@@ -273,11 +395,41 @@ export class PausaNosCanaisService {
       const ate = r.sobreposta.fim ? ` até ${voltaDaPausa(new Date(r.sobreposta.fim), agora).texto.replace(/^às /, '')}` : '';
       return {
         situacao: 'erro',
-        ...(removeu ? { externoId: null } : {}),
+        externoId: semEsta,
         erro: `O iFood já tem uma pausa feita fora do Regem${ate} — reabra no Gestor de Pedidos e pause de novo.`,
       };
     }
-    return { situacao: r.repetir ? null : 'erro', ...(removeu ? { externoId: null } : {}), erro: r.erro };
+    // INT-R1-72: sem resposta que conclua (a rede, o Orzuni ocupado), a marca da tentativa FICA — a pausa pode ter ficado no
+    // iFood. A recusa de vez diz que não ficou.
+    return r.repetir ? { situacao: null, erro: r.erro } : { situacao: 'erro', externoId: semEsta, erro: r.erro };
+  }
+
+  /**
+   * INT-R1-72 (auditoria de Integrações R1 d8e23ffe): a reabertura de uma pausa do iFood cuja resposta se perdeu. Lê as
+   * pausas da loja pelo Orzuni (`interrupcoes_listar`, a ligação da loja) e tira SÓ as do Regem (a descrição "(pelo Regem)")
+   * que ainda valem — a feita no Gestor de Pedidos não se toca. Sem nenhuma, passado o tempo de a chamada perdida chegar,
+   * não há o que reabrir; tiradas nesse tempo, confere mais uma vez. A leitura que falha fica conferindo (nunca "reaberta").
+   * Toda pausa que a série podia ter deixado já acabou (o iFood tira a pausa no fim dela): nada a fazer.
+   */
+  private async conferirTentativaNoIfood(l: Linha, u: string, t: TentativaNoCanal, agora: Date): Promise<Feito> {
+    if (t.fim && agora.getTime() >= t.fim.getTime() + FOLGA_DA_TENTATIVA_MS)
+      return { situacao: 'reaberta', externoId: null, erro: null, nota: 'tentativa_ja_acabou' };
+    const lida = await this.orzuni!.pausasDaLoja(l.tenant_id, u);
+    if (!lida.ok) return { situacao: lida.repetir ? null : 'erro', erro: `não deu para conferir no iFood se a pausa do Regem ficou lá: ${lida.erro}` };
+    const assentando = agora.getTime() - t.em.getTime() < ASSENTAR_DA_TENTATIVA_MS;
+    const nossas = lida.pausas.filter((p) => ehPausaDoRegemNoIfood(p.descricao) && !(p.fim && Date.parse(p.fim) <= agora.getTime()));
+    if (!nossas.length) {
+      if (assentando) return { situacao: null, erro: CONFERIR_AINDA_NAO_APARECE };
+      // A volta anterior já tirou a pausa do Regem (o aviso dela ficou na linha): a auditoria diz que estava lá e saiu.
+      const tirou = l.externo_erro === CONFERIR_SAIU_CONFERE_DE_NOVO;
+      return { situacao: 'reaberta', externoId: null, erro: null, nota: tirou ? 'tentativa_conferida' : 'tentativa_nao_ficou' };
+    }
+    for (const p of nossas) {
+      const rm = await this.orzuni!.remover(l.tenant_id, u, p.id);
+      if (!rm.ok) return { situacao: rm.repetir ? null : 'erro', erro: rm.erro };
+    }
+    if (assentando) return { situacao: null, erro: CONFERIR_SAIU_CONFERE_DE_NOVO };
+    return { situacao: 'reaberta', externoId: null, erro: null, nota: 'tentativa_conferida' };
   }
 
   // ── o resultado na linha ────────────────────────────────────────────────────────────────────────────────────────
@@ -299,6 +451,22 @@ export class PausaNosCanaisService {
            and externo_situacao is not distinct from ${l.externo_situacao}
           then ${f.situacao} else null end
        where id = ${l.id}::uuid and tenant_id = ${l.tenant_id}::uuid`);
+  }
+
+  /**
+   * INT-R1-72: grava a marca da tentativa em `externo_id` LOGO ANTES de pedir a pausa ao canal — só se a pausa ainda é a que
+   * a volta leu (a mesma condição de `gravar`); mudou no meio (estendeu, reabriu, pausou de novo): nada sai e a volta seguinte
+   * acerta. É a linha durável do que talvez tenha ficado no canal (V147): a resposta pode se perder depois daqui.
+   */
+  private async marcarTentativa(l: Linha, marca: string): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      update pausa_canal set externo_id = ${marca}
+       where id = ${l.id}::uuid and tenant_id = ${l.tenant_id}::uuid
+         and date_trunc('milliseconds', ate) is not distinct from ${isoOuNulo(l.ate)}::timestamptz
+         and date_trunc('milliseconds', pausado_em) is not distinct from ${isoOuNulo(l.pausado_em)}::timestamptz
+         and externo_situacao is not distinct from ${l.externo_situacao}
+      returning id`);
+    return ((r.rows ?? r) as any[]).length > 0;
   }
 
   private async auditar(l: Linha, f: Feito) {

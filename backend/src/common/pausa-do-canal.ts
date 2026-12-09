@@ -374,11 +374,72 @@ export function lojaDa99NaMarca(appShopId: string): string {
 /** A marca de que FOI o Regem que pausou a 99: o `pause_time` e a loja da 99 onde ficou (a marca antiga não tem a loja). */
 export const marcaDa99 = (pauseTime: number, loja99: string | null | undefined): string => `pause_time:${pauseTime}${loja99 ? `@${loja99}` : ''}`;
 
-/** A loja da 99 que a marca guarda — nula na marca antiga (`pause_time:N`), que só confere a loja do Regem. */
+/**
+ * A loja da 99 que a marca guarda — nula na marca antiga (`pause_time:N`), que só confere a loja do Regem. A marca de
+ * TENTATIVA (INT-R1-72) guarda a loja da 99 para onde a pausa saiu: a conferência e a reabertura vão só a ela.
+ */
 export function lojaDaMarcaDa99(marca: string | null | undefined): string | null {
   const m = /^pause_time:\d+@([0-9a-f]{16})$/.exec(String(marca ?? ''));
-  return m ? m[1] : null;
+  return m ? m[1] : tentativaDaMarca(marca)?.loja99 ?? null;
 }
+
+/**
+ * A TENTATIVA DE PAUSA CUJA RESPOSTA NÃO CHEGOU (INT-R1-72, auditoria de Integrações R1 d8e23ffe, 09/12/2026). A rotina grava
+ * esta marca em `externo_id` LOGO ANTES de mandar a pausa ao canal; a resposta que chega a troca pela marca de sempre (o id
+ * da interrupção no iFood, `pause_time:N@loja` na 99) e a recusa de vez devolve a de antes. Sem resposta (a rede caiu, o
+ * tempo acabou, o canal disse "erro do sistema"), a marca FICA: a pausa pode estar no canal. Antes, a resposta perdida
+ * deixava `externo_id` vazio — igual à pausa que nunca saiu — e a reabertura terminava "reaberta" sem mandar nada, com o
+ * iFood e a 99 pausados.
+ *
+ * Guarda: `em` (quando a última tentativa saiu), `fim` (o fim MAIS TARDIO que alguma tentativa da série pode ter deixado
+ * no canal; nulo = não se sabe — a 99 "até o fim do dia"), o `pause_time` da última tentativa na 99 e a loja da 99 para onde
+ * ela foi. Formato `tentativa:<em ms>:<fim ms|->:<pause_time|->[@<loja da 99>]`. A tela não lê o conteúdo: só que é uma
+ * tentativa (a reabertura fica "conferindo" — `reaberturaDaLinha`).
+ */
+export type TentativaNoCanal = { em: Date; fim: Date | null; pauseTime: number | null; loja99: string | null };
+
+const MARCA_DA_TENTATIVA = /^tentativa:(\d{10,16}):(\d{10,16}|-):([1-4]|-)(?:@([0-9a-f]{16}))?$/;
+
+export function marcaDaTentativa(t: TentativaNoCanal): string {
+  return `tentativa:${t.em.getTime()}:${t.fim ? t.fim.getTime() : '-'}:${t.pauseTime ?? '-'}${t.loja99 ? `@${t.loja99}` : ''}`;
+}
+
+/** A tentativa que a marca guarda; null se a marca não é de tentativa (vazia, o id do iFood, a marca da 99 aplicada). */
+export function tentativaDaMarca(marca: unknown): TentativaNoCanal | null {
+  const m = MARCA_DA_TENTATIVA.exec(String(marca ?? ''));
+  if (!m) return null;
+  return {
+    em: new Date(Number(m[1])),
+    fim: m[2] === '-' ? null : new Date(Number(m[2])),
+    pauseTime: m[3] === '-' ? null : Number(m[3]),
+    loja99: m[4] ?? null,
+  };
+}
+
+/**
+ * O fim mais tardio da série: o desta tentativa e o da tentativa de antes (quando a marca de antes também era de tentativa —
+ * as duas podem ter ficado no canal). Nulo se algum não se sabe.
+ */
+export function fimDaSerie(antes: TentativaNoCanal | null, fim: Date | null): Date | null {
+  if (!fim) return null;
+  if (!antes) return fim;
+  if (!antes.fim) return null;
+  return antes.fim.getTime() > fim.getTime() ? antes.fim : fim;
+}
+
+/** O fim que a 99 dá à pausa de `pause_time` 1 a 3 (10, 20 ou 30 min a partir de quando a aplica); o 4 (fim do dia): não se sabe. */
+export function fimDaPausaNa99(em: Date, pauseTime: number): Date | null {
+  const min = (TEMPOS_DA_99 as readonly number[])[pauseTime - 1];
+  return min ? new Date(em.getTime() + min * 60_000) : null;
+}
+
+/**
+ * Depois de mandar a pausa, o canal pode demorar a mostrá-la (a 99 aceita e aplica depois: o `shopStatus` confirma; o
+ * Orzuni pode ainda estar terminando a chamada que caiu do lado de cá). Antes disto, "a pausa não está lá" não conclui.
+ */
+export const ASSENTAR_DA_TENTATIVA_MS = 2 * 60_000;
+/** A folga ao comparar o fim que o canal mostra com o da tentativa (o canal aplica alguns instantes depois do envio). */
+export const FOLGA_DA_TENTATIVA_MS = 3 * 60_000;
 
 /** O resumo da loja da 99 como a nuvem o manda ao servidor da loja (só o formato de `lojaDa99NaMarca`; o resto é nulo). */
 export function lojaDa99Lida(x: unknown): string | null {
@@ -457,11 +518,13 @@ export function externoDaLinha(row: any): ExternoDaPausa {
  * loja fechada no app) ficava só na linha — o painel dizia "disponível, sem pausa, sem erro" com a loja fechada lá.
  *  • `reabrindo`: o canal ainda tem a pausa do Regem (`externo_id`) e a rotina vai pedir a reabertura (o erro, se veio, é de
  *    uma tentativa que se repete);
+ *  • `conferindo` (INT-R1-72): a resposta da pausa se perdeu (a marca é de TENTATIVA) — a rotina confere no canal se a
+ *    pausa do Regem ficou lá antes de reabrir; até concluir, o painel não diz "reaberta" (o erro, se veio, diz por quê);
  *  • `erro`: o canal recusou a reabertura de vez — a pausa do Regem continua lá;
  *  • `reaberta`: o canal confirmou (só nos primeiros minutos: depois é só "sem pausa").
  * A pausa que o canal recusou (nunca pausou lá: sem `externo_id`) não tem reabertura a mostrar.
  */
-export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'conferindo' | 'reaberta' | 'erro'; erro: string | null };
 
 /** Por quanto tempo a confirmação da reabertura ainda aparece (o painel relê a cada 15 s). */
 export const CONFIRMACAO_DA_REABERTURA_MS = 10 * 60_000;
@@ -477,6 +540,7 @@ export function reaberturaDaLinha(row: any, agora: Date = new Date()): Reabertur
   }
   if (!id) return null;
   if (s === 'erro') return { situacao: 'erro', erro: erro ?? 'O canal não reabriu.' };
+  if (tentativaDaMarca(id)) return { situacao: 'conferindo', erro };
   return { situacao: 'reabrindo', erro };
 }
 
