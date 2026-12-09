@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Atendente — no chat do iFood e da 99, a IA recebe o pedido da conversa (09/12; PR #1694; ERR-1707; sem migration; ramo
+  `fix/atendente-chat-pedido`).**
+  O resumo do pedido que a ponte monta (situação, quem entrega, saiu às, previsão) não chegava à IA, e ela passava à equipe o
+  "já saiu?". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja); na nuvem vale com o merge.
+  **Não pede `.exe`** (nada do `edge/`, do sync nem do instalador) nem APK.
+
 - **Delivery — o "Agora:" do resultado do acerto conta as entregas recebidas (09/12; PR #1693; o que ficou para depois no
   #1690; sem migration; ramo `feat/acerto-agora-entregas`).**
   **Vai no `.zip`** (só a tela): depois de "Receber N comandas", a linha "Agora:" diz quantas entregas recebidas entram no

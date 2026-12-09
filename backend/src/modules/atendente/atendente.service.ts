@@ -35,6 +35,7 @@ import {
   perguntaDoTexto,
   porOLinkAnunciado,
   prepararResposta,
+  pedidoDoChatParaAIa,
   resumoDoCliente,
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
@@ -329,7 +330,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A2 (medido em 29/11): a "situação da loja agora" traz a hora com os minutos — sai do trecho em cache e vai antes do bloco
     // da conversa (o mesmo texto, na mesma ordem), senão cada mensagem regravava as instruções inteiras no cache.
     const { fixas, agora: situacaoDeAgora } = separarAgoraDasInstrucoes(instrucoes || INSTRUCOES_DE_RESERVA);
-    const daConversa = [situacaoDeAgora, sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto), impaciente: msg?.impaciente })].filter(Boolean).join('\n\n');
+    // ERR-1707: no chat do iFood e da 99, o pedido da conversa (o campo `pedido` que a ponte montou) vai junto — sem ele a IA
+    // não sabia a situação e passava à equipe o "já saiu?".
+    const daConversa = [
+      situacaoDeAgora,
+      sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto), impaciente: msg?.impaciente, pedidoDoChat: pedidoDoChatParaAIa(msg) }),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     // A2 (medido em 29/11: 5 de 7 respostas começavam por ele, 2,5 a 5,3 s cada): o ver_pedido devolve exatamente o contexto lido
     // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
