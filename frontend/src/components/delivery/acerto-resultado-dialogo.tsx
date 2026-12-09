@@ -118,7 +118,7 @@ export function AcertoResultadoDialogo({
             </p>
           )}
           <p>
-            <b>Agora:</b> {fraseDoAgora(r.emAberto, pagos, nome)}
+            <b>Agora:</b> {fraseDoAgora(r.emAberto, pagos, nome, recebidas)}
           </p>
         </div>
       </div>
