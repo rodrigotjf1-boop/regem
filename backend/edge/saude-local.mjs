@@ -6,9 +6,15 @@
 //   PÁGINA DE ENTRADA da web local (GET /entrar na porta pública da instalação, a do atalho "Regem (servidor local)") — só
 //   passa com 200 e conteúdo. Antes a atualização aprovava a versão com o /entrar respondendo 500 o tempo todo. Sem o 3º
 //   argumento (o atualizar.ps1 de um pacote anterior), nada muda.
+//   EDGE-R2-23 (auditoria do edge, PDF cdf7a7e3): o /entrar respondia 200 com o HTML e o JS que ele carrega
+//   (/_next/static/chunks/entrar.js) dava 404 — a volta aprovava e a tela de entrada ficava quebrada. Agora, com a página
+//   respondendo, cada /_next/static/... que o HTML referencia (src= e href=, até 60) é pedido também, pela mesma conexão
+//   (HTTPS ou HTTP) — só passa com 200 em todos. Não substitui o manifesto que a reversão confere ANTES de parar os serviços
+//   (atualizacao-comum.ps1, Conferir-EntradaDaWeb): este confere o que o servidor SERVE, depois de subir.
 //   Saída: 0 = respondeu (e, se informada, na versão esperada) · 1 = respondeu em OUTRA versão
 //          · 2 = não respondeu (inclui o BANCO fora: o /ping devolve 503, e imprime "banco-fora")
-//          · 4 = a API certa, mas a página de entrada não (imprime "web-http-<status>", "web-vazia" ou "web-sem-resposta").
+//          · 4 = a API certa, mas a página de entrada não (imprime "web-http-<status>", "web-vazia" ou "web-sem-resposta"),
+//            ou um arquivo que ela carrega não (imprime "web-recurso-<status> <caminho>" ou "web-recurso-sem-resposta <caminho>").
 //
 // Antes o health-check aceitava "a porta TCP abriu" (ERR-048): o PowerShell 5.1 falha o TLS com
 // o certificado local e o fallback por porta dava OK até para um processo que caía em seguida,
@@ -24,15 +30,16 @@ const [, , portaArg, esperada, portaWebArg] = process.argv;
 const porta = Number(portaArg) || 3001;
 const portaWeb = Number(portaWebArg) || 0;
 
-// A página de entrada da web: { status, corpo } ou null (sem resposta HTTP).
-function entrar(mod) {
+// Um GET na web local: { status, corpo } ou null (sem resposta HTTP). `limite` = quanto do corpo guardar (o resto é lido e
+// descartado).
+function pedirNaWeb(mod, caminho, accept, limite) {
   return new Promise((resolve) => {
     const req = mod.get(
-      { host: '127.0.0.1', port: portaWeb, path: '/entrar', rejectUnauthorized: false, timeout: 8000, headers: { accept: 'text/html' } },
+      { host: '127.0.0.1', port: portaWeb, path: caminho, rejectUnauthorized: false, timeout: 8000, headers: { accept } },
       (res) => {
         let corpo = '';
         res.setEncoding('utf8');
-        res.on('data', (c) => { if (corpo.length < 65536) corpo += c; });
+        res.on('data', (c) => { if (corpo.length < limite) corpo += c; });
         res.on('end', () => resolve({ status: res.statusCode, corpo }));
         res.on('error', () => resolve(null));
       },
@@ -40,6 +47,20 @@ function entrar(mod) {
     req.on('timeout', () => req.destroy());
     req.on('error', () => resolve(null));
   });
+}
+
+// A página de entrada da web: { status, corpo } ou null (sem resposta HTTP). Até 512 KB do HTML (as referências a conferir).
+const entrar = (mod) => pedirNaWeb(mod, '/entrar', 'text/html', 524288);
+
+// Os /_next/static/... que o HTML da página de entrada referencia (scripts, folhas de estilo, preload) — sem repetir, até 60.
+const MAX_RECURSOS = 60;
+function recursosDaPagina(html) {
+  const vistos = new Set();
+  for (const m of String(html).matchAll(/(?:src|href)\s*=\s*"(\/_next\/static\/[^"#]+)"/g)) {
+    vistos.add(m[1].replace(/&amp;/g, '&'));
+    if (vistos.size >= MAX_RECURSOS) break;
+  }
+  return [...vistos];
 }
 
 function ping(mod) {
@@ -80,7 +101,12 @@ if (esperada && String(r.versao) !== String(esperada)) {
   process.exit(1);
 }
 if (portaWeb) {
-  const w = (await entrar(https)) ?? (await entrar(http));
+  let mod = https;
+  let w = await entrar(https);
+  if (!w) {
+    mod = http;
+    w = await entrar(http);
+  }
   if (!w) {
     console.log('web-sem-resposta');
     process.exit(4);
@@ -92,6 +118,18 @@ if (portaWeb) {
   if (!w.corpo.trim()) {
     console.log('web-vazia');
     process.exit(4);
+  }
+  // EDGE-R2-23: o que a página carrega responde também (a página sem o JS dela é a tela de entrada quebrada).
+  for (const caminho of recursosDaPagina(w.corpo)) {
+    const r2 = await pedirNaWeb(mod, caminho, '*/*', 0);
+    if (!r2) {
+      console.log(`web-recurso-sem-resposta ${caminho}`);
+      process.exit(4);
+    }
+    if (r2.status !== 200) {
+      console.log(`web-recurso-${r2.status} ${caminho}`);
+      process.exit(4);
+    }
   }
 }
 console.log(String(r.versao ?? ''));

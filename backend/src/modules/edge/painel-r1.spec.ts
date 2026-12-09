@@ -256,7 +256,8 @@ describe('EDGE-R1-70: "Verificar atualização" com a política de rede do servi
     s.transporteDaNuvem = transporte;
     s.setState = async (k: string, v: string) => void (estado[k] = v);
     // EDGE-R1-126: a oferta vai numa instrução só (`gravarOferta`) — a de verdade: atualizacao-status-r1.spec.ts.
-    s.gravarOferta = async (v: Record<string, string>) => void Object.assign(estado, v);
+    // EDGE-R2-27: devolve se gravou (a oferta mais nova já guardada = false; aqui, sempre a única).
+    s.gravarOferta = async (v: Record<string, string>) => (Object.assign(estado, v), true);
     return { s, estado };
   }
 

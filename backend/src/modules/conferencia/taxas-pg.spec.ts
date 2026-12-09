@@ -90,6 +90,94 @@ descrever('Taxas e margem da loja (Postgres real)', () => {
     expect((await q(`select taxas -> 'geral' ->> 'margem' as m from catalogo_taxas where tenant_id = $1`, [e.t]))[0].m).toBe('22');
   });
 
+  // INT-R1-87: segura a GRAVAÇÃO das taxas (a do código antigo — `insert … on conflict do update` — e a de agora — `update
+  // catalogo_taxas`), pelo pool e pelas conexões das transações, até as duas chegarem ou o prazo passar. No código que lê sem
+  // trava, as duas leituras já aconteceram quando a primeira gravação sai: a segunda grava por cima o que a primeira mudou. No
+  // de agora, a segunda espera a trava da linha — só uma gravação chega, o prazo a solta e a outra relê depois do commit.
+  function segurarAsGravacoes(n: number, prazoMs = 600): () => void {
+    const ehGravacao = /^\s*insert\s+into\s+"?catalogo_taxas"?[\s\S]*do\s+update|^\s*update\s+"?catalogo_taxas"?/i;
+    let chegaram = 0;
+    let soltar!: () => void;
+    const solta = new Promise<void>((r) => (soltar = r));
+    const prazo = setTimeout(soltar, prazoMs);
+    const embrulhar = (alvo: any) => {
+      const original = alvo.query;
+      alvo.query = async function (...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (ehGravacao.test(texto)) {
+          if (++chegaram >= n) soltar();
+          await solta;
+        }
+        return original.apply(alvo, args);
+      };
+      return () => void (alvo.query = original);
+    };
+    const desfazer: (() => void)[] = [embrulhar(pool)];
+    const conectar = pool.connect;
+    (pool as any).connect = function (...args: any[]) {
+      // `pool.query` pede a conexão por callback (essa já passou pelo `query` embrulhado do pool): segue como era.
+      if (typeof args[0] === 'function') return (conectar as any).apply(pool, args);
+      return (conectar as any).apply(pool, args).then((cliente: any) => {
+        segurar(cliente);
+        return cliente;
+      });
+    };
+    const segurar = (cliente: any) => {
+      if (!cliente.__segurado) {
+        cliente.__segurado = true;
+        const volta = embrulhar(cliente);
+        desfazer.push(() => {
+          volta();
+          delete cliente.__segurado;
+        });
+      }
+    };
+    return () => {
+      clearTimeout(prazo);
+      soltar();
+      (pool as any).connect = conectar;
+      for (const d of desfazer) d();
+    };
+  }
+  const comissaoEMargem = async (t: string) =>
+    (await q(`select (taxas -> 'ifood' -> 'loja' ->> 'com')::numeric::float as com, (taxas -> 'geral' ->> 'margem')::numeric::float as margem from catalogo_taxas where tenant_id = $1`, [t]))[0];
+
+  it('INT-R1-87: dois gestores na mesma leitura (comissão 12%) — um salva a comissão em 18%, o outro só a margem em 28%: ficam as duas', async () => {
+    const e = await empresa();
+    await svc.salvar(e.t, null, { taxas: { geral: { margem: 20 } } }, presidente); // a loja já tem as taxas salvas
+    expect(await comissaoEMargem(e.t)).toEqual({ com: 12, margem: 20 });
+    auditados.length = 0;
+    const desfazer = segurarAsGravacoes(2);
+    try {
+      await Promise.all([
+        svc.salvar(e.t, null, { taxas: { ifood: { loja: { com: 18 } } } }, presidente),
+        svc.salvar(e.t, null, { taxas: { geral: { margem: 28 } } }, gerente),
+      ]);
+    } finally {
+      desfazer();
+    }
+    // Antes: as duas leram 12% e 20%; a segunda gravação voltava a comissão a 12% (ou a margem a 20%).
+    expect(await comissaoEMargem(e.t)).toEqual({ com: 18, margem: 28 });
+    // Cada salvar registra o seu; o segundo a gravar já parte do que o primeiro deixou (a ordem é a do banco).
+    expect(auditados).toHaveLength(2);
+    expect(auditados.map((a) => [a.detalhe.para.ifood.loja.com, a.detalhe.para.geral.margem])).toContainEqual([18, 28]);
+  });
+
+  it('INT-R1-87: o primeiro cadastro também passa pela trava — dois gestores salvando juntos numa loja sem taxas: ficam as duas', async () => {
+    const e = await empresa();
+    const desfazer = segurarAsGravacoes(2);
+    try {
+      await Promise.all([
+        svc.salvar(e.t, null, { taxas: { ifood: { loja: { com: 18 } } } }, presidente),
+        svc.salvar(e.t, null, { taxas: { geral: { margem: 28 } } }, gerente),
+      ]);
+    } finally {
+      desfazer();
+    }
+    expect(await comissaoEMargem(e.t)).toEqual({ com: 18, margem: 28 });
+    expect(await q(`select count(*)::int as n from catalogo_taxas where tenant_id = $1`, [e.t])).toEqual([{ n: 1 }]);
+  });
+
   it('os números das vendas: itens por pedido e pagos na entrega da LOJA (90 dias); o faturamento da EMPRESA só ao presidente', async () => {
     const e = await empresa(2);
     await pedido(e.t, e.lojas[0], 'ifood', 2, true, 60);

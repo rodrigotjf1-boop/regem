@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { prazoDoCodigo, relogioMonotonico } from '@/lib/prazo-do-codigo';
 import { useRouter } from 'next/navigation';
 import { Ban, KeyRound, Plus, Printer, RotateCcw, Settings2, Tv } from 'lucide-react';
 import { api, getCategoria, getToken, getUnidadeAtual } from '@/lib/api';
@@ -26,8 +25,9 @@ import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
 import { FaixaDaPonteNosPcs } from '@/components/equipamentos/faixa-da-ponte-pcs';
 import { TelaSenhasGaveta } from '@/components/senhas/tela-senhas-gaveta';
 import {
-  agruparPorPc, avisoDosNomes, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, nomeDaUnidade, nomeDoSetorDaLista, opcoesPorId, podeReativar,
-  seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe, TIPOS_DO_SERVIDOR_DA_LOJA, valorNoFiltro, type ServidorAtivo,
+  agruparPorPc, avisoDaListaDesatualizada, avisoDosNomes, conexaoDe, ehGogem, estadoDaListaDeEquipamentos, ESTADO_NAO_LIDO, ligacaoDe, listaDepoisDaFalha,
+  nomeDaUnidade, nomeDoSetorDaLista, opcoesPorId, podeReativar, seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe, TIPOS_DO_SERVIDOR_DA_LOJA,
+  valorNoFiltro, type ServidorAtivo,
 } from '@/components/equipamentos/equipamento';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
@@ -47,6 +47,7 @@ export default function EquipamentosPage() {
   const [pode, setPode] = useState(false);
   const [lista, setLista] = useState<any[] | null>(null);
   const [erroLista, setErroLista] = useState('');
+  const [relendo, setRelendo] = useState(false); // o "Tentar de novo" diz "Tentando…" enquanto relê (EDGE-R2-31)
   const [unidades, setUnidades] = useState<any[]>([]);
   const [setores, setSetores] = useState<any[]>([]);
   // "Não li" ≠ vazio (EDGE-R1-116): a falha da leitura dos nomes não apaga os da última leitura boa.
@@ -158,23 +159,42 @@ export default function EquipamentosPage() {
   // releem a lista; a releitura da 1ª voltava por último com o nome "Antigo" e desfazia na tela o "Renomeado" que já aparecia
   // salvo. Cada releitura descarta as que ainda estão no caminho (o sucesso e o erro delas).
   const lerListaUma = useRef(soAMaisNova()).current;
+  // SÓ A LEITURA MAIS NOVA DE CADA APOIO VALE (EDGE-R2-29, auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V64): duas recargas
+  // seguidas, cada uma lê a presença do servidor da loja; a da recarga VELHA chegava depois e apagava a faixa "servidor local
+  // (edge) ativo" que a nova tinha posto. Cada leitura de apoio é presa à recarga que a disparou: a de uma recarga mais nova
+  // descarta as que ainda estão no caminho (o sucesso e o erro delas). Os avisos de roteamento e o endereço do servidor também.
+  const lerPresencaUma = useRef(soAMaisNova()).current;
+  const lerAvisosUma = useRef(soAMaisNova()).current;
+  const lerRedeUma = useRef(soAMaisNova()).current;
+  // A RELEITURA QUE FALHA NÃO ESCONDE A LISTA (EDGE-R2-31, auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V37): editar e a
+  // releitura falhar trocava a lista inteira pela tela de erro. Agora a falha de passagem (rede, 408, 429, 5xx) guarda a última
+  // lista — só para consulta, com o aviso e "Tentar de novo" —; a recusa do servidor (4xx) a esquece; o erro só sai com uma
+  // leitura boa (a régua do `useLeitura`).
   const reload = useCallback(async () => {
-    setErroLista('');
+    setRelendo(true);
     const leu = await lerListaUma(
       () => api.equipamentos(),
-      (r: any) => setLista((r as any[]) ?? []),
-      (e) => setErroLista(motivo(e, 'Erro ao carregar')),
+      (r: any) => {
+        setLista((r as any[]) ?? []);
+        setErroLista('');
+      },
+      (e) => {
+        setLista((l) => listaDepoisDaFalha(l, e));
+        setErroLista(motivo(e, 'Erro ao carregar'));
+      },
+      () => setRelendo(false),
     );
     if (!leu) return;
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
     lerCatalogos();
-    api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
-    api.avisosRoteamento().then((r: any) => setAvisosRota((r as any[]) ?? [])).catch(() => setAvisosRota([]));
+    // A falha da presença não apaga a faixa: fica a da última leitura boa (como antes).
+    void lerPresencaUma(() => api.edgeAtivo(), (r: any) => setServidorAtivo(r ?? null));
+    void lerAvisosUma(() => api.avisosRoteamento(), (r: any) => setAvisosRota((r as any[]) ?? []), () => setAvisosRota([]));
     // No servidor da loja, o endereço dele para o grupo "Servidor da loja" (só gestão com a permissão).
-    if (process.env.NEXT_PUBLIC_EDGE === '1') api.edgeRede().then((r: any) => setServidorRede(r ?? null)).catch(() => setServidorRede(null));
+    if (process.env.NEXT_PUBLIC_EDGE === '1') void lerRedeUma(() => api.edgeRede(), (r: any) => setServidorRede(r ?? null), () => setServidorRede(null));
     lerEstado();
     void lerFila();
-  }, [lerListaUma, lerCatalogos, lerEstado, lerFila]);
+  }, [lerListaUma, lerCatalogos, lerPresencaUma, lerAvisosUma, lerRedeUma, lerEstado, lerFila]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -210,12 +230,14 @@ export default function EquipamentosPage() {
     }
   }
 
-  if (erroLista)
+  // A tela de erro inteira só quando ainda não há lista (EDGE-R2-31); com lista, ela fica — desatualizada, só para consulta.
+  const estadoDaLista = estadoDaListaDeEquipamentos(lista, erroLista);
+  if (estadoDaLista === 'erro')
     return (
       <Shell eyebrow="Configurações" title="Equipamentos & apps">
         <Card className="space-y-3 p-5 text-sm">
           <p role="alert">{erroLista}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>Tentar de novo</Button>
+          <Button type="button" variant="outline" size="sm" disabled={relendo} onClick={() => void reload()}>{relendo ? 'Tentando…' : 'Tentar de novo'}</Button>
         </Card>
       </Shell>
     );
@@ -225,6 +247,7 @@ export default function EquipamentosPage() {
         <SkeletonList rows={6} />
       </Shell>
     );
+  const desatualizada = estadoDaLista === 'desatualizada';
 
   const est = estado ?? (erroEstado ? { [ESTADO_NAO_LIDO]: true } : {});
   // Na nuvem, o endereço de cada servidor da loja vem da saúde da batida (`servidor.rede` na linha dele) — o "Por PC" lê o do
@@ -280,7 +303,8 @@ export default function EquipamentosPage() {
   const soPelaNuvem = (e: any) => NO_SERVIDOR_DA_LOJA && (e.tipo === 'atendimento' || e.tipo === 'ponte_chat');
   const configuravel = (e: any) => !doServidorLocal(e) && !soPelaNuvem(e);
   const acoesDe = (e: any): Acao<any>[] => {
-    if (!pode || soPelaNuvem(e)) return [];
+    // A lista desatualizada (a releitura falhou) é só para consulta: nada de configurar, revogar ou gerar código por ela.
+    if (!pode || desatualizada || soPelaNuvem(e)) return [];
     // Revogado há até 30 dias: dá para desfazer (ERR-236). Impressora/KDS/estação de loja com
     // servidor local se reativam nele, como se configuram.
     if (!e.ativo) return podeReativar(e) && !doServidorLocal(e) ? [{ rotulo: 'Reativar', icone: RotateCcw, aoClicar: setReativando }] : [];
@@ -314,9 +338,15 @@ export default function EquipamentosPage() {
             <TituloLista id={ID_TITULO} titulo="Equipamentos" total={vendoRevogados ? guardados : totalEmUso} mostrando={linhas.length}
               um={vendoRevogados ? 'equipamento revogado' : 'equipamento em uso'} varios={vendoRevogados ? 'equipamentos revogados' : 'equipamentos em uso'}
               extra={resumo || undefined}>
-              {pode && <Button type="button" variant="outline" onClick={() => setNovoPc(true)}><Printer className="h-4 w-4" aria-hidden="true" /> Novo PC com impressora</Button>}
-              {pode && <Button type="button" onClick={() => setForm({ item: null })}><Plus className="h-4 w-4" aria-hidden="true" /> Novo equipamento</Button>}
+              {pode && !desatualizada && <Button type="button" variant="outline" onClick={() => setNovoPc(true)}><Printer className="h-4 w-4" aria-hidden="true" /> Novo PC com impressora</Button>}
+              {pode && !desatualizada && <Button type="button" onClick={() => setForm({ item: null })}><Plus className="h-4 w-4" aria-hidden="true" /> Novo equipamento</Button>}
             </TituloLista>
+            {desatualizada && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                <span className="min-w-0">{avisoDaListaDesatualizada(erroLista)}</span>
+                <Button type="button" variant="outline" size="sm" disabled={relendo} onClick={() => void reload()}>{relendo ? 'Tentando…' : 'Tentar de novo'}</Button>
+              </div>
+            )}
             <p className={`max-w-3xl text-sm ${texto2}`}>
               Registre os apps satélites (KDS, Terminal de Ponto e o app de atendimento no celular) que se conectam ao Regem. Cada aparelho
               recebe um token ou um código único usado no pareamento.
@@ -486,12 +516,13 @@ export default function EquipamentosPage() {
       )}
       {reativando && (
         <ReativarEquipamento equipamento={reativando} voltarPara={ID_TITULO} aoFechar={() => setReativando(null)}
-          aoReativar={(r) => {
+          aoReativar={(r, prazo) => {
             setReativando(null);
             // PDV, salão e estação voltam com código novo: o PC pareia de novo.
-            // O prazo pela duração, a partir de agora (EDGE-R1-113): o relógio do PC não decide se o código venceu.
+            // O prazo pela duração (EDGE-R1-113), contado do PEDIDO que o diálogo mediu (EDGE-R2-30): nem o relógio do PC nem a
+            // viagem da resposta decidem se o código venceu.
             if (r?.codigo)
-              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) } });
+              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo } });
             void reload();
           }} />
       )}

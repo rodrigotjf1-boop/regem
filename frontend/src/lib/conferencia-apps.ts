@@ -40,8 +40,12 @@ export type LinhaConferida = {
   ambigua?: true;
 };
 
-/** O que a tela manda no "Usar o preço do app" (INT-R1-59): o preço do app que ela MOSTROU (o que a pessoa confirmou). */
-export const precoAprovado = (l: LinhaConferida) => ({ chave: l.chave, preco: l.precos[0] });
+/**
+ * O que a tela manda no "Usar o preço do app" (INT-R1-59): o preço do app que ela MOSTROU (o que a pessoa confirmou) e, desde o
+ * INT-R1-77, o produto do Regem que a linha mostrava — o código pode passar a outro produto depois da leitura, e o servidor só
+ * grava no produto aprovado. Só entra linha com produto (`entraNoUsarEmMassa` e o botão da linha pedem `regem`).
+ */
+export const precoAprovado = (l: LinhaConferida) => ({ chave: l.chave, preco: l.precos[0], regemId: l.regem?.id ?? '' });
 
 export type EstadoDaConferencia = 'ok' | 'lendo' | 'semLeitura' | 'semLigacao' | 'semConexao';
 export type RespostaDaConferencia = {
@@ -211,24 +215,36 @@ export type ProdutoParaLigar = {
   na99?: boolean;
 };
 
+/**
+ * O que "Ligar a um produto" / "Corrigir o código" COPIA do item do app: o código, o preço (só quando o app tem UM) e a pausa.
+ * INT-R1-86: a gaveta mostra a prévia por esta função e MANDA o resultado dela no "Ligar"; o servidor refaz pela mesma regra
+ * (`previaDoLigar` de `conferencia.regras.ts`) e, se a leitura de agora diz outra coisa, devolve 409 `PREVIA_MUDOU` — nada grava.
+ */
+export const previaDoLigar = (l: Pick<LinhaConferida, 'pdv' | 'precos' | 'pausado'>) => ({
+  pdv: l.pdv ?? '',
+  preco: l.precos.length === 1 ? l.precos[0] : null,
+  pausado: l.pausado === true,
+});
+
 /** O que acontece ao ligar `p` à linha `l` do app (a gaveta mostra antes de confirmar — decisão 4 do protótipo). */
 export function efeitoDeLigar(p: ProdutoParaLigar, l: LinhaConferida, canal: CanalConferido): { tom: 'critico' | 'info'; frases: string[] } {
   const a = APP[canal];
   const outro: CanalConferido = canal === 'ifood' ? '99food' : 'ifood';
   const codigo = (p.codigo ?? '').trim();
   const marcadoNoOutro = outro === 'ifood' ? p.noIfood === true : p.na99 === true;
+  const v = previaDoLigar(l);
   const frases: string[] = [];
   if (codigo) {
-    frases.push(`O código de "${p.nome}" passa de ${codigo} para ${l.pdv}.`);
+    frases.push(`O código de "${p.nome}" passa de ${codigo} para ${v.pdv}.`);
     frases.push(`Os pedidos que chegarem com o código ${codigo} (dos apps, do totem ou de outro canal) não ligam mais a este produto.`);
-    if (marcadoNoOutro) frases.push(`${APP[outro].nome === '99' ? 'Na 99' : 'No iFood'}, ele passa a ligar ao item de código ${l.pdv} de lá.`);
+    if (marcadoNoOutro) frases.push(`${APP[outro].nome === '99' ? 'Na 99' : 'No iFood'}, ele passa a ligar ao item de código ${v.pdv} de lá.`);
   } else {
-    frases.push(`"${p.nome}" ganha o código ${l.pdv} e passa a ser marcado "${a.marca}": a venda ${canal === 'ifood' ? 'pelo iFood' : 'pela 99'} baixa o estoque dele.`);
+    frases.push(`"${p.nome}" ganha o código ${v.pdv} e passa a ser marcado "${a.marca}": a venda ${canal === 'ifood' ? 'pelo iFood' : 'pela 99'} baixa o estoque dele.`);
   }
   frases.push(
-    l.precos.length === 1
-      ? `O preço ${a.do} no Regem fica o de lá (${reais(l.precos[0])})${l.pausado ? ' e ele fica pausado, como lá' : ''}: nada muda ${a.no}.`
-      : `O preço ${a.do} no Regem fica como está${l.pausado ? ' e ele fica pausado, como lá' : ''}: nada muda ${a.no}.`,
+    v.preco != null
+      ? `O preço ${a.do} no Regem fica o de lá (${reais(v.preco)})${v.pausado ? ' e ele fica pausado, como lá' : ''}: nada muda ${a.no}.`
+      : `O preço ${a.do} no Regem fica como está${v.pausado ? ' e ele fica pausado, como lá' : ''}: nada muda ${a.no}.`,
   );
   return { tom: codigo ? 'critico' : 'info', frases };
 }

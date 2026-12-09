@@ -252,6 +252,8 @@ function reverterDe(nome: string, o: Rev = {}) {
       "$script:ItensDaVersao = @('dist', 'node_modules', 'web', 'scripts', 'database', 'package.json', 'package-lock.json', 'dist-manifest.json', 'version.txt')",
       carregar(COMUM, 'BuildId-DaWeb'),
       carregar(COMUM, 'Sha256-DoArquivo'),
+      // EDGE-R2-23 (PDF cdf7a7e3): o inventario leva o manifesto da pagina de entrada (Arquivos-DaEntrada)
+      carregar(COMUM, 'Arquivos-DaEntrada'),
       carregar(COMUM, 'Inventario-DasPartes'),
       carregar(ATUALIZAR, 'Gravar-InventarioDoBackup'),
       `$null = Gravar-InventarioDoBackup ${aspas(bak)} ${aspas(bak)} ${aspas(bak)}`,
@@ -407,6 +409,8 @@ describe('EDGE-R1-87: a troca só acontece com a parada confirmada de todos', ()
       'function sc.exe { $n = $args[1]; if ($global:pids.ContainsKey($n)) { "        PID                : $($global:pids[$n])" } else { "[SC] OpenService FALHA 1060" } }',
       "function Get-Process { param($Id, $ErrorAction) if (-not $global:inicios.ContainsKey([int]$Id)) { throw 'sem o processo' } return [pscustomobject]@{ Id = [int]$Id; StartTime = $global:inicios[[int]$Id] } }",
       carregar(COMUM, 'Processo-DoServico'),
+      // EDGE-R1-87, reteste (PDF cdf7a7e3): a parada consulta cada servico pela Consultar-Servico (presente, ausente, desconhecido)
+      carregar(COMUM, 'Consultar-Servico'),
       carregar(COMUM, 'Parar-Servicos'),
       carregar(COMUM, 'Checar-Saude'),
       'Parar-Servicos',

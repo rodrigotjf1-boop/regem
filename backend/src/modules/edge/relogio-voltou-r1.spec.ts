@@ -66,6 +66,31 @@ describe('EDGE-R1-102 — o relógio recuado não deixa o sinal verde com o sync
     expect(medicaoDaSaude(medidoAs16, T16 + 6 * MIN - 60 * MIN, r2).desatualizada).toBe(false);
   });
 
+  // EDGE-R1-102, reincidência parcial (auditoria do Edge R2, PDF cdf7a7e3): 11 min sem batida e o relógio recuado só 8 min — ainda
+  // À FRENTE da batida das 16h00. A memória só valia depois de o instante ter aparecido no futuro (`voltou`): a parede dizia 3 min e
+  // a conexão e a medição pareciam atuais de novo.
+  it('cenário do auditor (R2): o relógio recua 8 min, ainda à frente da batida — os 11 min reais seguem sendo 11 min', () => {
+    let mono = 0;
+    const relogio = criarRelogioDoProcesso(() => mono);
+    // O ícone (ou a tela) leu às 16h02, com o relógio certo: ok e atual.
+    expect(situacaoDaNuvem(daemonDasDezesseis(), T16 + 2 * MIN, relogio).situacao).toBe('ok');
+    expect(medicaoDaSaude(medidoAs16, T16 + 2 * MIN, relogio).desatualizada).toBe(false);
+    // 9 min reais depois (11 min sem batida), o Windows recua 8 min: a parede diz 16h03 — ainda depois da batida das 16h00.
+    mono += 9 * MIN;
+    const recuado = T16 + 11 * MIN - 8 * MIN;
+    const s = situacaoDaNuvem(daemonDasDezesseis(), recuado, relogio);
+    expect(s).toMatchObject({ situacao: 'falhando', motivo: 'sem_noticia' }); // antes: "ok" (a parede: 3 min)
+    expect(recuado - s.desde!).toBe(11 * MIN);
+    expect(medicaoDaSaude(medidoAs16, recuado, relogio).desatualizada).toBe(true); // antes: "atual"
+    // Pela saúde do painel do servidor da loja (a mesma régua).
+    expect(saudeDoLojista({ fimDeCicloEm: medidoAs16 }, 40_960, { agoraMs: recuado, relogio } as any).medicao.desatualizada).toBe(true);
+    // O relógio adiantado para a frente só envelhece (vale a parede, a maior) — nunca rejuvenesce.
+    expect(situacaoDaNuvem(daemonDasDezesseis(), T16 + 30 * MIN, relogio)).toMatchObject({ situacao: 'falhando', motivo: 'sem_noticia' });
+    // A batida nova (o daemon voltou, gravando com o relógio recuado) é outro instante: ok na hora.
+    const nova = JSON.stringify({ okEm: new Date(recuado).toISOString(), falhandoDesde: null, anotadoEm: new Date(recuado).toISOString(), semContatoHaMs: 0, falhandoHaMs: null });
+    expect(situacaoDaNuvem(nova, recuado + 10_000, relogio).situacao).toBe('ok');
+  });
+
   it('vista só no futuro: espera a batida nova — 5 min reais sem outra anotação = sem notícia', () => {
     let mono = 0;
     const relogio = criarRelogioDoProcesso(() => mono);

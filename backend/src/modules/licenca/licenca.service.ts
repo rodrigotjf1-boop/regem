@@ -1173,11 +1173,13 @@ export class LicencaService {
     // falhou) — a frota via "último sync 18h08" com o sync parado desde as 18h00. Agora vale o último ciclo CONCLUÍDO com sucesso
     // (o daemon novo manda a idade dele; do antigo, só a batida completa com o sync em dia); sem ele, fica o guardado.
     const ultimo = ultimoSyncDaBatida(dto);
+    // EDGE-R2-28: o instante do daemon antigo (o relógio do Windows da loja) nunca passa da hora da NUVEM — adiantado, ele ficaria
+    // no futuro e, com o `greatest` do estado corrente (abaixo), nenhuma batida em dia o trocaria até o relógio chegar lá.
     const ultimoSyncSql =
       ultimo?.tipo === 'idade'
         ? sql`now() - interval '1 millisecond' * ${ultimo.idadeMs}::double precision`
         : ultimo?.tipo === 'instante'
-          ? sql`${ultimo.em.toISOString()}::timestamptz`
+          ? sql`least(${ultimo.em.toISOString()}::timestamptz, now())`
           : sql`null::timestamptz`;
     const estado = {
       versao: dto?.versao ?? null,
@@ -1223,6 +1225,9 @@ export class LicencaService {
       const mediuDisco = completa && (!!dto?.comSaude || estado.discoLivreMb != null);
       // A presença (EDGE-R1-108) mantém o estado e o erro do último ciclo — a antecipada mandava "sync_ok" sem erro e a frota via
       // o servidor em dia no meio de uma falha. O último sync (EDGE-R1-127): o que a batida informa, senão o guardado.
+      // EDGE-R2-28 (auditoria do Edge R2, PDF cdf7a7e3): duas batidas entregues FORA DE ORDEM — a mais velha (a do ciclo que falhou,
+      // "último ok 06:12:41") chega depois da mais nova ("06:22:41") — e o `coalesce` trocava o último sucesso para trás. Agora vale o
+      // MAIOR instante de sucesso (`greatest` ignora o nulo: a batida que não diz mantém o guardado, como antes).
       const r0: any = await this.db.execute(sql`
         insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, estado, ultimo_sync,
           disco_livre_mb, clientes, fingerprint, saude, erro, recebido_em)
@@ -1232,7 +1237,10 @@ export class LicencaService {
         on conflict (equipamento_id) do update set
           tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id, versao = excluded.versao,
           estado = case when ${completa}::boolean then excluded.estado else edge_status.estado end,
-          ultimo_sync = coalesce(excluded.ultimo_sync, edge_status.ultimo_sync),
+          ultimo_sync = greatest(
+            excluded.ultimo_sync,
+            -- o guardado no FUTURO (gravado por um daemon antigo com o relogio adiantado, antes do least) nao segura o novo
+            case when excluded.ultimo_sync is null or edge_status.ultimo_sync <= now() then edge_status.ultimo_sync end),
           disco_livre_mb = case when ${mediuDisco}::boolean then excluded.disco_livre_mb else edge_status.disco_livre_mb end,
           clientes = excluded.clientes,
           fingerprint = coalesce(excluded.fingerprint, edge_status.fingerprint),

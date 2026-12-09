@@ -76,6 +76,8 @@ let cloud = '';
 const errosDaNuvem: string[] = [];
 const pedidosPeloId: string[][] = []; // o que a loja pediu pelo id, por conferência
 const listas: string[] = []; // as consultas da lista (o `apos` de cada uma; '' = a 1ª página)
+// EDGE-R2-24: com um status aqui, a CONTINUAÇÃO da lista (`?apos=`) responde com ele (503, 400); a 1ª página segue normal.
+let continuacaoResponde: number | null = null;
 let snapshotAtual: Buffer | null = null;
 let aoPedirSnapshot: (() => Promise<void>) | null = null;
 
@@ -120,6 +122,7 @@ if (URL_PG) {
         if (caminho === '/sync/pedidos-pendentes' && req.method === 'GET') {
           const apos = url.searchParams.get('apos');
           listas.push(apos ?? '');
+          if (apos != null && continuacaoResponde) return json(continuacaoResponde, { message: 'Continuação indisponível (teste)' });
           return json(200, await svc.pedidosPendentes(T, LOJA, apos));
         }
         if (caminho === '/sync/pedidos-pendentes' && req.method === 'POST') {
@@ -215,6 +218,7 @@ async function pedidos(n: number, presentes: number, ateHa = '1 minute') {
 async function limparPedidos() {
   pedidosPeloId.length = 0;
   listas.length = 0;
+  continuacaoResponde = null;
   await nuvem.query('delete from pedido_externo where tenant_id = $1', [T]);
   await loja.query('delete from pedido_externo where tenant_id = $1', [T]);
   await loja.query('delete from sync_exclusao where tenant_id = $1', [T]); // a exclusão anotada pelo teste do 91 não sobe depois
@@ -433,6 +437,60 @@ descrever('EDGE-R1-81: o servidor da loja chega ao pedido mais antigo (daemon de
     // 200 + 200 + 100 da 2ª página (a posição parada nela) e, só então, os 11 da 3ª
     expect(pedidosPeloId.map((x) => x.length)).toEqual([200, 200, 100, 11]);
     expect(await naLoja(ids)).toBe(1011);
+    expect(errosDaNuvem).toEqual([]);
+  });
+});
+
+// ── EDGE-R2-24 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026 — V84, V140) ─────────────────────────────────────────────────
+// "Com a continuação da lista em 503, o daemon pula também os pedidos da 1ª página": a conferência lia a 1ª página (com pedidos
+// que faltavam na loja) e a continuação (`?apos=`) respondia 503 — o `throw` saía antes de conferir a 1ª página: zero consultas
+// locais e zero pedidos pelo id. Agora a 1ª página é conferida e aplicada do mesmo jeito, a posição da continuação fica para a
+// próxima, e a falha da continuação sai separada no resultado e no log.
+
+descrever('EDGE-R2-24: a continuação da lista que falha não leva junto a 1ª página (daemon de verdade)', () => {
+  afterEach(() => limparPedidos());
+
+  it('o cenário do auditor — 5 faltando na 1ª página e a continuação em 503: os 5 chegam pelo id e a posição fica para a próxima', async () => {
+    const ids = await pedidos(501, 495); // os 495 mais novos já na loja: faltam 5 da 1ª página e o 501º (na continuação)
+    const daPrimeira = ids.slice(495, 500);
+    const maisAntigo = ids[500];
+    // A posição de uma conferência anterior (a continuação logo depois da 1ª página), como o daemon a grava.
+    const guardada = String(JSON.parse(JSON.stringify(await svc.pedidosPendentes(T, LOJA))).proximo);
+    expect(guardada).toMatch(/^1\|.+\|[0-9a-f-]{36}$/);
+    await gravarEstado('conferencia_pedidos_apos', guardada);
+    continuacaoResponde = 503;
+    const r = await conferir();
+    // Antes: código 1, `{ erro: "lista dos pedidos (continuação) HTTP 503…" }` e nenhum pedido pelo id.
+    expect([r.codigo, resultado(r.saida)]).toEqual([
+      0,
+      { lista: 500, faltavam: 5, gravados: 5, foraDoCursor: 0, continuacao: { erro: expect.stringContaining('HTTP 503') } },
+    ]);
+    expect(pedidosPeloId).toEqual([daPrimeira]);
+    expect(await naLoja(daPrimeira)).toBe(5);
+    expect(await estado('conferencia_pedidos_apos')).toBe(guardada); // a posição fica para tentar de novo
+    expect(r.saida).toMatch(/continuação da lista falhou/);
+    // A nuvem volta: a próxima conferência continua da posição guardada e o mais antigo chega.
+    continuacaoResponde = null;
+    const r2 = await conferir();
+    expect(r2.codigo).toBe(0);
+    expect(resultado(r2.saida)?.continuacao).toBeUndefined();
+    expect(await naLoja([maisAntigo])).toBe(1);
+    expect(listas.filter((x) => x === guardada)).toHaveLength(2);
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  it('a posição recusada (400) sai e a 1ª página é conferida do mesmo jeito', async () => {
+    const ids = await pedidos(501, 499); // falta 1 da 1ª página
+    const guardada = String(JSON.parse(JSON.stringify(await svc.pedidosPendentes(T, LOJA))).proximo);
+    await gravarEstado('conferencia_pedidos_apos', guardada);
+    continuacaoResponde = 400;
+    const r = await conferir();
+    expect([r.codigo, resultado(r.saida)]).toEqual([
+      0,
+      { lista: 500, faltavam: 1, gravados: 1, foraDoCursor: 0, continuacao: { erro: expect.stringContaining('HTTP 400') } },
+    ]);
+    expect(pedidosPeloId).toEqual([[ids[499]]]);
+    expect(await estado('conferencia_pedidos_apos')).toBe(''); // a próxima continua logo depois da 1ª página
     expect(errosDaNuvem).toEqual([]);
   });
 });

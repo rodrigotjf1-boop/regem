@@ -198,4 +198,82 @@ descrever('heartbeat — a batida antecipada não apaga o disco medido (DP-4)', 
     await licenca.heartbeat(t, u, batida('fp-nova'), nova);
     expect((await amostras(t)).map((a: any) => a.fingerprint)).toEqual(['fp-velha', 'fp-nova']); // antes: ['fp-velha']
   });
+
+  // ===== EDGE-R2-28 (auditoria do Edge R2, PDF cdf7a7e3): a batida fora de ordem =====
+  // Duas batidas entregues fora de ordem (a rede segurou a mais velha): a mais nova diz "último ok 06:22:41"; a mais velha, a do
+  // ciclo que falhou ("último ok 06:12:41"), chega DEPOIS — e o `coalesce(excluded.ultimo_sync, …)` voltava o último sucesso
+  // 10 min para trás. Agora vale o maior instante de sucesso (`greatest`, que ignora o nulo).
+  const ultimoSync = async (eq: string) => new Date((await linha(eq)).ultimo_sync).getTime();
+
+  it('EDGE-R2-28 (daemon novo, batidaEm + ultimoSync): a batida mais velha que chega depois não volta o último sync', async () => {
+    const t = await novaEmpresa('teste batida fora de ordem r2-28');
+    const eq = randomUUID();
+    const relogioDoPc = Date.now(); // "06:22:45" no relógio do servidor da loja
+    // A batida MAIS NOVA chega primeiro: o ciclo das 06:22:41 deu certo (4 s antes da batida).
+    await licenca.heartbeat(
+      t,
+      null,
+      { versao: '1.30.19', estado: 'sync_ok', comSaude: true, saude: {}, batidaEm: new Date(relogioDoPc).toISOString(), ultimoSync: new Date(relogioDoPc - 4_000).toISOString() },
+      eq,
+    );
+    const novo = await ultimoSync(eq);
+    expect(perto(novo, Date.now() - 4_000)).toBe(true);
+    // A MAIS VELHA chega depois: a do ciclo que falhou às 06:22:41, com o último ok das 06:12:41 (10 min antes).
+    await licenca.heartbeat(
+      t,
+      null,
+      {
+        versao: '1.30.19',
+        estado: 'erro',
+        erro: 'push: HTTP 502',
+        comSaude: true,
+        saude: {},
+        batidaEm: new Date(relogioDoPc - 4_000).toISOString(),
+        ultimoSync: new Date(relogioDoPc - 4_000 - 10 * 60_000).toISOString(),
+      },
+      eq,
+    );
+    expect(await ultimoSync(eq)).toBe(novo); // antes: 10 min para trás (06:22:41 → 06:12:41)
+  });
+
+  it('EDGE-R2-28 (daemon antigo, o instante no ultimoSync): a batida mais velha que chega depois não volta o último sync', async () => {
+    const t = await novaEmpresa('teste batida fora de ordem antigo r2-28');
+    const eq = randomUUID();
+    const as062241 = new Date(Date.now() - 60_000).toISOString();
+    const as061241 = new Date(Date.now() - 11 * 60_000).toISOString();
+    await licenca.heartbeat(t, null, { versao: '1.30.17', estado: 'sync_ok', comSaude: true, ultimoSync: as062241, saude: {} }, eq);
+    await licenca.heartbeat(t, null, { versao: '1.30.17', estado: 'sync_ok', comSaude: true, ultimoSync: as061241, saude: {} }, eq);
+    expect(new Date((await linha(eq)).ultimo_sync).toISOString()).toBe(as062241); // antes: 06:12:41
+    // A batida em dia seguinte (mais nova) continua andando o último sync para a frente.
+    const as062341 = new Date(Date.now() - 1_000).toISOString();
+    await licenca.heartbeat(t, null, { versao: '1.30.17', estado: 'sync_ok', comSaude: true, ultimoSync: as062341, saude: {} }, eq);
+    expect(new Date((await linha(eq)).ultimo_sync).toISOString()).toBe(as062341);
+  });
+
+  it('EDGE-R2-28: o maior instante nunca fica no futuro — o relógio adiantado do daemon antigo e o guardado de antes no futuro', async () => {
+    const t = await novaEmpresa('teste batida futuro r2-28');
+    const eq = randomUUID();
+    // O daemon antigo com o relógio do PC 3 h adiantado: o instante dele não passa da hora da nuvem.
+    await licenca.heartbeat(
+      t,
+      null,
+      { versao: '1.30.17', estado: 'sync_ok', comSaude: true, ultimoSync: new Date(Date.now() + 3 * 3_600_000).toISOString(), saude: {} },
+      eq,
+    );
+    expect(await ultimoSync(eq)).toBeLessThanOrEqual(Date.now() + 1_000);
+    // O guardado de ANTES desta correção, no futuro: a batida em dia seguinte o troca (o `greatest` não o segura)…
+    await q(`update edge_status set ultimo_sync = now() + interval '3 hours' where equipamento_id = $1`, [eq]);
+    const relogioDoPc = Date.now();
+    await licenca.heartbeat(
+      t,
+      null,
+      { versao: '1.30.19', estado: 'sync_ok', comSaude: true, saude: {}, batidaEm: new Date(relogioDoPc).toISOString(), ultimoSync: new Date(relogioDoPc - 8 * 60_000).toISOString() },
+      eq,
+    );
+    const guardado = await ultimoSync(eq);
+    expect(perto(guardado, Date.now() - 8 * 60_000)).toBe(true);
+    // …e a batida que não diz o último sync (presença) mantém o guardado, como antes.
+    await licenca.heartbeat(t, null, { versao: '1.30.19', estado: 'sync_ok', comSaude: false, presenca: true, batidaEm: new Date().toISOString(), ultimoSync: null }, eq);
+    expect(await ultimoSync(eq)).toBe(guardado);
+  });
 });
