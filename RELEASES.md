@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Atendente — devolução parcial do Pix: o botão com o valor, o "Pronto" com o que saiu e o total, e as ações do caso que não
-  saiu (09/12; sem migration; instruções .f90; ramo `feat/devolucao-detalhes`).**
+  saiu (09/12; sem migration; instruções .f90; #1696).**
   O botão da conferência mostra o valor que volta ("Devolver R$ 28,80"), o "Pronto" diz o que saiu e o total de agora, e o caso
   "Devolver R$ X no Pix" em Atendimento ganha "Conferir no banco", "Já devolvi à mão" e "Tentar de novo pelo Regem". Na nuvem
   vale com o merge (a fila da devolução e o atendente moram lá). **Vai no `.zip`**: a tela do caso no PC da loja e as rotas
