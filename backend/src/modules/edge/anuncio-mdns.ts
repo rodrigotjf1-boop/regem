@@ -17,6 +17,20 @@ import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 /** De quanto em quanto o anúncio confere os endereços desta máquina. */
 export const CONFERIR_ENDERECOS_A_CADA_MS = 10_000;
 
+// EDGE-R2-26 (auditoria do Edge R2, PDF cdf7a7e3): o `Registry.publish` do bonjour-service 1.4.3 SONDA o nome antes de anunciar e,
+// se alguém responde por ele (o anúncio antigo da mesma máquina, mesmo IP, ainda no ar — a API reiniciada antes de o processo velho
+// sair), PARA o serviço novo (`service.stop()`, só um `console.log` de "Service name is already in use") e nunca tenta de novo: com o
+// antigo fora do ar, ninguém mais anunciava `regem.local`. Agora o anúncio separa os endereços OBSERVADOS (os desta máquina) da
+// publicação CONFIRMADA (o 'up' da biblioteca); o serviço parado pela sondagem (o nosso, ainda o atual, com `activated` false sem ter
+// publicado) é sondado de novo com espera progressiva — 10 s, 20 s, 40 s… até 5 min — enquanto o nome estiver ocupado.
+/** A 1ª espera depois de o nome aparecer ocupado; dobra a cada nova recusa, até `ESPERA_MAXIMA_DO_NOME_MS`. */
+export const ESPERA_INICIAL_DO_NOME_MS = 10_000;
+export const ESPERA_MAXIMA_DO_NOME_MS = 5 * 60_000;
+/** A espera antes da `n`-ésima nova sondagem (n ≥ 1). */
+export function esperaDoNome(n: number): number {
+  return Math.min(ESPERA_MAXIMA_DO_NOME_MS, ESPERA_INICIAL_DO_NOME_MS * 2 ** Math.max(0, Math.min(n - 1, 20)));
+}
+
 export type EnderecoDoAnuncio = { familia: 'IPv4' | 'IPv6'; ip: string };
 
 /**
@@ -49,12 +63,17 @@ export class AnuncioMdns {
   /** A instância da biblioteca (o teste do ERR-112 chega ao servidor dela). */
   bonjour?: InstanceType<typeof Bonjour>;
   private servico?: any;
-  /** Os endereços do anúncio em vigor (vazio = nada publicado: sem rede ainda). */
+  /** Os endereços da publicação CONFIRMADA (o 'up' da biblioteca); vazio = nada no ar (sem rede ainda, ou o nome ocupado). */
   private publicados: EnderecoDoAnuncio[] = [];
+  /** Os endereços OBSERVADOS desta máquina — os do último pedido de publicação (EDGE-R2-26: não é o que está no ar). */
+  private observados: EnderecoDoAnuncio[] = [];
   private assinaturaPublicada: string | null = null;
   private relogio?: NodeJS.Timeout;
   private ultimoAviso = 0;
   private parado = false;
+  /** EDGE-R2-26: quantas vezes seguidas a sondagem achou o nome ocupado, e a nova sondagem já marcada. */
+  private recusasDoNome = 0;
+  private novaSondagem?: NodeJS.Timeout;
 
   constructor(
     private readonly cfg: ConfigDoAnuncio,
@@ -96,13 +115,44 @@ export class AnuncioMdns {
     try {
       const atuais = enderecosDoAnuncio((this.deps.lerInterfaces ?? networkInterfaces)());
       const nova = assinatura(atuais);
-      if (nova === this.assinaturaPublicada) return;
+      if (nova === this.assinaturaPublicada) {
+        this.conferirONome();
+        return;
+      }
       const primeira = this.assinaturaPublicada === null;
       this.assinaturaPublicada = nova;
       this.reanunciar(atuais, primeira);
     } catch (e: any) {
       this.aviso(e);
     }
+  }
+
+  /**
+   * EDGE-R2-26: o serviço atual foi PARADO pela sondagem da biblioteca (nome ocupado: `activated` false sem ter publicado — nós só
+   * paramos um serviço depois de tirá-lo de `this.servico`)? Marca a nova sondagem, com a espera progressiva. Nunca lança.
+   */
+  private conferirONome(): void {
+    const svc = this.servico;
+    if (this.parado || !svc || svc.published || svc.activated !== false || this.novaSondagem) return;
+    this.recusasDoNome++;
+    const espera = esperaDoNome(this.recusasDoNome);
+    // O aviso na 1ª recusa e, depois, de hora em hora (com a espera no máximo, 12 recusas ≈ 1 h): o log não enche.
+    if (this.recusasDoNome === 1 || this.recusasDoNome % 12 === 0)
+      this.registro.warn(
+        `mDNS: o nome "${this.cfg.name}" está em uso na rede (outro anúncio responde por ele — o processo anterior desta API ainda no ar?) — ` +
+          `${this.cfg.host} não está anunciado; sondando de novo em ${Math.round(espera / 1000)} s (${this.recusasDoNome}ª recusa)`,
+      );
+    this.novaSondagem = setTimeout(() => {
+      this.novaSondagem = undefined;
+      // A rede mudou no meio (outro anúncio já foi pedido) ou o anúncio parou: esta sondagem não vale mais.
+      if (this.parado || svc !== this.servico) return;
+      try {
+        this.publicar(this.observados, true, true);
+      } catch (e: any) {
+        this.aviso(e);
+      }
+    }, espera);
+    this.novaSondagem.unref?.();
   }
 
   /** O que o servidor responde AGORA a uma consulta pelo nome (a mesma leitura do `respondToQuery` da biblioteca). */
@@ -114,7 +164,12 @@ export class AnuncioMdns {
 
   private reanunciar(atuais: EnderecoDoAnuncio[], primeira: boolean): void {
     const server: any = (this.bonjour as any).server;
+    // Só o que estava CONFIRMADO no ar sai com o "adeus" e dispensa a sondagem (EDGE-R2-26: o pedido recusado não conta).
     const antes = this.publicados;
+    // Uma nova sondagem marcada para o anúncio de antes não vale mais: este pedido a substitui (e a contagem recomeça).
+    if (this.novaSondagem) clearTimeout(this.novaSondagem);
+    this.novaSondagem = undefined;
+    this.recusasDoNome = 0;
     if (!primeira)
       this.registro.warn(
         `mDNS: a rede deste servidor mudou (${listaDe(antes.map((e) => e.ip))} → ${listaDe(atuais.map((e) => e.ip))}) — anunciando ${this.cfg.host} de novo`,
@@ -143,20 +198,31 @@ export class AnuncioMdns {
         (err: any) => (err ? this.aviso(err) : undefined),
       );
     this.publicados = [];
+    this.observados = atuais;
     // 4) Sem endereço nenhum agora: nada a anunciar — a próxima conferência publica quando a rede voltar.
     if (!atuais.length) {
       this.registro.warn(`mDNS: este servidor está sem endereço de rede agora — ${this.cfg.host} volta a ser anunciado quando a rede voltar`);
       return;
     }
     // 5) Publica de novo com os endereços de agora. Na troca, sem a sondagem: o nome era deste servidor um instante antes e o
-    //    "adeus" que acabou de sair voltaria como "nome em uso" (a sondagem ouve as respostas da rede, inclusive as nossas).
-    const svc: any = this.bonjour!.publish({ ...this.cfg, probe: primeira || !antes.length });
+    //    "adeus" que acabou de sair voltaria como "nome em uso" (a sondagem ouve as respostas da rede, inclusive as nossas). Sem
+    //    publicação confirmada antes (a 1ª, a rede que voltou, o nome que estava ocupado), com a sondagem.
+    this.publicar(atuais, primeira || !antes.length, primeira);
+  }
+
+  /** Pede a publicação com `atuais` e acompanha: o 'up' confirma; a sondagem que acha o nome ocupado marca uma nova (EDGE-R2-26). */
+  private publicar(atuais: EnderecoDoAnuncio[], sondar: boolean, comoNovo: boolean): void {
+    const svc: any = this.bonjour!.publish({ ...this.cfg, probe: sondar });
     this.servico = svc;
-    this.publicados = atuais;
+    this.observados = atuais;
     // Antes logava "publicado" ANTES de saber: com conflito, o log dizia publicado e o servidor ficava invisível para o
     // KDS/Ponto. Agora só confirma no 'up' — e confere o que o nome passou a responder; sem 'up' em 15 s, avisa.
     svc?.on?.('up', () => {
       if (svc !== this.servico) return;
+      // EDGE-R2-26: só agora os endereços estão NO AR (os do "adeus" na próxima troca e os que dispensam a sondagem).
+      this.publicados = atuais;
+      const depoisDeRecusa = this.recusasDoNome > 0;
+      this.recusasDoNome = 0;
       const resposta = this.respostaAoNome();
       const esperada = atuais.map((e) => e.ip);
       const confere = resposta.length === esperada.length && esperada.every((ip) => resposta.includes(ip));
@@ -164,14 +230,20 @@ export class AnuncioMdns {
         this.registro.warn(
           `mDNS: ${this.cfg.host} responde ${listaDe(resposta)}, mas os endereços deste servidor são ${listaDe(esperada)} — confira a rede`,
         );
-      else if (primeira) this.registro.log(`mDNS publicado: "${this.cfg.name}" _regem._tcp em ${this.cfg.host}:${this.cfg.port} (${listaDe(resposta)})`);
+      else if (comoNovo || depoisDeRecusa)
+        this.registro.log(
+          `mDNS publicado: "${this.cfg.name}" _regem._tcp em ${this.cfg.host}:${this.cfg.port} (${listaDe(resposta)})` +
+            (depoisDeRecusa ? ' — o nome ficou livre' : ''),
+        );
       else this.registro.log(`mDNS: ${this.cfg.host} agora responde ${listaDe(resposta)}`);
     });
     setTimeout(() => {
-      if (svc === this.servico && !svc?.published)
-        this.registro.warn(
-          `mDNS NÃO anunciado em 15 s ("${this.cfg.name}") — nome em uso na rede ou mDNS bloqueado; KDS/Ponto não acharão o servidor sozinhos`,
-        );
+      if (svc !== this.servico || svc?.published) return;
+      // Parado pela sondagem (nome ocupado): a nova sondagem (com o aviso dela) — não espera a próxima conferência.
+      if (svc?.activated === false) return this.conferirONome();
+      this.registro.warn(
+        `mDNS NÃO anunciado em 15 s ("${this.cfg.name}") — mDNS bloqueado na rede?; KDS/Ponto não acharão o servidor sozinhos`,
+      );
     }, 15_000).unref?.();
   }
 
@@ -180,6 +252,8 @@ export class AnuncioMdns {
     this.parado = true;
     if (this.relogio) clearInterval(this.relogio);
     this.relogio = undefined;
+    if (this.novaSondagem) clearTimeout(this.novaSondagem);
+    this.novaSondagem = undefined;
     this.servico = undefined; // o "up" e o aviso dos 15 s de um anúncio que já saiu não dizem mais nada
     try {
       this.bonjour?.unpublishAll();

@@ -214,10 +214,8 @@ try {
   transpilar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
   transpilar(join(src, 'lib', 'cadastro-com-chave.ts'), 'cadastro-com-chave.mjs', [["'./intencao-pendente'", "'./intencao-pendente.mjs'"]]);
   const CC = await import(pathToFileURL(join(tmp, 'cadastro-com-chave.mjs')).href);
-  const armazemFalso = () => {
-    const m = new Map();
-    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-  };
+  // `m`: os dados da sessão da aba. Um armazém NOVO sobre os mesmos dados = a página recarregada (a memória da aba começa vazia).
+  const armazemFalso = (m = new Map()) => ({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) });
   const servidorFalso = () => {
     const linhas = [];
     let perderProxima = false;
@@ -287,16 +285,67 @@ try {
   });
   await casoAsync('EDGE-R1-130: a tentativa sem resposta sobrevive ao recarregar (a sessão da aba) e só a resposta a libera', async () => {
     const s = servidorFalso();
-    const armazem = armazemFalso(); // a sessão da aba: a gaveta nova (depois de recarregar) lê a mesma
+    const dados = new Map(); // a sessão da aba
+    const armazem = armazemFalso(dados);
     s.perderAProxima();
     await assert.rejects(enviar(s, armazem));
     assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO) !== null, true);
-    await enviar(s, armazem);
+    const recarregada = armazemFalso(dados); // a gaveta nova, depois de recarregar: a memória da aba começa vazia, a sessão é a mesma
+    const r = await enviar(s, recarregada);
+    assert.equal(r.id, 'eq-1');
     assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null); // a resposta liberou
     // Depois da resposta, o MESMO conteúdo é outro cadastro de verdade: dois equipamentos com o mesmo nome continuam possíveis.
-    const outro = await enviar(s, armazem);
+    const outro = await enviar(s, recarregada);
     assert.equal(s.linhas.length, 2);
     assert.notEqual(outro.id, 'eq-1');
+  });
+  // EDGE-R1-130, reincidência parcial (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026) — o cenário do auditor: a cota da sessão da
+  // aba esgotada (o `setItem` lança), a 1ª resposta se perde depois da gravação e a pessoa reenvia os mesmos valores. Antes: a
+  // intenção não ficava em lugar nenhum, o reenvio saía com chave NOVA — duas chaves, dois terminais ativos.
+  const cotaEsgotada = () => Object.assign(new Error("Failed to execute 'setItem' on 'Storage': exceeded the quota."), { name: 'QuotaExceededError' });
+  const armazemCheio = (m = new Map()) => ({ getItem: (k) => m.get(k) ?? null, setItem: () => { throw cotaEsgotada(); }, removeItem: (k) => m.delete(k) });
+  await casoAsync('EDGE-R1-130 (R2): cota da sessão esgotada — a resposta perdida e o reenvio dos mesmos valores: UMA linha, a mesma chave', async () => {
+    const s = servidorFalso();
+    const chaves = [];
+    const cheio = armazemCheio();
+    const enviarVendo = () =>
+      CC.enviarComChave({ armazem: cheio, tentativa: CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, dono: 'pessoa|A', corpo: corpoDoPonto, novaChave, enviar: (c) => (chaves.push(c.chave), s.criar(c)) });
+    s.perderAProxima();
+    await assert.rejects(enviarVendo(), /Sem conexão/);
+    const r = await enviarVendo();
+    assert.equal(chaves[1], chaves[0], `o reenvio saiu com outra chave (${chaves.join(' × ')})`);
+    assert.equal(s.linhas.length, 1, `${s.linhas.length} terminais ativos`); // antes: 2
+    assert.equal(r.id, 'eq-1');
+    assert.equal(r.token, 'tok-1');
+    // A resposta chegou e liberou também da memória: o mesmo conteúdo, de propósito, é outro equipamento.
+    await enviarVendo();
+    assert.equal(s.linhas.length, 2);
+  });
+  await casoAsync('EDGE-R1-130 (R2): sessão bloqueada (sem armazém) — o reenvio depois da resposta perdida leva a mesma chave', async () => {
+    const s = servidorFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, null), /Sem conexão/);
+    const r = await enviar(s, null);
+    assert.equal(s.linhas.length, 1); // antes: 2
+    assert.equal(r.repetida, true);
+  });
+  await casoAsync('EDGE-R1-130 (R2): a cota esgota com duas tentativas pendentes — a liberada não volta da sessão depois de recarregar', async () => {
+    const s = servidorFalso();
+    const dados = new Map();
+    let cheia = false;
+    const sobre = () => ({ getItem: (k) => dados.get(k) ?? null, setItem: (k, v) => { if (cheia) throw cotaEsgotada(); dados.set(k, String(v)); }, removeItem: (k) => dados.delete(k) });
+    const a1 = sobre();
+    const corpoB = { ...corpoDoPonto, nome: 'Ponto dos fundos' };
+    s.perderAProxima();
+    await assert.rejects(enviar(s, a1)); // A: gravou, a resposta se perdeu (pendente na sessão)
+    s.perderAProxima();
+    await assert.rejects(enviar(s, a1, corpoB)); // B: idem
+    cheia = true; // a cota esgota
+    assert.equal((await enviar(s, a1)).id, 'eq-1'); // o reenvio de A: a mesma chave, a resposta chega e libera A
+    // Recarregou: a memória da aba começa vazia e lê a sessão. A liberada não pode voltar: o mesmo conteúdo agora é outro cadastro.
+    const r = await enviar(s, sobre());
+    assert.equal(r.id, 'eq-3', `a chave já liberada voltou da sessão (${r.id}${r.repetida ? ', repetida' : ''})`);
+    assert.equal(s.linhas.length, 3);
   });
   await casoAsync('EDGE-R1-130: o 429 (limite de chamadas) não decide — a chave fica; o 409 do servidor decide — a chave sai', async () => {
     const s = servidorFalso();
@@ -393,9 +442,63 @@ try {
   caso('EDGE-R1-111: a página relê a lista pelo `soAMaisNova` (sucesso e erro) e só a releitura aceita dispara as de apoio', () => {
     const p = pagina();
     assert.match(p, /const lerListaUma = useRef\(soAMaisNova\(\)\)\.current;/);
-    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => setLista\(\(r as any\[\]\) \?\? \[\]\),\n\s+\(e\) => setErroLista\(motivo\(e, 'Erro ao carregar'\)\),/);
+    // EDGE-R2-31: o sucesso também limpa o erro; a falha guarda a lista (de passagem) ou a esquece (recusa) — pela mesma fila.
+    assert.match(p, /const leu = await lerListaUma\(\n\s+\(\) => api\.equipamentos\(\),\n\s+\(r: any\) => \{\n\s+setLista\(\(r as any\[\]\) \?\? \[\]\);\n\s+setErroLista\(''\);\n\s+\},\n\s+\(e\) => \{\n\s+setLista\(\(l\) => listaDepoisDaFalha\(l, e\)\);\n\s+setErroLista\(motivo\(e, 'Erro ao carregar'\)\);\n\s+\},/);
     assert.match(p, /if \(!leu\) return;/);
     assert.doesNotMatch(p, /setLista\(\(\(await api\.equipamentos\(\)\)/, 'a releitura antiga (pinta o que chegar) voltou');
+  });
+
+  // EDGE-R2-29 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V64) — o cenário do auditor: duas recargas; cada uma, com a lista
+  // aceita, lê a presença do servidor da loja. A da recarga NOVA chega primeiro e põe a faixa "servidor local (edge) ativo"; a da
+  // VELHA chega depois com o retrato de antes (sem servidor) e apagava a faixa.
+  await casoAsync('EDGE-R2-29: a presença da recarga velha que chega por último não tira a faixa "servidor ativo" que a nova pôs', async () => {
+    const ativo = { ativo: true, unidades: ['A'], semUnidade: false };
+    const semServidor = { ativo: false, unidades: [], semUnidade: false };
+    const duasRecargas = async (lerPresenca) => {
+      let servidorAtivo = null;
+      const velha = adiada();
+      const nova = adiada();
+      const a = lerPresenca(velha, (r) => (servidorAtivo = r ?? null));
+      const b = lerPresenca(nova, (r) => (servidorAtivo = r ?? null));
+      nova.ok(ativo);
+      await b;
+      assert.equal(servidorAtivo?.ativo, true, 'a recarga nova não pôs a faixa');
+      velha.ok(semServidor);
+      await a;
+      return servidorAtivo;
+    };
+    // O jeito ANTIGO da página (`api.edgeAtivo().then(set).catch(() => {})`): a faixa some — o defeito.
+    const antigo = await duasRecargas((d, set) => d.p.then(set).catch(() => {}));
+    assert.equal(antigo?.ativo, false);
+    // O jeito NOVO (uma fila `soAMaisNova` para a presença, como na página): a faixa fica.
+    const fila = LM.soAMaisNova();
+    const novo = await duasRecargas((d, set) => fila(() => d.p, set));
+    assert.equal(novo?.ativo, true, 'a resposta velha da presença tirou a faixa "servidor ativo"');
+    assert.deepEqual(novo?.unidades, ['A']);
+    // A FALHA da presença velha também não mexe (e a falha da mais nova guarda a faixa da última leitura boa).
+    const r1 = adiada();
+    const r2 = adiada();
+    let s = null;
+    const c = fila(() => r1.p, (r) => (s = r));
+    const d = fila(() => r2.p, (r) => (s = r));
+    r2.ok(ativo);
+    await d;
+    r1.falha(new Error('rede'));
+    await c;
+    assert.equal(s?.ativo, true);
+  });
+  caso('EDGE-R2-29: a página lê a presença, os avisos e o endereço do servidor pelo `soAMaisNova` (cada leitura presa à recarga)', () => {
+    const p = pagina();
+    assert.match(p, /const lerPresencaUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const lerAvisosUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /const lerRedeUma = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(p, /void lerPresencaUma\(\(\) => api\.edgeAtivo\(\), \(r: any\) => setServidorAtivo\(r \?\? null\)\);/);
+    assert.match(p, /void lerAvisosUma\(\(\) => api\.avisosRoteamento\(\),/);
+    assert.match(p, /void lerRedeUma\(\(\) => api\.edgeRede\(\),/);
+    for (const cru of ['api.edgeAtivo().then(', 'api.avisosRoteamento().then(', 'api.edgeRede().then(', 'setServidorAtivo(r ?? null)).catch'])
+      assert.ok(!p.includes(cru), `a leitura de apoio voltou a pintar o que chegar: ${cru}`);
+    // As de apoio só saem da recarga aceita (depois do `if (!leu) return;`).
+    assert.ok(p.indexOf('if (!leu) return;') < p.indexOf('void lerPresencaUma('));
   });
 
   // EDGE-R1-113 (auditoria do Edge, PDF 345cb252, 07/12/2026; V144) — o cenário do auditor: o código sai com 15 min; o diálogo
@@ -431,16 +534,58 @@ try {
     assert.equal(P.prazoDoCodigo({ expiraEm: resposta.expiraEm, validoPorSeg: null }, chegou).ateRelogio, real + 900_000);
     assert.equal(P.segundosQueFaltam(P.prazoDoCodigo({}, chegou), chegou, real), 0);
   });
+  const dialogosDosEquipamentos = () => readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8').replace(/\r\n/g, '\n');
   caso('EDGE-R1-113: o diálogo conta pelo prazo (gerar e o código inicial da reativação); nada de `expiraEm − Date.now()`', () => {
-    const dialogos = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8');
-    assert.match(dialogos, /prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\)/);
+    const dialogos = dialogosDosEquipamentos();
+    // EDGE-R2-30: o prazo agora sai do `pedirComPrazo` (contado do pedido) — gerar e reativar; o diálogo conta por ele.
+    assert.match(dialogos, /setCodigo\(\{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo \}\);/);
     assert.match(dialogos, /const prazo = codigo\.prazo \?\? prazoDoCodigo\(codigo, relogioMonotonico\(\)\);/);
     assert.match(dialogos, /setResta\(segundosQueFaltam\(prazo, relogioMonotonico\(\), Date\.now\(\)\)\)/);
     assert.doesNotMatch(dialogos, /new Date\(codigo\.expiraEm\)\.getTime\(\) - Date\.now\(\)/);
-    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\) \}/);
+    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo \}/);
     const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'equipamento', 'equipamento.service.ts'), 'utf8');
     assert.match(servico, /validoPorSeg: CODIGO_VALE_MS \/ 1000, nome: alvo\.nome/, 'gerarCodigo deixou de mandar a duração');
     assert.match(servico, /validoPorSeg: codigo \? CODIGO_VALE_MS \/ 1000 : null/, 'reativar deixou de mandar a duração');
+  });
+
+  // EDGE-R2-30 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V144) — o cenário do auditor: a resposta do código chega com 20 s
+  // de atraso; contado da CHEGADA, a tela ainda mostrava 20 s quando o código já tinha vencido no servidor.
+  await casoAsync('EDGE-R2-30: com 20 s de viagem da resposta, a contagem chega a 0 quando o código vence no servidor (gerar e reativar)', async () => {
+    let mono = 50_000; // o relógio monotônico do navegador
+    const relogio = () => mono;
+    // O servidor gera o código assim que o pedido chega (o pior caso: a ida instantânea) e a resposta leva 20 s para voltar.
+    const pedir = (r) => async () => {
+      const emitido = mono;
+      mono += 20_000;
+      return { ...r, emitidoMono: emitido };
+    };
+    const reativado = { id: 'pdv-1', ativo: true, codigo: '654321', expiraEm: resposta.expiraEm, validoPorSeg: 900, onde: null };
+    for (const r of [resposta, reativado]) {
+      mono = 50_000;
+      const { resposta: veio, prazo } = await P.pedirComPrazo(pedir(r), relogio);
+      const vence = veio.emitidoMono + 900_000; // o instante (no relógio do navegador) em que o servidor deixa de aceitar
+      const chegou = mono;
+      // O jeito ANTIGO (contado da chegada): 20 s na tela com o código já vencido — o defeito.
+      assert.equal(P.segundosQueFaltam(P.prazoDoCodigo(veio, chegou), vence, 0), 20);
+      // Contado do pedido: 0 quando vence; na chegada, 880 (os 20 s da viagem já passaram).
+      assert.equal(P.segundosQueFaltam(prazo, vence, 0), 0, `${r.codigo}: a tela ainda mostrava tempo com o código vencido no servidor`);
+      assert.equal(P.segundosQueFaltam(prazo, chegou, 0), 880);
+    }
+    // Servidor antigo (sem a duração): pelo vencimento, como antes. O erro sobe como veio (nenhum prazo para o código que não saiu).
+    assert.deepEqual((await P.pedirComPrazo(async () => ({ expiraEm: resposta.expiraEm }), relogio)).prazo, { ateRelogio: real + 900_000 });
+    await assert.rejects(P.pedirComPrazo(async () => { throw new Error('falhou'); }, relogio), /falhou/);
+  });
+  caso('EDGE-R2-30: gerar e reativar pedem pelo `pedirComPrazo` (o instante do pedido); a página usa o prazo que o diálogo mediu', () => {
+    const dialogos = dialogosDosEquipamentos();
+    assert.match(dialogos, /const \{ resposta: r, prazo \} = await pedirComPrazo<any>\(\(\) => api\.gerarCodigoTerminal\(equipamento\.id\)\);/);
+    assert.match(dialogos, /const \{ resposta: r, prazo \} = await pedirComPrazo<any>\(\(\) => api\.reativarEquipamento\(equipamento\.id\)\);/);
+    assert.match(dialogos, /aoReativar\(r, prazo\);/);
+    assert.equal((dialogos.match(/api\.gerarCodigoTerminal\(/g) ?? []).length, 1, 'outro pedido de código fora do `pedirComPrazo`');
+    assert.equal((dialogos.match(/api\.reativarEquipamento\(/g) ?? []).length, 1, 'outra reativação fora do `pedirComPrazo`');
+    assert.doesNotMatch(dialogos, /prazoDoCodigo\(r, relogioMonotonico\(\)\)/, 'o prazo voltou a contar da chegada da resposta');
+    const p = pagina();
+    assert.match(p, /aoReativar=\{\(r, prazo\) => \{/);
+    assert.doesNotMatch(p, /prazoDoCodigo\(r, relogioMonotonico\(\)\)/, 'a reativação voltou a contar da chegada da resposta');
   });
 
   // EDGE-R1-116 (auditoria do Edge, PDF 345cb252, 07/12/2026; V37) — o cenário do auditor: dois terminais das unidades A e B;
@@ -502,6 +647,73 @@ try {
       assert.match(p, /\(\) => setErroUnidades\(true\),/);
       assert.match(p, /\{avisoNomes && \([\s\S]*?role="alert"[\s\S]*?onClick=\{lerCatalogos\}>Tentar de novo<\/Button>/);
       assert.doesNotMatch(p, /'Unidade fora da lista'/);
+    });
+  }
+
+  // EDGE-R2-31 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V37) — o cenário do auditor: editar um equipamento, a releitura da
+  // lista falha → a tela trocava a lista inteira pela tela de erro.
+  {
+    const lida = [{ id: 'k1', nome: 'Caixa 1' }, { id: 'k2', nome: 'KDS cozinha' }];
+    const semConexao = () => Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' });
+    caso('EDGE-R2-31: a releitura que falha de passagem guarda a última lista (desatualizada); a tela de erro só sem lista ou na recusa', () => {
+      // O jeito ANTIGO da página (`if (erroLista) return <tela de erro>`): qualquer falha escondia a lista — o defeito.
+      const telaAntiga = (lista, erro) => (erro ? 'erro' : lista ? 'ok' : 'carregando');
+      assert.equal(telaAntiga(lida, 'Sem conexão'), 'erro');
+      // Rede, 408, 429, 5xx e o erro do navegador sem status: a lista fica, desatualizada.
+      for (const falha of [semConexao(), { status: 503 }, { status: 502 }, { status: 500 }, { status: 408 }, { status: 429, code: 'MUITAS_CHAMADAS' }, new TypeError('Failed to fetch')]) {
+        const depois = E.listaDepoisDaFalha(lida, falha);
+        assert.equal(depois, lida, `${falha.status ?? falha.name}: a lista sumiu`);
+        assert.equal(E.estadoDaListaDeEquipamentos(depois, 'Sem conexão com o servidor.'), 'desatualizada');
+      }
+      // A recusa do servidor (perdeu o acesso, a sessão venceu, a rota não existe mais): a lista deixa de valer — a tela de erro.
+      for (const recusa of [{ status: 403 }, { status: 401 }, { status: 404 }, { status: 400 }]) {
+        const depois = E.listaDepoisDaFalha(lida, recusa);
+        assert.equal(depois, null, `${recusa.status}: a lista ficou depois da recusa`);
+        assert.equal(E.estadoDaListaDeEquipamentos(depois, 'Sem acesso.'), 'erro');
+      }
+      // Sem lista ainda: a falha é a tela de erro; sem erro, carregando; a leitura boa: ok. A lista vazia lida antes também fica.
+      assert.equal(E.estadoDaListaDeEquipamentos(E.listaDepoisDaFalha(null, semConexao()), 'Sem conexão'), 'erro');
+      assert.equal(E.estadoDaListaDeEquipamentos(null, ''), 'carregando');
+      assert.equal(E.estadoDaListaDeEquipamentos(lida, ''), 'ok');
+      assert.equal(E.estadoDaListaDeEquipamentos([], 'Sem conexão'), 'desatualizada');
+      assert.equal(
+        E.avisoDaListaDesatualizada('Sem conexão com o servidor. Verifique a internet.'),
+        'Não foi possível atualizar a lista de equipamentos: Sem conexão com o servidor. Verifique a internet. Mostrando a última leitura, só para consulta — para cadastrar, configurar ou revogar, tente de novo.',
+      );
+      assert.equal(
+        E.avisoDaListaDesatualizada('Erro ao carregar'),
+        'Não foi possível atualizar a lista de equipamentos: Erro ao carregar. Mostrando a última leitura, só para consulta — para cadastrar, configurar ou revogar, tente de novo.',
+      );
+      assert.match(E.avisoDaListaDesatualizada(''), /^Não foi possível atualizar a lista de equipamentos\. Mostrando/);
+    });
+    await casoAsync('EDGE-R2-31: o fluxo da página — lida, editar, a releitura falha (a lista fica com o aviso), "Tentar de novo" lê e o aviso sai', async () => {
+      // Os mesmos passos do `reload` da página (a fila `soAMaisNova` com o sucesso e a falha dela).
+      const ler = LM.soAMaisNova();
+      let lista = null;
+      let erro = '';
+      const reload = (buscar) =>
+        ler(buscar, (r) => ((lista = r ?? []), (erro = '')), (e) => ((lista = E.listaDepoisDaFalha(lista, e)), (erro = e.message)));
+      await reload(async () => lida);
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'ok');
+      await reload(async () => { throw semConexao(); }); // editou; a releitura falhou
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'desatualizada', 'a falha ao recarregar escondeu a lista');
+      assert.deepEqual(lista.map((e) => e.nome), ['Caixa 1', 'KDS cozinha']);
+      await reload(async () => [{ id: 'k1', nome: 'Caixa 1 renomeado' }, lida[1]]); // "Tentar de novo"
+      assert.equal(E.estadoDaListaDeEquipamentos(lista, erro), 'ok');
+      assert.equal(lista[0].nome, 'Caixa 1 renomeado');
+    });
+    caso('EDGE-R2-31: a página — a tela de erro só sem lista; a lista desatualizada com o aviso, "Tentar de novo" e sem ações', () => {
+      const p = pagina();
+      assert.match(p, /const estadoDaLista = estadoDaListaDeEquipamentos\(lista, erroLista\);\n\s+if \(estadoDaLista === 'erro'\)\n\s+return \(/);
+      assert.doesNotMatch(p, /if \(erroLista\)\n\s+return \(/, 'a falha ao recarregar voltou a esconder a lista inteira');
+      assert.match(p, /const desatualizada = estadoDaLista === 'desatualizada';/);
+      assert.match(p, /if \(!pode \|\| desatualizada \|\| soPelaNuvem\(e\)\) return \[\];/);
+      assert.match(p, /\{pode && !desatualizada && <Button type="button" variant="outline" onClick=\{\(\) => setNovoPc\(true\)\}>/);
+      assert.match(p, /\{pode && !desatualizada && <Button type="button" onClick=\{\(\) => setForm\(\{ item: null \}\)\}>/);
+      assert.match(p, /\{desatualizada && \(\n\s+<div role="alert"[^>]*>\n\s+<span className="min-w-0">\{avisoDaListaDesatualizada\(erroLista\)\}<\/span>\n\s+<Button type="button" variant="outline" size="sm" disabled=\{relendo\} onClick=\{\(\) => void reload\(\)\}>\{relendo \? 'Tentando…' : 'Tentar de novo'\}<\/Button>/);
+      // O erro só sai com uma leitura boa (não no começo da releitura): a lista não volta a aceitar ações enquanto relê.
+      assert.match(p, /const reload = useCallback\(async \(\) => \{\n\s+setRelendo\(true\);\n\s+const leu = await lerListaUma\(/);
+      assert.match(p, /\(\) => setRelendo\(false\),\n\s+\);/);
     });
   }
 

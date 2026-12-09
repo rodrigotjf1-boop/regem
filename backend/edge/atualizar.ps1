@@ -459,11 +459,13 @@ try {
   Parar-Servicos
   # EDGE-R1-87 (auditoria do edge, PDF 345cb252): so troca com a parada CONFIRMADA de todos. O que nao parou fica no processo
   # da versao atual - nada e movido, os que esta atualizacao parou voltam a rodar (ainda na versao atual) e o motivo vai a tela.
+  # EDGE-R1-87 (reteste do PDF cdf7a7e3): o motivo de cada servico pela mesma frase do reverter.ps1 - "nao parou em 45 s" ou "nao
+  # deu para consultar no Windows" (a frase antiga dizia "45 s" tambem para o servico que o Windows nem devolveu).
   if (@($script:ServicosQueNaoPararam).Count) {
-    $naoPararam = $script:ServicosQueNaoPararam -join ', '
+    $motivoDaParada = Frase-DaParadaNaoConfirmada
     Subir-Servicos -SoOsParados
-    $script:acaoDaTroca = "A atualizacao NAO foi aplicada: o Windows nao parou $naoPararam em 45 s, e trocar os arquivos com ele rodando deixaria o servico na versao anterior. Nada foi alterado e o servidor segue na versao $versaoAtual. Reinicie o computador e tente de novo; se persistir, fale com o suporte."
-    throw "o Windows nao parou $naoPararam em 45 s - a troca nao foi feita (nenhum arquivo movido)"
+    $script:acaoDaTroca = "A atualizacao NAO foi aplicada: $motivoDaParada, e trocar os arquivos com ele rodando deixaria o servico na versao anterior. Nada foi alterado e o servidor segue na versao $versaoAtual. Reinicie o computador e tente de novo; se persistir, fale com o suporte."
+    throw "$motivoDaParada - a troca nao foi feita (nenhum arquivo movido)"
   }
   $trocou = $true
 

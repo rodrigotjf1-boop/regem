@@ -18,6 +18,14 @@
 // ORDEM_JA_CRIADA): enquanto houver intenção pendente, o envio seguinte usa a chave dela mesmo com o conteúdo mudado, e o servidor
 // decide (mesma coisa → devolve; outra → 409 com o gravado; a 1ª nunca chegou → cria). Sem a opção (o padrão), só o MESMO
 // conteúdo reusa a chave; outro conteúdo é outra intenção (chave nova), e as duas ficam guardadas até a resposta de cada uma.
+//
+// A CÓPIA EM MEMÓRIA — EDGE-R1-130, reincidência parcial (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V149): com a cota da
+// sessão da aba esgotada (o `setItem` lança), a intenção não ficava guardada em lugar nenhum — o reenvio depois da resposta
+// perdida lia a sessão vazia e saía com chave NOVA (duas chaves, dois terminais ativos). Agora a lista de cada gaveta vive
+// TAMBÉM na memória desta aba (por armazém; a sessão bloqueada, `null`, tem a dela): a sessão é carregada uma vez e, dali em
+// diante, a memória manda — a falha ao gravar na sessão só tira a proteção do RECARREGAR, nunca troca a chave da tentativa em
+// curso. Liberar que não consegue regravar a lista apaga a da sessão (melhor perder a proteção das outras ao recarregar do que
+// ressuscitar, depois do recarregar, a chave que a resposta já liberou).
 
 export type Armazem = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
 
@@ -50,7 +58,18 @@ export function assinaturaDoCorpo(corpo: unknown): string {
   return JSON.stringify(normal(corpo) ?? null);
 }
 
-function ler(armazem: Armazem | null, tipo: string): Guardada[] {
+// A memória desta aba (EDGE-R1-130): por armazém — cada sessão (e cada armazém de teste) tem a sua; sem armazém, a de `SEM_ARMAZEM`.
+// Só roda no navegador (as gavetas chamam no clique); a sessão da aba é uma só por aba, como a memória.
+const SEM_ARMAZEM = {};
+const memorias = new WeakMap<object, Map<string, Guardada[]>>();
+const memoriaDe = (armazem: Armazem | null): Map<string, Guardada[]> => {
+  const dono = armazem ?? SEM_ARMAZEM;
+  let m = memorias.get(dono);
+  if (!m) memorias.set(dono, (m = new Map()));
+  return m;
+};
+
+function lerDoArmazem(armazem: Armazem | null, tipo: string): Guardada[] {
   if (!armazem) return [];
   try {
     const l = JSON.parse(armazem.getItem(PREFIXO + tipo) || '[]');
@@ -62,13 +81,31 @@ function ler(armazem: Armazem | null, tipo: string): Guardada[] {
   }
 }
 
-function gravar(armazem: Armazem | null, tipo: string, lista: Guardada[]): void {
+/** A lista da gaveta: a da memória desta aba; na 1ª vez, a da sessão (a que sobreviveu ao recarregar). */
+function ler(armazem: Armazem | null, tipo: string): Guardada[] {
+  const m = memoriaDe(armazem);
+  let l = m.get(tipo);
+  if (!l) m.set(tipo, (l = lerDoArmazem(armazem, tipo)));
+  return l.slice();
+}
+
+/** Grava na memória (sempre) e na sessão (se der). `liberando`: a falha ao regravar apaga a lista da sessão. */
+function gravar(armazem: Armazem | null, tipo: string, lista: Guardada[], liberando = false): void {
+  const guardar = lista.slice(-MAXIMO_DE_INTENCOES);
+  memoriaDe(armazem).set(tipo, guardar);
   if (!armazem) return;
   try {
-    if (lista.length) armazem.setItem(PREFIXO + tipo, JSON.stringify(lista.slice(-MAXIMO_DE_INTENCOES)));
+    if (guardar.length) armazem.setItem(PREFIXO + tipo, JSON.stringify(guardar));
     else armazem.removeItem(PREFIXO + tipo);
   } catch {
-    /* sessão cheia ou bloqueada: o envio segue sem a proteção do recarregar */
+    // Sessão cheia ou bloqueada: a memória segue com a chave (o reenvio leva a mesma); só o RECARREGAR fica sem a proteção.
+    // Liberando, a lista velha da sessão traria de volta, depois do recarregar, a chave já liberada: sai inteira.
+    if (liberando)
+      try {
+        armazem.removeItem(PREFIXO + tipo);
+      } catch {
+        /* nem apagar: fica a memória */
+      }
   }
 }
 
@@ -110,7 +147,7 @@ export function chaveDaIntencao(
 export function liberarIntencao(armazem: Armazem | null, tipo: string, chave: string): void {
   const lista = ler(armazem, tipo);
   const resto = lista.filter((g) => g.chave !== chave);
-  if (resto.length !== lista.length) gravar(armazem, tipo, resto);
+  if (resto.length !== lista.length) gravar(armazem, tipo, resto, true);
 }
 
 /**

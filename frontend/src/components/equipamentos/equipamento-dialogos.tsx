@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { Input } from '@/components/ui/input';
-import { prazoDoCodigo, relogioMonotonico, segundosQueFaltam, type PrazoDoCodigo } from '@/lib/prazo-do-codigo';
+import { pedirComPrazo, prazoDoCodigo, relogioMonotonico, segundosQueFaltam, type PrazoDoCodigo } from '@/lib/prazo-do-codigo';
 import { DIAS_PARA_REATIVAR, conectadoAgora, ehGogem, haQuanto, minutosDesde, tipoDe, ultimoSinal } from './equipamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,7 +55,10 @@ const relogio = (seg: number) => `${String(Math.floor(seg / 60)).padStart(2, '0'
 
 /** Onde digitar o código, como o servidor manda (`common/onde-digitar.ts`) — o mesmo texto do ícone do servidor. */
 export type OndeDigitar = { titulo: string; passos: string[]; obs?: string };
-/** `prazo` (EDGE-R1-113): de onde contar — a duração que o servidor mandou, a partir da chegada da resposta (`prazoDoCodigo`). */
+/**
+ * `prazo` (EDGE-R1-113): de onde contar — a duração que o servidor mandou, a partir do instante do PEDIDO (EDGE-R2-30,
+ * `pedirComPrazo`; da chegada da resposta somava a viagem dela).
+ */
 export type CodigoGerado = { codigo: string; expiraEm: string; onde?: OndeDigitar | null; prazo?: PrazoDoCodigo };
 
 /** Gera o código de 6 dígitos do terminal e mostra quanto tempo ele ainda vale. */
@@ -77,8 +80,9 @@ export function CodigoDePareamento({
     setErro('');
     setGerando(true);
     try {
-      const r: any = await api.gerarCodigoTerminal(equipamento.id);
-      setCodigo({ codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) });
+      // O prazo contado do PEDIDO (EDGE-R2-30): a viagem da resposta não entra — com 20 s de atraso, a tela mostrava 20 s a mais.
+      const { resposta: r, prazo } = await pedirComPrazo<any>(() => api.gerarCodigoTerminal(equipamento.id));
+      setCodigo({ codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo });
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao gerar o código');
     } finally {
@@ -270,7 +274,7 @@ export function RevogarEquipamento({
  */
 export function ReativarEquipamento({
   equipamento, voltarPara, aoFechar, aoReativar,
-}: { equipamento: any; voltarPara: string; aoFechar: () => void; aoReativar: (r: any) => void }) {
+}: { equipamento: any; voltarPara: string; aoFechar: () => void; aoReativar: (r: any, prazo: PrazoDoCodigo) => void }) {
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState('');
   const comCodigo = ['pdv', 'salao', 'estacao_impressao'].includes(equipamento.tipo);
@@ -279,9 +283,10 @@ export function ReativarEquipamento({
     setErro('');
     setGravando(true);
     try {
-      const r: any = await api.reativarEquipamento(equipamento.id);
+      // O código que volta com a reativação conta do PEDIDO, como o de "Gerar código" (EDGE-R2-30).
+      const { resposta: r, prazo } = await pedirComPrazo<any>(() => api.reativarEquipamento(equipamento.id));
       toast.success(`${equipamento.nome} reativado.`);
-      aoReativar(r);
+      aoReativar(r, prazo);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao reativar');
       setGravando(false);
