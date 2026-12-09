@@ -1,12 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { cartaoDoRecurso, fraseDoAviso } from '@/lib/leitura-guardada';
 import { Button } from '@/components/ui/button';
 import { haQuanto } from '@/components/integracoes/textos';
+import { type FalhaDaSituacao, useSituacaoGuardada } from '@/components/integracoes/situacao-guardada';
+import { CartaoNaoLido } from '@/components/integracoes/cartao-nao-lido';
 import { RecursosAPedir, RecursosLiberados } from '@/components/integracoes/graph-recursos';
-import { type SituacaoDoGraph, diaDaVolta, franquiaAcabou, nomeDoMes, quemLeAgora, resultadoDaLeitura } from './graph-situacao';
+import { type SituacaoDoGraph, FRANQUIA_SEM_USO, NOME_DA_FRANQUIA, diaDaVolta, franquiaAcabou, nomeDoMes, quemLeAgora, resultadoDaLeitura } from './graph-situacao';
 
 // O CLIQUE REGEM → DMS GRAPH (G5b; mig 450; protótipo `mockups/regem-graph-clique.html`, aprovado em 18/11/2026 com as
 // recomendadas GR-1 a GR-7): o cartão "DMS Graph" na grade de Delivery › Configurações › Integrações e a janela dele, e a
@@ -67,12 +70,14 @@ function Aviso({ tipo, titulo, children }: { tipo: 'info' | 'erro' | 'atencao'; 
 }
 
 /**
- * O medidor da franquia do mês (GR-5): os números escritos, a barra só de apoio. `nome` = o que se conta ("Fotos lidas"
- * no cartão; "Fotos e áudios lidos" no Mister › IA e uso, versão 5 — a franquia é uma só).
+ * O medidor da franquia do mês (GR-5): os números escritos, a barra só de apoio. A franquia é UMA e conta fotos, documentos
+ * e áudios (o Graph devolve só o total): o nome é o mesmo no cartão e no Mister › IA e uso (`NOME_DA_FRANQUIA`, INT-R1-94 —
+ * antes "Fotos lidas", e um áudio aparecia como "1 de 500 fotos").
  */
-export function Franquia({ f, nome = 'Fotos lidas' }: { f: NonNullable<NonNullable<SituacaoDoGraph['ligacao']>['franquia']> | null; nome?: string }) {
+export function Franquia({ f }: { f: NonNullable<NonNullable<SituacaoDoGraph['ligacao']>['franquia']> | null }) {
+  const nome = NOME_DA_FRANQUIA;
   if (!f || !f.doMesAtual) {
-    return <p className="m-0 text-sm text-muted-foreground">Neste mês, o DMS Graph ainda não leu nenhuma foto. A franquia volta a zero no dia 1º de cada mês.</p>;
+    return <p className="m-0 text-sm text-muted-foreground">{FRANQUIA_SEM_USO}</p>;
   }
   const cheia = f.total > 0 && f.usados >= f.total;
   const pct = f.total > 0 ? Math.min(100, Math.round((f.usados / f.total) * 1000) / 10) : 0;
@@ -163,7 +168,20 @@ function CnpjDaEmpresa({ pode, aoSalvar }: { pode: boolean; aoSalvar: () => void
 }
 
 /** A janela do DMS Graph: antes de ligar (GR-3) e ligado (GR-5, GR-6). Esc e o fundo fecham. */
-function Janela({ s, onClose, onMudou }: { s: SituacaoDoGraph; onClose: () => void; onMudou: () => void }) {
+function Janela({
+  s,
+  onClose,
+  onMudou,
+  aviso = null,
+  aoTentarDeNovo,
+}: {
+  s: SituacaoDoGraph;
+  onClose: () => void;
+  onMudou: () => void;
+  /** A releitura falhou (INT-R1-92): a janela segue com a última situação e diz isso, com "Tentar de novo". */
+  aviso?: 'desatualizado' | 'a_conferir' | null;
+  aoTentarDeNovo?: () => void;
+}) {
   const [indo, setIndo] = useState(false);
   const [confirmarDesligar, setConfirmarDesligar] = useState(false);
 
@@ -213,12 +231,26 @@ function Janela({ s, onClose, onMudou }: { s: SituacaoDoGraph; onClose: () => vo
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3" style={{ boxShadow: `inset 0 3px 0 ${COR_GRAPH}` }}>
           <LogoGraph />
           <div className="font-display text-base font-bold">DMS Graph</div>
-          <Selo tom={l ? selo.tom : 'off'}>{l ? selo.texto : s.desligadaPeloGraphEm ? 'desligado' : 'não ligado'}</Selo>
+          {aviso === 'a_conferir' ? (
+            <Selo tom="atencao">a conferir</Selo>
+          ) : (
+            <Selo tom={l ? selo.tom : 'off'}>{l ? selo.texto : s.desligadaPeloGraphEm ? 'desligado' : 'não ligado'}</Selo>
+          )}
           <button type="button" onClick={onClose} className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-secondary" aria-label="Fechar">
             ✕
           </button>
         </div>
         <div className="grid gap-4 overflow-y-auto p-4">
+          {aviso && (
+            <Aviso tipo="atencao" titulo={aviso === 'a_conferir' ? 'A situação não foi relida' : 'A situação não foi atualizada'}>
+              <span className="block">{fraseDoAviso(aviso, 'DMS Graph')}</span>
+              {aoTentarDeNovo && (
+                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={aoTentarDeNovo}>
+                  Tentar de novo
+                </Button>
+              )}
+            </Aviso>
+          )}
           {!s.naNuvem ? (
             <Aviso tipo="info" titulo="A ligação com o DMS Graph se faz no Regem na nuvem">
               Abra o Regem em app.dmsregem.com, entre com a sua conta e volte a esta tela.
@@ -331,29 +363,31 @@ function Janela({ s, onClose, onMudou }: { s: SituacaoDoGraph; onClose: () => vo
 }
 
 /**
- * A situação do DMS Graph para esta empresa (null = ainda lendo, ou sem a situação: nada aparece). `ativo` falso não lê
- * (quem não vê a tela, ou o servidor da loja, onde a rota não existe).
+ * A situação do DMS Graph para esta empresa (null = ainda lendo, recusada ou nunca lida: nada aparece). `ativo` falso não lê
+ * (quem não vê a tela, ou o servidor da loja, onde a rota não existe). A releitura que falha de passagem mantém a última
+ * situação (`falha` diz que não atualizou); a recusa (403/404) esquece (INT-R1-92 — antes, `.catch(() => setS(null))`).
  */
-export function useSituacaoDoGraph(ativo = true): { s: SituacaoDoGraph | null; reler: () => void } {
-  const [s, setS] = useState<SituacaoDoGraph | null>(null);
-  const reler = useCallback(() => {
-    api
-      .graphCliqueSituacao()
-      .then((r: SituacaoDoGraph) => setS(r))
-      .catch(() => setS(null)); // sem a situação, o cartão e a linha não aparecem (o resto da tela segue)
-  }, []);
-  useEffect(() => {
-    if (ativo) reler();
-  }, [ativo, reler]);
-  return { s, reler };
+export function useSituacaoDoGraph(ativo = true): {
+  s: SituacaoDoGraph | null;
+  falha: FalhaDaSituacao | null;
+  aConferir: boolean;
+  reler: () => void;
+  relerDepoisDeMudar: () => void;
+} {
+  return useSituacaoGuardada<SituacaoDoGraph>(() => api.graphCliqueSituacao() as Promise<SituacaoDoGraph>, ativo);
 }
 
-/** O cartão do DMS Graph na grade das integrações (só com o Graph liberado para a empresa) e a janela dele. */
+/**
+ * O cartão do DMS Graph na grade das integrações e a janela dele. Some só quando o servidor diz que o Graph não está
+ * liberado para a empresa (`ligado` falso) ou recusa a leitura; a falha de passagem mantém o cartão (`cartaoDoRecurso`).
+ */
 export function GraphIntegracao() {
-  const { s, reler } = useSituacaoDoGraph();
+  const { s, falha, aConferir, reler, relerDepoisDeMudar } = useSituacaoDoGraph();
   const [aberto, setAberto] = useState(false);
-  if (!s?.ligado) return null;
-  const selo = seloDoCartao(s);
+  const cartao = cartaoDoRecurso(s ? s.ligado : null, falha, aConferir);
+  if (cartao.mostra === 'nao_lido') return <CartaoNaoLido nome="DMS Graph" logo={<LogoGraph grande />} aoTentarDeNovo={reler} />;
+  if (cartao.mostra === 'nada' || !s) return null;
+  const selo = cartao.aviso === 'a_conferir' ? { tom: 'atencao' as const, texto: 'a conferir' } : cartao.aviso ? { tom: 'atencao' as const, texto: 'não atualizou' } : seloDoCartao(s);
   return (
     <>
       <button
@@ -367,7 +401,7 @@ export function GraphIntegracao() {
         <span className="text-center text-base font-semibold leading-tight">DMS Graph</span>
         <small className="text-xs text-muted-foreground">Lê fotos, PDFs e áudios; edita e cria imagem</small>
       </button>
-      {aberto && <Janela s={s} onClose={() => setAberto(false)} onMudou={reler} />}
+      {aberto && <Janela s={s} onClose={() => setAberto(false)} onMudou={relerDepoisDeMudar} aviso={cartao.aviso} aoTentarDeNovo={reler} />}
     </>
   );
 }
