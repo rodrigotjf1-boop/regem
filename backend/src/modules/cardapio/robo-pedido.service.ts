@@ -15,10 +15,12 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cardapioConfig, cliente, clienteEndereco, pedidoAlteracao, pedidoExterno, roboCarrinho } from '../../db/schema';
-import { Conversa, lerConversa } from '../../common/conversa-do-robo';
+import { Conversa, ehChaveDoChat, lerConversa } from '../../common/conversa-do-robo';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { LINHA_DO_PEDIDO, RESPOSTA_DO_PEDIDO_NO_TESTE, gravarUmaVezPorFala, testeDaChave } from '../atendimento/teste-do-atendente';
 import { conversaDaChave } from '../ponte-chat/atendente-no-chat';
+import { conferirCorpoDoRecado, recadoDaEntregaNoChat } from '../ponte-chat/recado-da-entrega';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { comentarioDaChave } from '../instagram/comentarios.service';
 
 /**
@@ -468,6 +470,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly travas?: PedidoTravaService,
     // A devolução parcial do Pix (mig 557): o "Tirar e devolver" pede ao banco na hora (com prazo) e a rotina segue. Opcional.
     @Optional() private readonly devolucoes?: DevolucaoPixService,
+    // O sinal de tempo real do recado à entrega na tela da loja (F2b da Q9). Opcional: sem ele, a tela lê de tempo em tempo.
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** A loja (pela chave do número, com a senha do robô) e o cliente (pela ficha da conversa, da mesma loja). */
@@ -503,6 +507,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!segredoDoRoboOk(segredo)) throw new UnauthorizedException('Não autorizado.');
     if (!(await conversaDaChave(this.db, instancia))) throw new NotFoundException('Conversa do chat não encontrada.');
     return { ...RESPOSTA_DO_PEDIDO_NO_CHAT };
+  }
+
+  /**
+   * O recado do cliente à entrega pelo CHAT DO iFOOD E DA 99 (F2a/F2b da Q9, `ponte-chat/recado-da-entrega.ts`): só na chave
+   * `chat:` — fora dela não há o que fazer (o WhatsApp tem o caminho dele); com a senha errada, 401 antes de tudo. O corpo
+   * só com os campos da ferramenta (V158), conferido antes de qualquer leitura.
+   */
+  async recadoDaEntrega(segredo: string, instancia: string, dto: unknown) {
+    if (!segredoDoRoboOk(segredo)) throw new UnauthorizedException('Não autorizado.');
+    if (!ehChaveDoChat(instancia)) throw new NotFoundException('O recado à entrega é só no chat do iFood e da 99.');
+    const corpo = conferirCorpoDoRecado(dto);
+    return recadoDaEntregaNoChat(this.db, this.events ? (e, d) => this.events?.emit(e, d) : undefined, segredo, instancia, corpo);
   }
 
   /**

@@ -21,6 +21,18 @@ export function definirMotorDoAtendente(m: MotorDoAtendente | null): void {
 }
 
 /**
+ * O motor do Regem aceitaria esta mensagem agora? Sem motor (servidor da loja, testes) ou com ele recusando = não. Nunca lança:
+ * a pergunta vem de quem decide o caminho antes de entregar (o chat da ponte — `atendenteDisponivel`).
+ */
+export function motorAceita(msg: any): boolean {
+  try {
+    return !!motorDoAtendente?.aceita(msg);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Para onde vai a mensagem do cliente, já com as travas aplicadas. Um fluxo só no n8n para as duas vias
  * (`N8N_ROBO_WEBHOOK_URL`, Fase 3 do robô); a API oficial cai no endereço antigo (`N8N_BOT_CLOUD_WEBHOOK_URL`) enquanto
  * o fluxo novo não existir. A Evolution só passa pelo Regem com `EVOLUTION_PELO_REGEM` — aí exige o endereço novo.

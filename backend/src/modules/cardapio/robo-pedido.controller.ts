@@ -118,4 +118,17 @@ export class RoboPedidoController {
   async cancelar(@Body() b: any, @Query() q: any, @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string, @Headers(CABECALHO_CONVERSA) ficha?: string) {
     return (await this.recusaNoTeste(segredo, q, b)) ?? this.service.cancelar(await this.contexto(segredo, ficha, q, b));
   }
+
+  /**
+   * O recado do cliente à entrega (F2a/F2b da Q9 — `ponte-chat/recado-da-entrega.ts`): SÓ no chat do iFood e da 99 (chave
+   * `chat:` na instância); a conversa, a loja e o pedido saem da chave. Corpo: `recado`, `querFalar` e `pedido` (o número
+   * que o cliente disse, só com dois pedidos dele). Não passa pela `recusaNoTeste`: no chat ele É o caminho.
+   */
+  @Post('pedido/recado-da-entrega')
+  @HttpCode(200)
+  @Throttle(LIMITE)
+  recadoDaEntrega(@Body() b: any, @Query() q: any, @Headers(CABECALHO_SEGREDO_ROBO) segredo?: string) {
+    const instancia = String(q?.instancia ?? (b && typeof b === 'object' ? b.instancia : '') ?? '');
+    return this.service.recadoDaEntrega(String(segredo ?? '').trim(), instancia, b ?? {});
+  }
 }

@@ -5,6 +5,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { chaveDoChat, ehChaveDoChat, idDaChaveDoChat } from '../../common/conversa-do-robo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { motorAceita } from '../whatsapp/entregar-ao-robo';
 import { type CanalDaPonte, type PonteCandidata, VIVA_POR_MS, ehCanalDaPonte, quemResponde } from './lideranca';
 import { type MensagemDoCliente, type RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql } from './casos-do-chat';
 import { NOME_DO_MOTIVO_DA_TRAVA, travaDaPlataforma, primeiroNome } from './texto-do-chat';
@@ -13,6 +14,7 @@ import {
   FALAS_DO_ATENDENTE_POR_HORA,
   type PedidoDoRobo,
   type PedidoParaOAtendente,
+  agendadoDoPedido,
   chamarPeloLimite,
   decidir,
   ehChateado,
@@ -161,9 +163,19 @@ export function lojaFalouSql(o: { tenantId: string; canal: SQL; chave: SQL; desd
 
 // ───────────────────────── o atendente pode rodar? ─────────────────────────
 
-/** O robô com IA pode rodar NESTA instalação: só na nuvem, com o endereço do fluxo único do robô e a senha dele. */
-export function atendenteDisponivel(): boolean {
-  return !ehServidorLocal() && !!String(process.env.N8N_ROBO_WEBHOOK_URL ?? '').trim() && !!String(process.env.BOT_RESOLVER_SECRET ?? '').trim();
+/** A chave de chat que só serve para PERGUNTAR ao motor se ele aceita o chat da empresa (nunca é gravada). */
+const CHAVE_DA_PERGUNTA = chaveDoChat('00000000-0000-4000-8000-000000000000');
+
+/**
+ * O robô com IA pode rodar NESTA instalação, para esta empresa: só na nuvem, e o MOTOR DO REGEM aceita o chat dela (A6 —
+ * `ATENDENTE_NO_REGEM` e `ATENDENTE_CANAIS` com `chat`) ou o fluxo do n8n está configurado (o endereço e a senha). Antes só o
+ * n8n contava: com os fluxos desligados em 09/12/2026, limpar as variáveis do n8n faria o chat cair nas regras sem aviso, com o
+ * motor do Regem pronto (Q9).
+ */
+export function atendenteDisponivel(tenantId?: string): boolean {
+  if (ehServidorLocal()) return false;
+  if (tenantId && motorAceita({ tenantId, instancia: CHAVE_DA_PERGUNTA, de: CHAVE_DA_PERGUNTA })) return true;
+  return !!String(process.env.N8N_ROBO_WEBHOOK_URL ?? '').trim() && !!String(process.env.BOT_RESOLVER_SECRET ?? '').trim();
 }
 
 /** O cardápio que o atendente consulta na conversa (o token dá a loja, o menu, a taxa e as instruções). */
@@ -354,6 +366,8 @@ export function pedidoDaLinha(l: any, canal: CanalDaPonte, cliente: string | nul
     modo: modoEntrega({ tipo: l.tipo, canal: l.canal, raw: l.raw }),
     cliente: l.cliente ?? cliente,
     canal,
+    // CH-6 (F2a da Q9): o agendado ainda por vir é "agendado para…", não "em preparo"
+    agendadoPara: agendadoDoPedido({ agendamento: l.agendamento, raw: l.raw, canal: l.canal }),
   };
 }
 
@@ -379,13 +393,18 @@ export type ItemDaFila = {
 export async function enfileirarNoChat(tx: any, tenantId: string, itens: ItemDaFila[]): Promise<void> {
   if (!itens.length) return;
   const comIa = itens.some((i) => i.robo_ia === true);
+  // A ORDEM das partes (a resposta do atendente em até 3 mensagens de 300 letras): a ponte manda pela ordem do `criado_em`, e o
+  // padrão da coluna é o `now()` da transação — as partes de uma resposta empatavam e podiam sair trocadas (ERR-379, V168). O
+  // carimbo é o relógio de agora mais a posição da parte (1 µs cada): estritamente crescente na resposta e depois de tudo o que a
+  // transação já gravou.
   await tx.execute(sql`
     insert into chat_plataforma_msg
-      (tenant_id, unidade_id, canal, pedido_id, pedido_externo, pedido_numero, cliente_nome, direcao, autor, texto, estado${comIa ? sql`, robo_ia` : sql``})
+      (tenant_id, unidade_id, canal, pedido_id, pedido_externo, pedido_numero, cliente_nome, direcao, autor, texto, estado, criado_em${comIa ? sql`, robo_ia` : sql``})
     select ${tenantId}::uuid, x.unidade_id, x.canal, x.pedido_id, x.pedido_externo, x.pedido_numero, x.cliente,
-           'saida', 'robo', x.texto, 'pendente'${comIa ? sql`, coalesce(x.robo_ia, false)` : sql``}
-      from jsonb_to_recordset(${JSON.stringify(itens)}::jsonb)
-        as x(canal text, pedido_id uuid, pedido_externo text, pedido_numero text, cliente text, unidade_id uuid, texto text, robo_ia boolean)`);
+           'saida', 'robo', x.texto, 'pendente', clock_timestamp() + x.n * interval '1 microsecond'${comIa ? sql`, coalesce(x.robo_ia, false)` : sql``}
+      from rows from (jsonb_to_recordset(${JSON.stringify(itens)}::jsonb)
+             as (canal text, pedido_id uuid, pedido_externo text, pedido_numero text, cliente text, unidade_id uuid, texto text, robo_ia boolean))
+           with ordinality as x(canal, pedido_id, pedido_externo, pedido_numero, cliente, unidade_id, texto, robo_ia, n)`);
 }
 
 /** As falas do cliente da conversa deixam de esperar o atendente (a resposta veio, ou a conversa foi para a equipe). */
@@ -669,7 +688,7 @@ export async function pedidoDaConversaDoChat(db: any, chaves: unknown[]) {
     await db.execute(sql`
       select pe.numero, pe.display_id as "displayId", pe.status, pe.status_pagamento as "statusPagamento", pe.tipo, pe.total,
              pe.entregador_id as "entregadorId", pe.entregador_nome as "entregadorNome", pe.criado_em as "criadoEm",
-             pe.despachado_em as "despachadoEm", pe.cliente_nome as cliente, pe.canal, pe.raw
+             pe.despachado_em as "despachadoEm", pe.cliente_nome as cliente, pe.canal, pe.raw, pe.agendamento
         from pedido_externo pe where pe.tenant_id = ${c.tenantId}::uuid and pe.id = ${c.pedidoId}::uuid`),
   );
   if (!p) return null;

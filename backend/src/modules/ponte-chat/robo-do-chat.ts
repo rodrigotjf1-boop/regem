@@ -1,7 +1,14 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ehSoAgradecimento } from './casos-do-chat';
 import { TEXTO_MAX, primeiroNome, temContatoProibido } from './texto-do-chat';
 import type { ResumoDoRobo } from '../atendimento/resumo-do-robo';
 import type { ModoEntrega } from '../entregador/modo-entrega';
+import { calcularCobranca } from '../entregador/cobranca';
+import { agendamentoIfood } from '../delivery/adapters';
+import { reaisDeCentavos } from '../delivery/valor-na-porta';
+import { acompanharPedido } from '../whatsapp/acompanhar-pedido';
+import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
+import { quandoDoAgendado } from '../../common/pedido-agendado';
 import { type SituacaoDaEquipe, fraseForaDoHorario, textoDaVolta } from '../atendimento/horario-da-equipe';
 
 // O ROBÔ NO CHAT DO iFOOD E DA 99 (ponte do chat, Etapa 3 — protótipo `mockups/regem-central-atendimento.html` v3: "o robô
@@ -58,7 +65,44 @@ export type PedidoDoRobo = {
   modo: ModoEntrega;
   cliente: string | null;
   canal: 'ifood' | '99food';
+  /**
+   * O pedido AGENDADO (CH-6 do `mockups/regem-chat-ponte-como-whatsapp.html`): o horário marcado (`agendadoDoPedido` — a
+   * coluna `agendamento` ou, no iFood, o `SCHEDULED` do pedido). Até a hora, a situação é "agendado para…", não "em preparo".
+   */
+  agendadoPara?: string | Date | null;
 };
+
+const dataOuNull = (v: unknown): Date | null => {
+  if (v == null || v === '') return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/**
+ * O horário do pedido AGENDADO (CH-6): a coluna `agendamento` (o cardápio, a encomenda e o iFood pelo polling); sem ela, o
+ * iFood marcado como `SCHEDULED` (a mesma leitura do `agendamentoIfood` — o webhook não preenche a coluna). Sem nada, null.
+ */
+export function agendadoDoPedido(l: { agendamento?: unknown; raw?: unknown; canal?: unknown }): Date | null {
+  const coluna = dataOuNull(l.agendamento);
+  if (coluna) return coluna;
+  if (String(l.canal ?? '') !== 'ifood') return null;
+  let raw: any = l.raw;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return agendamentoIfood(raw);
+}
+
+/** O agendado AINDA por começar (status novo ou confirmado e a hora marcada no futuro): "hoje às 19:30". Senão, null. */
+export function agendadoAindaPorVir(p: Pick<PedidoDoRobo, 'status' | 'agendadoPara'>, agora: Date = new Date()): string | null {
+  const d = dataOuNull(p.agendadoPara);
+  if (!d || !['novo', 'confirmado'].includes(p.status) || d.getTime() <= agora.getTime()) return null;
+  return quandoDoAgendado(d, agora).texto.replace(', ', ' às ');
+}
 
 const horaDe = (iso: string | Date | null): string | null => {
   if (!iso) return null;
@@ -71,17 +115,23 @@ const horaDe = (iso: string | Date | null): string | null => {
  * A resposta do robô ao "cadê meu pedido?", pelo que o Regem sabe do pedido. `null` = ele não sabe dizer (entregue,
  * concluído, cancelado, situação desconhecida) — aí chama a equipe. `horaPrevista` no formato do aviso "saiu" ("20h15").
  */
-export function respostaDoRobo(p: PedidoDoRobo, horaPrevista: string | null): string | null {
+export function respostaDoRobo(p: PedidoDoRobo, horaPrevista: string | null, agora: Date = new Date()): string | null {
   const nome = primeiroNome(p.cliente);
   const oi = nome ? `Oi, ${nome}!` : 'Oi!';
   const doApp = p.canal === 'ifood' ? 'do iFood' : 'da 99';
   const chega = horaPrevista ? ` Chega por volta das ${horaPrevista}.` : '';
   const retirada = p.modo === 'retirada';
   const daPlataforma = p.modo === 'logistica_canal';
+  const agendado = agendadoAindaPorVir(p, agora);
   let t: string | null = null;
   switch (p.status) {
     case 'novo':
     case 'confirmado':
+      // CH-6: o agendado ainda não está em preparo — a loja começa perto da hora marcada.
+      if (agendado) {
+        t = `${oi} Seu pedido está agendado para ${agendado}. A loja começa a preparar perto da hora.`;
+        break;
+      }
       t = retirada
         ? `${oi} Seu pedido está sendo preparado e logo fica pronto para retirar.`
         : `${oi} Seu pedido está sendo preparado e sai em breve.${daPlataforma ? '' : chega}`;
@@ -231,7 +281,165 @@ export function chamarPeloLimite(fala: string | null | undefined): Extract<Decis
   };
 }
 
-/** O pedido no campo `pedido` da mensagem ao atendente: o que o robô por regras sabe dizer, para ele responder sem ferramenta. */
+// ───────────────────────── o pedido INTEIRO para o atendente no chat (F2a da Q9 — CH-1 a CH-8) ─────────────────────────
+// Protótipo `mockups/regem-chat-ponte-como-whatsapp.html` (aprovado pelo dono em 09/12/2026 com as recomendadas): no chat
+// do iFood e da 99 o atendente só sabia a situação e a previsão, e passava à equipe o que o WhatsApp resolve sozinho (o
+// recado à entrega, "o que eu pedi?", o troco, o agendado, "vai atrasar?"). Agora o pedido da conversa leva os itens, a
+// observação, o pagamento, o agendado, a hora que o app prometeu e o destino do recado — nunca telefone (a plataforma
+// proíbe contato no chat). CH-4 (o dono, 09/12): hoje a loja despacha o iFood e a 99 pela Eclética, sem o entregador marcado
+// no Regem — o recado vai à tela da loja; com o despacho pelo Regem (F2c), ao app do entregador marcado.
+
+/**
+ * As situações em que o pedido ainda está andando (o recado ainda serve). A MESMA lista no SQL dos dois pedidos da CH-8
+ * (`recado-da-entrega.ts`) — V74.
+ */
+export const STATUS_EM_ANDAMENTO = ['novo', 'confirmado', 'pronto', 'despachado'] as const;
+const EM_ANDAMENTO = new Set<string>(STATUS_EM_ANDAMENTO);
+
+/** Para onde vai o recado do cliente à entrega: o app do entregador da loja marcado, a tela da loja, ou não dá (null). */
+export type DestinoDoRecado = 'entregador' | 'loja' | null;
+
+/** Por que o recado não dá — o motivo que a ferramenta devolve e que as instruções explicam (V131). */
+export type RecadoNaoDa = 'dois_pedidos' | 'pedido_encerrado' | 'retirada' | 'entregador_da_plataforma';
+
+/**
+ * A REGRA ÚNICA do recado à entrega (V74): o campo `recadoVaiPara` do pedido e a ferramenta `recado_para_a_entrega` decidem
+ * por aqui. CH-8: com dois pedidos do cliente em andamento (a 99 liga a conversa pelo cliente, não pelo pedido), não dá —
+ * o atendente pergunta qual é. Só a entrega da LOJA em andamento recebe recado: na retirada não há entrega, e o entregador da
+ * plataforma o Regem não alcança. Saiu com o entregador da loja marcado → o app dele; senão → a tela da loja.
+ */
+export function destinoDoRecado(p: { status: string; modo: ModoEntrega; entregadorId?: unknown; doisPedidos?: boolean }): {
+  vaiPara: DestinoDoRecado;
+  naoDa: RecadoNaoDa | null;
+} {
+  if (p.doisPedidos === true) return { vaiPara: null, naoDa: 'dois_pedidos' };
+  if (!EM_ANDAMENTO.has(p.status)) return { vaiPara: null, naoDa: 'pedido_encerrado' };
+  if (p.modo === 'retirada') return { vaiPara: null, naoDa: 'retirada' };
+  if (p.modo === 'logistica_canal') return { vaiPara: null, naoDa: 'entregador_da_plataforma' };
+  const marcado = /^[0-9a-f-]{36}$/i.test(String(p.entregadorId ?? '').trim());
+  return { vaiPara: p.status === 'despachado' && marcado ? 'entregador' : 'loja', naoDa: null };
+}
+
+const limpo = (v: unknown, max: number): string => {
+  const s = typeof v === 'string' || typeof v === 'number' ? String(v) : '';
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+};
+
+/** No máximo tantos itens no texto (o resto vira "e mais N itens"). */
+export const ITENS_NO_TEXTO = 20;
+
+/**
+ * Os itens do pedido em uma linha (CH-1): "1× X-Salada (Batata frita) — obs.: sem cebola; 2× Coca-Cola lata". Os campos do
+ * item da plataforma (`adapters.ts`): `descricao`, `quantidade`, `complementos` (o texto dos escolhidos) e `observacao`.
+ * Sem itens legíveis, null.
+ */
+export function itensParaOAtendente(itens: unknown): string | null {
+  let lista: any[] = [];
+  if (Array.isArray(itens)) lista = itens;
+  else if (typeof itens === 'string') {
+    try {
+      const j = JSON.parse(itens);
+      if (Array.isArray(j)) lista = j;
+    } catch {
+      /* texto que não é lista: sem itens */
+    }
+  }
+  const partes: string[] = [];
+  for (const it of lista.slice(0, ITENS_NO_TEXTO)) {
+    const nome = limpo(it?.descricao ?? it?.nome, 80);
+    if (!nome) continue;
+    const q = Number(it?.quantidade);
+    const qtd = Number.isFinite(q) && q > 0 ? (Number.isInteger(q) ? String(q) : q.toLocaleString('pt-BR')) : '1';
+    const compl = limpo(it?.complementos, 120);
+    const obs = limpo(it?.observacao, 120);
+    partes.push(`${qtd}× ${nome}${compl ? ` (${compl})` : ''}${obs ? ` — obs.: ${obs}` : ''}`);
+  }
+  if (!partes.length) return null;
+  const resto = lista.length - ITENS_NO_TEXTO;
+  return `${partes.join('; ')}${resto > 0 ? `; e mais ${resto} ${resto === 1 ? 'item' : 'itens'}` : ''}`;
+}
+
+const reais = (v: number) => reaisDeCentavos(Math.round(v * 100)).replace(/\s/g, ' ');
+
+/**
+ * O pagamento em uma frase (CH-1), pela MESMA conta do que o entregador cobra na porta (`calcularCobranca`, V74): pago pelo
+ * app, ou o que falta pagar na entrega (na retirada) por forma, com o troco ("Dinheiro R$ 52,90 — troco para R$ 100,00").
+ * Sem o detalhe dos pagamentos e sem o pedido quitado, só a forma que veio — nunca um valor a cobrar que o Regem não sabe.
+ */
+export function pagamentoParaOAtendente(
+  l: { pagamentos?: unknown; pago?: unknown; total?: unknown; valorPagoCliente?: unknown; trocoPara?: unknown; formaPagamento?: unknown },
+  o: { canal: 'ifood' | '99food'; retirada: boolean },
+): string | null {
+  let pagamentos: unknown = l.pagamentos;
+  if (typeof pagamentos === 'string') {
+    try {
+      pagamentos = JSON.parse(pagamentos);
+    } catch {
+      pagamentos = null;
+    }
+  }
+  const pago = l.pago === true || l.pago === 't' || l.pago === 'true';
+  const c = calcularCobranca({ pagamentos, pago, total: l.total, valorPagoCliente: l.valorPagoCliente, trocoPara: l.trocoPara });
+  const doApp = o.canal === 'ifood' ? 'do iFood' : 'da 99';
+  const onde = o.retirada ? 'na retirada' : 'na entrega';
+  if (!c.cobrancaDetalhada && !pago) {
+    const forma = limpo(l.formaPagamento, 60);
+    return forma ? `Forma de pagamento: ${forma}` : null;
+  }
+  if (c.prepago) return `Pago pelo app ${doApp} (nada a pagar ${onde})`;
+  const formas = c.formasNaEntrega.filter((f) => f.valor > 0).map((f) => `${limpo(f.rotulo, 40) || 'Pagamento'} ${reais(f.valor)}`);
+  const quanto = formas.length ? formas.join(' + ') : reais(c.aReceber);
+  const troco = c.trocoPara != null && c.troco != null ? ` — troco para ${reais(c.trocoPara)} (${reais(c.troco)} de troco)` : '';
+  return `A pagar ${onde}: ${quanto}${troco}`;
+}
+
+/** O que vem do pedido além do que o robô por regras usa (CH-1, CH-5, CH-6 e CH-8) — lido pela ponte numa consulta só. */
+export type DetalheDoPedidoNoChat = {
+  itens?: unknown;
+  observacao?: unknown;
+  pagamentos?: unknown;
+  pago?: unknown;
+  total?: unknown;
+  valorPagoCliente?: unknown;
+  trocoPara?: unknown;
+  formaPagamento?: unknown;
+  motivoCancelamento?: unknown;
+  entregadorId?: unknown;
+  /** A 99: outro pedido do MESMO cliente em andamento nos últimos 2 dias (a conversa é do cliente, não do pedido — CH-8). */
+  doisPedidos?: boolean;
+  /** Para a hora prometida (`acompanharPedido`, a mesma conta do WhatsApp): a entrada, o tipo, o `raw` e o prazo lido. */
+  criadoEm?: unknown;
+  tipo?: unknown;
+  raw?: unknown;
+  retiradaTipo?: unknown;
+  agendamento?: unknown;
+  prazo?: PrazoDoPedido | null;
+};
+
+/** A linha de `pedido_externo` lida com os apelidos da ponte (`roboNoLote`) → o detalhe do pedido no chat. */
+export function detalheDoPedidoNoChat(l: any): DetalheDoPedidoNoChat {
+  return {
+    itens: l?.itens,
+    observacao: l?.observacao,
+    pagamentos: l?.pagamentos,
+    pago: l?.pago,
+    total: l?.total,
+    valorPagoCliente: l?.valorPagoCliente,
+    trocoPara: l?.trocoPara,
+    formaPagamento: l?.formaPagamento,
+    motivoCancelamento: l?.motivoCancelamento,
+    entregadorId: l?.entregadorId,
+    doisPedidos: l?.doisPedidos === true,
+    criadoEm: l?.criadoEm,
+    tipo: l?.tipo,
+    raw: l?.raw,
+    retiradaTipo: l?.retiradaTipo,
+    agendamento: l?.agendamento,
+  };
+}
+
+/** O pedido no campo `pedido` da mensagem ao atendente: o que ele precisa para responder sem ferramenta. */
 export type PedidoParaOAtendente = {
   /** O número que o cliente vê no app da plataforma. */
   numero: string | null;
@@ -246,14 +454,44 @@ export type PedidoParaOAtendente = {
   previsao: string | null;
   /** O que o robô por regras responderia ao "cadê meu pedido?" (null = ele não sabe dizer: entregue, cancelado…). */
   respostaPronta: string | null;
+  /** CH-1: os itens com o que veio junto e a observação de cada um. */
+  itens: string | null;
+  /** CH-1: a observação do pedido inteiro (no iFood e na 99 quase sempre vazia — a do item vem nos itens). */
+  observacao: string | null;
+  /** CH-1: pago pelo app ou o que falta pagar na entrega, com o troco. */
+  pagamento: string | null;
+  /** CH-6: o pedido agendado que ainda vai começar ("hoje às 19:30"). */
+  agendadoPara: string | null;
+  /**
+   * CH-5: até quando o app prometeu o pedido ("20h10" — `prazo-do-pedido.ts`, a mesma conta do WhatsApp), na entrega da loja
+   * e na retirada ainda por ficar pronta; sem a hora do app, null (não inventar).
+   */
+  prometidoAte: string | null;
+  /** CH-5: quantos minutos já passou do prometido (null = não passou, ou não há prazo). */
+  atrasadoMin: number | null;
+  /** CH-5: o motivo do atraso decidido pelo Regem (nunca pela IA) — cozinhaCheia ou chuva; null = sem motivo conhecido. */
+  motivoDoAtraso: 'cozinhaCheia' | 'chuva' | null;
+  /** O motivo do cancelamento, no pedido cancelado. */
+  motivoCancelamento: string | null;
+  /** CH-2 e CH-3: para onde vai o recado do cliente à entrega (`destinoDoRecado`) — null = não dá. */
+  recadoVaiPara: DestinoDoRecado;
+  /** CH-8: o cliente tem outro pedido em andamento na 99 — perguntar qual é antes de passar recado. */
+  doisPedidos: boolean;
 };
 
-export function pedidoParaOAtendente(p: PedidoDoRobo, numero: string | null | undefined, horaPrevista: string | null): PedidoParaOAtendente {
+export function pedidoParaOAtendente(
+  p: PedidoDoRobo,
+  numero: string | null | undefined,
+  horaPrevista: string | null,
+  detalhe: DetalheDoPedidoNoChat = {},
+  agora: Date = new Date(),
+): PedidoParaOAtendente {
   const quemEntrega = p.modo === 'retirada' ? 'retirada' : p.modo === 'logistica_canal' ? 'plataforma' : 'loja';
   const doApp = p.canal === 'ifood' ? 'do iFood' : 'da 99';
+  const agendado = agendadoAindaPorVir(p, agora);
   const situacoes: Record<string, string> = {
-    novo: 'recebido pela loja, entrando em preparo',
-    confirmado: 'em preparo na loja',
+    novo: agendado ? `agendado para ${agendado} — a loja começa a preparar perto da hora` : 'recebido pela loja, entrando em preparo',
+    confirmado: agendado ? `agendado para ${agendado} — a loja começa a preparar perto da hora` : 'em preparo na loja',
     pronto:
       quemEntrega === 'retirada'
         ? 'pronto para retirar na loja'
@@ -272,6 +510,22 @@ export function pedidoParaOAtendente(p: PedidoDoRobo, numero: string | null | un
   };
   const encerrado = ['entregue', 'concluido', 'cancelado'].includes(p.status);
   const previsao = quemEntrega === 'loja' && !encerrado ? horaPrevista : null;
+  // CH-5: a hora prometida e o atraso pela MESMA conta do WhatsApp (`acompanharPedido` com o prazo de `prazo-do-pedido.ts`):
+  // nada na entrega da plataforma (o app dela mostra ao vivo), no agendado e no encerrado.
+  const acomp = acompanharPedido(
+    {
+      status: p.status,
+      tipo: detalhe.tipo,
+      canal: p.canal,
+      raw: detalhe.raw,
+      criadoEm: detalhe.criadoEm,
+      despachadoEm: p.despachadoEm,
+      agendamento: detalhe.agendamento ?? p.agendadoPara ?? null,
+      retiradaTipo: detalhe.retiradaTipo,
+    },
+    { basePublica: '', prazo: detalhe.prazo ?? null, agora },
+  );
+  const recado = destinoDoRecado({ status: p.status, modo: p.modo, entregadorId: detalhe.entregadorId, doisPedidos: detalhe.doisPedidos });
   return {
     numero: numero ? String(numero) : null,
     status: p.status,
@@ -279,7 +533,17 @@ export function pedidoParaOAtendente(p: PedidoDoRobo, numero: string | null | un
     quemEntrega,
     saiuAs: p.status === 'despachado' && quemEntrega !== 'retirada' ? horaDe(p.despachadoEm) : null,
     previsao,
-    respostaPronta: respostaDoRobo(p, previsao),
+    respostaPronta: respostaDoRobo(p, previsao, agora),
+    itens: itensParaOAtendente(detalhe.itens),
+    observacao: limpo(detalhe.observacao, 200) || null,
+    pagamento: encerrado && p.status === 'cancelado' ? null : pagamentoParaOAtendente(detalhe, { canal: p.canal, retirada: quemEntrega === 'retirada' }),
+    agendadoPara: agendado,
+    prometidoAte: acomp?.previstoAte ?? null,
+    atrasadoMin: acomp?.atrasadoMin ?? null,
+    motivoDoAtraso: acomp?.motivoDoAtraso ?? null,
+    motivoCancelamento: p.status === 'cancelado' ? limpo(detalhe.motivoCancelamento, 200) || null : null,
+    recadoVaiPara: recado.vaiPara,
+    doisPedidos: detalhe.doisPedidos === true,
   };
 }
 

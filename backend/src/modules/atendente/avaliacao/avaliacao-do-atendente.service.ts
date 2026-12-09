@@ -12,6 +12,7 @@ import { UsoDaChamada, custoEstimadoUsd } from '../../ia/ia.regras';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { VERSAO_INSTRUCOES } from '../../cardapio/robo-instrucoes';
 import { DeliveryService } from '../../delivery/delivery.service';
+import { PonteChatService } from '../../ponte-chat/ponte-chat.service';
 import { AtendenteService } from '../atendente.service';
 import { FERRAMENTAS_DO_ATENDENTE } from '../atendente-ferramentas';
 import { VERSAO_DO_FLUXO, modeloDoAtendente } from '../atendente.regras';
@@ -42,9 +43,12 @@ import {
   cardapioDaAvaliacao,
   definirChuvaDaLoja,
   definirHorarioDaLoja,
+  ID_DA_PONTE_DA_AVALIACAO,
+  LOJA_DE_AVALIACAO,
   garantirEmpresaDeAvaliacao,
   gravarFalaDoCliente,
   limparEmpresaDeAvaliacao,
+  renovarPonteDaAvaliacao,
 } from './empresa-de-avaliacao';
 import { PedidoDoPreparo, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, prepararSituacao, situacaoSozinha } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
@@ -367,6 +371,68 @@ export class AvaliacaoDoAtendenteService {
     };
   }
 
+  /**
+   * Uma vez da conversa pelo CHAT do iFood e da 99 (grupo G, Q9 — "a conversa inteira conferida na avaliação antes de ir ao ar"):
+   * a fala entra pela ponte como a ponte de verdade manda (`PonteChatService.receber` — o iFood com o id do pedido, a 99 com o
+   * cliente), e a decisão de quem responde é a da produção (o caso aberto cala, o agradecimento não pede resposta, o limite chama
+   * a equipe). Com `naoEntregar`, a mensagem do atendente volta pronta, com o pedido, e a avaliação chama o `responder` ela mesma
+   * (com o uso medido). O que o cliente leria é o que ficou na fila de saída do chat desta conversa desde a fala: o atendente, a
+   * resposta por regras no lugar do que a trava da plataforma barrou e o "já chamei a equipe" (autor 'robo'; os avisos "saiu" e
+   * "obrigado" são da rotina, não do atendente). Nada sai para a plataforma: a ponte da avaliação não tem segredo de pareamento —
+   * a fila fica até a limpeza da rodada seguinte. Nunca lança: a falha vai para `anotar`.
+   */
+  private async vezNoChat(
+    chat: NonNullable<PedidoDoPreparo['chat']>,
+    pedidoId: string,
+    nome: string,
+    fala: string,
+    marca: string,
+    pedir: (p: PedidoDeIa) => Promise<RespostaDaIa>,
+    anotar: (motivo: string) => void,
+  ): Promise<string> {
+    try {
+      // A ponte simulada "viva" (visto há menos de 2 min): sem ela, ninguém envia pelo canal e a resposta viraria caso (V88).
+      await renovarPonteDaAvaliacao(this.db);
+      const [agora] = linhas(await this.db.execute(sql`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`));
+      const r = await this.pegar(PonteChatService).receber(
+        { id: ID_DA_PONTE_DA_AVALIACAO, tenantId: ID_DA_EMPRESA_DE_AVALIACAO, unidadeId: LOJA_DE_AVALIACAO.unidadeId, nome: 'Ponte do chat (avaliação)' },
+        {
+          mensagens: [
+            {
+              canal: chat.canal,
+              id: marca,
+              texto: fala,
+              autor: 'cliente',
+              cliente: nome,
+              pedido: chat.cliente99 ? { cliente99: chat.cliente99 } : { externo: chat.externo, numero: chat.numero },
+            },
+          ],
+        },
+        { naoEntregar: true },
+      );
+      if (!r.recebidas) anotar(`a fala não entrou pela ponte (${r.desligada ? 'o chat está desligado' : `${r.repetidas} repetida(s), ${r.recusadas} recusada(s)`})`);
+      for (const m of r.aoAtendente ?? []) {
+        await renovarPonteDaAvaliacao(this.db);
+        const trilha = await this.atendente.responder(m, { pedir }).catch((e: any) => {
+          anotar(`a resposta lançou ${String(e?.message ?? e).slice(0, 120)}`);
+          return null;
+        });
+        if (trilha?.falha) anotar(`o atendente falhou (${trilha.falha})`);
+      }
+      const saidas = linhas(
+        await this.db.execute(sql`
+          select texto from chat_plataforma_msg
+           where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and pedido_id = ${pedidoId}::uuid
+             and direcao = 'saida' and autor = 'robo' and criado_em >= ${String(agora.agora)}::timestamptz
+           order by criado_em, id`),
+      );
+      return saidas.map((x) => String(x.texto ?? '').trim()).filter(Boolean).join('\n');
+    } catch (e: any) {
+      anotar(`a conversa pela ponte falhou (${String(e?.message ?? e).slice(0, 160)})`);
+      return '';
+    }
+  }
+
   /** Uma situação: o preparo, a conversa até o fim, as conferências no banco e a juíza. Nunca lança. */
   async umaSituacao(rodadaId: string, s: SituacaoDaAvaliacao, indice: number): Promise<{ caso: CasoDaRodada; paraARodada?: string }> {
     const t0 = Date.now();
@@ -401,7 +467,7 @@ export class AvaliacaoDoAtendenteService {
     let desde: string;
     let cardapio: { token: string; nomePublico: string | null; aberto: boolean } | null;
     try {
-      const vez = this.filaDoPreparo.then(() => prepararSituacao({ db: this.db, delivery: this.pegar(DeliveryService) }, s.preparo, telefone, nome));
+      const vez = this.filaDoPreparo.then(() => prepararSituacao({ db: this.db, delivery: this.pegar(DeliveryService) }, s.preparo, telefone, nome, undefined, s.chat));
       this.filaDoPreparo = vez.catch(() => undefined);
       preparo = await vez;
       cardapio = await cardapioDaAvaliacao(this.db);
@@ -420,26 +486,39 @@ export class AvaliacaoDoAtendenteService {
     let fala = s.cliente!.fala;
     let terminou = false;
     let passou = false;
+    // O chat do iFood e da 99 (grupo G, Q9): a conversa entra pela ponte, com o pedido da plataforma do preparo.
+    const chat = s.chat ? preparo?.chat ?? null : null;
+    if (s.chat && (!chat || !preparo)) {
+      falhas.push('a situação é do chat e o preparo não deixou o pedido da plataforma');
+      return { caso: base({ resolveuMotivo: 'a situação não foi preparada', equipe: null, equipeMotivo: 'a situação não foi preparada' }) };
+    }
     for (let vez = 1; vez <= TETO_DE_VEZES; vez++) {
       conversa.push({ de: 'cliente', texto: fala });
-      const msg = this.mensagem(telefone, nome, fala, `aval-${rodadaId.slice(0, 8)}-${s.id}-${vez}`, cardapio);
-      // A entrada da API oficial grava a fala antes de tudo (os botões repetidos, a reação e o "digitando" leem dela).
-      await gravarFalaDoCliente(this.db, telefone, nome, fala, msg.mensagemId).catch((e: any) =>
-        falhas.push(`vez ${vez}: a fala do cliente não foi gravada na conversa (${String(e?.message ?? e).slice(0, 120)})`),
-      );
-      await robo.anotarConfirmacao(msg).catch(() => false);
-      const saidas: SaidaDaAvaliacao[] = [];
-      const trilha = await comColetorDaAvaliacao(saidas, () => this.atendente.responder(msg, { pedir: pedirAtendente })).catch((e: any) => {
-        falhas.push(`vez ${vez}: a resposta lançou ${String(e?.message ?? e).slice(0, 120)}`);
-        return null;
-      });
-      if (falha.motivo) return { caso: base({ resolveuMotivo: MOTIVO_DA_RODADA[falha.motivo] }), paraARodada: falha.motivo };
-      if (trilha?.falha) falhas.push(`vez ${vez}: o atendente falhou (${trilha.falha})`);
-      const opcoes = saidas.flatMap((x) => (x.tipo === 'opcoes' ? x.opcoes ?? [] : []));
-      const texto = textoDasSaidas(saidas.map((x) => (x.tipo === 'opcoes' ? { ...x, opcoes: [] } : x)));
-      conversa.push({ de: 'atendente', texto: texto || '(não respondeu)', ...(opcoes.length ? { opcoes } : {}) });
+      const marca = `aval-${rodadaId.slice(0, 8)}-${s.id}-${vez}`;
+      if (chat && preparo) {
+        const texto = await this.vezNoChat(chat, preparo.id, nome, fala, marca, pedirAtendente, (m) => falhas.push(`vez ${vez}: ${m}`));
+        if (falha.motivo) return { caso: base({ resolveuMotivo: MOTIVO_DA_RODADA[falha.motivo] }), paraARodada: falha.motivo };
+        conversa.push({ de: 'atendente', texto: texto || '(não respondeu)' });
+      } else {
+        const msg = this.mensagem(telefone, nome, fala, marca, cardapio);
+        // A entrada da API oficial grava a fala antes de tudo (os botões repetidos, a reação e o "digitando" leem dela).
+        await gravarFalaDoCliente(this.db, telefone, nome, fala, msg.mensagemId).catch((e: any) =>
+          falhas.push(`vez ${vez}: a fala do cliente não foi gravada na conversa (${String(e?.message ?? e).slice(0, 120)})`),
+        );
+        await robo.anotarConfirmacao(msg).catch(() => false);
+        const saidas: SaidaDaAvaliacao[] = [];
+        const trilha = await comColetorDaAvaliacao(saidas, () => this.atendente.responder(msg, { pedir: pedirAtendente })).catch((e: any) => {
+          falhas.push(`vez ${vez}: a resposta lançou ${String(e?.message ?? e).slice(0, 120)}`);
+          return null;
+        });
+        if (falha.motivo) return { caso: base({ resolveuMotivo: MOTIVO_DA_RODADA[falha.motivo] }), paraARodada: falha.motivo };
+        if (trilha?.falha) falhas.push(`vez ${vez}: o atendente falhou (${trilha.falha})`);
+        const opcoes = saidas.flatMap((x) => (x.tipo === 'opcoes' ? x.opcoes ?? [] : []));
+        const texto = textoDasSaidas(saidas.map((x) => (x.tipo === 'opcoes' ? { ...x, opcoes: [] } : x)));
+        conversa.push({ de: 'atendente', texto: texto || '(não respondeu)', ...(opcoes.length ? { opcoes } : {}) });
+      }
       // Passou à equipe: dali em diante quem fala é a equipe (o atendente fica calado de propósito) — a conversa acaba aqui (D2).
-      if (await passouAEquipe(this.db, telefone, desde).catch(() => false)) {
+      if (await passouAEquipe(this.db, telefone, desde, chat ? preparo!.id : null).catch(() => false)) {
         conversa.push({ de: 'atendente', texto: FIM_PELA_EQUIPE });
         terminou = true;
         passou = true;

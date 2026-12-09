@@ -4076,6 +4076,9 @@ const SO_NUVEM = new Set([
   // Os avisos ao entregador (mig 391, @cloud-only): o app do entregador fala com a nuvem; o Atendimento do servidor da
   // loja pede à nuvem — a loja não tem esta tabela.
   'entregador_aviso',
+  // O recado do cliente à entrega sem entregador marcado (mig 571, @cloud-only — F2b da Q9): o atendente do chat grava na
+  // nuvem; o Painel do Delivery do servidor da loja pede à nuvem — a loja não tem esta tabela.
+  'entrega_recado',
   // "Já avisei este cliente nesta pausa" (mig 395, @cloud-only): o atendente recebe as mensagens na nuvem; a loja não
   // tem esta tabela.
   'pausa_aviso_cliente',

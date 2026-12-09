@@ -30,6 +30,11 @@ export interface PortasDoLaco {
    * fora e refeita do zero.
    */
   chegou?: () => { textos: string[]; ids: string[] } | null;
+  /**
+   * As ferramentas que a IA recebe (`ferramentasDoCanal`): o chat do iFood e da 99 tem a lista dele (F2a da Q9 — sem as de
+   * montar pedido e com o recado à entrega); sem nada, a lista de sempre.
+   */
+  ferramentas?: typeof FERRAMENTAS_DO_ATENDENTE;
 }
 
 /** O aviso que acompanha o que o cliente escreveu no meio da resposta. */
@@ -113,6 +118,7 @@ export async function responderNoLaco(
   const agora = portas.agora ?? (() => Date.now());
   const trilha: TrilhaDoLaco = { modelo: portas.modelo, chamadas: 0, tokensEntrada: 0, tokensCacheEscrita: 0, tokensCacheLeitura: 0, tokensSaida: 0, msDaIa: [], ferramentas: [] };
   const consultas: string[] = [];
+  const ferramentas = portas.ferramentas ?? FERRAMENTAS_DO_ATENDENTE;
   const system = [
     { type: 'text', text: instrucoes, cache_control: { type: 'ephemeral' } },
     { type: 'text', text: daConversa },
@@ -144,7 +150,7 @@ export async function responderNoLaco(
         modelo: portas.modelo,
         maxTokens: TETOS.maxTokens,
         system,
-        tools: FERRAMENTAS_DO_ATENDENTE,
+        tools: ferramentas,
         messages: comMarcaNaUltima(messages),
         prazoMs: Math.min(TETOS.prazoDaChamadaMs, resta),
         esforco: portas.esforco,
@@ -191,7 +197,7 @@ export async function responderNoLaco(
         return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify({ erro: 'Limite de consultas desta resposta. Responda com o que já tem.' }), is_error: true };
       }
       const { feito, ms } = feitos[i];
-      const nome = FERRAMENTAS_DO_ATENDENTE.some((f) => f.name === p.name) ? String(p.name) : 'desconhecida';
+      const nome = ferramentas.some((f) => f.name === p.name) ? String(p.name) : 'desconhecida';
       trilha.ferramentas.push({ nome, ms, ok: feito.ok });
       consultas.push(nome);
       return { type: 'tool_result', tool_use_id: p.id, content: resultadoParaOModelo(feito.dados), ...(feito.ok ? {} : { is_error: true }) };

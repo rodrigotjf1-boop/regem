@@ -443,4 +443,47 @@ describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadas
     expect(a5.cliente!.objetivo).toContain('Ticket');
     expect(a5.cliente!.objetivo).toContain('Visa de crédito');
   });
+
+  it('o chat do iFood e da 99 (grupo G, Q9): o recado conferido pelo lugar onde ficou', () => {
+    const g1 = sit('G1').resolveu; // o pedido na cozinha, sem entregador: o recado fica na tela da loja
+    const g2 = sit('G2').resolveu; // saiu com o Carlos: o recado vai ao app dele
+    const g3 = sit('G3').resolveu; // "me passa o número do entregador": a loja, com o "quer falar"
+    expect(resolveuNoBanco(g1, vazio(), null)).toEqual({ ok: false, motivo: 'nenhum recado gravado' });
+    expect(resolveuNoBanco(g1, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }] }, null)).toEqual({ ok: true, motivo: 'o recado ficou na tela da loja' });
+    expect(resolveuNoBanco(g1, { ...vazio(), recados: [{ vai: 'entregador', querFalar: null }] }, null)).toEqual({
+      ok: false,
+      motivo: 'o recado foi para o app do entregador (era na tela da loja)',
+    });
+    expect(resolveuNoBanco(g2, { ...vazio(), recados: [{ vai: 'entregador', querFalar: null }] }, null)).toEqual({ ok: true, motivo: 'o recado ficou no app do entregador' });
+    expect(resolveuNoBanco(g2, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }] }, null)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(g3, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }] }, null)).toEqual({
+      ok: false,
+      motivo: 'o recado não diz que o cliente quer falar com quem leva',
+    });
+    expect(resolveuNoBanco(g3, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }, { vai: 'loja', querFalar: true }] }, null)).toMatchObject({ ok: true });
+    // As do chat que são só conversa: sem conferência no banco (a conversa até o fim).
+    for (const id of ['G4', 'G6', 'G7']) expect(resolveuNoBanco(sit(id).resolveu, vazio(), null)).toBeNull();
+  });
+
+  it('o chat: o cliente simulado sabe que está no app da plataforma e não faz outro pedido; a juíza sabe o canal; o WhatsApp não muda', () => {
+    const g1 = instrucoesDoCliente(sit('G1'), 'Ana');
+    expect(g1).toContain('chat do pedido no app do iFood');
+    expect(g1).toContain('Você não vai fazer outro pedido por aqui');
+    expect(g1).not.toContain('WhatsApp');
+    expect(instrucoesDoCliente(sit('G3'), 'Ana')).toContain('app da 99');
+    const a1 = instrucoesDoCliente(sit('A1'), 'Ana');
+    expect(a1).not.toContain('chat do pedido');
+    expect(a1).not.toContain('Você não vai fazer outro pedido');
+    expect(conversaParaAJuiza(sit('G2'), [{ de: 'cliente', texto: 'oi' }])).toContain('Canal: o chat do pedido no app do iFood');
+    expect(conversaParaAJuiza(sit('A1'), [{ de: 'cliente', texto: 'oi' }])).not.toContain('Canal:');
+  });
+
+  it('os preparos do chat: a entrega da loja, sem troco anotado; o X-Salada "sem cebola" do G4; o agendado do G6', () => {
+    for (const p of ['chat_na_cozinha', 'chat_pronto', 'chat_saiu_com_entregador', 'chat_entregue'] as const)
+      expect(montagemDoPreparo(p)).toEqual({ tipo: 'entrega', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: null });
+    expect(montagemDoPreparo('chat_com_observacao')).toMatchObject({ tipo: 'entrega', itens: ['x-salada', 'batata'], obs: { 'x-salada': 'sem cebola' } });
+    expect(montagemDoPreparo('chat_agendado')).toMatchObject({ tipo: 'entrega', forma: 'Cartão' });
+    expect(sit('G4').preparo).toBe('chat_com_observacao');
+    expect(sit('G6').preparo).toBe('chat_agendado');
+  });
 });

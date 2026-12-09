@@ -6,6 +6,8 @@ import { api, ApiError } from '@/lib/api';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Button } from '@/components/ui/button';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import type { RecadoNaLoja } from '@/lib/recado-da-entrega';
+import { RecadoDaEntrega } from './recado-da-entrega';
 import {
   fraseCurtaDoAReceber,
   fraseDoAReceber,
@@ -37,10 +39,16 @@ const mensagemDe = (e: unknown, padrao: string) => (e instanceof Error && e.mess
 
 export function QuemLevaDialogo({
   pedidos,
+  recados = [],
   aoFechar,
   aoTerminar,
 }: {
   pedidos: PedidoADespachar[];
+  /**
+   * Os recados do cliente à entrega destes pedidos que ainda esperam o "Visto" (F2b da Q9 — o protótipo do chat da ponte,
+   * vista "Na loja"): aparecem aqui antes de sair, para a loja passar a quem for levar. Só mostram; o "Visto" fica no Painel.
+   */
+  recados?: RecadoNaLoja[];
   aoFechar: () => void;
   /** Depois da resposta do servidor: o que saiu e o que não saiu (com o motivo), e o nome de quem leva. */
   aoTerminar: (r: RespostaDoDespachoDeVarios, nome: string | null) => void;
@@ -188,6 +196,20 @@ export function QuemLevaDialogo({
           ) : (
             <p className="break-words">{porId.get(pedidos[0].id) ? fraseDoAReceber(porId.get(pedidos[0].id)!) : 'Este pedido não está nesta loja.'}</p>
           ))}
+
+        {/* O recado do cliente à entrega (F2b da Q9): antes de sair, para passar a quem for levar. */}
+        {recados.length > 0 && (
+          <div className="space-y-1.5" data-recados-no-quem-leva>
+            <ul className="space-y-1.5" aria-label="Recados do cliente à entrega">
+              {recados.map((r) => (
+                <li key={`rec-${r.id}`}>
+                  <RecadoDaEntrega recado={r} numero={varios ? numeroDe(pedidos.find((p) => p.id === r.pedidoId) ?? { id: r.pedidoId, status: '' }) : null} />
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">Passe o recado a quem for levar. O &quot;Visto&quot; fica no Painel.</p>
+          </div>
+        )}
 
         {/* Quem leva: nada vem marcado. */}
         <fieldset aria-labelledby={legenda} className="space-y-1.5">
