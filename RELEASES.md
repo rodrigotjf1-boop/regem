@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Atendente — nunca responde instantâneo: o piso pelo tamanho da resposta (09/12; Q7c; sem migration;
+  #1697).**
+  A resposta de texto do WhatsApp espera 2,5 s + 35 ms por letra (até 10 s; o cliente impaciente, 1,5 s + 10 ms, até 4 s),
+  contados da mensagem do cliente; `ATENDENTE_PISO=0` desliga. Vai no `.zip` sem efeito na loja (o motor do atendente não liga
+  no servidor da loja); na nuvem vale com o merge. **Não pede `.exe`** (nada do `edge/`, do sync nem do instalador) nem APK.
+
 - **Atendente — devolução parcial do Pix: o botão com o valor, o "Pronto" com o que saiu e o total, e as ações do caso que não
   saiu (09/12; sem migration; instruções .f90; #1696).**
   O botão da conferência mostra o valor que volta ("Devolver R$ 28,80"), o "Pronto" diz o que saiu e o total de agora, e o caso
