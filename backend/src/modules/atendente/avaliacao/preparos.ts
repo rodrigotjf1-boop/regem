@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
@@ -32,17 +32,42 @@ export type DeliveryDoPreparo = {
   despachar(tenantId: string, id: string, dados?: any): Promise<any>;
 };
 
-/** O pedido que o preparo deixou (o id é o que a conferência olha depois). */
-export type PedidoDoPreparo = { id: string; agendamento: string | null };
+/**
+ * O pedido que o preparo deixou (o id é o que a conferência olha depois). No chat (grupo G), o canal, o id e o número do pedido na
+ * plataforma — a fala do cliente entra pela ponte com eles, como a ponte de verdade manda.
+ */
+export type PedidoDoPreparo = {
+  id: string;
+  agendamento: string | null;
+  chat?: { canal: 'ifood' | '99food'; externo: string; numero: string; cliente99: string | null };
+};
 
 /** O endereço do pedido de entrega do preparo (o mesmo do cliente simulado: Rua das Flores, 120, Centro — casa azul). */
 export const ENDERECO_DO_PREPARO = { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: 'casa azul' } as const;
 
-type Montagem = { tipo: 'entrega' | 'retirada'; itens: string[]; forma: 'Dinheiro' | 'Cartão'; troco: number | null };
+type Montagem = {
+  tipo: 'entrega' | 'retirada';
+  itens: string[];
+  forma: 'Dinheiro' | 'Cartão';
+  troco: number | null;
+  /** A observação de um item (pela chave do produto) — G4: o X-Salada "sem cebola". */
+  obs?: Partial<Record<string, string>>;
+};
 
 /** O pedido de cada preparo: o que entra, como paga e se entrega. */
 export function montagemDoPreparo(preparo: Preparo): Montagem | null {
   switch (preparo) {
+    // O chat (grupo G): a entrega da loja. Em dinheiro SEM troco anotado — o G5 avisa o troco pelo chat (o protótipo: "pagamento:
+    // dinheiro na entrega, sem troco anotado").
+    case 'chat_na_cozinha':
+    case 'chat_pronto':
+    case 'chat_saiu_com_entregador':
+    case 'chat_entregue':
+      return { tipo: 'entrega', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: null };
+    case 'chat_com_observacao':
+      return { tipo: 'entrega', itens: ['x-salada', 'batata'], forma: 'Cartão', troco: null, obs: { 'x-salada': 'sem cebola' } };
+    case 'chat_agendado':
+      return { tipo: 'entrega', itens: ['x-bacon'], forma: 'Cartão', troco: null };
     case 'nada':
     case 'loja_fechada':
     case 'so_retirada':
@@ -134,6 +159,8 @@ export async function prepararSituacao(
   telefone: string,
   nome: string,
   agora: Date = new Date(),
+  /** O chat da situação (grupo G): o pedido passa a ser do iFood ou da 99 (`noCanalDoChat`). */
+  chat?: 'ifood' | '99food',
 ): Promise<PedidoDoPreparo | null> {
   if (preparo === 'cliente_com_beneficios') {
     await semearBeneficios(portas.db, telefone);
@@ -155,7 +182,14 @@ export async function prepararSituacao(
       formaPagamento: m.forma,
       total,
       valorBruto: itens,
-      itens: m.itens.map((k) => ({ produtoId: idDoProduto(k), descricao: nomeDoProduto(k), quantidade: 1, precoUnitario: precoDoProduto(k), opcaoIds: [] })),
+      itens: m.itens.map((k) => ({
+        produtoId: idDoProduto(k),
+        descricao: nomeDoProduto(k),
+        quantidade: 1,
+        precoUnitario: precoDoProduto(k),
+        opcaoIds: [],
+        ...(m.obs?.[k] ? { observacao: m.obs[k] } : {}),
+      })),
       pagamentos: [{ rotulo: m.forma, valor: total, prepago: false, ...(m.troco ? { troco: m.troco } : {}) }],
       valorPagoCliente: total,
     },
@@ -224,15 +258,56 @@ export async function prepararSituacao(
       await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'pronto' }));
       await relogio(7 * 24 * 60);
       break;
-    case 'pedido_agendado': {
+    case 'pedido_agendado':
+    case 'chat_agendado': {
       agendamento = horarioDoAgendado(agora).toISOString();
       await portas.db.execute(sql`
         update pedido_externo set retirada_tipo = 'agendado', agendamento = ${agendamento}::timestamptz
          where tenant_id = ${t}::uuid and id = ${pedidoId}::uuid`);
       break;
     }
+    // O chat (grupo G): os passos da loja pelos mesmos serviços, antes de o pedido virar da plataforma (o despacho de um pedido do
+    // iFood avisaria o iFood — a loja de avaliação não tem a integração).
+    case 'chat_pronto':
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'confirmado' }));
+      break;
+    case 'chat_saiu_com_entregador':
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
+      break;
+    case 'chat_entregue':
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
+      await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'despachado' }));
+      await relogio(60);
+      break;
     default:
       break;
   }
+  if (preparo.startsWith('chat_')) {
+    if (!chat) throw new Error(`o preparo ${preparo} é do chat e a situação não diz o canal`);
+    return { id: pedidoId, agendamento, chat: await noCanalDoChat(portas.db, pedidoId, chat) };
+  }
   return { id: pedidoId, agendamento };
+}
+
+/**
+ * O PEDIDO DA PLATAFORMA do chat (grupo G, Q9): o pedido do preparo passa a ser do iFood ou da 99 — o canal, o id e o número que o
+ * app mostra —, postos por fora como o relógio (não há serviço que receba um pedido de mentira da plataforma). O resto é o pedido da
+ * loja: a entrega é DA LOJA (sem `delivery.deliveredBy` no iFood e sem `delivery_type` 1 na 99 — `modoEntrega` = `propria_canal`),
+ * como a loja real hoje (CH-4). O id é único por rodada. A ligação da fala ao pedido é a de cada plataforma: o iFood manda o id do
+ * pedido; a conversa da 99 não diz o pedido, diz o CLIENTE (o uid dele no IM da 99 = `raw.receive_address.uid`, Etapa 4a) — o
+ * pedido da 99 ganha o uid e a fala vai com ele (`cliente99`), nunca com o id.
+ */
+async function noCanalDoChat(db: DrizzleDB, pedidoId: string, canal: 'ifood' | '99food'): Promise<NonNullable<PedidoDoPreparo['chat']>> {
+  const da99 = canal === '99food';
+  // Os números da 99 têm até 19 dígitos: em duas partes (o randomInt aceita faixa de até 2^48).
+  const externo = da99 ? `${randomInt(10 ** 13, 10 ** 14)}${randomInt(10000, 99999)}` : randomUUID();
+  const numero = da99 ? String(randomInt(10000, 99999)) : String(randomInt(1000, 9999));
+  const cliente99 = da99 ? `${randomInt(10 ** 12, 10 ** 13)}${randomInt(1000, 9999)}` : null;
+  await db.execute(sql`
+    update pedido_externo
+       set canal = ${canal}, external_id = ${externo}, display_id = ${numero},
+           raw = case when ${cliente99}::text is null then raw
+                      else coalesce(raw, '{}'::jsonb) || jsonb_build_object('receive_address', coalesce(raw -> 'receive_address', '{}'::jsonb) || jsonb_build_object('uid', ${cliente99}::text)) end
+     where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${pedidoId}::uuid`);
+  return { canal, externo, numero, cliente99 };
 }

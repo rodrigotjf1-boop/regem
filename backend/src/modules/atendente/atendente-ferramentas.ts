@@ -129,7 +129,32 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ),
 ];
 
-export const NOMES_DAS_FERRAMENTAS = new Set(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name));
+/**
+ * CH-2 e CH-3 da Q9 (F2a, `mockups/regem-chat-ponte-como-whatsapp.html`, aprovado pelo dono em 09/12/2026): o recado do cliente
+ * à entrega — SÓ no chat do iFood e da 99 (no WhatsApp o recado entra no pedido pelo `definir_entrega`). Vai ao app do
+ * entregador da loja marcado ou à tela da loja (`ponte-chat/recado-da-entrega.ts`); a resposta diz se foi.
+ */
+export const FERRAMENTA_DO_RECADO = ferramenta(
+  'recado_para_a_entrega',
+  'Só no chat do iFood e da 99: passa o recado do cliente a quem entrega o pedido desta conversa (ex.: moro nos fundos, o portão é azul, estou na portaria, pode deixar com o porteiro) ou avisa que o cliente quer falar com o entregador. Vai ao app do entregador da loja ou à tela da loja (recadoVaiPara no campo pedido). A resposta diz se foi (ok = true) ou por que não deu (motivo e mensagem).',
+  [
+    ['recado', 'O recado do cliente, curto e com as palavras dele (ex.: Moro nos fundos, o portão é azul). Vazio só quando ele apenas quer falar com o entregador', 'string'],
+    ['querFalar', 'true se o cliente quer falar com o entregador (pediu o número dele ou que ele chame); senão false', 'boolean'],
+    ['pedido', 'Só quando o cliente tem dois pedidos em andamento (doisPedidos = true no campo pedido): o número do pedido que ELE disse (ex.: 1234). Senão vazio', 'string'],
+  ],
+);
+
+/** As ferramentas que servem no CHAT DO iFOOD E DA 99 — as outras (montar pedido, link, taxa, promoções) não servem lá. */
+const SERVEM_NO_CHAT = new Set(['consultar_loja', 'buscar_no_cardapio', 'pedidos_do_cliente', 'chamar_atendente']);
+export const FERRAMENTAS_DO_CHAT = [...FERRAMENTAS_DO_ATENDENTE.filter((f) => SERVEM_NO_CHAT.has(f.name)), FERRAMENTA_DO_RECADO];
+export const NOMES_DO_CHAT = new Set(FERRAMENTAS_DO_CHAT.map((f) => f.name));
+
+/** As ferramentas que a IA recebe no canal da conversa: o chat do iFood e da 99 tem a lista dele; os outros, a de sempre. */
+export function ferramentasDoCanal(canal: unknown): typeof FERRAMENTAS_DO_ATENDENTE {
+  return canal === 'chat' ? FERRAMENTAS_DO_CHAT : FERRAMENTAS_DO_ATENDENTE;
+}
+
+export const NOMES_DAS_FERRAMENTAS = new Set([...FERRAMENTAS_DO_ATENDENTE, FERRAMENTA_DO_RECADO].map((f) => f.name));
 
 /** O que uma ferramenta devolveu ao laço: os dados (o corpo da rota) ou o erro, como o n8n entregava ao agente. */
 export interface FeitoDaFerramenta {
@@ -180,6 +205,7 @@ export type PedidoDaFerramenta =
   | { rota: 'link'; corpo: Record<string, unknown> }
   | { rota: 'atendimento'; corpo: Record<string, unknown> }
   | { rota: 'ver_pedido' | 'promocoes'; query: Record<string, string> }
+  | { rota: 'recado'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
 
 /**
@@ -257,6 +283,14 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
       return { rota: 'registrar', query: loja, corpo: { versao: numero(i.versao) } };
     case 'cancelar_pedido':
       return { rota: 'cancelar', query: loja, corpo: { motivo: texto(i.motivo) } };
+    case 'recado_para_a_entrega':
+      // A conversa (e o pedido) saem da chave `chat:` da instância — nunca do que a IA escreveu (V79); o número que o
+      // cliente disse só ESCOLHE entre os pedidos dele em andamento (CH-8), conferido no servidor.
+      return {
+        rota: 'recado',
+        query: loja,
+        corpo: { recado: texto(i.recado), querFalar: booleano(i.querFalar), pedido: texto(i.pedido) },
+      };
     default:
       return null;
   }

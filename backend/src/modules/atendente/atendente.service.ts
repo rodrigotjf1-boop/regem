@@ -57,7 +57,7 @@ import {
   tirarOConviteRepetido,
   tirarSobraDoMenu,
 } from './atendente.regras';
-import { ConversaDaFerramenta } from './atendente-ferramentas';
+import { ConversaDaFerramenta, ferramentasDoCanal } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
 import { FimDoLaco, TrilhaDoLaco, responderNoLaco } from './atendente-laco';
 import { AtendenteRespostasService, TENTATIVAS_DA_RESPOSTA, conversaDoRegistro } from './atendente-respostas.service';
@@ -381,6 +381,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       esforco,
       recurso: RECURSO_DO_ATENDENTE,
       fimDoPrazo,
+      // F2a da Q9: o chat do iFood e da 99 recebe a lista dele (sem montar pedido; com o recado à entrega).
+      ferramentas: ferramentasDoCanal(canalDaMensagem(msg)),
       // A3: o que o cliente escreveu no meio entra nesta mesma resposta (só o WhatsApp tem "resposta em andamento").
       ...(canalDaMensagem(msg) === 'whatsapp'
         ? {

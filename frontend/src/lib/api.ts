@@ -7,6 +7,7 @@ import type { VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
+import type { RecadoNaLoja } from './recado-da-entrega';
 import {
   camposDaConsulta,
   type AcertoDoEntregador,
@@ -1529,6 +1530,11 @@ export const api = {
     }),
   // Delivery (Fase H)
   deliveryPedidos: () => req('/delivery/pedidos'),
+  // O recado do cliente à entrega que chegou pelo chat do iFood e da 99 sem entregador marcado (F2b da Q9, mig 571): os abertos
+  // da loja em uso e o "Visto". No servidor da loja a leitura pede à nuvem e, sem ela, volta `lido: false` (a tela guarda a última).
+  recadosDaEntrega: (): Promise<{ lido: boolean; recados: RecadoNaLoja[]; motivo?: string }> => req('/delivery/recados-da-entrega'),
+  vistoNoRecado: (id: string): Promise<{ ok: true; id: string; jaEstava: boolean; vistoEm: string; vistoPor: string | null }> =>
+    req(`/delivery/recados-da-entrega/${encodeURIComponent(id)}/visto`, { method: 'POST', body: '{}' }),
   // Frente 2c — fila da loja p/ o painel do atendente. A rota nova é servida TAMBÉM pelo servidor da loja (que pede à
   // nuvem, onde o app do entregador entra na fila); a antiga (só nuvem) fica de reserva para API ainda não atualizada.
   filaEntregadores: async (): Promise<{ entregadores: any[]; semConexao?: boolean }> => {

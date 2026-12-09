@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api, ApiError, getToken, getCategoria } from '@/lib/api';
@@ -40,6 +40,14 @@ import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { RecadoDaEntrega } from '@/components/delivery/recado-da-entrega';
+import {
+  recadosDepoisDaLeitura,
+  recadosDosPedidos,
+  recadosNovos,
+  recadosPorPedido,
+  type RecadoNaLoja,
+} from '@/lib/recado-da-entrega';
 import { entregaDaPlataforma, jaTemQuemLeva, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -183,6 +191,11 @@ export default function DeliveryPage() {
   const prevNovosRef = useRef<number | null>(null);
   const [piscar, setPiscar] = useState(false);
   const [atendimentos, setAtendimentos] = useState<any[]>([]);
+  // Os recados do cliente à entrega (F2b da Q9): os abertos da loja, se a última leitura falhou e qual está sendo marcado.
+  const [recados, setRecados] = useState<RecadoNaLoja[]>([]);
+  const [recadosNaoLidos, setRecadosNaoLidos] = useState(false);
+  const [marcandoRecado, setMarcandoRecado] = useState<string | null>(null);
+  const recadosDoPedido = useMemo(() => recadosPorPedido(recados), [recados]);
   const [roboAtivo, setRoboAtivo] = useState(false);
   const [cardapioAtivo, setCardapioAtivo] = useState(false);
   const [lojaCfg, setLojaCfg] = useState<any>(null);
@@ -203,7 +216,30 @@ export default function DeliveryPage() {
   // A fila de atendimento tem dois leitores (a reconciliação completa e o caso novo pelo tempo real): só a leitura pedida por
   // último pinta (V64).
   const lerAtendimentos = useRef(soAMaisNova()).current;
+  // O RECADO DO CLIENTE À ENTREGA (F2b da Q9): leitor próprio — na releitura de 15 s e no sinal `entrega:recado` —, fora do
+  // `lerPainel` (as oito leituras do quadro seguem as mesmas). Só a leitura pedida por último pinta (V64); a que falha guarda a
+  // última lista (V37); o recado que a tela não tinha toca o som.
+  const lerRecados = useRef(soAMaisNova()).current;
+  const recadosRef = useRef<RecadoNaLoja[]>([]);
+  const conhecidosRef = useRef<Set<string> | null>(null);
+  const avisarRecadoRef = useRef<() => void>(() => {});
+  const relerRecados = useCallback(() => {
+    void lerRecados(
+      () => api.recadosDaEntrega().catch(() => null),
+      (r) => {
+        const d = recadosDepoisDaLeitura(recadosRef.current, r);
+        recadosRef.current = d.recados;
+        setRecados(d.recados);
+        setRecadosNaoLidos(d.naoLidos);
+        if (d.naoLidos) return;
+        const { novos, conhecidos } = recadosNovos(conhecidosRef.current, d.recados);
+        conhecidosRef.current = conhecidos;
+        if (novos.length) avisarRecadoRef.current();
+      },
+    );
+  }, [lerRecados]);
   const reload = useCallback(async () => {
+    relerRecados();
     try {
       // DES-R1-12: o ajuste do entregador só para quem o vê (a mesma regra do "Lote/entregador" abaixo e do servidor).
       const leitura = lerPainel(api, leiturasDoPainel(getCategoria()), cfgRef.current);
@@ -228,7 +264,7 @@ export default function DeliveryPage() {
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar');
     }
-  }, [lerAtendimentos]);
+  }, [lerAtendimentos, relerRecados]);
   // O caso novo do Atendimento (DES-R1-10): relê só a fila de atendimento — o resto não muda com ele e vem na reconciliação
   // completa (a cada 15 s, no botão e depois de cada ação).
   const relerAtendimentos = useCallback(() => {
@@ -311,6 +347,25 @@ export default function DeliveryPage() {
     setSomAtivo(ligar);
     try { localStorage.setItem('som_pedido', ligar ? '1' : '0'); } catch {}
     if (ligar) tocarBeep();
+  }
+  // O recado novo toca a campainha (o mesmo som do aviso da pausa), só com o "🔔 Som" ligado nesta tela.
+  avisarRecadoRef.current = () => {
+    tocarAvisoDaPausa('campainha');
+  };
+
+  // "Visto" no recado: sai da tela na hora; a leitura depois do "Visto" é a mais nova (a que estava no caminho não pinta — V64).
+  async function marcarRecadoVisto(id: string) {
+    setMarcandoRecado(id);
+    try {
+      await api.vistoNoRecado(id);
+      recadosRef.current = recadosRef.current.filter((r) => r.id !== id);
+      setRecados(recadosRef.current);
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : 'Não deu para marcar o recado como visto. Tente de novo.');
+    } finally {
+      setMarcandoRecado(null);
+      relerRecados();
+    }
   }
 
   async function acao(fn: Promise<any>, ok: string, pedido?: any) {
@@ -721,6 +776,17 @@ export default function DeliveryPage() {
     }
     return () => sair?.();
   }, [relerAtendimentos]);
+  // O recado do cliente à entrega (F2b): o sinal da nuvem relê só os recados. No servidor da loja o sinal não chega — vale a
+  // releitura de 15 s (que pede à nuvem).
+  useEffect(() => {
+    let sair: (() => void) | null = null;
+    try {
+      sair = ouvirComoGestor({ 'entrega:recado': () => relerRecados() });
+    } catch {
+      /* sem tempo real: segue a leitura a cada 15 s */
+    }
+    return () => sair?.();
+  }, [relerRecados]);
 
   const novosPendentes = (pedidos ?? []).filter((p) => p.status === 'novo').length;
   useEffect(() => {
@@ -938,6 +1004,12 @@ export default function DeliveryPage() {
           <div className="grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[1.7fr_1fr] lg:grid-rows-[minmax(0,1fr)]">
             {/* Coluna esquerda: 2 listviews (rolam por dentro) */}
             <div className="flex min-w-0 flex-col gap-3 lg:min-h-0">
+              {/* A leitura dos recados falhou (o servidor da loja sem a nuvem): a tela guarda os últimos e diz (V37). */}
+              {recadosNaoLidos && (
+                <p role="status" className="flex-none break-words text-xs text-muted-foreground" data-recados-nao-lidos>
+                  ⚠ Recados do cliente à entrega: sem conexão com a nuvem agora — {recados.length ? 'mostrando os últimos lidos' : 'nenhum lido ainda'}.
+                </p>
+              )}
               <ListaPedidos
                 className="lg:min-h-0 lg:flex-1"
                 titulo="Pedidos pendentes"
@@ -952,6 +1024,9 @@ export default function DeliveryPage() {
                 marcados={marcadosPend}
                 onToggle={(id) => toggleMarcado('pend', id)}
                 onToggleTodos={(m) => marcarTodos('pend', pendentes.map((p) => p.id), m)}
+                recados={recadosDoPedido}
+                onVisto={marcarRecadoVisto}
+                marcandoRecado={marcandoRecado}
               />
               <ListaPedidos
                 className="lg:min-h-0 lg:flex-1"
@@ -967,6 +1042,9 @@ export default function DeliveryPage() {
                 marcados={marcadosAnd}
                 onToggle={(id) => toggleMarcado('and', id)}
                 onToggleTodos={(m) => marcarTodos('and', andamento.map((p) => p.id), m)}
+                recados={recadosDoPedido}
+                onVisto={marcarRecadoVisto}
+                marcandoRecado={marcandoRecado}
               />
             </div>
 
@@ -1002,6 +1080,7 @@ export default function DeliveryPage() {
       {quemLeva && (
         <QuemLevaDialogo
           pedidos={quemLeva}
+          recados={recadosDosPedidos(recados, quemLeva.map((p: any) => String(p.id)))}
           aoFechar={() => setQuemLeva(null)}
           aoTerminar={(r, nome) => {
             // Só o fim do próprio diálogo o fecha: a resposta de um despacho "sem perguntar" (o iFood da mesma seleção) não.
@@ -1181,8 +1260,12 @@ const W_ENDERECO = 'w-[280px]';
 const W_ENDERECO_COMPACTO = 'w-[110px]'; // a tabela compacta (ERR-430): o bairro; o endereço inteiro fica no title e na prévia
 function ListaPedidos({
   titulo, cor, variante, lista, selId, agora, cfg, corPorCanal, onSelecionar, className,
-  marcados, onToggle, onToggleTodos,
+  marcados, onToggle, onToggleTodos, recados, onVisto, marcandoRecado,
 }: {
+  /** Os recados do cliente à entrega de cada pedido (F2b da Q9): o bloco debaixo da linha, com o "Visto". */
+  recados: Map<string, RecadoNaLoja[]>;
+  onVisto: (id: string) => void;
+  marcandoRecado: string | null;
   titulo: string;
   cor: string;
   variante: 'pendentes' | 'andamento';
@@ -1416,6 +1499,9 @@ function ListaPedidos({
                       ) : (
                         <div className="text-xs">{entregador(p)}</div>
                       )}
+                      {(recados.get(p.id) ?? []).map((r) => (
+                        <RecadoDaEntrega key={`rec-${r.id}`} recado={r} aoVisto={onVisto} marcando={marcandoRecado === r.id} />
+                      ))}
                     </div>
                   </div>
                 </li>
@@ -1450,14 +1536,15 @@ function ListaPedidos({
               )}
               {ordenada.map((p) => {
                 const l = linha(p);
+                const recs = recados.get(p.id) ?? [];
                 return (
+                  <Fragment key={p.id}>
                   <tr
-                    key={p.id}
                     onClick={() => onSelecionar(p)}
                     tabIndex={0}
                     onKeyDown={(e) => { if (e.key === 'Enter') onSelecionar(p); }}
                     aria-selected={l.selecionado}
-                    className={`cursor-pointer border-b border-border/60 transition-colors ${fundoDaLinha(l)}`}
+                    className={`cursor-pointer transition-colors ${recs.length ? '' : 'border-b border-border/60'} ${fundoDaLinha(l)}`}
                   >
                     <td className="w-8 px-2" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" className="h-4 w-4 accent-primary align-middle" checked={l.marcado} onChange={() => onToggle(p.id)} aria-label={`Selecionar pedido ${p.numero ?? ''}`} />
@@ -1484,6 +1571,19 @@ function ListaPedidos({
                     <td className="whitespace-nowrap px-3 py-2">{variante === 'andamento' ? entregador(p) : statusDoPendente(p, l)}</td>
                     {variante === 'andamento' && <td className="whitespace-nowrap px-3 py-2">{status(l)}</td>}
                   </tr>
+                  {/* O recado do cliente à entrega (F2b): debaixo da linha do pedido, na largura da tabela — o texto quebra. */}
+                  {recs.length > 0 && (
+                    <tr className={`border-b border-border/60 ${fundoDaLinha(l)}`} data-recados-do-pedido={p.id}>
+                      <td colSpan={nCols} className="px-3 pb-2 pt-0">
+                        <div className="space-y-1.5">
+                          {recs.map((r) => (
+                            <RecadoDaEntrega key={`rec-${r.id}`} recado={r} aoVisto={onVisto} marcando={marcandoRecado === r.id} />
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>

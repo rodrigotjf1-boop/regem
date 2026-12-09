@@ -23,6 +23,17 @@ const PEDIDOS = [
 ];
 const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
+// O RECADO DO CLIENTE À ENTREGA (F2b da Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`, vista "Na loja"): o atendente do
+// chat do iFood e da 99 grava o recado do pedido sem entregador marcado; o Painel mostra no pedido, com o "Visto". Dois no p1
+// (o segundo com um endereço longo sem espaço — a quebra da linha, V45) e um no p2 (quer falar com quem leva). Estão em TODAS
+// as larguras do roteiro: as listas continuam sem barra com eles.
+const RECADOS = [
+  { id: 'r0', pedidoId: 'p1', numero: '4821', canal: 'ifood', texto: 'Moro nos fundos.', querFalar: false, criadoEm: ha(6) },
+  { id: 'r1', pedidoId: 'p1', numero: '4821', canal: 'ifood', texto: 'O portão azul do lado da padaria; o interfone não funciona, ligue quando chegar: https://maps.app.goo.gl/Xy7aQ2mNpL9rT4vB8cD1eF', querFalar: false, criadoEm: ha(2) },
+  { id: 'r2', pedidoId: 'p2', numero: '77102', canal: '99food', texto: 'O cliente quer falar com quem está levando o pedido.', querFalar: true, criadoEm: ha(4) },
+];
+const horaNaLoja = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+
 const procurarBarras = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -77,6 +88,7 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
       if (p === '/tempo-estimado/agora') return responder(route, tempoAgora());
       if (p === '/cardapio/config') return responder(route, { ativo: true, roboAtivo: false });
       if (p === '/entregador/pagamento/config') return responder(route, null);
+      if (p === '/delivery/recados-da-entrega') return responder(route, { lido: true, recados: RECADOS });
       return responder(route, {});
     });
     await page.goto(base + '/delivery');
@@ -97,6 +109,17 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     if (w <= 414) ok(d.every((x) => x === 'cartoes'), `${w}: no celular as duas viram cartões (${d.join(', ')})`);
     // O notebook comum (1280) fica na tabela compacta: o cartão ocupa três linhas por pedido e mostra menos de uma vez.
     if (w === 1280) ok(d.every((x) => x !== 'cartoes'), `${w}: no notebook as duas ficam em tabela (${d.join(', ')})`);
+    // Os três recados aparecem, cada um com o "Visto", e o texto não fica esmagado (o endereço longo quebra a linha).
+    const rec = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-recado-da-entrega]')].map((el) => ({
+        id: el.getAttribute('data-recado-da-entrega'),
+        largura: Math.round(el.querySelector('p')?.getBoundingClientRect().width ?? 0),
+        visto: !!el.querySelector('button'),
+      })),
+    );
+    ok(rec.length === 3 && rec.every((r) => r.visto), `${w}: os 3 recados aparecem com o "Visto" (${JSON.stringify(rec)})`);
+    ok(rec.every((r) => r.largura >= 150), `${w}: o texto do recado não fica esmagado (${rec.map((r) => `${r.id}=${r.largura}`).join(', ')})`);
+    ok((await page.locator('[data-recados-nao-lidos]').count()) === 0, `${w}: com a leitura feita, nenhum aviso de "sem conexão"`);
     if (w === 375 || w === 1280 || w === 1920) await page.screenshot({ path: foto(`${w}-painel.png`), fullPage: true });
     ok(erros.length === 0, `${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
@@ -165,6 +188,91 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await tab.locator('tbody tr').nth(1).locator('input[type=checkbox]').check();
     ok(await page.locator('text=1 selecionado(s)').first().isVisible(), 'tabela: a caixa marca');
     ok(erros.length === 0, `tabela: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── O RECADO DO CLIENTE À ENTREGA (F2b): debaixo da linha do pedido (tabela) ou dentro do cartão, os do mesmo pedido na ordem
+  // em que o cliente falou, com a hora no fuso da loja; o "Visto" manda o corpo vazio, tira o recado da tela e não seleciona o
+  // pedido; a leitura que falha depois guarda os outros e diz (V37); o "Visto" recusado avisa e o recado fica; sem nada lido,
+  // "nenhum lido ainda". ──
+  const rotasDoRecado = (S) => async (route, p) => {
+    const req = route.request();
+    if (p === '/delivery/recados-da-entrega' && req.method() === 'GET') {
+      S.leituras++;
+      if (S.falhar) await responder(route, { lido: false, recados: [], motivo: 'Os recados do cliente não foram lidos agora (sem conexão com a nuvem).' });
+      else await responder(route, { lido: true, recados: RECADOS.filter((r) => !S.vistos.has(r.id)) });
+      return true;
+    }
+    const v = p.match(/^\/delivery\/recados-da-entrega\/([^/]+)\/visto$/);
+    if (v && req.method() === 'POST') {
+      const id = decodeURIComponent(v[1]);
+      S.postagens.push({ id, corpo: req.postData() });
+      if (S.recusar.has(id)) {
+        await responder(route, { statusCode: 404, message: 'Recado não encontrado.' }, 404);
+        return true;
+      }
+      S.vistos.add(id);
+      if (S.falharDepoisDoVisto) S.falhar = true;
+      await responder(route, { ok: true, id, jaEstava: false, vistoEm: new Date().toISOString(), vistoPor: 'Ana' });
+      return true;
+    }
+    return false;
+  };
+  const ondeEsta = (page, id) =>
+    page.evaluate((rid) => {
+      const r = document.querySelector(`[data-recado-da-entrega="${rid}"]`);
+      if (!r) return { modo: 'sumiu' };
+      const cartao = r.closest('[data-pedido-cartao]');
+      const caixa = cartao ?? r.closest('tr[data-recados-do-pedido]');
+      const ids = [...(caixa?.querySelectorAll('[data-recado-da-entrega]') ?? [])].map((x) => x.getAttribute('data-recado-da-entrega'));
+      if (cartao) return { modo: 'cartao', dono: cartao.textContent ?? '', ids, selecionado: cartao.getAttribute('aria-current') === 'true' };
+      const linha = caixa?.previousElementSibling;
+      return { modo: caixa ? 'linha' : 'solto', dono: linha?.textContent ?? '', ids, selecionado: linha?.getAttribute('aria-selected') === 'true' };
+    }, id);
+  for (const w of [320, 375, 1280, 1920]) {
+    const S = { leituras: 0, vistos: new Set(), postagens: [], recusar: new Set(['r0']), falhar: false, falharDepoisDoVisto: true };
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas: rotasDoRecado(S) });
+    const r1 = page.locator('[data-recado-da-entrega="r1"]').first();
+    await r1.waitFor({ timeout: 8000 });
+    const antes = await ondeEsta(page, 'r1');
+    ok(antes.modo === (w <= 414 ? 'cartao' : 'linha') && /Mariana/.test(antes.dono), `${w}: o recado fica ${w <= 414 ? 'no cartão' : 'debaixo da linha'} do pedido dele (${antes.modo}, ${umaLinha(antes.dono, 40)})`);
+    ok(JSON.stringify(antes.ids) === '["r0","r1"]', `${w}: os recados do mesmo pedido na ordem em que o cliente falou (${antes.ids?.join(', ')})`);
+    const t1 = umaLinha(await r1.innerText(), 400);
+    const h1 = horaNaLoja(RECADOS[1].criadoEm);
+    ok(t1.includes(`Recado do cliente (${h1}):`) && t1.includes('portão azul'), `${w}: o recado com a hora no fuso da loja (${t1.slice(0, 90)})`);
+    const visto = r1.getByRole('button', { name: `Visto: recado do cliente das ${h1}` });
+    ok(await visto.isVisible(), `${w}: o "Visto" tem o nome com a hora do recado`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-recados.png`) });
+    // "Visto" no r1: o corpo vazio; o recado sai; o pedido não fica selecionado; a releitura que falha guarda os outros e diz.
+    await visto.click();
+    await r1.waitFor({ state: 'detached', timeout: 8000 });
+    ok(S.postagens.length === 1 && S.postagens[0].id === 'r1' && S.postagens[0].corpo === '{}', `${w}: o "Visto" manda só o recado, sem campo (${JSON.stringify(S.postagens)})`);
+    const depois = await ondeEsta(page, 'r0');
+    ok(!depois.selecionado && !antes.selecionado, `${w}: o "Visto" não seleciona o pedido`);
+    await page.locator('[data-recados-nao-lidos]').first().waitFor({ timeout: 8000 });
+    const aviso = umaLinha(await page.locator('[data-recados-nao-lidos]').first().innerText());
+    ok(/sem conexão com a nuvem agora — mostrando os últimos lidos/.test(aviso), `${w}: a leitura que falhou diz e guarda a lista (${aviso})`);
+    ok((await page.locator('[data-recado-da-entrega="r0"]').count()) === 1 && (await page.locator('[data-recado-da-entrega="r2"]').count()) === 1, `${w}: os outros recados ficam na tela sem a leitura`);
+    // "Visto" recusado no r0: o motivo aparece e o recado fica.
+    await page.locator('[data-recado-da-entrega="r0"]').getByRole('button', { name: /^Visto: recado do cliente/ }).click();
+    await page.locator('text=Recado não encontrado.').first().waitFor({ timeout: 8000 }).catch(() => {});
+    ok(await page.locator('text=Recado não encontrado.').first().isVisible(), `${w}: o "Visto" recusado mostra o motivo`);
+    ok((await page.locator('[data-recado-da-entrega="r0"]').count()) === 1, `${w}: o recado do "Visto" recusado continua na tela`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `${w}: com o aviso e os recados, nenhuma barra lateral ${m.slice(0, 3).join(' | ')}`);
+    ok(erros.length === 0, `${w}: recado: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  // Sem nenhuma leitura feita (o servidor da loja sem a nuvem desde a abertura): o aviso diz "nenhum lido ainda".
+  for (const w of [375, 1280]) {
+    const S = { leituras: 0, vistos: new Set(), postagens: [], recusar: new Set(), falhar: true, falharDepoisDoVisto: false };
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, { rotas: rotasDoRecado(S) });
+    await page.locator('[data-recados-nao-lidos]').first().waitFor({ timeout: 8000 });
+    const aviso = umaLinha(await page.locator('[data-recados-nao-lidos]').first().innerText());
+    ok(/nenhum lido ainda/.test(aviso) && (await page.locator('[data-recado-da-entrega]').count()) === 0, `${w}: sem leitura, "nenhum lido ainda" e nenhum recado (${aviso})`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `${w}: com o aviso, nenhuma barra lateral ${m.slice(0, 3).join(' | ')}`);
+    ok(erros.length === 0, `${w}: recado sem leitura: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

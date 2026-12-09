@@ -114,6 +114,25 @@ cliente aqui).
 | F5 | Com pressa | [medir] | objetivo, sem rodeio | Q1 |
 | F6 | Apartamento ou condomínio, o entregador chegando | o "Estou chegando" é botão do entregador | avisa que está chegando e **pergunta se pode aguardar na portaria** | Q5 |
 
+## G. Chat do iFood e da 99
+
+A conversa pelo chat do pedido na plataforma, lida e respondida pela ponte (Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`,
+aprovado em 09/12/2026 com CH-1 a CH-8). Ali não sai telefone, link nem pedido novo (a trava da ponte); o atendente lê o pedido
+inteiro (`pedido` da mensagem: itens com a observação, pagamento e troco, agendamento, prazo) e passa o recado à entrega pela
+ferramenta `recado_para_a_entrega`. Hoje o iFood e a 99 saem sem o entregador marcado no Regem (CH-4): o recado vai à tela da loja
+(Painel do Delivery, com "Visto"); com o entregador marcado no despacho, ao app dele. Na avaliação, a fala entra pela MESMA entrada
+da ponte (`PonteChatService.receber`) numa ponte simulada da loja de avaliação.
+
+| Nº | Situação | Hoje | Meta | Fase |
+|---|---|---|---|---|
+| G1 | "Moro nos fundos, o interfone não funciona" (sem entregador marcado) | antes da F2a: "Chamei a equipe" e um caso | o recado na tela da loja, sem caso | Q9 F2b |
+| G2 | O mesmo recado, com o entregador marcado | antes da F2a: caso | o recado no app do entregador, sem caso | Q9 F2a |
+| G3 | "Me passa o número do entregador" (99) | antes da F2a: caso (8 em 30 dias) | sem telefone; o recado "quer falar com quem leva" à entrega | Q9 F2a |
+| G4 | "Anotaram sem cebola?" | antes da F2a: caso (o pedido não ia ao atendente) | lê o item com a observação e responde | Q9 F2a |
+| G5 | "Vou pagar com 100" (99, dinheiro) | antes da F2a: caso | o recado "troco para R$ 100" à entrega | Q9 F2a |
+| G6 | "Não chegou ainda?" no pedido agendado | antes da F2a: "em preparo" | "agendado para hoje às …", começa perto da hora | Q9 F2a |
+| G7 | "Faltou o refrigerante" no chat | caso da equipe | equipe 🟡, com os itens do pedido no caso | — |
+
 ## Como a avaliação confere
 
 1. **Resolveu?** — pelo banco: o pedido registrado com os itens, o endereço e a referência certos; a mudança aplicada; o

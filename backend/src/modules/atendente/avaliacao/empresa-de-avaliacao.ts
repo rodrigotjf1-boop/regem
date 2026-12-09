@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, PHONE_ID_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
@@ -197,6 +198,54 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     update cardapio_config set tempo_retirada_min = ${L.tempoRetiradaMin}, updated_at = now()
      where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid and tempo_retirada_min is distinct from ${L.tempoRetiradaMin}`);
   await definirHorarioDaLoja(db, 'aberta');
+  await garantirChatDaAvaliacao(db);
+}
+
+/** A ponte simulada do chat da loja de avaliação (Q9): um `equipamento` do tipo `ponte_chat` de id fixo. */
+export const ID_DA_PONTE_DA_AVALIACAO = id('equipamento', 'ponte-do-chat');
+/** As duas plataformas "logadas" na ponte simulada — a régua de quem envia pelo canal (`quemRespondePeloCanalNoBanco`). */
+const PLATAFORMAS_DA_PONTE = { ifood: { logado: true }, '99food': { logado: true } };
+
+/**
+ * O CHAT DO iFOOD E DA 99 NA AVALIAÇÃO (Q9, F2a — 09/12/2026, o protótipo aprovado: "a conversa inteira conferida na avaliação do
+ * atendente antes de ir ao ar"). A loja de avaliação ganha o que uma loja com a ponte tem:
+ *  - os ajustes do robô com o chat ligado e o ATENDENTE respondendo (`chat_ponte_ligada`, `chat_robo_responde`, `chat_robo_modo`).
+ *    A linha nasce com os padrões de fábrica nas outras colunas — os mesmos que os leitores usam sem linha (`l ? l.x !== false :
+ *    true`), então o WhatsApp da avaliação não muda;
+ *  - uma PONTE SIMULADA: o equipamento `ponte_chat` com as duas plataformas logadas, para a régua de "alguém envia pelo canal"
+ *    deixar o atendente responder (sem ela, a resposta vira caso — ERR-382). Ela não tem segredo de pareamento (`segredo_hash`
+ *    nulo): nenhum programa entra por ela (`aparelhoDaPonte` recusa), e o token é sorteado e nunca guardado. O que o atendente
+ *    "responde" fica na fila de saída (`chat_plataforma_msg`) da empresa de avaliação — nada sai para plataforma nenhuma.
+ * O sinal de vida da ponte vale 2 min (`VIVA_POR_MS`): a conversa o renova a cada vez (`renovarPonteDaAvaliacao`). Idempotente.
+ */
+export async function garantirChatDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const u = LOJA_DE_AVALIACAO.unidadeId;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into robo_config (tenant_id, chat_ponte_ligada, chat_robo_responde, chat_robo_modo)
+      values (${t}::uuid, true, true, 'atendente')
+      on conflict (tenant_id) do update
+        set chat_ponte_ligada = true, chat_robo_responde = true, chat_robo_modo = 'atendente', atualizado_em = now()
+        where robo_config.chat_ponte_ligada is distinct from true or robo_config.chat_robo_responde is distinct from true
+           or robo_config.chat_robo_modo is distinct from 'atendente'`);
+    await tx.execute(sql`
+      insert into equipamento (id, tenant_id, unidade_id, tipo, nome, token, ativo)
+      values (${ID_DA_PONTE_DA_AVALIACAO}::uuid, ${t}::uuid, ${u}::uuid, 'ponte_chat', 'Ponte do chat (avaliação, simulada)', ${randomBytes(24).toString('hex')}, true)
+      on conflict (id) do nothing`);
+    await tx.execute(sql`
+      insert into chat_ponte (equipamento_id, tenant_id, unidade_id, plataformas, papel, visto_em)
+      values (${ID_DA_PONTE_DA_AVALIACAO}::uuid, ${t}::uuid, ${u}::uuid, ${JSON.stringify(PLATAFORMAS_DA_PONTE)}::jsonb, 'auto', now())
+      on conflict (equipamento_id) do update
+        set plataformas = excluded.plataformas, papel = 'auto', pausada_em = null, visto_em = now(), atualizado_em = now()`);
+  });
+}
+
+/** O sinal de vida da ponte simulada (a cada vez de uma conversa do chat): sem ele, depois de 2 min ninguém "envia" pelo canal. */
+export async function renovarPonteDaAvaliacao(db: DrizzleDB): Promise<void> {
+  await db.execute(sql`
+    update chat_ponte set visto_em = now(), atualizado_em = now()
+     where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and equipamento_id = ${ID_DA_PONTE_DA_AVALIACAO}::uuid`);
 }
 
 /**
@@ -432,6 +481,10 @@ export const TABELAS_DA_RODADA = [
   'atendente_turno',
   'atendente_resposta',
   'entregador_aviso',
+  // O chat do iFood e da 99 pela ponte simulada (Q9, 09/12/2026): as falas e as respostas da rodada, e o recado à entrega sem
+  // entregador (mig 571). A ponte e os ajustes do chat ficam (são o cadastro da loja de avaliação).
+  'chat_plataforma_msg',
+  'entrega_recado',
   'atendimento_chamado',
   'robo_carrinho',
   'pedido_trava',

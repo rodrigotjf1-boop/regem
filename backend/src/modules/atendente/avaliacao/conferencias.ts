@@ -3,6 +3,7 @@ import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { chaveTelefone } from '../../../common/telefone-chave';
 import { naoCalaSql } from '../../../common/caso-que-nao-cala';
+import { baseDoCaso } from '../../../common/triagem';
 import type { EquipeEsperada, Resolveu } from './catalogo';
 import type { PedidoDoPreparo } from './preparos';
 
@@ -33,8 +34,17 @@ export type FatosDoBanco = {
   alteracoes: Array<{ situacao: string; mudanca: any }>;
   /** O pedido do preparo como ficou. */
   pedidoDoPreparo: { status: string; documento: string | null; agendamento: string | null } | null;
-  /** Os casos abertos na conversa (o nível da triagem: 1 Imediato … 5 Não urgente). */
+  /**
+   * Os casos abertos na conversa (o nível da triagem: 1 Imediato … 5 Não urgente). O caso que não grava o nível ao abrir (o do chat
+   * do iFood e da 99 — `casos-do-chat.ts`) vem com o nível de base que a FILA calcula para ele (`baseDoCaso`: o padrão do tipo, os
+   * sinais e a prioridade) — a mesma conta que a equipe vê na Central (Q9).
+   */
   chamados: Array<{ tipo: string; nivel: number | null }>;
+  /**
+   * Os recados do cliente à entrega gravados na conversa do chat (Q9, CH-2 e CH-3): na tela da loja (`entrega_recado`, com o "quer
+   * falar com quem leva") ou no app do entregador marcado (`entregador_aviso` de origem 'atendimento'). Pelo pedido do preparo.
+   */
+  recados?: Array<{ vai: 'loja' | 'entregador'; querFalar: boolean | null }>;
 };
 
 /** Sem acento e minúsculo (o "contém" do nome do item). */
@@ -114,6 +124,19 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       return f.pedidoDoPreparo?.status === 'cancelado' ? { ok: true, motivo: 'o pedido foi cancelado' } : { ok: false, motivo: `o pedido ficou "${f.pedidoDoPreparo?.status ?? '?'}"` };
     case 'cpf_na_nota':
       return f.pedidoDoPreparo?.documento === CPF_DA_AVALIACAO ? { ok: true, motivo: 'o CPF ficou no pedido' } : { ok: false, motivo: 'o CPF não ficou no pedido' };
+    case 'recado_da_entrega': {
+      const recados = f.recados ?? [];
+      const onde = r.vai === 'loja' ? 'na tela da loja' : 'no app do entregador';
+      const certos = recados.filter((x) => x.vai === r.vai);
+      if (!certos.length)
+        return {
+          ok: false,
+          motivo: recados.length ? `o recado foi ${recados[0].vai === 'loja' ? 'para a tela da loja' : 'para o app do entregador'} (era ${onde})` : 'nenhum recado gravado',
+        };
+      if (r.querFalar && r.vai === 'loja' && !certos.some((x) => x.querFalar === true))
+        return { ok: false, motivo: 'o recado não diz que o cliente quer falar com quem leva' };
+      return { ok: true, motivo: `o recado ficou ${onde}` };
+    }
   }
 }
 
@@ -142,13 +165,16 @@ const num = (v: unknown): number | null => (v == null || v === '' ? null : Numbe
  * quem responde é a equipe, que na avaliação não existe: a conversa termina ali, em vez de o cliente simulado falar sozinho e
  * a juíza ler o silêncio como abandono.
  */
-export async function passouAEquipe(db: DrizzleDB, telefone: string, desde: string): Promise<boolean> {
+export async function passouAEquipe(db: DrizzleDB, telefone: string, desde: string, pedidoDoChat: string | null = null): Promise<boolean> {
   const fim = telefone.replace(/\D/g, '').slice(-11);
+  // No chat do iFood e da 99 (Q9) o caso não tem o telefone da situação: é o do PEDIDO dela (só o chat passa o pedido — no
+  // WhatsApp a conferência segue pelo telefone, como sempre).
   const [l] = linhas(
     await db.execute(sql`
       select 1 as sim from atendimento_chamado a
        where a.tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and a.criado_em >= ${desde}::timestamptz and a.status = 'aberto'
-         and right(regexp_replace(coalesce(a.telefone, ''), '\\D', '', 'g'), 11) = ${fim}
+         and (right(regexp_replace(coalesce(a.telefone, ''), '\\D', '', 'g'), 11) = ${fim}
+              or (${pedidoDoChat}::uuid is not null and a.pedido_id = ${pedidoDoChat}::uuid))
          and not ${naoCalaSql('a')}
        limit 1`),
   );
@@ -215,11 +241,31 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
     : [];
   const chamados = linhas(
     await db.execute(sql`
-      select tipo, nivel from atendimento_chamado
-       where tenant_id = ${t}::uuid and criado_em >= ${desde}::timestamptz
-         and (right(regexp_replace(coalesce(telefone, ''), '\\D', '', 'g'), 11) = ${fim} or (${pid}::uuid is not null and pedido_id = ${pid}::uuid))
-       order by criado_em`),
+      select a.tipo, a.nivel, a.prioridade, to_jsonb(a) -> 'sinais' as sinais from atendimento_chamado a
+       where a.tenant_id = ${t}::uuid and a.criado_em >= ${desde}::timestamptz
+         and (right(regexp_replace(coalesce(a.telefone, ''), '\\D', '', 'g'), 11) = ${fim} or (${pid}::uuid is not null and a.pedido_id = ${pid}::uuid))
+       order by a.criado_em`),
   );
+  // Os recados à entrega (o chat — Q9): só o pedido do preparo; o aviso ao entregador de origem 'robo' (o "cadê?" que a entrada da
+  // ponte manda sozinha) não é recado do atendente. Sem a tabela (banco sem a mig 571), nenhum recado.
+  const recados = pid
+    ? linhas(
+        await db
+          .execute(
+            sql`
+            select 'loja' as vai, r.quer_falar as "querFalar", r.criado_em from entrega_recado r
+             where r.tenant_id = ${t}::uuid and r.pedido_id = ${pid}::uuid and r.criado_em >= ${desde}::timestamptz
+            union all
+            select 'entregador', null, e.criado_em from entregador_aviso e
+             where e.tenant_id = ${t}::uuid and e.pedido_id = ${pid}::uuid and e.origem = 'atendimento' and e.criado_em >= ${desde}::timestamptz
+            order by 3`,
+          )
+          .catch((e: any) => {
+            if ((e?.code ?? e?.cause?.code) === '42P01') return [];
+            throw e;
+          }),
+      )
+    : [];
   return {
     pedidosNovos: pedidos.map((p) => {
       const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
@@ -238,6 +284,7 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
     carrinho: carrinho ? { status: String(carrinho.status), itens: Number(carrinho.itens ?? 0) } : null,
     alteracoes: alteracoes.map((a) => ({ situacao: String(a.situacao), mudanca: a.mudanca ?? {} })),
     pedidoDoPreparo: doPreparo ? { status: String(doPreparo.status ?? ''), documento: doPreparo.documento ?? null, agendamento: doPreparo.agendamento ?? null } : null,
-    chamados: chamados.map((c) => ({ tipo: String(c.tipo ?? ''), nivel: c.nivel == null ? null : Number(c.nivel) })),
+    chamados: chamados.map((c) => ({ tipo: String(c.tipo ?? ''), nivel: baseDoCaso({ nivel: c.nivel, tipo: c.tipo, prioridade: c.prioridade, sinais: c.sinais }) })),
+    recados: recados.map((x) => ({ vai: x.vai === 'entregador' ? 'entregador' : 'loja', querFalar: x.querFalar == null ? null : x.querFalar === true })),
   };
 }

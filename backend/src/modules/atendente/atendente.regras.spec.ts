@@ -51,7 +51,14 @@ import {
   tirarOSePassarRepetido,
   tirarOConviteRepetido,
 } from './atendente.regras';
-import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
+import {
+  FERRAMENTAS_DO_ATENDENTE,
+  FERRAMENTAS_DO_CHAT,
+  FERRAMENTA_DO_RECADO,
+  NOMES_DAS_FERRAMENTAS,
+  ferramentasDoCanal,
+  pedidoDaFerramenta,
+} from './atendente-ferramentas';
 
 // O atendente dentro do Regem (A1 do `docs/plano-atendente-no-regem.md`). Estas funções são a tradução dos nós de código do
 // fluxo 2.9.2 do n8n — a paridade foi conferida rodando os nós originais com as mesmas entradas (586 comparações, 0
@@ -915,9 +922,44 @@ describe('ERR-1707: o pedido do chat do iFood e da 99 chega à IA', () => {
       saiuAs: '20h05',
       previsao: '20h32',
       respostaPronta: 'Seu pedido saiu às 20h05 e deve chegar por volta de 20h32.',
+      // Q9 (CH-1 a CH-8): os campos novos que a ponte monta e as instruções .c4 citam — sem valor, null (não some)
+      itens: null,
+      observacao: null,
+      pagamento: null,
+      agendadoPara: null,
+      prometidoAte: null,
+      atrasadoMin: null,
+      motivoDoAtraso: null,
+      motivoCancelamento: null,
+      recadoVaiPara: null,
+      doisPedidos: null,
     });
     expect(t).not.toContain('segredo');
     expect(t).not.toContain('despachado');
+  });
+  it('Q9: o pedido inteiro chega — o sim/não e o número com o tipo, os itens até 1.200 letras (ERR-1707: os dois lugares)', () => {
+    const itens = Array.from({ length: 40 }, (_, i) => `1× Item ${i + 1} (Batata) — obs.: sem cebola`).join('; ');
+    const t = pedidoDoChatParaAIa(
+      chat({
+        ...saiu,
+        itens,
+        pagamento: 'A pagar na entrega: Dinheiro R$ 50,00 — troco para R$ 100,00 (R$ 50,00 de troco)',
+        agendadoPara: 'hoje às 19:30',
+        prometidoAte: '20h10',
+        atrasadoMin: 12,
+        motivoDoAtraso: 'cozinhaCheia',
+        recadoVaiPara: 'loja',
+        doisPedidos: true,
+        telefone: '5521999990000',
+      }),
+    );
+    const c = JSON.parse(t.split('\n')[1]);
+    expect(c.itens).toHaveLength(1200);
+    expect(c.pagamento).toContain('troco para R$ 100,00');
+    expect(c).toMatchObject({ agendadoPara: 'hoje às 19:30', prometidoAte: '20h10', atrasadoMin: 12, motivoDoAtraso: 'cozinhaCheia', recadoVaiPara: 'loja', doisPedidos: true });
+    expect(t).not.toContain('5521999990000'); // telefone nunca (a plataforma proíbe contato no chat)
+    // o número que não é número de verdade não vai
+    expect(JSON.parse(pedidoDoChatParaAIa(chat({ ...saiu, atrasadoMin: Number.NaN })).split('\n')[1]).atrasadoMin).toBeNull();
   });
   it('campo ausente vira null; texto longo é cortado', () => {
     const t = pedidoDoChatParaAIa(chat({ situacao: 'em preparo na loja', quemEntrega: 'plataforma', respostaPronta: 'x'.repeat(900) }));
@@ -1105,6 +1147,26 @@ describe('as ferramentas', () => {
       'promocoes_da_loja',
     ]);
     for (const f of FERRAMENTAS_DO_ATENDENTE) expect(f.input_schema.required).toEqual(Object.keys(f.input_schema.properties));
+  });
+  it('Q9: o chat do iFood e da 99 recebe só as dele — as quatro que servem lá e o recado; os outros canais, as 14 de sempre', () => {
+    expect(FERRAMENTAS_DO_CHAT).toHaveLength(5);
+    expect(new Set(FERRAMENTAS_DO_CHAT.map((f) => f.name))).toEqual(new Set(['consultar_loja', 'buscar_no_cardapio', 'pedidos_do_cliente', 'chamar_atendente', 'recado_para_a_entrega']));
+    expect(ferramentasDoCanal('chat')).toBe(FERRAMENTAS_DO_CHAT);
+    for (const canal of ['whatsapp', 'direct', 'messenger', undefined]) expect(ferramentasDoCanal(canal)).toBe(FERRAMENTAS_DO_ATENDENTE);
+    expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).not.toContain('recado_para_a_entrega'); // o WhatsApp não recebe
+    expect(NOMES_DAS_FERRAMENTAS.has('recado_para_a_entrega')).toBe(true);
+    expect(FERRAMENTA_DO_RECADO.input_schema.required).toEqual(['recado', 'querFalar', 'pedido']);
+  });
+  it('Q9: o pedido do recado — a conversa sai da chave da instância, nunca do que a IA mandou; o "" é "não disse" (V134)', () => {
+    const c = { instancia: 'chat:abc', phoneNumberId: '', de: 'chat:abc', nome: 'Ana', cardapioToken: 'tok', ficha: '' };
+    expect(pedidoDaFerramenta('recado_para_a_entrega', { recado: 'Moro nos fundos', querFalar: 'false', pedido: '', telefone: '5500000000000' }, c)).toEqual({
+      rota: 'recado',
+      query: { instancia: 'chat:abc', phoneNumberId: '' },
+      corpo: { recado: 'Moro nos fundos', querFalar: false, pedido: '' },
+    });
+    expect(pedidoDaFerramenta('recado_para_a_entrega', { recado: '', querFalar: true, pedido: 1234 }, c)).toMatchObject({
+      corpo: { recado: '', querFalar: true, pedido: '1234' },
+    });
   });
   it('o pedido de cada uma: o telefone e o nome vêm da conversa, nunca do que a IA mandou', () => {
     const c = { instancia: 'inst', phoneNumberId: '', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
