@@ -1,5 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +12,9 @@ import { join } from 'node:path';
 // EDGE-R1-87 (reteste) — com o NSSM devolvendo erro no stop/start, o RegemEdgeSync seguindo Running e o Get-Service NULO nas
 //                         duas leituras da parada, o `if ($svc)` pulava o serviço: ele contava como parado e a volta completa
 //                         terminava "ok" na 1.0.0 com o Sync no processo da 2.0.0.
+// EDGE-R2-23            — a cópia de volta sem web\.next\static\chunks\entrar.js passava: o inventário só guardava o 1º nível
+//                         da pasta web e a saúde só olhava o HTML do /entrar (200) — a volta devolvia 0 e a tela de entrada
+//                         ficava quebrada (o JS dava 404).
 // Os scripts rodam INTEIROS no PowerShell 5.1 (ou as funções saem do próprio arquivo pela árvore do analisador) com o Windows, o
 // NSSM, o relógio, o canal da nuvem e o download simulados — nada toca serviço, tarefa ou instalação de verdade.
 // EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os de cdf7a7e3, para provar que o teste reprova neles).
@@ -16,6 +22,7 @@ const EDGE = process.env.EDGE_DO_TESTE || join(__dirname, '..', '..', '..', 'edg
 const REVERTER = join(EDGE, 'reverter.ps1');
 const ATUALIZAR = join(EDGE, 'atualizar.ps1');
 const COMUM = join(EDGE, 'atualizacao-comum.ps1');
+const SAUDE = join(EDGE, 'saude-local.mjs');
 jest.setTimeout(300_000);
 
 const PS = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
@@ -24,6 +31,15 @@ if (!temPs) console.warn(`scripts-do-edge-pdfcdf7.spec: sem ${PS} — a execuç�
 const comPs = temPs && process.platform === 'win32' ? it : it.skip;
 
 const aspas = (s: string) => `'${s.replace(/'/g, "''")}'`;
+// Uma função do script, tirada do próprio arquivo pela árvore do analisador do PowerShell.
+const carregar = (script: string, nome: string) =>
+  [
+    `$t = $null; $e = $null`,
+    `$ast = [System.Management.Automation.Language.Parser]::ParseFile(${aspas(script)}, [ref]$t, [ref]$e)`,
+    `$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq ${aspas(nome)} }, $true)`,
+    `if (-not $f) { throw 'FALTA a funcao ${nome}' }`,
+    `. ([ScriptBlock]::Create($f.Extent.Text))`,
+  ].join('\r\n');
 
 let pasta = '';
 let bin = '';
@@ -161,10 +177,12 @@ async function servirPacote(arquivo: string) {
 }
 
 // O atualizar.ps1 INTEIRO da v1 para a v2: o canal oferece a 2.0.0 com o pacote de verdade (zip + SHA-256), servido por HTTP.
-async function atualizarDe(nome: string, w: Win = {}, env: Record<string, string> = {}) {
+// `montar` acrescenta à instalação (raiz) e ao pacote o que o caso precisa antes de empacotar.
+async function atualizarDe(nome: string, w: Win = {}, env: Record<string, string> = {}, montar?: (raiz: string, pacote: string) => void) {
   // O caminho LONGO: com o nome curto do Windows (C:\Users\USURIO~2), o Remove-Item do 5.1 recusa até um arquivo que existe.
   const caso = join(realpathSync.native(pasta), `atu-${nome}`);
   const { raiz, pacote } = montarLoja(caso);
+  if (montar) montar(raiz, pacote);
   const zip = join(caso, 'pacote.zip');
   const srv = await servirPacote(zip);
   try {
@@ -203,10 +221,70 @@ async function atualizarDe(nome: string, w: Win = {}, env: Record<string, string
   }
 }
 
+// A web de um build do Next como a loja recebe (o standalone): o server.js, o .next com o BUILD_ID e as listas do build, o HTML
+// pré-renderizado do /entrar (que referencia em /_next/static/... o que carrega — também dentro do texto do RSC, com a aspa
+// escapada), a página no servidor e os estáticos. O entrar.js é o JS da página de entrada (o arquivo que o auditor tirou da
+// cópia); o painel-*.js é de OUTRA página (fica fora do manifesto da entrada).
+const ENTRAR_JS = ['.next', 'static', 'chunks', 'entrar.js'];
+function webDoNext(web: string, v: string) {
+  escrever(join(web, 'index.html'), v);
+  escrever(join(web, 'server.js'), `// servidor ${v}\n`);
+  escrever(join(web, '.next', 'BUILD_ID'), `build-${v}`);
+  escrever(
+    join(web, '.next', 'app-build-manifest.json'),
+    JSON.stringify({
+      pages: {
+        '/entrar/page': [`static/chunks/webpack-${v}.js`, 'static/chunks/entrar.js'],
+        '/layout': [`static/chunks/webpack-${v}.js`, `static/css/app-${v}.css`],
+        '/painel/page': [`static/chunks/painel-${v}.js`],
+      },
+    }),
+  );
+  escrever(
+    join(web, '.next', 'build-manifest.json'),
+    JSON.stringify({ rootMainFiles: [`static/chunks/webpack-${v}.js`, `static/chunks/main-app-${v}.js`], polyfillFiles: ['static/chunks/polyfills.js'], pages: {} }),
+  );
+  escrever(
+    join(web, '.next', 'server', 'app', 'entrar.html'),
+    `<!DOCTYPE html><html><head><link rel="stylesheet" href="/_next/static/css/app-${v}.css"/><link rel="preload" as="script" href="/_next/static/chunks/webpack-${v}.js"/></head>` +
+      `<body><script src="/_next/static/chunks/webpack-${v}.js" async=""></script><script src="/_next/static/chunks/entrar.js" async=""></script>` +
+      `<script>self.__next_f.push([1,"0:[\\"/_next/static/chunks/main-app-${v}.js\\"]"])</script></body></html>`,
+  );
+  escrever(join(web, '.next', 'server', 'app', 'entrar', 'page.js'), `// pagina ${v}\n`);
+  escrever(join(web, '.next', 'server', 'chunks', '123.js'), `// chunk ${v}\n`);
+  escrever(join(web, '.next', 'server', 'webpack-runtime.js'), `// runtime ${v}\n`);
+  for (const f of [`chunks/webpack-${v}.js`, 'chunks/entrar.js', `chunks/main-app-${v}.js`, 'chunks/polyfills.js', `css/app-${v}.css`, `chunks/painel-${v}.js`]) {
+    escrever(join(web, '.next', 'static', ...f.split('/')), `/* ${f} ${v} */\n`);
+  }
+}
+const sha256 = (arq: string) => createHash('sha256').update(readFileSync(arq)).digest('hex').toUpperCase();
+
+// O inventário como um atualizar.ps1 ANTERIOR a esta correção gravava (formato 1: os nomes do 1º nível de cada pasta, o SHA-256
+// de cada arquivo e o build da web — sem o manifesto da página de entrada).
+function inventarioFormato1(bak: string) {
+  const partes = [
+    { item: 'dist', tipo: 'pasta', nomes: readdirSync(join(bak, 'dist')).sort() },
+    { item: 'package.json', tipo: 'arquivo', sha256: sha256(join(bak, 'package.json')) },
+    { item: 'web', tipo: 'pasta', nomes: readdirSync(join(bak, 'web')).sort() },
+  ];
+  writeFileSync(join(bak, 'inventario.json'), JSON.stringify({ formato: 1, partes, webBuildId: readFileSync(join(bak, 'web', '.next', 'BUILD_ID'), 'utf8').trim() }));
+}
+
 // O reverter.ps1 INTEIRO numa raiz de teste: a v2 instalada (código, web com o build, APP_VERSION) e o backup da v1 associado
 // à instalação da v2 (o formato atual: versao.txt + instalacao.json). `montar` acrescenta à instalação e à cópia o que o caso
-// precisa ANTES do roteiro (a raiz e a pasta do backup).
-type Rev = { win?: Win; env?: Record<string, string>; antes?: string[]; montar?: (raiz: string, bak: string) => void };
+// precisa ANTES do roteiro (a raiz e a pasta do backup). `web`: as duas webs são builds do Next (webDoNext). `inventario`: o
+// inventario.json da cópia — 'atual' pelo Gravar-InventarioDoBackup de VERDADE (o do atualizar.ps1, com o comum deste
+// script), 'formato1' como um atualizar.ps1 anterior; sem ele, nenhum (cópia muito antiga). `depois`: o que muda na cópia
+// DEPOIS do inventário (o arquivo que some ou muda).
+type Rev = {
+  win?: Win;
+  env?: Record<string, string>;
+  antes?: string[];
+  montar?: (raiz: string, bak: string) => void;
+  web?: boolean;
+  inventario?: 'atual' | 'formato1';
+  depois?: (raiz: string, bak: string) => void;
+};
 function reverterDe(nome: string, o: Rev = {}) {
   const caso = join(realpathSync.native(pasta), `rev-${nome}`);
   const raiz = join(caso, 'backend');
@@ -222,7 +300,20 @@ function reverterDe(nome: string, o: Rev = {}) {
   escrever(join(bak, 'web', '.next', 'BUILD_ID'), 'build-v1');
   writeFileSync(join(bak, 'versao.txt'), '1.0.0');
   writeFileSync(join(bak, 'instalacao.json'), JSON.stringify({ de: '1.0.0', para: '2.0.0', seq: 1 }));
+  if (o.web) {
+    webDoNext(join(raiz, 'web'), 'v2');
+    webDoNext(join(bak, 'web'), 'v1');
+  }
   if (o.montar) o.montar(raiz, bak);
+  if (o.inventario === 'atual') {
+    // as partes que a troca guardaria (o laço da troca): as que o "pacote" traz e existem na pasta — aqui, a própria cópia
+    rodar(`inv-${nome}`, [`. ${aspas(COMUM)}`, carregar(ATUALIZAR, 'Gravar-InventarioDoBackup'), `$null = Gravar-InventarioDoBackup ${aspas(bak)} ${aspas(bak)} ${aspas(bak)}`, "Write-Output 'RESULTADO={}'"]);
+  } else if (o.inventario === 'formato1') inventarioFormato1(bak);
+  if (o.depois) o.depois(raiz, bak);
+  return { ...rodarReverter(nome, raiz, caso, o), raiz, bak };
+}
+// Roda o reverter.ps1 numa raiz já montada (também a que o atualizar.ps1 deixou). `nssmLog`: o arquivo do NSSM falso no caso.
+function rodarReverter(nome: string, raiz: string, caso: string, o: Rev = {}, nssmLog = 'nssm.log') {
   const r = rodar(
     `rev-${nome}`,
     [
@@ -230,7 +321,7 @@ function reverterDe(nome: string, o: Rev = {}) {
       ...windowsFalso(o.win),
       ...relogioFalso,
       `$env:Path = ${aspas(bin)} + ';' + $env:Path`,
-      `$env:NSSM_LOG = ${aspas(join(caso, 'nssm.log'))}`,
+      `$env:NSSM_LOG = ${aspas(join(caso, nssmLog))}`,
       '$falhou = $null',
       `try { & ${aspas(REVERTER)} -Raiz ${aspas(raiz)} *> $null } catch { $falhou = $_.Exception.Message }`,
       '$rc = $LASTEXITCODE',
@@ -243,8 +334,7 @@ function reverterDe(nome: string, o: Rev = {}) {
     ],
     o.env ?? {},
   );
-  const nssm = linhas(join(caso, 'nssm.log'));
-  return { ...r, nssm, raiz, bak };
+  return { ...r, nssm: linhas(join(caso, nssmLog)) };
 }
 
 // ===================================== EDGE-R1-87 (reteste) =====================================
@@ -334,6 +424,229 @@ describe('EDGE-R1-87 (reteste): o serviço que o Windows não deixa consultar nu
 
   comPs('controle: com os quatro respondendo, a volta troca e termina "ok" na 1.0.0', () => {
     expect(reverterDe('controle')).toMatchObject({ rc: 0, fase: 'ok', erro: null, dist: 'v1', web: 'v1', app: 'APP_VERSION=1.0.0' });
+  });
+});
+
+// ===================================== EDGE-R2-23 =====================================
+describe('EDGE-R2-23: a volta só aprova com os arquivos de que a página de entrada precisa', () => {
+  const ENTRAR_REL = '.next\\static\\chunks\\entrar.js';
+  const PRECISA = /falta o arquivo web\\\.next\\static\\chunks\\entrar\.js \(a pagina de entrada \/entrar precisa dele\)/;
+  const REFERENCIA = /falta o arquivo web\\\.next\\static\\chunks\\entrar\.js \(a pagina de entrada \/entrar o referencia\)/;
+  const ANTES_DE_PARAR = / - a reversao foi interrompida ANTES de parar os servicos e de trocar qualquer arquivo; o servidor segue na versao 2\.0\.0\./;
+
+  comPs('o cenário do auditor — a cópia que a atualização guardou, sem web\\.next\\static\\chunks\\entrar.js: a volta para ANTES de parar e a 2.0.0 segue', async () => {
+    const r = await atualizarDe('entrar-js', {}, {}, (raiz, pacote) => {
+      webDoNext(join(raiz, 'web'), 'v1');
+      webDoNext(join(pacote, 'web'), 'v2');
+    });
+    expect(r).toMatchObject({ fase: 'ok', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(r.pastas).toHaveLength(1);
+    const bak = join(r.raiz, r.pastas[0]);
+    rmSync(join(bak, 'web', ...ENTRAR_JS));
+    const rev = rodarReverter('entrar-js', r.raiz, r.caso, {}, 'nssm-rev.log');
+    // antes: rc 0, fase "ok", a web da 1.0.0 no lugar SEM o entrar.js (o /entrar 200, o JS dele 404)
+    expect(rev).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(rev.falhou).toMatch(new RegExp(`^o backup ${r.pastas[0]} esta incompleto \\(${PRECISA.source}\\)${ANTES_DE_PARAR.source}`));
+    expect(rev.nssm).toEqual([]);
+    expect(existsSync(join(r.raiz, 'web', ...ENTRAR_JS))).toBe(true);
+    // o manifesto da página de entrada foi no inventário que a própria atualização gravou na cópia: o caminho e o SHA-256
+    const inv = JSON.parse(readFileSync(join(bak, 'inventario.json'), 'utf8'));
+    const web = inv.partes.find((p: any) => p.item === 'web');
+    expect(inv.formato).toBe(2);
+    const shaDaV1 = createHash('sha256').update('/* chunks/entrar.js v1 */\n').digest('hex').toUpperCase();
+    expect(web.arquivos.find((a: any) => a.c === ENTRAR_REL)).toEqual({ c: ENTRAR_REL, sha256: shaDaV1 });
+  });
+
+  comPs('o manifesto: os caminhos relativos e o SHA-256 do que o /entrar referencia e do necessário para servir; a conferência DEPOIS de restaurar nomeia o que falta (até 5)', () => {
+    // o caminho LONGO (o Remove-Item do 5.1 recusa o nome curto C:\Users\USURIO~2)
+    const dir = join(realpathSync.native(pasta), 'unit-manifesto');
+    const web = join(dir, 'web');
+    webDoNext(web, 'v1');
+    const some = [
+      ENTRAR_JS,
+      ['.next', 'static', 'chunks', 'webpack-v1.js'],
+      ['.next', 'static', 'chunks', 'main-app-v1.js'],
+      ['.next', 'static', 'chunks', 'polyfills.js'],
+      ['.next', 'static', 'css', 'app-v1.css'],
+      ['.next', 'server', 'chunks', '123.js'],
+      ['.next', 'server', 'app', 'entrar', 'page.js'],
+    ];
+    const esperados = [
+      'server.js',
+      '.next\\BUILD_ID',
+      '.next\\app-build-manifest.json',
+      '.next\\build-manifest.json',
+      '.next\\server\\webpack-runtime.js',
+      '.next\\server\\chunks\\123.js',
+      '.next\\server\\app\\entrar.html',
+      '.next\\server\\app\\entrar\\page.js',
+      '.next\\static\\chunks\\webpack-v1.js',
+      ENTRAR_REL,
+      '.next\\static\\chunks\\main-app-v1.js',
+      '.next\\static\\chunks\\polyfills.js',
+      '.next\\static\\css\\app-v1.css',
+    ];
+    // o SHA-256 de cada um, ANTES de o roteiro apagar os sete
+    const shaDe = Object.fromEntries(esperados.map((c) => [c, sha256(join(web, ...c.split('\\')))]));
+    const r = rodar('unit-manifesto', [
+      `. ${aspas(COMUM)}`,
+      `$inv = Inventario-DasPartes ${aspas(dir)} @('web')`,
+      // como o reverter.ps1 lê o inventario.json que o atualizar.ps1 gravou
+      '$inv = ConvertTo-Json -InputObject $inv -Depth 6 -Compress | ConvertFrom-Json',
+      '$res = [ordered]@{ formato = $inv.formato; arquivos = @($inv.partes[0].arquivos) }',
+      `$res.inteiro = @(Conferir-Partes ${aspas(dir)} $inv)`,
+      `Remove-Item -LiteralPath ${aspas(join(web, ...ENTRAR_JS))}`,
+      `$res.semEntrar = @(Conferir-Partes ${aspas(dir)} $inv)`,
+      ...some.slice(1).map((s) => `Remove-Item -LiteralPath ${aspas(join(web, ...s))}`),
+      `$res.semSete = @(Conferir-Partes ${aspas(dir)} $inv)`,
+      "Write-Output ('RESULTADO=' + (ConvertTo-Json -Compress -Depth 5 -InputObject $res))",
+    ]);
+    expect(r.formato).toBe(2);
+    // antes: nenhum manifesto (o inventário guardava só "index.html", "server.js" e ".next" — o 1º nível)
+    expect(r.arquivos.map((a: any) => a.c).sort()).toEqual([...esperados].sort());
+    for (const a of r.arquivos) expect(a.sha256).toBe(shaDe[a.c]);
+    // o JS de outra página (painel) e o index.html antigo ficam fora
+    expect(r.arquivos.map((a: any) => a.c)).not.toContain('.next\\static\\chunks\\painel-v1.js');
+    expect(r.inteiro).toEqual([]);
+    expect(r.semEntrar).toEqual([`falta o arquivo web\\${ENTRAR_REL} (a pagina de entrada /entrar precisa dele)`]);
+    expect(r.semSete).toHaveLength(6);
+    expect(r.semSete[5]).toBe('e mais 2 arquivo(s) da pagina de entrada');
+  });
+
+  comPs('o arquivo que está lá mas mudou: a volta para pelo SHA-256, antes de parar', () => {
+    const r = reverterDe('entrada-trocada', { web: true, inventario: 'atual', depois: (_raiz, bak) => writeFileSync(join(bak, 'web', ...ENTRAR_JS), '/* outro */\n') });
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(r.falhou).toMatch(/esta incompleto \(o arquivo web\\\.next\\static\\chunks\\entrar\.js nao confere \(SHA-256 diferente do guardado\)\)/);
+    expect(r.falhou).toMatch(ANTES_DE_PARAR);
+    expect(r.nssm).toEqual([]);
+  });
+
+  comPs('a cópia de um atualizar.ps1 anterior (inventário sem o manifesto, ou sem inventário): a presença vem das referências da própria web guardada', () => {
+    const tira = (_raiz: string, bak: string) => rmSync(join(bak, 'web', ...ENTRAR_JS));
+    for (const [nome, inventario] of [
+      ['entrada-formato1', 'formato1'],
+      ['entrada-sem-inventario', undefined],
+    ] as const) {
+      const r = reverterDe(nome, { web: true, inventario, depois: tira });
+      // antes: "ok" na 1.0.0 com a web sem o entrar.js
+      expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+      expect(r.falhou).toMatch(REFERENCIA);
+      expect(r.falhou).toMatch(ANTES_DE_PARAR);
+      expect(r.nssm).toEqual([]);
+    }
+  });
+
+  comPs('DEPOIS de restaurar: a web que volta do web.tar (cópia muito antiga) sem o entrar.js desfaz a troca e a 2.0.0 segue', () => {
+    const tar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+    const r = reverterDe('entrada-tar', {
+      web: true,
+      depois: (_raiz, bak) => {
+        rmSync(join(bak, 'web', ...ENTRAR_JS));
+        const t = spawnSync(tar, ['-cf', join(bak, 'web.tar'), '-C', join(bak, 'web'), '.'], { encoding: 'utf8' });
+        if (t.status !== 0) throw new Error(`tar: ${t.stderr}`);
+        rmSync(join(bak, 'web'), { recursive: true, force: true });
+      },
+    });
+    // antes: "ok" — sem inventário, bastava a web ter vindo do tar
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(r.falhou).toMatch(new RegExp(`^o conjunto da versao 1\\.0\\.0 nao ficou inteiro no lugar \\(${REFERENCIA.source}\\)$`));
+    expect(r.log).toMatch(/Desfazendo o que o rollback ja tinha trocado/);
+    expect(existsSync(join(r.raiz, 'web', ...ENTRAR_JS))).toBe(true);
+    // a troca foi desfeita: os quatro voltam a rodar (os que esta reversão parou)
+    expect(partidas(r.nssm).sort()).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeSync', 'RegemEdgeWeb']);
+  });
+
+  comPs('controle: com a cópia inteira (manifesto conferido antes e depois), a volta troca e termina "ok" na 1.0.0', () => {
+    const r = reverterDe('entrada-inteira', { web: true, inventario: 'atual' });
+    expect(r).toMatchObject({ rc: 0, fase: 'ok', erro: null, dist: 'v1', web: 'v1', app: 'APP_VERSION=1.0.0' });
+    expect(readFileSync(join(r.raiz, 'web', ...ENTRAR_JS), 'utf8')).toBe('/* chunks/entrar.js v1 */\n');
+  });
+
+  // A saúde de verdade (saude-local.mjs) contra uma API e uma web locais de mentira — roda também no CI (só o node).
+  describe('a saúde depois de subir confere o que a página de entrada carrega', () => {
+    const HTML =
+      '<!DOCTYPE html><html><head><link rel="stylesheet" href="/_next/static/css/app.css"/></head><body>' +
+      '<script src="/_next/static/chunks/webpack.js" async=""></script><script src="/_next/static/chunks/entrar.js" async=""></script></body></html>';
+    const ouvir = (s: Server) => new Promise<number>((ok) => s.listen(0, '127.0.0.1', () => ok((s.address() as AddressInfo).port)));
+    async function sondar(falta: string[], corta: string[]) {
+      const api = createServer((req, res) => {
+        if (req.url === '/api/v1/ping') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ regem: true, versao: '2.0.0', banco: true }));
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+      const pedidos: string[] = [];
+      const web = createServer((req, res) => {
+        const u = req.url || '';
+        pedidos.push(u);
+        if (u === '/entrar') {
+          res.writeHead(200, { 'content-type': 'text/html' });
+          res.end(HTML);
+        } else if (corta.includes(u)) req.socket.destroy();
+        else if (u.startsWith('/_next/static/') && !falta.includes(u)) {
+          res.writeHead(200);
+          res.end('/* ok */');
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+      const [pa, pw] = [await ouvir(api), await ouvir(web)];
+      try {
+        const r = await new Promise<{ codigo: number | null; saida: string }>((ok) => {
+          const p = spawn(process.execPath, [SAUDE, String(pa), '2.0.0', String(pw)]);
+          let out = '';
+          p.stdout.on('data', (c) => (out += c));
+          p.on('close', (codigo) => ok({ codigo, saida: out.trim().split(/\r?\n/).pop() || '' }));
+        });
+        return { ...r, pedidos };
+      } finally {
+        api.closeAllConnections();
+        web.closeAllConnections();
+        api.close();
+        web.close();
+      }
+    }
+
+    it('o /entrar 200 com o JS dele 404: reprova pelo nome do arquivo (código 4)', async () => {
+      // antes: 0 com "2.0.0" — só o HTML era conferido
+      expect(await sondar(['/_next/static/chunks/entrar.js'], [])).toMatchObject({ codigo: 4, saida: 'web-recurso-404 /_next/static/chunks/entrar.js' });
+    });
+
+    it('o arquivo que derruba a conexão: reprova como sem resposta', async () => {
+      expect(await sondar([], ['/_next/static/chunks/entrar.js'])).toMatchObject({ codigo: 4, saida: 'web-recurso-sem-resposta /_next/static/chunks/entrar.js' });
+    });
+
+    it('controle: tudo 200 — passa, e cada referência foi pedida uma vez', async () => {
+      const r = await sondar([], []);
+      expect(r).toMatchObject({ codigo: 0, saida: '2.0.0' });
+      expect(r.pedidos.filter((u) => u.startsWith('/_next/')).sort()).toEqual(['/_next/static/chunks/entrar.js', '/_next/static/chunks/webpack.js', '/_next/static/css/app.css']);
+    });
+  });
+
+  comPs('a frase da saúde nomeia o arquivo que a página carrega e não respondeu', () => {
+    writeFileSync(join(bin, 'saude-falsa.cmd'), '@echo %SAUDE_SAIDA%\r\n@exit /b %SAUDE_RC%\r\n');
+    const raiz = join(pasta, 'unit-saude');
+    mkdirSync(join(raiz, 'edge'), { recursive: true });
+    const frase = (saida: string) =>
+      rodar(
+        'unit-saude',
+        [
+          `. ${aspas(COMUM)}`,
+          ...relogioFalso,
+          'function Start-Sleep { param($Seconds, $Milliseconds) }',
+          `$script:Raiz = ${aspas(raiz)}; $script:nodeExe = ${aspas(join(bin, 'saude-falsa.cmd'))}`,
+          "Write-Output ('RESULTADO=' + (ConvertTo-Json -Compress -InputObject @{ f = (Checar-Saude 3002 '2.0.0' 5 3001) }))",
+        ],
+        { SAUDE_SAIDA: saida, SAUDE_RC: '4' },
+      ).f;
+    const daWeb = 'a pagina de entrada da web local (porta 3001, /entrar) respondeu, mas o arquivo /_next/static/chunks/entrar.js que ela carrega';
+    // antes: "... nao respondeu em 5 s" — sem dizer que a página respondeu nem qual arquivo faltou
+    expect(frase('web-recurso-404 /_next/static/chunks/entrar.js')).toBe(`${daWeb} respondeu HTTP 404 (o esperado e 200) em 5 s`);
+    expect(frase('web-recurso-sem-resposta /_next/static/chunks/entrar.js')).toBe(`${daWeb} nao respondeu em 5 s`);
   });
 });
 

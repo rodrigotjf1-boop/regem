@@ -306,6 +306,89 @@ function Sha256-DoArquivo($arq) {
   try { return ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($s)) -replace '-', '') }
   finally { $s.Dispose() }
 }
+
+# EDGE-R2-23 (auditoria do edge, PDF cdf7a7e3): a copia de volta sem web\.next\static\chunks\entrar.js passava - o inventario
+# so guardava o PRIMEIRO nivel da pasta web (o ".next" estava la) e a saude so olhava o HTML do /entrar (200): a reversao
+# devolvia 0 e a tela de entrada ficava quebrada (o JS dava 404). Agora o inventario (formato 2) leva tambem o MANIFESTO da
+# pagina de entrada: os caminhos relativos a pasta web e o SHA-256 de cada arquivo de que o /entrar precisa
+# (Arquivos-DaEntrada). A reversao confere ANTES de parar os servicos (a copia) e DEPOIS de restaurar (a raiz) pelo
+# Conferir-EntradaDaWeb: o que falta ou nao confere para a operacao pelo nome do arquivo, com a versao ativa mantida. A copia de
+# um atualizar.ps1 anterior (inventario sem o manifesto, ou sem inventario) tem a PRESENCA conferida pelas referencias da propria
+# web guardada (o HTML pre-renderizado e as listas do build do Next) - sem o SHA-256, que ela nao guardou.
+#
+# Os arquivos de que a pagina de entrada (/entrar) precisa, relativos a pasta web: o que o HTML pre-renderizado dela referencia
+# em /_next/static/ (scripts, folhas de estilo, preload - tambem dentro do texto do RSC), as listas do build do Next para ela
+# (app-build-manifest: /entrar/page e /layout; build-manifest: rootMainFiles e polyfillFiles) e o necessario para servir (o
+# server.js do standalone, os arquivos do primeiro nivel de .next, de .next\server e de .next\server\chunks, e os da propria
+# pagina em .next\server\app). Ordenada e sem repeticao; pode trazer caminho que NAO existe (o referenciado que falta) - quem
+# chama confere. Sem o build do Next (sem .next\BUILD_ID, nem em frontend\ das copias antigas), vazia.
+function Arquivos-DaEntrada($web) {
+  $pre = $null
+  if (Test-Path -LiteralPath (Join-Path $web '.next\BUILD_ID') -PathType Leaf) { $pre = '' }
+  elseif (Test-Path -LiteralPath (Join-Path $web 'frontend\.next\BUILD_ID') -PathType Leaf) { $pre = 'frontend\' }
+  if ($null -eq $pre) { return @() }
+  $base = if ($pre) { Join-Path $web 'frontend' } else { $web }
+  $next = Join-Path $base '.next'
+  $rels = New-Object System.Collections.Generic.List[string]
+  if (Test-Path -LiteralPath (Join-Path $base 'server.js') -PathType Leaf) { $rels.Add('server.js') }
+  foreach ($d in @('.next', '.next\server', '.next\server\chunks', '.next\server\app\entrar')) {
+    $p = Join-Path $base $d
+    if (Test-Path -LiteralPath $p -PathType Container) {
+      foreach ($f in [System.IO.Directory]::GetFiles($p)) { $rels.Add($d + '\' + [System.IO.Path]::GetFileName($f)) }
+    }
+  }
+  foreach ($n in @('entrar.html', 'entrar.rsc', 'entrar.meta')) {
+    if (Test-Path -LiteralPath (Join-Path $next "server\app\$n") -PathType Leaf) { $rels.Add(".next\server\app\$n") }
+  }
+  $refs = New-Object System.Collections.Generic.List[string]
+  $html = Join-Path $next 'server\app\entrar.html'
+  if (Test-Path -LiteralPath $html -PathType Leaf) {
+    try {
+      foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($html), '/_next/(static/[^"''?#\\\s<>]+)')) {
+        $refs.Add([Uri]::UnescapeDataString($m.Groups[1].Value))
+      }
+    } catch { }
+  }
+  try {
+    $am = [System.IO.File]::ReadAllText((Join-Path $next 'app-build-manifest.json')) | ConvertFrom-Json
+    foreach ($k in @('/entrar/page', '/layout')) { foreach ($x in @($am.pages.$k)) { if ($x) { $refs.Add("$x") } } }
+  } catch { }
+  try {
+    $bm = [System.IO.File]::ReadAllText((Join-Path $next 'build-manifest.json')) | ConvertFrom-Json
+    foreach ($x in (@($bm.rootMainFiles) + @($bm.polyfillFiles))) { if ($x) { $refs.Add("$x") } }
+  } catch { }
+  foreach ($r in $refs) {
+    if ($r -notlike 'static/*' -or $r.Contains('..')) { continue }
+    $rels.Add('.next\' + ($r -replace '/', '\'))
+  }
+  $vistos = @{}
+  $saida = New-Object System.Collections.Generic.List[string]
+  foreach ($r in $rels) { $k = $pre + $r; if (-not $vistos.ContainsKey($k)) { $vistos[$k] = $true; $saida.Add($k) } }
+  return @($saida | Sort-Object)
+}
+# O que NAO confere na pasta web: cada arquivo do manifesto guardado ($guardados: c = caminho relativo, sha256) presente e com o
+# mesmo SHA-256; e, alem dele, o que a propria web referencia e nao existe (a copia sem manifesto). Lista vazia = inteira; ate 5.
+function Conferir-EntradaDaWeb($web, $guardados) {
+  $faltas = @()
+  $vistos = @{}
+  foreach ($g in @($guardados)) {
+    if (-not $g -or -not "$($g.c)") { continue }
+    $rel = "$($g.c)"
+    $vistos[$rel] = $true
+    $f = Join-Path $web $rel
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { $faltas += "falta o arquivo web\$rel (a pagina de entrada /entrar precisa dele)"; continue }
+    $h = $null
+    try { $h = Sha256-DoArquivo $f } catch { }
+    if ($h -ne "$($g.sha256)") { $faltas += "o arquivo web\$rel nao confere (SHA-256 diferente do guardado)" }
+  }
+  foreach ($rel in @(Arquivos-DaEntrada $web)) {
+    if ($vistos.ContainsKey($rel)) { continue }
+    if (-not (Test-Path -LiteralPath (Join-Path $web $rel) -PathType Leaf)) { $faltas += "falta o arquivo web\$rel (a pagina de entrada /entrar o referencia)" }
+  }
+  if ($faltas.Count -gt 5) { $faltas = @($faltas[0..4]) + @(("e mais {0} arquivo(s) da pagina de entrada" -f ($faltas.Count - 5))) }
+  return $faltas
+}
+
 function Inventario-DasPartes($pasta, $itens) {
   $partes = @()
   $buildId = $null
@@ -314,13 +397,23 @@ function Inventario-DasPartes($pasta, $itens) {
     $p = Join-Path $pasta $it
     if (Test-Path -LiteralPath $p -PathType Container) {
       $nomes = @([System.IO.Directory]::GetFileSystemEntries($p) | ForEach-Object { [System.IO.Path]::GetFileName($_) } | Sort-Object)
-      $partes += , @{ item = $it; tipo = 'pasta'; nomes = $nomes }
-      if ($it -eq 'web') { $buildId = BuildId-DaWeb $p }
+      $parte = @{ item = $it; tipo = 'pasta'; nomes = $nomes }
+      if ($it -eq 'web') {
+        $buildId = BuildId-DaWeb $p
+        # EDGE-R2-23: o manifesto da pagina de entrada - o caminho relativo e o SHA-256 de cada arquivo que existe aqui
+        $arquivos = @()
+        foreach ($rel in @(Arquivos-DaEntrada $p)) {
+          $f = Join-Path $p $rel
+          if (Test-Path -LiteralPath $f -PathType Leaf) { $arquivos += , @{ c = $rel; sha256 = (Sha256-DoArquivo $f) } }
+        }
+        $parte.arquivos = $arquivos
+      }
+      $partes += , $parte
     } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
       $partes += , @{ item = $it; tipo = 'arquivo'; sha256 = (Sha256-DoArquivo $p) }
     }
   }
-  return @{ formato = 1; partes = $partes; webBuildId = $buildId }
+  return @{ formato = 2; partes = $partes; webBuildId = $buildId }
 }
 # O que NAO confere numa pasta (o backup antes de parar; a raiz depois da troca) contra o inventario. Lista vazia = inteiro.
 function Conferir-Partes($pasta, $inv) {
@@ -333,6 +426,8 @@ function Conferir-Partes($pasta, $inv) {
       $nomes = @($pt.nomes | Where-Object { "$_" })
       $sem = @($nomes | Where-Object { -not (Test-Path -LiteralPath (Join-Path $p "$_")) })
       if ($sem.Count) { $faltas += ("a pasta {0} esta incompleta ({1} de {2} item(ns) do primeiro nivel faltando, ex.: {3})" -f $pt.item, $sem.Count, $nomes.Count, $sem[0]) }
+      # EDGE-R2-23: da web, tambem os arquivos de que a pagina de entrada precisa (o manifesto; no formato 1, as referencias dela)
+      if ("$($pt.item)" -eq 'web') { $faltas += @(Conferir-EntradaDaWeb $p $pt.arquivos) }
     } else {
       if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { $faltas += "falta o arquivo $($pt.item)"; continue }
       $h = $null
@@ -394,6 +489,8 @@ function Decifrar-Arquivo($de, $para) {
 # RegemEdgeWeb, gravada pelo instalar-servicos.ps1; sem ela, a 3001 padrao), e so passa com 200 e conteudo - dentro do
 # mesmo prazo de inicializacao (o Next demora a subir atras do proxy: "502 App iniciando" segue tentando ate o fim).
 # EDGE-R1-87: e o servico que segue no MESMO processo de antes da parada (o Windows nao o parou) reprova pelo nome.
+# EDGE-R2-23 (PDF cdf7a7e3): o saude-local.mjs pede tambem cada /_next/static/... que o HTML do /entrar referencia - o JS da
+# pagina de entrada com 404 reprova pelo nome do arquivo (web-recurso-<status> <caminho>).
 function Checar-Saude($porta, $versao, $segundos = 120, $portaWeb = 0) {
   # Stop + stderr de nativo = erro fatal no PS 5.1 (licao do #457): aqui o codigo le o rc.
   $ErrorActionPreference = 'Continue'
@@ -418,6 +515,9 @@ function Checar-Saude($porta, $versao, $segundos = 120, $portaWeb = 0) {
     param($u)
     if ("$u" -match '^web-http-(\d+)$') { return "$daWeb respondeu HTTP $($Matches[1]) (o esperado e 200 com a pagina)" }
     if ("$u" -eq 'web-vazia') { return "$daWeb respondeu 200 VAZIA" }
+    # EDGE-R2-23: a pagina respondeu, mas um arquivo que ela carrega (/_next/static/...) nao - o nome dele vai na frase
+    if ("$u" -match '^web-recurso-(\d+) (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[2]) que ela carrega respondeu HTTP $($Matches[1]) (o esperado e 200)" }
+    if ("$u" -match '^web-recurso-sem-resposta (\S+)$') { return "$daWeb respondeu, mas o arquivo $($Matches[1]) que ela carrega nao respondeu" }
     return "$daWeb nao respondeu"
   }
   if ($rc -eq 1) { return "a API respondeu na versao '$ultimo', esperada '$versao'" }

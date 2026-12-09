@@ -244,6 +244,8 @@ function Restaurar-WebDoTar($webTar, $raiz, $desfeito, $diario, $tarExe) {
 # cada pasta, o SHA-256 de cada arquivo, o build da web). Copia de um atualizar.ps1 anterior ao inventario: o minimo que toda
 # versao guarda - o codigo (dist) e, se este servidor tem a interface (web), a web guardada (a pasta, ou o web.tar das copias
 # muito antigas). Devolve o que falta (lista vazia = inteiro); o inventario lido fica em $script:InventarioDoBackup.
+# EDGE-R2-23 (auditoria do edge, PDF cdf7a7e3): a web guardada tambem com os arquivos de que a pagina de entrada (/entrar)
+# precisa - pelo manifesto do inventario (caminho + SHA-256); na copia sem inventario, a presenca do que a propria web referencia.
 function Conferir-PartesDoBackup($bakDir, $temWeb) {
   $script:InventarioDoBackup = $null
   $arq = Join-Path $bakDir 'inventario.json'
@@ -258,6 +260,8 @@ function Conferir-PartesDoBackup($bakDir, $temWeb) {
   if (-not (Test-Path -LiteralPath (Join-Path $bakDir 'dist') -PathType Container)) { $faltas += 'falta a pasta dist' }
   if ($temWeb -and -not (Test-Path -LiteralPath (Join-Path $bakDir 'web') -PathType Container) -and
       -not (Test-Path -LiteralPath (Join-Path $bakDir 'web.tar') -PathType Leaf)) { $faltas += 'falta a pasta web' }
+  $webBak = Join-Path $bakDir 'web'
+  if (Test-Path -LiteralPath $webBak -PathType Container) { $faltas += @(Conferir-EntradaDaWeb $webBak @()) }
   return $faltas
 }
 
@@ -411,11 +415,15 @@ try {
 
   # EDGE-R1-119: so aprova com o CONJUNTO no lugar - a interface tambem. Com o inventario, cada parte agora na raiz (e o build
   # da web) e a guardada; sem ele, a web que este servidor tinha tem de ter vindo do backup.
+  # EDGE-R2-23 (PDF cdf7a7e3): e a web que voltou com os arquivos da pagina de entrada - o manifesto (no Conferir-Partes); sem
+  # inventario (tambem a extraida do web.tar), o que a propria web referencia. Faltou: a troca e desfeita (o catch).
   $foraDoLugar = @()
+  $webVoltou = [bool]@($diario | Where-Object { $_.item -eq 'web' -and ($_.acao -eq 'restaurado' -or $_.acao -eq 'extraido') }).Count
   if ($script:InventarioDoBackup) { $foraDoLugar = @(Conferir-Partes $Raiz $script:InventarioDoBackup) }
-  elseif ($tinhaWeb -and -not @($diario | Where-Object { $_.item -eq 'web' -and ($_.acao -eq 'restaurado' -or $_.acao -eq 'extraido') }).Count) {
+  elseif ($tinhaWeb -and -not $webVoltou) {
     $foraDoLugar = @('a web nao voltou do backup')
   }
+  elseif ($webVoltou) { $foraDoLugar = @(Conferir-EntradaDaWeb (Join-Path $Raiz 'web') @()) }
   if ($foraDoLugar.Count) { throw ("o conjunto da versao {0} nao ficou inteiro no lugar ({1})" -f $script:alvo, ($foraDoLugar -join '; ')) }
 
   # Scripts do edge da versao anterior (sobrepoe; os que so existem na nova ficam, inofensivos). EDGE-R2-06: com volta.

@@ -252,6 +252,8 @@ function reverterDe(nome: string, o: Rev = {}) {
       "$script:ItensDaVersao = @('dist', 'node_modules', 'web', 'scripts', 'database', 'package.json', 'package-lock.json', 'dist-manifest.json', 'version.txt')",
       carregar(COMUM, 'BuildId-DaWeb'),
       carregar(COMUM, 'Sha256-DoArquivo'),
+      // EDGE-R2-23 (PDF cdf7a7e3): o inventario leva o manifesto da pagina de entrada (Arquivos-DaEntrada)
+      carregar(COMUM, 'Arquivos-DaEntrada'),
       carregar(COMUM, 'Inventario-DasPartes'),
       carregar(ATUALIZAR, 'Gravar-InventarioDoBackup'),
       `$null = Gravar-InventarioDoBackup ${aspas(bak)} ${aspas(bak)} ${aspas(bak)}`,
