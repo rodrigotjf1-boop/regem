@@ -73,7 +73,9 @@ function refDoRegem(codigo: unknown) {
  *    sem ele o cliente montaria um pedido que o Regem recusaria na hora de lançar;
  *  • produto inativo ou fora do balcão fica de fora (o totem é autoatendimento de balcão);
  *  • esgotado ou com o canal do totem pausado ENTRA, mas como `disponivel:false` — o app
- *    mostra esgotado em vez de sumir com o item do cardápio;
+ *    mostra esgotado em vez de sumir com o item do cardápio; também o produto cuja etapa
+ *    obrigatória ficou sem opção à venda;
+ *  • opção fora de venda no Regem (`disponivel:false`) fica de fora do grupo;
  *  • categoria inativa (e a que sobrou sem produto) fica de fora.
  */
 export function catalogoParaGogem(
@@ -90,9 +92,39 @@ export function catalogoParaGogem(
       const pausados = Array.isArray(p.canaisPausados)
         ? p.canaisPausados.map((c: unknown) => String(c).toLowerCase())
         : [];
+      const grupos = (p.grupos ?? []).map((g: any) => {
+        // A opção fora de venda no Regem (`disponivel:false` do catálogo) nem vai: o app do
+        // totem não lê a disponibilidade da opção e a mostraria. A foto vai quando o
+        // catálogo a traz (a da opção de origem, senão a do produto do mesmo código).
+        const opcoes = (g.opcoes ?? [])
+          .filter((o: any) => o?.disponivel !== false)
+          .map((o: any) => ({
+            id: String(o.id),
+            nome: String(o.nome ?? ''),
+            precoCentavosDelta: paraCentavos(o.precoDelta),
+            imagemUrl: o.imagem ? String(o.imagem) : null,
+            externalRefs: refDoRegem(o.codigoPdv),
+          }));
+        return {
+          id: String(g.id),
+          nome: String(g.nome ?? ''),
+          min: Number(g.min) || 0,
+          // `max` nulo no Regem = sem limite. O totem espera um inteiro, então o teto
+          // real é o número de opções do grupo (nunca dá para escolher mais que isso).
+          max: g.max == null ? opcoes.length || 1 : Number(g.max),
+          obrigatorio: g.obrigatorio === true,
+          opcoes,
+        };
+      });
+      // Etapa obrigatória sem opções suficientes à venda = o produto não fecha: esgotado,
+      // como no cardápio digital (o mínimo do totem: `min`, ou 1 se obrigatória).
+      const etapaSemOpcao = grupos.some(
+        (g: any) => g.opcoes.length < Math.max(g.min, g.obrigatorio ? 1 : 0),
+      );
       const disponivel =
         p.pausadoEstoque !== true &&
-        !pausados.some((c: string) => CANAIS_DO_TOTEM.includes(c));
+        !pausados.some((c: string) => CANAIS_DO_TOTEM.includes(c)) &&
+        !etapaSemOpcao;
       return {
         id: String(p.id),
         categoriaId: p.categoriaId ? String(p.categoriaId) : null,
@@ -104,25 +136,8 @@ export function catalogoParaGogem(
         selo: null,
         externalRefs: refDoRegem(p.codigo),
         upsell: [] as string[],
-        grupos: (p.grupos ?? []).map((g: any) => {
-          const opcoes = (g.opcoes ?? []).map((o: any) => ({
-            id: String(o.id),
-            nome: String(o.nome ?? ''),
-            precoCentavosDelta: paraCentavos(o.precoDelta),
-            imagemUrl: null,
-            externalRefs: refDoRegem(o.codigoPdv),
-          }));
-          return {
-            id: String(g.id),
-            nome: String(g.nome ?? ''),
-            min: Number(g.min) || 0,
-            // `max` nulo no Regem = sem limite. O totem espera um inteiro, então o teto
-            // real é o número de opções do grupo (nunca dá para escolher mais que isso).
-            max: g.max == null ? opcoes.length || 1 : Number(g.max),
-            obrigatorio: g.obrigatorio === true,
-            opcoes,
-          };
-        }),
+        // Grupo que ficou sem opção não aparece vazio no totem.
+        grupos: grupos.filter((g: any) => g.opcoes.length > 0),
       };
     });
 
