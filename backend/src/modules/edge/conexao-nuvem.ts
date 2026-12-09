@@ -30,10 +30,11 @@ const FOLGA_DO_RELOGIO_MS = 5_000;
 //  • o instante que ESTE processo já viu antes de o relógio voltar tem a idade pelo relógio MONOTÔNICO (a de quando foi visto + o que
 //    o monotônico andou); o que ele só viu no futuro conta, no mínimo, o tempo desde essa 1ª vista — sem batida nova em 5 min, "sem
 //    notícia" mesmo com o relógio errado.
-// A memória guarda só instantes (sem dado de loja nenhum), as últimas `LIMITE_DE_VISTOS`, e só muda a resposta depois de um instante
-// ter aparecido no futuro; com o relógio coerente, vale o relógio de parede como sempre.
+// A memória guarda só instantes (sem dado de loja nenhum), as últimas `LIMITE_DE_VISTOS`. A idade de um instante já visto nunca
+// DIMINUI: é a maior entre a da parede e a do monotônico — também quando o relógio volta e ainda fica à frente do instante (EDGE-R1-102,
+// reincidência parcial da auditoria R2, PDF cdf7a7e3). Com o relógio coerente as duas andam juntas e vale o relógio de parede.
 
-type Vista = { mono: number; idadeMs: number | null; voltou: boolean };
+type Vista = { mono: number; idadeMs: number | null };
 /** O relógio deste processo: o monotônico e os instantes já vistos (a 1ª vista de cada um). */
 export type RelogioDoProcesso = { mono: () => number; vistos: Map<string, Vista> };
 const LIMITE_DE_VISTOS = 64;
@@ -70,17 +71,18 @@ export function idadeDoInstante(instanteMs: number, agoraMs: number, relogio: Re
   const visto = relogio.vistos.get(chave);
   if (!visto) {
     if (relogio.vistos.size >= LIMITE_DE_VISTOS) relogio.vistos.delete(relogio.vistos.keys().next().value as string);
-    relogio.vistos.set(chave, { mono, idadeMs: pelaParede, voltou: pelaParede === null });
+    relogio.vistos.set(chave, { mono, idadeMs: pelaParede });
     return pelaParede === null ? { minimaMs: 0, conhecida: false } : { minimaMs: pelaParede, conhecida: true };
   }
   const andou = Math.max(0, mono - visto.mono);
   const pelaMemoria = (visto.idadeMs ?? 0) + andou;
-  if (pelaParede === null) {
-    visto.voltou = true;
-    return { minimaMs: pelaMemoria, conhecida: visto.idadeMs !== null };
-  }
-  // O relógio está coerente agora. Se ele já voltou alguma vez com este instante, a memória não deixa "rejuvenescer".
-  return { minimaMs: visto.voltou ? Math.max(pelaParede, pelaMemoria) : pelaParede, conhecida: true };
+  if (pelaParede === null) return { minimaMs: pelaMemoria, conhecida: visto.idadeMs !== null };
+  // EDGE-R1-102, reincidência parcial (auditoria do Edge R2, PDF cdf7a7e3): a memória não deixa a idade DIMINUIR também quando o
+  // relógio volta e ainda fica À FRENTE do instante. Antes, só depois de o instante ter aparecido no futuro (a marca `voltou`, que
+  // saiu): 11 min sem
+  // batida, o relógio recuado 8 min — a parede dizia 3 min e a conexão e a medição pareciam atuais de novo. Agora a idade de um
+  // instante já visto é sempre a maior entre a da parede e a do monotônico (o relógio adiantado só envelhece, nunca rejuvenesce).
+  return { minimaMs: Math.max(pelaParede, pelaMemoria), conhecida: true };
 }
 
 export type SituacaoDaNuvem = {

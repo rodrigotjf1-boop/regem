@@ -240,8 +240,12 @@ comBanco('no Postgres de verdade (sync_state como o sync-daemon a cria)', () => 
       });
       s.transporteDaNuvem = nuvemQueOferece(oferta132_3);
       await s.verificarAtualizacao();
-      expect(escritas).toHaveLength(1);
-      expect((escritas[0].match(/\(\$\d+, \$\d+\)/g) ?? []).length).toBe(5);
+      // EDGE-R2-27: a oferta leva também a revisão (6 pares numa instrução); antes dela, só a garantia da linha da revisão (que a
+      // trava da gravação condicional segura), sem nenhum par da oferta.
+      const daOferta = escritas.filter((t) => /\(\$\d+, \$\d+\)/.test(t));
+      expect(daOferta).toHaveLength(1);
+      expect((daOferta[0].match(/\(\$\d+, \$\d+\)/g) ?? []).length).toBe(6);
+      expect(escritas.length).toBeLessThanOrEqual(2);
     });
   });
 

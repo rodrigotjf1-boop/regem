@@ -24,6 +24,22 @@
   `atendimento/:id/devolucao-pix` do servidor da loja, que repassam à nuvem. **Não pede `.exe`** (nada do `edge/`, do sync nem
   do instalador) nem APK.
 
+- **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1695;
+  ramo `fix/aud-edge-r3`; sem migration; ERR-1693 a ERR-1706).**
+  **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a conferência rápida dos pedidos com a continuação que falha; a oferta de
+  atualização pela revisão da nuvem), o `saude-local.mjs` (pede os recursos da página de entrada) e os scripts `backup.ps1`,
+  `atualizacao-comum.ps1`, `reverter.ps1` e `atualizar.ps1`: a instalação nova precisa deles.
+  **Vai no `.zip`** — na loja já instalada: o daemon e os scripts da pasta `edge\`, a API do servidor da loja (o envio imediato que
+  grava a pendência de cada parte, a oferta pela revisão, a idade pelo monotônico, o mDNS que sonda de novo com o nome em uso) e as
+  telas (Equipamentos, o cartão da janela em Financeiro). **Atenção (ERR-253):** a tarefa da atualização roda o `atualizar.ps1` e o
+  `atualizacao-comum.ps1` JÁ instalados — a parada confirmada só com o objeto do Windows (R1-87) e o manifesto da página de entrada
+  (R2-23, formato 2 do `inventario.json`) valem na atualização SEGUINTE à que os entrega; a cópia feita ao instalar ESTA versão sai
+  no formato 1 (coberta pela conferência de presença, sem SHA-256). O `reverter.ps1` novo vale assim que esta versão estiver
+  instalada. O `backup.ps1` novo vale da primeira tarefa diária depois da atualização. Até o `.exe`/`.zip`, o daemon antigo grava a
+  oferta sem a revisão (efeito limitado).
+  **A nuvem** recebe no deploy do merge: a janela do espelho que não vira 60 calado (503 sem a leitura; a loja de hoje já tenta de
+  novo no 503 e já descarta o arquivo sem `__fim`) e o "último sync" da frota pelo maior instante (`greatest`).
+
 - **Atendente — no chat do iFood e da 99, a IA recebe o pedido da conversa (09/12; PR #1694; ERR-1707; sem migration; ramo
   `fix/atendente-chat-pedido`).**
   O resumo do pedido que a ponte monta (situação, quem entrega, saiu às, previsão) não chegava à IA, e ela passava à equipe o

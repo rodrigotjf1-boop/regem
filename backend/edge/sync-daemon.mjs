@@ -2508,9 +2508,45 @@ async function licenca() {
 // versão nova, o endereço e as notas também saem. O aviso da nuvem (EDGE-R1-106: a versão publicada com a assinatura vencida)
 // vai ao log quando muda.
 let ultimoAvisoDaAtualizacao = '';
+
+// EDGE-R2-27 (auditoria do Edge R2, PDF cdf7a7e3): a revisão da oferta = o `ts` que a nuvem põe na resposta (o instante em que a
+// DISTRIBUIÇÃO montou a oferta, no relógio dela — não o do Windows da loja, que volta); sem `ts` legível, o instante em que esta
+// verificação começou. A MESMA regra da API (`edge.service.ts › revisaoDaOferta`).
+function revisaoDaOferta(info, inicioMs) {
+  const ms = typeof info?.ts === 'string' ? Date.parse(info.ts) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : Math.trunc(inicioMs);
+}
+
+// EDGE-R2-27: a oferta numa instrução só (K-L1) e SÓ se for a mais nova — a resposta atrasada de uma verificação mais velha (a
+// carona da batida, o check periódico ou o botão da tela, pela API) não sobrescreve a oferta e o recolhimento de uma mais nova. A
+// linha da revisão guardada é travada (`for update`) na mesma instrução; a MESMA gravação do `EdgeService.gravarOferta` da API.
+// Devolve false = uma oferta mais nova já estava guardada.
+async function gravarOfertaDaAtualizacao(valores, revisaoMs) {
+  // A linha da revisão existe antes (a trava precisa de uma linha: sem ela, duas primeiras verificações juntas não se esperariam).
+  await pool.query(`insert into sync_state(chave,valor) values('update_oferta_revisao','') on conflict(chave) do nothing`);
+  const todas = { ...valores, update_oferta_revisao: String(revisaoMs) };
+  const chaves = Object.keys(todas);
+  const linhas = chaves.map((_, i) => `($${2 * i + 1}, $${2 * i + 2})`).join(', ');
+  const r = await pool.query(
+    `with guardada as materialized (
+       select valor from sync_state where chave = 'update_oferta_revisao' for update
+     )
+     insert into sync_state(chave,valor)
+     select v.chave, v.valor from (values ${linhas}) as v(chave, valor)
+      where not exists (
+        select 1 from guardada g
+         where (case when g.valor ~ '^[0-9]{1,15}$' then g.valor::bigint end) > $${2 * chaves.length + 1}::bigint)
+     on conflict(chave) do update set valor=excluded.valor
+     returning chave`,
+    [...chaves.flatMap((k) => [k, String(todas[k] ?? '')]), String(revisaoMs)],
+  );
+  return r.rows.length > 0;
+}
+
 async function updateCheck(jaRecebido) {
   try {
     const atual = process.env.APP_VERSION || '1';
+    const inicioMs = Date.now(); // EDGE-R2-27: a revisão de reserva, se a resposta vier sem o `ts` da nuvem
     let j = jaRecebido;
     if (!j) {
       // Com o token do servidor: a nuvem decide se esta loja já está na fatia do release
@@ -2521,13 +2557,18 @@ async function updateCheck(jaRecebido) {
       if (!res.ok) return;
       j = await res.json();
     }
-    await gravarEstados({
-      update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
-      update_url: j.atualizar ? String(j.url ?? '') : '',
-      update_notas: j.atualizar ? String(j.notas ?? '') : '',
-      update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
-      update_verificado_em: new Date().toISOString(),
-    });
+    const gravou = await gravarOfertaDaAtualizacao(
+      {
+        update_disponivel: j.atualizar ? String(j.ultima ?? '') : '',
+        update_url: j.atualizar ? String(j.url ?? '') : '',
+        update_notas: j.atualizar ? String(j.notas ?? '') : '',
+        update_atual_recolhida: j.versaoAtualRecolhida ? '1' : '',
+        update_verificado_em: new Date().toISOString(),
+      },
+      revisaoDaOferta(j, inicioMs),
+    );
+    // Uma oferta mais nova já estava guardada (EDGE-R2-27): esta resposta não vale — nem para o log.
+    if (!gravou) return;
     if (j.atualizar)
       console.warn(`  ⬆️ atualização disponível: ${atual} → ${j.ultima}${j.url ? ` (${j.url})` : ''}. Rode a atualização do edge quando a loja estiver fechada.`);
     const aviso = typeof j.aviso === 'string' ? j.aviso.trim() : '';
@@ -3393,6 +3434,7 @@ let gravandoDaNuvem = false; // pull ou restauração gravando aqui: a conferên
 let bancoPronto = false; // a empresa já está aqui (instalação nova: só depois da primeira carga)
 let conferenciaEmCurso = null; // a promessa da conferência em curso — o ciclo espera por ela antes do pull
 let conferenciaFalhasSeguidas = 0;
+let conferenciaContinuacaoFalhas = 0; // EDGE-R2-24: as falhas seguidas só da continuação da lista (a 1ª página foi conferida)
 let conferenciaPausadaAte = 0;
 let conferenciaOkEm = null;
 // EDGE-R1-81: a posição da lista paginada como está gravada (`CHAVE_DA_POSICAO`); undefined = ainda não lida neste processo.
@@ -3593,25 +3635,55 @@ async function conferirPedidos({ forcar = false } = {}) {
     // depois da 1ª página): a 1ª — onde entra o pedido novo — é lida toda vez, e a continuação anda uma página por conferência
     // até o fim e recomeça. Sem `proximo` (tudo coube, ou a nuvem é de antes da paginação) é como antes.
     let posicao = null; // de onde a próxima conferência continua: null = não mexer; '' = logo depois da 1ª página
+    // EDGE-R2-24 (auditoria do Edge R2, 09/12/2026 — V84, V140): a continuação que falhava (503, sem rede, corpo torto) saía
+    // por um `throw` ANTES de a 1ª página ser conferida — os pedidos que faltavam nela também não vinham (zero consultas locais,
+    // zero pedidos pelo id). Agora a falha da continuação fica só nela: a 1ª página é conferida e aplicada do mesmo jeito, a
+    // posição guardada não anda (a próxima conferência tenta a mesma continuação) e a falha sai à parte no resultado e no log.
+    let continuacao = null; // a causa da falha da continuação (null = deu certo ou não precisou)
     const depoisDaPrimeira = proximaPosicao(corpo);
     if (depoisDaPrimeira) {
       const lida = await getState(CHAVE_DA_POSICAO, ''); // a falha da leitura derruba a conferência — "não li" não é "do começo"
       posicaoGravada = lida;
       const guardada = posicaoDaLista(lida);
-      const res2 = await fetchT(
-        `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
-        { headers: { 'x-sync-token': TOKEN } },
-        CONFERENCIA_TIMEOUT_MS,
-      );
-      if (!res2.ok) {
-        // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
-        if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
-        throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+      try {
+        const res2 = await fetchT(
+          `${CLOUD}/sync/pedidos-pendentes?apos=${encodeURIComponent(guardada ?? depoisDaPrimeira)}`,
+          { headers: { 'x-sync-token': TOKEN } },
+          CONFERENCIA_TIMEOUT_MS,
+        );
+        if (!res2.ok) {
+          // A posição que a nuvem recusou sai: a próxima continua logo depois da 1ª página.
+          if (res2.status === 400 && guardada) await guardarPosicaoDaLista('');
+          throw new Error(`lista dos pedidos (continuação) HTTP ${res2.status}: ${String(await res2.text()).slice(0, 200)}`);
+        }
+        const corpo2 = await res2.json();
+        const lista2 = listaDaNuvem(corpo2); // o corpo torto falha aqui, antes de entrar na lista e nos pagamentos
+        corpos.push(corpo2);
+        ({ ids, versoes } = juntarListas({ ids, versoes }, lista2));
+        posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+      } catch (e) {
+        continuacao = causaErro(e);
       }
-      const corpo2 = await res2.json();
-      corpos.push(corpo2);
-      ({ ids, versoes } = juntarListas({ ids, versoes }, listaDaNuvem(corpo2)));
-      posicao = proximaPosicao(corpo2) ?? ''; // o fim da lista: a próxima continua logo depois da 1ª página
+      if (continuacao) {
+        conferenciaContinuacaoFalhas++;
+        if (conferenciaContinuacaoFalhas === 1 || conferenciaContinuacaoFalhas % 10 === 0) {
+          console.warn(
+            `pedidos: a continuação da lista falhou (${conferenciaContinuacaoFalhas}× seguida(s)) — a 1ª página é conferida ` +
+              `do mesmo jeito e a posição fica para a próxima: ${continuacao}`,
+          );
+        }
+        if (avisarFalha(conferenciaContinuacaoFalhas)) {
+          await reportarTelemetria(
+            'sync', 'conferencia_pedidos_continuacao_falhando',
+            `${conferenciaContinuacaoFalhas} falhas seguidas na continuação da lista: ${continuacao}`,
+          );
+        }
+      } else {
+        if (conferenciaContinuacaoFalhas > 0) {
+          console.log(`pedidos: a continuação da lista voltou (${conferenciaContinuacaoFalhas} falha(s) antes)`);
+        }
+        conferenciaContinuacaoFalhas = 0;
+      }
     } else if (posicaoGravada) {
       posicao = ''; // a lista voltou a caber numa página: a posição velha sai
     }
@@ -3681,7 +3753,7 @@ async function conferirPedidos({ forcar = false } = {}) {
     if (conferenciaFalhasSeguidas > 0) console.log(`pedidos: conferência rápida voltou (${conferenciaFalhasSeguidas} falha(s) antes)`);
     conferenciaFalhasSeguidas = 0;
     conferenciaOkEm = new Date();
-    return { lista: ids.length, faltavam, gravados, foraDoCursor };
+    return { lista: ids.length, faltavam, gravados, foraDoCursor, ...(continuacao ? { continuacao: { erro: continuacao } } : {}) };
   } catch (e) {
     conferenciaFalhasSeguidas++;
     const causa = causaErro(e);

@@ -40,12 +40,17 @@ descrever('a oferta da atualização no daemon, numa instrução só (K-L1)', ()
     await pool.query(`insert into sync_state(chave,valor) values($1,$2) on conflict(chave) do update set valor=$2`, [k, v]);
   }
   async function oferta() {
-    const r = await pool.query(`select chave, valor from sync_state where chave like 'update\\_%' order by chave`);
+    // A revisão da oferta (EDGE-R2-27) fica de fora: este teste é da mistura das cinco chaves (K-L1).
+    const r = await pool.query(
+      `select chave, valor from sync_state where chave like 'update\\_%' and chave <> 'update_oferta_revisao' order by chave`,
+    );
     return Object.fromEntries(r.rows.map((x: any) => [x.chave, x.valor]));
   }
   function updateCheckDoDaemon() {
     const partes = [
       trechoDaFuncao('async function gravarEstados('), // o daemon de antes não tem
+      trechoDaFuncao('function revisaoDaOferta('), // EDGE-R2-27 (idem)
+      trechoDaFuncao('async function gravarOfertaDaAtualizacao('), // EDGE-R2-27 (idem)
       FONTE.includes('\nlet ultimoAvisoDaAtualizacao') ? "let ultimoAvisoDaAtualizacao = '';" : null,
       trechoDaFuncao('async function updateCheck('),
     ].filter((p): p is string => !!p);

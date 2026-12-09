@@ -23,6 +23,11 @@
 # Agora o pg_restore do MESMO lugar do pg_dump (o embutido) le o indice da copia ANTES da cifra e da retencao: recusa = falha
 # do backup (a copia nao e gravada e as antigas ficam); sem o pg_restore, a copia fica, mas NAO VERIFICADA - nunca conta como
 # copia confirmada (como no atualizar.ps1).
+# EDGE-R2-22 (auditoria do Edge R2, PDF cdf7a7e3): sem o pg_restore, o dump de hoje (truncado) ficava NAO VERIFICADO e a
+# retencao apagava a ultima copia CONFERIDA (de 16 dias, -Reter 14) - a pasta ficava sem nenhuma copia que restaura. Agora,
+# enquanto a copia de hoje nao for conferida, a copia confirmada mais nova da pasta (a regra da leitura, marcador-backup.mjs)
+# FICA, mesmo passada a retencao; so uma substituta conferida a libera. E com o pg_restore de volta, a execucao seguinte confere
+# as copias que ficaram NAO VERIFICADAS e atualiza o registro ao lado (conferida -> 'verificada'; recusada -> 'recusada').
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -161,6 +166,98 @@ function Gravar-Lado($caminho, $dados) {
   if ([IO.File]::Exists($caminho)) { [IO.File]::Replace($t, $caminho, [NullString]::Value) } else { [IO.File]::Move($t, $caminho) }
 }
 
+# EDGE-R2-22: o registro ao lado da copia como a leitura (marcador-backup.mjs, lerLado) o entende: $null = nao existe (copia de
+# antes da soma); .erro = ilegivel; senao a soma, o tamanho, 'verificada' (ausente = sim, como na leitura), 'recusada' e o lido.
+function Ler-Lado($copia) {
+  $caminho = $copia + '.integridade.json'
+  if (-not [IO.File]::Exists($caminho)) { return $null }
+  try {
+    $o = [IO.File]::ReadAllText($caminho) | ConvertFrom-Json
+  } catch { return @{ erro = $_.Exception.Message } }
+  if ($null -eq $o -or -not ($o.sha256 -is [string]) -or $o.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ erro = 'sem a soma' } }
+  $tam = 0L
+  if ($null -ne $o.bytes) { $tam = [long]$o.bytes }
+  return @{ sha256 = $o.sha256.ToLowerInvariant(); bytes = $tam; verificada = ($o.verificada -ne $false); recusada = ($o.recusada -eq $true); dados = $o }
+}
+
+# EDGE-R2-22: a copia CONFIRMADA mais nova da pasta, pela regra da leitura (marcador-backup.mjs, copiaMaisNova): tem conteudo, o
+# registro ao lado diz conferida pelo pg_restore, o tamanho e o registrado e a soma casa com o arquivo - ou nao tem registro (copia
+# de antes da soma, confirmada so pelo tamanho, como na leitura). $fora = a copia de hoje. $null = nenhuma.
+function Copia-ConferidaMaisNova($dir, $fora) {
+  $copias = @(Get-ChildItem $dir -Filter 'db-*.dump.enc' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.Name -ne $fora -and $_.Length -gt 0 } |
+    Sort-Object LastWriteTime -Descending)
+  foreach ($c in $copias) {
+    $l = Ler-Lado $c.FullName
+    if ($null -eq $l) { return $c }
+    if ($l.erro -or -not $l.verificada) { continue }
+    if ($l.bytes -gt 0 -and $l.bytes -ne $c.Length) { continue }
+    $soma = $null
+    try { $soma = Soma-DoArquivo $c.FullName } catch { continue }
+    if ($soma -eq $l.sha256) { return $c }
+  }
+  return $null
+}
+
+# EDGE-R2-22: com o pg_restore neste servidor, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora, como
+# a de hoje: o tamanho e a soma do registro casam com o arquivo, a copia decifra (DPAPI desta maquina) e o pg_restore le o indice.
+# Conferida: o registro ao lado passa a 'verificada' (a leitura a confirma). Recusada (tamanho, soma, decifrar ou pg_restore): segue
+# nao verificada, com o motivo e 'recusada' - nao se confere de novo, e a retencao a leva. Erro do disco no meio: fica para a
+# proxima execucao. O dump decifrado e texto puro: sai do TEMP sempre (finally).
+function Reconferir-NaoVerificadas($dir, $pgrestoreExe, $fora) {
+  $copias = @(Get-ChildItem $dir -Filter 'db-*.dump.enc' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.Name -ne $fora })
+  $n = 0
+  foreach ($c in $copias) {
+    $l = Ler-Lado $c.FullName
+    if ($null -eq $l -or $l.erro -or $l.verificada -or $l.recusada) { continue }
+    $n++
+    $claro = Join-Path $env:TEMP ("regem-bak-{0}-conf{1}.dump" -f $stamp, $n)
+    try {
+      $recusa = ''
+      if ($l.bytes -gt 0 -and $l.bytes -ne $c.Length) {
+        $recusa = "tem $($c.Length) bytes em vez de $($l.bytes)"
+      } elseif ((Soma-DoArquivo $c.FullName) -ne $l.sha256) {
+        $recusa = 'nao confere com a soma gravada com ela'
+      } else {
+        # A leitura do disco fica FORA do try de decifrar: erro de disco nao e recusa (vai ao catch de fora, tenta amanha).
+        $cifrado = [IO.File]::ReadAllBytes($c.FullName)
+        $b = $null
+        try {
+          $b = [Security.Cryptography.ProtectedData]::Unprotect($cifrado, $null, 'LocalMachine')
+        } catch {
+          $recusa = "nao decifra nesta maquina ($($_.Exception.Message))"
+        }
+        $cifrado = $null
+        if ($null -ne $b) {
+          [IO.File]::WriteAllBytes($claro, $b)
+          $b = $null
+          $recusa = Conferir-Dump $pgrestoreExe $claro
+        }
+      }
+      $novo = [ordered]@{}
+      foreach ($p in $l.dados.PSObject.Properties) { $novo[$p.Name] = $p.Value }
+      $novo['conferida_em'] = (Get-Date).ToString('o')
+      if ($recusa) {
+        $novo['verificada'] = $false
+        $novo['recusada'] = $true
+        $novo['motivo'] = "recusada na conferencia posterior: $recusa"
+        Gravar-Lado ($c.FullName + '.integridade.json') $novo
+        Reg ("(aviso) a copia {0}, gravada sem o pg_restore, foi RECUSADA na conferencia de agora: {1}" -f $c.Name, $recusa)
+      } else {
+        $novo['verificada'] = $true
+        $novo['motivo'] = $null
+        Gravar-Lado ($c.FullName + '.integridade.json') $novo
+        Reg ("a copia {0}, gravada sem o pg_restore, foi conferida agora pelo pg_restore - passa a copia confirmada" -f $c.Name)
+      }
+    } catch {
+      Reg ("(aviso) nao consegui conferir agora a copia {0}: {1} - segue nao verificada (a proxima execucao tenta de novo)" -f $c.Name, $_.Exception.Message)
+    } finally {
+      try { if ([IO.File]::Exists($claro)) { [IO.File]::Delete($claro) } } catch {}
+    }
+  }
+}
+
 function DecDpapi($v) {
   if ($v -notlike 'enc:*') { return $v }
   $b = [Convert]::FromBase64String($v.Substring(4))
@@ -234,11 +331,20 @@ try {
   }
   $copiaConfirmada = $true
 
+  # EDGE-R2-22: a retencao nunca deixa a pasta sem copia confirmada enquanto a de hoje nao for conferida: sem o pg_restore, a
+  # copia confirmada mais nova da pasta FICA, mesmo passada a retencao, ate uma substituta conferida (a de hoje, conferida, a libera).
+  $protegida = $null
+  if (-not $verificada) { $protegida = Copia-ConferidaMaisNova $bakDir (Split-Path $destino -Leaf) }
+
   # Retencao: remove backups mais antigos que -Reter dias (e a soma de cada um). O filtro 'db-*' NAO pega o
   # 'pre-reinstalacao-*' (a copia feita antes de apagar o banco), de proposito.
   Get-ChildItem $bakDir -Filter 'db-*.dump.enc' -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.LastWriteTime -lt (Get-Date).AddDays(-$Reter) } |
     ForEach-Object {
+      if ($protegida -and $_.FullName -eq $protegida.FullName) {
+        Reg ("(aviso) a copia confirmada mais nova ({0}, de {1}) passou da retencao de {2}d e FICA: a de hoje nao foi conferida (sem o pg_restore)" -f $_.Name, $_.LastWriteTime.ToString('yyyy-MM-dd'), $Reter)
+        return
+      }
       Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
       Remove-Item -LiteralPath ($_.FullName + '.integridade.json') -Force -ErrorAction SilentlyContinue
     }
@@ -258,6 +364,12 @@ try {
   $conferencia = if ($verificada) { 'conferida pelo pg_restore' } else { "NAO VERIFICADA: $naoVerificada" }
   Reg ("OK: {0} ({1} MB cifrados, retencao {2}d, {3})" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter, $conferencia)
   Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma; verificada = $verificada; aviso = $naoVerificada })
+
+  # EDGE-R2-22: com o pg_restore aqui, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora - depois do
+  # resultado de hoje gravado e da retencao (nao confere o que ja saiu); a falha desta parte nunca derruba o backup de hoje.
+  if ($pgrestoreExe) {
+    try { Reconferir-NaoVerificadas $bakDir $pgrestoreExe (Split-Path $destino -Leaf) } catch { Reg "(aviso) a conferencia das copias nao verificadas falhou: $($_.Exception.Message)" }
+  }
 } catch {
   $msg = $_.Exception.Message
   Reg "FALHOU: $msg"
