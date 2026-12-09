@@ -163,8 +163,10 @@ describe('EDGE-R5-03 na reversão: o reverter.ps1 de verdade não termina "ok" s
   comPs('a reversão (reverter.ps1 de verdade) com o Sync ausente → erro com o nome e código de saída 2; com os quatro → ok', () => {
     const r = reverter('ausente', SEM_SYNC);
     // antes: fase "ok", código 0 — "Versao anterior restaurada e servicos no ar." sem o Sync
-    expect(r).toMatchObject({ rc: 2, fase: 'erro', codigo: 'v2', app: 'APP_VERSION=2.0.0' });
-    expect(r.erro).toMatch(/RegemEdgeSync/);
+    // EDGE-R1-87, reteste (PDF cdf7a7e3): o Sync que o Windows não devolve (Get-Service nulo) nunca conta como parado — a
+    // reversão para ANTES de trocar qualquer arquivo (até a cdf7a7e3 ela trocava e só a saúde reprovava, com código 2).
+    expect(r).toMatchObject({ fase: 'erro', codigo: 'v3', app: 'APP_VERSION=3.0.0' });
+    expect(r.erro).toMatch(/nao deu para consultar RegemEdgeSync no Windows para confirmar a parada/);
     expect(reverter('parado', { ...TODOS, RegemEdgeSync: 'Stopped' })).toMatchObject({ rc: 2, fase: 'erro', erro: "o servico RegemEdgeSync esta 'Stopped'" });
     expect(reverter('ativo', TODOS)).toMatchObject({ rc: 0, fase: 'ok', erro: null, versao: '2.0.0', codigo: 'v2', app: 'APP_VERSION=2.0.0' });
   });
