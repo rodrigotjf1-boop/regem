@@ -12,6 +12,7 @@ import { Dialogo, Gaveta, useQuantosSobrepostos } from '@/components/ui/sobrepos
 import { FiltroBusca, FiltroSelect, Filtros, semAcento } from '@/components/ui/lista';
 import { ChipDoCanal } from '@/components/atendimento/chip-do-canal';
 import { DecidirCancelamento } from '@/components/atendimento/decidir-cancelamento';
+import { DevolucaoPixDoCaso, ehCasoDaDevolucaoPix } from '@/components/atendimento/devolucao-pix-do-caso';
 import { DisputaIfood } from '@/components/atendimento/disputa-ifood';
 import { AvaliacaoIfood } from '@/components/atendimento/avaliacao-ifood';
 import { Pedido99 } from '@/components/atendimento/pedido-99';
@@ -978,6 +979,9 @@ function Caso({
             <DecidirCancelamento caso={c} aoDecidir={() => void aoMudar()} />
           </section>
         )}
+
+        {/* A devolução no Pix que não saiu (mig 557): conferir no banco, "Já devolvi à mão" e "Tentar de novo pelo Regem". */}
+        {aberto && ehCasoDaDevolucaoPix(c) && <DevolucaoPixDoCaso key={`devolucao-pix-${c.id}`} casoId={c.id} aoMudar={aoMudar} />}
 
         {/* O endereço novo do pedido que já saiu (PR 3b-2): o robô anotou; a equipe muda e avisa o entregador. */}
         {endereco && (

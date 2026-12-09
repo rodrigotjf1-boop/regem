@@ -5,8 +5,12 @@ import {
   contaDaMudanca,
   devolucaoDaMudanca,
   motivoParaNaoMudar,
+  LIMITE_DO_BOTAO,
+  OPCAO_DEIXAR,
   OPCAO_TIRAR_E_DEVOLVER,
-  OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO,
+  opcaoDeDevolver,
+  opcoesDaConferenciaPelaDevolucao,
+  oQueSaiDaMudanca,
   saidaDoPedido,
   textoDaConferenciaPelaDevolucao,
   textoDaRecusaDaGravacao,
@@ -163,9 +167,26 @@ describe('a conferência que o cliente vê', () => {
     expect(semCupom).not.toContain('parte do cupom');
   });
 
-  it('o botão cabe no WhatsApp (até 20 letras) e há a saída "deixar"', () => {
-    expect(OPCAO_TIRAR_E_DEVOLVER.length).toBeLessThanOrEqual(20);
-    expect(OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO).toHaveLength(2);
+  it('o botão mostra o valor que volta quando cabe no WhatsApp (até 20 letras), e há a saída "deixar"', () => {
+    expect(LIMITE_DO_BOTAO).toBe(20);
+    expect(OPCAO_TIRAR_E_DEVOLVER.length).toBeLessThanOrEqual(LIMITE_DO_BOTAO);
+    expect(opcoesDaConferenciaPelaDevolucao(3200)).toEqual(['Devolver R$ 32,00', OPCAO_DEIXAR]);
+    expect(opcaoDeDevolver(2880)).toBe('Devolver R$ 28,80');
+    // "Devolver R$ 1.234,56" tem 20 letras: ainda cabe.
+    expect(opcaoDeDevolver(123456)).toBe('Devolver R$ 1.234,56');
+    // Com 21 letras não cabe: o botão volta ao "Tirar e devolver" (o valor segue no texto da conferência).
+    expect(opcaoDeDevolver(1234567)).toBe(OPCAO_TIRAR_E_DEVOLVER);
+    // Valor sem sentido nunca vira botão com valor.
+    for (const v of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) expect(opcaoDeDevolver(v)).toBe(OPCAO_TIRAR_E_DEVOLVER);
+    for (const v of [1, 99, 3200, 99999, 123456, 1234567]) {
+      for (const o of opcoesDaConferenciaPelaDevolucao(v)) expect(o.length).toBeLessThanOrEqual(LIMITE_DO_BOTAO);
+    }
+  });
+
+  it('o que sai, para a frase do "Pronto": a linha inteira ou a parte da quantidade', () => {
+    expect(oQueSaiDaMudanca(tirarOsDoisXb)).toBe('2 X-Bacon');
+    expect(oQueSaiDaMudanca(tirarUmXb)).toBe('1 X-Bacon');
+    expect(oQueSaiDaMudanca({ tipo: 'por', entra: entraXb(1) })).toBeNull();
   });
 });
 
