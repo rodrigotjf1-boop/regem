@@ -211,7 +211,7 @@ import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
-import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
+import { acoesDoCardapioWeb, agendadoNoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
@@ -2418,8 +2418,9 @@ export class DeliveryService {
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
-    // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, antes, novo));
+    // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá. O agendado leva o
+    // "Iniciar preparação" antes do primeiro preparado (INT-R1-78).
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, antes, novo, agendadoNoCardapioWeb(row)));
     // iFood: pronto → readyToPickup; despachado → dispatch.
     if (novo === 'pronto') void this.statusBackIfood(tenantId, row, 'ready');
     else if (novo === 'despachado') void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -2501,7 +2502,7 @@ export class DeliveryService {
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado', agendadoNoCardapioWeb(row)));
     void this.statusBackIfood(tenantId, row, 'dispatch');
     // Consistência de canal (S4): o despacho pula 'pronto', mas 99food/Anota Aí não
     // têm etapa de "despacho" — avisamos 'ready' para todos os canais receberem o
@@ -3265,7 +3266,7 @@ export class DeliveryService {
     // Status-back de conclusão aos canais.
     void this.dispararWebhook(tenantId, row);
     // CW: retirada → finalize; entrega → delivered, com o dispatch antes se o pedido não tinha saído (INT-R1-13).
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido'));
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido', agendadoNoCardapioWeb(row)));
     void this.statusBackFood99(tenantId, row, 'delivered');
     void this.statusBackAnotaAi(tenantId, row, 'finalizar');
     return row;

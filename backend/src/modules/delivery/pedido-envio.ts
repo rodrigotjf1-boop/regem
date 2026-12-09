@@ -89,7 +89,9 @@ export const ACOES_DO_CANAL: Record<string, readonly string[]> = {
   ifood: ['confirm', 'ready', 'dispatch', 'cancel'],
   '99food': ['confirm', 'ready', 'delivered', 'cancel'],
   anotaai: ['ready', 'finalizar', 'cancel'],
-  cardapio_web: ['confirm', 'ready', 'dispatch', 'delivered', 'finalize', 'cancel'],
+  // `ready` é a etapa do Regem — sai como a operação `prepared` (INT-R1-71); `start_preparation` tira o agendado de
+  // `scheduled_confirmed` antes do preparado (INT-R1-78). O nome da etapa fica: o servidor da loja de versão anterior pede `ready`.
+  cardapio_web: ['confirm', 'start_preparation', 'ready', 'dispatch', 'delivered', 'finalize', 'cancel'],
 };
 
 /** Já saiu, há pouco, este mesmo aviso deste pedido? (repetição da loja depois de resposta perdida) */
