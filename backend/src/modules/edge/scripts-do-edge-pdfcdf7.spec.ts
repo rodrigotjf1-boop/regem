@@ -363,7 +363,11 @@ describe('EDGE-R1-87 (reteste): o serviço que o Windows não deixa consultar nu
     const r = await atualizarDe('sync-nulo', SYNC_SEM_RESPOSTA, NSSM_RECUSA_SYNC);
     // antes: fase "ok" com a API na 2.0.0 e o Sync no processo da 1.0.0
     expect(r).toMatchObject({ fase: 'erro', dist: 'v1', web: 'v1', app: 'APP_VERSION=1.0.0' });
-    expect(r.erro).toMatch(/RegemEdgeSync .*- a troca nao foi feita \(nenhum arquivo movido\)/);
+    // o motivo de verdade (a mesma frase do reverter): não "nao parou em 45 s", que o Windows nem devolveu o serviço
+    expect(r.erro).toMatch(
+      /^nao deu para consultar RegemEdgeSync no Windows para confirmar a parada - a troca nao foi feita \(nenhum arquivo movido\)$/,
+    );
+    expect(r.acao).toMatch(/^A atualizacao NAO foi aplicada: nao deu para consultar RegemEdgeSync no Windows para confirmar a parada, e trocar/);
     expect(r.log).toMatch(/\(aviso\) nao deu para consultar RegemEdgeSync no Windows depois da parada/);
     expect(r.log).not.toMatch(/Trocando o conjunto/);
     expect(partidas(r.nssm).sort()).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeWeb']);
