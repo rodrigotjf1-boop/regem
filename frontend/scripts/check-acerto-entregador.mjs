@@ -255,23 +255,45 @@ try {
       'Não entram no acerto: finalizam sozinhos 30 minutos depois de entregues.',
   );
 
-  // O "Agora:" do resultado.
+  // O "Agora:" do resultado. Sem nenhuma recebida (todas ficaram de fora), só o em aberto e os pagos online.
   const nada = { comandas: 0, apresentar: 0 };
-  assert.equal(A.fraseDoAgora(nada, [], 'Carlos'), 'nada em aberto com Carlos.');
-  assert.equal(A.fraseDoAgora({ comandas: 1, apresentar: 55 }, [], 'Carlos'), 'ainda 1 comanda em aberto com Carlos (R$ 55,00).');
-  assert.equal(A.fraseDoAgora({ comandas: 2, apresentar: 98.5 }, [], 'Carlos'), 'ainda 2 comandas em aberto com Carlos (R$ 98,50).');
+  assert.equal(A.fraseDoAgora(nada, [], 'Carlos', 0), 'nada em aberto com Carlos.');
+  assert.equal(A.fraseDoAgora({ comandas: 1, apresentar: 55 }, [], 'Carlos', 0), 'ainda 1 comanda em aberto com Carlos (R$ 55,00).');
+  assert.equal(A.fraseDoAgora({ comandas: 2, apresentar: 98.5 }, [], 'Carlos', 0), 'ainda 2 comandas em aberto com Carlos (R$ 98,50).');
   assert.equal(
-    A.fraseDoAgora(nada, [pago312], 'Carlos'),
+    A.fraseDoAgora(nada, [pago312], 'Carlos', 0),
     'nada em aberto com Carlos. O #312 (pago online) entra no pagamento quando finalizar sozinho, às 22:14.',
   );
   assert.equal(
-    A.fraseDoAgora(nada, [emRota(313)], 'Carlos'),
+    A.fraseDoAgora(nada, [emRota(313)], 'Carlos', 0),
     'nada em aberto com Carlos. O #313 (pago online) entra no pagamento quando finalizar sozinho, 30 minutos depois de entregue.',
   );
   assert.equal(
-    A.fraseDoAgora(nada, [pago312, emRota(313)], 'Carlos'),
+    A.fraseDoAgora(nada, [pago312, emRota(313)], 'Carlos', 0),
     'nada em aberto com Carlos. Os 2 pagos online entram no pagamento quando finalizarem sozinhos, 30 minutos depois de entregues.',
   );
+  // Com as recebidas: o que o pagamento passa a contar (o protótipo, "recebido": "O pagamento dele conta as 11 entregas recebidas,
+  // e o #312 (pago online) entra quando finalizar sozinho, às 22:14." — as recebidas, e não o total, que é só da nuvem).
+  assert.equal(
+    A.fraseDoAgora(nada, [pago312], 'Carlos', 8),
+    'nada em aberto com Carlos. As 8 entregas recebidas agora entram no pagamento, e o #312 (pago online) entra quando finalizar sozinho, às 22:14.',
+  );
+  assert.equal(A.fraseDoAgora(nada, [], 'Carlos', 1), 'nada em aberto com Carlos. A entrega recebida agora entra no pagamento.');
+  assert.equal(
+    A.fraseDoAgora({ comandas: 2, apresentar: 98.5 }, [], 'Carlos', 6),
+    'ainda 2 comandas em aberto com Carlos (R$ 98,50). As 6 entregas recebidas agora entram no pagamento.',
+  );
+  assert.equal(
+    A.fraseDoAgora(nada, [emRota(313)], 'Carlos', 2),
+    'nada em aberto com Carlos. As 2 entregas recebidas agora entram no pagamento, e o #313 (pago online) entra quando finalizar sozinho, 30 minutos depois de entregue.',
+  );
+  assert.equal(
+    A.fraseDoAgora(nada, [pago312, emRota(313)], 'Carlos', 3),
+    'nada em aberto com Carlos. As 3 entregas recebidas agora entram no pagamento, e os 2 pagos online entram quando finalizarem sozinhos, 30 minutos depois de entregues.',
+  );
+  // Valor que não é uma contagem (o servidor sempre manda um inteiro; nada de "As NaN entregas"): conta como nenhuma.
+  assert.equal(A.fraseDoAgora(nada, [], 'Carlos', Number.NaN), 'nada em aberto com Carlos.');
+  assert.equal(A.fraseDoAgora(nada, [], 'Carlos', -1), 'nada em aberto com Carlos.');
   assert.equal(A.tituloDoResultado('Carlos', '2026-12-08T01:04:00Z'), 'Acerto de Carlos · 22:04');
 
   // O resultado de cada comanda que ficou de fora (as frases do servidor no `motivo`).
