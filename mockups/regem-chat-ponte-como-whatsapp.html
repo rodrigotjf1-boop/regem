@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O chat do iFood e da 99 como o WhatsApp (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (09/12/2026) — O ATENDENTE NO CHAT DO iFOOD E DA 99 (PELA PONTE) RESOLVENDO COMO NO WHATSAPP. Pedido do dono, 09/12/2026:
+   "Verificar uma forma do atendimento via ponte ser similar ao do whatsapp. Qualquer msg que o cliente responde na ponte pelos
+   marketplaces já estão sendo repassadas para atendimento até quando não é necessário." Continua o #1694 (ERR-1707: a IA passou a
+   receber o pedido da conversa). Nada aqui fala com o Regem; a loja ("Burger da Praça"), os clientes, o entregador e os números de
+   pedido são inventados. O estilo é o dos protótipos aprovados (regem-bandeiras-pagamento.html).
+   Vistas: (1) O que achei; (2) No chat; (3) Na loja; (4) Notas e decisões (CH-1 a CH-8). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font-family:var(--mono);font-size:.88em;background:#E8EDF2;border-radius:5px;padding:0 4px;overflow-wrap:anywhere}
+
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* o que achei */
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0 18px}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.achado{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;max-width:1000px}
+.achado h2{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.achado p,.achado li{max-width:920px}
+.achado ul{margin:6px 0 0;padding-left:22px}
+.barras{display:grid;gap:8px;margin:8px 0 0}
+.barra{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.barra .rot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;font-size:13.5px}
+.barra .rot b{font-family:var(--mono)}
+.barra .trilho{height:10px;border-radius:999px;background:#E8EDF2;overflow:hidden}
+.barra .trilho i{display:block;height:100%;background:var(--navy);border-radius:999px}
+.barra .trilho i.cinza{background:#9FB2C4}
+
+/* conversas */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:flex-start}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column}
+.ch-topo{background:#3B4A57;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.ch-topo.c99{background:#4B4A3A}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.ch-topo b{display:block;font-size:15px} .ch-topo small{font-size:12px;color:#E4E9EE}
+.chat{background:#F3F4F6;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.cli{align-self:flex-end;background:#E4ECF6}
+.bolha p{margin:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.marca-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.antes{border:1.5px dashed var(--crit);border-radius:10px;background:var(--crit-bg);color:var(--crit);font-size:13px;font-weight:600;padding:7px 9px;max-width:92%;align-self:center}
+.ler{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px;margin-top:10px}
+.ler h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.ler ul{margin:0;padding-left:20px}
+
+/* na loja */
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 6px}
+.painel{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.painel-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.painel-cab h2{font-family:var(--display);font-size:18px;margin:0}
+.pedido{display:grid;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.pedido:first-of-type{border-top:0}
+.ped-l1{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.ped-l1 b{font-family:var(--mono);font-size:15px}
+.selo{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.selo.ok{background:var(--ok-bg);color:var(--ok)}
+.selo.canal{background:#EEF1F4;color:var(--ink-2)}
+.recado{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--ouro-bg);border:1.5px solid #F0D59A;border-radius:10px;padding:9px 12px}
+.recado p{margin:0;min-width:0;flex:1 1 220px;font-size:14px;color:var(--ouro);overflow-wrap:anywhere}
+.recado p b{color:#5C3D05}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.app{max-width:420px}
+.aviso-app{display:grid;gap:8px;padding:14px 16px}
+.aviso-app h3{margin:0;font-family:var(--display);font-size:16px}
+.aviso-app p{margin:0;overflow-wrap:anywhere}
+.aviso-app .acoes{display:flex;flex-wrap:wrap;gap:8px}
+.caso-central{display:grid;gap:8px;padding:14px 16px}
+.caso-central p{margin:0;overflow-wrap:anywhere}
+.caso-central .resumo{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:14px}
+.dica{display:flex;gap:10px;align-items:flex-start;background:var(--info-bg);color:var(--info);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600}
+
+/* notas e decisões */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.conf{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · o chat do iFood e da 99 como o WhatsApp</strong>
+  <span class="obs">versão 1 · A APROVAR · pedido do dono de 09/12/2026 · continua o #1694 (ERR-1707) · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="chat">No chat</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="loja">Na loja</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei (conferido no código e na nuvem em 09/12/2026)</h1>
+  <p class="intro">No chat do iFood e da 99 o atendente só sabe a situação do pedido (e só desde o #1694, de hoje). Ele não lê os itens, a observação, o pagamento nem quem leva, e não tem como passar um recado à entrega. Então tudo o que não é "cadê meu pedido?" vira caso na Central — e a equipe fecha quase todos como "não foi reclamação".</p>
+  <div class="medidas">
+    <div class="medida"><b>Casos do chat em 30 dias</b><span class="num">38</span><p>27 do iFood e 11 da 99, todos de entrega feita pela própria loja.</p></div>
+    <div class="medida"><b>Fechados como "Não foi reclamação"</b><span class="num">29</span><p>76% — marcados pela equipe ao resolver: em média 8 h depois (a metade em até 4 h).</p></div>
+    <div class="medida"><b>Chamados pelo próprio atendente</b><span class="num">26</span><p>21 deles fechados como "não foi reclamação".</p></div>
+    <div class="medida"><b>Pedidos do iFood e da 99 com o entregador marcado</b><span class="num">0 de 228</span><p>Despachados nos últimos 6 dias. No cardápio próprio: 10 de 12.</p></div>
+  </div>
+
+  <div class="achado"><h2>Por que cada caso nasceu (30 dias até 09/12)</h2>
+    <div class="barras" role="list">
+      <div class="barra" role="listitem"><div class="rot"><span>O atendente chamou a equipe</span><b>26</b></div><div class="trilho"><i style="width:68%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Sem o robô (desligado no chat ou quieto) <span class="conf">[confirmar cada um]</span></span><b>7</b></div><div class="trilho"><i class="cinza" style="width:18%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Nenhum PC enviava pelo chat naquela hora</span><b>5</b></div><div class="trilho"><i class="cinza" style="width:13%"></i></div></div>
+    </div>
+  </div>
+
+  <div class="achado"><h2>O assunto dos casos (pelo que o robô anotou)</h2>
+    <div class="barras" role="list">
+      <div class="barra" role="listitem"><div class="rot"><span>Entregador: falar com ele, o contato dele (7 "não foi reclamação")</span><b>8</b></div><div class="trilho"><i style="width:21%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Mudar o pedido ou a observação (7 "não foi reclamação")</span><b>7</b></div><div class="trilho"><i style="width:18%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Problema com o que chegou: faltou, errado, violado (2)</span><b>5</b></div><div class="trilho"><i class="cinza" style="width:13%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Endereço e ponto de referência (2)</span><b>2</b></div><div class="trilho"><i style="width:5%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Onde está / atraso — o #1694 já resolve (1)</span><b>2</b></div><div class="trilho"><i style="width:5%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Cancelar ou reembolso (1)</span><b>1</b></div><div class="trilho"><i class="cinza" style="width:3%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Sem assunto anotado — o robô não estava na conversa (4)</span><b>7</b></div><div class="trilho"><i class="cinza" style="width:18%"></i></div></div>
+      <div class="barra" role="listitem"><div class="rot"><span>Outros (5)</span><b>6</b></div><div class="trilho"><i class="cinza" style="width:16%"></i></div></div>
+    </div>
+    <p class="mini" style="font-size:13px;color:var(--ink-2);margin:8px 0 0">Entre parênteses, quantos a equipe fechou como "não foi reclamação". Contado por palavras no motivo e no "quer" que o robô anotou (a primeira regra que casa vence, na ordem: entregador, problema, mudar, endereço, onde está, cancelar), só os números — nenhuma fala de cliente foi lida. "Não foi reclamação" não quer dizer "não precisava de ninguém": o "quero falar com o entregador" não é reclamação, mas hoje só uma pessoa resolve.</p>
+  </div>
+
+  <div class="achado"><h2>O que o WhatsApp faz e o chat não</h2><ul>
+    <li><b>Recado ao entregador.</b> No WhatsApp, "cadê?", "tá demorando" e "quero falar com o entregador" viram aviso no app dele (mig 391). No chat, o mesmo aviso já é gravado quando a fala chega — mas só se o pedido tiver o entregador marcado, e nenhum do iFood e da 99 tem.</li>
+    <li><b>A vez na rota.</b> No WhatsApp o atendente diz "o entregador está levando outro pedido antes do seu". No chat, a resposta pronta diz "já está a caminho".</li>
+    <li><b>O pedido por dentro.</b> No WhatsApp o atendente lê os itens, a observação e o pagamento (<code>ver_pedido</code>). No chat ele recebe só seis campos: número, situação, quem entrega, a hora que saiu, a previsão e a resposta pronta.</li>
+    <li><b>A observação depois de pedir.</b> No WhatsApp ela vai para o pedido ou, se já saiu, para o entregador. No chat, vai para a equipe.</li>
+    <li><b>O que continua da plataforma.</b> Itens, valor, cancelamento, reembolso, o endereço e o código de entrega são do iFood e da 99: o Regem não muda isso no pedido deles, nem no WhatsApp.</li>
+  </ul></div>
+
+  <div class="achado"><h2>A proposta, em uma frase</h2>
+    <p>O atendente do chat passa a ler o pedido inteiro (sem telefone) e a <b>passar recados à entrega</b> — no app do entregador quando ele está marcado, senão na tela da loja, <b>sem abrir caso</b>. A Central fica com o que só uma pessoa resolve: faltou item, veio errado, cancelar, reembolso, mudar o endereço, cliente chateado.</p>
+  </div>
+</section>
+
+<!-- ═════════════ 2. NO CHAT ═════════════ -->
+<section class="vista" id="v-chat" aria-labelledby="t-chat" hidden>
+  <h1 id="t-chat">No chat do iFood e da 99</h1>
+  <p class="intro">O chat é o da plataforma: o Regem lê e responde pela ponte. Nas conversas abaixo, o que hoje vira caso aparece em vermelho; embaixo de cada uma, o que o atendente leu para responder.</p>
+  <div class="ctls">
+    <div class="ctl" role="group" aria-label="O entregador está marcado no pedido?"><span>O entregador está marcado no pedido?</span>
+      <button type="button" data-grupo="entregador" data-valor="sim">Sim (Carlos)</button>
+      <button type="button" data-grupo="entregador" data-valor="nao">Não (como hoje)</button>
+    </div>
+  </div>
+
+  <div class="fones">
+    <!-- 1. ponto de referência -->
+    <article class="caso">
+      <h2><span class="n">1</span>"Moro nos fundos" — o recado à entrega</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4821 · iFood</small></div></div>
+        <div class="chat">
+          <span class="marca-dia">Saiu para entrega às 20h05</span>
+          <div class="bolha cli"><p>Moro nos fundos, o interfone não funciona. Pode bater no portão azul</p><small>20h11</small></div>
+          <div class="antes">Hoje: "Chamei a equipe da loja" — e um caso na Central.</div>
+          <div class="bolha" data-mostra="entregador:sim"><p>Avisei o Carlos, que está levando o seu pedido: fundos, portão azul, o interfone não funciona. Ele pode te escrever por aqui.</p><small>20h11</small></div>
+          <div class="bolha" data-mostra="entregador:nao"><p>Passei o recado para a loja avisar quem está levando o seu pedido: fundos, portão azul, o interfone não funciona.</p><small>20h11</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li>situacao: saiu para entrega com o entregador da loja</li>
+        <li data-mostra="entregador:sim">entregador: Carlos (marcado no despacho) → o recado no app dele</li>
+        <li data-mostra="entregador:nao">entregador: não marcado → o recado na tela da loja, no pedido (ver "Na loja")</li>
+        <li>Nenhum caso aberto.</li></ul></div>
+    </article>
+
+    <!-- 2. contato do entregador -->
+    <article class="caso">
+      <h2><span class="n">2</span>"Me passa o número do entregador"</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo c99"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #2207 · 99</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Me passa o número do entregador por favor</p><small>21h40</small></div>
+          <div class="antes">Hoje: caso na Central (8 em 30 dias).</div>
+          <div class="bolha" data-mostra="entregador:sim"><p>Por aqui não posso passar telefone 🙂 Avisei o Carlos que você quer falar com ele: ele te escreve neste chat.</p><small>21h40</small></div>
+          <div class="bolha" data-mostra="entregador:nao"><p>Por aqui não posso passar telefone 🙂 Passei para a loja: quem está levando o seu pedido vai falar com você por este chat.</p><small>21h40</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li>A 99 e o iFood proíbem telefone no chat: a trava da ponte não deixa sair número de 10 ou 11 dígitos.</li>
+        <li data-mostra="entregador:sim">O aviso "quer falar com você" no app do Carlos, com "Escrever ao cliente" (o chat do entregador já existe).</li>
+        <li data-mostra="entregador:nao">O recado na tela da loja: "o cliente quer falar com quem está levando".</li></ul></div>
+    </article>
+
+    <!-- 3. a vez na rota -->
+    <article class="caso">
+      <h2><span class="n">3</span>"Já saiu? Tô esperando" — a vez na rota</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4830 · iFood</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Já saiu? Tô esperando faz tempo</p><small>20h20</small></div>
+          <div class="antes" data-mostra="entregador:sim">Hoje: "já está a caminho" — mas o entregador ainda tem outra entrega antes.</div>
+          <div class="bolha" data-mostra="entregador:sim"><p>Saiu às 20h05. O entregador está deixando 1 pedido antes do seu e a previsão é 20h32.</p><small>20h20</small></div>
+          <div class="bolha" data-mostra="entregador:nao"><p>Saiu às 20h05 com o entregador da loja e a previsão é 20h32.</p><small>20h20</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu</h3><ul>
+        <li>saiuAs 20h05 · previsao 20h32</li>
+        <li data-mostra="entregador:sim">esperaAVez: 1 pedido antes (a mesma conta do WhatsApp)</li>
+        <li data-mostra="entregador:nao">Sem entregador marcado não há rota: só a previsão.</li></ul></div>
+    </article>
+
+    <!-- 4. a observação -->
+    <article class="caso">
+      <h2><span class="n">4</span>"Anotaram sem cebola?" — o pedido por dentro</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4833 · iFood</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Pedi o x-salada sem cebola, anotaram?</p><small>19h12</small></div>
+          <div class="antes">Hoje: caso na Central ("a dúvida não se resolve com o campo pedido").</div>
+          <div class="bolha"><p>Anotado sim: X-Salada — sem cebola. Seu pedido está em preparo.</p><small>19h12</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu</h3><ul>
+        <li>itens: 1× X-Salada (obs.: sem cebola), 1× Batata média</li>
+        <li>situacao: em preparo na loja</li>
+        <li>Quer mudar? Trocar item continua com a equipe (o pedido é da plataforma).</li></ul></div>
+    </article>
+
+    <!-- 5. troco -->
+    <article class="caso">
+      <h2><span class="n">5</span>"Vou pagar com 100" — o pagamento</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo c99"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #2215 · 99</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Vou pagar no dinheiro, só tenho nota de 100</p><small>21h02</small></div>
+          <div class="antes">Hoje: caso na Central.</div>
+          <div class="bolha"><p>Combinado: está anotado dinheiro, e eu avisei que precisa de troco para R$ 100,00.</p><small>21h02</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li>pagamento: dinheiro na entrega, sem troco anotado</li>
+        <li>O recado "troco para R$ 100,00" à entrega (o motivo "faltou troco" do aviso ao entregador já existe).</li>
+        <li>Pago pelo app (cartão, Pix da plataforma): "já está pago pelo app", sem recado.</li></ul></div>
+    </article>
+
+    <!-- 6. agendado -->
+    <article class="caso">
+      <h2><span class="n">6</span>"Não chegou ainda?" — o pedido agendado</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4840 · iFood</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Meu pedido ainda não chegou?</p><small>18h31</small></div>
+          <div class="antes">Hoje: "em preparo na loja" — mas ele é para 19h30 (a classe do ERR-1206).</div>
+          <div class="bolha"><p>Seu pedido está agendado para hoje às 19h30 — ele começa a ser preparado perto da hora.</p><small>18h31</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu</h3><ul><li>agendadoPara: hoje, 19h30 (do pedido da plataforma)</li></ul></div>
+    </article>
+
+    <!-- 7. continua com a equipe -->
+    <article class="caso">
+      <h2><span class="n">7</span>"Faltou o refrigerante" — continua com a equipe</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4812 · iFood</small></div></div>
+        <div class="chat">
+          <span class="marca-dia">Entregue às 20h41</span>
+          <div class="bolha cli"><p>Faltou o refrigerante</p><small>20h50</small></div>
+          <div class="bolha"><p>Poxa, desculpe. Chamei a equipe da loja: ela responde por aqui.</p><small>20h50</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>Para a equipe (o resumo)</h3><ul>
+        <li>Motivo: faltou item · Quer: o refrigerante · Já fiz: chamei a equipe</li>
+        <li>O caso já traz os itens do pedido (1× Guaraná lata 350 ml) — a equipe não precisa abrir o iFood para ver.</li></ul></div>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 3. NA LOJA ═════════════ -->
+<section class="vista" id="v-loja" aria-labelledby="t-loja" hidden>
+  <h1 id="t-loja">Na loja: para onde vai o recado</h1>
+  <p class="intro">O recado sai do chat e chega a quem leva o pedido. Com o entregador marcado no despacho, chega ao app dele. Sem entregador marcado (hoje é sempre assim no iFood e na 99), chega à tela da loja, no próprio pedido — sem abrir caso na Central.</p>
+  <div class="duas">
+    <div>
+      <p class="migalha">Delivery › Painel · Entregas em andamento</p>
+      <div class="painel">
+        <div class="painel-cab"><h2>Entregas em andamento</h2><span class="selo">3 pedidos</span></div>
+        <div class="pedido">
+          <div class="ped-l1"><b>#4821</b><span class="selo canal">iFood</span><span class="selo">Saiu 20h05</span><span>Marina S. · Jardim das Flores</span></div>
+          <div class="recado" role="status"><p>📝 <b>Recado do cliente (20h11):</b> mora nos fundos, portão azul; o interfone não funciona.</p><button type="button" class="bt-a">Visto</button></div>
+        </div>
+        <div class="pedido">
+          <div class="ped-l1"><b>#2207</b><span class="selo canal">99</span><span class="selo">Saiu 21h31</span><span>Paulo R. · Centro</span></div>
+          <div class="recado" role="status"><p>📝 <b>Recado do cliente (21h40):</b> quer falar com quem está levando — pelo chat da 99.</p><button type="button" class="bt-a">Visto</button></div>
+        </div>
+        <div class="pedido">
+          <div class="ped-l1"><b>#4830</b><span class="selo canal">iFood</span><span class="selo">Saiu 20h05</span><span>Ana L. · Vila Nova</span></div>
+        </div>
+      </div>
+      <p class="leg" style="font-size:13px;color:var(--ink-2)">O recado toca o som do aviso (o mesmo dos avisos na tela) e fica no pedido até alguém tocar "Visto". Antes de sair, aparece também no "Quem leva?" do despacho e segue para o app de quem for escolhido.</p>
+    </div>
+
+    <div>
+      <p class="migalha">App do entregador · com o entregador marcado</p>
+      <div class="painel app">
+        <div class="aviso-app">
+          <h3>Recado do cliente · #4821 iFood</h3>
+          <p>Mora nos fundos, portão azul. O interfone não funciona.</p>
+          <div class="acoes"><button type="button" class="bt-a pri">Ok, vi</button><button type="button" class="bt-a">Escrever ao cliente</button></div>
+        </div>
+      </div>
+      <p class="leg" style="font-size:13px;color:var(--ink-2)">É o aviso que o app já mostra hoje para o WhatsApp (mig 391); "Escrever ao cliente" usa o chat do entregador que já existe. O telefone do cliente não muda de lugar.</p>
+
+      <p class="migalha" style="margin-top:18px">Atendimento · o que continua chegando como caso</p>
+      <div class="painel">
+        <div class="caso-central">
+          <div class="ped-l1"><span class="selo canal">iFood</span><b>#4812</b><span class="selo">Urgente</span></div>
+          <div class="resumo"><p><b>Motivo:</b> faltou item · <b>Quer:</b> o refrigerante · <b>Já fiz:</b> chamei a equipe</p></div>
+          <p><b>No pedido:</b> 1× X-Bacon, 1× Batata média, 1× Guaraná lata 350 ml · entregue às 20h41</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="dica" style="margin-top:18px;max-width:1000px"><span aria-hidden="true">ℹ️</span><span>O recado não muda nada no pedido do iFood e da 99: o cliente continua vendo lá a observação que escreveu ao pedir. O recado é só para quem leva.</span></div>
+</section>
+
+<!-- ═════════════ 4. NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+  <h1 id="t-notas">Notas e decisões</h1>
+  <p class="intro">A recomendada vem primeiro. O que depende de como a loja trabalha hoje está marcado <span class="conf">[confirmar]</span>.</p>
+
+  <div class="dec"><h3>CH-1 · O que o atendente lê do pedido no chat</h3><ol>
+    <li>Além dos seis campos de hoje: os itens com a observação de cada um, a observação do pedido, a forma de pagamento e o troco, o agendamento, o motivo do cancelamento, o primeiro nome de quem leva e a vez na rota. Nunca telefone. <span class="rec">recomendada</span></li>
+    <li>Só os itens e a observação.</li></ol></div>
+
+  <div class="dec"><h3>CH-2 · O recado do cliente à entrega ("moro nos fundos", "portão azul", "estou na portaria")</h3><ol>
+    <li>O atendente passa o recado: ao app do entregador quando ele está marcado; senão, à tela da loja, no pedido, com som e "Visto". Sem caso na Central. Ele diz "avisei" só depois de gravar. <span class="rec">recomendada</span></li>
+    <li>Como hoje: caso na Central.</li>
+    <li>Caso na Central, mas no nível "Pouco urgente".</li></ol></div>
+
+  <div class="dec"><h3>CH-3 · "Quero o número / falar com o entregador"</h3><ol>
+    <li>Recado "o cliente quer falar com você" (no app, com "Escrever ao cliente"; ou na tela da loja). O telefone nunca vai ao chat — o iFood e a 99 proíbem. <span class="rec">recomendada</span></li>
+    <li>Chamar a equipe, como hoje.</li></ol></div>
+
+  <div class="dec"><h3>CH-4 · Quem leva os pedidos do iFood e da 99 <span class="conf">[confirmar]</span></h3>
+    <p style="margin:0 0 6px">Nenhum dos 228 pedidos despachados nos últimos 6 dias tinha o entregador marcado no Regem (no cardápio próprio, 10 de 12). Como a loja despacha esses pedidos hoje: pelo Regem com "Sem entregador (de fora)", ou fora do Regem?</p><ol>
+    <li>Marcar quem leva também no iFood e na 99 (o "Quem leva?" do despacho, que já existe). Com isso o recado vai direto ao app, a vez na rota aparece e o entregador conversa pelo chat. <span class="rec">recomendada</span></li>
+    <li>Seguir como hoje: os recados ficam na tela da loja e não há vez na rota.</li></ol></div>
+
+  <div class="dec"><h3>CH-5 · "Vai atrasar?" antes de sair</h3><ol>
+    <li>Responder pela hora que o app prometeu e pela situação; passou da hora, pedir desculpa e dizer a situação. Chama a equipe só com o cliente chateado ou se ele perguntar de novo depois da hora. <span class="rec">recomendada</span></li>
+    <li>Chamar a equipe sempre que passar da hora.</li></ol></div>
+
+  <div class="dec"><h3>CH-6 · O pedido agendado</h3><ol>
+    <li>"Agendado para hoje às 19h30" no lugar de "em preparo", até a hora de começar. <span class="rec">recomendada</span></li></ol></div>
+
+  <div class="dec"><h3>CH-7 · O que continua com a equipe</h3><ol>
+    <li>Faltou item, veio errado, frio ou violado; cancelar; reembolso; trocar item; mudar o endereço; "entregue e não chegou"; cliente chateado; pedir uma pessoa. O caso passa a levar os itens do pedido no resumo. <span class="rec">recomendada</span></li></ol></div>
+
+  <div class="dec"><h3>CH-8 · A 99 quando a conversa liga ao pedido pelo cliente</h3>
+    <p style="margin:0 0 6px">Na 99, sem o número do pedido na conversa, a ponte usa o pedido mais recente do cliente nos últimos 2 dias.</p><ol>
+    <li>Com dois pedidos dele em andamento, o atendente não passa recado nem diz a vez: pergunta qual é o pedido (o WhatsApp faz o mesmo). <span class="rec">recomendada</span></li>
+    <li>Usar sempre o mais recente.</li></ol></div>
+
+  <h2>As fases</h2>
+  <div class="pr"><h3>F2a · o atendente lê e passa o recado ao entregador marcado — sem migration</h3><ul>
+    <li>Os campos novos no <code>pedido</code> do chat e na lista que a IA lê (os dois lugares — a lição do ERR-1707).</li>
+    <li>A ferramenta de recado no chat, pelo aviso ao entregador que já existe; a mensagem à IA montada depois do aviso da própria fala.</li>
+    <li>As instruções do chat: o que ele resolve sozinho (CH-1 a CH-6) e o que continua com a equipe (CH-7). A conversa inteira conferida na avaliação do atendente antes de ir ao ar (V131), com as situações do chat novas no catálogo.</li>
+    <li>A recusa da CH-8 e o "avisei" só depois de gravar.</li>
+    <span class="zip">só a API (o atendente roda na nuvem) — sem .zip</span></ul></div>
+  <div class="pr"><h3>F2b · o recado sem entregador marcado, na tela da loja — 1 migration</h3><ul>
+    <li>O aviso ao entregador exige o entregador (<code>entregador_aviso.colaborador_id</code> é obrigatório): o recado sem ele precisa de lugar próprio.</li>
+    <li>Painel do Delivery e "Quem leva?" com o recado e o "Visto"; o som do aviso; o recado segue para o app de quem for escolhido.</li>
+    <li>O roteiro de tela do Painel nas 16 larguras.</li>
+    <span class="zip">API e tela; .zip se o Painel da loja ler o recado pelo servidor da loja</span></ul></div>
+  <div class="pr"><h3>F2c · depende da CH-4</h3><ul>
+    <li>Com o entregador marcado: a vez na rota no chat, o "está indo até você" no chat (precisa de um motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.</li></ul></div>
+
+  <h2>Fora desta frente</h2>
+  <ul>
+    <li><b>5 casos porque nenhum PC enviava pelo chat naquela hora</b> (4 deles da 99): é a ponte da 99 instável, não o atendente. Fica no acompanhamento da ponte.</li>
+    <li><b>Os 7 casos sem o robô</b>: vou conferir um a um se o robô estava desligado no chat ou ficou quieto (caso aberto, entregador falando) antes de propor algo.</li>
+    <li><b>Mudar itens, valor ou endereço no pedido da plataforma</b>: não muda — o pedido é do iFood e da 99.</li>
+  </ul>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'achei', entregador: 'sim' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>

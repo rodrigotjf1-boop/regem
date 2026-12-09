@@ -1020,6 +1020,28 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   `CALL`. **[confirmar]** o número da loja (coexistência e limite) antes de começar.
 - **F2**: a equipe atende e liga pela plataforma (WebRTC no navegador; R$ 0,0556/min para ligar). **F3**: voz com IA — depois.
 
+### Q9 — O chat do iFood e da 99 (pela ponte) como o WhatsApp (pedido do dono, 09/12/2026) — protótipo A APROVAR
+
+O dono: "verificar uma forma do atendimento via ponte ser similar ao do whatsapp. Qualquer msg que o cliente responde na ponte
+pelos marketplaces já estão sendo repassadas para atendimento até quando não é necessário." Protótipo
+`mockups/regem-chat-ponte-como-whatsapp.html` v1 (CH-1 a CH-8, a recomendada primeiro). A parte 1 já está no ar: o ERR-1707
+(#1694) — a IA do chat passou a receber o pedido da conversa.
+
+- **Medido (30 dias até 09/12, só contagens):** 38 casos do chat (27 do iFood, 11 da 99), 29 fechados como "não foi reclamação"
+  (média de 8 h até fechar, mediana 4 h). Causa: o atendente chamou 26, sem o robô 7, nenhum PC enviava pelo chat 5. Assunto:
+  entregador 8, mudar o pedido ou a observação 7, problema com o que chegou 5, endereço 2, onde está 2, cancelar 1, sem assunto 7,
+  outros 6. Nenhum dos 228 pedidos do iFood e da 99 despachados em 6 dias tinha o entregador marcado (cardápio próprio: 10 de 12).
+- **F2a (sem migration, só a API):** o `pedido` do chat ganha os itens com a observação, a observação do pedido, a forma de
+  pagamento e o troco, o agendamento, o motivo do cancelamento, o primeiro nome de quem leva e a vez na rota — nos DOIS lugares
+  (`pedidoParaOAtendente` e `CAMPOS_DO_PEDIDO_DO_CHAT`, a lição do ERR-1707); nunca telefone. A ferramenta de recado à entrega
+  pelo aviso ao entregador que já existe (mig 391), "avisei" só depois de gravar; as instruções do chat revistas (CH-1 a CH-7) e as
+  situações novas no catálogo da avaliação antes de ir ao ar (V131). CH-8: dois pedidos do cliente na 99 → pergunta qual.
+- **F2b (1 migration):** o recado sem entregador marcado — `entregador_aviso.colaborador_id` é obrigatório — vai à tela da loja
+  (Painel do Delivery e "Quem leva?", com som e "Visto"), sem caso; segue para o app de quem for escolhido no despacho.
+- **F2c (depende da CH-4 — como a loja despacha o iFood e a 99 hoje [confirmar]):** a vez na rota no chat, o "está indo até você"
+  (motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.
+- **Fora:** os 5 "nenhum PC enviava" são da ponte da 99 (acompanhamento da ponte); os 7 sem o robô — conferir um a um.
+
 ## Decisões (a recomendada primeiro)
 
 | Nº | Decisão | Recomendada | Por quê |
