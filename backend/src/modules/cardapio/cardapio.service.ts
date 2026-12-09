@@ -57,7 +57,8 @@ import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimula
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
 import { opcaoForaDeVenda } from './opcao-fora-de-venda';
 import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
-import { and, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { CANAIS_COM_O_PAGAMENTO_NO_CANAL } from '../delivery/deve-materializar';
 import { randomBytes } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FRASE_DE_CAUTELA_MAX, alergenosParaOCardapio, fraseDeCautela, selosSemContradicao } from '../../common/alergenos';
@@ -4925,6 +4926,8 @@ export class CardapioService {
           eq(pedidoExterno.status, 'novo'),
           eq(pedidoExterno.statusPagamento, 'aguardando'),
           lt(pedidoExterno.criadoEm, limite),
+          // O Pix que é do CANAL (o automático do Cardápio Web — INT-R1-70) vence lá; aqui não se cancela (nem o "cancel" sai).
+          notInArray(pedidoExterno.canal, [...CANAIS_COM_O_PAGAMENTO_NO_CANAL]),
         ),
       );
     for (const v of vencidos) {

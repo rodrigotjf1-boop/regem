@@ -44,6 +44,10 @@ function fakeDb() {
       }),
     }),
     execute: () => Promise.resolve({ rows: [{ n: store.length + 1 }] }),
+    // O número do dia e a gravação numa transação só (INT-R1-81): a função recebe o próprio banco falso.
+    transaction(fn: (tx: any) => any) {
+      return fn(this);
+    },
   };
 }
 

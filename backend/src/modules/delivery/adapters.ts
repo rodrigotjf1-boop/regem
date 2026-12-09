@@ -34,6 +34,12 @@ export interface PedidoNormalizado {
   // true = pago online/antecipado (PIX online, cartão online, carteira) → NÃO é "a
   // pagar". Quando indefinido, o ingest assume pagamento na entrega (dinheiro).
   pago?: boolean;
+  // O canal diz que o pagamento ONLINE ainda espera a confirmação (o Pix automático do Cardápio Web em
+  // `pending_online_payment` — INT-R1-70). true = o pedido entra esperando o pagamento (`status_pagamento = 'aguardando'`):
+  // fora do painel e sem aceite até o canal confirmar. false = o canal disse que não espera. Ausente = o canal não informa.
+  aguardaPagamentoOnline?: boolean;
+  // A observação GERAL do pedido que o canal manda (o Cardápio Web: `observation` — INT-R1-79). A de cada item fica no item.
+  observacao?: string;
   // ===== Dinheiro separado por origem (mig 241) =====
   // Preenchidos pelos adaptadores que recebem o detalhe do canal. Quem não recebe deixa
   // undefined — o ingest então mantém o comportamento antigo, sem inventar número.
@@ -462,6 +468,9 @@ export function adaptarGenerico(raw: any): PedidoNormalizado {
   };
 }
 
+/** As situações do pagamento do Cardápio Web em que o dinheiro NÃO entrou (contrato: `abandoned`, `cancelled`, `refunded`). */
+const PAGAMENTO_CW_QUE_NAO_ENTROU = new Set(['abandoned', 'cancelled', 'canceled', 'refunded']);
+
 // Cardápio Web (API Aberta nativa): mapeia o objeto Order (docs.cardapioweb.com)
 // → modelo interno. De-para de item por CÓDIGO/SKU: o código PDV que o item
 // carrega no CW (`items[].external_code`, pode vir null — "Consultar detalhes do
@@ -518,6 +527,19 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
   // pré-pago do Cardápio Web entrava como "a cobrar na entrega".
   const onlinePg = (p: any) =>
     String(p?.payment_type ?? '').toLowerCase() === 'online' || String(p?.status ?? '').toLowerCase() === 'paid';
+  // O MEIO online não é a LIQUIDAÇÃO (INT-R1-70, auditoria de Integrações R1 d8e23ffe). Contrato (docs.cardapioweb.com ›
+  // Pedidos › Consultar detalhes do pedido, lido em 09/12/2026): a situação do PEDIDO `pending_online_payment` "aguarda a
+  // confirmação de um pagamento online. Usado em pedidos com pix automático"; a do pagamento (`payments[].status`) vai de
+  // `pending` (o padrão) a `paid`, e o Pix automático que não foi pago fica `abandoned` (o reembolsado `refunded`, o cartão online
+  // cancelado `cancelled`). Antes o `payment_type: 'online'` bastava: o Pix ainda pendente entrava `pago` + `aprovado` e a loja
+  // com aceite automático o mandava à cozinha antes de o dinheiro entrar. A espera é a situação do pedido (o `pending` do
+  // pagamento sozinho não decide: é o valor padrão do campo); o pagamento que falhou nunca vale pago.
+  const aguardaPagamentoOnline = String(raw?.status ?? '').trim().toLowerCase() === 'pending_online_payment';
+  const liquidadoPg = (p: any) => {
+    const st = String(p?.status ?? '').trim().toLowerCase();
+    if (st === 'paid') return true;
+    return String(p?.payment_type ?? '').toLowerCase() === 'online' && !PAGAMENTO_CW_QUE_NAO_ENTROU.has(st);
+  };
 
   // ===== Dinheiro detalhado (mig 241) — spec oficial api-pedidos.json =====
   // discounts[] é o mais bem classificado de todos os canais:
@@ -587,7 +609,12 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
     itens,
     total: Number(raw?.total) || 0,
     formaPagamento: formaPtBr(pgto.payment_method ?? (onlinePg(pgto) ? 'online' : 'money')),
-    pago: pgtos.length ? pgtos.every(onlinePg) : false,
+    // Pago = nenhuma espera do pagamento online e TODAS as parcelas liquidadas (em qualquer ordem — ERR-720).
+    pago: !aguardaPagamentoOnline && pgtos.length > 0 && pgtos.every(liquidadoPg),
+    aguardaPagamentoOnline,
+    // INT-R1-79: a observação GERAL do cliente ("Entregar na portaria") — `observation` do pedido, "observações gerais sobre o
+    // pedido" no contrato. Ficava só no bruto: `pedido_externo.observacao` nulo, e o detalhe, a via e o KDS não a mostravam.
+    observacao: typeof raw?.observation === 'string' && raw.observation.trim() ? raw.observation : undefined,
     valorBruto: brutoCW > 0 ? Number(brutoCW.toFixed(2)) : undefined,
     descontos: descontosCW.length ? descontosCW : undefined,
     pagamentos: pagamentosCW.length ? pagamentosCW : undefined,
