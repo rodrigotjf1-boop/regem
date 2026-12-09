@@ -1,4 +1,4 @@
-import { BadRequestException, forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
 import {
@@ -457,7 +457,8 @@ export class Food99Service {
     const nome = detail?.shop_name ?? detail?.name ?? null;
     const addr = detail?.shop_addr ?? detail?.address ?? null;
     // Só as chaves do vínculo (ERR-475): entre ler o `alvo` e gravar há a consulta à 99 (`shopDetail`).
-    await mesclarNoConfigDaIntegracao(this.db, alvo.id, { pendingBind: { appShopId: u, nome, addr }, bindPending: null });
+    // `recebidoEm` é a VERSÃO da candidata (INT-R1-93): a recusa da tela leva o id e a versão que mostrou, e só limpa esta.
+    await mesclarNoConfigDaIntegracao(this.db, alvo.id, { pendingBind: { appShopId: u, nome, addr, recebidoEm: Date.now() }, bindPending: null });
     this.logger.log(`shopBindStatus bind ${u} → tenant ${alvo.tenant_id ?? alvo.tenantId} (aguarda confirmação: ${nome ?? '?'})`);
   }
 
@@ -578,11 +579,46 @@ export class Food99Service {
     return { ok: true };
   }
 
-  // Descarta a loja recém-vinculada oferecida (não era a do lojista).
-  async recusarBind(tenantId: string): Promise<{ ok: boolean }> {
+  /**
+   * Descarta a loja recém-vinculada oferecida (não era a do lojista) — SÓ a que a tela mostrou (INT-R1-93, auditoria de
+   * Integrações R1 d8e23ffe). Antes a recusa não dizia qual: a tela que ainda mostrava a Unidade Norte (já recusada noutra
+   * tela) apagava a Unidade Sul, que tinha chegado depois e ninguém tinha visto. Agora a tela manda o id (`appShopId`) e a
+   * versão (`recebidoEm`) da candidata exibida, e a gravação é CONDICIONAL (V141): limpa só se a candidata de agora é a mesma
+   * (a de antes da versão, sem `recebidoEm`, confere só pelo id). A candidata que mudou volta 409 `CANDIDATA_MUDOU` com a de
+   * agora; sem candidata nenhuma (já recusada ou já ligada), nada muda e a resposta diz `jaSemCandidata`.
+   */
+  async recusarBind(
+    tenantId: string,
+    candidata: { appShopId?: string | null; recebidoEm?: number | null },
+  ): Promise<{ ok: boolean; jaSemCandidata?: boolean }> {
+    const appShopId = String(candidata?.appShopId ?? '').trim();
+    if (!appShopId)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'CANDIDATA_SEM_ID',
+        message: 'Não deu para saber qual loja você está recusando. Recarregue a página e responda de novo.',
+      });
+    const versao = candidata?.recebidoEm == null ? null : String(Math.trunc(Number(candidata.recebidoEm)));
+    const r: any = await this.db.execute(sql`
+      update integracao
+         set config = jsonb_set(config, '{pendingBind}', 'null'::jsonb), updated_at = now()
+       where tenant_id = ${tenantId} and canal = ${CANAL}
+         and jsonb_typeof(config -> 'pendingBind') = 'object'
+         and config -> 'pendingBind' ->> 'appShopId' = ${appShopId}
+         and (jsonb_typeof(config -> 'pendingBind' -> 'recebidoEm') is distinct from 'number'
+              or (config -> 'pendingBind' ->> 'recebidoEm') = ${versao})
+      returning id`);
+    if ((r.rows ?? r).length) return { ok: true };
+    // Nada limpo: ou não há mais candidata (a recusa já feita, ou a loja já ligada), ou é OUTRA — a tela relê e pergunta de novo.
     const [row] = await this.db.select().from(integracao).where(and(eq(integracao.tenantId, tenantId), eq(integracao.canal, CANAL)));
-    if (row) await mesclarNoConfigDaIntegracao(this.db, row.id, { pendingBind: null });
-    return { ok: true };
+    const atual = (row?.config as any)?.pendingBind;
+    if (!atual || typeof atual !== 'object') return { ok: true, jaSemCandidata: true };
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'CANDIDATA_MUDOU',
+      message: `A loja aguardando a sua confirmação mudou: agora é ${atual.nome ?? atual.appShopId}. Confira antes de responder.`,
+      details: { pendingBind: atual },
+    });
   }
 
   // POST setconfirmmethod {auth_token, order_confirm_method:2} — aceite via API.

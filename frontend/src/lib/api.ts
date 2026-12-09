@@ -1951,7 +1951,9 @@ export const api = {
   food99Conectar: () => req('/integracoes/99food/conectar', { method: 'POST', body: '{}' }),
   food99Vincular: (appShopId?: string) =>
     req('/integracoes/99food/vincular', { method: 'POST', body: JSON.stringify({ appShopId: appShopId ?? '' }) }),
-  food99RecusarBind: () => req('/integracoes/99food/recusar-bind', { method: 'POST', body: '{}' }),
+  // INT-R1-93: a recusa diz QUAL candidata (o id e a versão que o cartão mostrou) — `corpoDaRecusaDa99` em `lib/vinculo-da-99.ts`.
+  food99RecusarBind: (corpo: { appShopId: string; recebidoEm?: number }) =>
+    req('/integracoes/99food/recusar-bind', { method: 'POST', body: JSON.stringify(corpo) }),
   food99LojasAutorizadas: () => req('/integracoes/99food/lojas-autorizadas'),
   food99Token: () => req('/integracoes/99food/token'),
   food99CardapioTeste: () => req('/integracoes/99food/cardapio-teste', { method: 'POST', body: '{}' }),
