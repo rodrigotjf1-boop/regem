@@ -37,6 +37,42 @@ const EP_CANCELAR = (id: string) => `/order/cancel/${id}`; // body { justificati
  * anota-ai.stoplight.io; a lista inteira está no reflexo de `sincronizar`). Pedido que chega assim não é aceito (INT-R4-15).
  */
 const CHECK_ENCERRADO = new Set([4, 5]);
+/** 3 = finalizado: encerramento definitivo, como 4 e 5 — a leitura seguinte que diz outra coisa não o desfaz. */
+const CHECK_FINALIZADO = 3;
+/**
+ * As situações (`check`) que o Regem conhece (API de Pedidos v1, guia legado do Anota Aí): -2 agendado, 0 em análise,
+ * 1 em produção, 2 pronto para entrega, 3 finalizado, 4 cancelado, 5 negado, 6 o cliente pediu o cancelamento.
+ */
+const CHECKS_CONHECIDOS = new Set([-2, 0, 1, 2, 3, 4, 5, 6]);
+
+/**
+ * A SITUAÇÃO VIGENTE de um pedido novo (INT-R1-76, auditoria de Integrações R1 d8e23ffe): a lista e o detalhe, lido DEPOIS
+ * — vale a leitura mais nova (V20). Antes só o cancelado/negado do detalhe passava por cima da lista: a lista em análise (0)
+ * com o detalhe já finalizado (3) ou com o pedido de cancelamento (6) era ACEITA no Anota Aí, sem o reflexo da conclusão e
+ * sem o caso da solicitação. Regras: o detalhe sem `check` (ausente, nulo, vazio) ou com um valor desconhecido não muda nada
+ * (campo ausente nunca vale zero — V20/ERR-748); o cancelado/negado do detalhe vence sempre; o encerramento definitivo da
+ * lista (finalizado, cancelado, negado) não volta por um detalhe que diga outra coisa; no resto, vale o detalhe.
+ */
+export function situacaoVigenteAnotaAi(daLista: number, doDetalhe: unknown): number {
+  if (doDetalhe === null || doDetalhe === undefined || doDetalhe === '' || typeof doDetalhe === 'boolean') return daLista;
+  const d = Number(doDetalhe);
+  if (!Number.isInteger(d) || !CHECKS_CONHECIDOS.has(d)) return daLista;
+  if (CHECK_ENCERRADO.has(d)) return d;
+  if (CHECK_ENCERRADO.has(daLista) || daLista === CHECK_FINALIZADO) return daLista;
+  return d;
+}
+
+/**
+ * A resposta de uma ação no Anota Aí (aceitar, pronto, finalizar, cancelar) que veio 2xx (lateral da p.16 da auditoria de
+ * Integrações R1 d8e23ffe): `success === false` EXPLÍCITO no corpo é recusa — com o motivo que o canal deu; o corpo sem o
+ * campo (ou sem corpo, ou não JSON) segue como antes: o 2xx vale. Devolve o motivo da recusa, ou `null` quando valeu.
+ */
+export function recusaNoCorpoDoAnotaAi(corpo: unknown): string | null {
+  if (!corpo || typeof corpo !== 'object' || (corpo as any).success !== false) return null;
+  const c = corpo as any;
+  const motivo = [c.message, c.msg, c.error, c.info?.message].find((m) => typeof m === 'string' && m.trim());
+  return String(motivo ?? JSON.stringify(c)).slice(0, 160);
+}
 
 /**
  * A volta que leu a lista mas não trouxe o detalhe de pedido(s) novo(s) (INT-R1-52): o canal respondeu, não com o que se
@@ -49,6 +85,25 @@ export class LeituraIncompletaDoAnotaAi extends RespostaRecusadaDoCanal {
       `leitura incompleta do Anota Aí: o detalhe de ${pedidos.length} pedido(s) novo(s) não veio (${pedidos[0]?.motivo ?? 'indisponível'}) — voltam no próximo ciclo`,
       pedidos.find((p) => p.status != null)?.status ?? 0,
     );
+  }
+}
+
+/**
+ * A volta em que o cliente pediu o cancelamento (6) e o caso não foi aberto no Atendimento (INT-R1-85, auditoria de
+ * Integrações R1 d8e23ffe): a falha é do Regem (a gravação), não do canal — o poller dá o erro na hora; o "Puxar agora" diz
+ * que a solicitação não chegou ao Atendimento. `semDetalhe` = quantos pedidos novos também ficaram sem o detalhe nesta volta.
+ */
+export class SolicitacaoSemCasoDoAnotaAi extends Error {
+  constructor(
+    readonly pedidos: Array<{ orderId: string; motivo: string }>,
+    readonly semDetalhe = 0,
+  ) {
+    super(
+      `${pedidos.length} solicitação(ões) de cancelamento do Anota Aí sem o caso aberto no Atendimento neste ciclo ` +
+        `(${pedidos[0]?.orderId.slice(0, 8)}: ${pedidos[0]?.motivo}) — tenta no próximo ciclo` +
+        (semDetalhe ? `; mais ${semDetalhe} pedido(s) novo(s) sem o detalhe` : ''),
+    );
+    this.name = 'SolicitacaoSemCasoDoAnotaAi';
   }
 }
 
@@ -197,7 +252,14 @@ export class AnotaAiService {
   // ===== Status back (kanban → Anota Aí) — rotas confirmadas na doc. =====
   private async acao(ig: IntegAnota, path: string, body = '{}'): Promise<boolean> {
     const res = await this.req(ig, path, { method: 'POST', body }).catch(() => null);
-    if (res && res.ok) return true;
+    if (res && res.ok) {
+      // HTTP 2xx com `success: false` explícito é recusa (lateral da p.16, d8e23ffe): antes contava como feito. Sem o campo,
+      // como antes (o 2xx vale). O contrato v1 usar essa resposta para recusar fica a confirmar com o Anota Aí.
+      const recusa = recusaNoCorpoDoAnotaAi(await res.json().catch(() => null));
+      if (recusa === null) return true;
+      this.logger.warn(`acao ${path} recusada pelo Anota Aí (HTTP ${res.status}, success=false): ${recusa}`);
+      return false;
+    }
     this.logger.warn(`acao ${path} ${res?.status ?? 'ERR'}`);
     return false;
   }
@@ -246,6 +308,8 @@ export class AnotaAiService {
     // dos 5 min) e o "puxar agora" diz que a leitura veio incompleta.
     const semDetalhe: Array<{ orderId: string; status: number | null; motivo: string }> = [];
     const naoGravados: Array<{ orderId: string; motivo: string }> = [];
+    // A solicitação de cancelamento (6) cujo caso não foi aberto agora (INT-R1-85): pendente, a volta não é "completa".
+    const semCaso: Array<{ orderId: string; motivo: string }> = [];
     let n = 0;
     for (const d of docs) {
       const orderId = String(d._id ?? d.id ?? '');
@@ -281,7 +345,10 @@ export class AnotaAiService {
           // depois, o retrato mais novo — já dizem cancelado (4) ou negado (5). Antes ele entrava com o aceite automático: a
           // venda abria e a cozinha recebia o pedido, e só depois o reflexo abaixo o cancelava. Agora entra SEM o aceite
           // automático, não é aceito na Anota Aí, e o cancelamento abaixo vale para ele antes de qualquer efeito da venda.
-          if (CHECK_ENCERRADO.has(Number(raw?.check))) check = Number(raw.check);
+          // INT-R1-76 (d8e23ffe): a situação do DETALHE vale para TUDO o que vem abaixo (aceite, venda, reflexo e o caso da
+          // solicitação de cancelamento), não só o cancelado/negado — a lista em análise (0) com o detalhe já finalizado (3)
+          // ou com o pedido de cancelamento (6) não é mais aceita no Anota Aí.
+          check = situacaoVigenteAnotaAi(check, raw?.check);
           const encerrado = CHECK_ENCERRADO.has(check);
           // Grava PRIMEIRO. Só depois marca como visto e aceita na Anota Aí. Antes marcava
           // antes, engolia o erro do ingest e aceitava: numa falha passageira do banco o
@@ -315,7 +382,16 @@ export class AnotaAiService {
         let alvo: 'pronto' | 'despachado' | 'concluido' | 'cancelado' | null = null;
         if (check === 6) {
           // Não auto-cancela: abre um chamado no sino p/ a loja aceitar/recusar.
-          await this.abrirChamadoCancelamento(tenantId, unidadeId, orderId).catch(() => {});
+          // A falha não some (INT-R1-85, d8e23ffe): antes o `.catch(() => {})` engolia a gravação que falhou e a volta
+          // terminava "bem-sucedida", com a "última consulta" andando e a solicitação do cliente fora da fila. Agora fica
+          // anotada por pedido: a volta trata os outros, não anda a "última consulta" e termina com o erro no fim; o próximo
+          // ciclo tenta de novo (a abertura é idempotente — INT-R1-84).
+          try {
+            await this.abrirChamadoCancelamento(tenantId, unidadeId, orderId);
+          } catch (e: any) {
+            semCaso.push({ orderId, motivo: String(e?.message ?? e).slice(0, 120) });
+            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o caso da solicitação de cancelamento não foi aberto (${e?.message ?? e}) — tenta no próximo ciclo`);
+          }
         } else if (check === 4 || check === 5) alvo = 'cancelado';
         else if (check === 3) alvo = 'concluido';
         else if (check === 2) alvo = 'despachado';
@@ -341,7 +417,7 @@ export class AnotaAiService {
     }
     // Persiste os últimos 500 ids vistos.
     const novoSeen = Array.from(seenSet).slice(-500);
-    const incompleta = semDetalhe.length + naoGravados.length > 0;
+    const incompleta = semDetalhe.length + naoGravados.length + semCaso.length > 0;
     // Só as chaves do ciclo: a cópia `ig` é do começo, e a distribuição pode ter concluído o pedido de integração no meio.
     // A "última consulta" só com a lista lida inteira (INT-R4-10) E todos os pedidos novos dela gravados (INT-R1-52); sem
     // página válida nenhuma, nada a gravar. A continuação (INT-R4-04) e os vistos andam com o que foi tratado (V147) — a
@@ -359,8 +435,11 @@ export class AnotaAiService {
     if (naoGravados.length)
       throw new Error(
         `${naoGravados.length} pedido(s) novo(s) do Anota Aí não foram gravados neste ciclo (${naoGravados[0].orderId.slice(0, 8)}: ${naoGravados[0].motivo})` +
-          (semDetalhe.length ? `; mais ${semDetalhe.length} sem o detalhe` : ''),
+          (semDetalhe.length ? `; mais ${semDetalhe.length} sem o detalhe` : '') +
+          (semCaso.length ? `; mais ${semCaso.length} solicitação(ões) de cancelamento sem o caso aberto` : ''),
       );
+    // O caso da solicitação de cancelamento que não foi aberto (INT-R1-85): também é do Regem — o erro de sempre, na hora.
+    if (semCaso.length) throw new SolicitacaoSemCasoDoAnotaAi(semCaso, semDetalhe.length);
     if (semDetalhe.length) throw new LeituraIncompletaDoAnotaAi(semDetalhe);
     return n;
   }
@@ -408,47 +487,65 @@ export class AnotaAiService {
   // Cliente pediu cancelamento na Anota Aí (check 6): abre um chamado no SINO
   // (atendimento tipo 'cancelamento') com o telefone de quem pediu, para a loja
   // aceitar (cancela de fato + status-back) ou recusar. Idempotente por pedido.
-  private async abrirChamadoCancelamento(tenantId: string, unidadeId: string | null, orderId: string) {
-    const [ped] = await this.db
-      .select({
-        id: pedidoExterno.id,
-        numero: pedidoExterno.numero,
-        clienteNome: pedidoExterno.clienteNome,
-        clienteTelefone: pedidoExterno.clienteTelefone,
-        status: pedidoExterno.status,
-      })
-      .from(pedidoExterno)
-      .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.canal, CANAL), eq(pedidoExterno.externalId, orderId)));
-    if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return;
-    // Já existe um chamado aberto para este pedido? Não duplica a cada poll.
-    const [ex] = await this.db
-      .select({ id: atendimentoChamado.id })
-      .from(atendimentoChamado)
-      .where(
-        and(
-          eq(atendimentoChamado.tenantId, tenantId),
-          eq(atendimentoChamado.pedidoId, ped.id),
-          eq(atendimentoChamado.tipo, 'cancelamento'),
-          eq(atendimentoChamado.status, 'aberto'),
-        ),
-      );
-    if (ex) return;
-    const [row] = await this.db
-      .insert(atendimentoChamado)
-      .values({
-        tenantId,
-        unidadeId: unidadeId ?? null,
-        tipo: 'cancelamento',
-        cliente: ped.clienteNome ?? null,
-        telefone: ped.clienteTelefone ?? null,
-        pedidoNumero: ped.numero != null ? String(ped.numero) : null,
-        pedidoId: ped.id,
-        mensagem: 'Cliente pediu cancelamento na Anota Aí',
-        canal: 'anotaai',
-      })
-      .returning();
-    this.events.emit('atendimento.novo', { tenantId, chamado: row });
-    this.logger.log(`chamado de cancelamento (Anota Aí) aberto p/ pedido #${ped.numero ?? '?'}`);
+  //
+  // UMA abertura por solicitação (INT-R1-84, auditoria de Integrações R1 d8e23ffe): o "já existe?" e a gravação eram duas
+  // instruções soltas — o "Puxar agora" e a rotina dos 30 s liam os dois "não há caso" antes de qualquer gravação e abriam DOIS
+  // chamados para a mesma decisão do cliente. Agora a conferência e a gravação vão numa transação com a linha do PEDIDO
+  // travada (`for update`): a segunda espera a primeira e vê o caso dela. Sem índice único: `atendimento_chamado` sincroniza
+  // nos dois sentidos (V24). O aviso em tempo real sai depois do commit (V167) e só da gravação que de fato abriu o caso.
+  // LANÇA a falha (INT-R1-85): quem chama anota e termina a volta como leitura incompleta.
+  private async abrirChamadoCancelamento(
+    tenantId: string,
+    unidadeId: string | null,
+    orderId: string,
+  ): Promise<'aberto' | 'ja_aberto' | 'sem_pedido'> {
+    const r = await this.db.transaction(async (tx) => {
+      const [ped] = await tx
+        .select({
+          id: pedidoExterno.id,
+          numero: pedidoExterno.numero,
+          clienteNome: pedidoExterno.clienteNome,
+          clienteTelefone: pedidoExterno.clienteTelefone,
+          status: pedidoExterno.status,
+        })
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.canal, CANAL), eq(pedidoExterno.externalId, orderId)))
+        .for('update');
+      if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { feito: 'sem_pedido' as const };
+      // Já existe um chamado aberto para este pedido? Não duplica a cada poll.
+      const [ex] = await tx
+        .select({ id: atendimentoChamado.id })
+        .from(atendimentoChamado)
+        .where(
+          and(
+            eq(atendimentoChamado.tenantId, tenantId),
+            eq(atendimentoChamado.pedidoId, ped.id),
+            eq(atendimentoChamado.tipo, 'cancelamento'),
+            eq(atendimentoChamado.status, 'aberto'),
+          ),
+        );
+      if (ex) return { feito: 'ja_aberto' as const };
+      const [row] = await tx
+        .insert(atendimentoChamado)
+        .values({
+          tenantId,
+          unidadeId: unidadeId ?? null,
+          tipo: 'cancelamento',
+          cliente: ped.clienteNome ?? null,
+          telefone: ped.clienteTelefone ?? null,
+          pedidoNumero: ped.numero != null ? String(ped.numero) : null,
+          pedidoId: ped.id,
+          mensagem: 'Cliente pediu cancelamento na Anota Aí',
+          canal: 'anotaai',
+        })
+        .returning();
+      return { feito: 'aberto' as const, row, numero: ped.numero };
+    });
+    if (r.feito === 'aberto') {
+      this.events.emit('atendimento.novo', { tenantId, chamado: r.row });
+      this.logger.log(`chamado de cancelamento (Anota Aí) aberto p/ pedido #${r.numero ?? '?'}`);
+    }
+    return r.feito;
   }
 
   // Puxa agora (botão de teste).
@@ -460,6 +557,11 @@ export class AnotaAiService {
       if (e instanceof LeituraIncompletaDoAnotaAi)
         throw new ServiceUnavailableException(
           `O Anota Aí não entregou o detalhe de ${e.pedidos.length} pedido(s) novo(s) agora (o que veio foi gravado). Tente de novo em instantes.`,
+        );
+      // O pedido de cancelamento do cliente sem o caso no Atendimento (INT-R1-85): a consulta não foi completa.
+      if (e instanceof SolicitacaoSemCasoDoAnotaAi)
+        throw new ServiceUnavailableException(
+          `O pedido de cancelamento de ${e.pedidos.length} pedido(s) do Anota Aí não chegou ao Atendimento agora (o resto foi gravado). Tente de novo em instantes.`,
         );
       // "Não li" não vira "nenhum pedido" nem 500 (V37, INT-R4-10): a lista que não veio inteira diz isso na tela.
       if (ehFalhaPassageira(e))

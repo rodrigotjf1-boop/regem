@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../../db/schema';
 import { DeliveryService } from '../../delivery/delivery.service';
@@ -225,6 +225,207 @@ descrever('Anota Aí — rodada 4 de Integrações (Postgres)', () => {
       expect(await comandas(ligado.tenantId)).toBe(1);
       expect(esp.vistos.length).toBeGreaterThan(0);
       expect(c.aceites).toEqual([e0]);
+    });
+  });
+
+  // ── Auditoria de Integrações R1 (d8e23ffe, 08/12/2026), frente C — Anota Aí ──
+  describe('INT-R1-76 — a situação do DETALHE (lido depois da lista) decide o aceite, a venda e o caso', () => {
+    const chamados = async (t: string) =>
+      Number((await q(`select count(*) as n from atendimento_chamado where tenant_id = $1 and tipo = 'cancelamento' and status = 'aberto'`, [t]))[0].n);
+
+    it('a lista diz em análise (0) e o detalhe já diz finalizado (3): NÃO aceita no Anota Aí e conclui como o controle 3/3', async () => {
+      const ig = await loja(true);
+      const ext = `d03-${randomUUID().slice(0, 8)}`;
+      const c = anota(delivery(), [{ id: ext, check: 0, checkDetalhe: 3 }]);
+      await c.svc.sincronizar(ig.tenantId);
+      expect(c.aceites).toEqual([]); // antes: o aceite saía para o pedido já finalizado
+      const controle = await loja(true);
+      const e33 = `c33-${randomUUID().slice(0, 8)}`;
+      const cc = anota(delivery(), [{ id: e33, check: 3 }]);
+      await cc.svc.sincronizar(controle.tenantId);
+      expect(cc.aceites).toEqual([]);
+      expect((await pedido(ig.tenantId, ext))?.status).toBe('concluido');
+      expect(await pedido(ig.tenantId, ext)).toEqual(await pedido(controle.tenantId, e33));
+    });
+
+    it('a lista diz 0 e o detalhe diz que o cliente pediu o cancelamento (6): NÃO aceita e abre UM caso, como o controle 6/6', async () => {
+      const ig = await loja(false);
+      const ext = `d06-${randomUUID().slice(0, 8)}`;
+      const c = anota(delivery(), [{ id: ext, check: 0, checkDetalhe: 6 }]);
+      await c.svc.sincronizar(ig.tenantId);
+      expect(c.aceites).toEqual([]); // antes: aceite e nenhum caso
+      expect(await chamados(ig.tenantId)).toBe(1);
+      const controle = await loja(false);
+      const e66 = `c66-${randomUUID().slice(0, 8)}`;
+      const cc = anota(delivery(), [{ id: e66, check: 6 }]);
+      await cc.svc.sincronizar(controle.tenantId);
+      expect(cc.aceites).toEqual([]);
+      expect(await chamados(controle.tenantId)).toBe(1);
+    });
+
+    it('a lista diz 0 e o detalhe diz agendado (-2): aceita uma vez, como o controle -2/-2', async () => {
+      const ig = await loja(false);
+      const ext = `d02-${randomUUID().slice(0, 8)}`;
+      const c = anota(delivery(), [{ id: ext, check: 0, checkDetalhe: -2 }]);
+      await c.svc.sincronizar(ig.tenantId);
+      expect(c.aceites).toEqual([ext]);
+      expect((await pedido(ig.tenantId, ext))?.status).toBe('novo');
+    });
+  });
+
+  describe('INT-R1-76 — a regra da situação vigente (lista × detalhe)', () => {
+    it('o detalhe mais novo vale; o encerramento definitivo não volta; campo ausente ou desconhecido não muda nada', async () => {
+      // `any`: a mesma spec roda contra o serviço antigo (V137), em que a regra ainda não existe.
+      const { situacaoVigenteAnotaAi: s } = (await import('./anotaai.service')) as any;
+      expect(s(0, 3)).toBe(3);
+      expect(s(0, 6)).toBe(6);
+      expect(s(0, -2)).toBe(-2);
+      expect(s(0, '3')).toBe(3);
+      expect(s(0, 4)).toBe(4);
+      expect(s(3, 4)).toBe(4); // o cancelado/negado do detalhe vence sempre
+      expect(s(4, 3)).toBe(4); // o encerramento da lista não volta
+      expect(s(3, 0)).toBe(3);
+      expect(s(5, 1)).toBe(5);
+      for (const ausente of [undefined, null, '', 'x', 7, 1.5, true]) expect(s(0, ausente)).toBe(0); // V20: ausente nunca vale zero
+    });
+  });
+
+  describe('INT-R1-84 / INT-R1-85 — o caso da solicitação de cancelamento (6)', () => {
+    // O cruzamento forçado: segura as gravações `insert into "atendimento_chamado"` (em qualquer conexão, inclusive dentro de
+    // transação) até `n` chegarem — ou o prazo — e solta todas juntas (V24/V98: em paralelo puro passa por sorte).
+    function juntarAsAberturas(n: number, prazoMs = 1500) {
+      const original = Client.prototype.query;
+      let chegaram = 0;
+      let soltar!: () => void;
+      const solta = new Promise<void>((r) => (soltar = r));
+      const prazo = setTimeout(() => soltar(), prazoMs);
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (/^\s*insert\s+into\s+"atendimento_chamado"/i.test(texto)) {
+          if (++chegaram >= n) soltar();
+          return solta.then(() => (original as any).apply(this, args));
+        }
+        return (original as any).apply(this, args);
+      };
+      return () => {
+        clearTimeout(prazo);
+        soltar();
+        (Client.prototype as any).query = original;
+      };
+    }
+    /** Faz a próxima gravação do caso falhar (o banco fora naquele instante). */
+    function falharUmaAbertura() {
+      const original = Client.prototype.query;
+      let falhou = false;
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (!falhou && /^\s*insert\s+into\s+"atendimento_chamado"/i.test(texto)) {
+          falhou = true;
+          const erro = Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' });
+          // O `pool.query` do pg chama o `client.query` com callback; a transação, por promessa.
+          const cb = typeof args[args.length - 1] === 'function' ? args[args.length - 1] : null;
+          if (cb) {
+            process.nextTick(() => cb(erro));
+            return undefined;
+          }
+          return Promise.reject(erro);
+        }
+        return (original as any).apply(this, args);
+      };
+      return () => ((Client.prototype as any).query = original);
+    }
+    const chamadosDoPedido = async (t: string) =>
+      Number((await q(`select count(*) as n from atendimento_chamado where tenant_id = $1 and tipo = 'cancelamento' and status = 'aberto'`, [t]))[0].n);
+
+    it('INT-R1-84: duas aberturas que leram "não há caso" juntas (Puxar agora × rotina) gravam UM caso e UM aviso', async () => {
+      const ig = await loja(false);
+      const ext = `c6-${randomUUID().slice(0, 8)}`;
+      // O pedido confirmado já está no Regem (visto); a solicitação chega depois.
+      const c = anota(delivery(), [{ id: ext, check: 1 }]);
+      await c.svc.sincronizar(ig.tenantId);
+      await q(`update pedido_externo set status = 'confirmado' where tenant_id = $1 and external_id = $2`, [ig.tenantId, ext]);
+      const avisos: any[] = [];
+      c.svc.events = { emit: (nome: string, p: any) => (nome === 'atendimento.novo' && avisos.push(p), true) };
+      const desfazer = juntarAsAberturas(2);
+      let r: any[];
+      try {
+        r = await Promise.all([
+          c.svc.abrirChamadoCancelamento(ig.tenantId, ig.unidadeId, ext),
+          c.svc.abrirChamadoCancelamento(ig.tenantId, ig.unidadeId, ext),
+        ]);
+      } finally {
+        desfazer();
+      }
+      expect(await chamadosDoPedido(ig.tenantId)).toBe(1); // antes: 2
+      expect(avisos).toHaveLength(1);
+      expect([...r].sort()).toEqual(['aberto', 'ja_aberto']);
+      // Repetição em sequência (o próximo ciclo): continua um.
+      expect(await c.svc.abrirChamadoCancelamento(ig.tenantId, ig.unidadeId, ext)).toBe('ja_aberto');
+      expect(await chamadosDoPedido(ig.tenantId)).toBe(1);
+    });
+
+    it('INT-R1-85: a gravação do caso que falha não vira volta saudável — a "última consulta" não anda e o ciclo seguinte abre o caso', async () => {
+      const ig = await loja(false);
+      const ext = `f6-${randomUUID().slice(0, 8)}`;
+      const docs = [{ id: ext, check: 1 }];
+      const c = anota(delivery(), docs);
+      await c.svc.sincronizar(ig.tenantId);
+      const ultimaAntes = (await q(`select config ->> 'lastPollAt' as l from integracao where id = $1`, [ig.id]))[0].l;
+      expect(ultimaAntes).toBeTruthy();
+      docs[0].check = 6; // o cliente pediu o cancelamento
+      await new Promise((r) => setTimeout(r, 5));
+      const desfazer = falharUmaAbertura();
+      let erro: any = null;
+      try {
+        await c.svc.sincronizar(ig.tenantId);
+      } catch (e) {
+        erro = e;
+      } finally {
+        desfazer();
+      }
+      expect(erro?.name).toBe('SolicitacaoSemCasoDoAnotaAi'); // antes: a volta terminava normalmente
+      expect(await chamadosDoPedido(ig.tenantId)).toBe(0);
+      expect((await q(`select config ->> 'lastPollAt' as l from integracao where id = $1`, [ig.id]))[0].l).toBe(ultimaAntes);
+      // O "Puxar agora" diz que a solicitação não chegou ao Atendimento (503), não "nenhum pedido".
+      const desfazer2 = falharUmaAbertura();
+      try {
+        await expect(c.svc.puxarAgora(ig.tenantId)).rejects.toThrow(/O pedido de cancelamento de 1 pedido\(s\) do Anota Aí não chegou ao Atendimento agora/);
+      } finally {
+        desfazer2();
+      }
+      // O ciclo seguinte, sem a falha: o caso abre (uma vez) e a "última consulta" volta a andar.
+      await c.svc.sincronizar(ig.tenantId);
+      expect(await chamadosDoPedido(ig.tenantId)).toBe(1);
+      expect((await q(`select config ->> 'lastPollAt' as l from integracao where id = $1`, [ig.id]))[0].l).not.toBe(ultimaAntes);
+    });
+  });
+
+  describe('lateral da p.16 — HTTP 200 com success=false do Anota Aí', () => {
+    function comResposta(corpo: any, ok = true) {
+      const svc: any = new AnotaAiService(db, delivery(), { emit: () => true } as any);
+      const avisos: string[] = [];
+      svc.logger = { ...log, warn: (m: string) => avisos.push(m) };
+      const enviados: Array<{ path: string; method: string; body: string }> = [];
+      svc.req = async (_ig: any, path: string, init: any = {}) => {
+        enviados.push({ path, method: init.method, body: init.body });
+        return { ok, status: ok ? 200 : 500, json: async () => (corpo === undefined ? Promise.reject(new Error('sem corpo')) : corpo), text: async () => '' };
+      };
+      return { svc, avisos, enviados };
+    }
+    const ig = { id: 'x', tenantId: 'x', unidadeId: null, token: 'tok', lojaId: 'l', config: {} };
+
+    it('success=false explícito é recusa nas quatro ações, com o motivo no log', async () => {
+      for (const [acao, rota] of [['aceitar', '/order/accept/p1'], ['pronto', '/order/ready/p1'], ['finalizar', '/order/finalize/p1'], ['cancelar', '/order/cancel/p1']] as const) {
+        const c = comResposta({ success: false, message: 'Pedido em estado inválido' });
+        expect(await (c.svc as any)[acao](ig, 'p1')).toBe(false); // antes: true
+        expect(c.enviados).toEqual([expect.objectContaining({ path: rota, method: 'POST' })]);
+        expect(c.avisos.join(' ')).toMatch(/success=false\): Pedido em estado inválido/);
+      }
+    });
+
+    it('sem o campo, sem corpo ou success=true: o 2xx continua valendo (o caminho de antes); o erro HTTP continua falha', async () => {
+      for (const corpo of [{ success: true }, {}, undefined, { info: {} }]) expect(await comResposta(corpo).svc.aceitar(ig, 'p1')).toBe(true);
+      expect(await comResposta({ success: true }, false).svc.aceitar(ig, 'p1')).toBe(false);
     });
   });
 });
