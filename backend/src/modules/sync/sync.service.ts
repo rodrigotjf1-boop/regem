@@ -834,16 +834,31 @@ export class SyncService {
 
   // Janela de espelho (mirror_dias) da empresa — quantos dias de transacional pesado
   // o EDGE puxa. Defensivo: se a coluna ainda não foi migrada na nuvem, cai em 60.
+  // EDGE-R2-21 (auditoria do Edge R2, 09/12/2026 — V37, V153): o `catch` engolia QUALQUER falha e devolvia 60. Com a janela de 90
+  // e um erro de passagem na leitura, o arquivo da restauração saía sem a comanda de 75 dias e com o `__fim` (a loja aplicava como
+  // completo); com a de 30, saía com o que está fora dela — e o mesmo nos deltas. Agora só a coluna que AINDA NÃO EXISTE (42703)
+  // vale o padrão; a falha de passagem repete a leitura uma vez e, se falhar de novo, LANÇA: o arquivo termina sem o `__fim` (a
+  // loja descarta) e os deltas e a conferência respondem 503 (a loja tenta de novo). "Não li" nunca vira "60".
   private async mirrorDias(tenantId: string): Promise<number> {
-    try {
-      const r: any = await this.db.execute(
-        sql`select mirror_dias from empresa where id = ${tenantId}`,
-      );
-      const v = Number((r.rows ?? r)[0]?.mirror_dias);
-      return Number.isFinite(v) && v > 0 ? v : 60;
-    } catch {
-      return 60;
+    let falha: any = null;
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      try {
+        const r: any = await this.db.execute(
+          sql`select mirror_dias from empresa where id = ${tenantId}`,
+        );
+        const v = Number((r.rows ?? r)[0]?.mirror_dias);
+        return Number.isFinite(v) && v > 0 ? v : 60;
+      } catch (e: any) {
+        if ((e?.code ?? e?.cause?.code) === '42703') return 60;
+        falha = e;
+        if (tentativa < 2) await new Promise((r) => setTimeout(r, 200));
+      }
     }
+    this.logger.warn(`janela do espelho da empresa ${tenantId} não lida (duas tentativas): ${falha?.message ?? falha}`);
+    throw new HttpException(
+      'Não consegui ler a janela do espelho da empresa agora; tente de novo.',
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
   }
 
   // Núcleo do delta por cursor, reutilizado por pull e restore.
