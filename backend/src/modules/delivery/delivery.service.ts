@@ -1085,7 +1085,8 @@ export class DeliveryService {
             eq(pedidoExterno.externalId, norm.externalId),
           ),
         );
-      if (ja) return ja; // idempotente: webhook duplicado
+      // idempotente: webhook duplicado — e o pagamento online que o canal confirmou depois sai daqui (INT-R1-70)
+      if (ja) return this.pagamentoConfirmadoPeloCanal(tenantId, unidadeId, ja, norm, extra);
     }
     // O Nº do dia (o "#284" do card) é reservado NA TRANSAÇÃO que grava o pedido (`reservarNumeroDoDia`, INT-R1-81).
     // PEDIDO IGUAL EM ATÉ 30 MIN (mig 360, decisão 2A do dono): nos canais de fora o Regem não conversa com o cliente —
@@ -1143,9 +1144,12 @@ export class DeliveryService {
         desconto: String(Number(extra?.desconto ?? 0).toFixed(2)),
         trocoPara: extra?.trocoPara != null ? String(extra.trocoPara) : null,
         // Pago online (PIX/cartão/carteira) NÃO é "a pagar". extra.statusPagamento
-        // (cardápio/gateway) tem precedência; senão usa o `pago` detectado no adapter.
-        pago: extra?.statusPagamento === 'aprovado' ? true : norm.pago ?? false,
-        statusPagamento: extra?.statusPagamento ?? (norm.pago ? 'aprovado' : 'na_entrega'),
+        // (cardápio/gateway) tem precedência; senão usa o `pago` detectado no adapter. O pagamento online que o CANAL ainda
+        // não confirmou (o Pix automático do Cardápio Web — INT-R1-70) entra 'aguardando': a mesma régua do Pix do nosso
+        // cardápio (`sqlEsperaOPagamentoOnline`, `aguardandoPagamentoOnline`) — fora do painel e sem aceite até o canal confirmar.
+        pago: extra?.statusPagamento === 'aprovado' ? true : norm.aguardaPagamentoOnline ? false : norm.pago ?? false,
+        statusPagamento:
+          extra?.statusPagamento ?? (norm.aguardaPagamentoOnline ? 'aguardando' : norm.pago ? 'aprovado' : 'na_entrega'),
         agendamento: extra?.agendamento ? new Date(extra.agendamento) : null,
         retiradaTipo: extra?.retiradaTipo ?? null, // encomenda (mig 186) — pedido p/ data futura
         profissional: extra?.profissional ?? null,
@@ -1207,7 +1211,7 @@ export class DeliveryService {
                 eq(pedidoExterno.externalId, norm.externalId),
               ),
             );
-          if (ja) return ja;
+          if (ja) return this.pagamentoConfirmadoPeloCanal(tenantId, unidadeId, ja, norm, extra);
         }
       }
       throw e;
@@ -1277,6 +1281,50 @@ export class DeliveryService {
        where tenant_id = ${tenantId}::uuid
          and criado_em >= (((now() at time zone ${FUSO_SQL})::date)::timestamp at time zone ${FUSO_SQL})`);
     return Number((nq.rows ?? nq)[0].n) || 1;
+  }
+
+  /**
+   * O PAGAMENTO ONLINE QUE O CANAL CONFIRMOU DEPOIS (INT-R1-70). O pedido entrou esperando o pagamento (o Pix automático do
+   * Cardápio Web em `pending_online_payment` → `status_pagamento = 'aguardando'`) e o MESMO pedido volta do canal — o aviso de
+   * mudança de situação ou a consulta — já sem a espera e com o pagamento liquidado. A confirmação é uma gravação condicional
+   * (`pago = false` e `aguardando`, o pedido não cancelado — V116): só uma das chegadas repetidas ou simultâneas a faz, e só ela
+   * libera o aceite automático, uma vez. O que o canal ainda não confirmou, o já pago, o cancelado e os canais que não informam
+   * a espera (`aguardaPagamentoOnline` ausente) seguem como estão.
+   */
+  private async pagamentoConfirmadoPeloCanal(
+    tenantId: string,
+    unidadeId: string | null,
+    ja: typeof pedidoExterno.$inferSelect,
+    norm: PedidoNormalizado,
+    extra?: { naoAutoAceitar?: boolean; antesDoAceite?: (row: typeof pedidoExterno.$inferSelect) => Promise<boolean> },
+  ): Promise<any> {
+    if (ja.statusPagamento !== 'aguardando' || ja.pago === true) return ja;
+    if (norm.aguardaPagamentoOnline !== false || norm.pago !== true) return ja;
+    const [pago] = await this.db
+      .update(pedidoExterno)
+      .set({ pago: true, statusPagamento: 'aprovado' })
+      .where(
+        and(
+          eq(pedidoExterno.id, ja.id),
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.pago, false),
+          eq(pedidoExterno.statusPagamento, 'aguardando'),
+          ne(pedidoExterno.status, 'cancelado'),
+        ),
+      )
+      .returning();
+    if (!pago) {
+      // Outra chegada confirmou antes (ou o pedido foi cancelado no meio): vale o que está gravado.
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, ja.id));
+      return agora ?? ja;
+    }
+    this.logger.log(`pedido ${pago.id} (${pago.canal}): o canal confirmou o pagamento online — liberado para o aceite`);
+    if (pago.status !== 'novo' || extra?.naoAutoAceitar) return pago;
+    if (extra?.antesDoAceite && (await extra.antesDoAceite(pago))) {
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, pago.id));
+      return agora ?? pago;
+    }
+    return this.aceitarSeAutomatico(tenantId, pago.unidadeId ?? unidadeId, pago);
   }
 
   // Normaliza telefone BR p/ chave do cliente: só dígitos, sem DDI 55 (fica DDD+numero).

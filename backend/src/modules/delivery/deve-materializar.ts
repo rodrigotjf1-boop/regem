@@ -62,6 +62,14 @@ export function sqlEsperaOPagamentoOnline(tabela = 'pedido_externo'): SQL {
     and (coalesce(${t}.status_pagamento, '') = 'aguardando' or coalesce(${t}.sinal_status, '') = 'pendente'))`;
 }
 
+/**
+ * Os canais em que o pagamento online que o pedido espera é do CANAL, não do Regem (INT-R1-70): o Pix automático do Cardápio
+ * Web entra `status_pagamento = 'aguardando'` e segue a régua acima (fora do painel, sem aceite), mas quem o confirma, o vence
+ * (`abandoned`) e cancela o pedido é o canal. O prazo de 10 minutos do Pix do Regem (`expirarPixNaoPagos`) não vale para eles:
+ * cancelar aqui mandaria o "cancel" ao canal de um pedido que o cliente ainda pode pagar lá.
+ */
+export const CANAIS_COM_O_PAGAMENTO_NO_CANAL = ['cardapio_web'] as const;
+
 export function deveMaterializar(
   pedido: PedidoParaMaterializar,
   totemProduzAposPagamento: boolean,
