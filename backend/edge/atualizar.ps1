@@ -125,6 +125,11 @@ function Gravar-InventarioDoBackup($bakDir, $raiz, $novo) {
       (Test-Path -LiteralPath (Join-Path $novo $_)) -and (Test-Path -LiteralPath (Join-Path $raiz $_)) })
   $inv = Inventario-DasPartes $raiz $itens
   [System.IO.File]::WriteAllText((Join-Path $bakDir 'inventario.json'), (ConvertTo-Json -InputObject $inv -Depth 6 -Compress), $script:Utf8SemBom)
+  # EDGE-R2-23, reteste (PDF 6062b7b7): a versao que sai ja esta sem condicao de voltar (o JS da pagina de entrada vazio) - a
+  # copia fica registrada como NAO recuperavel e o log diz por que; a atualizacao segue (ela troca justamente essa versao).
+  if ($inv.recuperavel -eq $false) {
+    Diga ("(aviso) a copia da versao atual em {0} NAO serve para voltar: {1}." -f (Split-Path -Leaf $bakDir), (@($inv.naoRecuperavel) -join '; '))
+  }
   return $itens
 }
 

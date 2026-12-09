@@ -11,10 +11,16 @@
 //   respondendo, cada /_next/static/... que o HTML referencia (src= e href=, até 60) é pedido também, pela mesma conexão
 //   (HTTPS ou HTTP) — só passa com 200 em todos. Não substitui o manifesto que a reversão confere ANTES de parar os serviços
 //   (atualizacao-comum.ps1, Conferir-EntradaDaWeb): este confere o que o servidor SERVE, depois de subir.
+//   EDGE-R2-23, reteste (auditoria do edge, PDF 6062b7b7): o JS da entrada que já estava VAZIO (0 bytes) quando a cópia foi
+//   guardada respondia 200 com ZERO bytes e a sonda aprovava — o botão "Entrar" ficava sem ação. Agora o JS que a página carrega
+//   tem de vir com conteúdo: 200 vazio ou só com espaços reprova ("web-recurso-vazio <caminho>"), e o JS que vem com uma página
+//   HTML no lugar do script também ("web-recurso-html <caminho>"). A mesma régua do inventário e da volta
+//   (atualizacao-comum.ps1, Exige-ConteudoNaEntrada/Motivo-SemConteudo); o CSS fica só com o 200.
 //   Saída: 0 = respondeu (e, se informada, na versão esperada) · 1 = respondeu em OUTRA versão
 //          · 2 = não respondeu (inclui o BANCO fora: o /ping devolve 503, e imprime "banco-fora")
 //          · 4 = a API certa, mas a página de entrada não (imprime "web-http-<status>", "web-vazia" ou "web-sem-resposta"),
-//            ou um arquivo que ela carrega não (imprime "web-recurso-<status> <caminho>" ou "web-recurso-sem-resposta <caminho>").
+//            ou um arquivo que ela carrega não (imprime "web-recurso-<status> <caminho>", "web-recurso-sem-resposta <caminho>",
+//            "web-recurso-vazio <caminho>" ou "web-recurso-html <caminho>").
 //
 // Antes o health-check aceitava "a porta TCP abriu" (ERR-048): o PowerShell 5.1 falha o TLS com
 // o certificado local e o fallback por porta dava OK até para um processo que caía em seguida,
@@ -30,17 +36,21 @@ const [, , portaArg, esperada, portaWebArg] = process.argv;
 const porta = Number(portaArg) || 3001;
 const portaWeb = Number(portaWebArg) || 0;
 
-// Um GET na web local: { status, corpo } ou null (sem resposta HTTP). `limite` = quanto do corpo guardar (o resto é lido e
-// descartado).
+// Um GET na web local: { status, corpo, primeiro } ou null (sem resposta HTTP). `limite` = quanto do corpo guardar (o resto é
+// lido e descartado); `primeiro` = o primeiro caractere do corpo que não é espaço ('' = o corpo inteiro vazio ou só espaços).
 function pedirNaWeb(mod, caminho, accept, limite) {
   return new Promise((resolve) => {
     const req = mod.get(
       { host: '127.0.0.1', port: portaWeb, path: caminho, rejectUnauthorized: false, timeout: 8000, headers: { accept } },
       (res) => {
         let corpo = '';
+        let primeiro = '';
         res.setEncoding('utf8');
-        res.on('data', (c) => { if (corpo.length < limite) corpo += c; });
-        res.on('end', () => resolve({ status: res.statusCode, corpo }));
+        res.on('data', (c) => {
+          if (corpo.length < limite) corpo += c;
+          if (!primeiro) primeiro = (/[^\t\n\v\f\r ﻿]/.exec(c) || [''])[0];
+        });
+        res.on('end', () => resolve({ status: res.statusCode, corpo, primeiro }));
         res.on('error', () => resolve(null));
       },
     );
@@ -129,6 +139,17 @@ if (portaWeb) {
     if (r2.status !== 200) {
       console.log(`web-recurso-${r2.status} ${caminho}`);
       process.exit(4);
+    }
+    // EDGE-R2-23, reteste: o JS da entrada com conteúdo (o 200 de zero bytes é a tela de entrada sem o botão funcionar)
+    if (/\.m?js$/.test(caminho.split('?')[0])) {
+      if (!r2.primeiro) {
+        console.log(`web-recurso-vazio ${caminho}`);
+        process.exit(4);
+      }
+      if (r2.primeiro === '<') {
+        console.log(`web-recurso-html ${caminho}`);
+        process.exit(4);
+      }
     }
   }
 }
