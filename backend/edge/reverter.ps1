@@ -383,9 +383,11 @@ try {
   New-Item -ItemType Directory -Force $desfeito | Out-Null
   # EDGE-R1-87 (auditoria do edge, PDF 345cb252): so troca com a parada CONFIRMADA de todos - nada e movido com um servico no
   # processo da versao atual; os que esta reversao parou voltam a rodar (a compensacao do catch).
+  # EDGE-R1-87, reteste (PDF cdf7a7e3): o servico que nao deu para consultar (Get-Service nulo) tambem esta na lista - a frase diz
+  # o motivo de cada um.
   if (@($script:ServicosQueNaoPararam).Count) {
     Apagar-Pasta $desfeito
-    throw ("o Windows nao parou {0} em 45 s - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao {1}." -f ($script:ServicosQueNaoPararam -join ', '), $versaoAtual)
+    throw ("{0} - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao {1}." -f (Frase-DaParadaNaoConfirmada), $versaoAtual)
   }
 
   foreach ($it in $script:ItensDaVersao) {

@@ -156,28 +156,65 @@ function Processo-DoServico([string]$Nome) {
 $script:ServicosQueEstaOperacaoParou = $null
 $script:ServicosQueNaoPararam = @()
 $script:ProcessosAntesDaParada = @{}
+# EDGE-R1-87, reteste (auditoria do edge, PDF cdf7a7e3): com o Get-Service devolvendo NULO para o RegemEdgeSync nas duas
+# leituras da parada (o NSSM com erro no stop e o Sync seguindo Running), o `if ($svc)` pulava o servico - ele nao entrava em
+# "quem estava rodando" (sem o processo anotado) nem em $script:ServicosQueNaoPararam, e a volta completa terminava "ok" na
+# 1.0.0 com o Sync no processo da 2.0.0. Agora a leitura tem TRES desfechos (Consultar-Servico): 'presente' (o objeto do
+# Windows), 'ausente' (o Windows diz que o servico NAO existe - NoServiceFoundForGivenName: nada a parar, como o
+# RegemEdgeImpressao de um edge antigo, que a atualizacao registra depois) e 'desconhecido' (nulo sem erro, ou qualquer outro
+# erro: nao deu para consultar). Desconhecido NUNCA conta como parado: na 1a leitura e tratado como rodando (entra na
+# compensacao e o processo, se o sc.exe o der, fica anotado para a saude); na 2a, vai para $script:ServicosQueNaoPararam (quem
+# chama nao move arquivo nenhum). Parada confirmada so com o objeto e o WaitForStatus('Stopped') sem excecao.
+function Consultar-Servico([string]$Nome) {
+  try {
+    $svc = Get-Service -Name $Nome -ErrorAction Stop
+    if ($svc) { return @{ estado = 'presente'; svc = $svc; motivo = $null } }
+    return @{ estado = 'desconhecido'; svc = $null; motivo = 'o Windows nao devolveu o servico' }
+  } catch {
+    if ("$($_.FullyQualifiedErrorId)" -like 'NoServiceFoundForGivenName*') { return @{ estado = 'ausente'; svc = $null; motivo = $null } }
+    return @{ estado = 'desconhecido'; svc = $null; motivo = "$($_.Exception.Message)" }
+  }
+}
 function Parar-Servicos {
   $rodando = @()
   $script:ProcessosAntesDaParada = @{}
   foreach ($s in $script:Servicos) {
-    $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
-    if ($svc -and [string]$svc.Status -ne 'Stopped') {
-      $rodando += $s
-      $proc = Processo-DoServico $s
-      if ($proc) { $script:ProcessosAntesDaParada[$s] = $proc }
-    }
+    $c = Consultar-Servico $s
+    if ($c.estado -eq 'ausente') { continue }
+    if ($c.estado -eq 'presente' -and [string]$c.svc.Status -eq 'Stopped') { continue }
+    if ($c.estado -ne 'presente') { Diga "(aviso) nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - tratado como rodando." }
+    $rodando += $s
+    $proc = Processo-DoServico $s
+    if ($proc) { $script:ProcessosAntesDaParada[$s] = $proc }
   }
   if ($null -eq $script:ServicosQueEstaOperacaoParou) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
   foreach ($s in @('RegemEdgeWeb', 'RegemEdgeImpressao', 'RegemEdgeSync', 'RegemEdgeApi')) { Svc stop $s }
   $script:ServicosQueNaoPararam = @()
+  $script:ServicosNaoConsultados = @()
   foreach ($s in $script:Servicos) {
-    $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
-    if ($svc) {
-      try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45)) }
-      catch { Diga "(aviso) $s nao parou em 45s (estado: $($svc.Status))."; $script:ServicosQueNaoPararam += $s }
+    $c = Consultar-Servico $s
+    if ($c.estado -eq 'ausente') { continue }
+    if ($c.estado -ne 'presente') {
+      Diga "(aviso) nao deu para consultar $s no Windows depois da parada ($($c.motivo)) - a parada NAO esta confirmada."
+      $script:ServicosQueNaoPararam += $s
+      $script:ServicosNaoConsultados += $s
+      continue
     }
+    $svc = $c.svc
+    try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(45)) }
+    catch { Diga "(aviso) $s nao parou em 45s (estado: $($svc.Status))."; $script:ServicosQueNaoPararam += $s }
   }
   Start-Sleep -Seconds 2
+}
+$script:ServicosNaoConsultados = @()
+# A frase da parada NAO confirmada, com o motivo de cada um: os que o Windows nao parou no prazo e os que nao deu para consultar.
+function Frase-DaParadaNaoConfirmada {
+  $naoConsultados = @($script:ServicosNaoConsultados | Where-Object { $_ })
+  $noPrazo = @($script:ServicosQueNaoPararam | Where-Object { $_ -and ($naoConsultados -notcontains $_) })
+  $partes = @()
+  if ($noPrazo.Count) { $partes += ("o Windows nao parou {0} em 45 s" -f ($noPrazo -join ', ')) }
+  if ($naoConsultados.Count) { $partes += ("nao deu para consultar {0} no Windows para confirmar a parada" -f ($naoConsultados -join ', ')) }
+  return ($partes -join ' e ')
 }
 
 # -SoOsParados (EDGE-R1-123): a COMPENSACAO de uma operacao que nao trocou nada (ou que desfez tudo) - religa so os servicos
