@@ -231,22 +231,47 @@ export class EdgeFlashSyncService {
       const semConfirmacao: string[] = [];
       let motivo = '';
       let parar = false;
+      // EDGE-R2-25 (auditoria do Edge R2, 09/12/2026 — V147, V142): a fila de reenvio só era gravada no FIM, depois de todas as
+      // partes. Com 201 pausas, a 1ª parte voltava com um id pendente (espera o pai na nuvem), a leitura do 2º grupo lançava, o
+      // `catch` geral devolvia 'falhou' e o pendente da parte 1 nunca chegava à `sync_fila`. Agora o que cada parte não confirmou
+      // vai para a fila LOGO depois da resposta dela (uma exceção adiante não o perde); a leitura que falha põe na fila o grupo
+      // dela e os seguintes (`restantes`, gravados juntos no fim do laço); o que as partes anteriores confirmaram fica confirmado.
+      const restantes: string[] = []; // os que nem saíram (a nuvem parou, ou a leitura falhou): uma gravação só, no fim
+      let naoGravadas = 0;
+      let falhaDaFila = '';
+      const guardar = async (lista: string[]) => {
+        if (!lista.length) return;
+        try {
+          await this.guardarParaONovoEnvio(tabela, lista);
+        } catch (e: any) {
+          naoGravadas += lista.length;
+          if (!falhaDaFila) falhaDaFila = String(e?.message ?? e);
+        }
+      };
       // Lidas e enviadas em grupos do tamanho de uma parte: a lista grande não vira uma consulta só nem fica inteira na memória.
       for (let i = 0; i < unicos.length; i += LINHAS_POR_PARTE) {
         const grupo = unicos.slice(i, i + LINHAS_POR_PARTE);
         if (parar) {
-          semConfirmacao.push(...grupo); // a nuvem parou de responder: o resto vai pela fila de reenvio
+          restantes.push(...grupo); // a nuvem parou de responder (ou a leitura falhou): o resto vai pela fila de reenvio
           continue;
         }
-        const linhas = (await this.lerLinhas(tabela, grupo)).map((l) => {
-          const c = { ...l };
-          for (const k of tirar) delete c[k];
-          return c;
-        });
+        let linhas: Record<string, unknown>[];
+        try {
+          linhas = (await this.lerLinhas(tabela, grupo)).map((l) => {
+            const c = { ...l };
+            for (const k of tirar) delete c[k];
+            return c;
+          });
+        } catch (e: any) {
+          if (!motivo) motivo = `a leitura das linhas falhou: ${e?.message ?? e}`;
+          parar = true;
+          restantes.push(...grupo);
+          continue;
+        }
         lidas += linhas.length;
         for (const parte of emPartes(linhas)) {
           if (parar) {
-            semConfirmacao.push(...parte.map((l) => String(l.id)));
+            restantes.push(...parte.map((l) => String(l.id)));
             continue;
           }
           partes++;
@@ -254,20 +279,19 @@ export class EdgeFlashSyncService {
           confirmadas += c.confirmadas.length;
           pendentes.push(...c.pendentes);
           semConfirmacao.push(...c.semConfirmacao);
+          await guardar([...c.pendentes, ...c.semConfirmacao]);
           if (c.motivo && !motivo) motivo = c.motivo;
           if (c.parar) parar = true;
         }
       }
-      const voltar = [...pendentes, ...semConfirmacao];
-      if (voltar.length) {
-        try {
-          await this.guardarParaONovoEnvio(tabela, voltar);
-        } catch (e: any) {
-          this.logger.error(
-            `flash ${tabela}: ${voltar.length} linha(s) sem confirmação da nuvem e a fila de reenvio não gravou (o ciclo do daemon envia pelo cursor): ${e?.message ?? e}`,
-          );
-          return 'falhou';
-        }
+      semConfirmacao.push(...restantes);
+      await guardar(restantes);
+      if (naoGravadas) {
+        this.logger.error(
+          `flash ${tabela}: ${naoGravadas} linha(s) sem confirmação da nuvem e a fila de reenvio não gravou (o ciclo do daemon envia pelo cursor): ${falhaDaFila}`,
+        );
+        if (confirmadas) this.logger.log(`flash: ${confirmadas} ${rotulo}${partes > 1 ? ` (${partes} partes)` : ''}`);
+        return 'falhou';
       }
       if (confirmadas) this.logger.log(`flash: ${confirmadas} ${rotulo}${partes > 1 ? ` (${partes} partes)` : ''}`);
       if (pendentes.length)
