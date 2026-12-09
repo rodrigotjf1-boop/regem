@@ -1351,6 +1351,46 @@ descrever('API de integração — vendas (GET /pedidos e /clientes/anonimizados
       expect(await status(vendas.pedidosPorBairro({ ...base, unidadeId: null, abrangencia: 'empresa' }, { de: DE, ate: ATE }))).toBe(400);
     });
 
+    it('só conta o que a GET /pedidos já publicou: o mesmo atraso de 15 s, inclusive na passagem de 4 para 5 no bairro (INT-R1-91)', async () => {
+      const E = await empresa('Bairros atraso', ['T1', 'T2']);
+      const t = await emitir(E, E.lojas[0], ['pedidos.ler']);
+      const tijuca: string[] = [];
+      for (const hora of ['10:00', '11:00', '12:00', '13:00', '14:00']) {
+        const id = await pedido(E.tenant, { loja: E.lojas[0], canal: 'cardapio', criado: sp('2026-09-10', hora), bruto: 10, total: 10 });
+        await q(`update pedido_externo set tipo = 'entrega', endereco_bairro = 'Tijuca', endereco_cidade = 'Rio de Janeiro' where id = $1`, [id]);
+        tijuca.push(id);
+      }
+      await carimbar([E.tenant]);
+      // quatro carimbadas há 61 s; a quinta há 1 s (ainda dentro do atraso de publicação)
+      await q(`update integracao_versao set atualizado_em = now() - interval '61 seconds' where recurso_id = any($1::uuid[])`, [tijuca.slice(0, 4)]);
+      await q(`update integracao_versao set atualizado_em = now() - interval '1 second' where recurso_id = $1`, [tijuca[4]]);
+      const somaDe = async () => {
+        const r = await chamar(`/integracao/pedidos/bairros?de=2026-09-01&ate=2026-09-30`, t);
+        expect(r.status).toBe(200);
+        return (await r.json()) as any;
+      };
+      vendas.atrasoSeg = 15;
+      try {
+        const cedo = await lerTudo(t);
+        expect(cedo.itens.map((v) => v.id).sort()).toEqual(tijuca.slice(0, 4).sort());
+        const somaCedo = await somaDe();
+        // as 4 publicadas: abaixo do mínimo, vão para "outros" sem o nome — nunca "Tijuca com 5" antes do detalhe
+        expect(somaCedo.bairros).toEqual([]);
+        expect(somaCedo.outros).toMatchObject({ bairros: 1, pedidos: 4, receita_micros: 4 * 1000 * 10_000 });
+        // a quinta passa dos 15 s: os dois caminhos chegam juntos a 5
+        await q(`update integracao_versao set atualizado_em = now() - interval '22 seconds' where recurso_id = $1`, [tijuca[4]]);
+        const tarde = await lerTudo(t, { cursor: cedo.cursor });
+        expect(tarde.itens.map((v) => v.id)).toEqual([tijuca[4]]);
+        const somaTarde = await somaDe();
+        expect(somaTarde.bairros).toEqual([
+          { bairro: 'Tijuca', cidade: 'Rio de Janeiro', uf: null, pedidos: 5, receita_micros: 5 * 1000 * 10_000 },
+        ]);
+        expect(somaTarde.outros).toMatchObject({ bairros: 0, pedidos: 0 });
+      } finally {
+        vendas.atrasoSeg = 0;
+      }
+    });
+
     it('sem pedidos.ler: 403; sem a janela, janela de 93 dias ou de depois de ate: 400 (problem+json)', async () => {
       const soCupons = await emitir(P, P.lojas[0], ['cupons.ler']);
       const semEscopo = await bairros(soCupons);

@@ -210,6 +210,8 @@ export class VendasIntegracaoService {
 
     // Uma ida ao banco: as vendas da janela (o limite de baixo pelo carimbo usa o índice da leitura — a venda é carimbada
     // DEPOIS de faturada; a margem cobre o relógio da loja adiantado, como no `confirmados_desde`) e a soma por bairro.
+    // O limite de CIMA é o mesmo da GET /pedidos (INT-R1-91): só a venda carimbada há mais de `atrasoSeg` — sem ele, a
+    // soma contava a venda que o detalhe ainda não publicou (seis no bairro, cinco nos pedidos, no mesmo instante).
     const grupos = this.rows(
       await this.db.execute(sql`
         with cidade_da_loja as (
@@ -229,6 +231,7 @@ export class VendasIntegracaoService {
            where v.tenant_id = ${ctx.tenantId}::uuid and v.recurso = 'venda' and v.situacao = 'confirmado'
              and v.atualizado_em is not null
              and v.atualizado_em >= (${de}::date::timestamp at time zone ${fuso}) - make_interval(days => ${MARGEM_CARIMBO_DIAS})
+             and v.atualizado_em <= now() - make_interval(secs => ${this.atrasoSeg})
              ${ctx.lojaUnica ? sql`` : sql`and v.unidade_id = ${ctx.unidadeId}::uuid`}
              and ((coalesce(v.foto->>'faturado_em', v.foto->>'confirmado_em'))::timestamptz at time zone ${fuso})::date
                  between ${de}::date and ${ate}::date
