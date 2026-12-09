@@ -1163,7 +1163,8 @@ export class DeliveryService {
         enderecoCep: norm.enderecoFiscal?.cep ?? null,
         documentoCliente: soDigitos(extra?.documentoCliente ?? norm.documentoCliente) || null,
         bandeira: extra?.bandeira ?? null,
-        observacao: textoDaObservacao(extra?.observacao),
+        // A observação geral: a do nosso cardápio e do robô (`extra`) ou a que o canal manda no pedido (INT-R1-79).
+        observacao: textoDaObservacao(extra?.observacao ?? norm.observacao),
         // ===== Valores separados por origem (mig 241) =====
         // Aditivo: `total`, `desconto` e `taxa_entrega` acima seguem intocados. Estes campos
         // só são preenchidos pelos canais que informam o detalhe — quem não informa fica

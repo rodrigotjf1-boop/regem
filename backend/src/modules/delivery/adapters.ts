@@ -34,6 +34,8 @@ export interface PedidoNormalizado {
   // true = pago online/antecipado (PIX online, cartão online, carteira) → NÃO é "a
   // pagar". Quando indefinido, o ingest assume pagamento na entrega (dinheiro).
   pago?: boolean;
+  // A observação GERAL do pedido que o canal manda (o Cardápio Web: `observation` — INT-R1-79). A de cada item fica no item.
+  observacao?: string;
   // ===== Dinheiro separado por origem (mig 241) =====
   // Preenchidos pelos adaptadores que recebem o detalhe do canal. Quem não recebe deixa
   // undefined — o ingest então mantém o comportamento antigo, sem inventar número.
@@ -588,6 +590,9 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
     total: Number(raw?.total) || 0,
     formaPagamento: formaPtBr(pgto.payment_method ?? (onlinePg(pgto) ? 'online' : 'money')),
     pago: pgtos.length ? pgtos.every(onlinePg) : false,
+    // INT-R1-79: a observação GERAL do cliente ("Entregar na portaria") — `observation` do pedido, "observações gerais sobre o
+    // pedido" no contrato. Ficava só no bruto: `pedido_externo.observacao` nulo, e o detalhe, a via e o KDS não a mostravam.
+    observacao: typeof raw?.observation === 'string' && raw.observation.trim() ? raw.observation : undefined,
     valorBruto: brutoCW > 0 ? Number(brutoCW.toFixed(2)) : undefined,
     descontos: descontosCW.length ? descontosCW : undefined,
     pagamentos: pagamentosCW.length ? pagamentosCW : undefined,
