@@ -16,6 +16,20 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R3 — PDF de `6062b7b7` (EDGE-R3-09 a 13, os parciais EDGE-R2-22, 23 e 27 e o reaberto EDGE-R1-123, com os
+  laterais da Rota da cozinha, da tela de Impressoras e do "Novo PC com impressora"), tudo num PR (09/12; PR #1701; ramo
+  `fix/aud-edge4`; sem migration; ERR-1737 a ERR-1747).**
+  **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a batida completa leva o ciclo `{ epoca, seq }`, EDGE-R3-11), o `saude-local.mjs`
+  (a sonda reprova o JS da entrada vazio) e os scripts `backup.ps1`, `atualizacao-comum.ps1`, `reverter.ps1` e `atualizar.ps1`.
+  **Vai no `.zip`** — na loja já instalada: o daemon e os scripts da pasta `edge\`, a API do servidor da loja (o histórico do IP que
+  não se apaga na leitura que falha, EDGE-R3-13) e as telas (Equipamentos, Impressoras e cupons). **Atenção (ERR-253):** a tarefa
+  da atualização roda o `atualizar.ps1` e o `atualizacao-comum.ps1` JÁ instalados — a régua de conteúdo da página de entrada no
+  inventário (R2-23) e a reconsulta do estado inicial antes da parada (R1-123) valem na atualização SEGUINTE à que os entrega; o
+  `reverter.ps1` novo vale assim que instalado; o `backup.ps1` novo, da primeira tarefa diária depois da atualização. **A nuvem
+  recebe no deploy** (sem esperar a loja): o pull que não manda recomeçar na falha de leitura do status (R3-09), o salvar da Rota da
+  cozinha pela internet que não grava numa loja com servidor quando a leitura do servidor falha (lateral A-L1), a oferta de
+  atualização com a revisão da leitura (R2-27, corrige também os daemons já instalados) e a batida fora de ordem (R3-11 — até o
+  daemon novo, as batidas chegam sem o ciclo e valem como antes).
 - **O chat do iFood e da 99 como o WhatsApp — Q9, F2a e F2b (09/12; ramo `feat/ponte-chat-f2`; mig 571, só nuvem —
   `entrega_recado`).**
   **Pede `.exe`** (o `sync-daemon` classifica a tabela nova como só da nuvem) **e `.zip`** (as rotas do recado no servidor da
