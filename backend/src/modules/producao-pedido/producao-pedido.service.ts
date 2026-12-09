@@ -3689,22 +3689,42 @@ export class ProducaoPedidoService {
    * No servidor da loja é sempre false. Informação a mais — nunca derruba a fila. Banco sem as tabelas dos servidores (o
    * do CI, o de desenvolvimento): false, conferido ANTES — o erro de tabela que não existe estragaria a transação de quem
    * chamou. Na nuvem elas sempre existem: vistas uma vez, não se confere de novo.
+   *
+   * `paraGravar` (o portão do salvar da Rota da cozinha — lateral A-L1 do EDGE-R3-09, V37/V153): ali a falha da leitura NÃO
+   * vale "sem servidor" — abria o portão e a nuvem gravava a rota de uma loja com o servidor ligado. Só a ausência comprovada
+   * (as tabelas que não existem, 42P01) vale false; a falha de passagem repete a leitura uma vez e, se continuar, 503 com o
+   * motivo (nada gravado) e um `warn` com o código.
    */
-  private async abertoPelaNuvemComServidor(tenantId: string, unidadeId: string | null): Promise<boolean> {
+  private async abertoPelaNuvemComServidor(tenantId: string, unidadeId: string | null, paraGravar = false): Promise<boolean> {
     if (ehServidorLocal()) return false;
-    try {
-      if (!tabelasDosServidoresVistas) {
-        const r: any = await this.db.execute(sql`
-          select to_regclass(current_schema() || '.edge_status') is not null
-             and to_regclass(current_schema() || '.edge_heartbeat') is not null as tem`);
-        if (!(r.rows ?? r)[0]?.tem) return false;
-        tabelasDosServidoresVistas = true;
+    let falha: any = null;
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      try {
+        if (!tabelasDosServidoresVistas) {
+          const r: any = await this.db.execute(sql`
+            select to_regclass(current_schema() || '.edge_status') is not null
+               and to_regclass(current_schema() || '.edge_heartbeat') is not null as tem`);
+          if (!(r.rows ?? r)[0]?.tem) return false;
+          tabelasDosServidoresVistas = true;
+        }
+        return await edgeAtivo(this.db, tenantId, unidadeId);
+      } catch (e: any) {
+        if (!paraGravar) {
+          new Logger('KDS').warn(`servidor da loja no KDS: ${e?.message ?? e}`);
+          return false;
+        }
+        if ((e?.code ?? e?.cause?.code) === '42P01') return false; // a tabela não existe: sem servidor, comprovado
+        falha = e;
+        if (tentativa < 2) await new Promise((r) => setTimeout(r, 200));
       }
-      return await edgeAtivo(this.db, tenantId, unidadeId);
-    } catch (e: any) {
-      new Logger('KDS').warn(`servidor da loja no KDS: ${e?.message ?? e}`);
-      return false;
     }
+    new Logger('KDS').warn(
+      `servidor da loja no KDS não lido (duas tentativas) — a rota da cozinha não se salva: ` +
+        `${falha?.code ?? falha?.cause?.code ?? ''} ${falha?.message ?? falha}`,
+    );
+    throw new ServiceUnavailableException(
+      'Não consegui conferir agora se o servidor da loja está ligado; a rota não foi salva. Tente de novo em instantes.',
+    );
   }
 
   // ===== Pedido ALTERADO (mig 362) =====
@@ -5692,7 +5712,7 @@ export class ProducaoPedidoService {
    */
   async salvarRotaDaCozinha(tenantId: string, ator: AtorKds | undefined, unidadeAtual: string | null, dto: any) {
     const loja = await this.lojaDaRota(tenantId, unidadeAtual);
-    if (await this.abertoPelaNuvemComServidor(tenantId, loja))
+    if (await this.abertoPelaNuvemComServidor(tenantId, loja, true))
       throw new ForbiddenException('Com o servidor da loja ligado, a rota se ajusta no próprio servidor (abra o Regem pela rede da loja).');
     const kds = await this.kdsDaRota(tenantId, loja);
     const nome = (id: string) => kds.find((k) => k.id === id)?.nome ?? 'KDS';
