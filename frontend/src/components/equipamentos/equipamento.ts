@@ -564,6 +564,40 @@ export function avisoDosNomes(s: { erroUnidades: boolean; unidadesLidas: boolean
   }`;
 }
 
+// ───────────── A releitura da lista que falha (EDGE-R2-31, auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V37) ─────────────
+// Editar um equipamento relê a lista; a releitura que falhava trocava a lista inteira pela tela de erro — a pessoa perdia de vista
+// o que tinha acabado de salvar. Agora a falha DE PASSAGEM (rede, 408, 429, 5xx) guarda a última lista, que fica só para consulta,
+// com o aviso e "Tentar de novo"; a tela de erro inteira só quando ainda não há lista — ou quando o servidor RECUSA (403: perdeu o
+// acesso; outro 4xx), que esquece a lista. A mesma régua do `useLeitura` (`falhaDePassagem`, `components/relatorios/leitura.ts`).
+
+/** A falha da leitura é de passagem (guarda a última lista) ou uma recusa do servidor (a lista deixa de valer)? */
+export function falhaDePassagemDaLista(e: unknown): boolean {
+  const s = Number((e as { status?: unknown } | null)?.status);
+  if (!Number.isFinite(s)) return true; // sem status: erro de rede do navegador
+  return s === 0 || s === 408 || s === 429 || s >= 500;
+}
+
+/** A lista depois de uma releitura que falhou: a mesma (falha de passagem) ou nenhuma (recusa). */
+export function listaDepoisDaFalha<T>(lista: T[] | null, e: unknown): T[] | null {
+  return falhaDePassagemDaLista(e) ? lista : null;
+}
+
+/**
+ * O que a parte de cima da tela mostra: `erro` (a tela de erro inteira — ainda não há lista), `carregando`, `desatualizada` (a
+ * última lista, só para consulta, com o aviso e "Tentar de novo") ou `ok`.
+ */
+export function estadoDaListaDeEquipamentos(lista: readonly unknown[] | null, erro: string): 'carregando' | 'erro' | 'desatualizada' | 'ok' {
+  if (!lista) return erro ? 'erro' : 'carregando';
+  return erro ? 'desatualizada' : 'ok';
+}
+
+/** O aviso da lista desatualizada: o motivo da falha e o que a pessoa pode (e não pode) fazer com a lista que ficou. */
+export function avisoDaListaDesatualizada(motivo: string): string {
+  const m = motivo.trim();
+  const comPonto = m && !/[.!?]$/.test(m) ? `${m}.` : m;
+  return `Não foi possível atualizar a lista de equipamentos${comPonto ? `: ${comPonto}` : '.'} Mostrando a última leitura, só para consulta — para cadastrar, configurar ou revogar, tente de novo.`;
+}
+
 /** "há 6 min", "há 3 h", "há 2 dias" — para a frase do diálogo de revogar. */
 export const haQuanto = (iso: string) => `há ${tempoDesde(iso)}`;
 

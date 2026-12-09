@@ -174,6 +174,83 @@ describe('EDGE-R1-90: o anúncio de regem.local acompanha a rede do servidor', (
     expect(await perguntar(socket)).toEqual(['192.168.1.73']);
   });
 
+  // EDGE-R2-26 (auditoria do Edge R2, PDF cdf7a7e3): o `Registry.publish` do bonjour-service 1.4.3 sonda o nome e, com o anúncio
+  // antigo da MESMA máquina (mesmo IP) ainda respondendo por ele, para o serviço novo e nunca tenta de novo — liberado o nome, ninguém
+  // anunciava `regem.local`. Aqui o "antigo" é quem responde às sondagens pelo nome do serviço enquanto está no ar.
+  it('cenário do auditor: o nome ocupado pelo anúncio antigo → sonda de novo com espera progressiva e, liberado, anuncia', async () => {
+    ifaces = interfaces('192.168.1.40');
+    const socket = subir();
+    let antigoNoAr = true;
+    const sondagens: number[] = []; // o relógio (falso) de cada consulta da sondagem pelo nome do serviço
+    const enviar = socket.send.bind(socket);
+    socket.send = (msg: Buffer, ...resto: any[]) => {
+      enviar(msg, ...resto);
+      const p = pacote.decode(msg);
+      const q = p.type === 'query' ? (p.questions ?? []).find((x: any) => /\._regem\._tcp\.local$/.test(x.name)) : null;
+      if (!q) return;
+      sondagens.push(Date.now());
+      if (!antigoNoAr) return;
+      // O anúncio antigo responde pelo nome (como o processo anterior da API, na mesma máquina e no mesmo IP).
+      const r = pacote.encode({
+        type: 'response',
+        id: 0,
+        flags: pacote.AUTHORITATIVE_ANSWER,
+        answers: [{ name: q.name, type: 'SRV', ttl: 120, data: { port: 3001, target: 'regem.local' } }],
+      });
+      setImmediate(() => socket.emit('message', r, { address: '192.168.1.40', port: 5353, family: 'IPv4', size: r.length }));
+    };
+    const inicio = Date.now();
+    await avancar(3 * 60_000);
+    // Nome ocupado: nada anunciado, o aviso uma vez (não a cada sondagem) — e a sondagem é refeita, cada vez mais espaçada.
+    expect(await perguntar(socket)).toBeNull();
+    expect(avisos.filter((a) => /está em uso na rede/.test(a))).toHaveLength(1);
+    const rodadas = sondagens.reduce<number[]>((acc, t) => (acc.length && t - acc[acc.length - 1] < 2_000 ? acc : [...acc, t]), []);
+    expect(rodadas.length).toBeGreaterThanOrEqual(3); // antes: 1 — a biblioteca desistia na 1ª
+    expect(rodadas.length).toBeLessThanOrEqual(6); // espera progressiva, não uma sondagem a cada conferência de 10 s
+    const intervalos = rodadas.slice(1).map((t, i) => t - rodadas[i]);
+    expect(intervalos.every((d, i) => i === 0 || d > intervalos[i - 1])).toBe(true);
+    expect(rodadas[0] - inicio).toBeLessThan(2_000);
+
+    // O processo antigo sai e libera o nome: na próxima sondagem o servidor anuncia.
+    antigoNoAr = false;
+    await avancar(10 * 60_000);
+    expect(await perguntar(socket)).toEqual(['192.168.1.40']); // antes: null — ninguém mais anunciava regem.local
+    expect(logs.join('\n')).toMatch(/mDNS publicado: .* \(192\.168\.1\.40\) — o nome ficou livre/);
+    // Publicado, as sondagens param.
+    const depois = sondagens.length;
+    await avancar(10 * 60_000);
+    expect(sondagens.length).toBe(depois);
+  });
+
+  it('o nome ocupado e a rede que muda no meio: o pedido recusado não conta como no ar — a troca SONDA, e não anuncia por cima do outro', async () => {
+    ifaces = interfaces('192.168.1.40');
+    const socket = subir();
+    let antigoNoAr = true;
+    const enviar = socket.send.bind(socket);
+    socket.send = (msg: Buffer, ...resto: any[]) => {
+      enviar(msg, ...resto);
+      const p = pacote.decode(msg);
+      const q = p.type === 'query' ? (p.questions ?? []).find((x: any) => /\._regem\._tcp\.local$/.test(x.name)) : null;
+      if (!q || !antigoNoAr) return;
+      const r = pacote.encode({ type: 'response', id: 0, flags: pacote.AUTHORITATIVE_ANSWER, answers: [{ name: q.name, type: 'SRV', ttl: 120, data: { port: 3001, target: 'regem.local' } }] });
+      setImmediate(() => socket.emit('message', r, { address: '192.168.1.40', port: 5353, family: 'IPv4', size: r.length }));
+    };
+    await avancar(30_000);
+    expect(await perguntar(socket)).toBeNull();
+    // A rede muda com o nome AINDA ocupado: o anúncio de antes nunca esteve no ar (o 'up' não veio), então a troca sonda — e, com o
+    // outro respondendo, não anuncia. Antes: os endereços pedidos contavam como publicados, a troca pulava a sondagem e o .73 ia ao
+    // ar por cima do anúncio que ocupava o nome.
+    ifaces = interfaces('192.168.1.73');
+    const marca = socket.enviados.length;
+    await avancar(30_000);
+    expect(await perguntar(socket)).toBeNull();
+    expect(anunciosDe(socket, '192.168.1.73', marca).some((a: any) => a.ttl > 0)).toBe(false);
+    // O antigo sai: a próxima sondagem acha o nome livre e o .73 entra no ar.
+    antigoNoAr = false;
+    await avancar(10 * 60_000);
+    expect(await perguntar(socket)).toEqual(['192.168.1.73']);
+  });
+
   it('controle: a rede não muda → o nome segue no mesmo IP, sem "adeus" e sem aviso de troca', async () => {
     ifaces = interfaces('192.168.1.40');
     const socket = subir();

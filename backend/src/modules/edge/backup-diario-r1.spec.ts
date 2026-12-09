@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -273,8 +273,8 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
   function ambiente(inst: Inst, dump: string, rc = 0) {
     return { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
   }
-  function rodarBackup(inst: Inst, dump: string, rc = 0) {
-    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', '0'], {
+  function rodarBackup(inst: Inst, dump: string, rc = 0, extra: string[] = []) {
+    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', '0', ...extra], {
       encoding: 'utf8',
       env: ambiente(inst, dump, rc),
     });
@@ -410,6 +410,113 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(JSON.parse(readFileSync(marcador, 'utf8'))).toMatchObject({ ok: false, erro: 'pg_dump falhou (rc=7).' }); // antes: o sucesso anterior
     expect(existsSync(join(dir, 'ultimo-backup.pendente.json'))).toBe(false);
     expect(existsSync(marcador + '.tmp')).toBe(false);
+  });
+
+  // ── EDGE-R2-22 (auditoria do Edge R2, PDF cdf7a7e3) ───────────────────────────────────────────────────────────────────
+  // Sem o pg_restore ao lado do pg_dump, o backup saía 0 com o dump de hoje (truncado) "não verificado" e a retenção apagava a
+  // última cópia CONFERIDA (de 16 dias, -Reter 14): a pasta ficava sem nenhuma cópia que restaura. E a cópia "não verificada" seguia
+  // assim para sempre, mesmo depois que o pg_restore voltava.
+  const DIA = 24 * 3600e3;
+  /** O nome que o backup.ps1 dá à cópia de `dias` atrás (db-yyyyMMdd-HHmmss, hora local) e a data dela. */
+  function deDiasAtras(dias: number) {
+    const d = new Date(Date.now() - dias * DIA);
+    const p = (x: number) => String(x).padStart(2, '0');
+    const nome = `db-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.dump.enc`;
+    return { nome, iso: d.toISOString() };
+  }
+  const ladoDe = (inst: Inst, nome: string) => JSON.parse(readFileSync(join(inst.backups, nome + LADO), 'utf8'));
+  const linhasDoLog = (inst: Inst, re: RegExp) => readFileSync(join(inst.backend, 'logs', 'backup.log'), 'utf8').split(/\r?\n/).filter((l) => re.test(l));
+  /** Roda o backup e envelhece a cópia nova (e o registro ao lado) para `dias` atrás — como se fosse de uma execução anterior. */
+  function executarEEnvelhecer(inst: Inst, dump: string, dias: number): string {
+    const antes = new Set(copiasDiarias(inst));
+    const r = rodarBackup(inst, dump);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const [nova] = copiasDiarias(inst).filter((f) => !antes.has(f));
+    const alvo = deDiasAtras(dias);
+    renameSync(join(inst.backups, nova), join(inst.backups, alvo.nome));
+    renameSync(join(inst.backups, nova + LADO), join(inst.backups, alvo.nome + LADO));
+    const t = Math.floor(Date.parse(alvo.iso) / 1000);
+    utimesSync(join(inst.backups, alvo.nome), t, t);
+    return alvo.nome;
+  }
+  /** Um arquivo custom que o pg_restore lista: o banco "postgres" (vazio) desta máquina, só o esquema. */
+  function dumpValido(): string {
+    const valido = join(pasta, 'valido-r2.dump');
+    if (!existsSync(valido)) {
+      const urlPostgres = String(process.env.TEST_PG_URL).replace(/\/[^/?]+(\?|$)/, '/postgres$1');
+      execFileSync(PG_DUMP as string, ['--format=custom', '--schema-only', '--file', valido, urlPostgres], { stdio: 'pipe', timeout: 60_000 });
+    }
+    expect(spawnSync(PG_RESTORE as string, ['--list', valido]).status).toBe(0);
+    return valido;
+  }
+
+  comBackup('EDGE-R2-22: sem o pg_restore e com o dump de hoje truncado, a retenção NÃO apaga a última cópia conferida (16 dias, -Reter 14)', () => {
+    const inst = instalacao(false);
+    mkdirSync(inst.backups, { recursive: true });
+    const conferida16 = deDiasAtras(16);
+    const conferida17 = deDiasAtras(17);
+    const naoVerificada20 = deDiasAtras(20);
+    gravarCopia(inst.backups, conferida16.nome, Buffer.alloc(310, 7), conferida16.iso, { marcador: false });
+    gravarCopia(inst.backups, conferida17.nome, Buffer.alloc(310, 8), conferida17.iso, { marcador: false });
+    gravarCopia(inst.backups, naoVerificada20.nome, Buffer.alloc(310, 9), naoVerificada20.iso, { marcador: false, verificada: false });
+
+    const r = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const antigas = [conferida16.nome, conferida17.nome, naoVerificada20.nome];
+    const hoje = copiasDiarias(inst).filter((f) => !antigas.includes(f));
+    expect(hoje).toHaveLength(1);
+    // A de hoje continua "não verificada", com o aviso de antes.
+    expect(ladoDe(inst, hoje[0])).toMatchObject({ verificada: false, motivo: expect.stringMatching(/pg_restore/) });
+    expect(linhasDoLog(inst, /NAO VERIFICADA/).length).toBeGreaterThan(0);
+    // A última conferida FICA, com a soma ao lado (antes: apagada). A conferida mais velha e a não verificada passadas da
+    // retenção saem, como sempre.
+    expect(copiasDiarias(inst).sort()).toEqual([conferida16.nome, hoje[0]].sort());
+    expect(existsSync(join(inst.backups, conferida16.nome + LADO))).toBe(true);
+    expect(existsSync(join(inst.backups, conferida17.nome + LADO))).toBe(false);
+    expect(linhasDoLog(inst, new RegExp(`${conferida16.nome.replace(/\./g, '\\.')}.*FICA`))).toHaveLength(1);
+    // A saúde: a execução de hoje é "nao_verificada" e a última cópia confirmada é a de 16 dias (antes: nenhuma).
+    expect(ler(inst.backups, Date.now())).toMatchObject({
+      ok: false, problema: 'nao_verificada', copia: { arquivo: conferida16.nome, integridade: 'conferida' },
+    });
+  });
+
+  comBanco('EDGE-R2-22: com o pg_restore de volta, a execução seguinte confere as cópias "não verificadas"; a conferida de 16 dias só sai com a substituta conferida', () => {
+    const valido = dumpValido();
+    const inst = instalacao(false);
+    mkdirSync(inst.backups, { recursive: true });
+    const conferida16 = deDiasAtras(16);
+    gravarCopia(inst.backups, conferida16.nome, Buffer.alloc(310, 7), conferida16.iso, { marcador: false });
+
+    // Duas execuções sem o pg_restore: uma cópia legível e uma truncada, as duas "não verificadas".
+    const boa = executarEEnvelhecer(inst, valido, 2);
+    const truncada = executarEEnvelhecer(inst, ruim, 1);
+    expect(ladoDe(inst, boa)).toMatchObject({ verificada: false });
+    expect(ladoDe(inst, truncada)).toMatchObject({ verificada: false });
+    expect(copiasDiarias(inst)).toContain(conferida16.nome); // sem substituta conferida, a de 16 dias fica
+
+    // O pg_restore volta ao pgsql\bin (a atualização trouxe a pasta inteira).
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    const r = rodarBackup(inst, valido);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    // A legível passa a conferida (a soma e o tamanho de antes); a truncada é recusada, com o motivo, e não volta a ser conferida.
+    expect(ladoDe(inst, boa)).toMatchObject({ verificada: true, motivo: null, sha256: sha(readFileSync(join(inst.backups, boa))) });
+    expect(ladoDe(inst, truncada)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/pg_restore/) });
+    // A de hoje foi conferida: a de 16 dias (agora substituída) sai pela retenção, como sempre.
+    expect(copiasDiarias(inst)).not.toContain(conferida16.nome);
+    // O dump decifrado para a conferência (texto puro) não fica no TEMP.
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+
+    // A leitura passa a confirmar a cópia conferida depois: sem a de hoje, a última confirmada é a legível (antes: nenhuma).
+    const [hoje] = copiasDiarias(inst).filter((f) => f !== boa && f !== truncada);
+    rmSync(join(inst.backups, hoje));
+    rmSync(join(inst.backups, hoje + LADO));
+    expect(ler(inst.backups, Date.now())).toMatchObject({ copia: { arquivo: boa, integridade: 'conferida' } });
+
+    // A execução seguinte não confere de novo a já conferida nem a recusada.
+    const r2 = rodarBackup(inst, valido);
+    if (r2.status !== 0) throw new Error(`backup saiu ${r2.status}: ${r2.stdout}\n${r2.stderr}`);
+    expect(linhasDoLog(inst, new RegExp(`${truncada.replace(/\./g, '\\.')}.*RECUSADA`))).toHaveLength(1);
+    expect(linhasDoLog(inst, new RegExp(`${boa.replace(/\./g, '\\.')}.*conferida agora`))).toHaveLength(1);
   });
 
   (temPs ? it : it.skip)('o backup.ps1 segue em ASCII e o PowerShell 5.1 o lê sem erro de sintaxe', () => {

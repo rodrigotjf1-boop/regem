@@ -14,6 +14,7 @@ import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { janelaLida, opcoesDaJanela, podeSalvarJanela, situacaoDaJanela, JANELA_PADRAO } from '@/lib/janela-do-espelho';
 import { chavesAteDarCerto } from '@/lib/intencao-do-caixa';
 import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
@@ -63,7 +64,10 @@ export default function FinanceiroPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [editVals, setEditVals] = useState<any>(null);
   // Config: janela de espelho que o servidor local puxa da nuvem (empresa.mirror_dias).
-  const [mirrorDias, setMirrorDias] = useState<number>(60);
+  // EDGE-R2-21 (V37): nasce SEM valor ("não li" ≠ 60) — com a leitura que não trouxe o valor, o Salvar gravava 60 por cima da
+  // janela configurada. `mirrorSemValor` = a leitura terminou (falhou ou veio sem o campo) e não há valor lido para mostrar.
+  const [mirrorDias, setMirrorDias] = useState<number | null>(null);
+  const [mirrorSemValor, setMirrorSemValor] = useState(false);
   const [snapshotHora, setSnapshotHora] = useState('06:00');
   const [savingSnap, setSavingSnap] = useState(false);
   const [snapMsg, setSnapMsg] = useState('');
@@ -118,14 +122,20 @@ export default function FinanceiroPage() {
         setFornecedores(forn);
         setFluxo(flx);
         setDre(dr);
-        setMirrorDias(Number((emp as any)?.mirrorDias) || 60);
+        const janela = janelaLida(emp);
+        setMirrorDias(janela);
+        setMirrorSemValor(janela == null);
         setSnapshotHora(String((emp as any)?.snapshotHora ?? '06:00').slice(0, 5));
         geracaoDaLista.current += 1;
         setTitulos(t);
         setTitulosDe(f);
         setTemMais(t.length === limite);
       },
-      (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
+      (e) => {
+        setErro(e instanceof Error ? e.message : 'Erro ao carregar');
+        // A janela já lida antes fica (falha de passagem guarda); sem ela, o cartão diz que não leu.
+        setMirrorSemValor(true);
+      },
     );
   }, [isPresidente, ler]);
   // Recarrega a aba de agora mantendo quantas contas a pessoa já tinha aberto na lista.
@@ -261,10 +271,13 @@ export default function FinanceiroPage() {
   }
 
   async function salvarMirror() {
+    // Só com o valor lido (ou escolhido depois de lido) — nunca um padrão por cima do configurado.
+    const valor = mirrorDias;
+    if (valor == null || !podeSalvarJanela(valor, savingMirror, NO_SERVIDOR_DA_LOJA)) return;
     setSavingMirror(true);
     setMirrorMsg('');
     try {
-      await api.atualizarConfigEmpresa({ mirrorDias });
+      await api.atualizarConfigEmpresa({ mirrorDias: valor });
       setMirrorMsg('Salvo. Vale no próximo sync do servidor local.');
     } catch (e) {
       setMirrorMsg(e instanceof Error ? e.message : 'Erro ao salvar');
@@ -686,27 +699,42 @@ export default function FinanceiroPage() {
                 Janela do servidor local
               </span>
               <select
-                value={mirrorDias}
+                value={mirrorDias ?? ''}
                 onChange={(e) => setMirrorDias(Number(e.target.value))}
+                disabled={situacaoDaJanela(mirrorDias, mirrorSemValor) !== 'lida'}
                 className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm sm:w-56"
               >
-                {([15, 30, 60, 90, 180, 365].includes(mirrorDias)
-                  ? [15, 30, 60, 90, 180, 365]
-                  : [...[15, 30, 60, 90, 180, 365], mirrorDias].sort((a, b) => a - b)
-                ).map((d) => (
+                {mirrorDias == null && (
+                  <option value="">
+                    {situacaoDaJanela(mirrorDias, mirrorSemValor) === 'lendo' ? 'Carregando…' : '— janela atual não lida —'}
+                  </option>
+                )}
+                {opcoesDaJanela(mirrorDias).map((d) => (
                   <option key={d} value={d}>
-                    {d} dias{d === 60 ? ' (padrão)' : ''}
+                    {d} dias{d === JANELA_PADRAO ? ' (padrão)' : ''}
                   </option>
                 ))}
               </select>
             </label>
-            <Button type="button" onClick={salvarMirror} disabled={savingMirror || NO_SERVIDOR_DA_LOJA}>
+            <Button
+              type="button"
+              onClick={salvarMirror}
+              disabled={!podeSalvarJanela(mirrorDias, savingMirror, NO_SERVIDOR_DA_LOJA)}
+            >
               {savingMirror ? 'Salvando…' : 'Salvar'}
             </Button>
             {mirrorMsg && (
               <span className="text-sm text-muted-foreground">{mirrorMsg}</span>
             )}
           </div>
+          {situacaoDaJanela(mirrorDias, mirrorSemValor) === 'nao-lida' && (
+            <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
+              Não foi possível ler a janela atual — nada foi alterado.
+              <Button type="button" variant="outline" size="sm" onClick={() => void recarregar()}>
+                Tentar de novo
+              </Button>
+            </p>
+          )}
           <SoPelaNuvem className="mt-3" />
         </Card>
         </>
