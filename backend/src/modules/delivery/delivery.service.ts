@@ -619,10 +619,17 @@ export class DeliveryService {
     if (retiradaFinalizadaPeloCanal && !DeliveryService.retiradaPaga(row)) {
       novoStatus = 'pronto';
       // Só os cartões ABERTOS fecham (o cancelado fica cancelado — `fecharCartoesEntregues`).
+      // O fechamento é o EFEITO que o "finalizado" do canal pede (INT-R1-80, auditoria de Integrações d8e23ffe, V20/V43): antes a
+      // falha ficava só no log, o reflexo seguia ("já está pronto" = 'ignorado') e o iFood recebia a confirmação de leitura do CON
+      // com o cartão aberto na cozinha. Agora a falha LANÇA: o aviso não é confirmado, o canal repete e a repetição fecha o que
+      // ficou aberto (idempotente: só mexe no aberto). A cobrança da retirada a pagar continua no balcão.
       if (row.comandaId) {
-        await this.producao
-          .fecharCartoesEntregues(tenantId, row.comandaId)
-          .catch((e: any) => this.logger.warn(`retirada ${externalId.slice(0, 8)} finalizada pelo ${canal}: cartão não fechou — ${e?.message ?? e}`));
+        try {
+          await this.producao.fecharCartoesEntregues(tenantId, row.comandaId);
+        } catch (e: any) {
+          this.logger.warn(`retirada ${externalId.slice(0, 8)} finalizada pelo ${canal}: cartão não fechou — ${e?.message ?? e} — o canal repete`);
+          throw new ServiceUnavailableException(`A retirada ${row.displayId ?? row.id} foi finalizada pelo ${canal}, mas o cartão da cozinha não fechou. Tente de novo.`);
+        }
       }
     }
     // O CANCELAMENTO JÁ GRAVADO com a venda AINDA de pé (INT-R1-03): o estorno da primeira vez caiu depois de o "cancelado"
