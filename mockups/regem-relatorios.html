@@ -665,7 +665,7 @@ TELAS.turnos = {
     'Entra “Exportar CSV”. Hoje não tem.',
   ],
   secoes: [{
-    nome: 'Fechados', tipo: 'lista', titulo: 'Turnos fechados', um: 'turno', varios: 'turnos', oque: 'os turnos fechados',
+    nome: 'Fechados', tipo: 'lista', titulo: 'Turnos fechados no período', um: 'turno', varios: 'turnos', oque: 'os turnos fechados',
     get dados() { return fechados(); },
     rotulo: (t) => `turno ${t.n}`,
     texto: (t) => `${t.n} ${t.oper} ${t.origem} ${t.obs}`,

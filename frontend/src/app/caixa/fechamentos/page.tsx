@@ -160,7 +160,7 @@ export default function TurnosPage() {
           <SkeletonList rows={4} />
         ) : (
           <section className="space-y-3" aria-labelledby={ID_TITULO}>
-            <TituloLista id={ID_TITULO} titulo="Turnos fechados" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos"
+            <TituloLista id={ID_TITULO} titulo="Turnos fechados no período" total={todos.length} mostrando={linhas.length} um="turno" varios="turnos"
               extra={linhas.length ? `diferença somada ${somada < -0.005 ? '−' : ''}${brl(Math.abs(somada))}` : undefined}>
               {linhas.length > 0 && <Button type="button" variant="outline" onClick={exportar}><Download className="h-4 w-4" aria-hidden="true" /> Exportar CSV</Button>}
             </TituloLista>
@@ -178,7 +178,7 @@ export default function TurnosPage() {
               <Vazio aoLimpar={limpar} />
             ) : (
               <ListaDados
-                legenda="Turnos fechados"
+                legenda="Turnos fechados no período"
                 linhas={linhas}
                 chave={(r) => r.id}
                 nome={(r) => `turno ${numero(r)}`}
