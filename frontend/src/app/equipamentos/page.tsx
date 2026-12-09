@@ -25,9 +25,9 @@ import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
 import { FaixaDaPonteNosPcs } from '@/components/equipamentos/faixa-da-ponte-pcs';
 import { TelaSenhasGaveta } from '@/components/senhas/tela-senhas-gaveta';
 import {
-  agruparPorPc, avisoDaListaDesatualizada, avisoDosNomes, conexaoDe, ehGogem, estadoDaListaDeEquipamentos, ESTADO_NAO_LIDO, ligacaoDe, listaDepoisDaFalha,
-  nomeDaUnidade, nomeDoSetorDaLista, opcoesPorId, podeReativar, seloDe, servidorAtivoNaLoja, situacaoDe, tipoDe, TIPOS_DO_SERVIDOR_DA_LOJA,
-  valorNoFiltro, type ServidorAtivo,
+  acoesDoEquipamento, agruparPorPc, avisoDaListaDesatualizada, avisoDaPresenca, avisoDosNomes, conexaoDe, ehGogem, estadoDaListaDeEquipamentos, ESTADO_NAO_LIDO,
+  ligacaoDe, listaDepoisDaFalha, nomeDaUnidade, nomeDoSetorDaLista, opcoesPorId, presencaDepoisDaFalha, presencaDepoisDaLeitura, PRESENCA_AINDA_NAO_LIDA, seloDe,
+  situacaoDe, tipoDe, valorNoFiltro, type AcaoDoEquipamento, type PresencaLida,
 } from '@/components/equipamentos/equipamento';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
@@ -60,8 +60,10 @@ export default function EquipamentosPage() {
   const [erroEstado, setErroEstado] = useState(false);
   const [estadoLidoEm, setEstadoLidoEm] = useState<Date | null>(null);
   const [avisosRota, setAvisosRota] = useState<any[]>([]);
-  // As lojas com servidor da loja ligado (EDGE-R1-76): cada equipamento decide pela loja DELE, não pela empresa.
-  const [servidorAtivo, setServidorAtivo] = useState<ServidorAtivo>(null);
+  // As lojas com servidor da loja ligado (EDGE-R1-76): cada equipamento decide pela loja DELE, não pela empresa. Três estados
+  // (EDGE-R3-12): ligada, desligada e DESCONHECIDA — a leitura que falha sem uma boa antes nunca vira "nenhum servidor".
+  const [presenca, setPresenca] = useState<PresencaLida>(PRESENCA_AINDA_NAO_LIDA);
+  const [relendoPresenca, setRelendoPresenca] = useState(false);
   const [categoria, setCategoria] = useState<string | null>(null);
   const [fila, setFila] = useState<any[] | null>(null);
   // Os totais REAIS da fila (IMP-R4-12): a lista traz o que pede ação inteiro e só o mais recente do histórico.
@@ -166,6 +168,19 @@ export default function EquipamentosPage() {
   const lerPresencaUma = useRef(soAMaisNova()).current;
   const lerAvisosUma = useRef(soAMaisNova()).current;
   const lerRedeUma = useRef(soAMaisNova()).current;
+  // A PRESENÇA DO SERVIDOR DA LOJA (EDGE-R3-12, auditoria do Edge R3, PDF 6062b7b7, 09/12/2026; V37): a 1ª leitura que falhava
+  // deixava a presença vazia — a TV da loja com servidor oferecia "Gerar código" e "Configurar", sem aviso. Agora a falha fica
+  // marcada (com a última leitura boa, se houver), a tela avisa e o "Tentar de novo" relê SÓ a presença, pela mesma fila da
+  // recarga (só a mais nova vale — V64).
+  const lerPresenca = useCallback(() => {
+    setRelendoPresenca(true);
+    return lerPresencaUma(
+      () => api.edgeAtivo(),
+      (r: any) => setPresenca((p) => presencaDepoisDaLeitura(p, r)),
+      (e) => setPresenca((p) => presencaDepoisDaFalha(p, e)),
+      () => setRelendoPresenca(false),
+    );
+  }, [lerPresencaUma]);
   // A RELEITURA QUE FALHA NÃO ESCONDE A LISTA (EDGE-R2-31, auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V37): editar e a
   // releitura falhar trocava a lista inteira pela tela de erro. Agora a falha de passagem (rede, 408, 429, 5xx) guarda a última
   // lista — só para consulta, com o aviso e "Tentar de novo" —; a recusa do servidor (4xx) a esquece; o erro só sai com uma
@@ -187,14 +202,14 @@ export default function EquipamentosPage() {
     if (!leu) return;
     // Apoio da tela: nomes das unidades e dos setores, estado das impressoras e avisos. Nenhum derruba a lista.
     lerCatalogos();
-    // A falha da presença não apaga a faixa: fica a da última leitura boa (como antes).
-    void lerPresencaUma(() => api.edgeAtivo(), (r: any) => setServidorAtivo(r ?? null));
+    // A falha da presença não apaga a faixa: fica a da última leitura boa, com o aviso; sem nenhuma, a presença fica desconhecida.
+    void lerPresenca();
     void lerAvisosUma(() => api.avisosRoteamento(), (r: any) => setAvisosRota((r as any[]) ?? []), () => setAvisosRota([]));
     // No servidor da loja, o endereço dele para o grupo "Servidor da loja" (só gestão com a permissão).
     if (process.env.NEXT_PUBLIC_EDGE === '1') void lerRedeUma(() => api.edgeRede(), (r: any) => setServidorRede(r ?? null), () => setServidorRede(null));
     lerEstado();
     void lerFila();
-  }, [lerListaUma, lerCatalogos, lerPresencaUma, lerAvisosUma, lerRedeUma, lerEstado, lerFila]);
+  }, [lerListaUma, lerCatalogos, lerPresenca, lerAvisosUma, lerRedeUma, lerEstado, lerFila]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -288,36 +303,32 @@ export default function EquipamentosPage() {
     mudos ? `${mudos} ${mudos === 1 ? 'equipamento sem responder' : 'equipamentos sem responder'}` : estado ? 'nenhuma impressora sem responder' : '',
     !vendoRevogados && guardados ? `${guardados} ${guardados === 1 ? 'revogado guardado' : 'revogados guardados'} — veja em “Revogados”` : '',
   ].filter(Boolean).join(' · ');
-  // Com servidor local NA LOJA DO EQUIPAMENTO, impressora, KDS, estação de impressão e tela de senhas são configurados nele: a
-  // nuvem recusa, então nem oferece (a estação pareia no servidor da loja — o código também sai lá). A loja sem servidor segue
-  // pela nuvem, mesmo que outra loja da empresa tenha o dela (EDGE-R1-76; a mesma regra do `edgeAtivo` com a loja).
-  const doServidorLocal = (e: any) => servidorAtivoNaLoja(servidorAtivo, e.unidadeId) && TIPOS_DO_SERVIDOR_DA_LOJA.includes(e.tipo);
+  // A presença da última leitura boa (sem nenhuma, `null`) — para a faixa "servidor ativo".
+  const servidorAtivo = presenca.servidor;
+  const avisoPresenca = NO_SERVIDOR_DA_LOJA ? null : avisoDaPresenca(presenca);
   // As lojas com servidor ligado, para a faixa (sem a lista por loja — servidor antigo ou batida sem loja —, a frase de sempre).
   const lojasComServidor =
     servidorAtivo?.ativo && Array.isArray(servidorAtivo.unidades) && !servidorAtivo.semUnidade && servidorAtivo.unidades.length
       ? servidorAtivo.unidades.map((u) => nomeDaLoja(u))
       : null;
-  // O contrário: o celular do app de atendimento (mig 353) se cadastra, pareia e revoga só pela NUVEM (é com ela que o app
-  // fala). No servidor da loja ele só aparece — o servidor recusa mexer, então a tela nem oferece.
-  // A ponte do chat do iFood e da 99 (mig 366): o mesmo caminho do celular do app.
-  const soPelaNuvem = (e: any) => NO_SERVIDOR_DA_LOJA && (e.tipo === 'atendimento' || e.tipo === 'ponte_chat');
-  const configuravel = (e: any) => !doServidorLocal(e) && !soPelaNuvem(e);
-  const acoesDe = (e: any): Acao<any>[] => {
-    // A lista desatualizada (a releitura falhou) é só para consulta: nada de configurar, revogar ou gerar código por ela.
-    if (!pode || desatualizada || soPelaNuvem(e)) return [];
-    // Revogado há até 30 dias: dá para desfazer (ERR-236). Impressora/KDS/estação de loja com
-    // servidor local se reativam nele, como se configuram.
-    if (!e.ativo) return podeReativar(e) && !doServidorLocal(e) ? [{ rotulo: 'Reativar', icone: RotateCcw, aoClicar: setReativando }] : [];
-    return [
-      ...(e.tipo === 'impressora' ? [{ rotulo: 'Imprimir teste', icone: Printer, aoClicar: (x: any) => void imprimirTeste(x), ocupada: (x: any) => testando === x.id }] : []),
-      ...(e.tipo === 'tela_senhas' && configuravel(e) ? [{ rotulo: 'Ajustes da tela', icone: Tv, aoClicar: setTelaAjustes }] : []),
-      ...((['pdv', 'salao'].includes(e.tipo) && !ehGogem(e)) || (['estacao_impressao', 'tela_senhas', 'atendimento', 'ponte_chat'].includes(e.tipo) && !doServidorLocal(e))
-        ? [{ rotulo: 'Gerar código', icone: KeyRound, aoClicar: setCodigoDe }]
-        : []),
-      ...(configuravel(e) ? [{ rotulo: 'Configurar', icone: Settings2, aoClicar: (x: any) => setForm({ item: x }) }] : []),
-      ...(e.padrao ? [] : [{ rotulo: 'Revogar', icone: Ban, aoClicar: setRevogando, tom: 'perigo' as const }]),
-    ];
+  // Quais ações cada linha oferece: a regra em `acoesDoEquipamento` (equipamento.ts, conferida no `check:equipamentos`).
+  //  • A lista desatualizada (a releitura falhou) é só para consulta: nada de configurar, revogar ou gerar código por ela.
+  //  • Com servidor local NA LOJA DO EQUIPAMENTO, impressora, KDS, estação de impressão e tela de senhas são configurados nele: a
+  //    nuvem recusa, então nem oferece (a estação pareia no servidor da loja — o código também sai lá). A loja sem servidor segue
+  //    pela nuvem, mesmo que outra loja da empresa tenha o dela (EDGE-R1-76; a mesma regra do `edgeAtivo` com a loja). Com a
+  //    presença DESCONHECIDA, essas ações esperam a leitura (EDGE-R3-12); imprimir teste e revogar seguem.
+  //  • O contrário: o celular do app de atendimento (mig 353) e a ponte do chat (mig 366) se cadastram, pareiam e revogam só
+  //    pela NUVEM. No servidor da loja eles só aparecem — o servidor recusa mexer, então a tela nem oferece.
+  const ACOES: Record<AcaoDoEquipamento, Acao<any>> = {
+    imprimir_teste: { rotulo: 'Imprimir teste', icone: Printer, aoClicar: (x: any) => void imprimirTeste(x), ocupada: (x: any) => testando === x.id },
+    ajustes_da_tela: { rotulo: 'Ajustes da tela', icone: Tv, aoClicar: setTelaAjustes },
+    gerar_codigo: { rotulo: 'Gerar código', icone: KeyRound, aoClicar: setCodigoDe },
+    configurar: { rotulo: 'Configurar', icone: Settings2, aoClicar: (x: any) => setForm({ item: x }) },
+    revogar: { rotulo: 'Revogar', icone: Ban, aoClicar: setRevogando, tom: 'perigo' },
+    reativar: { rotulo: 'Reativar', icone: RotateCcw, aoClicar: setReativando },
   };
+  const acoesDe = (e: any): Acao<any>[] =>
+    acoesDoEquipamento(e, { pode, desatualizada, noServidorDaLoja: NO_SERVIDOR_DA_LOJA, presenca }).map((a) => ACOES[a]);
 
   return (
     <Shell eyebrow="Configurações" title="Equipamentos & apps">
@@ -351,6 +362,12 @@ export default function EquipamentosPage() {
               Registre os apps satélites (KDS, Terminal de Ponto e o app de atendimento no celular) que se conectam ao Regem. Cada aparelho
               recebe um token ou um código único usado no pareamento.
             </p>
+            {avisoPresenca && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                <span className="min-w-0">{avisoPresenca}</span>
+                <Button type="button" variant="outline" size="sm" disabled={relendoPresenca} onClick={() => void lerPresenca()}>{relendoPresenca ? 'Tentando…' : 'Tentar de novo'}</Button>
+              </div>
+            )}
             {servidorAtivo?.ativo && (
               <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
                 {lojasComServidor ? (
@@ -488,7 +505,7 @@ export default function EquipamentosPage() {
           todos={lista}
           unidades={unidades}
           setores={setores}
-          servidorAtivo={servidorAtivo}
+          presenca={presenca}
           categoria={categoria}
           voltarPara={ID_TITULO}
           aoFechar={() => setForm(null)}

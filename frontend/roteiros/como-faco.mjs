@@ -688,7 +688,9 @@ const TELAS = [
   },
   {
     id: 'equipamentos', caminho: '/equipamentos',
-    respostas: { '/unidades': [{ id: 'u1', nome: 'Loja Exemplo' }] },
+    // a presença do servidor da loja no formato da rota (EDGE-R3-12: o `[]` de sempre é resposta fora do formato — a tela avisaria
+    // "Não foi possível saber quais lojas têm servidor local" na imagem do "como faço")
+    respostas: { '/unidades': [{ id: 'u1', nome: 'Loja Exemplo' }], '/equipamento/edge-ativo': { ativo: false, unidades: [], semUnidade: false } },
     respostasDinamicas: { '/equipamento': equipamentosDaLoja },
     // as ações da linha têm o nome do equipamento no rótulo ("Gerar código: Caixa 1"); a estação sem sinal conta em "Sem responder"
     marcas: (p) => [

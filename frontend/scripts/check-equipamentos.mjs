@@ -168,10 +168,15 @@ try {
     assert.equal(E.servidorAtivoNaLoja({ ativo: false, unidades: [], semUnidade: false }, 'A'), false);
     assert.equal(E.servidorAtivoNaLoja(null, 'A'), false);
     assert.deepEqual([...E.TIPOS_DO_SERVIDOR_DA_LOJA], ['impressora', 'kds', 'estacao_impressao', 'tela_senhas']);
+    // A tela decide pela loja do equipamento (EDGE-R3-12: pela regra com os três estados da presença, `ondeSeConfigura`).
     const pagina = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
-    assert.match(pagina, /const doServidorLocal = \(e: any\) => servidorAtivoNaLoja\(servidorAtivo, e\.unidadeId\)/);
+    assert.match(pagina, /acoesDoEquipamento\(e, \{ pode, desatualizada, noServidorDaLoja: NO_SERVIDOR_DA_LOJA, presenca \}\)/);
     const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
-    assert.match(form, /servidorAtivoNaLoja\(servidorAtivo, f\.unidadeId \|\| null\)/);
+    assert.match(form, /ondeSeConfigura\(\{ tipo: f\.tipo, unidadeId: f\.unidadeId \|\| null \}, presenca, NO_SERVIDOR_DA_LOJA\)/);
+    const lida = E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, s);
+    assert.equal(E.ondeSeConfigura({ tipo: 'kds', unidadeId: 'A' }, lida, false), 'no_servidor_da_loja');
+    assert.equal(E.ondeSeConfigura({ tipo: 'kds', unidadeId: 'B' }, lida, false), 'aqui');
+    assert.equal(E.ondeSeConfigura({ tipo: 'kds', unidadeId: null }, lida, false), 'no_servidor_da_loja');
   });
 
   // Lateral do EDGE-R1-76 na tela da Impressão (Impressoras e cupons › Impressoras): o servidor da loja A deixava somente
@@ -492,13 +497,16 @@ try {
     assert.match(p, /const lerPresencaUma = useRef\(soAMaisNova\(\)\)\.current;/);
     assert.match(p, /const lerAvisosUma = useRef\(soAMaisNova\(\)\)\.current;/);
     assert.match(p, /const lerRedeUma = useRef\(soAMaisNova\(\)\)\.current;/);
-    assert.match(p, /void lerPresencaUma\(\(\) => api\.edgeAtivo\(\), \(r: any\) => setServidorAtivo\(r \?\? null\)\);/);
+    // EDGE-R3-12: a presença sai pelo `lerPresenca` (a mesma fila `lerPresencaUma`, também no "Tentar de novo").
+    assert.match(p, /return lerPresencaUma\(\n\s+\(\) => api\.edgeAtivo\(\),/);
     assert.match(p, /void lerAvisosUma\(\(\) => api\.avisosRoteamento\(\),/);
     assert.match(p, /void lerRedeUma\(\(\) => api\.edgeRede\(\),/);
     for (const cru of ['api.edgeAtivo().then(', 'api.avisosRoteamento().then(', 'api.edgeRede().then(', 'setServidorAtivo(r ?? null)).catch'])
       assert.ok(!p.includes(cru), `a leitura de apoio voltou a pintar o que chegar: ${cru}`);
+    assert.equal((p.match(/api\.edgeAtivo\(/g) ?? []).length, 1, 'a presença é lida por fora da fila `lerPresencaUma`');
     // As de apoio só saem da recarga aceita (depois do `if (!leu) return;`).
-    assert.ok(p.indexOf('if (!leu) return;') < p.indexOf('void lerPresencaUma('));
+    assert.ok(p.indexOf('if (!leu) return;') < p.indexOf('void lerPresenca();'));
+    assert.ok(p.indexOf('void lerPresenca();') > 0);
   });
 
   // EDGE-R1-113 (auditoria do Edge, PDF 345cb252, 07/12/2026; V144) — o cenário do auditor: o código sai com 15 min; o diálogo
@@ -707,13 +715,223 @@ try {
       assert.match(p, /const estadoDaLista = estadoDaListaDeEquipamentos\(lista, erroLista\);\n\s+if \(estadoDaLista === 'erro'\)\n\s+return \(/);
       assert.doesNotMatch(p, /if \(erroLista\)\n\s+return \(/, 'a falha ao recarregar voltou a esconder a lista inteira');
       assert.match(p, /const desatualizada = estadoDaLista === 'desatualizada';/);
-      assert.match(p, /if \(!pode \|\| desatualizada \|\| soPelaNuvem\(e\)\) return \[\];/);
+      // A lista desatualizada não oferece ação nenhuma (a regra passou para `acoesDoEquipamento` — EDGE-R3-12).
+      const lidaSem = E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, { ativo: false, unidades: [], semUnidade: false });
+      for (const tipo of E.TIPOS.map((t) => t.value))
+        assert.deepEqual(E.acoesDoEquipamento({ id: 'x', tipo, ativo: true }, { pode: true, desatualizada: true, noServidorDaLoja: false, presenca: lidaSem }), [], tipo);
       assert.match(p, /\{pode && !desatualizada && <Button type="button" variant="outline" onClick=\{\(\) => setNovoPc\(true\)\}>/);
       assert.match(p, /\{pode && !desatualizada && <Button type="button" onClick=\{\(\) => setForm\(\{ item: null \}\)\}>/);
       assert.match(p, /\{desatualizada && \(\n\s+<div role="alert"[^>]*>\n\s+<span className="min-w-0">\{avisoDaListaDesatualizada\(erroLista\)\}<\/span>\n\s+<Button type="button" variant="outline" size="sm" disabled=\{relendo\} onClick=\{\(\) => void reload\(\)\}>\{relendo \? 'Tentando…' : 'Tentar de novo'\}<\/Button>/);
       // O erro só sai com uma leitura boa (não no começo da releitura): a lista não volta a aceitar ações enquanto relê.
       assert.match(p, /const reload = useCallback\(async \(\) => \{\n\s+setRelendo\(true\);\n\s+const leu = await lerListaUma\(/);
       assert.match(p, /\(\) => setRelendo\(false\),\n\s+\);/);
+    });
+  }
+
+  // EDGE-R3-12 (auditoria do Edge R3, PDF 6062b7b7, 09/12/2026; V37) — o cenário do auditor: Equipamentos na NUVEM com duas lojas,
+  // servidor ativo em A e nenhum em B, uma TV (tela de senhas) em cada. Só a 1ª leitura da presença falha; a lista carrega normal.
+  // A página oferecia "Gerar código" e "Configurar" nas duas TVs, sem aviso nem "Tentar de novo"; a rede voltava, filtrar A não
+  // mudava nada; só uma recarga boa punha a faixa "servidor ativo" e tirava as ações da TV de A.
+  {
+    const srvSoEmA = { ativo: true, unidades: ['A'], semUnidade: false };
+    const tvA = { id: 'tvA', nome: 'TV da loja A', tipo: 'tela_senhas', ativo: true, pareado: true, unidadeId: 'A' };
+    const tvB = { id: 'tvB', nome: 'TV da loja B', tipo: 'tela_senhas', ativo: true, pareado: true, unidadeId: 'B' };
+    const semConexao = () => Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' });
+    const QUE_DEPENDEM_DO_LUGAR = ['ajustes_da_tela', 'gerar_codigo', 'configurar', 'reativar'];
+    // O jeito de 6062b7b7 (a página): a presença num `servidorAtivo` que a falha deixava como estava — `null` na 1ª leitura.
+    const acoesAntigas = (e, { pode = true, desatualizada = false, noServidorDaLoja = false, servidorAtivo }) => {
+      const doServidorLocal = E.servidorAtivoNaLoja(servidorAtivo, e.unidadeId) && E.TIPOS_DO_SERVIDOR_DA_LOJA.includes(e.tipo);
+      const soPelaNuvem = noServidorDaLoja && (e.tipo === 'atendimento' || e.tipo === 'ponte_chat');
+      const configuravel = !doServidorLocal && !soPelaNuvem;
+      if (!pode || desatualizada || soPelaNuvem) return [];
+      if (!e.ativo) return E.podeReativar(e) && !doServidorLocal ? ['reativar'] : [];
+      return [
+        ...(e.tipo === 'impressora' ? ['imprimir_teste'] : []),
+        ...(e.tipo === 'tela_senhas' && configuravel ? ['ajustes_da_tela'] : []),
+        ...((['pdv', 'salao'].includes(e.tipo) && !E.ehGogem(e)) || (['estacao_impressao', 'tela_senhas', 'atendimento', 'ponte_chat'].includes(e.tipo) && !doServidorLocal)
+          ? ['gerar_codigo']
+          : []),
+        ...(configuravel ? ['configurar'] : []),
+        ...(e.padrao ? [] : ['revogar']),
+      ];
+    };
+    const naNuvem = (presenca) => ({ pode: true, desatualizada: false, noServidorDaLoja: false, presenca });
+    // Os passos da página: a fila da presença (`lerPresencaUma`), com o sucesso e a falha dela, pelo `lerPresenca`.
+    const telaDaPresenca = () => {
+      const fila = LM.soAMaisNova();
+      const t = { presenca: E.PRESENCA_AINDA_NAO_LIDA };
+      t.ler = (buscar) => fila(buscar, (r) => (t.presenca = E.presencaDepoisDaLeitura(t.presenca, r)), (e) => (t.presenca = E.presencaDepoisDaFalha(t.presenca, e)));
+      return t;
+    };
+
+    await casoAsync('EDGE-R3-12: o jeito ANTIGO — a 1ª leitura da presença falha e as duas TVs oferecem "Gerar código" e "Configurar", sem aviso (o defeito)', async () => {
+      // A página antiga: `lerPresencaUma(() => api.edgeAtivo(), (r) => setServidorAtivo(r ?? null))` — sem o tratamento da falha.
+      const fila = LM.soAMaisNova();
+      let servidorAtivo = null;
+      await fila(async () => { throw semConexao(); }, (r) => (servidorAtivo = r ?? null));
+      assert.equal(servidorAtivo, null); // "não li" virou "nenhum servidor"
+      for (const tv of [tvA, tvB]) assert.deepEqual(acoesAntigas(tv, { servidorAtivo }), ['ajustes_da_tela', 'gerar_codigo', 'configurar', 'revogar'], tv.id);
+      // Só uma recarga boa tirava as ações da TV de A.
+      await fila(async () => srvSoEmA, (r) => (servidorAtivo = r ?? null));
+      assert.deepEqual(acoesAntigas(tvA, { servidorAtivo }), ['revogar']);
+    });
+
+    await casoAsync('EDGE-R3-12: a 1ª leitura falha — presença DESCONHECIDA: nas duas TVs, gerar código, configurar e ajustes esperam; o aviso com "Tentar de novo"', async () => {
+      const t = telaDaPresenca();
+      await t.ler(async () => { throw semConexao(); });
+      assert.deepEqual(t.presenca, { servidor: null, lida: false, falhou: true });
+      assert.equal(E.presencaNaLoja(t.presenca, 'A'), 'desconhecida');
+      assert.equal(E.presencaNaLoja(t.presenca, 'B'), 'desconhecida');
+      for (const tv of [tvA, tvB]) {
+        const a = E.acoesDoEquipamento(tv, naNuvem(t.presenca));
+        assert.deepEqual(a, ['revogar'], `${tv.id}: ofereceu ${a.join(', ')} sem saber onde a TV se configura`);
+      }
+      assert.equal(
+        E.avisoDaPresenca(t.presenca),
+        'Não foi possível saber quais lojas têm servidor local (edge) ligado. Até conseguir, gerar código, configurar e reativar impressoras, KDS, estações de impressão e telas de senhas ficam suspensos — na loja com servidor, isso se faz nele, não aqui.',
+      );
+      // A rede volta e a pessoa filtra a loja A (o filtro não relê): as ações da TV de A seguem suspensas — nunca liberadas.
+      assert.deepEqual([tvA, tvB].filter((e) => E.valorNoFiltro(e.unidadeId) === 'A').map((e) => E.acoesDoEquipamento(e, naNuvem(t.presenca))), [['revogar']]);
+      // "Tentar de novo" (relê só a presença): a faixa vale, a TV de A fica sem as ações da nuvem, a de B ganha todas.
+      await t.ler(async () => srvSoEmA);
+      assert.deepEqual(t.presenca, { servidor: srvSoEmA, lida: true, falhou: false });
+      assert.equal(E.avisoDaPresenca(t.presenca), null);
+      assert.deepEqual(E.acoesDoEquipamento(tvA, naNuvem(t.presenca)), ['revogar']);
+      assert.deepEqual(E.acoesDoEquipamento(tvB, naNuvem(t.presenca)), ['ajustes_da_tela', 'gerar_codigo', 'configurar', 'revogar']);
+    });
+
+    caso('EDGE-R3-12: desconhecida suspende SÓ o que depende de onde se configura — igual a "servidor ligado"; os outros tipos, como sempre', () => {
+      const desconhecida = E.presencaDepoisDaFalha(E.PRESENCA_AINDA_NAO_LIDA, semConexao());
+      const ligadaEmTodas = { ativo: true, unidades: ['A', 'B'], semUnidade: false };
+      const tipos = E.TIPOS.map((t) => t.value).concat(['totem', 'ponto_baixa']);
+      for (const tipo of tipos)
+        for (const unidadeId of ['A', 'B', null]) {
+          const e = { id: `${tipo}-${unidadeId}`, tipo, ativo: true, unidadeId };
+          const agora = E.acoesDoEquipamento(e, naNuvem(desconhecida));
+          // Para os quatro tipos do servidor da loja, o mesmo que a loja COM servidor; para os outros, o de sempre (sem servidor).
+          const esperado = E.TIPOS_DO_SERVIDOR_DA_LOJA.includes(tipo) ? acoesAntigas(e, { servidorAtivo: ligadaEmTodas }) : acoesAntigas(e, { servidorAtivo: null });
+          assert.deepEqual(agora, esperado, `${tipo} na loja ${unidadeId}`);
+          // E nunca some o que não depende do lugar (imprimir teste, revogar).
+          const fora = (xs) => xs.filter((a) => !QUE_DEPENDEM_DO_LUGAR.includes(a));
+          assert.deepEqual(fora(agora), fora(acoesAntigas(e, { servidorAtivo: null })), `${tipo}: sumiu ação que não depende do lugar`);
+        }
+      // O caixa e o terminal de ponto da loja A seguem com o código e o configurar; a impressora, com o teste.
+      assert.deepEqual(E.acoesDoEquipamento({ id: 'p', tipo: 'pdv', ativo: true, unidadeId: 'A' }, naNuvem(desconhecida)), ['gerar_codigo', 'configurar', 'revogar']);
+      assert.deepEqual(E.acoesDoEquipamento({ id: 'i', tipo: 'impressora', ativo: true, unidadeId: 'A' }, naNuvem(desconhecida)), ['imprimir_teste', 'revogar']);
+      // Revogada há 2 dias: reativar só sabendo onde (a TV da loja B, sem servidor, depois da leitura).
+      const revogada = { ...tvB, ativo: false, revogadoEm: haMin(2 * 1440) };
+      assert.deepEqual(E.acoesDoEquipamento(revogada, naNuvem(desconhecida)), []);
+      assert.deepEqual(E.acoesDoEquipamento(revogada, naNuvem(E.presencaDepoisDaLeitura(desconhecida, srvSoEmA))), ['reativar']);
+      assert.deepEqual(E.acoesDoEquipamento({ ...revogada, unidadeId: 'A' }, naNuvem(E.presencaDepoisDaLeitura(desconhecida, srvSoEmA))), []);
+    });
+
+    caso('EDGE-R3-12: com a presença LIDA (ligada ou desligada), as ações são as de antes — em todos os tipos e situações', () => {
+      const presencas = [
+        { ativo: true, unidades: ['A'], semUnidade: false },
+        { ativo: false, unidades: [], semUnidade: false },
+        { ativo: true, unidades: ['A'], semUnidade: true }, // batida sem loja: vale para todas
+        { ativo: true }, // servidor antigo: só `ativo`
+      ];
+      const equipamentos = [];
+      for (const tipo of E.TIPOS.map((t) => t.value).concat(['totem']))
+        for (const unidadeId of ['A', 'B', null]) {
+          equipamentos.push({ id: `${tipo}-${unidadeId}`, tipo, ativo: true, unidadeId });
+          equipamentos.push({ id: `${tipo}-${unidadeId}-p`, tipo, ativo: true, unidadeId, padrao: true });
+          equipamentos.push({ id: `${tipo}-${unidadeId}-r`, tipo, ativo: false, unidadeId, revogadoEm: haMin(60) });
+          equipamentos.push({ id: `${tipo}-${unidadeId}-v`, tipo, ativo: false, unidadeId, revogadoEm: haMin(40 * 1440) });
+        }
+      equipamentos.push({ id: 'gogem', tipo: 'pdv', ativo: true, unidadeId: 'A', integrador: 'gogem' });
+      for (const s of presencas) {
+        const lida = E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, s);
+        for (const e of equipamentos)
+          for (const pode of [true, false])
+            for (const desatualizada of [false, true])
+              assert.deepEqual(
+                E.acoesDoEquipamento(e, { pode, desatualizada, noServidorDaLoja: false, presenca: lida }),
+                acoesAntigas(e, { pode, desatualizada, servidorAtivo: s }),
+                `${e.id} com ${JSON.stringify(s)}`,
+              );
+      }
+      // No servidor da loja (a rota responde sempre "sem servidor" lá): o de antes — e a presença nem conta (desconhecida também).
+      for (const presenca of [E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, { ativo: false, unidades: [], semUnidade: false }), E.presencaDepoisDaFalha(E.PRESENCA_AINDA_NAO_LIDA, semConexao())])
+        for (const e of equipamentos)
+          assert.deepEqual(
+            E.acoesDoEquipamento(e, { pode: true, desatualizada: false, noServidorDaLoja: true, presenca }),
+            acoesAntigas(e, { noServidorDaLoja: true, servidorAtivo: { ativo: false, unidades: [], semUnidade: false } }),
+            `${e.id} no servidor da loja`,
+          );
+    });
+
+    caso('EDGE-R3-12: a falha depois de uma leitura boa guarda a dela (com o aviso); a recusa (4xx) e a resposta fora do formato não valem como leitura', () => {
+      const boa = E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, srvSoEmA);
+      for (const falha of [semConexao(), { status: 503 }, { status: 502 }, { status: 429 }, { status: 408 }, new TypeError('Failed to fetch')]) {
+        const depois = E.presencaDepoisDaFalha(boa, falha);
+        assert.deepEqual(depois, { servidor: srvSoEmA, lida: true, falhou: true }, String(falha.status ?? falha.name));
+        assert.deepEqual(E.acoesDoEquipamento(tvA, naNuvem(depois)), ['revogar']);
+        assert.deepEqual(E.acoesDoEquipamento(tvB, naNuvem(depois)), ['ajustes_da_tela', 'gerar_codigo', 'configurar', 'revogar']);
+        assert.equal(E.avisoDaPresenca(depois), 'Não foi possível atualizar quais lojas têm servidor local (edge) ligado — mostrando a última leitura.');
+      }
+      for (const recusa of [{ status: 403 }, { status: 404 }, { status: 400 }]) {
+        const depois = E.presencaDepoisDaFalha(boa, recusa);
+        assert.deepEqual(depois, { servidor: null, lida: false, falhou: true }, String(recusa.status));
+        assert.equal(E.presencaNaLoja(depois, 'B'), 'desconhecida');
+        assert.deepEqual(E.acoesDoEquipamento(tvB, naNuvem(depois)), ['revogar']);
+      }
+      // Um 200 fora do formato não é "nenhum servidor": sem leitura antes, desconhecida com o aviso; com uma, fica a dela.
+      for (const torta of [null, undefined, {}, [], 'ok', { ativo: 'sim' }, { unidades: ['A'] }]) {
+        assert.deepEqual(E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, torta), { servidor: null, lida: false, falhou: true }, JSON.stringify(torta));
+        assert.deepEqual(E.presencaDepoisDaLeitura(boa, torta), { servidor: srvSoEmA, lida: true, falhou: true }, JSON.stringify(torta));
+      }
+      // Antes da 1ª resposta: desconhecida, sem aviso (a leitura está a caminho) — as ações esperam.
+      assert.equal(E.avisoDaPresenca(E.PRESENCA_AINDA_NAO_LIDA), null);
+      assert.deepEqual(E.acoesDoEquipamento(tvB, naNuvem(E.PRESENCA_AINDA_NAO_LIDA)), ['revogar']);
+    });
+
+    caso('EDGE-R3-12: o cadastro novo — impressora, KDS, estação e tela de senhas esperam a presença; os outros tipos, não', () => {
+      const desconhecida = E.presencaDepoisDaFalha(E.PRESENCA_AINDA_NAO_LIDA, semConexao());
+      const lida = E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, srvSoEmA);
+      for (const tipo of E.TIPOS.map((t) => t.value)) {
+        const doServidor = E.TIPOS_DO_SERVIDOR_DA_LOJA.includes(tipo);
+        assert.equal(E.ondeSeConfigura({ tipo, unidadeId: 'B' }, desconhecida, false), doServidor ? 'nao_se_sabe' : 'aqui', tipo);
+        assert.equal(E.ondeSeConfigura({ tipo, unidadeId: 'A' }, lida, false), doServidor ? 'no_servidor_da_loja' : 'aqui', tipo);
+        assert.equal(E.ondeSeConfigura({ tipo, unidadeId: 'B' }, lida, false), 'aqui', tipo);
+        assert.equal(E.ondeSeConfigura({ tipo, unidadeId: 'A' }, desconhecida, true), 'aqui', `${tipo} no servidor da loja`);
+      }
+      const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8').replace(/\r\n/g, '\n');
+      assert.match(form, /const ondeCadastra = novo \? ondeSeConfigura\(\{ tipo: f\.tipo, unidadeId: f\.unidadeId \|\| null \}, presenca, NO_SERVIDOR_DA_LOJA\) : 'aqui';/);
+      assert.match(form, /const travadoPeloServidor = ondeCadastra === 'no_servidor_da_loja';/);
+      assert.match(form, /const semSaberOnde = ondeCadastra === 'nao_se_sabe';/);
+      assert.match(form, /if \(salvando \|\| travadoPeloServidor \|\| semSaberOnde\) return;/);
+      assert.match(form, /disabled=\{salvando \|\| travadoPeloServidor \|\| semSaberOnde\}/);
+      assert.match(form, /\{semSaberOnde && \(\n\s+<p role="alert"/);
+      assert.doesNotMatch(form, /servidorAtivoNaLoja\(servidorAtivo/, 'o formulário voltou a ler a presença sem o "não li"');
+    });
+
+    caso('EDGE-R3-12: a página — a presença em três estados, o aviso com "Tentar de novo" que relê SÓ a presença, as ações pela regra pura', () => {
+      const p = pagina();
+      assert.match(p, /const \[presenca, setPresenca\] = useState<PresencaLida>\(PRESENCA_AINDA_NAO_LIDA\);/);
+      assert.doesNotMatch(p, /useState<ServidorAtivo>/, 'a presença voltou a ser um valor só ("não li" = "nenhum servidor")');
+      assert.doesNotMatch(p, /setServidorAtivo\(/);
+      assert.doesNotMatch(p, /const doServidorLocal =/, 'a regra das ações voltou para dentro da página');
+      // O `lerPresenca`: só a presença, pela fila da recarga, com o sucesso e a FALHA tratados.
+      const ini = p.indexOf('const lerPresenca = useCallback(() => {');
+      const fim = p.indexOf('}, [lerPresencaUma]);', ini);
+      assert.ok(ini > 0 && fim > ini, 'o `lerPresenca` sumiu');
+      const corpo = p.slice(ini, fim);
+      assert.deepEqual(corpo.match(/api\.\w+\(/g), ['api.edgeAtivo('], 'o "Tentar de novo" da presença relê outra coisa');
+      assert.match(corpo, /\(r: any\) => setPresenca\(\(p\) => presencaDepoisDaLeitura\(p, r\)\),/);
+      assert.match(corpo, /\(e\) => setPresenca\(\(p\) => presencaDepoisDaFalha\(p, e\)\),/);
+      assert.match(corpo, /\(\) => setRelendoPresenca\(false\),/);
+      // O aviso (só na nuvem — no servidor da loja a presença não conta) com o "Tentar de novo" no padrão das faixas vizinhas.
+      assert.match(p, /const avisoPresenca = NO_SERVIDOR_DA_LOJA \? null : avisoDaPresenca\(presenca\);/);
+      assert.match(
+        p,
+        /\{avisoPresenca && \(\n\s+<div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn\/40 bg-warn\/10 px-3 py-2 text-sm">\n\s+<span className="min-w-0">\{avisoPresenca\}<\/span>\n\s+<Button type="button" variant="outline" size="sm" disabled=\{relendoPresenca\} onClick=\{\(\) => void lerPresenca\(\)\}>\{relendoPresenca \? 'Tentando…' : 'Tentar de novo'\}<\/Button>/,
+      );
+      // As ações (lista e "Por PC" usam o mesmo `acoesDe`) e o formulário recebem a presença com os três estados.
+      assert.match(p, /const acoesDe = \(e: any\): Acao<any>\[\] =>\n\s+acoesDoEquipamento\(e, \{ pode, desatualizada, noServidorDaLoja: NO_SERVIDOR_DA_LOJA, presenca \}\)\.map\(\(a\) => ACOES\[a\]\);/);
+      assert.match(p, /presenca=\{presenca\}/);
+      assert.match(p, /const servidorAtivo = presenca\.servidor;/);
     });
   }
 

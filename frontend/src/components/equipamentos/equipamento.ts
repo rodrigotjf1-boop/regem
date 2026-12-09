@@ -49,6 +49,98 @@ export function servidorAtivoNaLoja(s: ServidorAtivo, unidadeId: string | null |
 /** Os tipos configurados no servidor da loja quando ele está ligado (a nuvem recusa — `garantirConfigLocal`). */
 export const TIPOS_DO_SERVIDOR_DA_LOJA: readonly string[] = ['impressora', 'kds', 'estacao_impressao', 'tela_senhas'];
 
+// ───────────── A presença do servidor da loja que não foi lida (EDGE-R3-12, auditoria do Edge R3, PDF 6062b7b7, 09/12/2026; V37) ─────────────
+// Na nuvem, a 1ª leitura de `/equipamento/edge-ativo` que falhava deixava a presença em `null` — o mesmo que "nenhuma loja com
+// servidor": a TV da loja COM servidor oferecia "Gerar código" e "Configurar", sem aviso nem "Tentar de novo", e filtrar a loja
+// não mudava nada até uma recarga dar certo. Agora a presença tem três estados — LIGADA, DESLIGADA e DESCONHECIDA (ainda não lida,
+// ou a leitura falhou sem uma boa antes). Desconhecida suspende SÓ o que depende de onde o equipamento se configura (gerar código,
+// configurar, ajustes da tela, reativar e o cadastro de impressora, KDS, estação e tela de senhas); o resto segue. A falha de
+// passagem depois de uma leitura boa guarda a dela, com o aviso; a recusa (4xx) e a resposta fora do formato não valem como
+// leitura. O servidor confere a presença de novo em cada porta (`garantirConfigLocal`) — a tela é que não pode orientar errado.
+
+/** A presença na tela: a última resposta boa (`servidor`), se já houve uma (`lida`) e se a última leitura falhou (`falhou`). */
+export type PresencaLida = { servidor: ServidorAtivo; lida: boolean; falhou: boolean };
+/** Antes da 1ª resposta: desconhecida, sem aviso (a leitura está a caminho). */
+export const PRESENCA_AINDA_NAO_LIDA: PresencaLida = { servidor: null, lida: false, falhou: false };
+
+/** A resposta serve como leitura? Um objeto com `ativo` verdadeiro ou falso (o servidor antigo manda só ele). */
+const ehRespostaDePresenca = (r: unknown): r is NonNullable<ServidorAtivo> =>
+  !!r && typeof r === 'object' && typeof (r as { ativo?: unknown }).ativo === 'boolean';
+
+/** A presença depois de uma resposta 200: a resposta (se está no formato); fora dele, é falha — fica a de antes, com o aviso. */
+export function presencaDepoisDaLeitura(antes: PresencaLida, r: unknown): PresencaLida {
+  return ehRespostaDePresenca(r) ? { servidor: r, lida: true, falhou: false } : { ...antes, falhou: true };
+}
+
+/**
+ * A presença depois de uma leitura que falhou: a falha de passagem (rede, 408, 429, 5xx) guarda a última leitura boa (se houver),
+ * com o aviso; a recusa (4xx) esquece — fica desconhecida (a mesma régua da lista, `falhaDePassagemDaLista`).
+ */
+export function presencaDepoisDaFalha(antes: PresencaLida, e: unknown): PresencaLida {
+  return falhaDePassagemDaLista(e) ? { ...antes, falhou: true } : { servidor: null, lida: false, falhou: true };
+}
+
+/** A presença do servidor na loja do equipamento: ligada, desligada ou desconhecida (nunca o "desligada" por não ter lido). */
+export function presencaNaLoja(p: PresencaLida, unidadeId: string | null | undefined): 'ligada' | 'desligada' | 'desconhecida' {
+  if (!p.lida) return 'desconhecida';
+  return servidorAtivoNaLoja(p.servidor, unidadeId) ? 'ligada' : 'desligada';
+}
+
+/**
+ * Onde o equipamento se configura: `aqui` (por esta tela), `no_servidor_da_loja` (a loja dele tem servidor ligado e o tipo é dos
+ * que o servidor da loja guarda) ou `nao_se_sabe` (um desses tipos com a presença desconhecida). Os outros tipos, e tudo no próprio
+ * servidor da loja (`noServidorDaLoja` — lá a presença não conta: a configuração é dele), são `aqui`.
+ */
+export type OndeSeConfigura = 'aqui' | 'no_servidor_da_loja' | 'nao_se_sabe';
+export function ondeSeConfigura(
+  e: { tipo?: string | null; unidadeId?: string | null } | null | undefined,
+  p: PresencaLida,
+  noServidorDaLoja: boolean,
+): OndeSeConfigura {
+  if (noServidorDaLoja || !TIPOS_DO_SERVIDOR_DA_LOJA.includes(String(e?.tipo ?? ''))) return 'aqui';
+  const na = presencaNaLoja(p, e?.unidadeId ?? null);
+  return na === 'ligada' ? 'no_servidor_da_loja' : na === 'desligada' ? 'aqui' : 'nao_se_sabe';
+}
+
+/** As ações da linha de um equipamento, na ordem em que aparecem. */
+export type AcaoDoEquipamento = 'imprimir_teste' | 'ajustes_da_tela' | 'gerar_codigo' | 'configurar' | 'revogar' | 'reativar';
+
+/**
+ * As ações que a linha oferece. `pode` = o perfil mexe no cadastro; `desatualizada` = a lista é a da última leitura, só para
+ * consulta (EDGE-R2-31); `noServidorDaLoja` = a tela roda no servidor da loja (o celular do app e a ponte do chat só pela nuvem).
+ * Gerar código, configurar, os ajustes da tela e reativar dependem de onde o equipamento se configura: só com ele `aqui`. Com a
+ * presença desconhecida, eles esperam; imprimir teste e revogar seguem (EDGE-R3-12).
+ */
+export function acoesDoEquipamento(
+  e: any,
+  c: { pode: boolean; desatualizada: boolean; noServidorDaLoja: boolean; presenca: PresencaLida },
+): AcaoDoEquipamento[] {
+  const soPelaNuvem = c.noServidorDaLoja && (e.tipo === 'atendimento' || e.tipo === 'ponte_chat');
+  if (!c.pode || c.desatualizada || soPelaNuvem) return [];
+  const aqui = ondeSeConfigura(e, c.presenca, c.noServidorDaLoja) === 'aqui';
+  // Revogado há até 30 dias: dá para desfazer (ERR-236) — onde se configura (impressora/KDS/estação de loja com servidor, nele).
+  if (!e.ativo) return podeReativar(e) && aqui ? ['reativar'] : [];
+  const acoes: AcaoDoEquipamento[] = [];
+  if (e.tipo === 'impressora') acoes.push('imprimir_teste');
+  if (e.tipo === 'tela_senhas' && aqui) acoes.push('ajustes_da_tela');
+  if ((['pdv', 'salao'].includes(e.tipo) && !ehGogem(e)) || (['estacao_impressao', 'tela_senhas', 'atendimento', 'ponte_chat'].includes(e.tipo) && aqui))
+    acoes.push('gerar_codigo');
+  if (aqui) acoes.push('configurar');
+  if (!e.padrao) acoes.push('revogar');
+  return acoes;
+}
+
+/**
+ * O aviso da presença que não foi lida (V37: "não li" ≠ desligada), ou `null` com a leitura em dia. Sem leitura boa, diz o que fica
+ * suspenso; com uma, que a tela segue com ela.
+ */
+export function avisoDaPresenca(p: PresencaLida): string | null {
+  if (!p.falhou) return null;
+  return p.lida
+    ? 'Não foi possível atualizar quais lojas têm servidor local (edge) ligado — mostrando a última leitura.'
+    : 'Não foi possível saber quais lojas têm servidor local (edge) ligado. Até conseguir, gerar código, configurar e reativar impressoras, KDS, estações de impressão e telas de senhas ficam suspensos — na loja com servidor, isso se faz nele, não aqui.';
+}
+
 const TIPO_LABEL: Record<string, string> = {
   pdv: 'Terminal de PDV',
   salao: 'Sub-PDV Salão',
