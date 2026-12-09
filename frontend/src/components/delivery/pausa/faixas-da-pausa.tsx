@@ -187,7 +187,11 @@ export function FaixasDaPausa({
             <div className="min-w-0 flex-1 basis-56">
               <p className="text-sm font-bold">
                 <span className="mr-2 rounded bg-warn px-1.5 py-0.5 text-xs font-bold text-foreground">{c.nome}</span>
-                {s.tom === 'erro' ? 'Continua pausado no canal' : 'Reabrindo no canal'}
+                {s.tom === 'erro'
+                  ? 'Continua pausado no canal'
+                  : c.reabertura?.situacao === 'conferindo'
+                    ? 'Conferindo no canal'
+                    : 'Reabrindo no canal'}
               </p>
               <p role={s.tom === 'erro' ? 'alert' : 'status'} className="mt-1 flex items-start gap-1.5 text-xs font-semibold">
                 <span aria-hidden="true" className={cn('mt-1 h-2 w-2 shrink-0 rounded-full', s.tom === 'erro' ? 'bg-destructive' : 'bg-warn')} />

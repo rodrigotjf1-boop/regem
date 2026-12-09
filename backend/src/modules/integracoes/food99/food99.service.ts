@@ -699,12 +699,20 @@ export class Food99Service {
    * marca não existe, e a troca da loja da 99 nesse meio mandava a pausa (e a reabertura) à loja nova. Confere também.
    * `prazo` (INT-R1-62): o fim da pausa e o relógio — conferido logo antes do envio da pausa (a leitura do token pode levar
    * segundos): vencido, nada sai (`venceu`) e a rotina reconcilia sem iniciar pausa nova.
+   *
+   * INT-R1-72 (auditoria de Integrações R1 d8e23ffe): `antesDoEnvio` roda LOGO ANTES do POST da pausa, depois de todas as
+   * conferências — a rotina grava ali a marca da tentativa (a pausa pode ficar na 99 mesmo sem a resposta chegar); devolve
+   * false quando a pausa mudou no meio, e nada sai (`mudou`). `enviado` = o POST saiu (a resposta pode ter se perdido). E
+   * `{ ler: true }` lê o detalhe da loja (doc 1943 `GET /v1/shop/shop/detail`, o mesmo `auth_token` do envio) com as mesmas
+   * conferências do vínculo: é por ele que a reabertura confere se a pausa cuja resposta se perdeu ficou lá (`situacao`;
+   * nula = não deu para ler).
    */
   async situacaoDaLoja(
     tenantId: string,
-    pedido: { pausar: { pauseTime: number; motivo: number } } | { reabrir: true },
+    pedido: { pausar: { pauseTime: number; motivo: number } } | { reabrir: true } | { ler: true },
     vinculo?: { unidadeId: string | null; loja99?: string | null; lojaDaIntencao?: string | null },
     prazo?: { ate: Date; relogio: () => Date },
+    antesDoEnvio?: (loja99: string) => Promise<boolean>,
   ): Promise<{
     ok: boolean;
     errno: number;
@@ -712,6 +720,9 @@ export class Food99Service {
     semIntegracao?: true;
     vinculoMudou?: true;
     venceu?: true;
+    mudou?: true;
+    enviado?: true;
+    situacao?: SituacaoNoCanal | null;
     loja99?: string;
   }> {
     let ig: IntegFood99 | null;
@@ -733,11 +744,31 @@ export class Food99Service {
     }
     const tk = await this.authToken(ig).catch(() => null);
     if (!tk) return { ok: false, errno: 10100, errmsg: null };
+    if ('ler' in pedido) {
+      const q = new URLSearchParams({ auth_token: tk }).toString();
+      const res = await fetchExterno(`${BASE}/v1/shop/shop/detail?${q}`, { method: 'GET' }).catch(() => null);
+      const j: any = res ? await res.json().catch(() => null) : null;
+      const errno = Number(j?.errno ?? -1);
+      // Sem o detalhe, ou sem campo de situação reconhecível: "não li" (nunca "aberta").
+      const situacao = errno === 0 ? situacaoDa99(j?.data, new Date(), 'leitura') : null;
+      if (!situacao) this.logger.warn(`shop/detail loja=${ig.appShopId} errno=${errno}: a situação da loja não foi lida para a pausa`);
+      return { ok: !!situacao, errno, errmsg: j?.errmsg ? String(j.errmsg).slice(0, 200) : null, situacao, loja99 };
+    }
     if ('pausar' in pedido) {
       const { pauseTime, motivo } = pedido.pausar;
       if (![1, 2, 3, 4].includes(pauseTime) || !(motivo >= 1001 && motivo <= 1006 && Number.isInteger(motivo)))
         return { ok: false, errno: 10002, errmsg: 'tempo ou motivo fora da lista da 99' };
       if (prazo && prazo.relogio().getTime() >= prazo.ate.getTime()) return { ok: false, errno: -5, errmsg: null, venceu: true, loja99 };
+      if (antesDoEnvio) {
+        let seguir = false;
+        try {
+          seguir = await antesDoEnvio(loja99);
+        } catch (e: any) {
+          this.logger.warn(`setStatus loja=${ig.appShopId}: a tentativa não foi gravada — nada enviado (${e?.message ?? e})`);
+          return { ok: false, errno: -1, errmsg: null, loja99 };
+        }
+        if (!seguir) return { ok: false, errno: -6, errmsg: null, mudou: true, loja99 };
+      }
     }
     const campos =
       'pausar' in pedido
@@ -746,7 +777,7 @@ export class Food99Service {
     const j = await this.postJson('/v1/shop/shop/setStatus', tk, campos).catch(() => ({ errno: -1 }));
     const errno = Number(j?.errno ?? -1);
     if (errno !== 0) this.logger.warn(`setStatus loja=${ig.appShopId} errno=${errno}: ${String(j?.errmsg ?? '').slice(0, 120)}`);
-    return { ok: errno === 0, errno, errmsg: j?.errmsg ? String(j.errmsg).slice(0, 200) : null, loja99 };
+    return { ok: errno === 0, errno, errmsg: j?.errmsg ? String(j.errmsg).slice(0, 200) : null, loja99, enviado: true };
   }
 
   // ===== O cardápio item a item (R3 F2 da Gestão do catálogo; mig 402) =====

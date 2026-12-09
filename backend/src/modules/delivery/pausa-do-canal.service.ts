@@ -215,8 +215,9 @@ export class PausaDoCanalService {
       return l.canal === canal && (l.unidade_id == null || (u !== undefined && l.unidade_id === u));
     };
     const daLoja = (canal: CanalDaPausa) => pausaDaLinha(linhas.find(daLojaDoCanal(canal)), agora);
-    // A recusa vem antes da espera, e a espera antes da confirmação (a loja e a empresa toda podem ter linhas).
-    const PESO = { erro: 0, reabrindo: 1, reaberta: 2 } as const;
+    // A recusa vem antes da espera, e a espera antes da confirmação (a loja e a empresa toda podem ter linhas). "Conferindo"
+    // (INT-R1-72: a resposta da pausa se perdeu e a rotina confere no canal) também é espera.
+    const PESO = { erro: 0, reabrindo: 1, conferindo: 1, reaberta: 2 } as const;
     const reaberturaDe = (canal: CanalDaPausa): ReaberturaNoCanal | null =>
       semPausa
         .filter(daLojaDoCanal(canal))
