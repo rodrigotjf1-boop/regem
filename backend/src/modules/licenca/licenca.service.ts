@@ -39,7 +39,7 @@ import { verificarTotp, gerarSegredoBase32, otpauthUri } from '../distribuicao/t
 import { enviarCodigoVerificacao } from '../../common/mailer';
 import { PLANOS } from './planos';
 import { saudeDoLojista } from './saude-do-servidor';
-import { batidaDePresenca, ultimoSyncDaBatida } from './batida-do-servidor';
+import { batidaDePresenca, cicloDaBatida, MEDICAO_GUARDADA_VALE_MS, ultimoSyncDaBatida } from './batida-do-servidor';
 import {
   gravarTravaDaEmpresa,
   lojaDoFiltro,
@@ -1212,12 +1212,31 @@ export class LicencaService {
       // quando o servidor completou um ciclo pela última vez. A batida antecipada (sem saúde)
       // mantém a anterior — depois de semanas sem internet, ela chega antes do pull e o
       // `recebido_em` sozinho faria a nuvem achar que o servidor nunca sumiu (ver o pull).
+      // EDGE-R3-11 (auditoria do Edge R3, PDF 6062b7b7): o identificador do ciclo da batida completa (`batida-do-servidor.ts`), que
+      // vai guardado na própria saúde (sem migration) — só o conferido; o fora do formato sai.
+      const ciclo = completa ? cicloDaBatida(dto) : null;
       const saude =
         estado.saude && typeof estado.saude === 'object' && !Array.isArray(estado.saude)
-          ? JSON.stringify({ ...estado.saude, fimDeCicloEm: new Date().toISOString() })
+          ? JSON.stringify({ ...estado.saude, ciclo: ciclo ?? undefined, fimDeCicloEm: new Date().toISOString() })
           : estado.saude
             ? JSON.stringify(estado.saude)
             : null;
+      // EDGE-R3-11: duas batidas COMPLETAS entregues fora de ordem (a de 75 s antes — sync ok, 12.000 MB — chegando depois da do ciclo
+      // seguinte — HTTP 502, 256 MB) trocavam o estado, o erro, o disco e a saúde pelos velhos: a tela passava de "pede atenção" a
+      // "em dia". Agora a ATRASADA — a do mesmo banco da loja (`epoca`) com a sequência que não passa da guardada — só registra o
+      // contato (`recebido_em`); a medição guardada vale até chegar uma mais nova. A conta é na linha travada pelo `on conflict`
+      // (duas batidas juntas se enfileiram — V64/V139). Daemon antigo (sem o ciclo), banco recriado (outra época) ou a guardada sem
+      // medição aceita há `MEDICAO_GUARDADA_VALE_MS` (a cópia restaurada com o relógio atrasado): vale a que chega, como antes.
+      const atrasada = ciclo
+        ? sql`(case
+              when edge_status.saude->'ciclo'->>'epoca' is distinct from ${ciclo.epoca}::text then false
+              when coalesce(edge_status.saude->'ciclo'->>'seq', '') !~ '^[0-9]{1,15}$' then false
+              when (edge_status.saude->'ciclo'->>'seq')::bigint < ${ciclo.seq}::bigint then false
+              when coalesce(edge_status.saude->>'fimDeCicloEm', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' then false
+              when (edge_status.saude->>'fimDeCicloEm')::timestamptz
+                   <= now() - interval '1 millisecond' * ${MEDICAO_GUARDADA_VALE_MS}::double precision then false
+              else true end)`
+        : sql`false`;
       // DP-4 (conferência da rodada 2 do edge, 30/11/2026): só a batida do FIM do ciclo (`comSaude`) mede o disco. A batida
       // antecipada (ciclo longo, restauração) gravava `null` por cima da medida — a tela dizia "medição indisponível" e o vigia
       // fechava o "disco baixo" como recuperado e o reabria na batida seguinte. Agora ela mantém a medida; a do fim do ciclo
@@ -1235,21 +1254,24 @@ export class LicencaService {
           ${completa ? estado.estado : null}, ${ultimoSyncSql}, ${estado.discoLivreMb}, ${estado.clientes},
           ${estado.fingerprint}, ${saude}, ${completa ? estado.erro : null}, now())
         on conflict (equipamento_id) do update set
-          tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id, versao = excluded.versao,
-          estado = case when ${completa}::boolean then excluded.estado else edge_status.estado end,
-          ultimo_sync = greatest(
+          tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id,
+          versao = case when ${atrasada} then edge_status.versao else excluded.versao end,
+          estado = case when ${completa}::boolean and not ${atrasada} then excluded.estado else edge_status.estado end,
+          ultimo_sync = case when ${atrasada} then edge_status.ultimo_sync else greatest(
             excluded.ultimo_sync,
             -- o guardado no FUTURO (gravado por um daemon antigo com o relogio adiantado, antes do least) nao segura o novo
-            case when excluded.ultimo_sync is null or edge_status.ultimo_sync <= now() then edge_status.ultimo_sync end),
-          disco_livre_mb = case when ${mediuDisco}::boolean then excluded.disco_livre_mb else edge_status.disco_livre_mb end,
-          clientes = excluded.clientes,
-          fingerprint = coalesce(excluded.fingerprint, edge_status.fingerprint),
-          saude = coalesce(excluded.saude, edge_status.saude),
-          erro = case when ${completa}::boolean then excluded.erro else edge_status.erro end,
+            case when excluded.ultimo_sync is null or edge_status.ultimo_sync <= now() then edge_status.ultimo_sync end) end,
+          disco_livre_mb = case when ${mediuDisco}::boolean and not ${atrasada} then excluded.disco_livre_mb else edge_status.disco_livre_mb end,
+          clientes = case when ${atrasada} then edge_status.clientes else excluded.clientes end,
+          fingerprint = case when ${atrasada} then edge_status.fingerprint else coalesce(excluded.fingerprint, edge_status.fingerprint) end,
+          saude = case when ${atrasada} then edge_status.saude else coalesce(excluded.saude, edge_status.saude) end,
+          erro = case when ${completa}::boolean and not ${atrasada} then excluded.erro else edge_status.erro end,
           recebido_em = now()
-        returning ultimo_sync, fingerprint`);
+        returning ultimo_sync, fingerprint, saude->'ciclo'->>'epoca' as ciclo_epoca, saude->'ciclo'->>'seq' as ciclo_seq`);
       if (!completa) return { ok: true, ...extra };
       const agora = (r0.rows ?? r0)[0] ?? {};
+      // EDGE-R3-11: a atrasada (a guardada ficou — outra mais nova já tinha chegado) só registrou o contato: também não vira amostra.
+      if (ciclo && !(agora.ciclo_epoca === ciclo.epoca && Number(agora.ciclo_seq) === ciclo.seq)) return { ok: true, ...extra };
       // Histórico amostrado: só grava se a última linha DESTA MÁQUINA tem mais de 30 min (EDGE-R1-107). Antes a janela era da
       // empresa e da loja: na troca de servidor, a batida da máquina velha suprimia a amostra da nova (e vice-versa) — o
       // histórico guardava uma só. A máquina é a impressão digital que a batida completa manda (a mesma da ativação).
