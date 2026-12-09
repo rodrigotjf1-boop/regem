@@ -498,6 +498,24 @@ try {
     assert.equal(sem.frases[0], '"Combo da casa" ganha o código 3000 e passa a ser marcado "Está na 99": a venda pela 99 baixa o estoque dele.');
     assert.match(sem.frases[1], /e ele fica pausado, como lá: nada muda na 99\.$/);
   });
+  caso('INT-R1-86: a gaveta manda a prévia que mostrou (a mesma função do texto); INT-R1-77: o "Usar o preço" manda o produto confirmado', () => {
+    // A prévia do "Ligar" é a mesma do servidor (conferencia.regras.ts › previaDoLigar): o código, o preço único e a pausa.
+    assert.deepEqual(cf.previaDoLigar(APPL), { pdv: '3000', preco: 59.9, pausado: false });
+    assert.deepEqual(cf.previaDoLigar({ ...APPL, precos: [10, 12], pausado: true }), { pdv: '3000', preco: null, pausado: true });
+    // O texto da gaveta sai da mesma prévia que o pedido leva: R$ 22 e pausado na leitura = o texto diz R$ 22 e pausado.
+    const nova = cf.efeitoDeLigar({ id: 'p', nome: 'Batata', codigo: '' }, { ...APPL, pdv: '909', precos: [22], pausado: true }, 'ifood');
+    assert.match(nova.frases.join(' '), /R\$\s22,00/);
+    assert.match(nova.frases.join(' '), /fica pausado/);
+    // "Usar o preço do app": a linha aprovada leva o produto do Regem que a tela mostrou (o servidor recusa se o código mudou de dono).
+    assert.deepEqual(cf.precoAprovado(L({ chave: 'pdv:101', precos: [25], regem: { id: 'pA', nome: 'Hambúrguer A', preco: 19, ativo: true } })), {
+      chave: 'pdv:101',
+      preco: 25,
+      regemId: 'pA',
+    });
+    const fonteTela = readFileSync(join(raiz, '..', 'components', 'catalogo', 'conferir-apps.tsx'), 'utf8');
+    assert.match(fonteTela, /previa: previaDoLigar\(alvo\)/, 'o "Ligar" manda a prévia da linha que a gaveta mostrou');
+    assert.match(fonteTela, /code === 'PREVIA_MUDOU'/, 'a prévia que mudou relê e mostra a nova');
+  });
   caso('F4b: "Corrigir o código" só aceita o código de um item "só no app"; diz qual é e por que não', () => {
     const itens = [
       APPL,

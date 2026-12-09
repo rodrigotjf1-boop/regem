@@ -8,6 +8,8 @@ import {
   pendentes,
   precisaLer,
   precosParaUsar,
+  previaDoLigar,
+  previaMudou,
   type DoApp,
   type DoRegem,
 } from './conferencia.regras';
@@ -224,7 +226,7 @@ describe('comparar pelo código PDV', () => {
       expect(por('Diferente')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente' });
       expect(por('Grátis')).toMatchObject({ situacao: 'igual', motivo: null });
       // "Usar o preço do app" recusa: não há preço lá.
-      expect(precosParaUsar(linhas, [{ chave: por('Sem preço')!.chave, preco: 25 }]).recusas[0].motivo).toMatch(/sem preço no app/);
+      expect(precosParaUsar(linhas, [{ chave: por('Sem preço')!.chave, preco: 25, regemId: 'p1' }]).recusas[0].motivo).toMatch(/sem preço no app/);
     }
   });
   it('"sem a marca": bate pelo código com UM produto sem "Está no <app>" — vem antes do preço; inativo diz o motivo; repetido e opção nunca', () => {
@@ -431,15 +433,15 @@ describe('as ações', () => {
   });
   it('"usar o preço do app": só preço diferente (ou em branco) com UM preço no app; o resto volta com o motivo', () => {
     const r = precosParaUsar(linhas, [
-      { chave: 'pdv:1', preco: 29.9 },
-      { chave: 'pdv:3', preco: 12 },
-      { chave: 'pdv:2', preco: 10 },
-      { chave: 'pdv:4', preco: 5 },
-      { chave: 'pdv:9', preco: 1 },
+      { chave: 'pdv:1', preco: 29.9, regemId: 'p1' },
+      { chave: 'pdv:3', preco: 12, regemId: 'p3' },
+      { chave: 'pdv:2', preco: 10, regemId: 'p2' },
+      { chave: 'pdv:4', preco: 5, regemId: 'p4' },
+      { chave: 'pdv:9', preco: 1, regemId: 'p9' },
     ]);
     expect(r.usar).toEqual([
-      { chave: 'pdv:1', regemId: 'p1', nome: 'A no Regem', de: 32.9, para: 29.9 },
-      { chave: 'pdv:3', regemId: 'p3', nome: 'C', de: null, para: 12 },
+      { chave: 'pdv:1', regemId: 'p1', nome: 'A no Regem', pdv: '1', de: 32.9, para: 29.9 },
+      { chave: 'pdv:3', regemId: 'p3', nome: 'C', pdv: '3', de: null, para: 12 },
     ]);
     expect(r.recusas.map((x) => x.chave)).toEqual(['pdv:2', 'pdv:4', 'pdv:9']);
     expect(r.recusas[1].motivo).toMatch(/preços diferentes nos grupos/);
@@ -454,13 +456,67 @@ describe('as ações', () => {
       ignorados: new Set(),
     });
     // Antes: o servidor gravava os R$ 32 da leitura de agora e a tela dizia "R$ 24".
-    const r = precosParaUsar(agora, [{ chave: 'pdv:7', preco: 24 }]);
+    const r = precosParaUsar(agora, [{ chave: 'pdv:7', preco: 24, regemId: 'p7' }]);
     expect(r.usar).toEqual([]);
     expect(r.recusas).toEqual([
       expect.objectContaining({ chave: 'pdv:7', codigo: 'PRECO_MUDOU', precoAgora: 32, regemAgora: 20, motivo: expect.stringMatching(/mudou para R\$\s?32,00/) }),
     ]);
     // O que a tela mostrou é o que está lá: grava o valor aprovado (o "de" é o do Regem de agora).
-    expect(precosParaUsar(agora, [{ chave: 'pdv:7', preco: 32 }]).usar).toEqual([{ chave: 'pdv:7', regemId: 'p7', nome: 'Combo', de: 20, para: 32 }]);
+    expect(precosParaUsar(agora, [{ chave: 'pdv:7', preco: 32, regemId: 'p7' }]).usar).toEqual([{ chave: 'pdv:7', regemId: 'p7', nome: 'Combo', pdv: '7', de: 20, para: 32 }]);
+  });
+  it('INT-R1-77: a tela aprovou R$ 25 para o Hambúrguer A (código 101) e o 101 passou ao Hambúrguer B — nada grava, a recusa diz o produto de agora', () => {
+    const app101 = [app({ id: 'i0', pdv: '101', nome: 'Hambúrguer', precos: [25] })];
+    const antes = comparar({
+      canal: 'ifood',
+      tipo: 'item',
+      doApp: app101,
+      doRegem: [regem({ id: 'pA', nome: 'Hambúrguer A', codigo: '101', preco: 19 }), regem({ id: 'pB', nome: 'Hambúrguer B', codigo: '102', preco: 14 })],
+      ignorados: new Set(),
+    });
+    const de101 = (ls: typeof antes) => ls.find((l) => l.chave === 'pdv:101');
+    expect(de101(antes)).toMatchObject({ situacao: 'preco', regem: { id: 'pA' } });
+    // O cadastro muda: A libera o 101 e o B fica com ele. A chave da linha continua `pdv:101`, o preço do app continua R$ 25.
+    const agora = comparar({
+      canal: 'ifood',
+      tipo: 'item',
+      doApp: app101,
+      doRegem: [regem({ id: 'pA', nome: 'Hambúrguer A', codigo: '100', preco: 19 }), regem({ id: 'pB', nome: 'Hambúrguer B', codigo: '101', preco: 14 })],
+      ignorados: new Set(),
+    });
+    expect(de101(agora)).toMatchObject({ situacao: 'preco', regem: { id: 'pB' } });
+    // A confirmação que a tela mandou (a linha do A): antes gravava R$ 25 no B.
+    const r = precosParaUsar(agora, [{ chave: 'pdv:101', preco: 25, regemId: 'pA' }]);
+    expect(r.usar).toEqual([]);
+    expect(r.recusas).toEqual([
+      expect.objectContaining({
+        chave: 'pdv:101',
+        codigo: 'PRODUTO_MUDOU',
+        regemIdAgora: 'pB',
+        regemNomeAgora: 'Hambúrguer B',
+        motivo: expect.stringMatching(/agora é de "Hambúrguer B" no Regem, não do produto que você confirmou/),
+      }),
+    ]);
+    // O código que não liga mais a produto nenhum: também nada grava.
+    const semProduto = comparar({ canal: 'ifood', tipo: 'item', doApp: app101, doRegem: [regem({ id: 'pA', nome: 'Hambúrguer A', codigo: '100', preco: 19 })], ignorados: new Set() });
+    expect(precosParaUsar(semProduto, [{ chave: 'pdv:101', preco: 25, regemId: 'pA' }]).recusas).toEqual([
+      expect.objectContaining({ codigo: 'PRODUTO_MUDOU', regemIdAgora: null, motivo: expect.stringMatching(/não liga mais ao produto que você confirmou/) }),
+    ]);
+    // Confirmado de novo para o B (a tela releu): grava no B, que é o que a pessoa viu.
+    expect(precosParaUsar(agora, [{ chave: 'pdv:101', preco: 25, regemId: 'pB' }]).usar).toEqual([
+      { chave: 'pdv:101', regemId: 'pB', nome: 'Hambúrguer B', pdv: '101', de: 14, para: 25 },
+    ]);
+  });
+  it('INT-R1-86: a prévia do "Ligar" e a gravação pela mesma função — R$ 14 e disponível vistos × R$ 22 e pausado agora', () => {
+    expect(previaDoLigar({ pdv: '909', precos: [14], pausado: false })).toEqual({ pdv: '909', preco: 14, pausado: false });
+    // Preços diferentes nos grupos (ou nenhum): o do Regem fica — a prévia diz "sem um preço único".
+    expect(previaDoLigar({ pdv: '909', precos: [14, 16], pausado: true })).toEqual({ pdv: '909', preco: null, pausado: true });
+    expect(previaDoLigar({ pdv: '909', precos: [], pausado: false })).toEqual({ pdv: '909', preco: null, pausado: false });
+    const vista = { pdv: '909', preco: 14, pausado: false };
+    expect(previaMudou(vista, { pdv: '909', preco: 14, pausado: false })).toEqual([]);
+    expect(previaMudou(vista, { pdv: '909', preco: 14.0000001, pausado: false })).toEqual([]); // em centavos
+    expect(previaMudou(vista, { pdv: '909', preco: 22, pausado: true })).toEqual(['preco', 'pausa']);
+    expect(previaMudou(vista, { pdv: '909', preco: null, pausado: false })).toEqual(['preco']);
+    expect(previaMudou(vista, { pdv: '910', preco: 14, pausado: false })).toEqual(['codigo']);
   });
   it('quando ler: o botão sempre (menos segundos depois de ler); sozinha, 1 vez por dia e não logo depois de um erro', () => {
     const agora = new Date('2026-11-11T15:00:00Z');

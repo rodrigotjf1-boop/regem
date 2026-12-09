@@ -9,6 +9,7 @@ import { MODULO_PRECOS_NA_99 } from '../../common/precos-na-99';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { ConferirAppsService } from '../distribuicao/conferir-apps.service';
 import { ConferenciaService } from './conferencia.service';
+import { previaDoLigar } from './conferencia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -312,7 +313,7 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     expect(leituras99).toBe(1);
     expect(situacoes(r.itens)).toEqual({ 'X-Bacon': 'igual' });
     expect(r.opcoes).toEqual([expect.objectContaining({ nome: 'Bacon extra', situacao: 'preco', precos: [6.5], grupos: ['Adicionais'] })]);
-    const u = await svc.usarPrecoDoApp(e.t, null, { canal: '99food', tipo: 'opcao', lidoEm: r.lidoEm, linhas: [{ chave: 'pdv:A01', preco: 6.5 }] }, gestor);
+    const u = await svc.usarPrecoDoApp(e.t, null, { canal: '99food', tipo: 'opcao', lidoEm: r.lidoEm, linhas: [{ chave: 'pdv:A01', preco: 6.5, regemId: e.bacon }] }, gestor);
     expect(u).toMatchObject({ feitos: 1, recusas: [] });
     expect((await q(`select preco_99::text as p from opcao where id = $1`, [e.bacon]))[0].p).toBe('6.50');
     // O gatilho da opção (mig 404) põe o preço novo na fila da 99.
@@ -331,7 +332,8 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
   it('usar o preço do iFood em massa: uma query, só o que difere, UMA auditoria com o de → para de cada um', async () => {
     const e = await empresa();
     cardapioIfood.itens.push({ pdv: '2090', nome: 'Batata', categoria: 'Porções', preco: 18, promo: null, status: 'no_ar', ordem: 3 });
-    await q(`insert into produto (tenant_id, nome, codigo, preco_venda, no_ifood) values ($1, 'Batata', '2090', 15, true)`, [e.t]); // sem preço no iFood
+    const batata = (await q(`insert into produto (tenant_id, nome, codigo, preco_venda, no_ifood) values ($1, 'Batata', '2090', 15, true) returning id`, [e.t]))[0]
+      .id as string; // sem preço no iFood
     const lida = await svc.conferir(e.t, null, 'ifood', false);
     // Alguém muda o preço do X-Salada no Regem depois da leitura: "usar o do app" ainda vale (é o que a pessoa pediu), e a
     // auditoria guarda o "de" verdadeiro (o da hora da gravação), não o da tela.
@@ -344,10 +346,10 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
         tipo: 'item',
         lidoEm: lida.lidoEm,
         linhas: [
-          { chave: 'pdv:2052', preco: 29.9 },
-          { chave: 'pdv:2090', preco: 18 },
-          { chave: 'pdv:2051', preco: 39.9 },
-          { chave: 'regem:x', preco: 1 },
+          { chave: 'pdv:2052', preco: 29.9, regemId: e.p.xsalada },
+          { chave: 'pdv:2090', preco: 18, regemId: batata },
+          { chave: 'pdv:2051', preco: 39.9, regemId: e.p.xbacon },
+          { chave: 'regem:x', preco: 1, regemId: e.p.hotdog },
         ],
       },
       gestor,
@@ -376,18 +378,78 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     // O gatilho do iFood (mig 400) põe o preço na fila desta loja (vai voltar "sem mudança": é o mesmo de lá).
     expect((await q(`select tipo from orzuni_envio where tenant_id = $1 and tipo = 'preco_item'`, [e.t])).length).toBeGreaterThanOrEqual(1);
     const corpo = (linhas: unknown, extra: Record<string, unknown> = {}) => ({ canal: 'ifood', tipo: 'item', lidoEm: lida.lidoEm, linhas, ...extra });
+    const x = e.p.xsalada;
     await expect(svc.usarPrecoDoApp(e.t, null, corpo([]), gestor)).rejects.toMatchObject({ status: 400 });
-    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'x', preco: 1 }]), gestor)).rejects.toMatchObject({ status: 400 });
+    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'x', preco: 1, regemId: x }]), gestor)).rejects.toMatchObject({ status: 400 });
     // V158: o preço aprovado é número de verdade, até 2 casas; a mesma linha duas vezes e a leitura ausente recusam antes de gravar.
     for (const preco of ['29.90', -1, 29.999, null])
-      await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco }]), gestor)).rejects.toMatchObject({ status: 400 });
-    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 1 }, { chave: 'pdv:2052', preco: 1 }]), gestor)).rejects.toMatchObject({ status: 400 });
-    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 29.9 }], { lidoEm: undefined }), gestor)).rejects.toMatchObject({ status: 400 });
+      await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco, regemId: x }]), gestor)).rejects.toMatchObject({ status: 400 });
+    await expect(
+      svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 1, regemId: x }, { chave: 'pdv:2052', preco: 1, regemId: x }]), gestor),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 29.9, regemId: x }], { lidoEm: undefined }), gestor)).rejects.toMatchObject({ status: 400 });
+    // INT-R1-77: o produto aprovado é um id de verdade (nem texto qualquer, nem vazio).
+    for (const regemId of ['p1', '', null, 7])
+      await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 29.9, regemId }]), gestor)).rejects.toMatchObject({ status: 400 });
     // A tela de antes (só as chaves, sem o preço aprovado): 409 pedindo para ler de novo — nunca o preço de agora calado.
     await expect(svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', chaves: ['pdv:2052'] }, gestor)).rejects.toMatchObject({
       status: 409,
       response: { code: 'CONFIRME_O_PRECO' },
     });
+    // INT-R1-77: a tela da INT-R1-59 (o preço sem o produto): 409 pedindo para ler de novo — nunca o produto que tem o código agora.
+    await expect(svc.usarPrecoDoApp(e.t, null, corpo([{ chave: 'pdv:2052', preco: 29.9 }]), gestor)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CONFIRME_O_PRODUTO' },
+    });
+  });
+
+  it('INT-R1-77: a tela aprovou R$ 25 para o Hambúrguer A (código 101) e o 101 passou ao Hambúrguer B — nada grava em ninguém; relido, grava no B', async () => {
+    const e = await empresa();
+    cardapioIfood.itens.push({ pdv: '101', nome: 'Hambúrguer', categoria: 'Burgers', preco: 25, promo: null, status: 'no_ar', ordem: 3 });
+    const novo = async (nome: string, codigo: string | null, preco: number) =>
+      (await q(`insert into produto (tenant_id, nome, codigo, preco_venda, preco_ifood, no_ifood) values ($1, $2, $3, 30, $4, true) returning id`, [e.t, nome, codigo, preco]))[0]
+        .id as string;
+    const a = await novo('Hambúrguer A', '101', 19);
+    const b = await novo('Hambúrguer B', null, 14);
+    const tela = await svc.conferir(e.t, null, 'ifood', false);
+    const vista = tela.itens.find((l: any) => l.chave === 'pdv:101')!;
+    expect(vista).toMatchObject({ situacao: 'preco', precos: [25], regem: { id: a, nome: 'Hambúrguer A', preco: 19 } });
+    // O cadastro muda com a confirmação aberta: o A libera o 101 e o B fica com ele.
+    await q(`update produto set codigo = '100' where id = $1`, [a]);
+    await q(`update produto set codigo = '101' where id = $1`, [b]);
+    // A confirmação original, no formato da tela (o preço e o produto que a linha mostrava).
+    const r = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: tela.lidoEm, linhas: [{ chave: 'pdv:101', preco: 25, regemId: a }] }, gestor);
+    // Antes: { feitos: 1, leituraMudou: false } — o A ficava em R$ 19 e o B passava a R$ 25.
+    expect(r).toMatchObject({ feitos: 0, gravados: [], leituraMudou: false });
+    expect(r.recusas).toEqual([expect.objectContaining({ chave: 'pdv:101', codigo: 'PRODUTO_MUDOU', regemIdAgora: b, regemNomeAgora: 'Hambúrguer B' })]);
+    const precos = async () =>
+      Object.fromEntries((await q(`select nome, preco_ifood::text as p from produto where id = any($1::uuid[])`, [[a, b]])).map((x: any) => [x.nome, x.p]));
+    expect(await precos()).toEqual({ 'Hambúrguer A': '19.00', 'Hambúrguer B': '14.00' });
+    expect(auditados.filter((x) => x.acao === 'conferencia_usou_preco_do_app')).toEqual([]);
+    // Em lote também: a linha do A vai recusada e a outra linha do lote segue.
+    const lote = await svc.usarPrecoDoApp(
+      e.t,
+      null,
+      {
+        canal: 'ifood',
+        tipo: 'item',
+        lidoEm: tela.lidoEm,
+        linhas: [
+          { chave: 'pdv:101', preco: 25, regemId: a },
+          { chave: 'pdv:2052', preco: 29.9, regemId: e.p.xsalada },
+        ],
+      },
+      gestor,
+    );
+    expect(lote).toMatchObject({ feitos: 1, gravados: [expect.objectContaining({ chave: 'pdv:2052', regemId: e.p.xsalada })] });
+    expect(lote.recusas.map((x: any) => x.codigo)).toEqual(['PRODUTO_MUDOU']);
+    expect(await precos()).toEqual({ 'Hambúrguer A': '19.00', 'Hambúrguer B': '14.00' });
+    // A tela relê e mostra o B: confirmado para o B, grava no B — o que a pessoa viu.
+    const relida = await svc.conferir(e.t, null, 'ifood', false);
+    expect(relida.itens.find((l: any) => l.chave === 'pdv:101')).toMatchObject({ regem: { id: b, preco: 14 } });
+    const ok = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: relida.lidoEm, linhas: [{ chave: 'pdv:101', preco: 25, regemId: b }] }, gestor);
+    expect(ok).toMatchObject({ feitos: 1, gravados: [{ chave: 'pdv:101', regemId: b, nome: 'Hambúrguer B', de: 14, para: 25 }] });
+    expect(await precos()).toEqual({ 'Hambúrguer A': '19.00', 'Hambúrguer B': '25.00' });
   });
 
   it('INT-R1-59: a tela confirma os R$ 24 que mostra e outra sessão já leu R$ 32 — nada grava, a recusa traz os R$ 32; confirmado de novo, grava o que o servidor diz', async () => {
@@ -402,13 +464,13 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     const outra = await svc.conferir(e.t, null, 'ifood', true);
     expect(outra.itens.find((l: any) => l.chave === 'pdv:2095')).toMatchObject({ precos: [32] });
     // A primeira tela confirma os R$ 24 que ainda mostra.
-    const r = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: primeira.lidoEm, linhas: [{ chave: 'pdv:2095', preco: 24 }] }, gestor);
+    const r = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: primeira.lidoEm, linhas: [{ chave: 'pdv:2095', preco: 24, regemId: prod }] }, gestor);
     // Antes: gravava R$ 32 e a tela dizia "R$ 24".
     expect(r).toMatchObject({ feitos: 0, gravados: [], leituraMudou: true });
     expect(r.recusas).toEqual([expect.objectContaining({ chave: 'pdv:2095', codigo: 'PRECO_MUDOU', precoAgora: 32 })]);
     expect((await q(`select preco_ifood::text as p from produto where id = $1`, [prod]))[0].p).toBe('20.00');
     // Confirmado de novo com o valor de agora: grava, e a resposta diz o que FOI gravado (a tela escreve a frase com isso).
-    const ok = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: outra.lidoEm, linhas: [{ chave: 'pdv:2095', preco: 32 }] }, gestor);
+    const ok = await svc.usarPrecoDoApp(e.t, null, { canal: 'ifood', tipo: 'item', lidoEm: outra.lidoEm, linhas: [{ chave: 'pdv:2095', preco: 32, regemId: prod }] }, gestor);
     expect(ok).toMatchObject({ feitos: 1, recusas: [], leituraMudou: false, gravados: [{ chave: 'pdv:2095', regemId: prod, de: 20, para: 32 }] });
     expect((await q(`select preco_ifood::text as p from produto where id = $1`, [prod]))[0].p).toBe('32.00');
   });
@@ -533,18 +595,23 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     cardapioIfood.itens.push({ pdv: '2090', nome: 'Batata do app', categoria: 'Porções', preco: 18, promo: null, status: 'pausado', ordem: 3 });
     const semCodigo = (await q(`insert into produto (tenant_id, nome, preco_venda) values ($1, 'Combo da casa', 50) returning id`, [e.t]))[0].id;
     const daOutraLoja = (await q(`insert into produto (tenant_id, unidade_id, nome, preco_venda) values ($1, $2, 'Da loja 2', 10) returning id`, [e.t, e.lojas[1]]))[0].id;
-    await svc.conferir(e.t, e.lojas[0], 'ifood', false);
+    let lida = await svc.conferir(e.t, e.lojas[0], 'ifood', false);
     await q(`delete from orzuni_envio where tenant_id = $1`, [e.t]);
     await q(`delete from food99_envio where tenant_id = $1`, [e.t]);
+    // O corpo como a gaveta manda (INT-R1-86): a prévia da linha que ela mostrou e a leitura dela.
+    const pelaTela = (chave: string, produtoId?: string) => {
+      const l = lida.itens.find((x: any) => x.chave === chave);
+      return { canal: 'ifood', chave, produtoId, lidoEm: lida.lidoEm, previa: l ? previaDoLigar(l) : { pdv: chave.replace(/^pdv:/, ''), preco: null, pausado: false } };
+    };
 
     // "Ligar a um produto": o produto sem código vira o combo do app (código, "Está no iFood", preço; não pausado lá).
-    const r = await svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:3000', produtoId: semCodigo }, gestor);
+    const r = await svc.ligar(e.t, e.lojas[0], pelaTela('pdv:3000', semCodigo), gestor);
     expect(r.frase).toBe('"Combo da casa" está ligado a "Combo do app" do iFood (código 3000). Nada mudou no iFood.');
     expect(await q(`select codigo, no_ifood, preco_ifood::text as p, canais_pausados from produto where id = $1`, [semCodigo])).toEqual([
       { codigo: '3000', no_ifood: true, p: '59.90', canais_pausados: [] },
     ]);
     // "Corrigir o código": o hot dog (só no Regem, 2080) vira a batata do app, que está PAUSADA lá — a pausa vem junto.
-    await svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:2090', produtoId: e.p.hotdog }, gestor);
+    await svc.ligar(e.t, e.lojas[0], pelaTela('pdv:2090', e.p.hotdog), gestor);
     expect(await q(`select codigo, preco_ifood::text as p, canais_pausados from produto where id = $1`, [e.p.hotdog])).toEqual([
       { codigo: '2090', p: '18.00', canais_pausados: ['ifood'] },
     ]);
@@ -562,22 +629,80 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     // da 99 segue como sempre (o produto passa a ligar ao item da 99 com o código novo).
     cardapioIfood.itens.push({ pdv: '4000', nome: 'Bacon duplo do app', categoria: 'Burgers', preco: 49.9, promo: null, status: 'no_ar', ordem: 4 });
     await q(`update conferencia_app_leitura set lido_em = now() - interval '1 minute' where tenant_id = $1`, [e.t]);
-    await svc.conferir(e.t, e.lojas[0], 'ifood', true);
-    await svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:4000', produtoId: e.p.xbacon }, gestor);
+    lida = await svc.conferir(e.t, e.lojas[0], 'ifood', true);
+    await svc.ligar(e.t, e.lojas[0], pelaTela('pdv:4000', e.p.xbacon), gestor);
     expect(await q(`select tipo from orzuni_envio where tenant_id = $1`, [e.t])).toEqual([]);
     expect((await q(`select tipo from food99_envio where tenant_id = $1 order by tipo`, [e.t])).map((x) => x.tipo)).toEqual(['preco_item', 'status_item']);
 
     // Recusas: a linha que não está "só no app", o produto de outra loja, sem produto.
-    await expect(svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:2052', produtoId: semCodigo }, gestor)).rejects.toMatchObject({ status: 409 });
+    await expect(svc.ligar(e.t, e.lojas[0], pelaTela('pdv:2052', semCodigo), gestor)).rejects.toMatchObject({ status: 409 });
     cardapioIfood.itens.push({ pdv: '5000', nome: 'Novo do app', categoria: 'Burgers', preco: 10, promo: null, status: 'no_ar', ordem: 5 });
     await q(`update conferencia_app_leitura set lido_em = now() - interval '1 minute' where tenant_id = $1`, [e.t]);
-    await svc.conferir(e.t, e.lojas[0], 'ifood', true);
-    await expect(svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:5000', produtoId: daOutraLoja }, gestor)).rejects.toMatchObject({ status: 404 });
-    await expect(svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:5000' }, gestor)).rejects.toMatchObject({ status: 400 });
+    lida = await svc.conferir(e.t, e.lojas[0], 'ifood', true);
+    await expect(svc.ligar(e.t, e.lojas[0], pelaTela('pdv:5000', daOutraLoja), gestor)).rejects.toMatchObject({ status: 404 });
+    await expect(svc.ligar(e.t, e.lojas[0], pelaTela('pdv:5000'), gestor)).rejects.toMatchObject({ status: 400 });
     // Outro produto ganhou o código depois da leitura: a linha deixa de estar "só no app" e a ligação é recusada.
     await q(`insert into produto (tenant_id, nome, codigo, preco_venda) values ($1, 'Pegou o 5000', '5000', 10)`, [e.t]);
-    await expect(svc.ligar(e.t, e.lojas[0], { canal: 'ifood', chave: 'pdv:5000', produtoId: semCodigo }, gestor)).rejects.toMatchObject({ status: 409 });
+    await expect(svc.ligar(e.t, e.lojas[0], pelaTela('pdv:5000', semCodigo), gestor)).rejects.toMatchObject({ status: 409 });
     expect((await q(`select codigo from produto where id = $1`, [semCodigo]))[0].codigo).toBe('3000');
+  });
+
+  it('INT-R1-86: a prévia mostrou a Batata 909 a R$ 14 e disponível; outra leitura trouxe R$ 22 e pausado — o Ligar da gaveta antiga não grava; com a prévia nova, grava', async () => {
+    const e = await empresa();
+    cardapioIfood.itens.push({ pdv: '909', nome: 'Batata do app', categoria: 'Porções', preco: 14, promo: null, status: 'no_ar', ordem: 3 });
+    const batata = (await q(`insert into produto (tenant_id, nome, preco_venda, preco_ifood) values ($1, 'Batata', 12, 16) returning id`, [e.t]))[0].id as string;
+    const tela = await svc.conferir(e.t, null, 'ifood', false);
+    const naGaveta = tela.itens.find((x: any) => x.chave === 'pdv:909')!;
+    expect(naGaveta).toMatchObject({ situacao: 'soApp', precos: [14], pausado: false });
+    const vista = previaDoLigar(naGaveta);
+    expect(vista).toEqual({ pdv: '909', preco: 14, pausado: false });
+    // Antes da confirmação, outra leitura válida: o mesmo código, agora R$ 22 e pausado no iFood.
+    cardapioIfood.itens = cardapioIfood.itens.map((i: any) => (i.pdv === '909' ? { ...i, preco: 22, status: 'pausado' } : i));
+    await envelhecer(e.t, '1 hour');
+    const outra = await svc.conferir(e.t, null, 'ifood', true);
+    expect(outra.itens.find((x: any) => x.chave === 'pdv:909')).toMatchObject({ precos: [22], pausado: true });
+    // A solicitação da gaveta original: antes gravava a Batata a R$ 22 e pausada no iFood ("sucesso").
+    const original = { canal: 'ifood', chave: 'pdv:909', produtoId: batata, lidoEm: tela.lidoEm, previa: vista };
+    await expect(svc.ligar(e.t, null, original, gestor)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'PREVIA_MUDOU',
+        message: expect.stringMatching(/agora R\$ 22,00, pausado, código 909 — você viu R\$ 14,00, disponível, código 909/),
+        details: { mudou: ['preco', 'pausa'], agora: { pdv: '909', preco: 22, pausado: true }, vista },
+      },
+    });
+    expect(await q(`select codigo, no_ifood, preco_ifood::text as p, canais_pausados from produto where id = $1`, [batata])).toEqual([
+      { codigo: null, no_ifood: false, p: '16.00', canais_pausados: [] },
+    ]);
+    expect(auditados.filter((x) => x.acao === 'conferencia_ligou_ao_app')).toEqual([]);
+    // A tela relê e mostra a prévia nova: ligado com o que a pessoa viu agora (R$ 22 e pausado).
+    const ok = await svc.ligar(e.t, null, { ...original, lidoEm: outra.lidoEm, previa: previaDoLigar(outra.itens.find((x: any) => x.chave === 'pdv:909')!) }, gestor);
+    expect(ok).toMatchObject({ ok: true, leituraMudou: false });
+    expect(await q(`select codigo, no_ifood, preco_ifood::text as p, canais_pausados from produto where id = $1`, [batata])).toEqual([
+      { codigo: '909', no_ifood: true, p: '22.00', canais_pausados: ['ifood'] },
+    ]);
+  });
+
+  it('INT-R1-86: o corpo do Ligar (V158) — sem a prévia, a tela de antes (409 CONFIRME_A_PREVIA); prévia ou leitura inválidas, 400 — nada grava', async () => {
+    const e = await empresa();
+    const prod = (await q(`insert into produto (tenant_id, nome, preco_venda) values ($1, 'Sem código', 12) returning id`, [e.t]))[0].id as string;
+    const tela = await svc.conferir(e.t, null, 'ifood', false);
+    const previa = previaDoLigar(tela.itens.find((x: any) => x.chave === 'pdv:3000')!);
+    const corpo = (extra: Record<string, unknown>) => ({ canal: 'ifood', chave: 'pdv:3000', produtoId: prod, lidoEm: tela.lidoEm, previa, ...extra });
+    await expect(svc.ligar(e.t, null, { canal: 'ifood', chave: 'pdv:3000', produtoId: prod }, gestor)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'CONFIRME_A_PREVIA' },
+    });
+    for (const p of [null, 'x', { ...previa, pdv: '' }, { ...previa, preco: '59.90' }, { ...previa, preco: 59.999 }, { ...previa, preco: -1 }, { ...previa, pausado: 'nao' }])
+      await expect(svc.ligar(e.t, null, corpo({ previa: p }), gestor)).rejects.toMatchObject({ status: 400 });
+    await expect(svc.ligar(e.t, null, corpo({ lidoEm: undefined }), gestor)).rejects.toMatchObject({ status: 400 });
+    await expect(svc.ligar(e.t, null, corpo({ lidoEm: 'ontem' }), gestor)).rejects.toMatchObject({ status: 400 });
+    // O código da prévia diferente do da linha (outra linha na gaveta): 409 com a prévia nova.
+    await expect(svc.ligar(e.t, null, corpo({ previa: { ...previa, pdv: '3001' } }), gestor)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'PREVIA_MUDOU', details: { mudou: ['codigo'] } },
+    });
+    expect((await q(`select codigo from produto where id = $1`, [prod]))[0].codigo).toBeNull();
   });
 
   it('marcar os que batem pelo código: "sem a marca" vira marcado e copia a pausa e o preço em branco — nada vai a app nenhum', async () => {
