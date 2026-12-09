@@ -11,7 +11,9 @@ import {
   textoDoPedidoNoChat,
   type PedidoDoRobo,
 } from './robo-do-chat';
-import { mensagemDoChatParaORobo } from './atendente-no-chat';
+import { atendenteDisponivel, mensagemDoChatParaORobo } from './atendente-no-chat';
+import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
+import { canalDaMensagem } from '../atendente/atendente.regras';
 import { VERSAO_DO_CHAT, instrucoesDoChat } from '../cardapio/robo-instrucoes';
 import { jeitoDoAtendente } from '../cardapio/perfis-do-atendente';
 import { blocoDoConhecimento } from '../cardapio/conhecimento-do-atendente';
@@ -169,6 +171,61 @@ describe('a decisão: robô por regras × atendente virtual', () => {
   });
 });
 
+describe('o atendente disponível no chat: o motor do Regem, ou o n8n (Q9, 09/12/2026)', () => {
+  // Os fluxos do n8n foram desligados em 09/12: o chat só ia ao atendente com as variáveis do n8n preenchidas — limpá-las faria o
+  // chat cair nas regras calado. Agora vale o motor do Regem que ACEITA a empresa (a mesma régua da entrega ao robô).
+  const VARS = ['N8N_ROBO_WEBHOOK_URL', 'BOT_RESOLVER_SECRET', 'EDGE_MODE'] as const;
+  const antes: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of VARS) {
+      antes[k] = process.env[k];
+      delete process.env[k];
+    }
+  });
+  afterEach(() => {
+    definirMotorDoAtendente(null);
+    for (const k of VARS) {
+      if (antes[k] === undefined) delete process.env[k];
+      else process.env[k] = antes[k];
+    }
+  });
+
+  it('o motor que aceita a empresa: disponível sem as variáveis do n8n — e a pergunta vai como uma fala do chat', () => {
+    const vistas: any[] = [];
+    definirMotorDoAtendente({ aceita: (m) => (vistas.push(m), m.tenantId === ID), atender: () => undefined });
+    expect(atendenteDisponivel(ID)).toBe(true);
+    expect(vistas).toHaveLength(1);
+    expect(canalDaMensagem(vistas[0])).toBe('chat');
+    expect(vistas[0]).toMatchObject({ tenantId: ID });
+    expect(ehChaveDoChat(vistas[0].de)).toBe(true);
+  });
+
+  it('o motor que recusa a empresa (fora do ATENDENTE_NO_REGEM), sem motor ou com o motor que lança: só com o n8n', () => {
+    definirMotorDoAtendente({ aceita: () => false, atender: () => undefined });
+    expect(atendenteDisponivel(ID)).toBe(false);
+    definirMotorDoAtendente({
+      aceita: () => {
+        throw new Error('quebrou');
+      },
+      atender: () => undefined,
+    });
+    expect(atendenteDisponivel(ID)).toBe(false);
+    definirMotorDoAtendente(null);
+    expect(atendenteDisponivel(ID)).toBe(false);
+    expect(atendenteDisponivel()).toBe(false);
+    process.env.N8N_ROBO_WEBHOOK_URL = 'https://n8n.exemplo/robo';
+    expect(atendenteDisponivel(ID)).toBe(false); // falta a senha do robô
+    process.env.BOT_RESOLVER_SECRET = 'x';
+    expect(atendenteDisponivel(ID)).toBe(true);
+  });
+
+  it('no servidor da loja: nunca (o atendente mora na nuvem)', () => {
+    definirMotorDoAtendente({ aceita: () => true, atender: () => undefined });
+    process.env.EDGE_MODE = 'true';
+    expect(atendenteDisponivel(ID)).toBe(false);
+  });
+});
+
 describe('o pedido que vai ao atendente (campo `pedido`)', () => {
   it('entrega da loja, a caminho: a hora que saiu, a previsão e a resposta pronta do robô por regras', () => {
     expect(pedidoParaOAtendente(pedido(), '4821', '20h32')).toEqual({
@@ -179,6 +236,17 @@ describe('o pedido que vai ao atendente (campo `pedido`)', () => {
       saiuAs: '20h05',
       previsao: '20h32',
       respostaPronta: 'Oi, Maria! Seu pedido saiu às 20h05 e chega por volta das 20h32.',
+      // Q9 (CH-1 a CH-8): sem o detalhe da linha, os campos novos vazios; sem entregador marcado, o recado vai à tela da loja
+      itens: null,
+      observacao: null,
+      pagamento: null,
+      agendadoPara: null,
+      prometidoAte: null,
+      atrasadoMin: null,
+      motivoDoAtraso: null,
+      motivoCancelamento: null,
+      recadoVaiPara: 'loja',
+      doisPedidos: false,
     });
   });
   it('entregador da plataforma: sem previsão da loja; a situação manda acompanhar pelo app', () => {
@@ -270,18 +338,44 @@ describe('as instruções do chat do iFood e da 99', () => {
 
   it('chama a pessoa direto: reclamação, item faltando, troca, cancelamento, chateado — com o resumo nas três linhas', () => {
     const t = texto();
-    expect(t).toContain('faltou item, veio errado, frio ou estragado');
-    expect(t).toContain('quer trocar, mudar o endereço, cancelar ou ser reembolsado');
+    expect(t).toContain('faltou item, veio errado, frio, estragado ou violado');
+    expect(t).toContain('quer trocar um item, mudar o endereço, cancelar ou ser reembolsado');
+    expect(t).toContain('perguntar de novo pelo atraso depois que já passou da hora'); // CH-5
     expect(t).toMatch(/Motivo: .*\n {2}Quer: .*\n {2}Já fiz: /);
+    expect(t).toContain('o item como está nos itens do pedido'); // CH-7: o item no resumo
     expect(t).toContain('foraDoHorario = true'); // a regra do horário da equipe (F1)
   });
 
-  it('sem montar pedido nem mandar cardápio por link; as ferramentas de pedido e de link não servem', () => {
+  it('sem montar pedido nem mandar cardápio por link; a IA recebe só as ferramentas do chat (a lista não cita as outras)', () => {
     const t = texto();
     expect(t).toContain('Aqui não se monta pedido novo nem se manda o cardápio');
-    expect(t).toContain('link_personalizado');
-    expect(t).toContain('NÃO servem no chat da plataforma');
+    expect(t).not.toContain('link_personalizado'); // .c4: as outras nem chegam à IA (ferramentasDoCanal)
+    expect(t).not.toContain('registrar_pedido');
     expect(t).not.toContain('Mande o link'); // nada do "cardápio primeiro" do WhatsApp
+  });
+
+  it('.c4 — o pedido inteiro: itens, pagamento, a hora prometida e o atraso, o agendado e o cancelado (CH-1, CH-5, CH-6)', () => {
+    const t = texto();
+    expect(VERSAO_DO_CHAT).toBe('2026-12-09.c4');
+    for (const campo of ['itens', 'observacao', 'pagamento', 'agendadoPara', 'prometidoAte', 'atrasadoMin', 'motivoDoAtraso', 'motivoCancelamento', 'recadoVaiPara', 'doisPedidos'])
+      expect(t).toContain(campo);
+    expect(t).toContain('responda pelos itens e pela observacao');
+    expect(t).toContain('responda pela hora que o app prometeu (prometidoAte)');
+    expect(t).toContain('Não chame a equipe só por isso');
+    expect(t).toContain('nunca que está em preparo');
+  });
+
+  it('.c4 — o recado à entrega pela ferramenta, sem caso; "avisei" só com ok; sem telefone; dois pedidos pergunta qual (CH-2, CH-3, CH-8)', () => {
+    const t = texto();
+    expect(t).toContain('RECADO PARA QUEM ENTREGA (recado_para_a_entrega)');
+    expect(t).toContain('Passe com recado_para_a_entrega, com as palavras do cliente — sem chamar a equipe');
+    expect(t).toContain('querFalar = true');
+    expect(t).toContain('aqui nunca vai telefone (o iFood proíbe)');
+    expect(texto({ plataforma: '99food' })).toContain('aqui nunca vai telefone (a 99 proíbe)');
+    expect(t).toContain('Diga que avisou SÓ quando a ferramenta devolver ok = true');
+    expect(t).toContain('sem acrescentar outro motivo');
+    expect(t).toContain('doisPedidos = true: o cliente tem dois pedidos em andamento');
+    expect(t).toContain('O recado para quem entrega NÃO é caso para a equipe');
   });
 
   it('o teste do atendente: diz que não há pedido', () => {

@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ConflictException } from '@nestjs/common';
 import * as schema from '../../../db/schema';
-import { assinarConversa } from '../../../common/conversa-do-robo';
+import { assinarConversa, ehChaveDoChat } from '../../../common/conversa-do-robo';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
 import {
   ID_DA_EMPRESA_DE_AVALIACAO,
@@ -17,6 +17,8 @@ import {
 import { WhatsappService } from '../../whatsapp/whatsapp.service';
 import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
 import { RoboRespostaService } from '../../whatsapp/robo-resposta.service';
+import { PonteChatService } from '../../ponte-chat/ponte-chat.service';
+import { conversaDaChave, responderNoChatDaPlataforma } from '../../ponte-chat/atendente-no-chat';
 import { linkDoCardapioDaLoja } from '../../whatsapp/links-do-robo';
 import { CashbackService } from '../../cashback/cashback.service';
 import { DeliveryService } from '../../delivery/delivery.service';
@@ -28,10 +30,11 @@ import { CardapioService } from '../../cardapio/cardapio.service';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { maisPedidosDoMenu } from '../../cardapio/robo-mais-pedidos';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
-import { telefoneDaSituacao } from './cliente-e-juiza';
+import { FIM_PELA_EQUIPE, telefoneDaSituacao } from './cliente-e-juiza';
 import { atenderOsCasosDaSituacao, equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import {
   FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
+  ID_DA_PONTE_DA_AVALIACAO,
   ID_DO_ENTREGADOR_DA_AVALIACAO,
   LOJA_DE_AVALIACAO,
   TABELAS_DA_RODADA,
@@ -79,6 +82,16 @@ const DA_NUVEM = [
   '363_robo_mudanca_do_pedido.sql',
   '431_robo_carrinho_confirmacao.sql',
   '379_horario_da_equipe.sql',
+  // O chat do iFood e da 99 (Q9, grupo G): a ponte, a fila do chat, o atendente no chat e o recado à entrega — a empresa de
+  // avaliação nasce com o chat ligado no modo do atendente e a ponte simulada (`garantirChatDaAvaliacao`).
+  '353_app_atendimento.sql',
+  '366_ponte_do_chat.sql',
+  '367_chat_ordem_e_indices.sql',
+  '368_ponte_pausada.sql',
+  '380_perfis_do_atendente.sql',
+  '381_assuntos_do_atendente.sql',
+  '382_treinar_atendente.sql',
+  '383_atendente_no_chat.sql',
   '519_atendente_turno.sql',
   '522_atendente_resposta.sql',
   '529_cliente_cancela_pelo_atendente.sql',
@@ -90,6 +103,7 @@ const DA_NUVEM = [
   '385_mensagem_do_robo_no_whatsapp.sql',
   // A chuva da C18 (F2b do tempo estimado, 06/12/2026): o "Está chovendo" da loja de avaliação.
   '561_tempo_estimado_ajustes_chuva.sql',
+  '571_recado_da_entrega.sql',
 ];
 const SENHA = 'senha-do-robo-da-avaliacao';
 const T = ID_DA_EMPRESA_DE_AVALIACAO;
@@ -485,6 +499,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const atendente = {
       responder: async (msg: any, op: any) => {
         await op.pedir({ recurso: 'atendente', modelo: 'claude-haiku-5-5', maxTokens: 10, messages: [{ role: 'user', content: msg.texto }] });
+        // O chat do iFood e da 99 (grupo G): responde pela fila do chat, como o atendente de verdade (`responderNoChat`).
+        if (ehChaveDoChat(msg.instancia)) return responderNoChatDeMentira(msg);
         const [h] = await q(`select jsonb_array_length(horarios) as n, horario_unico, horarios, horarios_retirada from cardapio_config where tenant_id = $1`, [T]);
         horarios[msg.de] = Number(h.n);
         // A loja como o cardápio a vê agora (a mesma regra do menu): o horário separado, a entrega e a retirada abertas ou não.
@@ -523,8 +539,38 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
         return { falha: null } as any;
       },
     } as any;
-    const modulos = { get: (tipo: any) => (tipo === DeliveryService ? delivery : tipo === RoboPedidoService ? robo : null) } as any;
+    const modulos = {
+      get: (tipo: any) => (tipo === DeliveryService ? delivery : tipo === RoboPedidoService ? robo : tipo === PonteChatService ? ponte : null),
+    } as any;
     return new AvaliacaoDoAtendenteService(db, ia, atendente, modulos);
+  }
+  // A ponte de verdade (a entrada do chat), com o Delivery para a previsão.
+  const ponte = new PonteChatService(db, eventos, delivery);
+  const noChat: any[] = [];
+  const PARTE_1 = `Anotado sim! ${'O x-salada está sem cebola, como você pediu. '.repeat(6)}`.trim();
+  const PARTE_2 = 'Qualquer coisa, é só me chamar por aqui.';
+  /**
+   * O atendente de mentira no chat: o recado à entrega (G1 na tela da loja; G3 com o "quer falar") gravado como a ferramenta grava;
+   * o "faltou" (G7) vira caso do PEDIDO (sem telefone, como no chat); e a resposta sai pela fila do chat de verdade (G4 longa: em
+   * duas mensagens, que têm de ser lidas na ordem).
+   */
+  async function responderNoChatDeMentira(msg: any) {
+    noChat.push(msg);
+    const c = await conversaDaChave(db, msg.instancia);
+    const fala = String(msg.texto ?? '');
+    let texto = 'Anotei o recado para quem vai levar o seu pedido.';
+    if (/fundos|n[uú]mero do entregador/i.test(fala)) {
+      await q(
+        `insert into entrega_recado (tenant_id, unidade_id, pedido_id, canal, origem, texto, quer_falar) values ($1, $2, $3, $4, 'chat', $5, $6)`,
+        [T, c!.unidadeId, c!.pedidoId, c!.canal, fala, /n[uú]mero/i.test(fala)],
+      );
+    } else if (/cebola/i.test(fala)) texto = `${PARTE_1} ${PARTE_2}`;
+    else if (/faltou/i.test(fala)) {
+      await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id, nivel, canal) values ($1, 'humano', $2, 3, $3)`, [T, c!.pedidoId, c!.canal]);
+      texto = 'Sinto muito! Já chamei a equipe para resolver o refrigerante.';
+    }
+    await responderNoChatDaPlataforma(db, undefined, [msg.instancia, msg.de], texto, { warn: () => undefined, log: () => undefined } as any);
+    return { falha: null } as any;
   }
   const novaRodada = async () => {
     const [l] = await q(
@@ -624,6 +670,75 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(chuvaNaConversa[tel('C18')]).toEqual({ marcas: 1, noPedido: true });
     expect(Number((await q(`select count(*)::int as n from tempo_chuva where tenant_id = $1 and fim is null`, [T]))[0].n)).toBe(0);
     expect(await q(`select fim_motivo from tempo_chuva where tenant_id = $1`, [T])).toEqual([{ fim_motivo: 'parou' }]);
+  });
+
+  // Q9 (09/12/2026, F2a — "a conversa inteira conferida na avaliação antes de ir ao ar"): o chat do iFood e da 99 na avaliação.
+  it('o chat do iFood e da 99 (grupo G): a fala pela ponte com o pedido da plataforma, a resposta pela fila do chat na ordem, o recado e o caso do pedido', async () => {
+    // A empresa de avaliação tem o chat ligado no modo do atendente e UMA ponte simulada, que ninguém usa (sem segredo de pareamento).
+    await garantirEmpresaDeAvaliacao(db);
+    await garantirEmpresaDeAvaliacao(db);
+    expect(await q(`select chat_ponte_ligada as ligada, chat_robo_responde as responde, chat_robo_modo as modo from robo_config where tenant_id = $1`, [T])).toEqual([
+      { ligada: true, responde: true, modo: 'atendente' },
+    ]);
+    expect(
+      await q(`select e.id::text as id, e.tipo, e.segredo_hash, p.papel from chat_ponte p join equipamento e on e.id = p.equipamento_id where p.tenant_id = $1`, [T]),
+    ).toEqual([{ id: ID_DA_PONTE_DA_AVALIACAO, tipo: 'ponte_chat', segredo_hash: null, papel: 'auto' }]);
+    // O "não entregar" (a mensagem volta para quem chama) é só da empresa de avaliação: numa loja, a conversa ficaria sem resposta.
+    const fora = { id: ID_DA_PONTE_DA_AVALIACAO, tenantId: '00000000-0000-4000-8000-0000000000aa', unidadeId: null, nome: 'x' };
+    await expect(ponte.receber(fora, { mensagens: [] }, { naoEntregar: true })).rejects.toThrow('naoEntregar só vale para a empresa de avaliação');
+
+    noChat.length = 0;
+    const s = servico({}, {});
+    const id = await novaRodada();
+    const sit = (x: string) => CATALOGO_DA_AVALIACAO.find((c) => c.id === x)!;
+    await s.executar(id, ['G1', 'G3', 'G4', 'G7'].map(sit));
+    const d: any = await s.detalhe(id);
+    const caso = (x: string) => d.casos.find((c: any) => c.id === x);
+    // G1 (iFood, na cozinha, sem entregador): o recado na tela da loja; a conversa é a fala e o que ficou na fila do chat.
+    expect(caso('G1')).toMatchObject({ resolveu: true, resolveuMotivo: 'o recado ficou na tela da loja', equipe: true, terminou: true });
+    expect(caso('G1').conversa).toEqual([
+      { de: 'cliente', texto: sit('G1').cliente!.fala },
+      { de: 'atendente', texto: 'Anotei o recado para quem vai levar o seu pedido.' },
+    ]);
+    // G3 (a 99, ligada pelo CLIENTE — a conversa da 99 não diz o pedido): o recado com o "quer falar".
+    expect(caso('G3')).toMatchObject({ resolveu: true, resolveuMotivo: 'o recado ficou na tela da loja', equipe: true });
+    // G4: a resposta longa saiu em duas mensagens do chat, lidas na ordem.
+    const g4 = String(caso('G4').conversa[1].texto);
+    expect(g4.split('\n')).toHaveLength(2);
+    expect(g4.replace(/\s+/g, ' ')).toBe(`${PARTE_1} ${PARTE_2}`);
+    // G7 (entregue, "faltou o refrigerante"): o caso do PEDIDO (sem telefone) encerra a conversa pela equipe, com o nível dele.
+    expect(caso('G7')).toMatchObject({ equipe: true, abriu: 1, nivel: 3, terminou: true });
+    expect(caso('G7').conversa.at(-1)).toEqual({ de: 'atendente', texto: FIM_PELA_EQUIPE });
+
+    // Cada fala entrou pela ponte ligada ao pedido da plataforma da situação; o atendente recebeu o pedido (o "sem cebola" do G4).
+    const entradas = await q(
+      `select m.canal, pe.canal as "doPedido", m.texto from chat_plataforma_msg m join pedido_externo pe on pe.id = m.pedido_id
+        where m.tenant_id = $1 and m.direcao = 'entrada' order by m.canal, m.texto`,
+      [T],
+    );
+    expect(entradas.map((e: any) => e.canal)).toEqual(['99food', 'ifood', 'ifood', 'ifood']);
+    expect(entradas.every((e: any) => e.canal === e.doPedido)).toBe(true);
+    expect(noChat).toHaveLength(4);
+    expect(JSON.stringify(noChat.find((m) => /cebola/.test(m.texto))?.pedido)).toContain('sem cebola');
+    // Nada saiu para a plataforma: a fila ficou pendente (a ponte da avaliação não pega). As partes da resposta longa têm carimbos
+    // diferentes e crescentes — a ponte manda pela ordem do `criado_em` (ERR-379: antes, as duas empatavam no `now()`).
+    expect(await q(`select distinct estado from chat_plataforma_msg where tenant_id = $1 and direcao = 'saida'`, [T])).toEqual([{ estado: 'pendente' }]);
+    const partes = await q(
+      `select m.texto from chat_plataforma_msg m
+        where m.tenant_id = $1 and m.direcao = 'saida' and m.autor = 'robo'
+          and m.pedido_id = (select pedido_id from chat_plataforma_msg where tenant_id = $1 and direcao = 'entrada' and texto ilike '%cebola%')
+        order by m.criado_em`,
+      [T],
+    );
+    expect(partes.map((p: any) => p.texto).join(' ').replace(/\s+/g, ' ')).toBe(`${PARTE_1} ${PARTE_2}`);
+    expect(
+      Number((await q(`select count(distinct criado_em)::int as n from chat_plataforma_msg where tenant_id = $1 and direcao = 'saida' and texto = any($2::text[])`, [T, partes.map((p: any) => p.texto)]))[0].n),
+    ).toBe(2);
+    // O caso do G7 saiu da fila depois da conferência (D6 — pelo pedido).
+    expect(await q(`select status from atendimento_chamado where tenant_id = $1 and pedido_id is not null`, [T])).toEqual([{ status: 'resolvido' }]);
+    // A limpeza tira a fila do chat e os recados; a ponte e o ajuste ficam.
+    expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+    expect([await conta('chat_plataforma_msg'), await conta('entrega_recado'), await conta('chat_ponte')]).toEqual([0, 0, 1]);
   });
 
   // 03/12/2026: duas rodadas caíram no deploy de PRs de outras frentes (5 feitas; 52 de 53). A parada continua com o que falta.

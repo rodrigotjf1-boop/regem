@@ -187,7 +187,31 @@ export function resumoDoCliente(c: any): string {
 }
 
 /** Os campos do pedido do chat que a IA lê (os mesmos que as instruções do chat citam — `robo-instrucoes.ts` › oPedidoNoChat). */
-const CAMPOS_DO_PEDIDO_DO_CHAT = ['numero', 'situacao', 'quemEntrega', 'saiuAs', 'previsao', 'respostaPronta'] as const;
+// F2a da Q9 (09/12/2026, CH-1 a CH-8 do `mockups/regem-chat-ponte-como-whatsapp.html`): o pedido INTEIRO — os itens, a
+// observação, o pagamento, o agendado, a hora que o app prometeu e o atraso, o motivo do cancelamento, para onde vai o recado
+// e os dois pedidos da 99. Os MESMOS nomes de `PedidoParaOAtendente` (`ponte-chat/robo-do-chat.ts`) — o spec confere as duas
+// listas (a lição do ERR-1707: campo que a ponte monta e a IA não lê é campo perdido).
+export const CAMPOS_DO_PEDIDO_DO_CHAT = [
+  'numero',
+  'situacao',
+  'quemEntrega',
+  'saiuAs',
+  'previsao',
+  'respostaPronta',
+  'itens',
+  'observacao',
+  'pagamento',
+  'agendadoPara',
+  'prometidoAte',
+  'atrasadoMin',
+  'motivoDoAtraso',
+  'motivoCancelamento',
+  'recadoVaiPara',
+  'doisPedidos',
+] as const;
+
+/** O tamanho de cada campo de texto (o resto, 200 letras). */
+const LIMITE_DO_CAMPO_DO_CHAT: Partial<Record<(typeof CAMPOS_DO_PEDIDO_DO_CHAT)[number], number>> = { respostaPronta: 500, itens: 1200 };
 
 /**
  * O PEDIDO DA CONVERSA NO CHAT DO iFOOD E DA 99 (ERR-1707, 09/12/2026). A ponte monta o que sabe do pedido da conversa no
@@ -204,10 +228,13 @@ export function pedidoDoChatParaAIa(msg: any): string {
   const p = msg?.pedido;
   const situacao = p && typeof p === 'object' ? String(p.situacao ?? '').trim() : '';
   if (!situacao) return 'O PEDIDO DESTA CONVERSA (o campo pedido): vazio — o Regem não achou o pedido desta conversa.';
-  const campos: Record<string, string | null> = {};
+  const campos: Record<string, string | number | boolean | null> = {};
   for (const k of CAMPOS_DO_PEDIDO_DO_CHAT) {
     const v = p[k];
-    campos[k] = v == null || String(v).trim() === '' ? null : String(v).replace(/\s+/g, ' ').trim().slice(0, k === 'respostaPronta' ? 500 : 200);
+    // O número e o sim/não vão como são (atrasadoMin, doisPedidos); o texto, numa linha e cortado.
+    if (typeof v === 'boolean') campos[k] = v;
+    else if (typeof v === 'number') campos[k] = Number.isFinite(v) ? v : null;
+    else campos[k] = v == null || String(v).trim() === '' ? null : String(v).replace(/\s+/g, ' ').trim().slice(0, LIMITE_DO_CAMPO_DO_CHAT[k] ?? 200);
   }
   return `O PEDIDO DESTA CONVERSA (o campo pedido, lido pelo Regem quando a mensagem chegou):\n${JSON.stringify(campos)}`;
 }

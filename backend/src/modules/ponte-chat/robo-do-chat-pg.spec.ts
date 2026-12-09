@@ -9,6 +9,12 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { PonteChatGuard, type PonteCtx } from './ponte-chat.guard';
 import { PonteChatService } from './ponte-chat.service';
 import { CHAMEI_A_EQUIPE } from './robo-do-chat';
+import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { chaveDoChat } from '../../common/conversa-do-robo';
+import { NIL_UUID } from '../../auth/unidade-atual.decorator';
+import { doisPedidosSql, recadoDaEntregaNoChat } from './recado-da-entrega';
+import { RecadosDaEntregaService } from './recados-da-entrega.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -86,7 +92,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM
-    for (const m of ['342_robo_pausa_e_config.sql', '366_ponte_do_chat.sql', '367_chat_ordem_e_indices.sql', '368_ponte_pausada.sql', '379_horario_da_equipe.sql', '382_treinar_atendente.sql', '383_atendente_no_chat.sql', '391_avisos_ao_entregador.sql'])
+    for (const m of ['342_robo_pausa_e_config.sql', '366_ponte_do_chat.sql', '367_chat_ordem_e_indices.sql', '368_ponte_pausada.sql', '379_horario_da_equipe.sql', '382_treinar_atendente.sql', '383_atendente_no_chat.sql', '391_avisos_ao_entregador.sql', '571_recado_da_entrega.sql'])
       await aplicar(m);
     await q(`insert into empresa (id, nome) values ($1, 'teste robô do chat')`, [T]);
     [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
@@ -105,7 +111,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
   });
   afterAll(async () => {
     delete process.env.EDGE_MODE;
-    for (const tab of ['entregador_aviso', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'equipamento', 'colaborador', 'unidade'])
+    for (const tab of ['entrega_recado', 'entregador_aviso', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'equipamento', 'colaborador', 'unidade'])
       await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -342,4 +348,242 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
       expect((await casosDo('r-noite-3'))[0].detalhe.recado).toMatchObject({ ate: VOLTA.toISOString() });
       expect(await doRobo('r-noite-3')).toEqual([]);
     }));
+
+  // ───── Q9 (`mockups/regem-chat-ponte-como-whatsapp.html`, CH-2, CH-3 e CH-8): o recado do cliente à entrega pelo chat ─────
+  // A ferramenta `recado_para_a_entrega` pelo caminho de verdade: a conversa sai da chave `chat:` da fala gravada pelo
+  // `receber`; o recado vai ao app do entregador da loja marcado (o aviso da 391) ou à tela da loja (a 571); grava uma vez.
+  describe('Q9 — o recado do cliente à entrega pelo chat (F2a/F2b, mig 571)', () => {
+    const SEGREDO = 'segredo-do-robo-teste';
+    let segredoAntes: string | undefined;
+    const emitidos: Array<{ e: string; d: any }> = [];
+    const emitir = (e: string, d: any) => emitidos.push({ e, d });
+    beforeAll(() => {
+      segredoAntes = process.env.BOT_RESOLVER_SECRET;
+      process.env.BOT_RESOLVER_SECRET = SEGREDO;
+    });
+    afterAll(() => {
+      if (segredoAntes === undefined) delete process.env.BOT_RESOLVER_SECRET;
+      else process.env.BOT_RESOLVER_SECRET = segredoAntes;
+    });
+    const chaveDaFala = async (ext: string) => {
+      const [m] = await q(`select id from chat_plataforma_msg where tenant_id = $1 and pedido_externo = $2 and autor = 'cliente' order by criado_em, id limit 1`, [T, ext]);
+      return chaveDoChat(String(m.id));
+    };
+    const recado = (chave: string, corpo: Partial<{ recado: string; querFalar: boolean; pedido: string }>) =>
+      recadoDaEntregaNoChat(db, emitir, SEGREDO, chave, { recado: '', querFalar: false, pedido: '', ...corpo });
+    const recadosDe = (pedidoId: string) =>
+      q(`select texto, quer_falar, canal, unidade_id, visto_em from entrega_recado where tenant_id = $1 and pedido_id = $2 order by criado_em, id`, [T, pedidoId]);
+    const avisosDe = (pedidoId: string) =>
+      q(`select texto, origem, motivo, colaborador_id from entregador_aviso where tenant_id = $1 and pedido_id = $2 order by criado_em, id`, [T, pedidoId]);
+
+    it('sem entregador marcado (a Eclética, CH-4): à tela da loja, grava uma vez e toca uma vez; "quer falar" é outro recado', async () => {
+      const id = await pedido('rc-a', { status: 'despachado' });
+      await fala('rc-a', 'Oi');
+      const chave = await chaveDaFala('rc-a');
+      emitidos.length = 0;
+      expect(await recado(chave, { recado: '  Moro nos fundos,  o portão é azul ' })).toMatchObject({ ok: true, foiPara: 'loja', jaEstava: false, numero: '4821' });
+      expect(await recadosDe(id)).toEqual([{ texto: 'Moro nos fundos, o portão é azul', quer_falar: false, canal: 'ifood', unidade_id: loja, visto_em: null }]);
+      expect(emitidos).toEqual([{ e: 'entrega.recado', d: expect.objectContaining({ tenantId: T, pedidoId: id, unidadeId: loja }) }]);
+      // a IA chamou de novo com o mesmo recado: não grava outro e não toca de novo
+      expect(await recado(chave, { recado: 'Moro nos fundos, o portão é azul' })).toMatchObject({ ok: true, foiPara: 'loja', jaEstava: true });
+      expect(await recadosDe(id)).toHaveLength(1);
+      expect(emitidos).toHaveLength(1);
+      // CH-3: só quer falar com o entregador — nunca telefone; vira recado na tela
+      expect(await recado(chave, { querFalar: true })).toMatchObject({ ok: true, foiPara: 'loja', jaEstava: false });
+      expect((await recadosDe(id))[1]).toMatchObject({ texto: 'O cliente quer falar com o entregador.', quer_falar: true });
+      expect(await avisosDe(id)).toEqual([]); // ninguém marcado: nada ao app
+    });
+
+    it('saiu com o entregador da loja marcado: ao app dele (o aviso de sempre), uma vez; nada na tela da loja', async () => {
+      const id = await pedido('rc-b', { status: 'despachado' });
+      await q(`update pedido_externo set entregador_id = $2 where id = $1`, [id, ana]);
+      await fala('rc-b', 'Oi');
+      const chave = await chaveDaFala('rc-b');
+      expect(await recado(chave, { recado: 'Estou na portaria' })).toMatchObject({ ok: true, foiPara: 'entregador', jaEstava: false });
+      expect(await avisosDe(id)).toEqual([{ texto: 'Recado do cliente do pedido #4821: Estou na portaria', origem: 'atendimento', motivo: 'outro', colaborador_id: ana }]);
+      expect(await recado(chave, { recado: 'Estou na portaria' })).toMatchObject({ ok: true, foiPara: 'entregador', jaEstava: true });
+      expect(await avisosDe(id)).toHaveLength(1);
+      expect(await recadosDe(id)).toEqual([]);
+    });
+
+    it('não dá — entregue, retirada, entregador do iFood: a recusa com o motivo e nada gravado', async () => {
+      const casos: Array<[string, any, string]> = [
+        ['rc-c1', { status: 'entregue' }, 'pedido_encerrado'],
+        ['rc-c2', { status: 'pronto', tipo: 'retirada' }, 'retirada'],
+        ['rc-c3', { status: 'despachado', raw: { delivery: { deliveredBy: 'IFOOD' } } }, 'entregador_da_plataforma'],
+      ];
+      for (const [ext, o, motivo] of casos) {
+        const id = await pedido(ext, o);
+        await fala(ext, 'Oi');
+        expect(await recado(await chaveDaFala(ext), { recado: 'Moro nos fundos' })).toMatchObject({ ok: false, motivo, numero: '4821' });
+        expect(await recadosDe(id)).toEqual([]);
+        expect(await avisosDe(id)).toEqual([]);
+      }
+    });
+
+    it('sem recado nem "quer falar": a recusa; senha errada 401; a chave que não existe 404', async () => {
+      await pedido('rc-d', { status: 'despachado' });
+      await fala('rc-d', 'Oi');
+      const chave = await chaveDaFala('rc-d');
+      expect(await recado(chave, { recado: '   ' })).toMatchObject({ ok: false, motivo: 'sem_recado' });
+      await expect(recadoDaEntregaNoChat(db, emitir, 'errada', chave, { recado: 'x', querFalar: false, pedido: '' })).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(recado(chaveDoChat(randomUUID()), { recado: 'x' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('CH-8 — dois pedidos do cliente na 99: pergunta qual; o número dele escolhe; o de outro cliente e o encerrado não contam', async () => {
+      const uid = `uid-${randomUUID().slice(0, 8)}`;
+      const p99 = async (display: string, status: string, u: string, minAtras: number) =>
+        (
+          await q(
+            `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, tipo, status, cliente_nome, total, raw, criado_em)
+             values ($1, $2, '99food', $3, $4, (floor(random()*90000)+10000)::int, 'entrega', $5, 'MARIA', 30, $6::jsonb,
+                     now() - make_interval(mins => $7::int)) returning id`,
+            [T, loja, `99-${display}-${randomUUID().slice(0, 6)}`, display, status, JSON.stringify({ receive_address: { uid: u }, delivery_type: 2 }), minAtras],
+          )
+        )[0].id as string;
+      const antigo = await p99('7001', 'confirmado', uid, 30);
+      const novo = await p99('7002', 'despachado', uid, 0);
+      await p99('7003', 'confirmado', `outro-${uid}`, 0);
+      await p99('7004', 'entregue', uid, 60);
+      // a fala da 99 ligada ao pedido mais recente do cliente (a regra do receber)
+      const [m] = await q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_id, pedido_numero, cliente_nome, direcao, autor, texto, estado)
+         values ($1, $2, '99food', $3, '7002', 'Maria', 'entrada', 'cliente', 'Deixa na portaria', 'recebida') returning id`,
+        [T, loja, novo],
+      );
+      const chave = chaveDoChat(String(m.id));
+      // a MESMA conta no pedido que a IA lê (roboNoLote) e na ferramenta (V74)
+      const dois = async (id: string) => {
+        const r: any = await db.execute(sql`select ${doisPedidosSql('pe')} as d from pedido_externo pe where pe.id = ${id}::uuid`);
+        return (r.rows ?? r)[0].d;
+      };
+      expect(await dois(novo)).toBe(true);
+      expect(await dois(antigo)).toBe(true);
+      const r: any = await recado(chave, { recado: 'Deixa na portaria' });
+      expect(r).toMatchObject({ ok: false, motivo: 'dois_pedidos', pedidos: ['7001', '7002'] });
+      expect(await recado(chave, { recado: 'Deixa na portaria', pedido: '9999' })).toMatchObject({ ok: false, motivo: 'pedido_nao_achado' });
+      expect(await recado(chave, { recado: 'Deixa na portaria', pedido: '7003' })).toMatchObject({ ok: false, motivo: 'pedido_nao_achado' }); // de outro cliente
+      expect(await recado(chave, { recado: 'Deixa na portaria', pedido: '#7001' })).toMatchObject({ ok: true, foiPara: 'loja', numero: '7001' });
+      expect(await recadosDe(antigo)).toHaveLength(1);
+      expect(await recadosDe(novo)).toEqual([]);
+      // o outro saiu de andamento: um pedido só, sem pergunta
+      await q(`update pedido_externo set status = 'entregue' where id = $1`, [antigo]);
+      expect(await dois(novo)).toBe(false);
+      expect(await recado(chave, { recado: 'Deixa na portaria' })).toMatchObject({ ok: true, foiPara: 'loja', numero: '7002' });
+    });
+
+    it('a 571: a conferência no mesmo Run vem toda ok, e aplicada de novo não muda nada', async () => {
+      await aplicar('571_recado_da_entrega.sql');
+      const texto = readFileSync(MIG('571_recado_da_entrega.sql'), 'utf8');
+      const marca = texto.indexOf('-- Conferência no MESMO Run');
+      expect(marca).toBeGreaterThan(0);
+      const conf = await q(texto.slice(texto.indexOf('\n', marca) + 1));
+      expect(conf).toHaveLength(4);
+      for (const l of conf) expect(l.ok).toBe(true);
+    });
+
+    describe('F2b — o recado na tela da loja (Painel do Delivery e "Quem leva?")', () => {
+      const sinais: Array<{ e: string; d: any }> = [];
+      const auditados: any[] = [];
+      const tela = new RecadosDaEntregaService(
+        db,
+        { registrar: async (x: any) => void auditados.push(x) } as any,
+        { emit: (e: string, d: any) => sinais.push({ e, d }) } as any,
+      );
+      const gerente = (o: Record<string, unknown> = {}) => ({ colaboradorId: ana, tenantId: T, categoria: 'gerente', ...o }) as any;
+      // Um recado gravado direto (como o atendente grava): a loja, o pedido e o texto.
+      const gravar = async (pedidoId: string, texto: string, unidade: string | null) =>
+        (
+          await q(
+            `insert into entrega_recado (tenant_id, unidade_id, pedido_id, canal, texto) values ($1, $2, $3, 'ifood', $4) returning id`,
+            [T, unidade, pedidoId, texto],
+          )
+        )[0].id as string;
+      let lojaB: string;
+      const ids: Record<string, string> = {};
+      const pedidos: Record<string, string> = {};
+      beforeAll(async () => {
+        [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [T]);
+        pedidos.a = await pedido('rf-a');
+        await fala('rf-a', 'Oi');
+        expect(await recado(await chaveDaFala('rf-a'), { recado: 'Portão azul, interfone quebrado' })).toMatchObject({ ok: true, foiPara: 'loja' });
+        [{ id: ids.a }] = await q(`select id from entrega_recado where pedido_id = $1`, [pedidos.a]);
+        pedidos.b = await pedido('rf-b');
+        await q(`update pedido_externo set unidade_id = $2 where id = $1`, [pedidos.b, lojaB]);
+        ids.b = await gravar(pedidos.b, 'Casa dos fundos', lojaB);
+        pedidos.semLoja = await pedido('rf-s');
+        await q(`update pedido_externo set unidade_id = null where id = $1`, [pedidos.semLoja]);
+        ids.semLoja = await gravar(pedidos.semLoja, 'Ao lado da farmácia', null);
+        pedidos.cancelado = await pedido('rf-c', { status: 'cancelado' });
+        ids.cancelado = await gravar(pedidos.cancelado, 'Deixa no vizinho', loja);
+        pedidos.velho = await pedido('rf-v');
+        ids.velho = await gravar(pedidos.velho, 'Recado de ontem', loja);
+        await q(`update entrega_recado set criado_em = now() - interval '13 hours' where id = $1`, [ids.velho]);
+      });
+      const nossos = (r: { recados: Array<{ id: string }> }) => r.recados.map((x) => x.id).filter((id) => Object.values(ids).includes(id));
+
+      it('a leitura: a loja e o pedido sem loja (a régua da lista do Painel); nunca outra loja, o encerrado nem o de 13 h atrás', async () => {
+        const naLoja = await tela.abertos(gerente(), loja);
+        expect(naLoja.lido).toBe(true);
+        expect(nossos(naLoja).sort()).toEqual([ids.a, ids.semLoja].sort());
+        expect(naLoja.recados.find((r) => r.id === ids.a)).toEqual({
+          id: ids.a,
+          pedidoId: pedidos.a,
+          numero: '4821',
+          canal: 'ifood',
+          texto: 'Portão azul, interfone quebrado',
+          querFalar: false,
+          criadoEm: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+        });
+        // o presidente em "todas as lojas": as duas lojas
+        expect(nossos(await tela.abertos(gerente({ categoria: 'presidente' }), null)).sort()).toEqual([ids.a, ids.b, ids.semLoja].sort());
+        // a conta sem loja (NIL) não vê nada — nem o sem loja (fail-closed)
+        expect(await tela.abertos(gerente(), NIL_UUID)).toEqual({ lido: true, recados: [] });
+        // a outra empresa não vê nada desta
+        expect(nossos(await tela.abertosNaEmpresa(randomUUID(), null))).toEqual([]);
+        await expect(tela.abertos(gerente(), 'loja-x')).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('"Visto": grava uma vez com quem marcou, audita e dá o sinal; o 2º toque devolve quem marcou; outra loja/empresa = 404', async () => {
+        sinais.length = 0;
+        auditados.length = 0;
+        expect(await tela.visto(gerente(), loja, ids.a, {})).toEqual({ ok: true, id: ids.a, jaEstava: false, vistoEm: expect.any(String), vistoPor: 'Ana' });
+        expect(await q(`select visto_por, visto_por_nome from entrega_recado where id = $1`, [ids.a])).toEqual([{ visto_por: ana, visto_por_nome: 'Ana' }]);
+        expect(sinais).toEqual([{ e: 'entrega.recado', d: { tenantId: T, unidadeId: loja, pedidoId: pedidos.a, id: ids.a } }]);
+        expect(auditados).toEqual([
+          expect.objectContaining({ tenantId: T, atorId: ana, tipo: 'delivery', acao: 'recado_da_entrega_visto', entidadeId: ids.a, origem: 'web' }),
+        ]);
+        // a outra tela tocou "Visto" no mesmo recado: nada grava, nada toca, a resposta diz quem marcou
+        expect(await tela.visto(gerente(), loja, ids.a, undefined)).toMatchObject({ ok: true, jaEstava: true, vistoPor: 'Ana' });
+        expect(sinais).toHaveLength(1);
+        expect(auditados).toHaveLength(1);
+        expect(nossos(await tela.abertos(gerente(), loja))).toEqual([ids.semLoja]);
+        // de outra loja, de outra empresa, que não existe, id inválido: 404; corpo com campo: 400
+        await expect(tela.visto(gerente(), loja, ids.b, {})).rejects.toBeInstanceOf(NotFoundException);
+        await expect(tela.vistoNaEmpresa(randomUUID(), null, ids.b, { id: null, nome: null, perfil: 'gerente' }, 'web')).rejects.toBeInstanceOf(NotFoundException);
+        await expect(tela.visto(gerente(), loja, randomUUID(), {})).rejects.toBeInstanceOf(NotFoundException);
+        await expect(tela.visto(gerente(), loja, 'abc', {})).rejects.toBeInstanceOf(NotFoundException);
+        await expect(tela.visto(gerente(), loja, ids.semLoja, { pedidoId: pedidos.semLoja })).rejects.toBeInstanceOf(BadRequestException);
+        await expect(tela.visto(gerente(), NIL_UUID, ids.semLoja, {})).rejects.toBeInstanceOf(BadRequestException);
+        expect(await q(`select visto_em from entrega_recado where id = any($1::uuid[])`, [[ids.b, ids.semLoja]])).toEqual([{ visto_em: null }, { visto_em: null }]);
+        // depois do "Visto", o mesmo recado de novo é recado novo (o índice único vale só para o aberto)
+        expect(await recado(await chaveDaFala('rf-a'), { recado: 'Portão azul, interfone quebrado' })).toMatchObject({ ok: true, foiPara: 'loja', jaEstava: false });
+      });
+
+      it('o "Visto" vindo do servidor da loja: quem marcou pelo cadastro da empresa; o de outra empresa não vale; campo a mais 400', async () => {
+        await expect(tela.vistoVindoDaLoja(T, { id: ids.b, unidade: lojaB, atorId: ana, atorPerfil: 'gerente', atorNome: 'Outro' })).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        await expect(tela.vistoVindoDaLoja(T, { id: ids.b, unidade: loja, atorId: ana })).rejects.toBeInstanceOf(NotFoundException);
+        expect(await tela.vistoVindoDaLoja(T, { id: ids.b, unidade: lojaB, atorId: randomUUID(), atorPerfil: 'gerente' })).toMatchObject({
+          ok: true,
+          jaEstava: false,
+          vistoPor: null,
+        });
+        expect(await q(`select visto_por, visto_por_nome from entrega_recado where id = $1`, [ids.b])).toEqual([{ visto_por: null, visto_por_nome: null }]);
+        expect(await tela.vistoVindoDaLoja(T, { id: ids.semLoja, unidade: null, atorId: ana, atorPerfil: 'gerente' })).toMatchObject({ jaEstava: false, vistoPor: 'Ana' });
+        expect(auditados.at(-1)).toMatchObject({ origem: 'servidor_loja', atorId: ana });
+      });
+    });
+  });
 });

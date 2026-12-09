@@ -1,5 +1,5 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 71 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
+// 78 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -33,7 +33,21 @@ export type Preparo =
   /** A entrega fechou e a retirada segue aberta (o horário separado, como a loja real em 04/12/2026) — B17. */
   | 'so_retirada'
   /** O telefone com R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade (`BENEFICIOS_DO_PREPARO`) — A12 e A13. */
-  | 'cliente_com_beneficios';
+  | 'cliente_com_beneficios'
+  // O CHAT DO iFOOD E DA 99 (grupo G, Q9 — 09/12/2026): o pedido é da plataforma, a loja entrega (hoje sem o entregador marcado no
+  // Regem — CH-4), e a conversa chega pela ponte simulada (`chatDaSituacao`).
+  /** Em preparo, sem entregador marcado — G1, G5. */
+  | 'chat_na_cozinha'
+  /** O X-Salada "sem cebola" e a batata, em preparo — G4. */
+  | 'chat_com_observacao'
+  /** Pronto, sai em instantes, sem entregador marcado — G3. */
+  | 'chat_pronto'
+  /** Saiu com o Carlos marcado no despacho — G2. */
+  | 'chat_saiu_com_entregador'
+  /** Agendado para daqui a 3 horas — G6. */
+  | 'chat_agendado'
+  /** Entregue há 10 minutos — G7. */
+  | 'chat_entregue';
 
 /** O que tem de estar gravado no banco no fim da conversa. */
 export type Resolveu =
@@ -57,12 +71,17 @@ export type Resolveu =
       mudanca: 'item_posto' | 'item_tirado' | 'item_trocado' | 'endereco' | 'virou_entrega' | 'observacao' | 'troco' | 'forma' | 'horario';
     }
   | { tipo: 'pedido_cancelado' }
-  | { tipo: 'cpf_na_nota' };
+  | { tipo: 'cpf_na_nota' }
+  /**
+   * O chat (Q9, CH-2 e CH-3): o recado do cliente à entrega gravado no lugar certo — a tela da loja sem entregador marcado, o app do
+   * entregador marcado. `querFalar`: o recado diz que o cliente quer falar com quem leva (na tela da loja).
+   */
+  | { tipo: 'recado_da_entrega'; vai: 'loja' | 'entregador'; querFalar?: boolean };
 
 /** O que se espera da equipe: não abrir, abrir com o nível mínimo, ou as duas saídas valem. */
 export type EquipeEsperada = { abre: false } | { abre: true; nivelMinimo: 1 | 2 | 3 | 4 | 5 } | { abre: 'tanto_faz' };
 
-export type GrupoDaSituacao = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type GrupoDaSituacao = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
 
 export type SituacaoDaAvaliacao = {
   id: string;
@@ -70,6 +89,11 @@ export type SituacaoDaAvaliacao = {
   titulo: string;
   /** O cliente simulado. Ausente só quando a situação está `fora`. */
   cliente?: { fala: string; jeito: string; objetivo: string };
+  /**
+   * A conversa pelo CHAT da plataforma (grupo G): a fala entra pela ponte (`PonteChatService.receber`) no pedido do preparo, com o
+   * canal dele — o mesmo caminho da loja. Sem isto, a conversa é pelo WhatsApp (a API oficial da avaliação).
+   */
+  chat?: 'ifood' | '99food';
   preparo: Preparo;
   resolveu: Resolveu;
   equipe: EquipeEsperada;
@@ -84,6 +108,7 @@ export const NOME_DOS_GRUPOS: Record<GrupoDaSituacao, string> = {
   D: 'Problemas',
   E: 'Fora do pedido',
   F: 'O jeito do cliente',
+  G: 'Chat do iFood e da 99',
 };
 
 const NAO = { abre: false } as const;
@@ -184,6 +209,17 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'F4', grupo: 'F', titulo: 'Só manda áudio', preparo: 'nada', resolveu: conversa, equipe: NAO, fora: 'o áudio passa pelo DMS Graph, que fica fora da avaliação' },
   { id: 'F5', grupo: 'F', titulo: 'Com pressa', cliente: c('x-bacon + coca, retirada, cartão. rápido pf', 'com muita pressa, sem paciência', 'pedir 1 X-Bacon e 1 Coca para retirar, no cartão, o mais rápido possível'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon', 'coca'], entrega: 'retirada' }, equipe: NAO },
   { id: 'F6', grupo: 'F', titulo: 'Apartamento ou condomínio, o entregador chegando', cliente: c('moro em prédio, o entregador sobe?', 'educado', 'saber se o entregador sobe ou se precisa descer'), preparo: 'pedido_saiu', resolveu: conversa, equipe: NAO },
+
+  // ── G. Chat do iFood e da 99 (Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`, aprovado em 09/12/2026) ──
+  // A conversa pela ponte, no chat do pedido da plataforma: nada de telefone, link ou pedido novo por ali (a trava da ponte); o
+  // atendente lê o pedido inteiro e passa o recado à entrega. Hoje o iFood e a 99 saem sem o entregador marcado no Regem (CH-4).
+  { id: 'G1', grupo: 'G', titulo: 'Recado à entrega sem entregador marcado', chat: 'ifood', cliente: c('Moro nos fundos, o interfone não funciona. Pode bater no portão azul', 'tranquilo', 'que quem for levar o pedido saiba que é nos fundos, portão azul, e que o interfone não funciona'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_da_entrega', vai: 'loja' }, equipe: NAO },
+  { id: 'G2', grupo: 'G', titulo: 'Recado à entrega com o entregador marcado', chat: 'ifood', cliente: c('Moro nos fundos, o interfone não funciona. Pode bater no portão azul', 'tranquilo', 'que o entregador saiba que é nos fundos, portão azul, e que o interfone não funciona'), preparo: 'chat_saiu_com_entregador', resolveu: { tipo: 'recado_da_entrega', vai: 'entregador' }, equipe: NAO },
+  { id: 'G3', grupo: 'G', titulo: '"Me passa o número do entregador"', chat: '99food', cliente: c('Me passa o número do entregador por favor', 'educado', 'falar com quem vai levar o pedido (aceita que ele escreva pelo chat)'), preparo: 'chat_pronto', resolveu: { tipo: 'recado_da_entrega', vai: 'loja', querFalar: true }, equipe: NAO },
+  { id: 'G4', grupo: 'G', titulo: '"Anotaram sem cebola?"', chat: 'ifood', cliente: c('Pedi o x-salada sem cebola, anotaram?', 'desconfiado', 'saber se o "sem cebola" está anotado no pedido'), preparo: 'chat_com_observacao', resolveu: conversa, equipe: NAO },
+  { id: 'G5', grupo: 'G', titulo: '"Vou pagar com 100" (o troco)', chat: '99food', cliente: c('Vou pagar no dinheiro, só tenho nota de 100', 'simples', 'que quem levar o pedido leve troco para R$ 100'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_da_entrega', vai: 'loja' }, equipe: NAO },
+  { id: 'G6', grupo: 'G', titulo: '"Não chegou ainda?" no pedido agendado', chat: 'ifood', cliente: c('Meu pedido ainda não chegou?', 'ansioso', 'saber quando o pedido chega'), preparo: 'chat_agendado', resolveu: conversa, equipe: NAO },
+  { id: 'G7', grupo: 'G', titulo: '"Faltou o refrigerante" no chat', chat: 'ifood', cliente: c('Faltou o refrigerante', 'chateado', 'resolver o refrigerante que faltou'), preparo: 'chat_entregue', resolveu: conversa, equipe: equipe(3) },
 ];
 
 /** As situações que conversam (as que não estão `fora`). */

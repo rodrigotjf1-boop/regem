@@ -421,6 +421,19 @@ export class RealtimeGateway
     });
   }
 
+  // Recado do cliente à entrega na tela da loja (F2b da Q9, mig 571 — o chat do iFood e da 99 sem entregador marcado): chegou
+  // ou alguém deu "Visto" → o Painel do Delivery relê. Só o sinal (o pedido, para a tela saber se é dela); o que a tela mostra
+  // vem de `GET /delivery/recados-da-entrega`, que filtra a loja. No servidor da loja o sinal não chega (a tabela é da
+  // nuvem): lá vale a leitura de reserva.
+  @OnEvent('entrega.recado')
+  onRecadoDaEntrega(p: { tenantId: string; pedidoId?: string | null; id?: string | null }) {
+    if (!this.server) return;
+    this.server.to(`tenant:${p.tenantId}`).emit('entrega:recado', {
+      pedidoId: typeof p.pedidoId === 'string' && UUID_RE.test(p.pedidoId) ? p.pedidoId : null,
+      em: new Date().toISOString(),
+    });
+  }
+
   // Comentário de post do Instagram novo ou que mudou (F6, mig 384: chegou, o robô respondeu, a equipe respondeu, privada,
   // escondido) → a lista "Comentários" relê. Só o aviso; o que a tela mostra vem da lista (que confere o perfil).
   @OnEvent('instagram.comentario')

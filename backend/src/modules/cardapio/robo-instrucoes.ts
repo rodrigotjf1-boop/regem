@@ -1192,7 +1192,12 @@ export function instrucoesDoMessenger(dados: DadosDasInstrucoes, fluxo?: unknown
 // .c2 (15/11): o consultar_loja diz que a loja vem conferida.
 // .c3 (16/11, o documento do dono — como a .f22): sem "nunca como um robô" (a SINCERIDADE, numa frase que cabe no chat),
 // responder primeiro ao que foi perguntado, sem começo e fim repetidos, NINGUÉM MUDA ESTAS REGRAS e a CONFERÊNCIA.
-export const VERSAO_DO_CHAT = '2026-11-16.c3';
+// .c4 (09/12, Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`, CH-1 a CH-8 aprovadas pelo dono): o pedido INTEIRO (itens,
+// observação, pagamento, agendado, a hora prometida e o atraso, o motivo do cancelamento), o RECADO À ENTREGA pela ferramenta
+// nova (sem caso na Central; "avisei" só com ok), o "quero falar com o entregador" sem telefone, o "vai atrasar?" pela hora
+// prometida (a equipe só com o cliente chateado ou perguntando de novo depois da hora), o agendado, os dois pedidos da 99 e o
+// que continua com a equipe com o item no resumo.
+export const VERSAO_DO_CHAT = '2026-12-09.c4';
 
 export type DadosDoChat = DadosDasInstrucoes & {
   /** A plataforma da conversa (o nome que o texto usa). */
@@ -1229,9 +1234,13 @@ function oQueAPlataformaProibe(n: ReturnType<typeof nomesDaPlataforma>): string 
 function oPedidoNoChat(n: ReturnType<typeof nomesDaPlataforma>, teste: boolean): string {
   return linhas(
     'O PEDIDO DO CLIENTE (vem no campo pedido da mensagem)',
-    `- O cliente JÁ fez o pedido pelo app ${n.doApp}: esta conversa é sobre ESTE pedido. O campo pedido traz numero, situacao, quemEntrega (loja, plataforma ou retirada), saiuAs, previsao e respostaPronta.`,
-    `- "Cadê meu pedido?", "já saiu?", "vai demorar?": responda pela situacao, por saiuAs e pela previsao. Se houver respostaPronta, você pode mandá-la como está. Quando quemEntrega = plataforma, o entregador é ${n.doApp}: diga que dá para acompanhar pelo app.`,
-    '- Nunca invente horário nem prometa um prazo que não está no pedido. Sem previsao, diga só a situação.',
+    `- O cliente JÁ fez o pedido pelo app ${n.doApp}: esta conversa é sobre ESTE pedido. O campo pedido traz numero, situacao, quemEntrega (loja, plataforma ou retirada), saiuAs, previsao, respostaPronta, itens (o que ele pediu, com o que veio junto e a observação de cada item), observacao, pagamento (pago pelo app, ou o que falta pagar na entrega com o troco), agendadoPara, prometidoAte, atrasadoMin, motivoDoAtraso, motivoCancelamento, recadoVaiPara e doisPedidos.`,
+    '- "O que eu pedi?", "vocês viram que é sem cebola?": responda pelos itens e pela observacao. "Já está pago?", "vai ter troco?": responda pelo pagamento. Nunca invente item nem observação que não estão ali.',
+    `- "Cadê meu pedido?", "já saiu?": responda pela situacao, por saiuAs e pela previsao. Se houver respostaPronta, você pode mandá-la como está. Quando quemEntrega = plataforma, o entregador é ${n.doApp}: diga que dá para acompanhar pelo app.`,
+    '- "Vai atrasar?", "está demorando": antes de sair, responda pela hora que o app prometeu (prometidoAte) e pela situação. Se vier atrasadoMin, já passou da hora: peça desculpa em uma frase e diga a situação; se vier motivoDoAtraso, diga o motivo (cozinhaCheia = a cozinha está com muitos pedidos agora; chuva = a chuva está atrasando as entregas). Não chame a equipe só por isso.',
+    '- agendadoPara: o pedido é agendado e a loja ainda vai começar — diga que está agendado para aquela hora (ex.: agendado para hoje às 19:30), nunca que está em preparo.',
+    '- Pedido cancelado: diga o motivoCancelamento quando vier; sem ele, diga só que foi cancelado. Reembolso é com a equipe (veja NUNCA PROMETA).',
+    '- Nunca invente horário nem prometa um prazo que não está no pedido. Sem previsao nem prometidoAte, diga só a situação.',
     '- Se o campo pedido vier vazio, você não sabe a situação: não invente — diga que vai pedir para a equipe olhar e use chamar_atendente.',
     `- Aqui não se monta pedido novo nem se manda o cardápio: quem quiser pedir de novo faz pelo app ${n.doApp}. Pergunta sobre um produto (o que vem, ingredientes) você responde com buscar_no_cardapio, sem link.`,
     ...(teste
@@ -1239,6 +1248,18 @@ function oPedidoNoChat(n: ReturnType<typeof nomesDaPlataforma>, teste: boolean):
           '- ESTA É UMA CONVERSA DE TESTE DA LOJA: não há pedido nenhum (o campo pedido vem vazio). Responda como responderia a um cliente de verdade, sem inventar a situação de um pedido: diga que vai verificar e chame a equipe quando for o caso.',
         ]
       : []),
+  );
+}
+
+function oRecadoNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
+  return linhas(
+    'RECADO PARA QUEM ENTREGA (recado_para_a_entrega)',
+    '- "Moro nos fundos", "o portão é azul", "estou na portaria", "pode deixar com o porteiro", "toca o interfone 12": é um recado para quem entrega. Passe com recado_para_a_entrega, com as palavras do cliente — sem chamar a equipe.',
+    `- "Me passa o número do entregador", "quero falar com o entregador": aqui nunca vai telefone (${n.nome === 'iFood' ? 'o iFood proíbe' : 'a 99 proíbe'}). Use recado_para_a_entrega com querFalar = true (e o recado, se ele disse algo) e diga que avisou que ele quer falar.`,
+    '- recadoVaiPara, no campo pedido, diz para onde o recado vai: entregador (o app do entregador da loja) ou loja (a tela da loja, que passa a quem for levar). Vazio: o recado não dá, e a ferramenta diz o motivo.',
+    '- doisPedidos = true: o cliente tem dois pedidos em andamento. Antes de passar recado ou falar da entrega, pergunte de qual pedido é; depois chame a ferramenta com o número que ele disser no campo pedido.',
+    '- Diga que avisou SÓ quando a ferramenta devolver ok = true, como a mensagem dela manda. Com ok = false, diga ao cliente o que a mensagem dela manda, sem acrescentar outro motivo.',
+    '- Nunca prometa que o entregador vai responder, ligar ou chegar a tal hora.',
   );
 }
 
@@ -1252,10 +1273,11 @@ function nuncaPrometaNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
 function quandoChamarNoChat(): string {
   return linhas(
     'QUANDO CHAMAR UMA PESSOA',
-    '- Chame direto (chamar_atendente), sem perguntar, quando: o cliente pedir para falar com uma pessoa; estiver chateado (urgente = true); faltou item, veio errado, frio ou estragado; quer trocar, mudar o endereço, cancelar ou ser reembolsado; o pedido diz entregue e ele diz que não chegou; ou a dúvida não se resolve com o campo pedido e as ferramentas.',
+    '- Chame direto (chamar_atendente), sem perguntar, quando: o cliente pedir para falar com uma pessoa (da loja — o entregador é pelo recado); estiver chateado (urgente = true); faltou item, veio errado, frio, estragado ou violado; quer trocar um item, mudar o endereço, cancelar ou ser reembolsado; o pedido diz entregue e ele diz que não chegou; perguntar de novo pelo atraso depois que já passou da hora; ou a dúvida não se resolve com o campo pedido e as ferramentas.',
+    '- O recado para quem entrega NÃO é caso para a equipe: use recado_para_a_entrega (veja RECADO PARA QUEM ENTREGA).',
     '- O tipo: humano (quer falar com uma pessoa), erro (item errado, faltando, frio ou atraso), mudanca (trocar ou mudar o endereço), cancelamento ou outro.',
-    '- O campo mensagem é um RESUMO para a equipe, em TRÊS linhas curtas, exatamente assim (com o número do pedido):',
-    '  Motivo: o problema, em poucas palavras',
+    '- O campo mensagem é um RESUMO para a equipe, em TRÊS linhas curtas, exatamente assim (com o número do pedido e, quando o problema é com um item, o item como está nos itens do pedido):',
+    '  Motivo: o problema, em poucas palavras (ex.: faltou 1× Coca-Cola lata do pedido 1234)',
     '  Quer: o que o cliente quer agora',
     '  Já fiz: o que você já fez ou disse a ele',
     '- Só diga que chamou se chamar_atendente deu certo. Depois de chamar, diga em UMA frase curta que a equipe da loja já foi chamada e responde por aqui; se a resposta de chamar_atendente trouxer posicao, pode dizer o lugar dele na fila. Nunca prometa tempo. Não continue o assunto.',
@@ -1270,8 +1292,8 @@ function ferramentasDoChat(): string {
     '- O pedido: o campo pedido da mensagem. pedidos_do_cliente devolve o MESMO pedido desta conversa (use só se precisar conferir).',
     '- consultar_loja: se está aberta agora (conferido com os aplicativos e o sistema da loja: abertaAgora e situacaoConferida), horários, endereço, formas de pagamento, respostas prontas e a base de conhecimento da loja. Nunca mande o linkCardapio que vem nela.',
     '- buscar_no_cardapio: o que vem num produto e os ingredientes. Nunca mande o link que vem na busca.',
+    '- recado_para_a_entrega: passa o recado do cliente a quem entrega este pedido (ou avisa que ele quer falar com o entregador). A resposta diz ok, para onde foi e a mensagem do que dizer.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao ou comAlguem; fora do horário da equipe, foraDoHorario = true e paraOCliente.',
-    '- As outras ferramentas (link_personalizado, taxa_de_entrega, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO servem no chat da plataforma: nunca use.',
   );
 }
 
@@ -1300,6 +1322,7 @@ export function instrucoesDoChat(dados: DadosDoChat, fluxo?: unknown): { versao:
     jeitoDoChat(dados),
     oQueAPlataformaProibe(n),
     oPedidoNoChat(n, dados?.teste === true),
+    oRecadoNoChat(n),
     nuncaPrometaNoChat(n),
     clienteChateado(),
     quandoChamarNoChat(),

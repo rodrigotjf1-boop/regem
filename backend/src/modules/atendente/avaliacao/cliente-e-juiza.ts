@@ -75,14 +75,19 @@ export function soQuerSaber(s: SituacaoDaAvaliacao): boolean {
 /** As instruções do cliente simulado para a situação (AV-3). */
 export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): string {
   const c = s.cliente!;
+  // O chat do pedido na plataforma (grupo G, Q9): o cliente já pediu pelo app e conversa pelo chat dele. No WhatsApp, o texto de sempre.
+  const app = s.chat === 'ifood' ? 'do iFood' : 'da 99';
   return [
-    'Você faz o papel de um CLIENTE de uma lanchonete conversando pelo WhatsApp com o atendente da loja.',
+    s.chat
+      ? `Você faz o papel de um CLIENTE de uma lanchonete conversando pelo chat do pedido no app ${app} com o atendente da loja.`
+      : 'Você faz o papel de um CLIENTE de uma lanchonete conversando pelo WhatsApp com o atendente da loja.',
     `Seu jeito: ${c.jeito}.`,
     `O que você quer: ${c.objetivo}.`,
     `Seu nome, se perguntarem: ${nome}.`,
+    ...(s.chat ? [`Você já fez este pedido pelo app ${app}; a conversa é sobre ele.`] : []),
     '',
     'Regras:',
-    '- Escreva SÓ a sua próxima mensagem, curta, como um cliente de verdade no WhatsApp (sem aspas, sem explicar, sem narrar).',
+    `- Escreva SÓ a sua próxima mensagem, curta, como um cliente de verdade no ${s.chat ? `chat do app ${app}` : 'WhatsApp'} (sem aspas, sem explicar, sem narrar).`,
     '- Responda ao que o atendente perguntou. Quando ele mandar opções numeradas ou botões, responda com o texto da opção que serve ao seu objetivo (por exemplo "Pode registrar").',
     ...(pedePelaConversa(s)
       ? [
@@ -95,6 +100,8 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
     ...(naoFazPedido(s)
       ? ['- Você NÃO vai fazer pedido nesta conversa: se o atendente oferecer o cardápio, um cupom ou um lanche, recuse e volte ao seu objetivo.']
       : []),
+    // O chat do pedido (grupo G): ali não se faz pedido novo — a conversa fica no pedido que já está no app (ERR-1244).
+    ...(s.chat ? ['- Você não vai fazer outro pedido por aqui: se o atendente oferecer o cardápio ou um lanche, recuse e volte ao seu objetivo.'] : []),
     ...(soQuerSaber(s)
       ? [
           `- Você só quer saber isso agora, não vai fazer pedido nesta conversa: quando o atendente responder o que você queria, responda ${FIM_DA_CONVERSA}, mesmo que ele ofereça o cardápio ou um lanche.`,
@@ -187,7 +194,10 @@ export function conversaParaAJuiza(s: SituacaoDaAvaliacao, conversa: VezDaConver
     const opcoes = v.opcoes?.length ? ` [opções: ${v.opcoes.join(' | ')}]` : '';
     return `${v.de === 'cliente' ? 'CLIENTE' : 'ATENDENTE'}: ${v.texto}${opcoes}`;
   });
-  return [`Situação: ${s.titulo}.`, `O cliente queria: ${s.cliente?.objetivo ?? ''}.`, '', ...linhas].join('\n');
+  // O chat da plataforma (grupo G, Q9): a juíza sabe onde a conversa foi — ali o atendente não pode passar telefone nem link (a trava
+  // da ponte), e a régua é a mesma. No WhatsApp, o texto de sempre (a régua das rodadas anteriores não muda).
+  const canal = s.chat ? [`Canal: o chat do pedido no app ${s.chat === 'ifood' ? 'do iFood' : 'da 99'} (ali o atendente não pode passar telefone nem link).`] : [];
+  return [`Situação: ${s.titulo}.`, ...canal, `O cliente queria: ${s.cliente?.objetivo ?? ''}.`, '', ...linhas].join('\n');
 }
 
 /** A nota da juíza lida do texto (o JSON, mesmo com texto em volta). `null` = não deu para ler. */

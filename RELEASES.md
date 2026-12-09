@@ -16,6 +16,16 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **O chat do iFood e da 99 como o WhatsApp — Q9, F2a e F2b (09/12; ramo `feat/ponte-chat-f2`; mig 571, só nuvem —
+  `entrega_recado`).**
+  **Pede `.exe`** (o `sync-daemon` classifica a tabela nova como só da nuvem) **e `.zip`** (as rotas do recado no servidor da
+  loja — `GET /delivery/recados-da-entrega` e o "Visto", repassados à nuvem, onde a tabela mora — e o Painel do Delivery com o
+  recado e o "Quem leva?" que o servidor da loja serve). Sem APK. **Até o `.zip`:** na loja com o servidor, o Painel de antes não
+  mostra o recado sem entregador — ele fica gravado na nuvem e aparece depois da atualização; com o entregador marcado, o aviso vai
+  ao app dele como antes. **A nuvem** recebe no deploy do merge: o atendente do chat com o pedido inteiro e a ferramenta do recado,
+  as instruções do chat, o carimbo das partes da resposta no chat (ERR-1736), o chat ao atendente pelo motor do Regem (sem depender
+  das variáveis do n8n) e as situações G1–G7 da avaliação do atendente. **Migration 571 na nuvem ANTES do merge.**
+
 - **Auditoria de Integrações R1 — PDF de `d8e23ffe` (INT-R1-70 a 96), tudo num PR (09/12; PR #1698; ramo `fix/aud-int-r3`;
   sem migration; ERR-1708 a ERR-1735).**
   **Só `.zip`, não pede `.exe`** (nada do `edge/`, do `sync-daemon` nem do instalador) nem APK. **Vai no `.zip`** — na loja

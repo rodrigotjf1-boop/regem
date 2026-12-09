@@ -1,7 +1,7 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { USO_ZERO } from '../ia/ia.regras';
 import { AVISO_DO_QUE_CHEGOU, comMarcaNaUltima, responderNoLaco } from './atendente-laco';
-import { FERRAMENTAS_DO_ATENDENTE } from './atendente-ferramentas';
+import { FERRAMENTAS_DO_ATENDENTE, FERRAMENTAS_DO_CHAT } from './atendente-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,6 +69,22 @@ describe('o laço do atendente', () => {
     const marcas = pedido.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((b: any) => b.cache_control);
     expect(marcas).toHaveLength(1);
     expect(pedido.messages[2].content[0]).toEqual({ type: 'text', text: 'oi', cache_control: { type: 'ephemeral' } });
+  });
+
+  it('Q9: a lista de ferramentas do canal vale no pedido à IA (o chat do iFood e da 99 recebe só as dele)', async () => {
+    const { portas: p, pedidos } = portas([texto('Avisei.')], undefined, { ferramentas: FERRAMENTAS_DO_CHAT });
+    await responderNoLaco(p, 'INSTRUCOES', '', [], 'moro nos fundos');
+    const nomes = (pedidos[0].tools ?? []).map((t: any) => t.name);
+    expect(nomes).toEqual(FERRAMENTAS_DO_CHAT.map((f) => f.name));
+    expect(nomes).not.toContain('registrar_pedido');
+  });
+
+  it('Q9: ferramenta fora da lista do canal fica "desconhecida" na trilha (quem recusa é o executor das ferramentas)', async () => {
+    const { portas: p } = portas([usar(['registrar_pedido', {}]), texto('Certo.')], async () => ({ ok: false, dados: { erro: 'não serve' } }), {
+      ferramentas: FERRAMENTAS_DO_CHAT,
+    });
+    const r = await responderNoLaco(p, 'INSTRUCOES', '', [], 'fecha o pedido');
+    expect(r.consultas).toEqual(['desconhecida']);
   });
 
   it('consultas que só leem rodam juntas; os resultados voltam numa mensagem só, na ordem pedida', async () => {

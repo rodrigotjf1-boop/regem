@@ -3,6 +3,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { versaoInformada } from '../equipamento/presenca.service';
 import { CANAIS, CanalDaPonte, ehCanalDaPonte } from './lideranca';
 import type { PonteCtx } from './ponte-chat.guard';
@@ -10,12 +11,17 @@ import { MensagemDoCliente, RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMap
 import {
   CHAMEI_A_EQUIPE,
   type ModoDoRoboNoChat,
+  type PedidoParaOAtendente,
+  agendadoDoPedido,
   decidirNoChat,
+  detalheDoPedidoNoChat,
   fraseForaDoHorarioNoChat,
   intencaoDoCliente,
   modoDaLinha,
   pedidoParaOAtendente,
 } from './robo-do-chat';
+import { type PrazoDoPedido, prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
+import { doisPedidosSql } from './recado-da-entrega';
 import {
   type CardapioDoChat,
   type ItemDaFila,
@@ -93,7 +99,18 @@ export type PapelNoCanal = 'responde' | 'reserva' | 'fora';
  * Uma conversa que vai ao atendente virtual (F5): a mensagem pronta e as falas, para cair nas regras se a entrega falhar.
  * `ids` = as falas marcadas como entregues (`robo_entregue_em`) — juntadas, mais de uma; sem ele, só `msgId`.
  */
-export type ParaOAtendente = { msgId: string; mensagem: any; falas: MensagemDoCliente[]; ids?: string[] };
+export type ParaOAtendente = {
+  msgId: string;
+  mensagem: any;
+  falas: MensagemDoCliente[];
+  ids?: string[];
+  /**
+   * F2a da Q9: o pedido da conversa e como montar o campo `pedido` com o prazo (a hora que o app prometeu, a chuva, a cozinha
+   * cheia) — lido na entrega ao atendente, fora da transação que recebe as falas (`comOPrazo`).
+   */
+  pedidoId?: string;
+  montarPedido?: (prazo: PrazoDoPedido | null) => PedidoParaOAtendente;
+};
 
 // JUNTAR AS FALAS SEGUIDAS DO CLIENTE NO CHAT (10/11/2026, pedido 1948): o cliente escreveu uma frase em 4 pedaços em 15 s;
 // cada pedaço chegou num lote da ponte e foi SOZINHO ao atendente — 4 execuções da IA ao mesmo tempo, cada uma lendo a
@@ -136,6 +153,8 @@ export function juntarFalas(itens: ParaOAtendente[]): ParaOAtendente {
       mensagensJuntadas: ids.length,
       mensagemIds: ids,
     },
+    // O pedido da conversa é o da ÚLTIMA leitura (a mesma do `mensagem` acima).
+    ...(ultimo.montarPedido ? { pedidoId: ultimo.pedidoId, montarPedido: ultimo.montarPedido } : {}),
   };
 }
 
@@ -234,6 +253,13 @@ export class PonteChatService {
   async receber(
     p: PonteCtx,
     dto: any,
+    /**
+     * Só a AVALIAÇÃO DO ATENDENTE (Q9, F2a — "a conversa inteira conferida na avaliação antes de ir ao ar"): o mesmo caminho da
+     * entrada até a mensagem pronta para o atendente (com o prazo), mas ela VOLTA na resposta (`aoAtendente`) em vez de ir ao
+     * robô em segundo plano — a avaliação chama o atendente ela mesma, com o coletor e o uso medido. Recusada fora da empresa de
+     * avaliação: numa loja de verdade, a conversa ficaria sem resposta.
+     */
+    opcoes: { naoEntregar?: boolean } = {},
   ): Promise<{
     recebidas: number;
     repetidas: number;
@@ -243,8 +269,11 @@ export class PonteChatService {
     roboRespondeu?: number;
     /** Conversas entregues ao atendente virtual (F5) — a resposta dele vem depois, pela rota do robô. */
     paraOAtendente?: number;
+    /** Só com `naoEntregar` (a avaliação): as mensagens prontas para o atendente, com o pedido e o prazo. */
+    aoAtendente?: any[];
     desligada?: true;
   }> {
+    if (opcoes.naoEntregar && !ehEmpresaDeAvaliacao(p.tenantId)) throw new Error('naoEntregar só vale para a empresa de avaliação do atendente.');
     const lista: any[] = Array.isArray(dto?.mensagens) ? dto.mensagens : [];
     if (lista.length > LOTE_ENTRADA) throw new BadRequestException(`No máximo ${LOTE_ENTRADA} mensagens por vez.`);
     // Desligada nos ajustes: o chat fica só no Gestor de cada plataforma — nada de conversa de cliente gravada aqui. A
@@ -316,13 +345,18 @@ export class PonteChatService {
       // recado para a abertura. Lida pela conexão comum (uma leitura que falhe não derruba esta transação).
       const equipe = doCliente.length ? await situacoesPorLoja(this.db, p.tenantId, doCliente.map((m) => m.unidadeId ?? null)) : undefined;
       if (!ajustes.roboResponde) return { r, casos: await casosDoChat(tx, p.tenantId, doCliente, undefined, equipe), respondeu: null, paraOAtendente: [] };
-      return { r, ...(await this.roboECasos(tx, p.tenantId, doCliente, equipe, ajustes.roboModo)) };
+      return { r, ...(await this.roboECasos(tx, p.tenantId, doCliente, equipe, ajustes.roboModo, !!opcoes.naoEntregar)) };
     }), { aoRepetir: (t) => this.logger.warn(`ponte do chat: impasse no banco ao receber (empresa ${p.tenantId}); repetindo (${t})`) });
     for (const chamado of casos.novos) this.events?.emit('atendimento.novo', { tenantId: p.tenantId, chamado });
     for (const id of casos.somados) this.events?.emit('atendimento.mudou', { tenantId: p.tenantId, id, motivo: 'cliente_escreveu_no_chat' });
     // O ATENDENTE VIRTUAL (F5): as conversas dele vão ao robô DEPOIS de gravar (a resposta confere o caso e o limite no banco),
-    // sem segurar a resposta à ponte. Nunca rejeita (V3): a entrega que falha cai no robô por regras.
-    if (paraOAtendente.length) this.entregarAoAtendente(p.tenantId, paraOAtendente);
+    // sem segurar a resposta à ponte. Nunca rejeita (V3): a entrega que falha cai no robô por regras. Na avaliação
+    // (`naoEntregar`), a mensagem pronta volta na resposta — com o prazo lido como na entrega (`comOPrazo`).
+    let aoAtendente: any[] | undefined;
+    if (opcoes.naoEntregar) {
+      await this.comOPrazo(p.tenantId, paraOAtendente);
+      aoAtendente = paraOAtendente.map((it) => it.mensagem);
+    } else if (paraOAtendente.length) this.entregarAoAtendente(p.tenantId, paraOAtendente);
     // O cliente perguntou pelo pedido ou reclamou de demora no chat, com o pedido a caminho: o entregador fica sabendo no
     // app (mig 391) — com o robô ligado ou não. Depois de gravar; nunca derruba a resposta à ponte.
     await this.avisarOsEntregadores(p.tenantId, r);
@@ -334,6 +368,7 @@ export class PonteChatService {
       casosSomados: casos.somados.length,
       ...(respondeu === null ? {} : { roboRespondeu: respondeu }),
       ...(paraOAtendente.length ? { paraOAtendente: paraOAtendente.length } : {}),
+      ...(aoAtendente ? { aoAtendente } : {}),
     };
   }
 
@@ -366,8 +401,10 @@ export class PonteChatService {
     doCliente: MensagemDoCliente[],
     equipe: Map<string, SituacaoDaEquipe> | undefined,
     modo: ModoDoRoboNoChat,
+    /** A avaliação (`naoEntregar`): quem chama entrega ao atendente ele mesmo — o atendente conta como pronto. */
+    atendentePorQuemChama = false,
   ): Promise<{ casos: { novos: any[]; somados: string[] }; respondeu: number; paraOAtendente: ParaOAtendente[] }> {
-    const robo = await this.roboNoLote(tx, tenantId, doCliente, modo);
+    const robo = await this.roboNoLote(tx, tenantId, doCliente, modo, atendentePorQuemChama);
     const paraCasos = doCliente.filter((m) => !robo.semCaso.has(chaveDoMapa({ canal: m.canal, chave: chaveDaConversa(m) ?? '' })));
     const casos = await casosDoChat(tx, tenantId, paraCasos, robo.chamar, equipe);
     // "Já chamei a equipe" — uma vez, no caso que o robô acabou de chamar (e só se algum PC envia pelo canal). Se o caso
@@ -432,8 +469,31 @@ export class PonteChatService {
   }
 
   /** A entrega de fato (as conversas já juntadas). */
+  /**
+   * F2a da Q9 (CH-5): o campo `pedido` com o prazo, lido AGORA (na entrega — depois da espera para juntar as falas), pela MESMA
+   * leitura do WhatsApp (`prazoParaOAcompanhar`: a hora que o app prometeu, a chuva e a cozinha cheia). Uma leitura para o lote;
+   * nunca rejeita — sem o prazo, o pedido vai como foi montado (sem a hora prometida: o atendente não inventa).
+   */
+  private async comOPrazo(tenantId: string, itens: ParaOAtendente[]): Promise<void> {
+    const com = itens.filter((it) => it.montarPedido && it.pedidoId);
+    if (!com.length) return;
+    const prazos = await prazoParaOAcompanhar(
+      this.db,
+      tenantId,
+      com.map((it) => ({ id: it.pedidoId })),
+    ).catch(() => new Map<string, PrazoDoPedido>());
+    for (const it of com) {
+      try {
+        it.mensagem = { ...it.mensagem, pedido: it.montarPedido!(prazos.get(String(it.pedidoId)) ?? null) };
+      } catch (e: any) {
+        this.logger.warn(`atendente no chat: o prazo do pedido ${it.pedidoId} não entrou (${e?.message ?? e}) — vai sem a hora prometida`);
+      }
+    }
+  }
+
   private entregarAgora(tenantId: string, itens: ParaOAtendente[]): void {
     const tarefa = (async () => {
+      await this.comOPrazo(tenantId, itens);
       const falharam: ParaOAtendente[] = [];
       await Promise.all(
         itens.map(async (it) => {
@@ -481,6 +541,7 @@ export class PonteChatService {
     tenantId: string,
     msgs: MensagemDoCliente[],
     modo: ModoDoRoboNoChat = 'regras',
+    atendentePorQuemChama = false,
   ): Promise<{ semCaso: Set<string>; chamar: Map<string, RoboNoCaso>; semEnvio: Set<string>; respostas: ItemDaFila[]; paraOAtendente: ParaOAtendente[] }> {
     const semCaso = new Set<string>();
     const chamar = new Map<string, RoboNoCaso>();
@@ -497,7 +558,9 @@ export class PonteChatService {
       if (!cardapioPor.has(k)) cardapioPor.set(k, cardapioDoChat(this.db, tenantId, unidade).catch(() => null));
       return cardapioPor.get(k)!;
     };
-    const disponivel = atendente && atendenteDisponivel();
+    // Na avaliação (`naoEntregar`), quem chama responde pelo atendente: ele conta como pronto mesmo com a empresa de avaliação fora
+    // do `ATENDENTE_NO_REGEM` (a avaliação chama o `responder` direto, como no WhatsApp).
+    const disponivel = atendente && (atendentePorQuemChama || atendenteDisponivel(tenantId));
     // Quem ENVIA pelo canal para a loja da conversa — a mesma regra do `pegar`: a ponte que responde pela loja, ou a de
     // uma ponte sem loja (pega de todas). Uma leitura por canal e loja do lote (poucas), nunca por mensagem.
     const enviaPor = new Map<string, Promise<boolean>>();
@@ -556,7 +619,15 @@ export class PonteChatService {
                -- que o Regem mandou não conta), dentro da pausa da loja: o robô fica quieto (10/11/2026, pedido 1948)
                ${lojaFalouSql({ tenantId, canal: sql`g.canal`, chave: sql`g.chave` })} as "lojaFalou",
                pe.id as "pedidoId", pe.status, pe.despachado_em as "despachadoEm", pe.cliente_nome as "clienteDoPedido",
-               pe.tipo, pe.canal as "canalDoPedido", pe.raw, pe.display_id as "numeroDoPedido"
+               pe.tipo, pe.canal as "canalDoPedido", pe.raw, pe.display_id as "numeroDoPedido",
+               -- o pedido INTEIRO para o atendente (F2a da Q9 — CH-1, CH-5, CH-6): os itens, o pagamento, o agendado…
+               pe.itens, pe.observacao, pe.pagamentos, pe.pago, pe.total, pe.valor_pago_cliente as "valorPagoCliente",
+               pe.troco_para as "trocoPara", pe.forma_pagamento as "formaPagamento", pe.motivo_cancelamento as "motivoCancelamento",
+               pe.entregador_id as "entregadorId", pe.criado_em as "criadoEm", pe.agendamento, pe.retirada_tipo as "retiradaTipo",
+               -- CH-8: na 99 a conversa é do CLIENTE (o uid), não do pedido — outro pedido dele em andamento nos mesmos 2 dias
+               -- da ligação (a do receber) = dois pedidos: o atendente pergunta qual antes de passar recado. A MESMA conta
+               -- da ferramenta do recado (V74)
+               ${doisPedidosSql('pe')} as "doisPedidos"
           from g
           left join pedido_externo pe on pe.tenant_id = ${tenantId}::uuid and pe.id = g.pedido_id`),
     );
@@ -566,7 +637,15 @@ export class PonteChatService {
       const d = porChave.get(k);
       const canal = c.canal as 'ifood' | '99food';
       const pedido = d?.pedidoId
-        ? { status: String(d.status ?? ''), despachadoEm: d.despachadoEm ?? null, modo: modoEntrega({ tipo: d.tipo, canal: d.canalDoPedido, raw: d.raw }), cliente: d.clienteDoPedido ?? c.cliente, canal }
+        ? {
+            status: String(d.status ?? ''),
+            despachadoEm: d.despachadoEm ?? null,
+            modo: modoEntrega({ tipo: d.tipo, canal: d.canalDoPedido, raw: d.raw }),
+            cliente: d.clienteDoPedido ?? c.cliente,
+            canal,
+            // CH-6: o agendado ainda por vir não é "em preparo" (nem para o robô por regras)
+            agendadoPara: agendadoDoPedido({ agendamento: d.agendamento, raw: d.raw, canal: d.canalDoPedido }),
+          }
         : null;
       const intencao = intencaoDoCliente(c.texto);
       const podeEnviar = await envia(canal, c.unidade_id ?? null);
@@ -601,6 +680,11 @@ export class PonteChatService {
       });
       if (decisao.acao === 'atendente' && card && c.ultima_id) {
         semCaso.add(k);
+        const numero = d?.numeroDoPedido ?? c.pedido_numero;
+        // F2a da Q9 (CH-1, CH-5, CH-6, CH-8): o pedido INTEIRO. O prazo (a hora que o app prometeu, a chuva, a cozinha cheia)
+        // é lido na ENTREGA ao atendente, fora desta transação (`comOPrazo`) — uma leitura dele que falhe não derruba as falas.
+        const detalhe = pedido ? detalheDoPedidoNoChat(d) : null;
+        const montar = pedido && detalhe ? (prazo: PrazoDoPedido | null) => pedidoParaOAtendente(pedido, numero, horaPrevista, { ...detalhe, prazo }) : null;
         paraOAtendente.push({
           msgId: c.ultima_id,
           falas: msgs.filter((m) => m.canal === c.canal && chaveDaConversa(m) === c.chave),
@@ -613,8 +697,9 @@ export class PonteChatService {
             texto: c.textos.join('\n'),
             em: c.em,
             cardapio: card,
-            pedido: pedido ? pedidoParaOAtendente(pedido, d?.numeroDoPedido ?? c.pedido_numero, horaPrevista) : null,
+            pedido: montar ? montar(null) : null,
           }),
+          ...(montar ? { pedidoId: String(d.pedidoId), montarPedido: montar } : {}),
         });
       } else if (decisao.acao === 'responder') {
         semCaso.add(k);

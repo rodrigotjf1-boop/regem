@@ -422,6 +422,9 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
       if (p === '/financeiro/caixa/pendencias') return responder(route, { total: 0, pedidos: [] });
       if (p === '/delivery/entregadores') return responder(route, [{ id: 'e1', nome: 'Carlos' }, { id: 'e2', nome: 'Jonas' }]);
       if (p === '/atendimento' || p === '/delivery/integracoes') return responder(route, []);
+      // O recado do cliente à entrega (F2b da Q9) no #310: o "Quem leva?" mostra, sem o "Visto". A tela não olha o canal — o
+      // servidor só grava recado de pedido do iFood e da 99 (o #310 é do cardápio só para a conferência da tela).
+      if (p === '/delivery/recados-da-entrega') return responder(route, { lido: true, recados: [{ id: 'rq', pedidoId: 'p310', numero: null, canal: 'ifood', texto: 'Moro nos fundos, portão azul do lado da padaria.', querFalar: false, criadoEm: ha(5) }] });
       if (p === '/delivery/entregadores-ao-vivo/fila') return responder(route, { entregadores: [] });
       if (p.startsWith('/delivery/entregadores-ao-vivo')) return responder(route, { habilitado: false });
       if (p === '/delivery/pausas') return responder(route, { canais: [] });
@@ -742,6 +745,10 @@ export default async function roteiroAcertoEntregador({ nav, base, ok, foto, lar
     ok((await dlg.locator('text=Sem entregador (de fora)').count()) === 0, `painel ${w}: o pedido a receber não oferece "Sem entregador"`);
     const td = umaLinha(await dlg.innerText(), 10000);
     ok(/R\$\s*55,00 em dinheiro/.test(td) && /levar troco: R\$\s*45,00/.test(td) && /em rota com 2 pedidos/.test(td) && /na loja/.test(td), `painel ${w}: o que receber, o troco e onde cada um está (${td.slice(0, 160)})`);
+    const recado = dlg.locator('[data-recados-no-quem-leva]');
+    const tr = umaLinha(await recado.innerText().catch(() => ''), 300);
+    ok(/Recado do cliente \(\d\d:\d\d\): Moro nos fundos, portão azul/.test(tr) && /Passe o recado a quem for levar/.test(tr), `painel ${w}: o "Quem leva?" mostra o recado do cliente (${tr.slice(0, 120)})`);
+    ok((await recado.locator('button').count()) === 0, `painel ${w}: no "Quem leva?" o recado não tem "Visto" (fica no Painel)`);
     const m = await medir(page);
     ok(m.length === 0, `painel ${w}: com o "Quem leva?" aberto, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
     const f = await naFrente(page, 'quem leva?');

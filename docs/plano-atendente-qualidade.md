@@ -1027,12 +1027,32 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   `CALL`. **[confirmar]** o número da loja (coexistência e limite) antes de começar.
 - **F2**: a equipe atende e liga pela plataforma (WebRTC no navegador; R$ 0,0556/min para ligar). **F3**: voz com IA — depois.
 
-### Q9 — O chat do iFood e da 99 (pela ponte) como o WhatsApp (pedido do dono, 09/12/2026) — protótipo A APROVAR
+### Q9 — O chat do iFood e da 99 (pela ponte) como o WhatsApp (pedido do dono, 09/12/2026) — APROVADO em 09/12/2026
 
 O dono: "verificar uma forma do atendimento via ponte ser similar ao do whatsapp. Qualquer msg que o cliente responde na ponte
 pelos marketplaces já estão sendo repassadas para atendimento até quando não é necessário." Protótipo
-`mockups/regem-chat-ponte-como-whatsapp.html` v1 (CH-1 a CH-8, a recomendada primeiro). A parte 1 já está no ar: o ERR-1707
-(#1694) — a IA do chat passou a receber o pedido da conversa.
+`mockups/regem-chat-ponte-como-whatsapp.html` v1 (CH-1 a CH-8, a recomendada primeiro) — **APROVADO pelo dono em 09/12/2026 com
+as recomendadas** ("decisões considere as recomendadas"). **CH-4, a resposta do dono:** "hoje despachamos pela Eclética, depois
+vai ser pelo Regem" — o iFood e a 99 saem sem o entregador marcado no Regem; a F2c espera o despacho pelo Regem. A parte 1 já
+está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da conversa.
+
+**Entregue (ramo `feat/ponte-chat-f2`, uma PR só — F2a e F2b):**
+
+- **F2a:** o pedido do chat com os itens e a observação, a forma e o troco, o agendamento e quem leva (`pedidoParaOAtendente` e
+  `CAMPOS_DO_PEDIDO_DO_CHAT`); a ferramenta `recado_para_a_entrega` (com o entregador marcado, o aviso ao app dele — mig 391; sem
+  ele, a tela da loja); as instruções do chat revistas. **A conversa inteira na avaliação do atendente (V131):** as situações G1–G7
+  do catálogo (`docs/atendimento-situacoes.md` › G) — o pedido do preparo vira do iFood ou da 99 (a 99 ligada pelo CLIENTE, como a
+  plataforma manda), a fala entra pela ponte de verdade (`PonteChatService.receber` com `naoEntregar`, só na empresa de avaliação,
+  com a ponte simulada sem segredo de pareamento — nada sai para a plataforma), o atendente responde pelo `responder` e o que o
+  cliente leria é a fila de saída do chat; o "resolveu" do recado confere onde ele ficou (tela da loja × app do entregador, e o
+  "quer falar").
+- **F2b (mig 571, só nuvem):** `entrega_recado` — o recado sem entregador marcado na tela da loja (Painel do Delivery, com som e
+  "Visto"), sem caso.
+- **Achados no caminho:** (1) o chat só ia ao atendente com as variáveis do n8n preenchidas — com os fluxos desligados (09/12),
+  limpá-las faria o chat cair nas regras calado; agora vale também o motor do Regem que aceita a empresa (`atendenteDisponivel`);
+  (2) o caso do chat não grava o `nivel` — a avaliação o confere pela conta da fila (`baseDoCaso`); (3) as partes de uma resposta
+  longa no chat empatavam no `now()` e podiam sair trocadas — ERR-1736 (latente: 0 em 30 dias na produção).
+- **Falta:** a F2c (quando o despacho do iFood e da 99 for pelo Regem).
 
 - **Medido (30 dias até 09/12, só contagens):** 38 casos do chat (27 do iFood, 11 da 99), 29 fechados como "não foi reclamação"
   (média de 8 h até fechar, mediana 4 h). Causa: o atendente chamou 26, sem o robô 7, nenhum PC enviava pelo chat 5. Assunto:
@@ -1045,7 +1065,7 @@ pelos marketplaces já estão sendo repassadas para atendimento até quando não
   situações novas no catálogo da avaliação antes de ir ao ar (V131). CH-8: dois pedidos do cliente na 99 → pergunta qual.
 - **F2b (1 migration):** o recado sem entregador marcado — `entregador_aviso.colaborador_id` é obrigatório — vai à tela da loja
   (Painel do Delivery e "Quem leva?", com som e "Visto"), sem caso; segue para o app de quem for escolhido no despacho.
-- **F2c (depende da CH-4 — como a loja despacha o iFood e a 99 hoje [confirmar]):** a vez na rota no chat, o "está indo até você"
+- **F2c (depende da CH-4 — hoje o iFood e a 99 saem pela Eclética; espera o despacho pelo Regem):** a vez na rota no chat, o "está indo até você"
   (motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.
 - **Fora:** os 5 "nenhum PC enviava" são da ponte da 99 (acompanhamento da ponte); os 7 sem o robô — conferir um a um.
 
