@@ -165,6 +165,26 @@ export function regraDasImpressoras(c: { pode: boolean; presenca: PresencaLida; 
   };
 }
 
+/**
+ * "Novo PC com impressora" (lateral F-L2 do EDGE-R3-12, auditoria do Edge R3, 09/12/2026; V37/V39): onde o assistente pode fazer
+ * o que faz — criar a estação de impressão (ou gerar o código da que já existe, ou reativá-la) e ligar a ela as impressoras do
+ * Windows. O servidor recusa cada passo com o servidor ligado na loja que decide, e são duas (`equipamento.service.ts`):
+ *  • a da ESTAÇÃO: `criar` com a loja escolhida (`garantirConfigLocal(tenantId, dto.tipo, dto.unidadeId ?? null)`); a que já
+ *    existe, pela loja DELA (`gerarCodigo`/`reativar` → `garantirConfigLocal(tenantId, tipo, unidadeId ?? null)`);
+ *  • a ESCOLHIDA no assistente, das impressoras novas (`salvarImpressora` sem id → `garantirConfigLocal(tenantId, undefined,
+ *    unidadeId || null)`).
+ * Vale o mais restrito das duas (a estação sem loja = a empresa inteira). No servidor da loja, sempre aqui.
+ */
+export function ondeSeCadastraONovoPc(
+  c: { estacao?: { unidadeId?: string | null } | null; unidadeId: string | null | undefined },
+  presenca: PresencaLida,
+  noServidorDaLoja: boolean,
+): OndeSeConfigura {
+  const lojas = [c.unidadeId || null, ...(c.estacao ? [c.estacao.unidadeId || null] : [])];
+  const ondes = lojas.map((unidadeId) => ondeSeConfigura({ tipo: 'estacao_impressao', unidadeId }, presenca, noServidorDaLoja));
+  return ondes.includes('nao_se_sabe') ? 'nao_se_sabe' : ondes.includes('no_servidor_da_loja') ? 'no_servidor_da_loja' : 'aqui';
+}
+
 const TIPO_LABEL: Record<string, string> = {
   pdv: 'Terminal de PDV',
   salao: 'Sub-PDV Salão',

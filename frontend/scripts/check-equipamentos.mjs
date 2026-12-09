@@ -1055,6 +1055,86 @@ try {
     });
   }
 
+  // Lateral F-L2 do EDGE-R3-12 (auditoria do Edge R3, PDF 6062b7b7, 09/12/2026; V37/V39) — o "Novo PC com impressora" nunca olhou a
+  // presença: com o servidor da loja LIGADO, "Mostrar o código" seguia, e o servidor recusava. O cenário: duas lojas, servidor
+  // ligado em A e nenhum em B; o PC do delivery da loja A.
+  {
+    const srvSoEmA = { ativo: true, unidades: ['A'], semUnidade: false };
+    const desligado = { ativo: false, unidades: [], semUnidade: false };
+    const semConexao = () => Object.assign(new Error('Sem conexão com o servidor. Verifique a internet.'), { status: 0, code: 'NETWORK' });
+    const lida = (s) => E.presencaDepoisDaLeitura(E.PRESENCA_AINDA_NAO_LIDA, s);
+    // As portas do servidor que o assistente atravessa (V39 — as linhas conferidas no caso abaixo): a estação pela loja dela (a
+    // nova, pela escolhida; a que já existe, pela gravada) e as impressoras novas pela loja escolhida.
+    const servidorAceita = (s, { estacao, unidadeId }) => {
+      const lojaDaEstacao = estacao ? estacao.unidadeId || null : unidadeId || null;
+      return !E.servidorAtivoNaLoja(s, lojaDaEstacao) && !E.servidorAtivoNaLoja(s, unidadeId || null);
+    };
+
+    caso('F-L2: as linhas do serviço que recusam o assistente (criar a estação, gerar o código, reativar, ligar a impressora nova)', () => {
+      const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'equipamento', 'equipamento.service.ts'), 'utf8').replace(/\r\n/g, '\n');
+      assert.match(servico, /private async garantirConfigLocal\(tenantId: string, tipo\?: string, unidadeId: string \| null = null\) \{\n\s+if \(await edgeAtivo\(this\.db, tenantId, unidadeId\)\) \{/);
+      assert.match(servico, /if \(\['impressora', 'kds', 'estacao_impressao', 'tela_senhas'\]\.includes\(dto\.tipo\)\) await this\.garantirConfigLocal\(tenantId, dto\.tipo, dto\.unidadeId \?\? null\);/);
+      assert.match(servico, /if \(alvo\.tipo === 'estacao_impressao' \|\| alvo\.tipo === 'tela_senhas'\) await this\.garantirConfigLocal\(tenantId, alvo\.tipo, alvo\.unidadeId \?\? null\);/);
+      assert.match(servico, /if \(\['impressora', 'kds', 'estacao_impressao', 'tela_senhas'\]\.includes\(row\.tipo\)\) await this\.garantirConfigLocal\(tenantId, row\.tipo, row\.unidadeId \?\? null\);/);
+      assert.match(servico, /else await this\.garantirConfigLocal\(tenantId, undefined, typeof dto\?\.unidadeId === 'string' && dto\.unidadeId \? dto\.unidadeId : null\);/);
+      // O que o assistente manda: a estação nova com a loja escolhida e a impressora nova com a mesma loja.
+      const a = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8');
+      assert.match(a, /corpo: \{ tipo: 'estacao_impressao', nome: nome\.trim\(\), unidadeId: unidadeId \|\| null \}/);
+      assert.match(a, /estacaoId: estacao\.id,\s*unidadeId: unidadeId \|\| null,/);
+    });
+
+    caso('F-L2: o jeito ANTIGO — com o servidor ligado na loja A, "Mostrar o código" do PC da loja A ficava liberado (o servidor recusava)', () => {
+      // O assistente de 6062b7b7: `disabled={ocupado || (escolha === 'nova' && !nome.trim())}` — sem a presença.
+      const liberadoAntes = ({ ocupado = false, escolha = 'nova', nome = 'PC do delivery' } = {}) => !(ocupado || (escolha === 'nova' && !nome.trim()));
+      assert.equal(liberadoAntes(), true);
+      assert.equal(servidorAceita(srvSoEmA, { estacao: null, unidadeId: 'A' }), false);
+    });
+
+    caso('F-L2: a regra — ligada → no servidor da loja; desconhecida → espera; lida, a MESMA decisão das portas do servidor', () => {
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: null, unidadeId: 'A' }, lida(srvSoEmA), false), 'no_servidor_da_loja');
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: null, unidadeId: 'B' }, lida(srvSoEmA), false), 'aqui');
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: null, unidadeId: '' }, lida(srvSoEmA), false), 'no_servidor_da_loja'); // sem loja = a empresa
+      // O PC que pareia de novo numa estação SEM loja, com a loja B escolhida: o código sai pela empresa inteira — recusa.
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: { unidadeId: null }, unidadeId: 'B' }, lida(srvSoEmA), false), 'no_servidor_da_loja');
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: { unidadeId: 'B' }, unidadeId: 'B' }, lida(srvSoEmA), false), 'aqui');
+      const desconhecida = E.presencaDepoisDaFalha(E.PRESENCA_AINDA_NAO_LIDA, semConexao());
+      const presencas = [srvSoEmA, desligado, { ativo: true, unidades: ['A'], semUnidade: true }, { ativo: true }];
+      for (const unidadeId of ['A', 'B', '', null])
+        for (const estacao of [null, { unidadeId: null }, { unidadeId: 'A' }, { unidadeId: 'B' }]) {
+          const qual = `${JSON.stringify(estacao)} na loja ${unidadeId}`;
+          assert.equal(E.ondeSeCadastraONovoPc({ estacao, unidadeId }, desconhecida, false), 'nao_se_sabe', qual);
+          assert.equal(E.ondeSeCadastraONovoPc({ estacao, unidadeId }, E.PRESENCA_AINDA_NAO_LIDA, false), 'nao_se_sabe', qual);
+          assert.equal(E.ondeSeCadastraONovoPc({ estacao, unidadeId }, desconhecida, true), 'aqui', `${qual} no servidor da loja`);
+          for (const s of presencas) {
+            const onde = E.ondeSeCadastraONovoPc({ estacao, unidadeId }, lida(s), false);
+            assert.equal(onde === 'aqui', servidorAceita(s, { estacao, unidadeId }), `${JSON.stringify(s)} ${qual}`);
+            assert.ok(onde === 'aqui' || onde === 'no_servidor_da_loja', `${JSON.stringify(s)} ${qual}: ${onde}`);
+          }
+        }
+      // A falha DEPOIS de uma leitura boa guarda a dela (o PC da loja B segue).
+      assert.equal(E.ondeSeCadastraONovoPc({ estacao: null, unidadeId: 'B' }, E.presencaDepoisDaFalha(lida(srvSoEmA), semConexao()), false), 'aqui');
+    });
+
+    caso('F-L2: o assistente — a presença da página, "Mostrar o código" só onde o PC se cadastra aqui, as duas faixas', () => {
+      const a = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8').replace(/\r\n/g, '\n');
+      assert.match(a, /presenca: PresencaLida;/);
+      assert.match(a, /const estacaoEscolhida = escolha === 'nova' \? null : existentes\.find\(\(e\) => e\.id === escolha\) \?\? null;/);
+      assert.match(a, /const ondeSeCadastra = ondeSeCadastraONovoPc\(\{ estacao: estacaoEscolhida, unidadeId \}, presenca, NO_SERVIDOR_DA_LOJA\);/);
+      assert.match(a, /if \(\(!ja && !nome\.trim\(\)\) \|\| ocupado \|\| ondeSeCadastra !== 'aqui'\) return;/);
+      assert.match(a, /disabled=\{ocupado \|\| \(escolha === 'nova' && !nome\.trim\(\)\) \|\| ondeSeCadastra !== 'aqui'\}/);
+      assert.match(a, /\{ondeSeCadastra === 'no_servidor_da_loja' && \(\n\s+<p role="alert"/);
+      assert.match(a, /\{ondeSeCadastra === 'nao_se_sabe' && \(\n\s+<p role="alert"/);
+      assert.match(a, /use Configurações › Equipamentos › “Novo PC com impressora”\./);
+      const p = pagina();
+      assert.match(p, /<NovoPcComImpressora unidades=\{unidades\} unidadeAtual=\{getUnidadeAtual\(\)\} todos=\{lista\} presenca=\{presenca\}/);
+      // V65: o caminho que a faixa aponta (no Regem do servidor da loja) existe — o grupo do menu, o item e o botão da página.
+      const shell = readFileSync(join(src, 'components', 'app-shell', 'shell.tsx'), 'utf8');
+      assert.match(shell, /label: 'Configurações', icon: Settings,\s*children: \[[\s\S]*?\{ href: '\/equipamentos', label: 'Equipamentos'/);
+      assert.match(p, /\/> Novo PC com impressora<\/Button>/);
+      assert.doesNotMatch(p, /NO_SERVIDOR_DA_LOJA && <Button[^\n]*Novo PC com impressora/, 'o botão sumiu do servidor da loja, para onde a faixa aponta');
+    });
+  }
+
   if (falhas.length) {
     console.error(`\ncheck:equipamentos — ${falhas.length} caso(s) falharam, ${n} certo(s)`);
     process.exitCode = 1;

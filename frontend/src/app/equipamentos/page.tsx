@@ -528,7 +528,7 @@ export default function EquipamentosPage() {
         <TelaSenhasGaveta equipamento={telaAjustes} voltarPara={ID_TITULO} aoFechar={() => setTelaAjustes(null)} aoSalvar={() => void reload()} />
       )}
       {novoPc && (
-        <NovoPcComImpressora unidades={unidades} unidadeAtual={getUnidadeAtual()} todos={lista} voltarPara={ID_TITULO}
+        <NovoPcComImpressora unidades={unidades} unidadeAtual={getUnidadeAtual()} todos={lista} presenca={presenca} voltarPara={ID_TITULO}
           aoFechar={() => { setNovoPc(false); void reload(); }} aoConcluir={() => void reload()} />
       )}
       {reativando && (
