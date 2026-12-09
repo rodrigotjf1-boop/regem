@@ -254,6 +254,8 @@ function reverterDe(nome: string, o: Rev = {}) {
       carregar(COMUM, 'Sha256-DoArquivo'),
       // EDGE-R2-23 (PDF cdf7a7e3): o inventario leva o manifesto da pagina de entrada (Arquivos-DaEntrada)
       carregar(COMUM, 'Arquivos-DaEntrada'),
+      // EDGE-R2-23, reteste (PDF 6062b7b7): o inventario confere o CONTEUDO da pagina de entrada (Conferir-EntradaDaWeb)
+      ...['Exige-ConteudoNaEntrada', 'Motivo-SemConteudo', 'Falta-ConteudoNaEntrada', 'Conferir-EntradaDaWeb'].map((f) => carregar(COMUM, f)),
       carregar(COMUM, 'Inventario-DasPartes'),
       carregar(ATUALIZAR, 'Gravar-InventarioDoBackup'),
       `$null = Gravar-InventarioDoBackup ${aspas(bak)} ${aspas(bak)} ${aspas(bak)}`,

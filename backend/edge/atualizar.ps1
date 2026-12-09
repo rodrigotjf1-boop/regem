@@ -125,6 +125,11 @@ function Gravar-InventarioDoBackup($bakDir, $raiz, $novo) {
       (Test-Path -LiteralPath (Join-Path $novo $_)) -and (Test-Path -LiteralPath (Join-Path $raiz $_)) })
   $inv = Inventario-DasPartes $raiz $itens
   [System.IO.File]::WriteAllText((Join-Path $bakDir 'inventario.json'), (ConvertTo-Json -InputObject $inv -Depth 6 -Compress), $script:Utf8SemBom)
+  # EDGE-R2-23, reteste (PDF 6062b7b7): a versao que sai ja esta sem condicao de voltar (o JS da pagina de entrada vazio) - a
+  # copia fica registrada como NAO recuperavel e o log diz por que; a atualizacao segue (ela troca justamente essa versao).
+  if ($inv.recuperavel -eq $false) {
+    Diga ("(aviso) a copia da versao atual em {0} NAO serve para voltar: {1}." -f (Split-Path -Leaf $bakDir), (@($inv.naoRecuperavel) -join '; '))
+  }
   return $itens
 }
 
@@ -464,6 +469,12 @@ try {
   if (@($script:ServicosQueNaoPararam).Count) {
     $motivoDaParada = Frase-DaParadaNaoConfirmada
     Subir-Servicos -SoOsParados
+    # EDGE-R1-123, reaberto (PDF 6062b7b7): sem o estado inicial de um servico (o Windows sem resposta tambem na 2a consulta),
+    # nenhum servico foi parado - nada a religar (o "nao sei" nunca recebe "start") e a frase diz isso.
+    if (@($script:ServicosSemEstadoInicial).Count) {
+      $script:acaoDaTroca = "A atualizacao NAO foi aplicada: $motivoDaParada. Sem saber se ele estava rodando, nenhum servico foi parado e nada foi alterado: o servidor segue na versao $versaoAtual. Tente de novo; se persistir, reinicie o computador e fale com o suporte."
+      throw "$motivoDaParada - a atualizacao foi interrompida ANTES de parar os servicos (nenhum servico parado, nenhum arquivo movido)"
+    }
     $script:acaoDaTroca = "A atualizacao NAO foi aplicada: $motivoDaParada, e trocar os arquivos com ele rodando deixaria o servico na versao anterior. Nada foi alterado e o servidor segue na versao $versaoAtual. Reinicie o computador e tente de novo; se persistir, fale com o suporte."
     throw "$motivoDaParada - a troca nao foi feita (nenhum arquivo movido)"
   }
