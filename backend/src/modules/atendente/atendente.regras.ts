@@ -186,6 +186,32 @@ export function resumoDoCliente(c: any): string {
     : '';
 }
 
+/** Os campos do pedido do chat que a IA lê (os mesmos que as instruções do chat citam — `robo-instrucoes.ts` › oPedidoNoChat). */
+const CAMPOS_DO_PEDIDO_DO_CHAT = ['numero', 'situacao', 'quemEntrega', 'saiuAs', 'previsao', 'respostaPronta'] as const;
+
+/**
+ * O PEDIDO DA CONVERSA NO CHAT DO iFOOD E DA 99 (ERR-1707, 09/12/2026). A ponte monta o que sabe do pedido da conversa no
+ * campo `pedido` da mensagem (`ponte-chat/atendente-no-chat.ts` › mensagemDoChatParaORobo, `pedidoParaOAtendente`) e as
+ * instruções do chat mandam a IA responder por ele — "se vier vazio, chame a equipe". Só que o motor lia SÓ o texto da fala
+ * (o fluxo 2.9.2 do n8n também não lia o campo — A6), e as ferramentas de pedido recusam no chat (`chat_da_plataforma`): a IA
+ * via o campo sempre vazio e passava à equipe o "já saiu?" (de 17 casos do chat em 12 dias, 2 foram "não consegui ver a
+ * situação do pedido"). Aqui o campo vai à IA no bloco da conversa (depois da marca de cache — muda a cada pedido), só os
+ * campos conhecidos, cada um curto. Fora do chat = nada; no chat sem pedido = o aviso de que veio vazio (as instruções dizem
+ * o que fazer).
+ */
+export function pedidoDoChatParaAIa(msg: any): string {
+  if (canalDaMensagem(msg) !== 'chat') return '';
+  const p = msg?.pedido;
+  const situacao = p && typeof p === 'object' ? String(p.situacao ?? '').trim() : '';
+  if (!situacao) return 'O PEDIDO DESTA CONVERSA (o campo pedido): vazio — o Regem não achou o pedido desta conversa.';
+  const campos: Record<string, string | null> = {};
+  for (const k of CAMPOS_DO_PEDIDO_DO_CHAT) {
+    const v = p[k];
+    campos[k] = v == null || String(v).trim() === '' ? null : String(v).replace(/\s+/g, ' ').trim().slice(0, k === 'respostaPronta' ? 500 : 200);
+  }
+  return `O PEDIDO DESTA CONVERSA (o campo pedido, lido pelo Regem quando a mensagem chegou):\n${JSON.stringify(campos)}`;
+}
+
 /** "sábado, 29/11/2026 às 03:40" no horário de Brasília (o `toFormat("cccc, dd/LL/yyyy 'às' HH:mm")` do n8n). */
 export function agoraEmBrasilia(agora: Date = new Date()): string {
   const partes = new Intl.DateTimeFormat('pt-BR', {
@@ -213,6 +239,8 @@ export function sistemaDaConversa(d: {
   resumo?: string;
   /** Q7: as mensagens seguidas sem resposta (a régua da TR-12) — o cliente impaciente. */
   impaciente?: { seguidas?: unknown } | null;
+  /** ERR-1707: o pedido da conversa no chat do iFood e da 99 (`pedidoDoChatParaAIa`); fora do chat, vazio. */
+  pedidoDoChat?: string;
 }): string {
   const seguidas = Number(d.impaciente?.seguidas);
   return [
@@ -224,6 +252,7 @@ export function sistemaDaConversa(d: {
       : '',
     `Agora: ${agoraEmBrasilia(d.agora)} (horário de Brasília). Use só para cumprimentar certo (bom dia, boa tarde, boa noite) e entender "hoje", "amanhã" e "mais tarde"; se a loja está aberta continua sendo o consultar_loja.`,
     d.resumo ?? '',
+    d.pedidoDoChat ?? '',
   ]
     .filter((l, i) => l !== '' || i === 4)
     .join('\n');
