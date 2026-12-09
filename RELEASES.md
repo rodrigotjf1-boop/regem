@@ -16,6 +16,22 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1694;
+  ramo `fix/aud-edge-r3`; sem migration; ERR-1693 a ERR-1706).**
+  **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a conferência rápida dos pedidos com a continuação que falha; a oferta de
+  atualização pela revisão da nuvem), o `saude-local.mjs` (pede os recursos da página de entrada) e os scripts `backup.ps1`,
+  `atualizacao-comum.ps1`, `reverter.ps1` e `atualizar.ps1`: a instalação nova precisa deles.
+  **Vai no `.zip`** — na loja já instalada: o daemon e os scripts da pasta `edge\`, a API do servidor da loja (o envio imediato que
+  grava a pendência de cada parte, a oferta pela revisão, a idade pelo monotônico, o mDNS que sonda de novo com o nome em uso) e as
+  telas (Equipamentos, o cartão da janela em Financeiro). **Atenção (ERR-253):** a tarefa da atualização roda o `atualizar.ps1` e o
+  `atualizacao-comum.ps1` JÁ instalados — a parada confirmada só com o objeto do Windows (R1-87) e o manifesto da página de entrada
+  (R2-23, formato 2 do `inventario.json`) valem na atualização SEGUINTE à que os entrega; a cópia feita ao instalar ESTA versão sai
+  no formato 1 (coberta pela conferência de presença, sem SHA-256). O `reverter.ps1` novo vale assim que esta versão estiver
+  instalada. O `backup.ps1` novo vale da primeira tarefa diária depois da atualização. Até o `.exe`/`.zip`, o daemon antigo grava a
+  oferta sem a revisão (efeito limitado).
+  **A nuvem** recebe no deploy do merge: a janela do espelho que não vira 60 calado (503 sem a leitura; a loja de hoje já tenta de
+  novo no 503 e já descarta o arquivo sem `__fim`) e o "último sync" da frota pelo maior instante (`greatest`).
+
 - **Delivery — o "Agora:" do resultado do acerto conta as entregas recebidas (09/12; PR #1693; o que ficou para depois no
   #1690; sem migration; ramo `feat/acerto-agora-entregas`).**
   **Vai no `.zip`** (só a tela): depois de "Receber N comandas", a linha "Agora:" diz quantas entregas recebidas entram no
