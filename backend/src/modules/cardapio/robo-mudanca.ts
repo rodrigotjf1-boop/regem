@@ -609,9 +609,27 @@ export function textoDaConferenciaPeloPix(numero: string | null, op: OperacaoDoR
 }
 export const OPCOES_DA_CONFERENCIA_PELO_PIX = [OPCAO_MANDAR_PIX, OPCAO_DEIXAR];
 
-/** O botão da devolução (mig 557). Sem o valor: o botão do WhatsApp aceita até 20 letras — o valor vai no texto. */
+/**
+ * O botão da devolução (mig 557). O protótipo pede o valor no botão ("Tirar e devolver R$ 32,00"), mas o botão do WhatsApp
+ * aceita até 20 letras (`LIMITE_DO_BOTAO`): vai "Devolver R$ 32,00" quando cabe, e "Tirar e devolver" (o valor fica no texto)
+ * quando não cabe. Os dois são o mesmo sim (o atendente reconhece os dois — `dicaDaConfirmacaoDaMudanca`).
+ */
 export const OPCAO_TIRAR_E_DEVOLVER = 'Tirar e devolver';
-export const OPCOES_DA_CONFERENCIA_PELA_DEVOLUCAO = [OPCAO_TIRAR_E_DEVOLVER, OPCAO_DEIXAR];
+export const LIMITE_DO_BOTAO = 20;
+export function opcaoDeDevolver(valorCent: number): string {
+  const comValor = `Devolver ${reaisDe(valorCent)}`;
+  return Number.isFinite(valorCent) && valorCent > 0 && comValor.length <= LIMITE_DO_BOTAO ? comValor : OPCAO_TIRAR_E_DEVOLVER;
+}
+export function opcoesDaConferenciaPelaDevolucao(valorCent: number): string[] {
+  return [opcaoDeDevolver(valorCent), OPCAO_DEIXAR];
+}
+
+/** "1 X-Bacon": o que sai do pedido na devolução (a linha inteira, ou o que sai dela quando fica o mesmo item com menos). */
+export function oQueSaiDaMudanca(op: OperacaoDoRobo): string | null {
+  if (op.tipo === 'tirar') return `${qtd(op.sai.quantidade)} ${op.sai.descricao}`;
+  if (op.tipo === 'trocar') return `${qtd(op.sai.quantidade - op.entra.quantidade)} ${op.sai.descricao}`;
+  return null;
+}
 
 /** "➖ 1 X-Bacon — R$ 32,00": o que sai (a linha inteira, ou o que sai dela quando fica o mesmo item com menos). */
 function linhaDaSaida(op: OperacaoDoRobo): string {
@@ -915,7 +933,7 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
               p.cobraNoPix
                 ? `PÔR item: mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação) — o Regem manda a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos.`
                 : 'Pôr item deste pedido é com a equipe.',
-              'TIRAR item (ou diminuir a quantidade de um item): mexer_no_pedido com acao = pedido_tirar (linha) ou pedido_trocar (linha e a quantidade menor) — o Regem manda a conferência com o valor que VOLTA no Pix e o botão "Tirar e devolver". Não calcule nem prometa valor: quem diz é a conferência.',
+              'TIRAR item (ou diminuir a quantidade de um item): mexer_no_pedido com acao = pedido_tirar (linha) ou pedido_trocar (linha e a quantidade menor) — o Regem manda a conferência com o valor que VOLTA no Pix e o botão de devolver ("Devolver R$ …", ou "Tirar e devolver" quando o valor não cabe no botão). Não calcule nem prometa valor: quem diz é a conferência.',
               'Trocar por outro produto é com a equipe. Trocar entre retirada e entrega: veja podeTrocarOTipo.',
             ].join(' '),
           }

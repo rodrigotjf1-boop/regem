@@ -9,8 +9,10 @@ import {
   motivoDaBase,
   reaisDe,
   soTiraItem,
+  textoDaDevolucaoConfirmadaPelaLoja,
   textoDaDevolucaoFeita,
   textoDaDevolucaoNaoSaiu,
+  textoDaDevolucaoNaoSaiuNaHora,
   textoDaDevolucaoPedida,
   textoDaEquipeSemDevolucao,
   valorDaDevolucao,
@@ -204,6 +206,32 @@ describe('textos', () => {
     expect(textoDaDevolucaoFeita('123', 3200)).toContain('devolvi R$ 32,00');
     expect(textoDaDevolucaoPedida('123', 3200)).not.toMatch(/devolvi/);
     expect(textoDaDevolucaoNaoSaiu('123', 3200)).not.toMatch(/devolvi/);
+    const t = { oQueSai: '1 X-Bacon', totalCent: 4700 };
+    expect(textoDaDevolucaoNaoSaiuNaHora('123', 3200, t)).not.toMatch(/devolvi/);
+    expect(textoDaDevolucaoConfirmadaPelaLoja('123', 3200, t)).not.toMatch(/devolvi/);
+    expect(textoDaDevolucaoPedida('123', 3200, t)).not.toMatch(/devolvi/);
+  });
+
+  // O detalhe 2 do "5 ok" (09/12/2026): o "Pronto" diz o que saiu e o total de agora, como no protótipo.
+  it('o que saiu e o total de agora nas respostas do "Tirar e devolver"', () => {
+    const t = { oQueSai: '1 X-Bacon', totalCent: 4700 };
+    expect(textoDaDevolucaoFeita('123', 3200, t)).toBe(
+      '✅ Pronto! Tirei 1 X-Bacon do pedido nº 123, que agora fica em R$ 47,00, e devolvi R$ 32,00 no Pix, para a conta que pagou. ' +
+        'No extrato do seu banco, aparece como devolução de Pix.',
+    );
+    expect(textoDaDevolucaoPedida('123', 3200, t)).toBe(
+      '✅ Pronto! Tirei 1 X-Bacon do pedido nº 123, que agora fica em R$ 47,00. Já pedi ao banco a devolução de R$ 32,00 no Pix, ' +
+        'para a conta que pagou — te aviso aqui quando cair.',
+    );
+    expect(textoDaDevolucaoNaoSaiuNaHora('123', 3200, t)).toMatch(/^Tirei 1 X-Bacon do pedido nº 123, que agora fica em R\$ 47,00\. A devolução de R\$ 32,00 não saiu pelo sistema\. Já passei para a equipe/);
+    expect(textoDaDevolucaoConfirmadaPelaLoja('123', 3200, t)).toMatch(
+      /^✅ A loja confirmou\. Tirei 1 X-Bacon do pedido nº 123, que agora fica em R\$ 47,00\. Agora peço ao banco a devolução de R\$ 32,00 no Pix/,
+    );
+    // Sem o que saiu e sem o total: a frase curta, sem vírgula solta.
+    expect(textoDaDevolucaoFeita('123', 3200)).toBe('✅ Pronto! Tirei do pedido nº 123 e devolvi R$ 32,00 no Pix, para a conta que pagou.');
+    expect(textoDaDevolucaoPedida('123', 3200, { oQueSai: '1 X-Bacon', totalCent: null })).toMatch(/^✅ Pronto! Tirei 1 X-Bacon do pedido nº 123\. Já pedi/);
+    // Total que não é número não entra.
+    expect(textoDaDevolucaoFeita('123', 3200, { totalCent: Number.NaN })).not.toMatch(/agora fica/);
   });
 
   it('o texto da equipe para cada motivo manda ao caminho certo', () => {
