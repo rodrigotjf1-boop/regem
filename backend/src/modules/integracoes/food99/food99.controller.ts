@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
@@ -12,6 +13,23 @@ import { Food99Service } from './food99.service';
 import { CloudOnly } from '../../../common/cloud-only.decorator';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * "Não é minha" (INT-R1-93): a candidata que a tela MOSTROU — o id da loja na 99 e a versão (`recebidoEm`, a hora em que o
+ * vínculo chegou; ausente nas candidatas de antes dela). Só estes dois campos (V100/V158); o resto o `whitelist` descarta.
+ */
+export class RecusarBind99Dto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  appShopId!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  recebidoEm?: number;
+}
+
 // Integração 99Food / DiDi Food. O webhook é PÚBLICO (o 99food chama de fora, no
 // callback registrado no portal). Exige URL pública → roda na nuvem.
 @Controller('integracoes/99food')
@@ -88,12 +106,12 @@ export class Food99Controller {
     return this.service.vincular(user.tenantId, String(dto?.appShopId ?? '').trim());
   }
 
-  // Descarta a loja recém-vinculada oferecida (não era a do lojista).
+  // Descarta a loja recém-vinculada oferecida (não era a do lojista) — só a que a tela mostrou (INT-R1-93): o id e a versão.
   @Post('recusar-bind')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('presidente', 'gerente')
-  recusarBind(@CurrentUser() user: AuthUser) {
-    return this.service.recusarBind(user.tenantId);
+  recusarBind(@CurrentUser() user: AuthUser, @Body() dto: RecusarBind99Dto) {
+    return this.service.recusarBind(user.tenantId, { appShopId: dto?.appShopId, recebidoEm: dto?.recebidoEm ?? null });
   }
 
   // Gera/retorna um auth_token fresco da loja (p/ colar na Ferramenta de Sandbox).

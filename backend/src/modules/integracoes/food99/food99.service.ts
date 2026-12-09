@@ -1,4 +1,4 @@
-import { BadRequestException, forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
 import {
@@ -91,8 +91,12 @@ const POR_VOLTA_99 = 15;
  */
 export const TETO_DE_DESPACHOS_ADIADOS_99 = 200;
 export const VALIDADE_DO_DESPACHO_ADIADO_99_MS = 12 * 3_600_000;
-/** Quantos detalhes a rotina pergunta à 99 por loja a cada volta (só dos pedidos já aceitos na loja). */
-const DESPACHOS_ADIADOS_POR_VOLTA = 10;
+/**
+ * Quantos detalhes a rotina pergunta à 99 por loja a cada volta (só dos pedidos já aceitos na loja). A VEZ (INT-R1-75): cada
+ * pergunta grava `perguntadoMs` na entrada do pedido e a volta seguinte começa pelos nunca perguntados, depois pelos
+ * perguntados há mais tempo — dez pedidos que a 99 ainda mostra "não saiu" não seguram o 11º que já saiu.
+ */
+export const DESPACHOS_ADIADOS_POR_VOLTA = 10;
 
 /**
  * Uma volta da conferência da saída pelo app da 99 (INT-R4-10): `perguntados` > 0 e `comResposta` 0 = a 99 não deu o
@@ -453,7 +457,8 @@ export class Food99Service {
     const nome = detail?.shop_name ?? detail?.name ?? null;
     const addr = detail?.shop_addr ?? detail?.address ?? null;
     // Só as chaves do vínculo (ERR-475): entre ler o `alvo` e gravar há a consulta à 99 (`shopDetail`).
-    await mesclarNoConfigDaIntegracao(this.db, alvo.id, { pendingBind: { appShopId: u, nome, addr }, bindPending: null });
+    // `recebidoEm` é a VERSÃO da candidata (INT-R1-93): a recusa da tela leva o id e a versão que mostrou, e só limpa esta.
+    await mesclarNoConfigDaIntegracao(this.db, alvo.id, { pendingBind: { appShopId: u, nome, addr, recebidoEm: Date.now() }, bindPending: null });
     this.logger.log(`shopBindStatus bind ${u} → tenant ${alvo.tenant_id ?? alvo.tenantId} (aguarda confirmação: ${nome ?? '?'})`);
   }
 
@@ -574,11 +579,46 @@ export class Food99Service {
     return { ok: true };
   }
 
-  // Descarta a loja recém-vinculada oferecida (não era a do lojista).
-  async recusarBind(tenantId: string): Promise<{ ok: boolean }> {
+  /**
+   * Descarta a loja recém-vinculada oferecida (não era a do lojista) — SÓ a que a tela mostrou (INT-R1-93, auditoria de
+   * Integrações R1 d8e23ffe). Antes a recusa não dizia qual: a tela que ainda mostrava a Unidade Norte (já recusada noutra
+   * tela) apagava a Unidade Sul, que tinha chegado depois e ninguém tinha visto. Agora a tela manda o id (`appShopId`) e a
+   * versão (`recebidoEm`) da candidata exibida, e a gravação é CONDICIONAL (V141): limpa só se a candidata de agora é a mesma
+   * (a de antes da versão, sem `recebidoEm`, confere só pelo id). A candidata que mudou volta 409 `CANDIDATA_MUDOU` com a de
+   * agora; sem candidata nenhuma (já recusada ou já ligada), nada muda e a resposta diz `jaSemCandidata`.
+   */
+  async recusarBind(
+    tenantId: string,
+    candidata: { appShopId?: string | null; recebidoEm?: number | null },
+  ): Promise<{ ok: boolean; jaSemCandidata?: boolean }> {
+    const appShopId = String(candidata?.appShopId ?? '').trim();
+    if (!appShopId)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'CANDIDATA_SEM_ID',
+        message: 'Não deu para saber qual loja você está recusando. Recarregue a página e responda de novo.',
+      });
+    const versao = candidata?.recebidoEm == null ? null : String(Math.trunc(Number(candidata.recebidoEm)));
+    const r: any = await this.db.execute(sql`
+      update integracao
+         set config = jsonb_set(config, '{pendingBind}', 'null'::jsonb), updated_at = now()
+       where tenant_id = ${tenantId} and canal = ${CANAL}
+         and jsonb_typeof(config -> 'pendingBind') = 'object'
+         and config -> 'pendingBind' ->> 'appShopId' = ${appShopId}
+         and (jsonb_typeof(config -> 'pendingBind' -> 'recebidoEm') is distinct from 'number'
+              or (config -> 'pendingBind' ->> 'recebidoEm') = ${versao})
+      returning id`);
+    if ((r.rows ?? r).length) return { ok: true };
+    // Nada limpo: ou não há mais candidata (a recusa já feita, ou a loja já ligada), ou é OUTRA — a tela relê e pergunta de novo.
     const [row] = await this.db.select().from(integracao).where(and(eq(integracao.tenantId, tenantId), eq(integracao.canal, CANAL)));
-    if (row) await mesclarNoConfigDaIntegracao(this.db, row.id, { pendingBind: null });
-    return { ok: true };
+    const atual = (row?.config as any)?.pendingBind;
+    if (!atual || typeof atual !== 'object') return { ok: true, jaSemCandidata: true };
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'CANDIDATA_MUDOU',
+      message: `A loja aguardando a sua confirmação mudou: agora é ${atual.nome ?? atual.appShopId}. Confira antes de responder.`,
+      details: { pendingBind: atual },
+    });
   }
 
   // POST setconfirmmethod {auth_token, order_confirm_method:2} — aceite via API.
@@ -1439,7 +1479,12 @@ export class Food99Service {
                            from jsonb_each(case when jsonb_typeof(config -> 'despachosAdiados99') = 'object'
                                                 then config -> 'despachosAdiados99' else '{}'::jsonb end) as e(k, v)
                           where jsonb_typeof(e.v -> 'desdeMs') = 'number' and (e.v ->> 'desdeMs')::numeric > ${corte}::numeric), '{}'::jsonb)
-               || jsonb_build_object(${id}::text, jsonb_build_object(
+               -- O reaviso conserva o resto da entrada (a última pergunta à 99, perguntadoMs — INT-R1-75): o 140 reenviado
+               -- não devolve à frente da fila o pedido que a rotina acabou de perguntar.
+               || jsonb_build_object(${id}::text,
+                    case when jsonb_typeof(config -> 'despachosAdiados99' -> ${id}::text) = 'object'
+                         then config -> 'despachosAdiados99' -> ${id}::text else '{}'::jsonb end
+                    || jsonb_build_object(
                     'desdeMs', coalesce(case when jsonb_typeof(config -> 'despachosAdiados99' -> ${id}::text -> 'desdeMs') = 'number'
                                              then config -> 'despachosAdiados99' -> ${id}::text -> 'desdeMs' end,
                                         to_jsonb(${agora}::bigint)),
@@ -1486,22 +1531,67 @@ export class Food99Service {
    *    aplicado (ou já feito) — V147; sem o detalhe agora, falha, ou ainda 'adiado': fica para a próxima volta.
    * A leitura é uma consulta só (o mapa da loja com o pedido e a logística, por igualdade — V85); até
    * `DESPACHOS_ADIADOS_POR_VOLTA` perguntas à 99 por volta. Devolve quantos pedidos andaram para "em rota".
+   * A VEZ (INT-R1-75, V84): a ordem é pela última pergunta à 99 (`perguntadoMs`; nunca perguntado primeiro) e só depois pela
+   * espera — antes era só `desdeMs`, e dez pedidos que a 99 ainda mostrava "não saiu" (200) ou sem detalhe ocupavam as dez
+   * perguntas de TODA volta: o 11º, que já tinha saído, nunca era perguntado e ficava em produção no Regem. Cada pergunta
+   * (respondida, sem resposta ou com falha) grava a marca no fim da volta, numa gravação só.
    */
   async retomarDespachosAdiados(ig: IntegFood99, agora = Date.now()): Promise<number> {
     if (ehServidorLocal()) return 0;
     const r: any = await this.db.execute(sql`
-      select e.k as ext, (e.v ->> 'desdeMs')::numeric as desde, pe.status, pl.status as logistica
+      select e.k as ext, (e.v ->> 'desdeMs')::numeric as desde, pe.status, pl.status as logistica,
+             case when jsonb_typeof(e.v -> 'perguntadoMs') = 'number' then (e.v ->> 'perguntadoMs')::numeric end as perguntado
         from integracao i
         cross join lateral jsonb_each(case when jsonb_typeof(i.config -> 'despachosAdiados99') = 'object'
                                            then i.config -> 'despachosAdiados99' else '{}'::jsonb end) as e(k, v)
         left join pedido_externo pe on pe.tenant_id = i.tenant_id and pe.canal = ${CANAL} and pe.external_id = e.k
         left join pedido_logistica pl on pl.pedido_id = pe.id
        where i.id = ${ig.id}::uuid
-       order by desde nulls first, e.k`);
+       order by perguntado nulls first, desde nulls first, e.k`);
     const corte = agora - VALIDADE_DO_DESPACHO_ADIADO_99_MS;
     let perguntas = 0;
     let feitos = 0;
-    for (const l of (r.rows ?? r) as any[]) {
+    const perguntados: string[] = [];
+    try {
+      feitos = await this.retomarAsEntradas(ig, (r.rows ?? r) as any[], corte, (ext) => {
+        if (perguntas >= DESPACHOS_ADIADOS_POR_VOLTA) return false;
+        perguntas++;
+        perguntados.push(ext);
+        return true;
+      });
+    } finally {
+      if (perguntados.length) await this.marcarPerguntaDoDespachoAdiado(ig.id, perguntados, agora);
+    }
+    return feitos;
+  }
+
+  /**
+   * Grava a última pergunta à 99 (`perguntadoMs`) nas entradas perguntadas nesta volta (INT-R1-75) — uma gravação só, sobre a
+   * configuração de AGORA (V82: a entrada que saiu no meio não volta, a que entrou fica). A falha não derruba a volta: só a
+   * vez se perde (a próxima volta pergunta os mesmos), nada do despacho. Nunca lança.
+   */
+  private async marcarPerguntaDoDespachoAdiado(integracaoId: string, ids: string[], agora: number): Promise<void> {
+    await this.db
+      .execute(
+        sql`
+      update integracao
+         set config = jsonb_set(config, '{despachosAdiados99}',
+               coalesce((select jsonb_object_agg(e.k, case when jsonb_typeof(e.v) = 'object'
+                                                            and e.k in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+                                                           then e.v || jsonb_build_object('perguntadoMs', ${agora}::bigint)
+                                                           else e.v end)
+                           from jsonb_each(config -> 'despachosAdiados99') as e(k, v)), '{}'::jsonb))
+       where id = ${integracaoId}::uuid and jsonb_typeof(config -> 'despachosAdiados99') = 'object'`,
+      )
+      .catch((e: any) =>
+        this.logger.warn(`despachos adiados: a vez das ${ids.length} pergunta(s) à 99 não foi gravada (${e?.message ?? e}) — a próxima volta repete`),
+      );
+  }
+
+  /** O laço da rotina do despacho adiado: `podePerguntar(ext)` reserva a vez de uma pergunta à 99 (o teto da volta). */
+  private async retomarAsEntradas(ig: IntegFood99, linhas: any[], corte: number, podePerguntar: (ext: string) => boolean): Promise<number> {
+    let feitos = 0;
+    for (const l of linhas) {
       const ext = String(l.ext);
       try {
         const vencida = !(Number(l.desde) > corte);
@@ -1525,10 +1615,9 @@ export class Food99Service {
           this.logger.log(`pedido ${ext.slice(-6)} da 99: a logística já diz ${l.logistica ?? 'nada'} — o despacho adiado saiu sem despachar`);
           continue;
         }
-        if (perguntas >= DESPACHOS_ADIADOS_POR_VOLTA) continue;
-        perguntas++;
+        if (!podePerguntar(ext)) continue; // o teto da volta: a vez fica para os não perguntados na próxima
         const d = await this.pedido(ig, ext);
-        if (!d) continue; // sem o detalhe agora: a próxima volta pergunta de novo
+        if (!d) continue; // sem o detalhe agora: a próxima volta pergunta de novo (depois dos que ainda não tiveram a vez)
         if (!saiuParaEntregaNa99((d?.order_info ?? d)?.status)) {
           // A 99 já encerrou o pedido (o fim vem pelo aviso próprio) ou a espera venceu: sai; senão, espera a 99 confirmar.
           if (situacaoFinal99(d) || vencida) await this.tirarDespachoAdiado(ig.id, ext);

@@ -359,6 +359,70 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       expect(await adiados()).toEqual({});
     });
 
+    // INT-R1-75 (auditoria de Integrações R1, d8e23ffe): 11 pedidos aceitos na loja com o despacho adiado; a 99 diz "não saiu"
+    // (200) dos dez mais antigos e "saiu" (400) do 11º. Antes a rotina perguntava SEMPRE os dez mais antigos (ordem por
+    // `desdeMs`): em quatro voltas, 40 perguntas aos mesmos dez e nenhuma ao 11º, que ficava em produção no Regem.
+    it('INT-R1-75: dez despachos adiados que a 99 ainda não confirma não seguram o 11º que já saiu (a vez anda)', async () => {
+      reflexoPeloBanco = true;
+      const [{ id: u }] = await q(`select id from unidade where tenant_id = $1`, [T]);
+      const ids = Array.from({ length: 11 }, (_, i) => `57646078018716${String(31000 + i)}`);
+      const agora = Date.now();
+      for (const [i, ext] of ids.entries()) {
+        const [{ id: p }] = await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, numero, status, total)
+           values ($1,$2,'99food',$3,$4,'confirmado',30) returning id`,
+          [T, u, ext, 100 + i],
+        );
+        await q(`insert into pedido_logistica (tenant_id, pedido_id, canal, modo, status) values ($1,$2,'99food','logistica_canal',140)`, [T, p]);
+      }
+      // As entradas guardadas, a mais antiga primeiro (como os 140 chegaram antes do aceite na loja).
+      await q(
+        `update integracao set config = jsonb_set(config, '{despachosAdiados99}', $2::jsonb) where tenant_id = $1`,
+        [T, JSON.stringify(Object.fromEntries(ids.map((ext, i) => [ext, { desdeMs: agora - 60_000 + i, avisos: 1 }])))],
+      );
+      const perguntas: string[] = [];
+      const ultimo = ids[10];
+      const detalheAntes = (food99 as any).pedido;
+      (food99 as any).pedido = async (_ig: any, ext: string) => {
+        perguntas.push(ext);
+        return { order_id: ext, status: ext === ultimo ? 400 : 200 };
+      };
+      try {
+        await voltaDoPoller();
+        expect(perguntas).toHaveLength(10); // o teto da volta continua
+        expect(perguntas).not.toContain(ultimo);
+        await voltaDoPoller(); // a volta seguinte começa pelo nunca perguntado
+        expect(perguntas.slice(10)).toHaveLength(10);
+        expect(perguntas[10]).toBe(ultimo);
+        const situacao = async (ext: string) =>
+          (await q(`select status from pedido_externo where tenant_id = $1 and external_id = $2`, [T, ext]))[0]?.status;
+        expect(await situacao(ultimo)).toBe('despachado');
+        expect(despachos).toBe(1);
+        expect(Object.keys(await adiados())).toHaveLength(10); // o 11º saiu da fila; os dez esperam a 99
+        expect(await situacao(ids[0])).toBe('confirmado');
+        // A vez gravada por pedido: todos os que esperam já foram perguntados, e o reaviso da 99 não a apaga.
+        const a = await adiados();
+        for (const ext of ids.slice(0, 10)) expect(typeof a[ext].perguntadoMs).toBe('number');
+        // Rotação: em mais duas voltas, cada um dos dez é perguntado (a vez não fica presa nos mesmos).
+        const antesDasVoltas = perguntas.length;
+        await voltaDoPoller();
+        await voltaDoPoller();
+        expect(new Set(perguntas.slice(antesDasVoltas)).size).toBe(10);
+      } finally {
+        (food99 as any).pedido = detalheAntes;
+      }
+    });
+
+    it('INT-R1-75: o reaviso do 140 conserva a vez (perguntadoMs) e soma o aviso', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      expect((await food99.processarWebhook(logistica(140, T1 + 50))).errno).not.toBe(0);
+      await q(`update integracao set config = jsonb_set(config, array['despachosAdiados99', $2::text, 'perguntadoMs'], '123'::jsonb) where tenant_id = $1`, [T, PEDIDO]);
+      expect((await food99.processarWebhook(logistica(140, T1 + 50))).errno).not.toBe(0);
+      expect((await adiados())[PEDIDO]).toEqual(expect.objectContaining({ avisos: 2, perguntadoMs: 123 }));
+    });
+
     it('o teto (200 guardados) e a validade (12 h esperando o aceite)', async () => {
       reflexoPeloBanco = true;
       await food99.processarWebhook(aviso('orderNew'));

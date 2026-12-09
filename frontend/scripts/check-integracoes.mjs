@@ -141,6 +141,51 @@ try {
     assert.match(painel, /<IntegracaoCard it=\{itemAberto\} onSalvar=\{onSalvar\} pode=\{pode\} aoMudar=\{aoTentarDeNovo\} \/>/);
   });
 
+  // ── auditoria de Integrações R1 (d8e23ffe, 08/12/2026), frente C: o "Não é minha" do cartão da 99 ──
+  const V = await carregar(join(aqui, '..', 'src', 'lib', 'vinculo-da-99.ts'), 'vinculo-da-99.mjs');
+
+  caso('INT-R1-93: a recusa leva o id e a versão da candidata EXIBIDA (antes: corpo vazio, o servidor apagava a que estivesse lá)', () => {
+    const norte = { appShopId: 'shop-norte', nome: 'Unidade Norte', addr: 'Rua A', recebidoEm: 1765200000000 };
+    assert.deepEqual(V.corpoDaRecusaDa99(norte), { appShopId: 'shop-norte', recebidoEm: 1765200000000 });
+    // a candidata de antes da versão (sem recebidoEm): só o id
+    assert.deepEqual(V.corpoDaRecusaDa99({ appShopId: 'shop-velha', nome: 'Velha' }), { appShopId: 'shop-velha' });
+    assert.deepEqual(V.corpoDaRecusaDa99({ appShopId: 'x', recebidoEm: 'ontem' }), { appShopId: 'x' });
+    // o cartão manda o corpo da regra (antes: `food99RecusarBind()` sem nada e `body: '{}'`)
+    assert.match(painel, /api\.food99RecusarBind\(corpoDaRecusaDa99\(candidata\)\)/);
+    const apiTs = readFileSync(join(aqui, '..', 'src', 'lib', 'api.ts'), 'utf8');
+    assert.match(apiTs, /food99RecusarBind: \(corpo: \{ appShopId: string; recebidoEm\?: number \}\) =>\s*req\('\/integracoes\/99food\/recusar-bind', \{ method: 'POST', body: JSON\.stringify\(corpo\) \}\)/);
+    // a porta aceita exatamente estes dois campos (o DTO do servidor)
+    const controller = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'integracoes', 'food99', 'food99.controller.ts'), 'utf8');
+    const dto = controller.slice(controller.indexOf('export class RecusarBind99Dto'), controller.indexOf('}', controller.indexOf('export class RecusarBind99Dto')));
+    assert.deepEqual([...dto.matchAll(/^\s+(\w+)[!?]:/gm)].map((m) => m[1]), ['appShopId', 'recebidoEm']);
+  });
+
+  caso('INT-R1-93: a candidata que mudou (409) relê o cartão e diz a de agora; a recusa repetida não diz "descartei"', () => {
+    const sul = { appShopId: 'shop-sul', nome: 'Unidade Sul' };
+    const mudou = V.resultadoDaRecusaDa99({ appShopId: 'shop-norte', nome: 'Unidade Norte' }, {
+      erro: { status: 409, code: 'CANDIDATA_MUDOU', message: 'A loja aguardando a sua confirmação mudou: agora é Unidade Sul. Confira antes de responder.' },
+    });
+    assert.deepEqual(mudou, { tipo: 'mudou', texto: 'A loja aguardando a sua confirmação mudou: agora é Unidade Sul. Confira antes de responder.' });
+    assert.deepEqual(V.resultadoDaRecusaDa99(sul, { resposta: { ok: true } }), {
+      tipo: 'feito',
+      texto: 'Ok, descartei a loja Unidade Sul. Clique em "Conectar com 99Food" de novo se precisar.',
+    });
+    assert.equal(V.resultadoDaRecusaDa99(sul, { resposta: { ok: true, jaSemCandidata: true } }).tipo, 'ja_sem');
+    assert.match(painel, /if \(r\.tipo === 'mudou'\) \{\s*setF99Msg\(r\.texto\);\s*await carregarStatusF99\(\);/);
+    // o botão citado no texto existe no cartão (V65)
+    assert.match(painel, />Conectar com 99Food<\/Button>/);
+  });
+
+  caso('INT-R1-96: a recusa que falha AVISA, mantém a candidata e oferece "Tentar de novo" (antes: `catch {}` calado)', () => {
+    const r = V.resultadoDaRecusaDa99({ appShopId: 'shop-norte', nome: 'Filial Norte' }, { erro: { status: 503, message: 'Erro 503' } });
+    assert.deepEqual(r, { tipo: 'falhou', texto: 'Não consegui descartar a loja Filial Norte agora (Erro 503). Ela continua aguardando a sua resposta.' });
+    assert.equal(V.resultadoDaRecusaDa99({ appShopId: 'shop-norte' }, { erro: {} }).texto, 'Não consegui descartar a loja shop-norte agora (sem resposta do servidor). Ela continua aguardando a sua resposta.');
+    assert.doesNotMatch(painel, /catch \{ \/\* ignore \*\/ \}/);
+    assert.match(painel, /setF99Recusa\(\{ appShopId: candidata\.appShopId, texto: r\.texto \}\)/);
+    assert.match(painel, /f99Recusa && f99Recusa\.appShopId === f99Status\.pendingBind\.appShopId && \(\s*<div role="alert"/);
+    assert.match(painel, /onClick=\{\(\) => void recusarF99\(\)\}>Tentar de novo<\/Button>/);
+  });
+
   console.log(`check-integracoes: ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
