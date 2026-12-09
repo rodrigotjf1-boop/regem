@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Auditoria do Edge R3 — PDF de `6062b7b7` (EDGE-R3-09 a 13, os parciais EDGE-R2-22, 23 e 27 e o reaberto EDGE-R1-123, com os
-  laterais da Rota da cozinha, da tela de Impressoras e do "Novo PC com impressora"), tudo num PR (09/12; PR #1701; ramo
+  laterais da Rota da cozinha, da tela de Impressoras e do "Novo PC com impressora"), tudo num PR (09/12; PR #1702; ramo
   `fix/aud-edge4`; sem migration; ERR-1737 a ERR-1747).**
   **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a batida completa leva o ciclo `{ epoca, seq }`, EDGE-R3-11), o `saude-local.mjs`
   (a sonda reprova o JS da entrada vazio) e os scripts `backup.ps1`, `atualizacao-comum.ps1`, `reverter.ps1` e `atualizar.ps1`.
