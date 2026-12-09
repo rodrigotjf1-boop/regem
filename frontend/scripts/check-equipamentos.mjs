@@ -533,16 +533,58 @@ try {
     assert.equal(P.prazoDoCodigo({ expiraEm: resposta.expiraEm, validoPorSeg: null }, chegou).ateRelogio, real + 900_000);
     assert.equal(P.segundosQueFaltam(P.prazoDoCodigo({}, chegou), chegou, real), 0);
   });
+  const dialogosDosEquipamentos = () => readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8').replace(/\r\n/g, '\n');
   caso('EDGE-R1-113: o diálogo conta pelo prazo (gerar e o código inicial da reativação); nada de `expiraEm − Date.now()`', () => {
-    const dialogos = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-dialogos.tsx'), 'utf8');
-    assert.match(dialogos, /prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\)/);
+    const dialogos = dialogosDosEquipamentos();
+    // EDGE-R2-30: o prazo agora sai do `pedirComPrazo` (contado do pedido) — gerar e reativar; o diálogo conta por ele.
+    assert.match(dialogos, /setCodigo\(\{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo \}\);/);
     assert.match(dialogos, /const prazo = codigo\.prazo \?\? prazoDoCodigo\(codigo, relogioMonotonico\(\)\);/);
     assert.match(dialogos, /setResta\(segundosQueFaltam\(prazo, relogioMonotonico\(\), Date\.now\(\)\)\)/);
     assert.doesNotMatch(dialogos, /new Date\(codigo\.expiraEm\)\.getTime\(\) - Date\.now\(\)/);
-    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo: prazoDoCodigo\(r, relogioMonotonico\(\)\) \}/);
+    assert.match(pagina(), /inicial: \{ codigo: String\(r\.codigo\), expiraEm: r\.expiraEm, onde: r\.onde \?\? null, prazo \}/);
     const servico = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'equipamento', 'equipamento.service.ts'), 'utf8');
     assert.match(servico, /validoPorSeg: CODIGO_VALE_MS \/ 1000, nome: alvo\.nome/, 'gerarCodigo deixou de mandar a duração');
     assert.match(servico, /validoPorSeg: codigo \? CODIGO_VALE_MS \/ 1000 : null/, 'reativar deixou de mandar a duração');
+  });
+
+  // EDGE-R2-30 (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026; V144) — o cenário do auditor: a resposta do código chega com 20 s
+  // de atraso; contado da CHEGADA, a tela ainda mostrava 20 s quando o código já tinha vencido no servidor.
+  await casoAsync('EDGE-R2-30: com 20 s de viagem da resposta, a contagem chega a 0 quando o código vence no servidor (gerar e reativar)', async () => {
+    let mono = 50_000; // o relógio monotônico do navegador
+    const relogio = () => mono;
+    // O servidor gera o código assim que o pedido chega (o pior caso: a ida instantânea) e a resposta leva 20 s para voltar.
+    const pedir = (r) => async () => {
+      const emitido = mono;
+      mono += 20_000;
+      return { ...r, emitidoMono: emitido };
+    };
+    const reativado = { id: 'pdv-1', ativo: true, codigo: '654321', expiraEm: resposta.expiraEm, validoPorSeg: 900, onde: null };
+    for (const r of [resposta, reativado]) {
+      mono = 50_000;
+      const { resposta: veio, prazo } = await P.pedirComPrazo(pedir(r), relogio);
+      const vence = veio.emitidoMono + 900_000; // o instante (no relógio do navegador) em que o servidor deixa de aceitar
+      const chegou = mono;
+      // O jeito ANTIGO (contado da chegada): 20 s na tela com o código já vencido — o defeito.
+      assert.equal(P.segundosQueFaltam(P.prazoDoCodigo(veio, chegou), vence, 0), 20);
+      // Contado do pedido: 0 quando vence; na chegada, 880 (os 20 s da viagem já passaram).
+      assert.equal(P.segundosQueFaltam(prazo, vence, 0), 0, `${r.codigo}: a tela ainda mostrava tempo com o código vencido no servidor`);
+      assert.equal(P.segundosQueFaltam(prazo, chegou, 0), 880);
+    }
+    // Servidor antigo (sem a duração): pelo vencimento, como antes. O erro sobe como veio (nenhum prazo para o código que não saiu).
+    assert.deepEqual((await P.pedirComPrazo(async () => ({ expiraEm: resposta.expiraEm }), relogio)).prazo, { ateRelogio: real + 900_000 });
+    await assert.rejects(P.pedirComPrazo(async () => { throw new Error('falhou'); }, relogio), /falhou/);
+  });
+  caso('EDGE-R2-30: gerar e reativar pedem pelo `pedirComPrazo` (o instante do pedido); a página usa o prazo que o diálogo mediu', () => {
+    const dialogos = dialogosDosEquipamentos();
+    assert.match(dialogos, /const \{ resposta: r, prazo \} = await pedirComPrazo<any>\(\(\) => api\.gerarCodigoTerminal\(equipamento\.id\)\);/);
+    assert.match(dialogos, /const \{ resposta: r, prazo \} = await pedirComPrazo<any>\(\(\) => api\.reativarEquipamento\(equipamento\.id\)\);/);
+    assert.match(dialogos, /aoReativar\(r, prazo\);/);
+    assert.equal((dialogos.match(/api\.gerarCodigoTerminal\(/g) ?? []).length, 1, 'outro pedido de código fora do `pedirComPrazo`');
+    assert.equal((dialogos.match(/api\.reativarEquipamento\(/g) ?? []).length, 1, 'outra reativação fora do `pedirComPrazo`');
+    assert.doesNotMatch(dialogos, /prazoDoCodigo\(r, relogioMonotonico\(\)\)/, 'o prazo voltou a contar da chegada da resposta');
+    const p = pagina();
+    assert.match(p, /aoReativar=\{\(r, prazo\) => \{/);
+    assert.doesNotMatch(p, /prazoDoCodigo\(r, relogioMonotonico\(\)\)/, 'a reativação voltou a contar da chegada da resposta');
   });
 
   // EDGE-R1-116 (auditoria do Edge, PDF 345cb252, 07/12/2026; V37) — o cenário do auditor: dois terminais das unidades A e B;

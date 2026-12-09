@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { prazoDoCodigo, relogioMonotonico } from '@/lib/prazo-do-codigo';
 import { useRouter } from 'next/navigation';
 import { Ban, KeyRound, Plus, Printer, RotateCcw, Settings2, Tv } from 'lucide-react';
 import { api, getCategoria, getToken, getUnidadeAtual } from '@/lib/api';
@@ -494,12 +493,13 @@ export default function EquipamentosPage() {
       )}
       {reativando && (
         <ReativarEquipamento equipamento={reativando} voltarPara={ID_TITULO} aoFechar={() => setReativando(null)}
-          aoReativar={(r) => {
+          aoReativar={(r, prazo) => {
             setReativando(null);
             // PDV, salão e estação voltam com código novo: o PC pareia de novo.
-            // O prazo pela duração, a partir de agora (EDGE-R1-113): o relógio do PC não decide se o código venceu.
+            // O prazo pela duração (EDGE-R1-113), contado do PEDIDO que o diálogo mediu (EDGE-R2-30): nem o relógio do PC nem a
+            // viagem da resposta decidem se o código venceu.
             if (r?.codigo)
-              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo: prazoDoCodigo(r, relogioMonotonico()) } });
+              setCodigoDe({ ...r, inicial: { codigo: String(r.codigo), expiraEm: r.expiraEm, onde: r.onde ?? null, prazo } });
             void reload();
           }} />
       )}
