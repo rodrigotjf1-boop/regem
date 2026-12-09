@@ -214,10 +214,8 @@ try {
   transpilar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
   transpilar(join(src, 'lib', 'cadastro-com-chave.ts'), 'cadastro-com-chave.mjs', [["'./intencao-pendente'", "'./intencao-pendente.mjs'"]]);
   const CC = await import(pathToFileURL(join(tmp, 'cadastro-com-chave.mjs')).href);
-  const armazemFalso = () => {
-    const m = new Map();
-    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-  };
+  // `m`: os dados da sessão da aba. Um armazém NOVO sobre os mesmos dados = a página recarregada (a memória da aba começa vazia).
+  const armazemFalso = (m = new Map()) => ({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) });
   const servidorFalso = () => {
     const linhas = [];
     let perderProxima = false;
@@ -287,16 +285,67 @@ try {
   });
   await casoAsync('EDGE-R1-130: a tentativa sem resposta sobrevive ao recarregar (a sessão da aba) e só a resposta a libera', async () => {
     const s = servidorFalso();
-    const armazem = armazemFalso(); // a sessão da aba: a gaveta nova (depois de recarregar) lê a mesma
+    const dados = new Map(); // a sessão da aba
+    const armazem = armazemFalso(dados);
     s.perderAProxima();
     await assert.rejects(enviar(s, armazem));
     assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO) !== null, true);
-    await enviar(s, armazem);
+    const recarregada = armazemFalso(dados); // a gaveta nova, depois de recarregar: a memória da aba começa vazia, a sessão é a mesma
+    const r = await enviar(s, recarregada);
+    assert.equal(r.id, 'eq-1');
     assert.equal(armazem.getItem('regem:intencao:' + CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO), null); // a resposta liberou
     // Depois da resposta, o MESMO conteúdo é outro cadastro de verdade: dois equipamentos com o mesmo nome continuam possíveis.
-    const outro = await enviar(s, armazem);
+    const outro = await enviar(s, recarregada);
     assert.equal(s.linhas.length, 2);
     assert.notEqual(outro.id, 'eq-1');
+  });
+  // EDGE-R1-130, reincidência parcial (auditoria do Edge R2, PDF cdf7a7e3, 09/12/2026) — o cenário do auditor: a cota da sessão da
+  // aba esgotada (o `setItem` lança), a 1ª resposta se perde depois da gravação e a pessoa reenvia os mesmos valores. Antes: a
+  // intenção não ficava em lugar nenhum, o reenvio saía com chave NOVA — duas chaves, dois terminais ativos.
+  const cotaEsgotada = () => Object.assign(new Error("Failed to execute 'setItem' on 'Storage': exceeded the quota."), { name: 'QuotaExceededError' });
+  const armazemCheio = (m = new Map()) => ({ getItem: (k) => m.get(k) ?? null, setItem: () => { throw cotaEsgotada(); }, removeItem: (k) => m.delete(k) });
+  await casoAsync('EDGE-R1-130 (R2): cota da sessão esgotada — a resposta perdida e o reenvio dos mesmos valores: UMA linha, a mesma chave', async () => {
+    const s = servidorFalso();
+    const chaves = [];
+    const cheio = armazemCheio();
+    const enviarVendo = () =>
+      CC.enviarComChave({ armazem: cheio, tentativa: CC.TENTATIVA_DE_CADASTRO_DE_EQUIPAMENTO, dono: 'pessoa|A', corpo: corpoDoPonto, novaChave, enviar: (c) => (chaves.push(c.chave), s.criar(c)) });
+    s.perderAProxima();
+    await assert.rejects(enviarVendo(), /Sem conexão/);
+    const r = await enviarVendo();
+    assert.equal(chaves[1], chaves[0], `o reenvio saiu com outra chave (${chaves.join(' × ')})`);
+    assert.equal(s.linhas.length, 1, `${s.linhas.length} terminais ativos`); // antes: 2
+    assert.equal(r.id, 'eq-1');
+    assert.equal(r.token, 'tok-1');
+    // A resposta chegou e liberou também da memória: o mesmo conteúdo, de propósito, é outro equipamento.
+    await enviarVendo();
+    assert.equal(s.linhas.length, 2);
+  });
+  await casoAsync('EDGE-R1-130 (R2): sessão bloqueada (sem armazém) — o reenvio depois da resposta perdida leva a mesma chave', async () => {
+    const s = servidorFalso();
+    s.perderAProxima();
+    await assert.rejects(enviar(s, null), /Sem conexão/);
+    const r = await enviar(s, null);
+    assert.equal(s.linhas.length, 1); // antes: 2
+    assert.equal(r.repetida, true);
+  });
+  await casoAsync('EDGE-R1-130 (R2): a cota esgota com duas tentativas pendentes — a liberada não volta da sessão depois de recarregar', async () => {
+    const s = servidorFalso();
+    const dados = new Map();
+    let cheia = false;
+    const sobre = () => ({ getItem: (k) => dados.get(k) ?? null, setItem: (k, v) => { if (cheia) throw cotaEsgotada(); dados.set(k, String(v)); }, removeItem: (k) => dados.delete(k) });
+    const a1 = sobre();
+    const corpoB = { ...corpoDoPonto, nome: 'Ponto dos fundos' };
+    s.perderAProxima();
+    await assert.rejects(enviar(s, a1)); // A: gravou, a resposta se perdeu (pendente na sessão)
+    s.perderAProxima();
+    await assert.rejects(enviar(s, a1, corpoB)); // B: idem
+    cheia = true; // a cota esgota
+    assert.equal((await enviar(s, a1)).id, 'eq-1'); // o reenvio de A: a mesma chave, a resposta chega e libera A
+    // Recarregou: a memória da aba começa vazia e lê a sessão. A liberada não pode voltar: o mesmo conteúdo agora é outro cadastro.
+    const r = await enviar(s, sobre());
+    assert.equal(r.id, 'eq-3', `a chave já liberada voltou da sessão (${r.id}${r.repetida ? ', repetida' : ''})`);
+    assert.equal(s.linhas.length, 3);
   });
   await casoAsync('EDGE-R1-130: o 429 (limite de chamadas) não decide — a chave fica; o 409 do servidor decide — a chave sai', async () => {
     const s = servidorFalso();
