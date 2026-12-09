@@ -50,6 +50,7 @@ import {
   SENHA_SEM_CODIGO_INVALIDA,
 } from './codigo-na-conclusao';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
+import { FUSO_SQL } from '../../common/fuso-sql';
 import {
   MINUTOS_PARA_FINALIZAR_O_PAGO,
   aReceberNoDespacho,
@@ -1086,13 +1087,7 @@ export class DeliveryService {
         );
       if (ja) return ja; // idempotente: webhook duplicado
     }
-    // Nº sequencial do dia (fuso SP) — o "#284" do card.
-    const nq: any = await this.db.execute(sql`
-      select coalesce(max(numero), 0) + 1 as n from pedido_externo
-      where tenant_id = ${tenantId}
-        and (criado_em at time zone 'America/Sao_Paulo')::date
-            = (now() at time zone 'America/Sao_Paulo')::date`);
-    const numero = Number((nq.rows ?? nq)[0].n) || 1;
+    // O Nº do dia (o "#284" do card) é reservado NA TRANSAÇÃO que grava o pedido (`reservarNumeroDoDia`, INT-R1-81).
     // PEDIDO IGUAL EM ATÉ 30 MIN (mig 360, decisão 2A do dono): nos canais de fora o Regem não conversa com o cliente —
     // o pedido entra MARCADO e o painel, o KDS e a via avisam a equipe. A marca nasce NESTA gravação (nunca num update
     // depois: o servidor da loja poderia puxar o pedido no meio e aceitá-lo sem ela). "Mesmo cliente" = o cadastro,
@@ -1119,7 +1114,11 @@ export class DeliveryService {
     }
     let row: typeof pedidoExterno.$inferSelect;
     try {
-      [row] = await this.db
+      // A trava, o número e a gravação numa transação só (INT-R1-81): o número sai depois da trava e a trava só solta no
+      // commit — dois pedidos que chegam juntos (o iFood e a Anota Aí da mesma loja, a 5 s um do outro) não leem o mesmo máximo.
+      [row] = await this.db.transaction(async (tx) => {
+        const numero = await this.reservarNumeroDoDia(tx, tenantId);
+        return tx
       .insert(pedidoExterno)
       .values({
         tenantId,
@@ -1173,6 +1172,7 @@ export class DeliveryService {
         raw: raw as any,
       })
       .returning();
+      });
     } catch (e: any) {
       // CORRIDA. A checagem "já existe?" lá em cima não protege nada sozinha: entre ela e este
       // insert cabe outra requisição. Acontece de verdade — o webhook da 99Food reenvia depois
@@ -1255,6 +1255,27 @@ export class DeliveryService {
       const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
       return agora ?? row;
     }
+  }
+
+  /**
+   * O NÚMERO DO DIA do pedido (o "#284" do card e dos avisos; mig 052), reservado DENTRO da transação que grava o pedido
+   * (INT-R1-81, auditoria de Integrações R1 d8e23ffe). Antes o máximo era lido fora de qualquer transação e o pedido gravado
+   * depois (com a procura do cliente e do pedido igual no meio): dois pedidos que chegavam juntos — na produção, um da Anota Aí
+   * e um do iFood da mesma loja, a até 5 s um do outro, 32 vezes em 30 dias — liam o mesmo máximo e saíam com o mesmo número.
+   *  · a trava é a LINHA da empresa (`for no key update`, nunca advisory lock — V10): serializa só os números da mesma empresa
+   *    e não segura nenhuma gravação com chave estrangeira para ela (essas pedem `for key share`, compatível);
+   *  · a ordem é trava → máximo + 1 → gravação, e a trava solta no commit;
+   *  · o "hoje" é o dia da OPERAÇÃO no relógio do banco (`now()` da transação = o `criado_em` que a gravação vai ter), como
+   *    intervalo desde a meia-noite (V46; a mesma régua de `producao_pedido`), nunca o fuso da sessão.
+   * Sem índice único (empresa, dia, número): a produção já tem 107 grupos repetidos e corrigir número de venda antiga não cabe.
+   */
+  private async reservarNumeroDoDia(tx: any, tenantId: string): Promise<number> {
+    await tx.execute(sql`select 1 from empresa where id = ${tenantId}::uuid for no key update`);
+    const nq: any = await tx.execute(sql`
+      select coalesce(max(numero), 0) + 1 as n from pedido_externo
+       where tenant_id = ${tenantId}::uuid
+         and criado_em >= (((now() at time zone ${FUSO_SQL})::date)::timestamp at time zone ${FUSO_SQL})`);
+    return Number((nq.rows ?? nq)[0].n) || 1;
   }
 
   // Normaliza telefone BR p/ chave do cliente: só dígitos, sem DDI 55 (fica DDD+numero).
