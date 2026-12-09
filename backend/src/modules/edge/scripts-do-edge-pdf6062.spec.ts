@@ -11,6 +11,9 @@ import { join } from 'node:path';
 // EDGE-R2-23 (reteste) — com o JS da página de entrada (web\.next\static\chunks\entrar.js) JÁ VAZIO (0 bytes) quando o
 //                        inventário foi criado, o manifesto gravava o SHA-256 do vazio, a volta aceitava a cópia ("confere") e a
 //                        sonda aceitava o HTTP 200 de ZERO bytes — o botão "Entrar" ficava sem ação.
+// EDGE-R1-123 (reaberto) — com o RegemEdgeSync PARADO para manutenção, a web recusando a parada e SÓ a 1ª leitura do Sync sem
+//                        resposta (o Get-Service nulo), o "não sei = rodando" o punha na lista de quem a operação parou e a
+//                        compensação da volta recusada mandava "start" nele: o Sync terminava EM EXECUÇÃO.
 // Os scripts rodam INTEIROS no PowerShell 5.1 (ou as funções saem do próprio arquivo pela árvore do analisador) com o Windows, o
 // NSSM, o relógio, o canal da nuvem e o download simulados — nada toca serviço, tarefa ou instalação de verdade.
 // EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os de 6062b7b7, para provar que o teste reprova neles).
@@ -503,6 +506,124 @@ describe('EDGE-R2-23 (reteste): a cópia com o JS da página de entrada VAZIO n�
     // antes: "... nao respondeu em 5 s" — sem dizer que o arquivo veio vazio
     expect(frase('web-recurso-vazio /_next/static/chunks/entrar.js')).toBe(`${daWeb} veio VAZIO (HTTP 200 sem conteudo) em 5 s`);
     expect(frase('web-recurso-html /_next/static/chunks/entrar.js')).toBe(`${daWeb} veio com uma pagina HTML no lugar do script em 5 s`);
+  });
+});
+
+// ===================================== EDGE-R1-123 (reaberto) =====================================
+describe('EDGE-R1-123 (reaberto): o serviço sem estado inicial conhecido nunca recebe "start" da compensação', () => {
+  // O cenário do auditor: o Sync PARADO para manutenção, a web que o Windows não para no prazo e SÓ a 1ª leitura do Sync sem
+  // resposta (nula) — a 2ª já responde "Stopped".
+  const SYNC_PARADO = { ...TODOS, RegemEdgeSync: 'Stopped' };
+  const AUDITOR: Win = { estados: SYNC_PARADO, recusam: ['RegemEdgeWeb'], leituras: { RegemEdgeSync: [null] } };
+  // Inconclusivo: as DUAS leituras de antes da parada sem resposta.
+  const DUAS_NULAS: Win = { estados: SYNC_PARADO, recusam: ['RegemEdgeWeb'], leituras: { RegemEdgeSync: [null, null] } };
+  const SEM_ESTADO = 'nao deu para consultar no Windows o estado de RegemEdgeSync (o Windows nao devolveu o servico) antes da parada, tambem na 2a consulta';
+
+  comPs('o cenário do auditor na volta: consulta de novo, o Sync parado fica parado — a compensação religa só a API e a impressão', () => {
+    const r = reverterDe('sync-manutencao', { inventario: 'atual', win: AUDITOR });
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(r.falhou).toBe('o Windows nao parou RegemEdgeWeb em 45 s - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao 2.0.0.');
+    // antes: ['RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao'] — o Sync da manutenção terminava EM EXECUÇÃO
+    expect(partidas(r.nssm)).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao']);
+    expect(r.log).toContain('(aviso) nao deu para consultar RegemEdgeSync no Windows antes da parada (o Windows nao devolveu o servico) - consultando de novo.');
+    expect(r.log).toContain('Religando so o que esta operacao parou: RegemEdgeApi, RegemEdgeImpressao.');
+  });
+
+  comPs('o mesmo na atualização: a troca não acontece e o Sync parado fica parado', async () => {
+    const r = await atualizarDe('sync-manutencao', AUDITOR);
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v1', web: 'v1', app: 'APP_VERSION=1.0.0' });
+    expect(r.erro).toBe('o Windows nao parou RegemEdgeWeb em 45 s - a troca nao foi feita (nenhum arquivo movido)');
+    expect(r.pastas).toEqual([]);
+    // antes: com o RegemEdgeSync
+    expect(partidas(r.nssm)).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao']);
+  });
+
+  comPs('inconclusivo também na 2ª consulta: a volta para ANTES de parar qualquer serviço — nenhum "stop", nenhum "start"', () => {
+    for (const [nome, leituras, motivo] of [
+      ['sync-sem-estado', [null, null], 'o Windows nao devolveu o servico'],
+      ['sync-negado', ['negado', 'negado'], 'Acesso negado ao gerenciador de servicos (simulado)'],
+    ] as const) {
+      const r = reverterDe(nome, { inventario: 'atual', win: { ...DUAS_NULAS, leituras: { RegemEdgeSync: [...leituras] } } });
+      expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+      expect(r.falhou).toBe(
+        `nao deu para consultar no Windows o estado de RegemEdgeSync (${motivo}) antes da parada, tambem na 2a consulta - ` +
+          'a reversao foi interrompida ANTES de parar os servicos e de trocar qualquer arquivo; o servidor segue na versao 2.0.0.',
+      );
+      expect(r.log).toContain('NENHUM servico foi parado');
+      expect(r.log).toContain('Nenhum servico a religar');
+      // antes: os quatro "stop" e a compensação religando a API e a impressão (o "não sei" entrava como rodando)
+      expect(r.nssm).toEqual([]);
+    }
+  });
+
+  comPs('inconclusivo também na 2ª consulta na atualização: para ANTES de parar, a 1.0.0 segue e a tela diz o porquê', async () => {
+    const r = await atualizarDe('sync-sem-estado', DUAS_NULAS);
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v1', web: 'v1', app: 'APP_VERSION=1.0.0' });
+    expect(r.erro).toBe(`${SEM_ESTADO} - a atualizacao foi interrompida ANTES de parar os servicos (nenhum servico parado, nenhum arquivo movido)`);
+    expect(r.acao).toBe(
+      `A atualizacao NAO foi aplicada: ${SEM_ESTADO}. Sem saber se ele estava rodando, nenhum servico foi parado e nada foi alterado: ` +
+        'o servidor segue na versao 1.0.0. Tente de novo; se persistir, reinicie o computador e fale com o suporte.',
+    );
+    expect(r.log).not.toMatch(/Trocando o conjunto/);
+    expect(r.pastas).toEqual([]);
+    expect(paradas(r.nssm)).toEqual([]);
+    expect(partidas(r.nssm)).toEqual([]);
+  });
+
+  // O Parar-Servicos de verdade (o arquivo comum inteiro) com o sc.exe de mentira.
+  const parar = (nome: string, w: Win, antes: string[] = [], depois: string[] = []) =>
+    rodar(`r123-${nome}`, [
+      `. ${aspas(COMUM)}`,
+      ...windowsFalso(w),
+      '$global:ditos = @()',
+      'function Diga($m) { $global:ditos += , [string]$m }',
+      'function Svc($acao, $nome) { }',
+      'function sc.exe { "[SC] OpenService FALHA 1060" }',
+      ...antes,
+      'Parar-Servicos',
+      ...depois,
+      '$res = [ordered]@{ parou = @($script:ServicosQueEstaOperacaoParou); naoPararam = @($script:ServicosQueNaoPararam)',
+      '  semEstado = @($script:ServicosSemEstadoInicial); frase = (Frase-DaParadaNaoConfirmada); ditos = @($global:ditos); consultas = @($global:consultas) }',
+      "Write-Output ('RESULTADO=' + (ConvertTo-Json -Compress -Depth 4 -InputObject $res))",
+    ]);
+
+  comPs('a 2ª consulta decide: "Running" entra na compensação (confirmado em execução); "Stopped" fica de fora', () => {
+    const parado = parar('parado', { estados: SYNC_PARADO, leituras: { RegemEdgeSync: [null] } });
+    // antes: o Sync na lista (o "não sei" tratado como rodando)
+    expect(parado.parou).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeWeb']);
+    expect(parado).toMatchObject({ naoPararam: [], semEstado: [] });
+    // a leitura de antes da parada foi repetida, e só a do Sync
+    expect(parado.consultas.filter((c: string) => c === 'RegemEdgeSync')).toHaveLength(3);
+    expect(parado.consultas.filter((c: string) => c === 'RegemEdgeApi')).toHaveLength(2);
+    const rodando = parar('rodando', { leituras: { RegemEdgeSync: [null, 'Running'] } });
+    expect(rodando).toMatchObject({ parou: ['RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb'], naoPararam: [], semEstado: [], frase: '' });
+  });
+
+  comPs('nas paradas SEGUINTES da operação (o desfazer), o "não sei" é parado e conferido e a lista da compensação não muda', () => {
+    const r = parar(
+      'desfazer',
+      { leituras: { RegemEdgeSync: [null, null] } },
+      ["$script:ServicosQueEstaOperacaoParou = @('RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeWeb')"],
+    );
+    expect(r).toMatchObject({ parou: ['RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeWeb'], naoPararam: [], semEstado: [], frase: '' });
+    expect(r.ditos.join('\n')).toContain('de novo nao deu para consultar RegemEdgeSync no Windows antes da parada (o Windows nao devolveu o servico) - parado e conferido mesmo assim');
+  });
+
+  comPs('controle (EDGE-R1-87): a leitura de CONFIRMAÇÃO que lança e o serviço que não para no prazo ficam os dois na lista, cada um com o motivo', () => {
+    const r = parar('misto', { recusam: ['RegemEdgeApi'], leituras: { RegemEdgeWeb: ['Running', 'negado'] } });
+    expect([...r.naoPararam].sort()).toEqual(['RegemEdgeApi', 'RegemEdgeWeb']);
+    expect(r.parou).toContain('RegemEdgeWeb');
+    expect(r.frase).toBe('o Windows nao parou RegemEdgeApi em 45 s e nao deu para consultar RegemEdgeWeb no Windows para confirmar a parada');
+  });
+
+  comPs('controle (EDGE-R1-87): o Sync rodando antes e SEM resposta na confirmação — a volta para antes da troca e ele não recebe "start"', () => {
+    const r = reverterDe('sync-nulo-confirmacao', { inventario: 'atual', win: { leituras: { RegemEdgeSync: ['Running', null] } } });
+    expect(r).toMatchObject({ fase: 'erro', dist: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0' });
+    expect(r.falhou).toBe(
+      'nao deu para consultar RegemEdgeSync no Windows para confirmar a parada - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao 2.0.0.',
+    );
+    expect(paradas(r.nssm)).toHaveLength(4);
+    expect(partidas(r.nssm)).toEqual(['RegemEdgeApi', 'RegemEdgeImpressao', 'RegemEdgeWeb']);
   });
 });
 

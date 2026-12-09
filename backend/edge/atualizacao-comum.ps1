@@ -162,9 +162,10 @@ $script:ProcessosAntesDaParada = @{}
 # 1.0.0 com o Sync no processo da 2.0.0. Agora a leitura tem TRES desfechos (Consultar-Servico): 'presente' (o objeto do
 # Windows), 'ausente' (o Windows diz que o servico NAO existe - NoServiceFoundForGivenName: nada a parar, como o
 # RegemEdgeImpressao de um edge antigo, que a atualizacao registra depois) e 'desconhecido' (nulo sem erro, ou qualquer outro
-# erro: nao deu para consultar). Desconhecido NUNCA conta como parado: na 1a leitura e tratado como rodando (entra na
-# compensacao e o processo, se o sc.exe o der, fica anotado para a saude); na 2a, vai para $script:ServicosQueNaoPararam (quem
-# chama nao move arquivo nenhum). Parada confirmada so com o objeto e o WaitForStatus('Stopped') sem excecao.
+# erro: nao deu para consultar). Desconhecido NUNCA conta como parado: na leitura de antes da parada e consultado de novo e,
+# sem resposta tambem na 2a consulta, a operacao para antes de parar qualquer servico (EDGE-R1-123, reaberto - abaixo); na
+# leitura de confirmacao, vai para $script:ServicosQueNaoPararam (quem chama nao move arquivo nenhum). Parada confirmada so com
+# o objeto e o WaitForStatus('Stopped') sem excecao.
 function Consultar-Servico([string]$Nome) {
   try {
     $svc = Get-Service -Name $Nome -ErrorAction Stop
@@ -175,19 +176,51 @@ function Consultar-Servico([string]$Nome) {
     return @{ estado = 'desconhecido'; svc = $null; motivo = "$($_.Exception.Message)" }
   }
 }
+# EDGE-R1-123, reaberto (auditoria do edge, PDF 6062b7b7): com o RegemEdgeSync PARADO para manutencao, a web recusando a
+# parada e SO a 1a leitura do Sync sem resposta (o Get-Service nulo), o "nao sei = rodando" acima o punha na lista de quem
+# esta operacao parou - e a compensacao da volta recusada mandava "start" nele: o Sync que o operador deixou parado terminava
+# EM EXECUCAO. Agora a leitura inconclusiva de antes da parada e REPETIDA (2 s depois). Na 1a parada da operacao, se continuar
+# inconclusiva, a operacao e INTERROMPIDA antes de alterar qualquer servico: nada e parado, a lista de quem ela parou fica
+# vazia (a compensacao nao religa nada), o servico vai para $script:ServicosSemEstadoInicial (com o motivo, na frase) e para
+# $script:ServicosQueNaoPararam (quem chama nao move arquivo nenhum). So o servico CONFIRMADAMENTE em execucao (o objeto do
+# Windows com Status diferente de Stopped) entra na lista da compensacao - o "nao sei" nunca recebe "start". Nas paradas
+# SEGUINTES da mesma operacao (o desfazer, que precisa dos servicos parados para mover os arquivos de volta), o "nao sei" e
+# parado e conferido como antes (desconhecido depois da parada = nao parado), sem mexer na lista da compensacao.
+$script:ServicosSemEstadoInicial = @()
+$script:MotivoSemEstadoInicial = ''
 function Parar-Servicos {
+  $primeira = ($null -eq $script:ServicosQueEstaOperacaoParou)
   $rodando = @()
+  $semEstado = @()
   $script:ProcessosAntesDaParada = @{}
+  $script:ServicosSemEstadoInicial = @()
+  $script:MotivoSemEstadoInicial = ''
   foreach ($s in $script:Servicos) {
     $c = Consultar-Servico $s
+    if ($c.estado -eq 'desconhecido') {
+      Diga "(aviso) nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - consultando de novo."
+      Start-Sleep -Seconds 2
+      $c = Consultar-Servico $s
+    }
     if ($c.estado -eq 'ausente') { continue }
     if ($c.estado -eq 'presente' -and [string]$c.svc.Status -eq 'Stopped') { continue }
-    if ($c.estado -ne 'presente') { Diga "(aviso) nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - tratado como rodando." }
+    if ($c.estado -ne 'presente') {
+      if ($primeira) { $semEstado += ("{0} ({1})" -f $s, $c.motivo); $script:ServicosSemEstadoInicial += $s; continue }
+      Diga "(aviso) de novo nao deu para consultar $s no Windows antes da parada ($($c.motivo)) - parado e conferido mesmo assim (esta operacao ja tinha parado os servicos)."
+    }
     $rodando += $s
     $proc = Processo-DoServico $s
     if ($proc) { $script:ProcessosAntesDaParada[$s] = $proc }
   }
-  if ($null -eq $script:ServicosQueEstaOperacaoParou) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
+  if ($primeira -and $semEstado.Count) {
+    $script:MotivoSemEstadoInicial = ($semEstado -join ', ')
+    Diga ("(aviso) de novo nao deu para consultar no Windows o estado de {0} antes da parada - sem saber se estava rodando, NENHUM servico foi parado." -f $script:MotivoSemEstadoInicial)
+    $script:ServicosQueEstaOperacaoParou = @()
+    $script:ServicosQueNaoPararam = @($script:ServicosSemEstadoInicial)
+    $script:ServicosNaoConsultados = @()
+    return
+  }
+  if ($primeira) { $script:ServicosQueEstaOperacaoParou = @($rodando) }
   foreach ($s in @('RegemEdgeWeb', 'RegemEdgeImpressao', 'RegemEdgeSync', 'RegemEdgeApi')) { Svc stop $s }
   $script:ServicosQueNaoPararam = @()
   $script:ServicosNaoConsultados = @()
@@ -208,7 +241,11 @@ function Parar-Servicos {
 }
 $script:ServicosNaoConsultados = @()
 # A frase da parada NAO confirmada, com o motivo de cada um: os que o Windows nao parou no prazo e os que nao deu para consultar.
+# EDGE-R1-123, reaberto: a operacao interrompida ANTES de parar (o estado inicial que nao deu para consultar) diz isso.
 function Frase-DaParadaNaoConfirmada {
+  if (@($script:ServicosSemEstadoInicial | Where-Object { $_ }).Count) {
+    return ("nao deu para consultar no Windows o estado de {0} antes da parada, tambem na 2a consulta" -f $script:MotivoSemEstadoInicial)
+  }
   $naoConsultados = @($script:ServicosNaoConsultados | Where-Object { $_ })
   $noPrazo = @($script:ServicosQueNaoPararam | Where-Object { $_ -and ($naoConsultados -notcontains $_) })
   $partes = @()

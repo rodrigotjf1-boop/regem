@@ -166,7 +166,8 @@ describe('EDGE-R5-03 na reversão: o reverter.ps1 de verdade não termina "ok" s
     // EDGE-R1-87, reteste (PDF cdf7a7e3): o Sync que o Windows não devolve (Get-Service nulo) nunca conta como parado — a
     // reversão para ANTES de trocar qualquer arquivo (até a cdf7a7e3 ela trocava e só a saúde reprovava, com código 2).
     expect(r).toMatchObject({ fase: 'erro', codigo: 'v3', app: 'APP_VERSION=3.0.0' });
-    expect(r.erro).toMatch(/nao deu para consultar RegemEdgeSync no Windows para confirmar a parada/);
+    // EDGE-R1-123, reaberto (PDF 6062b7b7): sem resposta também na 2ª consulta de antes da parada — para ANTES de parar.
+    expect(r.erro).toMatch(/nao deu para consultar no Windows o estado de RegemEdgeSync \(o Windows nao devolveu o servico\) antes da parada, tambem na 2a consulta/);
     expect(reverter('parado', { ...TODOS, RegemEdgeSync: 'Stopped' })).toMatchObject({ rc: 2, fase: 'erro', erro: "o servico RegemEdgeSync esta 'Stopped'" });
     expect(reverter('ativo', TODOS)).toMatchObject({ rc: 0, fase: 'ok', erro: null, versao: '2.0.0', codigo: 'v2', app: 'APP_VERSION=2.0.0' });
   });

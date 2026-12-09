@@ -389,9 +389,12 @@ try {
   # processo da versao atual; os que esta reversao parou voltam a rodar (a compensacao do catch).
   # EDGE-R1-87, reteste (PDF cdf7a7e3): o servico que nao deu para consultar (Get-Service nulo) tambem esta na lista - a frase diz
   # o motivo de cada um.
+  # EDGE-R1-123, reaberto (PDF 6062b7b7): sem o estado inicial de um servico (o Windows sem resposta tambem na 2a consulta),
+  # nenhum servico foi parado - a frase diz isso, e a compensacao do catch nao religa nada.
   if (@($script:ServicosQueNaoPararam).Count) {
     Apagar-Pasta $desfeito
-    throw ("{0} - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao {1}." -f (Frase-DaParadaNaoConfirmada), $versaoAtual)
+    $quando = if (@($script:ServicosSemEstadoInicial).Count) { 'ANTES de parar os servicos e de trocar qualquer arquivo' } else { 'ANTES de trocar qualquer arquivo' }
+    throw ("{0} - a reversao foi interrompida {1}; o servidor segue na versao {2}." -f (Frase-DaParadaNaoConfirmada), $quando, $versaoAtual)
   }
 
   foreach ($it in $script:ItensDaVersao) {

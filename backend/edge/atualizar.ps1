@@ -469,6 +469,12 @@ try {
   if (@($script:ServicosQueNaoPararam).Count) {
     $motivoDaParada = Frase-DaParadaNaoConfirmada
     Subir-Servicos -SoOsParados
+    # EDGE-R1-123, reaberto (PDF 6062b7b7): sem o estado inicial de um servico (o Windows sem resposta tambem na 2a consulta),
+    # nenhum servico foi parado - nada a religar (o "nao sei" nunca recebe "start") e a frase diz isso.
+    if (@($script:ServicosSemEstadoInicial).Count) {
+      $script:acaoDaTroca = "A atualizacao NAO foi aplicada: $motivoDaParada. Sem saber se ele estava rodando, nenhum servico foi parado e nada foi alterado: o servidor segue na versao $versaoAtual. Tente de novo; se persistir, reinicie o computador e fale com o suporte."
+      throw "$motivoDaParada - a atualizacao foi interrompida ANTES de parar os servicos (nenhum servico parado, nenhum arquivo movido)"
+    }
     $script:acaoDaTroca = "A atualizacao NAO foi aplicada: $motivoDaParada, e trocar os arquivos com ele rodando deixaria o servico na versao anterior. Nada foi alterado e o servidor segue na versao $versaoAtual. Reinicie o computador e tente de novo; se persistir, fale com o suporte."
     throw "$motivoDaParada - a troca nao foi feita (nenhum arquivo movido)"
   }
