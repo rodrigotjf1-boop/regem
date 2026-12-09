@@ -64,6 +64,19 @@ const BYTES_LIDOS_DO_FIM = 32 * 1024;
 /** As chaves do `sync_state` que dizem como está a restauração (gravadas pelo sync-daemon). */
 const CHAVES_DA_RESTAURACAO = ['restaurar_solicitado', 'restaurando', 'restaurado_em', 'restore_progresso', 'restore_erro'];
 
+/** EDGE-R2-27: a revisão (ms) da oferta guardada — gravada JUNTO com ela, pela API e pelo daemon (a mesma chave nos dois). */
+export const CHAVE_DA_REVISAO_DA_OFERTA = 'update_oferta_revisao';
+
+/**
+ * EDGE-R2-27: a revisão da oferta = o `ts` que a nuvem põe na resposta da verificação (`EdgeService.atualizacao`, desde a Fase E-D)
+ * — o instante em que a DISTRIBUIÇÃO montou a oferta, no relógio dela. Sem `ts` legível, o instante em que esta verificação
+ * começou (`inicioMs`). A mesma regra no daemon (`sync-daemon.mjs › revisaoDaOferta`).
+ */
+export function revisaoDaOferta(info: any, inicioMs: number): number {
+  const ms = typeof info?.ts === 'string' ? Date.parse(info.ts) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? Math.trunc(ms) : Math.trunc(inicioMs);
+}
+
 /** O fim de um arquivo (até `bytes`), sem ler o arquivo inteiro para a memória. */
 function lerFimDoArquivo(caminho: string, bytes: number): { texto: string; maiorQueOLido: boolean; modificadoEm: number } {
   const fd = openSync(caminho, 'r');
@@ -523,13 +536,34 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   private prazoDaVerificacaoMs = PRAZO_DA_VERIFICACAO_MS;
   private prazoDoEnvioDeLogsMs = PRAZO_DO_ENVIO_DE_LOGS_MS;
 
-  /** A oferta numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada (EDGE-R1-126). */
-  private async gravarOferta(valores: Record<string, string>): Promise<void> {
-    const linhas = Object.entries(valores).map(([chave, valor]) => sql`(${chave}, ${valor})`);
+  /**
+   * A oferta numa instrução só — várias linhas no mesmo `insert … on conflict`: tudo ou nada (EDGE-R1-126) — e SÓ se for a mais
+   * nova (EDGE-R2-27, auditoria do Edge R2, PDF cdf7a7e3): duas verificações (o botão e a batida do daemon, ou dois cliques), a mais
+   * nova gravava a 1.32.3 com o recolhimento da versão atual e a resposta ATRASADA da mais velha chegava depois e gravava a 1.32.2
+   * sem o recolhimento — o aviso sumia. Agora a oferta leva a REVISÃO que a distribuição emitiu (`ts` da resposta da nuvem, em ms —
+   * o relógio da nuvem, não o do Windows da loja, que volta; sem `ts`, o instante em que esta verificação começou) e a gravação é
+   * condicional: a linha da revisão guardada é travada (`for update`) na mesma instrução e nada é gravado se ela for mais nova. A
+   * MESMA regra no daemon (`sync-daemon.mjs › gravarOfertaDaAtualizacao`). Devolve false = uma oferta mais nova já estava guardada.
+   */
+  private async gravarOferta(valores: Record<string, string>, revisaoMs: number): Promise<boolean> {
+    // A linha da revisão existe antes (a trava precisa de uma linha: sem ela, duas primeiras verificações juntas não se esperariam).
     await this.db.execute(
-      sql`insert into sync_state (chave, valor) values ${sql.join(linhas, sql`, `)}
-          on conflict (chave) do update set valor = excluded.valor`,
+      sql`insert into sync_state (chave, valor) values (${CHAVE_DA_REVISAO_DA_OFERTA}, '') on conflict (chave) do nothing`,
     );
+    const todas = { ...valores, [CHAVE_DA_REVISAO_DA_OFERTA]: String(revisaoMs) };
+    const linhas = Object.entries(todas).map(([chave, valor]) => sql`(${chave}, ${valor})`);
+    const r: any = await this.db.execute(sql`
+      with guardada as materialized (
+        select valor from sync_state where chave = ${CHAVE_DA_REVISAO_DA_OFERTA} for update
+      )
+      insert into sync_state (chave, valor)
+      select v.chave, v.valor from (values ${sql.join(linhas, sql`, `)}) as v (chave, valor)
+       where not exists (
+         select 1 from guardada g
+          where (case when g.valor ~ '^[0-9]{1,15}$' then g.valor::bigint end) > ${revisaoMs}::bigint)
+      on conflict (chave) do update set valor = excluded.valor
+      returning chave`);
+    return ((r.rows ?? r) as any[]).length > 0;
   }
 
   // Verifica AO VIVO na nuvem agora (botão "Verificar atualização"). Manda o token do
@@ -543,6 +577,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       throw new InternalServerErrorException('CLOUD_API não configurada no servidor local.');
     const atual = process.env.APP_VERSION ?? '1';
     const token = process.env.SYNC_TOKEN ?? '';
+    const inicioMs = Date.now(); // EDGE-R2-27: a revisão de reserva, se a resposta vier sem o `ts` da nuvem
     let info: any;
     let res: RespostaDaNuvem;
     try {
@@ -577,8 +612,9 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       update_atual_recolhida: info.versaoAtualRecolhida ? '1' : '',
       update_verificado_em: new Date().toISOString(),
     };
+    let gravou: boolean;
     try {
-      await this.gravarOferta(oferta);
+      gravou = await this.gravarOferta(oferta, revisaoDaOferta(info, inicioMs));
     } catch (e: any) {
       this.logger.error(`verificar atualização: não gravei a oferta (${e?.message ?? e}) — continua valendo a última verificação completa`);
       return {
@@ -588,6 +624,9 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
         erro: 'Não consegui guardar o resultado da verificação no banco do servidor da loja. Continua valendo a última verificação completa.',
       };
     }
+    // EDGE-R2-27: esta resposta chegou depois de uma mais nova (já guardada) — não vale. A resposta à tela é a oferta guardada (a
+    // tela diria "você já está com a versão mais recente" pela resposta velha, com a 1.32.3 guardada).
+    if (!gravou) return this.ofertaGuardadaParaATela(atual);
     return {
       ok: true,
       atual,
@@ -595,6 +634,33 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       ultima: info.ultima ?? null,
       notas: info.notas ?? null,
       versaoAtualRecolhida: !!info.versaoAtualRecolhida,
+    };
+  }
+
+  /** EDGE-R2-27: a oferta que está guardada (a de uma verificação mais nova), no formato da resposta da verificação. */
+  private async ofertaGuardadaParaATela(atual: string) {
+    this.logger.warn('verificar atualização: a resposta chegou depois de uma verificação mais nova — vale a oferta já guardada');
+    let e: Map<string, string>;
+    try {
+      e = await this.lerEstados(['update_disponivel', 'update_notas', 'update_atual_recolhida']);
+    } catch (x: any) {
+      this.logger.warn(`verificar atualização: não reli a oferta guardada (${x?.message ?? x})`);
+      return {
+        ok: false,
+        atual,
+        disponivel: false,
+        erro: 'Uma verificação mais nova já estava guardada e não consegui relê-la agora. Tente de novo em instantes.',
+      };
+    }
+    const guardada = e.get('update_disponivel') || '';
+    const disp = guardada && compararVersao(guardada, atual) > 0 ? guardada : '';
+    return {
+      ok: true,
+      atual,
+      disponivel: !!disp,
+      ultima: disp || null,
+      notas: disp ? e.get('update_notas') || null : null,
+      versaoAtualRecolhida: e.get('update_atual_recolhida') === '1',
     };
   }
 
