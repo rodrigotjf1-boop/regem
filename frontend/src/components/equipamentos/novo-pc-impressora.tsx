@@ -14,7 +14,8 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { cn } from '@/lib/utils';
 import { estacaoDaTentativa, lojaDaTentativa } from '@/lib/estacao-da-tentativa';
-import { podeReativar } from './equipamento';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
+import { ondeSeCadastraONovoPc, podeReativar, type PresencaLida } from './equipamento';
 import type { CodigoGerado } from './equipamento-dialogos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -41,6 +42,7 @@ export function NovoPcComImpressora({
   unidades,
   unidadeAtual,
   todos = [],
+  presenca,
   voltarPara,
   aoFechar,
   aoConcluir,
@@ -49,6 +51,8 @@ export function NovoPcComImpressora({
   unidadeAtual: string | null;
   /** A lista de Equipamentos: as estações que já existem (parear de novo o PC que já tinha uma). */
   todos?: any[];
+  /** A presença do servidor local por loja, lida pela página (três estados — EDGE-R3-12). */
+  presenca: PresencaLida;
   voltarPara: string;
   aoFechar: () => void;
   aoConcluir: () => void;
@@ -76,6 +80,12 @@ export function NovoPcComImpressora({
   const [pronto, setPronto] = useState<string[]>([]);
   // A página de teste que a fila recusou no fim (IMP-R1-28): o cadastro fica, e a nova tentativa é só dela.
   const [testeFalhou, setTesteFalhou] = useState<{ id: string; dispositivo: string }[]>([]);
+  // ONDE ESTE PC SE CADASTRA (lateral F-L2 do EDGE-R3-12, auditoria do Edge R3, 09/12/2026; V37): o assistente nunca olhava a
+  // presença do servidor da loja — com ele ligado, "Mostrar o código" seguia, e o servidor recusava (criar a estação, gerar o
+  // código ou reativar a que já existe, ligar as impressoras). Agora a mesma regra de Equipamentos, pela loja da estação e pela
+  // escolhida aqui (`ondeSeCadastraONovoPc`): ligada → aponta o servidor da loja; desconhecida → espera a leitura.
+  const estacaoEscolhida = escolha === 'nova' ? null : existentes.find((e) => e.id === escolha) ?? null;
+  const ondeSeCadastra = ondeSeCadastraONovoPc({ estacao: estacaoEscolhida, unidadeId }, presenca, NO_SERVIDOR_DA_LOJA);
 
   async function testarDeNovo() {
     if (ocupado || !testeFalhou.length) return;
@@ -97,7 +107,7 @@ export function NovoPcComImpressora({
 
   async function mostrarCodigo() {
     const ja = escolha === 'nova' ? null : existentes.find((e) => e.id === escolha);
-    if ((!ja && !nome.trim()) || ocupado) return;
+    if ((!ja && !nome.trim()) || ocupado || ondeSeCadastra !== 'aqui') return;
     setErro('');
     setOcupado(true);
     try {
@@ -262,7 +272,7 @@ export function NovoPcComImpressora({
         passo === 1 ? (
           <>
             <Button type="button" variant="outline" onClick={aoFechar}>Cancelar</Button>
-            <Button type="button" onClick={() => void mostrarCodigo()} disabled={ocupado || (escolha === 'nova' && !nome.trim())}>
+            <Button type="button" onClick={() => void mostrarCodigo()} disabled={ocupado || (escolha === 'nova' && !nome.trim()) || ondeSeCadastra !== 'aqui'}>
               {ocupado ? (escolha === 'nova' ? 'Criando…' : 'Gerando…') : 'Mostrar o código'}
             </Button>
           </>
@@ -347,6 +357,18 @@ export function NovoPcComImpressora({
                   {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
                 </Select>
               </div>
+            )}
+            {ondeSeCadastra === 'no_servidor_da_loja' && (
+              <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
+                Esta loja tem servidor local ativo: o PC com impressora (a estação de impressão e as impressoras ligadas a ela) é cadastrado
+                nele, não aqui na nuvem. No Regem do servidor local da loja, use Configurações › Equipamentos › “Novo PC com impressora”.
+              </p>
+            )}
+            {ondeSeCadastra === 'nao_se_sabe' && (
+              <p role="alert" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
+                Ainda não foi possível saber se esta loja tem servidor local ativo. O PC com impressora só é cadastrado aqui depois dessa
+                leitura — numa loja com servidor, ele é cadastrado nele. Feche e toque em “Tentar de novo” no aviso da tela de Equipamentos.
+              </p>
             )}
           </div>
         )}

@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { depoisDaGravacao } from '@/lib/edicao-durante-gravacao';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Shell } from '@/components/app-shell/shell';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,10 @@ import { texto2 } from '@/components/ui/lista';
 import { ImpressorasLista } from '@/components/impressao/impressoras-lista';
 import { PerfisCupom } from '@/components/impressao/perfis-cupom';
 import { OndeCadaDocumento, regraDoValor, valorDaRegra } from '@/components/impressao/onde-cada-documento';
-import { servidorAtivoNaLoja, type ServidorAtivo } from '@/components/equipamentos/equipamento';
+import {
+  avisoDaPresenca, presencaDepoisDaFalha, presencaDepoisDaLeitura, PRESENCA_AINDA_NAO_LIDA, SUSPENSO_EM_IMPRESSORAS, type PresencaLida,
+} from '@/components/equipamentos/equipamento';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Parte = 'impressoras' | 'onde' | 'perfis' | 'texto';
@@ -48,7 +52,8 @@ export default function ImpressaoPage() {
   const [pode, setPode] = useState(false);
   const [impressoras, setImpressoras] = useState<Fonte<any[]> | null>(null);
   const [setores, setSetores] = useState<any[]>([]);
-  const [servidorAtivo, setServidorAtivo] = useState<ServidorAtivo>(null);
+  const [presenca, setPresenca] = useState<PresencaLida>(PRESENCA_AINDA_NAO_LIDA);
+  const [relendoPresenca, setRelendoPresenca] = useState(false);
   const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[] }> | null>(null);
   const [texto, setTexto] = useState<Fonte<true> | null>(null);
   const [salvos, setSalvos] = useState<Valores>({});
@@ -91,6 +96,22 @@ export default function ImpressaoPage() {
       setTexto({ erro: motivo(e) });
     }
   }, []);
+  // Loja com servidor local: a impressão é configurada nele (a nuvem recusa a edição). Lateral do EDGE-R1-76 (auditoria do edge
+  // R1, 04/12/2026): a resposta traz as lojas com servidor, e a lista decide POR IMPRESSORA com a regra do servidor. Lateral F-L1
+  // do EDGE-R3-12 (auditoria do Edge R3, 09/12/2026; V37): a leitura era `.then(set).catch(() => {})` — a 1ª falha deixava a
+  // presença vazia ("nenhum servidor") e as impressoras da loja com servidor editáveis aqui, sem aviso. Agora a presença tem três
+  // estados (como em Equipamentos), a falha fica marcada com a faixa e o "Tentar de novo" relê SÓ a presença, pela fila em que só
+  // a leitura mais nova vale (V64).
+  const lerPresencaUma = useRef(soAMaisNova()).current;
+  const lerPresenca = useCallback(() => {
+    setRelendoPresenca(true);
+    return lerPresencaUma(
+      () => api.edgeAtivo(),
+      (r: any) => setPresenca((p) => presencaDepoisDaLeitura(p, r)),
+      (e) => setPresenca((p) => presencaDepoisDaFalha(p, e)),
+      () => setRelendoPresenca(false),
+    );
+  }, [lerPresencaUma]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -109,12 +130,9 @@ export default function ImpressaoPage() {
       .equipamentos()
       .then((l) => setEstacoes(new Map(((l as any[]) ?? []).filter((e) => e.tipo === 'estacao_impressao').map((e) => [String(e.id), String(e.nome)]))))
       .catch(() => setEstacoes(new Map()));
-    // Loja com servidor local: a impressão é configurada nele (a nuvem recusa a edição). Sem
-    // acesso a esta consulta, a tela segue editável e a recusa do servidor aparece ao salvar.
-    // Lateral do EDGE-R1-76 (auditoria do edge R1, 04/12/2026): a resposta traz as lojas com servidor, e a lista decide POR
-    // IMPRESSORA com a regra do servidor (`servidorAtivoNaLoja`) — antes o servidor da loja A travava as impressoras de todas.
-    api.edgeAtivo().then((r: any) => setServidorAtivo(r ?? null)).catch(() => {});
-  }, [router, lerImpressoras, lerPerfis, lerTexto]);
+    // A presença do servidor local por loja (o `lerPresenca` acima): sem ela, o que depende de onde a impressora se configura espera.
+    void lerPresenca();
+  }, [router, lerImpressoras, lerPerfis, lerTexto, lerPresenca]);
 
   async function salvarTexto() {
     const mudou = alterados(GRUPOS_TEXTO, valores, salvos);
@@ -154,6 +172,10 @@ export default function ImpressaoPage() {
     }
   }
 
+  // O aviso da presença (só na nuvem — no servidor da loja ela não conta — e só a quem muda as impressoras: para os outros a lista
+  // já é só leitura), no padrão das faixas de Equipamentos.
+  const avisoPresenca = NO_SERVIDOR_DA_LOJA || !pode ? null : avisoDaPresenca(presenca, SUSPENSO_EM_IMPRESSORAS);
+
   const falhou = (titulo: string, msg: string, tentar: () => void) => (
     <Card className="space-y-3 p-5 text-sm">
       <p className="font-display text-base font-bold">{titulo}</p>
@@ -187,7 +209,15 @@ export default function ImpressaoPage() {
               impressoras={impressoras.dado}
               setores={setores}
               pode={pode}
-              travadaPeloServidor={(unidadeId) => servidorAtivoNaLoja(servidorAtivo, unidadeId)}
+              presenca={presenca}
+              aviso={
+                avisoPresenca && (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                    <span className="min-w-0">{avisoPresenca}</span>
+                    <Button type="button" variant="outline" size="sm" disabled={relendoPresenca} onClick={() => void lerPresenca()}>{relendoPresenca ? 'Tentando…' : 'Tentar de novo'}</Button>
+                  </div>
+                )
+              }
               recarregar={lerImpressoras}
             />
           ))}
