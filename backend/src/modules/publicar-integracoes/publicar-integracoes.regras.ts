@@ -1,4 +1,5 @@
 import { CLIENTES_INTEGRACAO } from '../integracao-api/escopos';
+import { fraseDaDispensa } from '../orzuni/envios-do-alvo';
 
 // "PUBLICAR NAS INTEGRAÇÕES" (pedido do dono de 06/11/2026): um botão só, no Cardápio, no lugar do "Publicar no GoGeM"
 // de Configurações › Equipamentos. Cada integração que usa o cardápio vira uma LINHA, com a frase já em palavras do
@@ -55,7 +56,8 @@ const dataHora = (d: Date | string | null | undefined): string | null => {
 
 /** O que o envio levava ao iFood, pelo TIPO da operação na fila (`orzuni_envio.tipo`) — a mesma divisão do "Último envio ao iFood". */
 export type OQueDoEnvio = 'preco' | 'pausa' | 'cadastro' | 'codigo';
-export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: OQueDoEnvio | null };
+/** `motivo`: o que a fila gravou na dispensa (`resposta.motivo`) — só no "não enviado" que pede a loja (INT-R1-88). */
+export type ProblemaIfood = { nome: string | null; situacao: string; resultado: string | null; oQue: OQueDoEnvio | null; motivo?: string | null };
 export type FilaIfood = { aCaminho: number; comProblema: number; problemas: ProblemaIfood[] };
 
 /**
@@ -74,8 +76,11 @@ export function oQueDoEnvio(tipo: unknown): OQueDoEnvio | null {
 const ROTULO_DO_ENVIO: Record<OQueDoEnvio, string> = { preco: 'preço', pausa: 'pausa', cadastro: 'cadastro', codigo: 'código' };
 
 /** O motivo de um envio com problema, como a tela do produto diz ("Último envio ao iFood"). */
-export function motivoDoProblema(p: Pick<ProblemaIfood, 'situacao' | 'resultado'>): string {
+export function motivoDoProblema(p: Pick<ProblemaIfood, 'situacao' | 'resultado'> & { motivo?: string | null }): string {
   if (p.situacao === 'desistiu') return 'não enviado (o iFood não respondeu por 24 h)';
+  // INT-R1-88 (auditoria de Integrações R1, 09/12/2026): o envio que o Regem nem mandou porque a LOJA precisa corrigir o
+  // produto (o nome acima do limite do iFood…) — o motivo gravado na fila, com a frase do "Último envio ao iFood".
+  if (p.resultado === 'dispensado') return `não enviado: ${fraseDaDispensa(p.motivo) ?? 'corrija o produto e salve de novo'}`;
   if (p.resultado === 'nao_encontrado') return 'o código PDV não existe no iFood desta loja';
   if (p.resultado === 'recusado') return 'recusado pelo iFood';
   if (p.resultado === 'parcial') return 'aplicado em parte';

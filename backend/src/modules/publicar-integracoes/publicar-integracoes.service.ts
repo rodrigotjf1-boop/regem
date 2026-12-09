@@ -181,7 +181,18 @@ export class PublicarIntegracoesService {
        where l.tenant_id = ${tenantId}::uuid and l.revogada_em is null and l.unidade_id in ${lojas}
        limit 1`);
     if (!linhas(lig).length) return null;
-    const problema = sql`(e.situacao = 'desistiu' or (e.situacao = 'feito' and e.resultado in ('nao_encontrado', 'recusado', 'parcial')))`;
+    // INT-R1-88 (auditoria de Integrações R1, 09/12/2026): o produto com o nome de 112 caracteres não foi ao iFood (a fila
+    // dispensou: "encurte o nome") e a linha ficava verde, "Tudo em dia". A dispensa que pede a LOJA (`resposta.pedeAcao`,
+    // gravada pelo despachante; as linhas de antes dela, pelo motivo) é problema enquanto o produto segue no cardápio do
+    // iFood — corrigido e salvo, a mesma linha da fila volta a "pendente". A dispensa esperada (fora do iFood, sem código,
+    // preço em branco) segue fora da conta (V37: bloqueado ≠ em dia).
+    const dispensaQuePedeAcao = sql`(e.situacao = 'feito' and e.resultado = 'dispensado'
+      and (e.resposta ->> 'pedeAcao' = 'true'
+           or e.resposta ->> 'motivo' like '%: encurte o nome'
+           or e.resposta ->> 'motivo' like '%: encurte a descrição'
+           or e.resposta ->> 'motivo' in ('o iFood não aceita item com preço zero', 'produto sem nome'))
+      and exists (select 1 from produto pa where pa.id = e.ref_id and pa.tenant_id = e.tenant_id and pa.deleted_at is null and pa.no_ifood))`;
+    const problema = sql`(e.situacao = 'desistiu' or (e.situacao = 'feito' and e.resultado in ('nao_encontrado', 'recusado', 'parcial')) or ${dispensaQuePedeAcao})`;
     const [cont, probs]: any[] = await Promise.all([
       this.db.execute(sql`
         select count(*) filter (where e.situacao in ('pendente', 'enviando'))::int as a_caminho,
@@ -189,7 +200,7 @@ export class PublicarIntegracoesService {
           from orzuni_envio e
          where e.tenant_id = ${tenantId}::uuid and e.unidade_id in ${lojas}`),
       this.db.execute(sql`
-        select coalesce(p.nome, o.nome) as nome, e.situacao, e.resultado, e.tipo
+        select coalesce(p.nome, o.nome) as nome, e.situacao, e.resultado, e.tipo, e.resposta ->> 'motivo' as motivo
           from orzuni_envio e
           left join produto p on e.tipo in ('preco_item', 'status_item', 'cadastro_item', 'codigo_item') and p.id = e.ref_id
           left join opcao o on e.tipo in ('preco_opcao', 'status_opcao') and o.id = e.ref_id
@@ -204,6 +215,7 @@ export class PublicarIntegracoesService {
       resultado: p.resultado ?? null,
       // INT-R1-66: o rótulo pelo tipo da operação (cadastro e código não são "pausa").
       oQue: oQueDoEnvio(p.tipo),
+      motivo: p.resultado === 'dispensado' && typeof p.motivo === 'string' ? p.motivo : null,
     }));
     return { aCaminho: Number(c.a_caminho ?? 0), comProblema: Number(c.com_problema ?? 0), problemas };
   }
