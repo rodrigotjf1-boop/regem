@@ -28,6 +28,20 @@ export type SituacaoDoGraph = {
   legadoAte: string;
 };
 
+/**
+ * O nome da franquia do mês do DMS Graph (INT-R1-94). Ela é UMA para a empresa e conta toda operação que passa por ela — a
+ * foto e o documento analisados (atendente e Mister), o áudio ouvido e a resposta em áudio (`docs/decisoes-design.md`,
+ * Mister versão 5, decisão 6) — e o Graph devolve só o total. Antes o cartão dizia "Fotos lidas" e "1 de 500 fotos neste
+ * mês" com um áudio só. Uma conta só de fotos só quando a fonte separar a modalidade.
+ */
+export const NOME_DA_FRANQUIA = 'Fotos, documentos e áudios';
+export const FRANQUIA_SEM_USO = 'Neste mês, a franquia do DMS Graph ainda não foi usada (nenhuma foto, documento ou áudio). Ela volta a zero no dia 1º de cada mês.';
+
+/** O uso da franquia em palavras, para a ajuda de quem lê: "1 de 500 da franquia do mês, que soma fotos, documentos e áudios". */
+export function usoDaFranquia(f: { usados: number; total: number }): string {
+  return `${f.usados} de ${f.total} da franquia do mês, que soma fotos, documentos e áudios`;
+}
+
 /** "novembro" do "2026-11". */
 export function nomeDoMes(mes: string): string {
   const [a, m] = mes.split('-').map(Number);
@@ -61,6 +75,25 @@ export function resultadoDaLeitura(r: string): string {
   return 'o DMS Graph não leu; foi à IA da empresa';
 }
 
+/**
+ * O título e a nota da volta do Graph que NÃO ligou (`/integracoes/graph/volta`). O servidor diz se a empresa continua ligada
+ * (`continuaLigada`, INT-R1-95): o "Pedir mais" recusado, vencido ou com erro deixa a ligação de antes viva — a página não
+ * pode dizer "a empresa não foi ligada" a quem já usa o Graph. Sem a resposta (a leitura falhou, a sessão terminou, a rede
+ * caiu), o título não afirma nenhum dos dois.
+ */
+export function tituloDaVolta(continuaLigada: boolean | null | undefined): { titulo: string; nota: string } {
+  if (continuaLigada === true) {
+    return {
+      titulo: 'A empresa continua ligada ao DMS Graph',
+      nota: 'O que você pediu agora não foi liberado. O que já estava liberado segue igual, e as fotos dos clientes seguem como antes.',
+    };
+  }
+  if (continuaLigada === false) {
+    return { titulo: 'A empresa não foi ligada ao DMS Graph', nota: 'Nada mudou no que já existia, e as fotos dos clientes seguem como antes.' };
+  }
+  return { titulo: 'A ligação com o DMS Graph não foi concluída', nota: 'Nada mudou no que já existia, e as fotos dos clientes seguem como antes.' };
+}
+
 /** Quem lê a foto agora (a linha de Atendimento › Fotos do cliente e a ajuda dela). */
 export function quemLeAgora(s: SituacaoDoGraph): { selo: string; tom: 'ok' | 'off' | 'atencao'; texto: string } {
   const f = s.ligacao?.franquia;
@@ -76,7 +109,8 @@ export function quemLeAgora(s: SituacaoDoGraph): { selo: string; tom: 'ok' | 'of
     };
   }
   if (s.ligacao) {
-    const uso = f && f.doMesAtual ? ` (${f.usados} de ${f.total} fotos neste mês)` : '';
+    // a franquia conta também os áudios e os documentos: o número não é "de fotos" (INT-R1-94)
+    const uso = f && f.doMesAtual ? ` (${usoDaFranquia(f)})` : '';
     return {
       selo: 'DMS Graph',
       tom: 'ok',

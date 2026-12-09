@@ -21,6 +21,7 @@ import { IntegracaoApiModule } from './integracao-api.module';
 import { IntegracaoTokenService } from './integracao-token.service';
 import { VendasIntegracaoService } from './vendas-integracao.service';
 import { CarimbadorIntegracaoService } from './carimbador-integracao.service';
+import { manifestoDaPorta } from './manifesto-integracao';
 import { BASE_TIPO_PROBLEMA } from './problema';
 import { errosClienteAnonimizado, errosPagina, errosPedidoRegem } from './contrato-liame.teste-spec';
 import { gravarOrigemPedido, medicaoDeAnuncios } from '../cardapio/origem-pedido';
@@ -1349,6 +1350,80 @@ descrever('API de integração — vendas (GET /pedidos e /clientes/anonimizados
       const status = async (p: Promise<unknown>) => p.then(() => 'passou', (e: any) => e?.getStatus?.() ?? `erro: ${e?.message}`);
       expect(await status(vendas.pedidosPorBairro({ ...base, cliente: `parceiro_${'a1'.repeat(12)}` }, { de: DE, ate: ATE }))).toBe(403);
       expect(await status(vendas.pedidosPorBairro({ ...base, unidadeId: null, abrangencia: 'empresa' }, { de: DE, ate: ATE }))).toBe(400);
+    });
+
+    it('só conta o que a GET /pedidos já publicou: o mesmo atraso de 15 s, inclusive na passagem de 4 para 5 no bairro (INT-R1-91)', async () => {
+      const E = await empresa('Bairros atraso', ['T1', 'T2']);
+      const t = await emitir(E, E.lojas[0], ['pedidos.ler']);
+      const tijuca: string[] = [];
+      for (const hora of ['10:00', '11:00', '12:00', '13:00', '14:00']) {
+        const id = await pedido(E.tenant, { loja: E.lojas[0], canal: 'cardapio', criado: sp('2026-09-10', hora), bruto: 10, total: 10 });
+        await q(`update pedido_externo set tipo = 'entrega', endereco_bairro = 'Tijuca', endereco_cidade = 'Rio de Janeiro' where id = $1`, [id]);
+        tijuca.push(id);
+      }
+      await carimbar([E.tenant]);
+      // quatro carimbadas há 61 s; a quinta há 1 s (ainda dentro do atraso de publicação)
+      await q(`update integracao_versao set atualizado_em = now() - interval '61 seconds' where recurso_id = any($1::uuid[])`, [tijuca.slice(0, 4)]);
+      await q(`update integracao_versao set atualizado_em = now() - interval '1 second' where recurso_id = $1`, [tijuca[4]]);
+      const somaDe = async () => {
+        const r = await chamar(`/integracao/pedidos/bairros?de=2026-09-01&ate=2026-09-30`, t);
+        expect(r.status).toBe(200);
+        return (await r.json()) as any;
+      };
+      vendas.atrasoSeg = 15;
+      try {
+        const cedo = await lerTudo(t);
+        expect(cedo.itens.map((v) => v.id).sort()).toEqual(tijuca.slice(0, 4).sort());
+        const somaCedo = await somaDe();
+        // as 4 publicadas: abaixo do mínimo, vão para "outros" sem o nome — nunca "Tijuca com 5" antes do detalhe
+        expect(somaCedo.bairros).toEqual([]);
+        expect(somaCedo.outros).toMatchObject({ bairros: 1, pedidos: 4, receita_micros: 4 * 1000 * 10_000 });
+        // a quinta passa dos 15 s: os dois caminhos chegam juntos a 5
+        await q(`update integracao_versao set atualizado_em = now() - interval '22 seconds' where recurso_id = $1`, [tijuca[4]]);
+        const tarde = await lerTudo(t, { cursor: cedo.cursor });
+        expect(tarde.itens.map((v) => v.id)).toEqual([tijuca[4]]);
+        const somaTarde = await somaDe();
+        expect(somaTarde.bairros).toEqual([
+          { bairro: 'Tijuca', cidade: 'Rio de Janeiro', uf: null, pedidos: 5, receita_micros: 5 * 1000 * 10_000 },
+        ]);
+        expect(somaTarde.outros).toMatchObject({ bairros: 0, pedidos: 0 });
+      } finally {
+        vendas.atrasoSeg = 0;
+      }
+    });
+
+    it('o cliente montado SÓ pelo manifesto faz a consulta por bairro e lê a segunda página dos pedidos (INT-R1-90)', async () => {
+      const m = manifestoDaPorta() as any;
+      const consulta = (caminho: string) =>
+        ((m.paths[`/api/v1/integracao/${caminho}`].get.parameters ?? []) as any[]).filter((p) => p.in === 'query');
+      // os obrigatórios da rota, cada um com o exemplo do manifesto: sem inventar nome nem formato
+      const obrigatorios = consulta('pedidos/bairros').filter((p) => p.required);
+      expect(obrigatorios.map((p) => p.name)).toEqual(['de', 'ate']);
+      const qs = obrigatorios.map((p) => `${encodeURIComponent(p.name)}=${encodeURIComponent(String(p.example))}`).join('&');
+      const r = await bairros(tP, qs);
+      expect(r.status).toBe(200);
+      const corpo: any = await r.json();
+      // a janela do exemplo (01/08 a 30/10) pega também a Penha de 31/08: 6 de setembro + 1
+      expect(corpo).toMatchObject({ de: '2026-08-01', ate: '2026-10-30' });
+      expect(corpo.bairros[0]).toMatchObject({ bairro: 'Penha', pedidos: 7 });
+      // sem os obrigatórios do manifesto, a recusa que ele anuncia
+      expect((await bairros(tP, '')).status).toBe(400);
+      // a página seguinte das vendas: o limite e o cursor pelos nomes e limites do manifesto
+      const doPedido = consulta('pedidos');
+      const limite = doPedido.find((p) => p.schema?.type === 'integer' && p.schema.minimum === 1);
+      const cursor = doPedido.find((p) => p.name === 'cursor');
+      expect([limite?.name, cursor?.name]).toEqual(['limite', 'cursor']);
+      const ler = async (extra: string) => {
+        const resp = await chamar(`/integracao/pedidos?${limite.name}=${limite.schema.minimum}${extra}`, tP);
+        expect(resp.status).toBe(200);
+        return (await resp.json()) as any;
+      };
+      const p1 = await ler('');
+      expect(p1.itens).toHaveLength(1);
+      expect(p1.tem_mais).toBe(true);
+      const p2 = await ler(`&${cursor.name}=${encodeURIComponent(p1.proximo_cursor)}`);
+      expect(p2.itens).toHaveLength(1);
+      expect(p2.itens[0].id).not.toBe(p1.itens[0].id);
     });
 
     it('sem pedidos.ler: 403; sem a janela, janela de 93 dias ou de depois de ate: 400 (problem+json)', async () => {

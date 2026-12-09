@@ -105,8 +105,9 @@ const medir = (page) =>
   });
 
 export default async function roteiroGraphClique({ nav, base: endereco, ok, foto, larguras }) {
-  async function abrir(w, h, { token = PRESIDENTE, situacao = 'naoLigado', caminho = '/delivery/configuracoes?aba=integracoes', concluir = { ligada: true, contaNome: 'Casa do Hambúrguer Ltda.', permissoes: ['arquivos.analisar'] }, recusarCnpj = null } = {}) {
-    const S = { situacao, pedidos: [], iniciar: 0, desligar: 0, concluir: [], leiturasSituacao: 0, cnpjs: [] };
+  async function abrir(w, h, { token = PRESIDENTE, situacao = 'naoLigado', caminho = '/delivery/configuracoes?aba=integracoes', concluir = { ligada: true, contaNome: 'Casa do Hambúrguer Ltda.', permissoes: ['arquivos.analisar'] }, recusarCnpj = null, falharSituacao = 0 } = {}) {
+    // `falharSituacao`: quantas leituras da situação respondem 503 (a falha de passagem do INT-R1-92).
+    const S = { situacao, pedidos: [], iniciar: 0, desligar: 0, concluir: [], leiturasSituacao: 0, cnpjs: [], falharSituacao };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: false });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
     const page = await ctx.newPage();
@@ -121,6 +122,10 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
       const corpo = req.postData() ? JSON.parse(req.postData()) : null;
       if (p === '/graph/clique/situacao') {
         S.leiturasSituacao++;
+        if (S.falharSituacao > 0) {
+          S.falharSituacao--;
+          return responder(route, { statusCode: 503, message: 'Serviço indisponível' }, 503);
+        }
         // Como o servidor: só o presidente liga e desliga (GR-2, pela categoria de quem pede).
         return responder(route, { ...SITUACOES[S.situacao](), podeLigar: token === PRESIDENTE });
       }
@@ -205,7 +210,7 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
     ok(/IA da empresa \(a chave em Mister › IA e uso\)/.test(t), 'a reserva: a IA da empresa, com o caminho');
     ok(/87\s*de\s*500/.test(t), 'a franquia com os números escritos (87 de 500)');
     const barra = page.locator('[role="dialog"] [role="img"]');
-    ok(/87 de 500 fotos lidas em/.test((await barra.getAttribute('aria-label')) ?? ''), 'a barra tem o rótulo com os números');
+    ok(/87 de 500 fotos, documentos e áudios em/.test((await barra.getAttribute('aria-label')) ?? ''), 'a barra tem o rótulo com os números (a franquia de fotos, documentos e áudios — INT-R1-94)');
     ok((await page.locator('[role="dialog"] a[href="/mister?parte=ia"]').count()) === 1, 'o link da reserva abre Mister › IA e uso');
     await page.screenshot({ path: foto('graph-ligado.png') });
     await page.click('[role="dialog"] button:text-is("Desligar")');
@@ -221,6 +226,34 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
     ok(S.leiturasSituacao >= 2, 'e a situação é lida de novo');
     ok(/não ligado/.test(await cartao(page).innerText()), 'o cartão volta a "não ligado"');
     ok(erros.length === 0, `sem erro na página (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  // ── INT-R1-92: a releitura que falha de passagem não some com o cartão nem com a janela ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, 900, { situacao: 'ligado' });
+    await abrirJanela(page);
+    S.falharSituacao = 1; // a releitura depois de desligar falha (503)
+    await page.click('[role="dialog"] button:text-is("Desligar")');
+    await page.locator('[role="alertdialog"][aria-label="Desligar o DMS Graph"] button:text-is("Desligar")').click();
+    const aviso = janela(page).locator('[role="alert"]:has-text("A situação não foi relida")');
+    await aviso.waitFor({ timeout: 8000 }).catch(() => {});
+    ok(S.desligar === 1 && (await aviso.isVisible()), 'desligou e a releitura falhou: a janela segue aberta, com "A situação não foi relida"');
+    ok(/a conferir/.test(await cartao(page).innerText()), 'o cartão fica na grade, com o selo "a conferir"');
+    await aviso.locator('button:text-is("Tentar de novo")').click();
+    await page.waitForTimeout(800);
+    ok(!(await aviso.isVisible()) && /não ligado/.test(await cartao(page).innerText()), '"Tentar de novo" relê: o cartão passa a "não ligado" e o aviso sai');
+    ok(erros.length === 0, `releitura que falhou: sem erro na página (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // a primeira leitura falha: o cartão diz que não leu, com "Tentar de novo" (não some como se o Graph não estivesse liberado)
+    const { ctx, page } = await abrir(1280, 900, { situacao: 'ligado', falharSituacao: 1 });
+    const naoLido = page.locator('[role="status"][aria-label="DMS Graph: não deu para ler a situação"]');
+    await naoLido.waitFor({ timeout: 20000 }).catch(() => {});
+    ok(await naoLido.isVisible(), 'a primeira leitura falhou: o cartão "não lido" aparece');
+    await naoLido.locator('button:text-is("Tentar de novo")').click();
+    await cartao(page).waitFor({ timeout: 8000 }).catch(() => {});
+    ok(await cartao(page).isVisible(), '"Tentar de novo" lê e o cartão do Graph aparece');
     await ctx.close();
   }
 
@@ -367,7 +400,7 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
     await linha.waitFor({ timeout: 20000 }).catch(() => {});
     ok(await linha.isVisible(), 'a linha "Quem lê as fotos agora" aparece em Fotos do cliente');
     const corpo = await page.locator('main').innerText();
-    ok(/Quem lê agora: o DMS Graph \(87 de 500 fotos neste mês\)\. Se ele não ler em 10 segundos, a foto vai à IA da empresa\./.test(corpo), 'a ajuda diz quem lê, a franquia e os 10 s do serviço');
+    ok(/Quem lê agora: o DMS Graph \(87 de 500 da franquia do mês, que soma fotos, documentos e áudios\)\. Se ele não ler em 10 segundos, a foto vai à IA da empresa\./.test(corpo), 'a ajuda diz quem lê, a franquia (fotos, documentos e áudios — INT-R1-94) e os 10 s do serviço');
     ok((await page.locator('main a[href="/delivery/configuracoes?aba=integracoes"]:has-text("Ver o DMS Graph")').count()) === 1, 'o link aponta o cartão em Integrações');
     ok(/com o DMS Graph ligado, a foto é lida dentro da franquia dele/.test(corpo) && !/sai da chave de IA da empresa/.test(corpo), 'a nota do grupo diz que a foto sai da franquia do Graph (não da chave da IA)');
     await page.screenshot({ path: foto('graph-fotos-do-cliente.png'), fullPage: false });
@@ -402,13 +435,24 @@ export default async function roteiroGraphClique({ nav, base: endereco, ok, foto
   }
   {
     const frase = 'Você não autorizou no DMS Graph. Nada mudou: as fotos dos clientes seguem pela IA da empresa. Se quiser ligar, comece de novo.';
-    const { ctx, page } = await abrir(1280, 900, { caminho: '/integracoes/graph/volta?error=access_denied&state=abc&iss=https%3A%2F%2Fgraph.exemplo.test', concluir: { ligada: false, mensagem: frase } });
+    const { ctx, page } = await abrir(1280, 900, { caminho: '/integracoes/graph/volta?error=access_denied&state=abc&iss=https%3A%2F%2Fgraph.exemplo.test', concluir: { ligada: false, mensagem: frase, continuaLigada: false } });
     const alerta = page.locator('[role="alert"]:has-text("A empresa não foi ligada ao DMS Graph")');
     await alerta.waitFor({ timeout: 15000 }).catch(() => {});
     ok(await alerta.isVisible(), 'não ligou: o título');
     ok((await alerta.innerText()).includes(frase), 'não ligou: a frase do servidor');
     ok(!/code=|state=/.test(page.url()), 'o código e o state saem do endereço');
     ok((await page.locator('button:has-text("Voltar às integrações")').count()) === 1, 'não ligou: "Voltar às integrações"');
+    await ctx.close();
+  }
+  {
+    // o "Pedir mais" recusado (INT-R1-95): a empresa CONTINUA ligada — o título não diz "não foi ligada"
+    const frase = 'Você não autorizou no DMS Graph. Nada mudou: o Regem continua com o que já estava liberado.';
+    const { ctx, page } = await abrir(1280, 900, { caminho: '/integracoes/graph/volta?error=access_denied&state=abc&iss=https%3A%2F%2Fgraph.exemplo.test', concluir: { ligada: false, mensagem: frase, continuaLigada: true } });
+    const alerta = page.locator('[role="alert"]:has-text("A empresa continua ligada ao DMS Graph")');
+    await alerta.waitFor({ timeout: 15000 }).catch(() => {});
+    ok(await alerta.isVisible(), 'pedir mais recusado: o título diz que a empresa continua ligada');
+    const t = await alerta.innerText();
+    ok(t.includes(frase) && !/não foi ligada/.test(t), 'pedir mais recusado: a frase do servidor, sem "não foi ligada"');
     await ctx.close();
   }
 

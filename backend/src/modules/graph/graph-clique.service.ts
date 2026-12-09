@@ -280,7 +280,10 @@ export class GraphCliqueService {
    * quem começou (o state preso à sessão, Padrão §3) e só com o `iss` do Graph (RFC 9207). Troca o código pela ligação e
    * grava — a viva de antes desta empresa, se houver, sai na mesma transação (o Graph girou o segredo).
    */
-  async concluir(user: AuthUser, q: unknown): Promise<{ ligada: true; contaNome: string | null; permissoes: string[] } | { ligada: false; mensagem: string }> {
+  async concluir(
+    user: AuthUser,
+    q: unknown,
+  ): Promise<{ ligada: true; contaNome: string | null; permissoes: string[] } | { ligada: false; mensagem: string; continuaLigada?: boolean | null }> {
     if (ehServidorLocal()) return { ligada: false, mensagem: fraseDaVolta('erro') };
     if (!graphLigadoParaEmpresa(user.tenantId)) return { ligada: false, mensagem: fraseDaVolta('desligado') };
     const v = lerVolta(q);
@@ -292,33 +295,38 @@ export class GraphCliqueService {
       returning id, verificador_cifrado, vence_em`);
     if (!p) return { ligada: false, mensagem: fraseDaVolta('outra_sessao') };
     const fim = (resultado: string) => this.db.execute(sql`update graph_clique_pedido set resultado = ${resultado} where id = ${p.id}`).catch(() => {});
+    // A volta que não ligou diz se a empresa CONTINUA ligada (INT-R1-95): o "Pedir mais" recusado, vencido ou com erro deixa a
+    // ligação de antes viva, e a página não pode dizer "a empresa não foi ligada" a quem já usa o Graph. `null` = a leitura
+    // falhou (a página não afirma nenhum dos dois).
+    const continuaLigada = () => this.ligacaoViva(user.tenantId).then((l) => !!l, () => null);
+    const naoLigou = async (motivo: Parameters<typeof fraseDaVolta>[0]) => ({ ligada: false as const, mensagem: fraseDaVolta(motivo), continuaLigada: await continuaLigada() });
 
     if (v.error) {
       await fim(v.error === 'access_denied' ? 'recusado' : 'vencido');
-      if (v.error !== 'access_denied') return { ligada: false, mensagem: fraseDaVolta('invalid_request_uri') };
+      if (v.error !== 'access_denied') return naoLigou('invalid_request_uri');
       // "Agora não" no "Pedir mais": a ligação segue viva, e a frase não pode dizer que as fotos foram para a IA da empresa
-      const aindaLigada = await this.ligacaoViva(user.tenantId).catch(() => null);
-      return { ligada: false, mensagem: fraseDaVolta(aindaLigada ? 'nao_autorizou_mais' : 'access_denied') };
+      const aindaLigada = await continuaLigada();
+      return { ligada: false, mensagem: fraseDaVolta(aindaLigada ? 'nao_autorizou_mais' : 'access_denied'), continuaLigada: aindaLigada };
     }
     if (new Date(p.vence_em).getTime() < Date.now()) {
       await fim('vencido');
-      return { ligada: false, mensagem: fraseDaVolta('vencido') };
+      return naoLigou('vencido');
     }
     let cfg: ConfigGraph;
     try {
       cfg = this.config(user.tenantId);
     } catch {
       await fim('erro');
-      return { ligada: false, mensagem: fraseDaVolta('erro') };
+      return naoLigou('erro');
     }
     if (v.iss !== cfg.origem) {
       await fim('erro');
       this.log.warn(`clique: a volta trouxe o iss "${String(v.iss).slice(0, 80)}", não o do DMS Graph`);
-      return { ligada: false, mensagem: fraseDaVolta('emissor') };
+      return naoLigou('emissor');
     }
     if (!codigoValido(v.code)) {
       await fim('erro');
-      return { ligada: false, mensagem: fraseDaVolta('erro') };
+      return naoLigou('erro');
     }
 
     let r: { status: number; corpo: any };
@@ -332,13 +340,13 @@ export class GraphCliqueService {
       });
     } catch {
       await fim('erro');
-      return { ligada: false, mensagem: fraseDaVolta('erro') };
+      return naoLigou('erro');
     }
     const ligacao = String(r.corpo?.ligacao ?? '');
     if (r.status !== 200 || !segredoValido(ligacao)) {
       await fim('erro');
       this.log.warn(`clique: a troca do código foi recusada pelo DMS Graph: ${r.status} ${problemaDoCorpo(r.corpo, r.status)}`);
-      return { ligada: false, mensagem: fraseDaVolta('erro') };
+      return naoLigou('erro');
     }
     const permissoes = Array.isArray(r.corpo?.permissoes) ? (r.corpo.permissoes as unknown[]).map(String).slice(0, 20) : [];
     const contaNome = r.corpo?.conta_nome ? String(r.corpo.conta_nome).slice(0, 200) : null;
