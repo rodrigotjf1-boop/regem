@@ -161,6 +161,41 @@ describe('o "Pode registrar" na conferência da MUDANÇA (C7 da 3ª rodada)', ()
     expect(dicaDaConfirmacaoDaMudanca('Pode registrar', { pedidoFeito: { numero: '15' } })).toBe('');
     expect(dicaDaConfirmacaoDaMudanca('Pode registrar', null)).toBe('');
   });
+
+  // A devolução no Pix (mig 557; 09/12/2026 — o botão mostra o valor que volta): o título do botão, digitado ou tocado, é o sim
+  // da conferência. ERR-1299: a fala inteira, com o "sim"/"pode" antes e a cortesia depois.
+  it('o botão de devolver ("Devolver R$ 32,00" ou "Tirar e devolver") é o sim da conferência', () => {
+    for (const t of [
+      'Devolver R$ 32,00',
+      'devolver r$ 1.234,56',
+      'Tirar e devolver',
+      '1) Devolver R$ 28,80',
+      'sim, devolver',
+      'pode devolver',
+      'Pode devolver, por favor',
+      'ok devolve',
+      'Devolver R$ 32,00 obrigado',
+      'tirar e devolver!',
+    ])
+      expect([t, dicaDaConfirmacaoDaMudanca(t, comConferencia())]).toEqual([t, expect.stringContaining('botão de devolver no Pix')]);
+  });
+
+  it('o que não é o botão de devolver: nada (a IA decide)', () => {
+    for (const t of [
+      'não devolve',
+      'devolver tudo',
+      'devolve o dinheiro todo e cancela',
+      'quero devolver o refri também',
+      'Devolver R$ 32',
+      'deixar como estava',
+      'devolver R$ 32,00 e tirar a batata',
+    ])
+      expect([t, dicaDaConfirmacaoDaMudanca(t, comConferencia())]).toEqual([t, '']);
+    // Sem a conferência, ou com ela esperando outra resposta: nada.
+    expect(dicaDaConfirmacaoDaMudanca('Devolver R$ 32,00', { pedidoFeito: { numero: '15' } })).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('Devolver R$ 32,00', comConferencia({ esperandoOTroco: true }))).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('Devolver R$ 32,00', { ...comConferencia(), emCurso: true })).toBe('');
+  });
 });
 
 describe('o eco do passo que o Regem já mandou (Q3, o jeito — a 3ª rodada)', () => {

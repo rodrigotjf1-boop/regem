@@ -234,16 +234,57 @@ export function descricaoDoQueSai(tirados: LinhaDaSaida[], postos: LinhaDaSaida[
 
 const doPedido = (numero: string | null | undefined) => (numero ? `do pedido nº ${numero}` : 'do pedido');
 
+/**
+ * O que saiu e o total de agora, na resposta do "Tirar e devolver" (o protótipo: "Tirei 1 X-Bacon do pedido nº 123, que agora
+ * fica em R$ 47,00"). `oQueSai` ("1 X-Bacon") e `totalCent` (o total que a gravação devolveu) são opcionais: sem eles, a frase
+ * curta ("Tirei do pedido nº 123").
+ */
+export type DoQueSaiu = { oQueSai?: string | null; totalCent?: number | null };
+function tirei(numero: string | null, t?: DoQueSaiu): { frase: string; comTotal: boolean } {
+  const oQue = String(t?.oQueSai ?? '').trim();
+  const comTotal = t?.totalCent != null && Number.isFinite(t.totalCent) && t.totalCent >= 0;
+  return {
+    frase: `Tirei ${oQue ? `${oQue} ` : ''}do ${n(numero)}${comTotal ? `, que agora fica em ${reaisDe(Number(t?.totalCent))}` : ''}`,
+    comTotal,
+  };
+}
+
 /** O "feito" na hora, na resposta do "Tirar e devolver" (o banco confirmou dentro do prazo do atendente). */
-export function textoDaDevolucaoFeita(numero: string | null, valorCent: number): string {
-  return `✅ Pronto! Tirei do ${n(numero)} e devolvi ${reaisDe(valorCent)} no Pix, para a conta que pagou.`;
+export function textoDaDevolucaoFeita(numero: string | null, valorCent: number, t?: DoQueSaiu): string {
+  const { frase, comTotal } = tirei(numero, t);
+  return (
+    `✅ Pronto! ${frase}${comTotal ? ',' : ''} e devolvi ${reaisDe(valorCent)} no Pix, para a conta que pagou.` +
+    (t ? ' No extrato do seu banco, aparece como devolução de Pix.' : '')
+  );
 }
 
 /** O banco ainda não confirmou (em processamento, ou a resposta não chegou no prazo): "devolvi" só quando cair (EP-5). */
-export function textoDaDevolucaoPedida(numero: string | null, valorCent: number): string {
+export function textoDaDevolucaoPedida(numero: string | null, valorCent: number, t?: DoQueSaiu): string {
   return (
-    `✅ Pronto! Tirei do ${n(numero)}. Já pedi ao banco a devolução de ${reaisDe(valorCent)} no Pix, para a conta que pagou — ` +
+    `✅ Pronto! ${tirei(numero, t).frase}. Já pedi ao banco a devolução de ${reaisDe(valorCent)} no Pix, para a conta que pagou — ` +
     'te aviso aqui quando cair.'
+  );
+}
+
+/**
+ * Não saiu NA HORA (o "Tirar e devolver" respondido com a devolução já fechada como falha — o caso urgente abriu na mesma
+ * transação): o item saiu, e a equipe devolve. Sem `t`, o texto da rotina (`textoDaDevolucaoNaoSaiu`).
+ */
+export function textoDaDevolucaoNaoSaiuNaHora(numero: string | null, valorCent: number, t: DoQueSaiu): string {
+  return (
+    `${tirei(numero, t).frase}. A devolução de ${reaisDe(valorCent)} não saiu pelo sistema. Já passei para a equipe da loja, com o ` +
+    'valor anotado no pedido: ela faz a devolução para a conta que pagou o Pix e te avisa por aqui.'
+  );
+}
+
+/**
+ * A loja com servidor APLICOU a mudança com devolução (a decisão chega pela rotina da nuvem): o item saiu e a devolução entra na
+ * fila da nuvem quando a alteração aplicada sobe — "peço ao banco… te aviso quando cair" (nunca "devolvi", EP-5).
+ */
+export function textoDaDevolucaoConfirmadaPelaLoja(numero: string | null, valorCent: number, t?: DoQueSaiu): string {
+  return (
+    `✅ A loja confirmou. ${tirei(numero, t).frase}. Agora peço ao banco a devolução de ${reaisDe(valorCent)} no Pix, para a ` +
+    'conta que pagou, e te aviso aqui assim que cair.'
   );
 }
 

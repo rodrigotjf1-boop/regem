@@ -385,6 +385,31 @@ function sessaoExpirou() {
   }
 }
 
+/** A devolução do caso "Devolver R$ X no Pix" (o mesmo formato do `DevolucaoDoCaso` do servidor). */
+export type DevolucaoDoCaso = {
+  id: string;
+  pedidoId: string;
+  numero: string | null;
+  descricao: string;
+  valor: number;
+  provedor: string;
+  nomeDoBanco: string;
+  pagamento: string | null;
+  situacao: 'pendente' | 'processando' | 'feito' | 'falhou';
+  erro: string | null;
+  bancoLe: boolean;
+  /** null = "Tentar de novo pelo Regem" vale; senão, por que não. */
+  semTentarDeNovo: string | null;
+};
+/** O que o banco mostrou na conferência do caso (`jaSaiu` null = não deu para ler). */
+export type LeituraDoBancoDaDevolucao = {
+  lido: boolean;
+  devolvidoNoPagamento: number | null;
+  esperado: number;
+  jaSaiu: boolean | null;
+  motivo: string | null;
+};
+
 // Erro tipado da API — carrega status/code/requestId do envelope do backend (Bloco 1 do
 // tratamento de erros). ESTENDE Error de propósito: o código existente que lê `.message`
 // (e faz `e instanceof Error`) continua valendo; código novo pode reagir por `.code`
@@ -1744,6 +1769,15 @@ export const api = {
   // `NIVEL_MUDOU`); os ajustes da loja em uso (gerente e presidente — o servidor confere).
   atendimentoMudarNivel: (id: string, nivel: number, motivo: string, visto: number) =>
     req(`/atendimento/${id}/nivel`, { method: 'POST', body: JSON.stringify({ nivel, motivo, visto }) }),
+  // O caso "Devolver R$ X no Pix" (mig 557, a devolução que não saiu): a devolução do caso e as ações da equipe.
+  atendimentoDevolucaoPix: (id: string) => req(`/atendimento/${id}/devolucao-pix`) as Promise<{ devolucao: DevolucaoDoCaso | null }>,
+  atendimentoAgirNaDevolucaoPix: (id: string, body: { acao: 'conferir' | 'ja_devolvi' | 'tentar_de_novo'; outroMeio?: boolean; senha?: string }) =>
+    req(`/atendimento/${id}/devolucao-pix`, { method: 'POST', body: JSON.stringify(body) }) as Promise<{
+      ok: true;
+      feito: string;
+      banco?: LeituraDoBancoDaDevolucao;
+      devolucao: DevolucaoDoCaso;
+    }>,
   atendimentoTriagem: () => req('/atendimento/triagem'),
   salvarAtendimentoTriagem: (dto: Record<string, unknown>) => req('/atendimento/triagem', { method: 'PUT', body: JSON.stringify(dto) }),
   // "Conversas agora" (ponte do chat): as conversas que o robô atende, e "Assumir a conversa" (o caso nasce com quem assumiu).

@@ -16,6 +16,14 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Atendente — devolução parcial do Pix: o botão com o valor, o "Pronto" com o que saiu e o total, e as ações do caso que não
+  saiu (09/12; sem migration; instruções .f90; #1696).**
+  O botão da conferência mostra o valor que volta ("Devolver R$ 28,80"), o "Pronto" diz o que saiu e o total de agora, e o caso
+  "Devolver R$ X no Pix" em Atendimento ganha "Conferir no banco", "Já devolvi à mão" e "Tentar de novo pelo Regem". Na nuvem
+  vale com o merge (a fila da devolução e o atendente moram lá). **Vai no `.zip`**: a tela do caso no PC da loja e as rotas
+  `atendimento/:id/devolucao-pix` do servidor da loja, que repassam à nuvem. **Não pede `.exe`** (nada do `edge/`, do sync nem
+  do instalador) nem APK.
+
 - **Auditoria do Edge R2 — PDF de `cdf7a7e3` (EDGE-R2-21 a 31 e os retestes EDGE-R1-87, 102 e 130), tudo num PR (09/12; PR #1695;
   ramo `fix/aud-edge-r3`; sem migration; ERR-1693 a ERR-1706).**
   **Pede `.exe`** — mudaram o `sync-daemon.mjs` (a conferência rápida dos pedidos com a continuação que falha; a oferta de

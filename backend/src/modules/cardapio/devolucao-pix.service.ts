@@ -1,10 +1,12 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { GATEWAYS_DO_PIX, PRAZO_DEVOLUCAO_PIX_DIAS, PRAZO_DO_DESFECHO_DIAS, diasDesdeOPagamento } from '../../common/prazo-estorno-pix';
 import { GatewayError } from '../../common/gateway-erro';
 import { uuidDeChave } from '../../common/id-deterministico';
+import { NIVEIS_QUE_LIBERAM_SEM_CODIGO, autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   TENTATIVAS_DA_DEVOLUCAO,
   reaisDe,
@@ -54,6 +56,52 @@ const linhas = (r: any): any[] => (r?.rows ?? r) as any[];
 /** O resultado de uma devolução, como a rotina e o atendente leem. */
 export type SituacaoDaDevolucao = 'pendente' | 'processando' | 'feito' | 'falhou';
 
+/** Os bancos que deixam o Regem ler o que já voltou do pagamento (a Rede não: `devolvidoDoPagamento` devolve null). */
+const BANCOS_QUE_LEEM = ['mercadopago', 'pagseguro'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** O id do caso urgente da devolução que não saiu (o mesmo do `fecharComCaso`). */
+export const idDoCasoDaDevolucao = (devolucaoId: string) => uuidDeChave('devolucao-pix-falhou', devolucaoId);
+
+/** Quem age no caso: a pessoa logada (aqui, ou no servidor da loja — o perfil que ele conferiu no JWT dele). */
+export type QuemAgeNaDevolucao = { tenantId: string; colaboradorId: string | null; perfil: string | null };
+
+/** A devolução do caso, para a tela (Atendimento › o caso "Devolver R$ X no Pix"). */
+export type DevolucaoDoCaso = {
+  id: string;
+  pedidoId: string;
+  numero: string | null;
+  descricao: string;
+  valor: number;
+  provedor: string;
+  nomeDoBanco: string;
+  pagamento: string | null;
+  situacao: SituacaoDaDevolucao;
+  erro: string | null;
+  /** O banco deixa o Regem ler o que já voltou (Mercado Pago e PagBank). */
+  bancoLe: boolean;
+  /** null = "Tentar de novo pelo Regem" vale; senão, por que não. */
+  semTentarDeNovo: string | null;
+};
+
+/** O que o banco mostra do pagamento, na conferência do caso. `jaSaiu` null = não deu para ler. */
+export type LeituraDoBanco = { lido: boolean; devolvidoNoPagamento: number | null; esperado: number; jaSaiu: boolean | null; motivo: string | null };
+
+/** As ações do caso (V158: só estes campos, cada um com o valor exato; o resto é 400 antes de qualquer leitura). */
+type AcaoDoCaso = { acao: 'conferir' | 'ja_devolvi' | 'tentar_de_novo'; outroMeio: boolean; senha: string | null };
+export function lerAcaoDoCaso(dto: unknown): AcaoDoCaso {
+  const d = (dto && typeof dto === 'object' ? dto : {}) as Record<string, unknown>;
+  const sobra = Object.keys(d).filter((k) => !['acao', 'outroMeio', 'senha'].includes(k));
+  if (sobra.length) throw new BadRequestException(`Campo que esta ação não usa: ${sobra.join(', ')}.`);
+  const acao = d.acao;
+  if (acao !== 'conferir' && acao !== 'ja_devolvi' && acao !== 'tentar_de_novo')
+    throw new BadRequestException('Escolha a ação: conferir, ja_devolvi ou tentar_de_novo.');
+  if (d.outroMeio !== undefined && typeof d.outroMeio !== 'boolean') throw new BadRequestException('outroMeio é sim ou não (true ou false).');
+  if (d.senha !== undefined && d.senha !== null && typeof d.senha !== 'string') throw new BadRequestException('A senha vai como texto.');
+  if (acao !== 'ja_devolvi' && (d.outroMeio === true || (typeof d.senha === 'string' && d.senha.trim() !== '')))
+    throw new BadRequestException('"Devolvi por outro meio" e a senha valem só no "Já devolvi à mão".');
+  return { acao, outroMeio: d.outroMeio === true, senha: typeof d.senha === 'string' && d.senha.trim() ? d.senha : null };
+}
+
 type Placar = { feitos: number; emProcessamento: number; falhas: number; casos: number };
 
 @Injectable()
@@ -66,6 +114,8 @@ export class DevolucaoPixService {
     private readonly evolution: WhatsappService,
     private readonly cloud: WhatsappCloudService,
     @Optional() private readonly events?: EventEmitter2,
+    // As ações da equipe no caso da devolução que não saiu (09/12/2026): quem conferiu, marcou ou pediu de novo.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   /**
@@ -135,13 +185,17 @@ export class DevolucaoPixService {
     );
   }
 
-  /** A vez de UMA devolução nova (a tentativa na hora do atendente): só a pendente sem protocolo e sem tentativa. */
-  private async pegarUma(tenantId: string, id: string): Promise<any | null> {
+  /**
+   * A vez de UMA devolução (a tentativa na hora): a pendente sem protocolo — nova (sem tentativa: o "Tirar e devolver" do
+   * atendente) ou, com `depoisDaFalha`, a que a equipe mandou tentar de novo pelo caso (`tentarDeNovoPeloCaso`).
+   */
+  private async pegarUma(tenantId: string, id: string, depoisDaFalha = false): Promise<any | null> {
     const [d] = linhas(
       await this.db.execute(sql`
         with alvo as (
           select d.id from pedido_devolucao_pix d
-           where d.tenant_id = ${tenantId}::uuid and d.id = ${id}::uuid and d.situacao = 'pendente' and d.estorno_id is null and d.tentativas = 0
+           where d.tenant_id = ${tenantId}::uuid and d.id = ${id}::uuid and d.situacao = 'pendente' and d.estorno_id is null
+             and ${depoisDaFalha ? sql`true` : sql`d.tentativas = 0`}
            for update skip locked
         )
         update pedido_devolucao_pix d
@@ -207,7 +261,8 @@ export class DevolucaoPixService {
     return (
       inicio +
       `A devolução de ${valor} não saiu. Resposta ${artigo(String(d.provedor))} ${nome}: ${motivo}. Devolva ${valor} pelo app ` +
-      `${artigo(String(d.provedor))} ${nome} (pagamento ${d.pagamento ?? '—'}, "Devolver parte"), depois de conferir lá que ela não saiu.`
+      `${artigo(String(d.provedor))} ${nome} (pagamento ${d.pagamento ?? '—'}, "Devolver parte"), depois de conferir lá que ela não saiu, ` +
+      'e marque "Já devolvi à mão" neste caso.'
     );
   }
 
@@ -269,9 +324,9 @@ export class DevolucaoPixService {
    * A tentativa NA HORA, logo depois do "Tirar e devolver" (o atendente espera até `prazoMs` para dizer "devolvi"). Nunca rejeita:
    * o que não termina no prazo segue em segundo plano e a rotina continua. Devolve a situação no fim do prazo.
    */
-  async tentarAgora(tenantId: string, id: string, prazoMs = 10_000): Promise<SituacaoDaDevolucao> {
+  async tentarAgora(tenantId: string, id: string, prazoMs = 10_000, depoisDaFalha = false): Promise<SituacaoDaDevolucao> {
     const trabalho = (async (): Promise<SituacaoDaDevolucao> => {
-      const d = await this.pegarUma(tenantId, id);
+      const d = await this.pegarUma(tenantId, id, depoisDaFalha);
       if (d) await this.tratar(d, { feitos: 0, emProcessamento: 0, falhas: 0, casos: 0 });
       return this.situacao(tenantId, id);
     })().catch((err: any) => {
@@ -311,6 +366,227 @@ export class DevolucaoPixService {
         returning id`),
     );
     return r.length > 0;
+  }
+
+  // ───────────── o caso "Devolver R$ X no Pix" no Atendimento (protótipo, "Atendimento · o caso quando a devolução não sai") ─────────────
+  // A devolução que não saiu abre o caso urgente (`fecharComCaso`). Ali a equipe CONFERE no banco se ela já saiu, marca "Já devolvi à
+  // mão" (o Regem confere no banco de novo; o que o banco não mostra só com "outro meio" e a senha de um gerente) ou manda o Regem
+  // "Tentar de novo" (só onde o banco deixa ler o que já voltou — a rotina lê ANTES de pedir, com a mesma chave de idempotência).
+
+  /** A devolução do CASO: o caso da empresa ligado ao pedido, e a devolução cujo caso tem este id (`idDoCasoDaDevolucao`). */
+  private async daDoCaso(tenantId: string, chamadoId: string): Promise<any | null> {
+    if (!UUID_RE.test(String(chamadoId ?? ''))) return null;
+    const [c] = linhas(
+      await this.db.execute(
+        sql`select pedido_id as "pedidoId" from atendimento_chamado where tenant_id = ${tenantId}::uuid and id = ${chamadoId}::uuid`,
+      ),
+    );
+    if (!c?.pedidoId) return null;
+    const ds = linhas(
+      await this.db.execute(sql`
+        select ${this.colunas()}, d.situacao, d.erro, d.estorno_id as "estornoId"
+          from pedido_devolucao_pix d
+          join pedido_externo pe on pe.id = d.pedido_id and pe.tenant_id = d.tenant_id
+         where d.tenant_id = ${tenantId}::uuid and d.pedido_id = ${c.pedidoId}::uuid`),
+    );
+    return ds.find((d) => idDoCasoDaDevolucao(String(d.id)) === chamadoId) ?? null;
+  }
+
+  private vistaDoCaso(d: any): DevolucaoDoCaso {
+    const provedor = String(d.provedor);
+    const nome = nomeDo(provedor);
+    const situacao: SituacaoDaDevolucao = d.situacao === 'pendente' && d.estornoId ? 'processando' : (d.situacao as SituacaoDaDevolucao);
+    const bancoLe = BANCOS_QUE_LEEM.includes(provedor);
+    let semTentarDeNovo: string | null = null;
+    if (situacao !== 'falhou') semTentarDeNovo = situacao === 'feito' ? 'A devolução já está feita.' : 'A devolução está com o Regem agora.';
+    else if (!bancoLe)
+      semTentarDeNovo = `${artigo(provedor) === 'da' ? 'A' : 'O'} ${nome} não deixa o Regem conferir o que já voltou: pedir de novo poderia devolver duas vezes.`;
+    else if (diasDesdeOPagamento(d.criadoEm) > PRAZO_DEVOLUCAO_PIX_DIAS)
+      semTentarDeNovo = `O Pix só aceita devolução até ${PRAZO_DEVOLUCAO_PIX_DIAS} dias depois do pagamento.`;
+    return {
+      id: String(d.id),
+      pedidoId: String(d.pedidoId),
+      numero: d.numero != null ? String(d.numero) : null,
+      descricao: String(d.descricao ?? ''),
+      valor: Number(d.valor),
+      provedor,
+      nomeDoBanco: nome,
+      pagamento: d.pagamento != null ? String(d.pagamento) : null,
+      situacao,
+      erro: d.erro != null ? String(d.erro) : null,
+      bancoLe,
+      semTentarDeNovo,
+    };
+  }
+
+  /** A devolução do caso, para a tela. `devolucao: null` = o caso não é de devolução no Pix (a tela não mostra o bloco). */
+  async doCaso(tenantId: string, chamadoId: string): Promise<{ devolucao: DevolucaoDoCaso | null }> {
+    const d = await this.daDoCaso(tenantId, chamadoId);
+    return { devolucao: d ? this.vistaDoCaso(d) : null };
+  }
+
+  /** O que o banco mostra do pagamento: já voltou o que esta devolução pede (somado às outras feitas do mesmo pedido)? */
+  private async lerOBanco(d: any): Promise<LeituraDoBanco> {
+    const provedor = String(d.provedor);
+    const nome = nomeDo(provedor);
+    const esperadoCent = cent(d.outrasFeitas) + cent(d.valor);
+    const semLer = (motivo: string): LeituraDoBanco => ({ lido: false, devolvidoNoPagamento: null, esperado: esperadoCent / 100, jaSaiu: null, motivo });
+    if (!BANCOS_QUE_LEEM.includes(provedor))
+      return semLer(`${artigo(provedor) === 'da' ? 'A' : 'O'} ${nome} não deixa o Regem ler o que já voltou: confira no portal ${artigo(provedor)} ${nome}.`);
+    let b: { total: number | null; devolvido: number } | null;
+    try {
+      b = await this.cardapio.devolvidoDoPagamento(String(d.tenantId), provedor, String(d.pagamento ?? ''));
+    } catch (err: any) {
+      this.logger.warn(`devolução ${d.id}: a conferência no ${nome} pelo caso não respondeu (${String(err?.message ?? err).slice(0, 160)})`);
+      return semLer(`O ${nome} não respondeu à conferência agora. Tente de novo em instantes.`);
+    }
+    if (!b) return semLer(`O pedido não tem o pagamento ${artigo(provedor)} ${nome} para conferir.`);
+    const jaSaiu = cent(b.devolvido) >= esperadoCent;
+    return { lido: true, devolvidoNoPagamento: Number(b.devolvido), esperado: esperadoCent / 100, jaSaiu, motivo: null };
+  }
+
+  /** `falhou` → `feito` pelo caso (uma vez: gravação condicional). `devolvido` = o que o banco mostrou, quando mostrou. */
+  private async marcarFeitoPeloCaso(d: any, devolvido: number | null): Promise<boolean> {
+    const r = linhas(
+      await this.db.execute(sql`
+        update pedido_devolucao_pix
+           set situacao = 'feito', erro = null, devolvido = coalesce(${devolvido}::numeric, devolvido),
+               feito_em = clock_timestamp(), atualizado_em = clock_timestamp()
+         where tenant_id = ${d.tenantId}::uuid and id = ${d.id}::uuid and situacao = 'falhou'
+        returning id`),
+    );
+    return r.length > 0;
+  }
+
+  private async auditar(quem: QuemAgeNaDevolucao, d: any, acao: string, detalhe: Record<string, unknown>): Promise<void> {
+    await this.auditoria
+      ?.registrar({
+        tenantId: quem.tenantId,
+        unidadeId: d.unidadeId ?? null,
+        atorId: quem.colaboradorId,
+        atorPerfil: quem.perfil,
+        tipo: 'delivery',
+        acao,
+        entidadeTipo: 'pedido_externo',
+        entidadeId: String(d.pedidoId),
+        detalhe: { devolucao: String(d.id), valor: Number(d.valor), provedor: String(d.provedor), ...detalhe },
+        origem: 'web',
+      })
+      .catch(() => undefined);
+  }
+
+  private recusaDaSituacao(situacao: SituacaoDaDevolucao): ConflictException {
+    return new ConflictException({
+      statusCode: 409,
+      code: 'DEVOLUCAO_NAO_FALHOU',
+      message:
+        situacao === 'feito'
+          ? 'Esta devolução já está feita.'
+          : 'Esta devolução está com o Regem agora (na fila ou no banco): o desfecho aparece aqui.',
+    });
+  }
+
+  /**
+   * Uma ação da equipe no caso (o corpo pelo `lerAcaoDoCaso`). Devolve a devolução como ficou e, na conferência e no "Já devolvi",
+   * o que o banco mostrou.
+   */
+  async agirNoCaso(quem: QuemAgeNaDevolucao, chamadoId: string, dto: unknown) {
+    const a = lerAcaoDoCaso(dto);
+    const d = await this.daDoCaso(quem.tenantId, chamadoId);
+    if (!d) throw new NotFoundException('Este caso não tem uma devolução no Pix.');
+    const vista = this.vistaDoCaso(d);
+    const nome = vista.nomeDoBanco;
+    const valor = reaisDe(cent(d.valor));
+
+    if (a.acao === 'conferir') {
+      const banco = await this.lerOBanco(d);
+      let feito = banco.lido ? (banco.jaSaiu ? `O ${nome} mostra a devolução de ${valor}.` : `O ${nome} ainda não mostra a devolução de ${valor}.`) : banco.motivo;
+      if (banco.jaSaiu && vista.situacao === 'falhou' && (await this.marcarFeitoPeloCaso(d, banco.devolvidoNoPagamento))) {
+        feito = `O ${nome} mostra a devolução de ${valor}: o Regem marcou como feita. Avise o cliente pela conversa e resolva o caso.`;
+        await this.auditar(quem, d, 'devolucao_pix_conferida_no_banco', { jaSaiu: true, devolvidoNoPagamento: banco.devolvidoNoPagamento });
+      }
+      return { ok: true, feito, banco, devolucao: await this.vistaDepois(quem.tenantId, chamadoId, vista) };
+    }
+
+    if (vista.situacao !== 'falhou') throw this.recusaDaSituacao(vista.situacao);
+
+    if (a.acao === 'ja_devolvi') {
+      const banco = await this.lerOBanco(d);
+      if (banco.jaSaiu) {
+        if (!(await this.marcarFeitoPeloCaso(d, banco.devolvidoNoPagamento))) throw this.recusaDaSituacao((await this.doCaso(quem.tenantId, chamadoId)).devolucao?.situacao ?? 'feito');
+        await this.auditar(quem, d, 'devolucao_pix_devolvida_a_mao', { conferidoNoBanco: true, devolvidoNoPagamento: banco.devolvidoNoPagamento });
+        return {
+          ok: true,
+          feito: `O ${nome} mostra a devolução de ${valor}: marcada como feita. Avise o cliente pela conversa e resolva o caso.`,
+          banco,
+          devolucao: await this.vistaDepois(quem.tenantId, chamadoId, vista),
+        };
+      }
+      if (!a.outroMeio)
+        throw new ConflictException({
+          statusCode: 409,
+          code: banco.lido ? 'BANCO_SEM_A_DEVOLUCAO' : 'BANCO_SEM_LEITURA',
+          message: banco.lido
+            ? `O ${nome} ainda não mostra a devolução de ${valor} neste pagamento. Se você devolveu por outro meio (um Pix da conta da loja, por exemplo), marque "Devolvi por outro meio" e confirme com a senha de um gerente.`
+            : `${banco.motivo} Se você já devolveu, marque "Devolvi por outro meio" e confirme com a senha de um gerente.`,
+          banco,
+        });
+      // Outro meio (o banco não mostra, ou não deixa ler): a palavra de quem devolveu, com a senha de um gerente (o presidente
+      // logado libera sem senha — `quemLiberaSemCodigo` do Delivery). Fica na auditoria com quem liberou.
+      const liberou =
+        quem.perfil === 'presidente'
+          ? { id: quem.colaboradorId, nome: null as string | null, como: 'presidente' }
+          : { ...(await autorizarPorSenhaDeGestor(this.db, quem.tenantId, a.senha, NIVEIS_QUE_LIBERAM_SEM_CODIGO)), como: 'senha' };
+      if (!(await this.marcarFeitoPeloCaso(d, null))) throw this.recusaDaSituacao((await this.doCaso(quem.tenantId, chamadoId)).devolucao?.situacao ?? 'feito');
+      await this.auditar(quem, d, 'devolucao_pix_devolvida_a_mao', {
+        conferidoNoBanco: false,
+        outroMeio: true,
+        bancoLido: banco.lido,
+        liberouId: liberou.id,
+        liberouNome: liberou.nome,
+        liberouComo: liberou.como,
+      });
+      return {
+        ok: true,
+        feito: `Marcada como devolvida por outro meio. Avise o cliente pela conversa e resolva o caso.`,
+        banco,
+        devolucao: await this.vistaDepois(quem.tenantId, chamadoId, vista),
+      };
+    }
+
+    // Tentar de novo: só onde o banco deixa ler o que já voltou (a rotina lê ANTES de pedir — a devolução que saiu tarde vira
+    // "feito" sem outro pedido) e dentro do prazo do Pix. Uma tentativa a mais (as outras já foram contadas); sem o protocolo
+    // velho (a leitura do banco decide); a mesma chave de idempotência do Mercado Pago. O cliente já ouviu "a equipe devolve".
+    if (vista.semTentarDeNovo)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'SEM_TENTAR_DE_NOVO',
+        message: vista.bancoLe
+          ? `${vista.semTentarDeNovo} Devolva por outro meio (um Pix da conta da loja, por exemplo) e use "Já devolvi à mão" com "Devolvi por outro meio".`
+          : `${vista.semTentarDeNovo} Confira no portal ${artigo(vista.provedor)} ${nome} e, se não saiu, devolva por lá e use "Já devolvi à mão".`,
+      });
+    const voltou = linhas(
+      await this.db.execute(sql`
+        update pedido_devolucao_pix
+           set situacao = 'pendente', tentativas = ${TENTATIVAS_DA_DEVOLUCAO - 1}, erro = null, estorno_id = null, protocolo_em = null,
+               atualizado_em = clock_timestamp()
+         where tenant_id = ${quem.tenantId}::uuid and id = ${d.id}::uuid and situacao = 'falhou'
+        returning id`),
+    );
+    if (!voltou.length) throw this.recusaDaSituacao((await this.doCaso(quem.tenantId, chamadoId)).devolucao?.situacao ?? 'processando');
+    await this.auditar(quem, d, 'devolucao_pix_tentar_de_novo', { erroAntes: d.erro ?? null });
+    const s = await this.tentarAgora(quem.tenantId, String(d.id), 10_000, true);
+    const feito =
+      s === 'feito'
+        ? `O ${nome} confirmou a devolução de ${valor}. Avise o cliente pela conversa e resolva o caso.`
+        : s === 'falhou'
+          ? `A devolução de ${valor} não saiu de novo. Devolva pelo app ${artigo(vista.provedor)} ${nome} e use "Já devolvi à mão".`
+          : `O Regem pediu de novo ao ${nome}: o desfecho aparece aqui (a conferência é a cada 30 minutos enquanto o banco processa).`;
+    return { ok: true, feito, devolucao: await this.vistaDepois(quem.tenantId, chamadoId, vista) };
+  }
+
+  private async vistaDepois(tenantId: string, chamadoId: string, antes: DevolucaoDoCaso): Promise<DevolucaoDoCaso> {
+    return (await this.doCaso(tenantId, chamadoId)).devolucao ?? antes;
   }
 
   private async tratar(d: any, placar: Placar): Promise<void> {
