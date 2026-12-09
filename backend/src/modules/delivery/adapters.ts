@@ -80,6 +80,9 @@ export interface ComplementoCanal {
   // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 552 — INT-R1-51).
   // A venda casa por ela antes do código. Só o canal que a tem manda.
   origem?: string;
+  // O nome da opção em que esta escolha está DENTRO (iFood: o 3º nível — o combo → a opção "Hambúrguer" → a personalização
+  // "Bem passado", INT-R1-74). Só para a cozinha ler a qual opção ela pertence (`textoComplementos`); a venda liga pelo código.
+  dentroDe?: string;
 }
 
 // Texto para impressão/KDS, derivado da lista estruturada (fonte única).
@@ -124,10 +127,19 @@ export function enderecoFiscalCanal(a: any): EnderecoFiscalCanal | undefined {
 }
 
 export function textoComplementos(l: ComplementoCanal[]): string | undefined {
-  return (
-    l.map((c) => (c.quantidade > 1 ? `${c.quantidade}x ${c.nome}` : c.nome)).join(' · ') ||
-    undefined
-  );
+  // A escolha que está DENTRO de outra (`dentroDe`, o 3º nível do iFood) entra entre parênteses logo depois da opção dela:
+  // "Hambúrguer (Bem passado, 2x Queijo extra) · Batata" — sem isso, a cozinha não sabe de qual opção é o "Bem passado".
+  // Sem `dentroDe` (todos os outros canais), o texto é o de sempre: "Batata · 2x Bacon".
+  const um = (c: ComplementoCanal) => (c.quantidade > 1 ? `${c.quantidade}x ${c.nome}` : c.nome);
+  const grupos: { pai: string | null; texto: string; dentro: string[] }[] = [];
+  for (const c of l) {
+    const ultimo = grupos[grupos.length - 1];
+    if (c.dentroDe && ultimo && ultimo.pai === c.dentroDe) ultimo.dentro.push(um(c));
+    // A de dentro sem a opção logo antes (não deveria acontecer): mostra a opção junto, para não perder a qual pertence.
+    else if (c.dentroDe) grupos.push({ pai: null, texto: c.dentroDe, dentro: [um(c)] });
+    else grupos.push({ pai: c.nome, texto: um(c), dentro: [] });
+  }
+  return grupos.map((g) => (g.dentro.length ? `${g.texto} (${g.dentro.join(', ')})` : g.texto)).join(' · ') || undefined;
 }
 
 /**
@@ -243,11 +255,39 @@ function classificarAlvoIfood(alvo?: string): DescontoCanal['origem'] | null {
   }
 }
 
+/**
+ * As personalizações DENTRO de uma opção do iFood — o 3º nível do item (combo → opção "Hambúrguer" → "Bem passado",
+ * "2x Queijo extra"). INT-R1-74: o adaptador lia só `items[].options` e jogava fora este nível inteiro — a cozinha não via o
+ * ponto da carne e o adicional com código PDV não ligava, nem baixava estoque.
+ *
+ * Doc oficial (developer.ifood.com.br › Pedidos › Detalhes do pedido, "det-portuguese-food"): o exemplo das personalizações e o
+ * do pedido agendado escrevem `options[].customizations` (lista); a tabela dos campos escreve `customization`. As duas grafias,
+ * como lista ou como um objeto só.
+ */
+function personalizacoesDaOpcao(o: any): any[] {
+  for (const v of [o?.customizations, o?.customization]) {
+    if (Array.isArray(v) && v.length) return v;
+    if (v && typeof v === 'object' && !Array.isArray(v)) return [v];
+  }
+  return [];
+}
+
 export function adaptarIfood(raw: any): PedidoNormalizado {
   const itens = (raw?.items ?? []).map((it: any) => {
-    const compl: ComplementoCanal[] = (it.options ?? [])
-      .map((o: any) => complementoDe(o, ['externalCode', 'uniqueId', 'id'], ['quantity']))
-      .filter(Boolean) as ComplementoCanal[];
+    const compl: ComplementoCanal[] = [];
+    for (const o of it.options ?? []) {
+      const opcao = complementoDe(o, ['externalCode', 'uniqueId', 'id'], ['quantity']);
+      if (!opcao) continue;
+      compl.push(opcao);
+      // O 3º nível, logo depois da opção dele (INT-R1-74). O código é só o `externalCode` (o código PDV que a loja pôs no
+      // iFood): o `id` da personalização é a identidade no catálogo do iFood — usado como código, o "Bem passado" sem código
+      // (informativo, mig 126) viraria um adicional "não ligado" no log a cada pedido. A quantidade é a que o iFood manda.
+      // O PREÇO não muda: o unitário sai do `totalPrice` da linha (abaixo), que já traz o que o cliente pagou por elas.
+      for (const c of personalizacoesDaOpcao(o)) {
+        const dentro = complementoDe(c, ['externalCode'], ['quantity']);
+        if (dentro) compl.push({ ...dentro, dentroDe: opcao.nome });
+      }
+    }
     return {
       codigo: it.externalCode ?? it.uniqueId ?? undefined,
       descricao: it.name ?? 'Item',

@@ -146,6 +146,51 @@ export async function registrarDisputa(
   return { aberto: !!row, id: row?.id ?? null };
 }
 
+export type EncerramentoDaDisputa = {
+  status: string;
+  motivo: string | null;
+  proposta: { tipo: string; centavos: number | null; minutos: number | null } | null;
+  em: string;
+};
+
+/**
+ * Os minutos da proposta de MAIS TEMPO no encerramento (INT-R1-83, auditoria de Integrações d8e23ffe, 09/12/2026).
+ * O HSS da doc oficial (iFood · Eventos de pedido e Guia de negociação, exemplo HANDSHAKE_SETTLEMENT com ADDITIONAL_TIME) traz
+ * `selectedDisputeAlternative.metadata.additionalTimeMinutes`; o Regem lia `additionalTimeInMinutes` — a grafia do CORPO que a
+ * loja manda no `POST /disputes/{id}/alternative` e da lista do HSD (`allowedsAdditionalTimeInMinutes`) — e o caso gravava
+ * os minutos nulos. A grafia antiga fica como reserva (os testes e algum evento antigo a usam). Ausente/zero = null.
+ */
+export function minutosDoEncerramento(meta: any): number | null {
+  const n = Number(meta?.additionalTimeMinutes ?? meta?.additionalTimeInMinutes);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * O encerramento do HSS como o caso guarda — UMA leitura para os dois caminhos (o que resolve o caso aberto e o que grava o
+ * caso já resolvido sem a abertura, INT-R2-05). `null` = o evento não traz o id da disputa.
+ */
+export function lerEncerramento(ev: any): { disputa: string; encerramento: EncerramentoDaDisputa } | null {
+  const m = ev?.metadata ?? {};
+  const disputa = texto(m.disputeId);
+  if (!disputa) return null;
+  const alt = m.selectedDisputeAlternative;
+  return {
+    disputa,
+    encerramento: {
+      status: String(m.status ?? ''),
+      motivo: texto(m.reason),
+      proposta: alt
+        ? {
+            tipo: String(alt.type ?? ''),
+            centavos: centavos(alt.metadata?.amount),
+            minutos: minutosDoEncerramento(alt.metadata),
+          }
+        : null,
+      em: texto(ev?.createdAt) ?? new Date().toISOString(),
+    },
+  };
+}
+
 /**
  * O iFood ENCERROU a disputa (HSS): grava como terminou e resolve o caso que ainda estava aberto (o prazo venceu, ou a
  * loja respondeu pelo app do iFood). Caso já resolvido (a loja respondeu pela central) só ganha o resultado. Disputa que a
@@ -153,22 +198,10 @@ export async function registrarDisputa(
  * que chega sem a abertura (INT-R2-05).
  */
 export async function registrarEncerramento(db: any, emitir: Emitir, tenantId: string, ev: any): Promise<boolean> {
-  const m = ev?.metadata ?? {};
-  const disputa = texto(m.disputeId);
-  if (!disputa) return false;
-  const status = String(m.status ?? '');
-  const encerramento = {
-    status,
-    motivo: texto(m.reason),
-    proposta: m.selectedDisputeAlternative
-      ? {
-          tipo: String(m.selectedDisputeAlternative.type ?? ''),
-          centavos: centavos(m.selectedDisputeAlternative.metadata?.amount),
-          minutos: Number(m.selectedDisputeAlternative.metadata?.additionalTimeInMinutes) || null,
-        }
-      : null,
-    em: texto(ev?.createdAt) ?? new Date().toISOString(),
-  };
+  const lido = lerEncerramento(ev);
+  if (!lido) return false;
+  const { disputa, encerramento } = lido;
+  const status = encerramento.status;
   const r: any = await db.execute(sql`
     update atendimento_chamado
        set detalhe = coalesce(detalhe, '{}'::jsonb) || jsonb_build_object('encerramento', ${JSON.stringify(encerramento)}::jsonb),
@@ -207,22 +240,11 @@ export async function registrarEncerramentoDaDisputa(
   ev: any,
 ): Promise<boolean> {
   const m = ev?.metadata ?? {};
-  const disputa = texto(m.disputeId);
-  if (!disputa) return false;
-  const status = String(m.status ?? '');
+  const lido = lerEncerramento(ev);
+  if (!lido) return false;
+  const { disputa, encerramento } = lido;
+  const status = encerramento.status;
   const decisao = DECISAO_DO_ENCERRAMENTO[status] ?? null;
-  const encerramento = {
-    status,
-    motivo: texto(m.reason),
-    proposta: m.selectedDisputeAlternative
-      ? {
-          tipo: String(m.selectedDisputeAlternative.type ?? ''),
-          centavos: centavos(m.selectedDisputeAlternative.metadata?.amount),
-          minutos: Number(m.selectedDisputeAlternative.metadata?.additionalTimeInMinutes) || null,
-        }
-      : null,
-    em: texto(ev?.createdAt) ?? new Date().toISOString(),
-  };
   const p: any = await pedidoDaDisputa(db, ig.tenantId, texto(ev?.orderId ?? m.orderId));
   const resultado = decisao ? RESULTADO_EM_TEXTO[decisao] : null;
   const mensagem = `O iFood encerrou uma disputa deste pedido${resultado ? ` (${resultado})` : ''} antes de o Regem receber a abertura dela.`;
