@@ -55,7 +55,7 @@ import { type CanalDosAssuntos, assuntoNaoEPorAqui, assuntosDaEmpresa, blocoDasI
 import { blocoDoConhecimento, itensParaAsInstrucoes } from './conhecimento-do-atendente';
 import { type CanalDoTeste, casosSimuladosDoTeste, gravarMensagem, linhaDaSimulacao, testeDaChave } from '../atendimento/teste-do-atendente';
 import { situacaoDaEquipe } from '../atendimento/horario-da-equipe';
-import { opcaoForaDeVenda } from './opcao-fora-de-venda';
+import { opcaoForaDeVenda, origensForaDeVenda as origensForaDeVendaNoBanco } from './opcao-fora-de-venda';
 import { type FormaMarcadaNoCardapio, cardapioTemPix, ehNomeDoPixMarcado, formasDoCardapio } from './formas-do-cardapio';
 import { and, desc, eq, gte, ilike, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { CANAIS_COM_O_PAGAMENTO_NO_CANAL } from '../delivery/deve-materializar';
@@ -5244,14 +5244,10 @@ export class CardapioService {
     return out;
   }
 
-  // As opções de origem fora de venda (esgotada, desativada ou apagada — `opcao-fora-de-venda.ts`) entre as pedidas.
+  // As opções de origem fora de venda (esgotada, desativada, apagada ou pausada no Regem) entre as pedidas — a mesma leitura
+  // do catálogo do totem (`opcao-fora-de-venda.ts`).
   private async origensForaDeVenda(tenantId: string, origemIds: string[]): Promise<Set<string>> {
-    if (!origemIds.length) return new Set();
-    const origens = await this.db
-      .select({ id: opcao.id, ativo: opcao.ativo, esgotado: opcao.esgotado, deletedAt: opcao.deletedAt, canaisPausados: opcao.canaisPausados })
-      .from(opcao)
-      .where(and(eq(opcao.tenantId, tenantId), inArray(opcao.id, origemIds)));
-    return new Set(origens.filter((o) => opcaoForaDeVenda(o)).map((o) => o.id));
+    return origensForaDeVendaNoBanco(this.db, tenantId, origemIds);
   }
 
   // A conferência das escolhas de UMA linha sobre as etapas já lidas do produto dela (o que o `resolverOpcoes` sempre fez).

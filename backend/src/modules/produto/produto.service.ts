@@ -29,6 +29,7 @@ import { arredondarEstoque, chaveUnidade, fatorParaEstoque, unidadesDoProduto } 
 import { exigirBooleano } from '../../common/exigir';
 import { alergenosDoProduto, lerMarcacaoDeAlergenos, seloQueContradiz, type MarcacaoDeAlergenos } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
+import { origensForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 import { ifoodPeloOrzuniLigado, precoIfoodDoPedido } from '../../common/ifood-pelo-orzuni';
 import { VERSAO_MINIMA_PRECOS_NA_99, preco99DoPedido, precosNa99Ligado } from '../../common/precos-na-99';
 import { ehServidorLocal } from '../../common/modo';
@@ -1731,8 +1732,8 @@ export class ProdutoService {
   // L-CAT-2 — Snapshot de catálogo para integração externa autenticada por
   // dispositivo (totem GoGeM), keyed por código PDV (produto.codigo) e
   // codigoPdv da opção. Somente leitura; tenant sempre do dispositivo.
-  // SET-BASED: 4 queries no total (categorias + produtos + grupos + opções),
-  // nunca 2×N. O poller do GoGeM chama isto a cada 5 min por loja com timeout
+  // SET-BASED: leituras em lote (categorias + produtos + grupos + opções, e a
+  // foto e a venda das opções), nunca 2×N. O poller do GoGeM chama isto a cada 5 min por loja com timeout
   // de 15s — a versão N+1 (um `complementosDe` por produto, e cada um relendo
   // TODAS as opções do tenant) estourava o timeout/gateway (aborted/502/500).
   async catalogoParaSync(tenantId: string, unidadeId: string | null) {
@@ -1781,6 +1782,15 @@ export class ProdutoService {
       if (lista) lista.push(o);
       else opcoesPorGrupo.set(o.grupoId, [o]);
     }
+    // A FOTO e a VENDA de cada opção (pedido do dono, 09/12/2026: "incluir as fotos dos adicionais e opções" no totem): a
+    // mesma foto do balcão e do cardápio digital (`fotosDasOpcoes`: a da opção de origem, senão a do produto do mesmo código
+    // PDV) e a mesma régua de "fora de venda" do cardápio (`origensForaDeVenda`: a opção de origem desativada, esgotada,
+    // apagada ou pausada no Regem — V74). Duas leituras a mais cada, no lote — o poller do GoGeM tem 15 s.
+    const origensDasOpcoes = [...new Set(opcoes.map((o) => o.origemOpcaoId).filter(Boolean))] as string[];
+    const [fotosDasOpcoes, foraDeVenda] = await Promise.all([
+      this.fotosDasOpcoes(tenantId, opcoes),
+      origensForaDeVenda(this.db, tenantId, origensDasOpcoes),
+    ]);
     // Pausa por estoque DA LOJA do dispositivo (mig 260); sem loja, o campo antigo.
     const pausasCat = unidadeId ? await pausasPorProduto(this.db, tenantId) : null;
     const itens = (produtos as any[]).map((p) => {
@@ -1819,6 +1829,10 @@ export class ProdutoService {
             precoDelta: o.precoDelta,
             codigoPdv: o.codigoPdv,
             ordem: o.ordem,
+            // URL pública da foto da opção (como a `imagem` do produto) ou null.
+            imagem: fotosDasOpcoes.get(o.id) ?? null,
+            // false = fora de venda no Regem; o totem não mostra a opção.
+            disponivel: !(o.origemOpcaoId && foraDeVenda.has(o.origemOpcaoId)),
           })),
         })),
       };

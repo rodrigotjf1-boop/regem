@@ -121,6 +121,93 @@ describe('catalogoParaGogem (R3)', () => {
     expect(r.snapshot.categorias.map((c) => c.id)).toEqual(['c2', 'c1']);
   });
 
+  // Pedido do dono (09/12/2026): as fotos dos adicionais e opções no totem, e a opção
+  // pausada no Regem fora dele. O app do totem não lê a disponibilidade da opção — por
+  // isso a opção fora de venda nem vai.
+  it('a opção leva a foto do catálogo; sem foto, null', () => {
+    const cat = {
+      ...base,
+      produtos: [
+        {
+          ...base.produtos[0],
+          grupos: [
+            {
+              ...base.produtos[0].grupos[0],
+              opcoes: [
+                { ...base.produtos[0].grupos[0].opcoes[0], imagem: 'https://s/bacon.png', disponivel: true },
+                { ...base.produtos[0].grupos[0].opcoes[1], imagem: null, disponivel: true },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const r = catalogoParaGogem(cat as any, null, 1);
+    expect(r.snapshot.produtos[0].grupos[0].opcoes.map((o) => o.imagemUrl)).toEqual(['https://s/bacon.png', null]);
+  });
+
+  it('opção fora de venda fica de fora; grupo opcional que esvazia some; o produto segue à venda', () => {
+    const cat = {
+      ...base,
+      produtos: [
+        {
+          ...base.produtos[0],
+          grupos: [
+            {
+              ...base.produtos[0].grupos[0],
+              opcoes: [
+                { ...base.produtos[0].grupos[0].opcoes[0], disponivel: false },
+                { ...base.produtos[0].grupos[0].opcoes[1], disponivel: true },
+              ],
+            },
+            {
+              id: 'g2', nome: 'Molhos', tipo: 'adicionar', min: 0, max: 2, obrigatorio: false, ordem: 1,
+              opcoes: [{ id: 'o3', nome: 'Barbecue', precoDelta: '1', codigoPdv: '9003', ordem: 0, disponivel: false }],
+            },
+          ],
+        },
+      ],
+    };
+    const p = catalogoParaGogem(cat as any, null, 1).snapshot.produtos[0];
+    expect(p.grupos.map((g) => g.id)).toEqual(['g1']);
+    expect(p.grupos[0].opcoes.map((o) => o.id)).toEqual(['o2']);
+    // `max` nulo conta só o que ficou à venda.
+    expect(p.grupos[0].max).toBe(1);
+    expect(p.disponivel).toBe(true);
+  });
+
+  it('etapa obrigatória sem opção à venda (ou abaixo do mínimo) deixa o produto indisponível', () => {
+    const trio = (opcoes: any[], min = 0) => ({
+      categorias: base.categorias,
+      produtos: [
+        {
+          ...base.produtos[0],
+          grupos: [{ id: 'gb', nome: 'Bebida do trio', tipo: 'escolha', min, max: 1, obrigatorio: true, ordem: 0, opcoes }],
+        },
+      ],
+    });
+    const coca = { id: 'oc', nome: 'Coca', precoDelta: '0', codigoPdv: '7001', ordem: 0 };
+    const guarana = { id: 'og', nome: 'Guaraná', precoDelta: '0', codigoPdv: '7002', ordem: 1 };
+    // Uma das duas pausada: ainda fecha.
+    expect(catalogoParaGogem(trio([{ ...coca, disponivel: false }, guarana]) as any, null, 1).snapshot.produtos[0].disponivel).toBe(true);
+    // As duas pausadas: não fecha.
+    expect(
+      catalogoParaGogem(trio([{ ...coca, disponivel: false }, { ...guarana, disponivel: false }]) as any, null, 1).snapshot.produtos[0]
+        .disponivel,
+    ).toBe(false);
+    // Mínimo 2 com só uma à venda: não fecha.
+    expect(catalogoParaGogem(trio([{ ...coca, disponivel: false }, guarana], 2) as any, null, 1).snapshot.produtos[0].disponivel).toBe(false);
+  });
+
+  it('catálogo de versão anterior (sem `imagem` e `disponivel` na opção): tudo como antes', () => {
+    const p = catalogoParaGogem(base as any, null, 1).snapshot.produtos[0];
+    expect(p.grupos[0].opcoes.map((o) => [o.id, o.imagemUrl])).toEqual([
+      ['o1', null],
+      ['o2', null],
+    ]);
+    expect(p.disponivel).toBe(true);
+  });
+
   it('aguenta catálogo vazio sem quebrar', () => {
     const r = catalogoParaGogem({ categorias: [], produtos: [] }, null, 0);
     expect(r.snapshot).toEqual({ categorias: [], produtos: [] });

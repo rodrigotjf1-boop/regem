@@ -30,6 +30,15 @@
   cozinha pela internet que não grava numa loja com servidor quando a leitura do servidor falha (lateral A-L1), a oferta de
   atualização com a revisão da leitura (R2-27, corrige também os daemons já instalados) e a batida fora de ordem (R3-11 — até o
   daemon novo, as batidas chegam sem o ciclo e valem como antes).
+- **A foto e a venda das opções no catálogo do totem (09/12; ramo `feat/sync-catalogo-foto-opcao`; sem migration).** Pedido do
+  dono (a foto do adicional não aparecia no tema do totem; a opção pausada no Regem seguia à venda nele): o `GET /sync/catalogo`
+  passa a mandar, em cada opção, a `imagem` (a da opção de origem, senão a do produto do mesmo código PDV) e o `disponivel`
+  (`false` quando a opção de origem está inativa, esgotada, apagada ou pausada no Regem — `opcaoForaDeVenda`); o catálogo do
+  totem pelo servidor da loja (`catalogoParaGogem`) leva a foto, tira a opção fora de venda, some com o grupo que ficou vazio e
+  marca o produto indisponível quando a etapa obrigatória ficou sem opção. **A nuvem** recebe no deploy do merge (o GoGeM lê o
+  catálogo da nuvem — a atualização dele grava foto e venda das opções a cada 5 min). **Só `.zip`** (o totem ligado direto ao
+  servidor da loja); sem `.exe` nem APK.
+
 - **O chat do iFood e da 99 como o WhatsApp — Q9, F2a e F2b (09/12; ramo `feat/ponte-chat-f2`; mig 571, só nuvem —
   `entrega_recado`).**
   **Pede `.exe`** (o `sync-daemon` classifica a tabela nova como só da nuvem) **e `.zip`** (as rotas do recado no servidor da
