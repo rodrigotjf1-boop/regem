@@ -16,6 +16,15 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **O painel do ícone do servidor sem piscar (10/12; pedido do dono com a foto do painel — "tirar esses lotes de carregamento
+  que faz a tela piscar"; ramo `fix/bandeja-sem-piscar`; sem migration; ERR-1758).** O painel do ícone "Regem — servidor da
+  loja" deixa de ser refeito do zero a cada leitura (5 s): o que só corre com o relógio ("lido há 12 s", "nuvem sincronizada
+  há 8 s", "visto pela última vez há 40 s") troca o texto no lugar; os controles só se refazem quando o que o painel mostra
+  muda (um aparelho caiu ou voltou, o filtro, a busca, um grupo aberto), os velhos são descartados (antes ficavam vivos no
+  processo, a cada leitura) e as partes refeitas se pintam de uma vez, sem os lotes. A aparência não muda (a imagem do painel
+  sai idêntica à de antes, nos dois temas). **Pede `.exe`** — mudou o `edge\bandeja\RegemServidor.cs`. **Vai no `.zip`** — a
+  atualização troca os ícones do servidor depois da saúde (`Trocar-Icones`) e o ícone aberto se reabre sozinho. **A nuvem**
+  não muda.
 - **Auditoria do Edge R7 — PDF de `f37aa0c3` (EDGE-R7-01; o auditor encerrou a auditoria do módulo), num PR (10/12; PR
   #1711; ramo `fix/aud-edge-r7-f37aa0c3`; sem migration; ERR-1756).** A reserva de espaço livre do TEMP do backup diário
   passa a ser comparada em BYTES (inteiro de 64 bits): o livre contra a reserva × 1 MB (antes do `pg_dump`) e contra a reserva
