@@ -50,7 +50,7 @@ function Prog($estagio, $pct, $fase = 'instalando', $erro = $null) {
 # "Completed" mesmo com o pg_dump saindo com erro (um programa externo nao falha o job), e o arquivo pela metade ia para a
 # cifra com "Backup do banco OK"; no prazo de 120 s, o encerramento PELO NOME do processo derrubava TODO pg_dump da maquina,
 # inclusive o do backup diario (backup.ps1) que estivesse rodando. Agora o pg_dump e um processo DESTA atualizacao: o codigo
-# de saida decide, a copia so vale depois de o pg_restore conseguir ler o indice dela (--list) e, no prazo, so ESTE processo
+# de saida decide, a copia so vale depois de o pg_restore conseguir le-la inteira (R4: o indice so nao basta) e, no prazo, so ESTE processo
 # (e o que ele abriu) e encerrado. Devolve '' = copia valida; texto = o motivo (a copia pela metade e apagada).
 function Backup-DoBanco($pgdumpExe, $pgrestoreExe, $conn, $arquivo, [int]$prazoMs = 120000) {
   try { [System.IO.File]::Delete($arquivo) } catch {}
@@ -83,12 +83,15 @@ function Backup-DoBanco($pgdumpExe, $pgrestoreExe, $conn, $arquivo, [int]$prazoM
   if (-not $pgrestoreExe) {
     return 'NAO-VERIFICADA: a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)'
   }
+  # EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416; a mesma regra do backup.ps1): o '--list' le so o INDICE, que fica no
+  # comeco do arquivo - o dump cortado na metade passava como copia valida e a atualizacao seguia com uma copia que nao restaura.
+  # Agora a copia so vale depois da LEITURA INTEGRAL (todos os blocos, o roteiro no NUL, parando no primeiro erro).
   $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  & $pgrestoreExe --list $arquivo 2>&1 | Out-Null
-  $rcLista = $LASTEXITCODE; $ErrorActionPreference = $ea
-  if ($rcLista -ne 0) {
+  & $pgrestoreExe --exit-on-error --file NUL $arquivo 2>&1 | Out-Null
+  $rcLeitura = $LASTEXITCODE; $ErrorActionPreference = $ea
+  if ($rcLeitura -ne 0) {
     try { [System.IO.File]::Delete($arquivo) } catch {}
-    return "a copia nao passou na conferencia do pg_restore (rc=$rcLista)"
+    return "a copia nao passou na leitura integral do pg_restore (rc=$rcLeitura)"
   }
   return ''
 }

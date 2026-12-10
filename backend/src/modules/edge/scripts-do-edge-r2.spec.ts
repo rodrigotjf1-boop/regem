@@ -190,10 +190,12 @@ describe('EDGE-R2-07 e R2-08: Backup-DoBanco', () => {
     expect(backup('bk-rc1', f.dump('pg_dump_rc1', 1), f.restore(0))).toEqual({ motivo: 'o pg_dump terminou com erro (rc=1)', arquivo: false });
   });
 
-  comPs('pg_dump ok mas o pg_restore não lê o índice da cópia → motivo e a cópia apagada', () => {
+  // EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416): a conferência é a leitura INTEGRAL (o índice só não basta) — o
+  // caso do dump cortado com o pg_restore de verdade está no backup-diario-r1.spec.
+  comPs('pg_dump ok mas o pg_restore não lê a cópia inteira → motivo e a cópia apagada', () => {
     const f = falsos();
     expect(backup('bk-lista-ruim', f.dump('pg_dump_ok', 0), f.restore(1))).toEqual({
-      motivo: 'a copia nao passou na conferencia do pg_restore (rc=1)',
+      motivo: 'a copia nao passou na leitura integral do pg_restore (rc=1)',
       arquivo: false,
     });
   });
