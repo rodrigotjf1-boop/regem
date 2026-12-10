@@ -16,6 +16,18 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R5 — PDF de `cb7ad9c3` (EDGE-R5-14, EDGE-R5-15 e a marca antiga "verificada" só pelo índice), tudo
+  num PR (10/12; PR #1707; ramo `fix/aud-edge-r5-cb7ad9c3`; sem migration; ERR-1750 a ERR-1752).**
+  (1) A cópia de antes da atualização RECUSADA pela leitura integral do `pg_restore` agora PARA a atualização na preparação,
+  antes de parar os serviços: a versão, as pastas e os serviços ficam como estavam, com o motivo próprio
+  (`update_backup_recusado`). Corrige a R4, que dizia "a atualização para" e seguia sem cópia (ERR-1750). As outras falhas da
+  cópia (prazo, `pg_dump` com erro, sem `pg_dump`, não conferida) continuam não fatais, como antes. (2) O backup diário
+  confere as cópias pendentes também quando a cópia de hoje falha, sem trocar o erro de hoje e sem poda (ERR-1751). (3)
+  "Verificada" só vale com a leitura integral gravada (`leitura: 'integral'`): a marca antiga, só do índice, volta a "não
+  verificada", é conferida de novo e suspende a poda por idade até lá (ERR-1752). **Pede `.exe`** — mudaram o
+  `backup.ps1`, o `atualizar.ps1` e o `marcador-backup.mjs`. **Vai no `.zip`** — na loja já instalada, os scripts da pasta
+  `edge\`. **Atenção (ERR-253):** o `backup.ps1` e o `marcador-backup.mjs` novos valem da primeira tarefa diária depois da
+  atualização; o `atualizar.ps1`, na atualização SEGUINTE à que o entrega. **A nuvem** não muda (o deploy do merge sobe a mesma API).
 - **Auditoria do Edge R4 — PDF de `5de9a416` (o reaberto EDGE-R1-85, com os laterais da cópia de antes da atualização e da
   cópia final antes da reinstalação), tudo num PR (09/12; PR #1705; ramo `fix/aud-edge-r4-5de9a416`; sem migration; ERR-1749).**
   O backup só chama a cópia de "verificada" depois de o `pg_restore` lê-la INTEIRA (`--exit-on-error --file NUL`), não só o

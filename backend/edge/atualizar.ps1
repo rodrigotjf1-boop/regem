@@ -415,7 +415,7 @@ try {
     throw "Pacote incompleto: web sem node_modules\next. Nada foi alterado."
   }
 
-  # ---- backup do banco (cifrado, com prazo, nao-fatal) ----
+  # ---- backup do banco (cifrado, com prazo; a copia RECUSADA pela leitura integral para a atualizacao - EDGE-R5-14) ----
   Prog "backup" 25
   # O backup leva a ASSOCIACAO com a instalacao que o produziu (EDGE-R4-02): a reversao escolhe por ela, nao pelo relogio.
   $bakDir = Novo-BackupDaVersao $Raiz $versaoAtual $script:versaoNova
@@ -435,6 +435,15 @@ try {
       Cifrar-Arquivo $dumpTmp (Join-Path $bakDir 'db.dump.enc')
       [System.IO.File]::WriteAllText((Join-Path $bakDir 'db.dump.nao-verificada.txt'), "$falhaBk", $script:Utf8SemBom)
       Diga "AVISO: backup do banco feito e cifrado, mas NAO VERIFICADO (sem o pg_restore neste servidor para conferir a copia) - nao conte com ele como copia valida."
+    } elseif ("$falhaBk" -like 'a copia nao passou na leitura integral*') {
+      # EDGE-R5-14 (auditoria do Edge R5, PDF cb7ad9c3): o pg_dump deu a copia por feita e a LEITURA INTEGRAL a recusou (o arquivo
+      # cortado depois do indice). Antes isso so ia ao log ("seguindo sem backup de banco") e a troca parava os servicos, aplicava
+      # as migrations e gravava a versao nova sem nenhuma copia do banco que restaure. Agora a atualizacao para AQUI, ainda na
+      # preparacao: nenhum servico parado, nada trocado, a versao atual segue. A copia recusada ja saiu (Backup-DoBanco) e a
+      # pasta backup-* desta tentativa sai no catch. O motivo proprio vai a tela, ao log e a telemetria (update_backup_recusado).
+      $script:tipoDaFalha = 'update_backup_recusado'
+      $script:acaoDaPreparacao = "A atualizacao NAO foi aplicada: a copia do banco feita antes dela foi recusada pela leitura integral do pg_restore ($falhaBk). Sem uma copia que restaure, nenhum servico foi parado e nada foi alterado: o servidor segue na versao $versaoAtual. Tente de novo; se persistir, fale com o suporte (o banco ou o disco deste servidor pode estar com defeito)."
+      throw "backup do banco RECUSADO ($falhaBk) - a atualizacao foi interrompida ANTES de parar os servicos (nenhum servico parado, nada trocado)"
     } else {
       Diga "AVISO: backup do banco NAO feito ($falhaBk) - seguindo sem backup de banco (o codigo volta pelo backup-*)."
     }

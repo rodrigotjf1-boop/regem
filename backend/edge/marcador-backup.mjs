@@ -59,6 +59,17 @@ function somaDoArquivo(caminho) {
 
 const SOMA = /^[0-9a-f]{64}$/i;
 
+// Pendência da auditoria do Edge R5 (PDF cb7ad9c3): "verificada" só vale com `leitura: 'integral'` — a marca que o backup.ps1 grava
+// desde a leitura INTEGRAL do pg_restore. O registro "verificada" SEM ela é de uma versão anterior que conferia só o ÍNDICE
+// (`pg_restore --list`): a cópia cortada depois do índice passava e virava "cópia confirmada". Esse registro não confirma a cópia — a
+// reconferência do backup.ps1 a lê inteira quando o pg_restore está lá (e grava a marca, ou a recusa).
+const MARCA_ANTIGA = 'conferida só pelo índice (pg_restore --list) por uma versão anterior — falta a leitura integral';
+function verificacao(o, motivo) {
+  if (o.verificada === false) return { verificada: false, motivo };
+  if (o.leitura === 'integral') return { verificada: true, motivo };
+  return { verificada: false, motivo: MARCA_ANTIGA };
+}
+
 /** O registro ao lado da cópia: null = não existe (cópia de antes da soma); `{ erro }` = ilegível. */
 function lerLado(dirBk, nome) {
   let txt;
@@ -70,7 +81,7 @@ function lerLado(dirBk, nome) {
   try {
     const o = JSON.parse(txt.replace(/^﻿/, ''));
     if (!o || typeof o.sha256 !== 'string' || !SOMA.test(o.sha256)) return { erro: 'sem a soma' };
-    return { sha256: o.sha256.toLowerCase(), bytes: Number(o.bytes), verificada: o.verificada !== false, motivo: typeof o.motivo === 'string' ? o.motivo : null };
+    return { sha256: o.sha256.toLowerCase(), bytes: Number(o.bytes), ...verificacao(o, typeof o.motivo === 'string' ? o.motivo : null) };
   } catch (e) {
     return { erro: e.message };
   }
@@ -79,7 +90,7 @@ function lerLado(dirBk, nome) {
 /** A soma que o marcador novo também traz — vale se o registro ao lado sumiu. */
 function somaDoMarcador(m) {
   if (typeof m?.sha256 !== 'string' || !SOMA.test(m.sha256)) return null;
-  return { sha256: m.sha256.toLowerCase(), bytes: Number(m.bytes), verificada: m.verificada !== false, motivo: typeof m.aviso === 'string' ? m.aviso : null };
+  return { sha256: m.sha256.toLowerCase(), bytes: Number(m.bytes), ...verificacao(m, typeof m.aviso === 'string' ? m.aviso : null) };
 }
 
 /**
@@ -170,7 +181,7 @@ function textoDoProblema(problema, arquivo, motivo) {
   if (problema === 'ausente') return arquivo ? `a cópia ${arquivo} não está mais na pasta de backups` : 'a execução não disse qual cópia gravou';
   if (problema === 'vazio') return `a cópia ${arquivo} está vazia (0 bytes)`;
   if (problema === 'corrompida') return `a cópia ${arquivo} não confere com a soma de integridade gravada com ela (mudou no disco depois da gravação)`;
-  if (problema === 'nao_verificada') return `a cópia ${arquivo} não foi conferida pelo pg_restore na gravação${motivo ? ` (${motivo})` : ''}`;
+  if (problema === 'nao_verificada') return `a cópia ${arquivo} não foi conferida pela leitura integral do pg_restore${motivo ? ` (${motivo})` : ''}`;
   return `não deu para conferir a cópia ${arquivo}${motivo ? `: ${motivo}` : ''}`;
 }
 
