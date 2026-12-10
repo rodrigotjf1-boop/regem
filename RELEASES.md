@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Totem (GoGeM) e TV (RegeMBoard) na Gestão do catálogo — protótipo `regem-catalogo-totem-tv.html` aprovado com as
-  recomendadas TT-1 a TT-10 (10/12; ramo `feat/catalogo-totem-tv`; mig 573 JÁ NA NUVEM, só nuvem, conferida pela leitura; F3 no RegeMBoard, PR #14 de lá).**
+  recomendadas TT-1 a TT-10 (10/12; PR #1714; mig 573 JÁ NA NUVEM, só nuvem, conferida pela leitura; F3 no RegeMBoard, PR #14 de lá).**
   Delivery › Gestão do catálogo ganha as colunas "Totem (GoGeM)" e "TV (RegeMBoard)", que aparecem só com a ligação viva na
   loja (`GET /integracoes/publicar/canais`). No totem: o preço de venda e "No ar / Pausado" (canal `gogem`), que publica na
   hora (`POST /integracoes/publicar/totem`) e diz "Publicado no totem às HH:MM" ou "Guardado no Regem…" com "Tentar de novo".
