@@ -190,6 +190,73 @@ export class VigiaCodigoService {
     return { voltaId: r.voltaId, repetida: r.repetida, achadosNovos: r.novos, achadosRepetidos: r.repetidos, achadosVoltaram: r.voltaram, email };
   }
 
+  /**
+   * A MEMÓRIA do vigia (`GET /api/v1/vigia/memoria`, a mesma chave da entrega; só leitura). O vigia não guarda nada entre as
+   * voltas: aqui ele lê (1) a última volta ENTREGUE — revisa os commits desde ela, não "3 horas atrás", e uma volta que caiu
+   * não deixa buraco; (2) os achados que já conhecemos, para repetir o MESMO título (a impressão casa e não avisa duas vezes)
+   * e para a volta funda conferir se o "Corrigido" ficou corrigido. Vão o título, o arquivo, a regra e a situação — a prova,
+   * o cenário e a correção ficam no console. Os que pedem atenção e os que viraram tarefa vão todos (até 200); os
+   * "Corrigido" e "Não se aplica" decididos nos últimos 30 dias, até 100 de cada; as contagens dizem se faltou algum.
+   */
+  async memoria(token: unknown) {
+    const chaveId = await this.chaveDaEntrega(token);
+    if (!chaveId) throw new UnauthorizedException('Chave do vigia ausente ou inválida.');
+    const [u] = linhas(
+      await this.db.execute(sql`
+        select sessao, tipo, iniciada_em, recebida_em, sem_commits, commits
+          from vigia_codigo_volta order by recebida_em desc, id desc limit 1`),
+    );
+    const colunas = sql`titulo, arquivo, linha, regra, gravidade, tipo, situacao, vezes, ultimo_em, decidido_em, decisao_motivo`;
+    const achados = linhas(
+      await this.db.execute(sql`
+        (select ${colunas}, 0 as bloco, ${ORDEM_DA_GRAVIDADE} as ordem from vigia_codigo_achado
+          where situacao in ('novo', 'voltou', 'tarefa')
+          order by ${ORDEM_DA_GRAVIDADE}, ultimo_em desc, id limit 200)
+        union all
+        (select ${colunas}, 1 as bloco, 0 as ordem from vigia_codigo_achado
+          where situacao = 'corrigido' and decidido_em > now() - interval '30 days'
+          order by decidido_em desc, id limit 100)
+        union all
+        (select ${colunas}, 2 as bloco, 0 as ordem from vigia_codigo_achado
+          where situacao = 'nao_se_aplica' and decidido_em > now() - interval '30 days'
+          order by decidido_em desc, id limit 100)
+        order by bloco, ordem, ultimo_em desc`),
+    );
+    const [c] = linhas(
+      await this.db.execute(sql`
+        select count(*) filter (where situacao in ('novo', 'voltou', 'tarefa'))::int as abertos,
+               count(*) filter (where situacao = 'corrigido' and decidido_em > now() - interval '30 days')::int as corrigidos_30d,
+               count(*) filter (where situacao = 'nao_se_aplica' and decidido_em > now() - interval '30 days')::int as nao_se_aplica_30d
+          from vigia_codigo_achado`),
+    );
+    return {
+      ultimaVolta: u
+        ? {
+            sessao: String(u.sessao),
+            tipo: u.tipo,
+            iniciadaEm: new Date(u.iniciada_em).toISOString(),
+            recebidaEm: new Date(u.recebida_em).toISOString(),
+            semCommits: !!u.sem_commits,
+            commits: Array.isArray(u.commits) ? u.commits : [],
+          }
+        : null,
+      contagens: { abertos: Number(c?.abertos ?? 0), corrigidos30d: Number(c?.corrigidos_30d ?? 0), naoSeAplica30d: Number(c?.nao_se_aplica_30d ?? 0) },
+      achados: achados.map((a) => ({
+        titulo: a.titulo,
+        arquivo: a.arquivo,
+        linha: a.linha ?? null,
+        regra: a.regra ?? null,
+        gravidade: a.gravidade,
+        tipo: a.tipo,
+        situacao: a.situacao,
+        vezes: Number(a.vezes ?? 1),
+        ultimoEm: new Date(a.ultimo_em).toISOString(),
+        decididoEm: a.decidido_em ? new Date(a.decidido_em).toISOString() : null,
+        motivo: a.situacao === 'nao_se_aplica' ? (a.decisao_motivo ?? null) : null,
+      })),
+    };
+  }
+
   /** Grava um achado pela impressão: novo, repetido (soma a vez) ou "voltou" (o corrigido que reapareceu). */
   private async gravarAchado(tx: any, a: AchadoEntregue, voltaId: string, quando: string): Promise<{ id: string; como: 'novo' | 'repetido' | 'voltou'; corrigidoEm: string | null }> {
     const [ja] = linhas(await tx.execute(sql`select id, situacao, decidido_em from vigia_codigo_achado where impressao = ${a.impressao} for update`));
