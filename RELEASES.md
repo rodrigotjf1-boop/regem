@@ -16,6 +16,14 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R7 — PDF de `f37aa0c3` (EDGE-R7-01; o auditor encerrou a auditoria do módulo), num PR (10/12; PR
+  #1711; ramo `fix/aud-edge-r7-f37aa0c3`; sem migration; ERR-1756).** A reserva de espaço livre do TEMP do backup diário
+  passa a ser comparada em BYTES (inteiro de 64 bits): o livre contra a reserva × 1 MB (antes do `pg_dump`) e contra a reserva
+  × 1 MB + o tamanho da cópia (antes de cada decifragem). Antes, o livre era arredondado para MB inteiro (o `[int]` do
+  PowerShell arredonda para o mais próximo) e até meio MB abaixo da reserva passava. O espaço que a unidade não informa é falha
+  de medição (adia a conferência; o backup falha com o motivo). **Pede `.exe`** — mudou o `backup.ps1`. **Vai no `.zip`** — na
+  loja já instalada, os scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária
+  depois da atualização. **A nuvem** não muda (o deploy do merge sobe a mesma API).
 - **Postgres do instalador na 17.12, nunca outra versão principal (10/12; ramo `feat/edge-pg-17`; sem migration).** O pacote
   `bundle/pgsql` de hoje é a **17.10**; a linha 17 está na **17.12** (12/11/2026, com as correções de segurança da 17.11 e da
   17.12 — entre elas a do `pg_restore` com arquivo corrompido, que a conferência do backup usa), e a **19.0** saiu em 19/11/2026.
