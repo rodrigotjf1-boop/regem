@@ -16,6 +16,7 @@ import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { IntegracaoApiModule } from './integracao-api.module';
 import { IntegracaoTokenService } from './integracao-token.service';
 import { WebhookIntegracaoService } from './webhook-integracao.service';
+import { CatalogoIntegracaoService } from './catalogo-integracao.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -297,6 +298,14 @@ descrever('API de integração — o cardápio e as fichas avisam (mig 316)', ()
       expect(conferencia).toHaveLength(6);
       const falhas = conferencia.filter((l: any) => l.ok !== true).map((l: any) => l.objeto);
       if (falhas.length) throw new Error(`conferência da 429 falhou: ${falhas.join(', ')}`);
+    }
+    // A 573 ("Esgotado na TV": a função do gatilho entende `coluna?valor` e o do produto observa o canal da TV), duas vezes.
+    for (let i = 0; i < 2; i++) {
+      const r = (await aplicar(mig('573_catalogo_totem_tv.sql'))) as unknown as any[];
+      const conferencia = r[r.length - 1].rows;
+      expect(conferencia).toHaveLength(3);
+      const falhas = conferencia.filter((l: any) => l.ok !== true).map((l: any) => l.objeto);
+      if (falhas.length) throw new Error(`conferência da 573 falhou: ${falhas.join(', ')}`);
     }
 
     const [fk] = await q(
@@ -725,7 +734,11 @@ descrever('API de integração — o cardápio e as fichas avisam (mig 316)', ()
         const [modo, contam] = (g.args as string).split('00').map((h) => Buffer.from(h, 'hex').toString('utf8'));
         expect(['propria', 'rede']).toContain(modo);
         if (modo === 'propria') expect(tem(g.tabela, 'unidade_id')).toBe(true);
-        for (const c of (contam ?? '').split(',').filter(Boolean)) expect([g.tabela, c, tem(g.tabela, c)]).toEqual([g.tabela, c, true]);
+        // `coluna?valor` (mig 573: `canais_pausados?regemboard`) olha um item de uma coluna jsonb: a coluna tem de existir.
+        for (const c of (contam ?? '').split(',').filter(Boolean)) {
+          const coluna = c.split('?')[0];
+          expect([g.tabela, coluna, tem(g.tabela, coluna)]).toEqual([g.tabela, coluna, true]);
+        }
       }
     });
 
@@ -796,6 +809,75 @@ descrever('API de integração — o cardápio e as fichas avisam (mig 316)', ()
         await q(`update produto set pausado_estoque = false where id = $1`, [r.pRede]);
         await q(`update opcao set esgotado = false where id = $1`, [r.opcao]);
         await q(`delete from produto_pausa_estoque where tenant_id = $1`, [R.tenant]);
+      }
+    });
+
+    it('"Esgotado na TV" (mig 573): entrar e sair do canal da TV avisa o RegeMBoard; a pausa no iFood ou no totem, não', async () => {
+      try {
+        // A pausa de outro canal muda o catálogo (a 316 observa a lista), não a disponibilidade.
+        await zerar();
+        await q(`update produto set canais_pausados = coalesce(canais_pausados, '[]'::jsonb) || '["ifood","gogem"]'::jsonb where id = $1`, [r.pOk]);
+        expect(await recursosNaFila()).toEqual(['catalogo']);
+        // Entrar no canal da TV enfileira os dois recursos (a 316 pela lista; a 573 pelo item da TV).
+        await zerar();
+        await q(`update produto set canais_pausados = canais_pausados || '["regemboard"]'::jsonb where id = $1`, [r.pOk]);
+        expect(await recursosNaFila()).toEqual(['catalogo', 'disponibilidade']);
+        // A TV recebe UM aviso por volta, o mais novo (o aviso é só gatilho: o RegeMBoard relê o catálogo com
+        // qualquer um dos dois — `TIPOS_QUE_RELEEM` em api/src/regem/avisos-regem.ts).
+        await naVez();
+        await ciclo();
+        expect(noBoard()).toHaveLength(1);
+        expect([CAT, DISP]).toContain(noBoard()[0]);
+        // Mexer em outro canal com a TV pausada: a disponibilidade segue igual, não enfileira.
+        await zerar();
+        await q(`update produto set canais_pausados = canais_pausados - 'ifood' where id = $1`, [r.pOk]);
+        expect(await recursosNaFila()).toEqual(['catalogo']);
+        // Sair do canal da TV: enfileira de novo os dois, e a TV recebe o aviso.
+        await zerar();
+        await q(`update produto set canais_pausados = canais_pausados - 'regemboard' where id = $1`, [r.pOk]);
+        expect(await recursosNaFila()).toEqual(['catalogo', 'disponibilidade']);
+        await naVez();
+        await ciclo();
+        expect(noBoard()).toHaveLength(1);
+      } finally {
+        await q(`update produto set canais_pausados = '[]'::jsonb where id = $1`, [r.pOk]);
+      }
+    });
+
+    it('o catálogo: "pausado_na_tv" só na leitura da TV; o esgotado do estoque vem antes (TT-6)', async () => {
+      // Outro aplicativo com a MESMA permissão da disponibilidade: a TV não é canal dele. Hoje só o RegeMBoard recebe a
+      // permissão por token (o emissor recusa os outros), então a leitura vai direto ao serviço com o acesso da TV e
+      // outro `cliente` — a regra está no `ctx.cliente`, e é ela que se prova.
+      const ctxDeOutro = {
+        tokenId: board.id,
+        tenantId: R.tenant,
+        unidadeId: R.lojas[0],
+        abrangencia: 'loja' as const,
+        lojaUnica: false,
+        escopos: ESCOPOS_REGEMBOARD as any,
+        cliente: 'parceiro-de-teste',
+        autorizadoPor: 'teste',
+        prefixo: 'rgm_it_teste',
+      };
+      await q(`update produto set canais_pausados = '["regemboard"]'::jsonb where id = any($1::uuid[])`, [[r.pOk, r.pRede]]);
+      await q(`update produto set pausado_estoque = true where id = $1`, [r.pRede]);
+      try {
+        const cb = await catalogoPor(board.token);
+        const doId = (c: any, pid: string) => c.produtos.find((p: any) => p.id === pid);
+        expect(doId(cb, r.pOk)).toMatchObject({ disponivel: false, indisponivel_por: 'pausado_na_tv' });
+        expect(doId(cb, r.pRede)).toMatchObject({ disponivel: false, indisponivel_por: 'esgotado' });
+        const co: any = await app.get(CatalogoIntegracaoService).catalogo(ctxDeOutro);
+        expect(doId(co, r.pOk)).toMatchObject({ disponivel: true, indisponivel_por: null });
+        expect(JSON.stringify(co)).not.toMatch(/pausado_na_tv/);
+        // Sem a permissão (o Farol só com o catálogo): nem o nome do campo.
+        expect(JSON.stringify(await catalogoPor(farolR.token))).not.toMatch(/"disponivel"|pausado_na_tv/);
+        // Voltar na TV: à venda, e a versão da TV muda.
+        await q(`update produto set canais_pausados = '[]'::jsonb where id = $1`, [r.pOk]);
+        const depois = await catalogoPor(board.token);
+        expect(doId(depois, r.pOk)).toMatchObject({ disponivel: true, indisponivel_por: null });
+        expect(depois.versao).not.toBe(cb.versao);
+      } finally {
+        await q(`update produto set canais_pausados = '[]'::jsonb, pausado_estoque = false where id = any($1::uuid[])`, [[r.pOk, r.pRede]]);
       }
     });
 

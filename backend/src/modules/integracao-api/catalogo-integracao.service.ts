@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { IntegracaoCtxData } from './integracao-token.guard';
-import { montarCatalogo, montarFichas } from './catalogo-integracao';
+import { CANAL_DA_TV, CLIENTE_DA_TV, montarCatalogo, montarFichas } from './catalogo-integracao';
 import { MODULO_MESMA_EMBALAGEM } from '../../common/embalagem-da-ficha';
 import { ConsultaComVersao, daLojaDoToken, responderComVersao } from './leitura-na-hora';
 
@@ -61,6 +61,10 @@ export class CatalogoIntegracaoService {
                      where pe.tenant_id = p.tenant_id and pe.produto_id = p.id and pe.unidade_id = ${ctx.unidadeId}::uuid
                        and pe.pausado = true and pe.deleted_at is null)`
       : sql`false`;
+    // "Esgotado na TV" (TT-4): a pausa do canal da TV vale só na leitura da própria TV — para outro leitor da
+    // disponibilidade, a TV não é canal dele (o produto segue à venda).
+    const pausadoNaTv =
+      ctx.cliente === CLIENTE_DA_TV ? sql`jsonb_exists(coalesce(p.canais_pausados, '[]'::jsonb), ${CANAL_DA_TV}::text)` : sql`false`;
 
     const categorias = await this.rows(sql`
       select c.id::text as id, c.nome, c.parent_id::text as categoria_pai_id, c.ordem, c.ativo
@@ -81,7 +85,7 @@ export class CatalogoIntegracaoService {
              p.setor_producao_id::text as setor_producao_id, p.tempo_preparo_min,
              p.ficha_id::text as ficha_id, p.ativo
              ${ifood ? sql`, (p.preco_ifood * 100)::bigint::text as preco_ifood_centavos, p.no_ifood` : sql``}
-             ${disponibilidade ? sql`, p.pausado_estoque, ${pausadoNaLoja} as pausado_na_loja` : sql``}
+             ${disponibilidade ? sql`, p.pausado_estoque, ${pausadoNaLoja} as pausado_na_loja, ${pausadoNaTv} as pausado_na_tv` : sql``}
         from produto p
        where p.tenant_id = ${tenant} and p.deleted_at is null and ${produtoDaLoja}
        order by p.nome, p.id`, tx);

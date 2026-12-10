@@ -1116,6 +1116,18 @@ export const api = {
   integracoesDoCardapio: () => req('/integracoes/publicar') as Promise<SituacaoIntegracoes>,
   publicarNasIntegracoes: () =>
     req('/integracoes/publicar', { method: 'POST', body: '{}' }) as Promise<SituacaoIntegracoes & { resumo: string }>,
+  // Gestão do catálogo › o totem (GoGeM) e a TV (RegeMBoard) — protótipo `regem-catalogo-totem-tv.html`. TT-1: a ligação
+  // viva NESTA loja (`null` = não deu para ler agora; no servidor da loja vem da nuvem). Só gestão.
+  canaisDoCatalogo: () =>
+    req('/integracoes/publicar/canais') as Promise<{ totem: boolean | null; tv: boolean | null; semConexao: boolean }>,
+  // TT-3/TT-10: depois de pausar, reativar ou editar, publica no totem na hora (no servidor da loja, os produtos sobem antes
+  // para a nuvem). `publicado: false` = ficou guardado no Regem; a frase diz por quê.
+  publicarNoTotem: (produtoIds: string[]) =>
+    req('/integracoes/publicar/totem', { method: 'POST', body: JSON.stringify({ produtoIds }) }) as Promise<{
+      publicado: boolean;
+      frase: string;
+      semConexao: boolean;
+    }>,
   produtoCategorias: () => req('/produtos/categorias'),
   criarCategoriaProduto: (body: Record<string, unknown>) =>
     req('/produtos/categorias', { method: 'POST', body: JSON.stringify(body) }),

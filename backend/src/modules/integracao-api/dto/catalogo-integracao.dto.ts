@@ -225,16 +225,18 @@ export class ProdutoCatalogoIntegracao {
     type: Boolean,
     description:
       'SÓ com a permissão catalogo.disponibilidade.ler. true = o produto está à venda agora na loja do acesso; false = ' +
-      'esgotado ou fora do cardápio. A pausa de um canal só (iFood, 99, totem) não conta. Muda → aviso disponibilidade.alterada.',
+      'esgotado ou fora do cardápio. A pausa de um canal só (iFood, 99, totem) não conta; a da TV conta, só para o ' +
+      'aplicativo da TV (indisponivel_por = pausado_na_tv). Muda → aviso disponibilidade.alterada.',
   })
   disponivel?: boolean;
 
   @ApiPropertyOptional({
     nullable: true,
-    enum: ['fora_do_cardapio', 'esgotado', 'esgotado_na_loja'],
+    enum: ['fora_do_cardapio', 'esgotado', 'esgotado_na_loja', 'pausado_na_tv'],
     description:
       'SÓ com a permissão catalogo.disponibilidade.ler. Por que o produto não está à venda (null = está): fora_do_cardapio ' +
-      '(inativo), esgotado (em todas as lojas) ou esgotado_na_loja (só nesta). O acesso sem loja só vê o de todas as lojas.',
+      '(inativo), esgotado (em todas as lojas) ou esgotado_na_loja (só nesta). O acesso sem loja só vê o de todas as lojas. ' +
+      'pausado_na_tv: a loja pausou o produto só na TV (RegeMBoard); vem apenas para o aplicativo da TV.',
   })
   indisponivel_por?: string | null;
 
