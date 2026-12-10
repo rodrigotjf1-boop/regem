@@ -3,7 +3,7 @@ import { and, eq, gte, isNull, lte, desc, getTableColumns } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { colaborador, vistoria } from '../../db/schema';
 import { condUnidade } from '../../common/filtro-unidade';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, periodoDaListaDoEstoque, type ConsultaDoPeriodo } from '../../common/dia-do-estoque';
 import { uuidDeChave } from '../../common/id-deterministico';
 import type { Periodo } from '../../common/periodo';
 import { CreateVistoriaDto } from './dto/create-vistoria.dto';
@@ -79,6 +79,11 @@ export class VistoriaService {
   /** O dia de hoje na loja em uso (EST-R1-34): a data que a gaveta mostra enquanto ninguém a escolhe — a régua do registro sem data. */
   hoje(tenantId: string, atual: string | null = null): Promise<string> {
     return diaDaLojaDoEstoque(this.db, tenantId, atual);
+  }
+
+  /** O período da lista (EST-R1-97 R2): `dias=N` termina no dia de HOJE da loja em uso — a tela não sabe o fuso dela. */
+  periodoDaLista(tenantId: string, atual: string | null, consulta: ConsultaDoPeriodo): Promise<Periodo> {
+    return periodoDaListaDoEstoque(this.db, tenantId, atual, consulta);
   }
 
   // `periodo` (pela DATA da vistoria) é o que a tela pede para a lista não crescer para sempre;

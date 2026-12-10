@@ -10,6 +10,8 @@ describe('o custo do registro de perda segue a mesma regra da lista', () => {
   const servico = {
     create: jest.fn(async () => ({ ...linha })),
     findAll: jest.fn(async () => [{ ...linha }]),
+    // EST-R1-97 R2: a rota resolve o período pelo serviço (o dia da loja) antes de listar; aqui, sem período.
+    periodoDaLista: jest.fn(async () => ({ inicio: null, fim: null })),
   };
   const ctrl = new DesperdicioController(servico as any);
   const semValores = { tenantId: 't', colaboradorId: 'c', categoria: 'execucao', permissoes: { desperdicio: true } } as any;

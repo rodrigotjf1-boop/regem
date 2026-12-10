@@ -35,7 +35,7 @@ import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { dataEfetivaDaEntrada, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { dataEfetivaDaEntrada, fusoDaLojaDoEstoque, periodoDaListaDoEstoque, type ConsultaDoPeriodo } from '../../common/dia-do-estoque';
 import { FUSO_OPERACAO } from '../../common/data';
 import { fusoValido } from '../../common/relogio-no-fuso';
 import { centavosDaLinha } from '../../common/total-da-venda';
@@ -237,6 +237,11 @@ export class ComprasService {
         : `Este pedido já foi criado com outros dados: "${ja.nome}", com ${gravadas.length} ${gravadas.length === 1 ? 'produto' : 'produtos'}. Feche a gaveta e confira na lista antes de criar outro.`,
       pedido: { ...ja, itens: gravadas.length },
     });
+  }
+
+  /** O período da lista (EST-R1-97 R2): `dias=N` termina no dia de HOJE da loja em uso — a tela não sabe o fuso dela. */
+  periodoDaLista(tenantId: string, atual: string | null, consulta: ConsultaDoPeriodo): Promise<Periodo> {
+    return periodoDaListaDoEstoque(this.db, tenantId, atual, consulta);
   }
 
   // `periodo` é o que a tela pede para a lista não crescer para sempre. Ele corta só as listas

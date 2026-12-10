@@ -27,7 +27,7 @@ import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
 import { refazerCustoDaCorrecao } from '../../common/custo-refeito';
 import { randomUUID } from 'node:crypto';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, periodoDaListaDoEstoque, type ConsultaDoPeriodo } from '../../common/dia-do-estoque';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
@@ -187,6 +187,11 @@ export class RecebimentoService {
     return diaDaLojaDoEstoque(this.db, tenantId, atual);
   }
 
+  /** O período da lista (EST-R1-97 R2): `dias=N` termina no dia de HOJE da loja em uso — a tela não sabe o fuso dela. */
+  periodoDaLista(tenantId: string, atual: string | null, consulta: ConsultaDoPeriodo): Promise<Periodo> {
+    return periodoDaListaDoEstoque(this.db, tenantId, atual, consulta);
+  }
+
   // Cria o recebimento como rascunho (status 'aberto') — ainda NÃO mexe no estoque.
   async create(tenantId: string, dto: CreateRecebimentoDto, atual: string | null = null) {
     // Usuário preso a uma loja recebe SEMPRE na dele; a rede informa e nós conferimos.
@@ -202,8 +207,6 @@ export class RecebimentoService {
     // A nota é SEMPRE de uma loja física (EST-R1-73): numa rede em "Todas as lojas" sem a loja informada, 400 antes de gravar (a
     // nota sem loja sumia das listas das duas lojas depois de confirmada); numa empresa de uma loja só, ela.
     unidadeIdRec = await lojaFisicaDaEntrada(this.db, tenantId, unidadeIdRec, 'lançar a nota avulsa');
-    conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
-    const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
     // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
     // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
     const dia = dto.data ?? (await diaDaLojaDoEstoque(this.db, tenantId, unidadeIdRec));
@@ -213,6 +216,15 @@ export class RecebimentoService {
     // manda a chave da intenção (a mesma no reenvio); a nota sincroniza, então o id sai da chave (V42) — sem coluna nem índice
     // novos, o jeito do pedido de compra (EST-R1-44). O reenvio igual devolve a nota já criada; com outro conteúdo, 409 com o
     // gravado. Sem a chave (o Mister, cliente antigo), como antes: uma nota a cada chamada.
+    //
+    // A CHAVE É CONSULTADA ANTES DAS CONFERÊNCIAS DO RASCUNHO NOVO (EST-R1-87 na rodada 2 da auditoria do Estoque, PDF 5c7029a2): a
+    // conferência da validade (e a dos números) vinha antes — a nota 910, salva com 3 kg de um item de validade opcional, tinha o
+    // reenvio idêntico recusado (400) depois que o cadastro passou a exigir a validade; a gaveta liberava a chave (a recusa 4xx
+    // decide a intenção, `respostaDecidiu`) e o envio seguinte, com "sem validade", criava o 2º rascunho da mesma nota. Agora a
+    // nota já gravada com a chave responde primeiro: a mesma intenção devolve ela, outro conteúdo dá 409 com o gravado, outra loja
+    // 409 sem ele (a loja da operação já está resolvida acima). Só sem nota da chave as conferências valem — a recusa delas diz,
+    // então, que nada foi gravado com esta chave. A comparação usa o "não sei" PEDIDO (`linhasDaIntencao`), nunca o cadastro de
+    // agora: a validade obrigatória que mudou depois não transforma o reenvio idêntico em outra intenção.
     const idDaNota = chaveDaNota(dto.chave) ? uuidDeChave('recebimento', tenantId, dto.chave) : null;
     const cabecalho = {
       ...(idDaNota ? { id: idDaNota } : {}),
@@ -226,7 +238,8 @@ export class RecebimentoService {
       obs: dto.obs,
       status: 'aberto',
     };
-    const linhas = (dto.itens ?? []).map((it, i) => ({
+    // As linhas como a gaveta as pediu — o "não sei" é o PEDIDO (sem data nem "sem validade"), não o do cadastro de agora.
+    const linhasDaIntencao = (dto.itens ?? []).map((it) => ({
       tenantId,
       itemId: it.itemId,
       qtdEsperada: String(it.qtdEsperada ?? 0),
@@ -235,14 +248,20 @@ export class RecebimentoService {
       divergencia: it.divergencia ?? 'ok',
       validade: it.validade,
       validadeIndefinida: !!it.validadeIndefinida && !it.validade,
-      validadePendente: pendentes[i] === true,
+      validadePendente: !!it.validadePendente && !it.validade && !it.validadeIndefinida,
       fotoRef: it.fotoRef,
       obs: it.obs,
     }));
     if (idDaNota) {
       const ja = await this.notaDaChave(this.db, tenantId, idDaNota);
-      if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhas, !!dto.data);
+      if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhasDaIntencao, !!dto.data);
     }
+
+    // Nenhuma nota com esta chave: as conferências do rascunho novo.
+    conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
+    const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
+    // A gravada: a pendência só no produto que exige a validade (`conferirValidades`).
+    const linhas = linhasDaIntencao.map((l, i) => ({ ...l, validadePendente: pendentes[i] === true }));
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
 
     return this.db.transaction(async (tx) => {
@@ -254,7 +273,7 @@ export class RecebimentoService {
       if (!rec) {
         // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
         const ja = await this.notaDaChave(tx, tenantId, idDaNota!);
-        if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhas, !!dto.data);
+        if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhasDaIntencao, !!dto.data);
         throw new ConflictException('Esta nota não pôde ser lançada agora. Feche a gaveta, confira a lista e lance de novo.');
       }
 
@@ -276,8 +295,8 @@ export class RecebimentoService {
 
   /**
    * A nota já criada com a mesma chave (EST-R1-87, V149): devolve se é a MESMA intenção — todo campo que a gaveta edita (fornecedor,
-   * data escolhida, vencimento, número, foto, observação) e as linhas como seriam gravadas (produto, quantidades, custo, divergência,
-   * validade, foto, observação), em qualquer ordem —; senão 409 com o que foi gravado. A situação não entra: a nota pode ter sido
+   * data escolhida, vencimento, número, foto, observação) e as linhas como a gaveta as pediu (produto, quantidades, custo, divergência,
+   * validade, "sem validade", "não sei", foto, observação), em qualquer ordem —; senão 409 com o que foi gravado. A situação não entra: a nota pode ter sido
    * confirmada entre a 1ª resposta e o reenvio. De outra loja: 409 sem o gravado (a chave nunca mostra a nota de outra loja).
    */
   private mesmaNotaOuConflito(ja: { nota: any; linhas: any[] }, novo: Record<string, any>, linhas: Record<string, any>[], dataEscolhida: boolean) {
@@ -294,8 +313,19 @@ export class RecebimentoService {
     const linhaDe = (l: Record<string, any>) =>
       [
         l.itemId, numero(l.qtdEsperada), numero(l.qtdRecebida), numero(l.custoUnitario), texto(l.divergencia) ?? 'ok', dia(l.validade) ?? '',
-        !!l.validadeIndefinida, !!l.validadePendente, texto(l.fotoRef) ?? '', texto(l.obs) ?? '',
+        !!l.validadeIndefinida, texto(l.fotoRef) ?? '', texto(l.obs) ?? '',
       ].join('|');
+    // O "não sei" (EST-R1-87, rodada 2): a gravada só fica pendente quando o produto EXIGIA a validade; a pedida traz o "não sei" que
+    // a pessoa marcou. Gravada pendente ⇒ o reenvio tem de pedir o "não sei" (sem ele, é outra intenção); gravada sem pendência
+    // aceita o reenvio com ou sem o "não sei" — o "não sei" de um produto de validade opcional não criou nada. Pareadas pela linha
+    // (sem o "não sei") e, dentro dela, pelo "não sei": a ordem das linhas não importa.
+    const emOrdem = (ls: Record<string, any>[]) =>
+      ls
+        .map((l) => ({ k: linhaDe(l), naoSei: !!l.validadePendente }))
+        .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : Number(a.naoSei) - Number(b.naoSei)));
+    const g = emOrdem(gravadas);
+    const p = emOrdem(linhas);
+    const mesmasLinhas = g.length === p.length && g.every((x, i) => x.k === p[i].k && (!x.naoSei || p[i].naoSei));
     const iguais =
       !nota.deletedAt &&
       texto(nota.fornecedorId) === texto(novo.fornecedorId) &&
@@ -304,7 +334,7 @@ export class RecebimentoService {
       texto(nota.notaRef) === texto(novo.notaRef) &&
       texto(nota.notaFotoRef) === texto(novo.notaFotoRef) &&
       texto(nota.obs) === texto(novo.obs) &&
-      gravadas.map(linhaDe).sort().join('\n') === linhas.map(linhaDe).sort().join('\n');
+      mesmasLinhas;
     if (iguais) return nota;
     const nome = nota.notaRef ? `nota ${nota.notaRef}` : 'nota sem número';
     throw new ConflictException({

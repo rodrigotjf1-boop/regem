@@ -7,7 +7,6 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { periodoDaConsulta } from '../../common/periodo';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -24,16 +23,19 @@ import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
 export class RecebimentoController {
   constructor(private readonly service: RecebimentoService) {}
 
-  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` limita pela data do recebimento; sem eles, tudo.
+  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` (ou `?dias=N`) limita pela data do recebimento; sem eles, tudo.
   @Get()
   @RequirePerm('estoque', 'ver')
-  findAll(
+  async findAll(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
+    @Query('dias') dias?: string,
   ) {
-    return this.service.findAll(user.tenantId, atual, periodoDaConsulta(inicio, fim));
+    // `?dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA, resolvidos aqui — a tela não sabe o fuso dela.
+    const periodo = await this.service.periodoDaLista(user.tenantId, atual, { inicio, fim, dias });
+    return this.service.findAll(user.tenantId, atual, periodo);
   }
 
   // O dia de hoje NA LOJA (o fuso gravado dela — EST-R4-10): a data que a gaveta da nota mostra enquanto ninguém a escolhe.

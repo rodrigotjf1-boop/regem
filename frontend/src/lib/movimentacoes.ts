@@ -254,6 +254,16 @@ export async function lerParaExportar(buscar: (url: string) => Promise<unknown>,
   return r.linhas;
 }
 
+/**
+ * Os filtros da PLANILHA (EST-R2-25 da auditoria do Estoque, rodada 2): a busca é o texto que está NO CAMPO, não o último termo já
+ * aplicado à lista. A lista espera a pessoa parar de digitar (350 ms) antes de ler; o "Exportar planilha" tocado nesse intervalo
+ * saía sem o termo novo — "nota 910" digitado e a planilha com todas as linhas. Quem exporta passa também a aplicar o termo à lista
+ * (a lista e a planilha voltam a ser o mesmo conjunto).
+ */
+export function filtrosDaPlanilha(filtros: FiltrosDasMovimentacoes, textoDoCampo: string): FiltrosDasMovimentacoes {
+  return { ...filtros, busca: termoDaBusca(textoDoCampo) };
+}
+
 /** Uma linha da planilha por movimentação, pelo escritor comum (`lib/csv.ts`, V99); sem "Ver valores em R$", nenhum R$. */
 export function linhasDaPlanilha(linhas: LinhaDoMovimento[], unidade: string, verValores: boolean): Record<string, unknown>[] {
   return linhas.map((l) => ({

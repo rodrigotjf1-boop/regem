@@ -152,6 +152,48 @@ descrever('ordens de produção: lista por situação, totais do relatório e re
     expect((await svc.relatorio(c.t, '2027-01-01', '2027-01-31')).resumo).toMatchObject({ ordens: 0, planejadoTotal: 0, produzidoTotal: 0, aderenciaMedia: null });
   });
 
+  // EST-R2-24 (auditoria do Estoque, rodada 2, PDF 5c7029a2): 1 kg + 1000 g planejados e 0,5 kg + 500 g feitos davam
+  // "1.001 planejado, 501 produzido, 50%" — a soma juntava os números crus. Agora o banco soma por unidade e cada soma vai para a
+  // medida da família; o que não se converte fica em linha própria, e os campos de antes só valem com UMA unidade.
+  it('EST-R2-24: o resumo converte grama em kg antes de somar e separa o que não se soma', async () => {
+    const c = await empresa();
+    const conc = (unidade: string, planejada: number, produzida: number, data = '2026-09-10') =>
+      q(
+        `insert into ordem_producao (tenant_id, ficha_id, data_producao, status, unidade, quantidade_planejada, quantidade_produzida)
+         values ($1, $2, $3, 'concluida_parcial', $4, $5, $6)`,
+        [c.t, c.ficha, data, unidade, planejada, produzida],
+      );
+    await conc('kg', 1, 0.5);
+    await conc('grama', 1000, 500);
+    const so = await svc.relatorio(c.t, '2026-09-01', '2026-09-30');
+    expect(so.resumo).toEqual({
+      ordens: 2,
+      totais: [{ unidade: 'kg', ordens: 2, planejado: 2, produzido: 1, quebra: 1, aderencia: 50 }],
+      unidadeTotal: 'kg',
+      planejadoTotal: 2,
+      produzidoTotal: 1,
+      quebraTotal: 1,
+      aderenciaMedia: 50,
+    });
+    // a linha de cada ordem continua na unidade dela
+    expect(so.itens.map((i: any) => [i.unidade, i.planejada]).sort()).toEqual([['grama', 1000], ['kg', 1]]);
+
+    // porção, "un" (= unidade) e litro entram: cada grandeza na sua linha; os totais de antes viram null
+    await conc('porção', 10, 8);
+    await conc('un', 4, 4);
+    await conc('unidade', 2, 1);
+    await conc('ml', 500, 500);
+    const mix = await svc.relatorio(c.t, '2026-09-01', '2026-09-30');
+    expect(mix.resumo.ordens).toBe(6);
+    expect(mix.resumo.totais).toEqual([
+      { unidade: 'kg', ordens: 2, planejado: 2, produzido: 1, quebra: 1, aderencia: 50 },
+      { unidade: 'unidade', ordens: 2, planejado: 6, produzido: 5, quebra: 1, aderencia: 83.3 },
+      { unidade: 'litro', ordens: 1, planejado: 0.5, produzido: 0.5, quebra: 0, aderencia: 100 },
+      { unidade: 'porção', ordens: 1, planejado: 10, produzido: 8, quebra: 2, aderencia: 80 },
+    ]);
+    expect(mix.resumo).toMatchObject({ unidadeTotal: null, planejadoTotal: null, produzidoTotal: null, quebraTotal: null, aderenciaMedia: null });
+  });
+
   it('recorrência: a loja vem do escopo de quem pede, ou é conferida contra a empresa', async () => {
     const a = await empresa();
     const b = await empresa();

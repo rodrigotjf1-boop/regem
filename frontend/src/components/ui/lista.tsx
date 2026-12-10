@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { periodoDosUltimosDias } from '@/lib/periodo-da-lista';
+import { consultaDosDias } from '@/lib/periodo-da-lista';
 import { cn } from '@/lib/utils';
 
 // Peças comuns das telas de LISTA (modelo aprovado no Estoque — mockup `mockups/regem-estoque-abas.html` —
@@ -50,13 +50,13 @@ export const PERIODOS = [
 ] as const;
 export const PERIODO_PADRAO = '30';
 /**
- * `?inicio=…&fim=…` do período escolhido ('' = todo o período → sem consulta). "Últimos 7 dias" = sete datas contando hoje
- * (EST-R1-97: o início era hoje − 7 e a lista trazia oito datas) — a conta é a de `lib/periodo-da-lista.ts`.
+ * `?dias=N` do período escolhido ('' = todo o período → sem consulta). "Últimos 7 dias" = sete datas contando hoje NO DIA DA
+ * LOJA (EST-R1-97): quem resolve as datas é o servidor, pelo fuso gravado da loja — a conta no navegador era sempre a de São Paulo
+ * e, às 23h30 de 31/12 em Manaus, pedia 26/12–01/01. A regra é a de `lib/periodo-da-lista.ts`.
  */
 export function consultaDoPeriodo(v: string): string {
-  if (!v) return '';
-  const { inicio, fim } = periodoDosUltimosDias(Number(v));
-  return `?inicio=${inicio}&fim=${fim}`;
+  const q = consultaDosDias(v);
+  return q ? `?${q}` : '';
 }
 
 /** Tela larga = tabela; estreita = cartões. As abas só são desenhadas no navegador, após a carga. */

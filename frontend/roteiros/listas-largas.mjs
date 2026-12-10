@@ -49,7 +49,20 @@ const PEDIDOS_VAZIO = () => ({
 const POR_ENTREGADOR = '[aria-label="Partes do relatório"] button:has-text("Por entregador")';
 
 const ORDENS = {
-  resumo: { ordens: 3, planejadoTotal: 42, produzidoTotal: 39.5, aderenciaMedia: 94 },
+  // Os totais por unidade (EST-R2-24): três grandezas que não se somam — cada cartão de total mostra uma linha por unidade.
+  resumo: {
+    ordens: 3,
+    totais: [
+      { unidade: 'kg', ordens: 1, planejado: 10, produzido: 10, quebra: 0, aderencia: 100 },
+      { unidade: 'litro', ordens: 1, planejado: 12, produzido: 11.5, quebra: 0.5, aderencia: 95.8 },
+      { unidade: 'unidade', ordens: 1, planejado: 20, produzido: 18, quebra: 2, aderencia: 90 },
+    ],
+    unidadeTotal: null,
+    planejadoTotal: null,
+    produzidoTotal: null,
+    quebraTotal: null,
+    aderenciaMedia: null,
+  },
   itens: [
     { id: 'o1', fichaNome: 'Molho especial da casa com páprica defumada', dataProducao: '2026-11-14', planejada: 12, produzida: 11.5, quebra: 0.5, unidade: 'L' },
     { id: 'o2', fichaNome: 'Pão de hambúrguer', dataProducao: '2026-11-14', planejada: 20, produzida: 18, quebra: 2, unidade: 'un' },
@@ -146,6 +159,31 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
       ok(erros.length === 0, `${t.nome} ${w}: sem erro (${erros.join(' | ')})`);
       await ctx.close();
     }
+  }
+
+  // ── Ordens › Relatório (EST-R2-24 e EST-R1-97 da rodada 2): os totais por unidade em linhas separadas (nunca um número que
+  // mistura kg, litro e unidade) e o período pedido como `dias=30` — o servidor resolve no dia da loja, a tela não manda datas ──
+  for (const w of [320, 375, 1280]) {
+    const pedidos = [];
+    const { ctx, page, erros } = await abrir(w, '/ordens-producao', '[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.pathname.endsWith('/ordens-producao/relatorio')) pedidos.push(u.search);
+    });
+    await page.click('[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    await page.waitForSelector('text=Pão de hambúrguer', { timeout: 10000 });
+    // Só o bloco dos totais: no estreito a lista vira cartões, e cada cartão tem o seu "Planejado" por ordem.
+    const linhasDo = (rotulo) =>
+      page.locator('dl[aria-label="Totais do período"] > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${rotulo}$`) }) }).locator('dd span').allInnerTexts();
+    const planejado = await linhasDo('Planejado');
+    ok(JSON.stringify(planejado) === JSON.stringify(['10 kg', '12 litro', '20 unidade']), `ordens ${w}: Planejado por unidade, em linhas (${planejado.join(' | ')})`);
+    const aderencia = await linhasDo('Aderência');
+    ok(JSON.stringify(aderencia) === JSON.stringify(['100% · kg', '95,8% · litro', '90% · unidade']), `ordens ${w}: Aderência por unidade (${aderencia.join(' | ')})`);
+    ok(pedidos.length > 0 && pedidos.every((s) => s === '?dias=30'), `ordens ${w}: o relatório pede ?dias=30, sem datas (${pedidos.join(' | ')})`);
+    const m = await medir(page);
+    ok(m.length === 0, `ordens ${w}: com os totais em várias linhas, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    ok(erros.length === 0, `ordens ${w}: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
   }
 
   // ── nos cartões: "Editar" abre a forma; "N bairro(s)" abre os bairros ──

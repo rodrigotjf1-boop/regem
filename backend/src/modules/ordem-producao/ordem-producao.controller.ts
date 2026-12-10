@@ -22,7 +22,8 @@ export class OrdemProducaoController {
   @ApiQuery({ name: 'situacao', required: false, enum: ['abertas', 'encerradas'], description: 'abertas = o que ainda pede ação (sem período); encerradas = o que já teve desfecho.' })
   @ApiQuery({ name: 'apos', required: false, description: 'Página seguinte: o `cursor` da última linha recebida (data|criação|id).' })
   @ApiQuery({ name: 'limite', required: false, description: 'Linhas por página, de 1 a 1000 (500 sem ele).' })
-  listar(
+  @ApiQuery({ name: 'dias', required: false, description: 'Desde o início dos últimos N dias (1 a 366) no dia da loja; no lugar de de/ate.' })
+  async listar(
     @CurrentUser() user: AuthUser,
     @Query('status') status?: string,
     @Query('setorId') setorId?: string,
@@ -32,7 +33,11 @@ export class OrdemProducaoController {
     @Query('situacao') situacao?: string,
     @Query('apos') apos?: string,
     @Query('limite') limite?: string,
+    @Query('dias') dias?: string,
   ) {
+    // `?dias=N` (EST-R1-97 R2): as ENCERRADAS da tela começam no 1º dos últimos N dias NO DIA DA LOJA de quem pede — a conta era
+    // feita no navegador, em São Paulo. Só o início, como a tela mandava (`de`): a encerrada de data futura segue na lista.
+    if (dias !== undefined && dias !== '') de = (await this.service.periodoDoRelatorio(user.tenantId, user.unidadeId ?? null, { inicio: de, fim: ate, dias })).inicio ?? undefined;
     return this.service.listar(
       user.tenantId,
       {
@@ -50,9 +55,17 @@ export class OrdemProducaoController {
     );
   }
 
+  // `?de=&ate=` (as datas, como sempre) ou `?dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA de quem pede, resolvidos
+  // aqui — a tela fazia a conta no fuso de São Paulo. As duas formas juntas = 400.
   @Get('relatorio')
-  relatorio(@CurrentUser() user: AuthUser, @Query('de') de?: string, @Query('ate') ate?: string) {
-    return this.service.relatorio(user.tenantId, de, ate, user.unidadeId ?? null);
+  @ApiQuery({ name: 'dias', required: false, description: 'Os últimos N dias (1 a 366) contando hoje no dia da loja; no lugar de de/ate.' })
+  async relatorio(@CurrentUser() user: AuthUser, @Query('de') de?: string, @Query('ate') ate?: string, @Query('dias') dias?: string) {
+    const unidade = user.unidadeId ?? null;
+    if (dias !== undefined && dias !== '') {
+      const p = await this.service.periodoDoRelatorio(user.tenantId, unidade, { inicio: de, fim: ate, dias });
+      return this.service.relatorio(user.tenantId, p.inicio ?? undefined, p.fim ?? undefined, unidade);
+    }
+    return this.service.relatorio(user.tenantId, de, ate, unidade);
   }
 
   @Post()
