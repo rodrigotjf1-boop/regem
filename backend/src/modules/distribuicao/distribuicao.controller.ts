@@ -34,6 +34,7 @@ import { MisterInstrucoesService } from '../mister/mister-instrucoes.service';
 import { MisterQrService } from '../mister/mister-qr.service';
 import { MisterVinculoSegurancaService } from '../mister/mister-vinculo-seguranca.service';
 import { AvaliacaoDoAtendenteService } from '../atendente/avaliacao/avaliacao-do-atendente.service';
+import { VigiaCodigoService } from '../vigia-codigo/vigia-codigo.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,6 +60,7 @@ export class DistribuicaoController {
     private readonly qrDoMister: MisterQrService,
     private readonly segurancaDoVinculo: MisterVinculoSegurancaService,
     private readonly avaliacaoDoAtendente: AvaliacaoDoAtendenteService,
+    private readonly vigiaCodigo: VigiaCodigoService,
   ) {}
 
   // iFood pelo Orzuni (R2a; mig 370) — só Diretoria. A chave `orz_live_` da loja entra aqui UMA vez e é trocada
@@ -340,6 +342,69 @@ export class DistribuicaoController {
     const r = await this.dependencias.decidir(fonte, dto?.decisao, dto?.nota, u?.nome ?? null);
     await this.service.auditar(u, 'decidiu_dependencia', undefined, { fonte: r.fonte, decisao: r.decisao });
     return r;
+  }
+
+  // O vigia de código (protótipo `mockups/regem-vigia-de-codigo.html`, aprovado em 09/12/2026; mig 572). A Diretoria e o
+  // Técnico leem e decidem sobre os achados; só a Diretoria vê e troca a chave. A entrega do vigia é outra porta
+  // (`POST /api/v1/vigia/voltas`, com a chave). As decisões e a chave vão à auditoria na transação do efeito (V128).
+  @Get('vigia-codigo')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  vigiaDeCodigo() {
+    return this.vigiaCodigo.estado();
+  }
+
+  @Get('vigia-codigo/achados')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  achadosDoVigia(@Query('situacao') situacao?: string, @Query('tipo') tipo?: string, @Query('gravidade') gravidade?: string, @Query('busca') busca?: string) {
+    return this.vigiaCodigo.achados({ situacao, tipo, gravidade, busca });
+  }
+
+  @Get('vigia-codigo/achados/:id')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  achadoDoVigia(@Param('id', ParseUUIDPipe) id: string) {
+    return this.vigiaCodigo.achado(id);
+  }
+
+  @Post('vigia-codigo/achados/:id/decisao')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  decidirAchadoDoVigia(@DistUser() u: DistCtx, @Param('id', ParseUUIDPipe) id: string, @Body() dto: unknown) {
+    return this.vigiaCodigo.decidir(id, dto, u);
+  }
+
+  @Get('vigia-codigo/voltas')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  voltasDoVigia(@Query('antes') antes?: string) {
+    return this.vigiaCodigo.voltas(antes);
+  }
+
+  @Get('vigia-codigo/voltas/:id')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria', 'tecnico')
+  voltaDoVigia(@Param('id', ParseUUIDPipe) id: string) {
+    return this.vigiaCodigo.volta(id);
+  }
+
+  @Get('vigia-codigo/chave')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  chaveDoVigia() {
+    return this.vigiaCodigo.chave();
+  }
+
+  // A chave aparece só nesta resposta (fica guardado o resumo). Leva o id da chave que a tela mostrou: outra = 409.
+  @Post('vigia-codigo/chave')
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  gerarChaveDoVigia(@DistUser() u: DistCtx, @Body() dto: unknown) {
+    return this.vigiaCodigo.gerarChave(dto, u);
   }
 
   // A qualidade do Mister (F5, parte 1 — a linha de base): só números das perguntas de todas as empresas (respondidas,

@@ -109,7 +109,8 @@ type Base = {
 function Cabecalho({ id, titulo, aoFechar }: { id: string; titulo: string; aoFechar: () => void }) {
   return (
     <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
-      <h2 id={id} className="min-w-0 font-display text-lg font-bold">
+      {/* `break-words`: o título que é um nome comprido sem espaço (função, arquivo) quebra a linha, não passa por baixo do X. */}
+      <h2 id={id} className="min-w-0 break-words font-display text-lg font-bold">
         {titulo}
       </h2>
       <button

@@ -813,6 +813,26 @@ export const distApi = {
   desfazerDecisaoDoMister: (chave: string) => distReq('/distribuicao/mister/qualidade/desfazer', { method: 'POST', body: JSON.stringify({ chave }) }),
   misterAvisos: (situacao: 'abertos' | 'resolvidos', busca = '') =>
     distReq(`/distribuicao/mister/avisos?situacao=${situacao}${busca ? `&busca=${encodeURIComponent(busca)}` : ''}`),
+  // Vigia de código (mig 572; protótipo `mockups/regem-vigia-de-codigo.html`): a situação, os achados, as voltas e a chave.
+  vigiaCodigo: () => distReq('/distribuicao/vigia-codigo'),
+  vigiaCodigoAchados: (f: { situacao: string; tipo: string; gravidade: string; busca: string }) => {
+    const q = new URLSearchParams({ situacao: f.situacao });
+    if (f.tipo) q.set('tipo', f.tipo);
+    if (f.gravidade) q.set('gravidade', f.gravidade);
+    if (f.busca.trim()) q.set('busca', f.busca.trim());
+    return distReq(`/distribuicao/vigia-codigo/achados?${q.toString()}`);
+  },
+  vigiaCodigoAchado: (id: string) => distReq(`/distribuicao/vigia-codigo/achados/${encodeURIComponent(id)}`),
+  // A decisão leva a situação que a tela mostrou (`de`): mudou no meio = 409.
+  decidirAchadoDoVigia: (id: string, corpo: { decisao: string; de: string; link?: string; motivo?: string }) =>
+    distReq(`/distribuicao/vigia-codigo/achados/${encodeURIComponent(id)}/decisao`, { method: 'POST', body: JSON.stringify(corpo) }),
+  vigiaCodigoVoltas: (antes?: string | null) =>
+    distReq(`/distribuicao/vigia-codigo/voltas${antes ? `?antes=${encodeURIComponent(antes)}` : ''}`),
+  vigiaCodigoVolta: (id: string) => distReq(`/distribuicao/vigia-codigo/voltas/${encodeURIComponent(id)}`),
+  chaveDoVigia: () => distReq('/distribuicao/vigia-codigo/chave'),
+  // `atual` = o id da chave que a tela mostrou (null = "sem chave"); outra no lugar dela = 409.
+  gerarChaveDoVigia: (atual: string | null) =>
+    distReq('/distribuicao/vigia-codigo/chave', { method: 'POST', body: JSON.stringify({ atual }) }),
 };
 
 // Upload multipart: NÃO define Content-Type (o browser injeta o boundary).

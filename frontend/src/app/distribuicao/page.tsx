@@ -12,6 +12,7 @@ import { AvaliacaoDoAtendente } from '@/components/distribuicao/avaliacao-do-ate
 import { UsoDoAtendente } from '@/components/distribuicao/uso-do-atendente';
 import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
+import { VigiaCodigoNoConsole } from '@/components/distribuicao/vigia-codigo-no-console';
 import { discoMedido } from '@/lib/servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -161,8 +162,10 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'avisos' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'avisos' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
+  // Os achados do vigia de código que pedem atenção (o número ao lado da aba; a aba atualiza ao decidir).
+  const [vigiaAtencao, setVigiaAtencao] = useState(0);
   // Filtros da aba Integrações (escala: muitos clientes) — por loja/CNPJ, canal e status.
   const [buscaInteg, setBuscaInteg] = useState('');
   const [fCanal, setFCanal] = useState('todos');
@@ -215,6 +218,12 @@ export default function DistHome() {
     if (perfil === 'diretoria' || perfil === 'tecnico') distApi.releases().then(setReleases).catch(() => {});
     if (perfil === 'diretoria' || perfil === 'tecnico') distApi.ibpt().then(setIbpt).catch(() => {});
     if (perfil === 'diretoria' || perfil === 'tecnico') distApi.pedidosIntegracao().then(setPedidosInteg).catch(() => {});
+    if (perfil === 'diretoria' || perfil === 'tecnico') {
+      distApi
+        .vigiaCodigo()
+        .then((r: any) => setVigiaAtencao(r && !r.semMigration ? Number(r.contagens?.atencao ?? 0) : 0))
+        .catch(() => {});
+    }
     if (perfil === 'diretoria') distApi.usuarios().then(setUsuarios).catch(() => {});
     if (perfil === 'diretoria') distApi.auditoria().then(setAuditoria).catch(() => {});
   }, []);
@@ -338,6 +347,8 @@ export default function DistHome() {
     ...(ehDiretoria ? [{ k: 'mister', t: 'Mister' }] : []),
     // A avaliação automática do atendente virtual (Q1, mig 543): só a Diretoria — rodar gasta a chave da DMS.
     ...(ehDiretoria ? [{ k: 'atendente', t: 'Atendente' }] : []),
+    // O vigia de código (mig 572): os achados, as voltas e a chave dele — Diretoria e Técnico (a chave, só a Diretoria).
+    ...(podeTelemetria ? [{ k: 'vigia', t: `Vigia de código${vigiaAtencao ? ` (${vigiaAtencao})` : ''}` }] : []),
     // Os avisos para o suporte da DMS (F1.4 parte B): Diretoria e Técnico.
     ...(podeTelemetria ? [{ k: 'avisos', t: 'Avisos' }] : []),
     ...(ehDiretoria ? [{ k: 'auditoria', t: 'Auditoria' }] : []),
@@ -831,6 +842,7 @@ export default function DistHome() {
           </>
         )}
         {aba === 'dependencias' && podeTelemetria && <DependenciasNoConsole />}
+        {aba === 'vigia' && podeTelemetria && <VigiaCodigoNoConsole ehDiretoria={ehDiretoria} aoContar={setVigiaAtencao} />}
         {aba === 'avisos' && podeTelemetria && <AvisosNoConsole />}
 
         {aba === 'auditoria' && ehDiretoria && (
