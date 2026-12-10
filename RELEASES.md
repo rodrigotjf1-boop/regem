@@ -16,6 +16,12 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Vigia de código no console da distribuição (09/12; ramo `feat/vigia-achados`; mig 572, só nuvem; protótipo
+  `regem-vigia-de-codigo.html` aprovado).** **Não pede `.zip` nem `.exe`:** o módulo `vigia-codigo` é só da nuvem
+  (`CLOUD_ONLY_MODULES`, `@CloudOnly`) e as tabelas `vigia_codigo_*` não existem na loja; vai no `.zip` seguinte junto com o
+  resto do código, inerte. O que vale chega no deploy do merge: a porta `POST /vigia/voltas`, a aba "Vigia de código" e a
+  rotina de 15 em 15 minutos (sem volta há 4 h, nova tentativa do e-mail, limpeza das voltas sem achado com 90 dias).
+
 - **Auditoria do Edge R3 — PDF de `6062b7b7` (EDGE-R3-09 a 13, os parciais EDGE-R2-22, 23 e 27 e o reaberto EDGE-R1-123, com os
   laterais da Rota da cozinha, da tela de Impressoras e do "Novo PC com impressora"), tudo num PR (09/12; PR #1702; ramo
   `fix/aud-edge4`; sem migration; ERR-1737 a ERR-1747).**

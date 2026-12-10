@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem · vigia de código no console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* REGEM · VIGIA DE CÓDIGO NO CONSOLE — versão 1, APROVADA pelo dono em 09/12/2026 com as recomendadas. Pedido do dono de 09/12/2026: "nosso agente vigia
+   ou bughunter faz as varreduras porém não informa em lugar algum; está na nuvem; temos que ter a leitura e aviso dos
+   achados, mesmo que seja na distribuição".
+   1. Console da distribuição › Vigia de código: a situação do vigia (entregando, sem volta, nunca entregou), os achados
+      com a prova em gaveta e as decisões (virou tarefa, corrigido, não se aplica), as voltas e a chave do vigia.
+   2. O aviso por e-mail à Diretoria: achado novo crítico ou alto, o que voltou, o vigia sem volta e a volta dele.
+   3. Notas e decisões: o que achei, VG-1 a VG-10, as fases G1 a G3 e o que fica com o dono.
+   Onde a tela real difere, de propósito: os botões "Situação do protótipo" trocam os estados; os achados, os arquivos,
+   as datas e os números são INVENTADOS; o console é escuro como o de verdade. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --gold-ink:#7A5209; --navy:#0F2230;
+  --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9; --warn:#9A4B1C; --warn-bg:#FCEDE4;
+  --neutro:#43586C; --neutro-bg:#EAEFF4; --foco:#3A7FB8;
+  --proto:#0B1822; --proto-txt:#C9D5DF; --proto-txt2:#8FA3B4; --proto-linha:#2A3B4A;
+  --d-bg:#020617; --d-card:#0B1324; --d-linha:#1E293B; --d-txt:#F1F5F9; --d-txt2:#94A3B8; --d-ambar:#F59E0B; --d-ok:#34D399; --d-crit:#F87171; --d-azul:#7CC0F5;
+  --radius:12px; --display:"Archivo","Segoe UI",system-ui,sans-serif; --body:"Figtree","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:15px/1.5 var(--body);background:var(--bg);color:var(--ink);overflow-x:hidden}
+[hidden]{display:none!important}
+h1,h2,h3,h4{font-family:var(--display);margin:0;text-wrap:balance}
+h1{font-size:24px;line-height:1.15} h2{font-size:18px} h3{font-size:16px}
+p{margin:0 0 10px;overflow-wrap:anywhere} p:last-child{margin-bottom:0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sub{color:var(--ink-2)} .peq{font-size:13.5px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+/* faixa do protótipo */
+.proto{background:var(--proto);color:var(--proto-txt);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.proto .titulo{font-family:var(--display);font-weight:700;color:#fff}
+.abas{display:flex;flex-wrap:wrap;gap:6px}
+.aba{background:transparent;border:1px solid var(--proto-linha);color:var(--proto-txt);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:36px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.proto .nota{font-size:12.5px;color:var(--proto-txt2);flex:1 1 220px;min-width:0}
+.proto :focus-visible{outline-color:var(--d-azul)}
+.vista{display:none} .vista.ativa{display:block}
+.ctls{border:1px dashed #475569;background:#0F172A;border-radius:10px;padding:8px 12px;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;color:#FCD34D}
+.ctl{background:transparent;border:1px dashed #64748B;padding:4px 10px;border-radius:999px;cursor:pointer;min-height:32px;color:var(--d-txt)}
+.ctl[aria-pressed="true"]{background:#334155;border-style:solid;border-color:#94A3B8}
+.ctls-claro{border-color:var(--line-2);background:#FFFBF0;color:var(--gold-ink)}
+.ctls-claro .ctl{border-color:var(--line-2);color:var(--ink);background:#fff}
+.ctls-claro .ctl[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* console da distribuição (escuro) */
+.console{background:var(--d-bg);color:var(--d-txt);padding:20px;min-height:80vh;container-type:inline-size;container-name:console}
+.console :focus-visible{outline-color:var(--d-azul)}
+.d-sobre{font:700 11.5px var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--d-ambar)}
+.d-nav{display:flex;flex-wrap:wrap;gap:2px 4px;border-bottom:1px solid var(--d-linha);margin:12px 0 18px}
+.d-nav span{padding:8px 12px;color:var(--d-txt2);border-bottom:2px solid transparent}
+.d-nav span.atual{color:var(--d-ambar);border-bottom-color:var(--d-ambar);font-weight:600}
+.d-nav .ponto{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--d-crit);color:#1B0505;font:700 12px var(--mono);text-align:center}
+.d-partes{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.d-parte{background:transparent;border:1px solid #334155;color:var(--d-txt2);padding:6px 12px;border-radius:999px;min-height:38px;font-weight:600;cursor:pointer}
+.d-parte[aria-pressed="true"]{background:#1E293B;color:var(--d-txt);border-color:#475569}
+.d-sub{color:var(--d-txt2);font-size:13.5px;margin:2px 0 12px;max-width:80ch}
+.d-situacoes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.d-sit{background:transparent;border:1px solid #334155;color:var(--d-txt2);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:38px;font-weight:600}
+.d-sit b{font-family:var(--mono);margin-left:4px}
+.d-sit[aria-pressed="true"]{background:var(--d-ambar);border-color:var(--d-ambar);color:#231803}
+.d-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.d-filtros label{font-size:13px;color:var(--d-txt2)}
+.d-busca,.d-select{border:1px solid #334155;background:#0F172A;color:var(--d-txt);border-radius:8px;padding:8px 12px;min-height:40px;min-width:0}
+.d-busca{width:min(320px,100%)}
+.d-btn{background:transparent;border:1px solid #334155;color:var(--d-txt);padding:8px 14px;border-radius:8px;cursor:pointer;min-height:40px;font-weight:600;white-space:nowrap}
+.d-btn.pri{background:var(--d-ambar);border-color:var(--d-ambar);color:#231803}
+.d-btn.perigo{border-color:#7F1D1D;color:#FCA5A5}
+.d-selo{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.d-selo.ok{background:rgba(16,185,129,.15);color:var(--d-ok)} .d-selo.crit{background:rgba(248,113,113,.18);color:#FCA5A5}
+.d-selo.alta{background:rgba(251,146,60,.16);color:#FDBA74} .d-selo.warn{background:rgba(245,158,11,.15);color:#FBBF24}
+.d-selo.neutro{background:rgba(148,163,184,.15);color:var(--d-txt2)} .d-selo.azul{background:rgba(124,192,245,.15);color:var(--d-azul)}
+.d-tab{width:100%;border-collapse:collapse;border:1px solid var(--d-linha)}
+.d-tab th{background:#0F172A;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2);text-align:left;padding:8px 10px}
+.d-tab td{padding:10px;border-top:1px solid var(--d-linha);vertical-align:top;overflow-wrap:anywhere}
+.d-tab td:last-child{width:1%;white-space:nowrap}
+.d-tab .onde{color:var(--d-txt2);font-size:13px;font-family:var(--mono)}
+.d-tab .fraco{color:var(--d-txt2);font-size:13px}
+.d-vazio{border:1px dashed #334155;border-radius:10px;padding:22px 12px;text-align:center;color:var(--d-txt2)}
+.d-cartao{background:var(--d-card);border:1px solid var(--d-linha);border-radius:12px;padding:16px;margin-bottom:12px;min-width:0}
+.d-cartao h3{margin-bottom:6px}
+.estado{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border-radius:12px;padding:14px 16px;margin-bottom:14px;border:1px solid var(--d-linha);border-left:5px solid var(--d-ok);background:var(--d-card)}
+.estado.ruim{border-left-color:var(--d-crit)} .estado.neutro{border-left-color:#64748B}
+.estado .txt{flex:1 1 360px;min-width:0}
+.estado .t{font-weight:700} .estado .d{font-size:13.5px;color:var(--d-txt2)}
+.esqueleto{height:52px;border-radius:10px;background:linear-gradient(90deg,#0F172A,#1E293B,#0F172A);margin-bottom:8px}
+.erro-bloco{border:1px solid #7F1D1D;background:rgba(127,29,29,.15);border-radius:10px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+@container console (max-width: 820px){
+  .d-tab{border:0}
+  .d-tab thead{display:none}
+  .d-tab,.d-tab tbody,.d-tab tr,.d-tab td{display:block;width:100%}
+  .d-tab tr{border:1px solid var(--d-linha);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--d-card)}
+  .d-tab td{padding:4px 0;border:0}
+  .d-tab td:last-child{width:100%}
+  .d-tab td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2)}
+  .d-tab td .d-btn{width:100%}
+}
+
+/* gaveta e diálogo (escuros, do console) */
+.fundo{position:fixed;inset:0;background:rgba(2,6,23,.6);z-index:40;display:none}
+.fundo.aberto{display:block}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(600px,100%);background:var(--d-card);color:var(--d-txt);z-index:41;display:none;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.45);border-left:1px solid var(--d-linha)}
+.gaveta.aberto{display:flex}
+.gaveta :focus-visible,.dialogo :focus-visible{outline-color:var(--d-azul)}
+.pn-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:14px 18px;border-bottom:1px solid var(--d-linha)}
+.pn-cab h2{font-size:17px}
+.pn-corpo{padding:18px;overflow:auto;flex:1;min-height:0}
+.pn-rodape{padding:12px 18px;border-top:1px solid var(--d-linha);display:flex;flex-wrap:wrap;gap:8px}
+.fechar{background:transparent;border:0;font-size:18px;cursor:pointer;min-width:40px;min-height:40px;border-radius:8px;color:var(--d-txt)}
+.bloco{margin-bottom:16px}
+.bloco h3{font:600 11.5px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2);margin-bottom:6px}
+.bloco ul,.bloco ol{margin:0;padding-left:18px} .bloco li{margin-bottom:4px}
+.prova{margin:0;background:#020617;border:1px solid var(--d-linha);border-radius:8px;padding:10px 12px;font:13px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:#CBD5E1}
+.campo{display:grid;gap:4px;margin-bottom:10px}
+.campo label{font-size:13px;color:var(--d-txt2)}
+.campo input,.campo textarea,.campo select{border:1px solid #334155;background:#0F172A;color:var(--d-txt);border-radius:8px;padding:8px 10px;min-height:40px;width:100%}
+.campo .dica{font-size:12.5px;color:var(--d-txt2)}
+.campo .erro{font-size:12.5px;color:#FCA5A5}
+.decidir{border:1px solid #334155;border-radius:10px;padding:12px;margin-top:4px;background:#0F172A}
+.trilha{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.trilha li{font-size:13.5px;border-left:2px solid #334155;padding-left:10px}
+.trilha .q{color:var(--d-txt2);font-family:var(--mono);font-size:12.5px}
+.d-link{color:var(--d-azul)}
+.dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,calc(100% - 32px));background:var(--d-card);color:var(--d-txt);border:1px solid #334155;border-radius:14px;z-index:51;display:none;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.dialogo.aberto{display:block}
+.fundo-d{position:fixed;inset:0;background:rgba(2,6,23,.7);z-index:50;display:none}
+.fundo-d.aberto{display:block}
+.chave{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#020617;border:1px solid #334155;border-radius:8px;padding:10px 12px}
+.chave code{font:600 14px var(--mono);color:#FDE68A;overflow-wrap:anywhere;flex:1 1 240px;min-width:0}
+.passos{margin:0;padding-left:20px} .passos li{margin-bottom:8px}
+.passos code,.d-cartao code{font-family:var(--mono);font-size:13px;background:#1E293B;border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+
+/* e-mail (claro) */
+.caixa{padding:20px;max-width:980px;margin-inline:auto}
+.email{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.email-cab{padding:12px 16px;border-bottom:1px solid var(--line);display:grid;gap:2px;font-size:13.5px;color:var(--ink-2)}
+.email-cab b{color:var(--ink)}
+.email-corpo{padding:18px 16px;max-width:640px}
+.email-corpo ul{padding-left:18px;margin:6px 0 12px} .email-corpo li{margin-bottom:6px}
+.email-btn{display:inline-block;background:var(--gold);color:var(--on-gold);font-weight:700;border-radius:10px;padding:10px 16px;text-decoration:none}
+.email-pe{font-size:12.5px;color:var(--ink-2);border-top:1px solid var(--line);margin-top:14px;padding-top:10px}
+.selo{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.selo.crit{background:var(--crit-bg);color:var(--crit)} .selo.warn{background:var(--warn-bg);color:var(--warn)}
+
+/* notas */
+.notas{padding:20px;max-width:1000px;margin-inline:auto}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:14px;min-width:0}
+.cartao > h2{margin-bottom:8px}
+.cartao ul,.cartao ol{margin:6px 0 0;padding-left:20px} .cartao li{margin-bottom:6px}
+.decisao{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px}
+.decisao h3{font-size:15px;margin-bottom:4px}
+.decisao .rec{font-weight:700;color:var(--ok)}
+.decisao .alt{font-size:13.5px;color:var(--ink-2)}
+.cartao code{font-family:var(--mono);font-size:13px;background:var(--neutro-bg);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+
+@media (max-width: 760px){
+  .console{padding:14px}
+  .caixa,.notas{padding:14px}
+}
+</style>
+</head>
+<body>
+
+<div class="proto" role="region" aria-label="Controles do protótipo">
+  <span class="titulo">Vigia de código · protótipo v1 (a aprovar)</span>
+  <div class="abas" role="group" aria-label="O que ver">
+    <button class="aba" type="button" data-vista="console" aria-pressed="true">Console › Vigia de código</button>
+    <button class="aba" type="button" data-vista="email" aria-pressed="false">O aviso por e-mail</button>
+    <button class="aba" type="button" data-vista="notas" aria-pressed="false">Notas e decisões</button>
+  </div>
+  <span class="nota">Os achados, os arquivos, as datas e os números desta tela são inventados. Os botões tracejados de "Situação do protótipo" trocam o estado; não existem no app.</span>
+</div>
+
+<!-- ───────────── 1. CONSOLE › VIGIA DE CÓDIGO ───────────── -->
+<section class="vista ativa" id="v-console" aria-label="Console da distribuição, aba Vigia de código">
+  <div class="console">
+    <div class="d-sobre">Console da distribuição</div>
+    <h1>Vigia de código</h1>
+    <div class="d-nav" aria-label="Abas do console (ilustração)"><span>Frota</span><span>Telemetria</span><span>Licenças</span><span>Atualizações</span><span>Integrações</span><span>Dependências</span><span>Mister</span><span>Atendente</span><span class="atual">Vigia de código<span class="ponto" aria-label="4 pedem atenção">4</span></span><span>Avisos</span><span>Auditoria</span><span>Usuários</span></div>
+
+    <div class="ctls" role="group" aria-label="Situação do protótipo">
+      Situação do protótipo:
+      <button type="button" class="ctl" data-est="entregando" aria-pressed="true">entregando, com achados</button>
+      <button type="button" class="ctl" data-est="limpo" aria-pressed="false">entregando, nada pede atenção</button>
+      <button type="button" class="ctl" data-est="sem" aria-pressed="false">sem volta há 9 h</button>
+      <button type="button" class="ctl" data-est="nunca" aria-pressed="false">nunca entregou</button>
+      <button type="button" class="ctl" data-est="carregando" aria-pressed="false">carregando</button>
+      <button type="button" class="ctl" data-est="erro" aria-pressed="false">erro</button>
+      <button type="button" class="ctl" data-perfil="tecnico" aria-pressed="false">entrar como Técnico</button>
+    </div>
+
+    <p class="d-sub">O vigia é a rotina na nuvem da Anthropic que confere cada mudança na <code>main</code> a cada 3 horas (às 02, 05, 08, 11, 14, 17, 20 e 23 h). Às 08:00 ele faz a volta funda, com a suíte inteira e as dependências. No fim de toda volta ele entrega aqui o que viu, mesmo quando não acha nada. Ele não corrige o código nem abre PR: quem corrige é você, a partir do que está aqui.</p>
+
+    <!-- A situação do vigia -->
+    <div id="est-entregando" class="estado" role="status">
+      <div class="txt">
+        <div class="t">✅ O vigia está entregando</div>
+        <div class="d">Última volta hoje às <span class="mono">17:04</span>: curta, 1 commit (#1700), 3.636 testes verdes. A próxima é por volta das <span class="mono">20:04</span>.</div>
+      </div>
+      <button type="button" class="d-btn" data-parte-ir="voltas">Ver as voltas</button>
+    </div>
+    <div id="est-sem" class="estado ruim" role="status" hidden>
+      <div class="txt">
+        <div class="t">⚠️ Sem volta desde hoje às <span class="mono">08:04</span> (há 9 h)</div>
+        <div class="d">O vigia roda a cada 3 horas, então já faltaram 3 voltas. Avisamos a Diretoria por e-mail às <span class="mono">12:10</span>. Isso não quer dizer que o código está bem: quer dizer que ninguém conferiu. Veja em claude.ai/code › Rotinas › "Vigia de código do Regem" se a rotina está ligada e o que a última volta disse.</div>
+      </div>
+    </div>
+    <div id="est-nunca" class="estado neutro" role="status" hidden>
+      <div class="txt">
+        <div class="t">O vigia ainda não entregou nenhuma volta</div>
+        <div class="d">Para ele entregar aqui, gere a chave em "Chave do vigia" e cole na nuvem da Anthropic, com os passos que aparecem lá. A primeira entrega chega na volta seguinte.</div>
+      </div>
+      <button type="button" class="d-btn pri" data-parte-ir="chave">Chave do vigia</button>
+    </div>
+
+    <div class="d-partes" role="group" aria-label="Partes do vigia">
+      <button type="button" class="d-parte" data-parte="achados" aria-pressed="true">Achados</button>
+      <button type="button" class="d-parte" data-parte="voltas" aria-pressed="false">Voltas</button>
+      <button type="button" class="d-parte" data-parte="chave" aria-pressed="false">Chave do vigia</button>
+    </div>
+
+    <!-- ── Parte: Achados ── -->
+    <div id="p-achados">
+      <div id="ach-carregando" hidden aria-busy="true" aria-label="Carregando os achados">
+        <div class="esqueleto"></div><div class="esqueleto"></div><div class="esqueleto"></div>
+      </div>
+      <div id="ach-erro" class="erro-bloco" role="alert" hidden>
+        <span>Não consegui ler os achados do vigia. O que já estava aqui não foi apagado.</span>
+        <button type="button" class="d-btn">Tentar de novo</button>
+      </div>
+
+      <div id="ach-dados">
+        <div class="d-situacoes" role="group" aria-label="Situação dos achados">
+          <button type="button" class="d-sit" data-sit="atencao" aria-pressed="true">Pedem atenção<b>4</b></button>
+          <button type="button" class="d-sit" data-sit="tarefa" aria-pressed="false">Virou tarefa<b>1</b></button>
+          <button type="button" class="d-sit" data-sit="corrigido" aria-pressed="false">Corrigidos<b>1</b></button>
+          <button type="button" class="d-sit" data-sit="nsa" aria-pressed="false">Não se aplica<b>1</b></button>
+          <button type="button" class="d-sit" data-sit="todos" aria-pressed="false">Todos<b>7</b></button>
+        </div>
+        <div class="d-filtros">
+          <label for="ach-busca" class="sr">Buscar achado</label>
+          <input id="ach-busca" class="d-busca" type="search" placeholder="Buscar por título, arquivo ou regra V">
+          <label for="ach-tipo">Tipo</label>
+          <select id="ach-tipo" class="d-select"><option value="">Todos</option><option value="prova">Com prova</option><option value="suspeita">Suspeitas</option></select>
+          <label for="ach-grav">Gravidade</label>
+          <select id="ach-grav" class="d-select"><option value="">Todas</option><option value="critica">Crítica</option><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option></select>
+        </div>
+
+        <table class="d-tab">
+          <caption class="sr">Achados do vigia de código</caption>
+          <thead><tr><th scope="col">Gravidade</th><th scope="col">Achado</th><th scope="col">Visto</th><th scope="col">Situação</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+          <tbody id="ach-linhas">
+            <tr data-sit="atencao" data-tipo="prova" data-grav="critica">
+              <td data-rot="Gravidade"><span class="d-selo crit">Crítica</span></td>
+              <td data-rot="Achado"><b>A lista de brindes lê de outra empresa quando a loja vem vazia</b><div class="onde">backend/src/modules/brindes/brindes.service.ts:148 · regra multi-empresa</div></td>
+              <td data-rot="Visto" class="fraco">1 vez · hoje <span class="mono">17:04</span></td>
+              <td data-rot="Situação"><span class="d-selo crit">Novo</span></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="atencao" data-tipo="prova" data-grav="alta">
+              <td data-rot="Gravidade"><span class="d-selo alta">Alta</span></td>
+              <td data-rot="Achado"><b>O "hoje" da agenda de retiradas sai do <span class="mono">current_date</span> do banco</b><div class="onde">backend/src/modules/agenda-retirada/agenda-retirada.service.ts:77 · V46</div></td>
+              <td data-rot="Visto" class="fraco">5 vezes · corrigido em 02/12 e visto de novo hoje <span class="mono">14:04</span></td>
+              <td data-rot="Situação"><span class="d-selo crit">Voltou</span></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="atencao" data-tipo="prova" data-grav="media">
+              <td data-rot="Gravidade"><span class="d-selo warn">Média</span></td>
+              <td data-rot="Achado"><b>Promessa sem <span class="mono">catch</span> no aviso ao entregador</b><div class="onde">backend/src/modules/frota/aviso-entregador.ts:33 · V3</div></td>
+              <td data-rot="Visto" class="fraco">2 vezes · desde hoje <span class="mono">14:04</span></td>
+              <td data-rot="Situação"><span class="d-selo crit">Novo</span></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="atencao" data-tipo="suspeita" data-grav="media">
+              <td data-rot="Gravidade"><span class="d-selo warn">Média</span> <span class="d-selo neutro">Suspeita</span></td>
+              <td data-rot="Achado"><b>Possível corrida no contador de reenvios do código</b><div class="onde">backend/src/modules/cliente/reenvio-codigo.service.ts:61 · V98</div></td>
+              <td data-rot="Visto" class="fraco">1 vez · hoje <span class="mono">08:04</span> (volta funda)</td>
+              <td data-rot="Situação"><span class="d-selo crit">Novo</span></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="tarefa" data-tipo="prova" data-grav="alta" hidden>
+              <td data-rot="Gravidade"><span class="d-selo alta">Alta</span></td>
+              <td data-rot="Achado"><b>Rota nova sem a linha no mapa do Mister</b><div class="onde">backend/src/modules/brindes/brindes.controller.ts:22 · V81</div></td>
+              <td data-rot="Visto" class="fraco">3 vezes · desde ontem <span class="mono">20:04</span></td>
+              <td data-rot="Situação"><span class="d-selo azul">Virou tarefa</span><div class="fraco">PR #1702</div></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="corrigido" data-tipo="prova" data-grav="alta" hidden>
+              <td data-rot="Gravidade"><span class="d-selo alta">Alta</span></td>
+              <td data-rot="Achado"><b>Migration nova sem a guarda do <span class="mono">current_schema</span></b><div class="onde">database/migrations/566_exemplo.sql:12 · V9</div></td>
+              <td data-rot="Visto" class="fraco">2 vezes · a última em 07/12</td>
+              <td data-rot="Situação"><span class="d-selo ok">Corrigido</span><div class="fraco">PR #1688</div></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+            <tr data-sit="nsa" data-tipo="prova" data-grav="baixa" hidden>
+              <td data-rot="Gravidade"><span class="d-selo neutro">Baixa</span></td>
+              <td data-rot="Achado"><b>Tabela com largura mínima no diálogo de etiquetas</b><div class="onde">frontend/src/components/etiquetas/dialogo-lote.tsx:140 · V45</div></td>
+              <td data-rot="Visto" class="fraco">6 vezes · calado desde 05/12</td>
+              <td data-rot="Situação"><span class="d-selo neutro">Não se aplica</span></td>
+              <td><button type="button" class="d-btn" data-abre="g-achado">Abrir</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <p id="ach-sem-busca" class="d-vazio" hidden>Nenhum achado com esse filtro. Limpe a busca ou escolha outra situação.</p>
+        <p id="ach-limpo" class="d-vazio" hidden>Nada pede atenção. A última volta (hoje às <span class="mono">17:04</span>) conferiu 1 commit e não achou nada. Os achados já decididos estão em "Virou tarefa", "Corrigidos" e "Não se aplica".</p>
+      </div>
+    </div>
+
+    <!-- ── Parte: Voltas ── -->
+    <div id="p-voltas" hidden>
+      <p class="d-sub">Cada volta que o vigia entregou, a mais nova primeiro. A volta sem commit novo também aparece: é o sinal de que ele está vivo. Guardamos as voltas sem achado por 90 dias.</p>
+      <table class="d-tab">
+        <caption class="sr">Voltas do vigia de código</caption>
+        <thead><tr><th scope="col">Quando</th><th scope="col">Volta</th><th scope="col">O que olhou</th><th scope="col">Testes</th><th scope="col">Achados</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-rot="Quando" class="mono">hoje 17:04</td>
+            <td data-rot="Volta">Curta</td>
+            <td data-rot="O que olhou">1 commit: #1700 (o chat do iFood e da 99)<div class="fraco">⚠️ 1 falha do vigia</div></td>
+            <td data-rot="Testes" class="mono">3.636 ✓ · 0 ✗</td>
+            <td data-rot="Achados">1 novo</td>
+            <td><button type="button" class="d-btn" data-abre="g-volta">Abrir</button></td>
+          </tr>
+          <tr>
+            <td data-rot="Quando" class="mono">hoje 14:04</td>
+            <td data-rot="Volta">Curta</td>
+            <td data-rot="O que olhou">2 commits: #1698, #1699</td>
+            <td data-rot="Testes" class="mono">1.204 ✓ · 0 ✗</td>
+            <td data-rot="Achados">1 novo, 1 voltou</td>
+            <td><button type="button" class="d-btn" data-abre="g-volta">Abrir</button></td>
+          </tr>
+          <tr>
+            <td data-rot="Quando" class="mono">hoje 11:04</td>
+            <td data-rot="Volta">Curta</td>
+            <td data-rot="O que olhou" class="fraco">Sem commit novo na main</td>
+            <td data-rot="Testes" class="fraco">—</td>
+            <td data-rot="Achados" class="fraco">—</td>
+            <td><button type="button" class="d-btn" data-abre="g-volta">Abrir</button></td>
+          </tr>
+          <tr>
+            <td data-rot="Quando" class="mono">hoje 08:04</td>
+            <td data-rot="Volta">Funda</td>
+            <td data-rot="O que olhou">9 commits, a suíte inteira, as dependências e a área "caixa, financeiro e vendas"</td>
+            <td data-rot="Testes" class="mono">6.854 ✓ · 0 ✗</td>
+            <td data-rot="Achados">1 suspeita</td>
+            <td><button type="button" class="d-btn" data-abre="g-volta">Abrir</button></td>
+          </tr>
+          <tr>
+            <td data-rot="Quando" class="mono">hoje 05:04</td>
+            <td data-rot="Volta">Curta</td>
+            <td data-rot="O que olhou" class="fraco">Sem commit novo na main</td>
+            <td data-rot="Testes" class="fraco">—</td>
+            <td data-rot="Achados" class="fraco">—</td>
+            <td><button type="button" class="d-btn" data-abre="g-volta">Abrir</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ── Parte: Chave do vigia ── -->
+    <div id="p-chave" hidden>
+      <div class="ctls" role="group" aria-label="Situação da chave (protótipo)">
+        Situação do protótipo:
+        <button type="button" class="ctl" data-ch="ligada" aria-pressed="true">chave ligada</button>
+        <button type="button" class="ctl" data-ch="sem" aria-pressed="false">sem chave</button>
+        <button type="button" class="ctl" data-ch="gerada" aria-pressed="false">acabou de gerar</button>
+        <button type="button" class="ctl" data-ch="esperando" aria-pressed="false">gerada, nenhuma entrega</button>
+      </div>
+
+      <div id="ch-tecnico" class="d-cartao" hidden>
+        <h3>Chave do vigia</h3>
+        <p class="d-sub">Só a Diretoria gera ou troca a chave do vigia. Você vê os achados e as voltas e pode decidir sobre os achados.</p>
+      </div>
+
+      <div id="ch-diretoria">
+        <div id="ch-ligada" class="d-cartao">
+          <h3>Chave do vigia <span class="d-selo ok">Ligada</span></h3>
+          <p class="d-sub">Gerada em <span class="mono">10/12 09:12</span> por Rodrigo. Última entrega com ela: hoje às <span class="mono">17:04</span>. O Regem guarda só um resumo da chave: ninguém consegue vê-la de novo, nem aqui.</p>
+          <button type="button" class="d-btn" data-dlg="dlg-trocar">Trocar a chave</button>
+        </div>
+
+        <div id="ch-sem" class="d-cartao" hidden>
+          <h3>Chave do vigia <span class="d-selo neutro">Sem chave</span></h3>
+          <p class="d-sub">Sem a chave, o Regem recusa as entregas do vigia. Gere aqui e cole na nuvem da Anthropic, como "segredo de rede". O vigia nunca vê a chave: a nuvem a põe no pedido depois que ele sai da máquina do vigia, e só nos pedidos para <code>api.dmsregem.com</code>.</p>
+          <button type="button" class="d-btn pri" data-ch-ir="gerada">Gerar a chave</button>
+        </div>
+
+        <div id="ch-gerada" class="d-cartao" hidden>
+          <h3>A chave nova</h3>
+          <p class="d-sub">Copie agora. Ela aparece só esta vez. Se fechar sem copiar, gere outra.</p>
+          <div class="chave">
+            <code id="chave-texto">rvg_EXEMPLO7KqP2xWn4bLs9TzR1vYdC3mHa8uFe</code>
+            <button type="button" class="d-btn pri" id="copiar">Copiar</button>
+            <span id="copiado" class="fraco" role="status"></span>
+          </div>
+          <h3 style="margin-top:14px">Onde colar (na nuvem da Anthropic)</h3>
+          <ol class="passos">
+            <li>Abra <b>claude.ai/code</b>, conectado com a conta da rotina do vigia.</li>
+            <li>Na tela de nova sessão, abra o seletor de ambiente (o primeiro controle na linha logo abaixo da caixa de mensagem) e edite o ambiente <b>Default</b>, que é o do vigia.</li>
+            <li>Na linha <b>Network secrets</b>, adicione um segredo:
+              <ul>
+                <li><b>Allowed websites</b>: <code>api.dmsregem.com</code></li>
+                <li><b>Custom headers</b> › <b>Header name</b>: <code>X-Regem-Vigia-Token</code></li>
+                <li><b>Prefix</b>: apague o "Bearer" e deixe vazio</li>
+                <li><b>Value</b>: cole a chave</li>
+              </ul>
+            </li>
+            <li>Clique em <b>Save changes</b>. Vale a partir da próxima volta do vigia.</li>
+          </ol>
+          <p class="d-sub">Como conferir: depois da próxima volta (no máximo 3 horas), a faixa do topo mostra "O vigia está entregando" e a volta aparece em "Voltas".</p>
+          <button type="button" class="d-btn" data-ch-ir="esperando">Já colei, fechar</button>
+        </div>
+
+        <div id="ch-esperando" class="d-cartao" hidden>
+          <h3>Chave do vigia <span class="d-selo warn">Esperando a 1ª entrega</span></h3>
+          <p class="d-sub">Gerada hoje às <span class="mono">18:20</span> por Rodrigo. Nenhuma volta chegou com ela ainda. A próxima volta do vigia é por volta das <span class="mono">20:04</span>. Se passar das <span class="mono">21:00</span> sem entrega, confira o segredo de rede na nuvem: o site, o nome do cabeçalho e o prefixo vazio.</p>
+          <button type="button" class="d-btn" data-dlg="dlg-trocar">Trocar a chave</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Gaveta: um achado -->
+<div class="fundo" data-fecha></div>
+<aside class="gaveta" id="g-achado" role="dialog" aria-modal="true" aria-labelledby="g-achado-t">
+  <div class="pn-cab">
+    <div>
+      <div class="d-selo crit">Crítica</div> <div class="d-selo crit">Novo</div>
+      <h2 id="g-achado-t" style="margin-top:6px">A lista de brindes lê de outra empresa quando a loja vem vazia</h2>
+    </div>
+    <button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button>
+  </div>
+  <div class="pn-corpo">
+    <div class="bloco">
+      <h3>Onde</h3>
+      <p class="mono" style="overflow-wrap:anywhere">backend/src/modules/brindes/brindes.service.ts:148</p>
+      <p>Regra: multi-empresa (regra inviolável do projeto: nenhuma consulta sem o filtro da empresa).</p>
+    </div>
+    <div class="bloco">
+      <h3>O que acontece</h3>
+      <p>O gerente da empresa A, com "Todas as lojas" no topo, abre Marketing › Brindes. A consulta filtra só pela loja e, com a loja vazia, cai no ramo sem filtro: vêm os brindes da empresa B junto.</p>
+    </div>
+    <div class="bloco">
+      <h3>A prova</h3>
+      <pre class="prova">Teste temporário: brindes-vazamento.spec.ts (rodado na volta das 17:04)
+  ✕ a empresa A com a loja vazia não vê o brinde da empresa B
+    Expected: 0
+    Received: 1
+Tests: 1 failed, 1 total</pre>
+    </div>
+    <div class="bloco">
+      <h3>A correção sugerida</h3>
+      <p>Pôr <span class="mono">eq(brinde.tenantId, tenantId)</span> no <span class="mono">where</span> dos dois ramos e usar o <span class="mono">sqlUnidade</span> para a loja, como nas outras listas.</p>
+    </div>
+    <div class="bloco">
+      <h3>Visto nas voltas</h3>
+      <ul><li><span class="mono">hoje 17:04</span> · curta · commit 2111a1c (#1700)</li></ul>
+      <p class="fraco" style="margin-top:6px"><a class="d-link" href="#" onclick="return false">Abrir a volta na nuvem da Anthropic ↗</a></p>
+    </div>
+    <div class="bloco">
+      <h3>Histórico</h3>
+      <ul class="trilha">
+        <li>Chegou na volta das 17:04 · <span class="q">hoje 17:11</span></li>
+        <li>E-mail à Diretoria (1 pessoa) · <span class="q">hoje 17:11</span></li>
+      </ul>
+    </div>
+
+    <div id="decidir" class="decidir" hidden>
+      <div id="dec-tarefa" hidden>
+        <div class="campo"><label for="dec-tarefa-link">Link do PR ou da tarefa (opcional)</label><input id="dec-tarefa-link" type="url" placeholder="https://github.com/…/pull/1702"></div>
+      </div>
+      <div id="dec-corrigido" hidden>
+        <div class="campo"><label for="dec-corr-link">Link do PR que corrigiu (opcional)</label><input id="dec-corr-link" type="url" placeholder="https://github.com/…/pull/1703"><span class="dica">Se o vigia achar o mesmo de novo, ele volta como "Voltou" e avisa.</span></div>
+      </div>
+      <div id="dec-nsa" hidden>
+        <div class="campo"><label for="dec-nsa-motivo">Por que não se aplica (obrigatório)</label><textarea id="dec-nsa-motivo" rows="3" aria-describedby="dec-nsa-dica"></textarea><span id="dec-nsa-dica" class="dica">No mínimo 10 letras. O vigia pode achar o mesmo de novo: aqui ele conta as vezes, mas não avisa mais.</span></div>
+      </div>
+      <div class="acoes" style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="d-btn pri" id="dec-salvar">Salvar a decisão</button>
+        <button type="button" class="d-btn" id="dec-cancelar">Cancelar</button>
+      </div>
+    </div>
+  </div>
+  <div class="pn-rodape" id="dec-botoes">
+    <button type="button" class="d-btn" data-decide="tarefa">Virou tarefa</button>
+    <button type="button" class="d-btn" data-decide="corrigido">Corrigido</button>
+    <button type="button" class="d-btn" data-decide="nsa">Não se aplica</button>
+  </div>
+</aside>
+
+<!-- Gaveta: uma volta -->
+<div class="fundo" data-fecha></div>
+<aside class="gaveta" id="g-volta" role="dialog" aria-modal="true" aria-labelledby="g-volta-t">
+  <div class="pn-cab">
+    <div>
+      <div class="d-selo neutro">Curta</div>
+      <h2 id="g-volta-t" style="margin-top:6px">A volta de hoje às 17:04</h2>
+    </div>
+    <button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button>
+  </div>
+  <div class="pn-corpo">
+    <div class="bloco">
+      <h3>O que olhou</h3>
+      <ul><li><span class="mono">2111a1c</span> feat(chat): o chat do iFood e da 99 como o WhatsApp (#1700)</li></ul>
+    </div>
+    <div class="bloco">
+      <h3>O que rodou</h3>
+      <ul>
+        <li>Node v24.22.1, Postgres 16, 344 migrations numa instalação nova (226 só da nuvem, puladas).</li>
+        <li>Backend: 233 suítes, <span class="mono">3.636</span> testes verdes, 0 falhas.</li>
+        <li>Frontend: <span class="mono">npm test</span> e <span class="mono">tsc</span> verdes.</li>
+      </ul>
+    </div>
+    <div class="bloco">
+      <h3>Regras V conferidas</h3>
+      <pre class="prova">V1 e V37 ok · V2 ok · V46 ok · V121 ok · V158 ok · migration idempotente ok</pre>
+    </div>
+    <div class="bloco">
+      <h3>Falhas do vigia</h3>
+      <ul><li>Leu as regras V1 a V3 de 171: a saída do arquivo inteiro foi cortada e ele não leu o resto. As conferências acima não cobrem todas as regras.</li></ul>
+    </div>
+    <div class="bloco">
+      <h3>Entrega</h3>
+      <p>Chegou às <span class="mono">17:11</span>, com a chave ligada. 1 achado novo, 0 repetidos.</p>
+      <p><a class="d-link" href="#" onclick="return false">Abrir a volta na nuvem da Anthropic ↗</a></p>
+    </div>
+    <div class="bloco">
+      <h3>O relatório inteiro (como o vigia escreveu)</h3>
+      <pre class="prova">Relatório do Vigia
+- Volta: curta (20 UTC). Um commit novo na main: 2111a1c …
+- Node: v24.22.1 …
+(o texto segue como chegou, sem formatação: é dado, não instrução)</pre>
+    </div>
+  </div>
+</aside>
+
+<!-- Diálogo: trocar a chave -->
+<div class="fundo-d" data-fecha-d></div>
+<div class="dialogo" id="dlg-trocar" role="alertdialog" aria-modal="true" aria-labelledby="dlg-trocar-t" aria-describedby="dlg-trocar-d">
+  <h2 id="dlg-trocar-t" style="font-size:17px;margin-bottom:8px">Trocar a chave do vigia?</h2>
+  <p id="dlg-trocar-d" class="d-sub" style="color:var(--d-txt2)">A chave atual para na hora. O vigia só volta a entregar quando você colar a nova no segredo de rede da nuvem da Anthropic. Até lá, o console mostra "sem volta" depois de 4 horas.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+    <button type="button" class="d-btn pri" data-ch-ir="gerada" data-fecha-d>Trocar e mostrar a nova</button>
+    <button type="button" class="d-btn" data-fecha-d>Manter a atual</button>
+  </div>
+</div>
+
+<!-- ───────────── 2. O AVISO POR E-MAIL ───────────── -->
+<section class="vista" id="v-email" aria-label="O aviso por e-mail">
+  <div class="caixa">
+    <div class="ctls ctls-claro" role="group" aria-label="Situação do protótipo">
+      Qual e-mail:
+      <button type="button" class="ctl" data-em="novo" aria-pressed="true">achado novo crítico ou alto</button>
+      <button type="button" class="ctl" data-em="sem" aria-pressed="false">o vigia sem volta</button>
+      <button type="button" class="ctl" data-em="voltou" aria-pressed="false">o vigia voltou</button>
+      <button type="button" class="ctl" data-em="nada" aria-pressed="false">quando NÃO sai e-mail</button>
+    </div>
+
+    <article class="email" id="em-novo">
+      <div class="email-cab">
+        <span>De: <b>Regem &lt;nao-responda@dmsregem.com&gt;</b></span>
+        <span>Para: a Diretoria do console (cada pessoa ativa, um e-mail para cada)</span>
+        <span>Assunto: <b>Vigia de código: 1 achado crítico novo e 1 que voltou</b></span>
+      </div>
+      <div class="email-corpo">
+        <p>A volta de hoje às 17:04 trouxe:</p>
+        <ul>
+          <li><span class="selo crit">Crítica · Novo</span> A lista de brindes lê de outra empresa quando a loja vem vazia — <span class="mono">brindes.service.ts</span></li>
+          <li><span class="selo warn">Alta · Voltou</span> O "hoje" da agenda de retiradas sai do current_date do banco — <span class="mono">agenda-retirada.service.ts</span> (estava corrigido desde 02/12)</li>
+        </ul>
+        <p>A prova, o cenário e a correção sugerida estão no console. Por segurança, não vão por e-mail.</p>
+        <a class="email-btn" href="#" onclick="return false">Abrir o Vigia de código no console</a>
+        <p class="email-pe">Você recebe este e-mail porque é da Diretoria no console da distribuição. Sai um e-mail por volta, só quando há achado novo crítico ou alto, ou um corrigido que voltou. Achados de gravidade média e baixa e as suspeitas ficam só no console.</p>
+      </div>
+    </article>
+
+    <article class="email" id="em-sem" hidden>
+      <div class="email-cab">
+        <span>De: <b>Regem &lt;nao-responda@dmsregem.com&gt;</b></span>
+        <span>Para: a Diretoria do console</span>
+        <span>Assunto: <b>Vigia de código sem volta desde 08:04</b></span>
+      </div>
+      <div class="email-corpo">
+        <p>O vigia roda a cada 3 horas e a última volta chegou hoje às 08:04. Já são mais de 4 horas sem entrega. Isso não quer dizer que o código está bem: quer dizer que ninguém conferiu.</p>
+        <p>O que olhar:</p>
+        <ul>
+          <li>Em claude.ai/code › Rotinas › "Vigia de código do Regem": se a rotina está ligada e o que a última volta disse.</li>
+          <li>No console, em Vigia de código › Chave do vigia: se a chave foi trocada sem colar a nova na nuvem.</li>
+        </ul>
+        <a class="email-btn" href="#" onclick="return false">Abrir o Vigia de código no console</a>
+        <p class="email-pe">Sai um e-mail por episódio. Quando o vigia voltar a entregar, você recebe outro avisando.</p>
+      </div>
+    </article>
+
+    <article class="email" id="em-voltou" hidden>
+      <div class="email-cab">
+        <span>De: <b>Regem &lt;nao-responda@dmsregem.com&gt;</b></span>
+        <span>Para: a Diretoria do console</span>
+        <span>Assunto: <b>Vigia de código voltou a entregar</b></span>
+      </div>
+      <div class="email-corpo">
+        <p>O vigia ficou sem entregar de hoje às 08:04 até as 17:11 (9 horas). A volta das 17:04 chegou: 1 commit conferido e nenhum achado novo.</p>
+        <a class="email-btn" href="#" onclick="return false">Abrir o Vigia de código no console</a>
+      </div>
+    </article>
+
+    <div class="cartao" id="em-nada" hidden>
+      <h2>Quando NÃO sai e-mail</h2>
+      <ul>
+        <li>Volta sem achado, ou só com achados de gravidade média ou baixa, ou só com suspeitas: só a contagem na aba "Vigia de código".</li>
+        <li>Achado repetido (o mesmo arquivo, a mesma regra V e o mesmo título de uma volta anterior): soma "visto N vezes", sem e-mail.</li>
+        <li>Achado marcado "Não se aplica": o vigia pode achar de novo; o console conta, mas fica calado.</li>
+        <li>Achado em "Virou tarefa": conta as vezes, sem e-mail, até ser marcado "Corrigido".</li>
+        <li>Sem a chave do e-mail no servidor (o <code>RESEND_API_KEY</code>): o aviso fica só no console, e a parte "Voltas" diz que o e-mail não saiu.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────── 3. NOTAS E DECISÕES ───────────── -->
+<section class="vista" id="v-notas" aria-label="Notas e decisões">
+  <div class="notas">
+    <div class="cartao">
+      <h2>O que achei (09/12/2026)</h2>
+      <ul>
+        <li>O vigia roda desde 19/11/2026 como uma rotina na nuvem da Anthropic, a "Vigia de código do Regem". São 8 voltas por dia, e a funda é às 08:00. A volta de hoje às 17:04 olhou o #1700: 233 suítes e 3.636 testes verdes, frontend verde, nada achado.</li>
+        <li>O relatório fica só no registro da sessão, na nuvem da Anthropic. Nada no Regem o lê, ninguém é avisado e não há onde decidir sobre um achado. O prompt proíbe issue e comentário no GitHub: o repositório é público e uma falha de segurança ficaria exposta antes da correção.</li>
+        <li>Na volta das 17:04, ele leu só as regras V1 a V3 de 171. A saída do arquivo inteiro foi cortada, e ele mesmo disse que não leu o resto. O prompt muda junto (VG-10).</li>
+        <li>O Regem já tem o que precisa: o console da distribuição com Diretoria e Técnico (login com MFA), o modelo de lista das Dependências, a auditoria da distribuição e o envio de e-mail pelo Resend, que já manda o código do cadastro.</li>
+        <li>A nuvem da Anthropic tem o "segredo de rede" (Network secrets) no ambiente. A chave fica fora da máquina do vigia, e o proxy da Anthropic a põe no pedido depois que ele sai, só para o site que você listar (documentação: code.claude.com/docs/en/cloud-environments). A documentação diz que a variável do ambiente, ao contrário, qualquer sessão do ambiente lê.</li>
+      </ul>
+    </div>
+
+    <div class="cartao">
+      <h2>Decisões (a recomendada primeiro)</h2>
+
+      <div class="decisao"><h3>VG-1 · Onde ler os achados</h3>
+        <p><span class="rec">Recomendado:</span> uma aba "Vigia de código" no console da distribuição, para a Diretoria e o Técnico. A loja nunca vê.</p>
+        <p class="alt">Outras: uma issue no GitHub (o repositório é público, então a falha fica exposta antes da correção); o Notion (você descartou o Notion como fonte do vigia em 18/11); só o e-mail (sem histórico e sem decisão).</p></div>
+
+      <div class="decisao"><h3>VG-2 · Como o relatório chega</h3>
+        <p><span class="rec">Recomendado:</span> no fim de TODA volta, o vigia manda ao Regem o relatório em partes (as voltas, os commits, os testes, os achados, as suspeitas e as falhas dele) por <span class="mono">POST /api/v1/vigia/voltas</span>. Manda também a volta sem commit: é o sinal de que está vivo.</p>
+        <p class="alt">Outra: o Regem buscar na Anthropic. Não há uma API pública para ler as voltas de uma rotina.</p></div>
+
+      <div class="decisao"><h3>VG-3 · A chave do vigia</h3>
+        <p><span class="rec">Recomendado:</span> a Diretoria gera a chave no console e ela aparece uma vez só. O Regem guarda só o resumo (sha256), e trocar a chave desliga a anterior na hora. Na nuvem da Anthropic, a chave vai como segredo de rede do ambiente, presa a <span class="mono">api.dmsregem.com</span> no cabeçalho <span class="mono">X-Regem-Vigia-Token</span>. O vigia nunca vê a chave, e ela só abre esta porta: o resto da API continua pedindo o login de sempre.</p>
+        <p class="alt">Outras: a variável do ambiente (qualquer sessão do ambiente lê, inclusive o próprio vigia); uma variável no Dokploy (trocar exige deploy e não fica na auditoria).</p></div>
+
+      <div class="decisao"><h3>VG-4 · Sem volta vira aviso</h3>
+        <p><span class="rec">Recomendado:</span> mais de 4 horas sem entrega (o vigia roda a cada 3 horas) mostra "Sem volta desde HH:MM" no console e manda um e-mail, um por episódio. Quando a volta chega, o episódio fecha com o e-mail "voltou a entregar". Nunca mostrar "em dia" sem uma volta (V153: "não medido" não é "ok").</p></div>
+
+      <div class="decisao"><h3>VG-5 · O achado repetido</h3>
+        <p><span class="rec">Recomendado:</span> a mesma impressão (o arquivo, a regra V e o título, sem espaços nem maiúsculas) soma "visto N vezes" e não avisa de novo. O achado em "Não se aplica" fica calado. O "Corrigido" que aparece de novo reabre como "Voltou" e avisa.</p>
+        <p class="alt">Outra: um achado por volta (8 voltas por dia viram dezenas de linhas iguais).</p></div>
+
+      <div class="decisao"><h3>VG-6 · O aviso</h3>
+        <p><span class="rec">Recomendado:</span> e-mail a cada pessoa da Diretoria ativa no console, pelo Resend que o Regem já usa. Sai um por volta, só com achado novo crítico ou alto, ou com um corrigido que voltou. O e-mail leva o título, a gravidade e o arquivo. A prova fica só no console, atrás do login com MFA. Média, baixa e suspeita ficam só na contagem da aba.</p>
+        <p class="alt">Outras: WhatsApp pelo Mister (mistura o plano da loja com o da distribuição); o aviso no celular que a própria nuvem manda (o vigia já tenta, mas não fica guardado nem tem decisão).</p></div>
+
+      <div class="decisao"><h3>VG-7 · Decidir sobre o achado</h3>
+        <p><span class="rec">Recomendado:</span> "Virou tarefa" (link opcional), "Corrigido" (link do PR opcional) e "Não se aplica" (motivo obrigatório, no mínimo 10 letras), mais "Desfazer a decisão". A Diretoria e o Técnico decidem. Cada decisão vai à auditoria da distribuição, com quem e quando, e a ação leva a situação que a tela mostrou (409 se mudou no meio, V141).</p></div>
+
+      <div class="decisao"><h3>VG-8 · O texto do vigia é dado</h3>
+        <p><span class="rec">Recomendado:</span> a porta aceita só os campos da lista, cada um com tamanho máximo, e recusa o resto com o motivo (V158). O texto aparece como texto puro, nunca como HTML. A mesma volta mandada duas vezes (pelo id da sessão) não duplica (V149).</p></div>
+
+      <div class="decisao"><h3>VG-9 · Quanto tempo guardar</h3>
+        <p><span class="rec">Recomendado:</span> a volta sem achado fica 90 dias. Os achados ficam guardados, com as voltas em que apareceram.</p></div>
+
+      <div class="decisao"><h3>VG-10 · O prompt do vigia muda junto</h3>
+        <p><span class="rec">Recomendado:</span> um passo novo, "Entregar ao Regem", que monta o JSON, manda com <span class="mono">curl</span> e escreve o código da resposta no relatório. As regras V passam a ser lidas em partes até a última linha. Ele continua sem push, PR e issue.</p></div>
+    </div>
+
+    <div class="cartao">
+      <h2>As fases (uma PR só no fim, como você pediu em 02/12)</h2>
+      <ol>
+        <li><b>G1 · servidor.</b> Uma migration só da nuvem (a 572), com <span class="mono">vigia_codigo_chave</span>, <span class="mono">vigia_codigo_volta</span>, <span class="mono">vigia_codigo_achado</span>, <span class="mono">vigia_codigo_achado_volta</span> e <span class="mono">vigia_codigo_sinal</span> (o "codigo" no nome separa do vigia de incidentes do servidor da loja, a mig 414), sem <span class="mono">tenant_id</span>: é dado da distribuição e não vai para a loja. Junto: a porta da entrega com a chave, as leituras e as decisões do console, a rotina "sem volta" a cada 15 minutos e o e-mail.</li>
+        <li><b>G2 · a aba no console:</b> Achados, Voltas e Chave do vigia, no modelo da aba Dependências. Responsiva, sem barra de rolagem horizontal.</li>
+        <li><b>G3 · o vigia:</b> o prompt da rotina atualizado (VG-10). Depois do deploy, você gera a chave e cola na nuvem. Eu confiro na primeira volta que ela chegou.</li>
+      </ol>
+    </div>
+
+    <div class="cartao">
+      <h2>O que fica com você</h2>
+      <ol>
+        <li>Aprovar este protótipo (ou mudar o que quiser).</li>
+        <li>Depois do deploy: no console, Vigia de código › Chave do vigia › "Gerar a chave". Copiar.</li>
+        <li>Em claude.ai/code, no ambiente <b>Default</b> › <b>Network secrets</b>, o site <span class="mono">api.dmsregem.com</span>, o cabeçalho <span class="mono">X-Regem-Vigia-Token</span>, o prefixo vazio e a chave › <b>Save changes</b>.</li>
+      </ol>
+      <p class="sub peq" style="margin-top:8px">Eu não vejo nem guardo a chave: ela vai do console direto para a nuvem, pelas suas mãos.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+  // As vistas do protótipo.
+  $$('.aba').forEach((b) => b.addEventListener('click', () => {
+    $$('.aba').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $$('.vista').forEach((v) => v.classList.toggle('ativa', v.id === `v-${b.dataset.vista}`));
+  }));
+
+  // As partes da aba (Achados, Voltas, Chave do vigia).
+  const irParte = (p) => {
+    $$('.d-parte').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.parte === p)));
+    ['achados', 'voltas', 'chave'].forEach((k) => ($(`#p-${k}`).hidden = k !== p));
+  };
+  $$('.d-parte').forEach((b) => b.addEventListener('click', () => irParte(b.dataset.parte)));
+  $$('[data-parte-ir]').forEach((b) => b.addEventListener('click', () => irParte(b.dataset.parteIr)));
+
+  // A situação do vigia (protótipo).
+  const est = (k) => {
+    $$('[data-est]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.est === k)));
+    $('#est-entregando').hidden = !(k === 'entregando' || k === 'limpo');
+    $('#est-sem').hidden = k !== 'sem';
+    $('#est-nunca').hidden = k !== 'nunca';
+    $('#ach-carregando').hidden = k !== 'carregando';
+    $('#ach-erro').hidden = k !== 'erro';
+    $('#ach-dados').hidden = k === 'carregando' || k === 'erro';
+    $('#ach-linhas').closest('table').hidden = k === 'limpo' || k === 'nunca';
+    $('#ach-limpo').hidden = k !== 'limpo';
+    if (k === 'nunca') $('#ach-sem-busca').hidden = true;
+  };
+  $$('[data-est]').forEach((b) => b.addEventListener('click', () => est(b.dataset.est)));
+
+  // Perfil Técnico: vê os achados e as voltas, não gera a chave.
+  $('[data-perfil]').addEventListener('click', (ev) => {
+    const b = ev.currentTarget;
+    const tec = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(tec));
+    $('#ch-tecnico').hidden = !tec;
+    $('#ch-diretoria').hidden = tec;
+  });
+
+  // Achados: situação, tipo, gravidade e busca.
+  let sit = 'atencao';
+  const filtrar = () => {
+    const termo = $('#ach-busca').value.trim().toLowerCase();
+    const tipo = $('#ach-tipo').value, grav = $('#ach-grav').value;
+    let n = 0;
+    $$('#ach-linhas tr').forEach((tr) => {
+      const ok = (sit === 'todos' || tr.dataset.sit === sit) && (!tipo || tr.dataset.tipo === tipo) && (!grav || tr.dataset.grav === grav) && (!termo || tr.textContent.toLowerCase().includes(termo));
+      tr.hidden = !ok; if (ok) n++;
+    });
+    $('#ach-sem-busca').hidden = n > 0;
+  };
+  $$('#ach-dados .d-sit').forEach((b) => b.addEventListener('click', () => { $$('#ach-dados .d-sit').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); sit = b.dataset.sit; filtrar(); }));
+  ['#ach-busca', '#ach-tipo', '#ach-grav'].forEach((s) => $(s).addEventListener('input', filtrar));
+
+  // A chave (protótipo).
+  const ch = (k) => {
+    $$('[data-ch]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.ch === k)));
+    ['ligada', 'sem', 'gerada', 'esperando'].forEach((x) => ($(`#ch-${x}`).hidden = x !== k));
+  };
+  $$('[data-ch]').forEach((b) => b.addEventListener('click', () => ch(b.dataset.ch)));
+  $$('[data-ch-ir]').forEach((b) => b.addEventListener('click', () => ch(b.dataset.chIr)));
+  $('#copiar').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('#chave-texto').textContent); $('#copiado').textContent = 'Copiada.'; }
+    catch { const r = document.createRange(); r.selectNodeContents($('#chave-texto')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('#copiado').textContent = 'Selecionada: use Ctrl+C.'; }
+  });
+
+  // Decidir sobre o achado (dentro da gaveta).
+  const fecharDecisao = () => { $('#decidir').hidden = true; $('#dec-botoes').hidden = false; };
+  $$('[data-decide]').forEach((b) => b.addEventListener('click', () => {
+    ['tarefa', 'corrigido', 'nsa'].forEach((k) => ($(`#dec-${k}`).hidden = k !== b.dataset.decide));
+    $('#decidir').hidden = false; $('#dec-botoes').hidden = true;
+    $(`#dec-${b.dataset.decide}`).querySelector('input,textarea').focus();
+  }));
+  $('#dec-cancelar').addEventListener('click', fecharDecisao);
+  $('#dec-salvar').addEventListener('click', fecharDecisao);
+
+  // E-mails.
+  $$('[data-em]').forEach((b) => b.addEventListener('click', () => {
+    $$('[data-em]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    ['novo', 'sem', 'voltou', 'nada'].forEach((k) => ($(`#em-${k}`).hidden = k !== b.dataset.em));
+  }));
+
+  // Gaveta e diálogo: abre pelo botão, fecha no ✕, no fundo e no Esc (só o de cima); o foco volta para quem abriu.
+  const pilha = [];
+  const abrir = (el, fundo, quem) => { el.classList.add('aberto'); fundo.classList.add('aberto'); pilha.push({ el, fundo, quem }); (el.querySelector('.fechar') || el.querySelector('button'))?.focus(); };
+  const fecharTopo = () => { const t = pilha.pop(); if (!t) return; t.el.classList.remove('aberto'); t.fundo.classList.remove('aberto'); if (t.el.classList.contains('gaveta')) fecharDecisao(); t.quem?.focus?.(); };
+  document.addEventListener('click', (ev) => {
+    const g = ev.target.closest('[data-abre]');
+    if (g) { const el = document.getElementById(g.dataset.abre); abrir(el, el.previousElementSibling, g); return; }
+    const d = ev.target.closest('[data-dlg]');
+    if (d) { abrir(document.getElementById(d.dataset.dlg), $('.fundo-d'), d); return; }
+    if (ev.target.closest('[data-fecha], [data-fecha-d]')) fecharTopo();
+  });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') fecharTopo(); });
+})();
+</script>
+</body>
+</html>
