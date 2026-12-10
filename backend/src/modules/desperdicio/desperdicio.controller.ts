@@ -7,7 +7,6 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
-import { periodoDaConsulta } from '../../common/periodo';
 import { DesperdicioService } from './desperdicio.service';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { MOTIVOS_DESPERDICIO, exigirMotivo } from './motivos';
@@ -59,18 +58,20 @@ export class DesperdicioController {
     return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
   }
 
-  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` limita pela data do desperdício; sem eles, tudo.
+  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` (ou `?dias=N`) limita pela data do desperdício; sem eles, tudo.
   // O custo (base do valor da perda em R$) só sai para quem tem "ver valores em R$" — a mesma
   // regra da lista de produtos. Antes saía para qualquer um com a tela de estoque.
   @Get()
   @RequirePerm('estoque', 'ver')
-  findAll(
+  async findAll(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
+    @Query('dias') dias?: string,
   ) {
-    const periodo = periodoDaConsulta(inicio, fim);
+    // `?dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA, resolvidos aqui — a tela não sabe o fuso dela.
+    const periodo = await this.service.periodoDaLista(user.tenantId, atual, { inicio, fim, dias });
     return this.service.findAll(user, atual, periodo).then((lista) => lista.map((d) => semCustoSeNaoVe(user, d)));
   }
 }

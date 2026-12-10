@@ -1164,8 +1164,9 @@ export const api = {
     req(`/ordens-producao/${id}/cancelar`, { method: 'POST', body: JSON.stringify({ motivo }) }),
   ordemRecorrencia: (body: Record<string, unknown>) =>
     req('/ordens-producao/recorrencia', { method: 'POST', body: JSON.stringify(body) }),
-  ordensRelatorio: (de: string, ate: string) =>
-    req(`/ordens-producao/relatorio?de=${de}&ate=${ate}`),
+  // `dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA, resolvidos pelo servidor — a tela não sabe o fuso dela.
+  ordensRelatorio: (consulta: string) =>
+    req(`/ordens-producao/relatorio${consulta ? `?${consulta}` : ''}`),
   // Direcionamento do catálogo em massa (produto → KDS/impressora).
   direcionamento: () => req('/produtos/direcionamento'),
   setDirecionamento: (produtoIds: string[], equipamentoIds: string[], modo: 'substituir' | 'adicionar') =>

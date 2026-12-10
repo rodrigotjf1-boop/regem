@@ -544,6 +544,36 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(2);
   });
 
+  // EST-R1-87 na rodada 2 (PDF 5c7029a2): a conferência da validade vinha ANTES da consulta da chave. A nota 910 (3 kg de um item
+  // de validade opcional) tinha o reenvio idêntico recusado (400) depois que o cadastro passou a exigir a validade; a gaveta
+  // liberava a chave e o envio com "sem validade" criava o 2º rascunho. Agora a chave responde primeiro.
+  it('EST-R1-87 (R2): a validade passou a obrigatória depois da 1ª — o reenvio idêntico devolve a nota 910; com "sem validade", 409; um rascunho só', async () => {
+    const t = await empresa('Nota R1-87c');
+    const l = await loja(t, 'Loja');
+    const outra = await loja(t, 'Outra loja');
+    const farinha = await insumo(t, 'Farinha R1-87c', 'kg', l);
+    const corpo = { chave: 'nota-avulsa-87c-0001', notaRef: '910', itens: [{ itemId: farinha, qtdEsperada: 3, qtdRecebida: 3, custoUnitario: 5, unidade: 'kg' }] };
+    const primeira: any = await recebimentos().create(t, corpo as any, l);
+    // O cadastro passa a exigir a validade no recebimento (outra pessoa, em Estoque › Produtos).
+    await q(`update item_estoque set validade_obrigatoria = true where id = $1`, [farinha]);
+    // A resposta da 1ª se perdeu; a gaveta reenvia o MESMO formulário com a mesma chave → a mesma nota (antes: 400 da validade).
+    const segunda: any = await recebimentos().create(t, JSON.parse(JSON.stringify(corpo)), l);
+    expect(segunda.id).toBe(primeira.id);
+    // Outro conteúdo com a mesma chave ("sem validade" marcado): 409 com o gravado, nunca o 2º rascunho.
+    const e = await recusa(recebimentos().create(t, { ...corpo, itens: [{ ...corpo.itens[0], validadeIndefinida: true }] } as any, l));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'NOTA_JA_CRIADA', nota: { id: primeira.id, notaRef: '910', itens: 1 } });
+    // A mesma chave em outra loja: 409 sem mostrar a nota (a loja da operação vale antes da chave).
+    const deOutra = await recusa(recebimentos().create(t, JSON.parse(JSON.stringify(corpo)), outra));
+    expect(deOutra).toBeInstanceOf(ConflictException);
+    expect(JSON.stringify(deOutra.getResponse())).not.toContain(primeira.id);
+    expect(await q(`select id, nota_ref from recebimento where tenant_id = $1 and deleted_at is null`, [t])).toEqual([{ id: primeira.id, nota_ref: '910' }]);
+    expect(await movimentos(farinha)).toEqual([]); // rascunho: nada entrou no estoque
+    // Uma chave NOVA com o mesmo formulário segue a regra de agora: a validade obrigatória é exigida (400) e nada é gravado.
+    expect(await recusa(recebimentos().create(t, { ...corpo, chave: 'nota-avulsa-87c-0002' } as any, l))).toBeInstanceOf(BadRequestException);
+    expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(1);
+  });
+
   it('EST-R1-87: duas gravações da mesma chave ao mesmo tempo → uma nota só; a de outra loja ou excluída → 409', async () => {
     const t = await empresa('Nota R1-87b');
     const a = await loja(t, 'Loja A');

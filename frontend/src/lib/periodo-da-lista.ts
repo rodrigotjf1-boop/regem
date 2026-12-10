@@ -1,12 +1,21 @@
-// O PERÍODO DOS ATALHOS "Últimos N dias" das listas (EST-R1-97 da auditoria do Estoque, rodada 1 de 06/12/2026 — V46).
-// "Últimos 7 dias" são SETE datas civis contando hoje: o início é hoje − 6, não hoje − 7. A conta antiga (hoje − N) trazia N + 1
-// datas — em 01/01 as vistorias de 25/12 a 01/01 (oito datas) entravam todas, e no relatório de Ordens o atalho de 06/12 incluía
-// 29/11 (três ordens onde os sete dias tinham duas). Uma função só para as listas (`ui/lista.tsx`, `consultaDoPeriodo`) e para o
-// relatório de Ordens (`ordens/relatorio.tsx`); o dia é o da loja (`hoje-na-loja.ts`), nunca o UTC.
-import { diasAtrasNaLoja, hojeNaLoja } from './hoje-na-loja';
+// O PERÍODO DOS ATALHOS "Últimos N dias" das listas (EST-R1-97 da auditoria do Estoque — V46).
+//
+// Rodada 1 (06/12/2026): "Últimos 7 dias" são SETE datas civis contando hoje — a conta antiga (hoje − 7) trazia oito.
+// Rodada 2 (PDF 5c7029a2): a conta continuava no NAVEGADOR, e o navegador só sabe o fuso de São Paulo (`hoje-na-loja.ts`). Às
+// 03h30 UTC de 01/01 (23h30 de 31/12 em Manaus) Vistorias e Ordens pediam 26/12–01/01: a vistoria de 25/12 da loja de Manaus
+// sumia e o 01/01, ainda futuro na loja, entrava. Agora a tela manda só `dias=N` e o SERVIDOR resolve o período no dia da loja
+// em uso (`periodoDaListaDoEstoque`, o fuso gravado dela) — nas listas do Estoque (`ui/lista.tsx`, `consultaDoPeriodo`), no
+// relatório de Ordens (`ordens/relatorio.tsx`) e nas encerradas da lista de Ordens (`app/ordens-producao/page.tsx`). Nenhuma
+// delas calcula datas.
 
-/** `{ inicio, fim }` (AAAA-MM-DD, os dois inclusos) dos últimos `dias` dias contando hoje; menos de 1 dia vale como só hoje. */
-export function periodoDosUltimosDias(dias: number, agora: Date = new Date()): { inicio: string; fim: string } {
-  const n = Math.max(1, Math.trunc(Number(dias)) || 1);
-  return { inicio: diasAtrasNaLoja(n - 1, agora), fim: hojeNaLoja(agora) };
+/** O número de dias do atalho ('7', '30', '90'), inteiro de 1 a 366; vazio ou inválido = `null` (todo o período). */
+export function diasDoAtalho(v: string | number | null | undefined): number | null {
+  const n = Math.trunc(Number(v));
+  return v !== '' && v != null && Number.isFinite(n) && n >= 1 ? Math.min(n, 366) : null;
+}
+
+/** `dias=N` para a consulta (sem o `?` nem o `&`); '' quando é todo o período. */
+export function consultaDosDias(v: string | number | null | undefined): string {
+  const n = diasDoAtalho(v);
+  return n ? `dias=${n}` : '';
 }

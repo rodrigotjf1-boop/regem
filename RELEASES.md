@@ -16,6 +16,17 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
+  (10/12; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
+  devolve a nota já gravada ANTES das conferências do rascunho novo — a validade que passou a obrigatória depois da 1ª não recusa
+  mais o reenvio idêntico (o envio seguinte criava o 2º rascunho); outro conteúdo, 409 com o gravado. (2) "Últimos 7/30/90 dias"
+  de Vistorias, Desperdício, Recebimento, Pedidos e Ordens (o relatório e as encerradas) vão como `dias=N` e o servidor resolve o
+  período no dia da loja (o fuso gravado dela) — em Manaus às 23h30 de 31/12 a lista pedia 26/12–01/01. (3) O relatório
+  "Planejado × produzido" soma por unidade (grama em kg, ml em litro) e mostra cada grandeza numa linha — 1 kg + 1000 g eram
+  "1.001". (4) "Exportar planilha" nas Movimentações leva a busca que está no campo, mesmo tocado antes de a lista aplicá-la.
+  **Só `.zip`** (a API e a tela do servidor da loja andam juntas); sem `.exe` nem APK. **A nuvem** muda pelo deploy do merge:
+  a API aceita o `dias` (sem ele, as datas valem como antes) — entre o deploy da tela e o da API, a lista pode vir sem o corte
+  do período por alguns minutos (vem a mais, nunca a menos).
 - **Auditoria do Edge R7 — PDF de `f37aa0c3` (EDGE-R7-01; o auditor encerrou a auditoria do módulo), num PR (10/12; PR
   #1711; ramo `fix/aud-edge-r7-f37aa0c3`; sem migration; ERR-1756).** A reserva de espaço livre do TEMP do backup diário
   passa a ser comparada em BYTES (inteiro de 64 bits): o livre contra a reserva × 1 MB (antes do `pg_dump`) e contra a reserva

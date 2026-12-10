@@ -33,6 +33,9 @@ import { normalizarUnidade, unidadeOuPadrao } from '../estoque/unidades';
 import { porcaoNoRendimento, unidadesDoProduto } from '../../common/conversao-unidade';
 import { rendeEm } from '../fichas/fichas-carga';
 import { quantidadeNoRendimento } from './quantidade-da-ordem';
+import { totaisDoRelatorio } from './totais-do-relatorio';
+import { periodoDaListaDoEstoque, type ConsultaDoPeriodo } from '../../common/dia-do-estoque';
+import type { Periodo } from '../../common/periodo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1011,6 +1014,11 @@ export class OrdemProducaoService {
     return ((feito.rows ?? feito) as any[]).length;
   }
 
+  /** O período do relatório (EST-R1-97 R2): `dias=N` termina no dia de HOJE da loja de quem pede — a tela não sabe o fuso dela. */
+  periodoDoRelatorio(tenantId: string, unidadeId: string | null, consulta: ConsultaDoPeriodo): Promise<Periodo> {
+    return periodoDaListaDoEstoque(this.db, tenantId, unidadeId, consulta);
+  }
+
   // ── Fase 3 — Relatório planejado × produzido (onde a quebra aparece) ──────────
   async relatorio(
     tenantId: string,
@@ -1049,26 +1057,22 @@ export class OrdemProducaoService {
     });
     // Os totais saem do banco, sobre o período INTEIRO: somados na lista, paravam nas 1000 linhas
     // dela e o resumo encolhia sem aviso. `itens` continua limitado; `ordens` diz quantas são.
-    const [tot] = await this.db
+    //
+    // E POR UNIDADE (EST-R2-24 da auditoria do Estoque, PDF R2): a soma juntava os números crus de todas as ordens — 1 kg + 1000 g
+    // planejados e 0,5 kg + 500 g feitos davam "1.001 planejado, 501 produzido, 50%". Agora o banco soma por unidade da ordem e
+    // cada soma vai para a medida da família (`totaisDoRelatorio`: grama → kg, ml → litro); o que não se converte (porção,
+    // unidade, caixa) fica numa linha própria. Os campos de antes só valem com UMA unidade no período (senão `null`).
+    const grupos = await this.db
       .select({
+        unidade: ordemProducao.unidade,
         ordens: sql<number>`count(*)::int`,
         planejado: sql<string>`coalesce(sum(${ordemProducao.quantidadePlanejada}), 0)`,
         produzido: sql<string>`coalesce(sum(${ordemProducao.quantidadeProduzida}), 0)`,
       })
       .from(ordemProducao)
-      .where(and(...cond));
-    const totPlan = Number(tot?.planejado) || 0;
-    const totProd = Number(tot?.produzido) || 0;
-    return {
-      itens,
-      resumo: {
-        ordens: Number(tot?.ordens) || 0,
-        planejadoTotal: Number(totPlan.toFixed(3)),
-        produzidoTotal: Number(totProd.toFixed(3)),
-        quebraTotal: Number((totPlan - totProd).toFixed(3)),
-        aderenciaMedia: totPlan ? Number(((totProd / totPlan) * 100).toFixed(1)) : null,
-      },
-    };
+      .where(and(...cond))
+      .groupBy(ordemProducao.unidade);
+    return { itens, resumo: totaisDoRelatorio(grupos) };
   }
 
   // Job diário: ordens em aguardando_lancamento cujo dia previsto JÁ ACABOU viram pendencia_critica (sobem no painel do

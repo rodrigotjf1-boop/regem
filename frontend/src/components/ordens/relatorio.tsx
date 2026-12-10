@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { FiltroSelect, Filtros, ListaDados, Vazio, dataBr, num, texto2 } from '@/components/ui/lista';
-import { periodoDosUltimosDias } from '@/lib/periodo-da-lista';
+import { consultaDosDias } from '@/lib/periodo-da-lista';
+import { totaisDoResumo } from '@/lib/totais-do-relatorio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const PERIODOS = [
@@ -26,9 +27,9 @@ export function RelatorioOrdens() {
     setErro('');
     setDados(null);
     try {
-      // "Últimos 7 dias" = sete datas contando hoje (EST-R1-97: o início era hoje − 7 e o de 06/12 trazia as ordens de 29/11).
-      const { inicio, fim } = periodoDosUltimosDias(Number(dias));
-      setDados(await api.ordensRelatorio(inicio, fim));
+      // "Últimos 7 dias" = sete datas contando hoje NO DIA DA LOJA (EST-R1-97): a tela manda só `dias=N` e o servidor resolve
+      // pelo fuso gravado da loja — a conta no navegador era sempre a de São Paulo.
+      setDados(await api.ordensRelatorio(consultaDosDias(dias)));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar o relatório');
     }
@@ -40,12 +41,22 @@ export function RelatorioOrdens() {
   const resumo = dados?.resumo;
   const itens: any[] = dados?.itens ?? [];
   const rotuloPeriodo = PERIODOS.find((p) => p.v === periodo)?.rotulo.toLowerCase();
-  const kpi = (rotulo: string, valor: string) => (
-    <div className="rounded-md border border-border bg-card p-3">
+  // Os totais POR UNIDADE (EST-R2-24): grama já somada em kg e ml em litro pelo servidor; o que não se soma (kg × porção) vem em
+  // linhas separadas — cada valor do cartão é uma linha, nunca um número que mistura grandezas.
+  const totais = totaisDoResumo(resumo);
+  const kpi = (rotulo: string, valores: string[]) => (
+    <div className="min-w-0 rounded-md border border-border bg-card p-3">
       <dt className={`text-xs font-bold ${texto2}`}>{rotulo}</dt>
-      <dd className="font-mono text-xl font-semibold">{valor}</dd>
+      <dd className={`font-mono font-semibold [overflow-wrap:anywhere] ${valores.length > 1 ? 'text-base' : 'text-xl'}`}>
+        {valores.map((v, i) => (
+          <span key={`${rotulo}-${i}`} className="block">{v}</span>
+        ))}
+      </dd>
     </div>
   );
+  const comUnidade = (n: unknown, unidade: string) => (unidade ? `${num(n)} ${unidade}` : num(n));
+  const aderencia = (t: { aderencia: number | null; unidade: string }) =>
+    t.aderencia == null ? '—' : totais.length > 1 ? `${num(t.aderencia)}% · ${t.unidade}` : `${num(t.aderencia)}%`;
 
   return (
     <section className="space-y-3" aria-labelledby="relatorio-titulo">
@@ -68,10 +79,10 @@ export function RelatorioOrdens() {
       ) : (
         <>
           <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            {kpi('Ordens', String(resumo.ordens))}
-            {kpi('Planejado', num(resumo.planejadoTotal))}
-            {kpi('Produzido', num(resumo.produzidoTotal))}
-            {kpi('Aderência', resumo.aderenciaMedia != null ? `${num(resumo.aderenciaMedia)}%` : '—')}
+            {kpi('Ordens', [String(resumo.ordens)])}
+            {kpi('Planejado', totais.length ? totais.map((t) => comUnidade(t.planejado, t.unidade)) : ['0'])}
+            {kpi('Produzido', totais.length ? totais.map((t) => comUnidade(t.produzido, t.unidade)) : ['0'])}
+            {kpi('Aderência', totais.length ? totais.map(aderencia) : ['—'])}
           </dl>
           {itens.length === 0 ? (
             <Vazio>Nenhuma ordem concluída neste período.</Vazio>
