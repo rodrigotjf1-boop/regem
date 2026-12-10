@@ -52,6 +52,18 @@ export function Toaster() {
           >
             <Icon className="mt-0.5 h-5 w-5 flex-none" style={{ color: `hsl(${COR[t.type]})` }} />
             <p className="min-w-0 flex-1 text-sm text-foreground">{t.msg}</p>
+            {t.acao && (
+              <button
+                type="button"
+                onClick={() => {
+                  dismiss(t.id);
+                  t.acao?.aoClicar();
+                }}
+                className="min-h-8 flex-none rounded-md border border-input px-2 text-xs font-bold text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t.acao.rotulo}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => dismiss(t.id)}

@@ -85,6 +85,8 @@ export default async function roteiroConferirMarcar({ nav, base, ok, foto, largu
       if (p === '/produtos') return responder(route, PRODUTOS);
       if (p === '/produtos/categorias') return responder(route, [{ id: 'c1', nome: 'Combos', ordem: 0 }]);
       if (p === '/produtos/ifood-pelo-orzuni' || p === '/produtos/precos-na-99') return responder(route, { ligado: true });
+      // O totem e a TV (TT-1) desligados nesta loja: sem as colunas deles (o roteiro deles é o `catalogo-totem-tv`).
+      if (p === '/integracoes/publicar/canais') return responder(route, { totem: false, tv: false, semConexao: false });
       if (['/fichas', '/estoque/itens', '/setores', '/equipamento', '/delivery/integracoes'].includes(p)) return responder(route, []);
       return responder(route, {});
     });

@@ -61,11 +61,15 @@ describe('regras do preço e da pausa por canal (sem banco)', () => {
     expect(() => exigirCanalDePreco('gogem')).toThrow(/regem.*ifood.*99food/);
     expect(exigirCanalDePausa('99food')).toBe('99food');
     expect(() => exigirCanalDePausa('gogem')).toThrow(/Canal inválido/);
-    // R3 F7: a pausa do PRODUTO aceita também os canais das outras integrações do Cadastros; a da opção, não; o totem, nunca.
+    // R3 F7: a pausa do PRODUTO aceita também os canais das outras integrações do Cadastros; a da opção, não.
     expect(exigirCanalDePausaDoProduto('keeta')).toBe('keeta');
     expect(exigirCanalDePausaDoProduto('regem')).toBe('regem');
     expect(() => exigirCanalDePausa('keeta')).toThrow(/Canal inválido/);
-    expect(() => exigirCanalDePausaDoProduto('gogem')).toThrow(/integração de delivery/);
+    // Totem e TV na Gestão (TT-3, TT-4): o produto aceita `gogem` e `regemboard`; a pausa dos três da Gestão, não.
+    expect(exigirCanalDePausaDoProduto('gogem')).toBe('gogem');
+    expect(exigirCanalDePausaDoProduto('regemboard')).toBe('regemboard');
+    expect(() => exigirCanalDePausa('regemboard')).toThrow(/Canal inválido/);
+    expect(() => exigirCanalDePausaDoProduto('totem')).toThrow(/integração de delivery/);
     expect(() => exigirCanalDePausaDoProduto('')).toThrow(/Canal inválido/);
     expect(() => exigirIdDoProduto('1 or 1=1')).toThrow(/Produto inválido/);
   });
@@ -230,8 +234,27 @@ descrever('preço e pausa por canal (Postgres real)', () => {
       ['pausou_produto_no_canal', 'keeta'],
       ['reativou_produto_no_canal', 'keeta'],
     ]);
-    await expect(produtos.pausaDoCanal(t, p, 'gogem', false, ator)).rejects.toThrow(/Canal inválido/);
+    await expect(produtos.pausaDoCanal(t, p, 'totem', false, ator)).rejects.toThrow(/Canal inválido/);
     expect((await gravado(p)).canais).toEqual(['gogem', 'ifood']);
+  });
+
+  it('Totem e TV (TT-3, TT-4): `gogem` e `regemboard` põem e tiram SÓ eles; o resto da lista fica', async () => {
+    const { t, p } = await loja(true);
+    await produtos.pausaDoCanal(t, p, 'ifood', true, ator);
+    auditados.length = 0;
+    // O produto já nasce pausado no totem (pelo painel do GoGeM): reativar pela Gestão tira só ele.
+    expect(await produtos.pausaDoCanal(t, p, 'gogem', false, ator)).toMatchObject({ canal: 'gogem', mudou: true, canaisPausados: ['ifood'] });
+    expect(await produtos.pausaDoCanal(t, p, 'regemboard', true, ator)).toMatchObject({ canal: 'regemboard', mudou: true });
+    expect(await produtos.pausaDoCanal(t, p, 'regemboard', true, ator)).toMatchObject({ mudou: false });
+    expect(await produtos.pausaDoCanal(t, p, 'gogem', true, ator)).toMatchObject({ mudou: true });
+    expect((await gravado(p)).canais).toEqual(['ifood', 'regemboard', 'gogem']);
+    expect(await produtos.pausaDoCanal(t, p, 'regemboard', false, ator)).toMatchObject({ mudou: true, canaisPausados: ['ifood', 'gogem'] });
+    expect(auditados.map((a) => [a.acao, a.detalhe.canal])).toEqual([
+      ['reativou_produto_no_canal', 'gogem'],
+      ['pausou_produto_no_canal', 'regemboard'],
+      ['pausou_produto_no_canal', 'gogem'],
+      ['reativou_produto_no_canal', 'regemboard'],
+    ]);
   });
 
   it('produto de outra empresa ou inexistente: 404; e nada muda no de lá', async () => {

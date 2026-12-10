@@ -5,13 +5,14 @@ import { cn } from '@/lib/utils';
 // O "No ar / Pausado" de um canal (Gestão do catálogo › Produtos e preços). Um botão de liga/desliga (`aria-pressed` =
 // pausado); a bolinha dá a cor, o texto fica em tinta (contraste nos dois estados). `desligado` = o motivo de não poder
 // mudar agora (o "Em falta" do complemento, o servidor da loja desatualizado): o botão fica desligado e o motivo vai no
-// título e no leitor de tela.
+// título e no leitor de tela. `rotulos` troca as palavras (a TV: "À venda na TV / Esgotado na TV", TT-4).
 export function ChipPausa({
   pausado,
   onde,
   nome,
   ocupado = false,
   desligado,
+  rotulos,
   aoMudar,
 }: {
   pausado: boolean;
@@ -20,13 +21,15 @@ export function ChipPausa({
   nome: string;
   ocupado?: boolean;
   desligado?: string | null;
+  /** As palavras do chip e do leitor de tela, quando não são "No ar / Pausado". */
+  rotulos?: { noAr: string; pausado: string; leitor: string };
   aoMudar: () => void;
 }) {
   return (
     <button
       type="button"
       aria-pressed={pausado}
-      aria-label={`Pausado ${onde}: ${nome}${desligado ? ` (${desligado})` : ''}`}
+      aria-label={`${rotulos ? rotulos.leitor : `Pausado ${onde}`}: ${nome}${desligado ? ` (${desligado})` : ''}`}
       title={desligado ?? undefined}
       disabled={ocupado || !!desligado}
       onClick={aoMudar}
@@ -36,7 +39,7 @@ export function ChipPausa({
       )}
     >
       <span className={cn('h-2 w-2 flex-none rounded-full', pausado ? 'bg-warn' : 'bg-ok')} aria-hidden="true" />
-      {ocupado ? 'Salvando…' : pausado ? 'Pausado' : 'No ar'}
+      {ocupado ? 'Salvando…' : pausado ? (rotulos?.pausado ?? 'Pausado') : (rotulos?.noAr ?? 'No ar')}
     </button>
   );
 }
