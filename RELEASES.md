@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Auditoria do Edge R5 — PDF de `cb7ad9c3` (EDGE-R5-14, EDGE-R5-15 e a marca antiga "verificada" só pelo índice), tudo
-  num PR (10/12; PR #1706; ramo `fix/aud-edge-r5-cb7ad9c3`; sem migration; ERR-1750 a ERR-1752).**
+  num PR (10/12; PR #1707; ramo `fix/aud-edge-r5-cb7ad9c3`; sem migration; ERR-1750 a ERR-1752).**
   (1) A cópia de antes da atualização RECUSADA pela leitura integral do `pg_restore` agora PARA a atualização na preparação,
   antes de parar os serviços: a versão, as pastas e os serviços ficam como estavam, com o motivo próprio
   (`update_backup_recusado`). Corrige a R4, que dizia "a atualização para" e seguia sem cópia (ERR-1750). As outras falhas da
