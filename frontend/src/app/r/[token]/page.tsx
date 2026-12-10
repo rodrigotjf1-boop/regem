@@ -230,9 +230,10 @@ export default function RastreioPage() {
             <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.08em', color: '#7a8a9c', textTransform: 'uppercase' }}>
               Acompanhe sua entrega
             </div>
-            <div style={{ fontSize: 18, fontWeight: 800 }}>
+            {/* O título da página (h1): o assistente que recebe o link lê "Pedido #N" antes do resto (PO-5). */}
+            <h1 style={{ fontSize: 18, fontWeight: 800, margin: 0, lineHeight: 'inherit' }}>
               {dados?.numero != null ? `Pedido #${dados.numero}` : 'Rastreio'}
-            </div>
+            </h1>
           </div>
         </div>
 
@@ -245,7 +246,10 @@ export default function RastreioPage() {
           </div>
         ) : dados ? (
           <>
+            {/* A situação e a previsão em texto, no topo (PO-5): quem lê a página sem o mapa (leitor de tela, assistente) ouve
+                "Saiu para entrega · ~12 min" quando muda. Sem o endereço do cliente nem o nome do entregador. */}
             <div
+              role="status"
               style={{
                 display: 'flex',
                 flexWrap: 'wrap',
