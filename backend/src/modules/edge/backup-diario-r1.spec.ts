@@ -15,6 +15,8 @@ import { backupDoLojista } from '../licenca/saude-do-servidor';
 // EDGE-R1-85  — o pg_dump que sai 0 com 18 bytes ilegíveis virava cópia cifrada "ok" — nada conferia o conteúdo.
 // Auditoria do Edge R5 (PDF cb7ad9c3): EDGE-R5-15 (a reconferência também quando a diária falha) e a pendência da marca antiga
 // ("verificada" só pelo índice, de uma versão anterior, não confirma a cópia). No fim do arquivo.
+// Auditoria do Edge R6 (PDF 4019f579): o reteste do EDGE-R5-15 (o PostgreSQL do sistema com a falha antes da escolha das
+// ferramentas) e o EDGE-R6-05 (a reserva de espaço medida antes de toda decifragem). No fim do arquivo.
 // EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os de cb7ad9c3, para provar que os testes novos reprovam neles).
 const EDGE = process.env.EDGE_DO_TESTE || join(__dirname, '..', '..', '..', 'edge');
 const BACKUP = join(EDGE, 'backup.ps1');
@@ -294,7 +296,8 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
   });
   afterAll(() => rmSync(pasta, { recursive: true, force: true }));
 
-  type Inst = { base: string; backend: string; backups: string; temp: string };
+  // `sistema`: a instalação com o PostgreSQL do SISTEMA — o pg_dump (e o pg_restore) num diretório que vai à frente do PATH.
+  type Inst = { base: string; backend: string; backups: string; temp: string; sistema?: string };
   let n = 0;
   function instalacao(comPgRestore = true): Inst {
     const base = join(pasta, `loja-${++n}`, 'regem-edge');
@@ -308,11 +311,30 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     if (comPgRestore) copyFileSync(duble, join(base, 'pgsql', 'bin', 'pg_restore.exe'));
     return { base, backend, backups: join(base, 'backups'), temp };
   }
-  function ambiente(inst: Inst, dump: string, rc = 0) {
-    return { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
+  /** A instalação com o PostgreSQL do SISTEMA (EDGE-R5-15, reteste do R6): sem o pgsql\bin embutido; o pg_dump (e o pg_restore,
+   * se pedido) num diretório que o `ambiente` põe à frente do PATH — o Escolher-PgDump acha pelo Get-Command. */
+  function instalacaoDoSistema(comPgRestore: boolean): Inst {
+    const inst = instalacao(false);
+    rmSync(join(inst.base, 'pgsql'), { recursive: true, force: true });
+    const sistema = join(inst.base, '..', 'postgres-do-sistema', 'bin');
+    mkdirSync(sistema, { recursive: true });
+    copyFileSync(duble, join(sistema, 'pg_dump.exe'));
+    if (comPgRestore) copyFileSync(duble, join(sistema, 'pg_restore.exe'));
+    return { ...inst, sistema };
   }
+  function ambiente(inst: Inst, dump: string, rc = 0) {
+    const env: NodeJS.ProcessEnv = { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
+    if (inst.sistema) {
+      // No Windows a chave é "Path": acrescentar "PATH" ao lado deixaria duas, e qual vale fica a cargo do sistema.
+      const chave = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+      env[chave] = `${inst.sistema};${env[chave] ?? ''}`;
+    }
+    return env;
+  }
+  /** `extra` com `-MinimoLivreMb` troca a reserva do teste (0) — o PowerShell recusa o mesmo parâmetro duas vezes. */
   function rodarBackup(inst: Inst, dump: string, rc = 0, extra: string[] = []) {
-    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', '0', ...extra], {
+    const minimo = extra.includes('-MinimoLivreMb') ? [] : ['-MinimoLivreMb', '0'];
+    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, ...minimo, ...extra], {
       encoding: 'utf8',
       env: ambiente(inst, dump, rc),
     });
@@ -952,6 +974,92 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(integra16)}, conferida so pelo indice .* foi conferida agora pela leitura integral`))).toHaveLength(1);
     expect(copiasDiarias(inst)).toEqual(expect.arrayContaining([integra16, cortada15]));
     expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: integra16, integridade: 'conferida' } });
+  });
+
+  // ── Auditoria do Edge R6 (PDF 4019f579) ──────────────────────────────────────────────────────────────────────────────────────
+  // EDGE-R5-15, reteste: com o PostgreSQL do SISTEMA (o pg_dump e o pg_restore no PATH, sem o embutido) e a falha ANTES da escolha das
+  // ferramentas (o .env.local que não dá para ler), o tratamento da falha só procurava o pg_restore EMBUTIDO: as duas cópias pendentes
+  // seguiam sem classificação e a saúde mostrava a falha e nenhuma cópia.
+  comDados('EDGE-R5-15 (R6): com o PostgreSQL do sistema e o .env.local que não dá para ler, as cópias pendentes são lidas inteiras pela mesma busca do caminho principal — a íntegra vira a confirmada, a cortada é recusada e o erro de hoje fica', async () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacaoDoSistema(false);
+    const integra = executarEEnvelhecer(inst, inteiro, 2);
+    const cortada = executarEEnvelhecer(inst, metade, 1);
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: false });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false });
+    // O pg_restore volta AO LADO do pg_dump do sistema; o embutido não existe.
+    copyFileSync(duble, join(inst.sistema as string, 'pg_restore.exe'));
+    expect(existsSync(join(inst.base, 'pgsql'))).toBe(false);
+
+    const soltar = await segurar(join(inst.backend, '.env.local'), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, inteiro);
+    } finally {
+      await soltar();
+    }
+    expect(r.status).not.toBe(0);
+    const marcador = JSON.parse(readFileSync(join(inst.backups, 'ultimo-backup.json'), 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, arquivo: null });
+    expect(marcador.erro).toMatch(/\.env\.local/); // o erro desta tentativa (a leitura do .env.local) fica
+    // Antes: as duas seguiam "não verificadas" (sem classificação).
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null, sha256: sha(readFileSync(join(inst.backups, integra))) });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/) });
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(integra)}, gravada sem o pg_restore, foi conferida agora pela leitura integral`))).toHaveLength(1);
+    expect(copiasDiarias(inst).sort()).toEqual([integra, cortada].sort());
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+    // A saúde: a falha de hoje, com a íntegra como a última cópia confirmada (antes: nenhuma cópia).
+    const st = ler(inst.backups, Date.now());
+    expect(st).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: integra, integridade: 'conferida' } });
+    expect(st.erro).toMatch(/\.env\.local/);
+  });
+
+  // EDGE-R6-05: a reserva de espaço do TEMP só era medida no caminho principal — com a falha ANTES da medição (o .env.local), a
+  // conferência decifrava as cópias pendentes no TEMP sem medir. A reserva impossível (99.999.999 MB) faz o papel do disco sem lugar.
+  comDados('EDGE-R6-05: com o .env.local que não dá para ler, a conferência mede a reserva de espaço ANTES de decifrar — sem lugar nada é decifrado e fica para a próxima; com lugar, a mesma falha confere', async () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacao(false);
+    const integra = executarEEnvelhecer(inst, inteiro, 2);
+    const cortada = executarEEnvelhecer(inst, metade, 1);
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    const ladosAntes = [ladoDe(inst, integra), ladoDe(inst, cortada)];
+    expect(ladosAntes).toEqual([expect.objectContaining({ verificada: false }), expect.objectContaining({ verificada: false })]);
+    const semLugar = ['-MinimoLivreMb', '99999999'];
+    const marcadorArq = join(inst.backups, 'ultimo-backup.json');
+    const avisoSemLugar = /conferencia das copias nao verificadas fica para a proxima execucao: espaco livre insuficiente em .* para decifrar/;
+
+    // Controle (o auditor, com o .env.local legível): a medição do caminho principal para o backup e a conferência fica para depois.
+    const r0 = rodarBackup(inst, inteiro, 0, semLugar);
+    expect(r0.status).not.toBe(0);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8'))).toMatchObject({ ok: false, erro: expect.stringMatching(/espaco livre insuficiente/) });
+    expect([ladoDe(inst, integra), ladoDe(inst, cortada)]).toEqual(ladosAntes);
+
+    // O cenário: o .env.local que não dá para ler — a falha vem ANTES da medição do caminho principal, com a mesma reserva.
+    const soltar = await segurar(join(inst.backend, '.env.local'), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, inteiro, 0, semLugar);
+    } finally {
+      await soltar();
+    }
+    expect(r.status).not.toBe(0);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8')).erro).toMatch(/\.env\.local/);
+    // Antes: as duas eram decifradas no TEMP e classificadas (a íntegra conferida, a cortada recusada) sem medir o espaço.
+    expect([ladoDe(inst, integra), ladoDe(inst, cortada)]).toEqual(ladosAntes);
+    expect(linhasDoLog(inst, /foi conferida agora|RECUSADA na conferencia/)).toEqual([]);
+    expect(linhasDoLog(inst, avisoSemLugar)).toHaveLength(2); // o controle e o cenário
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+    expect(copiasDiarias(inst).sort()).toEqual([integra, cortada].sort());
+
+    // Com lugar (a reserva do teste, 0), a MESMA falha confere as duas: o adiamento era só pelo espaço.
+    const soltar2 = await segurar(join(inst.backend, '.env.local'), 'None');
+    try {
+      rodarBackup(inst, inteiro);
+    } finally {
+      await soltar2();
+    }
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true });
   });
 
   (temPs ? it : it.skip)('o atualizar.ps1 e o instalar-tudo.ps1 seguem legíveis pelo PowerShell 5.1 (ASCII, ou UTF-8 com BOM) e sem erro de sintaxe', () => {

@@ -42,6 +42,13 @@
 # Pendencia do R5: o registro 'verificada' que uma versao anterior gravou conferindo so o INDICE (--list) nao confirma mais a copia:
 # 'verificada' so vale com leitura = 'integral'. A copia com a marca antiga e lida inteira pela reconferencia; ate la a poda fica
 # suspensa (nao se sabe se ela e a boa ou a cortada).
+# EDGE-R5-15, reteste (auditoria do Edge R6, PDF 4019f579): com a falha ANTES da escolha das ferramentas (o .env.local que nao deu
+# para ler), o tratamento da falha so procurava o pg_restore EMBUTIDO - na instalacao com o PostgreSQL do sistema (o pg_dump e o
+# pg_restore no PATH) as copias pendentes seguiam sem classificacao e a saude mostrava a falha e nenhuma copia. Agora a falha usa a
+# MESMA busca do caminho principal (Escolher-PgDump: o embutido, senao o do sistema; o pg_restore ao lado dele).
+# EDGE-R6-05 (PDF 4019f579): a reserva de espaco do TEMP so era medida no caminho principal - com a falha antes da medicao, a
+# conferencia decifrava as copias sem medir. Agora o espaco e medido antes de TODA decifragem (Falta-EspacoParaDecifrar: a reserva
+# -MinimoLivreMb mais o tamanho da copia; sem conseguir medir, tambem adia), em qualquer caminho.
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -142,6 +149,23 @@ function Escolher-PgRestore($pgdumpExe) {
   $irmao = Join-Path (Split-Path $pgdumpExe -Parent) 'pg_restore.exe'
   if ([IO.File]::Exists($irmao)) { return $irmao }
   return $null
+}
+
+# O espaco livre na unidade do TEMP (onde o dump fica em texto puro). Uma medicao so, para o caminho principal e para a conferencia.
+function Medir-EspacoLivre() {
+  $u = (Split-Path $env:TEMP -Qualifier)
+  return @{ unidade = $u; mb = [int]((Get-PSDrive -Name $u.TrimEnd(':')).Free / 1MB) }
+}
+
+# EDGE-R6-05 (PDF 4019f579): antes de decifrar uma copia no TEMP, a reserva (-MinimoLivreMb) e o tamanho da copia tem de caber.
+# '' = cabe; texto = por que nao (inclusive "nao consegui medir" - medicao que falha nunca vale como "tem espaco").
+function Falta-EspacoParaDecifrar($bytesDaCopia) {
+  try { $e = Medir-EspacoLivre } catch { return "nao consegui medir o espaco livre do TEMP ($($_.Exception.Message))" }
+  $precisa = [int]$MinimoLivreMb + [int][Math]::Ceiling([double]$bytesDaCopia / 1MB)
+  if ($e.mb -lt $precisa) {
+    return ("espaco livre insuficiente em {0} para decifrar ({1} MB livres, precisa de {2} MB: a copia e a reserva de {3} MB)" -f $e.unidade, $e.mb, $precisa, $MinimoLivreMb)
+  }
+  return ''
 }
 
 # EDGE-R1-85: '' = o pg_restore leu a copia INTEIRA; texto = o motivo da recusa. O stderr redirecionado com 'Stop' derrubaria o
@@ -276,6 +300,13 @@ function Reconferir-NaoVerificadas($dir, $pgrestoreExe, $fora) {
     if ($null -eq $l -or $l.erro -or $l.verificada -or $l.recusada) { continue }
     # Pendencia do R5: a copia "verificada" so pelo indice (versao anterior) tambem e lida inteira agora (.marcaAntiga).
     $origem = if ($l.marcaAntiga) { 'conferida so pelo indice (pg_restore --list) por uma versao anterior' } else { 'gravada sem o pg_restore' }
+    # EDGE-R6-05: o espaco medido ANTES de decifrar cada copia, em qualquer caminho (o sucesso e a falha, inclusive a falha antes da
+    # medicao do caminho principal). Sem lugar: esta e as seguintes ficam como estao (nao verificadas) para a proxima execucao.
+    $semLugar = Falta-EspacoParaDecifrar $c.Length
+    if ($semLugar) {
+      Reg ("(aviso) a conferencia das copias nao verificadas fica para a proxima execucao: {0} - a copia {1} segue nao verificada" -f $semLugar, $c.Name)
+      break
+    }
     $n++
     $claro = Join-Path $env:TEMP ("regem-bak-{0}-conf{1}.dump" -f $stamp, $n)
     try {
@@ -335,7 +366,6 @@ $destino = $null
 $lado = $null
 $copiaConfirmada = $false
 $pgrestoreExe = $null
-$semEspaco = $false
 try {
   $envF = Join-Path $Raiz ".env.local"
   if (-not (Test-Path $envF)) { throw ".env.local nao encontrado: $envF" }
@@ -346,10 +376,10 @@ try {
 
   # DISCO: sem esta checagem, o pg_dump enchia o disco, falhava no meio e deixava um dump
   # EM TEXTO PURO no %TEMP% (o Remove-Item nunca rodava) - mais disco ocupado e PII solta.
-  $unidade = (Split-Path $env:TEMP -Qualifier)
-  $livreMb = [int]((Get-PSDrive -Name $unidade.TrimEnd(':')).Free / 1MB)
+  $espaco = Medir-EspacoLivre
+  $unidade = $espaco.unidade
+  $livreMb = $espaco.mb
   if ($livreMb -lt $MinimoLivreMb) {
-    $semEspaco = $true
     throw ("espaco livre insuficiente em {0} ({1} MB livres, minimo {2} MB) - backup NAO feito" -f $unidade, $livreMb, $MinimoLivreMb)
   }
 
@@ -477,13 +507,14 @@ try {
   # conferidas so pelo indice) sao lidas inteiras MESMO com a de hoje falhando - antes so no sucesso, e enquanto a diaria falhava a
   # saude mostrava "nenhuma copia" com uma copia legivel na pasta. O erro desta tentativa FICA no resultado (gravado acima; a
   # reconferencia so mexe no registro ao lado de cada copia) e a retencao NAO roda no caminho da falha: nenhuma copia sai por idade
-  # enquanto a diaria estiver falhando. Sem espaco livre, nada se decifra no TEMP: fica para a proxima execucao.
+  # enquanto a diaria estiver falhando.
+  # EDGE-R5-15, reteste (PDF 4019f579): a falha antes da escolha das ferramentas (o .env.local) usa a MESMA busca do caminho principal
+  # - antes, so o embutido, e com o PostgreSQL do sistema (no PATH) nada era conferido. EDGE-R6-05: o espaco e medido dentro da
+  # conferencia, antes de cada copia decifrada (sem lugar, fica para a proxima execucao).
   if (-not $pgrestoreExe) {
-    try { $pgrestoreExe = Escolher-PgRestore (Join-Path $base 'pgsql\bin\pg_dump.exe') } catch {}
+    try { $pgrestoreExe = Escolher-PgRestore (Escolher-PgDump $base) } catch {}
   }
-  if ($pgrestoreExe -and $semEspaco) {
-    Reg "(aviso) a conferencia das copias nao verificadas fica para a proxima execucao: sem espaco livre para decifrar"
-  } elseif ($pgrestoreExe) {
+  if ($pgrestoreExe) {
     $foraHoje = if ($destino) { Split-Path $destino -Leaf } else { $null }
     try { Reconferir-NaoVerificadas $bakDir $pgrestoreExe $foraHoje } catch { Reg "(aviso) a conferencia das copias nao verificadas falhou: $($_.Exception.Message)" }
   }
