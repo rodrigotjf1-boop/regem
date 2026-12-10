@@ -16,6 +16,14 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **A foto do cliente na conversa do WhatsApp (API oficial) — VER (10/12; Fase 1; ramo `feat/foto-na-conversa`; sem migration;
+  protótipo `regem-foto-na-conversa.html`).** A API da nuvem busca a foto na Meta pelo código guardado na mensagem (só da
+  empresa, só do endereço da Meta, até 8 MB) e a devolve à tela; a conexão por QR Code segue como era. **A nuvem:** vale no
+  deploy do merge — e nos PCs da loja a foto já abre com a tela antiga ("Toque para ver a imagem"), porque o servidor da loja
+  repassa à nuvem a leitura da conversa e da foto. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar,
+  "Baixar a foto" e os motivos). **Pede o APK "Regem Atendimento" 1.2.1+4** — o app mostra a foto (miniatura e tela cheia com
+  zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
+
 - **Auditoria do Edge R4 — PDF de `5de9a416` (o reaberto EDGE-R1-85, com os laterais da cópia de antes da atualização e da
   cópia final antes da reinstalação), tudo num PR (09/12; PR #1705; ramo `fix/aud-edge-r4-5de9a416`; sem migration; ERR-1749).**
   O backup só chama a cópia de "verificada" depois de o `pg_restore` lê-la INTEIRA (`--exit-on-error --file NUL`), não só o
