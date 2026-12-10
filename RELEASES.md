@@ -16,6 +16,16 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R6 — PDF de `4019f579` (EDGE-R5-15 retestado como parcial e EDGE-R6-05), tudo num PR (10/12; PR
+  #1709; ramo `fix/aud-edge-r6-4019f579`; sem migration; ERR-1753 e ERR-1754).** (1) Com o PostgreSQL do sistema (o
+  `pg_dump` e o `pg_restore` no PATH, sem o embutido) e a falha antes da escolha das ferramentas (o `.env.local` que não dá
+  para ler), o backup diário agora procura o `pg_restore` pela MESMA busca do caminho principal (o embutido, senão o do
+  sistema) e confere as cópias pendentes — antes, procurava só o embutido e a saúde mostrava a falha e nenhuma cópia (ERR-1753).
+  (2) A reserva de espaço livre do TEMP é medida dentro da conferência, antes de CADA decifragem, também quando a falha vem
+  antes da medida do caminho principal; sem lugar (ou sem conseguir medir), a conferência fica para a próxima execução sem mexer
+  no registro das cópias (ERR-1754). **Pede `.exe`** — mudou o `backup.ps1`. **Vai no `.zip`** — na loja já instalada, os
+  scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária depois da atualização.
+  **A nuvem** não muda (o deploy do merge sobe a mesma API).
 - **Auditoria do Edge R5 — PDF de `cb7ad9c3` (EDGE-R5-14, EDGE-R5-15 e a marca antiga "verificada" só pelo índice), tudo
   num PR (10/12; PR #1707; ramo `fix/aud-edge-r5-cb7ad9c3`; sem migration; ERR-1750 a ERR-1752).**
   (1) A cópia de antes da atualização RECUSADA pela leitura integral do `pg_restore` agora PARA a atualização na preparação,
