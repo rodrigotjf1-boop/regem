@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — A foto na conversa: ver e mandar (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (10/12/2026) — A FOTO NA CONVERSA DO WHATSAPP: VER E MANDAR. Pedido do dono, 09/12/2026: "vamos ativar visualização de
+   imagem, e na conversa de atendimento tambem visualizar imagem e enviar, porque tem casos que o cliente envia foto do erro no pedido
+   e nao conseguimos visualizar. isso vai se extender ao aplicativo de atendimento".
+   "Ver a foto" é conserto (Fase 1, pronta no ramo feat/foto-na-conversa); "Mandar foto" é a parte A APROVAR (Fase 2).
+   Nada aqui fala com o Regem; a loja ("Burger da Praça"), a cliente e o pedido são inventados; as fotos são desenhos.
+   O estilo é o dos protótipos aprovados (regem-chat-ponte-como-whatsapp.html).
+   Vistas: (1) O que achei; (2) Ver a foto; (3) Mandar foto; (4) Notas e decisões (FC-1 a FC-7). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font-family:var(--mono);font-size:.88em;background:#E8EDF2;border-radius:5px;padding:0 4px;overflow-wrap:anywhere}
+
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* o que achei */
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0 18px}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.achado{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;max-width:1000px}
+.achado h2{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.achado p,.achado li{max-width:920px}
+.achado ul,.achado ol{margin:6px 0 0;padding-left:22px}
+.achado li{margin:3px 0}
+.cita{font-size:13.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.selo{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.selo.ok{background:var(--ok-bg);color:var(--ok)}
+.selo.aprovar{background:var(--ouro-bg);color:var(--ouro)}
+
+/* as três telas */
+.telas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 6px}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.tela{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;min-height:470px;display:flex;flex-direction:column}
+.tela-cab{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tela-cab b{font-family:var(--display);font-size:15px}
+.tela-cab small{color:var(--ink-2);font-size:12.5px}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.msgs{flex:1;background:#F3F5F8;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:86%;min-width:0;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere;align-self:flex-start}
+.bolha.loja{align-self:flex-end;background:#FCF1DD}
+.bolha.robo{background:#EEF2F6;color:var(--ink-2)}
+.bolha p{margin:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.compor{display:flex;gap:8px;align-items:center;padding:10px;border-top:1px solid var(--line);background:#fff;flex-wrap:nowrap}
+.compor .campo{flex:1;min-width:0;min-height:44px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;display:flex;align-items:center;color:#7A8B9B;font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bt-ico{flex:none;width:44px;height:44px;border-radius:10px;border:1px solid var(--line-2);background:#fff;display:grid;place-items:center;font-size:19px}
+.bt-ico.novo{border:2px solid var(--gold);background:var(--ouro-bg)}
+.bt-a{min-height:44px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a[disabled]{opacity:.55;cursor:not-allowed}
+.novo-tag{display:inline-block;background:var(--gold);color:var(--on-gold);font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+
+/* a foto (desenho) */
+.foto{display:grid;place-items:center;width:min(100%,220px);aspect-ratio:4/3;border-radius:8px;font-size:54px;line-height:1;background:linear-gradient(135deg,#D69A4C,#7A4A1C);color:#fff;position:relative}
+.foto.nova{background:linear-gradient(135deg,#5FA07A,#1F5A3C)}
+.foto.grande{width:100%;max-height:52vh;font-size:110px}
+.dialogo .foto{width:100%;max-width:none;aspect-ratio:auto;height:clamp(130px,26vh,210px);font-size:72px}
+.foto .marca{position:absolute;right:8px;bottom:6px;font-size:22px}
+.miniatura{display:block;border:0;padding:0;background:none;border-radius:8px;max-width:100%}
+.cartao-foto{display:flex;align-items:center;gap:8px;min-height:44px;border:1px solid #C9D3DC;border-radius:8px;padding:8px 12px;background:#fff;font-size:13px;text-align:left;max-width:100%}
+.cartao-foto.parado{background:#F6F8FA;color:var(--ink-2)}
+.legenda{display:block;margin-top:4px}
+
+/* diálogo por cima da tela */
+.tela:has(> .sobre:not([hidden])){min-height:800px}
+.sobre{position:absolute;inset:0;background:rgba(15,34,48,.55);display:flex;align-items:center;justify-content:center;padding:12px;z-index:2}
+.dialogo{background:#fff;border-radius:14px;width:100%;max-width:520px;max-height:100%;overflow:auto;box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.dialogo h3{font-family:var(--display);font-size:16px;margin:0;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dialogo .corpo{padding:14px 16px;display:grid;gap:10px}
+.dialogo .rodape{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.dialogo label{font-weight:700;font-size:13.5px}
+.dialogo input{width:100%;min-height:44px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px}
+.info{font-size:13px;color:var(--ink-2)}
+.alerta{display:flex;gap:8px;align-items:flex-start;border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600}
+.alerta.erro{background:var(--crit-bg);color:var(--crit)}
+.alerta.aviso{background:var(--warn-bg);color:var(--warn)}
+.alerta.dica{background:var(--info-bg);color:var(--info)}
+.menu-arq{position:absolute;left:10px;bottom:64px;background:#fff;border:1px solid var(--line-2);border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.18);display:grid;min-width:220px;max-width:calc(100% - 20px);z-index:2;overflow:hidden}
+.menu-arq button{min-height:44px;border:0;background:#fff;text-align:left;padding:0 14px;font-weight:600;font-size:14px;border-top:1px solid var(--line)}
+.menu-arq button:first-child{border-top:0}
+.menu-arq small{display:block;padding:8px 14px;color:var(--ink-2);font-size:12.5px;background:#F6F8FA}
+
+/* o celular */
+.fone{width:100%;max-width:400px;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.vidro{position:relative;border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;min-height:560px}
+.app-topo{background:#13283A;color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px}
+.app-topo b{display:block;font-size:15px} .app-topo small{font-size:12px;color:#C9D6E2}
+.app-compor{display:flex;gap:8px;align-items:center;padding:10px;background:#fff;border-top:1px solid var(--line)}
+.app-compor .campo{flex:1;min-width:0;min-height:48px;border-bottom:1.5px solid #9FB2C4;display:flex;align-items:center;color:#7A8B9B;font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.folha{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.2);padding:8px 0 12px;z-index:2}
+.folha h3{font-size:14px;margin:6px 16px 8px;color:var(--ink-2)}
+.folha button{display:flex;gap:12px;align-items:center;width:100%;min-height:52px;border:0;background:#fff;text-align:left;padding:0 18px;font-size:15px;font-weight:600}
+.cheia{position:absolute;inset:0;background:#000;color:#fff;display:flex;flex-direction:column;z-index:2}
+.cheia .barra{display:flex;align-items:center;gap:12px;padding:12px 14px;flex-wrap:wrap}
+.cheia .barra b{font-size:15px}
+.cheia .meio{flex:1;display:grid;place-items:center;padding:10px}
+.cheia .pe{padding:12px 14px;font-size:14px;display:grid;gap:10px}
+.cheia input{width:100%;min-height:48px;border-radius:10px;border:1px solid #4A5866;background:#1B232B;color:#fff;padding:0 12px}
+.x{width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:20px;flex:none}
+
+/* notas e decisões */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.conf{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · a foto na conversa: ver e mandar</strong>
+  <span class="obs">versão 1 · "Ver" pronto no ramo (Fase 1) · "Mandar" A APROVAR (Fase 2) · pedido do dono de 09/12/2026 · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ver">Ver a foto</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="mandar">Mandar foto</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei (conferido no código e na nuvem em 10/12/2026)</h1>
+  <p class="intro">Desde que a loja passou para a API oficial da Meta, a foto que o cliente manda chega e fica registrada, mas não abria em lugar nenhum: nem em Delivery › WhatsApp, nem na conversa do caso da Central, nem no app de atendimento. E a equipe não tem como mandar uma foto de volta.</p>
+  <div class="medidas">
+    <div class="medida"><b>Fotos de clientes em 30 dias</b><span class="num">9</span><p>Pela API oficial, desde 18/11 (3 nos últimos 7 dias). As 9 com o código da Meta guardado. Só contei — nenhuma foto foi aberta.</p></div>
+    <div class="medida"><b>Que abriam na tela</b><span class="num">0 de 9</span><p>No computador ficavam sem miniatura; no app, o balão dizia "[mídia — veja no computador]".</p></div>
+    <div class="medida"><b>Fotos que a equipe mandou</b><span class="num">0</span><p>Não há botão para isso. As 3 fotos que saíram em 30 dias são os prints de ajuda do robô.</p></div>
+    <div class="medida"><b>Por quanto tempo a Meta guarda</b><span class="num">7 dias</span><p>A foto recebida. Depois, a Meta apaga e não dá mais para abrir.</p></div>
+  </div>
+
+  <div class="achado"><h2>Por que a foto não abria</h2><ol>
+    <li><b>O nome do tipo.</b> A API oficial grava a foto como <code>image</code>; as telas só conheciam <code>imagem</code>, o nome da conexão por QR Code. A foto aparecia como mídia sem tipo.</li>
+    <li><b>O caminho até a foto.</b> O botão de abrir ia sempre à conexão por QR Code. Na API oficial a foto está na Meta, e não havia caminho até lá.</li>
+    <li><b>O app.</b> O app de atendimento não mostrava mídia nenhuma: só o texto "[mídia — veja no computador]".</li>
+  </ol></div>
+
+  <div class="achado"><h2>O que já está pronto: "Ver a foto" <span class="selo ok">Fase 1 · no ramo, ainda não no ar</span></h2><ul>
+    <li><b>Servidor:</b> busca a foto na Meta pelo código guardado na mensagem, só da própria empresa e só do endereço da Meta. Quando não dá, diz o motivo (passou dos 7 dias, a Meta não entregou agora, não é foto).</li>
+    <li><b>Computador</b> (Delivery › WhatsApp e o caso da Central): a miniatura com a legenda embaixo; tocar amplia; "Baixar a foto"; Esc fecha só a foto.</li>
+    <li><b>App de atendimento</b> (versão 1.2.1): a miniatura e a tela cheia com zoom de dois dedos.</li>
+    <li><b>Na conexão por QR Code</b> nada muda: já funcionava.</li>
+    <li><b>Testes:</b> 17 no servidor (a Meta de mentira, o endereço falso recusado, o servidor da loja repassando), 43 no app e o roteiro de tela em 16 larguras.</li>
+  </ul></div>
+
+  <div class="achado"><h2>As regras da Meta que valem aqui</h2>
+    <p class="cita">Doc oficial da Meta "Media" (developers.facebook.com/docs/whatsapp/cloud-api/reference/media), lida em 10/12/2026:</p><ul>
+    <li><b>Foto recebida: 7 dias.</b> "Media IDs in webhooks expire after 7 days."</li>
+    <li><b>O link para baixar vale 5 minutos</b> e só abre com a credencial da loja: por isso o Regem baixa e entrega a foto à tela. "Media URLs expire after 5 minutes."</li>
+    <li><b>Para mandar foto:</b> JPG, PNG ou WebP parado, até 5 MB, no máximo 4.096 pixels de lado. A foto mandada fica 30 dias na Meta.</li>
+    <li><b>A janela de 24 horas:</b> mensagem livre (texto ou foto) só até 24 horas depois da última mensagem do cliente. Fora disso, só modelo aprovado. É a mesma regra do texto que a equipe já manda hoje.</li>
+  </ul></div>
+</section>
+
+<!-- ═════════════ 2. VER A FOTO ═════════════ -->
+<section class="vista" id="v-ver" aria-labelledby="t-ver" hidden>
+  <h1 id="t-ver">Ver a foto <span class="selo ok">pronto no ramo</span></h1>
+  <p class="intro">É como fica com a Fase 1. A foto não baixa sozinha (no computador, o botão "carregar fotos" de Delivery › WhatsApp continua como hoje): a pessoa toca em "Toque para ver a foto". Troque a situação para ver cada estado nas três telas.</p>
+  <div class="ctls">
+    <div class="ctl" role="group" aria-label="Situação da foto"><span>Situação da foto</span>
+      <button type="button" data-grupo="ver" data-valor="toque">Antes do toque</button>
+      <button type="button" data-grupo="ver" data-valor="abrindo">Abrindo</button>
+      <button type="button" data-grupo="ver" data-valor="aberta">Aberta</button>
+      <button type="button" data-grupo="ver" data-valor="ampliada">Ampliada</button>
+      <button type="button" data-grupo="ver" data-valor="falhou">A Meta não entregou</button>
+      <button type="button" data-grupo="ver" data-valor="prazo">Passou de 7 dias</button>
+    </div>
+  </div>
+
+  <div class="telas">
+    <!-- Delivery › WhatsApp -->
+    <div>
+      <p class="migalha">Delivery › WhatsApp · a conversa</p>
+      <div class="tela">
+        <div class="tela-cab"><span class="av">MS</span><div><b>Marina S.</b><br><small>(11) 9····-4310 · Pedido 312</small></div></div>
+        <div class="msgs">
+          <div class="bolha"><p>Boa noite, o lanche veio errado</p><small>20h41</small></div>
+          <div class="bolha">
+            <span data-mostra="ver:toque"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>Toque para ver a foto</button></span>
+            <span data-mostra="ver:abrindo"><button type="button" class="cartao-foto" disabled><span aria-hidden="true">📷</span>Abrindo a foto…</button></span>
+            <span data-mostra="ver:aberta|ampliada"><button type="button" class="miniatura" aria-label="Foto enviada pelo cliente — ampliar"><span class="foto" aria-hidden="true">🍔<span class="marca">🧅</span></span></button></span>
+            <span data-mostra="ver:falhou"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>A Meta não entregou a foto agora. Toque para tentar de novo.</button></span>
+            <span data-mostra="ver:prazo"><span class="cartao-foto parado" role="status"><span aria-hidden="true">📷</span>A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.</span></span>
+            <span class="legenda">pedi sem cebola 😕</span>
+            <small>20h41</small>
+          </div>
+          <div class="bolha robo"><p>🤖 Sinto muito, Marina! Chamei a equipe da loja para resolver.</p><small>20h42</small></div>
+        </div>
+        <div class="compor"><span class="campo">Escreva uma mensagem…</span><button type="button" class="bt-ico" aria-label="Enviar">➤</button></div>
+        <div class="sobre" data-mostra="ver:ampliada">
+          <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="amp-1">
+            <h3 id="amp-1">Foto enviada pelo cliente</h3>
+            <div class="corpo"><span class="foto grande" aria-hidden="true">🍔<span class="marca">🧅</span></span><p style="margin:0">pedi sem cebola 😕</p></div>
+            <div class="rodape"><button type="button" class="bt-a">Baixar a foto</button><button type="button" class="bt-a pri">Fechar</button></div>
+          </div>
+        </div>
+      </div>
+      <p class="leg">Ampliada: Esc ou "Fechar" fecha só a foto; "Baixar a foto" salva como <code>foto-whatsapp-….jpg</code>.</p>
+    </div>
+
+    <!-- Caso da Central -->
+    <div>
+      <p class="migalha">Atendimento · o caso · "Conversa com o cliente"</p>
+      <div class="tela">
+        <div class="tela-cab"><b>Pedido errado · Pedido 312</b><span class="selo">Urgente</span><small style="flex-basis:100%">Motivo: veio com cebola · Quer: outro lanche</small></div>
+        <div class="msgs">
+          <div class="bolha"><p>Boa noite, o lanche veio errado</p><small>20h41</small></div>
+          <div class="bolha">
+            <span data-mostra="ver:toque"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>Toque para ver a foto</button></span>
+            <span data-mostra="ver:abrindo"><button type="button" class="cartao-foto" disabled><span aria-hidden="true">📷</span>Abrindo a foto…</button></span>
+            <span data-mostra="ver:aberta|ampliada"><button type="button" class="miniatura" aria-label="Foto enviada pelo cliente — ampliar"><span class="foto" aria-hidden="true">🍔<span class="marca">🧅</span></span></button></span>
+            <span data-mostra="ver:falhou"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>A Meta não entregou a foto agora. Toque para tentar de novo.</button></span>
+            <span data-mostra="ver:prazo"><span class="cartao-foto parado" role="status"><span aria-hidden="true">📷</span>A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.</span></span>
+            <span class="legenda">pedi sem cebola 😕</span>
+            <small>20h41</small>
+          </div>
+        </div>
+        <div class="compor"><span class="campo">Escreva a resposta (Enter envia)</span><button type="button" class="bt-a pri">Enviar</button></div>
+        <div class="sobre" data-mostra="ver:ampliada">
+          <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="amp-2">
+            <h3 id="amp-2">Foto enviada pelo cliente</h3>
+            <div class="corpo"><span class="foto grande" aria-hidden="true">🍔<span class="marca">🧅</span></span><p style="margin:0">pedi sem cebola 😕</p></div>
+            <div class="rodape"><button type="button" class="bt-a">Baixar a foto</button><button type="button" class="bt-a pri">Fechar</button></div>
+          </div>
+        </div>
+      </div>
+      <p class="leg">Mesma peça da caixa de conversas. No caso, a foto também espera o toque (decisão FC-6).</p>
+    </div>
+
+    <!-- App -->
+    <div>
+      <p class="migalha">App de atendimento (Android) · o caso</p>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><span aria-hidden="true">←</span><div><b>Pedido errado · 312</b><small>Marina S. · WhatsApp</small></div></div>
+        <div class="msgs">
+          <div class="bolha"><p>Boa noite, o lanche veio errado</p><small>20h41</small></div>
+          <div class="bolha">
+            <span data-mostra="ver:toque"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>Toque para ver a foto</button></span>
+            <span data-mostra="ver:abrindo"><button type="button" class="cartao-foto" disabled><span aria-hidden="true">📷</span>Abrindo a foto…</button></span>
+            <span data-mostra="ver:aberta|ampliada"><button type="button" class="miniatura" aria-label="Foto enviada pelo cliente — ampliar"><span class="foto" aria-hidden="true">🍔<span class="marca">🧅</span></span></button></span>
+            <span data-mostra="ver:falhou"><button type="button" class="cartao-foto"><span aria-hidden="true">📷</span>A Meta não entregou a foto agora. Toque para tentar de novo.</button></span>
+            <span data-mostra="ver:prazo"><span class="cartao-foto parado" role="status"><span aria-hidden="true">📷</span>A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.</span></span>
+            <span class="legenda">pedi sem cebola 😕</span>
+            <small>20h41</small>
+          </div>
+        </div>
+        <div class="app-compor"><span class="campo">Escreva ou use o microfone do teclado</span><button type="button" class="bt-a pri">Enviar</button></div>
+        <div class="cheia" data-mostra="ver:ampliada">
+          <div class="barra"><button type="button" class="x" aria-label="Fechar">✕</button><b>Foto enviada pelo cliente</b></div>
+          <div class="meio"><span class="foto grande" aria-hidden="true">🍔<span class="marca">🧅</span></span></div>
+          <div class="pe">pedi sem cebola 😕<span class="info" style="color:#AFC0CF">Dois dedos para aproximar (até 5×).</span></div>
+        </div>
+      </div></div>
+      <p class="leg">A foto que já abriu não baixa de novo ao voltar à conversa (guardada enquanto o app está aberto, até 30).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. MANDAR FOTO ═════════════ -->
+<section class="vista" id="v-mandar" aria-labelledby="t-mandar" hidden>
+  <h1 id="t-mandar">Mandar foto <span class="selo aprovar">A APROVAR</span></h1>
+  <p class="intro">Um botão novo ao lado do campo de texto. No computador, 📎 abre o seletor de arquivos (dá também para colar com Ctrl+V ou arrastar a foto). No app, 📷 oferece a câmera ou a galeria. Antes de mandar, a prévia com a legenda. Delivery › WhatsApp ganha o mesmo 📎 e a mesma prévia do caso.</p>
+  <div class="ctls">
+    <div class="ctl" role="group" aria-label="Passo"><span>Passo</span>
+      <button type="button" data-grupo="mandar" data-valor="escolher">Escolher</button>
+      <button type="button" data-grupo="mandar" data-valor="previa">Prévia</button>
+      <button type="button" data-grupo="mandar" data-valor="enviando">Mandando</button>
+      <button type="button" data-grupo="mandar" data-valor="enviada">Mandada</button>
+    </div>
+    <div class="ctl" role="group" aria-label="Quando não dá"><span>Quando não dá</span>
+      <button type="button" data-grupo="mandar" data-valor="24h">Passou de 24 h</button>
+      <button type="button" data-grupo="mandar" data-valor="naoserve">Não é foto</button>
+      <button type="button" data-grupo="mandar" data-valor="recusou">A Meta recusou</button>
+    </div>
+  </div>
+
+  <div class="telas">
+    <!-- Caso da Central (computador) -->
+    <div>
+      <p class="migalha">Atendimento · o caso · "Conversa com o cliente" (e Delivery › WhatsApp, igual)</p>
+      <div class="tela">
+        <div class="tela-cab"><b>Pedido errado · Pedido 312</b><span class="selo">Urgente</span><small style="flex-basis:100%">Motivo: veio com cebola · Quer: outro lanche</small></div>
+        <div class="msgs">
+          <div class="bolha"><span class="miniatura"><span class="foto" aria-hidden="true">🍔<span class="marca">🧅</span></span></span><span class="legenda">pedi sem cebola 😕</span><small>20h41</small></div>
+          <div class="bolha loja"><p>Desculpa, Marina! Já estamos fazendo outro, sem cebola.</p><small>20h44 · Ana ✓✓</small></div>
+          <div class="bolha loja" data-mostra="mandar:enviada"><span class="miniatura"><span class="foto nova" aria-hidden="true">🍔<span class="marca">✅</span></span></span><span class="legenda">Saindo agora, sem cebola. Chega em uns 25 min.</span><small>20h52 · Ana ✓</small></div>
+          <div class="bolha robo" data-mostra="mandar:enviada"><p>🤖 O robô fica calado nesta conversa pelo tempo da loja, como depois de uma mensagem da equipe.</p></div>
+        </div>
+        <div class="compor"><button type="button" class="bt-ico novo" aria-label="Mandar foto" aria-haspopup="dialog">📎</button><span class="campo">Escreva a resposta (Enter envia)</span><button type="button" class="bt-a pri">Enviar</button></div>
+        <div class="menu-arq" data-mostra="mandar:escolher" role="menu" aria-label="Mandar foto">
+          <button type="button" role="menuitem">🖼 Escolher foto no computador</button>
+          <small>Ou cole (Ctrl+V) ou arraste a foto para a conversa. JPG, PNG, WebP ou a foto do celular.</small>
+        </div>
+        <div class="sobre" data-mostra="mandar:previa|enviando|24h|naoserve|recusou">
+          <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="mf-1">
+            <h3 id="mf-1">Mandar foto para Marina S.</h3>
+            <div class="corpo">
+              <span class="foto nova" style="width:100%;max-width:none" aria-hidden="true" data-mostra="mandar:previa|enviando|24h|recusou">🍔<span class="marca">✅</span></span>
+              <div class="alerta erro" role="alert" data-mostra="mandar:naoserve"><span aria-hidden="true">⚠</span><span>Este arquivo não é uma foto (cardapio.pdf). Escolha um JPG, PNG ou WebP. Para o cardápio, use "Enviar cardápio" em Delivery › WhatsApp.</span></div>
+              <div data-mostra="mandar:previa|enviando|24h|recusou"><label for="leg-1">Legenda (opcional)</label><input id="leg-1" value="Saindo agora, sem cebola. Chega em uns 25 min." autocomplete="off"></div>
+              <p class="info" style="margin:0" data-mostra="mandar:previa|enviando|recusou">Vai como JPG de 1600 px (412 KB). A foto original fica só no computador.</p>
+              <div class="alerta aviso" role="alert" data-mostra="mandar:24h"><span aria-hidden="true">⏱</span><span>A Marina escreveu pela última vez há 26 horas. Pela regra da Meta, foto e texto livres só até 24 horas depois da última mensagem do cliente. Quando ela escrever de novo, dá para mandar.</span></div>
+              <div class="alerta erro" role="alert" data-mostra="mandar:recusou"><span aria-hidden="true">⚠</span><span>A Meta não aceitou a foto agora. Nada foi mandado. Tente de novo em instantes.</span></div>
+            </div>
+            <div class="rodape">
+              <button type="button" class="bt-a">Cancelar</button>
+              <button type="button" class="bt-a pri" data-mostra="mandar:previa">Mandar foto</button>
+              <button type="button" class="bt-a pri" data-mostra="mandar:enviando" disabled>Mandando…</button>
+              <button type="button" class="bt-a pri" data-mostra="mandar:24h|naoserve" disabled>Mandar foto</button>
+              <button type="button" class="bt-a pri" data-mostra="mandar:recusou">Tentar de novo</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="leg">O 📎 só aparece na conversa do WhatsApp. No chat do iFood e da 99 (pela ponte) não: a ponte só escreve texto.</p>
+    </div>
+
+    <!-- App -->
+    <div>
+      <p class="migalha">App de atendimento (Android) · o caso</p>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><span aria-hidden="true">←</span><div><b>Pedido errado · 312</b><small>Marina S. · WhatsApp</small></div></div>
+        <div class="msgs">
+          <div class="bolha"><span class="miniatura"><span class="foto" aria-hidden="true">🍔<span class="marca">🧅</span></span></span><span class="legenda">pedi sem cebola 😕</span><small>20h41</small></div>
+          <div class="bolha loja"><p>Desculpa, Marina! Já estamos fazendo outro, sem cebola.</p><small>20h44 · Ana</small></div>
+          <div class="bolha loja" data-mostra="mandar:enviada"><span class="miniatura"><span class="foto nova" aria-hidden="true">🍔<span class="marca">✅</span></span></span><span class="legenda">Saindo agora, sem cebola.</span><small>20h52 · Ana</small></div>
+        </div>
+        <div class="app-compor"><button type="button" class="bt-ico novo" aria-label="Mandar foto">📷</button><span class="campo">Escreva ou use o microfone do teclado</span><button type="button" class="bt-a pri">Enviar</button></div>
+        <div class="folha" data-mostra="mandar:escolher" role="dialog" aria-label="Mandar foto">
+          <h3>Mandar foto</h3>
+          <button type="button"><span aria-hidden="true">📸</span>Tirar foto</button>
+          <button type="button"><span aria-hidden="true">🖼</span>Escolher da galeria</button>
+          <button type="button" style="color:var(--ink-2)">Cancelar</button>
+        </div>
+        <div class="cheia" data-mostra="mandar:previa|enviando|24h|recusou|naoserve">
+          <div class="barra"><button type="button" class="x" aria-label="Cancelar">✕</button><b>Mandar para Marina S.</b></div>
+          <div class="meio"><span class="foto grande nova" aria-hidden="true" data-mostra="mandar:previa|enviando|24h|recusou">🍔<span class="marca">✅</span></span>
+            <div class="alerta erro" role="alert" data-mostra="mandar:naoserve" style="max-width:300px"><span aria-hidden="true">⚠</span><span>Não consegui abrir esta foto. Escolha outra.</span></div></div>
+          <div class="pe">
+            <div class="alerta aviso" role="alert" data-mostra="mandar:24h"><span aria-hidden="true">⏱</span><span>Ela escreveu há 26 h. A Meta só deixa mandar foto até 24 h depois da última mensagem dela.</span></div>
+            <div class="alerta erro" role="alert" data-mostra="mandar:recusou"><span aria-hidden="true">⚠</span><span>A Meta não aceitou a foto agora. Nada foi mandado.</span></div>
+            <input aria-label="Legenda (opcional)" value="Saindo agora, sem cebola." autocomplete="off" data-mostra="mandar:previa|enviando|24h|recusou">
+            <button type="button" class="bt-a pri" data-mostra="mandar:previa">Mandar foto</button>
+            <button type="button" class="bt-a pri" data-mostra="mandar:enviando" disabled>Mandando…</button>
+            <button type="button" class="bt-a pri" data-mostra="mandar:24h|naoserve" disabled>Mandar foto</button>
+            <button type="button" class="bt-a pri" data-mostra="mandar:recusou">Tentar de novo</button>
+          </div>
+        </div>
+      </div></div>
+      <p class="leg">A câmera e a galeria pedem a permissão do Android na primeira vez. O app reduz a foto antes de mandar (os dados do celular).</p>
+    </div>
+  </div>
+  <div class="alerta dica" style="margin-top:18px;max-width:1000px"><span aria-hidden="true">ℹ️</span><span>Quem pode mandar: presidente, gerente e supervisão — os mesmos que já mandam texto. Na conexão por QR Code não há a regra das 24 horas.</span></div>
+</section>
+
+<!-- ═════════════ 4. NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+  <h1 id="t-notas">Notas e decisões</h1>
+  <p class="intro">A recomendada vem primeiro. A Fase 1 (ver) é conserto e não pede decisão; as decisões abaixo são da Fase 2 (mandar), menos a FC-6.</p>
+
+  <div class="dec"><h3>FC-1 · Onde dá para mandar foto</h3><ol>
+    <li>Nas três: Delivery › WhatsApp, a conversa do caso na Central e o app de atendimento. <span class="rec">recomendada</span></li>
+    <li>Só no computador.</li></ol></div>
+
+  <div class="dec"><h3>FC-2 · Como a foto sai</h3><ol>
+    <li>A tela (ou o app) reduz a foto para JPG com no máximo 1600 pixels de lado antes de mandar: fica sempre abaixo dos 5 MB e dos 4.096 pixels da Meta, e chega rápido no celular do cliente. Aceita JPG, PNG, WebP e a foto do celular. <span class="rec">recomendada</span></li>
+    <li>Mandar o arquivo como está e recusar o que passar de 5 MB.</li></ol></div>
+
+  <div class="dec"><h3>FC-3 · Passou das 24 horas (só na API oficial)</h3><ol>
+    <li>A prévia avisa antes e não deixa mandar, com o motivo; o servidor confere de novo pela última mensagem do cliente. <span class="rec">recomendada</span></li>
+    <li>Deixar tentar e mostrar a recusa da Meta.</li></ol></div>
+
+  <div class="dec"><h3>FC-4 · O robô depois da foto</h3><ol>
+    <li>Fica calado na conversa pelo tempo da loja, como depois de um texto da equipe — senão ele responde por cima na próxima fala do cliente. <span class="rec">recomendada</span></li></ol></div>
+
+  <div class="dec"><h3>FC-5 · Guardar uma cópia da foto do cliente além dos 7 dias da Meta</h3><ol>
+    <li>Não guardar. Depois de 7 dias a tela diz o motivo. Sem custo de armazenamento, e a foto (que pode mostrar rosto, documento ou endereço) não fica com a loja. Se precisar dela, a equipe usa "Baixar a foto" enquanto o caso está aberto. <span class="rec">recomendada</span></li>
+    <li>Guardar no armazenamento do Regem a foto de todo caso aberto na Central, por 90 dias, com apagamento automático (pede migration e uma linha no aviso de privacidade).</li></ol></div>
+
+  <div class="dec"><h3>FC-6 · No caso da Central, a foto abre sozinha?</h3><ol>
+    <li>Não: espera o toque, como já está na Fase 1. São poucas (9 em 30 dias), o toque é rápido, e cada abertura é uma busca na Meta. <span class="rec">recomendada</span></li>
+    <li>Abrir sozinha as fotos do caso aberto.</li></ol></div>
+
+  <div class="dec"><h3>FC-7 · Quando a Fase 1 vai ao ar</h3><ol>
+    <li>Já, numa PR própria, sem esperar a aprovação da Fase 2: é conserto do que está no ar (a foto do erro no pedido que ninguém vê), está testada e não depende de nada daqui. A Fase 2 vem em outra PR depois do "pode". <span class="rec">recomendada</span></li>
+    <li>Esperar a Fase 2 e mandar tudo numa PR só (a regra da PR única por frente).</li></ol></div>
+
+  <h2>As fases</h2>
+  <div class="pr"><h3>Fase 1 · ver a foto — pronta no ramo, sem migration</h3><ul>
+    <li>Servidor: a foto pela Meta (API oficial) ou pela conexão por QR Code; o servidor da loja repassa à nuvem.</li>
+    <li>Telas: a miniatura, ampliar, baixar e os motivos; o app 1.2.1 com a tela cheia.</li>
+    <li>Com o merge, a foto já abre no computador ligado à nuvem e, nos PCs da loja, pela API da nuvem; a miniatura nova (ampliar e baixar) chega aos PCs da loja com o próximo <code>.zip</code>.</li>
+    <span class="zip">API + tela · .zip (a tela da loja) · APK do app de atendimento 1.2.1</span></ul></div>
+  <div class="pr"><h3>Fase 2 · mandar foto — depois do "pode", sem migration</h3><ul>
+    <li>Servidor: a rota nova de mandar foto (o mesmo acesso do texto). Na API oficial, a foto sobe à Meta e vai pelo código dela, gravada na conversa com o código (abre para a loja por 30 dias); na conexão por QR Code, pelo envio de mídia que já existe. Só JPG, PNG e WebP até 5 MB; a conferência das 24 horas; o robô calado (FC-4); o servidor da loja repassa à nuvem.</li>
+    <li>Telas: o 📎, a prévia com a legenda, colar e arrastar, a redução da foto (FC-2), os estados acima; o roteiro de tela em 16 larguras com a prévia aberta.</li>
+    <li>App: o 📷 com câmera e galeria, a prévia e a redução; os testes do fluxo.</li>
+    <span class="zip">API + tela · .zip · APK do app de atendimento</span></ul></div>
+
+  <h2>Fora desta frente</h2>
+  <ul>
+    <li><b>Áudio e vídeo</b> continuam como rótulo ("🎤 Áudio", "🎬 Vídeo"), sem tocar na tela. Se quiser ouvir o áudio do cliente na Central, é outro protótipo.</li>
+    <li><b>Foto no chat do iFood e da 99</b>: a ponte lê e escreve só texto.</li>
+    <li><b>O atendente virtual lendo a foto</b> já existe à parte ("Ler as fotos que o cliente manda", em Delivery › Configurações › Atendimento) e não muda aqui.</li>
+  </ul>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'achei', ver: 'aberta', mandar: 'previa' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
