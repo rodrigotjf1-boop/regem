@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — A loja achada e atendida pelos assistentes de IA (Muse e Poppy) (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (09/12/2026) — A LOJA ACHADA E ATENDIDA PELOS ASSISTENTES DE IA (o Muse da Meta e o Poppy). Pedido do dono,
+   09/12/2026: "uma forma de ganhar visibilidade no muse da meta e acesso aos status do pedido" e, aprovado o protótipo, "sim, e vamos
+   verificar os conectores e o que mais tiver de recursos, já estão tendo testes em que o muse pesquisa os restaurantes da região do
+   usuário para indicar onde comprar". Pesquisa em `memory/liame-muse-meta-estudo.md` (09/12). Nada aqui fala com o Regem nem com a
+   Meta; a loja ("Burger da Praça"), a cidade, os produtos e as conversas são inventados, e a tela do assistente é ilustrativa (não é
+   a do Muse). O estilo é o dos protótipos aprovados (regem-chat-ponte-como-whatsapp.html).
+   Vistas: (1) O que achei; (2) Para o assistente; (3) No assistente; (4) Na loja; (5) Notas e decisões (PO-1 a PO-9). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+code{font-family:var(--mono);font-size:.88em;background:#E8EDF2;border-radius:5px;padding:0 4px;overflow-wrap:anywhere}
+a{color:var(--info)}
+
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* o que achei */
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0 18px}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.achado{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;max-width:1000px}
+.achado h2{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.achado p,.achado li{max-width:920px}
+.achado ul{margin:6px 0 0;padding-left:22px}
+.fonte{font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.conf{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* para o assistente: antes × depois */
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+.bloco{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.bloco-cab{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.bloco-cab h2{font-family:var(--display);font-size:15.5px;margin:0}
+.selo{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.selo.ok{background:var(--ok-bg);color:var(--ok)}
+.selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.cinza{background:#EEF1F4;color:var(--ink-2)}
+pre.cod{margin:0;padding:12px 14px;font-family:var(--mono);font-size:12.5px;line-height:1.5;background:#F7F9FB;color:#1C3346;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+pre.cod .c{color:#6A7F92}
+pre.cod .k{color:#8A4B00;font-weight:700}
+pre.cod .s{color:#0F6647}
+.bloco p.leg{margin:0;padding:10px 14px;font-size:13.5px;color:var(--ink-2);border-top:1px solid var(--line)}
+.leitura{padding:12px 14px;display:grid;gap:6px;font-size:14px}
+.leitura .lin{display:flex;flex-wrap:wrap;gap:4px 10px}
+.leitura .lin b{min-width:110px;color:var(--ink-2);font-weight:700;font-size:13px}
+.leitura .vazio{color:var(--crit);font-weight:700}
+
+/* no assistente */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:flex-start}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#22303C;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column}
+.as-topo{background:#4A5866;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.as-topo .av{width:32px;height:32px;border-radius:50%;background:#E6ECF2;color:#4A5866;display:grid;place-items:center;font-weight:800;font-size:13px;flex:none}
+.as-topo b{display:block;font-size:15px} .as-topo small{font-size:12px;color:#E4E9EE}
+.chat{background:#F3F4F6;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:90%;background:#fff;color:#111B21;border-radius:12px;padding:8px 10px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.cli{align-self:flex-end;background:#E4ECF6}
+.bolha p{margin:0 0 4px} .bolha p:last-child{margin:0}
+.ficha{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;background:#FBFCFD}
+.ficha b{display:block}
+.ficha small{display:block;color:var(--ink-2);font-size:12.5px}
+.ficha .lk{display:inline-block;margin-top:4px;font-weight:700;color:var(--info);font-size:13px}
+.ler{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px;margin-top:10px}
+.ler h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.ler ul{margin:0;padding-left:20px}
+
+/* na loja */
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 6px}
+.painel{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.painel-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.painel-cab h2{font-family:var(--display);font-size:18px;margin:0}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;padding:14px 16px}
+.cartao{border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;gap:8px;align-content:start}
+.cartao.novo{border:2px solid var(--gold)}
+.cartao h3{margin:0;font-family:var(--display);font-size:15.5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cartao p{margin:0;font-size:13.5px;color:var(--ink-2)}
+.cartao .acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.dica{display:flex;gap:10px;align-items:flex-start;background:var(--info-bg);color:var(--info);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600}
+.alerta{display:flex;gap:10px;align-items:flex-start;background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600}
+.gaveta{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:560px;width:100%;box-shadow:0 18px 50px rgba(15,34,48,.18);overflow:hidden}
+.gaveta-cab{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.gaveta-cab h2{margin:0;font-family:var(--display);font-size:17px}
+.gaveta-cab p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.x{min-width:40px;min-height:40px;border-radius:10px;border:1px solid var(--line-2);background:#fff;font-size:18px}
+.gaveta-corpo{padding:14px 16px;display:grid;gap:14px}
+.grupo h3{margin:0 0 6px;font-family:var(--display);font-size:14.5px}
+.itens{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.item{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.item .ic{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px}
+.item.ok .ic{background:var(--ok-bg);color:var(--ok)}
+.item.falta .ic{background:var(--crit-bg);color:var(--crit)}
+.item.meio .ic{background:var(--warn-bg);color:var(--warn)}
+.item b{display:block;font-size:14px}
+.item small{display:block;color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+.item .ir{font-weight:700;font-size:13px;color:var(--info)}
+.ajuste{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 14px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.ajuste .txt{min-width:0;flex:1 1 260px}
+.ajuste .txt b{display:block}
+.ajuste .txt small{color:var(--ink-2);font-size:13px}
+.chave{position:relative;width:52px;height:30px;border-radius:999px;border:0;background:#C8D2DC;flex:none}
+.chave::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.chave[aria-checked="true"]{background:var(--ok)}
+.chave[aria-checked="true"]::after{left:25px}
+.gaveta-pe{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);background:#FAFBFC}
+.dialogo{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:480px;width:100%;box-shadow:0 18px 50px rgba(15,34,48,.22);padding:16px;display:grid;gap:10px}
+.dialogo h2{margin:0;font-family:var(--display);font-size:17px}
+.dialogo p{margin:0}
+.dialogo ul{margin:0;padding-left:20px}
+.dialogo .acoes{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.esqueleto{height:14px;border-radius:6px;background:linear-gradient(90deg,#E8EDF2,#F3F6F9,#E8EDF2);margin:6px 0}
+
+/* notas e decisões */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · a loja achada e atendida pelos assistentes de IA</strong>
+  <span class="obs">versão 1 · A APROVAR · pedido do dono de 09/12/2026 · Muse da Meta e Poppy 1.0 · nada aqui fala com o Regem nem com a Meta</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="pagina">Para o assistente</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="assistente">No assistente</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="loja">Na loja</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei (conferido no código, na nuvem e nas páginas oficiais em 09/12/2026)</h1>
+  <p class="intro">O assistente de IA acha e lê a loja como uma pessoa lê a internet: pela página. Hoje a página do cardápio do Regem chega ao navegador quase vazia — o nome da loja, o endereço e os produtos só aparecem depois que o JavaScript roda e pede os dados à API. O caminho que a Meta documenta para uma empresa se apresentar aos assistentes é o <b>Poppy</b>, um arquivo no endereço do site; e o diretório de conectores do Muse é para plataformas, com revisão da Meta.</p>
+  <div class="medidas">
+    <div class="medida"><b>Conectores do Muse no Brasil</b><span class="num">25</span><p>Nenhum de restaurante; de comida e mercado, o Carrefour e a Rappi.</p></div>
+    <div class="medida"><b>O título do cardápio no HTML</b><span class="num">"Regem"</span><p>Igual para todas as lojas. Sem o nome da loja, o endereço nem os produtos antes do JavaScript.</p></div>
+    <div class="medida"><b>Endereços das lojas</b><span class="num">1</span><p>Todas em <code>app.dmsregem.com/c/…</code>. O Poppy é um arquivo por endereço.</p></div>
+    <div class="medida"><b>Cardápios ligados com tudo preenchido</b><span class="num">1 de 3</span><p>2 com o nome público, 2 com a cidade, 1 com o ponto no mapa, 1 com o WhatsApp (só contagem).</p></div>
+  </div>
+
+  <div class="achado"><h2>Como o assistente acha e usa uma loja</h2><ul>
+    <li><b>Ele navega como um navegador.</b> O Muse usa o Chromium e lê a página pela árvore de acessibilidade (os títulos, os rótulos e o texto que o leitor de tela lê), não pelo HTML cru. <span class="fonte">Fonte: muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse</span></li>
+    <li><b>Como ele escolhe os restaurantes perto de quem pergunta não está publicado.</b> A ajuda cita o uso da localização do aparelho. No teste de 09/12 (abaixo) ele mostrou as hamburguerias da região num mapa, com "Aberto" <span class="conf">[confirmar: de onde vem a lista — nenhuma página oficial diz]</span>.</li>
+    <li><b>Para ser citado nos produtos de IA da Meta</b>, a página da Meta sobre os rastreadores separa quem coleta para treinar (<code>meta-externalagent</code>), quem indexa para a busca do Meta AI (<code>Meta-WebIndexer</code>) e quem abre um link a pedido de uma pessoa (<code>meta-externalfetcher</code>) <span class="conf">[confirmar o texto atual]</span>. <span class="fonte">Fonte: developers.facebook.com/documentation/sharing/webmasters/web-crawlers.md</span></li>
+    <li><b>Os 25 conectores do lançamento no Brasil</b> (03/12) são de varejo; de comida, só o Carrefour e a Rappi. O OpenTable aparece só no lançamento do Reino Unido. <span class="fonte">Fonte: about.fb.com/br/news/2026/12/muse-chega-ao-brasil-conectado-as-marcas-que-fazem-parte-do-dia-a-dia-dos-brasileiros/</span></li>
+  </ul></div>
+
+  <div class="achado"><h2>O primeiro teste real (09/12, no celular do dono)</h2><ul>
+    <li><b>O caminho que o Muse usou:</b> pedido "cardápio do Mister Burguer", ele foi ao Instagram da loja, abriu o <b>link da bio</b> (uma página de links) e tocou em "Peça pelo nosso delivery" no "navegador na nuvem" dele. O link da bio é a porta.</li>
+    <li><b>Esse botão leva ao Anota AI</b> (<code>pedido.anota.ai</code>), e na primeira tentativa a Cloudflare do Anota AI <b>barrou o navegador do Muse</b> ("Sorry, you have been blocked"). Minutos depois, ele tentou de novo e <b>trouxe o cardápio inteiro</b> em texto (endereço, pedido mínimo, pagamento, "fechada, abre às 19h" e cada item com o preço). O Anota AI é hoje o canal próprio que a loja mais usa (conferido na nuvem, só contagem).</li>
+    <li><b>O Muse roda o JavaScript.</b> A página do Anota AI chega vazia (um <code>&lt;div id="app"&gt;</code>, sem título nem produtos — conferido) e mesmo assim ele leu tudo. Então a página de hoje do Regem, montada no navegador, também é lida por ele; o HTML vazio pesa na prévia do link (WhatsApp, Instagram) e nos índices.</li>
+    <li><b>O link do Regem, colado no Muse:</b> abriu sem bloqueio, leu a seção "OS MAIS PEDIDOS !!!" com os três itens, o preço e a descrição, viu que a página pede o tamanho da batata e a bebida ao montar o pedido, o horário ("abre às 19h") e o pedido mínimo. A Cloudflare do Regem não barra o Muse.</li>
+    <li><b>Ele compara as fontes e conta ao cliente.</b> Sem que ninguém pedisse, avisou que o Trio 07 e o Trio 08 têm preço e descrição diferentes no Anota AI e no cardápio do Regem; o pedido mínimo também difere (R$ 10,00 × R$ 15,00). Dado diferente entre os canais vira dúvida do cliente.</li>
+  </ul></div>
+
+  <div class="achado"><h2>O que o Regem tem hoje</h2><ul>
+    <li><b>O cardápio público</b> é <code>app.dmsregem.com/c/&lt;código da loja&gt;</code>. A página é montada no navegador (<code>'use client'</code>): o HTML que chega tem o título "Regem" e nada da loja. A API pública (<code>/publico/cardapio/&lt;código&gt;</code>) já devolve tudo: o nome, o endereço com a cidade e o ponto no mapa, o WhatsApp, o logo, os horários, as categorias e os produtos.</li>
+    <li><b>O acompanhamento do pedido</b> é <code>app.dmsregem.com/r/&lt;código do pedido&gt;</code>, sem login, também montado no navegador: a situação, a previsão e o mapa do entregador quando é a vez do cliente. Ninguém marca a página como "fora dos índices" (<code>noindex</code>).</li>
+    <li><b>O <code>robots.txt</code></b> é o gerenciado pela Cloudflare (com os "sinais de conteúdo": <code>search=yes, ai-train=no, use=reference</code>). Ele bloqueia 31 rastreadores de IA, entre eles o <code>meta-externalagent</code>; o <code>Meta-WebIndexer</code> e o <code>meta-externalfetcher</code> não aparecem e passam pela regra geral (<code>Allow: /</code>). Se a proteção de bots da Cloudflare também barra rastreadores de IA, não dá para ver de fora <span class="conf">[confirmar no painel da Cloudflare]</span>.</li>
+    <li><b>Não existe</b> <code>/.well-known/poppy.json</code> (404), nem dados schema.org, nem endereço próprio por loja.</li>
+  </ul></div>
+
+  <div class="achado"><h2>O Poppy 1.0 (Personal Agent Protocol, 13/11/2026)</h2><ul>
+    <li>A empresa publica <code>https://&lt;endereço&gt;/.well-known/poppy.json</code>. Obrigatórios: <code>protocol_version</code>, <code>organization</code> (o nome e o domínio, que é o próprio endereço) e ao menos um caminho: <code>web</code>, <code>apis[]</code> (OpenAPI ou MCP) ou <code>agent.protocols[]</code>. Opcionais: <code>auth</code> (permissões com o aviso de que mudam algo: nada, desfazível, sem volta), <code>tasks</code> e <code>extensions</code>. <span class="fonte">Fonte: personalagentprotocol.org/docs/1.0/spec; muse.ai/blog/poppy-personal-agent-protocol</span></li>
+    <li><b>Ele não faz a loja ser achada:</b> não há diretório central. O arquivo diz ao assistente como agir depois de chegar ao endereço.</li>
+    <li><b>Sem aviso de situação</b> na versão 1.0: o assistente consulta; ninguém empurra "saiu para entrega".</li>
+  </ul></div>
+
+  <div class="achado"><h2>O diretório de conectores do Muse (platform.muse.ai)</h2><ul>
+    <li>É para plataformas (o Regem como um conector), não para cada loja. Pede a tarefa completa — com cancelamento e reembolso —, uma conta de teste sem verificação em duas etapas, a verificação e um questionário. Os termos valem desde 01/12/2026 e seguem a lei da Califórnia. <span class="fonte">Fonte: platform.muse.ai/terms; platform.muse.ai/docs</span></li>
+    <li>Os conectores do Meta AI e o WebMCP estão em prévia para desenvolvedores, com vagas limitadas. <span class="fonte">Fonte: dev.meta.ai/products/connectors</span></li>
+  </ul></div>
+
+  <div class="achado"><h2>A proposta, em uma frase</h2>
+    <p>Cada loja ganha um cabeçalho de página que <b>já chega pronto</b> com o nome, a cidade, a descrição, a imagem e os dados schema.org (o resto o Muse já lê, porque roda o JavaScript); o Regem publica <b>um <code>poppy.json</code></b> dizendo aos assistentes como ver o cardápio, pedir e acompanhar; a página de acompanhar fica <b>fora dos índices</b> e legível para quem o cliente manda o link; e a loja vê, em Integrações, <b>o que os assistentes encontram dela</b> e o que falta preencher. Sem IA e sem custo; nada muda para quem pede pelo cardápio.</p>
+  </div>
+</section>
+
+<!-- ═════════════ 2. PARA O ASSISTENTE ═════════════ -->
+<section class="vista" id="v-pagina" aria-labelledby="t-pagina" hidden>
+  <h1 id="t-pagina">Para o assistente: o que ele lê antes e depois</h1>
+  <p class="intro">O que o cliente vê no cardápio não muda. Muda o que chega pronto do servidor — o texto que um rastreador lê sem rodar o JavaScript e que a árvore de acessibilidade mostra ao assistente na hora.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Mostrar</span>
+      <button type="button" data-grupo="peca" data-valor="html">A página do cardápio</button>
+      <button type="button" data-grupo="peca" data-valor="dados">Os dados schema.org</button>
+      <button type="button" data-grupo="peca" data-valor="poppy">O poppy.json</button>
+      <button type="button" data-grupo="peca" data-valor="robots">O robots.txt</button>
+      <button type="button" data-grupo="peca" data-valor="rastreio">A página de acompanhar</button>
+    </div>
+  </div>
+
+  <!-- a página do cardápio -->
+  <div class="duas" data-mostra="peca:html">
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Hoje</h2><span class="selo crit">o que chega sem o JavaScript</span></div>
+<pre class="cod">&lt;title&gt;Regem&lt;/title&gt;
+&lt;meta name="description" content="No comando de todo o negócio — do balcão ao balanço."&gt;
+&lt;body&gt;
+  &lt;div id="__next"&gt;
+    <span class="c">&lt;!-- vazio: o cardápio é pedido à API depois que a página abre --&gt;</span>
+  &lt;/div&gt;
+&lt;/body&gt;</pre>
+      <div class="leitura" aria-label="O que um rastreador lê hoje">
+        <div class="lin"><b>Nome da loja</b><span class="vazio">não está</span></div>
+        <div class="lin"><b>Endereço</b><span class="vazio">não está</span></div>
+        <div class="lin"><b>Horário</b><span class="vazio">não está</span></div>
+        <div class="lin"><b>Produtos</b><span class="vazio">não estão</span></div>
+      </div>
+      <p class="leg">O Muse roda o JavaScript e vê a página montada (visto no teste de 09/12). A prévia do link no WhatsApp e no Instagram lê só isto; o rastreador que indexa pode não rodar <span class="conf">[confirmar se o Meta-WebIndexer roda JavaScript]</span>.</p>
+    </div>
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Proposta</h2><span class="selo ok">montada no servidor</span></div>
+<pre class="cod">&lt;title&gt;Burger da Praça — cardápio e pedido · Cidade Exemplo&lt;/title&gt;
+&lt;meta name="description" content="Hambúrguer artesanal. Centro, Cidade
+  Exemplo – SP. Entrega e retirada. Peça pelo cardápio digital."&gt;
+&lt;link rel="canonical" href="https://app.dmsregem.com/c/burger-da-praca"&gt;
+&lt;main&gt;
+  &lt;h1&gt;Burger da Praça&lt;/h1&gt;
+  &lt;p&gt;Rua das Palmeiras, 120 · Centro · Cidade Exemplo – SP&lt;/p&gt;
+  &lt;p&gt;Aberto hoje das 18:00 às 23:30 · Entrega e retirada&lt;/p&gt;
+  &lt;h2&gt;Hambúrgueres&lt;/h2&gt;
+  &lt;article&gt;&lt;h3&gt;X-Bacon&lt;/h3&gt;
+    &lt;p&gt;Pão brioche, 160 g, bacon e cheddar.&lt;/p&gt;&lt;p&gt;R$ 32,90&lt;/p&gt;&lt;/article&gt;
+  <span class="c">… o resto do cardápio, com "Esgotado" onde estiver</span>
+&lt;/main&gt;</pre>
+      <div class="leitura" aria-label="O que um rastreador lê na proposta">
+        <div class="lin"><b>Nome da loja</b><span>Burger da Praça</span></div>
+        <div class="lin"><b>Endereço</b><span>Rua das Palmeiras, 120 · Centro · Cidade Exemplo – SP</span></div>
+        <div class="lin"><b>Horário</b><span>hoje, 18:00 às 23:30 (o dia especial vale — mig 512)</span></div>
+        <div class="lin"><b>Produtos</b><span>com o preço, a descrição e "Esgotado"</span></div>
+      </div>
+      <p class="leg">Pela PO-1 recomendada, só o cabeçalho sai pronto (o título, a descrição, a imagem e os dados schema.org); o corpo montado no servidor é a opção 2. É a MESMA tela do template da loja, montada a primeira vez no servidor com o cardápio público (o que a API já devolve) e guardada por 60 segundos. O que é de cada visitante (a conta, os cupons, o carrinho) continua no navegador. O endereço curto da loja (<code>burger-da-praca</code>) é a decisão PO-2 (nas notas); até lá vale o código de hoje.</p>
+    </div>
+  </div>
+
+  <!-- os dados schema.org -->
+  <div class="duas" data-mostra="peca:dados">
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Dados schema.org na página</h2><span class="selo ok">proposta</span></div>
+<pre class="cod">&lt;script type="application/ld+json"&gt;
+{
+  <span class="k">"@context"</span>: <span class="s">"https://schema.org"</span>,
+  <span class="k">"@type"</span>: <span class="s">"Restaurant"</span>,
+  <span class="k">"name"</span>: <span class="s">"Burger da Praça"</span>,
+  <span class="k">"url"</span>: <span class="s">"https://app.dmsregem.com/c/burger-da-praca"</span>,
+  <span class="k">"address"</span>: { <span class="k">"@type"</span>: <span class="s">"PostalAddress"</span>,
+    <span class="k">"streetAddress"</span>: <span class="s">"Rua das Palmeiras, 120 – Centro"</span>,
+    <span class="k">"addressLocality"</span>: <span class="s">"Cidade Exemplo"</span>, <span class="k">"addressRegion"</span>: <span class="s">"SP"</span>,
+    <span class="k">"addressCountry"</span>: <span class="s">"BR"</span> },
+  <span class="k">"geo"</span>: { <span class="k">"@type"</span>: <span class="s">"GeoCoordinates"</span>, <span class="k">"latitude"</span>: -22.9, <span class="k">"longitude"</span>: -47.06 },
+  <span class="k">"telephone"</span>: <span class="s">"+55 19 9xxxx-xxxx"</span>,
+  <span class="k">"openingHoursSpecification"</span>: [ <span class="c">… a semana da loja …</span> ],
+  <span class="k">"hasMenu"</span>: { <span class="k">"@type"</span>: <span class="s">"Menu"</span>, <span class="k">"hasMenuSection"</span>: [
+    { <span class="k">"@type"</span>: <span class="s">"MenuSection"</span>, <span class="k">"name"</span>: <span class="s">"Hambúrgueres"</span>, <span class="k">"hasMenuItem"</span>: [
+      { <span class="k">"@type"</span>: <span class="s">"MenuItem"</span>, <span class="k">"name"</span>: <span class="s">"X-Bacon"</span>,
+        <span class="k">"offers"</span>: { <span class="k">"@type"</span>: <span class="s">"Offer"</span>, <span class="k">"price"</span>: <span class="s">"32.90"</span>, <span class="k">"priceCurrency"</span>: <span class="s">"BRL"</span> } } ] } ] },
+  <span class="k">"potentialAction"</span>: { <span class="k">"@type"</span>: <span class="s">"OrderAction"</span>,
+    <span class="k">"target"</span>: <span class="s">"https://app.dmsregem.com/c/burger-da-praca"</span> }
+}
+&lt;/script&gt;</pre>
+      <p class="leg">Os tipos são os do schema.org (<code>Restaurant</code>, <code>Menu</code>, <code>MenuSection</code>, <code>MenuItem</code>, <code>OrderAction</code>), o vocabulário comum que os buscadores leem. Tudo sai do cardápio público que a loja já preenche; o que está vazio fica de fora — nunca "a combinar".</p>
+    </div>
+    <div class="bloco">
+      <div class="bloco-cab"><h2>O que entra e o que nunca entra</h2></div>
+      <div class="leitura">
+        <div class="lin"><b>Entra</b><span>nome, endereço, ponto no mapa, WhatsApp da loja, horários (com os dias especiais), categorias, produtos com preço e descrição, "esgotado", alérgenos INFORMADOS, entrega e retirada, o link para pedir.</span></div>
+        <div class="lin"><b>Nunca entra</b><span>nada de cliente, pedido, custo, estoque, equipe ou configuração; nenhum segredo; nada da distribuição.</span></div>
+        <div class="lin"><b>Alérgenos</b><span>só o produto "informado" (mig 454, A4); o não informado não vira "não contém".</span></div>
+        <div class="lin"><b>Pausado</b><span>com o cardápio pausado (mig 392), a página diz "pausado agora" e a hora de voltar, como para quem abre.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- o poppy.json -->
+  <div class="duas" data-mostra="peca:poppy">
+    <div class="bloco">
+      <div class="bloco-cab"><h2><code>app.dmsregem.com/.well-known/poppy.json</code></h2><span class="selo ok">proposta</span></div>
+<pre class="cod">{
+  <span class="k">"protocol_version"</span>: <span class="s">"1.0"</span>,
+  <span class="k">"organization"</span>: {
+    <span class="k">"name"</span>: <span class="s">"Regem — cardápios digitais"</span>,
+    <span class="k">"domain"</span>: <span class="s">"app.dmsregem.com"</span>
+  },
+  <span class="k">"web"</span>: {
+    <span class="c">// as páginas que o assistente usa</span>
+    <span class="k">"menu"</span>: <span class="s">"https://app.dmsregem.com/c/{loja}"</span>,
+    <span class="k">"order_tracking"</span>: <span class="s">"https://app.dmsregem.com/r/{pedido}"</span>
+  },
+  <span class="k">"tasks"</span>: [
+    { <span class="k">"name"</span>: <span class="s">"Ver o cardápio de uma loja"</span> },
+    { <span class="k">"name"</span>: <span class="s">"Fazer um pedido pelo cardápio"</span> },
+    { <span class="k">"name"</span>: <span class="s">"Acompanhar um pedido pelo link que o cliente recebeu"</span> }
+  ]
+}</pre>
+      <p class="leg">Forma ilustrativa: os campos de dentro de <code>web</code> e de <code>tasks</code> são conferidos na especificação ao implementar <span class="conf">[confirmar]</span>. Sem <code>apis</code> e sem <code>auth</code> nesta fase — o assistente usa as páginas, como uma pessoa.</p>
+    </div>
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Por que um só, do Regem</h2></div>
+      <div class="leitura">
+        <div class="lin"><b>O endereço</b><span>O Poppy é um arquivo por endereço, e o "domínio" da organização é o próprio endereço. Todas as lojas estão em <code>app.dmsregem.com</code>: o arquivo de lá fala do Regem, como plataforma de cardápios.</span></div>
+        <div class="lin"><b>Um por loja</b><span>Pede um endereço por loja (<code>burgerdapraca.dmsregem.com</code>): DNS curinga e certificado na Cloudflare e no Dokploy, da sua parte, e o link novo nas vias, no QR e nas redes. Fica para a fase P4 (PO-3).</span></div>
+        <div class="lin"><b>O que ele não faz</b><span>Não faz a loja ser achada (não há diretório). Ele ajuda o assistente que JÁ chegou ao cardápio a saber o que dá para fazer.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- o robots.txt -->
+  <div class="duas" data-mostra="peca:robots">
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Hoje (o da Cloudflare)</h2><span class="selo cinza">publicado</span></div>
+<pre class="cod">User-agent: *
+Content-Signal: search=yes,ai-train=no,use=reference
+Allow: /
+
+User-agent: meta-externalagent
+Disallow: /
+<span class="c"># … mais 30 rastreadores de IA bloqueados (GPTBot, ClaudeBot, Google-Extended…)</span>
+<span class="c"># Meta-WebIndexer e meta-externalfetcher: não citados → valem as regras do *</span></pre>
+      <p class="leg">O treino de IA fica bloqueado (<code>ai-train=no</code>) — isso continua.</p>
+    </div>
+    <div class="bloco">
+      <div class="bloco-cab"><h2>Proposta (do Regem, somado ao da Cloudflare)</h2><span class="selo ok">proposta</span></div>
+<pre class="cod"><span class="c"># os cardápios podem ser indexados e abertos a pedido de alguém</span>
+User-agent: Meta-WebIndexer
+Allow: /c/
+Disallow: /
+
+User-agent: meta-externalfetcher
+Allow: /c/
+Allow: /r/
+Disallow: /
+
+<span class="c"># o acompanhamento é de UM cliente: fora de qualquer índice</span>
+User-agent: *
+Disallow: /r/</pre>
+      <p class="leg">O <code>/r/</code> só abre a pedido de quem tem o link (o cliente que mandou ao assistente). A página também ganha <code>noindex</code>. A Cloudflare junta o que gerencia ao <code>robots.txt</code> do servidor <span class="conf">[confirmar no painel: "Managed robots.txt"]</span>; o treino continua bloqueado.</p>
+    </div>
+  </div>
+
+  <!-- a página de acompanhar -->
+  <div class="duas" data-mostra="peca:rastreio">
+    <div class="bloco">
+      <div class="bloco-cab"><h2>A página de acompanhar (<code>/r/…</code>)</h2><span class="selo ok">proposta</span></div>
+<pre class="cod">&lt;meta name="robots" content="noindex, nofollow"&gt;
+&lt;main&gt;
+  &lt;h1&gt;Pedido 1042 · Burger da Praça&lt;/h1&gt;
+  &lt;p role="status"&gt;Saiu para entrega às 20:12 · previsão 20:30 a 20:40&lt;/p&gt;
+  <span class="c">&lt;!-- o mapa continua igual, só quando é a vez do cliente (#1686) --&gt;</span>
+&lt;/main&gt;</pre>
+      <p class="leg">A situação e a previsão em texto, no topo, com título e <code>role="status"</code>: o assistente que recebe o link lê "saiu para entrega" sem decifrar o mapa. O endereço do cliente e o nome do entregador não entram no texto.</p>
+    </div>
+    <div class="bloco">
+      <div class="bloco-cab"><h2>As situações em texto</h2></div>
+      <div class="leitura">
+        <div class="lin"><b>Recebido</b><span>"Pedido recebido às 19:58 · a loja confirma em instantes"</span></div>
+        <div class="lin"><b>Em preparo</b><span>"Em preparo · previsão 20:30 a 20:40"</span></div>
+        <div class="lin"><b>Na rua</b><span>"Saiu para entrega às 20:12" (e "a caminho do seu endereço" só na vez do cliente)</span></div>
+        <div class="lin"><b>Pronto para retirar</b><span>"Pronto para retirar na loja"</span></div>
+        <div class="lin"><b>Entregue</b><span>"Entregue às 20:36"</span></div>
+        <div class="lin"><b>Cancelado</b><span>"Pedido cancelado" (o motivo é o que o cliente já vê hoje)</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. NO ASSISTENTE ═════════════ -->
+<section class="vista" id="v-assistente" aria-labelledby="t-assistente" hidden>
+  <h1 id="t-assistente">No assistente (simulação)</h1>
+  <p class="intro">Ilustração do que fica possível — a tela não é a do Muse, e o jeito exato de ele responder não é nosso <span class="conf">[confirmar no teste real, no celular do dono]</span>. Embaixo de cada conversa, o que ele leu do Regem.</p>
+  <div class="fones">
+
+    <div class="caso">
+      <h2><span class="n">1</span>"Onde peço um hambúrguer perto daqui?"</h2>
+      <div class="fone"><div class="vidro">
+        <div class="as-topo"><span class="av" aria-hidden="true">IA</span><div><b>Assistente</b><small>tela ilustrativa</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Onde peço um hambúrguer perto daqui que entrega agora?</p></div>
+          <div class="bolha"><p>Achei estas opções abertas agora perto de você:</p>
+            <div class="ficha"><b>Burger da Praça</b><small>Centro · aberto até 23:30 · entrega e retirada</small><small>X-Bacon R$ 32,90 · Smash duplo R$ 36,90</small><span class="lk">Ver o cardápio e pedir</span></div>
+            <p>Quer que eu monte o pedido?</p></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu do Regem</h3><ul>
+        <li>O título, o endereço e o horário de HOJE na página do cardápio (já prontos do servidor).</li>
+        <li>Os produtos com preço; "esgotado" fica de fora da sugestão.</li>
+      </ul></div>
+    </div>
+
+    <div class="caso">
+      <h2><span class="n">2</span>"Tem opção sem lactose?"</h2>
+      <div class="fone"><div class="vidro">
+        <div class="as-topo"><span class="av" aria-hidden="true">IA</span><div><b>Assistente</b><small>tela ilustrativa</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>O Burger da Praça tem lanche sem lactose?</p></div>
+          <div class="bolha"><p>No cardápio deles, o Smash Veg está marcado como sem leite. Nos outros, a loja não informou. Eles pedem para avisar a alergia na observação do pedido.</p></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu do Regem</h3><ul>
+        <li>Só o produto com o alérgeno INFORMADO (mig 454); o não informado aparece como "não informado".</li>
+        <li>A frase de cautela da loja (A9).</li>
+      </ul></div>
+    </div>
+
+    <div class="caso">
+      <h2><span class="n">3</span>"Monta o pedido para mim"</h2>
+      <div class="fone"><div class="vidro">
+        <div class="as-topo"><span class="av" aria-hidden="true">IA</span><div><b>Assistente</b><small>tela ilustrativa</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Pode pedir um X-Bacon e uma Coca lata, para entregar em casa.</p></div>
+          <div class="bolha"><p>Montei no cardápio do Burger da Praça: X-Bacon e Coca lata, R$ 39,90 + R$ 6,00 de entrega. Para fechar, confirme o seu telefone e o pagamento na página.</p>
+            <div class="ficha"><b>Continuar no cardápio</b><small>o carrinho já está montado</small><span class="lk">Abrir e confirmar</span></div></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele usou</h3><ul>
+        <li>O mesmo cardápio e o mesmo fechamento de quem pede pelo celular: o telefone e o pagamento são da pessoa, na página. O Regem não recebe nada a mais.</li>
+        <li>Se o assistente consegue preencher o carrinho pela página <span class="conf">[confirmar no teste real]</span>.</li>
+      </ul></div>
+    </div>
+
+    <div class="caso">
+      <h2><span class="n">4</span>"Cadê meu pedido?" (com o link)</h2>
+      <div class="fone"><div class="vidro">
+        <div class="as-topo"><span class="av" aria-hidden="true">IA</span><div><b>Assistente</b><small>tela ilustrativa</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Cadê meu pedido? app.dmsregem.com/r/…</p></div>
+          <div class="bolha"><p>Saiu para entrega às 20:12. A previsão é entre 20:30 e 20:40.</p></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu do Regem</h3><ul>
+        <li>A linha da situação em texto no topo do <code>/r/</code> (aberta a pedido da pessoa pelo <code>meta-externalfetcher</code>).</li>
+        <li>Sem o link, ele não acha o pedido: a página não está em índice nenhum.</li>
+      </ul></div>
+    </div>
+
+    <div class="caso">
+      <h2><span class="n">5</span>O que fica de fora</h2>
+      <div class="fone"><div class="vidro">
+        <div class="as-topo"><span class="av" aria-hidden="true">IA</span><div><b>Assistente</b><small>tela ilustrativa</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Manda uma mensagem no WhatsApp deles pedindo para caprichar no bacon.</p></div>
+          <div class="bolha"><p>Não consigo mandar mensagem por você. O WhatsApp da loja é este: (19) 9xxxx-xxxx — ou escreva na observação do pedido.</p></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>Por quê</h3><ul>
+        <li>Mandar mensagem a uma empresa pelo WhatsApp em nome do usuário não consta em página oficial do Muse.</li>
+        <li>O atendente da loja no WhatsApp continua sendo o do Regem.</li>
+      </ul></div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ═════════════ 4. NA LOJA ═════════════ -->
+<section class="vista" id="v-loja" aria-labelledby="t-loja" hidden>
+  <h1 id="t-loja">Na loja: Delivery › Configurações › Integrações</h1>
+  <p class="intro">Um cartão novo ao lado dos que já existem: "Assistentes de IA". Ele mostra o que os assistentes encontram da loja, o que falta e onde preencher. Só o presidente e o gerente veem; a escolha é por loja.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Situação</span>
+      <button type="button" data-grupo="sit" data-valor="falta">Falta preencher</button>
+      <button type="button" data-grupo="sit" data-valor="pronta">Pronta</button>
+      <button type="button" data-grupo="sit" data-valor="desligado">Desligado</button>
+      <button type="button" data-grupo="sit" data-valor="semcardapio">Cardápio digital desligado</button>
+      <button type="button" data-grupo="sit" data-valor="todas">Todas as lojas</button>
+      <button type="button" data-grupo="sit" data-valor="carregando">Carregando</button>
+      <button type="button" data-grupo="sit" data-valor="erro">Erro</button>
+    </div>
+    <div class="ctl"><span>Abrir</span>
+      <button type="button" data-grupo="abre" data-valor="nada">Nada</button>
+      <button type="button" data-grupo="abre" data-valor="gaveta">A gaveta</button>
+      <button type="button" data-grupo="abre" data-valor="desligar">Desligar (diálogo)</button>
+    </div>
+  </div>
+
+  <p class="migalha">Delivery › Configurações › Integrações</p>
+  <div class="painel">
+    <div class="painel-cab"><h2>Integrações</h2><span class="selo cinza">Burger da Praça</span></div>
+    <div class="cartoes">
+      <div class="cartao"><h3>Orzuni <span class="selo ok">Ligado</span></h3><p>O cardápio do iFood pelo Orzuni.</p></div>
+      <div class="cartao"><h3>DMS Graph <span class="selo cinza">Não ligado</span></h3><p>Leitura das fotos e áudios.</p></div>
+
+      <div class="cartao novo">
+        <h3>Assistentes de IA
+          <span class="selo crit" data-mostra="sit:falta">Falta preencher 3</span>
+          <span class="selo ok" data-mostra="sit:pronta">Pronta</span>
+          <span class="selo cinza" data-mostra="sit:desligado">Desligado</span>
+          <span class="selo cinza" data-mostra="sit:semcardapio">Sem o cardápio digital</span>
+        </h3>
+        <div data-mostra="sit:falta|pronta|desligado|semcardapio">
+          <p data-mostra="sit:falta|pronta">O Muse da Meta e outros assistentes leem o seu cardápio digital como uma pessoa lê. Não usa IA do Regem e não tem custo.</p>
+          <p data-mostra="sit:desligado">O cardápio está fora dos índices e sem os dados para assistentes. Quem tem o link continua abrindo — inclusive o assistente a quem a pessoa manda o link.</p>
+          <p data-mostra="sit:semcardapio">Os assistentes leem o cardápio digital. Ligue-o em Delivery › Configurações › Cardápio.</p>
+        </div>
+        <div class="alerta" data-mostra="sit:falta"><span aria-hidden="true">⚠</span><span>Sem o ponto no mapa, o assistente não sabe se a loja está perto de quem pergunta.</span></div>
+        <div data-mostra="sit:todas"><p>Escolha uma loja no topo para ver o que os assistentes encontram dela.</p></div>
+        <div data-mostra="sit:carregando" aria-busy="true"><div class="esqueleto" style="width:80%"></div><div class="esqueleto" style="width:60%"></div></div>
+        <div data-mostra="sit:erro"><div class="alerta"><span aria-hidden="true">⚠</span><span>Não deu para ler o cardápio desta loja agora.</span></div></div>
+        <div class="acoes">
+          <button type="button" class="bt-a pri" data-mostra="sit:falta|pronta|desligado" data-grupo="abre" data-valor="gaveta">Ver o que eles encontram</button>
+          <button type="button" class="bt-a" data-mostra="sit:erro">Tentar de novo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- a gaveta -->
+  <div style="margin-top:18px" data-mostra="abre:gaveta|desligar">
+    <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="g-tit">
+      <div class="gaveta-cab"><div><h2 id="g-tit">O que os assistentes encontram</h2><p>Burger da Praça · lido agora do cardápio digital</p></div><button type="button" class="x" aria-label="Fechar" data-grupo="abre" data-valor="nada">×</button></div>
+      <div class="gaveta-corpo">
+        <div class="ajuste">
+          <div class="txt"><b id="aj-ler">Deixar os assistentes de IA lerem o cardápio</b><small>Página pronta com o texto e os dados para assistentes, nos índices de busca. Desligado: fora dos índices.</small></div>
+          <button type="button" class="chave" role="switch" aria-labelledby="aj-ler" aria-checked="true" data-mostra="sit:falta|pronta" data-grupo="abre" data-valor="desligar"></button>
+          <button type="button" class="chave" role="switch" aria-labelledby="aj-ler" aria-checked="false" data-mostra="sit:desligado" data-grupo="sit" data-valor="pronta"></button>
+        </div>
+        <div class="grupo"><h3>A loja</h3>
+          <ul class="itens">
+            <li class="item ok"><span class="ic" aria-hidden="true">✓</span><div><b>Nome</b><small>Burger da Praça</small></div></li>
+            <li class="item ok"><span class="ic" aria-hidden="true">✓</span><div><b>Endereço</b><small>Rua das Palmeiras, 120 · Centro · Cidade Exemplo – SP</small></div></li>
+            <li class="item ok" data-mostra="sit:pronta|desligado"><span class="ic" aria-hidden="true">✓</span><div><b>Ponto no mapa</b><small>Definido</small></div></li>
+            <li class="item falta" data-mostra="sit:falta"><span class="ic" aria-hidden="true">✕</span><div><b>Ponto no mapa</b><small>Sem ele, o assistente não sabe se a loja está perto de quem pergunta.</small><span class="ir">Definir em Delivery › Configurações › Cardápio › Ponto da loja no mapa</span></div></li>
+            <li class="item falta" data-mostra="sit:falta"><span class="ic" aria-hidden="true">✕</span><div><b>WhatsApp da loja</b><small>Não preenchido.</small><span class="ir">Preencher em Delivery › Configurações › Cardápio</span></div></li>
+            <li class="item ok" data-mostra="sit:pronta|desligado"><span class="ic" aria-hidden="true">✓</span><div><b>WhatsApp da loja</b><small>(19) 9xxxx-xxxx</small></div></li>
+            <li class="item ok"><span class="ic" aria-hidden="true">✓</span><div><b>Horários</b><small>A semana e 1 dia especial (Natal, fechada)</small></div></li>
+          </ul>
+        </div>
+        <div class="grupo"><h3>O cardápio</h3>
+          <ul class="itens">
+            <li class="item ok"><span class="ic" aria-hidden="true">✓</span><div><b>48 produtos no ar</b><small>em 7 categorias</small></div></li>
+            <li class="item meio" data-mostra="sit:falta"><span class="ic" aria-hidden="true">!</span><div><b>12 sem descrição</b><small>O assistente responde melhor "o que vem no X-Salada?" com a descrição.</small><span class="ir">Ver em Cadastros › Cardápio</span></div></li>
+            <li class="item meio"><span class="ic" aria-hidden="true">!</span><div><b>Alérgenos informados em 9 de 48</b><small>Nos outros, o assistente diz "a loja não informou".</small><span class="ir">Ver em Cadastros › Cardápio</span></div></li>
+          </ul>
+        </div>
+        <div class="grupo"><h3>Fora do Regem (a loja preenche)</h3>
+          <div class="dica"><span aria-hidden="true">ℹ</span><span>Os mesmos dados na Página do Facebook, no Instagram, no WhatsApp Business e no Google ajudam os assistentes a confiar na loja. O Regem não mexe nessas contas.</span></div>
+          <div class="acoes" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><button type="button" class="bt-a">Copiar o endereço e o horário</button><button type="button" class="bt-a">Copiar o link do cardápio</button></div>
+        </div>
+      </div>
+      <div class="gaveta-pe"><button type="button" class="bt-a" data-grupo="abre" data-valor="nada">Fechar</button><button type="button" class="bt-a">Abrir a página como o assistente lê</button></div>
+    </aside>
+  </div>
+
+  <!-- o diálogo de desligar -->
+  <div style="margin-top:18px" data-mostra="abre:desligar">
+    <div class="dialogo" role="alertdialog" aria-modal="true" aria-labelledby="d-tit" aria-describedby="d-txt">
+      <h2 id="d-tit">Tirar o cardápio dos assistentes de IA?</h2>
+      <div id="d-txt"><p>O que muda:</p><ul>
+        <li>A página sai dos índices de busca (<code>noindex</code>) e perde os dados para assistentes.</li>
+        <li>O cardápio continua aberto para quem tem o link — inclusive o assistente a quem a pessoa manda o link.</li>
+        <li>Volta quando você ligar de novo; os buscadores demoram dias para ler de novo.</li>
+      </ul></div>
+      <div class="acoes"><button type="button" class="bt-a" data-grupo="abre" data-valor="gaveta">Manter</button><button type="button" class="bt-a crit" data-grupo="sit" data-valor="desligado">Tirar dos assistentes</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 5. NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+  <h1 id="t-notas">Notas e decisões</h1>
+  <p class="intro">A recomendada vem primeiro. O que depende de teste real ou de painel de fora está marcado <span class="conf">[confirmar]</span>.</p>
+
+  <div class="dec" id="pon-1"><h3>PO-1 · A página do cardápio legível para os assistentes</h3><ol>
+    <li>Só o cabeçalho de cada loja montado no servidor: o título com o nome e a cidade, a descrição, a imagem do logo (a prévia do link no WhatsApp e no Instagram) e os dados schema.org (<code>Restaurant</code> + <code>Menu</code> + <code>OrderAction</code>), com o cardápio público em cache de 60 s. A tela do cardápio não muda. O teste de 09/12 mostrou que o Muse roda o JavaScript e já lê a página de hoje; o cabeçalho serve à prévia do link e aos índices. <span class="rec">recomendada</span></li>
+    <li>A página inteira montada no servidor (a "Proposta" da parte "Para o assistente") — mais trabalho e mais risco na tela em que o cliente paga; só se, depois da opção 1, os índices não acharem a loja.</li>
+    <li>Uma página à parte só para assistentes (<code>/c/…/sobre</code>) — duas páginas para manter iguais.</li>
+    <li>Deixar como está (o Muse lê; a prévia do link e os índices continuam vendo só "Regem").</li></ol></div>
+
+  <div class="dec"><h3>PO-2 · O endereço da loja no link</h3><ol>
+    <li>Um endereço curto e legível por loja (<code>/c/burger-da-praca</code>), com o código de hoje continuando a abrir (nada que a loja já divulgou quebra). O nome entra no link que o assistente mostra. <span class="rec">recomendada</span> <span class="conf">[confirmar se cabe na configuração do cardápio sem migration]</span></li>
+    <li>Só o código de hoje.</li></ol></div>
+
+  <div class="dec"><h3>PO-3 · O <code>poppy.json</code></h3><ol>
+    <li>Um, do Regem, em <code>app.dmsregem.com/.well-known/poppy.json</code>: a organização é o Regem (o endereço é dele), <code>web</code> aponta o cardápio e o acompanhamento, <code>tasks</code> = ver o cardápio, pedir, acompanhar pelo link. Sem <code>apis</code> nem <code>auth</code> nesta fase. <span class="rec">recomendada</span></li>
+    <li>Um por loja, com endereço próprio (<code>burgerdapraca.dmsregem.com</code>): DNS curinga e certificado (da sua parte, na Cloudflare e no Dokploy) e o link novo em tudo o que a loja divulga — fase P4.</li>
+    <li>Não publicar ainda.</li></ol></div>
+
+  <div class="dec"><h3>PO-4 · O <code>robots.txt</code> e a Cloudflare</h3><ol>
+    <li>O treino continua bloqueado (o <code>meta-externalagent</code> e os outros 30, <code>ai-train=no</code>). O Regem publica o próprio <code>robots.txt</code> (no código, versionado): o <code>Meta-WebIndexer</code> só no <code>/c/</code>; o <code>meta-externalfetcher</code> no <code>/c/</code> e no <code>/r/</code>; o <code>/r/</code> fora de todo índice. A Cloudflare junta a parte dela <span class="conf">[confirmar no painel]</span>. <span class="rec">recomendada</span></li>
+    <li>Desligar o <code>robots.txt</code> gerenciado da Cloudflare (perde o bloqueio do treino).</li>
+    <li>Deixar como está (o <code>Meta-WebIndexer</code> já passa pela regra geral; o <code>/r/</code> fica sem proteção de índice).</li></ol></div>
+
+  <div class="dec"><h3>PO-5 · A página de acompanhar (<code>/r/…</code>)</h3><ol>
+    <li><code>noindex</code> e a situação com a previsão em texto no topo (<code>role="status"</code>), sem o endereço do cliente nem o nome do entregador no texto; o resto igual. <span class="rec">recomendada</span></li>
+    <li>Uma versão só texto para assistentes.</li></ol></div>
+
+  <div class="dec"><h3>PO-6 · Na loja: o cartão "Assistentes de IA" e o liga/desliga</h3><ol>
+    <li>O cartão em Delivery › Configurações › Integrações (presidente e gerente), com "O que os assistentes encontram" e o caminho de cada coisa que falta. "Deixar os assistentes de IA lerem o cardápio" nasce LIGADO: não usa IA, não custa nada e o cardápio já é público — desligar tira dos índices. <span class="rec">recomendada</span></li>
+    <li>Nasce desligado.</li>
+    <li>Sem cartão: só a página e o <code>poppy.json</code>.</li></ol></div>
+
+  <div class="dec"><h3>PO-7 · O diretório de conectores do Muse e a API só leitura</h3><ol>
+    <li>Não agora. O diretório pede o pedido inteiro por API, com cancelamento e reembolso, conta de teste e o questionário, e os termos são da lei da Califórnia (passa pelo jurídico, com as fontes do Brasil para o que vale aqui). Reavaliar depois do teste real das fases P1 a P3, junto da API só leitura (<code>apis[]</code> com <code>orders:read</code>: o cliente entra com o telefone e o código e o assistente lê só os pedidos dele). <span class="rec">recomendada</span></li>
+    <li>Pedir a vaga da prévia dos conectores do Meta AI já.</li></ol></div>
+
+  <div class="dec"><h3>PO-8 · Os dados fora do Regem (Página, Instagram, WhatsApp Business, Google)</h3><ol>
+    <li>O cartão oferece "Copiar o endereço e o horário" e "Copiar o link do cardápio"; a loja cola nas contas dela. O Regem não mexe nelas. <span class="rec">recomendada</span></li>
+    <li>Publicar pelo Regem na Página e no Google (integração nova, fica para depois).</li></ol></div>
+
+  <div class="dec"><h3>PO-9 · O link da bio (o caminho que o Muse usou no teste)</h3><ol>
+    <li>Manter o Anota AI na bio (é o canal que mais vende hoje) e deixar os dois cardápios iguais — o nome, a descrição e o preço de cada item e o pedido mínimo —, porque o Muse compara e conta ao cliente. O bloqueio do Anota AI passou na segunda tentativa; avisar o suporte dele é opcional. A troca do canal fica para uma decisão de negócio, à parte. <span class="rec">recomendada</span></li>
+    <li>Pôr um segundo botão na página de links com o cardápio do Regem (o Muse escolhe qualquer um; o cliente fica dividido entre dois cardápios).</li>
+    <li>Trocar o botão "Peça pelo nosso delivery" para o cardápio do Regem (muda o canal que mais vende; não é decisão deste protótipo).</li></ol></div>
+
+  <h2>As fases</h2>
+  <p class="intro"><b>Decisão do dono (09/12/2026): só a P1 agora</b> ("então vamos só de P1 agora"), com a PO-1, a PO-4 e a PO-5 recomendadas. A P2 a P4 esperam sinal de uso: as visitas dos rastreadores de IA ao cardápio, no painel da Cloudflare, e o teste no Muse depois da P1.</p>
+  <div class="pr"><h3>P1 · A página legível (sem migration) — APROVADA, em andamento</h3><ul>
+    <li>Frontend: um <code>layout.tsx</code> de servidor em <code>/c/[token]</code> com o título, a descrição e a imagem por loja e o JSON-LD (a página do cardápio continua a mesma); o <code>noindex</code> e a linha da situação no <code>/r/…</code>; o <code>robots.txt</code> do Regem. A descrição não leva o horário de hoje: o WhatsApp e o Instagram guardam a prévia por dias, e um "aberto hoje" ficaria velho — o horário da semana e os dias especiais vão nos dados schema.org.</li>
+    <li>Testes: o HTML sem JavaScript traz o nome e a cidade no título, a descrição e a imagem da prévia; o JSON-LD bate com o cardápio público (os mesmos campos, nada de cliente); o <code>/r/</code> traz <code>noindex</code>; a loja pausada e o dia especial aparecem como para o cliente; os roteiros do cardápio em 16 larguras.</li>
+    <span class="zip">só a tela da nuvem — sem .zip, sem .exe</span></div>
+  <div class="pr"><h3>P2 · O <code>poppy.json</code> do Regem (sem migration) — espera sinal de uso</h3><ul>
+    <li>A rota <code>/.well-known/poppy.json</code> com os campos conferidos na especificação 1.0; o teste valida contra ela.</li></ul></div>
+  <div class="pr"><h3>P3 · O cartão na loja e o liga/desliga — espera sinal de uso</h3><ul>
+    <li>O cartão, a gaveta e o diálogo; o servidor monta "o que os assistentes encontram" a partir do cardápio público (a mesma função da página). O ajuste por loja <span class="conf">[confirmar se cabe na configuração do cardápio; senão, 1 migration]</span>.</li></ul></div>
+  <div class="pr"><h3>P4 · Depois do teste real</h3><ul>
+    <li>A API só leitura com o login do cliente; o endereço próprio por loja e o <code>poppy.json</code> dela; o diretório de conectores do Muse.</li></ul></div>
+
+  <h2>O teste real (da sua parte)</h2>
+  <ul>
+    <li>✅ 09/12, 17:34: o link do cardápio do Regem (Delivery › Configurações › Cardápio › "Copiar link") colado no Muse abriu sem bloqueio e ele leu os mais pedidos, as opções e o horário.</li>
+    <li>Agora: deixar iguais, nos dois cardápios, o preço e a descrição do Trio 07 e do Trio 08 e o pedido mínimo, e repetir a pergunta.</li>
+    <li>Antes da P1 e depois de cada fase, no seu celular: "onde peço hambúrguer perto de mim?", "cardápio do Mister Burger em &lt;cidade&gt;", "tem opção sem lactose?" e "cadê meu pedido?" com um link do <code>/r/</code>. Anotamos o que ele achou e de onde.</li>
+    <li>No painel da Cloudflare: se a proteção de bots barra rastreadores de IA (além do <code>robots.txt</code>) e se o <code>robots.txt</code> gerenciado se junta ao do servidor.</li>
+  </ul>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'achei', peca: 'html', sit: 'falta', abre: 'nada' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    // aria-pressed só nos botões de escolha (as abas e os filtros do protótipo), nunca nos de ação
+    for (const b of document.querySelectorAll('.abas [data-grupo], .ctl [data-grupo]')) {
+      b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    }
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (!g) return;
+    e.preventDefault();
+    estado[g.dataset.grupo] = g.dataset.valor;
+    if (g.dataset.grupo === 'sit' && g.dataset.valor === 'desligado') estado.abre = 'gaveta';
+    aplicar();
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
