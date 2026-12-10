@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
-  (10/12; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
+  (10/12; PR #1715; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
   devolve a nota já gravada ANTES das conferências do rascunho novo — a validade que passou a obrigatória depois da 1ª não recusa
   mais o reenvio idêntico (o envio seguinte criava o 2º rascunho); outro conteúdo, 409 com o gravado. (2) "Últimos 7/30/90 dias"
   de Vistorias, Desperdício, Recebimento, Pedidos e Ordens (o relatório e as encerradas) vão como `dias=N` e o servidor resolve o
