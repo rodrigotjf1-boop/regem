@@ -49,6 +49,8 @@
 # EDGE-R6-05 (PDF 4019f579): a reserva de espaco do TEMP so era medida no caminho principal - com a falha antes da medicao, a
 # conferencia decifrava as copias sem medir. Agora o espaco e medido antes de TODA decifragem (Falta-EspacoParaDecifrar: a reserva
 # -MinimoLivreMb mais o tamanho da copia; sem conseguir medir, tambem adia), em qualquer caminho.
+# EDGE-R7-01 (PDF f37aa0c3): o espaco livre era arredondado para MB inteiro e a conta comparava MB com MB - ate meio MB abaixo da
+# reserva passava. Agora a medida e as comparacoes sao em bytes (inteiro de 64 bits), no caminho principal e antes de cada decifragem.
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -152,18 +154,28 @@ function Escolher-PgRestore($pgdumpExe) {
 }
 
 # O espaco livre na unidade do TEMP (onde o dump fica em texto puro). Uma medicao so, para o caminho principal e para a conferencia.
+# EDGE-R7-01 (auditoria do Edge R7, PDF f37aa0c3): a medida era arredondada para MB inteiro ([int] arredonda para o mais proximo) e a
+# conta comparava MB com MB - 1.074.370.970 bytes livres viravam 1025 MB, cabia "1024 de reserva + 1 da copia" e a copia de 930.054
+# bytes era decifrada faltando 300.685 bytes da reserva. Agora a medida e em BYTES (inteiro de 64 bits) e toda comparacao e feita
+# em bytes: livre >= reserva * 1MB (+ o tamanho da copia, na conferencia). O MB fica so para o texto do log. A unidade que nao informa
+# o espaco livre (o Free vem vazio da consulta do Windows) e falha de medicao - nunca "0" nem "tem espaco".
 function Medir-EspacoLivre() {
   $u = (Split-Path $env:TEMP -Qualifier)
-  return @{ unidade = $u; mb = [int]((Get-PSDrive -Name $u.TrimEnd(':')).Free / 1MB) }
+  $d = Get-PSDrive -Name $u.TrimEnd(':') -ErrorAction Stop
+  if ($null -eq $d -or $null -eq $d.Free) { throw "a unidade $u nao informou o espaco livre" }
+  $bytes = [int64]$d.Free
+  return @{ unidade = $u; bytes = $bytes; mb = [int64][Math]::Floor([double]$bytes / 1MB) }
 }
 
 # EDGE-R6-05 (PDF 4019f579): antes de decifrar uma copia no TEMP, a reserva (-MinimoLivreMb) e o tamanho da copia tem de caber.
 # '' = cabe; texto = por que nao (inclusive "nao consegui medir" - medicao que falha nunca vale como "tem espaco").
+# EDGE-R7-01: a conta e em bytes inteiros, sem arredondar nenhum dos lados.
 function Falta-EspacoParaDecifrar($bytesDaCopia) {
   try { $e = Medir-EspacoLivre } catch { return "nao consegui medir o espaco livre do TEMP ($($_.Exception.Message))" }
-  $precisa = [int]$MinimoLivreMb + [int][Math]::Ceiling([double]$bytesDaCopia / 1MB)
-  if ($e.mb -lt $precisa) {
-    return ("espaco livre insuficiente em {0} para decifrar ({1} MB livres, precisa de {2} MB: a copia e a reserva de {3} MB)" -f $e.unidade, $e.mb, $precisa, $MinimoLivreMb)
+  $reserva = [int64]$MinimoLivreMb * [int64]1MB
+  $precisa = $reserva + [int64]$bytesDaCopia
+  if ($e.bytes -lt $precisa) {
+    return ("espaco livre insuficiente em {0} para decifrar ({1} bytes livres, precisa de {2} bytes: a copia de {3} bytes e a reserva de {4} MB)" -f $e.unidade, $e.bytes, $precisa, [int64]$bytesDaCopia, $MinimoLivreMb)
   }
   return ''
 }
@@ -376,11 +388,12 @@ try {
 
   # DISCO: sem esta checagem, o pg_dump enchia o disco, falhava no meio e deixava um dump
   # EM TEXTO PURO no %TEMP% (o Remove-Item nunca rodava) - mais disco ocupado e PII solta.
+  # EDGE-R7-01: a reserva comparada em BYTES (inteiro de 64 bits) - o MB arredondado deixava passar ate meio MB abaixo da reserva.
   $espaco = Medir-EspacoLivre
   $unidade = $espaco.unidade
   $livreMb = $espaco.mb
-  if ($livreMb -lt $MinimoLivreMb) {
-    throw ("espaco livre insuficiente em {0} ({1} MB livres, minimo {2} MB) - backup NAO feito" -f $unidade, $livreMb, $MinimoLivreMb)
+  if ($espaco.bytes -lt ([int64]$MinimoLivreMb * [int64]1MB)) {
+    throw ("espaco livre insuficiente em {0} ({1} bytes livres, minimo {2} MB = {3} bytes) - backup NAO feito" -f $unidade, $espaco.bytes, $MinimoLivreMb, ([int64]$MinimoLivreMb * [int64]1MB))
   }
 
   $pgdumpExe = Escolher-PgDump $base

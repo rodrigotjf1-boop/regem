@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +17,7 @@ import { backupDoLojista } from '../licenca/saude-do-servidor';
 // ("verificada" só pelo índice, de uma versão anterior, não confirma a cópia). No fim do arquivo.
 // Auditoria do Edge R6 (PDF 4019f579): o reteste do EDGE-R5-15 (o PostgreSQL do sistema com a falha antes da escolha das
 // ferramentas) e o EDGE-R6-05 (a reserva de espaço medida antes de toda decifragem). No fim do arquivo.
+// Auditoria do Edge R7 (PDF f37aa0c3): o EDGE-R7-01 (a reserva comparada em bytes, sem o MB arredondado). No fim do arquivo.
 // EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os de cb7ad9c3, para provar que os testes novos reprovam neles).
 const EDGE = process.env.EDGE_DO_TESTE || join(__dirname, '..', '..', '..', 'edge');
 const BACKUP = join(EDGE, 'backup.ps1');
@@ -1060,6 +1061,100 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     }
     expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null });
     expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true });
+  });
+
+  // ── Auditoria do Edge R7 (PDF f37aa0c3) ──────────────────────────────────────────────────────────────────────────────────────
+  // EDGE-R7-01: o espaço livre era arredondado para MB inteiro ([int] arredonda para o mais próximo) e a conta comparava MB com MB —
+  // com a reserva de 1024 MB e 1.074.370.970 bytes livres (1024,6 MB → 1025), a cópia de 930.054 bytes era decifrada faltando
+  // 300.685 bytes da reserva. O dublê do Get-PSDrive (uma função global, que vence o cmdlet no backup.ps1 chamado de dentro do
+  // invólucro) devolve o espaço livre exato em bytes (REGEM_TESTE_LIVRE; 'nulo' = a unidade sem medida); nada muda no script.
+  const MB = 1024 * 1024;
+  const INVOLUCRO_LIVRE = [
+    '# Dublê do Get-PSDrive para o teste do EDGE-R7-01: o Free da unidade sai de REGEM_TESTE_LIVRE (bytes; nulo = sem medida).',
+    'param([string]$Alvo, [string]$Raiz, [int]$MinimoLivreMb)',
+    'function global:Get-PSDrive {',
+    '  [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Name)',
+    '  $v = $env:REGEM_TESTE_LIVRE',
+    "  $livre = if ($v -eq 'nulo') { $null } else { [int64]$v }",
+    '  return [pscustomobject]@{ Name = $Name[0]; Free = $livre }',
+    '}',
+    '& $Alvo -Raiz $Raiz -MinimoLivreMb $MinimoLivreMb',
+  ].join('\r\n');
+  /** O backup.ps1 de verdade, com o espaço livre do TEMP em `livre` bytes (ou 'nulo') e a reserva de `reservaMb`. */
+  function rodarComLivre(inst: Inst, dump: string, livre: number | 'nulo', reservaMb: number) {
+    const involucro = join(pasta, 'com-livre.ps1');
+    if (!existsSync(involucro)) writeFileSync(involucro, INVOLUCRO_LIVRE);
+    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', involucro, '-Alvo', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', String(reservaMb)], {
+      encoding: 'utf8',
+      env: { ...ambiente(inst, dump), REGEM_TESTE_LIVRE: String(livre) },
+    });
+  }
+  /** Um "dump" de `bytes` bytes aleatórios: sem o pg_restore vira cópia não verificada; lido pelo pg_restore, é recusado. */
+  function dumpAleatorio(bytes: number): string {
+    const arq = join(pasta, `aleatorio-${++n}.dump`);
+    writeFileSync(arq, randomBytes(bytes));
+    return arq;
+  }
+
+  comBackup('EDGE-R7-01: na conferência das cópias pendentes, a reserva e o tamanho da cópia são comparados em BYTES — 1 byte a menos adia (antes, o MB arredondado decifrava), a unidade sem medida adia, e com o espaço exato a cópia é lida', () => {
+    const inst = instalacao(false);
+    const pendente = executarEEnvelhecer(inst, dumpAleatorio(700_000), 1);
+    expect(ladoDe(inst, pendente)).toMatchObject({ verificada: false });
+    const c = statSync(join(inst.backups, pendente)).size;
+    // A premissa do achado: a cópia cifrada passa de meio MB (o arredondamento cobre o que falta) e cabe em 1 MB (o teto da conta antiga).
+    expect(c).toBeGreaterThan(MB / 2 + 1);
+    expect(c).toBeLessThan(MB);
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    // O caminho da falha (o .env.local que não existe) roda a conferência das pendentes — como no cenário do auditor.
+    rmSync(join(inst.backend, '.env.local'));
+    const reserva = 1024;
+    const ladoAntes = ladoDe(inst, pendente);
+    const decifrou = /foi conferida agora|RECUSADA na conferencia/;
+
+    // 1 byte abaixo da reserva + a cópia: adia (antes: 1024 MB + c − 1 virava 1025 MB, "cabia", e a cópia era decifrada).
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB + c - 1, reserva);
+    expect(linhasDoLog(inst, decifrou)).toEqual([]);
+    expect(ladoDe(inst, pendente)).toEqual(ladoAntes);
+    const adiou = linhasDoLog(inst, /conferencia das copias nao verificadas fica para a proxima execucao: espaco livre insuficiente em .* para decifrar/);
+    expect(adiou).toHaveLength(1);
+    expect(adiou[0]).toContain(`${reserva * MB + c - 1} bytes livres, precisa de ${reserva * MB + c} bytes`);
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+
+    // A unidade que não informa o espaço livre: falha de medição — adia, nunca "0" nem "tem espaço".
+    rodarComLivre(inst, dumpAleatorio(1024), 'nulo', reserva);
+    expect(linhasDoLog(inst, decifrou)).toEqual([]);
+    expect(linhasDoLog(inst, /fica para a proxima execucao: nao consegui medir o espaco livre do TEMP \(a unidade .* nao informou o espaco livre\)/)).toHaveLength(1);
+    expect(ladoDe(inst, pendente)).toEqual(ladoAntes);
+
+    // Com o espaço exato (a reserva + a cópia), a mesma falha lê a cópia: o adiamento era só pelo byte que faltava.
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB + c, reserva);
+    expect(linhasDoLog(inst, /RECUSADA na conferencia/)).toHaveLength(1);
+    expect(ladoDe(inst, pendente)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore/) });
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+  });
+
+  comBackup('EDGE-R7-01: no caminho principal, a reserva é comparada em BYTES — 1 byte abaixo dela o backup NÃO roda (antes, 1023,99 MB arredondava para 1024 e o pg_dump rodava); com a reserva exata, roda', () => {
+    const inst = instalacao(true);
+    const reserva = 1024;
+    const marcadorArq = join(inst.backups, 'ultimo-backup.json');
+
+    const r = rodarComLivre(inst, dumpAleatorio(1024), reserva * MB - 1, reserva);
+    expect(r.status).not.toBe(0);
+    expect(linhasDoLog(inst, /iniciando pg_dump/)).toEqual([]);
+    const marcador = JSON.parse(readFileSync(marcadorArq, 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, arquivo: null });
+    expect(marcador.erro).toContain(`espaco livre insuficiente em`);
+    expect(marcador.erro).toContain(`(${reserva * MB - 1} bytes livres, minimo ${reserva} MB = ${reserva * MB} bytes) - backup NAO feito`);
+    expect(copiasDiarias(inst)).toEqual([]);
+
+    // A unidade sem medida também não deixa o backup rodar (o motivo é a medição, não "0 MB").
+    rodarComLivre(inst, dumpAleatorio(1024), 'nulo', reserva);
+    expect(linhasDoLog(inst, /iniciando pg_dump/)).toEqual([]);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8')).erro).toMatch(/a unidade .* nao informou o espaco livre/);
+
+    // Com a reserva exata, passa da medição e o pg_dump roda (o "dump" aleatório depois é recusado pela leitura integral).
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB, reserva);
+    expect(linhasDoLog(inst, new RegExp(`iniciando pg_dump .*\\(livre em .* ${reserva} MB\\)`))).toHaveLength(1);
   });
 
   (temPs ? it : it.skip)('o atualizar.ps1 e o instalar-tudo.ps1 seguem legíveis pelo PowerShell 5.1 (ASCII, ou UTF-8 com BOM) e sem erro de sintaxe', () => {
