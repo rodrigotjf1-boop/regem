@@ -17,7 +17,7 @@
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
 - **Auditoria do Edge R4 — PDF de `5de9a416` (o reaberto EDGE-R1-85, com os laterais da cópia de antes da atualização e da
-  cópia final antes da reinstalação), tudo num PR (09/12; PR #XXXX; ramo `fix/aud-edge5`; sem migration; ERR-1749).**
+  cópia final antes da reinstalação), tudo num PR (09/12; PR #1705; ramo `fix/aud-edge-r4-5de9a416`; sem migration; ERR-1749).**
   O backup só chama a cópia de "verificada" depois de o `pg_restore` lê-la INTEIRA (`--exit-on-error --file NUL`), não só o
   índice (`--list`): o dump cortado na metade passava e a retenção apagava a última cópia boa. Recusada, o backup falha com o
   motivo e a última cópia conferida fica. A mesma leitura na cópia de antes da atualização e na cópia final do instalador.
