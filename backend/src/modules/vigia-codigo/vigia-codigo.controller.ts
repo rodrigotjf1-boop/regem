@@ -28,4 +28,13 @@ export class VigiaCodigoController {
   memoria(@Headers('x-regem-vigia-token') token: string | undefined) {
     return this.vigia.memoria(token);
   }
+
+  // Os erros da produção (telemetria aberta dos últimos 30 dias, o mesmo erro de várias empresas numa linha, sem dado de
+  // loja). Cada volta procura a causa no código e entrega como achado (regra `telemetria:<chave>`).
+  @Get('erros')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @Header('Cache-Control', 'no-store')
+  erros(@Headers('x-regem-vigia-token') token: string | undefined) {
+    return this.vigia.erros(token);
+  }
 }

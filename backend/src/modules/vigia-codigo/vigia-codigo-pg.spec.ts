@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
@@ -59,6 +60,10 @@ descrever('o vigia de código no console (Postgres)', () => {
   const svc = new VigiaDeTeste(db);
   const q = async (s: string, p: unknown[] = []) => (await pool.query(s, p)).rows;
   let chave = '';
+  const EMPRESAS: Array<[string, string]> = [
+    [randomUUID(), 'Hamburgueria Segredo do Vigia'],
+    [randomUUID(), 'Pizzaria Segredo do Vigia'],
+  ];
 
   beforeAll(async () => {
     await pool.query(`create schema ${SCHEMA}`);
@@ -66,6 +71,11 @@ descrever('o vigia de código no console (Postgres)', () => {
     await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '572_vigia_de_codigo.sql'), 'utf8')));
     // A migration é idempotente: de novo, sem erro.
     await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '572_vigia_de_codigo.sql'), 'utf8')));
+    // A telemetria (só nuvem, migs 122 e 166 — a que cria antes da que altera) para os erros da produção; a `empresa` é a
+    // do banco de loja (`public`), com as duas de teste apagadas no fim.
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '122_telemetria_evento.sql'), 'utf8')));
+    await pool.query(comTravaDaEmpresa(readFileSync(join(MIG, '166_telemetria_tenant_nullable.sql'), 'utf8')));
+    for (const [id, nome] of EMPRESAS) await q(`insert into empresa (id, nome) values ($1, $2)`, [id, nome]);
     await q(
       `insert into usuario_distribuicao (id, nome, email, senha_hash, perfil, ativo) values
          ($1, 'Rodrigo', 'rodrigo@exemplo.test', 'x', 'diretoria', true),
@@ -77,6 +87,7 @@ descrever('o vigia de código no console (Postgres)', () => {
   });
   afterAll(async () => {
     await pool.query(`drop schema if exists ${SCHEMA} cascade`);
+    for (const [id] of EMPRESAS) await q(`delete from empresa where id = $1`, [id]).catch(() => {});
     await pool.end();
   });
   beforeEach(() => {
@@ -310,5 +321,88 @@ descrever('o vigia de código no console (Postgres)', () => {
     const antes = await q(`select count(*)::int c, max(atualizado_em) m from vigia_codigo_achado`);
     await svc.memoria(chave);
     expect(await q(`select count(*)::int c, max(atualizado_em) m from vigia_codigo_achado`)).toEqual(antes);
+  });
+
+  it('os erros da produção: só com a chave; o mesmo erro de duas empresas numa linha, sem dado de loja, os graves primeiro', async () => {
+    await expect(svc.erros(undefined)).rejects.toMatchObject({ status: 401 });
+    await expect(svc.erros(`rvg_${'B'.repeat(43)}`)).rejects.toMatchObject({ status: 401 });
+
+    const [[e1], [e2]] = EMPRESAS;
+    const MESMO = '0a1b2c3d4e5f60718293a4b5c6d7e8f9';
+    const NUVEM = '1a1b2c3d4e5f60718293a4b5c6d7e8f9';
+    const FRENTE = '2a1b2c3d4e5f60718293a4b5c6d7e8f9';
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLWZha2U';
+    const ev = (o: Record<string, unknown>) =>
+      q(
+        `insert into telemetria_evento (tenant_id, origem, nivel, tipo, mensagem, hash, stack, contexto, versao, fingerprint, ocorrencias, primeiro_em, ultimo_em, resolvido)
+         values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, now() - ($12::text)::interval, now() - ($13::text)::interval, $14)`,
+        [
+          o.tenant ?? null, o.origem ?? 'api', o.nivel ?? 'error', o.tipo ?? 'http_500', o.mensagem ?? 'Erro', o.hash, o.stack ?? null,
+          JSON.stringify(o.contexto ?? {}), o.versao ?? null, 'fp-do-aparelho-123', o.ocorrencias ?? 1, o.primeiro ?? '3 days', o.ultimo ?? '1 hour', o.resolvido ?? false,
+        ],
+      );
+    // O mesmo erro (a mesma impressão) em duas empresas, numa versão cada; a 2ª é fatal e a mais recente.
+    await ev({
+      tenant: e1, hash: MESMO, versao: '1.30.9', ocorrencias: 3, primeiro: '5 days', ultimo: '2 hours',
+      mensagem: `Falhou ao despachar com Bearer ${jwt}`,
+      stack: 'TypeError: x is undefined\n    at DeliveryService.despachar (/app/dist/modules/delivery/delivery.service.js:1234:17)',
+      contexto: { rota: '/api/v1/delivery/pedidos/0b6c1f8e-2a3d-4c5e-9f10-1a2b3c4d5e6f/despachar?tel=31999998888', metodo: 'POST', requestId: 'req-segredo-1' },
+    });
+    await ev({
+      tenant: e2, hash: MESMO, nivel: 'fatal', versao: '1.30.18', ocorrencias: 4, primeiro: '1 day', ultimo: '1 hour',
+      mensagem: `Falhou ao despachar com Bearer ${jwt}`,
+      contexto: { rota: '/api/v1/delivery/pedidos/9f8e7d6c-5b4a-4321-8fed-cba987654321/despachar', metodo: 'POST', requestId: 'req-segredo-2' },
+    });
+    // Da nuvem (sem empresa), um aviso do logger; e um da tela do cardápio com o endereço e o navegador.
+    await ev({ hash: NUVEM, origem: 'backend', nivel: 'warn', tipo: 'log:IfoodService', mensagem: 'Polling do iFood devolveu 503', ultimo: '10 minutes', contexto: { context: 'IfoodService', requestId: 'req-segredo-3' } });
+    await ev({
+      tenant: e1, hash: FRENTE, origem: 'frontend', tipo: 'erro_tela', mensagem: 'Cannot read properties of undefined (reading preco)', ultimo: '30 minutes',
+      contexto: { url: 'https://app.dmsregem.com/c/hamburgueria-segredo/produto?cupom=X1', userAgent: 'Mozilla/5.0 Navegador-Segredo' },
+    });
+    // Ficam de fora: o resolvido, o despejo de log e o de mais de 30 dias.
+    await ev({ tenant: e1, hash: '3a1b2c3d4e5f60718293a4b5c6d7e8f9', resolvido: true, mensagem: 'Já resolvido' });
+    await ev({ tenant: e1, hash: '4a1b2c3d4e5f60718293a4b5c6d7e8f9', origem: 'logdump', mensagem: 'Despejo do log da loja' });
+    await ev({ tenant: e2, hash: '5a1b2c3d4e5f60718293a4b5c6d7e8f9', primeiro: '40 days', ultimo: '31 days', mensagem: 'Velho demais' });
+
+    const r = await svc.erros(chave);
+    expect(r.janelaDias).toBe(30);
+    expect(r.contagens).toEqual({ abertos: 3, naLista: 3 });
+    // O mais grave primeiro (fatal > error > warn), depois o mais recente.
+    expect(r.erros.map((e: any) => e.chave)).toEqual([MESMO.slice(0, 12), FRENTE.slice(0, 12), NUVEM.slice(0, 12)]);
+    const [junto, frente, nuvem] = r.erros as any[];
+    expect(junto).toMatchObject({
+      origem: 'api', nivel: 'fatal', tipo: 'http_500', ocorrencias: 7, empresas: 2, daNuvem: false, versoes: ['1.30.18', '1.30.9'],
+      rota: '/api/v1/delivery/pedidos/:id/despachar', metodo: 'POST', modulo: null,
+    });
+    expect(junto.mensagem).toBe('Falhou ao despachar com Bearer <token>');
+    // A pilha vem da linha mais recente QUE TEM pilha (a da 2ª empresa, mais recente, veio sem).
+    expect(junto.pilha).toContain('DeliveryService.despachar (/app/dist/modules/delivery/delivery.service.js:1234:17)');
+    // As datas do grupo: o primeiro de todos e o último de todos.
+    expect(Date.parse(junto.ultimoEm)).toBeGreaterThan(Date.parse(junto.primeiroEm) + 4 * 86_400_000);
+    expect(frente).toMatchObject({ origem: 'frontend', rota: '/c/:codigo/produto', metodo: null, empresas: 1 });
+    expect(nuvem).toMatchObject({ nivel: 'warn', daNuvem: true, empresas: 0, modulo: 'IfoodService', rota: null });
+    // Nada que identifique loja, pessoa ou aparelho; nada que abra alguma coisa.
+    const texto = JSON.stringify(r);
+    for (const proibido of [e1, e2, 'Segredo do Vigia', 'hamburgueria-segredo', 'req-segredo', 'Navegador-Segredo', 'fp-do-aparelho', '31999998888', 'cupom=', 'eyJ', MESMO]) {
+      expect(texto).not.toContain(proibido);
+    }
+    expect(Object.keys(junto).sort()).toEqual(
+      ['chave', 'daNuvem', 'empresas', 'mensagem', 'metodo', 'modulo', 'nivel', 'ocorrencias', 'origem', 'pilha', 'primeiroEm', 'rota', 'tipo', 'ultimoEm', 'versoes'].sort(),
+    );
+
+    // O limite (60) vai no SQL e a contagem diz quantos ficaram de fora.
+    await q(
+      `insert into telemetria_evento (tenant_id, origem, nivel, mensagem, hash, ultimo_em)
+       select $1, 'api', 'warn', 'Aviso ' || g, md5('vigia-limite-' || g), now() - (g || ' minutes')::interval from generate_series(1, 62) g`,
+      [e2],
+    );
+    const r3 = await svc.erros(chave);
+    expect(r3.contagens).toEqual({ abertos: 65, naLista: 60 });
+    expect(r3.erros[0].chave).toBe(MESMO.slice(0, 12));
+
+    // Só leitura: nada mudou na telemetria.
+    const antes = await q(`select count(*)::int c, sum(ocorrencias)::int o, max(ultimo_em) m, bool_or(resolvido) r from telemetria_evento`);
+    await svc.erros(chave);
+    expect(await q(`select count(*)::int c, sum(ocorrencias)::int o, max(ultimo_em) m, bool_or(resolvido) r from telemetria_evento`)).toEqual(antes);
   });
 });
