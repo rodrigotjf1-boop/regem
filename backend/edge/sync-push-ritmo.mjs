@@ -43,3 +43,32 @@ export function loteDepoisDoSucesso(atual, teto) {
 export function adiamentoViraFalha(seguidos) {
   return Number(seguidos) >= ADIAMENTOS_ATE_FALHA;
 }
+
+// A FALHA DO CICLO NA TELEMETRIA (achados do vigia de código, 10/12/2026). O ciclo que falha já se repete sozinho no
+// seguinte; antes, TODA falha ia como erro na hora — o ECONNRESET isolado de uma loja (1.30.18) e o impasse 40P01 do banco
+// da loja (3 vezes em 1.30.17) chegavam ao console como erro, sem nada a fazer. Agora a falha PASSAGEIRA vai como aviso, com
+// o tipo próprio, até a 3ª seguida; da 3ª em diante (ou qualquer outra falha), erro — a loja que não sincroniza aparece.
+
+/** Ciclos seguidos com falha passageira até a telemetria registrar como erro (~7 min com a espera dobrando a cada falha). */
+export const FALHAS_PASSAGEIRAS_ATE_ERRO = 3;
+
+/**
+ * Falha que o ciclo seguinte refaz: a rede (conexão caída, recusada, sem nome, tempo esgotado) e o impasse ou a
+ * serialização do banco da loja (40P01, 40001 — a transação inteira volta e é refeita do começo).
+ */
+export function ehFalhaPassageiraDoCiclo(causa) {
+  const c = String(causa ?? '');
+  if (/\b40P01\b|\b40001\b|deadlock detected|could not serialize access/i.test(c)) return true;
+  if (ehTempoEsgotado(c)) return true;
+  return /fetch failed|terminated|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|UND_ERR_SOCKET|socket hang up|other side closed/i.test(c);
+}
+
+/**
+ * Como a falha do ciclo vai à telemetria: a passageira, aviso (`sync_falha_passageira`) até a 3ª seguida; o resto, erro
+ * (`sync_erro`). Tipos diferentes de propósito: a nuvem agrupa pelo tipo e não troca o nível de um grupo que já existe.
+ */
+export function telemetriaDaFalhaDoCiclo(causa, falhasSeguidas) {
+  return ehFalhaPassageiraDoCiclo(causa) && Number(falhasSeguidas) < FALHAS_PASSAGEIRAS_ATE_ERRO
+    ? { tipo: 'sync_falha_passageira', nivel: 'warn' }
+    : { tipo: 'sync_erro', nivel: 'error' };
+}

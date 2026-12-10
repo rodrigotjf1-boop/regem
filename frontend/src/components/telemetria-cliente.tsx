@@ -1,6 +1,7 @@
 'use client';
 import { useEffect } from 'react';
 import { api } from '@/lib/api';
+import { ehPedacoVelho, recarregarPorPedacoVelho, sessaoDaAba } from '@/lib/pedaco-velho';
 
 // Captura erros do NAVEGADOR (window.onerror + promessas rejeitadas) e envia pra
 // telemetria — assim a distribuição enxerga também os erros de tela do cliente, não
@@ -26,9 +27,17 @@ export default function TelemetriaCliente() {
         /* nunca deixa o handler de erro gerar outro erro */
       }
     };
-    const onErr = (e: ErrorEvent) => reportar(String(e?.message || 'erro'), (e as any)?.error?.stack);
+    // Pedaço velho da tela depois de uma atualização: recarrega UMA vez em vez de reportar (achado do vigia, 10/12/2026;
+    // `lib/pedaco-velho.ts`). Se voltar logo depois da recarga, é erro de verdade e segue para a telemetria.
+    const recarregouPorPedaco = (mensagem: unknown, nome: unknown) =>
+      ehPedacoVelho(mensagem, nome) && recarregarPorPedacoVelho(sessaoDaAba(), () => window.location.reload());
+    const onErr = (e: ErrorEvent) => {
+      if (recarregouPorPedaco(e?.message, (e as any)?.error?.name)) return;
+      reportar(String(e?.message || 'erro'), (e as any)?.error?.stack);
+    };
     const onRej = (e: PromiseRejectionEvent) => {
       const r: any = e?.reason;
+      if (recarregouPorPedaco(r?.message ?? r, r?.name)) return;
       reportar('unhandledrejection: ' + String(r?.message ?? r ?? 'rejeição'), r?.stack);
     };
     window.addEventListener('error', onErr);

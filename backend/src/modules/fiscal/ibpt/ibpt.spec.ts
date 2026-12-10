@@ -51,11 +51,11 @@ descrever('tabela do IBPT (Postgres com todas as migrations)', () => {
   beforeAll(async () => {
     await q(`delete from ibpt_versao where uf in ('AC','AP','TO')`);
     tenant = (await q(`insert into empresa (nome) values ('Teste IBPT') returning id`)).rows[0].id;
-    // Uma loja com fiscal em cada UF — é o que faz o verificador se importar com elas (a config é
-    // uma por empresa + loja).
+    // Uma loja com fiscal LIGADO e EM PRODUÇÃO em cada UF — é o que faz o verificador se importar
+    // com elas (a config é uma por empresa + loja).
     for (const uf of ['AC', 'AP', 'TO']) {
       const loja = (await q(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [tenant, `Loja ${uf}`])).rows[0].id;
-      await q(`insert into fiscal_config (tenant_id, unidade_id, uf) values ($1, $2, $3)`, [tenant, loja, uf]);
+      await q(`insert into fiscal_config (tenant_id, unidade_id, uf, ativo, ambiente) values ($1, $2, $3, true, '1')`, [tenant, loja, uf]);
     }
   });
 
@@ -202,6 +202,37 @@ descrever('tabela do IBPT (Postgres com todas as migrations)', () => {
     expect(avisos.map((a) => a.tipo).sort()).toEqual(['ibpt_sem_tabela', 'ibpt_vence_logo']);
     expect(avisos.every((a) => a.tenantId === null && a.origem === 'fiscal')).toBe(true);
     expect(avisos.find((a) => a.tipo === 'ibpt_vence_logo').mensagem).toContain('AC');
+    expect(porUf.AP).toMatchObject({ lojas: 1, lojasDependentes: 1 });
+
+    // Achado do vigia (10/12/2026): a loja que não emite nota de verdade com a tabela da DMS não
+    // gera o aviso diário — fiscal desligado, em homologação, ou com a tabela própria do token
+    // vigente. O console continua contando a loja (`lojas`).
+    const soAp = async () => {
+      avisos.length = 0;
+      const r = (await svc.verificarVigencias(['AP']))[0];
+      return { r, tipos: avisos.map((a) => a.tipo) };
+    };
+    await q(`update fiscal_config set ambiente = '2' where tenant_id = $1 and uf = 'AP'`, [tenant]);
+    let ap = await soAp();
+    expect(ap.r).toMatchObject({ situacao: 'sem_tabela', lojas: 1, lojasDependentes: 0 });
+    expect(ap.tipos).toEqual([]);
+    await q(`update fiscal_config set ambiente = '1', ativo = false where tenant_id = $1 and uf = 'AP'`, [tenant]);
+    ap = await soAp();
+    expect(ap.r).toMatchObject({ lojasDependentes: 0 });
+    expect(ap.tipos).toEqual([]);
+    await q(`update fiscal_config set ativo = true where tenant_id = $1 and uf = 'AP'`, [tenant]);
+    await gravarTabelaIbpt(db, {
+      uf: 'AP', versao: '26.2.D', chave: 'PRO111', fonte: 'IBPT (token)', vigenciaInicio: dia(hoje, -5), vigenciaFim: dia(hoje, 20), linhas: linhas(2),
+    }, 'teste', { tenantId: tenant });
+    ap = await soAp();
+    expect(ap.r).toMatchObject({ situacao: 'sem_tabela', lojas: 1, lojasDependentes: 0 });
+    expect(ap.tipos).toEqual([]);
+    // A própria VENCIDA não livra a loja: volta a depender da tabela da DMS.
+    await q(`update ibpt_versao set vigencia_inicio = $2::date, vigencia_fim = $3::date where tenant_id = $1 and uf = 'AP'`, [tenant, dia(hoje, -40), dia(hoje, -1)]);
+    ap = await soAp();
+    expect(ap.r).toMatchObject({ lojasDependentes: 1 });
+    expect(ap.tipos).toEqual(['ibpt_sem_tabela']);
+    await q(`delete from ibpt_versao where tenant_id = $1 and uf = 'AP'`, [tenant]);
 
     // Com a PRÓXIMA já enviada, a troca é sozinha — não há o que avisar.
     await gravarTabelaIbpt(db, {

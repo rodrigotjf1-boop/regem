@@ -536,9 +536,13 @@ export class IbptService implements OnApplicationBootstrap {
   // ------------------------------------------------------------------ verificador (nuvem)
 
   /**
-   * Todo dia de manhã, SÓ na nuvem: UF com loja fiscal e sem tabela vigente — ou vencendo em até
-   * 7 dias sem a próxima importada — vira aviso na telemetria da distribuição (o mesmo aviso se
-   * agrupa dia a dia). Tabela vencida quer dizer cupom sem o valor aproximado dos tributos.
+   * Todo dia de manhã, SÓ na nuvem: UF sem tabela vigente — ou vencendo em até 7 dias sem a
+   * próxima importada — vira aviso na telemetria da distribuição (o mesmo aviso se agrupa dia a
+   * dia). Tabela vencida quer dizer cupom sem o valor aproximado dos tributos. Só avisa a UF com
+   * loja que DEPENDE da tabela da DMS (`lojasDependentes`: fiscal ligado, em produção e sem a
+   * tabela própria vigente) — a loja em homologação ou com a própria do token não emite nota de
+   * verdade com ela, e o aviso diário dela era ruído (achado do vigia de 10/12/2026). O console
+   * (Dependências e Atualizações) segue mostrando a situação de toda UF com loja fiscal.
    * `ufs` limita a varredura (teste — LIC-084).
    */
   @Cron('0 8 * * *') // 08:00 todo dia — SÓ na nuvem
@@ -547,7 +551,7 @@ export class IbptService implements OnApplicationBootstrap {
     try {
       const st = await this.status(ufs);
       for (const s of st) {
-        if (s.lojas === 0 || s.situacao === 'ok') continue;
+        if (s.lojasDependentes === 0 || s.situacao === 'ok') continue;
         const mensagem =
           s.situacao === 'vence_logo'
             ? `Tabela do IBPT de ${s.uf} (${s.vigente?.versao}) vence em ${s.vigente?.vigenciaFim} e a próxima não foi enviada — baixe no site do IBPT e envie no console (Atualizações).`
@@ -560,7 +564,7 @@ export class IbptService implements OnApplicationBootstrap {
           nivel: s.situacao === 'vence_logo' ? 'warn' : 'error',
           tipo: `ibpt_${s.situacao}`,
           mensagem,
-          contexto: { uf: s.uf, lojas: s.lojas, versao: s.vigente?.versao ?? null },
+          contexto: { uf: s.uf, lojas: s.lojasDependentes, versao: s.vigente?.versao ?? null },
         });
       }
       return st;
