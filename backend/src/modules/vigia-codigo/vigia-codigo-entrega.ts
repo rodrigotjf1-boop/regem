@@ -253,3 +253,58 @@ export function destinoDaDecisao(de: SituacaoDoAchado, decisao: DecisaoDoAchado,
   // Guarda a situação "pede atenção" de onde saiu, para o "Desfazer" voltar a ela.
   return { para: decisao, anterior: atencao ? (de as 'novo' | 'voltou') : anterior === 'voltou' ? 'voltou' : 'novo' };
 }
+
+// ===== Os erros da produção para o vigia (`GET /api/v1/vigia/erros`) =====
+// O vigia roda fora (na nuvem da Anthropic): leva só o técnico. A mensagem e a pilha já chegam à telemetria sem e-mail, CPF,
+// CNPJ e telefone (`redigirPII`); aqui sai também o que abre alguma coisa — código, token, chave longa — e a rota perde a
+// consulta e os pedaços que identificam (id, número, código), virando o formato da rota.
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** As páginas públicas do app (`frontend/src/app/<letra>/[token|codigo]`): o que vem depois da letra identifica. */
+const PAGINA_PUBLICA = new Set(['c', 'e', 'm', 'p', 'r', 'v']);
+
+/** Um pedaço de caminho que é dado, não nome de rota: id, número, código, e-mail, o "***" do `urlParaLog`. */
+function pedacoDeDado(p: string): string | null {
+  if (UUID.test(p)) return ':id';
+  if (/^\d+$/.test(p)) return ':n';
+  if (p.includes('***') || p.includes('@') || p.includes('%40')) return ':codigo';
+  if (/^[A-Za-z0-9_.~-]{8,}$/.test(p) && /\d/.test(p) && /[A-Za-z]/.test(p)) return ':codigo';
+  if (/^[A-Za-z0-9_-]{20,}$/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)) return ':codigo';
+  return null;
+}
+
+/** A rota de um erro pronta para o vigia: só o caminho (sem a consulta), com os dados trocados pelo formato. */
+export function rotaParaOVigia(bruto: unknown): string | null {
+  if (typeof bruto !== 'string' || !bruto.trim()) return null;
+  let caminho = bruto.trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(caminho)) {
+    try {
+      caminho = new URL(caminho).pathname;
+    } catch {
+      return null;
+    }
+  }
+  caminho = caminho.split(/[?#]/)[0];
+  const partes = caminho.split('/');
+  const rota = partes
+    .map((p, i) => {
+      if (!p) return p;
+      // As páginas públicas (`/c/<loja>`, `/r/<código>`, `/m/r/<código>`…): o pedaço depois da letra é a loja ou o código.
+      if (i > 0 && PAGINA_PUBLICA.has(partes[i - 1]) && !PAGINA_PUBLICA.has(p)) return ':codigo';
+      return pedacoDeDado(p) ?? p;
+    })
+    .join('/');
+  return rota.slice(0, 200) || null;
+}
+
+/** Texto de erro (mensagem, pilha) para o vigia: sem o que parece código, token ou chave, e cortado no tamanho. */
+export function textoDoErroParaOVigia(bruto: unknown, max: number): string | null {
+  if (typeof bruto !== 'string' || !bruto) return null;
+  const limpo = bruto
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}/g, '<token>')
+    .replace(/\b(?:rvg|sk|pk|rk|whsec|ghp|github_pat|xox[a-z])_[A-Za-z0-9_-]{8,}/gi, '<chave>')
+    .replace(/[A-Za-z0-9_-]{24,}/g, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? '<codigo>' : m))
+    .replace(/(\/(?:[cemprv]|pin|rastreio|publico\/mister\/(?:relatorio|link))\/)(?![cemprv]\/)[^/\s?#"')]+/g, '$1<codigo>');
+  return limpo.length > max ? `${limpo.slice(0, max)}…` : limpo;
+}
