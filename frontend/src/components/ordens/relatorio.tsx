@@ -78,7 +78,7 @@ export function RelatorioOrdens() {
         <SkeletonList rows={4} />
       ) : (
         <>
-          <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <dl aria-label="Totais do período" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {kpi('Ordens', [String(resumo.ordens)])}
             {kpi('Planejado', totais.length ? totais.map((t) => comUnidade(t.planejado, t.unidade)) : ['0'])}
             {kpi('Produzido', totais.length ? totais.map((t) => comUnidade(t.produzido, t.unidade)) : ['0'])}

@@ -172,8 +172,9 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
     });
     await page.click('[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
     await page.waitForSelector('text=Pão de hambúrguer', { timeout: 10000 });
+    // Só o bloco dos totais: no estreito a lista vira cartões, e cada cartão tem o seu "Planejado" por ordem.
     const linhasDo = (rotulo) =>
-      page.locator('dl > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${rotulo}$`) }) }).locator('dd span').allInnerTexts();
+      page.locator('dl[aria-label="Totais do período"] > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${rotulo}$`) }) }).locator('dd span').allInnerTexts();
     const planejado = await linhasDo('Planejado');
     ok(JSON.stringify(planejado) === JSON.stringify(['10 kg', '12 litro', '20 unidade']), `ordens ${w}: Planejado por unidade, em linhas (${planejado.join(' | ')})`);
     const aderencia = await linhasDo('Aderência');
