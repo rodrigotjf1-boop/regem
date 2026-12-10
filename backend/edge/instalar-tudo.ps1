@@ -525,6 +525,21 @@ function Afastar-PastaAnterior([string]$Pasta) {
   return $destino
 }
 
+# EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416; a mesma regra do backup.ps1 e do atualizar.ps1): a copia final do
+# banco antes da reinstalacao era guardada so pelo codigo 0 do pg_dump - o dump cortado virava "Copia final do banco guardada".
+# Agora ela vale so depois da LEITURA INTEGRAL pelo pg_restore da mesma instalacao (todos os blocos, o roteiro no NUL, parando
+# no primeiro erro). Devolve '' = leu inteira; texto = o motivo da recusa. O stderr redirecionado sob 'Stop' derrubaria o
+# script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
+function Ler-CopiaInteira([string]$PgRestore, [string]$Arquivo) {
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    & $PgRestore --exit-on-error --file NUL $Arquivo 2>&1 | Out-Null
+    $rc = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $ea }
+  if ($rc -eq 0) { return '' }
+  return "a copia nao passou na leitura integral do pg_restore (rc=$rc)"
+}
+
 # O -Limpar depois de os servicos pararem: o banco anterior (pgdata) sai INTEIRO antes de qualquer outra coisa ser apagada.
 # Se nao sair, LANCA - a configuracao (.env.local), o banco e os servicos ficam no lugar (so parados) e a instalacao para (o trap
 # mostra o motivo). Com o pgdata afastado: a pasta legada backup\, as backup-*, o .env.local e, por fim, a pasta afastada
@@ -683,7 +698,15 @@ if ($reinstalacao) {
           New-Item -ItemType Directory -Force $dirBk | Out-Null
           $tmpDump = Join-Path $env:TEMP ("regem-reinstalar-{0}.dump" -f (Get-Random))
           & $pgDumpExe --format=custom --file $tmpDump $urlAntiga 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0 -and (Test-Path $tmpDump)) {
+          $dumpOkD = ($LASTEXITCODE -eq 0 -and (Test-Path $tmpDump))
+          # EDGE-R1-85, reteste (R4): a copia so e guardada depois de o pg_restore da instalacao le-la INTEIRA; sem ele, fica
+          # guardada mas dita NAO conferida (nunca "guardada" sem a ressalva); recusada, nao e guardada e o motivo vai ao log.
+          $pgRestoreD = Join-Path $base 'pgsql\bin\pg_restore.exe'
+          $recusaD = $null
+          if ($dumpOkD -and (Test-Path $pgRestoreD)) { $recusaD = Ler-CopiaInteira $pgRestoreD $tmpDump }
+          if ($recusaD) {
+            Diga ("  (aviso) a copia final do banco NAO foi guardada: {0} - seguindo (os dados ja estao na nuvem)." -f $recusaD)
+          } elseif ($dumpOkD) {
             Add-Type -AssemblyName System.Security
             $encD = [Security.Cryptography.ProtectedData]::Protect([IO.File]::ReadAllBytes($tmpDump), $null, 'LocalMachine')
             # Prefixo FORA do padrao 'db-*' de proposito: a retencao do backup diario
@@ -691,7 +714,8 @@ if ($reinstalacao) {
             # que e o unico seguro de uma reinstalacao. Esta nao e podada por idade.
             $destD = Join-Path $dirBk ("pre-reinstalacao-{0}.dump.enc" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
             [IO.File]::WriteAllBytes($destD, $encD)
-            Diga ("  Copia final do banco guardada (cifrada): {0}" -f (Split-Path $destD -Leaf))
+            $notaD = if ($null -eq $recusaD) { ' - NAO conferida (sem o pg_restore nesta instalacao)' } else { ', lida inteira pelo pg_restore' }
+            Diga ("  Copia final do banco guardada (cifrada): {0}{1}" -f (Split-Path $destD -Leaf), $notaD)
           } else { Diga "  (aviso) nao consegui a copia final do banco - seguindo (os dados ja estao na nuvem)." }
           Remove-Item $tmpDump -Force -ErrorAction SilentlyContinue
         }

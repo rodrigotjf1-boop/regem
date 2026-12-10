@@ -1,7 +1,7 @@
 # Regem Edge - BACKUP agendado do banco local, cifrado em repouso (DPAPI LocalMachine).
 # Rodado pela tarefa diaria RegemEdgeBackup (registrada pelo instalador, pela atualizacao
 # e pelo corrigir-tasks.ps1).
-#   pg_dump --format=custom  ->  pg_restore --list confere  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
+#   pg_dump --format=custom  ->  pg_restore le a copia inteira (--exit-on-error --file NUL)  ->  cifra com DPAPI (so decifra NESTA maquina)  ->  backups\
 # Retencao configuravel (padrao 14 dias).
 #
 # OBS de DR: este backup e para recuperacao LOCAL (corrupcao/rollback na mesma maquina).
@@ -20,7 +20,8 @@
 # gravacao; o daemon a confere de novo periodicamente (marcador-backup.mjs) - um bit trocado depois deixa de ser "copia
 # confirmada".
 # EDGE-R1-85: o pg_dump que saia 0 com um arquivo incompleto (18 bytes) virava copia cifrada "ok" - nada conferia o conteudo.
-# Agora o pg_restore do MESMO lugar do pg_dump (o embutido) le o indice da copia ANTES da cifra e da retencao: recusa = falha
+# Agora o pg_restore do MESMO lugar do pg_dump (o embutido) le a copia INTEIRA (R4, PDF 5de9a416: o indice so nao basta) ANTES da
+# cifra e da retencao: recusa = falha
 # do backup (a copia nao e gravada e as antigas ficam); sem o pg_restore, a copia fica, mas NAO VERIFICADA - nunca conta como
 # copia confirmada (como no atualizar.ps1).
 # EDGE-R2-22 (auditoria do Edge R2, PDF cdf7a7e3): sem o pg_restore, o dump de hoje (truncado) ficava NAO VERIFICADO e a
@@ -136,13 +137,18 @@ function Escolher-PgRestore($pgdumpExe) {
   return $null
 }
 
-# EDGE-R1-85: '' = o pg_restore leu o indice da copia (--list, como o atualizar.ps1); texto = o motivo da recusa. O stderr
-# redirecionado com 'Stop' derrubaria o script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
+# EDGE-R1-85: '' = o pg_restore leu a copia INTEIRA; texto = o motivo da recusa. O stderr redirecionado com 'Stop' derrubaria o
+# script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
+# EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416): o '--list' le so o INDICE, que fica no comeco do arquivo - o dump cortado
+# na metade (62.355 de 124.711 bytes, o pg_dump saindo 0) passava, virava copia 'verificada' e a retencao apagava a ultima copia boa
+# (16 dias, -Reter 14). Agora a conferencia e a LEITURA INTEGRAL, como a restauracao faria: o pg_restore percorre todos os blocos e
+# escreve o roteiro no NUL, parando no primeiro erro (--exit-on-error) - 0 no integro, 1 no cortado. Recusa = o motivo no log e no
+# resultado; a copia nao conta como conferida e a retencao nao roda (a ultima copia conferida fica).
 function Conferir-Dump($pgrestoreExe, $arquivo) {
   $ea = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    $saida = @(& $pgrestoreExe --list $arquivo 2>&1)
+    $saida = @(& $pgrestoreExe --exit-on-error --file NUL $arquivo 2>&1)
     $rc = $LASTEXITCODE
   } finally { $ErrorActionPreference = $ea }
   if ($rc -eq 0) { return '' }
@@ -151,7 +157,7 @@ function Conferir-Dump($pgrestoreExe, $arquivo) {
     $t = [string]$primeiro[0]
     Reg ("  pg_restore: {0}" -f $t.Substring(0, [Math]::Min(300, $t.Length)))
   }
-  return "a copia nao passou na conferencia do pg_restore (rc=$rc)."
+  return "a copia nao passou na leitura integral do pg_restore (rc=$rc)."
 }
 
 # EDGE-R1-86: SHA-256 em hexadecimal minusculo - dos bytes cifrados (na memoria) e do arquivo gravado (lido do disco, em partes).
@@ -232,7 +238,7 @@ function Apagar-Copia($caminho) {
 }
 
 # EDGE-R2-22: com o pg_restore neste servidor, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora, como
-# a de hoje: o tamanho e a soma do registro casam com o arquivo, a copia decifra (DPAPI desta maquina) e o pg_restore le o indice.
+# a de hoje: o tamanho e a soma do registro casam com o arquivo, a copia decifra (DPAPI desta maquina) e o pg_restore a le inteira.
 # Conferida: o registro ao lado passa a 'verificada' (a leitura a confirma). Recusada (tamanho, soma, decifrar ou pg_restore): segue
 # nao verificada, com o motivo e 'recusada' - nao se confere de novo, e a retencao a leva. Erro do disco no meio: fica para a
 # proxima execucao. O dump decifrado e texto puro: sai do TEMP sempre (finally).

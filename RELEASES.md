@@ -16,6 +16,15 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Auditoria do Edge R4 — PDF de `5de9a416` (o reaberto EDGE-R1-85, com os laterais da cópia de antes da atualização e da
+  cópia final antes da reinstalação), tudo num PR (09/12; PR #XXXX; ramo `fix/aud-edge5`; sem migration; ERR-1749).**
+  O backup só chama a cópia de "verificada" depois de o `pg_restore` lê-la INTEIRA (`--exit-on-error --file NUL`), não só o
+  índice (`--list`): o dump cortado na metade passava e a retenção apagava a última cópia boa. Recusada, o backup falha com o
+  motivo e a última cópia conferida fica. A mesma leitura na cópia de antes da atualização e na cópia final do instalador.
+  **Pede `.exe`** — mudaram os scripts `backup.ps1`, `atualizar.ps1` e `instalar-tudo.ps1`. **Vai no `.zip`** — na loja já
+  instalada, os scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária depois da
+  atualização; o `atualizar.ps1`, na atualização SEGUINTE à que o entrega (a tarefa roda o já instalado); o `instalar-tudo.ps1`,
+  no próximo `.exe`. **A nuvem** não muda (o deploy do merge sobe a mesma API).
 - **Vigia de código no console da distribuição (09/12; ramo `feat/vigia-achados`; mig 572, só nuvem; protótipo
   `regem-vigia-de-codigo.html` aprovado).** **Não pede `.zip` nem `.exe`:** o módulo `vigia-codigo` é só da nuvem
   (`CLOUD_ONLY_MODULES`, `@CloudOnly`) e as tabelas `vigia_codigo_*` não existem na loja; vai no `.zip` seguinte junto com o

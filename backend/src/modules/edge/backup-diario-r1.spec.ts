@@ -203,9 +203,15 @@ function binarioDoPostgres(nome: string): string | null {
 }
 const PG_RESTORE = binarioDoPostgres('pg_restore');
 const PG_DUMP = binarioDoPostgres('pg_dump');
+const PSQL = binarioDoPostgres('psql');
 if (!temCsc || !PG_RESTORE) console.warn('backup-diario-r1.spec: sem PowerShell 5.1, csc ou pg_restore — a execução do backup.ps1 fica PULADA');
 const comBackup = temCsc && PG_RESTORE ? it : it.skip;
 const comBanco = temCsc && PG_RESTORE && PG_DUMP && process.env.TEST_PG_URL ? it : it.skip;
+// EDGE-R1-85, reteste (R4): o dump COM DADOS (o índice no começo do arquivo, os blocos de dados depois) sai de um esquema criado
+// pelo psql no banco de teste.
+const comDados = temCsc && PG_RESTORE && PG_DUMP && PSQL && process.env.TEST_PG_URL ? it : it.skip;
+const ATUALIZAR = join(EDGE, 'atualizar.ps1');
+const INSTALAR_TUDO = join(EDGE, 'instalar-tudo.ps1');
 
 // Os dublês do pg_dump e do pg_restore EMBUTIDOS (pgsql\bin): o mesmo .exe, que age pelo próprio nome. O pg_dump copia o arquivo
 // de REGEM_TESTE_DUMP para o --file e sai com REGEM_TESTE_DUMP_RC; o pg_restore repassa os argumentos ao de verdade.
@@ -684,6 +690,168 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(existsSync(livre)).toBe(false);
     expect(existsSync(livre + LADO)).toBe(false);
     expect(existsSync(naoCriada + LADO)).toBe(false);
+  });
+
+  // ── EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416) ───────────────────────────────────────────────────────────
+  // O "--list" lê só o ÍNDICE, que fica no começo do arquivo custom: o dump cortado na metade (o auditor: 62.355 de 124.711 bytes,
+  // o pg_dump saindo 0) passava, virava cópia "verificada" e a retenção apagava a última cópia boa (16 dias, -Reter 14). A leitura
+  // integral (`pg_restore --exit-on-error --file NUL`) devolve 0 no íntegro e 1 no cortado. A mesma régua vale para a cópia de
+  // antes da atualização (atualizar.ps1) e para a cópia final antes da reinstalação (instalar-tudo.ps1).
+  let dumpsR4: { inteiro: string; metade: string } | null = null;
+  /** Um arquivo custom COM DADOS e a primeira metade dele (o índice inteiro, os dados cortados). */
+  function dumpsComDados() {
+    if (dumpsR4) return dumpsR4;
+    const url = String(process.env.TEST_PG_URL);
+    const esquema = `teste_bkr4_${process.pid}`;
+    const psql = (sql: string) => execFileSync(PSQL as string, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', url, '-c', sql], { stdio: 'pipe', timeout: 60_000 });
+    const inteiro = join(pasta, 'com-dados.dump');
+    psql(
+      `drop schema if exists ${esquema} cascade; create schema ${esquema}; ` +
+        `create table ${esquema}.linhas as select g as id, md5(g::text) || md5((g * 7)::text) as texto from generate_series(1, 4000) g`,
+    );
+    try {
+      execFileSync(PG_DUMP as string, ['--format=custom', `--schema=${esquema}`, '--file', inteiro, url], { stdio: 'pipe', timeout: 60_000 });
+    } finally {
+      psql(`drop schema if exists ${esquema} cascade`);
+    }
+    const b = readFileSync(inteiro);
+    const metade = join(pasta, 'com-dados-metade.dump');
+    writeFileSync(metade, b.subarray(0, Math.floor(b.length / 2)));
+    // A premissa do achado, com o pg_restore de verdade: o índice da metade se lê; a leitura integral só passa no inteiro.
+    const leituraIntegral = (f: string) => spawnSync(PG_RESTORE as string, ['--exit-on-error', '--file', 'NUL', f]).status;
+    expect(spawnSync(PG_RESTORE as string, ['--list', metade]).status).toBe(0);
+    expect(leituraIntegral(inteiro)).toBe(0);
+    expect(leituraIntegral(metade)).toBe(1);
+    dumpsR4 = { inteiro, metade };
+    return dumpsR4;
+  }
+  /**
+   * Carrega UMA função de um script (pela árvore do analisador do PowerShell) e roda as linhas; devolve o RESULTADO=<json>. Os
+   * caminhos chegam como parâmetros ($A, $B, $C): a pasta de teste tem acento ("Usuário") e o PowerShell 5.1 lê o roteiro sem BOM
+   * no código de página do Windows.
+   */
+  function rodarFuncao(script: string, nome: string, linhas: string[], args: string[], env: NodeJS.ProcessEnv = process.env): any {
+    const roteiro = join(pasta, `funcao-${++n}.ps1`);
+    writeFileSync(
+      roteiro,
+      [
+        'param([string]$Script, [string]$Nome, [string]$A, [string]$B, [string]$C)',
+        "$ErrorActionPreference = 'Stop'",
+        '$t = $null; $e = $null',
+        '$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$t, [ref]$e)',
+        '$f = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $Nome }, $true)',
+        "if (-not $f) { throw ('FALTA a funcao ' + $Nome) }",
+        '. ([ScriptBlock]::Create($f.Extent.Text))',
+        ...linhas,
+      ].join('\r\n'),
+    );
+    const [a = '', b = '', c = ''] = args;
+    const r = spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', roteiro, '-Script', script, '-Nome', nome, '-A', a, '-B', b, '-C', c], {
+      encoding: 'utf8',
+      env,
+    });
+    const m = String(r.stdout ?? '').match(/RESULTADO=(.*)/);
+    if (!m) throw new Error(`o roteiro de ${nome} não respondeu (${r.status}):\n${r.stdout}\n${r.stderr}`);
+    return JSON.parse(m[1]);
+  }
+
+  comDados('EDGE-R1-85, reteste (R4): o dump cortado na metade — o --list passa, a leitura integral recusa: o backup é FALHA e a cópia conferida de 16 dias FICA (-Reter 14)', () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacao();
+    mkdirSync(inst.backups, { recursive: true });
+    const conferida16 = deDiasAtras(16);
+    gravarCopia(inst.backups, conferida16.nome, Buffer.alloc(310, 7), conferida16.iso, { marcador: false });
+
+    const r = rodarBackup(inst, metade, 0, ['-Reter', '14']);
+    // Antes: saía 0, a cópia cortada ficava "verificada" e a de 16 dias saía pela retenção.
+    expect(r.status).not.toBe(0);
+    expect(copiasDiarias(inst)).toEqual([conferida16.nome]);
+    expect(ladoDe(inst, conferida16.nome)).toMatchObject({ verificada: true });
+    // O motivo no resultado e no log; o dump em texto puro não fica no TEMP.
+    const marcador = JSON.parse(readFileSync(join(inst.backups, 'ultimo-backup.json'), 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, erro: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/) });
+    expect(linhasDoLog(inst, /FALHOU: .*leitura integral do pg_restore \(rc=1\)/)).toHaveLength(1);
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+    // A saúde: a tentativa de hoje falhou e a última cópia confirmada segue a de 16 dias.
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: conferida16.nome, integridade: 'conferida' } });
+
+    // Controle: o MESMO dump inteiro passa, vira a cópia conferida de hoje (decifra no dump de origem) e só então a de 16 dias sai.
+    const r2 = rodarBackup(inst, inteiro, 0, ['-Reter', '14']);
+    if (r2.status !== 0) throw new Error(`backup saiu ${r2.status}: ${r2.stdout}\n${r2.stderr}`);
+    const copias = copiasDiarias(inst);
+    expect(copias).toHaveLength(1);
+    expect(copias[0]).not.toBe(conferida16.nome);
+    expect(ladoDe(inst, copias[0])).toMatchObject({ verificada: true });
+    expect(decifrar(join(inst.backups, copias[0]))?.equals(readFileSync(inteiro))).toBe(true);
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: true, problema: null, copia: { arquivo: copias[0], integridade: 'conferida' } });
+  });
+
+  comDados('EDGE-R1-85, reteste (R4): a cópia cortada gravada sem o pg_restore — com ele de volta, a conferência posterior a RECUSA (era "verificada" pelo índice)', () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacao(false);
+    const cortada = executarEEnvelhecer(inst, metade, 1);
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false });
+
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    const r = rodarBackup(inst, inteiro);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    expect(ladoDe(inst, cortada)).toMatchObject({
+      verificada: false,
+      recusada: true,
+      motivo: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/),
+    });
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(cortada)}.*RECUSADA`))).toHaveLength(1);
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+  });
+
+  comDados('EDGE-R1-85, reteste (R4): a cópia de antes da atualização (atualizar.ps1) cortada na metade — recusada pela leitura integral e apagada (era cópia válida)', () => {
+    const { inteiro, metade } = dumpsComDados();
+    const bin = join(pasta, `atualizar-${++n}`);
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(duble, join(bin, 'pg_dump.exe'));
+    copyFileSync(duble, join(bin, 'pg_restore.exe'));
+    const copiar = (dump: string) =>
+      rodarFuncao(
+        ATUALIZAR,
+        'Backup-DoBanco',
+        [
+          "$motivo = Backup-DoBanco $A $B 'postgresql://x@127.0.0.1:1/x' $C 120000",
+          "Write-Output ('RESULTADO=' + (@{ motivo = $motivo; arquivo = (Test-Path -LiteralPath $C) } | ConvertTo-Json -Compress))",
+        ],
+        [join(bin, 'pg_dump.exe'), join(bin, 'pg_restore.exe'), join(pasta, `antes-da-atualizacao-${++n}.dump`)],
+        { ...process.env, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: '0', REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' },
+      );
+    expect(copiar(metade)).toEqual({ motivo: 'a copia nao passou na leitura integral do pg_restore (rc=1)', arquivo: false });
+    expect(copiar(inteiro)).toEqual({ motivo: '', arquivo: true });
+  });
+
+  comDados('EDGE-R1-85, reteste (R4): a cópia final antes da reinstalação (instalar-tudo.ps1) só é guardada depois da leitura integral', () => {
+    const { inteiro, metade } = dumpsComDados();
+    const r = rodarFuncao(
+      INSTALAR_TUDO,
+      'Ler-CopiaInteira',
+      ["Write-Output ('RESULTADO=' + (@{ metade = (Ler-CopiaInteira $A $B); inteiro = (Ler-CopiaInteira $A $C) } | ConvertTo-Json -Compress))"],
+      [PG_RESTORE as string, metade, inteiro],
+    );
+    expect(r).toEqual({ metade: 'a copia nao passou na leitura integral do pg_restore (rc=1)', inteiro: '' });
+    // O bloco da cópia final confere ANTES de cifrar e gravar; recusada, não é guardada (o aviso diz o motivo).
+    const s = readFileSync(INSTALAR_TUDO, 'utf8');
+    const bloco = s.slice(s.indexOf('regem-reinstalar-'), s.indexOf('pre-reinstalacao-'));
+    const leitura = bloco.search(/\$recusaD\s*=\s*Ler-CopiaInteira\s+\$pgRestoreD\s+\$tmpDump/);
+    expect(leitura).toBeGreaterThan(0);
+    expect(bloco.indexOf('ProtectedData]::Protect(')).toBeGreaterThan(leitura);
+    expect(bloco).toMatch(/if\s*\(\$recusaD\)\s*\{\s*Diga\s*\("\s*\(aviso\) a copia final do banco NAO foi guardada: \{0\}/);
+  });
+
+  (temPs ? it : it.skip)('o atualizar.ps1 e o instalar-tudo.ps1 seguem legíveis pelo PowerShell 5.1 (ASCII, ou UTF-8 com BOM) e sem erro de sintaxe', () => {
+    for (const [script, funcao] of [[ATUALIZAR, 'Backup-DoBanco'], [INSTALAR_TUDO, 'Ler-CopiaInteira']]) {
+      const bytes = readFileSync(script);
+      // Sem o BOM, o 5.1 lê no código de página do Windows: aí só ASCII. O instalar-tudo.ps1 é UTF-8 com BOM de propósito.
+      const comBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      if (!comBom) expect([...bytes.toString('utf8')].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
+      const r = rodarFuncao(script, funcao, ["Write-Output ('RESULTADO=' + (@{ erros = $e.Count } | ConvertTo-Json -Compress))"], []);
+      expect(r).toEqual({ erros: 0 });
+    }
   });
 
   (temPs ? it : it.skip)('o backup.ps1 segue em ASCII e o PowerShell 5.1 o lê sem erro de sintaxe', () => {
