@@ -16,6 +16,7 @@ import { integracao } from '../../../db/schema';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { agendamentoCardapioWeb, mapStatusExterno, SOLICITACAO_DE_CANCELAMENTO_CW } from '../../delivery/adapters';
 import { fetchExterno } from '../../../common/fetch-externo';
+import { CanalSemLeituraValida } from '../../../common/falhas-do-poller';
 import { custoDaImportacao } from '../../../common/custo-importado';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
@@ -911,8 +912,9 @@ export class CardapioWebService {
     const inicio = new Date().toISOString();
     const lite = await this.listarDesde(tenantId, new Date(desdeMs).toISOString());
     // Não leu (503, rede, corpo inválido): o cursor FICA e o poller conta a falha (INT-R1-14). O teto de 23 h do
-    // `desdeMs` já impede a janela de passar do que o Cardápio Web aceita.
-    if (!lite) throw new Error('o Cardápio Web não respondeu à consulta dos pedidos — cursor mantido');
+    // `desdeMs` já impede a janela de passar do que o Cardápio Web aceita. `CanalSemLeituraValida`: o poller conta como falha
+    // passageira (aviso; erro só com 5 min sem leitura) — a causa o `listarDesde` já anotou (achado do vigia, 10/12/2026).
+    if (!lite) throw new CanalSemLeituraValida('o Cardápio Web não respondeu à consulta dos pedidos — cursor mantido');
     const { n: daLista, falhas, falharam } = await this.ingerirLista(tenantId, unidadeId, lite, ig.id);
     const n = retomados + daLista;
     // Com falha, o cursor NÃO avança: a mesma janela é relida no próximo ciclo (o ingest é

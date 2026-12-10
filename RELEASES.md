@@ -24,6 +24,19 @@
   de medição (adia a conferência; o backup falha com o motivo). **Pede `.exe`** — mudou o `backup.ps1`. **Vai no `.zip`** — na
   loja já instalada, os scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária
   depois da atualização. **A nuvem** não muda (o deploy do merge sobe a mesma API).
+- **As 5 suspeitas do vigia de código de 10/12 (ramo `fix/vigia-suspeitas-10dez`; sem migration).** (1) O aviso diário
+  "IBPT sem tabela" agora só sai para o estado com loja que **emite de verdade** (o fiscal ligado, em produção) e **sem
+  tabela própria vigente** — antes, a loja em homologação e a que tem a própria tabela pelo token também contavam, e o aviso
+  saía todo dia sem ninguém para emitir. (2) O Cardápio Web que não responde à consulta dos pedidos entra na regra das falhas
+  passageiras do leitor (aviso; erro só depois de 5 min sem resposta) — o cursor continua parado (ERR-763). (3) No servidor
+  da loja, a falha do ciclo do sync por queda de rede, tempo esgotado ou impasse/serialização do banco vai à telemetria como
+  **aviso** (`sync_falha_passageira`) nas 2 primeiras seguidas e como **erro** (`sync_erro`) da 3ª em diante; a falha de
+  outro tipo continua erro desde a 1ª. A janela de 5 min do envio passou a separar pelo tipo (o erro da 3ª não fica calado
+  atrás do aviso da 1ª). (4) Na tela, o "pedaço velho" depois de uma atualização (`ChunkLoadError`, módulo que não carrega,
+  `undefined (reading 'call')`) recarrega a página UMA vez a cada 5 min, sem ir à telemetria, e a página de erro oferece
+  "Recarregar a página". **Pede `.exe`** — mudou o `sync-daemon.mjs` e o `sync-push-ritmo.mjs`. **Vai no `.zip`** — os dois
+  scripts do edge e a API e a tela da loja. **A nuvem** muda só pelo deploy do merge (o aviso do IBPT, o leitor do Cardápio
+  Web e a tela).
 - **Postgres do instalador na 17.12, nunca outra versão principal (10/12; ramo `feat/edge-pg-17`; sem migration).** O pacote
   `bundle/pgsql` de hoje é a **17.10**; a linha 17 está na **17.12** (12/11/2026, com as correções de segurança da 17.11 e da
   17.12 — entre elas a do `pg_restore` com arquivo corrompido, que a conferência do backup usa), e a **19.0** saiu em 19/11/2026.

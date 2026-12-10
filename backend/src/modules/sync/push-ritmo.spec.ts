@@ -67,4 +67,43 @@ describe('ritmo do envio do servidor da loja (edge/sync-push-ritmo.mjs)', () => 
     expect(daemon).toMatch(/if \(!abertura && !idempotente && ehTempoEsgotado\(causa\)\) break;/);
     expect(daemon).toMatch(/if \(envioAdiado\) \{\s*\/\/[^\n]*\n\s*console\.error\(\s*`descarregar: \$\{n\} linha\(s\) enviadas, mas o envio de/);
   });
+
+  it('falha do ciclo na telemetria: rede e impasse do banco são aviso até a 3ª seguida; o resto é erro na hora (vigia, 10/12/2026)', () => {
+    const aviso = { tipo: 'sync_falha_passageira', nivel: 'warn' };
+    const erro = { tipo: 'sync_erro', nivel: 'error' };
+    // As causas como o `causaErro` do daemon monta (código + mensagem, as aninhadas com " <- ").
+    for (const causa of [
+      'TypeError fetch failed <- ECONNRESET read ECONNRESET', // o achado de 09/12 (1.30.18)
+      '40P01 deadlock detected', // o achado de 06–07/12 (1.30.17)
+      '40001 could not serialize access due to concurrent update',
+      'TypeError fetch failed <- ENOTFOUND getaddrinfo ENOTFOUND api.dmsregem.com',
+      'TimeoutError The operation was aborted due to timeout',
+      'UND_ERR_SOCKET other side closed',
+    ]) {
+      expect(m.telemetriaDaFalhaDoCiclo(causa, 1)).toEqual(aviso);
+      expect(m.telemetriaDaFalhaDoCiclo(causa, 2)).toEqual(aviso);
+      // A loja que segue sem sincronizar aparece como erro.
+      expect(m.telemetriaDaFalhaDoCiclo(causa, m.FALHAS_PASSAGEIRAS_ATE_ERRO)).toEqual(erro);
+      expect(m.telemetriaDaFalhaDoCiclo(causa, 9)).toEqual(erro);
+    }
+    // Erro de código, de banco (coluna, chave) ou resposta da nuvem: erro desde a 1ª.
+    for (const causa of [
+      '42703 column "x" does not exist',
+      '23505 duplicate key value violates unique constraint',
+      'push HTTP 500: erro interno',
+      'push HTTP 401: Token de sync inválido.',
+      'envio adiado 10 ciclos seguidos — comanda: o envio passou do tempo',
+      '',
+    ]) {
+      expect(m.telemetriaDaFalhaDoCiclo(causa, 1)).toEqual(erro);
+    }
+    // O daemon usa a regra no catch do ciclo, manda o nível e põe o tipo na chave da janela de 5 min (o aviso da 1ª falha
+    // não cala o erro da 3ª, que tem o mesmo texto).
+    const daemon = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8');
+    expect(daemon).toMatch(/const \{ tipo, nivel \} = telemetriaDaFalhaDoCiclo\(causa, falhasSeguidas\);\s*await reportarTelemetria\('sync', tipo, causa, nivel\);/);
+    expect(daemon).toMatch(/async function reportarTelemetria\(origem, tipo, mensagem, nivel = 'error'\)/);
+    expect(daemon).toMatch(/const chave = origem \+ '\|' \+ tipo \+ '\|' \+ String\(mensagem\)/);
+    expect(daemon).toMatch(/nivel: nivel === 'warn' \? 'warn' : 'error'/);
+    expect(daemon).not.toMatch(/reportarTelemetria\('sync', 'sync_erro', causaErro\(e\)\)/);
+  });
 });

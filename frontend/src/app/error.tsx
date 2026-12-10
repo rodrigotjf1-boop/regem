@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { ehPedacoVelho } from '@/lib/pedaco-velho';
 
 // Fronteira de erro de ROTA (App Router): captura erros de render/efeito no segmento e evita a
 // TELA BRANCA (antes, um 200 com shape inesperado derrubava a rota inteira). A telemetria do
@@ -17,6 +18,9 @@ export default function ErrorBoundary({
   }, [error]);
 
   const rid = (error as { requestId?: string })?.requestId ?? error?.digest;
+  // Pedaço velho depois de uma atualização: "Tentar de novo" monta a tela com o mesmo pedaço e falha igual — só recarregar
+  // a página resolve (achado do vigia, 10/12/2026; `lib/pedaco-velho.ts`).
+  const pedacoVelho = ehPedacoVelho(error?.message, error?.name);
   return (
     <div className="flex min-h-[60vh] w-full items-center justify-center p-6" style={{ color: '#0F2230' }}>
       <div className="w-full max-w-md rounded-2xl border border-black/10 bg-white p-6 text-center shadow-sm">
@@ -28,17 +32,19 @@ export default function ErrorBoundary({
         </div>
         <h1 className="text-lg font-bold">Algo deu errado</h1>
         <p className="mt-1 text-sm text-black/60">
-          Tivemos um problema ao carregar esta tela. Você pode tentar de novo.
+          {pedacoVelho
+            ? 'O Regem foi atualizado enquanto esta tela estava aberta. Recarregue a página para continuar.'
+            : 'Tivemos um problema ao carregar esta tela. Você pode tentar de novo.'}
         </p>
         {rid && <p className="mt-3 font-mono text-xs text-black/40">Código: {rid}</p>}
-        <div className="mt-5 flex items-center justify-center gap-2">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
-            onClick={reset}
+            onClick={pedacoVelho ? () => window.location.reload() : reset}
             className="rounded-lg px-4 py-2 text-sm font-bold text-white"
             style={{ background: '#E2A340' }}
           >
-            Tentar de novo
+            {pedacoVelho ? 'Recarregar a página' : 'Tentar de novo'}
           </button>
           <a href="/" className="rounded-lg border border-black/15 px-4 py-2 text-sm font-semibold">
             Início

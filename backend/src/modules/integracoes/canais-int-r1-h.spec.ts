@@ -1,4 +1,6 @@
 import { CardapioWebService } from './cardapio-web/cardapio-web.service';
+import { CardapioWebPoller } from './cardapio-web/cardapio-web.poller';
+import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { acoesDoCardapioWeb } from './cardapio-web/acoes-do-status';
 import { AnotaAiService } from './anotaai/anotaai.service';
 import { DeliveryService } from '../delivery/delivery.service';
@@ -34,6 +36,32 @@ describe('INT-R1-14 — Cardápio Web: o cursor do polling só anda depois de le
     const svc = montar({});
     await expect(svc.sincronizar('t1')).rejects.toThrow('cursor mantido');
     expect(svc.gravarNoConfig).not.toHaveBeenCalled();
+  });
+
+  it('503 na lista pelo POLLER: aviso de falha passageira, ERRO só depois de 5 min sem leitura (achado do vigia, 10/12/2026)', async () => {
+    global.fetch = jest.fn(async () => new Response('indisponível', { status: 503 })) as any;
+    const svc = montar({});
+    svc.integracoesAtivasCw = async () => [{ tenantId: 't1' }];
+    const poller = new CardapioWebPoller(svc);
+    const log = (poller as any).logger;
+    const erro = jest.spyOn(log, 'error').mockImplementation(() => undefined);
+    const aviso = jest.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const agora = jest.spyOn(Date, 'now');
+    try {
+      const t0 = Date.parse('2026-12-10T12:00:00Z');
+      agora.mockReturnValue(t0);
+      await poller.tick();
+      // Antes: `Error` comum → ERRO na hora, com o stack, numa falha que a volta seguinte resolve.
+      expect(erro).not.toHaveBeenCalled();
+      expect(aviso).toHaveBeenCalledWith(expect.stringContaining('falha passageira (1ª seguida'));
+      expect(svc.gravarNoConfig).not.toHaveBeenCalled(); // o cursor continua parado (ERR-763)
+      agora.mockReturnValue(t0 + POLLER_ERRO_APOS_MS);
+      await poller.tick();
+      expect(erro).toHaveBeenCalledTimes(1);
+      expect(String(erro.mock.calls[0][0])).toContain('sem resposta há 5 min');
+    } finally {
+      agora.mockRestore();
+    }
   });
 
   it('o "puxar agora" com 503 diz que o Cardápio Web não respondeu (não "0 pedidos")', async () => {

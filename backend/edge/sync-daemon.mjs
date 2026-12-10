@@ -70,6 +70,7 @@ import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedid
 import { reiniciarServicoDeImpressao } from './comando-reiniciar-impressao.mjs';
 import {
   ehTempoEsgotado, motivoDoAdiamento, loteDepoisDoTempoEsgotado, loteDepoisDoSucesso, adiamentoViraFalha,
+  telemetriaDaFalhaDoCiclo,
 } from './sync-push-ritmo.mjs';
 // A conexão com a nuvem (1.30.16): UM agente do undici para todas as chamadas — keep-alive de 60 s e abertura de 3 s
 // com nova tentativa na hora. As regras ficam em rede-regras.mjs (testadas); o fetch do pacote usa o agente explícito.
@@ -3149,9 +3150,11 @@ async function restaurarSnapshot() {
 const JANELA_DA_TELEMETRIA_MS = 5 * 60 * 1000;
 const RETENCAO_DA_TELEMETRIA_MS = 60 * 60 * 1000;
 const _telemEnviados = new Map();
-async function reportarTelemetria(origem, tipo, mensagem) {
+// `nivel`: 'error' (o padrão de sempre) ou 'warn' (a falha passageira do ciclo, `telemetriaDaFalhaDoCiclo`). O tipo entra na
+// chave da janela: o aviso de uma falha não cala o erro da MESMA falha que segue na 3ª volta (10/12/2026).
+async function reportarTelemetria(origem, tipo, mensagem, nivel = 'error') {
   try {
-    const chave = origem + '|' + String(mensagem).replace(/\d+/g, '#').slice(0, 120);
+    const chave = origem + '|' + tipo + '|' + String(mensagem).replace(/\d+/g, '#').slice(0, 120);
     const agora = Date.now();
     for (const [k, enviadoEm] of _telemEnviados) {
       if (enviadoEm > agora) continue; // o relógio voltou: a "do futuro" fica e a limpeza segue pelas de depois
@@ -3164,7 +3167,7 @@ async function reportarTelemetria(origem, tipo, mensagem) {
     await fetchT(`${CLOUD}/edge/telemetria`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
-      body: JSON.stringify({ origem, tipo, nivel: 'error', mensagem: String(mensagem).slice(0, 2000), versao: process.env.APP_VERSION ?? null }),
+      body: JSON.stringify({ origem, tipo, nivel: nivel === 'warn' ? 'warn' : 'error', mensagem: String(mensagem).slice(0, 2000), versao: process.env.APP_VERSION ?? null }),
     });
   } catch { /* best-effort */ }
 }
@@ -3907,9 +3910,13 @@ async function ciclo() {
     } catch (e) {
       erro = e.message;
       falhasSeguidas++;
-      console.error(`sync FALHOU: ${causaErro(e)}`);
-      await marcarSync(false, causaErro(e));
-      await reportarTelemetria('sync', 'sync_erro', causaErro(e));
+      const causa = causaErro(e);
+      console.error(`sync FALHOU: ${causa}`);
+      await marcarSync(false, causa);
+      // Rede caída ou impasse do banco da loja, que o ciclo seguinte refaz: aviso até a 3ª seguida; depois, erro (achados
+      // do vigia de 10/12/2026 — `telemetriaDaFalhaDoCiclo`).
+      const { tipo, nivel } = telemetriaDaFalhaDoCiclo(causa, falhasSeguidas);
+      await reportarTelemetria('sync', tipo, causa, nivel);
     }
     // A marca "restaurando" que sobrou (reinício do serviço com o banco fora, começo sem confirmação, falha sem soltar a marca):
     // conferida a cada ciclo até o banco responder — antes da pergunta do pedido, que o 'incerta' pode devolver à fila

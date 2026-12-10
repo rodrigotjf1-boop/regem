@@ -1,5 +1,7 @@
 'use client';
 
+import { ehPedacoVelho } from '@/lib/pedaco-velho';
+
 // Fronteira de erro GLOBAL (raiz): captura falhas no próprio layout raiz. Precisa renderizar o
 // seu próprio <html>/<body> pois SUBSTITUI o layout. É a última rede antes da tela branca do Next.
 // Estilos inline (sem depender de Tailwind/tema, que podem não ter carregado num erro de raiz).
@@ -48,7 +50,9 @@ export default function GlobalError({
           )}
           <button
             type="button"
-            onClick={reset}
+            // Pedaço velho depois de uma atualização: o `reset` monta com o mesmo pedaço; só recarregar resolve
+            // (achado do vigia, 10/12/2026; `lib/pedaco-velho.ts`).
+            onClick={ehPedacoVelho(error?.message, error?.name) ? () => window.location.reload() : reset}
             style={{
               marginTop: 20,
               background: '#E2A340',

@@ -289,6 +289,10 @@ export type SituacaoIbpt = 'ok' | 'vence_logo' | 'vencida' | 'sem_tabela';
 export type StatusIbptUf = {
   uf: string;
   lojas: number; // estabelecimentos com fiscal configurado nesta UF
+  // Os que DEPENDEM da tabela da distribuição hoje: fiscal ligado, em produção e sem tabela própria
+  // vigente (a do token). É o que o verificador avisa — loja desligada, em homologação ou com a
+  // própria não emite nota de verdade com a tabela da DMS.
+  lojasDependentes: number;
   vigente: VersaoIbpt | null;
   proxima: VersaoIbpt | null; // já importada, com vigência começando depois de hoje
   diasParaVencer: number | null;
@@ -311,9 +315,16 @@ export async function statusIbpt(db: any, hoje: string, ufs?: string[]): Promise
   const rv: any = await db.execute(sql`select id, tenant_id, uf, versao, chave, fonte, vigencia_inicio::text as vigencia_inicio, vigencia_fim::text as vigencia_fim, linhas, importada_em, importada_por from ibpt_versao where tenant_id is null order by uf, vigencia_inicio desc, versao desc`);
   const versoes = linhasDe(rv).map(versaoDe);
   const rl: any = await db.execute(sql`
-    select upper(uf) as uf, count(*)::int as lojas
-      from fiscal_config where uf is not null and uf <> '' group by upper(uf)`);
+    select upper(fc.uf) as uf, count(*)::int as lojas,
+           count(*) filter (
+             where fc.ativo and fc.ambiente = '1'
+               and not exists (
+                 select 1 from ibpt_versao p
+                  where p.tenant_id = fc.tenant_id and p.uf = upper(fc.uf)
+                    and p.vigencia_inicio <= ${hoje}::date and p.vigencia_fim >= ${hoje}::date))::int as dependentes
+      from fiscal_config fc where fc.uf is not null and fc.uf <> '' group by upper(fc.uf)`);
   const lojas = new Map<string, number>(linhasDe(rl).map((x: any) => [x.uf, Number(x.lojas)]));
+  const dependentes = new Map<string, number>(linhasDe(rl).map((x: any) => [x.uf, Number(x.dependentes)]));
   const todas = new Set<string>([...lojas.keys(), ...versoes.map((v) => v.uf)]);
   const alvo = ufs?.length ? [...todas].filter((u) => ufs.includes(u)) : [...todas];
   return alvo.sort().map((uf) => {
@@ -331,6 +342,6 @@ export async function statusIbpt(db: any, hoje: string, ufs?: string[]): Promise
       : dias! <= DIAS_AVISO_VENCIMENTO && !proxima
         ? 'vence_logo'
         : 'ok';
-    return { uf, lojas: lojas.get(uf) ?? 0, vigente, proxima, diasParaVencer: dias, situacao };
+    return { uf, lojas: lojas.get(uf) ?? 0, lojasDependentes: dependentes.get(uf) ?? 0, vigente, proxima, diasParaVencer: dias, situacao };
   });
 }
