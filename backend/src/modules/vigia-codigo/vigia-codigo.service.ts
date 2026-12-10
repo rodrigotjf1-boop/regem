@@ -20,6 +20,8 @@ import {
   letrasDe,
   linkDaDecisao,
   resumoDaChave,
+  rotaParaOVigia,
+  textoDoErroParaOVigia,
 } from './vigia-codigo-entrega';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -254,6 +256,79 @@ export class VigiaCodigoService {
         decididoEm: a.decidido_em ? new Date(a.decidido_em).toISOString() : null,
         motivo: a.situacao === 'nao_se_aplica' ? (a.decisao_motivo ?? null) : null,
       })),
+    };
+  }
+
+  /**
+   * Os ERROS DA PRODUÇÃO para o vigia (`GET /api/v1/vigia/erros`, a mesma chave da entrega; só leitura). A telemetria
+   * (`telemetria_evento`, só nuvem) junta o mesmo erro pela impressão (`hash` = origem + tipo + mensagem); aqui o mesmo erro
+   * de várias empresas vira UMA linha, com quantas empresas e quantas vezes — o vigia procura a causa no código, não a loja.
+   * Vão os abertos (`resolvido = false`) vistos nos últimos 30 dias, sem o `logdump` (despejo de log da loja, não é erro), os
+   * mais graves e mais recentes primeiro, até 60. NÃO vão: nome de loja ou empresa, ids, `requestId`, navegador, `fingerprint`
+   * — e a mensagem, a pilha e a rota passam pela limpeza de `textoDoErroParaOVigia` e `rotaParaOVigia` (o vigia roda fora).
+   */
+  async erros(token: unknown) {
+    const chaveId = await this.chaveDaEntrega(token);
+    if (!chaveId) throw new UnauthorizedException('Chave do vigia ausente ou inválida.');
+    const abertos = sql`resolvido = false and origem <> 'logdump' and ultimo_em > now() - interval '30 days'`;
+    const lista = linhas(
+      await this.db.execute(sql`
+        with abertos as (
+          select hash, origem, nivel, tipo, mensagem, stack, contexto, versao, tenant_id, ocorrencias, primeiro_em, ultimo_em,
+                 -- A linha que representa o grupo: a mais recente COM pilha (é o que leva à causa), senão a mais recente.
+                 row_number() over (partition by hash order by (stack is null), ultimo_em desc, id) as ordem
+            from telemetria_evento
+           where ${abertos}
+        ), grupos as (
+          select hash,
+                 sum(ocorrencias)::int as ocorrencias,
+                 count(distinct tenant_id)::int as empresas,
+                 bool_or(tenant_id is null) as da_nuvem,
+                 min(primeiro_em) as primeiro_em,
+                 max(ultimo_em) as ultimo_em,
+                 max(case nivel when 'fatal' then 3 when 'error' then 2 else 1 end) as peso,
+                 array_agg(distinct versao) filter (where versao is not null) as versoes
+            from abertos
+           group by hash
+        )
+        select g.hash, g.ocorrencias, g.empresas, g.da_nuvem, g.primeiro_em, g.ultimo_em, g.peso, g.versoes,
+               a.origem, a.tipo, left(a.mensagem, 2000) as mensagem, left(a.stack, 8000) as stack, a.contexto
+          from grupos g
+          join abertos a on a.hash = g.hash and a.ordem = 1
+         order by g.peso desc, g.ultimo_em desc, g.hash collate "C"
+         limit 60`),
+    );
+    const [c] = linhas(await this.db.execute(sql`select count(distinct hash)::int as abertos from telemetria_evento where ${abertos}`));
+    const NIVEL = ['', 'warn', 'error', 'fatal'] as const;
+    const curto = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    return {
+      janelaDias: 30,
+      contagens: { abertos: Number(c?.abertos ?? 0), naLista: lista.length },
+      erros: lista.map((e) => {
+        const ctx = e.contexto && typeof e.contexto === 'object' ? e.contexto : {};
+        const versoes = (Array.isArray(e.versoes) ? e.versoes : [])
+          .map((v: unknown) => curto(v, 40))
+          .filter((v: string | null): v is string => !!v)
+          .sort((a: string, b: string) => b.localeCompare(a, 'en', { numeric: true }))
+          .slice(0, 5);
+        return {
+          chave: String(e.hash).slice(0, 12),
+          origem: curto(e.origem, 40),
+          nivel: NIVEL[Number(e.peso)] || 'error',
+          tipo: curto(e.tipo, 80),
+          mensagem: textoDoErroParaOVigia(e.mensagem, 600),
+          pilha: textoDoErroParaOVigia(e.stack, 3000),
+          rota: rotaParaOVigia(ctx.rota ?? ctx.url),
+          metodo: curto(ctx.metodo, 10),
+          modulo: curto(ctx.context, 80),
+          versoes,
+          ocorrencias: Number(e.ocorrencias ?? 0),
+          empresas: Number(e.empresas ?? 0),
+          daNuvem: !!e.da_nuvem,
+          primeiroEm: new Date(e.primeiro_em).toISOString(),
+          ultimoEm: new Date(e.ultimo_em).toISOString(),
+        };
+      }),
     };
   }
 
