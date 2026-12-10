@@ -52,9 +52,12 @@ Source: "bundle\node\*";  DestDir: "{app}\node";  Flags: recursesubdirs createal
 ; Postgres: SO o que o servidor precisa (bin/lib/share). Exclui pgAdmin 4,
 ; StackBuilder, doc, include, symbols — inuteis e pesados (pgAdmin gerava o erro
 ; de ucrtbase.dll na extracao). Deixa o .exe bem menor.
-Source: "bundle\pgsql\bin\*";   DestDir: "{app}\pgsql\bin";   Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
-Source: "bundle\pgsql\lib\*";   DestDir: "{app}\pgsql\lib";   Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
-Source: "bundle\pgsql\share\*"; DestDir: "{app}\pgsql\share"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
+; ignoreversion: na reinstalacao o Postgres da loja troca o CONJUNTO inteiro (17.10 -> 17.12). Sem ela, uma DLL com o
+; mesmo numero de versao ficava a antiga, misturada com os executaveis novos (ERR-323). O preflight (secao 8) so deixa
+; sair o pacote da linha 17 (a do banco da loja) e na minima dela - outra versao principal nao abre o banco da loja.
+Source: "bundle\pgsql\bin\*";   DestDir: "{app}\pgsql\bin";   Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist ignoreversion
+Source: "bundle\pgsql\lib\*";   DestDir: "{app}\pgsql\lib";   Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist ignoreversion
+Source: "bundle\pgsql\share\*"; DestDir: "{app}\pgsql\share"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist ignoreversion
 Source: "bundle\nssm\*";  DestDir: "{app}\nssm";  Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; Runtime do Windows (VC++ x64) — o Postgres embutido precisa dele. Coloque em
 ; edge\bundle\vc_redist.x64.exe (baixe: https://aka.ms/vs/17/release/vc_redist.x64.exe).

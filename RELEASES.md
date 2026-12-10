@@ -16,6 +16,18 @@
 > tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
 > não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
 
+- **Postgres do instalador na 17.12, nunca outra versão principal (10/12; ramo `feat/edge-pg-17`; sem migration).** O pacote
+  `bundle/pgsql` de hoje é a **17.10**; a linha 17 está na **17.12** (12/11/2026, com as correções de segurança da 17.11 e da
+  17.12 — entre elas a do `pg_restore` com arquivo corrompido, que a conferência do backup usa), e a **19.0** saiu em 19/11/2026.
+  Fica na 17, a mesma da nuvem (Supabase 17.6): a versão principal nova não abre o banco da loja (pede `pg_upgrade` ou dump e
+  restauração) e a reinstalação cairia no "último recurso" (banco vazio, o antigo guardado ao lado). Entram: a **seção 8 do
+  preflight** (`edge/pg-do-instalador.mjs`) reprova o pacote de outra principal, abaixo da 17.12, com `pg_dump`/`pg_restore` de
+  outra versão ou sem `lib`/`share`; o `.iss` troca o **conjunto inteiro** do Postgres (`ignoreversion`, ERR-323); o passo a
+  passo e a V69 dizem a regra. Nada no banco da loja pede passo depois da troca (sem `pg_trgm`, `gist`, `bpchar`; o `pgcrypto`
+  só em `digest`/`hmac`). **Antes do próximo `.exe`:** baixar o `postgresql-17.12-3-windows-x64-binaries.zip` da EnterpriseDB
+  (386 MB) e extrair INTEIRO em `backend/edge/bundle/pgsql` — sem isso o preflight reprova o corte. **Pede `.exe`** (é ele que
+  troca os executáveis do Postgres na loja); **o `.zip` não muda** (o módulo novo é ferramenta da distribuição e não vai para a
+  loja). **A nuvem** não muda.
 - **Auditoria do Edge R6 — PDF de `4019f579` (EDGE-R5-15 retestado como parcial e EDGE-R6-05), tudo num PR (10/12; PR
   #1709; ramo `fix/aud-edge-r6-4019f579`; sem migration; ERR-1753 e ERR-1754).** (1) Com o PostgreSQL do sistema (o
   `pg_dump` e o `pg_restore` no PATH, sem o embutido) e a falha antes da escolha das ferramentas (o `.env.local` que não dá
