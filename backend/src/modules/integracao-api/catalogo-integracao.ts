@@ -22,19 +22,39 @@ import { rendeEm } from '../fichas/fichas-carga';
 // RegeMBoard, e a do Farol não.
 
 /** Por que um produto ou adicional não está à venda agora na loja (null = está). */
-export type IndisponivelPor = 'fora_do_cardapio' | 'esgotado' | 'esgotado_na_loja' | null;
+export type IndisponivelPor = 'fora_do_cardapio' | 'esgotado' | 'esgotado_na_loja' | 'pausado_na_tv' | null;
+
+/** O canal da pausa "Esgotado na TV" da Gestão do catálogo (protótipo `regem-catalogo-totem-tv.html`, TT-4). */
+export const CANAL_DA_TV = 'regemboard';
+/** O cliente da porta que é a TV: só a leitura DELE vê a pausa do canal da TV (para outro leitor, a TV não é canal dele). */
+export const CLIENTE_DA_TV = 'regemboard';
 
 /**
  * A disponibilidade do PRODUTO na loja do acesso, a mesma regra da venda (`common/pausa-loja.ts`): fora do cardápio
- * (`ativo` falso) > esgotado em todas as lojas (`pausado_estoque`) > esgotado nesta loja (`produto_pausa_estoque`). A
- * pausa por CANAL (`canais_pausados`: iFood, 99, totem) não entra: é de um canal, e a TV da loja não é canal nenhum.
+ * (`ativo` falso) > esgotado em todas as lojas (`pausado_estoque`) > esgotado nesta loja (`produto_pausa_estoque`) >
+ * pausado na TV (`canais_pausados` com 'regemboard' — TT-4, 10/12/2026; o esgotado do estoque vem antes, TT-6). A pausa
+ * dos OUTROS canais (iFood, 99, totem) não entra: é daquele canal. `pausado_na_tv` só chega aqui na leitura da TV
+ * (`CLIENTE_DA_TV`): para os outros leitores, quem monta a consulta manda `false`.
  */
-export function disponibilidadeDoProduto(p: { ativo?: unknown; pausado_estoque?: unknown; pausado_na_loja?: unknown }): {
+export function disponibilidadeDoProduto(p: {
+  ativo?: unknown;
+  pausado_estoque?: unknown;
+  pausado_na_loja?: unknown;
+  pausado_na_tv?: unknown;
+}): {
   disponivel: boolean;
   indisponivel_por: IndisponivelPor;
 } {
   const por: IndisponivelPor =
-    p.ativo !== true ? 'fora_do_cardapio' : p.pausado_estoque === true ? 'esgotado' : p.pausado_na_loja === true ? 'esgotado_na_loja' : null;
+    p.ativo !== true
+      ? 'fora_do_cardapio'
+      : p.pausado_estoque === true
+        ? 'esgotado'
+        : p.pausado_na_loja === true
+          ? 'esgotado_na_loja'
+          : p.pausado_na_tv === true
+            ? 'pausado_na_tv'
+            : null;
   return { disponivel: por === null, indisponivel_por: por };
 }
 

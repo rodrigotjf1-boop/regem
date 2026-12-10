@@ -251,3 +251,43 @@ export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
   if (falhas.length) return `Publicado, menos em: ${falhas.map((l) => l.rotulo).join(', ')}.${fora}`;
   return semConfirmar.length ? `Pedido enviado.${fora}` : 'Publicado nas integrações.';
 }
+
+// ── O totem e a TV na Gestão do catálogo (protótipo `mockups/regem-catalogo-totem-tv.html`, aprovado em 10/12/2026) ────
+
+/**
+ * As colunas "Totem (GoGeM)" e "TV (RegeMBoard)" aparecem só com a ligação viva nesta loja (TT-1), pela mesma conferência
+ * do "Publicar": o totem pelo registro dos avisos do GoGeM; a TV pelo token do RegeMBoard com a permissão da
+ * disponibilidade. `null` = não deu para ler agora (a tela diz isso; nunca vira "não ligado" — V37).
+ */
+export type CanaisDaLoja = { totem: boolean | null; tv: boolean | null; semConexao: boolean };
+
+/** O que a pausa (ou a edição) do totem fez ao ser publicada na hora (TT-3). `publicado: false` = a tela oferece "Tentar de novo". */
+export type PublicacaoNoTotem = { publicado: boolean; frase: string; semConexao: boolean };
+
+export const FRASE_TOTEM_GUARDADO = 'Guardado no Regem. O GoGeM não respondeu; o totem pega na próxima leitura, em até 5 min.';
+
+/** O que pode acontecer ao publicar no totem — o resultado do `GogemPublishService` ou o motivo de nem ter chamado. */
+export type EnvioAoTotem =
+  | { ok: true; alterados?: number; semConfirmacao?: boolean }
+  | { erro: string }
+  | 'sem_totem'
+  | 'sem_nuvem'
+  | 'nao_subiu';
+
+/** A frase da célula do totem, pelo resultado do envio ao GoGeM (o mesmo `GogemPublishService` do "Publicar"). */
+export function publicacaoNoTotem(r: EnvioAoTotem): PublicacaoNoTotem {
+  if (r === 'sem_totem')
+    return { publicado: false, frase: 'O totem não está ligado nesta loja: a mudança vale no Regem.', semConexao: false };
+  if (r === 'sem_nuvem')
+    return { publicado: false, frase: 'Guardado no Regem. Sem conexão com a nuvem agora; o totem pega quando a internet voltar.', semConexao: true };
+  if (r === 'nao_subiu')
+    return {
+      publicado: false,
+      frase: 'Guardado no Regem. A mudança ainda está subindo para a nuvem; o totem pega na próxima leitura, em até 5 min.',
+      semConexao: false,
+    };
+  if ('erro' in r) return { publicado: false, frase: FRASE_TOTEM_GUARDADO, semConexao: false };
+  if (r.semConfirmacao || r.alterados == null || !Number.isInteger(r.alterados) || r.alterados < 0)
+    return { publicado: false, frase: 'O GoGeM recebeu, mas não confirmou; o totem pega na próxima leitura, em até 5 min.', semConexao: false };
+  return { publicado: true, frase: 'Publicado no totem.', semConexao: false };
+}

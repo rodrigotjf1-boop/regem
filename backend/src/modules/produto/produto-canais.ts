@@ -23,10 +23,18 @@ export const CANAIS_DE_PAUSA = ['regem', 'ifood', '99food'] as const;
 export type CanalDePausa = (typeof CANAIS_DE_PAUSA)[number];
 // R3 F7: os outros canais de integração que o Cadastros › Cardápio pausa POR PRODUTO ("Ativo no <canal>" do formulário,
 // a mesma chave `canais_pausados`). Ao editar, o formulário manda só o canal que a pessoa mudou, por esta rota — a lista
-// nunca é regravada inteira (a pausa feita na Gestão do catálogo ou pelo totem não some). O totem (`gogem`) fica de fora:
-// a pausa dele é dele.
+// nunca é regravada inteira (a pausa feita na Gestão do catálogo ou pelo totem não some).
 export const CANAIS_DE_INTEGRACAO = ['anotaai', 'cardapio_web', 'rappi', 'keeta'] as const;
-export type CanalDePausaDoProduto = CanalDePausa | (typeof CANAIS_DE_INTEGRACAO)[number];
+// O totem e a TV na Gestão do catálogo (protótipo `mockups/regem-catalogo-totem-tv.html`, aprovado em 10/12/2026):
+//   • gogem — o MESMO canal que o painel do GoGeM grava pela porta do totem (TT-3): pausar aqui some do totem, e o
+//             "Publicar nas integrações" avisa o GoGeM na hora (senão ele pega na leitura de 5 em 5 min).
+//   • regemboard — "Esgotado na TV" (TT-4): só a TV deixa de oferecer; a porta da disponibilidade devolve
+//             `pausado_na_tv` ao aplicativo da TV e o gatilho da mig 573 avisa `disponibilidade.alterada`.
+export const CANAIS_DO_TOTEM_E_TV = ['gogem', 'regemboard'] as const;
+export type CanalDePausaDoProduto =
+  | CanalDePausa
+  | (typeof CANAIS_DE_INTEGRACAO)[number]
+  | (typeof CANAIS_DO_TOTEM_E_TV)[number];
 
 /** O maior preço que a tela aceita (o mesmo teto do preço do iFood). */
 const PRECO_MAXIMO = 999_999.99;
@@ -49,10 +57,13 @@ export function exigirCanalDePausa(v: unknown): CanalDePausa {
   throw new BadRequestException('Canal inválido para a pausa: use "regem", "ifood" ou "99food".');
 }
 
-/** O canal da pausa de um PRODUTO: os três da Gestão e os das outras integrações de delivery (R3 F7). */
+/** O canal da pausa de um PRODUTO: os três da Gestão, os das outras integrações de delivery (R3 F7), o totem e a TV. */
 export function exigirCanalDePausaDoProduto(v: unknown): CanalDePausaDoProduto {
-  if (typeof v === 'string' && ([...CANAIS_DE_PAUSA, ...CANAIS_DE_INTEGRACAO] as readonly string[]).includes(v)) return v as CanalDePausaDoProduto;
-  throw new BadRequestException('Canal inválido para a pausa: use "regem", "ifood", "99food" ou o canal de uma integração de delivery.');
+  const todos: readonly string[] = [...CANAIS_DE_PAUSA, ...CANAIS_DE_INTEGRACAO, ...CANAIS_DO_TOTEM_E_TV];
+  if (typeof v === 'string' && todos.includes(v)) return v as CanalDePausaDoProduto;
+  throw new BadRequestException(
+    'Canal inválido para a pausa: use "regem", "ifood", "99food", o canal de uma integração de delivery, "gogem" (totem) ou "regemboard" (TV).',
+  );
 }
 
 /**

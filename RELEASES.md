@@ -27,6 +27,16 @@
   **Só `.zip`** (a API e a tela do servidor da loja andam juntas); sem `.exe` nem APK. **A nuvem** muda pelo deploy do merge:
   a API aceita o `dias` (sem ele, as datas valem como antes) — entre o deploy da tela e o da API, a lista pode vir sem o corte
   do período por alguns minutos (vem a mais, nunca a menos).
+- **Totem (GoGeM) e TV (RegeMBoard) na Gestão do catálogo — protótipo `regem-catalogo-totem-tv.html` aprovado com as
+  recomendadas TT-1 a TT-10 (10/12; PR #1714; mig 573 JÁ NA NUVEM, só nuvem, conferida pela leitura; F3 no RegeMBoard, PR #14 de lá).**
+  Delivery › Gestão do catálogo ganha as colunas "Totem (GoGeM)" e "TV (RegeMBoard)", que aparecem só com a ligação viva na
+  loja (`GET /integracoes/publicar/canais`). No totem: o preço de venda e "No ar / Pausado" (canal `gogem`), que publica na
+  hora (`POST /integracoes/publicar/totem`) e diz "Publicado no totem às HH:MM" ou "Guardado no Regem…" com "Tentar de novo".
+  Na TV: "À venda na TV / Esgotado na TV" (canal novo `regemboard`); a porta do catálogo devolve ao aplicativo da TV o motivo
+  `pausado_na_tv`, e a 573 faz o aviso `disponibilidade.alterada` sair quando esse canal entra ou sai. "Pausar em todos" e o
+  "Desfazer" com os dois; as situações "Pausados no totem" e "Esgotados na TV"; o editar publica o que é do totem ao salvar.
+  **Vai no `.zip`** — a pausa com o canal `regemboard`, o Publicar do totem e a tela rodam no servidor da loja. **Não pede
+  `.exe`** (não tocou `edge/` nem o sync). **Da loja:** até o `.zip`, a tela da loja com servidor segue sem as duas colunas.
 - **Auditoria do Edge R7 — PDF de `f37aa0c3` (EDGE-R7-01; o auditor encerrou a auditoria do módulo), num PR (10/12; PR
   #1711; ramo `fix/aud-edge-r7-f37aa0c3`; sem migration; ERR-1756).** A reserva de espaço livre do TEMP do backup diário
   passa a ser comparada em BYTES (inteiro de 64 bits): o livre contra a reserva × 1 MB (antes do `pg_dump`) e contra a reserva
