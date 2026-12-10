@@ -271,4 +271,44 @@ descrever('o vigia de código no console (Postgres)', () => {
     expect(det.achados.length).toBeGreaterThan(0);
     expect(det).toMatchObject({ regrasV: 'li até a V171 de 171', relatorio: 'Relatório do Vigia' });
   });
+
+  it('a memória do vigia: só com a chave; a última volta entregue e os achados conhecidos, sem a prova', async () => {
+    await expect(svc.memoria(undefined)).rejects.toMatchObject({ status: 401 });
+    await expect(svc.memoria(`rvg_${'B'.repeat(43)}`)).rejects.toMatchObject({ status: 401 });
+
+    const corpo = volta([{ ...MEDIO, titulo: 'Uma suspeita para a memória', arquivo: 'backend/src/m.ts' }]);
+    await svc.entregar(chave, corpo);
+    // Um corrigido agora, um "não se aplica" agora e um corrigido de 31 dias atrás (fica de fora e da contagem).
+    const ids = (await q(`select id, titulo, situacao from vigia_codigo_achado where situacao in ('novo', 'voltou') order by titulo`)) as any[];
+    const alto = ids.find((a) => a.titulo === 'Um alto cujo e-mail falha');
+    const semEmail = ids.find((a) => a.titulo === 'Outro crítico sem e-mail ligado');
+    const suspeita = ids.find((a) => a.titulo === 'Uma suspeita crítica fica só no console');
+    await svc.decidir(alto.id, { decisao: 'corrigido', de: alto.situacao }, DIRETORIA);
+    await svc.decidir(semEmail.id, { decisao: 'nao_se_aplica', de: semEmail.situacao, motivo: 'O arquivo é só de exemplo do teste' }, DIRETORIA);
+    await svc.decidir(suspeita.id, { decisao: 'corrigido', de: suspeita.situacao }, DIRETORIA);
+    await q(`update vigia_codigo_achado set decidido_em = now() - interval '31 days' where id = $1`, [suspeita.id]);
+
+    const m = await svc.memoria(chave);
+    expect(m.ultimaVolta).toMatchObject({ sessao: corpo.sessao, tipo: 'curta', semCommits: false, commits: [{ sha: '2111a1c', titulo: 'feat: algo (#1700)' }] });
+    const porTitulo = new Map(m.achados.map((a: any) => [a.titulo, a]));
+    expect(porTitulo.get('Uma suspeita para a memória')).toMatchObject({ situacao: 'novo', tipo: 'suspeita', regra: 'V98', arquivo: 'backend/src/m.ts', motivo: null });
+    expect(porTitulo.get('Um alto cujo e-mail falha')).toMatchObject({ situacao: 'corrigido', gravidade: 'alta' });
+    expect(porTitulo.get('Outro crítico sem e-mail ligado')).toMatchObject({ situacao: 'nao_se_aplica', motivo: 'O arquivo é só de exemplo do teste' });
+    expect(porTitulo.has('Uma suspeita crítica fica só no console')).toBe(false);
+    // Os abertos primeiro (o mais grave antes), depois os corrigidos, depois os "não se aplica".
+    const blocos = m.achados.map((a: any) => (['novo', 'voltou', 'tarefa'].includes(a.situacao) ? 0 : a.situacao === 'corrigido' ? 1 : 2));
+    expect(blocos).toEqual([...blocos].sort());
+    const abertos = m.achados.filter((a: any) => ['novo', 'voltou', 'tarefa'].includes(a.situacao));
+    expect(abertos[0].gravidade).toBe('critica');
+    expect(m.contagens).toEqual({ abertos: abertos.length, corrigidos30d: 1, naoSeAplica30d: 1 });
+    // Só o que serve para não repetir: a prova, o cenário e a correção ficam no console.
+    const texto = JSON.stringify(m);
+    expect(texto).not.toContain('Tests: 1 failed');
+    expect(texto).not.toContain('tenant no where');
+    expect(Object.keys(m.achados[0]).sort()).toEqual(['arquivo', 'decididoEm', 'gravidade', 'linha', 'motivo', 'regra', 'situacao', 'tipo', 'titulo', 'ultimoEm', 'vezes']);
+    // Só leitura: nada mudou nas voltas nem nos achados.
+    const antes = await q(`select count(*)::int c, max(atualizado_em) m from vigia_codigo_achado`);
+    await svc.memoria(chave);
+    expect(await q(`select count(*)::int c, max(atualizado_em) m from vigia_codigo_achado`)).toEqual(antes);
+  });
 });
