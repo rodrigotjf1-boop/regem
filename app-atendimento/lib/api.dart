@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'conversa.dart' show bytesDoDataUrl;
+
 /// O Regem na nuvem (decisão do dono, 02/11/2026: o app fala com a nuvem agora; com o servidor da loja, depois).
 /// Para testar contra outro servidor: `flutter run --dart-define=API_URL=http://192.168.0.10:3056/api/v1`.
 const String kApiBase = String.fromEnvironment('API_URL', defaultValue: 'https://api.dmsregem.com/api/v1');
@@ -315,4 +317,14 @@ class Api {
       (await _chamar('GET', '/whatsapp/mensagens?jids=${Uri.encodeQueryComponent(jids)}') as List?) ?? const [];
 
   static Future<void> enviar(String numero, String texto) => _chamar('POST', '/whatsapp/enviar', corpo: {'jid': numero, 'texto': texto});
+
+  /// A foto de uma mensagem da conversa (a mesma rota da tela do computador): pela Evolution ou, na API oficial, pela Meta.
+  /// A recusa traz o motivo do servidor ("A Meta guarda a foto … por 7 dias…").
+  static Future<Uint8List> fotoDaConversa(String id, String jid, bool daLoja) async {
+    final q = 'id=${Uri.encodeQueryComponent(id)}&jid=${Uri.encodeQueryComponent(jid)}&fromMe=${daLoja ? 'true' : 'false'}';
+    final r = await _chamar('GET', '/whatsapp/midia?$q');
+    final b = bytesDoDataUrl(r is Map ? r['dataUrl'] : null);
+    if (b == null) throw const ApiErro(502, 'O Regem não devolveu a foto. Tente de novo.');
+    return b;
+  }
 }

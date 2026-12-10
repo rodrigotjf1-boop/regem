@@ -10,6 +10,7 @@ import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/avisos.dart';
 import 'package:regem_atendimento/main.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
+import 'package:regem_atendimento/telas/foto_da_conversa.dart';
 import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
 
 // O FLUXO DO APP contra um servidor FALSO que confere o que o app manda como o servidor de verdade confere: o pareamento
@@ -26,6 +27,11 @@ class ServidorFalso {
   // As conversas do caso (1.1): o chat do iFood/99, o Direct e o Messenger, pelo id do caso; e o copiloto.
   final conversas = <String, Map<String, dynamic>>{};
   bool copilotoLigado = true;
+  // A conversa do WhatsApp do caso e as fotos que `GET /whatsapp/midia` devolve, pelo id da mensagem (09/12/2026): sem a
+  // foto, o motivo do prazo da Meta com 404 (como o servidor de verdade); `falhasDaFoto` = quantas vezes a Meta falha antes.
+  final mensagensDoWhatsapp = <Map<String, dynamic>>[];
+  final fotos = <String, String>{};
+  final falhasDaFoto = <String, int>{};
 
   http.Response _json(Object corpo, [int status = 200]) =>
       http.Response(jsonEncode(corpo), status, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -78,7 +84,18 @@ class ServidorFalso {
       case 'GET /whatsapp/conversas':
         return _json([]);
       case 'GET /whatsapp/mensagens':
-        return _json([]);
+        return _json(mensagensDoWhatsapp);
+      case 'GET /whatsapp/midia':
+        if (categoria == 'execucao') return _json({'message': 'Forbidden resource'}, 403);
+        final id = r.url.queryParameters['id'] ?? '';
+        if ((falhasDaFoto[id] ?? 0) > 0) {
+          falhasDaFoto[id] = falhasDaFoto[id]! - 1;
+          return _json({'message': 'A Meta não entregou a foto agora.'}, 400);
+        }
+        final foto = fotos[id];
+        return foto != null
+            ? _json({'dataUrl': foto})
+            : _json({'message': 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.'}, 404);
       case 'GET /atendimento/copiloto':
         return _json({'ligado': copilotoLigado, 'disponivel': true});
     }
@@ -316,6 +333,12 @@ void main() {
   /// (o alvo está acima do que se vê — depois de descer até o campo, por exemplo).
   Future<void> rolarAte(WidgetTester t, Finder alvo, {double passo = 200}) async {
     await t.scrollUntilVisible(alvo, passo, scrollable: find.byType(Scrollable).first);
+    await t.pump();
+  }
+
+  /// Rola até o alvo ficar no MEIO da tela (o `rolarAte` pode deixá-lo embaixo da barra de cima, onde o toque não chega).
+  Future<void> noMeio(WidgetTester t, Finder alvo) async {
+    await Scrollable.ensureVisible(t.element(alvo), alignment: 0.5);
     await t.pump();
   }
 
@@ -627,6 +650,82 @@ void main() {
     expect(servidor.pedidos.any((r) => r.url.path.endsWith('/atendimento/app/sair')), isTrue);
     expect(find.text('Quem vai atender?'), findsOneWidget);
     expect(Api.pareado, isTrue);
+    await fechar(t);
+  });
+
+  // ===================== A foto na conversa do WhatsApp (09/12/2026) =====================
+
+  testWidgets('a foto do cliente no caso: toca para abrir, a Meta falha e tenta de novo, amplia em tela cheia; fora do prazo diz por quê', (t) async {
+    celular(t);
+    FotoDaConversa.esquecer();
+    addTearDown(FotoDaConversa.esquecer);
+    final agora = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // 1×1 px em PNG: uma foto de verdade, que o Flutter decodifica.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    servidor.casos.add({...casoDoWhatsapp(), 'telefone': '5521999990002'});
+    servidor.mensagensDoWhatsapp.addAll([
+      {'id': 'wamid.FOTO1', 'fromMe': false, 'texto': 'veio sem o bacon', 'midia': 'imagem', 'midiaKey': null, 'timestamp': agora - 90},
+      {'id': 'wamid.FOTO2', 'fromMe': false, 'texto': '', 'midia': 'imagem', 'midiaKey': null, 'timestamp': agora - 60},
+      {'id': 'wamid.AUDIO', 'fromMe': false, 'texto': '', 'midia': 'audio', 'midiaKey': null, 'timestamp': agora - 30},
+    ]);
+    servidor.fotos['wamid.FOTO1'] = 'data:image/png;base64,$png';
+    servidor.falhasDaFoto['wamid.FOTO1'] = 1;
+    int pedidosDeFoto() => servidor.pedidos.where((r) => r.url.path.endsWith('/whatsapp/midia')).length;
+
+    await parearEEntrar(t);
+    await t.tap(find.text('Pegar'));
+    await esperar(t, 10);
+    await rolarAte(t, find.text('veio sem o bacon'));
+    // Nada baixa sozinho (dados do celular); o áudio é só o rótulo; o "veja no computador" acabou.
+    expect(find.text('Toque para ver a foto'), findsNWidgets(2));
+    expect(find.text('🎤 Áudio'), findsOneWidget);
+    expect(find.textContaining('veja no computador'), findsNothing);
+    expect(pedidosDeFoto(), 0);
+
+    // A Meta falha na primeira vez: o motivo e o "tentar de novo".
+    await noMeio(t, find.text('Toque para ver a foto').first);
+    await t.tap(find.text('Toque para ver a foto').first);
+    await esperar(t);
+    expect(find.text('A Meta não entregou a foto agora. Toque para tentar de novo.'), findsOneWidget);
+    final pedido = servidor.pedidos.lastWhere((r) => r.url.path.endsWith('/whatsapp/midia'));
+    expect(pedido.url.queryParameters, {'id': 'wamid.FOTO1', 'jid': '5521999990002@s.whatsapp.net', 'fromMe': 'false'});
+    expect(pedido.headers['authorization'], 'Bearer tok-1');
+    expect(pedido.headers['x-terminal-id'], 'term-1');
+
+    // De novo: a foto aparece, com a legenda embaixo.
+    await noMeio(t, find.text('A Meta não entregou a foto agora. Toque para tentar de novo.'));
+    await t.tap(find.text('A Meta não entregou a foto agora. Toque para tentar de novo.'));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await esperar(t);
+    final miniatura = find.descendant(of: find.byType(FotoDaConversa).first, matching: find.byType(InkWell));
+    expect(miniatura, findsOneWidget);
+    expect(find.descendant(of: find.byType(FotoDaConversa).first, matching: find.byType(Image)), findsOneWidget);
+    expect(find.text('veio sem o bacon'), findsOneWidget);
+
+    // A conversa relida (a cada 5 s) não baixa a foto de novo.
+    final antes = pedidosDeFoto();
+    await t.pump(const Duration(seconds: 6));
+    await esperar(t);
+    expect(pedidosDeFoto(), antes);
+
+    // Tocar amplia: tela cheia, zoom, o título de quem mandou e a legenda.
+    await noMeio(t, miniatura);
+    await t.tap(miniatura);
+    await esperar(t);
+    expect(find.byType(TelaDaFoto), findsOneWidget);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.text('Foto enviada pelo cliente'), findsOneWidget);
+    expect(find.text('veio sem o bacon'), findsOneWidget);
+    await t.tap(find.byType(CloseButton)); // o "X" do diálogo de tela cheia
+    await esperar(t);
+    expect(find.byType(TelaDaFoto), findsNothing);
+
+    // A segunda passou do prazo da Meta: o motivo, sem "tentar de novo" (não muda).
+    await noMeio(t, find.text('Toque para ver a foto'));
+    await t.tap(find.text('Toque para ver a foto'));
+    await esperar(t);
+    expect(find.text('📷 A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.'), findsOneWidget);
+    expect(find.textContaining('tentar de novo'), findsNothing);
     await fechar(t);
   });
 

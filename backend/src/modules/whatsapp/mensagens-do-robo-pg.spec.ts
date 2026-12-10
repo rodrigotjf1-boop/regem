@@ -10,7 +10,7 @@ import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { RoboRespostaService } from './robo-resposta.service';
 import { WhatsappService } from './whatsapp.service';
-import { WhatsappCloudService } from './whatsapp-cloud.service';
+import { FOTO_FORA_DO_PRAZO, WhatsappCloudService } from './whatsapp-cloud.service';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { WhatsappCaixaController } from './whatsapp-caixa.controller';
 import { WhatsappDaLojaController } from './whatsapp-da-loja.controller';
@@ -62,6 +62,9 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
   let registrosDaEvolution: any[] = [];
   // A Meta recusa as mensagens depois de N aceitas (nulo = aceita todas).
   let metaAceitaAte: number | null = null;
+  // As fotos que a Meta de mentira ainda guarda (id da mídia → arquivo); a que não está aqui já saiu do prazo.
+  const fotosDaMeta = new Map<string, { bytes: Buffer; mime: string }>();
+  let foraDaMetaCom404 = false;
   let n = 0;
   const fetchOriginal = global.fetch;
   const antes: Record<string, string | undefined> = {};
@@ -120,7 +123,28 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             aMeta.push({ caminho: u.pathname, corpo: json, wamid });
             return j(200, { messaging_product: 'whatsapp', contacts: [{ input: json?.to, wa_id: json?.to }], messages: [{ id: wamid, message_status: 'accepted' }] });
           }
+          // A FOTO DA CONVERSA (09/12): o GET do id da mídia devolve a URL temporária na CDN; a que a Meta já apagou, o
+          // erro 100 do objeto que não existe (o 404 também vale — `foraDaMetaCom404`).
+          const daMidia = /^\/graph\/v[\d.]+\/(\d{5,32})$/.exec(u.pathname);
+          if (daMidia && req.method === 'GET') {
+            aMeta.push({ caminho: u.pathname, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
+            const f = fotosDaMeta.get(daMidia[1]);
+            if (!f) {
+              if (foraDaMetaCom404) return j(404, { error: { message: 'Not found' } });
+              return j(400, { error: { message: `(#100) Unsupported get request. Object with ID '${daMidia[1]}' does not exist`, code: 100, error_subcode: 33 } });
+            }
+            return j(200, { url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${daMidia[1]}`, mime_type: f.mime, file_size: f.bytes.length, id: daMidia[1] });
+          }
           return j(404, { error: { message: 'rota desconhecida' } });
+        }
+        // A CDN da Meta (o arquivo da URL temporária): só com o Bearer, como a de verdade.
+        if (u.pathname.startsWith('/lookaside/')) {
+          aMeta.push({ caminho: `${u.pathname}${u.search}`, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
+          const f = fotosDaMeta.get(u.searchParams.get('mid') ?? '');
+          if (!f || req.headers.authorization !== 'Bearer token-da-meta-de-mentira') return j(401, { error: { message: 'sem o Bearer' } });
+          res.statusCode = 200;
+          res.setHeader('content-type', f.mime);
+          return res.end(f.bytes);
         }
         // A EVOLUTION: os envios devolvem a mensagem com `key.id` (a v2); o findMessages devolve os registros do teste.
         if (u.pathname.startsWith('/evo/')) {
@@ -134,7 +158,26 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
             return j(200, { messages: { total: registrosDaEvolution.length, records: registrosDaEvolution } });
           }
+          if (u.pathname.startsWith('/evo/chat/getBase64FromMediaMessage/')) {
+            aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
+            return j(200, { base64: Buffer.from('foto-da-evolution').toString('base64'), mimetype: 'image/png' });
+          }
           return j(404, { message: 'rota desconhecida' });
+        }
+        // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/midia` de verdade (a foto da conversa, 09/12).
+        if (u.pathname === '/nuvem/whatsapp/da-loja/midia') {
+          aNuvem.push({ caminho: `${u.pathname}${u.search}`, token: req.headers['x-sync-token'] as string, empresa: req.headers['x-regem-empresa'] as string });
+          const edge = process.env.EDGE_MODE;
+          delete process.env.EDGE_MODE; // este pedaço é a NUVEM respondendo
+          try {
+            const p = u.searchParams;
+            return j(200, await daLoja.midia({ tenantId: req.headers['x-regem-empresa'] } as any, p.get('id') ?? '', p.get('jid') ?? '', p.get('fromMe') ?? ''));
+          } catch (e: any) {
+            return j(Number(e?.getStatus?.() ?? 500), { message: String(e?.message ?? e) });
+          } finally {
+            if (edge === undefined) delete process.env.EDGE_MODE;
+            else process.env.EDGE_MODE = edge;
+          }
         }
         // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/mensagens` de verdade (o controlador da nuvem).
         if (u.pathname === '/nuvem/whatsapp/da-loja/mensagens') {
@@ -162,6 +205,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     // A Graph tem endereço fixo no serviço: só ela é desviada para a Meta de mentira; o resto passa.
     global.fetch = ((url: any, init: any) => {
       const s = String(url);
+      if (s.startsWith('https://lookaside.fbsbx.com/')) return fetchOriginal(s.replace('https://lookaside.fbsbx.com', `${base}/lookaside`), init);
       return fetchOriginal(s.startsWith('https://graph.facebook.com/') ? s.replace('https://graph.facebook.com', `${base}/graph`) : url, init);
     }) as any;
     const env: Record<string, string> = {
@@ -479,5 +523,117 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     await cloud.expurgarHistorico();
     expect((await marcas(TC)).sort()).toEqual(['wamid.AGORA385', 'wamid.QUASE385']);
     expect(await marcas(TE)).toEqual([]);
+  });
+
+  // A FOTO DA CONVERSA (09/12/2026, pedido do dono: "o cliente envia foto do erro no pedido e não conseguimos visualizar"): na
+  // API oficial a caixa dizia `midia: 'image'` (a tela entende 'imagem') e o `GET whatsapp/midia` só ia à Evolution. Aqui no
+  // mesmo banco e na mesma Meta de mentira deste arquivo (ERR-451: nada de outra spec reaplicando a 215).
+  describe('a foto da conversa na caixa, no caso e no app (API oficial)', () => {
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const gravar = async (tenant: string, l: { wamid: string | null; tipo: string; texto?: string | null; midia?: string | null; saida?: boolean }) =>
+      (
+        await q(
+          `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, midia_id, wamid) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+          [tenant, TEL, l.saida ? 'saida' : 'entrada', l.tipo, l.texto ?? null, l.midia ?? null, l.wamid],
+        )
+      )[0].id as string;
+    const pedidosAMeta = () => aMeta.filter((m) => !m.caminho.endsWith('/messages') && !m.caminho.endsWith('/media'));
+    const erro = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (e: any) {
+        return { status: Number(e?.getStatus?.() ?? 0), mensagem: String(e?.response?.message ?? e?.message ?? '') };
+      }
+      throw new Error('devia recusar');
+    };
+    beforeEach(() => {
+      fotosDaMeta.clear();
+      foraDaMetaCom404 = false;
+    });
+
+    it('a caixa diz o tipo no vocabulário da tela: foto e figurinha com a mídia guardada; áudio, vídeo e documento; o print do robô por link, botões, modelo e texto voltam como texto', async () => {
+      await gravar(TC, { wamid: 'wamid.FOTO38500001', tipo: 'image', texto: '', midia: '1385000001' });
+      await gravar(TC, { wamid: 'wamid.FOTO38500002', tipo: 'image', texto: 'veio sem o bacon', midia: '1385000002' });
+      await gravar(TC, { wamid: 'wamid.FIGU38500003', tipo: 'sticker', midia: '1385000003' });
+      await gravar(TC, { wamid: 'wamid.AUDI38500004', tipo: 'audio', midia: '1385000004' });
+      await gravar(TC, { wamid: 'wamid.VIDE38500005', tipo: 'video', midia: '1385000005' });
+      await gravar(TC, { wamid: 'wamid.DOCU38500006', tipo: 'document', texto: 'cardapio.pdf', midia: '1385000006', saida: true });
+      await gravar(TC, { wamid: 'wamid.PRIN38500007', tipo: 'image', texto: '[imagem] Passo 1', saida: true });
+      await gravar(TC, { wamid: 'wamid.BOTA38500008', tipo: 'interactive', texto: 'Ver cardápio', saida: true });
+      await gravar(TC, { wamid: 'wamid.MODE38500009', tipo: 'template', texto: 'Seu pedido saiu', saida: true });
+      await gravar(TC, { wamid: 'wamid.TEXT38500010', tipo: 'text', texto: 'oi' });
+      const lista: any[] = await caixa.mensagens(usuario(TC), JID);
+      const midiaDe = (id: string) => lista.find((m) => m.id === id)?.midia;
+      expect(lista).toHaveLength(10);
+      expect(midiaDe('wamid.FOTO38500001')).toBe('imagem');
+      expect(lista.find((m) => m.id === 'wamid.FOTO38500002')).toMatchObject({ midia: 'imagem', texto: 'veio sem o bacon' });
+      expect(midiaDe('wamid.FIGU38500003')).toBe('figurinha');
+      expect(midiaDe('wamid.AUDI38500004')).toBe('audio');
+      expect(midiaDe('wamid.VIDE38500005')).toBe('video');
+      expect(midiaDe('wamid.DOCU38500006')).toBe('documento');
+      for (const id of ['wamid.PRIN38500007', 'wamid.BOTA38500008', 'wamid.MODE38500009', 'wamid.TEXT38500010']) expect(midiaDe(id)).toBeNull();
+    });
+
+    it('a foto abre pela Meta com o Bearer (a URL temporária e o arquivo), achada pela mensagem desta empresa; a linha sem wamid abre pelo id', async () => {
+      await gravar(TC, { wamid: 'wamid.FOTO38500011', tipo: 'image', midia: '1385000011' });
+      const semWamid = await gravar(TC, { wamid: null, tipo: 'sticker', midia: '1385000012' });
+      fotosDaMeta.set('1385000011', { bytes: JPEG, mime: 'image/jpeg' });
+      fotosDaMeta.set('1385000012', { bytes: Buffer.from('RIFF0000WEBP'), mime: 'image/webp' });
+      expect(await caixa.midia(usuario(TC), 'wamid.FOTO38500011', JID, 'false')).toEqual({ dataUrl: `data:image/jpeg;base64,${JPEG.toString('base64')}` });
+      expect(pedidosAMeta().map((m) => [m.caminho.replace(/^\/graph\/v[\d.]+/, '/graph'), m.corpo.auth])).toEqual([
+        ['/graph/1385000011', 'Bearer token-da-meta-de-mentira'],
+        ['/lookaside/whatsapp_business/attachments/?mid=1385000011', 'Bearer token-da-meta-de-mentira'],
+      ]);
+      expect((await caixa.midia(usuario(TC), semWamid, JID, 'false')).dataUrl).toBe(`data:image/webp;base64,${Buffer.from('RIFF0000WEBP').toString('base64')}`);
+    });
+
+    it('o id da mídia nunca vem de quem pede: a mensagem de outra empresa não abre (e a Meta nem é chamada); id fora do formato, texto e o print sem mídia são recusados', async () => {
+      await gravar(TC, { wamid: 'wamid.FOTO38500021', tipo: 'image', midia: '1385000021' });
+      await gravar(TC, { wamid: 'wamid.TEXT38500022', tipo: 'text', texto: 'oi' });
+      await gravar(TC, { wamid: 'wamid.PRIN38500023', tipo: 'image', texto: '[imagem] Passo 2', saida: true });
+      fotosDaMeta.set('1385000021', { bytes: JPEG, mime: 'image/jpeg' });
+      expect(await erro(cloud.fotoDaConversa(T2, 'wamid.FOTO38500021'))).toEqual({ status: 404, mensagem: 'Mensagem não encontrada nesta conversa.' });
+      for (const ruim of ['1385000021', '../1385000021', 'wamid.', 'qualquer coisa']) {
+        expect(await erro(cloud.fotoDaConversa(TC, ruim))).toEqual({ status: 400, mensagem: 'Mensagem inválida.' });
+      }
+      expect(await erro(cloud.fotoDaConversa(TC, 'wamid.TEXT38500022'))).toEqual({ status: 400, mensagem: 'Esta mensagem não é uma foto.' });
+      expect(await erro(cloud.fotoDaConversa(TC, 'wamid.PRIN38500023'))).toEqual({ status: 400, mensagem: 'Esta mensagem não é uma foto.' });
+      expect(pedidosAMeta()).toEqual([]);
+    });
+
+    it('a foto que a Meta já apagou (7 dias): o motivo na tela, pelo erro 100 e pelo 404; o arquivo que não é imagem é recusado; o robô (baixarMidia) segue com o 400 de antes', async () => {
+      await gravar(TC, { wamid: 'wamid.FOTO38500031', tipo: 'image', midia: '1385000031' });
+      await gravar(TC, { wamid: 'wamid.FOTO38500032', tipo: 'image', midia: '1385000032' });
+      expect(await erro(caixa.midia(usuario(TC), 'wamid.FOTO38500031', JID, 'false'))).toEqual({ status: 404, mensagem: FOTO_FORA_DO_PRAZO });
+      foraDaMetaCom404 = true;
+      expect(await erro(caixa.midia(usuario(TC), 'wamid.FOTO38500031', JID, 'false'))).toEqual({ status: 404, mensagem: FOTO_FORA_DO_PRAZO });
+      foraDaMetaCom404 = false;
+      fotosDaMeta.set('1385000032', { bytes: Buffer.from('%PDF-1.4'), mime: 'application/pdf' });
+      expect(await erro(caixa.midia(usuario(TC), 'wamid.FOTO38500032', JID, 'false'))).toEqual({ status: 400, mensagem: 'Esta mensagem não é uma foto.' });
+      const doRobo = await erro(cloud.baixarMidia(SENHA, PHONE, '1385000031'));
+      expect(doRobo.status).toBe(400);
+      expect(doRobo.mensagem).toMatch(/^Falha ao consultar a mídia \(400\): /);
+    });
+
+    it('pelo servidor da loja: a foto vem da nuvem (whatsapp/da-loja/midia) com o token do servidor, e o motivo do prazo chega igual', async () => {
+      await gravar(TC, { wamid: 'wamid.FOTO38500041', tipo: 'image', midia: '1385000041' });
+      await gravar(TC, { wamid: 'wamid.FOTO38500042', tipo: 'image', midia: '1385000042' });
+      fotosDaMeta.set('1385000041', { bytes: JPEG, mime: 'image/jpeg' });
+      process.env.EDGE_MODE = 'true';
+      expect(await caixa.midia(usuario(TC), 'wamid.FOTO38500041', JID, 'false')).toEqual({ dataUrl: `data:image/jpeg;base64,${JPEG.toString('base64')}` });
+      expect(await erro(caixa.midia(usuario(TC), 'wamid.FOTO38500042', JID, 'false'))).toEqual({ status: 404, mensagem: FOTO_FORA_DO_PRAZO });
+      expect(aNuvem.map((x) => [x.caminho.split('?')[0], x.token, x.empresa])).toEqual([
+        ['/nuvem/whatsapp/da-loja/midia', 'tok-do-servidor-da-loja-385', TC],
+        ['/nuvem/whatsapp/da-loja/midia', 'tok-do-servidor-da-loja-385', TC],
+      ]);
+    });
+
+    it('a loja da Evolution segue pela Evolution (o id e o jid da mensagem), sem tocar na Meta', async () => {
+      expect(await caixa.midia(usuario(TE), '3EB0FOTO385', JID, 'false')).toEqual({
+        dataUrl: `data:image/png;base64,${Buffer.from('foto-da-evolution').toString('base64')}`,
+      });
+      expect(aEvolution.map((x) => [x.caminho.startsWith('/evo/chat/getBase64FromMediaMessage/'), x.corpo?.message?.key?.id])).toEqual([[true, '3EB0FOTO385']]);
+      expect(pedidosAMeta()).toEqual([]);
+    });
   });
 });

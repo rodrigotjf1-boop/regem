@@ -86,6 +86,28 @@ export const RECUSA_NO_MESSENGER =
 // Teto do proxy de midia. A Meta aceita ate 16MB; 20MB deixa folga e evita que um
 // arquivo inesperado vire pico de memoria no processo da API.
 const MAX_MIDIA = 20 * 1024 * 1024;
+// A foto que a caixa de conversas mostra (vai em base64 na resposta): a Meta aceita foto de até 5 MB; 8 MB dá folga.
+const MAX_FOTO_DA_CONVERSA = 8 * 1024 * 1024;
+/** O motivo na tela quando a Meta já apagou a foto (doc da Meta "Media": o id da mídia recebida vale 7 dias). */
+export const FOTO_FORA_DO_PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
+/** A Meta não tem mais a mídia (404 ou o erro 100 do objeto que não existe): 400 como antes para o robô; a conversa traduz. */
+class MidiaForaDaMeta extends BadRequestException {}
+
+/**
+ * O TIPO DA MÍDIA como a caixa de conversas entende (o vocabulário da Evolution, `WhatsappService.tipoMidia`): a linha da API
+ * oficial guarda o `type` da Meta. Foto e figurinha só com a mídia guardada (o print de ajuda do robô vai por link e não
+ * guarda: fica como texto "[imagem] …"). O que não é mídia (texto, botões, modelo, localização, reação) volta `null` — a tela
+ * mostra o texto.
+ */
+export function midiaDaLinha(tipo: string | null | undefined, midiaId: string | null | undefined): 'imagem' | 'figurinha' | 'audio' | 'video' | 'documento' | null {
+  const t = String(tipo ?? '').toLowerCase();
+  if (t === 'image') return midiaId ? 'imagem' : null;
+  if (t === 'sticker') return midiaId ? 'figurinha' : null;
+  if (t === 'audio') return 'audio';
+  if (t === 'video') return 'video';
+  if (t === 'document') return 'documento';
+  return null;
+}
 // A URL temporaria devolvida pela Meta so pode apontar para a CDN dela. Sem esta
 // checagem, uma resposta adulterada transformaria o proxy num SSRF: o servidor
 // buscaria uma URL arbitraria COM o Bearer no header.
@@ -1719,20 +1741,71 @@ export class WhatsappCloudService {
     if (cfg.provedor !== 'cloud')
       throw new BadRequestException(`Loja está no provedor '${cfg.provedor}'.`);
 
+    return this.baixarDaMeta(id, MAX_MIDIA);
+  }
+
+  /**
+   * A FOTO DA CONVERSA na caixa de conversas e na conversa do caso (Delivery › WhatsApp, Atendimento e o app de atendimento —
+   * pedido do dono de 09/12/2026: "o cliente envia foto do erro no pedido e não conseguimos visualizar"). A tela manda o id
+   * da MENSAGEM (o `id` que `mensagens` devolveu: o wamid, ou o id da linha sem wamid); o id da mídia na Meta sai da linha
+   * gravada NESTA empresa — nunca de quem pede (ERR-585: um id de outra empresa daria a foto dela pelo token da distribuição).
+   * Só foto e figurinha. A Meta guarda a mídia recebida por 7 dias: depois disso, o motivo vai à tela.
+   */
+  async fotoDaConversa(tenantId: string, idDaMensagem: string) {
+    const id = String(idDaMensagem ?? '').trim();
+    const ehWamid = /^wamid\.[A-Za-z0-9+/=_-]{8,200}$/.test(id);
+    const ehLinha = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    if (!tenantId || (!ehWamid && !ehLinha)) throw new BadRequestException('Mensagem inválida.');
+    // O índice único (tenant_id, wamid) da mig 215 e a chave da linha: no máximo uma.
+    const [linha] = await this.db
+      .select({ tipo: whatsappMensagem.tipo, midiaId: whatsappMensagem.midiaId })
+      .from(whatsappMensagem)
+      .where(and(eq(whatsappMensagem.tenantId, tenantId), ehWamid ? eq(whatsappMensagem.wamid, id) : eq(whatsappMensagem.id, id)));
+    if (!linha) throw new NotFoundException('Mensagem não encontrada nesta conversa.');
+    if (midiaDaLinha(linha.tipo, linha.midiaId) !== 'imagem' && midiaDaLinha(linha.tipo, linha.midiaId) !== 'figurinha')
+      throw new BadRequestException('Esta mensagem não é uma foto.');
+    const midia = String(linha.midiaId ?? '');
+    if (!/^[0-9]{5,32}$/.test(midia)) throw new NotFoundException('Esta foto não ficou guardada para abrir aqui.');
+    let arquivo: { buffer: Buffer; mime: string };
+    try {
+      arquivo = await this.baixarDaMeta(midia, MAX_FOTO_DA_CONVERSA);
+    } catch (e: any) {
+      this.logger.warn(`foto da conversa: a Meta não entregou a mídia ${midia} (empresa ${tenantId.slice(0, 8)}): ${e?.message ?? e}`);
+      if (e instanceof MidiaForaDaMeta) throw new NotFoundException(FOTO_FORA_DO_PRAZO);
+      if (e?.message === 'Mídia maior que o limite aceito.') throw new BadRequestException('Foto grande demais para abrir aqui.');
+      throw new BadRequestException('A Meta não entregou a foto agora.');
+    }
+    if (!/^image\//i.test(arquivo.mime)) throw new BadRequestException('Esta mensagem não é uma foto.');
+    return { dataUrl: `data:${arquivo.mime.split(';')[0]};base64,${arquivo.buffer.toString('base64')}` };
+  }
+
+  /**
+   * A MÍDIA PELA META em dois passos (a URL temporária, depois o arquivo), com as travas de antes (#379): o teto, a URL só
+   * https e só na CDN da Meta (senão o proxy vira SSRF com o Bearer). O id já vem conferido por quem chama. A mídia que a
+   * Meta não tem mais (404, ou o erro 100 do objeto que não existe) sai como `MidiaForaDaMeta` — a mesma resposta 400 de
+   * antes para o robô; a conversa da loja troca pelo motivo.
+   */
+  private async baixarDaMeta(id: string, teto: number): Promise<{ buffer: Buffer; mime: string }> {
     const auth = { Authorization: `Bearer ${this.token()}` };
 
     // 1) Metadados: a Meta devolve uma URL temporária, não o arquivo.
     const metaRes = await pedirAMeta(`${GRAPH}/${id}`, { headers: auth, signal: AbortSignal.timeout(PRAZO_DA_META_MS) }).catch(() => null);
     if (!metaRes || !metaRes.ok) {
       const corpo = metaRes ? await metaRes.text().catch(() => '') : '';
-      throw new BadRequestException(
-        `Falha ao consultar a mídia (${metaRes?.status ?? 'sem resposta'}): ${corpo.slice(0, 160)}`,
-      );
+      const mensagem = `Falha ao consultar a mídia (${metaRes?.status ?? 'sem resposta'}): ${corpo.slice(0, 160)}`;
+      let codigo: number | null = null;
+      try {
+        codigo = Number(JSON.parse(corpo)?.error?.code ?? NaN);
+      } catch {
+        codigo = null;
+      }
+      if (metaRes && (metaRes.status === 404 || (metaRes.status === 400 && codigo === 100))) throw new MidiaForaDaMeta(mensagem);
+      throw new BadRequestException(mensagem);
     }
     const meta: any = await metaRes.json().catch(() => ({}));
     const url = String(meta?.url ?? '');
     const mime = String(meta?.mime_type ?? 'application/octet-stream');
-    if (Number(meta?.file_size ?? 0) > MAX_MIDIA)
+    if (Number(meta?.file_size ?? 0) > teto)
       throw new BadRequestException('Mídia maior que o limite aceito.');
 
     let host = '';
@@ -1751,9 +1824,14 @@ export class WhatsappCloudService {
     const binRes = await pedirAMeta(url, { headers: auth, signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS) }).catch(() => null);
     if (!binRes || !binRes.ok)
       throw new BadRequestException(`Falha ao baixar a mídia (${binRes?.status ?? 'sem resposta'}).`);
+    // O teto ANTES de ler, quando a CDN diz o tamanho (V127); o de depois segura a resposta sem o cabeçalho.
+    if (Number(binRes.headers.get('content-length') ?? 0) > teto) {
+      await binRes.body?.cancel().catch(() => undefined);
+      throw new BadRequestException('Mídia maior que o limite aceito.');
+    }
 
     const buffer = Buffer.from(await binRes.arrayBuffer());
-    if (buffer.length > MAX_MIDIA) throw new BadRequestException('Mídia maior que o limite aceito.');
+    if (buffer.length > teto) throw new BadRequestException('Mídia maior que o limite aceito.');
     this.logger.log(`midia entregue id=${id} tipo=${mime} bytes=${buffer.length}`);
     return { buffer, mime };
   }
@@ -1847,9 +1925,9 @@ export class WhatsappCloudService {
         id: l.wamid ?? l.id,
         fromMe: l.direcao === 'saida',
         texto: l.texto ?? '',
-        midia: l.tipo === 'text' ? null : l.tipo,
-        // Miniatura ainda nao ligada na Cloud: o proxy de midia existe (#379), mas o
-        // inbox pede a foto pelo formato do Evolution. Fica para uma proxima.
+        // A foto na caixa (09/12/2026): o tipo no vocabulário da tela, e a foto pedida pelo id da mensagem
+        // (`GET whatsapp/midia` → `fotoDaConversa`, a mídia achada na linha desta empresa).
+        midia: midiaDaLinha(l.tipo, l.midiaId),
         midiaKey: null,
         status: l.status ?? null,
         timestamp: Math.floor(new Date(l.criadoEm as any).getTime() / 1000),

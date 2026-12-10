@@ -10,6 +10,7 @@ import '../modelo.dart';
 import '../tema.dart';
 import 'botao_copiloto.dart';
 import 'conversa_do_canal.dart';
+import 'foto_da_conversa.dart';
 import 'mudar_o_nivel.dart';
 
 /// UM CASO (protótipo, telas 4 e 5). O resumo do robô vem primeiro; no WhatsApp, a conversa com as respostas prontas
@@ -499,6 +500,26 @@ class _TelaCasoState extends State<TelaCaso> {
     final texto = (m['texto'] ?? '').toString();
     final ts = (m['timestamp'] as num?)?.toInt() ?? 0;
     final quando = ts > 0 ? hora(DateTime.fromMillisecondsSinceEpoch(ts * 1000)) : '';
+    final midia = m['midia'];
+    final legenda = legendaDaMidia(texto);
+    final Widget conteudo;
+    if (ehFoto(midia)) {
+      // A foto (09/12/2026): a mesma rota da tela do computador, pelo id da mensagem e o 1º jid da conversa.
+      final mk = m['midiaKey'];
+      final id = '${(mk is Map ? mk['id'] : null) ?? m['id'] ?? ''}';
+      conteudo = FotoDaConversa(
+        key: ValueKey('foto-$id'),
+        id: id,
+        jid: (_jids ?? '').split(',').first,
+        daLoja: minha,
+        figurinha: midia == 'figurinha',
+        legenda: legenda,
+      );
+    } else if (midia != null) {
+      conteudo = Text(legenda.isEmpty ? rotuloDaMidia(midia) : '${rotuloDaMidia(midia)} · $legenda');
+    } else {
+      conteudo = Text(texto);
+    }
     return Align(
       alignment: minha ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -507,7 +528,7 @@ class _TelaCasoState extends State<TelaCaso> {
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
         decoration: BoxDecoration(color: minha ? const Color(0xFFDCF3E6) : const Color(0xFFF1F3F6), borderRadius: BorderRadius.circular(12)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(texto.isEmpty ? (m['midia'] != null ? '[mídia — veja no computador]' : '') : texto),
+          conteudo,
           Text(quando, style: const TextStyle(fontSize: 11, color: kTinta2)),
         ]),
       ),
