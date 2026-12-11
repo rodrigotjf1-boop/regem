@@ -17,6 +17,12 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **Mister — o valor em reais cortado no real conta como conta certa (11/12; o dono: "pode", depois da 1ª avaliação com o
+  Sonnet; ramo `fix/mister-valor-truncado`; sem migration; ERR-1772) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
+  efeito na loja (o Mister não roda no servidor da loja). O valor escrito sem centavos ("em torno de R$ 5.488" para R$ 5.488,62)
+  vale arredondado OU cortado no real, na divisão e no valor da consulta; com centavos continua exato. Muda a nota "valor sem
+  origem" da trilha e a avaliação (a c05 de 11/12 reprovava a conta certa); a resposta ao WhatsApp já saía inteira. Sem `.exe`
+  nem APK.
 - **O cardápio em imagem avisa que dá para pedir a foto de um produto pelo nome (11/12; pedido do dono — "se quiser ver a foto
   de algum produto so dizer o nome e pedir, ex 'Me envia a foto do trio 08'"; ramo `feat/cardapio-imagem-aviso-foto`; sem
   migration) — depois do `.exe` 1.30.19. SÓ NUVEM:** a legenda da última imagem ganha a linha "📷 Quer ver a foto de algum

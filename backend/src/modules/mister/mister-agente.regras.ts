@@ -1999,8 +1999,14 @@ export function numerosDosResultados(resultados: unknown[]): Set<number> {
 }
 
 /**
+ * Os dois jeitos certos de escrever um valor em reais redondos: arredondado ("R$ 5.489" para R$ 5.488,62) ou cortado no real
+ * ("em torno de R$ 5.488"). A c05 da avaliação de 11/12 reprovou a conta certa porque só o arredondado valia.
+ */
+const redondosDe = (centavos: number): number[] => [Math.round(centavos / 100) * 100, Math.floor(centavos / 100) * 100];
+
+/**
  * O valor é outro dividido por 2 a 31 (com o arredondamento do centavo)? "R$ 4.975,29 por dia" = R$ 24.876,45 ÷ 5. Escrito em
- * reais redondos ("cerca de R$ 4.975 por dia"), vale a divisão arredondada ao real (a c05 da avaliação, 25/11).
+ * reais redondos ("cerca de R$ 4.975 por dia"), vale a divisão arredondada ou cortada no real (a c05 da avaliação, 25/11 e 11/12).
  */
 const MAIOR_DIVISOR = 31;
 function divisaoDeAlgum(x: number, de: Iterable<number>, redondo = false): boolean {
@@ -2010,7 +2016,7 @@ function divisaoDeAlgum(x: number, de: Iterable<number>, redondo = false): boole
     if (a <= x) continue;
     const n = Math.round(a / x);
     if (n >= 2 && n <= MAIOR_DIVISOR && Math.abs(Math.round(a / n) - x) <= 1) return true;
-    if (redondo) for (let k = Math.max(2, n - 1); k <= Math.min(MAIOR_DIVISOR, n + 1); k++) if (Math.round(a / k / 100) * 100 === x) return true;
+    if (redondo) for (let k = Math.max(2, n - 1); k <= Math.min(MAIOR_DIVISOR, n + 1); k++) if (redondosDe(a / k).includes(x)) return true;
   }
   return false;
 }
@@ -2031,14 +2037,14 @@ export function valoresSemConta(texto: string, resultados: unknown[] = []): numb
   const emMil = new Set(lidos.filter((v) => v.emMil).map((v) => v.centavos));
   const semCentavos = new Set(lidos.filter((v) => v.semCentavos).map((v) => v.centavos));
   const arredondados = new Set<number>();
-  // "Em torno de R$ 47" = o ticket médio de R$ 47,38 da consulta, arredondado ao real (a c70 da avaliação, 25/11). Vale só para
-  // o valor escrito redondo (sem centavos).
+  // "Em torno de R$ 47" = o ticket médio de R$ 47,38 da consulta, arredondado ao real (a c70 da avaliação, 25/11) — ou cortado
+  // no real (R$ 47,62 → "R$ 47"). Vale só para o valor escrito redondo (sem centavos).
   const aoReal = new Set<number>();
   for (const v of origem) {
     const a = Math.abs(v);
     arredondados.add(Math.floor(a / MIL_REAIS_EM_CENTAVOS) * MIL_REAIS_EM_CENTAVOS);
     arredondados.add(Math.round(a / MIL_REAIS_EM_CENTAVOS) * MIL_REAIS_EM_CENTAVOS);
-    aoReal.add(Math.round(a / 100) * 100);
+    for (const r of redondosDe(a)) aoReal.add(r);
   }
   // O extrato traz o mês que faltou como negativo; a resposta escreve "-R$ 6.500,00" (o sinal fica fora do número lido).
   for (const v of [...origem]) origem.add(Math.abs(v));
