@@ -37,6 +37,8 @@ const SENHA = 'senha-do-robo-corrigir-whatsapp';
 const PHONE = '109000000000385';
 const TEL = '5521988880385';
 const JID = `${TEL}@s.whatsapp.net`;
+/** As fotos que a Meta de mentira guarda, pelo id da mídia (a figurinha do teste "venceu": não está aqui). */
+const FOTOS_DA_META: Record<string, Buffer> = { '1234567890385': Buffer.from([0xff, 0xd8, 0xff, 0xe0]) };
 
 descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e Evolution de mentira)', () => {
   let pool: Pool;
@@ -120,7 +122,25 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             aMeta.push({ caminho: u.pathname, corpo: json, wamid });
             return j(200, { messaging_product: 'whatsapp', contacts: [{ input: json?.to, wa_id: json?.to }], messages: [{ id: wamid, message_status: 'accepted' }] });
           }
+          // A FOTO: os metadados da mídia (a URL temporária no domínio da Meta), só com o Bearer.
+          const midia = /^\/graph\/v[\d.]+\/(\d+)$/.exec(u.pathname);
+          if (req.method === 'GET' && midia) {
+            aMeta.push({ caminho: u.pathname, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
+            if (req.headers.authorization !== 'Bearer token-da-meta-de-mentira') return j(401, { error: { message: 'sem token' } });
+            if (!FOTOS_DA_META[midia[1]]) return j(404, { error: { message: 'mídia vencida' } });
+            return j(200, { url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${midia[1]}`, mime_type: 'image/jpeg', file_size: 4, id: midia[1] });
+          }
           return j(404, { error: { message: 'rota desconhecida' } });
+        }
+        // O binário da foto (o `lookaside.fbsbx.com` desviado para cá): também exige o Bearer.
+        if (u.pathname.startsWith('/fbsbx/')) {
+          aMeta.push({ caminho: `${u.pathname}${u.search}`, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
+          if (req.headers.authorization !== 'Bearer token-da-meta-de-mentira') return j(401, { error: { message: 'sem token' } });
+          const foto = FOTOS_DA_META[u.searchParams.get('mid') ?? ''];
+          if (!foto) return j(404, { error: { message: 'mídia vencida' } });
+          res.statusCode = 200;
+          res.setHeader('content-type', 'image/jpeg');
+          return res.end(foto);
         }
         // A EVOLUTION: os envios devolvem a mensagem com `key.id` (a v2); o findMessages devolve os registros do teste.
         if (u.pathname.startsWith('/evo/')) {
@@ -134,7 +154,26 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
             return j(200, { messages: { total: registrosDaEvolution.length, records: registrosDaEvolution } });
           }
+          if (u.pathname.startsWith('/evo/chat/getBase64FromMediaMessage/')) {
+            aEvolution.push({ caminho: u.pathname, corpo: json, id: null });
+            return j(200, { base64: Buffer.from('foto-da-evolution').toString('base64'), mimetype: 'image/png' });
+          }
           return j(404, { message: 'rota desconhecida' });
+        }
+        // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/midia` de verdade (a foto da caixa no servidor da loja).
+        if (u.pathname === '/nuvem/whatsapp/da-loja/midia') {
+          aNuvem.push({ caminho: `${u.pathname}${u.search}`, token: req.headers['x-sync-token'] as string, empresa: req.headers['x-regem-empresa'] as string });
+          const edge = process.env.EDGE_MODE;
+          delete process.env.EDGE_MODE; // este pedaço é a NUVEM respondendo
+          try {
+            const p = u.searchParams;
+            return j(200, await daLoja.midia({ tenantId: req.headers['x-regem-empresa'] } as any, p.get('id') ?? '', p.get('jid') ?? '', p.get('fromMe') ?? ''));
+          } catch (e: any) {
+            return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
+          } finally {
+            if (edge === undefined) delete process.env.EDGE_MODE;
+            else process.env.EDGE_MODE = edge;
+          }
         }
         // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/mensagens` de verdade (o controlador da nuvem).
         if (u.pathname === '/nuvem/whatsapp/da-loja/mensagens') {
@@ -162,6 +201,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     // A Graph tem endereço fixo no serviço: só ela é desviada para a Meta de mentira; o resto passa.
     global.fetch = ((url: any, init: any) => {
       const s = String(url);
+      if (s.startsWith('https://lookaside.fbsbx.com/')) return fetchOriginal(s.replace('https://lookaside.fbsbx.com', `${base}/fbsbx`), init);
       return fetchOriginal(s.startsWith('https://graph.facebook.com/') ? s.replace('https://graph.facebook.com', `${base}/graph`) : url, init);
     }) as any;
     const env: Record<string, string> = {
@@ -359,6 +399,61 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     expect(await comMarcaDoRobo(semBanco, TC, [{ id: 'x', fromMe: true }], { warn: (m) => avisos.push(m) })).toEqual([{ id: 'x', fromMe: true, doRobo: false }]);
     expect(await marcarDoRobo(semBanco, TC, TEL, ['wamid.X385'], { warn: (m) => avisos.push(m) })).toBe(0);
     expect(avisos).toEqual([]);
+  });
+
+  it('API oficial: a FOTO do cliente aparece na caixa e no caso ("imagem", não "[mídia]") e abre pela Meta — só a da própria empresa; o servidor da loja repassa; a Evolution segue igual', async () => {
+    const FOTO = '1234567890385';
+    // O cliente mandou uma foto e uma figurinha (a entrada da Meta grava o tipo e o id da mídia); outra empresa tem uma foto também.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, midia_id) values
+         ($1, $2, 'entrada', 'image', null, 'wamid.FOTO385', $3),
+         ($1, $2, 'entrada', 'sticker', null, 'wamid.FIGURINHA385', '2222222222385'),
+         ($1, $2, 'entrada', 'image', null, 'wamid.FOTOSEMID385', null),
+         ($1, $2, 'entrada', 'audio', null, 'wamid.AUDIO385', '3333333333385'),
+         ($4, $2, 'entrada', 'image', null, 'wamid.FOTODAOUTRA385', '4444444444385')`,
+      [TC, TEL, FOTO, T2],
+    );
+    const lista: any[] = (await caixa.mensagens(usuario(TC), TEL)) as any;
+    const tipoDe = (id: string) => lista.find((m) => m.id === id)?.midia;
+    // O nome da tela (o da Evolution): antes vinha "image", e a miniatura caía em "[mídia]".
+    expect([tipoDe('wamid.FOTO385'), tipoDe('wamid.FIGURINHA385'), tipoDe('wamid.AUDIO385')]).toEqual(['imagem', 'figurinha', 'audio']);
+    for (const m of lista) expect(Object.keys(m).sort()).toEqual(['doRobo', 'fromMe', 'id', 'midia', 'midiaKey', 'status', 'texto', 'timestamp']);
+
+    // "Toque para ver a imagem": a tela manda o id da mensagem; o servidor acha a mídia desta empresa e baixa na Meta com o Bearer.
+    const foto: any = await caixa.midia(usuario(TC), 'wamid.FOTO385', JID, 'false');
+    expect(foto).toEqual({ dataUrl: `data:image/jpeg;base64,${FOTOS_DA_META[FOTO].toString('base64')}` });
+    expect(aMeta.map((m) => [m.caminho, m.corpo?.auth])).toEqual([
+      [`/graph/v25.0/${FOTO}`, 'Bearer token-da-meta-de-mentira'],
+      [`/fbsbx/whatsapp_business/attachments/?mid=${FOTO}`, 'Bearer token-da-meta-de-mentira'],
+    ]);
+    aMeta.length = 0;
+
+    // A foto de OUTRA empresa, pedida por esta: não acha, e nada vai à Meta (o id da mídia nunca vem da tela — ERR-585).
+    await expect(caixa.midia(usuario(TC), 'wamid.FOTODAOUTRA385', JID, 'false')).rejects.toThrow('Mensagem não encontrada.');
+    // Sem o id da mídia guardado, e o áudio (não é miniatura): recusa com o motivo, sem ir à Meta.
+    await expect(caixa.midia(usuario(TC), 'wamid.FOTOSEMID385', JID, 'false')).rejects.toThrow('Esta mensagem não guardou a foto.');
+    await expect(caixa.midia(usuario(TC), 'wamid.AUDIO385', JID, 'false')).rejects.toThrow('Só a foto tem miniatura.');
+    await expect(caixa.midia(usuario(TC), '', JID, 'false')).rejects.toThrow('Mídia inválida.');
+    expect(aMeta).toEqual([]);
+    // A mídia que a Meta já não guarda (vencida): falha como "não consegui", sem quebrar a lista.
+    await expect(caixa.midia(usuario(TC), 'wamid.FIGURINHA385', JID, 'false')).rejects.toThrow(/Falha ao consultar a mídia \(404\)/);
+    aMeta.length = 0;
+
+    // O SERVIDOR DA LOJA: a caixa repassa à nuvem (`whatsapp/da-loja/midia`) e a foto volta igual.
+    process.env.EDGE_MODE = 'true';
+    const pelaLoja: any = await caixa.midia(usuario(TC), 'wamid.FOTO385', JID, 'false');
+    delete process.env.EDGE_MODE;
+    expect(pelaLoja).toEqual(foto);
+    expect(aNuvem).toEqual([
+      { caminho: `/nuvem/whatsapp/da-loja/midia?id=wamid.FOTO385&jid=${encodeURIComponent(JID)}&fromMe=false`, token: 'tok-do-servidor-da-loja-385', empresa: TC },
+    ]);
+
+    // A loja da EVOLUTION: segue pelo getBase64FromMediaMessage, como sempre.
+    const daEvolution: any = await caixa.midia(usuario(TE), '3EB0FOTO385', JID, 'false');
+    expect(daEvolution).toEqual({ dataUrl: `data:image/png;base64,${Buffer.from('foto-da-evolution').toString('base64')}` });
+    expect(aEvolution).toEqual([
+      { caminho: `/evo/chat/getBase64FromMediaMessage/${INST}`, corpo: { message: { key: { id: '3EB0FOTO385', remoteJid: JID, fromMe: false } }, convertToMp4: false }, id: null },
+    ]);
   });
 
   it('o que já saiu fica marcado mesmo se o envio seguinte falhar (a voz saiu, a Meta recusou o texto); a resposta falha como antes', async () => {

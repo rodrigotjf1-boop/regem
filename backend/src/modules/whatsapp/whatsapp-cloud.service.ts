@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
@@ -90,6 +90,8 @@ const MAX_MIDIA = 20 * 1024 * 1024;
 // checagem, uma resposta adulterada transformaria o proxy num SSRF: o servidor
 // buscaria uma URL arbitraria COM o Bearer no header.
 const HOSTS_MIDIA = ['fbsbx.com', 'fbcdn.net', 'facebook.com', 'whatsapp.net'];
+/** O tipo da Meta → o nome que a caixa de conversas e o caso do Atendimento usam (o da Evolution, `tipoMidia`). */
+const MIDIA_NA_TELA: Record<string, string> = { image: 'imagem', sticker: 'figurinha', document: 'documento' };
 // Oferta por tempo limitado (LTO): duração padrão quando o lojista liga a oferta e não
 // informa por quantas horas ela vale. Teto de 1 ano (a Meta não documenta mín/máx).
 const LTO_HORAS_PADRAO = 3;
@@ -1719,6 +1721,34 @@ export class WhatsappCloudService {
     if (cfg.provedor !== 'cloud')
       throw new BadRequestException(`Loja está no provedor '${cfg.provedor}'.`);
 
+    return this.baixarDaMeta(id);
+  }
+
+  /**
+   * A FOTO DE UMA MENSAGEM PARA A TELA (11/12/2026 — o dono: "até no WhatsApp não estava aparecendo as imagens"): a miniatura
+   * da caixa de conversas e do caso do Atendimento na loja da API oficial. A tela manda o id da mensagem que ela mostrou (o
+   * `wamid`, ou o id da linha quando não há); a mídia sai da linha DESTA empresa — o id da Meta nunca vem da tela (ERR-585).
+   * Só foto e figurinha (é o que a tela pede): vídeo e documento não viram texto na resposta.
+   */
+  async midiaDaMensagem(tenantId: string, mensagemId: string): Promise<{ dataUrl: string }> {
+    const chave = String(mensagemId ?? '').trim();
+    if (!tenantId || !chave || chave.length > 200) throw new BadRequestException('Mídia inválida.');
+    const [linha] = await this.db
+      .select({ midiaId: whatsappMensagem.midiaId, tipo: whatsappMensagem.tipo })
+      .from(whatsappMensagem)
+      .where(and(eq(whatsappMensagem.tenantId, tenantId), or(eq(whatsappMensagem.wamid, chave), sql`${whatsappMensagem.id}::text = ${chave}`)))
+      .orderBy(sql`${whatsappMensagem.midiaId} is null`)
+      .limit(1);
+    if (!linha) throw new NotFoundException('Mensagem não encontrada.');
+    if (linha.tipo !== 'image' && linha.tipo !== 'sticker') throw new BadRequestException('Só a foto tem miniatura.');
+    const id = String(linha.midiaId ?? '').trim();
+    if (!/^[0-9]{5,32}$/.test(id)) throw new BadRequestException('Esta mensagem não guardou a foto.');
+    const { buffer, mime } = await this.baixarDaMeta(id);
+    return { dataUrl: `data:${mime};base64,${buffer.toString('base64')}` };
+  }
+
+  /** Os dois passos da Meta (os metadados com a URL temporária e o binário, os dois com o Bearer), com os limites. `id` já conferido. */
+  private async baixarDaMeta(id: string): Promise<{ buffer: Buffer; mime: string }> {
     const auth = { Authorization: `Bearer ${this.token()}` };
 
     // 1) Metadados: a Meta devolve uma URL temporária, não o arquivo.
@@ -1847,9 +1877,10 @@ export class WhatsappCloudService {
         id: l.wamid ?? l.id,
         fromMe: l.direcao === 'saida',
         texto: l.texto ?? '',
-        midia: l.tipo === 'text' ? null : l.tipo,
-        // Miniatura ainda nao ligada na Cloud: o proxy de midia existe (#379), mas o
-        // inbox pede a foto pelo formato do Evolution. Fica para uma proxima.
+        // O tipo com o NOME da tela (o mesmo da Evolution, `tipoMidia`): a Meta grava "image"/"sticker"/"document" e a
+        // miniatura só aparece com "imagem"/"figurinha" (11/12/2026 — antes, a foto do cliente virava "[mídia]"). A foto
+        // abre pelo id da mensagem (`midiaDaMensagem`), por isso `midiaKey` segue vazio.
+        midia: l.tipo === 'text' ? null : (MIDIA_NA_TELA[l.tipo] ?? l.tipo),
         midiaKey: null,
         status: l.status ?? null,
         timestamp: Math.floor(new Date(l.criadoEm as any).getTime() / 1000),

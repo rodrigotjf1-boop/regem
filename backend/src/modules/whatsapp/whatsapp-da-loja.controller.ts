@@ -98,7 +98,7 @@ export class WhatsappDaLojaController {
     @Query('jid') jid: string,
     @Query('fromMe') fromMe: string,
   ) {
-    return this.service.midia(ctx.tenantId, id ?? '', jid ?? '', fromMe === 'true');
+    return this.provedores.midia(ctx.tenantId, id ?? '', jid ?? '', fromMe === 'true');
   }
 
   @Get('cardapios')

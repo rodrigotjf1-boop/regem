@@ -81,7 +81,7 @@ export class WhatsappCaixaController {
     @Query('fromMe') fromMe?: string,
   ) {
     if (ehServidorLocal()) return this.repassar(user, { metodo: 'GET', caminho: 'midia', query: { id, jid, fromMe } });
-    return this.service.midia(user.tenantId, id ?? '', jid ?? '', fromMe === 'true');
+    return this.provedores.midia(user.tenantId, id ?? '', jid ?? '', fromMe === 'true');
   }
 
   // Cardápios ativos (para o inbox perguntar de qual, se houver mais de um).
