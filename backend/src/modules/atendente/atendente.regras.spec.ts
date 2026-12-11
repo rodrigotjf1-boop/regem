@@ -2,6 +2,7 @@ import {
   AUDIO_SEM_ENTENDER,
   agoraEmBrasilia,
   anunciaLinkDoCardapioSemEndereco,
+  anunciaOCardapioEmImagem,
   atendeNoRegem,
   canaisDoAtendente,
   canalDaMensagem,
@@ -604,6 +605,27 @@ describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudan
       'Quer ver o cardápio? Escolha abaixo.\nOPCOES: Ver cardápio | Não',
     ])
       expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+
+  // PC-4 (11/12/2026): o anúncio das IMAGENS do cardápio sem a linha `CARDAPIO: imagem` — o Regem põe a linha (ERR-1252).
+  it('PC-4: o anúncio do cardápio em imagens é reconhecido; a pergunta, a negação e as fotos dos produtos no link não', () => {
+    for (const t of [
+      'Te mando o cardápio em fotos aqui embaixo 👇',
+      'Claro! Seguem as imagens do cardápio:',
+      'Aqui estão as fotos do cardápio 😊',
+      'Pronto, envio o cardápio em imagem agora.',
+      'Tá aqui o cardápio em imagens 👇\nOPCOES: Quero pedir por aqui | Depois eu vejo',
+    ])
+      expect([t, anunciaOCardapioEmImagem(t)]).toEqual([t, true]);
+    for (const t of [
+      'Quer que eu mande as fotos do cardápio?',
+      'Não consigo mandar o cardápio em fotos agora.',
+      'Você pode ver as fotos e montar o pedido por este link:',
+      'Aqui está o cardápio 👇',
+      'O X-Bacon custa R$ 25,90.',
+      'OPCOES: Mande o cardápio em fotos | Não',
+    ])
+      expect([t, anunciaOCardapioEmImagem(t)]).toEqual([t, false]);
   });
 });
 

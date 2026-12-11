@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { ArrowLeft, Send, Bot, Play, FileText, Image as ImageIcon, ImageOff, Settings } from 'lucide-react';
 import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
 import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
+import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hora = (ts: number) =>
@@ -317,7 +318,8 @@ export default function WhatsappPage() {
     }
   }
 
-  // Envia o cardápio em PDF. Com mais de um cardápio ativo, abre o seletor.
+  // Envia o cardápio em imagens (2 folhas, 3 no máximo — PC-3, 11/12/2026); o servidor manda o PDF quando as imagens não
+  // saem do lado do Regem e diz qual foi (`forma`). Com mais de um cardápio ativo, abre o seletor.
   async function enviarCardapio(cardapioId?: string) {
     if (!sel?.telefone) return;
     setEnviandoCard(true);
@@ -331,7 +333,7 @@ export default function WhatsappPage() {
         }
       }
       const r: any = await api.whatsappEnviarCardapio(sel.telefone, cardapioId);
-      toast.success(`Cardápio enviado (${r?.itens ?? 0} itens).`);
+      toast.success(textoDoCardapioEnviado(r));
       setEscolherCard(null);
       setTimeout(() => carregarMsgs(selJids), 800);
     } catch (e: any) {
@@ -470,7 +472,7 @@ export default function WhatsappPage() {
                     className="shrink-0"
                     disabled={enviandoCard}
                     onClick={() => enviarCardapio()}
-                    title="Enviar o cardápio em PDF para este contato"
+                    title="Enviar o cardápio em imagens para este contato"
                   >
                     <FileText className="h-4 w-4" /> {enviandoCard ? 'Enviando…' : 'Enviar cardápio'}
                   </Button>

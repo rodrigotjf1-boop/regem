@@ -267,6 +267,31 @@ export function separarLocal(texto: unknown): { texto: string; local: boolean } 
   return { texto: t, local };
 }
 
+// `CARDAPIO: imagem` (também "imagens", "foto", "fotos", "em imagens"; negrito e itálico do WhatsApp tolerados). Só a
+// linha com esse valor é de controle — "Cardápio: lanches e porções" é texto do cliente e fica.
+const LINHA_DO_CARDAPIO = /^[ \t]*[*_]*CARD[AÁ]PIO[*_]*[ \t]*:[ \t]*[*_]*(?:em[ \t]+)?(?:imagens|imagem|fotos?)(?![\p{L}\d])[*_]*[ \t]*[.,;!]?[ \t]*(.*)$/iu;
+
+/**
+ * A linha `CARDAPIO: imagem` que o atendente escreve quando o cliente pede o cardápio em foto/imagem, diz que o link não
+ * abre ou que está sem internet (PC-4, pedido do dono de 11/12/2026): sai do texto em todo canal e, no WhatsApp, vira as
+ * folhas do cardápio em imagem (`cardapio-em-imagem`). O que veio na MESMA linha depois do valor é texto do cliente e fica
+ * (ERR-1398).
+ */
+export function separarCardapio(texto: unknown): { texto: string; cardapio: boolean } {
+  let cardapio = false;
+  const linhas: string[] = [];
+  for (const l of String(texto ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    const m = LINHA_DO_CARDAPIO.exec(l);
+    if (!m) {
+      linhas.push(l);
+      continue;
+    }
+    cardapio = true;
+    if (m[1].trim()) linhas.push(m[1].trim());
+  }
+  return { texto: linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim(), cardapio };
+}
+
 /**
  * A localização da loja para mandar (D5): as coordenadas do cadastro (Delivery › Configurações › Dados da loja), o nome e o
  * endereço em texto. Sem coordenadas que sirvam (vazias, fora do mapa ou 0,0): null — não manda nada.

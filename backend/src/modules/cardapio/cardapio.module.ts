@@ -45,6 +45,8 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
 import { IntegracoesModule } from '../integracoes/integracoes.module';
 import { OrzuniModule } from '../orzuni/orzuni.module';
 import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
+import { CardapioEmImagemService } from './cardapio-em-imagem/cardapio-em-imagem.service';
+import { CARDAPIO_EM_IMAGEM } from '../../common/cardapio-em-imagem';
 
 @Module({
   // WhatsappModule: o resumo do pedido feito pelo robô sai por escrito pela via da loja (robo-pedido.service.ts).
@@ -93,6 +95,11 @@ import { SituacaoNoAplicativoService } from './situacao-no-aplicativo.service';
     FotoDoClienteService,
     // A voz do atendente pelo DMS Graph (27/11): a fala feminina com o tom de cada resposta e as pausas.
     VozDoAtendenteService,
+    // O cardápio em imagem (11/12/2026, só nuvem): as folhas em PNG do cardápio digital, guardadas na mídia da empresa. O
+    // WhatsApp (o botão "Enviar cardápio" e a linha `CARDAPIO: imagem` do atendente) acha pelo nome comum, sem importar este
+    // módulo (`common/cardapio-em-imagem.ts`).
+    CardapioEmImagemService,
+    { provide: CARDAPIO_EM_IMAGEM, useExisting: CardapioEmImagemService },
   ],
 })
 export class CardapioModule {}

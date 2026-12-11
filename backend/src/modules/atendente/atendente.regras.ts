@@ -1123,6 +1123,22 @@ export function anunciaLinkDoCardapioSemEndereco(texto: string): boolean {
   return linha != null && !(!CITA_O_CARDAPIO.test(linha) && FALA_DE_ACOMPANHAR.test(linha));
 }
 
+/**
+ * A resposta ANUNCIA o cardápio em imagens ("Te mando o cardápio em fotos aqui embaixo 👇", "Seguem as imagens do cardápio") sem a
+ * linha `CARDAPIO: imagem` (PC-4, 11/12/2026 — a lição da ERR-1252: o que a IA anuncia que está mandando, o sistema garante no
+ * envio). Não conta a pergunta ("quer que eu mande as fotos do cardápio?"), a negação ("não consigo mandar…") nem as fotos dos
+ * produtos no link ("ver as fotos e montar o pedido por este link").
+ */
+const ANUNCIA_O_CARDAPIO_EM_IMAGEM =
+  /(?<!\p{L})(?:segue|seguem|aqui\s+est[aã]o?|t[aá]\s+aqui|mand(?:o|ei|ando)|envi(?:o|ei|ando)|vai|v[aã]o)(?!\p{L})[^\n]{0,40}(?:card[aá]pio\s+(?:em|por)\s+(?:fotos?|imagens|imagem)|(?:fotos?|imagens|imagem)\s+do\s+card[aá]pio)(?!\p{L})/iu;
+const NEGA_O_ANUNCIO = /(?<!\p{L})(?:n[aã]o|nunca|sem)(?!\p{L})/iu;
+
+export function anunciaOCardapioEmImagem(texto: string): boolean {
+  return String(texto ?? '')
+    .split('\n')
+    .some((l) => !OPC.test(l) && !REA.test(l) && !l.includes('?') && !NEGA_O_ANUNCIO.test(l) && ANUNCIA_O_CARDAPIO_EM_IMAGEM.test(l));
+}
+
 /** A página que um link abre: o site e o caminho, e o produto quando é o link de um produto (o `?u=` do link do cliente não conta). */
 function paginaDoLink(endereco: string): string | null {
   try {

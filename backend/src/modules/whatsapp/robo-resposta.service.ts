@@ -1,6 +1,8 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ModuleRef } from '@nestjs/core';
 import { eq, sql } from 'drizzle-orm';
+import { acharCardapioEmImagem, mandarAsFolhas } from '../../common/cardapio-em-imagem';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cardapioConfig } from '../../db/schema';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
@@ -49,6 +51,7 @@ import {
   semFormatacao,
   separarOpcoesSoltas,
   localizacaoDaLoja,
+  separarCardapio,
   separarLocal,
   separarPrint,
   separarReacao,
@@ -100,19 +103,21 @@ const idDeMensagem = (v: unknown): string | null => {
 export function lerResposta(
   p: PedidoDeResposta | undefined,
   formatar: (t: unknown) => string,
-): { texto: string; opcoes: Opcao[]; reacao: Reacao | null; print: PassoDoPrint | null; local: boolean } {
+): { texto: string; opcoes: Opcao[]; reacao: Reacao | null; print: PassoDoPrint | null; local: boolean; cardapio: boolean } {
   const { texto: semReacao, reacao } = separarReacao(p?.texto);
   // A linha `PRINT: <passo>` (D3) sai do texto em TODO canal; só o WhatsApp a usa (com o ajuste da loja ligado).
   const { texto: semPrint, print } = separarPrint(semReacao);
   // A linha `LOCAL: loja` (D5) também sai do texto em TODO canal; só o WhatsApp manda a localização.
   const { texto: semLocal, local } = separarLocal(semPrint);
-  const soltas = separarOpcoesSoltas(semLocal);
+  // A linha `CARDAPIO: imagem` (PC-4) também sai em TODO canal; só o WhatsApp manda as folhas do cardápio.
+  const { texto: semCardapio, cardapio } = separarCardapio(semLocal);
+  const soltas = separarOpcoesSoltas(semCardapio);
   const pedidas = Array.isArray(p?.opcoes) ? (p?.opcoes as Opcao[]) : [];
   const opcoes = (pedidas.length ? pedidas : soltas.opcoes).map((o: any) =>
     o && typeof o === 'object' ? { ...o, titulo: semFormatacao(o.titulo), ...(o.descricao ? { descricao: semFormatacao(o.descricao) } : {}) } : o,
   );
   // A trava do perfil do cliente (F6): a frase que revela o perfil ou rotula o cliente não sai, em canal nenhum.
-  return { texto: formatar(semRevelarPerfil(soltas.texto).texto).trim(), opcoes: opcoesValidas(opcoes), reacao, print, local };
+  return { texto: formatar(semRevelarPerfil(soltas.texto).texto).trim(), opcoes: opcoesValidas(opcoes), reacao, print, local, cardapio };
 }
 
 /**
@@ -174,6 +179,8 @@ export class RoboRespostaService {
     @Optional() private readonly events?: EventEmitter2,
     // O robô no Messenger do Facebook (mig 386). Opcional, como o do Direct.
     @Optional() private readonly messenger?: MessengerService,
+    // O cardápio em imagem (PC-4) mora no módulo do cardápio, que importa este (common/cardapio-em-imagem.ts). Opcional.
+    @Optional() private readonly modulos?: ModuleRef,
   ) {}
 
   async responder(segredo: string, p: PedidoDeResposta): Promise<RespostaDoRobo> {
@@ -287,7 +294,7 @@ export class RoboRespostaService {
     // tudo vai de novo ao robô — o cliente recebe UMA resposta, que considera tudo.
     // O "digitando…" renovado (`digitando-renovado.ts`, 26/11) para em todo caminho em que esta resposta encerra a vez do robô
     // — menos no descarte: ali o robô começa outra rodada e o cliente continua vendo "digitando".
-    if (!texto && !opcoes.length && !audio && !reacao) {
+    if (!texto && !opcoes.length && !audio && !reacao && !lida.cardapio) {
       pararDigitando(loja.tenantId, para);
       fimDaResposta(loja.tenantId, para, false);
       throw new BadRequestException('Nada para enviar (texto, opções ou áudio).');
@@ -403,6 +410,10 @@ export class RoboRespostaService {
           this.logger.warn(`localização da loja não saiu (${via}) de=***${para.slice(-4)}: ${e?.message ?? e}`);
         }
       }
+      // O CARDÁPIO EM IMAGEM (PC-4, a linha `CARDAPIO: imagem`): as folhas vão DEPOIS do texto ("te mando em fotos 👇"),
+      // uma mensagem por folha com a sua legenda — a última traz o link. Sem ajuste: não usa IA e a mensagem de atendimento
+      // não é cobrada. Não saiu nenhuma: o cliente fica sabendo e recebe o link (o texto acabou de prometer as fotos).
+      if (lida.cardapio && !interrompida) await this.mandarCardapioEmImagem(via, loja.tenantId, para, cfg, ids, enviados);
     } finally {
       await marcarDoRobo(this.db, loja.tenantId, para, ids, this.logger);
     }
@@ -574,10 +585,16 @@ export class RoboRespostaService {
     const lida = noWhatsapp ? lerResposta(p, paraOWhatsapp) : null;
     const { bruto, opcoes } = lida ? { bruto: lida.texto, opcoes: lida.opcoes } : semFormatacaoNoCanal(p);
     const temAudio = !!String(p?.audio?.base64 ?? '').trim();
-    if (!bruto && !opcoes.length && !temAudio && !lida?.reacao) throw new BadRequestException('Nada para enviar (texto, opções ou áudio).');
+    if (!bruto && !opcoes.length && !temAudio && !lida?.reacao && !lida?.cardapio) throw new BadRequestException('Nada para enviar (texto, opções ou áudio).');
     if (lida?.reacao) {
       await gravarMensagem(this.db, teste, { autor: 'sistema', texto: `O atendente reagiu com ${lida.reacao} à mensagem do cliente.` });
-      if (!bruto && !opcoes.length && !temAudio) return { ok: true, enviado: true };
+      if (!bruto && !opcoes.length && !temAudio && !lida.cardapio) return { ok: true, enviado: true };
+    }
+    // O cardápio em imagem (PC-4): no teste, nada sai — uma linha 'sistema' diz que as folhas iriam depois do texto.
+    const linhaDoCardapio = lida?.cardapio ? 'O atendente mandaria o cardápio em imagens (as folhas do cardápio, depois do texto).' : null;
+    if (linhaDoCardapio && !bruto && !opcoes.length && !temAudio) {
+      await gravarMensagem(this.db, teste, { autor: 'sistema', texto: linhaDoCardapio });
+      return { ok: true, enviado: true };
     }
     // O teste do CHAT DO iFOOD (F5, mig 383): a MESMA trava do caminho de verdade (`travaDaPlataforma`, V74) — as opções
     // numeradas na linha, as partes que sairiam (uma linha de robô por parte); barrada, o texto do robô fica (para o gerente
@@ -610,6 +627,7 @@ export class RoboRespostaService {
     const partes = noWhatsapp && baloesLigados() && !temAudio ? emBaloes(texto) : [texto];
     for (let i = 0; i < partes.length - 1; i++) await gravarMensagem(this.db, teste, { autor: 'robo', texto: partes[i] });
     await gravarMensagem(this.db, teste, { autor: 'robo', texto: partes[partes.length - 1] ?? '', opcoes });
+    if (linhaDoCardapio) await gravarMensagem(this.db, teste, { autor: 'sistema', texto: linhaDoCardapio });
     return { ok: true, enviado: true };
   }
 
@@ -696,6 +714,48 @@ export class RoboRespostaService {
     } catch (e: any) {
       this.logger.warn(`print de ajuda não saiu (${via}, ${passo}) de=***${para.slice(-4)}: ${e?.message ?? e}`);
       return false;
+    }
+  }
+
+  /**
+   * As folhas do cardápio desta loja, na via da conversa. Cada folha que sai entra nos `ids` (a fala do robô). Nenhuma saiu
+   * (sem o armazenamento, desenho que falhou, a via recusou a 1ª): o motivo vai ao log e o cliente recebe uma linha com o
+   * link do cardápio; parte saiu: fica o que saiu (as legendas dizem "1 de 2"), e o log diz quantas.
+   */
+  private async mandarCardapioEmImagem(
+    via: 'cloud' | 'evolution',
+    tenantId: string,
+    para: string,
+    cfg: any,
+    ids: (string | null)[],
+    enviados: string[],
+  ): Promise<void> {
+    let saiu = 0;
+    try {
+      const servico = acharCardapioEmImagem(this.modulos);
+      if (!servico) throw new Error('módulo do cardápio fora do app');
+      const folhas = await servico.imagens(tenantId, cfg?.id ?? null);
+      await mandarAsFolhas(folhas, async (url, legenda) => {
+        const r = via === 'cloud' ? await this.cloud.enviarImagem(tenantId, para, url, legenda) : await this.evolution.enviarImagem(tenantId, para, url, legenda);
+        ids.push(idDoEnvio(r));
+        saiu++;
+      });
+      enviados.push('cardapio_em_imagem');
+      return;
+    } catch (e: any) {
+      this.logger.warn(`cardápio em imagem não saiu inteiro (${via}, ${saiu} folha(s)) de=***${para.slice(-4)}: ${e?.message ?? e}`);
+    }
+    if (saiu > 0) {
+      enviados.push('cardapio_em_imagem');
+      return;
+    }
+    const link = cfg?.token ? linkDoCardapioDaLoja(cfg.token) : null;
+    if (!link) return;
+    try {
+      ids.push(idDoEnvio(await this.enviarTexto(via, tenantId, para, `Não consegui mandar as fotos do cardápio agora. Ele está todo aqui: ${link}`)));
+      enviados.push('cardapio_link');
+    } catch (e: any) {
+      this.logger.warn(`aviso do cardápio sem fotos não saiu (${via}) de=***${para.slice(-4)}: ${e?.message ?? e}`);
     }
   }
 

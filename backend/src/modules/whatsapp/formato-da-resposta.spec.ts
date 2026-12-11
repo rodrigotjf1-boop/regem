@@ -10,6 +10,7 @@ import {
   semFormatacao,
   separarOpcoesSoltas,
   localizacaoDaLoja,
+  separarCardapio,
   separarLocal,
   separarPrint,
   separarReacao,
@@ -200,6 +201,30 @@ describe('formato da resposta do robô (17/11/2026)', () => {
       expect(localizacaoDaLoja({ ...cfg, endLat: '0', endLng: '0' })).toBeNull();
       expect(localizacaoDaLoja({ ...cfg, endLat: '-122' })).toBeNull();
       expect(localizacaoDaLoja({ endLat: '-22.84', endLng: '-43.27' })).toMatchObject({ nome: 'Nossa loja', endereco: '' });
+    });
+  });
+
+  describe('o cardápio em imagem (PC-4 — a linha CARDAPIO)', () => {
+    it('sai do texto e pede as folhas: imagem, imagens, foto, fotos, "em imagens"; acento, maiúsculas e negrito tolerados', () => {
+      expect(separarCardapio('Te mando o cardápio em fotos aqui embaixo 👇\nCARDAPIO: imagem')).toEqual({
+        texto: 'Te mando o cardápio em fotos aqui embaixo 👇',
+        cardapio: true,
+      });
+      for (const linha of ['CARDÁPIO: imagens', 'cardapio: foto', '  Cardápio :  *fotos*. ', 'CARDAPIO: em imagens', '*CARDAPIO*: imagem'])
+        expect(separarCardapio(`Segue.\n${linha}`)).toEqual({ texto: 'Segue.', cardapio: true });
+      expect(separarCardapio('Segue.\r\nCARDAPIO: imagem\r\n')).toEqual({ texto: 'Segue.', cardapio: true });
+    });
+
+    it('o texto do cliente na MESMA linha fica (ERR-1398); a linha sozinha some sem deixar buraco', () => {
+      expect(separarCardapio('CARDAPIO: imagem Te mando em fotos 👇')).toEqual({ texto: 'Te mando em fotos 👇', cardapio: true });
+      expect(separarCardapio('Oi!\n\nCARDAPIO: imagem\n\nQualquer dúvida, me chama.')).toEqual({ texto: 'Oi!\n\nQualquer dúvida, me chama.', cardapio: true });
+    });
+
+    it('"Cardápio:" com outro valor é texto do cliente e fica; sem a linha, nada muda', () => {
+      expect(separarCardapio('Cardápio: lanches, porções e bebidas.')).toEqual({ texto: 'Cardápio: lanches, porções e bebidas.', cardapio: false });
+      expect(separarCardapio('Cardápio: imagemagick')).toEqual({ texto: 'Cardápio: imagemagick', cardapio: false });
+      expect(separarCardapio('Veja as fotos do cardápio no link.')).toEqual({ texto: 'Veja as fotos do cardápio no link.', cardapio: false });
+      expect(separarCardapio(undefined)).toEqual({ texto: '', cardapio: false });
     });
   });
 

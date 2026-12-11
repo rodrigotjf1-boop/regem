@@ -331,6 +331,90 @@ export class MidiaService {
     return this.subirSupabase(tenantId, new Uint8Array(buffer), tipoReal, ext, buffer.length);
   }
 
+  // ---- Pasta com caminho FIXO (o cardápio em imagem, 11/12/2026) ----
+  // O upload comum dá um nome aleatório (a foto do produto, a do ponto). O cardápio em imagem precisa achar de novo o que já
+  // desenhou: as folhas ficam em `<empresa>/<assunto>/<id>/`, com o nome que o chamador dá (a impressão digital do conteúdo),
+  // e a pasta se lista e se limpa. Só na nuvem com o armazenamento configurado; o caminho é conferido aqui (nada de "..").
+
+  private pastaFixaOk(pasta: string): boolean {
+    return /^[0-9a-fA-F-]{36}\/[a-z0-9-]{3,40}\/[0-9a-fA-F-]{36}$/.test(String(pasta ?? ''));
+  }
+
+  private arquivoFixoOk(arquivo: string): boolean {
+    return /^[a-z0-9-]{1,80}\.png$/.test(String(arquivo ?? ''));
+  }
+
+  private exigirPastaNaNuvem(pasta: string) {
+    if (this.ehEdge() || !this.temNuvem()) throw new ServiceUnavailableException('O armazenamento de imagens da nuvem não está configurado.');
+    if (!this.pastaFixaOk(pasta)) throw new BadRequestException('Pasta inválida.');
+    return this.cfg();
+  }
+
+  /** O endereço público de um arquivo da pasta (o bucket é público). */
+  urlNaPasta(pasta: string, arquivo: string): string {
+    const { url, bucket } = this.cfg();
+    return `${url}/storage/v1/object/public/${bucket}/${pasta}/${arquivo}`;
+  }
+
+  /** Sobe o PNG com o nome dado (por cima, se já existe) e devolve o endereço público. Lança na recusa. */
+  async subirNaPasta(pasta: string, arquivo: string, png: Buffer): Promise<string> {
+    const { url, key, bucket } = this.exigirPastaNaNuvem(pasta);
+    if (!this.arquivoFixoOk(arquivo)) throw new BadRequestException('Nome de arquivo inválido.');
+    if (!png?.length || png.length > MAX_BYTES || detectarImagem(png) !== 'image/png') throw new BadRequestException('Imagem PNG inválida.');
+    const res = await fetch(`${url}/storage/v1/object/${bucket}/${pasta}/${arquivo}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+        'Content-Type': 'image/png',
+        // O nome muda com o conteúdo: a mesma URL é sempre a mesma imagem.
+        'cache-control': 'max-age=604800',
+        'x-upsert': 'true',
+      },
+      body: new Uint8Array(png) as unknown as BodyInit,
+    });
+    if (!res.ok) {
+      const detalhe = await res.text().catch(() => '');
+      throw new ServiceUnavailableException(`Falha ao guardar a imagem (${res.status}). ${detalhe.slice(0, 150)}`.trim());
+    }
+    return this.urlNaPasta(pasta, arquivo);
+  }
+
+  /**
+   * Os arquivos da pasta (até 100), com a última gravação (ms; null se o armazenamento não disse). Lança se não deu para ler —
+   * quem chama decide (o cardápio desenha de novo); "não li" nunca vira "pasta vazia" para apagar.
+   */
+  async listarPasta(pasta: string): Promise<{ nome: string; gravadoEm: number | null }[]> {
+    const { url, key, bucket } = this.exigirPastaNaNuvem(pasta);
+    const res = await fetch(`${url}/storage/v1/object/list/${bucket}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: pasta, limit: 100, offset: 0, sortBy: { column: 'name', order: 'asc' } }),
+    });
+    if (!res.ok) throw new ServiceUnavailableException(`Falha ao listar as imagens (${res.status}).`);
+    const lista: any = await res.json();
+    if (!Array.isArray(lista)) throw new ServiceUnavailableException('Falha ao listar as imagens (resposta sem lista).');
+    return lista
+      .filter((o: any) => typeof o?.name === 'string' && this.arquivoFixoOk(o.name))
+      .map((o: any) => {
+        const t = Date.parse(String(o?.updated_at ?? o?.created_at ?? ''));
+        return { nome: o.name as string, gravadoEm: Number.isFinite(t) ? t : null };
+      });
+  }
+
+  /** Apaga arquivos da pasta (os nomes conferidos). Lança na recusa; o que já não existe conta como apagado. */
+  async apagarDaPasta(pasta: string, arquivos: string[]): Promise<void> {
+    const { url, key, bucket } = this.exigirPastaNaNuvem(pasta);
+    const nomes = arquivos.filter((a) => this.arquivoFixoOk(a));
+    if (!nomes.length) return;
+    const res = await fetch(`${url}/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefixes: nomes.map((n) => `${pasta}/${n}`) }),
+    });
+    if (!res.ok && res.status !== 404) throw new ServiceUnavailableException(`Falha ao apagar as imagens antigas (${res.status}).`);
+  }
+
   /**
    * CLOUD: lê uma imagem parada JÁ guardada na mídia DESTA empresa, pelo endereço público que o upload devolveu. O endereço
    * vem da tela, então só serve o da pasta da própria empresa com o nome que o upload gera; a leitura vai ao Storage pela
