@@ -17,6 +17,14 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **Auditoria de Promoções R2 — PDF de `92c96562` (PROMO-R2-01; os 30 achados da R1 retestados como corrigidos; o auditor
+  ENCERROU a auditoria do módulo), num PR (11/12; ramo `fix/aud-promo-r2-92c96562`; sem migration; ERR-1768) — depois do `.exe`
+  1.30.19.** O resgate de pontos por vale (cardápio › Minha conta) procura o vale da MESMA chave, sob a trava do saldo de pontos,
+  antes de conferir o plano ativo: com o plano desligado, finalizado ou removido depois da 1ª tentativa, o reenvio da mesma
+  chave devolve o vale da 1ª, sem débito novo (antes: 404 "Produto não disponível para resgate" com o vale de R$ 12 já gravado e
+  usável); a mesma chave com outro produto segue 409 `RESGATE_JA_FEITO`; a chave inédita com o plano desligado segue recusada.
+  A tela não muda. **Vai no `.zip`** (a API do servidor da loja leva o mesmo serviço); sem `.exe` nem APK. **A nuvem** muda pelo
+  deploy do merge (o cardápio público resgata pela nuvem).
 - **O painel do ícone do servidor sem piscar (10/12; pedido do dono com a foto do painel — "tirar esses lotes de carregamento
   que faz a tela piscar"; ramo `fix/bandeja-sem-piscar`; sem migration; ERR-1758) — depois do `.exe` 1.30.19.** O painel do ícone "Regem — servidor da
   loja" deixa de ser refeito do zero a cada leitura (5 s): o que só corre com o relógio ("lido há 12 s", "nuvem sincronizada
