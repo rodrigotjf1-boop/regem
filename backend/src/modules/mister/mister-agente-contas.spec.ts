@@ -48,6 +48,22 @@ describe('o valor que não veio da consulta', () => {
     expect(valoresSemConta('O ticket médio fica em R$ 52.', [{ ticketMedio: 47.38 }])).toEqual([5200]);
   });
 
+  it('em reais redondos, o valor cortado no real também é a conta certa (a c05 de 11/12)', () => {
+    // A resposta da c05 de 11/12: R$ 38.420,35 ÷ 7 = R$ 5.488,62, escrito "em torno de R$ 5.488" (cortado, não arredondado).
+    const semanas = [{ atual: { faturamento: 24876.45 }, anterior: { faturamento: 38420.35 } }];
+    const c05 = 'Esta semana *R$ 24.876,45*, a passada *R$ 38.420,35*. A média por dia ficou em torno de R$ 4.975 contra R$ 5.488.';
+    expect(valoresSemConta(c05, semanas)).toEqual([]);
+    // O valor da consulta cortado no real: o ticket de R$ 47,62 escrito "em torno de R$ 47" (e o arredondado, R$ 48).
+    expect(valoresSemConta('O ticket médio fica em torno de R$ 47.', [{ ticketMedio: 47.62 }])).toEqual([]);
+    expect(valoresSemConta('O ticket médio fica em torno de R$ 48.', [{ ticketMedio: 47.62 }])).toEqual([]);
+    // O redondo que não é nem o arredondado nem o cortado continua solto.
+    expect(valoresSemConta('A média por dia ficou em torno de R$ 5.487.', semanas)).toEqual([548700]);
+    expect(valoresSemConta('A média por dia ficou em torno de R$ 5.490.', semanas)).toEqual([549000]);
+    expect(valoresSemConta('O ticket médio fica em torno de R$ 46.', [{ ticketMedio: 47.62 }])).toEqual([4600]);
+    // Com centavos, continua exato: o cortado só vale no valor redondo.
+    expect(valoresSemConta('A média por dia ficou em R$ 5.488,00.', semanas)).toEqual([548800]);
+  });
+
   it('resposta sem valor, ou só com valor da consulta, não tem o que apontar', () => {
     expect(valoresSemConta('Tudo certo por aqui.', pix)).toEqual([]);
     expect(valoresSemConta('O pedido foi de R$ 58,95.', pix)).toEqual([]);
