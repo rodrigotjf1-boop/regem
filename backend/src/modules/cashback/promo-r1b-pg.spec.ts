@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
@@ -12,6 +12,8 @@ import { CashbackService, type LancamentoDoExtrato } from './cashback.service';
 //    pedido cancelado davam +10, −10 (venceu), −10 (estorno): a soma em −10 comia o crédito seguinte de R$ 5 (saldo R$ 0);
 //  • R1-29: o resgate de pontos por vale é UMA transação — a falha ao gravar o vale não gasta os pontos; a mesma intenção (chave)
 //    repetida resgata uma vez só;
+//  • R2-01 (2º PDF da R2, 11/12/2026): o plano desligado, finalizado ou removido depois do resgate não impede o reenvio da mesma
+//    chave de devolver o vale da 1ª (antes, 404 com o vale já gravado e usável); a chave inédita segue recusada;
 //  • R1-46: o crédito novo não encurta a validade que o saldo já tinha — o plano reduzido de 30 para 3 dias não tira 27 dias dos
 //    R$ 10 já ganhos (o gatilho do extrato é o dono da validade).
 const URL_PG = process.env.TEST_PG_URL;
@@ -247,6 +249,65 @@ descrever('cashback — achados da auditoria de Promoções R1b, frente A (Postg
     await expect(resgatar(svc, t, tel3, outro)).rejects.toThrow('Pontos insuficientes.');
     expect(await vales(tel3)).toHaveLength(2);
     expect(await saldo(t, tel3, 'pontos')).toBe(0);
+  });
+
+  it('PROMO-R2-01: o plano desligado depois do resgate não impede recuperar o vale pela mesma chave; a chave nova é recusada', async () => {
+    const t = await empresa('R2-01');
+    const [{ id: prod }] = await q(`insert into produto (tenant_id, nome, preco_venda) values ($1, 'Batata média', 12) returning id`, [t]);
+    const [{ id: outro }] = await q(`insert into produto (tenant_id, nome, preco_venda) values ($1, 'Refrigerante', 6) returning id`, [t]);
+    const produtos = [
+      { produtoId: prod, pontos: 10 },
+      { produtoId: outro, pontos: 5 },
+    ];
+    // O plano pelo serviço da gestão (Delivery › Marketing › Cashback), como a loja o cria.
+    const { id: plano } = await svc.salvarPlano(t, null, { tipo: 'pontos', ativo: true, produtos });
+    const comDezPontos = (tel: string) =>
+      q(`insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, plano_id) values ($1, $2, 'pontos', 10, 'credito', $3)`, [t, tel, plano]);
+    const vales = async (tel: string) =>
+      (await q(`select id, produto_id, valor::float8 as valor, status from cashback_vale where tenant_id = $1 and telefone = $2`, [t, tel])) as any[];
+    const resgates = async (tel: string) =>
+      (await q(`select delta::float8 as delta from cashback_movimento where tenant_id = $1 and telefone = $2 and origem = 'resgate'`, [t, tel])) as any[];
+
+    // O cenário do PDF: 10 pontos, o resgate do produto de 10 com a chave — a resposta se perde depois do commit.
+    const tel = '21966663001';
+    await comDezPontos(tel);
+    const chave = `resgate-${randomUUID()}`;
+    const a = await resgatar(svc, t, tel, prod, chave);
+    expect(await vales(tel)).toEqual([{ id: a.valeId, produto_id: prod, valor: 12, status: 'disponivel' }]);
+
+    // A loja desliga o plano pela gestão (outra conexão) e o cliente reenvia a MESMA chave.
+    await svc.salvarPlano(t, null, { id: plano, tipo: 'pontos', ativo: false, produtos });
+    const b = await resgatar(svc, t, tel, prod, chave); // antes: 404 "Produto não disponível para resgate."
+    expect(b).toEqual(a);
+    expect(await vales(tel)).toEqual([{ id: a.valeId, produto_id: prod, valor: 12, status: 'disponivel' }]);
+    expect(await resgates(tel)).toEqual([{ delta: -10 }]); // nenhum débito novo
+    expect(await saldo(t, tel, 'pontos')).toBe(0);
+
+    // A mesma chave com OUTRO produto, o plano desligado: 409 com o gravado (não 404), nada gasto.
+    const conflito = await resgatar(svc, t, tel, outro, chave).catch((e) => e);
+    expect(conflito).toBeInstanceOf(ConflictException);
+    expect((conflito.getResponse() as any).details).toMatchObject({ valeId: a.valeId, produtoId: prod });
+
+    // Uma chave INÉDITA com o plano desligado continua recusada — mesmo com pontos para pagar.
+    const tel2 = '21966663002';
+    await comDezPontos(tel2);
+    await expect(resgatar(svc, t, tel2, prod, `resgate-${randomUUID()}`)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(resgatar(svc, t, tel2, prod)).rejects.toBeInstanceOf(NotFoundException);
+    expect(await vales(tel2)).toEqual([]);
+    expect(await resgates(tel2)).toEqual([]);
+    expect(await saldo(t, tel2, 'pontos')).toBe(10);
+
+    // O plano finalizado e depois removido pela gestão: a mesma chave segue devolvendo o vale da 1ª, sem débito novo.
+    await svc.finalizarPlano(t, plano);
+    expect(await resgatar(svc, t, tel, prod, chave)).toEqual(a);
+    await svc.removerPlano(t, plano);
+    expect(await resgatar(svc, t, tel, prod, chave)).toEqual(a);
+    expect(await vales(tel)).toHaveLength(1);
+    expect(await resgates(tel)).toEqual([{ delta: -10 }]);
+
+    // A chave é do cliente: a mesma chave por OUTRO telefone não acha o vale deste (é outra intenção) — recusada pelo plano.
+    await expect(resgatar(svc, t, tel2, prod, chave)).rejects.toBeInstanceOf(NotFoundException);
+    expect(await vales(tel2)).toEqual([]);
   });
 
   it('PROMO-R1-46: o crédito novo não encurta a validade que o saldo já tinha (plano reduzido de 30 para 3 dias)', async () => {
