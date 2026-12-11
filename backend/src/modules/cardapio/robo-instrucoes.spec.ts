@@ -134,6 +134,27 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f91 (11/12/2026, pedido do dono — o cardápio em PNG para quem tem pouca internet; PC-4: "quando cliente pede e diz que não
+  // abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp, logo depois de ONDE FICA A LOJA; no fluxo 2 o pedido pela
+  // conversa depois das imagens, no fluxo 1 a equipe. O Direct não tem (lá o sistema não manda as folhas).
+  it('.f91: a linha CARDAPIO: imagem quando o cliente pede as fotos ou o link não abre; depois, o pedido pela conversa (fluxo 2) ou a equipe (fluxo 1)', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-11.f91').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    for (const t of [f1, f2]) {
+      expect(t).toContain('CARDÁPIO EM IMAGEM (para quem tem pouca internet)');
+      expect(t).toContain('escreva, numa linha sozinha no fim da resposta, CARDAPIO: imagem');
+      expect(t).toContain('diz que o link não abre ou não carrega');
+      expect(t).toContain('não mande o link junto');
+      expect(t).toContain('quem só pediu o cardápio recebe o link, como sempre');
+      expect(t.indexOf('CARDÁPIO EM IMAGEM')).toBeGreaterThan(t.indexOf('ONDE FICA A LOJA'));
+    }
+    expect(f2).toContain('Depois das imagens, ofereça montar o pedido aqui pela conversa (veja MONTAR O PEDIDO AQUI)');
+    expect(f1).toContain('Se ele quiser pedir e o link não abre, chame a equipe (veja QUANDO CHAMAR UMA PESSOA)');
+    expect(f1).not.toContain('MONTAR O PEDIDO AQUI');
+    expect(instrucoesDoDirect({ loja: 'Mister Burguer' }, '2').texto).not.toContain('CARDAPIO: imagem');
+  });
+
   // .f86 (05/12/2026, pedido do dono): "está aberto no iFood?" vai ao consultar_loja com o aplicativo e se responde pelo
   // noAplicativo — nunca pelo abertaAgora. Só no fluxo 2 (o atendente do Regem manda o campo; o fluxo 1 do n8n não tem).
   it('.f86: a loja no iFood ou na 99 pelo noAplicativo, conferido na hora; nunca pelo abertaAgora', () => {

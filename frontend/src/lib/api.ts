@@ -2226,7 +2226,8 @@ export const api = {
   // Mídia de uma mensagem sob demanda (miniatura no inbox). Devolve um data URL.
   whatsappMidia: (id: string, jid: string, fromMe: boolean) =>
     req(`/whatsapp/midia?id=${encodeURIComponent(id)}&jid=${encodeURIComponent(jid)}&fromMe=${fromMe ? 'true' : 'false'}`),
-  // Cardápio em PDF pelo WhatsApp: lista os ativos (para escolher se >1) e envia.
+  // Cardápio pelo WhatsApp (em imagens; o PDF de reserva): lista os ativos (para escolher se >1) e envia. A resposta diz
+  // `forma` ('imagem' | 'pdf'), `itens`, e nas imagens `imagens` e `fora` (lib/cardapio-enviado.ts).
   whatsappCardapios: () => req('/whatsapp/cardapios'),
   whatsappEnviarCardapio: (numero: string, cardapioId?: string) =>
     req('/whatsapp/enviar-cardapio', { method: 'POST', body: JSON.stringify({ numero, cardapioId }) }),

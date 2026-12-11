@@ -8,12 +8,14 @@ import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
 import { semResposta, tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
+import { separarCardapio } from '../whatsapp/formato-da-resposta';
 import {
   INSTRUCOES_DE_RESERVA,
   RECURSO_DO_ATENDENTE,
   TETOS,
   VERSAO_DO_FLUXO,
   anunciaLinkDoCardapioSemEndereco,
+  anunciaOCardapioEmImagem,
   atendeNoRegem,
   canalDaMensagem,
   avisoParaTentarDeNovo,
@@ -445,16 +447,23 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       ),
       vezes[vezes.length - 1],
     );
-    const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
+    let semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
     // A10 da 16ª rodada: o link do cardápio anunciado sem nenhuma ferramenta de link nesta resposta — o Regem busca o do cliente
     // (link_personalizado, só leitura; só onde a ferramenta funciona) para ele ir junto, em vez da frase pendurada.
-    if (!falha && !linkDaVez && ['whatsapp', 'teste'].includes(String(canalDaMensagem(msg))) && anunciaLinkDoCardapioSemEndereco(semEco)) {
+    // PC-4 (11/12/2026): com a linha `CARDAPIO: imagem`, o "te mando o cardápio em fotos 👇" anuncia as IMAGENS, que vão depois do
+    // texto com o link na legenda — o link não entra no texto (o cliente disse que o link não abre, ou pediu as fotos). Anunciou
+    // as imagens e esqueceu a linha: o Regem põe a linha (ERR-1252 — o que a IA anuncia, o envio garante). Só no WhatsApp.
+    const noWhatsapp = ['whatsapp', 'teste'].includes(String(canalDaMensagem(msg)));
+    const esqueceuAsImagens = !falha && noWhatsapp && !separarCardapio(semEco).cardapio && anunciaOCardapioEmImagem(semEco);
+    if (esqueceuAsImagens) semEco = `${semEco}\nCARDAPIO: imagem`;
+    const vaoAsImagens = separarCardapio(semEco).cardapio;
+    if (!falha && !linkDaVez && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco)) {
       const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
       if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
     }
-    const comOLink = porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
+    const comOLink = vaoAsImagens ? semEco : porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
     // na memória também, para o número seguinte achar a opção que o cliente viu.

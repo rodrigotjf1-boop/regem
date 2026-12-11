@@ -17,6 +17,11 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **O cardápio em imagem no WhatsApp (11/12; pedido do dono — "um arquivo png… do cardápio da loja… para pessoas com
+  dificuldades de acesso à internet"; PC-1 a PC-4; ramo `feat/cardapio-em-imagem`; sem migration; instruções do atendente
+  `.f91`) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem efeito na loja — o "Enviar cardápio" do servidor da loja
+  já repassa à nuvem, e o atendente responde na nuvem. O botão manda o cardápio em 2 imagens (3 no máximo; o PDF de reserva) e
+  o atendente as manda quando o cliente pede as fotos ou diz que o link não abre. Sem `.exe` nem APK.
 - **Mister — o que ainda veio do Hermes Agent: H1, H2 e H3 (11/12; o estudo de 11/12 aprovado pelo dono — "vamos fazer a h1 h2
   e h3"; ramo `feat/mister-hermes-h123`; mig 574, só nuvem) — depois do `.exe` 1.30.19.** (H1) o cache da conversa: a última
   mensagem de cada chamada leva a marca de 5 min (a volta seguinte lê do cache), a marca de 1 hora nas instruções atrás de
