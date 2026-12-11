@@ -93,6 +93,10 @@ const MAX_MIDIA = 20 * 1024 * 1024;
 const HOSTS_MIDIA = ['fbsbx.com', 'fbcdn.net', 'facebook.com', 'whatsapp.net'];
 /** O tipo da Meta → o nome que a caixa de conversas e o caso do Atendimento usam (o da Evolution, `tipoMidia`). */
 const MIDIA_NA_TELA: Record<string, string> = { image: 'imagem', sticker: 'figurinha', document: 'documento' };
+/** O motivo que a tela mostra quando a Meta já não guarda a foto (a doc "Media": "Media IDs in webhooks expire after 7 days"). */
+export const FOTO_FORA_DO_PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
+/** A mídia que a Meta não tem mais (404, ou o erro 100 do objeto que não existe): a mesma resposta 400 de antes para o robô. */
+class MidiaForaDaMeta extends BadRequestException {}
 // Oferta por tempo limitado (LTO): duração padrão quando o lojista liga a oferta e não
 // informa por quantas horas ela vale. Teto de 1 ano (a Meta não documenta mín/máx).
 const LTO_HORAS_PADRAO = 3;
@@ -1743,9 +1747,19 @@ export class WhatsappCloudService {
     if (!linha) throw new NotFoundException('Mensagem não encontrada.');
     if (linha.tipo !== 'image' && linha.tipo !== 'sticker') throw new BadRequestException('Só a foto tem miniatura.');
     const id = String(linha.midiaId ?? '').trim();
-    if (!/^[0-9]{5,32}$/.test(id)) throw new BadRequestException('Esta mensagem não guardou a foto.');
-    const { buffer, mime } = await this.baixarDaMeta(id);
-    return { dataUrl: `data:${mime};base64,${buffer.toString('base64')}` };
+    // 404 = tentar de novo não muda nada (a tela só oferece "tentar de novo" fora do 404 — midia-msg.tsx e o app).
+    if (!/^[0-9]{5,32}$/.test(id)) throw new NotFoundException('Esta mensagem não guardou a foto.');
+    let arquivo: { buffer: Buffer; mime: string };
+    try {
+      arquivo = await this.baixarDaMeta(id);
+    } catch (e: any) {
+      // O motivo em português na tela (antes, a foto vencida mostrava o JSON da Meta); o detalhe fica no log.
+      this.logger.warn(`foto da conversa: a Meta não entregou a mídia ${id} (empresa ${tenantId.slice(0, 8)}): ${e?.message ?? e}`);
+      if (e instanceof MidiaForaDaMeta) throw new NotFoundException(FOTO_FORA_DO_PRAZO);
+      if (e?.message === 'Mídia maior que o limite aceito.') throw new BadRequestException('Foto grande demais para abrir aqui.');
+      throw new BadRequestException('A Meta não entregou a foto agora.');
+    }
+    return { dataUrl: `data:${arquivo.mime};base64,${arquivo.buffer.toString('base64')}` };
   }
 
   /** Os dois passos da Meta (os metadados com a URL temporária e o binário, os dois com o Bearer), com os limites. `id` já conferido. */
@@ -1756,9 +1770,15 @@ export class WhatsappCloudService {
     const metaRes = await pedirAMeta(`${GRAPH}/${id}`, { headers: auth, signal: AbortSignal.timeout(PRAZO_DA_META_MS) }).catch(() => null);
     if (!metaRes || !metaRes.ok) {
       const corpo = metaRes ? await metaRes.text().catch(() => '') : '';
-      throw new BadRequestException(
-        `Falha ao consultar a mídia (${metaRes?.status ?? 'sem resposta'}): ${corpo.slice(0, 160)}`,
-      );
+      const mensagem = `Falha ao consultar a mídia (${metaRes?.status ?? 'sem resposta'}): ${corpo.slice(0, 160)}`;
+      let codigo: number | null = null;
+      try {
+        codigo = Number(JSON.parse(corpo)?.error?.code ?? NaN);
+      } catch {
+        codigo = null;
+      }
+      if (metaRes && (metaRes.status === 404 || (metaRes.status === 400 && codigo === 100))) throw new MidiaForaDaMeta(mensagem);
+      throw new BadRequestException(mensagem);
     }
     const meta: any = await metaRes.json().catch(() => ({}));
     const url = String(meta?.url ?? '');

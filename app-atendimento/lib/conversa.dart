@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'modelo.dart';
 
@@ -271,3 +272,35 @@ List<Map<String, String>> paraOCopiloto(Iterable<MensagemDaConversa> msgs) {
 
 /// O copiloto só sugere com mensagem do cliente (o servidor recusa sem ela).
 bool temMensagemDoCliente(Iterable<MensagemDaConversa> msgs) => msgs.any((m) => m.de == 'cliente' && m.texto.trim().isNotEmpty);
+
+// ===================== A foto na conversa do WhatsApp (09/12/2026) =====================
+// O cliente manda a foto do pedido que chegou errado e a equipe precisa ver no app — antes ficava "[mídia — veja no
+// computador]". As mesmas regras da tela do computador (`frontend/src/components/whatsapp/midia-msg.tsx`).
+
+/// O texto que a conexão põe quando a mídia não tem legenda (Evolution: "📷 Imagem"; API oficial: vazio). Não é legenda.
+const _semLegenda = {'📷 Imagem', '🏷️ Figurinha', '🎤 Áudio', '📄 Documento', '[mídia]', '[foto]', '[imagem]', '[midia]'};
+
+/// A legenda que a pessoa escreveu junto da mídia — vazio quando o texto é só o marcador do tipo.
+String legendaDaMidia(Object? texto) {
+  final t = '${texto ?? ''}'.trim();
+  return _semLegenda.contains(t) ? '' : t;
+}
+
+/// Foto e figurinha abrem no app; áudio, vídeo e documento ficam no rótulo.
+bool ehFoto(Object? midia) => midia == 'imagem' || midia == 'figurinha';
+
+/// O rótulo da mídia que não abre aqui.
+String rotuloDaMidia(Object? midia) => const {'audio': '🎤 Áudio', 'video': '🎬 Vídeo', 'documento': '📄 Documento'}['$midia'] ?? '[mídia]';
+
+/// Os bytes da foto que o servidor devolve (`{ dataUrl: 'data:image/jpeg;base64,…' }`). Só imagem; o resto é null.
+Uint8List? bytesDoDataUrl(Object? dataUrl) {
+  final s = '${dataUrl ?? ''}';
+  final m = RegExp(r'^data:(image/[A-Za-z0-9.+-]+);base64,').firstMatch(s);
+  if (m == null) return null;
+  try {
+    final b = base64Decode(s.substring(m.end));
+    return b.isEmpty ? null : b;
+  } on FormatException {
+    return null;
+  }
+}

@@ -116,4 +116,32 @@ void main() {
     expect(temMensagemDoCliente(msgs), isTrue);
     expect(temMensagemDoCliente([lerMensagem(CanalDaConversa.chat, {'direcao': 'saida', 'autor': 'aviso', 'texto': 'saiu'})]), isFalse);
   });
+
+  // A foto na conversa do WhatsApp (09/12/2026): as mesmas regras da tela do computador (`midia-msg.tsx`).
+  test('a foto: a legenda de verdade fica, o marcador da conexão some; foto e figurinha abrem; o resto vira rótulo', () {
+    expect(legendaDaMidia('veio sem o bacon'), 'veio sem o bacon');
+    expect(legendaDaMidia('  veio frio  '), 'veio frio');
+    for (final marcador in ['📷 Imagem', '🏷️ Figurinha', '🎤 Áudio', '📄 Documento', '[mídia]', '[foto]', '[imagem]', '', null]) {
+      expect(legendaDaMidia(marcador), '', reason: '$marcador');
+    }
+    expect(ehFoto('imagem'), isTrue);
+    expect(ehFoto('figurinha'), isTrue);
+    for (final outro in ['audio', 'video', 'documento', null, 'image']) {
+      expect(ehFoto(outro), isFalse, reason: '$outro');
+    }
+    expect(rotuloDaMidia('audio'), '🎤 Áudio');
+    expect(rotuloDaMidia('video'), '🎬 Vídeo');
+    expect(rotuloDaMidia('documento'), '📄 Documento');
+    expect(rotuloDaMidia('qualquer'), '[mídia]');
+  });
+
+  test('a foto: os bytes do dataUrl só de imagem; texto quebrado, outro tipo ou vazio = nada', () {
+    expect(bytesDoDataUrl('data:image/jpeg;base64,AQID'), [1, 2, 3]);
+    expect(bytesDoDataUrl('data:image/webp;base64,/w=='), [255]);
+    expect(bytesDoDataUrl('data:application/pdf;base64,AQID'), isNull);
+    expect(bytesDoDataUrl('data:image/png;base64,***'), isNull);
+    expect(bytesDoDataUrl('data:image/png;base64,'), isNull);
+    expect(bytesDoDataUrl('AQID'), isNull);
+    expect(bytesDoDataUrl(null), isNull);
+  });
 }

@@ -17,6 +17,14 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **A foto do cliente na conversa do WhatsApp — VER, a tela e o app (11/12; Fase 1 do protótipo `regem-foto-na-conversa.html`,
+  aprovado com as recomendadas FC-1 a FC-7; ramo `feat/foto-na-conversa`; sem migration) — depois do `.exe` 1.30.19.** A leitura
+  da foto pela Meta já está na nuvem desde a #1719; esta põe o motivo em português (a foto que passou dos 7 dias da Meta, a Meta
+  fora do ar) — **a nuvem:** vale no deploy do merge, e nos PCs da loja a tela antiga já mostra o motivo, porque o servidor da
+  loja repassa a foto à nuvem. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar, "Baixar a foto", o
+  "tentar de novo" só quando adianta). **Pede o APK "Regem Atendimento" 1.2.1+4** — o app mostra a foto (miniatura e tela cheia
+  com zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
+
 - **Mister — o valor em reais cortado no real conta como conta certa (11/12; o dono: "pode", depois da 1ª avaliação com o
   Sonnet; ramo `fix/mister-valor-truncado`; sem migration; ERR-1772) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
   efeito na loja (o Mister não roda no servidor da loja). O valor escrito sem centavos ("em torno de R$ 5.488" para R$ 5.488,62)
