@@ -53,13 +53,17 @@ export function adiamentoViraFalha(seguidos) {
 export const FALHAS_PASSAGEIRAS_ATE_ERRO = 3;
 
 /**
- * Falha que o ciclo seguinte refaz: a rede (conexão caída, recusada, sem nome, tempo esgotado) e o impasse ou a
- * serialização do banco da loja (40P01, 40001 — a transação inteira volta e é refeita do começo).
+ * Falha que o ciclo seguinte refaz: a rede (conexão caída, recusada, sem nome, tempo esgotado), o impasse ou a
+ * serialização do banco da loja (40P01, 40001 — a transação inteira volta e é refeita do começo) e a resposta do GATEWAY
+ * no caminho até a nuvem (502, 503, 504 do proxy; 520 a 524 da Cloudflare — a API não respondeu, nada foi gravado por
+ * ela; achado do vigia de 10/12/2026: 30 "erros" `push HTTP 502: <!DOCTYPE html>…` num deploy da API). O 500 (a API
+ * respondeu com erro), o 401/400 (recusa) e o 525/526 (certificado) seguem erro desde a 1ª.
  */
 export function ehFalhaPassageiraDoCiclo(causa) {
   const c = String(causa ?? '');
   if (/\b40P01\b|\b40001\b|deadlock detected|could not serialize access/i.test(c)) return true;
   if (ehTempoEsgotado(c)) return true;
+  if (/\bHTTP (?:50[234]|52[0-4])\b/.test(c)) return true;
   return /fetch failed|terminated|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|UND_ERR_SOCKET|socket hang up|other side closed/i.test(c);
 }
 

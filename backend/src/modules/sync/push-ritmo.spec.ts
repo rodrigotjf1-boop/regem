@@ -79,6 +79,13 @@ describe('ritmo do envio do servidor da loja (edge/sync-push-ritmo.mjs)', () => 
       'TypeError fetch failed <- ENOTFOUND getaddrinfo ENOTFOUND api.dmsregem.com',
       'TimeoutError The operation was aborted due to timeout',
       'UND_ERR_SOCKET other side closed',
+      // O gateway no caminho até a nuvem (achado do vigia de 10/12/2026: 30 vezes num deploy da API, 1.30.17).
+      'push HTTP 502: <!DOCTYPE html><html><head><title>502 Bad Gateway</title>',
+      'pull HTTP 503: Service Unavailable',
+      'HTTP 504 (gateway)',
+      'conferência de comanda HTTP 520: <!DOCTYPE html>',
+      'push HTTP 522: Connection timed out',
+      'push HTTP 524: A timeout occurred',
     ]) {
       expect(m.telemetriaDaFalhaDoCiclo(causa, 1)).toEqual(aviso);
       expect(m.telemetriaDaFalhaDoCiclo(causa, 2)).toEqual(aviso);
@@ -91,7 +98,11 @@ describe('ritmo do envio do servidor da loja (edge/sync-push-ritmo.mjs)', () => 
       '42703 column "x" does not exist',
       '23505 duplicate key value violates unique constraint',
       'push HTTP 500: erro interno',
+      'push HTTP 501: Not Implemented',
       'push HTTP 401: Token de sync inválido.',
+      'push HTTP 400: Tabela não permitida',
+      'push HTTP 525: SSL handshake failed', // o certificado não é passageiro
+      'push HTTP 5020: número que só começa igual',
       'envio adiado 10 ciclos seguidos — comanda: o envio passou do tempo',
       '',
     ]) {

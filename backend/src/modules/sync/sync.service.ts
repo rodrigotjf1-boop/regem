@@ -635,7 +635,7 @@ export class SyncService {
       alvoTabelas?: string[] | null;
       alvoIds?: string[] | null;
     },
-  ): Promise<{ faltam: string[]; porAlvo?: true }> {
+  ): Promise<{ faltam: string[]; cortadasNoMilissegundo?: string[]; porAlvo?: true }> {
     const tabela = String(dto?.tabela ?? '');
     if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !modoPush(tabela)) {
       throw new BadRequestException(`Tabela não permitida na conferência: ${tabela}`);
@@ -674,14 +674,31 @@ export class SyncService {
       : integral
         ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)`
         : sql` or (x.v is not null and date_trunc('milliseconds', t.${sql.identifier(coluna)}) < date_trunc('milliseconds', x.v))`;
+    // A CÓPIA DAQUI CORTADA NO MILISSEGUNDO (achado do vigia de 10/12/2026): o servidor da loja de antes da 1.30.19 mandava a
+    // versão como o `Date` do JS (.746Z) e a nuvem guardou .746000; a loja tem .746474. Na troca para a 1.30.19, a descarga
+    // (o daemon NOVO contra o banco antigo) conferiu pelo valor inteiro e TODA linha mudada desde a última reinstalação "faltou"
+    // — 243 comandas, 244 lançamentos de caixa —, quando a nuvem tinha a linha e só o microssegundo as separava. Continuam em
+    // `faltam` (o reenvio alinha a versão; o servidor antigo, que não lê este campo, segue igual); a lista à parte deixa a loja
+    // separar esse efeito da troca de versão da linha que de fato não tinha chegado. A marca é exata: a cópia daqui sem nada
+    // abaixo do milissegundo E igual à da loja cortada nele. A edição de verdade no mesmo milissegundo (.123100 aqui, .123900
+    // lá) não entra: a cópia daqui não está cortada.
+    const cortada =
+      coluna && integral
+        ? sql`(t.id is not null and t.${sql.identifier(coluna)} = date_trunc('milliseconds', t.${sql.identifier(coluna)})
+               and t.${sql.identifier(coluna)} = date_trunc('milliseconds', x.v))`
+        : sql`false`;
     const r: any = await this.db.execute(sql`
-      select x.id::text as id
+      select x.id::text as id, ${cortada} as cortada
         from (values ${valores}) as x(id, v)
         left join ${t} t on t.id = x.id and t.tenant_id = ${tenantId}
        where (t.id is null
               and not exists (select 1 from sync_exclusao e
                                where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id))${maisVelha}`);
-    return { faltam: (r.rows ?? r).map((x: any) => String(x.id)) };
+    const linhasDaConferencia: any[] = r.rows ?? r;
+    const faltam = linhasDaConferencia.map((x: any) => String(x.id));
+    const cortadas = linhasDaConferencia.filter((x: any) => x.cortada === true).map((x: any) => String(x.id));
+    // Só com alguma: a resposta de sempre fica igual (`{ faltam }`) para quem não tem nenhuma.
+    return cortadas.length ? { faltam, cortadasNoMilissegundo: cortadas } : { faltam };
   }
 
   // EDGE-R3-01 (auditoria do edge, rodada 4, 30/11/2026): as EXCLUSÕES da loja que o cursor do envio pulou. A rodada 3 conferia

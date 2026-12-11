@@ -14,8 +14,21 @@
 
 > O `.exe` 1.30.19 saiu em 10/12 da `origin/main` `d0bd434d` (seção abaixo, depois do #1715) e **nenhum `.zip` foi publicado
 > desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está TUDO o que está listado aqui (até o #1715,
-> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não.
+> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
+> entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **Os achados do vigia de código de 10/12 — a 2ª leva (36 "Pedem atenção" no console), num PR (10/12; ramo
+  `fix/vigia-achados-10dez-2`; sem migration; ERR-1763, complementos do ERR-1757 e do ERR-481; LIC-895) — depois do `.exe`
+  1.30.19.** (1) A conferência por id (a final da descarga e a contínua) separa a cópia da nuvem CORTADA no milissegundo (a que
+  um servidor de antes da 1.30.19 mandou) da lacuna de verdade: a nuvem devolve `cortadasNoMilissegundo` junto de `faltam`, o
+  daemon reenvia as duas (alinha a versão), mas a frase e a telemetria — agora aviso — contam só a lacuna (a descarga da troca
+  1.30.18 → 1.30.19 acusou 243 comandas "que NÃO estavam na nuvem" e 11 erros, sem faltar nada). (2) O 502/503/504 do gateway e
+  o 520–524 da Cloudflare no ciclo do sync viram falha passageira (aviso até a 3ª seguida). (3) O carrinho do atendente refaz a
+  transação no impasse do banco (40P01). (4) "Melhorar o pedido" do banner com a IA fora do ar vai como aviso
+  (`terceiro_indisponivel`), não como `http_503`. **Pede `.zip` E `.exe`** — tocou `edge/sync-daemon.mjs` e
+  `edge/sync-push-ritmo.mjs` (o daemon roda no servidor da loja; o `.exe` porque o instalador roda o daemon NOVO na descarga, e é
+  ele que precisa da frase nova). **A nuvem** muda pelo deploy do merge (o campo novo da conferência é aditivo: o daemon antigo
+  o ignora). Sem APK.
 - **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
   (10/12; PR #1715; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
   devolve a nota já gravada ANTES das conferências do rascunho novo — a validade que passou a obrigatória depois da 1ª não recusa

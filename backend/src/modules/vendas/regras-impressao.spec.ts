@@ -74,15 +74,19 @@ descrever('onde cada documento sai (regras por documento)', () => {
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
   const regras = (l: Loja, r: any) => delivery.setConfig(l.t, null, { impressaoRegras: r });
+  // A ordem pelo nome no JS, com a regra fixa do português (achado do vigia de 10/12/2026, V168): o `order by e.nome` seguia a
+  // ordenação do banco — "Caixa delivery" antes de "Caixa Regem" no en_US do CI, depois no C da loja (maiúscula primeiro).
+  const porNome = (a: string, b: string) => a.localeCompare(b, 'pt-BR');
   const saiu = async (comanda: string) =>
-    (await q(`select e.nome, j.vias from impressao_job j join equipamento e on e.id = j.equipamento_id where j.comanda_id = $1 order by e.nome`, [comanda]))
-      .map((j: any) => (j.vias ? `${j.nome} ×${j.vias}` : j.nome));
+    (await q(`select e.nome, j.vias from impressao_job j join equipamento e on e.id = j.equipamento_id where j.comanda_id = $1`, [comanda]))
+      .map((j: any) => (j.vias ? `${j.nome} ×${j.vias}` : j.nome))
+      .sort(porNome);
   const limpar = (l: Loja) => q(`delete from impressao_job where tenant_id = $1`, [l.t]);
 
   it('sem regra, a via do delivery sai em todas as de cupom, como hoje (decisão 1A)', async () => {
     const l = await loja();
     await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
-    expect(await saiu(l.comanda)).toEqual(['Caixa Regem', 'Caixa deliv', 'Caixa delivery', 'Etiquetas'].sort((a, b) => a.localeCompare(b)));
+    expect(await saiu(l.comanda)).toEqual(['Caixa Regem', 'Caixa deliv', 'Caixa delivery', 'Etiquetas'].sort(porNome));
   });
 
   it('com a regra, a via do delivery sai SÓ nas escolhidas — mais de um lugar, com as vias de cada um', async () => {
