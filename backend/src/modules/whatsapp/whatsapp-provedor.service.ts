@@ -2,6 +2,8 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { ModuleRef } from '@nestjs/core';
 import { FolhasPelaMetade, ImagensDoCardapio, acharCardapioEmImagem, mandarAsFolhas } from '../../common/cardapio-em-imagem';
 import { minutosDaPausa, pausarPeloAtendente } from './robo-pausa';
+import { FOTO_SO_NO_WHATSAPP, conferirFoto, legendaDaFoto } from './foto-para-mandar';
+import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { sql } from 'drizzle-orm';
 import { exigirBooleano } from '../../common/exigir';
 
@@ -442,6 +444,29 @@ export class WhatsappProvedorService {
         (e: any) => this.logger.warn(`envio do atendente: pausa não gravada: ${e?.message ?? e}`),
       );
     }
+    return r;
+  }
+
+  /**
+   * A FOTO DA EQUIPE AO CLIENTE (Fase 2 do protótipo `regem-foto-na-conversa.html`, aprovado em 11/12/2026 com as
+   * recomendadas): pela via da loja, com a foto conferida pelos bytes antes (`conferirFoto`). Na API oficial, a janela de 24 h
+   * se confere no servidor (FC-3). Mandada, o robô fica calado nesta conversa como depois do texto (FC-4). Só a conversa do
+   * WhatsApp: as chaves do chat da ponte, do teste e das redes não viram número.
+   */
+  async enviarFoto(tenantId: string, numero: string, foto: unknown, legenda: unknown, por?: string | null) {
+    const bruto = String(numero ?? '');
+    if (ehChaveDeTeste(bruto) || ehChaveDoChat(bruto) || ehChaveDoComentario(bruto) || ehChaveDoMessenger(bruto) || ehChaveDoDirect(bruto))
+      throw new BadRequestException(FOTO_SO_NO_WHATSAPP);
+    const tel = bruto.split('@')[0].replace(/\D/g, '');
+    if (!tel) throw new BadRequestException('Número inválido.');
+    const conferida = conferirFoto(foto);
+    const l = legendaDaFoto(legenda);
+    const r = (await this.provedorDe(tenantId)) === 'cloud'
+      ? await this.cloud.enviarFoto(tenantId, numero, conferida, l)
+      : await this.evolution.enviarFoto(tenantId, numero, conferida, l);
+    await pausarPeloAtendente(this.db, { tenantId, telefone: tel, motivo: 'atendente', por: por ?? null }).catch(
+      (e: any) => this.logger.warn(`foto do atendente: pausa não gravada: ${e?.message ?? e}`),
+    );
     return r;
   }
 

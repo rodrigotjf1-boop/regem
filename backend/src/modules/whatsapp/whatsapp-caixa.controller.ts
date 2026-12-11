@@ -11,7 +11,8 @@ import { WhatsappService } from './whatsapp.service';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { WhatsappCloudService } from './whatsapp-cloud.service';
 import { minutosDoPedido } from './whatsapp.controller';
-import { PedidoDeRepasse, repassarParaNuvem } from './repasse-da-loja';
+import { PRAZO_DO_REPASSE_DA_FOTO_MS, PedidoDeRepasse, repassarParaNuvem } from './repasse-da-loja';
+import { EnviarFotoDto } from './foto-para-mandar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,6 +70,22 @@ export class WhatsappCaixaController {
       return this.repassar(user, { metodo: 'POST', caminho: 'enviar', corpo: { numero: dto?.numero, jid: dto?.jid, texto: dto?.texto } });
     const numero = dto?.numero ?? (dto?.jid ?? '').split('@')[0];
     return this.provedores.enviar(user.tenantId, numero ?? '', dto?.texto ?? '', user.colaboradorId);
+  }
+
+  // A foto da equipe ao cliente (Fase 2 do protótipo `regem-foto-na-conversa.html`): os mesmos perfis do texto; mandada, o
+  // robô fica calado como depois do texto. No servidor da loja, repassa à nuvem com prazo maior (subir a foto à Meta e mandar).
+  @Post('enviar-foto')
+  @Roles('presidente', 'gerente', 'supervisao')
+  enviarFoto(@CurrentUser() user: AuthUser, @Body() dto: EnviarFotoDto) {
+    if (ehServidorLocal())
+      return this.repassar(user, {
+        metodo: 'POST',
+        caminho: 'enviar-foto',
+        corpo: { numero: dto?.numero, jid: dto?.jid, foto: dto?.foto, legenda: dto?.legenda },
+        prazoMs: PRAZO_DO_REPASSE_DA_FOTO_MS,
+      });
+    const numero = dto?.numero ?? (dto?.jid ?? '').split('@')[0];
+    return this.provedores.enviarFoto(user.tenantId, numero ?? '', dto?.foto, dto?.legenda, user.colaboradorId);
   }
 
   // Baixa a mídia de uma mensagem sob demanda (miniatura no inbox).

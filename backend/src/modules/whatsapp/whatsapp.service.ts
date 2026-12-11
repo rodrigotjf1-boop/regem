@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
@@ -10,6 +10,7 @@ import {
   segredoDoRoboOk,
 } from '../../common/segredo-robo';
 import { lembrarEnvio } from './evolution-envios';
+import { FOTO_SEM_CONFIRMACAO, WHATSAPP_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
 import { anotarNaMemoria, chaveDaMemoria } from './robo-do-outro-lado';
 import { pedidosParaORobo } from './pedidos-do-robo';
 import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
@@ -696,6 +697,42 @@ export class WhatsappService {
     if (!res || !res.ok) {
       const body = res ? await res.text().catch(() => '') : '';
       throw new BadRequestException(`Falha ao enviar a imagem (${res?.status ?? 'sem resposta'}): ${body.slice(0, 150)}`);
+    }
+    return { ok: true, id: await idDaMensagemEnviada(res) };
+  }
+
+  /**
+   * A FOTO DA EQUIPE AO CLIENTE pela instância da loja (Fase 2 do protótipo `regem-foto-na-conversa.html`): `POST
+   * /message/sendMedia/<inst>` com a foto em base64 (o mesmo corpo do documento, `enviarDocumento`). Na conexão por QR Code
+   * não há a janela de 24 h. Recusa = nada saiu (400); sem resposta = pode ter saído (503, `FOTO_SEM_CONFIRMACAO` — V142).
+   */
+  async enviarFoto(tenantId: string, numero: string, foto: FotoConferida, legenda = '') {
+    const { instancia } = await this.instanciaDe(tenantId);
+    const number = this.soNumero(numero);
+    if (!number) throw new BadRequestException('Número inválido.');
+    let erro = '';
+    const res = await this.req(`/message/sendMedia/${instancia}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        number,
+        mediatype: 'image',
+        mimetype: foto.mime,
+        media: foto.buffer.toString('base64'),
+        fileName: `foto.${foto.extensao}`,
+        caption: legenda,
+      }),
+    }).catch((e: any) => {
+      erro = String(e?.message ?? e);
+      return null;
+    });
+    if (!res) {
+      this.logger.warn(`foto da equipe: sem resposta da Evolution (empresa ${tenantId.slice(0, 8)}): ${erro.slice(0, 160)}`);
+      throw new ServiceUnavailableException(FOTO_SEM_CONFIRMACAO);
+    }
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      this.logger.warn(`foto da equipe: a Evolution recusou (${res.status}) empresa ${tenantId.slice(0, 8)}: ${body.slice(0, 150)}`);
+      throw new BadRequestException(WHATSAPP_NAO_ACEITOU_A_FOTO);
     }
     return { ok: true, id: await idDaMensagemEnviada(res) };
   }
