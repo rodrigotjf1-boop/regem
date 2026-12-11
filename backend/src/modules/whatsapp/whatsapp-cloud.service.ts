@@ -40,6 +40,7 @@ import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { respostaDePrivacidade } from '../perfil-cliente/privacidade-pelo-whatsapp';
 import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero } from './modelos-por-conta';
+import { janelaDaConversa } from './janela-de-atendimento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -1813,6 +1814,15 @@ export class WhatsappCloudService {
       .where(eq(whatsappMensagem.tenantId, tenantId))
       .orderBy(desc(whatsappMensagem.criadoEm))
       .limit(WhatsappCloudService.JANELA_CONVERSAS);
+    // A janela de 24 h da Meta (`janela-de-atendimento.ts`) se conta pelo relógio do BANCO, o mesmo do `criado_em` (V144).
+    // Sem o relógio, a lista sai assim mesmo e a janela vai como "não se sabe" (a tela não avisa) — nunca "fechada".
+    let agora = NaN;
+    try {
+      const relogio: any = await this.db.execute(sql`select extract(epoch from now())::float8 as "agora"`);
+      agora = Number((relogio?.rows ?? relogio)?.[0]?.agora);
+    } catch (e: any) {
+      this.logger.warn(`lista de conversas: relógio do banco não lido (a janela de 24 h sai sem situação): ${e?.message ?? e}`);
+    }
 
     const grupos = new Map<string, any>();
     for (const l of linhas) {
@@ -1831,6 +1841,7 @@ export class WhatsappCloudService {
         timestamp: 0,
         ...pausaDaConversa(pausas, pausados, tel),
         _ultimaSaida: 0,
+        _ultimaEntrada: 0,
       };
       if (!g.nome && l.nomeContato) g.nome = l.nomeContato;
       if (ts > g.timestamp) {
@@ -1838,8 +1849,12 @@ export class WhatsappCloudService {
         g.ultimaMensagem = l.texto ?? (l.tipo !== 'text' ? `[${l.tipo}]` : null);
       }
       if (l.direcao === 'saida' && ts > g._ultimaSaida) g._ultimaSaida = ts;
+      if (l.direcao === 'entrada' && ts > g._ultimaEntrada) g._ultimaEntrada = ts;
       grupos.set(tel, g);
     }
+    const varreduraCompleta = linhas.length < WhatsappCloudService.JANELA_CONVERSAS;
+    const ultimaLinha = linhas[linhas.length - 1];
+    const maisAntigaVista = ultimaLinha ? Math.floor(new Date(ultimaLinha.criadoEm as any).getTime() / 1000) : null;
 
     // "Nao lidas" = mensagens do cliente depois da ultima resposta nossa. Nao e o
     // contador do WhatsApp, mas responde a pergunta que o atendente faz: quem esta
@@ -1852,8 +1867,14 @@ export class WhatsappCloudService {
       if (ts > g._ultimaSaida) g.naoLidas += 1;
     }
 
+    // A janela de 24 h de cada conversa (ERR-1769): `janela` aberta/fechada/null (não se sabe), `janelaAte` (quando fecha)
+    // e `ultimaEntrada` (a última mensagem do cliente que o servidor viu — a tela abre o aviso se chegar outra depois).
     return Array.from(grupos.values())
-      .map(({ _ultimaSaida, ...g }) => g)
+      .map(({ _ultimaSaida, _ultimaEntrada, ...g }) => ({
+        ...g,
+        ultimaEntrada: _ultimaEntrada || null,
+        ...janelaDaConversa({ ultimaEntrada: _ultimaEntrada || null, agora, varreduraCompleta, maisAntigaVista }),
+      }))
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   }
 

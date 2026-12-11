@@ -10,6 +10,7 @@ import { BotaoCopiloto } from '@/components/atendimento/botao-copiloto';
 import { CorrigirResposta } from '@/components/atendimento/corrigir-resposta';
 import { fraseDoRoboNoCaso, type CasoDaFila } from '@/lib/atendimento';
 import { perguntaDoCliente } from '@/lib/treino-do-atendente';
+import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha, type JanelaDaConversa } from '@/lib/whatsapp-entrega';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,8 +29,11 @@ const PRONTAS: Record<string, string[]> = {
   outro: ['Recebi, obrigado! Já estou verificando e te respondo em instantes.', 'O entregador já foi avisado.'],
 };
 
-/** `doRobo` (mig 385, protótipo v16): a mensagem que o ATENDENTE VIRTUAL enviou — só ela tem "Corrigir". */
-type Mensagem = { id: string; fromMe: boolean; texto?: string; timestamp: number; midia?: string; midiaKey?: any; doRobo?: boolean };
+/**
+ * `doRobo` (mig 385, protótipo v16): a mensagem que o ATENDENTE VIRTUAL enviou — só ela tem "Corrigir". `status`: a
+ * entrega na API oficial ("failed: 131047 …" = a Meta recusou depois — ERR-1769).
+ */
+type Mensagem = { id: string; fromMe: boolean; texto?: string; timestamp: number; midia?: string; midiaKey?: any; doRobo?: boolean; status?: string | null };
 /** Quem ensina o atendente (o servidor confere): gerente e presidente. */
 const QUEM_ENSINA = ['presidente', 'gerente'];
 
@@ -50,6 +54,8 @@ export function ConversaDoCaso({
 }) {
   const numero = numeroDoWhatsapp(c.telefone);
   const [jids, setJids] = useState<string | null>(null);
+  // A janela de 24 h da API oficial como a lista de conversas trouxe ao abrir (ERR-1769); quem escreve depois a reabre.
+  const [janela, setJanela] = useState<JanelaDaConversa>(null);
   const [msgs, setMsgs] = useState<Mensagem[] | null>(null);
   const [erro, setErro] = useState('');
   const [texto, setTexto] = useState('');
@@ -79,12 +85,14 @@ export function ConversaDoCaso({
     setJids(null);
     setMsgs(null);
     setErro('');
+    setJanela(null);
     api
       .whatsappConversas()
       .then((lista: any) => {
         if (!vivo) return;
         const achou = (Array.isArray(lista) ? lista : []).find((x: any) => mesmoNumero(x?.telefone, numero));
         setJids((achou?.jids?.length ? achou.jids : [`${numero}@s.whatsapp.net`]).join(','));
+        setJanela(achou ? { janela: achou.janela, ultimaEntrada: achou.ultimaEntrada } : null);
       })
       .catch((e: any) => vivo && setErro(e?.message || 'Não foi possível abrir a conversa.'));
     return () => {
@@ -165,13 +173,23 @@ export function ConversaDoCaso({
             ) : msgs.length === 0 ? (
               <p className="py-6 text-center text-xs text-secondary-foreground">Ainda não há mensagens com este cliente. Você pode escrever a primeira.</p>
             ) : (
-              msgs.map((m, i) => (
+              msgs.map((m, i) => {
+                // A recusa que a Meta devolveu depois (ERR-1769): a bolha deixa de parecer enviada e diz o motivo.
+                const falha = m.fromMe ? motivoDaFalha(m.status) : null;
+                return (
                 <div key={m.id} className={`flex ${m.fromMe ? 'justify-end' : 'justify-start'}`} data-do-robo={m.doRobo ? '' : undefined}>
                   <div
-                    className={`max-w-[85%] min-w-0 rounded-lg px-2.5 py-1.5 ${m.fromMe ? 'border border-ok/30 bg-ok/15 text-foreground' : 'border border-border bg-card text-foreground'}`}
+                    className={`max-w-[85%] min-w-0 rounded-lg px-2.5 py-1.5 ${
+                      falha
+                        ? 'border border-destructive/40 bg-destructive/10 text-foreground'
+                        : m.fromMe
+                          ? 'border border-ok/30 bg-ok/15 text-foreground'
+                          : 'border border-border bg-card text-foreground'
+                    }`}
                   >
                     {m.midia ? <MidiaMsg m={m} jid={jid} auto={false} /> : <span className="whitespace-pre-wrap break-words">{m.texto}</span>}
                     <span className="ml-2 align-bottom font-mono text-[11px] text-secondary-foreground">{hora(m.timestamp)}</span>
+                    {falha && <span className="block break-words text-[11px] font-semibold text-destructive">✕ não saiu: {falha}</span>}
                     {m.fromMe && m.doRobo && <span className="block text-[11px] text-secondary-foreground">atendente virtual</span>}
                     {ensina && m.fromMe && m.doRobo && m.texto &&
                       (corrigidas.has(m.id) ? (
@@ -187,7 +205,8 @@ export function ConversaDoCaso({
                       ))}
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
             <div ref={fim} />
           </div>
@@ -218,6 +237,11 @@ export function ConversaDoCaso({
             }}
           />
 
+          {msgs && foraDaJanela(janela, msgs) && (
+            <p role="status" className="mt-2 rounded-md bg-warn/10 px-3 py-1.5 text-xs text-warn">
+              {AVISO_FORA_DA_JANELA}
+            </p>
+          )}
           <form
             className="mt-2 flex items-end gap-2"
             onSubmit={(e) => {

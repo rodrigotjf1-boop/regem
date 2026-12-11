@@ -456,6 +456,39 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     ]);
   });
 
+  // ERR-1769 (11/12/2026): o cardápio ao número do dono saiu fora das 24 h, a Meta devolveu 131047 pelo webhook e a caixa
+  // dizia "enviado". A lista de conversas traz a janela de cada uma pelo relógio do BANCO (Postgres de verdade, V6/V144).
+  it('API oficial: a lista de conversas traz a janela de 24 h (aberta, fechada, nunca escreveu) pelo relógio do banco; a falha da Meta chega à tela', async () => {
+    const FECHADA = '5521966660385';
+    const NUNCA = '5521955550385';
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, status, criado_em) values
+         ($1, $2, 'entrada', 'text', 'Tem combo?', 'wamid.J1', null, now() - interval '1 hour'),
+         ($1, $2, 'saida', 'text', 'Tem sim!', 'wamid.J2', 'read', now() - interval '59 minutes'),
+         ($1, $3, 'entrada', 'text', 'Pode me enviar o cardápio?', 'wamid.J3', null, now() - interval '25 hours'),
+         ($1, $3, 'saida', 'document', 'Cardápio · Loja', 'wamid.J4',
+            'failed: 131047 Re-engagement message Message failed to send because more than 24 hours have passed since the customer last replied to this number.',
+            now() - interval '2 minutes'),
+         ($1, $4, 'saida', 'text', 'Seu pedido saiu', 'wamid.J5', 'delivered', now() - interval '30 hours')`,
+      [TC, TEL, FECHADA, NUNCA],
+    );
+    const [{ agora }] = await q(`select extract(epoch from now())::float8 as agora`);
+    const lista: any[] = (await caixa.conversas(usuario(TC))) as any;
+    const de = (t: string) => lista.find((c) => c.telefone === t);
+    const perto = (a: number, b: number) => Math.abs(a - b) < 5;
+
+    expect(de(TEL).janela).toBe('aberta');
+    expect(perto(de(TEL).ultimaEntrada, agora - 3600)).toBe(true);
+    expect(perto(de(TEL).janelaAte, agora + 23 * 3600)).toBe(true);
+    expect(de(FECHADA).janela).toBe('fechada');
+    expect(perto(de(FECHADA).janelaAte, agora - 3600)).toBe(true);
+    // Nunca escreveu, e a varredura pegou o histórico inteiro da empresa: fechada (só modelo aprovado chega).
+    expect(de(NUNCA)).toMatchObject({ janela: 'fechada', ultimaEntrada: null, janelaAte: null });
+    // A recusa da Meta (gravada pelo webhook) chega à tela no `status` da mensagem — é o que a bolha mostra como "não saiu".
+    const msgs: any[] = (await caixa.mensagens(usuario(TC), FECHADA)) as any;
+    expect(msgs.find((m) => m.id === 'wamid.J4')?.status).toMatch(/^failed: 131047 /);
+  });
+
   it('o que já saiu fica marcado mesmo se o envio seguinte falhar (a voz saiu, a Meta recusou o texto); a resposta falha como antes', async () => {
     metaAceitaAte = 1;
     await expect(responderCloud({ texto: 'Segue por escrito.', audio: { base64: Buffer.from('OggS-voz').toString('base64') } })).rejects.toThrow(BadRequestException);
