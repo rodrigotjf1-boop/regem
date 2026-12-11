@@ -128,6 +128,9 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
             aMeta.push({ caminho: u.pathname, corpo: { auth: req.headers.authorization ?? null }, wamid: null });
             if (req.headers.authorization !== 'Bearer token-da-meta-de-mentira') return j(401, { error: { message: 'sem token' } });
             if (midia[1] === '5555555555385') return j(500, { error: { message: 'erro passageiro da Meta', code: 2 } });
+            // A resposta de verdade da Meta ao id que ela já apagou: 400 com o erro 100 (o "objeto não existe").
+            if (midia[1] === '6666666666385')
+              return j(400, { error: { message: "(#100) Unsupported get request. Object with ID '6666666666385' does not exist", code: 100, error_subcode: 33 } });
             if (!FOTOS_DA_META[midia[1]]) return j(404, { error: { message: 'mídia vencida' } });
             return j(200, { url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${midia[1]}`, mime_type: 'image/jpeg', file_size: 4, id: midia[1] });
           }
@@ -412,6 +415,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
          ($1, $2, 'entrada', 'image', null, 'wamid.FOTOSEMID385', null),
          ($1, $2, 'entrada', 'audio', null, 'wamid.AUDIO385', '3333333333385'),
          ($1, $2, 'entrada', 'image', 'veio errado', 'wamid.FOTOMETAFORA385', '5555555555385'),
+         ($1, $2, 'entrada', 'image', null, 'wamid.FOTOVENCIDA100385', '6666666666385'),
          ($4, $2, 'entrada', 'image', null, 'wamid.FOTODAOUTRA385', '4444444444385')`,
       [TC, TEL, FOTO, T2],
     );
@@ -440,6 +444,7 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     expect(aMeta).toEqual([]);
     // A mídia que a Meta já não guarda (passou dos 7 dias): o motivo em português e 404 (antes, o JSON da Meta na tela).
     await expect(caixa.midia(usuario(TC), 'wamid.FIGURINHA385', JID, 'false')).rejects.toMatchObject({ status: 404, message: FOTO_FORA_DO_PRAZO });
+    await expect(caixa.midia(usuario(TC), 'wamid.FOTOVENCIDA100385', JID, 'false')).rejects.toMatchObject({ status: 404, message: FOTO_FORA_DO_PRAZO });
     // A Meta com erro passageiro: "não entregou agora" (400 — a tela oferece "tentar de novo"), sem o corpo da Meta.
     await expect(caixa.midia(usuario(TC), 'wamid.FOTOMETAFORA385', JID, 'false')).rejects.toMatchObject({ status: 400, message: 'A Meta não entregou a foto agora.' });
     // O robô (proxy da mídia) segue com a resposta de antes para a mídia vencida.
