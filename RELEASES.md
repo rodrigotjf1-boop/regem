@@ -17,7 +17,7 @@
 > baixo (inclusive) — a loja piloto, instalada com ele em 10/12, já roda isso; a loja que só atualiza pelo ícone, não. O que está
 > ACIMA do #1715 (mesclado depois do `.exe`) não está em nenhum pacote.
 
-- **Auditoria do Estoque R3 — PDF de `c2a85054` (o parcial EST-R1-87 e os novos EST-R3-14 e EST-R3-15), num PR (10/12; ramo
+- **Auditoria do Estoque R3 — PDF de `c2a85054` (o parcial EST-R1-87 e os novos EST-R3-14 e EST-R3-15), num PR (10/12; PR #1718; ramo
   `fix/aud-est-c2a85054`; sem migration; ERR-1764 a ERR-1766). NÃO está no `.exe` 1.30.19.** (1) A nota avulsa: a criação se
   serializa pela chave dentro da transação e relê a nota da chave antes das conferências do rascunho novo — duas tentativas que
   consultavam a chave antes de a nota existir não criam mais o 2º rascunho quando a validade vira obrigatória no meio. (2) Ordens ›
