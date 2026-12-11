@@ -15,7 +15,7 @@ const agoraS = Math.floor(Date.now() / 1000);
 const em = (min) => new Date(Date.now() + min * 60_000).toISOString();
 
 // Uma foto de verdade (PNG 1600 × 500, larga de propósito): a tela tem de caber com ela, na miniatura e ampliada.
-function png(largura, altura) {
+export function png(largura, altura) {
   const pedaco = (tipo, dados) => {
     const t = Buffer.from(tipo, 'ascii');
     const tam = Buffer.alloc(4);
@@ -53,9 +53,9 @@ const MENSAGENS = [
 ];
 const PRAZO = 'A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.';
 const CONVERSA = { jids: [`${CLIENTE}@s.whatsapp.net`], telefone: CLIENTE, nome: 'Carla Menezes', ultimaMensagem: 'Sentimos muito!', naoLidas: 0, chamado: null };
-const CONFIG_DO_ROBO = { pausaMinutos: 30, opcoesPausa: [15, 30, 60, 0], avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false, opcoesToleranciaAtraso: [0, 10] };
+export const CONFIG_DO_ROBO = { pausaMinutos: 30, opcoesPausa: [15, 30, 60, 0], avisoAtraso: false, avisoAtrasoToleranciaMin: 10, lembreteCarrinho: false, conferirEntrega: false, cliente99Whatsapp: false, opcoesToleranciaAtraso: [0, 10] };
 
-const CASO = {
+export const CASO = {
   id: 'c-foto',
   tipo: 'erro',
   canal: 'whatsapp',
@@ -77,7 +77,7 @@ const CASO = {
   posicao: 1,
   triagem: { nivel: 2, nome: 'Muito urgente', base: 2, ia: null, sinais: [], subiuPelaEspera: 0, alvoEm: em(4), manual: null, porque: '', historico: [] },
 };
-const FILA = {
+export const FILA = {
   casos: [CASO],
   contagens: { abertos: 1, comPrazo: 0, naFila: 0, comigo: 1, aguardando: 0, resolvidosHoje: 0 },
   eu: 'u1',

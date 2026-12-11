@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,9 +9,11 @@ import 'package:http/testing.dart';
 import 'package:regem_atendimento/abrir.dart';
 import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/avisos.dart';
+import 'package:regem_atendimento/foto_para_mandar.dart';
 import 'package:regem_atendimento/main.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
 import 'package:regem_atendimento/telas/foto_da_conversa.dart';
+import 'package:regem_atendimento/telas/mandar_foto.dart';
 import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
 
 // O FLUXO DO APP contra um servidor FALSO que confere o que o app manda como o servidor de verdade confere: o pareamento
@@ -32,6 +35,11 @@ class ServidorFalso {
   final mensagensDoWhatsapp = <Map<String, dynamic>>[];
   final fotos = <String, String>{};
   final falhasDaFoto = <String, int>{};
+  // Mandar foto (11/12/2026): a lista de conversas com a janela de 24 h, o corpo de cada `POST /whatsapp/enviar-foto` e as
+  // respostas dele em ordem (status, motivo) — sem nenhuma na fila, a foto vai (201), como o servidor de verdade.
+  final conversasDoWhatsapp = <Map<String, dynamic>>[];
+  final fotosMandadas = <Map<String, dynamic>>[];
+  final respostasDaFoto = <(int, String)>[];
 
   http.Response _json(Object corpo, [int status = 200]) =>
       http.Response(jsonEncode(corpo), status, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -82,7 +90,15 @@ class ServidorFalso {
         ]);
       // A conversa do caso do WhatsApp (sem mensagens ainda).
       case 'GET /whatsapp/conversas':
-        return _json([]);
+        return _json(conversasDoWhatsapp);
+      case 'POST /whatsapp/enviar-foto':
+        if (categoria == 'execucao') return _json({'message': 'Forbidden resource'}, 403);
+        fotosMandadas.add(corpo);
+        if (respostasDaFoto.isNotEmpty) {
+          final (status, motivo) = respostasDaFoto.removeAt(0);
+          return _json({'statusCode': status, 'message': motivo}, status);
+        }
+        return _json({'ok': true, 'id': 'wamid.FOTODALOJA'}, 201);
       case 'GET /whatsapp/mensagens':
         return _json(mensagensDoWhatsapp);
       case 'GET /whatsapp/midia':
@@ -726,6 +742,153 @@ void main() {
     await esperar(t);
     expect(find.text('📷 A Meta guarda a foto que o cliente manda por 7 dias, e esta já passou do prazo.'), findsOneWidget);
     expect(find.textContaining('tentar de novo'), findsNothing);
+    await fechar(t);
+  });
+
+  // ===================== Mandar foto ao cliente (Fase 2, 11/12/2026) =====================
+
+  // 1×1 px em PNG: uma foto de verdade, que o Flutter decodifica e o servidor reconhece pelos bytes.
+  const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  const metaRecusou = 'A Meta não aceitou a foto agora. Nada foi mandado. Tente de novo em instantes.';
+
+  /// O caso do WhatsApp com a conversa aberta; `fechada`: o cliente escreveu há 25 h (fora da janela de 24 h).
+  void conversaDoCaso({bool fechada = false}) {
+    final agora = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final ultima = fechada ? agora - 25 * 3600 : agora - 60;
+    servidor.casos.add({...casoDoWhatsapp(), 'telefone': '5521999990002'});
+    servidor.conversasDoWhatsapp.add({
+      'jids': ['5521999990002@s.whatsapp.net'],
+      'telefone': '5521999990002',
+      'nome': 'Carlos',
+      'janela': fechada ? 'fechada' : 'aberta',
+      'ultimaEntrada': ultima,
+    });
+    servidor.mensagensDoWhatsapp.add({'id': 'wamid.T1', 'fromMe': false, 'texto': 'veio sem o bacon', 'midia': null, 'timestamp': ultima});
+  }
+
+  Future<Finder> abrirOCaso(WidgetTester t) async {
+    await parearEEntrar(t);
+    await t.tap(find.text('Pegar'));
+    await esperar(t, 10);
+    final camera = find.byTooltip('Mandar foto');
+    await rolarAte(t, camera);
+    await noMeio(t, camera);
+    return camera;
+  }
+
+  testWidgets('mandar foto pelo caso: o 📷 abre câmera e galeria; vai com o número e a legenda; a recusa, a resposta que não veio e a que foi', (t) async {
+    celular(t);
+    addTearDown(MandarFoto.voltarAoPadrao);
+    final pedidas = <OrigemDaFoto>[];
+    MandarFoto.escolher = (o) async {
+      pedidas.add(o);
+      return FotoEscolhida(base64Decode(png1x1), 'IMG_0001.png');
+    };
+    conversaDoCaso();
+    servidor.respostasDaFoto.addAll([(400, metaRecusou), (503, 'O servidor da loja não conseguiu falar com a nuvem.')]);
+    final camera = await abrirOCaso(t);
+
+    // A folha: as duas formas; "Cancelar" não abre nada.
+    await t.tap(camera);
+    await esperar(t);
+    expect(find.text('Mandar foto'), findsOneWidget); // o título da folha
+    expect(find.text('Tirar foto'), findsOneWidget);
+    expect(find.text('Escolher da galeria'), findsOneWidget);
+    await t.tap(find.text('Cancelar'));
+    await esperar(t);
+    expect(pedidas, isEmpty);
+    expect(find.text('Tirar foto'), findsNothing);
+
+    // A galeria: a prévia em tela cheia com o nome do cliente.
+    await t.tap(camera);
+    await esperar(t);
+    await t.tap(find.text('Escolher da galeria'));
+    await esperar(t);
+    expect(pedidas, [OrigemDaFoto.galeria]);
+    expect(find.byType(TelaMandarFoto), findsOneWidget);
+    expect(find.text('Mandar para Carlos'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Legenda (opcional)'), 'Saindo agora, sem cebola.');
+    await t.tap(find.widgetWithText(FilledButton, 'Mandar foto'));
+    await esperar(t);
+
+    // A Meta recusou: o motivo do servidor e "Tentar de novo"; o corpo é o que a rota confere.
+    expect(find.text(metaRecusou), findsOneWidget);
+    final corpo = servidor.fotosMandadas.single;
+    expect(corpo.keys.toSet(), {'numero', 'foto', 'legenda'});
+    expect(corpo['numero'], '5521999990002');
+    expect(corpo['legenda'], 'Saindo agora, sem cebola.');
+    expect(corpo['foto'], 'data:image/png;base64,$png1x1');
+    final pedido = servidor.pedidos.lastWhere((r) => r.url.path.endsWith('/whatsapp/enviar-foto'));
+    expect([pedido.method, pedido.headers['authorization'], pedido.headers['x-terminal-id']], ['POST', 'Bearer tok-1', 'term-1']);
+
+    // A resposta que não veio (503): "não deu para confirmar" — nunca "nada foi mandado" — e "Mandar de novo".
+    await t.tap(find.widgetWithText(FilledButton, 'Tentar de novo'));
+    await esperar(t);
+    expect(find.text(fotoSemConfirmacao), findsOneWidget);
+    expect(find.textContaining('Nada foi mandado'), findsNothing);
+
+    // Na terceira vai: a prévia fecha, "Foto mandada." e as três levaram a MESMA foto e a mesma legenda; a conversa é relida
+    // (mostra a foto que saiu).
+    int leituras() => servidor.pedidos.where((r) => r.url.path.endsWith('/whatsapp/mensagens')).length;
+    final antes = leituras();
+    await t.tap(find.widgetWithText(FilledButton, 'Mandar de novo'));
+    await esperar(t, 10);
+    expect(find.byType(TelaMandarFoto), findsNothing);
+    expect(find.text('Foto mandada.'), findsOneWidget);
+    expect(servidor.fotosMandadas.length, 3);
+    expect(servidor.fotosMandadas.every((c) => c['foto'] == corpo['foto'] && c['legenda'] == corpo['legenda']), isTrue);
+    await t.pump(const Duration(seconds: 1));
+    await esperar(t);
+    expect(leituras(), greaterThan(antes));
+    await fechar(t);
+  });
+
+  testWidgets('mandar foto: a câmera negada avisa; o PDF não serve; fora da janela de 24 h a prévia avisa e não deixa mandar', (t) async {
+    celular(t);
+    addTearDown(MandarFoto.voltarAoPadrao);
+    FotoEscolhida? proxima;
+    MandarFoto.escolher = (o) async {
+      if (o == OrigemDaFoto.camera) throw PlatformException(code: 'camera_access_denied');
+      return proxima;
+    };
+    conversaDoCaso(fechada: true);
+    final camera = await abrirOCaso(t);
+    VoidCallback? botaoMandar() => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Mandar foto')).onPressed;
+
+    // A câmera negada pelo Android: o aviso diz onde liberar; nada abre.
+    await t.tap(camera);
+    await esperar(t);
+    await t.tap(find.text('Tirar foto'));
+    await esperar(t);
+    expect(find.textContaining('O Android não deixou abrir a câmera'), findsOneWidget);
+    expect(find.byType(TelaMandarFoto), findsNothing);
+    // O aviso sai (no celular, em 4 s) antes do próximo toque no 📷.
+    t.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first).removeCurrentSnackBar();
+    await esperar(t);
+
+    // Um PDF da galeria: não é foto — o motivo e "Mandar foto" desligado.
+    proxima = FotoEscolhida(Uint8List.fromList(utf8.encode('%PDF-1.4 cardapio')), 'cardapio.pdf');
+    await t.tap(camera);
+    await esperar(t);
+    await t.tap(find.text('Escolher da galeria'));
+    await esperar(t);
+    expect(find.text(fotoNaoAbriu), findsOneWidget);
+    expect(botaoMandar(), isNull);
+    await t.tap(find.byTooltip('Cancelar'));
+    await esperar(t);
+    expect(find.byType(TelaMandarFoto), findsNothing);
+
+    // A foto fora da janela: o aviso com o nome e "Mandar foto" desligado — nada vai ao servidor.
+    proxima = FotoEscolhida(base64Decode(png1x1), 'IMG_0002.png');
+    await t.tap(camera);
+    await esperar(t);
+    await t.tap(find.text('Escolher da galeria'));
+    await esperar(t);
+    expect(find.text(avisoDaJanelaDaFoto('Carlos')), findsOneWidget);
+    expect(botaoMandar(), isNull);
+    await t.tap(find.byTooltip('Cancelar'));
+    await esperar(t);
+    expect(servidor.fotosMandadas, isEmpty);
     await fechar(t);
   });
 

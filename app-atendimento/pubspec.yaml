@@ -39,6 +39,8 @@ dependencies:
   flutter_local_notifications: ^22.3.3
   # Abrir a mensagem pronta no WhatsApp do entregador (o caso do endereço depois que o pedido saiu — PR 3b-2).
   url_launcher: ^6.3.2
+  # Mandar foto ao cliente pela conversa (11/12/2026): a câmera ou o seletor de fotos do Android, já reduzindo a foto.
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:

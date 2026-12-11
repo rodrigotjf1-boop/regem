@@ -52,5 +52,10 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
         </intent>
+        <!-- O "Tirar foto" da conversa (mandar foto ao cliente, 11/12/2026): a foto sai pelo app de câmera do celular; no
+             Android 11+ o app só o enxerga com esta declaração. A galeria usa o seletor de fotos do Android (sem permissão). -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
     </queries>
 </manifest>

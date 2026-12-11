@@ -2169,6 +2169,9 @@ export const api = {
   whatsappHistoricoConfigSalvar: (retencaoDias: number) =>
     req('/whatsapp/historico-config', { method: 'POST', body: JSON.stringify({ retencaoDias }) }),
   whatsappMensagens: (jids: string) => req(`/whatsapp/mensagens?jids=${encodeURIComponent(jids)}`),
+  // A foto da equipe ao cliente (Fase 2 do protótipo `regem-foto-na-conversa.html`): o JPG já reduzido na tela, em base64.
+  whatsappEnviarFoto: (numero: string, foto: string, legenda?: string) =>
+    req('/whatsapp/enviar-foto', { method: 'POST', body: JSON.stringify({ numero, foto, ...(legenda ? { legenda } : {}) }) }),
   whatsappEnviar: (jid: string, texto: string) =>
     req('/whatsapp/enviar', { method: 'POST', body: JSON.stringify({ jid, texto }) }),
   // `minutos`: por quanto tempo o robô fica calado (0 = até alguém retomar; ausente = o tempo da loja).

@@ -156,8 +156,9 @@ class Api {
     return ApiErro(r.statusCode, msg, codigo);
   }
 
-  /// Uma chamada. `daSessao`: a recusa da sessão (401) ou do celular (revogado) avisa a tela principal.
-  static Future<dynamic> _chamar(String metodo, String caminho, {Object? corpo, bool daSessao = true}) async {
+  /// Uma chamada. `daSessao`: a recusa da sessão (401) ou do celular (revogado) avisa a tela principal. `tempo`: o prazo
+  /// desta chamada (a foto leva mais: sobe ao Regem e dele à Meta).
+  static Future<dynamic> _chamar(String metodo, String caminho, {Object? corpo, bool daSessao = true, Duration tempo = _tempo}) async {
     final uri = Uri.parse('$kApiBase$caminho');
     http.Response r;
     try {
@@ -168,7 +169,7 @@ class Api {
         'PUT' => cliente.put(uri, headers: h, body: b ?? '{}'),
         _ => cliente.get(uri, headers: h),
       }
-          .timeout(_tempo);
+          .timeout(tempo);
     } on TimeoutException {
       throw const ApiErro(0, 'O Regem não respondeu a tempo. Confira a internet do celular.');
     } on SocketException {
@@ -317,6 +318,16 @@ class Api {
       (await _chamar('GET', '/whatsapp/mensagens?jids=${Uri.encodeQueryComponent(jids)}') as List?) ?? const [];
 
   static Future<void> enviar(String numero, String texto) => _chamar('POST', '/whatsapp/enviar', corpo: {'jid': numero, 'texto': texto});
+
+  /// A foto ao cliente (Fase 2 da foto na conversa): a mesma rota do computador, com a foto já reduzida em `data:…;base64`.
+  /// O prazo é maior que o das outras chamadas: na API oficial, o Regem sobe a foto à Meta e depois manda (até ~50 s; o
+  /// servidor da loja repassa à nuvem com 60 s). Sem resposta = incerta (status 0), nunca "nada foi mandado".
+  static Future<void> enviarFoto(String numero, String foto, String? legenda) => _chamar(
+        'POST',
+        '/whatsapp/enviar-foto',
+        corpo: {'numero': numero, 'foto': foto, if (legenda != null && legenda.trim().isNotEmpty) 'legenda': legenda.trim()},
+        tempo: const Duration(seconds: 70),
+      );
 
   /// A foto de uma mensagem da conversa (a mesma rota da tela do computador): pela Evolution ou, na API oficial, pela Meta.
   /// A recusa traz o motivo do servidor ("A Meta guarda a foto … por 7 dias…").
