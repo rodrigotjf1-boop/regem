@@ -1,4 +1,6 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { FolhasPelaMetade, ImagensDoCardapio, acharCardapioEmImagem, mandarAsFolhas } from '../../common/cardapio-em-imagem';
 import { minutosDaPausa, pausarPeloAtendente } from './robo-pausa';
 import { sql } from 'drizzle-orm';
 import { exigirBooleano } from '../../common/exigir';
@@ -51,6 +53,9 @@ export class WhatsappProvedorService {
     private readonly auditoria: AuditoriaService,
     private readonly evolution: WhatsappService,
     private readonly cloud: WhatsappCloudService,
+    // O cardápio em imagem mora no módulo do cardápio, que importa este (common/cardapio-em-imagem.ts); opcional para os
+    // testes que montam o serviço com os quatro de sempre.
+    @Optional() private readonly modulos?: ModuleRef,
   ) {}
 
   private async cfgDe(tenantId: string) {
@@ -417,13 +422,12 @@ export class WhatsappProvedorService {
     return comMarcaDoRobo(this.db, tenantId, lista, this.logger);
   }
 
-  /**
-   * A FOTO de uma mensagem da conversa (a miniatura da caixa e da conversa do caso), pela via da loja: na API oficial, a
-   * mídia guardada na linha desta empresa, pela Meta (`fotoDaConversa`); na Evolution, como sempre (`id` + `jid`).
-   */
+  // A foto de uma mensagem para a miniatura (caixa de conversas e caso do Atendimento), pela via da loja: na API oficial, a
+  // mídia que a Meta guardou para a mensagem DESTA empresa; na Evolution, como sempre (11/12/2026 — antes, só a Evolution).
   async midia(tenantId: string, id: string, jid: string, fromMe: boolean) {
-    if ((await this.provedorDe(tenantId)) === 'cloud') return this.cloud.fotoDaConversa(tenantId, id);
-    return this.evolution.midia(tenantId, id, jid, fromMe);
+    return (await this.provedorDe(tenantId)) === 'cloud'
+      ? this.cloud.midiaDaMensagem(tenantId, id)
+      : this.evolution.midia(tenantId, id, jid, fromMe);
   }
 
   // Envio manual do painel (o humano assume a conversa do robo): enviado, o robô fica calado nesta conversa pelo
@@ -442,13 +446,44 @@ export class WhatsappProvedorService {
   }
 
   /**
-   * O cardápio em PDF para o número da conversa (o botão da caixa de conversas), pela via da loja (Bloco 6): na API
-   * oficial, o PDF sobe à Meta e vai como documento (só na janela de 24 h); na Evolution, como sempre.
+   * O cardápio para o número da conversa (o botão da caixa de conversas), pela via da loja. Vai em IMAGENS (PC-3, pedido do
+   * dono de 11/12/2026 — para quem tem pouca internet ou plano limitado): 2 folhas, 3 no máximo, desenhadas do cardápio
+   * digital e guardadas enquanto ele não muda (`cardapio-em-imagem`), cada uma com a sua legenda. Se as imagens não saem do
+   * lado do Regem (cardápio sem o armazenamento, servidor da loja, desenho que falhou), vai o PDF de antes (Bloco 6: na API
+   * oficial, o PDF sobe à Meta e vai como documento; na Evolution, como sempre) — o botão nunca fica sem nada a mandar.
+   * Na API oficial, tudo só chega dentro da janela de 24 h (o "não saiu" aparece na conversa pelo webhook — ERR-1769).
    */
   async enviarCardapio(tenantId: string, numero: string, cardapioId?: string) {
-    if ((await this.provedorDe(tenantId)) !== 'cloud') return this.evolution.enviarCardapio(tenantId, numero, cardapioId);
+    if (!String(numero ?? '').replace(/\D/g, '')) throw new BadRequestException('Número inválido.');
+    const via = await this.provedorDe(tenantId);
+    const folhas = await this.folhasDoCardapio(tenantId, cardapioId);
+    if (folhas) {
+      const enviar = (url: string, legenda: string) =>
+        via === 'cloud' ? this.cloud.enviarImagem(tenantId, numero, url, legenda) : this.evolution.enviarImagem(tenantId, numero, url, legenda);
+      try {
+        const imagens = await mandarAsFolhas(folhas, enviar);
+        return { ok: true, itens: folhas.itens, forma: 'imagem' as const, imagens, fora: folhas.fora };
+      } catch (e: any) {
+        if (e instanceof FolhasPelaMetade) throw new BadRequestException(e.message);
+        throw e;
+      }
+    }
+    if (via !== 'cloud') return { ...(await this.evolution.enviarCardapio(tenantId, numero, cardapioId)), forma: 'pdf' as const };
     const { pdf, arquivo, legenda, itens } = await this.evolution.pdfDoCardapio(tenantId, cardapioId);
     await this.cloud.enviarDocumentoPdf(tenantId, numero, pdf, arquivo, legenda);
-    return { ok: true, itens };
+    return { ok: true, itens, forma: 'pdf' as const };
+  }
+
+  /** As folhas do cardápio, ou `null` quando não dá para tê-las agora (o motivo vai ao log; quem chama manda o PDF). */
+  private async folhasDoCardapio(tenantId: string, cardapioId?: string): Promise<ImagensDoCardapio | null> {
+    const servico = acharCardapioEmImagem(this.modulos);
+    if (!servico) return null;
+    try {
+      const f = await servico.imagens(tenantId, cardapioId ?? null);
+      return f.urls.length ? f : null;
+    } catch (e: any) {
+      this.logger.warn(`cardápio em imagem indisponível (empresa ${tenantId}), vai o PDF: ${e?.message ?? e}`);
+      return null;
+    }
   }
 }

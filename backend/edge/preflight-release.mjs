@@ -17,6 +17,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { execSync } from 'child_process';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { conferirPgDoInstalador } from './pg-do-instalador.mjs';
 
 const AQUI = dirname(fileURLToPath(import.meta.url)); // backend/edge
 const REPO = join(AQUI, '..', '..'); // raiz do repo (C:\Regen)
@@ -241,6 +242,31 @@ if (!existsSync(join(PONTE_DIST, PONTE_EXE))) {
   else ok('o código da ponte no pacote é o de ponte-chat/ desta árvore');
 }
 if (existsSync(ISS) && !/regem-ponte-dist/.test(readFileSync(ISS, 'utf8'))) erro('o regem-edge.iss não leva a regem-ponte-dist — o .exe sairia sem a ponte.');
+
+// ── 8) O Postgres que vai no .exe: a linha da loja e da nuvem, na menor mais nova (10/12/2026) ─
+// O .exe copia bundle/pgsql por cima dos executáveis da loja; o .zip não os troca. Outra versão PRINCIPAL não abre o
+// banco da loja (o instalador começaria um vazio) e abaixo da mínima a loja fica sem as correções de segurança. A regra
+// mora em pg-do-instalador.mjs (o teste dela: backend/src/modules/edge/pg-do-instalador.spec.ts).
+secao('8) Postgres do instalador (bundle/pgsql)');
+const PG_BIN = join(AQUI, 'bundle', 'pgsql', 'bin');
+const versaoDe = (exe) => {
+  const caminho = join(PG_BIN, exe);
+  if (!existsSync(caminho)) return null;
+  try {
+    return execSync(`"${caminho}" --version`).toString().trim();
+  } catch {
+    return null;
+  }
+};
+const pg = conferirPgDoInstalador({
+  postgres: versaoDe('postgres.exe'),
+  pgDump: versaoDe('pg_dump.exe'),
+  pgRestore: versaoDe('pg_restore.exe'),
+  temLib: existsSync(join(AQUI, 'bundle', 'pgsql', 'lib')),
+  temShare: existsSync(join(AQUI, 'bundle', 'pgsql', 'share')),
+});
+for (const m of pg.ok) ok(m);
+for (const m of pg.erros) erro(m);
 
 // ── Veredito ─────────────────────────────────────────────────────────────────
 console.log('');

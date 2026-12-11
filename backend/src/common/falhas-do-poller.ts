@@ -43,10 +43,24 @@ export class RespostaRecusadaDoCanal extends Error {
   }
 }
 
-/** A falha que a próxima volta pode resolver sozinha: a de REDE ou a resposta recusada do canal (conta na sequência). */
+/**
+ * A consulta RODOU e não trouxe a lista — rede, erro HTTP ou corpo sem a lista — e quem consultou já anotou a causa no log e
+ * devolveu `null` em vez de lançar (o `listarDesde` do Cardápio Web). Achado do vigia de 10/12/2026: o `sincronizar` lançava
+ * um `Error` comum e o poller o registrava como ERRO na hora, com o stack, mesmo com o cursor mantido e a próxima volta (30 s)
+ * relendo a janela. Conta na MESMA sequência das passageiras: aviso, e erro só com a loja 5 min sem leitura.
+ */
+export class CanalSemLeituraValida extends Error {
+  constructor(mensagem: string) {
+    super(mensagem);
+    this.name = 'CanalSemLeituraValida';
+  }
+}
+
+/** A falha que a próxima volta pode resolver sozinha: a de REDE, a resposta recusada do canal ou a leitura sem a lista. */
 export function ehFalhaPassageira(e: unknown): boolean {
   if (ehFalhaDeRede(e)) return true;
-  for (let x: any = e, i = 0; x && i < 5; x = x.cause, i++) if (x?.name === 'RespostaRecusadaDoCanal') return true;
+  for (let x: any = e, i = 0; x && i < 5; x = x.cause, i++)
+    if (x?.name === 'RespostaRecusadaDoCanal' || x?.name === 'CanalSemLeituraValida') return true;
   return false;
 }
 

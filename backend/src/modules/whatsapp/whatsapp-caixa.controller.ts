@@ -71,7 +71,7 @@ export class WhatsappCaixaController {
     return this.provedores.enviar(user.tenantId, numero ?? '', dto?.texto ?? '', user.colaboradorId);
   }
 
-  // Baixa a mídia de uma mensagem sob demanda (miniatura no inbox), pela via da loja: na API oficial, pela Meta (09/12/2026).
+  // Baixa a mídia de uma mensagem sob demanda (miniatura no inbox).
   @Get('midia')
   @Roles('presidente', 'gerente', 'supervisao')
   midia(

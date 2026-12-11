@@ -20,6 +20,8 @@ import {
   letrasDe,
   linkDaDecisao,
   resumoDaChave,
+  rotaParaOVigia,
+  textoDoErroParaOVigia,
 } from './vigia-codigo-entrega';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -188,6 +190,146 @@ export class VigiaCodigoService {
       this.logger.warn(`vigia de código: o aviso da volta ${r.voltaId} falhou depois de gravada: ${String(e?.message ?? e).slice(0, 200)}`);
     }
     return { voltaId: r.voltaId, repetida: r.repetida, achadosNovos: r.novos, achadosRepetidos: r.repetidos, achadosVoltaram: r.voltaram, email };
+  }
+
+  /**
+   * A MEMÓRIA do vigia (`GET /api/v1/vigia/memoria`, a mesma chave da entrega; só leitura). O vigia não guarda nada entre as
+   * voltas: aqui ele lê (1) a última volta ENTREGUE — revisa os commits desde ela, não "3 horas atrás", e uma volta que caiu
+   * não deixa buraco; (2) os achados que já conhecemos, para repetir o MESMO título (a impressão casa e não avisa duas vezes)
+   * e para a volta funda conferir se o "Corrigido" ficou corrigido. Vão o título, o arquivo, a regra e a situação — a prova,
+   * o cenário e a correção ficam no console. Os que pedem atenção e os que viraram tarefa vão todos (até 200); os
+   * "Corrigido" e "Não se aplica" decididos nos últimos 30 dias, até 100 de cada; as contagens dizem se faltou algum.
+   */
+  async memoria(token: unknown) {
+    const chaveId = await this.chaveDaEntrega(token);
+    if (!chaveId) throw new UnauthorizedException('Chave do vigia ausente ou inválida.');
+    const [u] = linhas(
+      await this.db.execute(sql`
+        select sessao, tipo, iniciada_em, recebida_em, sem_commits, commits
+          from vigia_codigo_volta order by recebida_em desc, id desc limit 1`),
+    );
+    const colunas = sql`titulo, arquivo, linha, regra, gravidade, tipo, situacao, vezes, ultimo_em, decidido_em, decisao_motivo`;
+    const achados = linhas(
+      await this.db.execute(sql`
+        (select ${colunas}, 0 as bloco, ${ORDEM_DA_GRAVIDADE} as ordem from vigia_codigo_achado
+          where situacao in ('novo', 'voltou', 'tarefa')
+          order by ${ORDEM_DA_GRAVIDADE}, ultimo_em desc, id limit 200)
+        union all
+        (select ${colunas}, 1 as bloco, 0 as ordem from vigia_codigo_achado
+          where situacao = 'corrigido' and decidido_em > now() - interval '30 days'
+          order by decidido_em desc, id limit 100)
+        union all
+        (select ${colunas}, 2 as bloco, 0 as ordem from vigia_codigo_achado
+          where situacao = 'nao_se_aplica' and decidido_em > now() - interval '30 days'
+          order by decidido_em desc, id limit 100)
+        order by bloco, ordem, ultimo_em desc`),
+    );
+    const [c] = linhas(
+      await this.db.execute(sql`
+        select count(*) filter (where situacao in ('novo', 'voltou', 'tarefa'))::int as abertos,
+               count(*) filter (where situacao = 'corrigido' and decidido_em > now() - interval '30 days')::int as corrigidos_30d,
+               count(*) filter (where situacao = 'nao_se_aplica' and decidido_em > now() - interval '30 days')::int as nao_se_aplica_30d
+          from vigia_codigo_achado`),
+    );
+    return {
+      ultimaVolta: u
+        ? {
+            sessao: String(u.sessao),
+            tipo: u.tipo,
+            iniciadaEm: new Date(u.iniciada_em).toISOString(),
+            recebidaEm: new Date(u.recebida_em).toISOString(),
+            semCommits: !!u.sem_commits,
+            commits: Array.isArray(u.commits) ? u.commits : [],
+          }
+        : null,
+      contagens: { abertos: Number(c?.abertos ?? 0), corrigidos30d: Number(c?.corrigidos_30d ?? 0), naoSeAplica30d: Number(c?.nao_se_aplica_30d ?? 0) },
+      achados: achados.map((a) => ({
+        titulo: a.titulo,
+        arquivo: a.arquivo,
+        linha: a.linha ?? null,
+        regra: a.regra ?? null,
+        gravidade: a.gravidade,
+        tipo: a.tipo,
+        situacao: a.situacao,
+        vezes: Number(a.vezes ?? 1),
+        ultimoEm: new Date(a.ultimo_em).toISOString(),
+        decididoEm: a.decidido_em ? new Date(a.decidido_em).toISOString() : null,
+        motivo: a.situacao === 'nao_se_aplica' ? (a.decisao_motivo ?? null) : null,
+      })),
+    };
+  }
+
+  /**
+   * Os ERROS DA PRODUÇÃO para o vigia (`GET /api/v1/vigia/erros`, a mesma chave da entrega; só leitura). A telemetria
+   * (`telemetria_evento`, só nuvem) junta o mesmo erro pela impressão (`hash` = origem + tipo + mensagem); aqui o mesmo erro
+   * de várias empresas vira UMA linha, com quantas empresas e quantas vezes — o vigia procura a causa no código, não a loja.
+   * Vão os abertos (`resolvido = false`) vistos nos últimos 30 dias, sem o `logdump` (despejo de log da loja, não é erro), os
+   * mais graves e mais recentes primeiro, até 60. NÃO vão: nome de loja ou empresa, ids, `requestId`, navegador, `fingerprint`
+   * — e a mensagem, a pilha e a rota passam pela limpeza de `textoDoErroParaOVigia` e `rotaParaOVigia` (o vigia roda fora).
+   */
+  async erros(token: unknown) {
+    const chaveId = await this.chaveDaEntrega(token);
+    if (!chaveId) throw new UnauthorizedException('Chave do vigia ausente ou inválida.');
+    const abertos = sql`resolvido = false and origem <> 'logdump' and ultimo_em > now() - interval '30 days'`;
+    const lista = linhas(
+      await this.db.execute(sql`
+        with abertos as (
+          select hash, origem, nivel, tipo, mensagem, stack, contexto, versao, tenant_id, ocorrencias, primeiro_em, ultimo_em,
+                 -- A linha que representa o grupo: a mais recente COM pilha (é o que leva à causa), senão a mais recente.
+                 row_number() over (partition by hash order by (stack is null), ultimo_em desc, id) as ordem
+            from telemetria_evento
+           where ${abertos}
+        ), grupos as (
+          select hash,
+                 sum(ocorrencias)::int as ocorrencias,
+                 count(distinct tenant_id)::int as empresas,
+                 bool_or(tenant_id is null) as da_nuvem,
+                 min(primeiro_em) as primeiro_em,
+                 max(ultimo_em) as ultimo_em,
+                 max(case nivel when 'fatal' then 3 when 'error' then 2 else 1 end) as peso,
+                 array_agg(distinct versao) filter (where versao is not null) as versoes
+            from abertos
+           group by hash
+        )
+        select g.hash, g.ocorrencias, g.empresas, g.da_nuvem, g.primeiro_em, g.ultimo_em, g.peso, g.versoes,
+               a.origem, a.tipo, left(a.mensagem, 2000) as mensagem, left(a.stack, 8000) as stack, a.contexto
+          from grupos g
+          join abertos a on a.hash = g.hash and a.ordem = 1
+         order by g.peso desc, g.ultimo_em desc, g.hash collate "C"
+         limit 60`),
+    );
+    const [c] = linhas(await this.db.execute(sql`select count(distinct hash)::int as abertos from telemetria_evento where ${abertos}`));
+    const NIVEL = ['', 'warn', 'error', 'fatal'] as const;
+    const curto = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    return {
+      janelaDias: 30,
+      contagens: { abertos: Number(c?.abertos ?? 0), naLista: lista.length },
+      erros: lista.map((e) => {
+        const ctx = e.contexto && typeof e.contexto === 'object' ? e.contexto : {};
+        const versoes = (Array.isArray(e.versoes) ? e.versoes : [])
+          .map((v: unknown) => curto(v, 40))
+          .filter((v: string | null): v is string => !!v)
+          .sort((a: string, b: string) => b.localeCompare(a, 'en', { numeric: true }))
+          .slice(0, 5);
+        return {
+          chave: String(e.hash).slice(0, 12),
+          origem: curto(e.origem, 40),
+          nivel: NIVEL[Number(e.peso)] || 'error',
+          tipo: curto(e.tipo, 80),
+          mensagem: textoDoErroParaOVigia(e.mensagem, 600),
+          pilha: textoDoErroParaOVigia(e.stack, 3000),
+          rota: rotaParaOVigia(ctx.rota ?? ctx.url),
+          metodo: curto(ctx.metodo, 10),
+          modulo: curto(ctx.context, 80),
+          versoes,
+          ocorrencias: Number(e.ocorrencias ?? 0),
+          empresas: Number(e.empresas ?? 0),
+          daNuvem: !!e.da_nuvem,
+          primeiroEm: new Date(e.primeiro_em).toISOString(),
+          ultimoEm: new Date(e.ultimo_em).toISOString(),
+        };
+      }),
+    };
   }
 
   /** Grava um achado pela impressão: novo, repetido (soma a vez) ou "voltou" (o corrigido que reapareceu). */

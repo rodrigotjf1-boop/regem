@@ -1116,6 +1116,18 @@ export const api = {
   integracoesDoCardapio: () => req('/integracoes/publicar') as Promise<SituacaoIntegracoes>,
   publicarNasIntegracoes: () =>
     req('/integracoes/publicar', { method: 'POST', body: '{}' }) as Promise<SituacaoIntegracoes & { resumo: string }>,
+  // Gestão do catálogo › o totem (GoGeM) e a TV (RegeMBoard) — protótipo `regem-catalogo-totem-tv.html`. TT-1: a ligação
+  // viva NESTA loja (`null` = não deu para ler agora; no servidor da loja vem da nuvem). Só gestão.
+  canaisDoCatalogo: () =>
+    req('/integracoes/publicar/canais') as Promise<{ totem: boolean | null; tv: boolean | null; semConexao: boolean }>,
+  // TT-3/TT-10: depois de pausar, reativar ou editar, publica no totem na hora (no servidor da loja, os produtos sobem antes
+  // para a nuvem). `publicado: false` = ficou guardado no Regem; a frase diz por quê.
+  publicarNoTotem: (produtoIds: string[]) =>
+    req('/integracoes/publicar/totem', { method: 'POST', body: JSON.stringify({ produtoIds }) }) as Promise<{
+      publicado: boolean;
+      frase: string;
+      semConexao: boolean;
+    }>,
   produtoCategorias: () => req('/produtos/categorias'),
   criarCategoriaProduto: (body: Record<string, unknown>) =>
     req('/produtos/categorias', { method: 'POST', body: JSON.stringify(body) }),
@@ -1164,8 +1176,9 @@ export const api = {
     req(`/ordens-producao/${id}/cancelar`, { method: 'POST', body: JSON.stringify({ motivo }) }),
   ordemRecorrencia: (body: Record<string, unknown>) =>
     req('/ordens-producao/recorrencia', { method: 'POST', body: JSON.stringify(body) }),
-  ordensRelatorio: (de: string, ate: string) =>
-    req(`/ordens-producao/relatorio?de=${de}&ate=${ate}`),
+  // `dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA, resolvidos pelo servidor — a tela não sabe o fuso dela.
+  ordensRelatorio: (consulta: string) =>
+    req(`/ordens-producao/relatorio${consulta ? `?${consulta}` : ''}`),
   // Direcionamento do catálogo em massa (produto → KDS/impressora).
   direcionamento: () => req('/produtos/direcionamento'),
   setDirecionamento: (produtoIds: string[], equipamentoIds: string[], modo: 'substituir' | 'adicionar') =>
@@ -2213,7 +2226,8 @@ export const api = {
   // Mídia de uma mensagem sob demanda (miniatura no inbox). Devolve um data URL.
   whatsappMidia: (id: string, jid: string, fromMe: boolean) =>
     req(`/whatsapp/midia?id=${encodeURIComponent(id)}&jid=${encodeURIComponent(jid)}&fromMe=${fromMe ? 'true' : 'false'}`),
-  // Cardápio em PDF pelo WhatsApp: lista os ativos (para escolher se >1) e envia.
+  // Cardápio pelo WhatsApp (em imagens; o PDF de reserva): lista os ativos (para escolher se >1) e envia. A resposta diz
+  // `forma` ('imagem' | 'pdf'), `itens`, e nas imagens `imagens` e `fora` (lib/cardapio-enviado.ts).
   whatsappCardapios: () => req('/whatsapp/cardapios'),
   whatsappEnviarCardapio: (numero: string, cardapioId?: string) =>
     req('/whatsapp/enviar-cardapio', { method: 'POST', body: JSON.stringify({ numero, cardapioId }) }),

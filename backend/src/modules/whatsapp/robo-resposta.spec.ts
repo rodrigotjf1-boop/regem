@@ -523,6 +523,7 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       reacao: '👍',
       print: null,
       local: false,
+      cardapio: false,
     });
   });
 
@@ -586,8 +587,104 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       reacao: null,
       print: 'carrinho',
       local: false,
+      cardapio: false,
     });
     expect(lerResposta({ texto: 'Veja.\nPRINT: tela inventada' }, semFormatacao)).toMatchObject({ texto: 'Veja.', print: null });
+  });
+
+  // PC-4 (11/12/2026, pedido do dono — "quando cliente pede e diz que não abre"): a linha `CARDAPIO: imagem` vira as folhas do
+  // cardápio em imagem DEPOIS do texto, uma mensagem por folha com a legenda; sem ajuste (não usa IA).
+  describe('PC-4: o cardápio em imagem pela linha CARDAPIO', () => {
+    const FOLHAS = {
+      urls: ['https://x.supabase.co/storage/v1/object/public/midia/f-1-de-2.png', 'https://x.supabase.co/storage/v1/object/public/midia/f-2-de-2.png'],
+      legendas: ['Cardápio · Mister Burguer (1 de 2)', 'Cardápio · Mister Burguer (2 de 2)'],
+      itens: 69,
+      fora: 0,
+    };
+    /** O módulo do cardápio de mentira: as folhas (ou o erro), e quem pediu. */
+    const comCardapio = (svc: any, r: typeof FOLHAS | Error) => {
+      const pedidos: any[] = [];
+      svc.modulos = {
+        get: () => ({
+          imagens: async (t: string, c: string | null) => {
+            pedidos.push([t, c]);
+            if (r instanceof Error) throw r;
+            return r;
+          },
+        }),
+      };
+      return pedidos;
+    };
+    let antes: string | undefined;
+    beforeEach(() => {
+      antes = process.env.BOT_RESOLVER_SECRET;
+      process.env.BOT_RESOLVER_SECRET = SENHA;
+    });
+    afterEach(() => {
+      if (antes === undefined) delete process.env.BOT_RESOLVER_SECRET;
+      else process.env.BOT_RESOLVER_SECRET = antes;
+    });
+    const texto = 'Te mando o cardápio em fotos aqui embaixo 👇\nCARDAPIO: imagem';
+
+    it('as folhas vão DEPOIS do texto, nas duas vias, do cardápio desta loja; a linha nunca chega ao cliente', async () => {
+      const cloud = montar({ ...LOJA_CLOUD, id: 'cfg-1', token: 'tok' });
+      const pedidos = comCardapio(cloud.svc, FOLHAS);
+      const r: any = await cloud.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto });
+      expect(cloud.chamadas).toEqual([
+        ['cloud.texto', TEL, 'Te mando o cardápio em fotos aqui embaixo 👇'],
+        ['cloud.imagem', TEL, FOLHAS.urls[0]],
+        ['cloud.imagem', TEL, FOLHAS.urls[1]],
+      ]);
+      expect(pedidos).toEqual([['t1', 'cfg-1']]);
+      expect(r.enviados).toEqual(['texto', 'cardapio_em_imagem']);
+
+      const evo = montar({ ...LOJA_EVO, id: 'cfg-1', token: 'tok' });
+      comCardapio(evo.svc, FOLHAS);
+      await evo.svc.responder(SENHA, { instancia: 'i', para: TEL, texto });
+      expect(evo.chamadas.map((c) => c[0])).toEqual(['evo.texto', 'evo.imagem', 'evo.imagem']);
+      expect(evo.chamadas[0][2]).not.toContain('CARDAPIO');
+    });
+
+    it('só a linha, sem texto: vão as folhas (não é "nada para enviar")', async () => {
+      const cloud = montar({ ...LOJA_CLOUD, id: 'cfg-1', token: 'tok' });
+      comCardapio(cloud.svc, FOLHAS);
+      const r: any = await cloud.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto: 'CARDAPIO: imagem' });
+      expect(cloud.chamadas.map((c) => c[0])).toEqual(['cloud.imagem', 'cloud.imagem']);
+      expect(r.enviados).toEqual(['cardapio_em_imagem']);
+    });
+
+    it('as folhas não saem (sem o armazenamento, módulo fora): o texto já foi e o cliente recebe o link numa linha', async () => {
+      const cloud = montar({ ...LOJA_CLOUD, id: 'cfg-1', token: 'tok' });
+      comCardapio(cloud.svc, new Error('Armazenamento indisponível.'));
+      const r: any = await cloud.svc.responder(SENHA, { phoneNumberId: 'p1', para: TEL, texto });
+      expect(cloud.chamadas.map((c) => c[0])).toEqual(['cloud.texto', 'cloud.texto']);
+      expect(cloud.chamadas[1][2]).toMatch(/^Não consegui mandar as fotos do cardápio agora\. Ele está todo aqui: https:\/\/\S+\/c\/tok$/);
+      expect(r.enviados).toEqual(['texto', 'cardapio_link']);
+
+      const semModulo = montar({ ...LOJA_EVO, id: 'cfg-1', token: 'tok' });
+      const r2: any = await semModulo.svc.responder(SENHA, { instancia: 'i', para: TEL, texto });
+      expect(semModulo.chamadas.map((c) => c[0])).toEqual(['evo.texto', 'evo.texto']);
+      expect(r2.enviados).toEqual(['texto', 'cardapio_link']);
+    });
+
+    it('a 2ª folha falha: fica a 1ª (a legenda diz "1 de 2") e não vai o link por cima', async () => {
+      const evo = montar({ ...LOJA_EVO, id: 'cfg-1', token: 'tok' });
+      comCardapio(evo.svc, FOLHAS);
+      let n = 0;
+      const enviarImagem = (evo as any).svc.evolution.enviarImagem;
+      (evo as any).svc.evolution.enviarImagem = async (...a: any[]) => {
+        if (++n === 2) throw new BadRequestException('Falha ao enviar a imagem (500)');
+        return enviarImagem(...a);
+      };
+      const r: any = await evo.svc.responder(SENHA, { instancia: 'i', para: TEL, texto });
+      expect(evo.chamadas.map((c) => c[0])).toEqual(['evo.texto', 'evo.imagem']);
+      expect(r.enviados).toEqual(['texto', 'cardapio_em_imagem']);
+    });
+
+    it('a linha sai do texto em todo canal (o Direct não manda imagem do cardápio)', () => {
+      expect(lerResposta({ texto }, semFormatacao)).toMatchObject({ texto: 'Te mando o cardápio em fotos aqui embaixo 👇', cardapio: true });
+      expect(lerResposta({ texto: 'Cardápio: lanches e porções.' }, semFormatacao)).toMatchObject({ texto: 'Cardápio: lanches e porções.', cardapio: false });
+    });
   });
 });
 

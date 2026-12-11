@@ -35,6 +35,22 @@
 # EDGE-R3-10 (PDF 6062b7b7): a copia vencida aberta por outro programa nao saia (o Remove-Item falhava calado) e o registro dela saia
 # - a saude passava a mostra-la como a ultima copia ("de antes da soma"), mesmo recusada pelo pg_restore. Agora o registro so sai
 # com a exclusao da copia confirmada (Apagar-Copia), na retencao e na falha da gravacao; a que ficou e tentada de novo amanha.
+# EDGE-R5-15 (auditoria do Edge R5, PDF cb7ad9c3): a conferencia das copias NAO VERIFICADAS so rodava no sucesso - com a diaria
+# falhando (outro dump cortado, o pg_dump com erro), elas ficavam nao verificadas e a saude mostrava a falha e nenhuma copia, com uma
+# copia legivel na pasta. Agora roda tambem na falha, depois de gravar o erro desta tentativa (que fica valendo); e no caminho da
+# falha nenhuma copia sai por idade.
+# Pendencia do R5: o registro 'verificada' que uma versao anterior gravou conferindo so o INDICE (--list) nao confirma mais a copia:
+# 'verificada' so vale com leitura = 'integral'. A copia com a marca antiga e lida inteira pela reconferencia; ate la a poda fica
+# suspensa (nao se sabe se ela e a boa ou a cortada).
+# EDGE-R5-15, reteste (auditoria do Edge R6, PDF 4019f579): com a falha ANTES da escolha das ferramentas (o .env.local que nao deu
+# para ler), o tratamento da falha so procurava o pg_restore EMBUTIDO - na instalacao com o PostgreSQL do sistema (o pg_dump e o
+# pg_restore no PATH) as copias pendentes seguiam sem classificacao e a saude mostrava a falha e nenhuma copia. Agora a falha usa a
+# MESMA busca do caminho principal (Escolher-PgDump: o embutido, senao o do sistema; o pg_restore ao lado dele).
+# EDGE-R6-05 (PDF 4019f579): a reserva de espaco do TEMP so era medida no caminho principal - com a falha antes da medicao, a
+# conferencia decifrava as copias sem medir. Agora o espaco e medido antes de TODA decifragem (Falta-EspacoParaDecifrar: a reserva
+# -MinimoLivreMb mais o tamanho da copia; sem conseguir medir, tambem adia), em qualquer caminho.
+# EDGE-R7-01 (PDF f37aa0c3): o espaco livre era arredondado para MB inteiro e a conta comparava MB com MB - ate meio MB abaixo da
+# reserva passava. Agora a medida e as comparacoes sao em bytes (inteiro de 64 bits), no caminho principal e antes de cada decifragem.
 param(
   [string]$Raiz = "C:\regem-edge\backend",
   [int]$Reter = 14,
@@ -137,6 +153,33 @@ function Escolher-PgRestore($pgdumpExe) {
   return $null
 }
 
+# O espaco livre na unidade do TEMP (onde o dump fica em texto puro). Uma medicao so, para o caminho principal e para a conferencia.
+# EDGE-R7-01 (auditoria do Edge R7, PDF f37aa0c3): a medida era arredondada para MB inteiro ([int] arredonda para o mais proximo) e a
+# conta comparava MB com MB - 1.074.370.970 bytes livres viravam 1025 MB, cabia "1024 de reserva + 1 da copia" e a copia de 930.054
+# bytes era decifrada faltando 300.685 bytes da reserva. Agora a medida e em BYTES (inteiro de 64 bits) e toda comparacao e feita
+# em bytes: livre >= reserva * 1MB (+ o tamanho da copia, na conferencia). O MB fica so para o texto do log. A unidade que nao informa
+# o espaco livre (o Free vem vazio da consulta do Windows) e falha de medicao - nunca "0" nem "tem espaco".
+function Medir-EspacoLivre() {
+  $u = (Split-Path $env:TEMP -Qualifier)
+  $d = Get-PSDrive -Name $u.TrimEnd(':') -ErrorAction Stop
+  if ($null -eq $d -or $null -eq $d.Free) { throw "a unidade $u nao informou o espaco livre" }
+  $bytes = [int64]$d.Free
+  return @{ unidade = $u; bytes = $bytes; mb = [int64][Math]::Floor([double]$bytes / 1MB) }
+}
+
+# EDGE-R6-05 (PDF 4019f579): antes de decifrar uma copia no TEMP, a reserva (-MinimoLivreMb) e o tamanho da copia tem de caber.
+# '' = cabe; texto = por que nao (inclusive "nao consegui medir" - medicao que falha nunca vale como "tem espaco").
+# EDGE-R7-01: a conta e em bytes inteiros, sem arredondar nenhum dos lados.
+function Falta-EspacoParaDecifrar($bytesDaCopia) {
+  try { $e = Medir-EspacoLivre } catch { return "nao consegui medir o espaco livre do TEMP ($($_.Exception.Message))" }
+  $reserva = [int64]$MinimoLivreMb * [int64]1MB
+  $precisa = $reserva + [int64]$bytesDaCopia
+  if ($e.bytes -lt $precisa) {
+    return ("espaco livre insuficiente em {0} para decifrar ({1} bytes livres, precisa de {2} bytes: a copia de {3} bytes e a reserva de {4} MB)" -f $e.unidade, $e.bytes, $precisa, [int64]$bytesDaCopia, $MinimoLivreMb)
+  }
+  return ''
+}
+
 # EDGE-R1-85: '' = o pg_restore leu a copia INTEIRA; texto = o motivo da recusa. O stderr redirecionado com 'Stop' derrubaria o
 # script no PowerShell 5.1 (ERR-1268): 'Continue' so durante a chamada.
 # EDGE-R1-85, reteste (auditoria do Edge R4, PDF 5de9a416): o '--list' le so o INDICE, que fica no comeco do arquivo - o dump cortado
@@ -183,6 +226,11 @@ function Gravar-Lado($caminho, $dados) {
 # EDGE-R2-22 (R3, PDF 6062b7b7): o registro que NAO DEU PARA LER (aberto por outro programa sem compartilhamento, sem permissao)
 # nao e o registro lido e invalido: .naoLido = a leitura ficou INCONCLUSIVA (quem decide a retencao suspende a poda); o .erro
 # continua junto, para quem so quer saber se o registro serve (a reconferencia o pula, como antes).
+# Pendencia da auditoria do Edge R5 (PDF cb7ad9c3): 'verificada' so vale com a marca leitura = 'integral', que este script grava
+# desde a leitura INTEGRAL do pg_restore. O registro 'verificada' SEM ela e de uma versao anterior que conferia so o INDICE
+# (pg_restore --list): a copia cortada depois do indice passava. Esse registro (.marcaAntiga) nao confirma a copia: a reconferencia
+# a le inteira quando o pg_restore esta aqui, e ate la a retencao nao a trata como confirmada nem a apaga as cegas (a poda fica
+# suspensa - Copia-ConferidaMaisNova). A mesma regra da leitura (marcador-backup.mjs, verificacao).
 function Ler-Lado($copia) {
   $caminho = $copia + '.integridade.json'
   if (-not [IO.File]::Exists($caminho)) { return $null }
@@ -194,7 +242,10 @@ function Ler-Lado($copia) {
   if ($null -eq $o -or -not ($o.sha256 -is [string]) -or $o.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return @{ erro = 'sem a soma' } }
   $tam = 0L
   if ($null -ne $o.bytes) { $tam = [long]$o.bytes }
-  return @{ sha256 = $o.sha256.ToLowerInvariant(); bytes = $tam; verificada = ($o.verificada -ne $false); recusada = ($o.recusada -eq $true); dados = $o }
+  $diz = ($o.verificada -ne $false)
+  $integral = ("$($o.leitura)" -eq 'integral')
+  return @{ sha256 = $o.sha256.ToLowerInvariant(); bytes = $tam; verificada = ($diz -and $integral); marcaAntiga = ($diz -and -not $integral)
+    recusada = ($o.recusada -eq $true); dados = $o }
 }
 
 # EDGE-R2-22: a copia CONFIRMADA mais nova da pasta, pela regra da leitura (marcador-backup.mjs, copiaMaisNova): tem conteudo, o
@@ -212,13 +263,20 @@ function Copia-ConferidaMaisNova($dir, $fora) {
     $l = Ler-Lado $c.FullName
     if ($null -eq $l) { return @{ copia = $c; inconclusiva = $null } }
     if ($l.naoLido) { return @{ copia = $null; inconclusiva = ("nao deu para ler o registro de integridade de {0} ({1})" -f $c.Name, $l.erro) } }
-    if ($l.erro -or -not $l.verificada) { continue }
+    if ($l.erro -or -not ($l.verificada -or $l.marcaAntiga)) { continue }
     if ($l.bytes -gt 0 -and $l.bytes -ne $c.Length) { continue }
     $soma = $null
     try { $soma = Soma-DoArquivo $c.FullName } catch {
       return @{ copia = $null; inconclusiva = ("nao deu para ler a copia {0} para conferir a soma ({1})" -f $c.Name, $_.Exception.Message) }
     }
-    if ($soma -eq $l.sha256) { return @{ copia = $c; inconclusiva = $null } }
+    if ($soma -ne $l.sha256) { continue }
+    # Pendencia do R5 (PDF cb7ad9c3): a copia "verificada" so pelo indice (versao anterior) pode ser a boa ou a cortada - nao da para
+    # saber qual e a ultima copia confirmada antes de le-la inteira. Antes ela valia como confirmada: com -Reter 14, a cortada de 15
+    # dias ficava e a integra de 16 saia. Agora a poda fica SUSPENSA (nenhuma sai) ate a reconferencia decidir.
+    if ($l.marcaAntiga) {
+      return @{ copia = $null; inconclusiva = ("a copia {0} foi conferida so pelo indice (pg_restore --list) por uma versao anterior - falta a leitura integral do pg_restore" -f $c.Name) }
+    }
+    return @{ copia = $c; inconclusiva = $null }
   }
   return @{ copia = $null; inconclusiva = $null }
 }
@@ -242,6 +300,9 @@ function Apagar-Copia($caminho) {
 # Conferida: o registro ao lado passa a 'verificada' (a leitura a confirma). Recusada (tamanho, soma, decifrar ou pg_restore): segue
 # nao verificada, com o motivo e 'recusada' - nao se confere de novo, e a retencao a leva. Erro do disco no meio: fica para a
 # proxima execucao. O dump decifrado e texto puro: sai do TEMP sempre (finally).
+# EDGE-R5-15 (auditoria do Edge R5, PDF cb7ad9c3): roda tambem quando a copia de HOJE falha (o pg_dump com erro, a leitura integral
+# que recusa) - antes so rodava no sucesso, e com a diaria falhando as copias anteriores ficavam nao verificadas para sempre (a
+# saude: a falha e nenhuma copia, com uma copia legivel na pasta). A conferida passa a 'verificada' com leitura = 'integral'.
 function Reconferir-NaoVerificadas($dir, $pgrestoreExe, $fora) {
   $copias = @(Get-ChildItem $dir -Filter 'db-*.dump.enc' -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'db-*.dump.enc' -and $_.Name -ne $fora })
@@ -249,6 +310,15 @@ function Reconferir-NaoVerificadas($dir, $pgrestoreExe, $fora) {
   foreach ($c in $copias) {
     $l = Ler-Lado $c.FullName
     if ($null -eq $l -or $l.erro -or $l.verificada -or $l.recusada) { continue }
+    # Pendencia do R5: a copia "verificada" so pelo indice (versao anterior) tambem e lida inteira agora (.marcaAntiga).
+    $origem = if ($l.marcaAntiga) { 'conferida so pelo indice (pg_restore --list) por uma versao anterior' } else { 'gravada sem o pg_restore' }
+    # EDGE-R6-05: o espaco medido ANTES de decifrar cada copia, em qualquer caminho (o sucesso e a falha, inclusive a falha antes da
+    # medicao do caminho principal). Sem lugar: esta e as seguintes ficam como estao (nao verificadas) para a proxima execucao.
+    $semLugar = Falta-EspacoParaDecifrar $c.Length
+    if ($semLugar) {
+      Reg ("(aviso) a conferencia das copias nao verificadas fica para a proxima execucao: {0} - a copia {1} segue nao verificada" -f $semLugar, $c.Name)
+      break
+    }
     $n++
     $claro = Join-Path $env:TEMP ("regem-bak-{0}-conf{1}.dump" -f $stamp, $n)
     try {
@@ -281,12 +351,13 @@ function Reconferir-NaoVerificadas($dir, $pgrestoreExe, $fora) {
         $novo['recusada'] = $true
         $novo['motivo'] = "recusada na conferencia posterior: $recusa"
         Gravar-Lado ($c.FullName + '.integridade.json') $novo
-        Reg ("(aviso) a copia {0}, gravada sem o pg_restore, foi RECUSADA na conferencia de agora: {1}" -f $c.Name, $recusa)
+        Reg ("(aviso) a copia {0}, {1}, foi RECUSADA na conferencia de agora: {2}" -f $c.Name, $origem, $recusa)
       } else {
         $novo['verificada'] = $true
+        $novo['leitura'] = 'integral'
         $novo['motivo'] = $null
         Gravar-Lado ($c.FullName + '.integridade.json') $novo
-        Reg ("a copia {0}, gravada sem o pg_restore, foi conferida agora pelo pg_restore - passa a copia confirmada" -f $c.Name)
+        Reg ("a copia {0}, {1}, foi conferida agora pela leitura integral do pg_restore - passa a copia confirmada" -f $c.Name, $origem)
       }
     } catch {
       Reg ("(aviso) nao consegui conferir agora a copia {0}: {1} - segue nao verificada (a proxima execucao tenta de novo)" -f $c.Name, $_.Exception.Message)
@@ -306,6 +377,7 @@ function DecDpapi($v) {
 $destino = $null
 $lado = $null
 $copiaConfirmada = $false
+$pgrestoreExe = $null
 try {
   $envF = Join-Path $Raiz ".env.local"
   if (-not (Test-Path $envF)) { throw ".env.local nao encontrado: $envF" }
@@ -316,13 +388,17 @@ try {
 
   # DISCO: sem esta checagem, o pg_dump enchia o disco, falhava no meio e deixava um dump
   # EM TEXTO PURO no %TEMP% (o Remove-Item nunca rodava) - mais disco ocupado e PII solta.
-  $unidade = (Split-Path $env:TEMP -Qualifier)
-  $livreMb = [int]((Get-PSDrive -Name $unidade.TrimEnd(':')).Free / 1MB)
-  if ($livreMb -lt $MinimoLivreMb) {
-    throw ("espaco livre insuficiente em {0} ({1} MB livres, minimo {2} MB) - backup NAO feito" -f $unidade, $livreMb, $MinimoLivreMb)
+  # EDGE-R7-01: a reserva comparada em BYTES (inteiro de 64 bits) - o MB arredondado deixava passar ate meio MB abaixo da reserva.
+  $espaco = Medir-EspacoLivre
+  $unidade = $espaco.unidade
+  $livreMb = $espaco.mb
+  if ($espaco.bytes -lt ([int64]$MinimoLivreMb * [int64]1MB)) {
+    throw ("espaco livre insuficiente em {0} ({1} bytes livres, minimo {2} MB = {3} bytes) - backup NAO feito" -f $unidade, $espaco.bytes, $MinimoLivreMb, ([int64]$MinimoLivreMb * [int64]1MB))
   }
 
   $pgdumpExe = Escolher-PgDump $base
+  # EDGE-R5-15: o pg_restore escolhido ANTES do pg_dump - a reconferencia das copias anteriores roda tambem se o pg_dump falhar.
+  $pgrestoreExe = Escolher-PgRestore $pgdumpExe
   Reg "iniciando pg_dump $pgdumpExe (livre em ${unidade} ${livreMb} MB)"
   & $pgdumpExe --format=custom --file $tmp $dburl
   if ($LASTEXITCODE -ne 0) { throw "pg_dump falhou (rc=$LASTEXITCODE)." }
@@ -338,7 +414,6 @@ try {
   # EDGE-R1-85: o conteudo conferido ANTES da cifra e da retencao (uma copia ilegivel nunca empurra as boas para fora).
   $verificada = $false
   $naoVerificada = $null
-  $pgrestoreExe = Escolher-PgRestore $pgdumpExe
   if ($pgrestoreExe) {
     $recusa = Conferir-Dump $pgrestoreExe $tmp
     if ($recusa) { throw $recusa }
@@ -354,7 +429,9 @@ try {
   # EDGE-R1-86: a soma vai ao lado ANTES da copia - uma copia ainda sendo gravada (ou cortada) nunca casa com ela.
   $soma = Soma-DosBytes $enc
   $lado = $destino + '.integridade.json'
-  Gravar-Lado $lado ([ordered]@{ sha256 = $soma; bytes = $enc.Length; verificada = $verificada; motivo = $naoVerificada; em = (Get-Date).ToString('o') })
+  # Pendencia do R5: a marca leitura = 'integral' diz que a conferencia foi a leitura INTEIRA (a versao anterior lia so o indice).
+  $leitura = if ($verificada) { 'integral' } else { $null }
+  Gravar-Lado $lado ([ordered]@{ sha256 = $soma; bytes = $enc.Length; verificada = $verificada; leitura = $leitura; motivo = $naoVerificada; em = (Get-Date).ToString('o') })
   [IO.File]::WriteAllBytes($destino, $enc)
   Apagar-Temp
   # EDGE-R1-58: "feito" so com o disco confirmando - o tamanho da copia no disco e o que foi cifrado (e e esse que o
@@ -418,7 +495,7 @@ try {
 
   $conferencia = if ($verificada) { 'conferida pelo pg_restore' } else { "NAO VERIFICADA: $naoVerificada" }
   Reg ("OK: {0} ({1} MB cifrados, retencao {2}d, {3})" -f (Split-Path $destino -Leaf), [int]($enc.Length / 1MB), $Reter, $conferencia)
-  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma; verificada = $verificada; aviso = $naoVerificada })
+  Gravar-Resultado $true $null (Split-Path $destino -Leaf) $gravado ([ordered]@{ sha256 = $soma; verificada = $verificada; leitura = $leitura; aviso = $naoVerificada })
 
   # EDGE-R2-22: com o pg_restore aqui, as copias que ficaram NAO VERIFICADAS (gravadas sem ele) sao conferidas agora - depois do
   # resultado de hoje gravado e da retencao (nao confere o que ja saiu); a falha desta parte nunca derruba o backup de hoje.
@@ -439,5 +516,20 @@ try {
     try { [IO.File]::Delete($destino + '.integridade.json.tmp') } catch {}
   }
   Gravar-Resultado $false $msg $null 0
+  # EDGE-R5-15 (auditoria do Edge R5, PDF cb7ad9c3): com o pg_restore aqui, as copias anteriores nao verificadas (gravadas sem ele, ou
+  # conferidas so pelo indice) sao lidas inteiras MESMO com a de hoje falhando - antes so no sucesso, e enquanto a diaria falhava a
+  # saude mostrava "nenhuma copia" com uma copia legivel na pasta. O erro desta tentativa FICA no resultado (gravado acima; a
+  # reconferencia so mexe no registro ao lado de cada copia) e a retencao NAO roda no caminho da falha: nenhuma copia sai por idade
+  # enquanto a diaria estiver falhando.
+  # EDGE-R5-15, reteste (PDF 4019f579): a falha antes da escolha das ferramentas (o .env.local) usa a MESMA busca do caminho principal
+  # - antes, so o embutido, e com o PostgreSQL do sistema (no PATH) nada era conferido. EDGE-R6-05: o espaco e medido dentro da
+  # conferencia, antes de cada copia decifrada (sem lugar, fica para a proxima execucao).
+  if (-not $pgrestoreExe) {
+    try { $pgrestoreExe = Escolher-PgRestore (Escolher-PgDump $base) } catch {}
+  }
+  if ($pgrestoreExe) {
+    $foraHoje = if ($destino) { Split-Path $destino -Leaf } else { $null }
+    try { Reconferir-NaoVerificadas $bakDir $pgrestoreExe $foraHoje } catch { Reg "(aviso) a conferencia das copias nao verificadas falhou: $($_.Exception.Message)" }
+  }
   throw
 }

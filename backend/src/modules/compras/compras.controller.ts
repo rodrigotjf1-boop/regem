@@ -8,7 +8,6 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { periodoDaConsulta } from '../../common/periodo';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -31,16 +30,18 @@ export class ComprasController {
   constructor(private readonly service: ComprasService) {}
 
   // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` corta as listas JÁ RECEBIDAS pela data do recebimento;
-  // as que aguardam vêm sempre. Sem período, tudo.
+  // as que aguardam vêm sempre. Sem período, tudo. `?dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA.
   @Get('listas')
   @RequirePerm('estoque', 'ver')
-  listListas(
+  async listListas(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
+    @Query('dias') dias?: string,
   ) {
-    return this.service.listListas(user.tenantId, atual, periodoDaConsulta(inicio, fim), !!user.permissoes?.ver_financeiro);
+    const periodo = await this.service.periodoDaLista(user.tenantId, atual, { inicio, fim, dias });
+    return this.service.listListas(user.tenantId, atual, periodo, !!user.permissoes?.ver_financeiro);
   }
 
   @Get('sugestao')

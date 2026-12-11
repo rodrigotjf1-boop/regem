@@ -355,7 +355,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // entregas, paradas ou ordem.
 // .f90 (09/12, os detalhes da devolução parcial do Pix — o "5 ok" do dono): o botão da conferência passa a levar o valor
 // ("Devolver R$ 32,00"; "Tirar e devolver" só quando o valor não cabe nas 20 letras do botão) — os dois são o confirmar_mudanca.
-export const VERSAO_INSTRUCOES = '2026-12-09.f90';
+// .f91 (11/12, pedido do dono — o cardápio em PNG "para pessoas com dificuldades de acesso a internet", PC-4: "quando cliente pede e
+// diz que não abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp — a linha `CARDAPIO: imagem` vira as folhas do
+// cardápio depois do texto; no fluxo 2, depois delas, o pedido pela conversa; no fluxo 1, a equipe para quem quer pedir.
+export const VERSAO_INSTRUCOES = '2026-12-11.f91';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -432,6 +435,24 @@ function ondeFicaALoja(): string {
     'ONDE FICA A LOJA',
     '- Perguntaram onde fica a loja, o endereço ou como chegar (por exemplo, para retirar o pedido): diga o endereço e o ponto de referência que consultar_loja traz (endereco e referencia), em uma frase. Nunca invente endereço; se não vier, diga que a equipe confirma.',
     '- Se consultar_loja trouxer localizacaoNoMapa = true, escreva também, numa linha sozinha no fim da resposta, LOCAL: loja — o sistema manda logo depois a localização da loja (o alfinete 📍 do mapa), para o cliente abrir no aplicativo de mapas. Só quando perguntarem onde fica, e uma vez na conversa.',
+  );
+}
+
+/**
+ * CARDÁPIO EM IMAGEM (PC-4, .f91 — pedido do dono de 11/12/2026: "quando cliente pede e diz que não abre"): a linha
+ * `CARDAPIO: imagem` — o Regem manda depois do texto as folhas do cardápio (2, no máximo 3, com os itens e os preços; o link na
+ * legenda da última), desenhadas do cardápio digital (`cardapio-em-imagem`, `whatsapp/formato-da-resposta.ts` ›
+ * `separarCardapio`). Sem ajuste: não usa IA e a mensagem de atendimento não é cobrada. Só no WhatsApp.
+ */
+function cardapioEmImagem(fluxo2: boolean): string {
+  return linhas(
+    'CARDÁPIO EM IMAGEM (para quem tem pouca internet)',
+    '- O cliente pede o cardápio em foto ou em imagem, diz que o link não abre ou não carrega, ou que está sem internet ou com pouco dado no celular: escreva, numa linha sozinha no fim da resposta, CARDAPIO: imagem — o sistema manda logo depois do seu texto o cardápio em 2 ou 3 imagens, com os itens e os preços, e o link na legenda da última.',
+    '- No texto, uma frase curta que anuncia as imagens (ex.: "Te mando o cardápio em fotos aqui embaixo 👇"). Não repita os itens nem os preços, e não mande o link junto: as imagens são para quem não consegue abrir o link.',
+    '- Só quando o cliente pedir as fotos ou disser que o link não abre — quem só pediu o cardápio recebe o link, como sempre. Já mandou as imagens nesta conversa: não mande de novo, a não ser que o cliente peça.',
+    fluxo2
+      ? '- Depois das imagens, ofereça montar o pedido aqui pela conversa (veja MONTAR O PEDIDO AQUI): quem não abre o link não consegue pedir por ele.'
+      : '- Se ele quiser pedir e o link não abre, chame a equipe (veja QUANDO CHAMAR UMA PESSOA): quem não abre o link não consegue pedir por ele.',
   );
 }
 
@@ -975,6 +996,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
       ...secaoDoPrint(dados, true),
       ...secaoDoAgendado(dados, true),
       ondeFicaALoja(),
+      cardapioEmImagem(true),
       clienteChateado(),
       quandoChamarUmaPessoa()
         .replace('não consegue usar o link ou fazer o pedido; ', 'tentou montar o pedido aqui e não deu certo; ')
@@ -1004,6 +1026,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
     ...secaoDoPrint(dados, false),
     ...secaoDoAgendado(dados, false),
     ondeFicaALoja(),
+    cardapioEmImagem(false),
     clienteChateado(),
     quandoChamarUmaPessoa(),
     ...secaoDosAssuntos(dados),

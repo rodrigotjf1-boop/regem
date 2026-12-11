@@ -7,7 +7,6 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
-import { periodoDaConsulta } from '../../common/periodo';
 import { VistoriaService } from './vistoria.service';
 import { CreateVistoriaDto } from './dto/create-vistoria.dto';
 
@@ -34,14 +33,17 @@ export class VistoriaController {
     return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
   }
 
-  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` limita pela data da vistoria; sem eles, tudo.
+  // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` (ou `?dias=N`) limita pela data da vistoria; sem eles, tudo.
   @Get()
-  findAll(
+  async findAll(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
+    @Query('dias') dias?: string,
   ) {
-    return this.service.findAll(user.tenantId, atual, periodoDaConsulta(inicio, fim));
+    // `?dias=N` (EST-R1-97 R2): os últimos N dias no dia da LOJA, resolvidos aqui — a tela não sabe o fuso dela.
+    const periodo = await this.service.periodoDaLista(user.tenantId, atual, { inicio, fim, dias });
+    return this.service.findAll(user.tenantId, atual, periodo);
   }
 }

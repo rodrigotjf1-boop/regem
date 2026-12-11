@@ -897,9 +897,102 @@ try {
       '"X-Burger": não deu para conferir agora o iFood e a 99 — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".',
     );
     // a tela usa a regra: o "em todos" para quando falta um canal, e o "Reativar" exige o conjunto inteiro conhecido
-    assert.match(fonteCatalogo, /destinosDoTodos\(p, \{ ifood: ligIfood, n99: lig99 \}\)/);
+    assert.match(fonteCatalogo, /destinosDoTodos\(p, \{ ifood: ligIfood, n99: lig99, totem: ligTotem, tv: ligTv \}\)/);
     assert.match(fonteCatalogo, /if \(faltam\.length\) return void toast\.error\(avisoDoTodosSemLeitura\(p\.nome, faltam\)\)/);
     assert.match(fonteCatalogo, /const tudoPausado = \(p: any\) => !destinos\(p\)\.faltam\.length &&/);
+  });
+
+  caso('TT-5/TT-6: o totem (com código PDV) e a TV no "em todos"; o esgotado do estoque tira os dois; sem leitura, faltam', () => {
+    const fora = { noIfood: false, na99: false };
+    // ligados e lidos: os dois entram
+    assert.deepEqual(c.destinosDoTodos({ ...fora, codigo: '2051' }, { ifood: false, n99: false, totem: true, tv: true }), {
+      canais: ['regem', 'gogem', 'regemboard'],
+      faltam: [],
+    });
+    // não lidos (nunca houve uma leitura boa): faltam — o "em todos" não age (INT-R1-60)
+    assert.deepEqual(c.destinosDoTodos({ ...fora, codigo: '2051' }, { ifood: false, n99: false, totem: null, tv: null }), {
+      canais: ['regem'],
+      faltam: ['gogem', 'regemboard'],
+    });
+    // a chamada antiga (sem o totem e a TV) segue igual: ausente = não ligado
+    assert.deepEqual(c.destinosDoTodos({ ...fora, codigo: '2051' }, { ifood: false, n99: false }), { canais: ['regem'], faltam: [] });
+    // sem código PDV não vai ao totem; a TV não liga pelo código
+    assert.deepEqual(c.destinosDoTodos({ ...fora, codigo: '  ' }, { ifood: false, n99: false, totem: true, tv: true }), {
+      canais: ['regem', 'regemboard'],
+      faltam: [],
+    });
+    // esgotado do estoque (TT-6): nem destino nem falta — o controle fica desligado até repor
+    assert.deepEqual(c.destinosDoTodos({ ...fora, codigo: '2051', pausadoEstoque: true }, { ifood: false, n99: false, totem: null, tv: null }), {
+      canais: ['regem'],
+      faltam: [],
+    });
+    // "permite vender sem estoque" não é esgotado
+    assert.deepEqual(
+      c.destinosDoTodos({ ...fora, codigo: '2051', pausadoEstoque: true, permiteNegativo: true }, { ifood: false, n99: false, totem: true, tv: true }).canais,
+      ['regem', 'gogem', 'regemboard'],
+    );
+    assert.equal(
+      c.avisoDoTodosSemLeitura('X-Burger', ['gogem', 'regemboard']),
+      '"X-Burger": não deu para conferir agora o totem e a TV — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".',
+    );
+  });
+
+  caso('TT-9: "pausado em algum canal" com o totem e a TV só com a ligação viva; o totem sem código não conta', () => {
+    assert.equal(c.pausadoEmAlgumCanal({ codigo: '1', canaisPausados: ['gogem'] }, false, false, true), true);
+    assert.equal(c.pausadoEmAlgumCanal({ codigo: '1', canaisPausados: ['gogem'] }, false, false, false), false);
+    assert.equal(c.pausadoEmAlgumCanal({ codigo: '', canaisPausados: ['gogem'] }, false, false, true), false);
+    assert.equal(c.pausadoEmAlgumCanal({ canaisPausados: ['regemboard'] }, false, false, false, true), true);
+    assert.equal(c.pausadoEmAlgumCanal({ canaisPausados: ['regemboard'] }, false, false, true, false), false);
+    assert.equal(c.pausadoNoTotem({ canaisPausados: ['regemboard'] }), false);
+    assert.equal(c.esgotadoNaTv({ canaisPausados: null }), false);
+  });
+
+  caso('TT-1: a leitura do totem e da TV em três estados; a faixa diz o que não foi lido', () => {
+    assert.deepEqual(c.totemETvDaLeitura({ ok: true, valor: { totem: true, tv: false, semConexao: false } }), { totem: true, tv: false });
+    // valor estranho (servidor antigo) não liga: "não sei"
+    assert.deepEqual(c.totemETvDaLeitura({ ok: true, valor: { totem: null, tv: 'sim' } }), { totem: null, tv: null });
+    assert.deepEqual(c.totemETvDaLeitura({ ok: false, recusada: true }), { totem: false, tv: false });
+    assert.deepEqual(c.totemETvDaLeitura({ ok: false, recusada: false }), { totem: null, tv: null });
+    assert.equal(c.avisoDaLeituraDoTotemETv({ totem: true, tv: false }, { totem: true, tv: true }), null);
+    assert.equal(
+      c.avisoDaLeituraDoTotemETv({ totem: null, tv: null }, { totem: false, tv: false }),
+      'Não deu para conferir agora a ligação do totem (GoGeM) e da TV (RegeMBoard): as colunas deles só aparecem quando a leitura der certo.',
+    );
+    assert.equal(
+      c.avisoDaLeituraDoTotemETv({ totem: null, tv: true }, { totem: true, tv: true }),
+      'Não consegui conferir agora a ligação do totem (GoGeM) — mostrando a última leitura.',
+    );
+    // a tela junta a faixa dos apps com a do totem e da TV, e as colunas só com a ligação viva
+    assert.match(fonteCatalogo, /avisoDaLeituraDoTotemETv\(lidoTotemTv, jaLidoTotemTv\)/);
+    assert.match(fonteCatalogo, /\.\.\.\(comTotem \? \[\{ titulo: 'Totem \(GoGeM\)', celula: colunaTotem \}\] : \[\]\)/);
+    assert.match(fonteCatalogo, /\.\.\.\(comTv \? \[\{ titulo: 'TV \(RegeMBoard\)', celula: colunaTv \}\] : \[\]\)/);
+  });
+
+  caso('TT-10: o "Ao salvar" com o totem e a TV; publicar no totem só quando muda o que ele segue', () => {
+    const CT = { ...CTX, comTotem: true, comTv: true };
+    const r = plano({ nome: 'X-Bacon da casa', precoRegem: '41,90' }, CT);
+    assert.equal(r.totem.vai[0], 'o nome');
+    assert.match(r.totem.vai[1], /^o preço .*39,90.*41,90/);
+    assert.equal(r.totem.nada, null);
+    assert.equal(r.publicaNoTotem, true);
+    assert.match(r.tv, /^nada muda na TV/);
+    // a foto e a categoria do totem são do painel do GoGeM: nada a publicar, a atenção diz onde
+    const f = plano({ imagemRef: 'https://x/b.jpg', categoriaId: 'b' }, CT);
+    assert.deepEqual(f.totem.vai, []);
+    assert.equal(f.publicaNoTotem, false);
+    assert.deepEqual(f.totem.atencao, ['a foto do totem muda no painel do GoGeM', 'a categoria do totem muda no painel do GoGeM']);
+    assert.match(f.totem.nada, /^nada muda no totem/);
+    // trocar o código: o totem liga pelo código
+    assert.match(plano({ codigo: '3000' }, CT).totem.atencao[0], /^o totem liga o produto pelo código: com o código 3000/);
+    // sem código PDV: não vai
+    assert.match(plano({ nome: 'Outro' }, CT, { ...P, codigo: '' }).totem.atencao[0], /^não vai: o produto não tem código PDV/);
+    assert.equal(plano({ nome: 'Outro' }, CT, { ...P, codigo: '' }).publicaNoTotem, false);
+    // sem as ligações: nada do totem nem da TV
+    const s = plano({ nome: 'X-Bacon da casa' });
+    assert.deepEqual([s.totem, s.tv, s.publicaNoTotem], [null, null, false]);
+    // a tela publica ao mudar a pausa do totem e ao salvar o que o totem segue
+    assert.match(fonteCatalogo, /if \(canal === CANAL_DO_TOTEM && r\.mudou\) void publicarNoTotem\(\[p\.id\]\)/);
+    assert.match(fonteCatalogo, /if \(totem\) void publicarNoTotem\(\[editando\.id\]\)/);
   });
 
   caso('INT-R1-54 (rodada 2): a RECUSA (403/404) depois de um 200 não deixa o "Conectado" (nem o "Conectar") de antes como atual', () => {

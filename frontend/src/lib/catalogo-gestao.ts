@@ -9,6 +9,12 @@
 //   • 99 (fase F2, mig 401/402) — o preço na 99 (`preco99`, só com o direito "Preço e pausa na 99" ligado), o "está no
 //     cardápio da 99" (`na99`) e o "Pausado na 99" ('99food' em `canaisPausados`). O esgotado também pausa lá. Vão à 99
 //     na hora, item a item; o código NÃO muda lá (a 99 não troca o código de um item).
+//   • Totem (GoGeM; protótipo `regem-catalogo-totem-tv.html`, TT-1 a TT-10) — segue o Regem no nome, na descrição e no preço
+//     de venda, pelo código PDV (sem código, não vai ao totem). A pausa é o canal 'gogem' em `canaisPausados` (o mesmo que o
+//     painel do GoGeM grava); a tela publica no totem na hora (TT-3). Só com a ligação viva nesta loja (TT-1).
+//   • TV (RegeMBoard) — só "à venda / esgotado": o canal 'regemboard' em `canaisPausados` (mig 573, TT-4). Vale para
+//     qualquer produto (o painel da TV escolhe quais aparecem). Só com a ligação viva nesta loja (TT-1).
+//   O esgotado do estoque já tira dos dois; o controle fica desligado até repor (TT-6).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,6 +58,50 @@ export function pausaNoRegem(p: Pick<ProdutoDaGestao, 'disponivelBalcao' | 'disp
 export const pausadoNoIfood = (p: ProdutoDaGestao) => canaisPausados(p).includes('ifood');
 export const pausadoNa99 = (p: ProdutoDaGestao) => canaisPausados(p).includes('99food');
 
+/** O canal do totem (GoGeM) e o da TV (RegeMBoard) na pausa por canal — os nomes que o servidor aceita (TT-3, TT-4). */
+export const CANAL_DO_TOTEM = 'gogem';
+export const CANAL_DA_TV = 'regemboard';
+export const pausadoNoTotem = (p: ProdutoDaGestao) => canaisPausados(p).includes(CANAL_DO_TOTEM);
+export const esgotadoNaTv = (p: ProdutoDaGestao) => canaisPausados(p).includes(CANAL_DA_TV);
+/** O totem liga o produto pelo código PDV: sem código, nada vai ao totem. */
+export const vaiAoTotem = (p: Pick<ProdutoDaGestao, 'codigo'>) => !!(p.codigo ?? '').trim();
+
+/** As duas ligações novas (TT-1): `true`/`false` lidas agora; `null` = não lida (vale a última leitura boa). */
+export type TotemETv = { totem: boolean | null; tv: boolean | null };
+
+/**
+ * A leitura de "o totem e a TV estão ligados nesta loja?" (`GET /integracoes/publicar/canais`). A consulta que falha (sem
+ * rede, 503) é "não li" — as colunas ficam como estavam (V37, INT-R1-54); a recusa (403/404: o perfil não é de gestão) é
+ * "não". O servidor também devolve `null` na parte que não conseguiu ler (o GoGeM sem resposta, a nuvem fora do ar no
+ * servidor da loja) — só `true` liga a coluna.
+ */
+export function totemETvDaLeitura(l: { ok: true; valor: unknown } | { ok: false; recusada: boolean }): TotemETv {
+  if (!l.ok) return l.recusada ? { totem: false, tv: false } : { totem: null, tv: null };
+  const v = l.valor as any;
+  const um = (x: unknown): boolean | null => (x === true ? true : x === false ? false : null);
+  return { totem: um(v?.totem), tv: um(v?.tv) };
+}
+
+/**
+ * A faixa quando a ligação do totem ou da TV não foi lida agora. `jaLido` = a parte que tem uma leitura boa anterior (a tela
+ * segue com ela). `null` = nada a dizer.
+ */
+export function avisoDaLeituraDoTotemETv(lido: TotemETv, jaLido: { totem: boolean; tv: boolean }): string | null {
+  const falhos = (['totem', 'tv'] as const).filter((k) => lido[k] === null);
+  if (!falhos.length) return null;
+  const NOME = { totem: 'do totem (GoGeM)', tv: 'da TV (RegeMBoard)' } as const;
+  const lista = (ks: readonly ('totem' | 'tv')[]) => (ks.length > 1 ? `${NOME.totem} e ${NOME.tv}` : NOME[ks[0]]);
+  const semAnterior = falhos.filter((k) => !jaLido[k]);
+  const comAnterior = falhos.filter((k) => jaLido[k]);
+  const partes: string[] = [];
+  if (semAnterior.length) {
+    const colunas = semAnterior.length > 1 ? 'as colunas deles só aparecem' : semAnterior[0] === 'totem' ? 'a coluna do totem só aparece' : 'a coluna da TV só aparece';
+    partes.push(`Não deu para conferir agora a ligação ${lista(semAnterior)}: ${colunas} quando a leitura der certo.`);
+  }
+  if (comAnterior.length) partes.push(`Não consegui conferir agora a ligação ${lista(comAnterior)} — mostrando a última leitura.`);
+  return partes.join(' ');
+}
+
 /**
  * A resposta da pausa de UM canal aplicada ao produto da tela (INT-R1-53, auditoria de Integrações R1): SÓ o canal dela.
  * O "Pausar em todos" grava os canais em paralelo e as respostas voltam em qualquer ordem; cada uma traz a lista INTEIRA
@@ -87,11 +137,11 @@ export function aplicarPausaDoCanal<T extends ProdutoDaGestao>(
  * (nem vira "Reativar") até a leitura dizer.
  */
 export function destinosDoTodos(
-  p: Pick<ProdutoDaGestao, 'noIfood' | 'na99'>,
-  ligados: { ifood: boolean | null; n99: boolean | null },
-): { canais: CanalDaGestao[]; faltam: ('ifood' | '99food')[] } {
-  const canais: CanalDaGestao[] = ['regem'];
-  const faltam: ('ifood' | '99food')[] = [];
+  p: Pick<ProdutoDaGestao, 'noIfood' | 'na99' | 'codigo' | 'pausadoEstoque' | 'permiteNegativo'>,
+  ligados: { ifood: boolean | null; n99: boolean | null; totem?: boolean | null; tv?: boolean | null },
+): { canais: CanalDoTodos[]; faltam: CanalDeFora[] } {
+  const canais: CanalDoTodos[] = ['regem'];
+  const faltam: CanalDeFora[] = [];
   if (p.noIfood === true) {
     if (ligados.ifood === true) canais.push('ifood');
     else if (ligados.ifood === null) faltam.push('ifood');
@@ -100,18 +150,30 @@ export function destinosDoTodos(
     if (ligados.n99 === true) canais.push('99food');
     else if (ligados.n99 === null) faltam.push('99food');
   }
+  // O totem e a TV (TT-5): o totem só com código PDV; os dois ficam de fora com o esgotado do estoque — o controle está
+  // desligado até repor (TT-6). Sem a ligação lida (`null`), falta — como o iFood e a 99 (INT-R1-60). Ausente = não ligado.
+  const semEstoque = esgotado(p);
+  if (vaiAoTotem(p) && !semEstoque) {
+    if (ligados.totem === true) canais.push(CANAL_DO_TOTEM);
+    else if (ligados.totem === null) faltam.push(CANAL_DO_TOTEM);
+  }
+  if (!semEstoque) {
+    if (ligados.tv === true) canais.push(CANAL_DA_TV);
+    else if (ligados.tv === null) faltam.push(CANAL_DA_TV);
+  }
   return { canais, faltam };
 }
 
 /** A frase do "em todos" que não pode agir porque falta ler um canal (INT-R1-60). */
-export function avisoDoTodosSemLeitura(nome: string, faltam: ('ifood' | '99food')[]): string {
-  const quais = faltam.map((c) => (c === 'ifood' ? 'o iFood' : 'a 99'));
+export function avisoDoTodosSemLeitura(nome: string, faltam: CanalDeFora[]): string {
+  const NOME: Record<CanalDeFora, string> = { ifood: 'o iFood', '99food': 'a 99', gogem: 'o totem', regemboard: 'a TV' };
+  const quais = faltam.map((c) => NOME[c]);
   const lista = quais.length > 1 ? `${quais.slice(0, -1).join(', ')} e ${quais[quais.length - 1]}` : quais[0];
   return `"${nome}": não deu para conferir agora ${lista} — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".`;
 }
 
 /** Esgotado pelo estoque (todas as lojas): pausa o balcão, o cardápio, o iFood e a 99, até o estoque voltar. */
-export const esgotado = (p: ProdutoDaGestao) => p.pausadoEstoque === true && p.permiteNegativo !== true;
+export const esgotado = (p: Pick<ProdutoDaGestao, 'pausadoEstoque' | 'permiteNegativo'>) => p.pausadoEstoque === true && p.permiteNegativo !== true;
 
 const temValor = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
 
@@ -121,12 +183,14 @@ export const semPrecoNoIfood = (p: ProdutoDaGestao) => p.noIfood === true && !te
 /** Está na 99 e sem o preço de lá: o Regem não muda o preço lá (o "Exportar catálogo" da 99 manda o de venda). */
 export const semPrecoNa99 = (p: ProdutoDaGestao) => p.na99 === true && !temValor(p.preco99);
 
-/** Pausado em algum canal (o Regem, ou o iFood / a 99 quando o produto está lá). */
-export function pausadoEmAlgumCanal(p: ProdutoDaGestao, comIfood: boolean, com99 = false): boolean {
+/** Pausado em algum canal (o Regem, ou o iFood / a 99 quando o produto está lá; o totem e a TV ligados — TT-9). */
+export function pausadoEmAlgumCanal(p: ProdutoDaGestao, comIfood: boolean, com99 = false, comTotem = false, comTv = false): boolean {
   return (
     pausaNoRegem(p).pausado ||
     (comIfood && p.noIfood === true && pausadoNoIfood(p)) ||
-    (com99 && p.na99 === true && pausadoNa99(p))
+    (com99 && p.na99 === true && pausadoNa99(p)) ||
+    (comTotem && vaiAoTotem(p) && pausadoNoTotem(p)) ||
+    (comTv && esgotadoNaTv(p))
   );
 }
 
@@ -191,6 +255,10 @@ export function edicaoInicial(p: ProdutoDaGestao): EdicaoDoProduto {
 }
 
 export type CanalDaGestao = 'regem' | 'ifood' | '99food';
+/** Os canais do "Pausar em todos": os da gestão, o totem e a TV (TT-5). */
+export type CanalDoTodos = CanalDaGestao | 'gogem' | 'regemboard';
+/** Os canais de fora do Regem, que dependem de uma leitura para saber se estão ligados. */
+export type CanalDeFora = Exclude<CanalDoTodos, 'regem'>;
 
 export type PlanoDaEdicao = {
   erros: string[];
@@ -204,6 +272,12 @@ export type PlanoDaEdicao = {
   n99Vai: string[];
   /** O que NÃO vai à 99 (e por quê). */
   n99Atencao: string[];
+  /** O totem (TT-10), só com ele ligado: o que vai (e o Regem publica ao salvar) e o que não vai; `null` = sem a linha. */
+  totem: { vai: string[]; atencao: string[]; nada: string | null } | null;
+  /** A TV (TT-10), só com ela ligada: a frase de que nada muda lá; `null` = sem a linha. */
+  tv: string | null;
+  /** Publicar no totem depois de gravar (TT-10): o nome, a descrição ou o preço de venda mudaram e o produto vai ao totem. */
+  publicaNoTotem: boolean;
   mudou: boolean;
   /** As gravações, na ordem: o PATCH do cadastro, depois os preços, depois as pausas. */
   patch: Record<string, unknown>;
@@ -237,6 +311,9 @@ export function analisarEdicao(
   ctx: {
     comIfood: boolean;
     com99?: boolean;
+    /** O totem e a TV ligados nesta loja (TT-1); ausente = não. */
+    comTotem?: boolean;
+    comTv?: boolean;
     podeMudarPreco: boolean;
     outros: Pick<ProdutoDaGestao, 'id' | 'nome' | 'codigo'>[];
     categorias: CategoriaDaGestao[];
@@ -379,8 +456,34 @@ export function analisarEdicao(
     }
   }
 
+  // O totem (TT-10): segue o Regem no nome, na descrição e no preço de venda, pelo código PDV; a foto e a categoria do totem
+  // são do painel do GoGeM. O que vai, o Regem publica ao salvar (TT-3).
+  let totem: PlanoDaEdicao['totem'] = null;
+  let publicaNoTotem = false;
+  if (ctx.comTotem) {
+    if (!cod) totem = { vai: [], atencao: ['não vai: o produto não tem código PDV (é pelo código que o totem liga o produto)'], nada: null };
+    else {
+      const vai: string[] = [];
+      const atencao: string[] = [];
+      if ('nome' in patch) vai.push('o nome');
+      if ('descricao' in patch) vai.push('a descrição');
+      const precoNovo = precos.find((x) => x.canal === 'regem');
+      if (precoNovo) vai.push(`o preço ${deAte(p.precoVenda, precoNovo.valor)}`);
+      if ('codigo' in patch && codAntes) atencao.push(`o totem liga o produto pelo código: com o código ${cod}, confira o produto no painel do GoGeM`);
+      if ('imagemRef' in patch) atencao.push('a foto do totem muda no painel do GoGeM');
+      if ('categoriaId' in patch) atencao.push('a categoria do totem muda no painel do GoGeM');
+      publicaNoTotem = vai.length > 0;
+      totem = {
+        vai,
+        atencao,
+        nada: vai.length ? null : 'nada muda no totem (vão o nome, a descrição e o preço de venda; a foto e a categoria do totem são do painel do GoGeM)',
+      };
+    }
+  }
+  const tv = ctx.comTv ? 'nada muda na TV: ela recebe só "à venda / esgotado"; o nome e o preço da TV são do painel do RegeMBoard' : null;
+
   const mudou = Object.keys(patch).length > 0 || precos.length > 0 || pausas.length > 0;
-  return { erros, regem, ifoodVai, ifoodAtencao, n99Vai, n99Atencao, mudou, patch, precos, pausas };
+  return { erros, regem, ifoodVai, ifoodAtencao, n99Vai, n99Atencao, totem, tv, publicaNoTotem, mudou, patch, precos, pausas };
 }
 
 /**

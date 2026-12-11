@@ -77,6 +77,19 @@ export interface MensagemDoMister {
   midia?: MidiaDoMister | null;
   /** M6b: o hash do aparelho (pela API oficial) — anotado só quando a mensagem é nova (ERR-648). */
   aparelho?: string | null;
+  /**
+   * H3 (mig 574): a pessoa respondeu CITANDO uma mensagem — o id dela. A Meta manda no `context` só o id (e quem mandou),
+   * nunca o texto (o Hermes 1.0.1 lê o mesmo `context.id`, `whatsapp_cloud/adapter.py`). A encaminhada não conta.
+   */
+  cita?: string | null;
+}
+
+/** H3: o id da mensagem citada na resposta da Meta, ou null (encaminhada, sem `context`, id estranho). */
+export function citaDaMeta(m: any): string | null {
+  const ctx = m?.context;
+  if (!ctx || typeof ctx !== 'object' || ctx.forwarded === true || ctx.frequently_forwarded === true) return null;
+  const id = typeof ctx.id === 'string' ? ctx.id.trim() : '';
+  return /^[\w.=:+/-]{1,200}$/.test(id) ? id : null;
 }
 
 /** ERR-648 (rodada 7, MIS-A-12): a Meta reenvia por até 7 dias; mais velha que isso não é tratada. */
@@ -300,6 +313,8 @@ export class MisterEntradaService {
         codigoDoModelo: m?.type === 'button' && m?.button?.payload ? String(m.button.payload) : null,
         // M3a: a foto (`type: image`) ou o arquivo (`type: document`) — o conteúdo se baixa pelo id.
         midia: midiaDaMeta(m),
+        // H3: respondeu citando uma mensagem (o toque num botão também traz o `context`, mas o botão não vira pergunta).
+        cita: citaDaMeta(m),
       };
       // Versão 6, M6b (A1.0, mig 484): só ANOTA o hash do aparelho, antes de tratar (a mensagem que liga o telefone não
       // conta, porque o vínculo ainda não existe). Falhar aqui nunca impede a resposta. ERR-648: anotado em `receber`, DEPOIS
@@ -435,7 +450,7 @@ export class MisterEntradaService {
 
     const alvo = await this.empresaDaConversa(tel, e, vinculos);
     if ('desfecho' in alvo) return alvo;
-    return this.atender(tel, alvo.vinculo, alvo.texto, e.wamid ?? null, e.wamid ?? null, e.midia ?? null);
+    return this.atender(tel, alvo.vinculo, alvo.texto, e.wamid ?? null, e.wamid ?? null, e.midia ?? null, e.cita ?? null);
   }
 
   /**
@@ -762,6 +777,7 @@ export class MisterEntradaService {
     chave: string | null,
     wamid: string | null,
     midia: MidiaDoMister | null = null,
+    cita: string | null = null,
   ): Promise<{ desfecho: Desfecho; tenantId: string }> {
     await this.db.execute(sql`update mister_vinculo set ultima_entrada_em = now() where id = ${v.id}::uuid`);
     const nome = primeiroNome(v.nome);
@@ -819,7 +835,7 @@ export class MisterEntradaService {
     }
     // A foto lida vira a pergunta: não é comando (PARAR/VOLTAR) nem o texto que completa um documento.
     if (daFoto) {
-      const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, daFoto.pergunta, chave, wamid);
+      const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, daFoto.pergunta, chave, wamid, cita);
       return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
     }
     if (ehPararAvisos(texto)) {
@@ -853,7 +869,8 @@ export class MisterEntradaService {
     // 20 kg") não passa mais por leitores de código: vai à IA, que vê o trabalho em andamento e grava pela ferramenta
     // (`documento_em_andamento`, `lista_de_compras`). Os botões continuam como atalho.
     // Uma pergunta: entra na fila com a empresa, a pessoa, a loja e o nível DESTE vínculo, e o agente é acordado.
-    const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, texto, chave, wamid);
+    // H3 (mig 574): a resposta que CITA uma mensagem do Mister leva o id da citada — o agente busca o texto que foi mandado.
+    const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, texto, chave, wamid, cita);
     return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
   }
 

@@ -1429,6 +1429,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2249,6 +2257,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2325,18 +2341,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "dias",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
+            "description": ""
           }
         }
       }
@@ -4145,6 +4162,14 @@
           },
           {
             "name": "fim",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dias",
             "required": true,
             "in": "query",
             "schema": {
@@ -8422,6 +8447,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "dias",
+            "required": false,
+            "in": "query",
+            "description": "Desde o início dos últimos N dias (1 a 366) no dia da loja; no lugar de de/ate.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8463,6 +8497,15 @@
             "name": "ate",
             "required": true,
             "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dias",
+            "required": false,
+            "in": "query",
+            "description": "Os últimos N dias (1 a 366) contando hoje no dia da loja; no lugar de de/ate.",
             "schema": {
               "type": "string"
             }
@@ -18090,6 +18133,42 @@
         }
       }
     },
+    "/api/v1/integracoes/publicar/canais": {
+      "get": {
+        "operationId": "PublicarIntegracoesController_canais",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integracoes/publicar/totem": {
+      "post": {
+        "operationId": "PublicarIntegracoesController_totem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/integracoes/loja/publicar": {
       "get": {
         "operationId": "PublicarIntegracoesLojaController_situacao",
@@ -18111,6 +18190,46 @@
       },
       "post": {
         "operationId": "PublicarIntegracoesLojaController_publicar",
+        "parameters": [
+          {
+            "name": "unidade",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/integracoes/loja/publicar/canais": {
+      "get": {
+        "operationId": "PublicarIntegracoesLojaController_canais",
+        "parameters": [
+          {
+            "name": "unidade",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/integracoes/loja/publicar/totem": {
+      "post": {
+        "operationId": "PublicarIntegracoesLojaController_totem",
         "parameters": [
           {
             "name": "unidade",
@@ -23796,6 +23915,175 @@
         }
       }
     },
+    "/api/v1/distribuicao/vigia-codigo": {
+      "get": {
+        "operationId": "DistribuicaoController_vigiaDeCodigo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/achados": {
+      "get": {
+        "operationId": "DistribuicaoController_achadosDoVigia",
+        "parameters": [
+          {
+            "name": "situacao",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "gravidade",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "busca",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/achados/{id}": {
+      "get": {
+        "operationId": "DistribuicaoController_achadoDoVigia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/achados/{id}/decisao": {
+      "post": {
+        "operationId": "DistribuicaoController_decidirAchadoDoVigia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/voltas": {
+      "get": {
+        "operationId": "DistribuicaoController_voltasDoVigia",
+        "parameters": [
+          {
+            "name": "antes",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/voltas/{id}": {
+      "get": {
+        "operationId": "DistribuicaoController_voltaDoVigia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/distribuicao/vigia-codigo/chave": {
+      "get": {
+        "operationId": "DistribuicaoController_chaveDoVigia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "DistribuicaoController_gerarChaveDoVigia",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/distribuicao/mister/qualidade": {
       "get": {
         "operationId": "DistribuicaoController_qualidadeDoMisterNoConsole",
@@ -25399,6 +25687,39 @@
         "tags": [
           "Integração (token por loja)"
         ]
+      }
+    },
+    "/api/v1/vigia/voltas": {
+      "post": {
+        "operationId": "VigiaCodigoController_entregar",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/vigia/memoria": {
+      "get": {
+        "operationId": "VigiaCodigoController_memoria",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/vigia/erros": {
+      "get": {
+        "operationId": "VigiaCodigoController_erros",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        }
       }
     },
     "/api/v1/suporte/estado": {
@@ -31771,7 +32092,7 @@
           },
           "disponivel": {
             "type": "boolean",
-            "description": "SÓ com a permissão catalogo.disponibilidade.ler. true = o produto está à venda agora na loja do acesso; false = esgotado ou fora do cardápio. A pausa de um canal só (iFood, 99, totem) não conta. Muda → aviso disponibilidade.alterada."
+            "description": "SÓ com a permissão catalogo.disponibilidade.ler. true = o produto está à venda agora na loja do acesso; false = esgotado ou fora do cardápio. A pausa de um canal só (iFood, 99, totem) não conta; a da TV conta, só para o aplicativo da TV (indisponivel_por = pausado_na_tv). Muda → aviso disponibilidade.alterada."
           },
           "indisponivel_por": {
             "type": "string",
@@ -31779,9 +32100,10 @@
             "enum": [
               "fora_do_cardapio",
               "esgotado",
-              "esgotado_na_loja"
+              "esgotado_na_loja",
+              "pausado_na_tv"
             ],
-            "description": "SÓ com a permissão catalogo.disponibilidade.ler. Por que o produto não está à venda (null = está): fora_do_cardapio (inativo), esgotado (em todas as lojas) ou esgotado_na_loja (só nesta). O acesso sem loja só vê o de todas as lojas."
+            "description": "SÓ com a permissão catalogo.disponibilidade.ler. Por que o produto não está à venda (null = está): fora_do_cardapio (inativo), esgotado (em todas as lojas) ou esgotado_na_loja (só nesta). O acesso sem loja só vê o de todas as lojas. pausado_na_tv: a loja pausou o produto só na TV (RegeMBoard); vem apenas para o aplicativo da TV."
           },
           "variacoes": {
             "type": "array",

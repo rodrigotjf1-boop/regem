@@ -1,4 +1,15 @@
-import { FORMATO_DA_CHAVE, MAX_CORPO, arquivoNormalizado, conferirEntregaDoVigia, destinoDaDecisao, impressaoDoAchado, letrasDe, linkDaDecisao } from './vigia-codigo-entrega';
+import {
+  FORMATO_DA_CHAVE,
+  MAX_CORPO,
+  arquivoNormalizado,
+  conferirEntregaDoVigia,
+  destinoDaDecisao,
+  impressaoDoAchado,
+  letrasDe,
+  linkDaDecisao,
+  rotaParaOVigia,
+  textoDoErroParaOVigia,
+} from './vigia-codigo-entrega';
 import { emailDosAchados } from './vigia-codigo.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -155,5 +166,59 @@ describe('o e-mail da volta (VG-6)', () => {
     expect(texto).toContain('Alta · Voltou — O hoje sai do banco — agenda.service.ts (estava corrigido desde 02/12)');
     expect(texto).toContain('A volta de 09/12, 17:04 trouxe:');
     expect(texto).toContain('não vão por e-mail');
+  });
+});
+
+describe('os erros da produção para o vigia: a limpeza (o vigia roda fora)', () => {
+  it('a rota vira o formato: sem a consulta, sem o endereço, com ids, números e códigos trocados', () => {
+    expect(rotaParaOVigia('/api/v1/delivery/pedidos/0b6c1f8e-2a3d-4c5e-9f10-1a2b3c4d5e6f/despachar?loja=abc&tel=31999998888')).toBe(
+      '/api/v1/delivery/pedidos/:id/despachar',
+    );
+    // As páginas públicas: a loja e o código saem (o nome da loja também identifica).
+    expect(rotaParaOVigia('https://app.dmsregem.com/c/mister-burger/produto?x=1#topo')).toBe('/c/:codigo/produto');
+    expect(rotaParaOVigia('https://app.dmsregem.com/r/acompanhar')).toBe('/r/:codigo');
+    expect(rotaParaOVigia('/m/r/relatorio-semanal')).toBe('/m/r/:codigo');
+    expect(rotaParaOVigia('/api/v1/comandas/1234/itens')).toBe('/api/v1/comandas/:n/itens');
+    expect(rotaParaOVigia('/api/v1/publico/pedido/***')).toBe('/api/v1/publico/pedido/:codigo');
+    expect(rotaParaOVigia('/api/v1/clientes/joao%40exemplo.com')).toBe('/api/v1/clientes/:codigo');
+    expect(rotaParaOVigia('/api/v1/mister/link/AbCdEfGhIjKlMnOpQrStUv')).toBe('/api/v1/mister/link/:codigo');
+    // Nome de rota fica: palavra sem número, mesmo comprida.
+    expect(rotaParaOVigia('/api/v1/estoque/movimentacoes-do-produto')).toBe('/api/v1/estoque/movimentacoes-do-produto');
+    expect(rotaParaOVigia('/api/v1/integracoes/ifood/v2/eventos')).toBe('/api/v1/integracoes/ifood/v2/eventos');
+  });
+
+  it('a rota que não é texto, vazia ou ilegível vira null; a comprida é cortada', () => {
+    expect(rotaParaOVigia(undefined)).toBeNull();
+    expect(rotaParaOVigia(42)).toBeNull();
+    expect(rotaParaOVigia('   ')).toBeNull();
+    expect(rotaParaOVigia('http://[x')).toBeNull();
+    expect(rotaParaOVigia(`/${'a'.repeat(400)}`)!.length).toBe(200);
+  });
+
+  it('o texto perde token, chave e código, e o link público perde o código', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLWZha2U';
+    const t = textoDoErroParaOVigia(
+      `falhou com Bearer ${jwt} e a chave sk_live_9f8e7d6c5b4a3210 no pedido 0b6c1f8e2a3d4c5e9f101a2b3c4d5e6f; abriu /r/Kx9fA2bQ7 e /c/mister-burger`,
+      2000,
+    )!;
+    expect(t).not.toContain('eyJ');
+    expect(t).not.toContain('sk_live');
+    expect(t).not.toContain('0b6c1f8e2a3d4c5e9f101a2b3c4d5e6f');
+    expect(t).not.toContain('Kx9fA2bQ7');
+    expect(t).toContain('<token>');
+    expect(t).toContain('<chave>');
+    expect(t).toContain('/r/<codigo>');
+    expect(t).not.toContain('mister-burger');
+    expect(textoDoErroParaOVigia('carregou /m/r/relatorio-semanal', 200)).toBe('carregou /m/r/<codigo>');
+    // O que ajuda a achar a causa fica: o nome da função, o arquivo, a palavra comprida sem número.
+    const pilha = textoDoErroParaOVigia('TypeError: x is undefined\n    at DeliveryService.despacharPedidoDaLoja (/app/dist/modules/delivery/delivery.service.js:1234:17)', 2000)!;
+    expect(pilha).toContain('DeliveryService.despacharPedidoDaLoja');
+    expect(pilha).toContain('/app/dist/modules/delivery/delivery.service.js:1234:17');
+  });
+
+  it('o texto que não é texto vira null e o comprido é cortado com reticências', () => {
+    expect(textoDoErroParaOVigia(null, 10)).toBeNull();
+    expect(textoDoErroParaOVigia('', 10)).toBeNull();
+    expect(textoDoErroParaOVigia('a'.repeat(30), 10)).toBe(`${'a'.repeat(10)}…`);
   });
 });

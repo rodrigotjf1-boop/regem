@@ -5,6 +5,7 @@ import { AppError } from './errors/app-error';
 import { ErrorCodes } from './errors/error-codes';
 import type { ErrorCode } from './errors/error-codes';
 import { mapPgError } from './errors/pg-error';
+import { TerceiroIndisponivelException } from './errors/terceiro-indisponivel';
 import { urlParaLog } from './url-para-log';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -50,7 +51,15 @@ export class TelemetriaExceptionFilter extends BaseExceptionFilter {
     // 1b) LOG LOCAL de todo 5xx, com a causa REAL e o requestId que vai na resposta. A resposta
     //     é mascarada ("Ocorreu um erro interno.") e a telemetria só existe quando o sink da nuvem
     //     está armado: reproduzido (set/2026) — três 500 no servidor local e ZERO linhas no log.
-    if (status >= 500) {
+    // O serviço de FORA que não respondeu (`TerceiroIndisponivelException`): aviso, com quem e o motivo — sem a pilha (não é
+    // defeito daqui; achado do vigia de 10/12/2026). O resto do 5xx segue erro.
+    const terceiro = exception instanceof TerceiroIndisponivelException ? exception : null;
+    if (terceiro) {
+      logErro.warn(
+        `${req?.method ?? '?'} ${urlParaLog(req?.originalUrl ?? req?.url) || '?'} → ${status}` +
+          `${requestId ? ` [${requestId}]` : ''} (${terceiro.terceiro} não respondeu): ${terceiro.message}`,
+      );
+    } else if (status >= 500) {
       const err = exception as any;
       logErro.error(
         `${req?.method ?? '?'} ${urlParaLog(req?.originalUrl ?? req?.url) || '?'} → ${status}` +
@@ -66,10 +75,10 @@ export class TelemetriaExceptionFilter extends BaseExceptionFilter {
         const err = exception as any;
         TelemetriaBridge.reportar(req?.user?.tenantId ?? null, {
           origem: 'api',
-          nivel: 'error',
-          tipo: `http_${status}`,
-          mensagem: String(err?.message ?? err),
-          stack: err?.stack ? String(err.stack) : null,
+          nivel: terceiro ? 'warn' : 'error',
+          tipo: terceiro ? 'terceiro_indisponivel' : `http_${status}`,
+          mensagem: terceiro ? `${terceiro.terceiro}: ${terceiro.message}` : String(err?.message ?? err),
+          stack: !terceiro && err?.stack ? String(err.stack) : null,
           versao: process.env.APP_VERSION ?? null,
           contexto: { rota: urlParaLog(req?.url), metodo: req?.method, requestId: requestId ?? null },
         });

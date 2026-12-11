@@ -141,6 +141,53 @@ try {
       assert.match(readFileSync(servidor, 'utf8'), /static readonly LANCAM_DEPOIS = \['planejada', 'liberada', 'em_producao'\];/);
   });
 
+  // EST-R3-15 (auditoria do Estoque, rodada 3): o painel "Planejado × produzido" mostrava 0,4 g e 0,2 g como "0 kg" e "0 kg" (e
+  // 1 g e 0,5 g como "0,001 kg" nos dois). Agora o total de massa ou volume abaixo de 1 kg (1 litro) vai a grama (ml) e nenhum
+  // valor diferente de zero sai como "0".
+  transpilar(join(src, 'lib', 'totais-do-relatorio.ts'), 'totais.mjs');
+  const Totais = await import(pathToFileURL(join(tmp, 'totais.mjs')).href);
+  const total = (unidade, planejado, produzido) => ({ unidade, ordens: 1, planejado, produzido, quebra: Number((planejado - produzido).toPrecision(12)), aderencia: null });
+  caso('EST-R3-15: 0,4 g e 0,2 g somados em kg aparecem em grama — "0,4 grama" e "0,2 grama", nunca "0 kg"', () => {
+    const t = Totais.totalParaMostrar(total('kg', 0.0004, 0.0002));
+    assert.deepEqual([t.unidade, t.planejado, t.produzido, t.quebra], ['grama', 0.4, 0.2, 0.2]);
+    assert.deepEqual([Totais.quantidadeLegivel(t.planejado), Totais.quantidadeLegivel(t.produzido)], ['0,4', '0,2']);
+    // 1 g e 0,5 g: antes "0,001 kg" nos dois cartões.
+    const u = Totais.totalParaMostrar(total('kg', 0.001, 0.0005));
+    assert.deepEqual([u.unidade, Totais.quantidadeLegivel(u.planejado), Totais.quantidadeLegivel(u.produzido)], ['grama', '1', '0,5']);
+    // Volume: 250 ml e 200 ml somados em litro.
+    const v = Totais.totalParaMostrar(total('litro', 0.25, 0.2));
+    assert.deepEqual([v.unidade, v.planejado, v.produzido], ['ml', 250, 200]);
+    // A partir de 1 kg (o maior dos dois), fica em kg; o outro não vira zero.
+    const w = Totais.totalParaMostrar(total('kg', 2, 0.0004));
+    assert.deepEqual([w.unidade, Totais.quantidadeLegivel(w.planejado), Totais.quantidadeLegivel(w.produzido)], ['kg', '2', '0,0004']);
+    assert.equal(Totais.totalParaMostrar(total('kg', 1, 0.5)).unidade, 'kg');
+    // Unidade que não é medida fixa e o zero ficam como estão.
+    assert.deepEqual(Totais.totalParaMostrar(total('unidade', 0.5, 0.25)), total('unidade', 0.5, 0.25));
+    assert.equal(Totais.totalParaMostrar(total('kg', 0, 0)).unidade, 'kg');
+  });
+  caso('EST-R3-15: quantidadeLegivel — até 3 casas; o diferente de zero que viraria "0" sai com 3 algarismos significativos', () => {
+    assert.equal(Totais.quantidadeLegivel(0), '0');
+    assert.equal(Totais.quantidadeLegivel(1234.5678), '1.234,568');
+    assert.equal(Totais.quantidadeLegivel(0.0004), '0,0004');
+    assert.equal(Totais.quantidadeLegivel(0.000123456), '0,000123');
+    assert.equal(Totais.quantidadeLegivel(-0.0001), '-0,0001');
+    assert.equal(Totais.quantidadeLegivel('abc'), '0');
+    const tela = ler(join('components', 'ordens', 'relatorio.tsx'));
+    assert.match(tela, /const totais = totaisDoResumo\(resumo\)\.map\(totalParaMostrar\);/);
+    assert.match(tela, /`\$\{quantidadeLegivel\(n\)\} \$\{unidade\}`/);
+    assert.doesNotMatch(tela, /num\(r\.(planejada|produzida|quebra)\)/); // as linhas da tabela também
+  });
+
+  // EST-R3-14 (rodada 3; V64): 90 dias e logo 7 — a resposta de 90 que chegava por último trocava os totais sob "últimos 7 dias", e o
+  // erro dela apagava a leitura boa. A prova de comportamento é o roteiro `listas-largas` (as respostas entregues fora de ordem).
+  caso('EST-R3-14: o relatório lê por `soAMaisNova` e o rótulo sai do período da resposta mostrada', () => {
+    const tela = ler(join('components', 'ordens', 'relatorio.tsx'));
+    assert.match(tela, /const ler = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(tela, /\(resposta\) => setDados\(\{ dias, resposta \}\),/);
+    assert.match(tela, /PERIODOS\.find\(\(p\) => p\.v === dados\?\.dias\)/);
+    assert.doesNotMatch(tela, /setDados\(await api\.ordensRelatorio/);
+  });
+
   console.log(`check:ordem-de-producao — ${n} caso(s) ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

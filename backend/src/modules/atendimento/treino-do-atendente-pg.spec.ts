@@ -338,6 +338,14 @@ descrever('treinar o atendente (Postgres)', () => {
     const d = await novoTeste('direct');
     await resposta.responder(SENHA, { instancia: chaveDoTeste(d), para: chaveDoTeste(d), texto: `Pede por aqui: ${linkDoCardapioDaLoja(tokA)}` });
     expect((await mensagens(d)).at(-1)?.texto).toContain('utm_source=instagram');
+    // PC-4: a linha `CARDAPIO: imagem` no teste do WhatsApp — o texto fica, nenhuma imagem sai e a linha "sistema" diz que iriam;
+    // só a linha, sem texto: só a linha "sistema"
+    await resposta.responder(SENHA, { para: chaveDoTeste(id), texto: 'Te mando o cardápio em fotos 👇\nCARDAPIO: imagem' });
+    const [textoDoRobo, aviso] = (await mensagens(id)).slice(-2);
+    expect(textoDoRobo).toMatchObject({ autor: 'robo', texto: 'Te mando o cardápio em fotos 👇' });
+    expect(aviso).toMatchObject({ autor: 'sistema', texto: 'O atendente mandaria o cardápio em imagens (as folhas do cardápio, depois do texto).' });
+    await resposta.responder(SENHA, { para: chaveDoTeste(id), texto: 'CARDAPIO: imagem' });
+    expect((await mensagens(id)).at(-1)).toMatchObject({ autor: 'sistema', texto: 'O atendente mandaria o cardápio em imagens (as folhas do cardápio, depois do texto).' });
   });
 
   it('a resposta do robô com a chave de teste: senha (401), chaves de conversas diferentes ou tortas (400), conversa que não existe (404), nada para mandar (400)', async () => {

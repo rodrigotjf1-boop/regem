@@ -30,6 +30,8 @@ export function EditarProduto({
   outros,
   comIfood,
   com99 = false,
+  comTotem = false,
+  comTv = false,
   podeMudarPreco,
   voltarPara,
   aoFechar,
@@ -45,11 +47,17 @@ export function EditarProduto({
   outros: Pick<ProdutoDaGestao, 'id' | 'nome' | 'codigo'>[];
   comIfood: boolean;
   com99?: boolean;
+  /** O totem (GoGeM) e a TV (RegeMBoard) ligados nesta loja (TT-1): as linhas deles no "Ao salvar" (TT-10). */
+  comTotem?: boolean;
+  comTv?: boolean;
   podeMudarPreco: boolean;
   voltarPara?: string;
   aoFechar: () => void;
-  /** Depois de gravar (tudo ou parte): a tela relê a lista. */
-  aoSalvar: (fechar: boolean, foiAoIfood: boolean, foiA99: boolean) => void;
+  /**
+   * Depois de gravar (tudo ou parte): a tela relê a lista. `publicarNoTotem` = gravou o que o totem segue (o nome, a
+   * descrição ou o preço de venda): a tela publica no totem e mostra o resultado na célula (TT-10).
+   */
+  aoSalvar: (fechar: boolean, foiAoIfood: boolean, foiA99: boolean, publicarNoTotem?: boolean) => void;
   aoNovaCategoria: (c: CategoriaDaGestao) => void;
   /** As fotos do produto nos apps, pela última leitura da conferência (R3 F6). */
   fotosDosApps?: FotosDoProduto;
@@ -70,8 +78,8 @@ export function EditarProduto({
     setE((x) => ({ ...x, ...m }));
   };
   const plano = useMemo(
-    () => analisarEdicao(p, e, { comIfood, com99, podeMudarPreco, outros, categorias }),
-    [p, e, comIfood, com99, podeMudarPreco, outros, categorias],
+    () => analisarEdicao(p, e, { comIfood, com99, comTotem, comTv, podeMudarPreco, outros, categorias }),
+    [p, e, comIfood, com99, comTotem, comTv, podeMudarPreco, outros, categorias],
   );
   const vaiAosApps = plano.ifoodVai.length > 0 || plano.n99Vai.length > 0;
   const parcial = pausaNoRegem(p).parcial;
@@ -119,12 +127,15 @@ export function EditarProduto({
       const vai = [
         plano.ifoodVai.length ? ' O que é do iFood vai em instantes pelo Orzuni.' : '',
         plano.n99Vai.length ? ' O que é da 99 vai em instantes à 99.' : '',
+        plano.publicaNoTotem ? ' O que é do totem é publicado agora (a coluna do totem diz o resultado).' : '',
       ].join('');
       toast.success(`"${e.nome.trim()}" salvo.${vai}`);
-      aoSalvar(true, plano.ifoodVai.length > 0, plano.n99Vai.length > 0);
+      aoSalvar(true, plano.ifoodVai.length > 0, plano.n99Vai.length > 0, plano.publicaNoTotem);
     } catch (err) {
       setFalha(err instanceof Error ? err.message : 'Não foi possível salvar.');
-      if (feito.length) aoSalvar(false, plano.ifoodVai.length > 0, plano.n99Vai.length > 0);
+      // O que o totem segue (cadastro ou preço de venda) gravado antes da falha também é publicado.
+      const totemGravado = plano.publicaNoTotem && (feito.includes('cadastro') || feito.includes(PRECO.regem));
+      if (feito.length) aoSalvar(false, plano.ifoodVai.length > 0, plano.n99Vai.length > 0, totemGravado);
     } finally {
       setSalvando(false);
     }
@@ -336,6 +347,19 @@ export function EditarProduto({
                     <b>99</b>
                     {plano.n99Vai.length > 0 && <> — vai agora: {plano.n99Vai.join(', ')}.</>}
                     {plano.n99Atencao.length > 0 && <> Atenção: {plano.n99Atencao.join('; ')}.</>}
+                  </li>
+                )}
+                {plano.totem && (
+                  <li>
+                    <b>Totem (GoGeM)</b>
+                    {plano.totem.vai.length > 0 && <> — publicado agora: {plano.totem.vai.join(', ')}.</>}
+                    {plano.totem.nada && <> — {plano.totem.nada}.</>}
+                    {plano.totem.atencao.length > 0 && <> Atenção: {plano.totem.atencao.join('; ')}.</>}
+                  </li>
+                )}
+                {plano.tv && (
+                  <li>
+                    <b>TV (RegeMBoard)</b> — {plano.tv}.
                   </li>
                 )}
               </ul>

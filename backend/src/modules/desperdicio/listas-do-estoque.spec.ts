@@ -117,8 +117,8 @@ descrever('listas de histórico do estoque (Postgres real)', () => {
     expect(Number(await custoDe({ ...usuario(t), permissoes: { ver_financeiro: true } }))).toBe(20);
     expect(await custoDe(usuario(t))).toBeNull();
     expect(await custoDe({ ...usuario(t), permissoes: { ver_financeiro: false } })).toBeNull();
-    // a rota valida o período antes de consultar
-    expect(() => rota.findAll(usuario(t), null, '07/10/2026')).toThrow(/AAAA-MM-DD/);
+    // a rota valida o período antes de consultar (assíncrona desde a EST-R1-97 R2: o período sai do dia da loja)
+    await expect(rota.findAll(usuario(t), null, '07/10/2026')).rejects.toThrow(/AAAA-MM-DD/);
   });
 
   // ── vistoria ───────────────────────────────────────────────────────────────────────────
@@ -141,7 +141,7 @@ descrever('listas de histórico do estoque (Postgres real)', () => {
     });
     expect((await rota.findAll(usuario(t), null, ha(30), hoje)).map((v: any) => v.observacao).sort()).toEqual(['Do mês de teste', 'Tudo em ordem']);
     expect((await rota.findAll(usuario(t), null, ha(7), hoje)).map((v: any) => v.observacao)).toEqual(['Tudo em ordem']);
-    expect(() => rota.findAll(usuario(t), null, hoje, ha(3))).toThrow(/depois do fim/);
+    await expect(rota.findAll(usuario(t), null, hoje, ha(3))).rejects.toThrow(/depois do fim/);
     // outra empresa não enxerga
     expect(await rota.findAll(usuario(await empresa()), null)).toEqual([]);
   });

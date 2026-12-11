@@ -12,6 +12,8 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ArrowLeft, Send, Bot, Play, FileText, Image as ImageIcon, ImageOff, Settings } from 'lucide-react';
 import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
+import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
+import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hora = (ts: number) =>
@@ -127,6 +129,11 @@ export default function WhatsappPage() {
 
   const conectado = status?.conectado;
   const selJids = useMemo(() => (sel?.jids ?? []).join(','), [sel?.jids]);
+  // A janela de 24 h da API oficial (ERR-1769): a da conversa aberta como a ÚLTIMA leitura da lista trouxe (relê a cada 8 s).
+  const semJanela = useMemo(
+    () => foraDaJanela(sel ? (conversas.find((c) => cid(c) === cid(sel)) ?? sel) : null, msgs),
+    [conversas, sel, msgs],
+  );
 
   const carregarConversas = useCallback(async () => {
     try {
@@ -311,7 +318,8 @@ export default function WhatsappPage() {
     }
   }
 
-  // Envia o cardápio em PDF. Com mais de um cardápio ativo, abre o seletor.
+  // Envia o cardápio em imagens (2 folhas, 3 no máximo — PC-3, 11/12/2026); o servidor manda o PDF quando as imagens não
+  // saem do lado do Regem e diz qual foi (`forma`). Com mais de um cardápio ativo, abre o seletor.
   async function enviarCardapio(cardapioId?: string) {
     if (!sel?.telefone) return;
     setEnviandoCard(true);
@@ -325,7 +333,7 @@ export default function WhatsappPage() {
         }
       }
       const r: any = await api.whatsappEnviarCardapio(sel.telefone, cardapioId);
-      toast.success(`Cardápio enviado (${r?.itens ?? 0} itens).`);
+      toast.success(textoDoCardapioEnviado(r));
       setEscolherCard(null);
       setTimeout(() => carregarMsgs(selJids), 800);
     } catch (e: any) {
@@ -464,7 +472,7 @@ export default function WhatsappPage() {
                     className="shrink-0"
                     disabled={enviandoCard}
                     onClick={() => enviarCardapio()}
-                    title="Enviar o cardápio em PDF para este contato"
+                    title="Enviar o cardápio em imagens para este contato"
                   >
                     <FileText className="h-4 w-4" /> {enviandoCard ? 'Enviando…' : 'Enviar cardápio'}
                   </Button>
@@ -546,6 +554,9 @@ export default function WhatsappPage() {
                       const diaKey = d.toDateString();
                       const mostraDia = m.timestamp ? diaKey !== ultimoDia : false;
                       if (m.timestamp) ultimoDia = diaKey;
+                      // A recusa que a Meta devolveu depois (ERR-1769): a bolha deixa de parecer enviada e diz o motivo.
+                      const falha = m.fromMe ? motivoDaFalha(m.status) : null;
+                      const daLoja = m.fromMe && !falha;
                       return (
                         <div key={m.id}>
                           {mostraDia && (
@@ -554,13 +565,18 @@ export default function WhatsappPage() {
                             </div>
                           )}
                           <div className={`flex ${m.fromMe ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[75%] rounded-lg px-2.5 py-1.5 text-sm ${m.fromMe ? 'bg-emerald-500 text-white' : 'border border-border bg-card'}`}>
+                            <div
+                              className={`max-w-[75%] min-w-0 rounded-lg px-2.5 py-1.5 text-sm ${
+                                daLoja ? 'bg-emerald-500 text-white' : falha ? 'border border-destructive/40 bg-destructive/10' : 'border border-border bg-card'
+                              }`}
+                            >
                               {m.midia ? (
                                 <MidiaMsg m={m} jid={sel.jids?.[0] ?? ''} auto={autoFotos} />
                               ) : (
                                 <span className="whitespace-pre-wrap break-words">{m.texto}</span>
                               )}
-                              <span className={`ml-2 align-bottom text-[10px] ${m.fromMe ? 'text-white/70' : 'text-muted-foreground'}`}>{hora(m.timestamp)}</span>
+                              <span className={`ml-2 align-bottom text-[10px] ${daLoja ? 'text-white/70' : 'text-muted-foreground'}`}>{hora(m.timestamp)}</span>
+                              {falha && <span className="block break-words text-[11px] font-semibold text-destructive">✕ não saiu: {falha}</span>}
                             </div>
                           </div>
                         </div>
@@ -570,6 +586,11 @@ export default function WhatsappPage() {
                   <div ref={fimRef} />
                 </div>
 
+                {semJanela && (
+                  <p role="status" className="border-t border-border bg-warn/10 px-3 py-1.5 text-xs text-warn">
+                    {AVISO_FORA_DA_JANELA}
+                  </p>
+                )}
                 <form
                   className="flex items-center gap-2 border-t border-border p-2"
                   onSubmit={(e) => { e.preventDefault(); enviar(); }}

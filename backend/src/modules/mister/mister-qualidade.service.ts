@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { hojeISO, somarDias } from '../../common/data';
-import { PRECOS_LIDOS_EM, UsoDaChamada, custoEstimadoUsd } from '../ia/ia.regras';
+import { PRECOS_LIDOS_EM, UsoDaChamada, custoEstimadoUsd, usoDaSoma } from '../ia/ia.regras';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { FERRAMENTA_DO_QUE_FALTA, RECURSO_DAS_PERGUNTAS, ROTULO_DO_TEMA, ehFerramenta, temaDoQueFalta } from './mister-agente.regras';
 import {
@@ -134,6 +134,8 @@ export class MisterQualidadeService {
         select f ->> 'nome' as nome, count(*)::int as vezes, count(*) filter (where f ->> 'ok' = 'false')::int as falhas
           from mister_pergunta p cross join lateral jsonb_array_elements(${ARRAY_DE_CONSULTAS}) f
          where ${doPeriodo} and f ->> 'nome' is distinct from ${FERRAMENTA_DO_QUE_FALTA}
+           -- H1: a chamada que a guarda da repetição barrou não rodou — não conta como uso nem como falha da consulta
+           and (f ->> 'repetida') is distinct from 'true'
          group by 1
          order by 2 desc, 1
          limit 20`),
@@ -208,13 +210,14 @@ export class MisterQualidadeService {
         await this.db.execute(sql`
           select tenant_id::text as "tenantId", modelo,
                  sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
+                 sum(tokens_cache_escrita_1h)::float8 as "cacheEscrita1h",
                  sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
             from ia_uso_dia
            where recurso = ${RECURSO_DAS_PERGUNTAS} and dia > ${somarDias(hojeISO(), -dias)}::date
            group by 1, 2`),
       );
       for (const u of usos) {
-        const uso: UsoDaChamada = { entrada: Number(u.entrada) || 0, cacheEscrita: Number(u.cacheEscrita) || 0, cacheLeitura: Number(u.cacheLeitura) || 0, saida: Number(u.saida) || 0 };
+        const uso: UsoDaChamada = usoDaSoma(u);
         const c = custoEstimadoUsd(String(u.modelo), uso) ?? 0;
         custoTotal += c;
         custoPorEmpresa.set(String(u.tenantId), (custoPorEmpresa.get(String(u.tenantId)) ?? 0) + c);

@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,13 @@ import { backupDoLojista } from '../licenca/saude-do-servidor';
 //               sucesso anterior (data antiga, erro nulo) até uma tentativa seguinte com o arquivo livre;
 // EDGE-R1-86  — um bit trocado na cópia cifrada (decifrar passa a falhar) seguia "cópia confirmada" — nada guardava uma soma;
 // EDGE-R1-85  — o pg_dump que sai 0 com 18 bytes ilegíveis virava cópia cifrada "ok" — nada conferia o conteúdo.
-const EDGE = join(__dirname, '..', '..', '..', 'edge');
+// Auditoria do Edge R5 (PDF cb7ad9c3): EDGE-R5-15 (a reconferência também quando a diária falha) e a pendência da marca antiga
+// ("verificada" só pelo índice, de uma versão anterior, não confirma a cópia). No fim do arquivo.
+// Auditoria do Edge R6 (PDF 4019f579): o reteste do EDGE-R5-15 (o PostgreSQL do sistema com a falha antes da escolha das
+// ferramentas) e o EDGE-R6-05 (a reserva de espaço medida antes de toda decifragem). No fim do arquivo.
+// Auditoria do Edge R7 (PDF f37aa0c3): o EDGE-R7-01 (a reserva comparada em bytes, sem o MB arredondado). No fim do arquivo.
+// EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os de cb7ad9c3, para provar que os testes novos reprovam neles).
+const EDGE = process.env.EDGE_DO_TESTE || join(__dirname, '..', '..', '..', 'edge');
 const BACKUP = join(EDGE, 'backup.ps1');
 const MODULO = join(EDGE, 'marcador-backup.mjs');
 const LADO = '.integridade.json';
@@ -42,16 +48,24 @@ function rodarLeitura(corpo: string, args: string[]): any {
 const ler = (dirBk: string, agoraMs: number) =>
   rodarLeitura('console.log(JSON.stringify(lerStatusDoBackup(args[0], Number(args[1]))));', [dirBk, String(agoraMs)]);
 
-/** Uma cópia como o backup.ps1 novo deixa: o arquivo, a soma ao lado e (opcional) o marcador apontando para ela. */
-function gravarCopia(dirBk: string, nome: string, conteudo: Buffer, emIso: string, opcoes: { marcador?: boolean; verificada?: boolean } = {}) {
+/**
+ * Uma cópia como o backup.ps1 novo deixa: o arquivo, a soma ao lado (conferida = `leitura: 'integral'`) e (opcional) o marcador
+ * apontando para ela. `marcaAntiga`: o registro como a versão que conferia só o índice gravava (`verificada: true`, sem a `leitura`).
+ */
+function gravarCopia(
+  dirBk: string,
+  nome: string,
+  conteudo: Buffer,
+  emIso: string,
+  opcoes: { marcador?: boolean; verificada?: boolean; marcaAntiga?: boolean } = {},
+) {
   writeFileSync(join(dirBk, nome), conteudo);
   const t = Math.floor(Date.parse(emIso) / 1000); // segundo inteiro: a data volta exata depois de mexer no arquivo
   utimesSync(join(dirBk, nome), t, t);
   const verificada = opcoes.verificada !== false;
-  writeFileSync(
-    join(dirBk, nome + LADO),
-    JSON.stringify({ sha256: sha(conteudo), bytes: conteudo.length, verificada, motivo: verificada ? null : 'a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)', em: emIso }),
-  );
+  const motivo = verificada ? null : 'a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)';
+  const leitura = verificada && !opcoes.marcaAntiga ? { leitura: 'integral' } : {};
+  writeFileSync(join(dirBk, nome + LADO), JSON.stringify({ sha256: sha(conteudo), bytes: conteudo.length, verificada, ...leitura, motivo, em: emIso }));
   if (opcoes.marcador !== false)
     writeFileSync(join(dirBk, 'ultimo-backup.json'), JSON.stringify({ ok: true, em: emIso, duracao_s: 2, arquivo: nome, bytes: conteudo.length, erro: null }));
 }
@@ -136,6 +150,27 @@ describe('a leitura do backup — soma de integridade, resultado pendente e cóp
     const r = ler(raiz, T0);
     expect(r).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null });
     expect(r.erro).toMatch(/pg_restore/);
+  });
+
+  it('pendência do R5: o registro "verificada" SEM a marca da leitura integral (a versão que conferia só o índice) não confirma a cópia — nem como reserva', () => {
+    gravarCopia(raiz, 'db-20261203-030000.dump.enc', Buffer.alloc(300, 1), '2026-12-03T06:00:00.000Z', { marcador: false, marcaAntiga: true });
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z', { marcaAntiga: true });
+    const r = ler(raiz, T0);
+    // Antes: ok=true, problema=null e a cópia "conferida" (o índice lido bastava).
+    expect(r).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null });
+    expect(r.erro).toMatch(/não foi conferida pela leitura integral do pg_restore \(conferida só pelo índice/);
+    // Controle: a MESMA cópia com a marca da leitura integral é a confirmada.
+    gravarCopia(raiz, 'db-20261204-030000.dump.enc', cifrada, '2026-12-04T06:00:00.000Z');
+    expect(ler(raiz, T0)).toMatchObject({ ok: true, problema: null, copia: { arquivo: 'db-20261204-030000.dump.enc', integridade: 'conferida' } });
+  });
+
+  it('pendência do R5: sem o registro ao lado, a soma do MARCADOR com a marca antiga também não confirma a cópia', () => {
+    writeFileSync(join(raiz, 'db-20261204-030000.dump.enc'), cifrada);
+    const marcador = { ok: true, em: '2026-12-04T06:00:00.000Z', arquivo: 'db-20261204-030000.dump.enc', bytes: cifrada.length, sha256: sha(cifrada), verificada: true, aviso: null };
+    writeFileSync(join(raiz, 'ultimo-backup.json'), JSON.stringify(marcador));
+    expect(ler(raiz, T0)).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null }); // antes: ok=true
+    writeFileSync(join(raiz, 'ultimo-backup.json'), JSON.stringify({ ...marcador, leitura: 'integral' }));
+    expect(ler(raiz, T0)).toMatchObject({ ok: true, problema: null, copia: { arquivo: 'db-20261204-030000.dump.enc', integridade: 'conferida' } });
   });
 
   it('EDGE-R1-122: o resultado que não entrou no marcador (pendente) é o da ÚLTIMA tentativa, separado da última cópia confirmada', () => {
@@ -262,7 +297,8 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
   });
   afterAll(() => rmSync(pasta, { recursive: true, force: true }));
 
-  type Inst = { base: string; backend: string; backups: string; temp: string };
+  // `sistema`: a instalação com o PostgreSQL do SISTEMA — o pg_dump (e o pg_restore) num diretório que vai à frente do PATH.
+  type Inst = { base: string; backend: string; backups: string; temp: string; sistema?: string };
   let n = 0;
   function instalacao(comPgRestore = true): Inst {
     const base = join(pasta, `loja-${++n}`, 'regem-edge');
@@ -276,11 +312,30 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     if (comPgRestore) copyFileSync(duble, join(base, 'pgsql', 'bin', 'pg_restore.exe'));
     return { base, backend, backups: join(base, 'backups'), temp };
   }
-  function ambiente(inst: Inst, dump: string, rc = 0) {
-    return { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
+  /** A instalação com o PostgreSQL do SISTEMA (EDGE-R5-15, reteste do R6): sem o pgsql\bin embutido; o pg_dump (e o pg_restore,
+   * se pedido) num diretório que o `ambiente` põe à frente do PATH — o Escolher-PgDump acha pelo Get-Command. */
+  function instalacaoDoSistema(comPgRestore: boolean): Inst {
+    const inst = instalacao(false);
+    rmSync(join(inst.base, 'pgsql'), { recursive: true, force: true });
+    const sistema = join(inst.base, '..', 'postgres-do-sistema', 'bin');
+    mkdirSync(sistema, { recursive: true });
+    copyFileSync(duble, join(sistema, 'pg_dump.exe'));
+    if (comPgRestore) copyFileSync(duble, join(sistema, 'pg_restore.exe'));
+    return { ...inst, sistema };
   }
+  function ambiente(inst: Inst, dump: string, rc = 0) {
+    const env: NodeJS.ProcessEnv = { ...process.env, TEMP: inst.temp, TMP: inst.temp, REGEM_TESTE_DUMP: dump, REGEM_TESTE_DUMP_RC: String(rc), REGEM_TESTE_PG_RESTORE: PG_RESTORE ?? '' };
+    if (inst.sistema) {
+      // No Windows a chave é "Path": acrescentar "PATH" ao lado deixaria duas, e qual vale fica a cargo do sistema.
+      const chave = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+      env[chave] = `${inst.sistema};${env[chave] ?? ''}`;
+    }
+    return env;
+  }
+  /** `extra` com `-MinimoLivreMb` troca a reserva do teste (0) — o PowerShell recusa o mesmo parâmetro duas vezes. */
   function rodarBackup(inst: Inst, dump: string, rc = 0, extra: string[] = []) {
-    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', '0', ...extra], {
+    const minimo = extra.includes('-MinimoLivreMb') ? [] : ['-MinimoLivreMb', '0'];
+    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP, '-Raiz', inst.backend, ...minimo, ...extra], {
       encoding: 'utf8',
       env: ambiente(inst, dump, rc),
     });
@@ -338,7 +393,7 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     const copia = join(inst.backups, nome);
     expect(decifrar(copia)?.equals(readFileSync(valido))).toBe(true); // a 1ª decifragem recupera o legível
     const lado = JSON.parse(readFileSync(copia + LADO, 'utf8'));
-    expect(lado).toMatchObject({ sha256: sha(readFileSync(copia)), bytes: readFileSync(copia).length, verificada: true });
+    expect(lado).toMatchObject({ sha256: sha(readFileSync(copia)), bytes: readFileSync(copia).length, verificada: true, leitura: 'integral' });
     expect(ler(inst.backups, Date.now())).toMatchObject({ ok: true, problema: null, copia: { arquivo: nome, integridade: 'conferida' } });
 
     trocarUmBit(copia);
@@ -433,9 +488,9 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
   const ladoDe = (inst: Inst, nome: string) => JSON.parse(readFileSync(join(inst.backups, nome + LADO), 'utf8'));
   const linhasDoLog = (inst: Inst, re: RegExp) => readFileSync(join(inst.backend, 'logs', 'backup.log'), 'utf8').split(/\r?\n/).filter((l) => re.test(l));
   /** Roda o backup e envelhece a cópia nova (e o registro ao lado) para `dias` atrás — como se fosse de uma execução anterior. */
-  function executarEEnvelhecer(inst: Inst, dump: string, dias: number): string {
+  function executarEEnvelhecer(inst: Inst, dump: string, dias: number, extra: string[] = []): string {
     const antes = new Set(copiasDiarias(inst));
-    const r = rodarBackup(inst, dump);
+    const r = rodarBackup(inst, dump, 0, extra);
     if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
     const [nova] = copiasDiarias(inst).filter((f) => !antes.has(f));
     const alvo = deDiasAtras(dias);
@@ -505,7 +560,7 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     const r = rodarBackup(inst, valido);
     if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
     // A legível passa a conferida (a soma e o tamanho de antes); a truncada é recusada, com o motivo, e não volta a ser conferida.
-    expect(ladoDe(inst, boa)).toMatchObject({ verificada: true, motivo: null, sha256: sha(readFileSync(join(inst.backups, boa))) });
+    expect(ladoDe(inst, boa)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null, sha256: sha(readFileSync(join(inst.backups, boa))) });
     expect(ladoDe(inst, truncada)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/pg_restore/) });
     // A de hoje foi conferida: a de 16 dias (agora substituída) sai pela retenção, como sempre.
     expect(copiasDiarias(inst)).not.toContain(conferida16.nome);
@@ -781,7 +836,7 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     const copias = copiasDiarias(inst);
     expect(copias).toHaveLength(1);
     expect(copias[0]).not.toBe(conferida16.nome);
-    expect(ladoDe(inst, copias[0])).toMatchObject({ verificada: true });
+    expect(ladoDe(inst, copias[0])).toMatchObject({ verificada: true, leitura: 'integral' });
     expect(decifrar(join(inst.backups, copias[0]))?.equals(readFileSync(inteiro))).toBe(true);
     expect(ler(inst.backups, Date.now())).toMatchObject({ ok: true, problema: null, copia: { arquivo: copias[0], integridade: 'conferida' } });
   });
@@ -841,6 +896,265 @@ describe('o backup.ps1 de verdade — EDGE-R1-85, 86 e 122 (PowerShell 5.1)', ()
     expect(leitura).toBeGreaterThan(0);
     expect(bloco.indexOf('ProtectedData]::Protect(')).toBeGreaterThan(leitura);
     expect(bloco).toMatch(/if\s*\(\$recusaD\)\s*\{\s*Diga\s*\("\s*\(aviso\) a copia final do banco NAO foi guardada: \{0\}/);
+  });
+
+  // ── EDGE-R5-15 (auditoria do Edge R5, PDF cb7ad9c3) ─────────────────────────────────────────────────────────────────────
+  // Sem o pg_restore, duas cópias recentes (uma íntegra, uma cortada) ficam "não verificadas". Com ele de volta e a diária FALHANDO
+  // (outro dump cortado; o pg_dump com erro), a conferência das anteriores só rodava no sucesso: elas ficavam não verificadas e a
+  // saúde mostrava a falha e NENHUMA cópia, com a íntegra legível na pasta.
+  for (const [caso, falha] of [
+    ['outro dump cortado', 'metade'],
+    ['o pg_dump com erro (rc=7)', 'rc7'],
+  ] as const) {
+    comDados(`EDGE-R5-15: com a diária falhando (${caso}), as cópias anteriores são lidas inteiras — a íntegra vira a confirmada, a cortada é recusada e o erro de hoje fica`, () => {
+      const { inteiro, metade } = dumpsComDados();
+      const inst = instalacao(false);
+      const integra = executarEEnvelhecer(inst, inteiro, 2);
+      const cortada = executarEEnvelhecer(inst, metade, 1);
+      expect(ladoDe(inst, integra)).toMatchObject({ verificada: false });
+      expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false });
+
+      copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+      // -Reter 1: as duas passaram da retenção — no caminho da falha nenhuma cópia sai por idade.
+      const r = falha === 'metade' ? rodarBackup(inst, metade, 0, ['-Reter', '1']) : rodarBackup(inst, inteiro, 7, ['-Reter', '1']);
+      expect(r.status).not.toBe(0);
+      const erroDeHoje = falha === 'metade' ? /^a copia nao passou na leitura integral do pg_restore \(rc=1\)\.$/ : /^pg_dump falhou \(rc=7\)\.$/;
+      // O erro desta tentativa fica no resultado (a conferência das anteriores não o troca).
+      expect(JSON.parse(readFileSync(join(inst.backups, 'ultimo-backup.json'), 'utf8'))).toMatchObject({ ok: false, erro: expect.stringMatching(erroDeHoje) });
+      // Antes: as duas seguiam "não verificadas".
+      expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null, sha256: sha(readFileSync(join(inst.backups, integra))) });
+      expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/) });
+      expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(integra)}, gravada sem o pg_restore, foi conferida agora pela leitura integral`))).toHaveLength(1);
+      expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(cortada)}.*RECUSADA`))).toHaveLength(1);
+      // Nenhuma cópia saiu e o dump decifrado para a conferência (texto puro) não fica no TEMP.
+      expect(copiasDiarias(inst).sort()).toEqual([integra, cortada].sort());
+      expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+      // A saúde: a falha de hoje, com a íntegra como a última cópia confirmada (antes: nenhuma cópia).
+      const st = ler(inst.backups, Date.now());
+      expect(st).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: integra, integridade: 'conferida' } });
+      expect(st.erro).toMatch(erroDeHoje);
+    });
+  }
+
+  // ── Pendência do R5 (PDF cb7ad9c3): a marca "verificada" de uma versão anterior que conferia só o ÍNDICE ───────────────────
+  // O auditor: a versão do R4 marcou "verificadas" a íntegra de 16 dias e a cortada de 15 (o --list passa nas duas). Sem o pg_restore,
+  // com -Reter 14, a retenção guardou a cortada (a "confirmada" mais nova), apagou a íntegra e a saúde mostrou a cortada "conferida".
+  /** Regrava o registro ao lado como a versão que conferia só o índice: "verificada", sem a marca da leitura integral. */
+  function marcarComoAntiga(inst: Inst, nome: string) {
+    const l = ladoDe(inst, nome);
+    writeFileSync(join(inst.backups, nome + LADO), JSON.stringify({ sha256: l.sha256, bytes: l.bytes, verificada: true, motivo: null, em: l.em }));
+  }
+
+  comDados('pendência do R5: a íntegra de 16 dias e a cortada de 15 "verificadas" só pelo índice — a poda é SUSPENSA e a saúde não confirma nenhuma; com o pg_restore de volta, a íntegra vira a confirmada e a cortada é recusada', () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacao(false);
+    // -Reter 30 no preparo: com o padrão (14), a gravação da cortada já podaria a íntegra de 16 dias (ainda sem a marca).
+    const integra16 = executarEEnvelhecer(inst, inteiro, 16, ['-Reter', '30']);
+    const cortada15 = executarEEnvelhecer(inst, metade, 15, ['-Reter', '30']);
+    marcarComoAntiga(inst, integra16);
+    marcarComoAntiga(inst, cortada15);
+
+    // Sem o pg_restore: a diária de hoje (os 18 bytes, não verificada), -Reter 14.
+    const r = rodarBackup(inst, ruim, 0, ['-Reter', '14']);
+    if (r.status !== 0) throw new Error(`backup saiu ${r.status}: ${r.stdout}\n${r.stderr}`);
+    const [hoje] = copiasDiarias(inst).filter((f) => f !== integra16 && f !== cortada15);
+    // Antes: a íntegra de 16 dias saía (a cortada era a "confirmada" mais nova e ficava).
+    expect(copiasDiarias(inst).sort()).toEqual([integra16, cortada15, hoje].sort());
+    const avisos = linhasDoLog(inst, /retencao SUSPENSA/);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(new RegExp(`a copia ${nomeNaRegex(cortada15)} foi conferida so pelo indice \\(pg_restore --list\\) por uma versao anterior`));
+    // A saúde: nenhuma cópia confirmada (antes: a cortada de 15 dias, "conferida").
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'nao_verificada', copia: null });
+
+    // O pg_restore volta e a diária falha (o pg_dump com erro): as duas da marca antiga são lidas inteiras agora.
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    const r2 = rodarBackup(inst, inteiro, 7, ['-Reter', '14']);
+    expect(r2.status).not.toBe(0);
+    expect(ladoDe(inst, integra16)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null });
+    expect(ladoDe(inst, cortada15)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/) });
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(integra16)}, conferida so pelo indice .* foi conferida agora pela leitura integral`))).toHaveLength(1);
+    expect(copiasDiarias(inst)).toEqual(expect.arrayContaining([integra16, cortada15]));
+    expect(ler(inst.backups, Date.now())).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: integra16, integridade: 'conferida' } });
+  });
+
+  // ── Auditoria do Edge R6 (PDF 4019f579) ──────────────────────────────────────────────────────────────────────────────────────
+  // EDGE-R5-15, reteste: com o PostgreSQL do SISTEMA (o pg_dump e o pg_restore no PATH, sem o embutido) e a falha ANTES da escolha das
+  // ferramentas (o .env.local que não dá para ler), o tratamento da falha só procurava o pg_restore EMBUTIDO: as duas cópias pendentes
+  // seguiam sem classificação e a saúde mostrava a falha e nenhuma cópia.
+  comDados('EDGE-R5-15 (R6): com o PostgreSQL do sistema e o .env.local que não dá para ler, as cópias pendentes são lidas inteiras pela mesma busca do caminho principal — a íntegra vira a confirmada, a cortada é recusada e o erro de hoje fica', async () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacaoDoSistema(false);
+    const integra = executarEEnvelhecer(inst, inteiro, 2);
+    const cortada = executarEEnvelhecer(inst, metade, 1);
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: false });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false });
+    // O pg_restore volta AO LADO do pg_dump do sistema; o embutido não existe.
+    copyFileSync(duble, join(inst.sistema as string, 'pg_restore.exe'));
+    expect(existsSync(join(inst.base, 'pgsql'))).toBe(false);
+
+    const soltar = await segurar(join(inst.backend, '.env.local'), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, inteiro);
+    } finally {
+      await soltar();
+    }
+    expect(r.status).not.toBe(0);
+    const marcador = JSON.parse(readFileSync(join(inst.backups, 'ultimo-backup.json'), 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, arquivo: null });
+    expect(marcador.erro).toMatch(/\.env\.local/); // o erro desta tentativa (a leitura do .env.local) fica
+    // Antes: as duas seguiam "não verificadas" (sem classificação).
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null, sha256: sha(readFileSync(join(inst.backups, integra))) });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore \(rc=1\)/) });
+    expect(linhasDoLog(inst, new RegExp(`${nomeNaRegex(integra)}, gravada sem o pg_restore, foi conferida agora pela leitura integral`))).toHaveLength(1);
+    expect(copiasDiarias(inst).sort()).toEqual([integra, cortada].sort());
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+    // A saúde: a falha de hoje, com a íntegra como a última cópia confirmada (antes: nenhuma cópia).
+    const st = ler(inst.backups, Date.now());
+    expect(st).toMatchObject({ ok: false, problema: 'falhou', copia: { arquivo: integra, integridade: 'conferida' } });
+    expect(st.erro).toMatch(/\.env\.local/);
+  });
+
+  // EDGE-R6-05: a reserva de espaço do TEMP só era medida no caminho principal — com a falha ANTES da medição (o .env.local), a
+  // conferência decifrava as cópias pendentes no TEMP sem medir. A reserva impossível (99.999.999 MB) faz o papel do disco sem lugar.
+  comDados('EDGE-R6-05: com o .env.local que não dá para ler, a conferência mede a reserva de espaço ANTES de decifrar — sem lugar nada é decifrado e fica para a próxima; com lugar, a mesma falha confere', async () => {
+    const { inteiro, metade } = dumpsComDados();
+    const inst = instalacao(false);
+    const integra = executarEEnvelhecer(inst, inteiro, 2);
+    const cortada = executarEEnvelhecer(inst, metade, 1);
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    const ladosAntes = [ladoDe(inst, integra), ladoDe(inst, cortada)];
+    expect(ladosAntes).toEqual([expect.objectContaining({ verificada: false }), expect.objectContaining({ verificada: false })]);
+    const semLugar = ['-MinimoLivreMb', '99999999'];
+    const marcadorArq = join(inst.backups, 'ultimo-backup.json');
+    const avisoSemLugar = /conferencia das copias nao verificadas fica para a proxima execucao: espaco livre insuficiente em .* para decifrar/;
+
+    // Controle (o auditor, com o .env.local legível): a medição do caminho principal para o backup e a conferência fica para depois.
+    const r0 = rodarBackup(inst, inteiro, 0, semLugar);
+    expect(r0.status).not.toBe(0);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8'))).toMatchObject({ ok: false, erro: expect.stringMatching(/espaco livre insuficiente/) });
+    expect([ladoDe(inst, integra), ladoDe(inst, cortada)]).toEqual(ladosAntes);
+
+    // O cenário: o .env.local que não dá para ler — a falha vem ANTES da medição do caminho principal, com a mesma reserva.
+    const soltar = await segurar(join(inst.backend, '.env.local'), 'None');
+    let r: ReturnType<typeof rodarBackup>;
+    try {
+      r = rodarBackup(inst, inteiro, 0, semLugar);
+    } finally {
+      await soltar();
+    }
+    expect(r.status).not.toBe(0);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8')).erro).toMatch(/\.env\.local/);
+    // Antes: as duas eram decifradas no TEMP e classificadas (a íntegra conferida, a cortada recusada) sem medir o espaço.
+    expect([ladoDe(inst, integra), ladoDe(inst, cortada)]).toEqual(ladosAntes);
+    expect(linhasDoLog(inst, /foi conferida agora|RECUSADA na conferencia/)).toEqual([]);
+    expect(linhasDoLog(inst, avisoSemLugar)).toHaveLength(2); // o controle e o cenário
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+    expect(copiasDiarias(inst).sort()).toEqual([integra, cortada].sort());
+
+    // Com lugar (a reserva do teste, 0), a MESMA falha confere as duas: o adiamento era só pelo espaço.
+    const soltar2 = await segurar(join(inst.backend, '.env.local'), 'None');
+    try {
+      rodarBackup(inst, inteiro);
+    } finally {
+      await soltar2();
+    }
+    expect(ladoDe(inst, integra)).toMatchObject({ verificada: true, leitura: 'integral', motivo: null });
+    expect(ladoDe(inst, cortada)).toMatchObject({ verificada: false, recusada: true });
+  });
+
+  // ── Auditoria do Edge R7 (PDF f37aa0c3) ──────────────────────────────────────────────────────────────────────────────────────
+  // EDGE-R7-01: o espaço livre era arredondado para MB inteiro ([int] arredonda para o mais próximo) e a conta comparava MB com MB —
+  // com a reserva de 1024 MB e 1.074.370.970 bytes livres (1024,6 MB → 1025), a cópia de 930.054 bytes era decifrada faltando
+  // 300.685 bytes da reserva. O dublê do Get-PSDrive (uma função global, que vence o cmdlet no backup.ps1 chamado de dentro do
+  // invólucro) devolve o espaço livre exato em bytes (REGEM_TESTE_LIVRE; 'nulo' = a unidade sem medida); nada muda no script.
+  const MB = 1024 * 1024;
+  const INVOLUCRO_LIVRE = [
+    '# Dublê do Get-PSDrive para o teste do EDGE-R7-01: o Free da unidade sai de REGEM_TESTE_LIVRE (bytes; nulo = sem medida).',
+    'param([string]$Alvo, [string]$Raiz, [int]$MinimoLivreMb)',
+    'function global:Get-PSDrive {',
+    '  [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Name)',
+    '  $v = $env:REGEM_TESTE_LIVRE',
+    "  $livre = if ($v -eq 'nulo') { $null } else { [int64]$v }",
+    '  return [pscustomobject]@{ Name = $Name[0]; Free = $livre }',
+    '}',
+    '& $Alvo -Raiz $Raiz -MinimoLivreMb $MinimoLivreMb',
+  ].join('\r\n');
+  /** O backup.ps1 de verdade, com o espaço livre do TEMP em `livre` bytes (ou 'nulo') e a reserva de `reservaMb`. */
+  function rodarComLivre(inst: Inst, dump: string, livre: number | 'nulo', reservaMb: number) {
+    const involucro = join(pasta, 'com-livre.ps1');
+    if (!existsSync(involucro)) writeFileSync(involucro, INVOLUCRO_LIVRE);
+    return spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', involucro, '-Alvo', BACKUP, '-Raiz', inst.backend, '-MinimoLivreMb', String(reservaMb)], {
+      encoding: 'utf8',
+      env: { ...ambiente(inst, dump), REGEM_TESTE_LIVRE: String(livre) },
+    });
+  }
+  /** Um "dump" de `bytes` bytes aleatórios: sem o pg_restore vira cópia não verificada; lido pelo pg_restore, é recusado. */
+  function dumpAleatorio(bytes: number): string {
+    const arq = join(pasta, `aleatorio-${++n}.dump`);
+    writeFileSync(arq, randomBytes(bytes));
+    return arq;
+  }
+
+  comBackup('EDGE-R7-01: na conferência das cópias pendentes, a reserva e o tamanho da cópia são comparados em BYTES — 1 byte a menos adia (antes, o MB arredondado decifrava), a unidade sem medida adia, e com o espaço exato a cópia é lida', () => {
+    const inst = instalacao(false);
+    const pendente = executarEEnvelhecer(inst, dumpAleatorio(700_000), 1);
+    expect(ladoDe(inst, pendente)).toMatchObject({ verificada: false });
+    const c = statSync(join(inst.backups, pendente)).size;
+    // A premissa do achado: a cópia cifrada passa de meio MB (o arredondamento cobre o que falta) e cabe em 1 MB (o teto da conta antiga).
+    expect(c).toBeGreaterThan(MB / 2 + 1);
+    expect(c).toBeLessThan(MB);
+    copyFileSync(duble, join(inst.base, 'pgsql', 'bin', 'pg_restore.exe'));
+    // O caminho da falha (o .env.local que não existe) roda a conferência das pendentes — como no cenário do auditor.
+    rmSync(join(inst.backend, '.env.local'));
+    const reserva = 1024;
+    const ladoAntes = ladoDe(inst, pendente);
+    const decifrou = /foi conferida agora|RECUSADA na conferencia/;
+
+    // 1 byte abaixo da reserva + a cópia: adia (antes: 1024 MB + c − 1 virava 1025 MB, "cabia", e a cópia era decifrada).
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB + c - 1, reserva);
+    expect(linhasDoLog(inst, decifrou)).toEqual([]);
+    expect(ladoDe(inst, pendente)).toEqual(ladoAntes);
+    const adiou = linhasDoLog(inst, /conferencia das copias nao verificadas fica para a proxima execucao: espaco livre insuficiente em .* para decifrar/);
+    expect(adiou).toHaveLength(1);
+    expect(adiou[0]).toContain(`${reserva * MB + c - 1} bytes livres, precisa de ${reserva * MB + c} bytes`);
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+
+    // A unidade que não informa o espaço livre: falha de medição — adia, nunca "0" nem "tem espaço".
+    rodarComLivre(inst, dumpAleatorio(1024), 'nulo', reserva);
+    expect(linhasDoLog(inst, decifrou)).toEqual([]);
+    expect(linhasDoLog(inst, /fica para a proxima execucao: nao consegui medir o espaco livre do TEMP \(a unidade .* nao informou o espaco livre\)/)).toHaveLength(1);
+    expect(ladoDe(inst, pendente)).toEqual(ladoAntes);
+
+    // Com o espaço exato (a reserva + a cópia), a mesma falha lê a cópia: o adiamento era só pelo byte que faltava.
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB + c, reserva);
+    expect(linhasDoLog(inst, /RECUSADA na conferencia/)).toHaveLength(1);
+    expect(ladoDe(inst, pendente)).toMatchObject({ verificada: false, recusada: true, motivo: expect.stringMatching(/leitura integral do pg_restore/) });
+    expect(readdirSync(inst.temp).filter((f) => /^regem-bak-/.test(f))).toEqual([]);
+  });
+
+  comBackup('EDGE-R7-01: no caminho principal, a reserva é comparada em BYTES — 1 byte abaixo dela o backup NÃO roda (antes, 1023,99 MB arredondava para 1024 e o pg_dump rodava); com a reserva exata, roda', () => {
+    const inst = instalacao(true);
+    const reserva = 1024;
+    const marcadorArq = join(inst.backups, 'ultimo-backup.json');
+
+    const r = rodarComLivre(inst, dumpAleatorio(1024), reserva * MB - 1, reserva);
+    expect(r.status).not.toBe(0);
+    expect(linhasDoLog(inst, /iniciando pg_dump/)).toEqual([]);
+    const marcador = JSON.parse(readFileSync(marcadorArq, 'utf8'));
+    expect(marcador).toMatchObject({ ok: false, arquivo: null });
+    expect(marcador.erro).toContain(`espaco livre insuficiente em`);
+    expect(marcador.erro).toContain(`(${reserva * MB - 1} bytes livres, minimo ${reserva} MB = ${reserva * MB} bytes) - backup NAO feito`);
+    expect(copiasDiarias(inst)).toEqual([]);
+
+    // A unidade sem medida também não deixa o backup rodar (o motivo é a medição, não "0 MB").
+    rodarComLivre(inst, dumpAleatorio(1024), 'nulo', reserva);
+    expect(linhasDoLog(inst, /iniciando pg_dump/)).toEqual([]);
+    expect(JSON.parse(readFileSync(marcadorArq, 'utf8')).erro).toMatch(/a unidade .* nao informou o espaco livre/);
+
+    // Com a reserva exata, passa da medição e o pg_dump roda (o "dump" aleatório depois é recusado pela leitura integral).
+    rodarComLivre(inst, dumpAleatorio(1024), reserva * MB, reserva);
+    expect(linhasDoLog(inst, new RegExp(`iniciando pg_dump .*\\(livre em .* ${reserva} MB\\)`))).toHaveLength(1);
   });
 
   (temPs ? it : it.skip)('o atualizar.ps1 e o instalar-tudo.ps1 seguem legíveis pelo PowerShell 5.1 (ASCII, ou UTF-8 com BOM) e sem erro de sintaxe', () => {

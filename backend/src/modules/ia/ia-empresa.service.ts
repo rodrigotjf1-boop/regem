@@ -26,6 +26,7 @@ import {
   motivoDaChaveInvalida,
   periodoDoUso,
   tetoDaIaIncluidaUsd,
+  usoDaSoma,
 } from './ia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -284,13 +285,14 @@ export class IaEmpresaService {
       const lidas = linhas(
         await this.db.execute(sql`
           select modelo, sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
+                 sum(tokens_cache_escrita_1h)::float8 as "cacheEscrita1h",
                  sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
             from ia_uso_dia
            where tenant_id = ${tenantId}::uuid and dia = ${hojeISO()}::date and origem = 'distribuicao'
            group by modelo`),
       );
       return lidas.reduce((s, l) => {
-        const tokens: UsoDaChamada = { entrada: Number(l.entrada) || 0, cacheEscrita: Number(l.cacheEscrita) || 0, cacheLeitura: Number(l.cacheLeitura) || 0, saida: Number(l.saida) || 0 };
+        const tokens = usoDaSoma(l);
         return s + (custoEstimadoUsd(String(l.modelo), tokens) ?? custoEstimadoUsd(MODELO_MAIS_CARO, tokens) ?? 0);
       }, 0);
     } catch (e: any) {
@@ -304,14 +306,15 @@ export class IaEmpresaService {
     try {
       await this.db.execute(sql`
         insert into ia_uso_dia (tenant_id, dia, recurso, provedor, modelo, origem, chamadas, falhas,
-                                tokens_entrada, tokens_cache_escrita, tokens_cache_leitura, tokens_saida)
+                                tokens_entrada, tokens_cache_escrita, tokens_cache_escrita_1h, tokens_cache_leitura, tokens_saida)
         values (${tenantId}::uuid, ${hojeISO()}::date, ${recurso}, ${acesso.provedor}, ${modelo}, ${acesso.origem}, 1, ${falhou ? 1 : 0},
-                ${uso.entrada}, ${uso.cacheEscrita}, ${uso.cacheLeitura}, ${uso.saida})
+                ${uso.entrada}, ${uso.cacheEscrita}, ${uso.cacheEscrita1h ?? 0}, ${uso.cacheLeitura}, ${uso.saida})
         on conflict (tenant_id, dia, recurso, provedor, modelo, origem) do update
            set chamadas = ia_uso_dia.chamadas + 1,
                falhas = ia_uso_dia.falhas + excluded.falhas,
                tokens_entrada = ia_uso_dia.tokens_entrada + excluded.tokens_entrada,
                tokens_cache_escrita = ia_uso_dia.tokens_cache_escrita + excluded.tokens_cache_escrita,
+               tokens_cache_escrita_1h = ia_uso_dia.tokens_cache_escrita_1h + excluded.tokens_cache_escrita_1h,
                tokens_cache_leitura = ia_uso_dia.tokens_cache_leitura + excluded.tokens_cache_leitura,
                tokens_saida = ia_uso_dia.tokens_saida + excluded.tokens_saida,
                atualizado_em = now()`);
@@ -437,6 +440,7 @@ export class IaEmpresaService {
           select recurso, provedor, modelo, origem,
                  sum(chamadas)::int as chamadas, sum(falhas)::int as falhas,
                  sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
+                 sum(tokens_cache_escrita_1h)::float8 as "cacheEscrita1h",
                  sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
             from ia_uso_dia
            where tenant_id = ${tenantId}::uuid and dia between ${periodo.de}::date and ${periodo.ate}::date
@@ -447,7 +451,7 @@ export class IaEmpresaService {
       if (!semTabela(e)) throw e;
     }
     const itens = lidas.map((l) => {
-      const tokens: UsoDaChamada = { entrada: Number(l.entrada) || 0, cacheEscrita: Number(l.cacheEscrita) || 0, cacheLeitura: Number(l.cacheLeitura) || 0, saida: Number(l.saida) || 0 };
+      const tokens = usoDaSoma(l);
       return {
         recurso: String(l.recurso),
         provedor: String(l.provedor),

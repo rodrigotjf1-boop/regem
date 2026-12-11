@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Regem — A foto na conversa: ver e mandar (protótipo)</title>
-<meta name="claude:search" content="Protótipo de tela de um sistema de gestão de restaurante: como a foto que o cliente manda pelo WhatsApp aparece na caixa de conversas, no caso da central de atendimento e no app de atendimento, e como a equipe manda uma foto de volta. Abas com o diagnóstico, os estados da foto (abrindo, aberta, ampliada, falhou, fora do prazo), o envio com prévia e legenda, e as decisões a aprovar.">
+<meta name="claude:search" content="Protótipo de tela de um sistema de gestão de restaurante: como a foto que o cliente manda pelo WhatsApp aparece na caixa de conversas, no caso da central de atendimento e no app de atendimento, e como a equipe manda uma foto de volta. Abas com o diagnóstico, os estados da foto (abrindo, aberta, ampliada, falhou, fora do prazo), o envio com prévia e legenda, e as decisões aprovadas.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /* PROTÓTIPO (10/12/2026) — A FOTO NA CONVERSA DO WHATSAPP: VER E MANDAR. Pedido do dono, 09/12/2026: "vamos ativar visualização de
    imagem, e na conversa de atendimento tambem visualizar imagem e enviar, porque tem casos que o cliente envia foto do erro no pedido
    e nao conseguimos visualizar. isso vai se extender ao aplicativo de atendimento".
-   "Ver a foto" é conserto (Fase 1, pronta no ramo feat/foto-na-conversa); "Mandar foto" é a parte A APROVAR (Fase 2).
+   "Ver a foto" é a Fase 1 (PR própria); "Mandar foto" é a Fase 2. APROVADO pelo dono em 11/12/2026 com as recomendadas (FC-1 a FC-7).
    Nada aqui fala com o Regem; a loja ("Burger da Praça"), a cliente e o pedido são inventados; as fotos são desenhos.
    O estilo é o dos protótipos aprovados (regem-chat-ponte-como-whatsapp.html).
    Vistas: (1) O que achei; (2) Ver a foto; (3) Mandar foto; (4) Notas e decisões (FC-1 a FC-7). */
@@ -155,7 +155,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <body>
 <header class="proto">
   <strong>Protótipo · a foto na conversa: ver e mandar</strong>
-  <span class="obs">versão 1 · "Ver" pronto no ramo (Fase 1) · "Mandar" A APROVAR (Fase 2) · pedido do dono de 09/12/2026 · nada aqui fala com o Regem</span>
+  <span class="obs">versão 1 · APROVADA em 11/12/2026 com as recomendadas · "Ver" na Fase 1 · "Mandar" na Fase 2 · pedido do dono de 09/12/2026 · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="ver">Ver a foto</button>
@@ -183,7 +183,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <li><b>O app.</b> O app de atendimento não mostrava mídia nenhuma: só o texto "[mídia — veja no computador]".</li>
   </ol></div>
 
-  <div class="achado"><h2>O que já está pronto: "Ver a foto" <span class="selo ok">Fase 1 · no ramo, ainda não no ar</span></h2><ul>
+  <div class="achado"><h2>O que já está pronto: "Ver a foto" <span class="selo ok">Fase 1 · numa PR própria</span></h2><ul>
     <li><b>Servidor:</b> busca a foto na Meta pelo código guardado na mensagem, só da própria empresa e só do endereço da Meta. Quando não dá, diz o motivo (passou dos 7 dias, a Meta não entregou agora, não é foto).</li>
     <li><b>Computador</b> (Delivery › WhatsApp e o caso da Central): a miniatura com a legenda embaixo; tocar amplia; "Baixar a foto"; Esc fecha só a foto.</li>
     <li><b>App de atendimento</b> (versão 1.2.1): a miniatura e a tela cheia com zoom de dois dedos.</li>
@@ -202,7 +202,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
 <!-- ═════════════ 2. VER A FOTO ═════════════ -->
 <section class="vista" id="v-ver" aria-labelledby="t-ver" hidden>
-  <h1 id="t-ver">Ver a foto <span class="selo ok">pronto no ramo</span></h1>
+  <h1 id="t-ver">Ver a foto <span class="selo ok">Fase 1</span></h1>
   <p class="intro">É como fica com a Fase 1. A foto não baixa sozinha (no computador, o botão "carregar fotos" de Delivery › WhatsApp continua como hoje): a pessoa toca em "Toque para ver a foto". Troque a situação para ver cada estado nas três telas.</p>
   <div class="ctls">
     <div class="ctl" role="group" aria-label="Situação da foto"><span>Situação da foto</span>
@@ -306,7 +306,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
 <!-- ═════════════ 3. MANDAR FOTO ═════════════ -->
 <section class="vista" id="v-mandar" aria-labelledby="t-mandar" hidden>
-  <h1 id="t-mandar">Mandar foto <span class="selo aprovar">A APROVAR</span></h1>
+  <h1 id="t-mandar">Mandar foto <span class="selo ok">APROVADO · Fase 2</span></h1>
   <p class="intro">Um botão novo ao lado do campo de texto. No computador, 📎 abre o seletor de arquivos (dá também para colar com Ctrl+V ou arrastar a foto). No app, 📷 oferece a câmera ou a galeria. Antes de mandar, a prévia com a legenda. Delivery › WhatsApp ganha o mesmo 📎 e a mesma prévia do caso.</p>
   <div class="ctls">
     <div class="ctl" role="group" aria-label="Passo"><span>Passo</span>
@@ -405,7 +405,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
   <div class="notas">
   <h1 id="t-notas">Notas e decisões</h1>
-  <p class="intro">A recomendada vem primeiro. A Fase 1 (ver) é conserto e não pede decisão; as decisões abaixo são da Fase 2 (mandar), menos a FC-6.</p>
+  <p class="intro"><b>Aprovado pelo dono em 11/12/2026 com as recomendadas</b> ("tudo aprovado com recomendado"). A recomendada vem primeiro. A Fase 1 (ver) é conserto e não pede decisão; as decisões abaixo são da Fase 2 (mandar), menos a FC-6.</p>
 
   <div class="dec"><h3>FC-1 · Onde dá para mandar foto</h3><ol>
     <li>Nas três: Delivery › WhatsApp, a conversa do caso na Central e o app de atendimento. <span class="rec">recomendada</span></li>

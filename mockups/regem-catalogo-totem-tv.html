@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Totem e TV na Gestão do catálogo (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Totem e TV na Gestão do catálogo" (pedido do dono em 10/12/2026: "incluir o GoGeM para pausas e
+   alterações, na lista, quando detectar integração, e já considerar pausar ou esgotar no RegeMBoard"). Continua o
+   regem-conciliacao-ifood.html (Delivery › Gestão do catálogo, versão 8) e o regem-conferir-marcar-pelo-codigo.html.
+   O que achei: o GoGeM já segue o Regem (preço, nome, descrição, pausa pelo canal `gogem`, esgotado da loja) e lê a cada
+   5 min, ou na hora pelo "Publicar nas integrações"; a TV do RegeMBoard só recebe "à venda / esgotado" (mig 429) e hoje
+   ignora a pausa por canal. Aqui: duas colunas novas na lista, que aparecem só com a ligação viva na loja, o "Ao salvar"
+   do editar e o "Pausar em todos" com elas. Dados de exemplo; nada aqui fala com o Regem. Tokens do Regem (.app-light).
+   A lista vira cartões pelo ESPAÇO dela (@container) — nenhuma barra de rolagem horizontal em largura nenhuma.
+   As decisões estão no fim (TT-1 a TT-10). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ifood:#C8102E; --n99:#B88A00; --totem:#5B3FA8;
+  --tv:#0E6E78; --radius:12px; --soft:#F7F9FB; --chip:#EEF2F6; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A6A12}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.partes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--navy);border-radius:12px;padding:8px;margin-bottom:16px}
+.partes b{color:#F2C277;font-family:var(--display);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:0 6px}
+.partes button{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;font-weight:600;font-size:13.5px}
+.partes button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px;white-space:nowrap}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.barra h2{font-family:var(--display);font-size:20px;margin:0}
+.barra .resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0;max-width:80ch}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.bt.peq{min-height:36px;padding:0 10px;font-size:13.5px}
+
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.sit{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2)}
+.sit b{font-family:var(--mono);font-size:13px;background:var(--chip);color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+.sit.warn b{background:var(--warn-bg);color:var(--warn)} .sit.crit b{background:var(--crit-bg);color:var(--crit)}
+.sit[aria-pressed="true"].warn b,.sit[aria-pressed="true"].crit b{background:rgba(255,255,255,.18);color:#fff}
+.sit .ponto{width:9px;height:9px;border-radius:50%}
+.sep{width:1px;align-self:stretch;background:var(--line-2)}
+
+.filtros{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select,.campo textarea{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:var(--card);width:100%;min-width:0}
+.campo textarea{padding:8px 12px;min-height:72px;resize:vertical}
+.campo .dica{font-size:12.5px;color:var(--ink-2)}
+
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.ok{border-color:var(--ok);background:var(--ok-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+.aviso p{margin:0} .aviso p + p{margin-top:4px}
+
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+caption{text-align:left}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--soft);padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:bottom}
+th .sub{display:block;text-transform:none;letter-spacing:0;font-weight:500}
+th .marca-canal{display:inline-flex;align-items:center;gap:6px}
+th .marca-canal i{width:9px;height:9px;border-radius:50%;display:inline-block}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+tr.grupo-cat th{background:#EAF0F5;color:var(--ink);font-size:12.5px}
+tr.grupo-cat th .sub{display:inline;margin-left:6px}
+.nome{font-weight:700}
+.sub{font-size:12.5px;color:var(--ink-2)}
+.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:12.5px}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--chip);color:var(--ink-2)} .selo.info{background:var(--info-bg);color:var(--info)}
+.canal-cel{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
+.preco-ro{font-family:var(--mono);font-size:13.5px}
+.preco-lapis{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;border-radius:8px;border:1px dashed var(--line-2);background:var(--card);font-family:var(--mono);font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:700;font-size:12.5px;white-space:nowrap}
+.chip .bol{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.chip[aria-pressed="true"]{background:var(--warn-bg);border-color:var(--warn);color:var(--warn)} .chip[aria-pressed="true"] .bol{background:var(--warn)}
+.chip[disabled]{opacity:.55;cursor:not-allowed}
+.nao-vende{font-size:12.5px;color:var(--ink-3)}
+.envio{font-size:12.5px;color:var(--ok);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.envio.falha{color:var(--crit)}
+.envio.espera{color:var(--warn)}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.vazio{padding:36px 16px;text-align:center;color:var(--ink)}
+.vazio p{margin:6px 0 0;color:var(--ink-2)}
+.carregando{display:grid;gap:8px;padding:12px}
+.carregando div{height:44px;border-radius:10px;background:linear-gradient(90deg,var(--chip),#F7F9FB,var(--chip));background-size:200% 100%;animation:brilho 1.2s linear infinite}
+@keyframes brilho{to{background-position:-200% 0}}
+
+/* gaveta e diálogo */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--card);z-index:50;display:flex;flex-direction:column;box-shadow:-12px 0 30px rgba(0,0,0,.2)}
+.gaveta header,.dialogo header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.gaveta h3,.dialogo h3{font-family:var(--display);font-size:19px;margin:0;min-width:0;text-wrap:balance}
+.gaveta .corpo,.dialogo .corpo{padding:16px 20px;overflow-y:auto;display:grid;gap:12px;align-content:start;container-type:inline-size}
+.gaveta .corpo{flex:1 1 auto;min-height:0}
+.gaveta footer,.dialogo footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--soft)}
+.gaveta footer .bt,.dialogo footer .bt{flex:1 1 160px}
+.dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(600px,calc(100% - 24px));max-height:calc(100% - 24px);background:var(--card);z-index:50;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.ic{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:16px;color:var(--ink-2)}
+.ic:hover{background:var(--chip)}
+.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ao-salvar{border:1px solid var(--line);border-radius:12px;background:var(--soft);padding:12px;display:grid;gap:8px}
+.ao-salvar h4{margin:0;font-family:var(--display);font-size:14px}
+.ao-salvar ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.ao-salvar li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.ao-salvar li i{width:10px;height:10px;border-radius:50%;margin-top:6px}
+.ao-salvar li b{display:block}
+.ao-salvar li span{font-size:13px;color:var(--ink-2)}
+.ao-salvar li.muda{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
+.canais-lista{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.canais-lista li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.canais-lista li i{width:10px;height:10px;border-radius:50%;margin-top:6px}
+.canais-lista li span{font-size:13px;color:var(--ink-2)}
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 26px rgba(0,0,0,.25);max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#toast button{min-height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-weight:700;padding:0 10px}
+
+/* partes estáticas */
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:12px;margin-bottom:16px}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro h3{font-family:var(--display);font-size:15px;margin:4px 0 0}
+.quadro p{margin:0;max-width:82ch}
+.lados{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.lado-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start;background:var(--soft);min-width:0}
+.lado-q > b{font-family:var(--display);font-size:14px;display:flex;align-items:center;gap:8px}
+.lado-q > b i{width:10px;height:10px;border-radius:50%}
+.lado-q ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
+.notas{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.notas h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.notas h3{font-family:var(--display);font-size:15px;margin:16px 0 4px}
+.notas ol,.notas ul{margin:4px 0;padding-left:20px;display:grid;gap:8px}
+.notas p{margin:4px 0;max-width:80ch}
+.notas li{max-width:90ch}
+.notas .rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.notas code,.quadro code{font-family:var(--mono);font-size:12.5px;background:var(--chip);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+
+@media (max-width:1000px){ .app{grid-template-columns:1fr} .lado{display:none} main{padding:16px 16px 80px} }
+/* 7 colunas: abaixo de 1060 px de espaço, cada produto vira um cartão (a lista não rola para o lado) */
+@container (max-width:1060px){
+  main .tabela{border:none;background:none} main thead{display:none}
+  main tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main tbody tr.grupo-cat{background:none;border:none;padding:8px 2px 2px;margin:0}
+  main tbody tr.grupo-cat th{display:block;background:none;padding:0;border:none}
+  main td{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr);gap:4px 12px;border:none;padding:6px 0;border-top:1px dashed var(--line)}
+  main td::before{content:attr(data-rot);font-size:12.5px;font-weight:700;color:var(--ink-2);padding-top:6px}
+  main td.c-item{display:block;border-top:none;padding-top:0} main td.c-item::before,main td.c-acoes::before{content:none}
+  main td.c-acoes{display:block;margin-top:6px} main .linha-acoes{justify-content:stretch} main .linha-acoes .bt{flex:1 1 150px}
+  /* no cartão, o preço e o controle lado a lado; as frases de apoio na linha de baixo */
+  main .canal-cel{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 10px}
+  main .canal-cel > .sub,main .canal-cel > .envio{flex-basis:100%}
+}
+@container (max-width:420px){ .filtros{grid-template-columns:1fr} .duas{grid-template-columns:1fr} main td{grid-template-columns:1fr} main td::before{padding-top:0} }
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto!important;transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>Regem</div>
+    <a href="#">Dashboard</a><a href="#">PDV · Balcão</a><a href="#">Delivery</a>
+    <a href="#" class="sub">Painel</a><a href="#" class="sub">Mapa ao vivo</a><a href="#" class="sub">Entregadores</a>
+    <a href="#" class="sub" aria-current="page">Gestão do catálogo</a><a href="#" class="sub">Configurações</a>
+    <a href="#">Atendimento</a><a href="#">Estoque</a><a href="#">Cadastros</a>
+  </nav>
+
+  <main>
+    <div class="trilha">Delivery</div>
+    <h1>Gestão do catálogo</h1>
+
+    <div class="partes" role="group" aria-label="Partes do protótipo">
+      <b>Protótipo</b>
+      <button type="button" data-parte="achei" aria-pressed="true">O que achei</button>
+      <button type="button" data-parte="produtos" aria-pressed="false">Produtos e preços</button>
+      <button type="button" data-parte="notas" aria-pressed="false">Notas e decisões</button>
+    </div>
+
+    <!-- ═════════════ PARTE 1: O QUE ACHEI ═════════════ -->
+    <section id="parteAchei">
+      <div class="quadro">
+        <h2>Como o totem e a TV estão ligados ao Regem hoje</h2>
+        <p>Os dois já estão ligados na Mister Burger pelo clique da distribuição, loja por loja. Cada um lê do Regem uma coisa diferente — e é por isso que as duas colunas novas não são iguais às do iFood e da 99.</p>
+        <div class="lados">
+          <div class="lado-q">
+            <b><i style="background:var(--totem)" aria-hidden="true"></i>Totem (GoGeM)</b>
+            <ul>
+              <li><b>Segue o Regem</b> no nome, na descrição e no preço de venda, pelo código PDV. A foto e a categoria do totem são do painel do GoGeM.</li>
+              <li><b>Pausa:</b> o canal <code>gogem</code> do produto — o mesmo que o painel do GoGeM grava quando alguém pausa lá. Hoje a Gestão do catálogo não mostra esse canal.</li>
+              <li><b>Esgotado no estoque</b> da loja do totem também tira o produto de lá.</li>
+              <li><b>Quando chega:</b> o GoGeM lê o Regem a cada 5 minutos; o "Publicar nas integrações" (Cadastros › Cardápio) manda na hora.</li>
+              <li><b>Complementos:</b> o GoGeM cria as opções "disponíveis" e não lê a pausa delas.</li>
+            </ul>
+          </div>
+          <div class="lado-q">
+            <b><i style="background:var(--tv)" aria-hidden="true"></i>TV (RegeMBoard)</b>
+            <ul>
+              <li><b>Só a disponibilidade:</b> fora do cardápio, esgotado em todas as lojas ou esgotado na loja da TV. O nome e o preço da TV são do painel do RegeMBoard.</li>
+              <li><b>Pausa por canal não vale para a TV</b> — não há hoje como dizer "esgotado só na TV".</li>
+              <li><b>Quando chega:</b> na hora, pelo aviso <code>disponibilidade.alterada</code>; a TV esmaece o produto nas listas e o tira do rodízio nas telas de um produto só.</li>
+              <li><b>Qual produto aparece em qual TV</b> é escolhido no painel do RegeMBoard; o Regem não sabe.</li>
+            </ul>
+          </div>
+        </div>
+        <h3>O que muda com este protótipo</h3>
+        <p>Na lista de Produtos e preços entram as colunas <b>Totem (GoGeM)</b> e <b>TV (RegeMBoard)</b>, só quando a ligação está viva na loja. No totem, a pausa da coluna é a mesma do painel do GoGeM e vai na hora. Na TV, um controle só: <b>"Esgotado na TV"</b>, que precisa de um ajuste nos dois lados (1 migration no Regem e um PR no RegeMBoard).</p>
+      </div>
+    </section>
+
+    <!-- ═════════════ PARTE 2: PRODUTOS E PREÇOS ═════════════ -->
+    <section id="parteProdutos" hidden>
+      <div class="abas" role="tablist" aria-label="Gestão do catálogo">
+        <button class="aba" role="tab" id="aProdutos" aria-selected="true" aria-controls="vistaProdutos">Produtos e preços</button>
+        <button class="aba" role="tab" id="aConferir" aria-selected="false" tabindex="-1" aria-disabled="true" title="Sem mudança neste protótipo (ver TT-8)">Conferir com os apps</button>
+      </div>
+      <div id="vistaProdutos" role="tabpanel" aria-labelledby="aProdutos">
+        <div class="prot" role="group" aria-label="Estado do protótipo">
+          <b>Protótipo — ver a tela:</b>
+          <button type="button" data-estado="ambos" aria-pressed="true">GoGeM e RegeMBoard ligados</button>
+          <button type="button" data-estado="soGogem" aria-pressed="false">só o GoGeM</button>
+          <button type="button" data-estado="soTv" aria-pressed="false">só o RegeMBoard</button>
+          <button type="button" data-estado="nenhum" aria-pressed="false">nenhum dos dois</button>
+          <button type="button" data-estado="gogemFora" aria-pressed="false">GoGeM sem resposta</button>
+          <button type="button" data-estado="lendo" aria-pressed="false">carregando</button>
+          <button type="button" data-estado="erro" aria-pressed="false">erro ao ler</button>
+        </div>
+        <div class="barra">
+          <div>
+            <h2>Produtos e preços</h2>
+            <p class="resumo" id="resumo" role="status" aria-live="polite"></p>
+          </div>
+          <div class="acoes"><button class="bt" type="button" disabled title="Sem mudança neste protótipo">％ Taxas e margem</button></div>
+        </div>
+        <div id="lista"></div>
+      </div>
+    </section>
+
+    <!-- ═════════════ PARTE 3: NOTAS E DECISÕES ═════════════ -->
+    <section id="parteNotas" hidden>
+      <div class="notas">
+        <h2>Decisões (a recomendada primeiro)</h2>
+        <p><b>APROVADO pelo dono em 10/12/2026 com as recomendadas (TT-1 a TT-10).</b> Entregue no Regem (fases F1 e F2, mig 573) e no RegeMBoard (F3). Diferenças da entrega: a origem "pelo painel do GoGeM" não aparece (o Regem não guarda quem pausou no GoGeM); a TV diz "Gravado às HH:MM: a TV recebe o aviso em instantes"; a faixa da publicação que falhou ganhou "Ciente".</p>
+        <ol>
+          <li><b>TT-1 · Quando as colunas aparecem.</b> Só com a ligação viva <b>nesta loja</b>, pela mesma conferência do "Publicar nas integrações": o totem pelo registro dos avisos do GoGeM; a TV pela ligação do RegeMBoard com a permissão de disponibilidade. Loja sem a ligação não vê a coluna.<span class="rec">recomendada</span> Alternativa: sempre mostrar, com "não ligado".</li>
+          <li><b>TT-2 · Preço no totem.</b> A coluna mostra o preço de venda, sem lápis ("segue o preço de venda") — o totem espelha o Regem. Mudar o preço é no lápis do Regem ou no Editar.<span class="rec">recomendada</span> Alternativa: um preço próprio do totem — pediria o GoGeM ler um campo novo; fica fora.</li>
+          <li><b>TT-3 · A pausa do totem vai na hora.</b> Pausar ou reativar grava o canal <code>gogem</code> (o mesmo do painel do GoGeM) e chama o mesmo "Publicar" de Cadastros › Cardápio; a célula diz se chegou. Sem resposta do GoGeM: "Guardado no Regem — o totem pega na próxima leitura, em até 5 min", com "Tentar de novo".<span class="rec">recomendada</span></li>
+          <li><b>TT-4 · "Esgotado na TV".</b> Canal novo <code>regemboard</code> na pausa por canal. A porta da disponibilidade passa a devolver o produto como indisponível com um motivo novo (<code>pausado_na_tv</code>) — mudança aditiva no manifesto, com a nota no hub. O aviso <code>disponibilidade.alterada</code> passa a sair quando esse canal entra ou sai (1 migration: a função do gatilho da 429, por <code>create or replace</code>, sem <code>drop</code>).<span class="rec">recomendada</span> A conferir antes do código: como o RegeMBoard trata um motivo que ele não conhece (se esmaece por <code>disponivel: false</code>, o PR de lá é só o texto).</li>
+          <li><b>TT-5 · "Pausar em todos" leva o totem e a TV.</b> O botão da linha pausa nos canais em que o produto está, incluindo os dois novos; o toast diz quantos e tem "Desfazer".<span class="rec">recomendada</span></li>
+          <li><b>TT-6 · Esgotado no estoque.</b> Já vale nos dois (o totem pela loja dele; a TV pela loja da ligação). A célula mostra "Esgotado no estoque" e o controle fica desligado até repor — não se cria pausa em cima.<span class="rec">recomendada</span></li>
+          <li><b>TT-7 · Complementos.</b> Sem as colunas do totem e da TV nesta fase: o GoGeM não lê a pausa da opção e a TV mostra produtos.<span class="rec">recomendada</span></li>
+          <li><b>TT-8 · "Conferir com os apps".</b> Não ganha o totem nem a TV: os dois seguem o Regem (o totem pelo código; a TV pelo vínculo do painel dela) — não há o que conciliar. O GoGeM tem a própria conferência dos produtos novos e sem par.<span class="rec">recomendada</span></li>
+          <li><b>TT-9 · Situações.</b> "Pausados em algum canal" conta o totem e a TV; os botões "Totem" e "TV" filtram o que está pausado em cada um.<span class="rec">recomendada</span></li>
+          <li><b>TT-10 · Editar o produto.</b> O "Ao salvar" ganha as linhas do totem (vai o nome, a descrição e o preço, e o Regem publica na hora) e da TV (nada muda na TV). As linhas do iFood e da 99 seguem como aprovadas na versão 8.<span class="rec">recomendada</span></li>
+        </ol>
+        <h3>Fases</h3>
+        <ul>
+          <li><b>F1 · servidor</b> (1 migration, a próxima livre): <code>regemboard</code> aceito na pausa por canal da Gestão; a função do gatilho da disponibilidade olha esse canal; a porta devolve <code>pausado_na_tv</code>; manifesto aditivo (skill de mudança na porta) e a nota no hub; a pausa do totem chama o Publicar e responde o que aconteceu. A leitura das ligações reaproveita a do "Publicar nas integrações".</li>
+          <li><b>F2 · tela:</b> as duas colunas, os cartões no estreito, o "Ao salvar", o "Pausar em todos" e as situações.</li>
+          <li><b>F3 · RegeMBoard:</b> mostrar <code>pausado_na_tv</code> como esgotado (PR lá; o merge é do dono).</li>
+          <li><b>Distribuição:</b> <code>.zip</code> (o servidor da loja monta o catálogo do totem e a pausa por canal); sem <code>.exe</code>.</li>
+        </ul>
+        <h3>O que fica de fora</h3>
+        <ul>
+          <li>Preço próprio do totem, foto e categoria do totem (são do painel do GoGeM).</li>
+          <li>Nome e preço na TV (são do painel do RegeMBoard).</li>
+          <li>Se a loja escolheu no painel do GoGeM que a disponibilidade é decidida lá, a pausa do Regem não vale no totem — o Regem não lê essa escolha hoje. Mostrar esse aviso pediria uma informação nova do GoGeM (fase posterior, se aparecer o caso).</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="sobre" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const brl = (v) => (v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+
+  // Canais: o Regem, os apps (já aprovados na versão 8) e os dois novos.
+  const CANAIS = {
+    regem: { nome: 'Regem', sub: '(balcão e cardápio digital)', cor: 'var(--gold)', no: 'no Regem' },
+    ifood: { nome: 'iFood', sub: '(pelo Orzuni)', cor: 'var(--ifood)', no: 'no iFood' },
+    n99: { nome: '99', sub: '(integração da 99)', cor: 'var(--n99)', no: 'na 99' },
+    totem: { nome: 'Totem', sub: '(GoGeM)', cor: 'var(--totem)', no: 'no totem' },
+    tv: { nome: 'TV', sub: '(RegeMBoard)', cor: 'var(--tv)', no: 'na TV' },
+  };
+  const CATS = ['Burgers', 'Acompanhamentos', 'Bebidas', 'Sobremesas'];
+  const base = () => [
+    { id: 'p1', nome: 'X-Bacon artesanal', desc: 'Blend 160 g, bacon crocante, cheddar e maionese da casa', cat: 'Burgers', pdv: '2051', preco: 34.9, ifood: 41.9, n99: 39.9, pausa: {}, onde: { ifood: true, n99: true } },
+    { id: 'p2', nome: 'Smash duplo', desc: 'Dois smash de 90 g, queijo prato e cebola na chapa', cat: 'Burgers', pdv: '2053', preco: 29.9, ifood: 35.9, n99: 33.9, pausa: {}, onde: { ifood: true, n99: true } },
+    { id: 'p3', nome: 'Batata rústica', desc: 'Porção de 300 g com páprica', cat: 'Acompanhamentos', pdv: '3010', preco: 18.9, ifood: 22.9, n99: 21.9, pausa: {}, onde: { ifood: true, n99: true }, esgotado: true },
+    { id: 'p4', nome: 'Onion rings', desc: '12 anéis empanados', cat: 'Acompanhamentos', pdv: '3012', preco: 15.9, ifood: 19.9, n99: null, pausa: {}, onde: { ifood: true, n99: false } },
+    { id: 'p5', nome: 'Refrigerante lata 350 ml', desc: '', cat: 'Bebidas', pdv: '4001', preco: 6.9, ifood: 8.9, n99: 7.9, pausa: { tv: true }, onde: { ifood: true, n99: true } },
+    { id: 'p6', nome: 'Milkshake de Ovomaltine', desc: '400 ml', cat: 'Sobremesas', pdv: '5003', preco: 19.9, ifood: 24.9, n99: 22.9, pausa: { totem: true }, onde: { ifood: true, n99: true }, pausaPeloGogem: true },
+    { id: 'p7', nome: 'Brownie com sorvete', desc: 'Sem código PDV ainda', cat: 'Sobremesas', pdv: null, preco: 16.9, ifood: null, n99: null, pausa: {}, onde: { ifood: false, n99: false } },
+  ];
+
+  const est = { parte: 'achei', estado: 'ambos', sit: 'todos', busca: '', cat: '', prods: base(), envios: new Map(), gaveta: null, voltarFoco: null };
+
+  const ligados = () => {
+    const e = est.estado;
+    const comTotem = ['ambos', 'soGogem', 'gogemFora'].includes(e);
+    const comTv = ['ambos', 'soTv'].includes(e);
+    return ['regem', 'ifood', 'n99', ...(comTotem ? ['totem'] : []), ...(comTv ? ['tv'] : [])];
+  };
+  // em quais canais o produto está (o totem só com código PDV; a TV vale para qualquer produto que o painel dela ligou)
+  const canaisDo = (p) => ligados().filter((k) => k === 'regem' || k === 'tv' || (k === 'totem' ? !!p.pdv : p.pdv && p.onde[k]));
+  const marcas = (p) => {
+    const m = new Set();
+    if (canaisDo(p).some((k) => p.pausa[k])) m.add('pausados');
+    if (p.esgotado) m.add('esgotado');
+    if (p.pausa.totem && ligados().includes('totem')) m.add('k:totem');
+    if (p.pausa.tv && ligados().includes('tv')) m.add('k:tv');
+    return m;
+  };
+  const hora = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+  function celula(p, k) {
+    const C = CANAIS[k];
+    if (k !== 'regem' && k !== 'tv' && !p.pdv) return `<span class="nao-vende">sem código PDV: não vai ${k === 'totem' ? 'ao totem' : `${C.no.startsWith('na') ? 'à' : 'ao'} ${C.nome}`}</span>`;
+    if ((k === 'ifood' || k === 'n99') && !p.onde[k]) return `<span class="nao-vende">não vende ${C.no}</span>`;
+    const chv = `${p.id}|${k}`;
+    const pz = !!p.pausa[k];
+    let preco = '';
+    if (k === 'regem' || k === 'ifood' || k === 'n99') {
+      const v = k === 'regem' ? p.preco : p[k];
+      preco = `<span class="preco-lapis" aria-label="Preço ${C.no}: ${brl(v)} (o lápis segue como aprovado na versão 8)">${v == null ? '＋ pôr o preço' : brl(v)} <span aria-hidden="true">✎</span></span>`;
+    } else if (k === 'totem') {
+      preco = `<span><span class="preco-ro">${brl(p.preco)}</span><br><span class="sub">segue o preço de venda</span></span>`;
+    }
+    let chip;
+    if (p.esgotado && (k === 'totem' || k === 'tv')) {
+      chip = `<span class="selo warn">Esgotado no estoque</span><span class="sub">some ${C.no} até repor</span>`;
+    } else if (k === 'tv') {
+      chip = `<button type="button" class="chip" data-pausa="${chv}" aria-pressed="${pz}" aria-label="Esgotado na TV: ${esc(p.nome)}"><span class="bol" aria-hidden="true"></span>${pz ? 'Esgotado na TV' : 'À venda na TV'}</button>`;
+    } else {
+      chip = `<button type="button" class="chip" data-pausa="${chv}" aria-pressed="${pz}" aria-label="Pausado ${C.no}: ${esc(p.nome)}"><span class="bol" aria-hidden="true"></span>${pz ? 'Pausado' : 'No ar'}</button>`;
+    }
+    const origem = k === 'totem' && pz && p.pausaPeloGogem ? '<span class="sub">pausado pelo painel do GoGeM</span>' : '';
+    const nota = k === 'tv' && !p.esgotado ? '<span class="sub">nas TVs em que ele aparece</span>' : '';
+    const e = est.envios.get(chv);
+    const envio = e ? `<span class="envio ${e.tipo}">${esc(e.texto)}${e.tipo === 'espera' ? ` <button type="button" class="bt peq" data-reenviar="${chv}">Tentar de novo<span class="sr"> ${esc(p.nome)}</span></button>` : ''}</span>` : '';
+    return `<div class="canal-cel">${preco}${chip}${origem}${nota}${envio}</div>`;
+  }
+
+  function desenharLista() {
+    for (const b of document.querySelectorAll('[data-estado]')) b.setAttribute('aria-pressed', String(b.dataset.estado === est.estado));
+    const alvo = $('#lista');
+    if (est.estado === 'lendo') {
+      $('#resumo').textContent = 'Lendo os produtos…';
+      alvo.innerHTML = '<div class="tabela carregando" aria-busy="true"><div></div><div></div><div></div><div></div></div>';
+      return;
+    }
+    if (est.estado === 'erro') {
+      $('#resumo').textContent = 'Não foi possível ler os produtos.';
+      alvo.innerHTML = '<div class="aviso crit"><p><b>Não foi possível ler os produtos agora.</b> Nada foi mudado. Confira a conexão e tente de novo.</p><p><button type="button" class="bt peq" data-estado="ambos">Tentar de novo</button></p></div>';
+      return;
+    }
+    const ks = ligados();
+    const todos = est.prods;
+    const conta = (m) => todos.filter((p) => marcas(p).has(m)).length;
+    const nPaus = conta('pausados');
+    const quais = [ks.includes('totem') ? 'o totem (GoGeM)' : null, ks.includes('tv') ? 'a TV (RegeMBoard)' : null].filter(Boolean);
+    $('#resumo').textContent = `${todos.length} produtos · ${nPaus} pausado${nPaus === 1 ? '' : 's'} em algum canal · ${quais.length ? `ligados nesta loja: iFood, 99 e ${quais.join(' e ')}` : 'iFood e 99 ligados; o totem e a TV não estão ligados nesta loja'}`;
+    const sits = [['todos', 'Todos', '', todos.length], ['pausados', 'Pausados em algum canal', 'warn', nPaus], ['esgotado', 'Esgotados no estoque', 'warn', conta('esgotado')]];
+    const porCanal = [...(ks.includes('totem') ? [['k:totem', 'Pausados no totem', 'var(--totem)', conta('k:totem')]] : []), ...(ks.includes('tv') ? [['k:tv', 'Esgotados na TV', 'var(--tv)', conta('k:tv')]] : [])];
+    if (![...sits, ...porCanal].some(([k]) => k === est.sit)) est.sit = 'todos';
+    const q = est.busca.trim().toLowerCase();
+    const filtrados = todos.filter((p) => (est.sit === 'todos' || marcas(p).has(est.sit)) && (!est.cat || p.cat === est.cat) && (!q || `${p.nome} ${p.pdv ?? ''} ${p.desc}`.toLowerCase().includes(q)));
+    const nCol = ks.length + 2;
+    let aviso = '';
+    if (est.estado === 'nenhum') aviso = '<div class="aviso info"><p>As colunas do <b>totem (GoGeM)</b> e da <b>TV (RegeMBoard)</b> aparecem quando a ligação de cada um está viva nesta loja (Delivery › Configurações › Integrações).</p></div>';
+    if (est.estado === 'gogemFora') aviso = '<div class="aviso crit"><p><b>O GoGeM não está respondendo agora.</b> O que você pausar no totem fica guardado no Regem e o totem pega na próxima leitura, em até 5 minutos. O Regem, o iFood e a 99 seguem normais.</p></div>';
+    const linhas = CATS.map((cat) => {
+      const ps = filtrados.filter((p) => p.cat === cat);
+      if (!ps.length) return '';
+      return `<tr class="grupo-cat"><th colspan="${nCol}" scope="colgroup">${esc(cat)} <span class="sub">${ps.length} ${ps.length === 1 ? 'item' : 'itens'}</span></th></tr>` + ps.map((p) => {
+        const kp = canaisDo(p).filter((k) => !(p.esgotado && (k === 'totem' || k === 'tv')));
+        const tudo = kp.length > 0 && kp.every((k) => p.pausa[k]);
+        return `<tr>
+          <td class="c-item"><div class="nome">${esc(p.nome)}</div>${p.desc ? `<div class="sub">${esc(p.desc)}</div>` : ''}<div class="sub">${p.pdv ? `código <span class="num">${esc(p.pdv)}</span>` : 'sem código PDV'}</div></td>
+          ${ks.map((k) => `<td data-rot="${CANAIS[k].nome} ${CANAIS[k].sub}">${celula(p, k)}</td>`).join('')}
+          <td class="c-acoes"><div class="linha-acoes">
+            <button type="button" class="bt peq" data-editar="${p.id}">Editar<span class="sr"> ${esc(p.nome)}</span></button>
+            ${kp.length ? `<button type="button" class="bt peq" data-tudo="${p.id}">${tudo ? '▶ Reativar em todos' : '⏸ Pausar em todos'}<span class="sr">: ${esc(p.nome)}</span></button>` : ''}
+          </div></td></tr>`;
+      }).join('');
+    }).join('');
+    alvo.innerHTML = `${aviso}
+      <div class="sits" role="group" aria-label="Filtrar por situação">
+        ${sits.map(([k, rot, cor, n]) => `<button type="button" class="sit ${cor}" data-sit="${k}" aria-pressed="${est.sit === k}">${rot} <b>${n}</b></button>`).join('')}
+        ${porCanal.length ? '<span class="sep" aria-hidden="true"></span>' : ''}
+        ${porCanal.map(([k, rot, cor, n]) => `<button type="button" class="sit" data-sit="${k}" aria-pressed="${est.sit === k}"><span class="ponto" style="background:${cor}" aria-hidden="true"></span>${rot} <b>${n}</b></button>`).join('')}
+      </div>
+      <div class="filtros">
+        <div class="campo"><label for="busca">Buscar por nome, código ou descrição</label><input id="busca" type="search" value="${esc(est.busca)}" placeholder="Ex.: bacon, 2051" autocomplete="off"></div>
+        <div class="campo"><label for="cat">Categoria</label><select id="cat"><option value="">Todas</option>${CATS.map((c) => `<option ${est.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      </div>
+      <div class="tabela">
+        <table>
+          <caption class="sr">Produtos por categoria, com o preço e a pausa em cada canal ligado nesta loja</caption>
+          <thead><tr><th scope="col">Produto</th>${ks.map((k) => `<th scope="col"><span class="marca-canal"><i style="background:${CANAIS[k].cor}" aria-hidden="true"></i>${CANAIS[k].nome}</span><span class="sub">${CANAIS[k].sub}</span></th>`).join('')}<th scope="col"><span class="sr">Ações</span></th></tr></thead>
+          <tbody>${linhas}</tbody>
+        </table>
+        ${filtrados.length ? '' : '<div class="vazio"><b>Nenhum produto aqui.</b><p>Troque a situação ou limpe a busca.</p></div>'}
+      </div>`;
+  }
+
+  // ── pausar / reativar ──
+  function registrarEnvio(p, k) {
+    const chv = `${p.id}|${k}`;
+    if (k === 'totem') {
+      est.envios.set(chv, est.estado === 'gogemFora'
+        ? { tipo: 'espera', texto: `Guardado no Regem às ${hora()}. O GoGeM não respondeu; o totem pega na próxima leitura, em até 5 min.` }
+        : { tipo: '', texto: `✓ Publicado no totem às ${hora()}` });
+    } else if (k === 'tv') {
+      est.envios.set(chv, { tipo: '', texto: `✓ Aviso à TV às ${hora()} — muda em segundos` });
+    } else if (k !== 'regem') {
+      est.envios.set(chv, { tipo: '', texto: `✓ Enviado ${CANAIS[k].no} às ${hora()}` });
+    }
+  }
+  function mudarPausa(id, k, valor) {
+    const p = est.prods.find((x) => x.id === id);
+    const antes = !!p.pausa[k];
+    p.pausa[k] = valor ?? !antes;
+    if (k === 'totem') p.pausaPeloGogem = false;
+    registrarEnvio(p, k);
+    return antes;
+  }
+  function pausarTodos(id) {
+    const p = est.prods.find((x) => x.id === id);
+    const ks = canaisDo(p).filter((k) => !(p.esgotado && (k === 'totem' || k === 'tv')));
+    const reativar = ks.every((k) => p.pausa[k]);
+    const antes = Object.fromEntries(ks.map((k) => [k, !!p.pausa[k]]));
+    for (const k of ks) mudarPausa(id, k, !reativar);
+    desenharLista();
+    const nomes = ks.map((k) => CANAIS[k].nome).join(', ');
+    toast(`${esc(p.nome)}: ${reativar ? 'reativado' : 'pausado'} em ${ks.length} canais (${nomes}).`, () => {
+      for (const k of ks) p.pausa[k] = antes[k];
+      desenharLista();
+      toast('Desfeito.');
+    });
+  }
+
+  // ── editar (gaveta): o "Ao salvar" com as linhas novas ──
+  function gavetaEditar(id) {
+    const p = est.prods.find((x) => x.id === id);
+    const ks = ligados();
+    est.gaveta = { id, nome: p.nome, desc: p.desc, preco: p.preco };
+    est.voltarFoco = document.activeElement;
+    const sobre = $('#sobre');
+    sobre.hidden = false;
+    sobre.innerHTML = `<div class="fundo" data-fechar></div>
+      <aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="gTit">
+        <header><h3 id="gTit">Editar · ${esc(p.nome)}</h3><button type="button" class="ic" data-fechar aria-label="Fechar">✕</button></header>
+        <div class="corpo">
+          <div class="campo"><label for="gNome">Nome</label><input id="gNome" value="${esc(p.nome)}" autocomplete="off"></div>
+          <div class="campo"><label for="gDesc">Descrição</label><textarea id="gDesc">${esc(p.desc)}</textarea></div>
+          <div class="duas">
+            <div class="campo"><label for="gPreco">Preço de venda (R$)</label><input id="gPreco" inputmode="decimal" autocomplete="off" value="${p.preco.toFixed(2).replace('.', ',')}"><span class="dica">o do balcão e do cardápio digital</span></div>
+            <div class="campo"><label for="gCod">Código PDV</label><input id="gCod" value="${esc(p.pdv ?? '')}" autocomplete="off" disabled><span class="dica">segue como aprovado na versão 8</span></div>
+          </div>
+          <div class="ao-salvar" aria-live="polite">
+            <h4>Ao salvar</h4>
+            <p class="sub" style="margin:0">As linhas do iFood e da 99 seguem como aprovadas na versão 8 (o que vai e o que não vai a cada app). Aqui, só as novas:</p>
+            <ul id="gAoSalvar"></ul>
+          </div>
+        </div>
+        <footer><button type="button" class="bt" data-fechar>Cancelar</button><button type="button" class="bt pri" id="gSalvar">Salvar</button></footer>
+      </aside>`;
+    const atualizar = () => {
+      const g = est.gaveta;
+      const v = Number(String($('#gPreco').value).replace(/\./g, '').replace(',', '.'));
+      const mudou = { nome: $('#gNome').value.trim() !== p.nome, desc: $('#gDesc').value.trim() !== p.desc, preco: Number.isFinite(v) && Math.abs(v - p.preco) > 0.001 };
+      g.v = v;
+      g.mudou = mudou;
+      const oque = [mudou.nome && 'o nome', mudou.desc && 'a descrição', mudou.preco && `o preço (${brl(p.preco)} → ${brl(v)})`].filter(Boolean);
+      const itens = [];
+      if (ks.includes('totem')) {
+        itens.push(!p.pdv
+          ? '<li><i style="background:var(--totem)"></i><div><b>Totem (GoGeM)</b><span>Não vai: o produto não tem código PDV.</span></div></li>'
+          : `<li class="${oque.length ? 'muda' : ''}"><i style="background:var(--totem)"></i><div><b>Totem (GoGeM)</b><span>${oque.length ? `Vai ${oque.join(', ')} — o Regem publica no totem ao salvar.` : 'Nada mudou para o totem ainda. Vão o nome, a descrição e o preço de venda; a foto e a categoria do totem são do painel do GoGeM.'}</span></div></li>`);
+      }
+      if (ks.includes('tv')) itens.push('<li><i style="background:var(--tv)"></i><div><b>TV (RegeMBoard)</b><span>Nada muda na TV: ela recebe só "à venda / esgotado". O nome e o preço da TV são do painel do RegeMBoard.</span></div></li>');
+      if (!itens.length) itens.push('<li><i style="background:var(--line-2)"></i><div><b>Sem totem nem TV ligados nesta loja</b><span>Só as linhas do Regem, do iFood e da 99.</span></div></li>');
+      $('#gAoSalvar').innerHTML = itens.join('');
+    };
+    atualizar();
+    for (const id2 of ['gNome', 'gDesc', 'gPreco']) $(`#${id2}`).addEventListener('input', atualizar);
+    $('#gSalvar').addEventListener('click', () => {
+      const g = est.gaveta;
+      if (!Number.isFinite(g.v) || g.v <= 0) { toast('Informe um preço maior que zero.'); $('#gPreco').focus(); return; }
+      p.nome = $('#gNome').value.trim() || p.nome;
+      p.desc = $('#gDesc').value.trim();
+      const levaAoTotem = ks.includes('totem') && p.pdv && (g.mudou.nome || g.mudou.desc || g.mudou.preco);
+      p.preco = g.v;
+      if (levaAoTotem) registrarEnvio(p, 'totem');
+      fechar();
+      desenharLista();
+      toast(levaAoTotem ? (est.estado === 'gogemFora' ? 'Salvo. O GoGeM não respondeu; o totem pega na próxima leitura.' : 'Salvo e publicado no totem.') : 'Salvo.');
+    });
+    setTimeout(() => $('#gNome').focus(), 0);
+  }
+  function fechar() {
+    const sobre = $('#sobre');
+    sobre.hidden = true;
+    sobre.innerHTML = '';
+    est.gaveta = null;
+    if (est.voltarFoco && document.body.contains(est.voltarFoco)) est.voltarFoco.focus();
+  }
+
+  let tempoToast;
+  function toast(msg, desfazer) {
+    const t = $('#toast');
+    t.innerHTML = `<span>${msg}</span>${desfazer ? '<button type="button" id="tDesfazer">Desfazer</button>' : ''}`;
+    t.hidden = false;
+    if (desfazer) $('#tDesfazer').addEventListener('click', () => { t.hidden = true; desfazer(); });
+    clearTimeout(tempoToast);
+    tempoToast = setTimeout(() => { t.hidden = true; }, 6000);
+  }
+
+  function mostrarParte() {
+    for (const b of document.querySelectorAll('[data-parte]')) b.setAttribute('aria-pressed', String(b.dataset.parte === est.parte));
+    $('#parteAchei').hidden = est.parte !== 'achei';
+    $('#parteProdutos').hidden = est.parte !== 'produtos';
+    $('#parteNotas').hidden = est.parte !== 'notas';
+    if (est.parte === 'produtos') desenharLista();
+  }
+
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button,[data-fechar]');
+    if (!b) return;
+    if (b.dataset.parte) { est.parte = b.dataset.parte; mostrarParte(); return; }
+    if (b.dataset.estado) { est.estado = b.dataset.estado; est.envios.clear(); est.prods = base(); desenharLista(); return; }
+    if (b.dataset.sit) { est.sit = b.dataset.sit; desenharLista(); return; }
+    if (b.dataset.pausa) {
+      const [id, k] = b.dataset.pausa.split('|');
+      mudarPausa(id, k);
+      desenharLista();
+      const alvo = document.querySelector(`[data-pausa="${b.dataset.pausa}"]`);
+      if (alvo) alvo.focus();
+      return;
+    }
+    if (b.dataset.reenviar) {
+      const [id, k] = b.dataset.reenviar.split('|');
+      const p = est.prods.find((x) => x.id === id);
+      registrarEnvio(p, k);
+      desenharLista();
+      toast(est.estado === 'gogemFora' ? 'O GoGeM ainda não respondeu. Fica guardado; o totem pega na próxima leitura.' : 'Publicado no totem.');
+      return;
+    }
+    if (b.dataset.tudo) { pausarTodos(b.dataset.tudo); return; }
+    if (b.dataset.editar) { gavetaEditar(b.dataset.editar); return; }
+    if (b.hasAttribute('data-fechar')) { fechar(); }
+  });
+  document.addEventListener('input', (ev) => {
+    if (ev.target.id === 'busca') {
+      est.busca = ev.target.value;
+      const pos = ev.target.selectionStart;
+      desenharLista();
+      const novo = $('#busca');
+      novo.focus();
+      novo.setSelectionRange(pos, pos);
+    }
+  });
+  document.addEventListener('change', (ev) => { if (ev.target.id === 'cat') { est.cat = ev.target.value; desenharLista(); $('#cat').focus(); } });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && est.gaveta) { ev.preventDefault(); fechar(); }
+    if (ev.key === 'Tab' && est.gaveta) {
+      const focaveis = [...document.querySelectorAll('.gaveta button:not([disabled]), .gaveta input:not([disabled]), .gaveta textarea')];
+      if (!focaveis.length) return;
+      const primeiro = focaveis[0];
+      const ultimo = focaveis[focaveis.length - 1];
+      if (ev.shiftKey && document.activeElement === primeiro) { ev.preventDefault(); ultimo.focus(); }
+      else if (!ev.shiftKey && document.activeElement === ultimo) { ev.preventDefault(); primeiro.focus(); }
+    }
+  });
+
+  mostrarParte();
+})();
+</script>
+</body>
+</html>

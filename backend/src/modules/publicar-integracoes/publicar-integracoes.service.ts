@@ -4,11 +4,16 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { registroDoGogem } from '../gogem/credencial-gogem';
+import { lerRegistroDoGogem, registroDoGogem } from '../gogem/credencial-gogem';
 import { GogemPublishService } from '../gogem/gogem-publish.service';
+import { CLIENTE_DA_TV } from '../integracao-api/catalogo-integracao';
 import { lerConfigOrzuni } from '../orzuni/orzuni.regras';
+import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import {
+  type CanaisDaLoja,
   ESCOPOS_DO_CARDAPIO,
+  publicacaoNoTotem,
+  type PublicacaoNoTotem,
   type FilaIfood,
   type LeitorDaPorta,
   type LinhaIntegracao,
@@ -47,6 +52,8 @@ export class PublicarIntegracoesService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly gogem: GogemPublishService,
     private readonly auditoria: AuditoriaService,
+    // O envio rápido do servidor da loja (módulo global): a pausa do totem sobe ANTES de pedir a publicação à nuvem.
+    private readonly flash: EdgeFlashSyncService,
   ) {}
 
   // ── Portas da tela ──────────────────────────────────────────────────────────────────
@@ -282,31 +289,149 @@ export class PublicarIntegracoesService {
     metodo: 'GET' | 'POST',
     buscar: typeof fetch = fetch,
   ): Promise<T> {
-    const sem = (motivo: string): T => {
+    // O GoGeM tem até 15 s para responder; a nuvem, um pouco mais.
+    const r = await this.chamarNuvem(tenantId, unidadeId, '', metodo, metodo === 'POST' ? 25_000 : 8_000, buscar);
+    const motivo = !r.ok ? r.motivo : !Array.isArray(r.corpo?.linhas) ? 'a nuvem respondeu sem as linhas' : null;
+    if (motivo != null) {
       this.log.warn(`publicar nas integrações sem a nuvem (${motivo})`);
       return { linhas: [], podePublicar: false, semConexao: true, resumo: '' } as unknown as T;
-    };
+    }
+    return { ...(r as { corpo: any }).corpo, semConexao: false } as T;
+  }
+
+  /**
+   * A chamada do servidor da loja à nuvem (`/integracoes/loja/publicar<sufixo>`), com o token de sync. A resposta só vale se
+   * for da MESMA empresa (a nuvem responde pela empresa do token); o `tenantId` sai do corpo devolvido. Nunca lança.
+   */
+  private async chamarNuvem(
+    tenantId: string,
+    unidadeId: string | null,
+    sufixo: '' | '/canais' | '/totem',
+    metodo: 'GET' | 'POST',
+    prazoMs: number,
+    buscar: typeof fetch = fetch,
+  ): Promise<{ ok: true; corpo: any } | { ok: false; motivo: string }> {
     const nuvem = String(process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
-    if (!nuvem || !token) return sem('sem CLOUD_API/SYNC_TOKEN no servidor da loja');
+    if (!nuvem || !token) return { ok: false, motivo: 'sem CLOUD_API/SYNC_TOKEN no servidor da loja' };
     const q = unidadeId ? `?unidade=${encodeURIComponent(unidadeId)}` : '';
     try {
-      const res = await buscar(`${nuvem}/integracoes/loja/publicar${q}`, {
+      const res = await buscar(`${nuvem}/integracoes/loja/publicar${sufixo}${q}`, {
         method: metodo,
         headers: { 'x-sync-token': token, ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}) },
         ...(metodo === 'POST' ? { body: '{}' } : {}),
-        // O GoGeM tem até 15 s para responder; a nuvem, um pouco mais.
-        signal: AbortSignal.timeout(metodo === 'POST' ? 25_000 : 8_000),
+        signal: AbortSignal.timeout(prazoMs),
       });
-      if (!res.ok) return sem(`HTTP ${res.status}`);
+      if (!res.ok) return { ok: false, motivo: `HTTP ${res.status}` };
       const j: any = await res.json();
-      if (j?.tenantId !== tenantId) return sem('a nuvem respondeu por outra empresa');
-      if (!Array.isArray(j?.linhas)) return sem('a nuvem respondeu sem as linhas');
-      const resto = { ...j };
-      delete resto.tenantId;
-      return { ...resto, semConexao: false } as T;
+      if (j?.tenantId !== tenantId) return { ok: false, motivo: 'a nuvem respondeu por outra empresa' };
+      const corpo = { ...j };
+      delete corpo.tenantId;
+      return { ok: true, corpo };
     } catch (e: any) {
-      return sem(e?.cause?.code ?? e?.name ?? e?.message ?? String(e));
+      return { ok: false, motivo: String(e?.cause?.code ?? e?.name ?? e?.message ?? e) };
     }
+  }
+
+  // ── O totem e a TV na Gestão do catálogo (protótipo `regem-catalogo-totem-tv.html`, TT-1 e TT-3) ──────────────────
+
+  /** As colunas da Gestão: o totem e a TV estão ligados nesta loja? No servidor da loja, pergunta à nuvem (V37). */
+  async canaisDaTela(tenantId: string, unidadeId: string | null, buscar: typeof fetch = fetch): Promise<CanaisDaLoja> {
+    if (!ehServidorLocal()) return this.canais(tenantId, unidadeId);
+    const r = await this.chamarNuvem(tenantId, unidadeId, '/canais', 'GET', 8_000, buscar);
+    const ok = (v: unknown) => v === true || v === false || v === null;
+    if (!r.ok || !ok(r.corpo?.totem) || !ok(r.corpo?.tv)) {
+      this.log.warn(`canais da Gestão do catálogo sem a nuvem (${r.ok ? 'a nuvem respondeu sem o totem e a TV' : r.motivo})`);
+      return { totem: null, tv: null, semConexao: true };
+    }
+    return { totem: r.corpo.totem, tv: r.corpo.tv, semConexao: false };
+  }
+
+  /** Na nuvem: o registro de avisos do GoGeM (o mesmo do "Publicar") e o token do RegeMBoard com a disponibilidade. */
+  async canais(tenantId: string, unidadeId: string | null): Promise<CanaisDaLoja> {
+    const [registro, tv] = await Promise.all([
+      lerRegistroDoGogem(this.db, tenantId, unidadeId),
+      this.tvLigada(tenantId, unidadeId).catch((e: any) => {
+        this.log.warn(`a TV da Gestão do catálogo não lida (empresa ${tenantId}): ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
+        return null;
+      }),
+    ]);
+    return { totem: registro === 'nao_lido' ? null : registro != null, tv, semConexao: false };
+  }
+
+  /**
+   * O RegeMBoard ligado nesta loja COM a permissão da disponibilidade (sem ela, a TV nem lê a pausa) — a mesma régua de
+   * "acesso vale" da porta (V75): token vivo, empresa e loja vivas.
+   */
+  async tvLigada(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      select exists (
+        select 1 from integracao_token_loja t
+         where t.tenant_id = ${tenantId}::uuid and t.cliente = ${CLIENTE_DA_TV}
+           and t.revogado_em is null and (t.expira_em is null or t.expira_em > now())
+           and t.escopos @> array['catalogo.disponibilidade.ler']::text[]
+           and exists (select 1 from empresa e where e.id = t.tenant_id and e.deleted_at is null)
+           and (t.unidade_id is null
+                or exists (select 1 from unidade u where u.id = t.unidade_id and u.tenant_id = t.tenant_id and u.deleted_at is null))
+           and (${unidadeId}::uuid is null or t.unidade_id is null or t.unidade_id = ${unidadeId}::uuid)
+      ) as ligada`);
+    return linhas(r)[0]?.ligada === true;
+  }
+
+  /**
+   * A pausa (ou a edição) do totem vai na hora (TT-3): na nuvem, o mesmo envio do "Publicar" ao GoGeM; no servidor da loja,
+   * primeiro sobe o produto (o GoGeM lê o cardápio da NUVEM) e só com a nuvem confirmando pede o envio a ela. O que não
+   * chega fica guardado no Regem — o totem pega na leitura de 5 em 5 min — e a resposta diz isso (nunca "publicado").
+   */
+  async publicarNoTotemDaTela(tenantId: string, unidadeId: string | null, corpo: unknown, buscar: typeof fetch = fetch): Promise<PublicacaoNoTotem> {
+    const ids = await this.produtosDoCorpo(tenantId, corpo);
+    if (!ehServidorLocal()) return this.publicarNoTotem(tenantId, unidadeId);
+    if (!this.flash.ligado) return publicacaoNoTotem('sem_nuvem');
+    if (ids.length) {
+      const subiu = await this.flash.enviarAgora('produto', ids, 'produto(s) do totem → nuvem');
+      if (subiu !== 'enviado' && subiu !== 'nada') return publicacaoNoTotem('nao_subiu');
+    }
+    const r = await this.chamarNuvem(tenantId, unidadeId, '/totem', 'POST', 25_000, buscar);
+    if (!r.ok || typeof r.corpo?.publicado !== 'boolean' || typeof r.corpo?.frase !== 'string') {
+      this.log.warn(`publicar no totem sem a nuvem (${r.ok ? 'a nuvem respondeu sem o resultado' : r.motivo})`);
+      return publicacaoNoTotem('sem_nuvem');
+    }
+    return { publicado: r.corpo.publicado, frase: r.corpo.frase, semConexao: false };
+  }
+
+  /** Na nuvem: o GoGeM ligado nesta loja recebe o "leia o cardápio agora". */
+  async publicarNoTotem(tenantId: string, unidadeId: string | null): Promise<PublicacaoNoTotem> {
+    const registro = await lerRegistroDoGogem(this.db, tenantId, unidadeId);
+    if (registro === 'nao_lido') return publicacaoNoTotem({ erro: 'o registro do GoGeM não foi lido' });
+    if (!registro) return publicacaoNoTotem('sem_totem');
+    try {
+      return publicacaoNoTotem(await this.gogem.publicar(tenantId, unidadeId));
+    } catch (e: any) {
+      // O serviço do GoGeM já diz o motivo em palavras (e loga a causa de rede — ERR-239).
+      if (!(e instanceof BadRequestException)) this.log.warn(`publicar no totem (empresa ${tenantId}): ${e?.message ?? e}`);
+      return publicacaoNoTotem({ erro: String(e?.message ?? e) });
+    }
+  }
+
+  /**
+   * O corpo do "publicar no totem": só `produtoIds` (V158), uma lista de 1 a 500 uuids; os que não são produtos desta
+   * empresa saem (V130). A lista só serve ao servidor da loja (o que subir antes); a nuvem publica o cardápio inteiro.
+   */
+  private async produtosDoCorpo(tenantId: string, corpo: unknown): Promise<string[]> {
+    const c = corpo == null ? {} : corpo;
+    if (typeof c !== 'object' || Array.isArray(c)) throw new BadRequestException('Corpo inválido: mande { produtoIds: [...] }.');
+    const sobra = Object.keys(c).filter((k) => k !== 'produtoIds');
+    if (sobra.length) throw new BadRequestException(`Campo não aceito: ${sobra.join(', ')}.`);
+    const lista = (c as { produtoIds?: unknown }).produtoIds;
+    if (!Array.isArray(lista) || !lista.length || lista.length > 500)
+      throw new BadRequestException('Informe os produtos (de 1 a 500) em produtoIds.');
+    if (!lista.every((id) => typeof id === 'string' && UUID.test(id))) throw new BadRequestException('Produto inválido em produtoIds.');
+    const unicos = [...new Set(lista as string[])];
+    // A lista vai como UM literal de array (`{a,b}`): o drizzle abre um array JS em vários parâmetros, e
+    // `any(($1, $2)::uuid[])` falha. Os ids já passaram pelo UUID acima: nada de aspas nem vírgula dentro.
+    const r: any = await this.db.execute(sql`
+      select p.id::text as id from produto p
+       where p.tenant_id = ${tenantId}::uuid and p.id = any(${`{${unicos.join(',')}}`}::uuid[])`);
+    return linhas(r).map((l) => String(l.id));
   }
 }

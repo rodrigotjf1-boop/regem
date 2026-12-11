@@ -10,20 +10,172 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.19)
+## Acumulado (NÃO empacotado) — próxima release (1.30.20)
 
-> O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
-> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
-> não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
+> O `.exe` 1.30.19 saiu em 10/12 da `origin/main` `d0bd434d` (seção abaixo, depois do #1715) e **nenhum `.zip` foi publicado
+> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está TUDO o que está listado aqui (até o #1715,
+> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
+> entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
-- **A foto do cliente na conversa do WhatsApp (API oficial) — VER (10/12; Fase 1; ramo `feat/foto-na-conversa`; sem migration;
-  protótipo `regem-foto-na-conversa.html`).** A API da nuvem busca a foto na Meta pelo código guardado na mensagem (só da
-  empresa, só do endereço da Meta, até 8 MB) e a devolve à tela; a conexão por QR Code segue como era. **A nuvem:** vale no
-  deploy do merge — e nos PCs da loja a foto já abre com a tela antiga ("Toque para ver a imagem"), porque o servidor da loja
-  repassa à nuvem a leitura da conversa e da foto. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar,
-  "Baixar a foto" e os motivos). **Pede o APK "Regem Atendimento" 1.2.1+4** — o app mostra a foto (miniatura e tela cheia com
-  zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
+- **A foto do cliente na conversa do WhatsApp — VER, a tela e o app (11/12; Fase 1 do protótipo `regem-foto-na-conversa.html`,
+  aprovado com as recomendadas FC-1 a FC-7; ramo `feat/foto-na-conversa`; sem migration) — depois do `.exe` 1.30.19.** A leitura
+  da foto pela Meta já está na nuvem desde a #1719; esta põe o motivo em português (a foto que passou dos 7 dias da Meta, a Meta
+  fora do ar) — **a nuvem:** vale no deploy do merge, e nos PCs da loja a tela antiga já mostra o motivo, porque o servidor da
+  loja repassa a foto à nuvem. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar, "Baixar a foto", o
+  "tentar de novo" só quando adianta). **Pede o APK "Regem Atendimento" 1.2.1+4** — o app mostra a foto (miniatura e tela cheia
+  com zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
 
+- **Mister — o valor em reais cortado no real conta como conta certa (11/12; o dono: "pode", depois da 1ª avaliação com o
+  Sonnet; ramo `fix/mister-valor-truncado`; sem migration; ERR-1772) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
+  efeito na loja (o Mister não roda no servidor da loja). O valor escrito sem centavos ("em torno de R$ 5.488" para R$ 5.488,62)
+  vale arredondado OU cortado no real, na divisão e no valor da consulta; com centavos continua exato. Muda a nota "valor sem
+  origem" da trilha e a avaliação (a c05 de 11/12 reprovava a conta certa); a resposta ao WhatsApp já saía inteira. Sem `.exe`
+  nem APK.
+- **O cardápio em imagem avisa que dá para pedir a foto de um produto pelo nome (11/12; pedido do dono — "se quiser ver a foto
+  de algum produto so dizer o nome e pedir, ex 'Me envia a foto do trio 08'"; ramo `feat/cardapio-imagem-aviso-foto`; sem
+  migration) — depois do `.exe` 1.30.19. SÓ NUVEM:** a legenda da última imagem ganha a linha "📷 Quer ver a foto de algum
+  produto? É só pedir pelo nome, por exemplo: …", com o atendente ligado e um produto com foto de exemplo. Muda pelo deploy do
+  merge; o `.zip` não tem efeito na loja. Sem `.exe` nem APK.
+- **O cardápio em imagem no WhatsApp (11/12; pedido do dono — "um arquivo png… do cardápio da loja… para pessoas com
+  dificuldades de acesso à internet"; PC-1 a PC-4; ramo `feat/cardapio-em-imagem`; sem migration; instruções do atendente
+  `.f91`) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem efeito na loja — o "Enviar cardápio" do servidor da loja
+  já repassa à nuvem, e o atendente responde na nuvem. O botão manda o cardápio em 2 imagens (3 no máximo; o PDF de reserva) e
+  o atendente as manda quando o cliente pede as fotos ou diz que o link não abre. Sem `.exe` nem APK.
+- **Mister — o que ainda veio do Hermes Agent: H1, H2 e H3 (11/12; o estudo de 11/12 aprovado pelo dono — "vamos fazer a h1 h2
+  e h3"; ramo `feat/mister-hermes-h123`; mig 574, só nuvem) — depois do `.exe` 1.30.19.** (H1) o cache da conversa: a última
+  mensagem de cada chamada leva a marca de 5 min (a volta seguinte lê do cache), a marca de 1 hora nas instruções atrás de
+  `MISTER_CACHE_1H=1` (nasce desligada) e o medidor conta a gravação de 1 hora pelo preço dela (`ia_uso_dia.tokens_cache_escrita_1h`);
+  a guarda da repetição dentro da pergunta (a consulta igual não roda de novo, a falha igual não roda a 3ª vez) com o resumo da
+  chamada na trilha; o "digitando" renovado a cada 20 s até 2 min; o retrato do tamanho das instruções e das ferramentas no
+  teste. (H2) a avaliação do Mister roda como a produção: a análise e a tarefa em andamento no modelo maior, o custo de cada
+  chamada pelo modelo dela (`MISTER_AVALIACAO_SO_HAIKU=1` volta ao jeito antigo). (H3) a resposta que CITA uma mensagem do Mister
+  leva o texto dela à IA (a cópia do que o Mister manda fica 30 dias em `mister_enviada`; só a da mesma pessoa, telefone, loja e
+  vínculo). **Só na nuvem** (o Mister não roda no servidor da loja): muda pelo deploy do merge. **`.zip` e `.exe`:** só a
+  classificação da tabela nova no `sync-daemon.mjs` (`SO_NUVEM`, V21) — na loja não muda nada (a tabela não existe lá).
+- **WhatsApp oficial: a mensagem que a Meta recusou aparece como "✕ não saiu" e a conversa fora das 24 h avisa antes de enviar
+  (11/12; ramo `fix/whatsapp-janela-24h`; sem migration; ERR-1769, LIC-073) — depois do `.exe` 1.30.19.** O servidor: a lista de
+  conversas da API oficial traz a janela de cada uma (`janela`, `janelaAte`, `ultimaEntrada`, pelo relógio do banco); o servidor da
+  loja só repassa a lista à nuvem (sem efeito lá). A tela (Delivery › WhatsApp e a conversa do caso no Atendimento): a bolha
+  recusada com o motivo em português e o aviso das 24 h acima do campo de escrever — no app da nuvem, na hora do deploy; nos PCs
+  que abrem o app pelo servidor da loja, com o `.zip`.
+- **Auditoria de Promoções R2 — PDF de `92c96562` (PROMO-R2-01; os 30 achados da R1 retestados como corrigidos; o auditor
+  ENCERROU a auditoria do módulo), num PR (11/12; ramo `fix/aud-promo-r2-92c96562`; sem migration; ERR-1768) — depois do `.exe`
+  1.30.19.** O resgate de pontos por vale (cardápio › Minha conta) procura o vale da MESMA chave, sob a trava do saldo de pontos,
+  antes de conferir o plano ativo: com o plano desligado, finalizado ou removido depois da 1ª tentativa, o reenvio da mesma
+  chave devolve o vale da 1ª, sem débito novo (antes: 404 "Produto não disponível para resgate" com o vale de R$ 12 já gravado e
+  usável); a mesma chave com outro produto segue 409 `RESGATE_JA_FEITO`; a chave inédita com o plano desligado segue recusada.
+  A tela não muda. **Vai no `.zip`** (a API do servidor da loja leva o mesmo serviço); sem `.exe` nem APK. **A nuvem** muda pelo
+  deploy do merge (o cardápio público resgata pela nuvem).
+- **O painel do ícone do servidor sem piscar (10/12; pedido do dono com a foto do painel — "tirar esses lotes de carregamento
+  que faz a tela piscar"; ramo `fix/bandeja-sem-piscar`; sem migration; ERR-1758) — depois do `.exe` 1.30.19.** O painel do ícone "Regem — servidor da
+  loja" deixa de ser refeito do zero a cada leitura (5 s): o que só corre com o relógio ("lido há 12 s", "nuvem sincronizada
+  há 8 s", "visto pela última vez há 40 s") troca o texto no lugar; os controles só se refazem quando o que o painel mostra
+  muda (um aparelho caiu ou voltou, o filtro, a busca, um grupo aberto), os velhos são descartados (antes ficavam vivos no
+  processo, a cada leitura) e as partes refeitas se pintam de uma vez, sem os lotes. A aparência não muda (a imagem do painel
+  sai idêntica à de antes, nos dois temas). **Pede `.exe`** — mudou o `edge\bandeja\RegemServidor.cs`. **Vai no `.zip`** — a
+  atualização troca os ícones do servidor depois da saúde (`Trocar-Icones`) e o ícone aberto se reabre sozinho. **A nuvem**
+  não muda.
+- **A foto do cliente no WhatsApp oficial aparece na caixa de conversas e no caso do Atendimento (11/12; ramo
+  `fix/whatsapp-foto-api-oficial`; sem migration; ERR-1767, LIC-901) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
+  efeito na loja — o servidor da loja já repassa a foto à nuvem (`whatsapp/da-loja/midia`, #754). Na loja da API oficial, a
+  lista devolve o tipo com o nome da tela (`imagem`, `figurinha`, `documento`) e o "Toque para ver a imagem" baixa a foto pela
+  Meta (`midiaDaMensagem`: a mensagem desta empresa pelo `wamid`, só foto e figurinha); a Evolution segue igual.
+- **Auditoria do Estoque R3 — PDF de `c2a85054` (o parcial EST-R1-87 e os novos EST-R3-14 e EST-R3-15), num PR (10/12; PR #1718; ramo
+  `fix/aud-est-c2a85054`; sem migration; ERR-1764 a ERR-1766) — depois do `.exe` 1.30.19.** (1) A nota avulsa: a criação se
+  serializa pela chave dentro da transação e relê a nota da chave antes das conferências do rascunho novo — duas tentativas que
+  consultavam a chave antes de a nota existir não criam mais o 2º rascunho quando a validade vira obrigatória no meio. (2) Ordens ›
+  Relatório: só a leitura mais nova pinta o "Planejado × produzido" (a resposta de 90 dias que chegava depois da de 7 trocava os
+  totais sob "últimos 7 dias") e o rótulo sai do período dos dados mostrados. (3) O mesmo painel mostra a massa e o volume abaixo
+  de 1 kg/litro em grama/ml e nenhum valor diferente de zero como "0" (0,4 g e 0,2 g eram "0 kg"). **Só `.zip`** (a API e a tela do
+  servidor da loja andam juntas); sem `.exe` nem APK. **A nuvem** muda pelo deploy do merge.
+- **Os achados do vigia de código de 10/12 — a 2ª leva (36 "Pedem atenção" no console), num PR (10/12; ramo
+  `fix/vigia-achados-10dez-2`; sem migration; ERR-1763, complementos do ERR-1757 e do ERR-481; LIC-895) — depois do `.exe`
+  1.30.19.** (1) A conferência por id (a final da descarga e a contínua) separa a cópia da nuvem CORTADA no milissegundo (a que
+  um servidor de antes da 1.30.19 mandou) da lacuna de verdade: a nuvem devolve `cortadasNoMilissegundo` junto de `faltam`, o
+  daemon reenvia as duas (alinha a versão), mas a frase e a telemetria — agora aviso — contam só a lacuna (a descarga da troca
+  1.30.18 → 1.30.19 acusou 243 comandas "que NÃO estavam na nuvem" e 11 erros, sem faltar nada). (2) O 502/503/504 do gateway e
+  o 520–524 da Cloudflare no ciclo do sync viram falha passageira (aviso até a 3ª seguida). (3) O carrinho do atendente refaz a
+  transação no impasse do banco (40P01). (4) "Melhorar o pedido" do banner com a IA fora do ar vai como aviso
+  (`terceiro_indisponivel`), não como `http_503`. **Pede `.zip` E `.exe`** — tocou `edge/sync-daemon.mjs` e
+  `edge/sync-push-ritmo.mjs` (o daemon roda no servidor da loja; o `.exe` porque o instalador roda o daemon NOVO na descarga, e é
+  ele que precisa da frase nova). **A nuvem** muda pelo deploy do merge (o campo novo da conferência é aditivo: o daemon antigo
+  o ignora). Sem APK.
+- **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
+  (10/12; PR #1715; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
+  devolve a nota já gravada ANTES das conferências do rascunho novo — a validade que passou a obrigatória depois da 1ª não recusa
+  mais o reenvio idêntico (o envio seguinte criava o 2º rascunho); outro conteúdo, 409 com o gravado. (2) "Últimos 7/30/90 dias"
+  de Vistorias, Desperdício, Recebimento, Pedidos e Ordens (o relatório e as encerradas) vão como `dias=N` e o servidor resolve o
+  período no dia da loja (o fuso gravado dela) — em Manaus às 23h30 de 31/12 a lista pedia 26/12–01/01. (3) O relatório
+  "Planejado × produzido" soma por unidade (grama em kg, ml em litro) e mostra cada grandeza numa linha — 1 kg + 1000 g eram
+  "1.001". (4) "Exportar planilha" nas Movimentações leva a busca que está no campo, mesmo tocado antes de a lista aplicá-la.
+  **Só `.zip`** (a API e a tela do servidor da loja andam juntas); sem `.exe` nem APK. **A nuvem** muda pelo deploy do merge:
+  a API aceita o `dias` (sem ele, as datas valem como antes) — entre o deploy da tela e o da API, a lista pode vir sem o corte
+  do período por alguns minutos (vem a mais, nunca a menos).
+- **Totem (GoGeM) e TV (RegeMBoard) na Gestão do catálogo — protótipo `regem-catalogo-totem-tv.html` aprovado com as
+  recomendadas TT-1 a TT-10 (10/12; PR #1714; mig 573 JÁ NA NUVEM, só nuvem, conferida pela leitura; F3 no RegeMBoard, PR #14 de lá).**
+  Delivery › Gestão do catálogo ganha as colunas "Totem (GoGeM)" e "TV (RegeMBoard)", que aparecem só com a ligação viva na
+  loja (`GET /integracoes/publicar/canais`). No totem: o preço de venda e "No ar / Pausado" (canal `gogem`), que publica na
+  hora (`POST /integracoes/publicar/totem`) e diz "Publicado no totem às HH:MM" ou "Guardado no Regem…" com "Tentar de novo".
+  Na TV: "À venda na TV / Esgotado na TV" (canal novo `regemboard`); a porta do catálogo devolve ao aplicativo da TV o motivo
+  `pausado_na_tv`, e a 573 faz o aviso `disponibilidade.alterada` sair quando esse canal entra ou sai. "Pausar em todos" e o
+  "Desfazer" com os dois; as situações "Pausados no totem" e "Esgotados na TV"; o editar publica o que é do totem ao salvar.
+  **Vai no `.zip`** — a pausa com o canal `regemboard`, o Publicar do totem e a tela rodam no servidor da loja. **Não pede
+  `.exe`** (não tocou `edge/` nem o sync). **Da loja:** até o `.zip`, a tela da loja com servidor segue sem as duas colunas.
+- **Auditoria do Edge R7 — PDF de `f37aa0c3` (EDGE-R7-01; o auditor encerrou a auditoria do módulo), num PR (10/12; PR
+  #1711; ramo `fix/aud-edge-r7-f37aa0c3`; sem migration; ERR-1756).** A reserva de espaço livre do TEMP do backup diário
+  passa a ser comparada em BYTES (inteiro de 64 bits): o livre contra a reserva × 1 MB (antes do `pg_dump`) e contra a reserva
+  × 1 MB + o tamanho da cópia (antes de cada decifragem). Antes, o livre era arredondado para MB inteiro (o `[int]` do
+  PowerShell arredonda para o mais próximo) e até meio MB abaixo da reserva passava. O espaço que a unidade não informa é falha
+  de medição (adia a conferência; o backup falha com o motivo). **Pede `.exe`** — mudou o `backup.ps1`. **Vai no `.zip`** — na
+  loja já instalada, os scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária
+  depois da atualização. **A nuvem** não muda (o deploy do merge sobe a mesma API).
+- **As 5 suspeitas do vigia de código de 10/12 (ramo `fix/vigia-suspeitas-10dez`; sem migration).** (1) O aviso diário
+  "IBPT sem tabela" agora só sai para o estado com loja que **emite de verdade** (o fiscal ligado, em produção) e **sem
+  tabela própria vigente** — antes, a loja em homologação e a que tem a própria tabela pelo token também contavam, e o aviso
+  saía todo dia sem ninguém para emitir. (2) O Cardápio Web que não responde à consulta dos pedidos entra na regra das falhas
+  passageiras do leitor (aviso; erro só depois de 5 min sem resposta) — o cursor continua parado (ERR-763). (3) No servidor
+  da loja, a falha do ciclo do sync por queda de rede, tempo esgotado ou impasse/serialização do banco vai à telemetria como
+  **aviso** (`sync_falha_passageira`) nas 2 primeiras seguidas e como **erro** (`sync_erro`) da 3ª em diante; a falha de
+  outro tipo continua erro desde a 1ª. A janela de 5 min do envio passou a separar pelo tipo (o erro da 3ª não fica calado
+  atrás do aviso da 1ª). (4) Na tela, o "pedaço velho" depois de uma atualização (`ChunkLoadError`, módulo que não carrega,
+  `undefined (reading 'call')`) recarrega a página UMA vez a cada 5 min, sem ir à telemetria, e a página de erro oferece
+  "Recarregar a página". **Pede `.exe`** — mudou o `sync-daemon.mjs` e o `sync-push-ritmo.mjs`. **Vai no `.zip`** — os dois
+  scripts do edge e a API e a tela da loja. **A nuvem** muda só pelo deploy do merge (o aviso do IBPT, o leitor do Cardápio
+  Web e a tela).
+- **Postgres do instalador na 17.12, nunca outra versão principal (10/12; ramo `feat/edge-pg-17`; sem migration).** O pacote
+  `bundle/pgsql` de hoje é a **17.10**; a linha 17 está na **17.12** (12/11/2026, com as correções de segurança da 17.11 e da
+  17.12 — entre elas a do `pg_restore` com arquivo corrompido, que a conferência do backup usa), e a **19.0** saiu em 19/11/2026.
+  Fica na 17, a mesma da nuvem (Supabase 17.6): a versão principal nova não abre o banco da loja (pede `pg_upgrade` ou dump e
+  restauração) e a reinstalação cairia no "último recurso" (banco vazio, o antigo guardado ao lado). Entram: a **seção 8 do
+  preflight** (`edge/pg-do-instalador.mjs`) reprova o pacote de outra principal, abaixo da 17.12, com `pg_dump`/`pg_restore` de
+  outra versão ou sem `lib`/`share`; o `.iss` troca o **conjunto inteiro** do Postgres (`ignoreversion`, ERR-323); o passo a
+  passo e a V69 dizem a regra. Nada no banco da loja pede passo depois da troca (sem `pg_trgm`, `gist`, `bpchar`; o `pgcrypto`
+  só em `digest`/`hmac`). **Antes do próximo `.exe`:** baixar o `postgresql-17.12-3-windows-x64-binaries.zip` da EnterpriseDB
+  (386 MB) e extrair INTEIRO em `backend/edge/bundle/pgsql` — sem isso o preflight reprova o corte. **Pede `.exe`** (é ele que
+  troca os executáveis do Postgres na loja); **o `.zip` não muda** (o módulo novo é ferramenta da distribuição e não vai para a
+  loja). **A nuvem** não muda.
+- **Auditoria do Edge R6 — PDF de `4019f579` (EDGE-R5-15 retestado como parcial e EDGE-R6-05), tudo num PR (10/12; PR
+  #1709; ramo `fix/aud-edge-r6-4019f579`; sem migration; ERR-1753 e ERR-1754).** (1) Com o PostgreSQL do sistema (o
+  `pg_dump` e o `pg_restore` no PATH, sem o embutido) e a falha antes da escolha das ferramentas (o `.env.local` que não dá
+  para ler), o backup diário agora procura o `pg_restore` pela MESMA busca do caminho principal (o embutido, senão o do
+  sistema) e confere as cópias pendentes — antes, procurava só o embutido e a saúde mostrava a falha e nenhuma cópia (ERR-1753).
+  (2) A reserva de espaço livre do TEMP é medida dentro da conferência, antes de CADA decifragem, também quando a falha vem
+  antes da medida do caminho principal; sem lugar (ou sem conseguir medir), a conferência fica para a próxima execução sem mexer
+  no registro das cópias (ERR-1754). **Pede `.exe`** — mudou o `backup.ps1`. **Vai no `.zip`** — na loja já instalada, os
+  scripts da pasta `edge\`. **Atenção (ERR-253):** o `backup.ps1` novo vale da primeira tarefa diária depois da atualização.
+  **A nuvem** não muda (o deploy do merge sobe a mesma API).
+- **Auditoria do Edge R5 — PDF de `cb7ad9c3` (EDGE-R5-14, EDGE-R5-15 e a marca antiga "verificada" só pelo índice), tudo
+  num PR (10/12; PR #1707; ramo `fix/aud-edge-r5-cb7ad9c3`; sem migration; ERR-1750 a ERR-1752).**
+  (1) A cópia de antes da atualização RECUSADA pela leitura integral do `pg_restore` agora PARA a atualização na preparação,
+  antes de parar os serviços: a versão, as pastas e os serviços ficam como estavam, com o motivo próprio
+  (`update_backup_recusado`). Corrige a R4, que dizia "a atualização para" e seguia sem cópia (ERR-1750). As outras falhas da
+  cópia (prazo, `pg_dump` com erro, sem `pg_dump`, não conferida) continuam não fatais, como antes. (2) O backup diário
+  confere as cópias pendentes também quando a cópia de hoje falha, sem trocar o erro de hoje e sem poda (ERR-1751). (3)
+  "Verificada" só vale com a leitura integral gravada (`leitura: 'integral'`): a marca antiga, só do índice, volta a "não
+  verificada", é conferida de novo e suspende a poda por idade até lá (ERR-1752). **Pede `.exe`** — mudaram o
+  `backup.ps1`, o `atualizar.ps1` e o `marcador-backup.mjs`. **Vai no `.zip`** — na loja já instalada, os scripts da pasta
+  `edge\`. **Atenção (ERR-253):** o `backup.ps1` e o `marcador-backup.mjs` novos valem da primeira tarefa diária depois da
+  atualização; o `atualizar.ps1`, na atualização SEGUINTE à que o entrega. **A nuvem** não muda (o deploy do merge sobe a mesma API).
 - **Auditoria do Edge R4 — PDF de `5de9a416` (o reaberto EDGE-R1-85, com os laterais da cópia de antes da atualização e da
   cópia final antes da reinstalação), tudo num PR (09/12; PR #1705; ramo `fix/aud-edge-r4-5de9a416`; sem migration; ERR-1749).**
   O backup só chama a cópia de "verificada" depois de o `pg_restore` lê-la INTEIRA (`--exit-on-error --file NUL`), não só o
@@ -600,7 +752,34 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.19` — gerada em 10/12/2026 da `origin/main` `d0bd434d` (depois do #1715), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 224.566.999 bytes, SHA-256 `4B82B0CD175826637D751FC04E73C19CC41337991C5940CA108B0429EDD371FB`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; o único aviso = o carimbo do `.iss`; Node 24.22.1; ponte 0.8.0)
+e Inno 7 (627 s), numa worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao
+dono em `Documentos\Regem - release 1.30.19 (10-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. Pedido do
+dono de 10/12 ("ao final das tarefas criar um .exe atualizado"). **Postgres do pacote trocado para a 17.12** (era a 17.10; a
+seção 8 do preflight, do #1710, exige a linha 17 com a mínima 17.12): o `postgresql-17.12-3-windows-x64-binaries.zip`
+da EnterpriseDB (386.250.119 bytes, SHA-256 `6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4`), baixado com o
+sim do dono, assinatura "EnterpriseDB Corporation" válida no `postgres.exe`, `initdb`, `pg_dump` e `pg_restore`, e testado antes
+(banco criado, extensão, cópia e leitura integral pelo `pg_restore`). Na `bundle\pgsql` só o que o `.iss` leva (`bin`, `lib`,
+`share` e as licenças); a 17.10 ficou ao lado em `bundle\pgsql-17.10` para voltar, se preciso. ⚠️ Extrair com o `tar` do
+Windows (ou o pacote inteiro): o `unzip` com padrão `'pgsql/share/*'` deixou as subpastas de fora e o `initdb` falhou sem o
+`share\timezonesets`. A 17.12 não traz o `libwinpthread-1.dll` (a 17.10 trazia, só para o `libintl-9.dll`): nada da 17.12
+depende dele. **INSTALADA no servidor da loja piloto em 10/12/2026 (11:41–11:47)**, com a loja fechada, de casa, a pedido do dono
+("instalar o novo .exe no servidor acessar via i7"), como a 1.30.18: o `scp` pelo i7 (531 s; SHA-256 conferido no servidor), o
+assistente aberto na tela do servidor por uma tarefa agendada interativa (removida), o dono pela Área de Trabalho Remota pelo
+túnel do i7 (só para o 192.168.1.14, com NLA; a `LimitBlankPasswordUse` desligada só durante, com o aval do dono) — e no fim
+tudo voltou (sessão devolvida à tela física pelo `tscon`, a proteção religada, a Área Remota desligada e em Manual, a regra do
+firewall apagada, o túnel fechado). Reinstalação limpa: a cópia cifrada `pre-reinstalacao-20261210-114330`, o banco novo com as
+migrations 559, 563, 566, 569 e 570 (as outras desde a 557 puladas, só nuvem), os serviços subiram sozinhos, a carga pelo retrato
+(71.203 linhas em 11:46:27) e o primeiro "sync ok" às 11:47:52. Conferido: o `/ping` na 1.30.19 com o banco e as rotinas, o
+Postgres da loja na 17.12, os 5 serviços de pé e automáticos, o app 200 na 3001, as tarefas `RegemEdgeUpdate`,
+`RegemEdgeRollback` e `RegemEdgeBackup` (SISTEMA), o ícone do servidor e a ponte do chat abertos na sessão do console, os 9
+usuários da loja no banco local, e o `edge_status` na 1.30.19 em `sync_ok` (11:47:54). **O que leva:** tudo o que entrou na
+`main` desde a 1.30.18 até o #1715 (49 PRs; as entradas do Acumulado acima — elas ficam lá porque o `.zip` não saiu).
+
+## Release anterior: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 223.650.861 bytes, SHA-256 `50DAC72B1CB3D6F311970B7876116D7D0D57F7C92226F3E08AFAC17D9ADEE391`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; `VERSAO_QUE_DEVOLVE_NO_PIX` = 1.30.18) e Inno 7 (918 s), numa
