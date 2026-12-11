@@ -417,6 +417,14 @@ export class WhatsappProvedorService {
     return comMarcaDoRobo(this.db, tenantId, lista, this.logger);
   }
 
+  // A foto de uma mensagem para a miniatura (caixa de conversas e caso do Atendimento), pela via da loja: na API oficial, a
+  // mídia que a Meta guardou para a mensagem DESTA empresa; na Evolution, como sempre (11/12/2026 — antes, só a Evolution).
+  async midia(tenantId: string, id: string, jid: string, fromMe: boolean) {
+    return (await this.provedorDe(tenantId)) === 'cloud'
+      ? this.cloud.midiaDaMensagem(tenantId, id)
+      : this.evolution.midia(tenantId, id, jid, fromMe);
+  }
+
   // Envio manual do painel (o humano assume a conversa do robo): enviado, o robô fica calado nesta conversa pelo
   // tempo da loja (robo-pausa.ts) — senão ele responde por cima do atendente na mensagem seguinte do cliente.
   async enviar(tenantId: string, numero: string, texto: string, por?: string | null) {

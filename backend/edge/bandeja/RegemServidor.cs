@@ -824,22 +824,48 @@ namespace Regem.Servidor
     }
 
     // ===== o painel (o clique no icone): o desenho do prototipo =====
+    // As partes do painel que se refazem (a lista, o cabecalho, a faixa, o cartao dos servicos, os filtros e o rodape) se
+    // pintam de UMA vez: WS_EX_COMPOSITED desenha os filhos num quadro em memoria e mostra o quadro pronto - sem os controles
+    // aparecendo em lotes. NUNCA na janela inteira nem na parte da caixa de busca: o cursor de texto e desenhado fora da
+    // pintura normal e, sob um pai assim, o Windows segura a tela ate o tempo de reserva (Raymond Chen, The Old New Thing,
+    // 18/10/2017 - "I used WS_EX_COMPOSITED to get rid of my redrawing flicker, but it resulted in sluggish response").
+    sealed class PainelInteiro : Panel
+    {
+        protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= PainelForm.Composto; return p; } }
+    }
+    sealed class FluxoInteiro : FlowLayoutPanel
+    {
+        protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= PainelForm.Composto; return p; } }
+    }
+
     public class PainelForm : Form
     {
+        internal const int Composto = 0x02000000; // WS_EX_COMPOSITED
         readonly Bandeja dona;
         Cores c;
         public DateTime EscondidoEm = DateTime.MinValue;
         readonly TableLayoutPanel topo = new TableLayoutPanel();
-        readonly Panel cabecalho = new Panel(), caixaBusca = new Panel(), rodape = new Panel();
-        readonly FlowLayoutPanel faixa = new FlowLayoutPanel(), servidor = new FlowLayoutPanel(), filtros = new FlowLayoutPanel();
+        readonly Panel cabecalho = new PainelInteiro(), caixaBusca = new Panel(), rodape = new PainelInteiro();
+        readonly FlowLayoutPanel faixa = new FluxoInteiro(), servidor = new FluxoInteiro(), filtros = new FluxoInteiro();
         readonly TextBox busca = new TextBox();
-        readonly Panel lista = new Panel();
+        readonly Panel lista = new PainelInteiro();
         readonly FlowLayoutPanel corpo = new FlowLayoutPanel();
         string filtro = "todos";
         bool servicosAbertos;
         readonly HashSet<string> fechados = new HashSet<string>();
         string desenhado = "";
         const int Largura = 400;
+        // Pedido do dono (10/12/2026, com a foto do painel): "tirar esses lotes de carregamento que faz a tela piscar". A
+        // assinatura do redesenho levava o estado INTEIRO - com o "agora" da leitura, o "vistoEm" e os textos "ha N s" -, e o
+        // "lido ha N s" de 10 em 10 s: o painel era refeito do zero a cada leitura (5 s), centenas de controles criados de novo
+        // e mostrados em lotes, e os velhos ficavam vivos (Controls.Clear sem Dispose: as janelas deles se acumulavam). Agora
+        // o que so corre com o relogio troca o TEXTO destes rotulos no lugar; os controles so se refazem quando o que o painel
+        // mostra muda (um aparelho caiu, o filtro, a busca, um grupo aberto) - e os velhos sao descartados.
+        delegate string TextoVivo(Dictionary<string, object> est);
+        readonly List<KeyValuePair<Label, TextoVivo>> vivos = new List<KeyValuePair<Label, TextoVivo>>();
+        // O aparelho da ULTIMA leitura de cada linha (pelo id): o texto vivo e as acoes do "..." usam o de agora.
+        readonly Dictionary<string, Dictionary<string, object>> atuais = new Dictionary<string, Dictionary<string, object>>();
+        readonly List<Control> paraDescartar = new List<Control>();
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
@@ -943,15 +969,23 @@ namespace Regem.Servidor
             Activate();
         }
 
-        // Redesenha so quando algo mudou (o icone le a cada 5 s): sem piscar e sem perder a rolagem.
+        // Redesenha so quando o que o painel MOSTRA mudou (o icone le a cada 5 s): o que so corre com o relogio vai para os
+        // rotulos vivos, no lugar - sem piscar, sem lotes e sem perder a rolagem.
         public void Mostrar()
         {
             if (c == null) c = Cores.Atuais();
             Dictionary<string, object> est = dona.Estado;
-            string assinatura = (est == null ? "null:" + dona.ErroLeitura : new JavaScriptSerializer().Serialize(est)) + "|" + filtro + "|" + busca.Text + "|" +
-                servicosAbertos + "|" + string.Join(",", new List<string>(fechados).ToArray()) + "|" + Servicos.Rodando(dona.EstadoServicos) + "|" + (int)((DateTime.UtcNow - dona.LidoEm).TotalSeconds / 10);
-            if (assinatura == desenhado) return;
+            atuais.Clear();
+            foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos")) atuais[E.Txt(a, "id")] = a;
+            string assinatura = (est == null ? "null:" + dona.ErroLeitura : Estrutura(est)) + "|" + filtro + "|" + busca.Text + "|" +
+                servicosAbertos + "|" + string.Join(",", new List<string>(fechados).ToArray()) + "|" + Marcas(dona.EstadoServicos);
+            if (assinatura == desenhado)
+            {
+                AtualizarVivos(est);
+                return;
+            }
             desenhado = assinatura;
+            vivos.Clear();
             Point rolagem = lista.AutoScrollPosition;
             SuspendLayout();
             BackColor = c.Fundo;
@@ -968,6 +1002,85 @@ namespace Regem.Servidor
             MontarRodape(est);
             ResumeLayout(true);
             lista.AutoScrollPosition = new Point(-rolagem.X, -rolagem.Y);
+            Descartar();
+        }
+
+        // O que decide os CONTROLES do painel: o estado sem o que so corre com o relogio - o "agora" da leitura, o "vistoEm" de
+        // cada aparelho e os textos "ha N s" (a linha de cada aparelho e a da nuvem, que vao para os rotulos vivos). A ordem e o
+        // resto de cada aparelho (id, nome, situacao, acoes) continuam: aparelhos que trocam de lugar refazem a lista, e uma
+        // linha nunca fica com o texto ou as acoes de outro aparelho.
+        public static string Estrutura(Dictionary<string, object> est)
+        {
+            if (est == null) return "null";
+            Dictionary<string, object> r = new Dictionary<string, object>(est);
+            r.Remove("agora");
+            Dictionary<string, object> s = E.Obj(est, "servidor"), n = E.Obj(s, "nuvem");
+            if (s != null)
+            {
+                s = new Dictionary<string, object>(s);
+                if (n != null) { n = new Dictionary<string, object>(n); n.Remove("linha"); s["nuvem"] = n; }
+                r["servidor"] = s;
+            }
+            if (r.ContainsKey("aparelhos"))
+            {
+                List<Dictionary<string, object>> aps = new List<Dictionary<string, object>>();
+                foreach (Dictionary<string, object> a in E.Lista(est, "aparelhos"))
+                {
+                    Dictionary<string, object> x = new Dictionary<string, object>(a);
+                    x.Remove("linha");
+                    x.Remove("vistoEm");
+                    aps.Add(x);
+                }
+                r["aparelhos"] = aps;
+            }
+            return new JavaScriptSerializer().Serialize(r);
+        }
+
+        // Cada servico, nao so quantos: outro servico parado com a mesma conta muda a faixa.
+        static string Marcas(bool[] sv)
+        {
+            if (sv == null) return "?";
+            StringBuilder sb = new StringBuilder();
+            foreach (bool b in sv) sb.Append(b ? '1' : '0');
+            return sb.ToString();
+        }
+
+        void Vivo(Label l, TextoVivo texto) { vivos.Add(new KeyValuePair<Label, TextoVivo>(l, texto)); }
+
+        void AtualizarVivos(Dictionary<string, object> est)
+        {
+            foreach (KeyValuePair<Label, TextoVivo> v in vivos)
+            {
+                if (v.Key.IsDisposed) continue;
+                string t = v.Value(est);
+                if (v.Key.Text != t) v.Key.Text = t;
+            }
+        }
+
+        Dictionary<string, object> Atual(Dictionary<string, object> a)
+        {
+            Dictionary<string, object> x;
+            return atuais.TryGetValue(E.Txt(a, "id"), out x) ? x : a;
+        }
+
+        // Tira os filhos de uma parte que vai ser refeita e os DESCARTA depois da mensagem atual: o clique que pediu o
+        // redesenho (o filtro, o grupo, o cartao dos servicos) ainda esta rodando dentro de um deles.
+        void Limpar(Control pai)
+        {
+            if (pai.Controls.Count == 0) return;
+            Control[] velhos = new Control[pai.Controls.Count];
+            pai.Controls.CopyTo(velhos, 0);
+            pai.Controls.Clear();
+            paraDescartar.AddRange(velhos);
+        }
+        void Descartar()
+        {
+            if (paraDescartar.Count == 0) return;
+            Control[] velhos = paraDescartar.ToArray();
+            paraDescartar.Clear();
+            MethodInvoker fim = delegate { foreach (Control v in velhos) v.Dispose(); };
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(fim);
+            else fim();
         }
 
         Label Rot(string texto, Color cor, float tam, FontStyle estilo, int largura)
@@ -980,29 +1093,34 @@ namespace Regem.Servidor
 
         void MontarCabecalho(Dictionary<string, object> est)
         {
-            cabecalho.Controls.Clear();
+            Limpar(cabecalho);
             cabecalho.BackColor = Cores.Navy;
             Label marca = new Label { Text = "R", Font = new Font("Segoe UI", 14, FontStyle.Bold), ForeColor = Cores.Dourado, BackColor = Color.FromArgb(10, 25, 36), TextAlign = ContentAlignment.MiddleCenter, Size = new Size(36, 36), Location = new Point(14, 11) };
             cabecalho.Controls.Add(marca);
             Label tit = Rot(T.Titulo, Color.White, 11, FontStyle.Bold, 290);
             tit.Location = new Point(60, 9);
             cabecalho.Controls.Add(tit);
-            string loja = est == null ? "" : E.Txt(E.Obj(est, "servidor"), "loja");
-            int s = dona.LidoEm == DateTime.MinValue ? -1 : (int)(DateTime.UtcNow - dona.LidoEm).TotalSeconds;
-            string lido = est == null ? "tentando de novo a cada 5 s" : s < 10 ? "lido agora" : "lido h\u00e1 " + s + " s";
-            Label sub = Rot((loja != "" ? loja + " \u00b7 " : "") + lido, Color.FromArgb(185, 200, 214), 8.75f, FontStyle.Regular, 290);
+            Label sub = Rot(TextoDoCabecalho(est), Color.FromArgb(185, 200, 214), 8.75f, FontStyle.Regular, 290);
             sub.Location = new Point(60, 32);
             cabecalho.Controls.Add(sub);
+            Vivo(sub, TextoDoCabecalho);
             Button x = new Button { Text = "\u2715", FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(201, 214, 226), BackColor = Cores.Navy, Size = new Size(32, 32), Location = new Point(Largura - 44, 13), TabStop = true };
             x.FlatAppearance.BorderSize = 0;
             x.AccessibleName = "Fechar o painel";
             x.Click += delegate { Esconder(); };
             cabecalho.Controls.Add(x);
         }
+        string TextoDoCabecalho(Dictionary<string, object> est)
+        {
+            string loja = est == null ? "" : E.Txt(E.Obj(est, "servidor"), "loja");
+            int s = dona.LidoEm == DateTime.MinValue ? -1 : (int)(DateTime.UtcNow - dona.LidoEm).TotalSeconds;
+            string lido = est == null ? "tentando de novo a cada 5 s" : s < 10 ? "lido agora" : "lido h\u00e1 " + s + " s";
+            return (loja != "" ? loja + " \u00b7 " : "") + lido;
+        }
 
         void MontarFaixa(Dictionary<string, object> est)
         {
-            faixa.Controls.Clear();
+            Limpar(faixa);
             int nivel = Bandeja.Nivel(est, dona.EstadoServicos);
             faixa.BackColor = nivel == 0 ? c.OkFundo : nivel == 1 ? c.AvisoFundo : c.CritFundo;
             FlowLayoutPanel col = faixa;
@@ -1027,7 +1145,7 @@ namespace Regem.Servidor
 
         void MontarServidor(Dictionary<string, object> est)
         {
-            servidor.Controls.Clear();
+            Limpar(servidor);
             servidor.BackColor = c.Fundo;
             bool[] sv = dona.EstadoServicos;
             int rodando = Servicos.Rodando(sv);
@@ -1037,11 +1155,12 @@ namespace Regem.Servidor
             col.Controls.Add(Rot("Este computador \u00b7 " + rodando + " de " + Servicos.Lista.Length + " servi\u00e7os rodando  " + (servicosAbertos || est == null ? "\u25be" : "\u25b8"), c.Tinta, 9.25f, FontStyle.Bold, Largura - 48));
             if (est != null)
             {
-                Dictionary<string, object> s = E.Obj(est, "servidor"), nuvem = E.Obj(s, "nuvem");
+                Dictionary<string, object> nuvem = E.Obj(E.Obj(est, "servidor"), "nuvem");
                 int antigos = E.Num(E.Obj(est, "resumo"), "versaoAntiga");
-                Label l = Rot("vers\u00e3o " + E.Txt(s, "versao") + " \u00b7 " + E.Txt(nuvem, "linha") + (antigos > 0 ? " \u00b7 " + T.Plural(antigos, "aparelho com vers\u00e3o antiga", "aparelhos com vers\u00e3o antiga") : ""),
+                Label l = Rot(TextoDoServidor(est),
                     E.Txt(nuvem, "situacao") == "falhando" ? c.Aviso : antigos > 0 ? c.Info : c.Tinta2, 8.75f, antigos > 0 || E.Txt(nuvem, "situacao") == "falhando" ? FontStyle.Bold : FontStyle.Regular, Largura - 48);
                 col.Controls.Add(l);
+                Vivo(l, TextoDoServidor);
             }
             if (servicosAbertos || est == null)
             {
@@ -1057,10 +1176,18 @@ namespace Regem.Servidor
             cartao.AccessibleName = "Servi\u00e7os deste computador";
             servidor.Controls.Add(cartao);
         }
+        // A versao, a nuvem ("sincronizada ha 8 s") e os aparelhos com versao antiga.
+        static string TextoDoServidor(Dictionary<string, object> est)
+        {
+            Dictionary<string, object> s = E.Obj(est, "servidor");
+            int antigos = E.Num(E.Obj(est, "resumo"), "versaoAntiga");
+            return "vers\u00e3o " + E.Txt(s, "versao") + " \u00b7 " + E.Txt(E.Obj(s, "nuvem"), "linha") +
+                (antigos > 0 ? " \u00b7 " + T.Plural(antigos, "aparelho com vers\u00e3o antiga", "aparelhos com vers\u00e3o antiga") : "");
+        }
 
         void MontarFiltros(Dictionary<string, object> est)
         {
-            filtros.Controls.Clear();
+            Limpar(filtros);
             filtros.BackColor = c.Fundo;
             filtros.Visible = est != null && E.Lista(est, "aparelhos").Count > 0;
             if (!filtros.Visible) return;
@@ -1094,7 +1221,7 @@ namespace Regem.Servidor
 
         void MontarLista(Dictionary<string, object> est)
         {
-            corpo.Controls.Clear();
+            Limpar(corpo);
             lista.BackColor = c.Fundo;
             corpo.BackColor = c.Fundo;
             int largura = Largura - 20 - SystemInformation.VerticalScrollBarWidth;
@@ -1217,18 +1344,25 @@ namespace Regem.Servidor
             FlowLayoutPanel txt = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Color.Transparent };
             Label nome = Rot(E.Txt(a, "nome"), sit == "revogado" ? c.Tinta2 : c.Tinta, 9.5f, sit == "revogado" ? FontStyle.Strikeout | FontStyle.Bold : FontStyle.Bold, larguraTexto);
             txt.Controls.Add(nome);
-            string linha = E.Txt(a, "linha");
-            if (E.Txt(a, "versao") != "" && !E.Sim(a, "versaoAntiga")) linha += " \u00b7 " + E.Txt(a, "versao");
-            txt.Controls.Add(Rot(linha, sit == "caiu" ? c.Aviso : c.Tinta2, 8.75f, sit == "caiu" ? FontStyle.Bold : FontStyle.Regular, larguraTexto));
+            Label linha = Rot(TextoDaLinha(a), sit == "caiu" ? c.Aviso : c.Tinta2, 8.75f, sit == "caiu" ? FontStyle.Bold : FontStyle.Regular, larguraTexto);
+            txt.Controls.Add(linha);
+            Vivo(linha, delegate { return TextoDaLinha(Atual(a)); });
             if (E.Txt(a, "linhaVersao") != "") txt.Controls.Add(Rot(E.Txt(a, "linhaVersao"), c.Info, 8.75f, FontStyle.Bold, larguraTexto));
             t.Controls.Add(txt, 1, 0);
             Button mais = new Button { Text = "\u22ef", FlatStyle = FlatStyle.Flat, Size = new Size(32, 28), ForeColor = c.Tinta2, BackColor = c.Fundo, Margin = new Padding(0), Font = new Font("Segoe UI", 11, FontStyle.Bold) };
             mais.FlatAppearance.BorderSize = 0;
             mais.FlatAppearance.MouseOverBackColor = c.Hover;
             mais.AccessibleName = "A\u00e7\u00f5es de " + E.Txt(a, "nome");
-            mais.Click += delegate { MenuDaLinha(a).Show(mais, new Point(mais.Width - 4, mais.Height)); };
+            mais.Click += delegate { MenuDaLinha(Atual(a)).Show(mais, new Point(mais.Width - 4, mais.Height)); };
             t.Controls.Add(mais, 2, 0);
             return t;
+        }
+        // "conectado agora", "visto pela ultima vez ha 40 s"... (o texto vem pronto do sistema) e a versao, quando em dia.
+        static string TextoDaLinha(Dictionary<string, object> a)
+        {
+            string linha = E.Txt(a, "linha");
+            if (E.Txt(a, "versao") != "" && !E.Sim(a, "versaoAntiga")) linha += " \u00b7 " + E.Txt(a, "versao");
+            return linha;
         }
 
         ContextMenuStrip MenuDaLinha(Dictionary<string, object> a)
@@ -1267,7 +1401,7 @@ namespace Regem.Servidor
 
         void MontarRodape(Dictionary<string, object> est)
         {
-            rodape.Controls.Clear();
+            Limpar(rodape);
             rodape.BackColor = c.Cartao;
             FlowLayoutPanel p = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Padding = new Padding(10, 10, 10, 10), BackColor = Color.Transparent, WrapContents = false };
             if (est == null)
