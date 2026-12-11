@@ -1779,6 +1779,8 @@ export interface ResultadoDoCaso {
    * falha como "valor que nenhuma consulta trouxe" não diz se foi uma conta não pedida ou um número inventado.
    */
   resposta?: string;
+  /** H2: o modelo maior, quando o caso passou por ele (a análise ou a tarefa em andamento, como na produção). */
+  modelo?: string;
 }
 
 /** Quanto do texto da resposta errada fica guardado. */

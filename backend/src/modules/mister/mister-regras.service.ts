@@ -873,7 +873,14 @@ export class MisterRegrasService implements OnModuleInit {
   }
 
   /** Reserva o aviso pela chave e manda à pessoa. `true` = saiu (pelo texto ou pelo modelo). */
-  private async avisar(x: { id: string; tenantId: string; colaboradorId: string; regra: Regra }, texto: string, chave: string, agora: Date): Promise<boolean> {
+  private async avisar(
+    x: { id: string; tenantId: string; colaboradorId: string; regra: Regra; escopo?: { presa?: string | null } },
+    texto: string,
+    chave: string,
+    agora: Date,
+  ): Promise<boolean> {
+    // H3 (mig 574): a cópia do que saiu, para a resposta que citar este aviso — da pessoa dona da regra, na loja dela.
+    const guardar = { tenantId: x.tenantId, unidadeId: x.escopo?.presa ?? null, colaboradorId: x.colaboradorId, tipo: 'regra' as const };
     const [envio] = linhas(
       await this.db.execute(sql`
         insert into mister_regra_envio (regra_id, tenant_id, colaborador_id, chave, texto)
@@ -896,10 +903,13 @@ export class MisterRegrasService implements OnModuleInit {
       );
       if (!l || !this.numero) resultado = 'sem o WhatsApp ligado';
       else if ((await this.numero.semJanela()) || dentroDaJanelaDoWhatsapp(l.ultimaEntrada ? new Date(l.ultimaEntrada) : null, agora.getTime())) {
-        await this.numero.enviar(String(l.telefone), { texto });
+        await this.numero.enviar(String(l.telefone), { texto }, guardar);
         resultado = 'enviado';
       } else {
-        await this.numero.enviarModelo(String(l.telefone), MODELO_DO_AVISO, [String(l.empresa ?? '').slice(0, 60), x.regra.titulo.slice(0, 120)], { tipo: 'regra', id: envio.id });
+        await this.numero.enviarModelo(String(l.telefone), MODELO_DO_AVISO, [String(l.empresa ?? '').slice(0, 60), x.regra.titulo.slice(0, 120)], { tipo: 'regra', id: envio.id }, {
+          ...guardar,
+          texto: `Aviso da regra: ${x.regra.titulo}`,
+        });
         resultado = 'modelo';
       }
     } catch (e: any) {

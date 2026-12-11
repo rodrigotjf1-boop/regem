@@ -8,6 +8,7 @@ import {
   lerUso,
   motivoDaChaveInvalida,
   periodoDoUso,
+  usoDaSoma,
 } from './ia.regras';
 
 // IA POR EMPRESA (mig 415) — as regras puras: o formato da chave, o que cada recusa do provedor quer dizer (pela
@@ -95,6 +96,33 @@ describe('o consumo e o custo estimado', () => {
     expect(custoEstimadoUsd('claude-opus-5-5', milhao)).toBeCloseTo(4 + 5 + 0.2 + 20, 6);
     // a pergunta simples da estimativa do plano: 13 mil de entrada e 1,5 mil de saída no Haiku
     expect(custoEstimadoUsd('claude-haiku-5-5', { entrada: 13_000, cacheEscrita: 0, cacheLeitura: 0, saida: 1_500 })).toBeCloseTo(0.00205, 6);
+  });
+
+  it('H1: a gravação de 1 hora vem do `cache_creation` e é PARTE da gravação total (nunca maior que ela)', () => {
+    const usage = { input_tokens: 10, output_tokens: 2, cache_creation_input_tokens: 9000, cache_read_input_tokens: 0, cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 8000 } };
+    expect(lerUso(usage)).toEqual({ entrada: 10, cacheEscrita: 9000, cacheEscrita1h: 8000, cacheLeitura: 0, saida: 2 });
+    // o provedor que mandasse o detalhe maior que o total não aumenta a gravação: fica no total
+    expect(lerUso({ ...usage, cache_creation: { ephemeral_1h_input_tokens: 99_999 } }).cacheEscrita1h).toBe(9000);
+    // sem gravação de 1 hora, a chave nem aparece (as respostas de antes não mudam)
+    expect(lerUso({ ...usage, cache_creation: { ephemeral_5m_input_tokens: 9000, ephemeral_1h_input_tokens: 0 } })).not.toHaveProperty('cacheEscrita1h');
+  });
+
+  it('H1: a gravação de 1 hora custa o dobro da entrada; a de 5 min, 1,25×', () => {
+    const milhao1h = { entrada: 0, cacheEscrita: 1_000_000, cacheEscrita1h: 1_000_000, cacheLeitura: 0, saida: 0 };
+    expect(custoEstimadoUsd('claude-haiku-5-5', milhao1h)).toBeCloseTo(0.2, 6);
+    expect(custoEstimadoUsd('claude-sonnet-5-5', milhao1h)).toBeCloseTo(4, 6);
+    expect(custoEstimadoUsd('claude-opus-5-5', milhao1h)).toBeCloseTo(8, 6);
+    for (const m of Object.keys(PRECOS_POR_MILHAO)) expect(PRECOS_POR_MILHAO[m].cacheEscrita1h).toBeCloseTo(PRECOS_POR_MILHAO[m].entrada * 2, 6);
+    // metade de cada: 500 mil a 1,25× e 500 mil a 2× no Sonnet
+    expect(custoEstimadoUsd('claude-sonnet-5-5', { entrada: 0, cacheEscrita: 1_000_000, cacheEscrita1h: 500_000, cacheLeitura: 0, saida: 0 })).toBeCloseTo(1.25 + 2, 6);
+    // a parte de 1 hora maior que a gravação não cobra a mais
+    expect(custoEstimadoUsd('claude-haiku-5-5', { entrada: 0, cacheEscrita: 1_000_000, cacheEscrita1h: 5_000_000, cacheLeitura: 0, saida: 0 })).toBeCloseTo(0.2, 6);
+  });
+
+  it('H1: a soma lida do medidor (o `pg` devolve texto ou número) vira o mesmo uso; sem 1 hora, sem a chave', () => {
+    expect(usoDaSoma({ entrada: '120', cacheEscrita: 50, cacheEscrita1h: '40', cacheLeitura: '900', saida: 30 })).toEqual({ entrada: 120, cacheEscrita: 50, cacheEscrita1h: 40, cacheLeitura: 900, saida: 30 });
+    expect(usoDaSoma({ entrada: 1, cacheEscrita: 0, cacheEscrita1h: 0, cacheLeitura: null, saida: 'x' })).toEqual({ entrada: 1, cacheEscrita: 0, cacheLeitura: 0, saida: 0 });
+    expect(usoDaSoma(undefined)).toEqual({ entrada: 0, cacheEscrita: 0, cacheLeitura: 0, saida: 0 });
   });
 
   it('modelo fora da tabela não ganha preço inventado', () => {

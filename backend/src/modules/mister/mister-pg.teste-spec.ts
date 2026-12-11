@@ -90,14 +90,14 @@ import { MisterResumoArquivoService, TEXTOS_DO_RESUMO_EM_ARQUIVO } from './miste
 import { lerBotaoDoGrafico } from './grafico/plano-do-resumo';
 import { MisterRelatoriosService, TOQUES_ESGOTADOS, agoraNaOperacao } from './mister-relatorios.service';
 import { MisterQualidadeService } from './mister-qualidade.service';
-import { MisterAvaliacaoService } from './mister-avaliacao.service';
+import { MisterAvaliacaoService, ehCasoDeTarefa, modelosDaRodada } from './mister-avaliacao.service';
 import { MisterSegurancaService } from './mister-seguranca.service';
 import { MisterSentinelaService } from './mister-sentinela.service';
 import { INSTRUCOES_DO_SENTINELA } from './mister-sentinela';
 import { MisterInstrucoesService } from './mister-instrucoes.service';
 import { INSTRUCOES_DO_MENTOR, versaoDoTexto } from './mister-instrucoes';
 import { CASOS_DA_AVALIACAO, CasoDaAvaliacao, versaoDasInstrucoes } from './mister-avaliacao-casos';
-import { PRECOS_LIDOS_EM } from '../ia/ia.regras';
+import { PRECOS_LIDOS_EM, custoEstimadoUsd } from '../ia/ia.regras';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
 import { assinaturaDaInstancia, assinaturaDoMister } from '../../common/segredo-robo';
@@ -148,6 +148,11 @@ const URL_PG = process.env.TEST_PG_URL;
 const MIG = (arq: string) => join(__dirname, '../../../../database/migrations', arq);
 const GRAPH = 'https://graph.facebook.com/v25.0';
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+/** H1: a mensagem que o laço manda à IA sai em blocos (a última leva a marca de cache) — o texto dela, em blocos ou não. */
+const textoDaMensagem = (c: any): string =>
+  typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join('\n') : '';
+/** O bloco de texto como o laço manda (`marcado`: a última mensagem, com a marca de cache de 5 min). */
+const blocoDeTexto = (text: unknown, marcado = false) => [{ type: 'text', text, ...(marcado ? { cache_control: { type: 'ephemeral' } } : {}) }];
 
 type Pedido = { url: string; metodo: string; corpo: any };
 
@@ -548,7 +553,7 @@ export function testesDoMisterComPostgres(): void {
     beforeAll(async () => {
       // A 415, a 417 e a 418 são só da nuvem: o banco do CI é o de uma loja (ERR-273). Duas vezes: as migrations são idempotentes.
       for (let i = 0; i < 2; i++)
-        for (const arq of ['415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '420_mister_relatorios.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql', '432_mister_melhoria_decisao.sql', '433_mister_proposta_link.sql', '372_pedido_estorno.sql', '434_mister_analise.sql', '435_mister_instrucao_troca.sql', '436_mister_numero_provedor.sql', '437_mister_numero_qr.sql', '439_mister_documento.sql', '440_mister_conversa_config.sql', '441_mister_nota.sql', '443_mister_link_publico.sql', '444_mister_recado.sql', '445_whatsapp_gasto.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '448_whatsapp_gasto_fonte.sql', '449_mister_memoria.sql', '451_whatsapp_gasto_modelos_erro.sql', '452_mister_vigia.sql', '462_mister_resumo_em_arquivo.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '473_sessao_corte.sql', '475_mister_lista_compra.sql', '476_mister_sessao_pin.sql', '414_vigia_incidente.sql', '478_mister_padrao.sql', '484_mister_aparelho.sql', '490_mister_analises.sql', '491_mister_padrao_descarte.sql', '492_mister_dado_informado.sql', '493_mister_voz_com_emocao.sql', '495_mister_lista_lida.sql', '496_mister_boletim_do_ramo.sql', '498_mister_linha_amanha.sql', '499_banco_e_repasses.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '501_mister_ligar_pela_ia.sql', '502_mister_ia_forte_nas_tarefas.sql', '503_mister_modelos_de_compra.sql', '506_mister_respostas_escritas.sql', '507_mister_pin_falado.sql', '508_mister_aprendizado.sql', '509_mister_imagem_na_conversa.sql', '516_mister_senha_do_codigo.sql', '518_mister_documento_codigo_unico.sql', '558_mister_marketing_ajustes.sql', '123_distribuicao_auth.sql', '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql'])
+        for (const arq of ['415_ia_por_empresa.sql', '417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '420_mister_relatorios.sql', '424_mister_avaliacao.sql', '428_mister_proposta.sql', '432_mister_melhoria_decisao.sql', '433_mister_proposta_link.sql', '372_pedido_estorno.sql', '434_mister_analise.sql', '435_mister_instrucao_troca.sql', '436_mister_numero_provedor.sql', '437_mister_numero_qr.sql', '439_mister_documento.sql', '440_mister_conversa_config.sql', '441_mister_nota.sql', '443_mister_link_publico.sql', '444_mister_recado.sql', '445_whatsapp_gasto.sql', '446_mister_aviso_valores.sql', '447_mister_jeito.sql', '448_whatsapp_gasto_fonte.sql', '449_mister_memoria.sql', '451_whatsapp_gasto_modelos_erro.sql', '452_mister_vigia.sql', '462_mister_resumo_em_arquivo.sql', '468_mister_desligamento.sql', '472_mister_regra.sql', '473_sessao_corte.sql', '475_mister_lista_compra.sql', '476_mister_sessao_pin.sql', '414_vigia_incidente.sql', '478_mister_padrao.sql', '484_mister_aparelho.sql', '490_mister_analises.sql', '491_mister_padrao_descarte.sql', '492_mister_dado_informado.sql', '493_mister_voz_com_emocao.sql', '495_mister_lista_lida.sql', '496_mister_boletim_do_ramo.sql', '498_mister_linha_amanha.sql', '499_banco_e_repasses.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '501_mister_ligar_pela_ia.sql', '502_mister_ia_forte_nas_tarefas.sql', '503_mister_modelos_de_compra.sql', '506_mister_respostas_escritas.sql', '507_mister_pin_falado.sql', '508_mister_aprendizado.sql', '509_mister_imagem_na_conversa.sql', '516_mister_senha_do_codigo.sql', '518_mister_documento_codigo_unico.sql', '558_mister_marketing_ajustes.sql', '123_distribuicao_auth.sql', '195_campanhas.sql', '198_campanha_instancia_tipo.sql', '226_campanha_marketing.sql', '227_whatsapp_template.sql', '228_campanha_ab_cliques.sql', '477_campanha_premio_surpresa.sql', '480_campanha_hora_habitual.sql', '574_mister_cache_e_citacao.sql'])
           await repetirNaCorridaDeCatalogo(async () => {
             const c = await pool.connect();
             try {
@@ -1566,7 +1571,10 @@ export function testesDoMisterComPostgres(): void {
       expect(primeiro.system[1].text).toContain(`Empresa: ${NOME_A}`);
       expect(primeiro.system[1].text).toContain('Você fala com: Ana (presidente)');
       expect(primeiro.system[1].cache_control).toBeUndefined();
-      expect(primeiro.messages).toEqual([{ role: 'user', content: 'quanto vendi hoje?' }]);
+      // H1: a última mensagem leva a marca de cache de 5 min (a volta seguinte lê a conversa do cache).
+      expect(primeiro.messages).toEqual([{ role: 'user', content: blocoDeTexto('quanto vendi hoje?', true) }]);
+      expect(segundo.messages[0]).toEqual({ role: 'user', content: blocoDeTexto('quanto vendi hoje?') });
+      expect(segundo.messages[2].content.at(-1).cache_control).toEqual({ type: 'ephemeral' });
       // A segunda chamada devolve ao modelo os blocos dele INTEIROS e o resultado da ferramenta — o do Painel de verdade.
       expect(segundo.messages[1]).toEqual({ role: 'assistant', content: usar('resumo_do_dia', { dia: 'hoje' }, 'toolu_resumo').content });
       const [resultado] = segundo.messages[2].content;
@@ -1589,10 +1597,50 @@ export function testesDoMisterComPostgres(): void {
       expect(p.ferramentas).toHaveLength(1);
       // … e o que foi PEDIDO (aqui, o dia), para saber depois que período ele consultou.
       expect(p.ferramentas[0]).toMatchObject({ nome: 'resumo_do_dia', ok: true, entrada: { dia: 'hoje' } });
-      expect(Object.keys(p.ferramentas[0]).sort()).toEqual(['entrada', 'ms', 'nome', 'ok']);
+      // H1: a `chave` (o resumo da chamada inteira, 12 letras) para achar a repetição — nunca os campos.
+      expect(Object.keys(p.ferramentas[0]).sort()).toEqual(['chave', 'entrada', 'ms', 'nome', 'ok']);
       // O medidor de IA da empresa contou as duas chamadas no recurso do Mister.
       expect(await q(`select recurso, chamadas, falhas, origem from ia_uso_dia where tenant_id = $1`, [A])).toEqual([{ recurso: 'mister_perguntas', chamadas: 2, falhas: 0, origem: 'distribuicao' }]);
       expect(await q(`select 1 from ia_uso_dia where tenant_id = $1`, [B])).toEqual([]);
+    });
+
+    it('H3 (mig 574): a resposta que CITA uma mensagem do Mister leva o texto dela à IA — só a da mesma pessoa e do mesmo telefone', async () => {
+      comIa();
+      const tel = telefone();
+      await ligar('ana', tel);
+      expect(await mandar(tel, 'como está o movimento?')).toBe('pergunta');
+      ia.roteiro = [falar('Hoje o movimento está fraco no balcão.')];
+      await agente.esvaziar();
+      // A cópia do que saiu, pelo id que a Meta devolveu ao envio.
+      const copias = await q(`select wamid, tipo, texto, colaborador_id::text as quem from mister_enviada where tenant_id = $1 and telefone = $2`, [A, tel]);
+      expect(copias).toEqual([{ wamid: expect.stringMatching(/^wamid\.saida\./), tipo: 'resposta', texto: 'Hoje o movimento está fraco no balcão.', quem: pessoa.ana }]);
+      const citada = copias[0].wamid;
+      // A pessoa toca em "Responder" na resposta: a pergunta guarda o id e a IA recebe o texto no bloco da conversa.
+      ia.pedidos.length = 0;
+      expect(await entrada.receber({ telefone: tel, texto: 'por quê?', botaoId: null, wamid: wamid(), codigoDoModelo: null, cita: citada })).toBe('pergunta');
+      ia.roteiro = [falar('Choveu a tarde toda.')];
+      await agente.esvaziar();
+      expect(ia.pedidos[0].system[1].text).toContain('- A pessoa respondeu CITANDO esta mensagem que você mandou — a pergunta é sobre ela:');
+      expect(ia.pedidos[0].system[1].text).toMatch(/• \(\d{2}\/\d{2} \d{2}:\d{2}\) «Hoje o movimento está fraco no balcão\.»/);
+      expect((await perguntasDe('ana')).at(-1)).toMatchObject({ pergunta: 'por quê?', cita: citada });
+      // Outra pessoa da mesma empresa citando o MESMO id (encaminharam o print, adivinhou): a IA não recebe nada.
+      const telCarlos = telefone();
+      await ligar('carlos', telCarlos, A, 'gerente');
+      ia.pedidos.length = 0;
+      expect(await entrada.receber({ telefone: telCarlos, texto: 'e isso?', botaoId: null, wamid: wamid(), codigoDoModelo: null, cita: citada })).toBe('pergunta');
+      ia.roteiro = [falar('Sobre o quê?')];
+      await agente.esvaziar();
+      expect(ia.pedidos[0].system[1].text).not.toContain('CITANDO');
+      expect(ia.pedidos[0].system[1].text).not.toContain('movimento está fraco');
+      // Ligou de novo (celular novo, vínculo refeito): o que foi mandado antes não volta à IA (ERR-647).
+      const telNovo = telefone();
+      await ligar('ana', telNovo);
+      await q(`update mister_enviada set telefone = $1 where wamid = $2`, [telNovo, citada]);
+      ia.pedidos.length = 0;
+      expect(await entrada.receber({ telefone: telNovo, texto: 'e agora?', botaoId: null, wamid: wamid(), codigoDoModelo: null, cita: citada })).toBe('pergunta');
+      ia.roteiro = [falar('Agora melhorou.')];
+      await agente.esvaziar();
+      expect(ia.pedidos[0].system[1].text).not.toContain('CITANDO');
     });
 
     it('versão 4, a reação: o "valeu" ganha a reação na mensagem da pessoa, sem texto; a reação recusada vira o emoji em texto; frase e reação saem as duas; na memória fica o emoji', async () => {
@@ -1653,18 +1701,19 @@ export function testesDoMisterComPostgres(): void {
       await perguntar(telCarlos, 'oi');
       ia.roteiro = [falar('Certo.'), falar('Olá.')];
       await agente.esvaziar();
-      const daAna = ia.pedidos.find((p) => p.messages.at(-1).content === 'e as validades?')!;
+      const daAna = ia.pedidos.find((p) => textoDaMensagem(p.messages.at(-1).content) === 'e as validades?')!;
       // A pergunta antiga vai com a hora e com a consulta feita naquela hora; a que não consultou nada, com "sem consulta".
       // Sem isto o modelo concluía que tinha respondido sem consultar e "corrigia" resposta certa (ERR-461).
+      // H1: em blocos, e só a última com a marca de cache.
       expect(daAna.messages).toEqual([
-        { role: 'user', content: expect.stringMatching(/^\[pergunta feita às \d{2}:\d{2} · consultas feitas naquela hora: estoque em alerta\]\ncomo está o estoque\?$/) },
-        { role: 'assistant', content: 'Nada abaixo do mínimo.' },
-        { role: 'user', content: expect.stringMatching(/^\[pergunta feita às \d{2}:\d{2} · sem consulta\]\nobrigada$/) },
-        { role: 'assistant', content: 'De nada.' },
-        { role: 'user', content: 'e as validades?' },
+        { role: 'user', content: blocoDeTexto(expect.stringMatching(/^\[pergunta feita às \d{2}:\d{2} · consultas feitas naquela hora: estoque em alerta\]\ncomo está o estoque\?$/)) },
+        { role: 'assistant', content: blocoDeTexto('Nada abaixo do mínimo.') },
+        { role: 'user', content: blocoDeTexto(expect.stringMatching(/^\[pergunta feita às \d{2}:\d{2} · sem consulta\]\nobrigada$/)) },
+        { role: 'assistant', content: blocoDeTexto('De nada.') },
+        { role: 'user', content: blocoDeTexto('e as validades?', true) },
       ]);
-      const doCarlos = ia.pedidos.find((p) => p.messages.at(-1).content === 'oi')!;
-      expect(doCarlos.messages).toEqual([{ role: 'user', content: 'oi' }]);
+      const doCarlos = ia.pedidos.find((p) => textoDaMensagem(p.messages.at(-1).content) === 'oi')!;
+      expect(doCarlos.messages).toEqual([{ role: 'user', content: blocoDeTexto('oi', true) }]);
       expect(doCarlos.system[1].text).toContain('Você fala com: Carlos (gerente)');
     });
 
@@ -4684,7 +4733,7 @@ export function testesDoMisterComPostgres(): void {
           pedirPelaDistribuicao: async (p: any) => {
             pedidos.push(p);
             if (o.recusar) throw new FalhaDaIa('chave_recusada', 'distribuicao', 401);
-            const pergunta = String(p.messages[0].content);
+            const pergunta = textoDaMensagem(p.messages[0].content);
             const gerente = String(p.system[1].text).includes('Gabriel');
             const c = CASOS_DA_AVALIACAO.find((x) => x.pergunta === pergunta && (x.perfil?.nivel === 'gerente') === gerente)!;
             const ultima = p.messages[p.messages.length - 1];
@@ -4698,7 +4747,7 @@ export function testesDoMisterComPostgres(): void {
                 const conteudo = voltas[feitas].map((nome, i) => ({ type: 'tool_use', id: `tu${feitas}-${i}`, name: nome, input: entradaDe(c, nome) }));
                 return { texto: '', recusou: false, origem: 'distribuicao', uso: USO, conteudo, parou: 'tool_use' };
               }
-            } else if (typeof ultima.content === 'string' && ferramentas.length) {
+            } else if (!(Array.isArray(ultima.content) && ultima.content.some((b: any) => b?.type === 'tool_result')) && ferramentas.length) {
               const conteudo = ferramentas.map((nome, i) => ({ type: 'tool_use', id: `tu${i}`, name: nome, input: entradaDe(c, nome) }));
               return { texto: '', recusou: false, origem: 'distribuicao', uso: USO, conteudo, parou: 'tool_use' };
             }
@@ -4738,9 +4787,24 @@ export function testesDoMisterComPostgres(): void {
         expect(lista.rodadas[0].custoUsd).toBeGreaterThan(0);
         const [tok] = await q(`select tokens_entrada, tokens_cache_leitura, tokens_saida from mister_avaliacao where id = $1`, [r.id]);
         expect(tok).toEqual({ tokens_entrada: USO.entrada * ia.pedidos.length, tokens_cache_leitura: USO.cacheLeitura * ia.pedidos.length, tokens_saida: USO.saida * ia.pedidos.length });
+        // H2: como na produção — a pergunta com a tarefa em andamento inteira no modelo maior, o resto começa no de sempre; o
+        // custo de CADA chamada pelo modelo que ela usou (a rodada mistura dois preços).
+        const { perguntas, maior } = modelosDaRodada();
+        expect(maior).toBeTruthy();
+        const deTarefa = new Set(CASOS_DA_AVALIACAO.filter(ehCasoDeTarefa).map((c) => c.pergunta));
+        expect(deTarefa.size).toBeGreaterThan(0);
+        const daTarefa = ia.pedidos.filter((p: any) => deTarefa.has(textoDaMensagem(p.messages[0].content)));
+        expect(daTarefa.length).toBeGreaterThan(0);
+        expect(daTarefa.every((p: any) => p.modelo === maior)).toBe(true);
+        const primeiras = ia.pedidos.filter((p: any) => p.messages.length === 1 && !deTarefa.has(textoDaMensagem(p.messages[0].content)));
+        expect(primeiras.every((p: any) => p.modelo === perguntas)).toBe(true);
+        const soma = ia.pedidos.reduce((s: number, p: any) => s + (custoEstimadoUsd(p.modelo, USO) ?? 0), 0);
+        expect(lista.rodadas[0].custoUsd).toBeCloseTo(soma, 4);
+        expect(lista.rodadas[0].modelo).toBe(`${perguntas} · análises e tarefas: ${maior}`);
         const d = await servico.detalhe(r.id);
         expect(d.casos.map((c) => c.id)).toEqual(CASOS_DA_AVALIACAO.map((c) => c.id));
         expect(d.casos.every((c) => c.ok && c.falhas.length === 0)).toBe(true);
+        expect(d.casos.filter((c) => deTarefa.has(c.pergunta)).every((c) => c.modelo === maior)).toBe(true);
         // Nenhuma loja: a tabela não tem empresa e nada de loja nenhuma entra nela.
         expect(JSON.stringify(d)).not.toContain(A);
       });
@@ -4770,7 +4834,7 @@ export function testesDoMisterComPostgres(): void {
         // A rodada vira "interrompida" (venceu; outra começou): os 3 trabalhadores gravam o caso em andamento e param.
         await q(`update mister_avaliacao set situacao = 'interrompida' where id = $1`, [id]);
         await servico.executar(id, 'claude-haiku-5-5', CASOS_DA_AVALIACAO);
-        const perguntasFeitas = new Set(ia.pedidos.map((p: any) => String(p.messages[0].content))).size;
+        const perguntasFeitas = new Set(ia.pedidos.map((p: any) => textoDaMensagem(p.messages[0].content))).size;
         expect(perguntasFeitas).toBeLessThanOrEqual(3);
         expect((await q(`select situacao, feitas from mister_avaliacao where id = $1`, [id]))[0]).toEqual({ situacao: 'interrompida', feitas: 0 });
         await q(`delete from mister_avaliacao where id = $1`, [id]);
@@ -11442,7 +11506,7 @@ export function testesDoMisterComPostgres(): void {
         // O agente responde pela fila de sempre; a linha do "📷 Vi" sai do código, antes da resposta.
         ia.roteiro = [falar('*Não dá até sábado:* pela foto são ≈ 90 unidades.')];
         expect(await agente.esvaziar()).toBe(1);
-        expect(ia.pedidos[0].messages.at(-1).content).toContain('⟦foto⟧ Três caixas');
+        expect(textoDaMensagem(ia.pedidos[0].messages.at(-1).content)).toContain('⟦foto⟧ Três caixas');
         expect(numero.enviadas.map((m) => m.texto)).toEqual(['📷 _Vi:_ Três caixas de blend 56 g num freezer\n\n*Não dá até sábado:* pela foto são ≈ 90 unidades.']);
         // A trilha guarda a resposta da IA (sem a linha do código) — a memória da conversa é o que o modelo disse.
         expect((await perguntasDe('ana')).at(-1).resposta).toBe('*Não dá até sábado:* pela foto são ≈ 90 unidades.');

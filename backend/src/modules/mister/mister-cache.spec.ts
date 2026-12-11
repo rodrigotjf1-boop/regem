@@ -1,0 +1,115 @@
+import { RespostaDaIa } from '../ia/ia-empresa.service';
+import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa } from './mister-agente.regras';
+import { PortasDoLaco, cacheDeUmaHora, responderComFerramentas } from './mister-laco';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// H1 (estudo Hermes × Mister, 11/12/2026): as marcas de cache do pedido do Mister e o RETRATO do que vai em todo pedido.
+//  • A doc da Anthropic (prompt-caching, lida 11/12/2026): até 4 marcas por pedido; a de 1 hora sempre ANTES das de 5 min
+//    ("cache entries with longer TTL must appear before shorter TTLs"); a ordem do pedido é ferramentas → system → mensagens.
+//  • O retrato (o `prompt_surface` do CI do Hermes): as instruções e as ferramentas vão em TODA pergunta e em toda volta —
+//    crescer o texto é gasto em todo pedido. Mudou de propósito? Atualize `RETRATO` abaixo e diga no PR quanto cresceu.
+
+const uso = { entrada: 1, saida: 1, cacheEscrita: 0, cacheLeitura: 0 };
+const pede = (nome: string, id: string): RespostaDaIa => ({ texto: '', recusou: false, origem: 'empresa', uso, parou: 'tool_use', conteudo: [{ type: 'tool_use', id, name: nome, input: {} }] }) as any;
+const fala = (texto: string): RespostaDaIa => ({ texto, recusou: false, origem: 'empresa', uso, parou: 'end_turn', conteudo: [{ type: 'text', text: texto }] }) as any;
+
+function montar(roteiro: RespostaDaIa[], extra: Partial<PortasDoLaco> = {}) {
+  const pedidos: any[] = [];
+  const portas: PortasDoLaco = {
+    modelo: 'claude-haiku-5-5',
+    conversa: 'ESTA CONVERSA\n- Agora na loja: 11/12 14:03',
+    pedir: async (p) => {
+      pedidos.push(JSON.parse(JSON.stringify(p)));
+      return roteiro.shift()!;
+    },
+    executar: async () => ({ ok: true, dados: { total: 1 } }),
+    ...extra,
+  };
+  return { portas, pedidos };
+}
+
+/** As marcas do pedido NA ORDEM em que a API lê (ferramentas → system → mensagens). */
+function marcasEmOrdem(p: any): Array<{ onde: string; ttl: string }> {
+  const marcas: Array<{ onde: string; ttl: string }> = [];
+  const ver = (onde: string, b: any) => b?.cache_control && marcas.push({ onde, ttl: b.cache_control.ttl ?? '5m' });
+  (p.tools ?? []).forEach((t: any, i: number) => ver(`ferramenta ${i}`, t));
+  (Array.isArray(p.system) ? p.system : []).forEach((b: any, i: number) => ver(`system ${i}`, b));
+  (p.messages ?? []).forEach((m: any, i: number) => (Array.isArray(m.content) ? m.content : []).forEach((b: any, j: number) => ver(`mensagem ${i}.${j}`, b)));
+  return marcas;
+}
+
+describe('as marcas de cache do pedido do Mister', () => {
+  it('padrão: as instruções e a ÚLTIMA mensagem com 5 min; o bloco da conversa (muda a cada minuto) sem marca', async () => {
+    const l = montar([pede('resumo_do_dia', 'a'), fala('Pronto.')]);
+    await responderComFerramentas(l.portas, [{ pergunta: 'oi', resposta: 'Olá!', hora: '13:58', consultas: [] } as any], 'como está hoje?');
+    const [primeiro, segundo] = l.pedidos;
+    expect(marcasEmOrdem(primeiro)).toEqual([
+      { onde: 'system 0', ttl: '5m' },
+      { onde: 'mensagem 2.0', ttl: '5m' },
+    ]);
+    // A volta seguinte: a marca andou para o resultado da ferramenta (a anterior lê do cache o que gravou).
+    expect(marcasEmOrdem(segundo)).toEqual([
+      { onde: 'system 0', ttl: '5m' },
+      { onde: 'mensagem 4.0', ttl: '5m' },
+    ]);
+    expect(segundo.messages[4].content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'a' });
+    expect(primeiro.system[1].cache_control).toBeUndefined();
+  });
+
+  it('com o cache longo: as instruções com 1 hora, antes de toda marca de 5 min; nunca mais de 4 marcas', async () => {
+    const l = montar([pede('resumo_do_dia', 'a'), pede('vendas_do_periodo', 'b'), fala('Pronto.')], { cacheLongo: true });
+    await responderComFerramentas(l.portas, [], 'e as vendas?');
+    for (const p of l.pedidos) {
+      const marcas = marcasEmOrdem(p);
+      expect(marcas.length).toBeLessThanOrEqual(4);
+      expect(marcas[0]).toEqual({ onde: 'system 0', ttl: '1h' });
+      expect(p.system[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
+      // nenhuma de 1 hora depois de uma de 5 min
+      const primeira5m = marcas.findIndex((m) => m.ttl === '5m');
+      expect(marcas.slice(primeira5m).every((m) => m.ttl === '5m')).toBe(true);
+    }
+  });
+
+  it('o cache longo nasce desligado: só `MISTER_CACHE_1H=1` liga', () => {
+    const antes = process.env.MISTER_CACHE_1H;
+    try {
+      delete process.env.MISTER_CACHE_1H;
+      expect(cacheDeUmaHora()).toBe(false);
+      for (const v of ['0', 'true', 'sim', ' 1']) {
+        process.env.MISTER_CACHE_1H = v;
+        expect([v, cacheDeUmaHora()]).toEqual([v, false]);
+      }
+      process.env.MISTER_CACHE_1H = '1';
+      expect(cacheDeUmaHora()).toBe(true);
+    } finally {
+      if (antes === undefined) delete process.env.MISTER_CACHE_1H;
+      else process.env.MISTER_CACHE_1H = antes;
+    }
+  });
+});
+
+/**
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026). Tolerância de 2% para baixo e para cima: um ajuste
+ * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
+ */
+const RETRATO = {
+  letrasDasInstrucoes: 47_336,
+  letrasDasFerramentas: 105_490,
+  ferramentas: 62,
+  ferramentasDaConversa: 55,
+};
+
+describe('o retrato do pedido do Mister', () => {
+  it('as instruções e as ferramentas têm o tamanho do retrato (±2%) — mudou de propósito, atualize RETRATO', () => {
+    const agora = {
+      letrasDasInstrucoes: INSTRUCOES_DO_MISTER.length,
+      letrasDasFerramentas: JSON.stringify(FERRAMENTAS).length,
+      ferramentas: FERRAMENTAS.length,
+      ferramentasDaConversa: ferramentasDaConversa().length,
+    };
+    const fora = (Object.keys(RETRATO) as Array<keyof typeof RETRATO>).filter((k) => Math.abs(agora[k] - RETRATO[k]) > RETRATO[k] * 0.02);
+    // A mensagem do erro traz os números de agora, prontos para colar.
+    expect({ fora, agora }).toEqual({ fora: [], agora });
+  });
+});

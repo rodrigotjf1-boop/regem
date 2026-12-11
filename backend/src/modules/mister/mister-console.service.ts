@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { hojeISO } from '../../common/data';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { custoEstimadoUsd, periodoDoUso } from '../ia/ia.regras';
+import { custoEstimadoUsd, periodoDoUso, usoDaSoma } from '../ia/ia.regras';
 import { Autor, MisterNumeroService } from './mister-numero.service';
 import { SituacaoDaEmpresa, situacaoDaEmpresa } from './mister.regras';
 import { TEXTO_DO_ACEITE, VERSAO_DO_ACEITE } from './mister-qr';
@@ -109,6 +109,7 @@ export class MisterConsoleService {
       await this.db.execute(sql`
         select tenant_id as "tenantId", modelo,
                sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
+               sum(tokens_cache_escrita_1h)::float8 as "cacheEscrita1h",
                sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
           from ia_uso_dia
          where tenant_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}) and dia between ${periodo.de}::date and ${periodo.ate}::date
@@ -117,12 +118,7 @@ export class MisterConsoleService {
     const custo = new Map<string, number | null>();
     for (const u of usos) {
       const id = String(u.tenantId);
-      const c = custoEstimadoUsd(String(u.modelo), {
-        entrada: Number(u.entrada) || 0,
-        cacheEscrita: Number(u.cacheEscrita) || 0,
-        cacheLeitura: Number(u.cacheLeitura) || 0,
-        saida: Number(u.saida) || 0,
-      });
+      const c = custoEstimadoUsd(String(u.modelo), usoDaSoma(u));
       const ate = custo.has(id) ? custo.get(id)! : 0;
       // Modelo sem preço na tabela: o total da empresa fica sem valor (nunca um preço inventado).
       custo.set(id, c === null || ate === null ? null : Math.round((ate + c) * 1_000_000) / 1_000_000);

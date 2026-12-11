@@ -24,6 +24,8 @@ const MIGRATION_522 = join(__dirname, '..', '..', '..', '..', 'database', 'migra
 const MIGRATION_544 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '544_atendente_dia.sql');
 // O medidor de IA (mig 415, só nuvem): o custo do uso por empresa (D3) sai dele.
 const MIGRATION_415 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '415_ia_por_empresa.sql');
+// H1 do Mister (mig 574, só nuvem): o medidor ganha a parte de 1 hora da gravação no cache — quem grava o uso escreve nela.
+const MIGRATION_574 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '574_mister_cache_e_citacao.sql');
 
 descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => {
   jest.setTimeout(60_000);
@@ -57,6 +59,7 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     await aplicar(); // reaplicar não quebra (idempotente)
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_544, 'utf8'))));
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_415, 'utf8'))));
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_574, 'utf8'))));
   });
 
   afterAll(async () => {

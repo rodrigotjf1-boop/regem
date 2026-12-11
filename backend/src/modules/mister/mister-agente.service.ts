@@ -2,11 +2,11 @@ import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
-import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
+import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
-import { FimDaPergunta, Vagas, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
-import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
+import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
+import { FalhaDoEnvioDoMister, GuardarEnviada, MisterNumeroService } from './mister-numero.service';
 import { MisterInstrucoesService } from './mister-instrucoes.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterMemoriaService } from './mister-memoria.service';
@@ -194,6 +194,8 @@ export class MisterAgenteService implements OnModuleInit {
     // Rodada 7, MIS-H-04 (ERR-660): o carimbo da pega — só esta execução fecha estas linhas (e só ela envia, conferido antes).
     const pegaEm = lote[0].pegaEm ?? null;
     const fechar = (motivo: MotivoSemResposta, trilha?: Trilha) => this.fila.concluir(ids, { motivo, trilha, perguntaJunta: pergunta, pegaEm });
+    // H1: o "digitando" renovado até a resposta ficar pronta (parado antes de qualquer envio e, por garantia, no fim).
+    let pararDigitando: () => Promise<void> = async () => undefined;
     try {
       // A chave geral e a pessoa, conferidas de novo: entre a pergunta e a resposta o acesso pode ter mudado.
       if (!(await this.numero.ler()).ligado) return await fechar('desligado');
@@ -217,11 +219,19 @@ export class MisterAgenteService implements OnModuleInit {
         return await fechar('limite');
       }
 
-      if (ultima.wamid) this.numero.mostrarDigitando(ultima.wamid);
+      if (ultima.wamid) pararDigitando = this.numero.manterDigitando(ultima.wamid);
       // Rodada 7, MIS-E-07 (ERR-656): a memória (as trocas das últimas horas) segue o acesso de AGORA — com a sessão com PIN
       // pendente, nada (os valores e os dados de pessoas esperam o PIN); sem "ver valores", o R$ das respostas antigas fica oculto.
       const memoria = memoriaDoAcesso(await this.fila.memoria(ultima.tenantId, ultima.colaboradorId), escopo);
-      const fim = await this.responder(escopo, memoria, pergunta);
+      // H3 (mig 574): a mensagem do Mister que a pessoa citou ao responder — pela mesma régua de agora (V126): nada com o PIN
+      // pendente (pode ter dado de pessoas), sem R$ para quem não vê valores.
+      const citadas =
+        escopo.pinPendente || !lote.some((p) => p.cita)
+        ? []
+        : (await this.fila.citadas(escopo, ultima.telefone, lote.map((p) => p.cita))).map((c) => ({ ...c, texto: escopo.verValores ? c.texto : semValoresNoTexto(c.texto) }));
+      if (citadas.length) this.logger.log(`mister: ${mascarar(ultima.telefone)} respondeu citando ${citadas.length} mensagem(ns) do Mister`);
+      const fim = await this.responder(escopo, memoria, pergunta, { citadas });
+      await pararDigitando();
       // ERR-647 (rodada 7, MIS-A-02, B-03, B-04): a volta da IA leva até ~2 min — o acesso conferido no começo pode ter caído no
       // meio (desligou, "Perdi o celular", rebaixado, módulo, chave geral, a sessão com PIN venceu). Confere de novo ANTES de
       // qualquer envio. Caiu: nada sai — o telefone pode ser o perdido. Continua falando, mas perdeu os valores: avisa sem a resposta.
@@ -291,7 +301,9 @@ export class MisterAgenteService implements OnModuleInit {
       for (const g of fim.graficos.slice(0, IMAGENS_POR_RESPOSTA)) await this.mandarPlano(ultima.telefone, g);
       // M3d: a imagem da tela do "como faço" (pelo endereço público), também antes do texto; uma por resposta.
       for (const im of fim.imagens.slice(0, 1)) await this.mandarTela(ultima.telefone, im);
-      const enviada = await this.dizer(ultima.telefone, texto, comBotao);
+      // H3: guarda-se o que a IA escreveu (já pelo filtro), sem os links que o código acrescenta (o de encaminhar tem código).
+      const guardar = { tenantId: escopo.tenantId, unidadeId: escopo.presa, colaboradorId: escopo.colaboradorId, tipo: 'resposta' as const };
+      const enviada = await this.dizer(ultima.telefone, texto, comBotao, { ...guardar, texto: vi ? `${vi}\n\n${resposta}` : resposta });
       if (!enviada) return await fechar('envio', trilha);
       for (const a of pdfs) await enviarPdfDoInsumo(this.ferramentas, this.numero, escopo, a.pedido, ultima.telefone, this.logger);
       // Versão 5, M5c: a pergunta que veio por áudio, com "Responder em áudio" ligado na empresa: o principal da resposta
@@ -312,7 +324,7 @@ export class MisterAgenteService implements OnModuleInit {
           // Rodada 7, MIS-E-11 (ERR-656): o cartão leva nomes de cadastro (o produto, a conta, o fornecedor) — link escrito num
           // nome sai do texto (o link oficial do PIN e os botões vão à parte, não no texto).
           if (p.nivel === 'pin') await this.ferramentas.enviarLinkDaProposta(escopo, { ...p, pergunta: semLinksNoTexto(p.pergunta) }, ultima.telefone);
-          else await this.numero.enviar(ultima.telefone, { texto: semLinksNoTexto(p.pergunta), botoes: p.botoes });
+          else await this.numero.enviar(ultima.telefone, { texto: semLinksNoTexto(p.pergunta), botoes: p.botoes }, guardar);
         } catch (e: any) {
           this.logger.warn(`mister: a proposta ${p.id} não saiu para ${mascarar(ultima.telefone)} (${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)})`);
         }
@@ -321,7 +333,7 @@ export class MisterAgenteService implements OnModuleInit {
       // da resposta, como a proposta. Falhou o envio: fica no log (a lista espera e vence sozinha).
       for (const m of fim.mensagens) {
         try {
-          await this.numero.enviar(ultima.telefone, m.botoes?.length ? { texto: semLinksNoTexto(m.texto), botoes: m.botoes } : { texto: semLinksNoTexto(m.texto) });
+          await this.numero.enviar(ultima.telefone, m.botoes?.length ? { texto: semLinksNoTexto(m.texto), botoes: m.botoes } : { texto: semLinksNoTexto(m.texto) }, guardar);
         } catch (e: any) {
           this.logger.warn(`mister: a mensagem da ação não saiu para ${mascarar(ultima.telefone)} (${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)})`);
         }
@@ -332,8 +344,11 @@ export class MisterAgenteService implements OnModuleInit {
       await this.fila.concluir(ids, { resposta, trilha, perguntaJunta: pergunta, pegaEm });
     } catch (e: any) {
       this.logger.error(`mister: a pergunta ${ultima.id} de ${mascarar(ultima.telefone)} não foi respondida — ${e?.message ?? e}`, e?.stack);
+      await pararDigitando();
       await this.dizer(ultima.telefone, TEXTOS_DO_AGENTE.passageira);
       await fechar('erro').catch((erro) => this.logger.error(`mister: a pergunta ${ultima.id} não foi fechada — ${erro?.message ?? erro}`));
+    } finally {
+      await pararDigitando();
     }
   }
 
@@ -368,9 +383,9 @@ export class MisterAgenteService implements OnModuleInit {
   }
 
   /** Manda um texto pelo número do Mister (com botões, quando vierem). Devolve se saiu; a falha fica no log, com o motivo. */
-  private async dizer(telefone: string, texto: string, botoes?: { id: string; titulo: string }[]): Promise<boolean> {
+  private async dizer(telefone: string, texto: string, botoes?: { id: string; titulo: string }[], guardar?: GuardarEnviada): Promise<boolean> {
     try {
-      await this.numero.enviar(telefone, botoes?.length ? { texto, botoes } : { texto });
+      await this.numero.enviar(telefone, botoes?.length ? { texto, botoes } : { texto }, guardar);
       return true;
     } catch (e: any) {
       const motivo = e instanceof FalhaDoEnvioDoMister ? `${e.motivo}${e.status ? ` ${e.status}` : ''}${e.detalhe ? ` — ${e.detalhe}` : ''}` : String(e?.message ?? e);
@@ -389,7 +404,7 @@ export class MisterAgenteService implements OnModuleInit {
     escopo: EscopoDoMister,
     memoria: TrocaDaMemoria[],
     pergunta: string,
-    opcoes: { recurso?: string } = {},
+    opcoes: { recurso?: string; citadas?: ReadonlyArray<{ quando: string; texto: string }> } = {},
   ): Promise<
     FimDaPergunta & {
       propostas: PropostaPendente[];
@@ -443,6 +458,8 @@ export class MisterAgenteService implements OnModuleInit {
         modeloDaTarefa: iaForteNasTarefas && tarefaAberta && !opcoes.recurso ? modeloDasAnalises() : null,
         instrucoes,
         recurso: opcoes.recurso,
+        // H1: a marca de 1 hora nas instruções só com `MISTER_CACHE_1H=1` (nasce desligada) e só nas perguntas.
+        cacheLongo: cacheDeUmaHora() && !opcoes.recurso,
         conversa: blocoDaConversa({
           ...this.ferramentas.conversa(escopo),
           ...jeito,
@@ -461,6 +478,8 @@ export class MisterAgenteService implements OnModuleInit {
               : [],
           // Versão 10, C8: as ideias da semana dos últimos 3 dias, para o "faz a 2". Não no relatório.
           ideias: this.relatorios && !opcoes.recurso ? await this.ideiasDaConversa(escopo) : [],
+          // H3: a mensagem do Mister que a pessoa citou (quem chama já aplicou a régua de agora).
+          citadas: linhasDasCitadas(opcoes.citadas ?? []),
         }),
         pedir: (p) => this.ia.pedir(escopo.tenantId, p),
         executar: (nome, entrada) => {

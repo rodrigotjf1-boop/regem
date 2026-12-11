@@ -403,6 +403,8 @@ export class MisterAvisosService implements OnModuleInit {
       await this.numero.enviar(
         quem.telefone,
         proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+        // H3 (mig 574): a cópia, para a resposta que citar este aviso.
+        { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
       // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro.
       if (doBoleto.length && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
@@ -1529,7 +1531,13 @@ export class MisterAvisosService implements OnModuleInit {
         // Fora da janela, só o modelo aprovado chega: "Aviso do Mister para <loja>: <o quê>", com o botão "Ver o que
         // fazer". O toque abre a janela e traz o texto inteiro (`mostrarPeloToque`).
         try {
-          await this.numero.enviarModelo(l.telefone, MODELO_DO_AVISO, parametrosDoAviso(a.titulo, String(l.empresa ?? '')), { tipo: 'aviso', id: a.id });
+          await this.numero.enviarModelo(l.telefone, MODELO_DO_AVISO, parametrosDoAviso(a.titulo, String(l.empresa ?? '')), { tipo: 'aviso', id: a.id }, {
+            tenantId: a.tenantId,
+            unidadeId: a.unidadeId ?? null,
+            colaboradorId: colaboradorId ?? null,
+            tipo: 'aviso',
+            texto: `Aviso do Mister: ${a.titulo}`,
+          });
           fora.push({ destino, fase, em, ok: true, final, colaboradorId, via: 'modelo', ...(motivo ? { motivo } : {}) });
         } catch (e: any) {
           const m = e instanceof FalhaDoEnvioDoMister ? e.motivo : 'erro';
@@ -1556,6 +1564,8 @@ export class MisterAvisosService implements OnModuleInit {
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto, botoes } : { texto },
+          // H3 (mig 574): a cópia, para a resposta que citar este aviso.
+          { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
         );
         // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso).
         const pix = (a.dados as any)?.pix;
@@ -1656,7 +1666,7 @@ export class MisterAvisosService implements OnModuleInit {
         continue;
       }
       try {
-        await this.numero.enviar(l.telefone, { texto });
+        await this.numero.enviar(l.telefone, { texto }, { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: l.colaboradorId ? String(l.colaboradorId) : null, tipo: 'aviso' });
         feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: true, final });
       } catch (e: any) {
         feitas.push({ destino: receberam.get(final)!, fase: 'resolveu', em, ok: false, final, motivo: e instanceof FalhaDoEnvioDoMister ? e.motivo : 'erro' });

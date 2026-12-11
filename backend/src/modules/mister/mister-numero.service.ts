@@ -35,7 +35,23 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const semTabela = (e: any) => e?.code === '42P01' || e?.code === '42703'; // banco sem a 417
 const ID_DA_META = /^\d{5,32}$/;
 const cortar = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
-const iso = (coluna: string) => sql.raw(`to_char(${coluna} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
+/** H3 (mig 574): o maior texto guardado de uma mensagem enviada (o `check` da tabela é o mesmo). */
+export const ENVIADA_TEXTO_MAX = 1500;
+
+/** H3: o que se guarda de uma mensagem do Mister, para a resposta que a citar (`mister_enviada`). */
+export interface GuardarEnviada {
+  tenantId: string;
+  unidadeId?: string | null;
+  colaboradorId?: string | null;
+  tipo: 'resposta' | 'aviso' | 'regra' | 'relatorio';
+  /** O texto que a pessoa leu — sem ele, o da resposta enviada (no modelo da Meta, obrigatório). */
+  texto?: string | null;
+}
+
+/** H1: o "digitando" renovado — a Meta o tira em 25 s; renova antes disso, e não passa de 2 min. */
+export const DIGITANDO_A_CADA_MS = 20_000;
+export const DIGITANDO_ATE_MS = 120_000;
+const iso =(coluna: string) => sql.raw(`to_char(${coluna} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
 
 export type SituacaoDoNumero = 'sem' | 'conectado' | 'caiu';
 export type FormaDoNumero = 'coexistencia' | 'api';
@@ -303,11 +319,36 @@ export class MisterNumeroService {
    * Manda uma resposta pelo número do Mister: texto, ou texto com até três botões. A chave geral é conferida AQUI — é o
    * único caminho de saída, então desligada nada sai. Devolve o id da mensagem na Meta.
    */
-  async enviar(para: string, resposta: Resposta): Promise<{ wamid: string | null }> {
+  async enviar(para: string, resposta: Resposta, guardar?: GuardarEnviada | null): Promise<{ wamid: string | null }> {
+    const { wamid, pelo } = await this.enviarResposta(para, resposta);
+    if (guardar && wamid) await this.guardarEnviada(para, pelo === 'evolution' ? `evo:${wamid}` : wamid, guardar, guardar.texto ?? String(resposta.texto ?? ''));
+    return { wamid };
+  }
+
+  /**
+   * H3 (mig 574): guarda o texto que o Mister mandou, pelo id da mensagem, para a resposta que CITAR esta mensagem chegar à
+   * IA com o texto (a Meta manda só o id da citada — `context.id`; o Hermes 1.0.1 faz o mesmo, `whatsapp_cloud/adapter.py`).
+   * Fica 30 dias (a limpeza do dia apaga). Nunca lança: o envio já saiu, e sem a cópia a citação só chega sem o texto.
+   */
+  private async guardarEnviada(para: string, wamid: string, g: GuardarEnviada, texto: string): Promise<void> {
+    const limpo = String(texto ?? '').trim();
+    if (!limpo || !g.tenantId) return;
+    try {
+      await this.db.execute(sql`
+        insert into mister_enviada (wamid, tenant_id, unidade_id, colaborador_id, telefone, tipo, texto)
+        values (${wamid.slice(0, 200)}, ${g.tenantId}::uuid, ${g.unidadeId ?? null}::uuid, ${g.colaboradorId ?? null}::uuid,
+                ${soDigitos(para)}, ${g.tipo}, ${cortar(limpo, ENVIADA_TEXTO_MAX)})
+        on conflict (wamid) do nothing`);
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`mister: a cópia da mensagem enviada não foi guardada (${e?.code ?? 'sem código'})`);
+    }
+  }
+
+  private async enviarResposta(para: string, resposta: Resposta): Promise<{ wamid: string | null; pelo: 'meta' | 'evolution' }> {
     const destino = soDigitos(para);
     const n = await this.ler();
     // Q1: uma forma por vez — com o Evolution escolhido, nada sai pela API oficial.
-    if (n.provedor === 'evolution') return this.enviarPeloEvolution(destino, n, resposta);
+    if (n.provedor === 'evolution') return { ...(await this.enviarPeloEvolution(destino, n, resposta)), pelo: 'evolution' };
     if (!destino || !n.phoneId || n.situacao === 'sem') throw new FalhaDoEnvioDoMister('sem_numero');
     if (!n.ligado) throw new FalhaDoEnvioDoMister('desligado');
     const token = this.token();
@@ -348,7 +389,7 @@ export class MisterNumeroService {
       throw new FalhaDoEnvioDoMister('meta', res?.status ?? null, dito);
     }
     const j: any = await res.json().catch(() => ({}));
-    return { wamid: j?.messages?.[0]?.id ?? null };
+    return { wamid: j?.messages?.[0]?.id ?? null, pelo: 'meta' };
   }
 
   /**
@@ -490,7 +531,14 @@ export class MisterNumeroService {
    * Manda um MODELO aprovado pela Meta (fora da janela de 24 horas). Mesma chave geral e mesmas conferências do `enviar`.
    * O botão leva o código do toque. A recusa do modelo pela Meta vira `modelo_nao_aprovado`.
    */
-  async enviarModelo(para: string, modelo: ModeloDoMister, parametros: [string, string], toque: ToqueNoModelo): Promise<{ wamid: string | null }> {
+  async enviarModelo(para: string, modelo: ModeloDoMister, parametros: [string, string], toque: ToqueNoModelo, guardar?: GuardarEnviada | null): Promise<{ wamid: string | null }> {
+    const { wamid } = await this.enviarOModelo(para, modelo, parametros, toque);
+    // H3: do modelo, guarda-se o texto que quem chama passa (o aviso que a pessoa leu), nunca o modelo montado.
+    if (guardar?.texto && wamid) await this.guardarEnviada(para, wamid, guardar, guardar.texto);
+    return { wamid };
+  }
+
+  private async enviarOModelo(para: string, modelo: ModeloDoMister, parametros: [string, string], toque: ToqueNoModelo): Promise<{ wamid: string | null }> {
     const destino = soDigitos(para);
     const n = await this.ler();
     // Q1: o Evolution não tem janela nem modelo — quem chama confere `semJanela()` e manda o texto inteiro pelo `enviar`.
@@ -520,18 +568,56 @@ export class MisterNumeroService {
    * segue: nunca lança e não segura a resposta — sem ele, o Mister responde igual.
    */
   mostrarDigitando(wamid: string): void {
-    void this.ler()
-      .then((n) => {
-        const token = this.token();
-        // No Evolution o "digitando" pede o telefone (não o id da mensagem): fica de fora — o Mister responde igual.
-        if (!wamid || !n.ligado || n.provedor === 'evolution' || !n.phoneId || n.situacao === 'sem' || !token) return undefined;
-        return this.buscar(`${GRAPH}/${n.phoneId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: wamid, typing_indicator: { type: 'text' } }),
-        });
-      })
-      .catch(() => undefined);
+    void this.pedirDigitando(wamid);
+  }
+
+  /**
+   * H1 (estudo Hermes × Mister, 11/12/2026): o "digitando" que se RENOVA enquanto a resposta não sai. A Meta o tira em 25 s
+   * ("dismissed once you respond, or after 25 seconds, whichever comes first" — doc "Typing indicators"), e a pergunta com
+   * análise passa disso: renova a cada 20 s, até 2 min — o mesmo que o atendente da loja faz pela mesma mensagem desde 26/11
+   * (`whatsapp/digitando-renovado.ts`). Para na primeira recusa da Meta. Devolve o "parar": quem chama para ANTES de mandar a resposta, e
+   * o parar espera o pedido que estiver no caminho (até 1,5 s), para o "digitando" não voltar depois da resposta. Nunca lança.
+   */
+  manterDigitando(wamid: string | null): () => Promise<void> {
+    if (!wamid) return async () => undefined;
+    let parado = false;
+    let relogio: ReturnType<typeof setTimeout> | null = null;
+    let noCaminho: Promise<unknown> = Promise.resolve();
+    const inicio = Date.now();
+    const vez = () => {
+      if (parado) return;
+      const pedido = this.pedirDigitando(wamid);
+      noCaminho = pedido;
+      void pedido.then((aceitou) => {
+        if (parado || !aceitou || Date.now() - inicio + DIGITANDO_A_CADA_MS > DIGITANDO_ATE_MS) return;
+        relogio = setTimeout(vez, DIGITANDO_A_CADA_MS);
+        relogio.unref?.();
+      });
+    };
+    vez();
+    return async () => {
+      parado = true;
+      if (relogio) clearTimeout(relogio);
+      await Promise.race([noCaminho.catch(() => undefined), new Promise((pronto) => setTimeout(pronto, 1_500).unref?.())]);
+    };
+  }
+
+  /** Um pedido de "digitando" (que também marca como lida). Nunca lança: devolve se a Meta aceitou. */
+  private async pedirDigitando(wamid: string): Promise<boolean> {
+    try {
+      const n = await this.ler();
+      const token = this.token();
+      // No Evolution o "digitando" pede o telefone (não o id da mensagem): fica de fora — o Mister responde igual.
+      if (!wamid || !n.ligado || n.provedor === 'evolution' || !n.phoneId || n.situacao === 'sem' || !token) return false;
+      const res = await this.buscar(`${GRAPH}/${n.phoneId}/messages`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: wamid, typing_indicator: { type: 'text' } }),
+      });
+      return !!res?.ok;
+    } catch {
+      return false;
+    }
   }
 
   /**

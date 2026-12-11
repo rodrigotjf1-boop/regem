@@ -1,4 +1,5 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
+import { comMarcaNaUltima } from '../ia/marca-de-cache';
 import { Esforco, SO_LEEM, TETOS } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, FeitoDaFerramenta, resultadoParaOModelo } from './atendente-ferramentas';
 
@@ -85,24 +86,8 @@ async function naOrdem<T>(tarefas: Array<() => Promise<T>>, juntas: number): Pro
   return fora;
 }
 
-/** A última mensagem com a marca de cache (só ela — o máximo da API são 4 marcas e as instruções já usam uma). */
-export function comMarcaNaUltima(messages: Array<{ role: 'user' | 'assistant'; content: any }>): Array<{ role: 'user' | 'assistant'; content: any }> {
-  return messages.map((m, i) => {
-    const blocos = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : [];
-    const sem = blocos.map((b: any) => {
-      if (!b || typeof b !== 'object' || !('cache_control' in b)) return b;
-      const { cache_control: _fora, ...resto } = b;
-      return resto;
-    });
-    if (i !== messages.length - 1 || !sem.length) return { role: m.role, content: sem.length ? sem : m.content };
-    const ultimo = sem.length - 1;
-    // Bloco de raciocínio não leva marca: a marca vai no último bloco que aceita (texto ou resultado de ferramenta).
-    let alvo = ultimo;
-    while (alvo >= 0 && (sem[alvo]?.type === 'thinking' || sem[alvo]?.type === 'redacted_thinking')) alvo--;
-    if (alvo < 0) return { role: m.role, content: sem };
-    return { role: m.role, content: sem.map((b: any, j: number) => (j === alvo ? { ...b, cache_control: { type: 'ephemeral' } } : b)) };
-  });
-}
+/** A última mensagem com a marca de cache — a função mora em `ia/marca-de-cache.ts` (o Mister usa a mesma). */
+export { comMarcaNaUltima };
 
 /**
  * Uma resposta do atendente: o texto do modelo (ainda sem o "Prepara a resposta") e o que foi consultado — ou o motivo de

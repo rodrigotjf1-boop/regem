@@ -5,8 +5,9 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
 import { RECURSO_DO_DOCUMENTO } from '../../common/documento-por-foto';
-import { MotivoSemResposta, NivelDoMister, NotaDaSaida, TETOS, TEXTOS_DO_AGENTE, TrocaDaMemoria, tetoDaPergunta } from './mister-agente.regras';
+import { CITADAS_NO_BLOCO, MotivoSemResposta, NivelDoMister, NotaDaSaida, TETOS, TEXTOS_DO_AGENTE, TrocaDaMemoria, tetoDaPergunta } from './mister-agente.regras';
 import { RECURSO_DA_FOTO_DO_MISTER } from './mister-midia.regras';
+import { soDigitos } from './mister.regras';
 
 /** MIS-H-06: as leituras de mídia que contam no teto do dia da empresa (a foto, a lista lida da foto e o documento). */
 const RECURSOS_DE_MIDIA = [RECURSO_DA_FOTO_DO_MISTER, RECURSO_DO_DOCUMENTO];
@@ -50,6 +51,8 @@ export interface PerguntaNaFila {
   esperaS: number;
   /** MIS-H-04: o carimbo da pega (com os microssegundos) — o "dono" desta execução; o fim só grava com ele. */
   pegaEm?: string | null;
+  /** H3 (mig 574): o id da mensagem do Mister que a pessoa citou ao responder (só a API oficial manda); null = não citou. */
+  cita?: string | null;
 }
 
 export interface Trilha {
@@ -57,13 +60,16 @@ export interface Trilha {
   chamadas?: number;
   tokensEntrada?: number;
   tokensSaida?: number;
-  /** O nome, o tempo, se deu certo e o que foi PEDIDO (período, loja, ordem) — nunca o que a ferramenta trouxe. */
-  ferramentas?: { nome: string; ms: number; ok: boolean; entrada?: Record<string, string | number> }[];
+  /**
+   * O nome, o tempo, se deu certo e o que foi PEDIDO (período, loja, ordem) — nunca o que a ferramenta trouxe. H1: `chave` =
+   * a identidade da chamada (12 letras do resumo do nome e dos campos); `repetida` = a guarda da repetição não a rodou.
+   */
+  ferramentas?: { nome: string; ms: number; ok: boolean; entrada?: Record<string, string | number>; chave?: string; repetida?: boolean }[];
   conferencia?: NotaDaSaida[];
 }
 
 const COLUNAS = sql`q.id, q.tenant_id as "tenantId", q.colaborador_id as "colaboradorId", q.nivel, q.telefone, q.wamid, q.pergunta, q.tentativas,
-                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm"`;
+                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm", q.cita`;
 /**
  * Rodada 7, MIS-H-03 (ERR-660): quantas perguntas uma pessoa pode ter esperando (na fila ou sendo respondidas) — a rajada
  * passava inteira para a fila e para uma pega só (um `concluir` com dezenas de milhares de ids estourava o banco).
@@ -97,14 +103,16 @@ export class MisterFilaService {
   }
 
   /** Põe a pergunta na fila. Devolve `false` quando a mesma mensagem já tinha entrado. */
-  async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null): Promise<boolean> {
+  async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null): Promise<boolean> {
     const pergunta = String(texto ?? '').trim().slice(0, tetoDaPergunta(texto));
+    // H3: o id citado é o da Meta (`wamid.…`) — o estranho ou longo não entra (nunca vira texto na conversa: só a chave da busca).
+    const citada = typeof cita === 'string' && /^[\w.=:+/-]{1,200}$/.test(cita.trim()) ? cita.trim() : null;
     // MIS-H-03: o teto de pendências da pessoa conferido na MESMA instrução que insere (V98).
     const novas = linhas(
       await this.db.execute(sql`
-        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta)
+        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita)
         select ${dono.tenantId}::uuid, ${dono.colaboradorId}::uuid, ${dono.unidadeId}::uuid, ${dono.nivel}, ${dono.telefone},
-               ${chave || randomUUID()}, ${wamid}, ${pergunta}
+               ${chave || randomUUID()}, ${wamid}, ${pergunta}, ${citada}
          where (select count(*) from mister_pergunta p
                  where p.tenant_id = ${dono.tenantId}::uuid and p.colaborador_id = ${dono.colaboradorId}::uuid
                    and p.situacao in ('na_fila', 'respondendo')) < ${PENDENTES_POR_PESSOA}
@@ -347,6 +355,51 @@ export class MisterFilaService {
         returning id`),
     );
     const fora = linhas(await this.db.execute(sql`delete from mister_pergunta where criado_em < now() - interval '90 days' returning id`));
-    return semTexto.length + fora.length;
+    // H3 (mig 574): a cópia do que o Mister mandou fica 30 dias, como o texto das perguntas.
+    let enviadas: any[] = [];
+    try {
+      enviadas = linhas(await this.db.execute(sql`delete from mister_enviada where enviada_em < now() - interval '30 days' returning wamid`));
+    } catch (e: any) {
+      if (e?.code !== '42P01') throw e;
+    }
+    return semTexto.length + fora.length + enviadas.length;
+  }
+
+  /**
+   * H3 (mig 574): o texto das mensagens do Mister que a pessoa citou ao responder (até `CITADAS_NO_BLOCO`), da mais antiga
+   * para a mais nova. Só a que foi mandada a ESTE telefone, desta empresa, para esta pessoa (ou sem pessoa), da loja dela
+   * (ou sem loja) e depois da ligação de agora (ERR-647, como a memória); 30 dias no máximo. A leitura que falha não segura a
+   * resposta: volta vazia (V3). Quem chama aplica a régua dos valores e do PIN de agora (V126).
+   */
+  async citadas(
+    quem: { tenantId: string; colaboradorId: string; presa: string | null },
+    telefone: string,
+    wamids: ReadonlyArray<string | null | undefined>,
+  ): Promise<{ quando: string; texto: string }[]> {
+    const ids = [...new Set(wamids.filter((w): w is string => typeof w === 'string' && w.length > 0))].slice(0, CITADAS_NO_BLOCO);
+    if (!ids.length) return [];
+    try {
+      const lidas = linhas(
+        await this.db.execute(sql`
+          select e.texto, to_char(e.enviada_em at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as quando
+            from mister_enviada e
+           where e.wamid in (${sql.join(
+             ids.map((i) => sql`${i}`),
+             sql`, `,
+           )})
+             and e.tenant_id = ${quem.tenantId}::uuid
+             and e.telefone = ${soDigitos(telefone)}
+             and (e.colaborador_id is null or e.colaborador_id = ${quem.colaboradorId}::uuid)
+             and (e.unidade_id is null or ${quem.presa}::uuid is null or e.unidade_id = ${quem.presa}::uuid)
+             and e.enviada_em > now() - interval '30 days'
+             and e.enviada_em >= coalesce((select ligado_em from mister_vinculo where tenant_id = ${quem.tenantId}::uuid and colaborador_id = ${quem.colaboradorId}::uuid), 'infinity'::timestamptz)
+           order by e.enviada_em
+           limit ${CITADAS_NO_BLOCO}`),
+      );
+      return lidas.map((l) => ({ quando: String(l.quando ?? ''), texto: String(l.texto ?? '') }));
+    } catch (e: any) {
+      if (e?.code !== '42P01' && e?.code !== '42703') this.logger.warn(`mister: a mensagem citada não foi lida, a resposta vai sem ela (${e?.code ?? 'sem código'})`);
+      return [];
+    }
   }
 }
