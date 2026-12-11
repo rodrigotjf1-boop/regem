@@ -17,6 +17,17 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **Mister — o que ainda veio do Hermes Agent: H1, H2 e H3 (11/12; o estudo de 11/12 aprovado pelo dono — "vamos fazer a h1 h2
+  e h3"; ramo `feat/mister-hermes-h123`; mig 574, só nuvem) — depois do `.exe` 1.30.19.** (H1) o cache da conversa: a última
+  mensagem de cada chamada leva a marca de 5 min (a volta seguinte lê do cache), a marca de 1 hora nas instruções atrás de
+  `MISTER_CACHE_1H=1` (nasce desligada) e o medidor conta a gravação de 1 hora pelo preço dela (`ia_uso_dia.tokens_cache_escrita_1h`);
+  a guarda da repetição dentro da pergunta (a consulta igual não roda de novo, a falha igual não roda a 3ª vez) com o resumo da
+  chamada na trilha; o "digitando" renovado a cada 20 s até 2 min; o retrato do tamanho das instruções e das ferramentas no
+  teste. (H2) a avaliação do Mister roda como a produção: a análise e a tarefa em andamento no modelo maior, o custo de cada
+  chamada pelo modelo dela (`MISTER_AVALIACAO_SO_HAIKU=1` volta ao jeito antigo). (H3) a resposta que CITA uma mensagem do Mister
+  leva o texto dela à IA (a cópia do que o Mister manda fica 30 dias em `mister_enviada`; só a da mesma pessoa, telefone, loja e
+  vínculo). **Só na nuvem** (o Mister não roda no servidor da loja): muda pelo deploy do merge. **`.zip` e `.exe`:** só a
+  classificação da tabela nova no `sync-daemon.mjs` (`SO_NUVEM`, V21) — na loja não muda nada (a tabela não existe lá).
 - **WhatsApp oficial: a mensagem que a Meta recusou aparece como "✕ não saiu" e a conversa fora das 24 h avisa antes de enviar
   (11/12; ramo `fix/whatsapp-janela-24h`; sem migration; ERR-1769, LIC-073) — depois do `.exe` 1.30.19.** O servidor: a lista de
   conversas da API oficial traz a janela de cada uma (`janela`, `janelaAte`, `ultimaEntrada`, pelo relógio do banco); o servidor da

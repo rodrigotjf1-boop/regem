@@ -295,7 +295,9 @@ export class MisterRelatoriosService implements OnModuleInit {
       if (tipo === 'boletim_ramo') {
         const texto = boletim!.texto;
         try {
-          await this.numero.enviar(pessoa.telefone, { texto });
+          // H3 (mig 574): a cópia, para a resposta que citar o boletim (notícia do ramo, sem dado da loja). As fichas
+          // novas NÃO guardam: têm nome de candidato, e dado de pessoa não vai à IA.
+          await this.numero.enviar(pessoa.telefone, { texto }, { tenantId, unidadeId: null, colaboradorId: pessoa.colaboradorId, tipo: 'relatorio' });
         } catch (e: any) {
           return await naoSaiu(e instanceof FalhaDoEnvioDoMister ? `envio: ${e.motivo}` : 'envio', { texto });
         }
@@ -328,7 +330,13 @@ export class MisterRelatoriosService implements OnModuleInit {
         // As ideias da semana (C8) vão só por escrito: não têm PDF nem gráficos.
         if (this.arquivo && temArquivoDoResumo(tipo))
           trilha.entrega = await this.arquivo.entregar({ tenantId, colaboradorId: pessoa.colaboradorId, telefone: pessoa.telefone }, escopo, String(vez.id), tipo as TipoDoResumo, devido.referencia, textoFinal);
-        else await this.numero.enviar(pessoa.telefone, { texto: textoFinal });
+        else
+          await this.numero.enviar(
+            pessoa.telefone,
+            { texto: textoFinal },
+            // H3 (mig 574): a cópia (já sem R$ para quem não vê valores), na loja de quem recebeu.
+            { tenantId, unidadeId: escopo.presa ?? null, colaboradorId: pessoa.colaboradorId, tipo: 'relatorio' },
+          );
       } catch (e: any) {
         return await naoSaiu(e instanceof FalhaDoEnvioDoMister ? `envio: ${e.motivo}` : 'envio', { texto: textoFinal, trilha });
       }

@@ -87,6 +87,8 @@ descrever('a IA da empresa (Postgres)', () => {
         try {
           await c.query('begin');
           await c.query(comTravaDaEmpresa(readFileSync(MIG('415_ia_por_empresa.sql'), 'utf8')));
+          // H1: a parte de 1 hora da gravação no cache (mig 574, também só da nuvem).
+          await c.query(comTravaDaEmpresa(readFileSync(MIG('574_mister_cache_e_citacao.sql'), 'utf8')));
           await c.query('commit');
         } catch (e) {
           await c.query('rollback').catch(() => {});
@@ -341,6 +343,27 @@ descrever('a IA da empresa (Postgres)', () => {
     // só o dia de hoje
     expect((await svc.uso(T, hoje, hoje)).itens[0]).toMatchObject({ recurso: 'copiloto', chamadas: 2 });
     await expect(svc.uso(T, '2026-13-01', hoje)).rejects.toThrow('A data inicial não é uma data válida.');
+  });
+
+  // H1 do Mister (mig 574): a gravação no cache de 1 hora custa 2× a entrada (a de 5 min, 1,25×). O medidor guarda a PARTE de
+  // 1 hora ao lado do total, e a tela "IA e uso" e o teto do dia contam cada parte pelo preço dela.
+  it('H1: a gravação de 1 hora vai à coluna própria, soma na linha do dia e custa o dobro da entrada', async () => {
+    // A chamada comum ANTES: a de 1 hora custa US$ 4 e o teto do dia (conferido antes de cada chamada) barraria a seguinte.
+    svc.comportamento = () => RESPOSTA();
+    await svc.pedir(T, { ...pedido, recurso: 'mister', modelo: 'claude-sonnet-5-5' });
+    svc.comportamento = () => ({
+      ...RESPOSTA(),
+      usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1_000_000, cache_read_input_tokens: 0, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1_000_000 } },
+    });
+    const r = await svc.pedir(T, { ...pedido, recurso: 'mister', modelo: 'claude-sonnet-5-5' });
+    expect(r.uso).toEqual({ entrada: 0, cacheEscrita: 1_000_000, cacheEscrita1h: 1_000_000, cacheLeitura: 0, saida: 0 });
+    svc.comportamento = () => RESPOSTA();
+    const [linha] = await q(`select tokens_cache_escrita::int as total, tokens_cache_escrita_1h::int as uma_hora from ia_uso_dia where tenant_id = $1 and recurso = 'mister'`, [T]);
+    expect(linha).toEqual({ total: 1_000_030, uma_hora: 1_000_000 });
+    const [item] = (await svc.uso(T)).itens;
+    expect(item.tokens).toEqual({ entrada: 100, cacheEscrita: 1_000_030, cacheEscrita1h: 1_000_000, cacheLeitura: 40, saida: 20 });
+    // 1 milhão a 4 (1 hora) + 30 a 2,5 (5 min) + 100 a 2 + 40 a 0,1 + 20 a 10, por milhão
+    expect(item.custoEstimadoUsd).toBeCloseTo(4 + (30 * 2.5 + 100 * 2 + 40 * 0.1 + 20 * 10) / 1_000_000, 6);
   });
 
   // O DESEMPENHO DO ATENDENTE (D1): o custo da IA do atendente é o medidor (`ia_uso_dia`) do recurso "atendente" no período,

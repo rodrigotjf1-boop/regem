@@ -73,12 +73,16 @@ export function classificarFalha(e: { status?: number | null; tipo?: string | nu
   return 'indisponivel';
 }
 
-/** O consumo de uma chamada, em tokens. */
+/**
+ * O consumo de uma chamada, em tokens. `cacheEscrita1h` é a PARTE de `cacheEscrita` gravada com a validade de 1 hora (cobrada
+ * a 2× a entrada, contra 1,25× da de 5 min) — ausente = nenhuma. Na tabela de preços, é o preço da gravação de 1 hora.
+ */
 export interface UsoDaChamada {
   entrada: number;
   cacheEscrita: number;
   cacheLeitura: number;
   saida: number;
+  cacheEscrita1h?: number;
 }
 export const USO_ZERO: UsoDaChamada = { entrada: 0, cacheEscrita: 0, cacheLeitura: 0, saida: 0 };
 
@@ -87,13 +91,40 @@ const inteiro = (v: unknown): number => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-/** O consumo que a resposta da Anthropic traz em `usage` (campo ausente ou estranho vale zero). */
+/**
+ * O consumo que a resposta da Anthropic traz em `usage` (campo ausente ou estranho vale zero). A doc oficial do cache
+ * (platform.claude.com/docs/en/build-with-claude/prompt-caching, lida em 11/12/2026): "`cache_creation_input_tokens` equals
+ * the sum of the values in the `cache_creation` object" — `ephemeral_5m_input_tokens` + `ephemeral_1h_input_tokens`. A parte
+ * de 1 hora nunca passa do total (resposta estranha não vira custo a mais).
+ */
 export function lerUso(usage: any): UsoDaChamada {
+  const cacheEscrita = inteiro(usage?.cache_creation_input_tokens);
+  const umaHora = Math.min(inteiro(usage?.cache_creation?.ephemeral_1h_input_tokens), cacheEscrita);
   return {
     entrada: inteiro(usage?.input_tokens),
-    cacheEscrita: inteiro(usage?.cache_creation_input_tokens),
+    cacheEscrita,
     cacheLeitura: inteiro(usage?.cache_read_input_tokens),
     saida: inteiro(usage?.output_tokens),
+    ...(umaHora > 0 ? { cacheEscrita1h: umaHora } : {}),
+  };
+}
+
+/**
+ * O uso somado de uma leitura do `ia_uso_dia` (colunas `entrada`, `cacheEscrita`, `cacheEscrita1h`, `cacheLeitura`, `saida`,
+ * em qualquer tipo que o `pg` devolva). Sem gravação de 1 hora, a chave nem aparece — a resposta de antes não muda.
+ */
+export function usoDaSoma(l: any): UsoDaChamada {
+  const n = (v: unknown): number => {
+    const x = Number(v);
+    return Number.isFinite(x) && x > 0 ? x : 0;
+  };
+  const umaHora = Math.min(n(l?.cacheEscrita1h), n(l?.cacheEscrita));
+  return {
+    entrada: n(l?.entrada),
+    cacheEscrita: n(l?.cacheEscrita),
+    cacheLeitura: n(l?.cacheLeitura),
+    saida: n(l?.saida),
+    ...(umaHora > 0 ? { cacheEscrita1h: umaHora } : {}),
   };
 }
 
@@ -101,14 +132,15 @@ export function lerUso(usage: any): UsoDaChamada {
 export const PRECOS_LIDOS_EM = '2026-11-12';
 
 /**
- * US$ por MILHÃO de tokens (entrada, escrita de cache de 5 min, leitura de cache, saída). Só para ESTIMAR o gasto na
- * tela: a conta de verdade é a do console do provedor. O Haiku 5.5 cobra mais em pedido acima de 100 mil tokens — o
- * Regem não manda pedido desse tamanho, e a estimativa não cobre esse caso.
+ * US$ por MILHÃO de tokens (entrada, escrita de cache de 5 min, leitura de cache, saída e a escrita de cache de 1 hora —
+ * 2× a entrada, pela doc do cache lida em 11/12/2026). Só para ESTIMAR o gasto na tela: a conta de verdade é a do console
+ * do provedor. O Haiku 5.5 cobra mais em pedido acima de 100 mil tokens — o Regem não manda pedido desse tamanho, e a
+ * estimativa não cobre esse caso.
  */
-export const PRECOS_POR_MILHAO: Record<string, UsoDaChamada> = {
-  'claude-haiku-5-5': { entrada: 0.1, cacheEscrita: 0.125, cacheLeitura: 0.01, saida: 0.5 },
-  'claude-sonnet-5-5': { entrada: 2, cacheEscrita: 2.5, cacheLeitura: 0.1, saida: 10 },
-  'claude-opus-5-5': { entrada: 4, cacheEscrita: 5, cacheLeitura: 0.2, saida: 20 },
+export const PRECOS_POR_MILHAO: Record<string, UsoDaChamada & { cacheEscrita1h: number }> = {
+  'claude-haiku-5-5': { entrada: 0.1, cacheEscrita: 0.125, cacheLeitura: 0.01, saida: 0.5, cacheEscrita1h: 0.2 },
+  'claude-sonnet-5-5': { entrada: 2, cacheEscrita: 2.5, cacheLeitura: 0.1, saida: 10, cacheEscrita1h: 4 },
+  'claude-opus-5-5': { entrada: 4, cacheEscrita: 5, cacheLeitura: 0.2, saida: 20, cacheEscrita1h: 8 },
 };
 
 /** O modelo de preço mais alto da tabela: o gasto de um modelo sem preço conta por ele no teto da IA incluída (nunca a menos). */
@@ -129,7 +161,13 @@ export function tetoDaIaIncluidaUsd(env: NodeJS.ProcessEnv = process.env): numbe
 export function custoEstimadoUsd(modelo: string, uso: UsoDaChamada): number | null {
   const p = PRECOS_POR_MILHAO[modelo];
   if (!p) return null;
-  const total = uso.entrada * p.entrada + uso.cacheEscrita * p.cacheEscrita + uso.cacheLeitura * p.cacheLeitura + uso.saida * p.saida;
+  const umaHora = Math.min(Math.max(uso.cacheEscrita1h ?? 0, 0), uso.cacheEscrita);
+  const total =
+    uso.entrada * p.entrada +
+    (uso.cacheEscrita - umaHora) * p.cacheEscrita +
+    umaHora * p.cacheEscrita1h +
+    uso.cacheLeitura * p.cacheLeitura +
+    uso.saida * p.saida;
   return Math.round(total) / 1_000_000;
 }
 

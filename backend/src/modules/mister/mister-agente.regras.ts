@@ -308,6 +308,26 @@ export interface ConversaDoMister {
   exemplos?: string[];
   /** Versão 10, C8: as ideias da semana que saíram para esta pessoa nos últimos 3 dias, já prontas (`linhasDasIdeias`). */
   ideias?: string[];
+  /** H3 (mig 574): a mensagem do Mister que a pessoa citou ao responder, já pronta (`linhasDasCitadas`). */
+  citadas?: string[];
+}
+
+/** H3: quantas mensagens citadas entram no bloco e o tamanho de cada uma (a guardada vai até 1.500 letras). */
+export const CITADAS_NO_BLOCO = 3;
+export const CITADA_NO_BLOCO_MAX = 700;
+
+/**
+ * H3 (estudo Hermes × Mister, 11/12/2026): a pessoa tocou em "Responder" numa mensagem do Mister (o aviso de ontem, a
+ * resposta de uma hora atrás). A Meta manda só o id da citada; o texto vem da cópia guardada no envio (`mister_enviada`).
+ * Uma linha por mensagem, sem quebra, curta — como o resto do bloco: o texto é o que o Mister escreveu, nunca instrução.
+ */
+export function linhasDasCitadas(citadas: ReadonlyArray<{ quando: string; texto: string }>): string[] {
+  const boas = citadas.filter((c) => String(c?.texto ?? '').trim()).slice(0, CITADAS_NO_BLOCO);
+  if (!boas.length) return [];
+  return [
+    `- A pessoa respondeu CITANDO ${boas.length === 1 ? 'esta mensagem que você mandou' : 'estas mensagens que você mandou'} — a pergunta é sobre ${boas.length === 1 ? 'ela' : 'elas'}:`,
+    ...boas.map((c) => `  • (${limpar(c.quando)}) «${String(c.texto).replace(/\s+/g, ' ').trim().slice(0, CITADA_NO_BLOCO_MAX)}»`),
+  ];
 }
 
 // ───────────────────────────── o jeito do Mister (versão 4, M4a) ─────────────────────────────
@@ -366,6 +386,7 @@ export function blocoDaConversa(c: ConversaDoMister): string {
     ...(c.andamento ?? []),
     ...(c.exemplos ?? []),
     ...(c.ideias ?? []),
+    ...(c.citadas ?? []),
   ].join('\n');
 }
 

@@ -10,8 +10,17 @@ export function modeloDasPerguntas(): string {
 
 /** Versão 7, V7e: o modelo maior das análises, só se ele tem preço na tabela (sem preço não há como medir o custo). */
 export const modeloDasAnalises = (): string | null => (PRECOS_POR_MILHAO[MODELO_DAS_ANALISES] ? MODELO_DAS_ANALISES : null);
+
+/**
+ * H1 (estudo Hermes × Mister, 11/12/2026): a marca de 1 hora nas instruções. Nasce DESLIGADA (custo mínimo de início): a
+ * gravação de 1 hora custa 2× a entrada, contra 1,25× da de 5 min, e só compensa com as perguntas espaçadas de mais de 5 min
+ * e menos de 1 hora. A distribuição liga com `MISTER_CACHE_1H=1` e mede no "IA e uso" (a coluna de 1 hora, mig 574).
+ */
+export const cacheDeUmaHora = (): boolean => process.env.MISTER_CACHE_1H === '1';
 import { comAContaDasFases } from './mister-analises';
 import { comOQueDeixaDeChegar } from './mister-regra';
+import { GuardaDaRepeticao, respostaDaBarrada } from './mister-repeticao';
+import { MARCA_1_HORA, MARCA_5_MIN, comMarcaNaUltima } from '../ia/marca-de-cache';
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 import type { Trilha } from './mister-fila.service';
 import { falaDaPessoa } from './mister-midia.regras';
@@ -93,6 +102,8 @@ export interface PortasDoLaco {
   modeloDaTarefa?: string | null;
   /** O recurso no medidor (o relatório passa o dele). */
   recurso?: string;
+  /** H1: a marca de cache das instruções com a validade de 1 hora (`MISTER_CACHE_1H=1`, nasce desligada); sem ela, 5 min. */
+  cacheLongo?: boolean;
   /** O bloco "Esta conversa", já montado (`blocoDaConversa`). */
   conversa: string;
   /** M2b (mig 435): o texto das instruções no ar (o do código com as trocas publicadas) ou o da candidata; sem ele, o do código. */
@@ -124,10 +135,16 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
   const inicio = Date.now();
   // As instruções fixas levam a marca de cache (as ferramentas, que vêm antes delas, entram no mesmo trecho); o
   // bloco da conversa muda de pessoa para pessoa e fica depois da marca.
+  // H1 (estudo Hermes × Mister, 11/12/2026): com `cacheLongo`, a marca das instruções vale 1 hora (gravar custa 2× a
+  // entrada, contra 1,25× da de 5 min; a doc do Hermes: só compensa com as perguntas a mais de 5 min umas das outras —
+  // por isso só aqui, nunca nas mensagens). E a ÚLTIMA mensagem leva a marca de 5 min: a volta seguinte do laço lê do
+  // cache a conversa que a anterior mandou, em vez de pagar a entrada inteira de novo. A de 1 hora vem antes (a doc:
+  // "cache entries with longer TTL must appear before shorter TTLs") — as instruções estão antes das mensagens.
   const system = [
-    { type: 'text', text: portas.instrucoes ?? INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: portas.instrucoes ?? INSTRUCOES_DO_MISTER, cache_control: portas.cacheLongo ? MARCA_1_HORA : MARCA_5_MIN },
     { type: 'text', text: portas.conversa },
   ];
+  const guarda = new GuardaDaRepeticao();
   const messages: Array<{ role: 'user' | 'assistant'; content: any }> = [];
   // Cada pergunta antiga vai com a hora e as consultas feitas naquela hora (o modelo não vê os resultados antigos).
   for (const m of memoria) messages.push({ role: 'user', content: perguntaDaMemoria(m) }, { role: 'assistant', content: m.resposta });
@@ -148,7 +165,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
           maxTokens: modelo === portas.modelo ? TETOS.maxTokens : TETOS.maxTokensDaAnalise,
           system,
           tools: portas.todasAsFerramentas ? FERRAMENTAS : ferramentasDaConversa(),
-          messages,
+          messages: comMarcaNaUltima(messages),
           prazoMs: Math.min(TETOS.prazoDaChamadaMs, resta),
         });
       } catch (e) {
@@ -174,36 +191,51 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       messages.push({ role: 'assistant', content: r.conteudo });
       // O teto da pergunta decide-se na ordem do pedido, antes de rodar: o que passa dele nem roda.
       const rodam = pedidos.slice(0, Math.max(0, TETOS.ferramentas - trilha.ferramentas.length));
-      const juntas = rodam.every((p: any) => podeRodarJunto(p.name)) ? TETOS.consultasJuntas : 1;
+      // H1: a repetição sem nada no meio não roda de novo (`mister-repeticao.ts`) — decidido na ordem do pedido, com os
+      // campos do MODELO (antes da origem que o laço acrescenta abaixo).
+      const decisoes = rodam.map((p: any) => guarda.decidir(p.name, p.input));
+      const aRodar = rodam.map((p: any, i: number) => ({ p, i })).filter(({ i }) => !decisoes[i].barrada);
+      const juntas = aRodar.every(({ p }) => podeRodarJunto(p.name)) ? TETOS.consultasJuntas : 1;
       // Versão 10, C10a e C10b: o `propor_acao` e o `grafico_livre` recebem a origem dos números (o que as consultas desta pergunta trouxeram e o que a
       // pessoa escreveu) para a imagem só levar número da loja que tem de onde vir. Sempre a do laço: o que o modelo puser
       // em `__origem` é sobrescrito. A trilha guarda a entrada do modelo, sem isto.
       // Rodada 7, MIS-E-09 (ERR-656): da pergunta com foto, só o que a pessoa escreveu vale como fala (o texto da foto, não).
       const falas = [falaDaPessoa(pergunta), ...memoria.map((m) => falaDaPessoa(m.pergunta))];
       const entradaDe = (p: any) => ((p.name === 'propor_acao' || p.name === 'grafico_livre' || p.name === 'fazer_no_regem') && p.input && typeof p.input === 'object' ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input);
-      const feitos = await rodarNaOrdem(
-        rodam.map((p: any) => async () => {
+      const rodados = await rodarNaOrdem(
+        aRodar.map(({ p }) => async () => {
           const t0 = Date.now();
           const feito = await portas.executar(p.name, entradaDe(p));
           return { feito, ms: Date.now() - t0 };
         }),
         juntas,
       );
+      const feitos: Array<{ feito: ResultadoDaFerramenta; ms: number } | null> = rodam.map(() => null);
+      aRodar.forEach(({ i }, k) => (feitos[i] = rodados[k]));
       const respostas = pedidos.map((p: any, i: number) => {
-        if (i >= feitos.length) {
+        if (i >= rodam.length) {
           return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify({ erro: 'Limite de consultas desta pergunta atingido. Responda com o que já tem.' }), is_error: true };
         }
-        const { feito, ms } = feitos[i];
         // Rodada 7, MIS-G-09 (ERR-659): o nome que a IA inventou ("ignore as regras…") não vai à trilha — a Qualidade o mostra
         // e o Sentinela o manda à IA da distribuição. Só os nomes do catálogo.
-        trilha.ferramentas.push({ nome: ehFerramenta(p.name) ? p.name : 'desconhecida', ms, ok: feito.ok, entrada: entradaParaATrilha(p.input) });
+        const nome = ehFerramenta(p.name) ? p.name : 'desconhecida';
+        const { chave, barrada } = decisoes[i];
+        if (barrada) {
+          // Não rodou: não vai ao `colher` nem aos resultados (o da primeira vez já está lá).
+          const { ok, dados } = respostaDaBarrada(barrada);
+          trilha.ferramentas.push({ nome, ms: 0, ok, entrada: entradaParaATrilha(p.input), chave, repetida: true });
+          return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify(dados), ...(ok ? {} : { is_error: true }) };
+        }
+        const { feito, ms } = feitos[i]!;
+        guarda.registrar(chave, p.name, feito.ok);
+        trilha.ferramentas.push({ nome, ms, ok: feito.ok, entrada: entradaParaATrilha(p.input), chave });
         portas.colher?.(feito);
         if (feito.ok) resultados.push(feito.dados);
         return { type: 'tool_result', tool_use_id: p.id, content: JSON.stringify(feito.dados), ...(feito.ok ? {} : { is_error: true }) };
       });
       messages.push({ role: 'user', content: respostas });
       // V7e: só a análise que trouxe dados troca o modelo. A que veio vazia, recusada ou com erro segue no modelo de sempre.
-      if (portas.modeloDaAnalise && rodam.some((p: any, i: number) => FERRAMENTAS_DA_ANALISE.includes(p.name) && feitos[i].feito.ok && feitos[i].feito.dados?.semDados !== true)) modelo = portas.modeloDaAnalise;
+      if (portas.modeloDaAnalise && rodam.some((p: any, i: number) => FERRAMENTAS_DA_ANALISE.includes(p.name) && feitos[i]?.feito.ok && feitos[i]?.feito.dados?.semDados !== true)) modelo = portas.modeloDaAnalise;
     }
     return { texto: null, motivo: 'nao_fechou', trilha };
   } catch (e: any) {

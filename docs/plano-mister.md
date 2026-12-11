@@ -3551,3 +3551,41 @@ Plano e andamento em `docs/plano-mister-marketing.md` (protótipo P49, partes "M
 - **Avisos e relatórios:** o grupo com os cinco avisos (o selo "do Liame" ou "do Regem"), os dois ajustes da PC11b e as faixas
   (o marketing desligado na instalação; o Liame sem a permissão do resumo).
 - **"Parar de receber o resumo"** fica em Configurações › Aplicativos conectados (ver `docs/plano-mister-marketing.md`).
+
+### H1–H3 — o que ainda veio do Hermes Agent (11/12/2026; mig 574, só nuvem; sem tela)
+
+Pedido do dono, 11/12/2026: "vamos fazer a h1 h2 e h3" — as três recomendadas do estudo do mesmo dia (o Hermes Agent 1.0.1,
+licença MIT, comparado ao Mister). Uma PR só para as três.
+
+- **H1 — o cache e a repetição:**
+  - a última mensagem de cada chamada do laço leva a marca de cache de 5 min (`ia/marca-de-cache.ts`, a mesma do atendente):
+    a volta seguinte da mesma pergunta lê do cache o que a anterior gravou. O bloco "Esta conversa" fica sem marca (traz
+    "Agora na loja" com o minuto e não se repete entre perguntas);
+  - a marca de 1 hora só nas instruções, atrás de `MISTER_CACHE_1H=1` (nasce desligada). Gravar com 1 hora custa 2× a entrada;
+    com 5 min, 1,25× (doc de prompt caching da Anthropic, lida em 11/12/2026; a de 1 hora sempre antes das de 5 min, até 4
+    marcas). Ligar só se a medida mostrar perguntas espaçadas de mais de 5 min com as mesmas instruções;
+  - o medidor guarda a parte de 1 hora (`ia_uso_dia.tokens_cache_escrita_1h`, de `usage.cache_creation.ephemeral_1h_input_tokens`)
+    e todos os leitores (IA e uso, o teto do dia, o Console, a Qualidade) contam cada parte pelo preço dela (`usoDaSoma`,
+    `custoEstimadoUsd`);
+  - a guarda da repetição dentro de uma pergunta (`mister/mister-repeticao.ts`, do `tool_loop_guardrails` do Hermes, nos tetos do
+    Mister): a consulta igual já pedida não roda de novo (volta o aviso de que já foi pedida), a chamada igual que falhou 2 vezes
+    não roda a 3ª, a ação que dá certo zera as contas. A barrada entra na trilha com `repetida` e conta no teto de 10
+    ferramentas; a trilha ganha `chave` (sha-256 da chamada inteira, 12 letras, nunca os campos); a Qualidade não conta a
+    barrada como uso nem como falha;
+  - o "digitando" renovado a cada 20 s até 2 min (a Meta o tira em 25 s), parado antes da resposta — o mesmo do atendente;
+  - o retrato do tamanho das instruções e das ferramentas em `mister-cache.spec.ts` (±2%): crescer o que vai em todo pedido é
+    decisão com o número no PR.
+- **H2 — a avaliação como a produção:** a pergunta com a tarefa em andamento inteira vai ao modelo maior (O6), e a análise com
+  dados também (V7e); o custo da rodada soma cada chamada pelo modelo que ela usou; o modelo da rodada mostra os dois.
+  `MISTER_AVALIACAO_SO_HAIKU=1` volta ao jeito antigo (tudo no modelo das perguntas). A rodada custa mais que antes.
+- **H3 — a resposta que cita uma mensagem do Mister:**
+  - a Meta manda só o id da citada (`context.id`); o encaminhado também traz `context` e não conta. A pergunta grava o id em
+    `mister_pergunta.cita`;
+  - o Mister guarda a cópia de tudo o que manda (resposta, aviso, aviso da regra, relatório, boletim) em `mister_enviada`, por
+    30 dias, cortada em 1.500 letras. As fichas de candidatos não são guardadas (têm nome de pessoa);
+  - o texto da citada vai à IA no fim do bloco "Esta conversa" (até 3, cada uma até 700 letras), pela régua de AGORA (V126,
+    V130): a mesma empresa, o mesmo telefone, a mesma pessoa, a loja que ela consulta hoje, enviada depois do vínculo de agora
+    (ERR-647). Com o PIN pendente, nada; sem "Ver valores", sem R$;
+  - pela Evolution o envio guarda a cópia (`evo:`), mas a citação recebida fica para depois ([confirmar] o formato).
+- **O que fica de fora:** tirar "Agora na loja" do bloco da conversa para cacheá-lo entre perguntas (só com a medida do H1 na
+  produção mostrando que vale); a citação pela Evolution.
