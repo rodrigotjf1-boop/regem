@@ -329,6 +329,55 @@ describe('WhatsappCloudService — histórico (F2b)', () => {
     expect(convs[0].naoLidas).toBe(1);
   });
 
+  // ERR-1769 (11/12/2026): o cardápio ao número do dono, fora das 24 h, voltou 131047 da Meta e a tela dizia "enviado".
+  // A lista traz a janela de cada conversa pelo relógio do BANCO (o `now()` lido junto), nunca pela hora da API.
+  it('traz a janela de 24 h de cada conversa pelo relógio do banco', async () => {
+    const agora = 1_765_400_000; // o "now()" do banco falso, em segundos
+    const em = (s: number) => new Date(s * 1000);
+    const ABERTA = '5521911110001';
+    const FECHADA = '5521911110002';
+    const SO_SAIDA = '5521911110003';
+    const msgs = [
+      { id: 'a2', telefone: ABERTA, direcao: 'saida', tipo: 'text', texto: 'oi!', criadoEm: em(agora - 60) },
+      { id: 'a1', telefone: ABERTA, direcao: 'entrada', tipo: 'text', texto: 'tem lanche?', criadoEm: em(agora - 3600) },
+      { id: 'f2', telefone: FECHADA, direcao: 'saida', tipo: 'document', texto: 'Cardápio', criadoEm: em(agora - 120) },
+      { id: 'f1', telefone: FECHADA, direcao: 'entrada', tipo: 'text', texto: 'me manda o cardápio', criadoEm: em(agora - 25 * 3600) },
+      { id: 's1', telefone: SO_SAIDA, direcao: 'saida', tipo: 'text', texto: 'seu pedido saiu', criadoEm: em(agora - 26 * 3600) },
+    ];
+    const { svc } = comLoja(LOJA, msgs);
+    // Só a leitura do relógio responde; as outras (as pausas da loja) caem no "ou vazio" de sempre.
+    let consultas = 0;
+    (svc as any).db.execute = async (q: any) => {
+      let texto = '';
+      try {
+        texto = JSON.stringify(q?.queryChunks ?? '');
+      } catch {
+        /* consulta com objetos circulares: não é a do relógio */
+      }
+      if (!texto.includes('extract(epoch from now())')) throw new Error('consulta fora do teste');
+      consultas++;
+      return { rows: [{ agora }] };
+    };
+    const convs: any[] = await svc.listarConversas('tenant-1');
+    const de = (t: string) => convs.find((c) => c.telefone === t);
+    expect(consultas).toBe(1);
+    expect(de(ABERTA)).toMatchObject({ janela: 'aberta', ultimaEntrada: agora - 3600, janelaAte: agora - 3600 + 24 * 3600 });
+    expect(de(FECHADA)).toMatchObject({ janela: 'fechada', ultimaEntrada: agora - 25 * 3600, janelaAte: agora - 3600 });
+    // A varredura pegou o histórico inteiro (menos de 500 linhas) e o cliente nunca escreveu: fechada.
+    expect(de(SO_SAIDA)).toMatchObject({ janela: 'fechada', ultimaEntrada: null, janelaAte: null });
+  });
+
+  it('sem o relógio do banco, a lista sai assim mesmo e a janela vai como "não se sabe"', async () => {
+    const msgs = [{ id: 'm1', telefone: DE, direcao: 'entrada', tipo: 'text', texto: 'oi', criadoEm: new Date(Date.now() - 30 * 3600 * 1000) }];
+    const { svc } = comLoja(LOJA, msgs);
+    (svc as any).db.execute = async () => {
+      throw new Error('conexão caiu');
+    };
+    const convs: any[] = await svc.listarConversas('tenant-1');
+    expect(convs).toHaveLength(1);
+    expect(convs[0].janela).toBeNull();
+  });
+
   it('marca a conversa como pausada quando um humano assumiu', async () => {
     const msgs = [
       { id: 'm1', telefone: DE, direcao: 'entrada', tipo: 'text', texto: 'oi', wamid: 'w1', criadoEm: new Date() },

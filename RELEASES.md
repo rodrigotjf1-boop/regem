@@ -17,6 +17,12 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **WhatsApp oficial: a mensagem que a Meta recusou aparece como "✕ não saiu" e a conversa fora das 24 h avisa antes de enviar
+  (11/12; ramo `fix/whatsapp-janela-24h`; sem migration; ERR-1769, LIC-073) — depois do `.exe` 1.30.19.** O servidor: a lista de
+  conversas da API oficial traz a janela de cada uma (`janela`, `janelaAte`, `ultimaEntrada`, pelo relógio do banco); o servidor da
+  loja só repassa a lista à nuvem (sem efeito lá). A tela (Delivery › WhatsApp e a conversa do caso no Atendimento): a bolha
+  recusada com o motivo em português e o aviso das 24 h acima do campo de escrever — no app da nuvem, na hora do deploy; nos PCs
+  que abrem o app pelo servidor da loja, com o `.zip`.
 - **Auditoria de Promoções R2 — PDF de `92c96562` (PROMO-R2-01; os 30 achados da R1 retestados como corrigidos; o auditor
   ENCERROU a auditoria do módulo), num PR (11/12; ramo `fix/aud-promo-r2-92c96562`; sem migration; ERR-1768) — depois do `.exe`
   1.30.19.** O resgate de pontos por vale (cardápio › Minha conta) procura o vale da MESMA chave, sob a trava do saldo de pontos,
