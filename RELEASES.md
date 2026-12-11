@@ -13,9 +13,18 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.20)
 
 > O `.exe` 1.30.19 saiu em 10/12 da `origin/main` `d0bd434d` (seção abaixo, depois do #1715) e **nenhum `.zip` foi publicado
-> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está TUDO o que está listado aqui (até o #1715,
-> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não.
+> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está tudo o que está listado aqui do #1715 para
+> baixo (inclusive) — a loja piloto, instalada com ele em 10/12, já roda isso; a loja que só atualiza pelo ícone, não. O que está
+> ACIMA do #1715 (mesclado depois do `.exe`) não está em nenhum pacote.
 
+- **Auditoria do Estoque R3 — PDF de `c2a85054` (o parcial EST-R1-87 e os novos EST-R3-14 e EST-R3-15), num PR (10/12; ramo
+  `fix/aud-est-c2a85054`; sem migration; ERR-1764 a ERR-1766). NÃO está no `.exe` 1.30.19.** (1) A nota avulsa: a criação se
+  serializa pela chave dentro da transação e relê a nota da chave antes das conferências do rascunho novo — duas tentativas que
+  consultavam a chave antes de a nota existir não criam mais o 2º rascunho quando a validade vira obrigatória no meio. (2) Ordens ›
+  Relatório: só a leitura mais nova pinta o "Planejado × produzido" (a resposta de 90 dias que chegava depois da de 7 trocava os
+  totais sob "últimos 7 dias") e o rótulo sai do período dos dados mostrados. (3) O mesmo painel mostra a massa e o volume abaixo
+  de 1 kg/litro em grama/ml e nenhum valor diferente de zero como "0" (0,4 g e 0,2 g eram "0 kg"). **Só `.zip`** (a API e a tela do
+  servidor da loja andam juntas); sem `.exe` nem APK. **A nuvem** muda pelo deploy do merge.
 - **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
   (10/12; PR #1715; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
   devolve a nota já gravada ANTES das conferências do rascunho novo — a validade que passou a obrigatória depois da 1ª não recusa

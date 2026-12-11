@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { FiltroSelect, Filtros, ListaDados, Vazio, dataBr, num, texto2 } from '@/components/ui/lista';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { consultaDosDias } from '@/lib/periodo-da-lista';
-import { totaisDoResumo } from '@/lib/totais-do-relatorio';
+import { quantidadeLegivel, totaisDoResumo, totalParaMostrar } from '@/lib/totais-do-relatorio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const PERIODOS = [
@@ -20,30 +21,41 @@ const PERIODOS = [
 // do servidor, somados sobre o período inteiro; a tabela mostra as ordens mais recentes.
 export function RelatorioOrdens() {
   const [periodo, setPeriodo] = useState('30');
-  const [dados, setDados] = useState<any | null>(null);
+  // A resposta guarda o período que a PEDIU (EST-R3-14): o rótulo sai dele, nunca do seletor de agora.
+  const [dados, setDados] = useState<{ dias: string; resposta: any } | null>(null);
   const [erro, setErro] = useState('');
+  // SÓ A LEITURA MAIS NOVA PINTA A TELA (EST-R3-14 da auditoria do Estoque, rodada 3; V64): com 90 dias e logo 7, a resposta de 90
+  // que chegava por último trocava os totais — oito ordens sob "últimos 7 dias" — e o erro dela apagava a leitura boa de 7. Agora a
+  // resposta, o erro e o "terminou" de uma leitura superada são descartados.
+  const ler = useRef(soAMaisNova()).current;
 
-  const carregar = useCallback(async (dias: string) => {
-    setErro('');
-    setDados(null);
-    try {
+  const carregar = useCallback(
+    (dias: string) => {
+      setErro('');
+      setDados(null);
       // "Últimos 7 dias" = sete datas contando hoje NO DIA DA LOJA (EST-R1-97): a tela manda só `dias=N` e o servidor resolve
       // pelo fuso gravado da loja — a conta no navegador era sempre a de São Paulo.
-      setDados(await api.ordensRelatorio(consultaDosDias(dias)));
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar o relatório');
-    }
-  }, []);
+      return ler(
+        () => api.ordensRelatorio(consultaDosDias(dias)),
+        (resposta) => setDados({ dias, resposta }),
+        (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar o relatório'),
+      );
+    },
+    [ler],
+  );
   useEffect(() => {
     void carregar(periodo);
   }, [carregar, periodo]);
+  // Saiu da tela: nenhuma leitura em curso mexe mais no estado.
+  useEffect(() => () => ler.invalidar(), [ler]);
 
-  const resumo = dados?.resumo;
-  const itens: any[] = dados?.itens ?? [];
-  const rotuloPeriodo = PERIODOS.find((p) => p.v === periodo)?.rotulo.toLowerCase();
+  const resumo = dados?.resposta?.resumo;
+  const itens: any[] = dados?.resposta?.itens ?? [];
+  const rotuloPeriodo = PERIODOS.find((p) => p.v === dados?.dias)?.rotulo.toLowerCase();
   // Os totais POR UNIDADE (EST-R2-24): grama já somada em kg e ml em litro pelo servidor; o que não se soma (kg × porção) vem em
-  // linhas separadas — cada valor do cartão é uma linha, nunca um número que mistura grandezas.
-  const totais = totaisDoResumo(resumo);
+  // linhas separadas — cada valor do cartão é uma linha, nunca um número que mistura grandezas. A massa ou o volume abaixo de 1 kg
+  // (1 litro) aparece em grama (ml), e nenhum valor diferente de zero vira "0" (EST-R3-15).
+  const totais = totaisDoResumo(resumo).map(totalParaMostrar);
   const kpi = (rotulo: string, valores: string[]) => (
     <div className="min-w-0 rounded-md border border-border bg-card p-3">
       <dt className={`text-xs font-bold ${texto2}`}>{rotulo}</dt>
@@ -54,7 +66,7 @@ export function RelatorioOrdens() {
       </dd>
     </div>
   );
-  const comUnidade = (n: unknown, unidade: string) => (unidade ? `${num(n)} ${unidade}` : num(n));
+  const comUnidade = (n: unknown, unidade: string) => (unidade ? `${quantidadeLegivel(n)} ${unidade}` : quantidadeLegivel(n));
   const aderencia = (t: { aderencia: number | null; unidade: string }) =>
     t.aderencia == null ? '—' : totais.length > 1 ? `${num(t.aderencia)}% · ${t.unidade}` : `${num(t.aderencia)}%`;
 
@@ -97,11 +109,11 @@ export function RelatorioOrdens() {
               colunas={[
                 { titulo: 'Ficha', celula: (r) => <span className="font-bold">{r.fichaNome ?? 'Ficha'}</span> },
                 { titulo: 'Data', celula: (r) => <span className="whitespace-nowrap font-mono">{dataBr(r.dataProducao)}</span> },
-                { titulo: 'Planejado', celula: (r) => <span className="whitespace-nowrap font-mono">{num(r.planejada)} {r.unidade}</span>, classe: 'text-right' },
-                { titulo: 'Produzido', celula: (r) => <span className="whitespace-nowrap font-mono">{num(r.produzida)} {r.unidade}</span>, classe: 'text-right' },
+                { titulo: 'Planejado', celula: (r) => <span className="whitespace-nowrap font-mono">{quantidadeLegivel(r.planejada)} {r.unidade}</span>, classe: 'text-right' },
+                { titulo: 'Produzido', celula: (r) => <span className="whitespace-nowrap font-mono">{quantidadeLegivel(r.produzida)} {r.unidade}</span>, classe: 'text-right' },
                 {
                   titulo: 'Quebra',
-                  celula: (r) => <span className={`whitespace-nowrap font-mono ${r.quebra > 0 ? 'font-bold' : ''}`}>{r.quebra > 0 ? `−${num(r.quebra)}` : '0'}</span>,
+                  celula: (r) => <span className={`whitespace-nowrap font-mono ${r.quebra > 0 ? 'font-bold' : ''}`}>{r.quebra > 0 ? `−${quantidadeLegivel(r.quebra)}` : '0'}</span>,
                   classe: 'text-right',
                 },
               ]}

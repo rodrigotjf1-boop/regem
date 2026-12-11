@@ -109,13 +109,15 @@ export class RecebimentoService {
   // de dono: `itemId` e `fornecedorId` chegavam só com `@IsUUID()`, então o id de OUTRO
   // tenant passava. O `desperdicio` já fazia essa checagem — o recebimento era o
   // fora-da-curva. Uma consulta por tabela (não uma por item): a nota tem dezenas de linhas.
+  // Na transação de quem grava (`exec` = o `tx`, V136): a nota avulsa confere depois da trava da chave (EST-R1-87, rodada 3).
   private async conferirDonos(
+    exec: any,
     tenantId: string,
     dto: CreateRecebimentoDto,
     unidadeIdRec: string | null,
   ) {
     if (dto.fornecedorId) {
-      const [f] = await this.db
+      const [f] = await exec
         .select({ id: fornecedor.id })
         .from(fornecedor)
         .where(and(eq(fornecedor.id, dto.fornecedorId), eq(fornecedor.tenantId, tenantId)));
@@ -126,7 +128,7 @@ export class RecebimentoService {
     if (!ids.length) return;
     // Unidade do ITEM: a da nota, ou nula (catálogo da rede, herdado pelas filiais).
     // Assim a loja A não dá entrada num insumo que pertence à loja B.
-    const achados = await this.db
+    const achados = await exec
       .select({ id: itemEstoque.id, nome: itemEstoque.nome })
       .from(itemEstoque)
       .where(
@@ -252,26 +254,41 @@ export class RecebimentoService {
       fotoRef: it.fotoRef,
       obs: it.obs,
     }));
+    // Atalho: a nota já confirmada com esta chave responde sem abrir a transação (a resposta perdida, o reenvio de depois).
     if (idDaNota) {
       const ja = await this.notaDaChave(this.db, tenantId, idDaNota);
       if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhasDaIntencao, !!dto.data);
     }
 
-    // Nenhuma nota com esta chave: as conferências do rascunho novo.
-    conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
-    const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
-    // A gravada: a pendência só no produto que exige a validade (`conferirValidades`).
-    const linhas = linhasDaIntencao.map((l, i) => ({ ...l, validadePendente: pendentes[i] === true }));
-    await this.conferirDonos(tenantId, dto, unidadeIdRec);
-
+    // A CRIAÇÃO É SERIALIZADA PELA CHAVE (EST-R1-87 na rodada 3 da auditoria do Estoque, PDF c2a85054): a consulta de cima é só um
+    // atalho. Duas tentativas com a mesma chave podem passar por ela antes de a nota existir — a nota 915: a 1ª gravou 3 kg, o
+    // gestor passou a exigir a validade, a 2ª conferia o produto pela regra de agora (400), a gaveta liberava a chave e o envio
+    // com "sem validade" criava o 2º rascunho. Agora, dentro da transação: (1) a trava da CHAVE (`pg_advisory_xact_lock`, até o
+    // fim da transação — a 2ª espera a 1ª terminar); (2) a nota da chave lida DE NOVO, já com o que a 1ª gravou: a mesma intenção
+    // devolve ela, outro conteúdo 409; (3) só sem nota as conferências do rascunho novo, na MESMA transação (V136). A recusa delas
+    // diz, então, que nada existe com esta chave — e a gaveta pode liberá-la. A trava da chave vem antes da dos insumos em todo
+    // caminho daqui (a mesma ordem nas duas tentativas: sem impasse) e as duas antes da 1ª gravação (V148).
     return this.db.transaction(async (tx) => {
+      if (idDaNota) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`nota-avulsa:${tenantId}`}), hashtext(${idDaNota}))`);
+        const ja = await this.notaDaChave(tx, tenantId, idDaNota);
+        if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhasDaIntencao, !!dto.data);
+      }
+
+      // Nenhuma nota com esta chave: as conferências do rascunho novo.
+      conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
       // Os insumos em fila com a troca da unidade e a unidade que a gaveta mostrou conferida (EST-R1-72): a nota aberta segura a
       // troca (`estoque.updateItem`); a gaveta aberta em kg e salva depois da troca para grama é recusada (409), nunca "2 g".
       await travarEConferirUnidadesVistas(tx, tenantId, dto.itens ?? []);
+      const pendentes = await this.conferirValidades(tx, tenantId, dto.itens ?? []);
+      // A gravada: a pendência só no produto que exige a validade (`conferirValidades`).
+      const linhas = linhasDaIntencao.map((l, i) => ({ ...l, validadePendente: pendentes[i] === true }));
+      await this.conferirDonos(tx, tenantId, dto, unidadeIdRec);
+
       const insercao = tx.insert(recebimento).values(cabecalho); // a data vai sempre (`data: dia` — a varredura de data-de-registro)
       const [rec] = idDaNota ? await insercao.onConflictDoNothing({ target: recebimento.id }).returning() : await insercao.returning();
       if (!rec) {
-        // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+        // Não acontece com a trava da chave (a nota da chave foi lida depois dela); se acontecer, a gravada responde.
         const ja = await this.notaDaChave(tx, tenantId, idDaNota!);
         if (ja) return this.mesmaNotaOuConflito(ja, cabecalho, linhasDaIntencao, !!dto.data);
         throw new ConflictException('Esta nota não pôde ser lançada agora. Feche a gaveta, confira a lista e lance de novo.');
