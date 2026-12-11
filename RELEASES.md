@@ -26,6 +26,11 @@
   sai idêntica à de antes, nos dois temas). **Pede `.exe`** — mudou o `edge\bandeja\RegemServidor.cs`. **Vai no `.zip`** — a
   atualização troca os ícones do servidor depois da saúde (`Trocar-Icones`) e o ícone aberto se reabre sozinho. **A nuvem**
   não muda.
+- **A foto do cliente no WhatsApp oficial aparece na caixa de conversas e no caso do Atendimento (11/12; ramo
+  `fix/whatsapp-foto-api-oficial`; sem migration; ERR-1767, LIC-901) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
+  efeito na loja — o servidor da loja já repassa a foto à nuvem (`whatsapp/da-loja/midia`, #754). Na loja da API oficial, a
+  lista devolve o tipo com o nome da tela (`imagem`, `figurinha`, `documento`) e o "Toque para ver a imagem" baixa a foto pela
+  Meta (`midiaDaMensagem`: a mensagem desta empresa pelo `wamid`, só foto e figurinha); a Evolution segue igual.
 - **Auditoria do Estoque R3 — PDF de `c2a85054` (o parcial EST-R1-87 e os novos EST-R3-14 e EST-R3-15), num PR (10/12; PR #1718; ramo
   `fix/aud-est-c2a85054`; sem migration; ERR-1764 a ERR-1766) — depois do `.exe` 1.30.19.** (1) A nota avulsa: a criação se
   serializa pela chave dentro da transação e relê a nota da chave antes das conferências do rascunho novo — duas tentativas que
