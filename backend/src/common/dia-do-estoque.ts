@@ -1,5 +1,7 @@
+import { BadRequestException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { dataNoFusoDaLoja, hojeISO } from './data';
+import { dataNoFusoDaLoja, hojeISO, somarDias } from './data';
+import { periodoDaConsulta, type Periodo } from './periodo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +39,33 @@ export async function diaDaLojaDoEstoque(
   // A régua do fuso é uma só (`fusoDaLojaDoEstoque`); com a loja é a mesma do Financeiro (`dataDaLoja`).
   const fuso = await fusoDaLojaDoEstoque(exec, tenantId, unidadeId);
   return fuso ? dataNoFusoDaLoja(agora, fuso) : hojeISO();
+}
+
+/**
+ * O PERÍODO DE UMA LISTA DO ESTOQUE (EST-R1-97 na rodada 2 da auditoria do Estoque, PDF 5c7029a2; V46): `?dias=N` são os últimos N
+ * dias CONTANDO HOJE NO DIA DA LOJA — `inicio` = hoje − (N − 1), `fim` = hoje, pela mesma régua do dia (`diaDaLojaDoEstoque`: o fuso
+ * gravado da loja; sem a loja, o da única; senão o da operação). A tela fazia a conta no navegador, sempre em São Paulo: às 03h30 UTC
+ * de 01/01 (23h30 de 31/12 em Manaus) Vistorias e Ordens pediam 26/12–01/01 — a vistoria de 25/12 sumia e a ordem de 01/01, ainda
+ * futura na loja, entrava. As datas (`inicio`/`fim`) continuam valendo como antes ("Personalizar", Mister); as duas formas juntas,
+ * ou `dias` fora de 1 a 366, = 400 com o motivo (V158). Nada de período = sem limite, como sempre.
+ */
+export type ConsultaDoPeriodo = { inicio?: unknown; fim?: unknown; dias?: unknown };
+
+export async function periodoDaListaDoEstoque(
+  exec: any,
+  tenantId: string,
+  unidadeId: string | null | undefined,
+  consulta: ConsultaDoPeriodo,
+  agora: Date = new Date(),
+): Promise<Periodo> {
+  const { inicio, fim, dias } = consulta;
+  const vazio = (v: unknown) => v === undefined || v === null || v === '';
+  if (vazio(dias)) return periodoDaConsulta(inicio, fim);
+  if (!vazio(inicio) || !vazio(fim)) throw new BadRequestException('Período: use os dias (dias=7) ou as datas do início e do fim, não os dois.');
+  const n = typeof dias === 'string' && /^\d{1,3}$/.test(dias.trim()) ? Number(dias.trim()) : NaN;
+  if (!(n >= 1 && n <= 366)) throw new BadRequestException('dias: use um número inteiro de 1 a 366.');
+  const hoje = await diaDaLojaDoEstoque(exec, tenantId, unidadeId, agora);
+  return { inicio: somarDias(hoje, -(n - 1)), fim: hoje };
 }
 
 /** "AAAA-MM-DD" que é um dia do calendário (31/02 não é); senão null. Sem fuso: é só a leitura da data escrita. */

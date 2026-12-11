@@ -13,7 +13,7 @@ import { consumirLotes } from '../../common/lotes';
 import { colaborador, desperdicio, equipamento, itemEstoque, movimentoEstoque } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, periodoDaListaDoEstoque, type ConsultaDoPeriodo } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { travarInsumos } from '../../common/trava-do-insumo';
@@ -286,6 +286,11 @@ export class DesperdicioService {
   /** O dia de hoje na loja em uso (EST-R4-10): a data padrão da gaveta — a mesma régua do registro sem data. */
   hoje(tenantId: string, atual: string | null = null): Promise<string> {
     return diaDaLojaDoEstoque(this.db, tenantId, atual);
+  }
+
+  /** O período da lista (EST-R1-97 R2): `dias=N` termina no dia de HOJE da loja em uso — a tela não sabe o fuso dela. */
+  periodoDaLista(tenantId: string, atual: string | null, consulta: ConsultaDoPeriodo): Promise<Periodo> {
+    return periodoDaListaDoEstoque(this.db, tenantId, atual, consulta);
   }
 
   // Escopo RBAC: supervisor vê só o próprio setor; demais perfis veem tudo do tenant.

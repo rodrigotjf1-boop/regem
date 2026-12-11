@@ -12,6 +12,8 @@ import { PublicarIntegracoesLojaController } from './publicar-integracoes.contro
 import { respostaDaPublicacao } from '../gogem/gogem-publish.service';
 import { OrzuniEnvioService } from '../orzuni/orzuni-envio.service';
 import {
+  FRASE_TOTEM_GUARDADO,
+  publicacaoNoTotem,
   linhaDoGogemPublicado,
   linhaDoIfood,
   motivoDoProblema,
@@ -195,7 +197,17 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
       return gogemResposta();
     },
   } as any;
-  const svc = new PublicarIntegracoesService(db, gogem, auditoria);
+  // O envio rápido do servidor da loja (só o caminho do totem o usa): o teste diz o que ele responde.
+  const flash = {
+    ligado: true,
+    resposta: 'enviado' as string,
+    enviados: [] as Array<[string, string[]]>,
+    enviarAgora: async (tabela: string, ids: string[]) => {
+      flash.enviados.push([tabela, ids]);
+      return flash.resposta;
+    },
+  };
+  const svc = new PublicarIntegracoesService(db, gogem, auditoria, flash as any);
   const empresas: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const envAntes: Record<string, string | undefined> = {};
@@ -643,5 +655,152 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
     await expect(ctl.situacao(ctx, a.us[0])).resolves.toMatchObject({ tenantId: a.t, linhas: [] });
     await q(`update unidade set deleted_at = now() where id = $1`, [a.us[0]]);
     await expect(ctl.publicar(ctx, a.us[0])).rejects.toBeInstanceOf(BadRequestException);
+    // As rotas do totem e da TV conferem a loja do mesmo jeito.
+    await expect(ctl.canais(ctx, b.us[0])).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctl.totem(ctx, b.us[0])).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctl.canais(ctx, undefined)).resolves.toMatchObject({ tenantId: a.t, totem: false, tv: false, semConexao: false });
+  });
+
+  // ── O totem e a TV na Gestão do catálogo (protótipo `regem-catalogo-totem-tv.html`, TT-1 e TT-3) ──
+
+  it('TT-1: as colunas aparecem só com a ligação viva NESTA loja — o totem pelo registro do GoGeM, a TV pelo token com a disponibilidade', async () => {
+    const { t, us } = await empresa(2);
+    expect(await svc.canais(t, us[0])).toEqual({ totem: false, tv: false, semConexao: false });
+    // A TV sem a permissão da disponibilidade não lê a pausa: não conta.
+    await token(t, us[0], 'regemboard', ['catalogo.ler']);
+    expect((await svc.canais(t, us[0])).tv).toBe(false);
+    // Revogado não conta; o da OUTRA loja também não.
+    await token(t, us[0], 'regemboard', ['catalogo.ler', 'catalogo.disponibilidade.ler'], { revogado: true });
+    await token(t, us[1], 'regemboard', ['catalogo.ler', 'catalogo.disponibilidade.ler']);
+    expect((await svc.canais(t, us[0])).tv).toBe(false);
+    expect((await svc.canais(t, us[1])).tv).toBe(true);
+    // Sem loja (todas): vale se alguma tem.
+    expect((await svc.canais(t, null)).tv).toBe(true);
+    // Outro aplicativo com a mesma permissão não é a TV.
+    const { t: t2, us: us2 } = await empresa(1);
+    await token(t2, us2[0], 'farol', ['catalogo.ler', 'catalogo.disponibilidade.ler']);
+    expect((await svc.canais(t2, us2[0])).tv).toBe(false);
+    // O totem: o registro dos avisos do GoGeM (da empresa inteira, aqui).
+    await gogemRegistrado(t);
+    expect(await svc.canais(t, us[0])).toEqual({ totem: true, tv: false, semConexao: false });
+  });
+
+  it('TT-3, na nuvem: o GoGeM registrado recebe o "leia agora"; sem registro, nada sai; a recusa e a falta de confirmação ficam "guardado"', async () => {
+    const { t, us } = await empresa(1);
+    const p = await produto(t, 'X-Bacon');
+    expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] })).toEqual({
+      publicado: false,
+      frase: 'O totem não está ligado nesta loja: a mudança vale no Regem.',
+      semConexao: false,
+    });
+    expect(gogemChamadas).toEqual([]);
+    await gogemRegistrado(t);
+    expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] })).toEqual({ publicado: true, frase: 'Publicado no totem.', semConexao: false });
+    expect(gogemChamadas).toEqual([[t, us[0]]]);
+    gogemResposta = async () => {
+      throw new BadRequestException('O GoGeM recusou: token inválido.');
+    };
+    expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] })).toMatchObject({ publicado: false, frase: FRASE_TOTEM_GUARDADO });
+    gogemResposta = async () => ({ ok: true, semConfirmacao: true });
+    expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] })).toMatchObject({ publicado: false, frase: /não confirmou/ });
+    // Nada disso audita: a pausa já foi auditada pela rota dela.
+    expect(auditados).toEqual([]);
+  });
+
+  it('TT-3, o corpo: só `produtoIds`, de 1 a 500 uuids; o produto de OUTRA empresa sai da lista (V158, V130)', async () => {
+    const a = await empresa(1);
+    const b = await empresa(1);
+    const pa = await produto(a.t, 'Da A');
+    const pb = await produto(b.t, 'Da B');
+    await expect(svc.publicarNoTotemDaTela(a.t, null, { produtoIds: [pa], canal: 'gogem' })).rejects.toThrow(/Campo não aceito: canal/);
+    await expect(svc.publicarNoTotemDaTela(a.t, null, { produtoIds: [] })).rejects.toThrow(/de 1 a 500/);
+    await expect(svc.publicarNoTotemDaTela(a.t, null, {})).rejects.toThrow(/de 1 a 500/);
+    await expect(svc.publicarNoTotemDaTela(a.t, null, { produtoIds: ['1 or 1=1'] })).rejects.toThrow(/Produto inválido/);
+    await expect(svc.publicarNoTotemDaTela(a.t, null, [pa])).rejects.toThrow(/Corpo inválido/);
+    await expect(svc.publicarNoTotemDaTela(a.t, null, { produtoIds: Array(501).fill(pa) })).rejects.toThrow(/de 1 a 500/);
+    // No servidor da loja, só o da empresa sobe antes.
+    process.env.EDGE_MODE = 'true';
+    process.env.CLOUD_API = 'https://nuvem.exemplo.test/api/v1';
+    process.env.SYNC_TOKEN = 'token-de-sync-teste';
+    flash.enviados.length = 0;
+    flash.resposta = 'enviado';
+    const nuvem = (async () =>
+      new Response(JSON.stringify({ tenantId: a.t, publicado: true, frase: 'Publicado no totem.', semConexao: false }), { status: 200 })) as any;
+    try {
+      await svc.publicarNoTotemDaTela(a.t, null, { produtoIds: [pa, pb, pa] }, nuvem);
+      expect(flash.enviados).toEqual([['produto', [pa]]]);
+    } finally {
+      delete process.env.EDGE_MODE;
+    }
+  });
+
+  it('TT-3, no servidor da loja: sobe o produto ANTES e só com a nuvem confirmando pede a publicação; o resto é "guardado"', async () => {
+    const { t, us } = await empresa(1);
+    const p = await produto(t, 'X-Tudo');
+    process.env.CLOUD_API = 'https://nuvem.exemplo.test/api/v1';
+    process.env.SYNC_TOKEN = 'token-de-sync-teste';
+    const pedidos: Array<{ url: string; init: any }> = [];
+    let corpoDaNuvem: any = { tenantId: t, publicado: true, frase: 'Publicado no totem.', semConexao: false };
+    const nuvem = (async (url: any, init: any) => {
+      pedidos.push({ url: String(url), init });
+      return new Response(JSON.stringify(corpoDaNuvem), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as any;
+    process.env.EDGE_MODE = 'true';
+    flash.enviados.length = 0;
+    try {
+      // Subiu: pede à nuvem, na rota do totem, com a loja e o token de sync.
+      flash.resposta = 'enviado';
+      expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] }, nuvem)).toEqual({
+        publicado: true,
+        frase: 'Publicado no totem.',
+        semConexao: false,
+      });
+      expect(pedidos[0].url).toBe(`https://nuvem.exemplo.test/api/v1/integracoes/loja/publicar/totem?unidade=${us[0]}`);
+      expect(pedidos[0].init).toMatchObject({ method: 'POST', headers: { 'x-sync-token': 'token-de-sync-teste' } });
+      // Não subiu (espera o pai, relógio travado, falhou): nem chama a nuvem — o GoGeM leria o cardápio sem a mudança.
+      for (const resposta of ['pendente', 'esperou', 'falhou']) {
+        flash.resposta = resposta;
+        expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] }, nuvem)).toMatchObject({ publicado: false, frase: /ainda está subindo/ });
+      }
+      expect(pedidos).toHaveLength(1);
+      // A nuvem de outra empresa ou sem o resultado: sem conexão, nunca "publicado".
+      flash.resposta = 'enviado';
+      corpoDaNuvem = { tenantId: randomUUID(), publicado: true, frase: 'Publicado no totem.' };
+      expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] }, nuvem)).toMatchObject({ publicado: false, semConexao: true });
+      corpoDaNuvem = { tenantId: t };
+      expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] }, nuvem)).toMatchObject({ publicado: false, semConexao: true });
+      // Sem o envio rápido ligado (sem nuvem configurada): guardado, sem chamar ninguém.
+      flash.ligado = false;
+      const antes = pedidos.length;
+      expect(await svc.publicarNoTotemDaTela(t, us[0], { produtoIds: [p] }, nuvem)).toMatchObject({ publicado: false, semConexao: true });
+      expect(pedidos).toHaveLength(antes);
+      // As colunas no servidor da loja: pela nuvem; sem ela, "não lido" (nunca "não ligado").
+      corpoDaNuvem = { tenantId: t, totem: true, tv: false, semConexao: false };
+      expect(await svc.canaisDaTela(t, us[0], nuvem)).toEqual({ totem: true, tv: false, semConexao: false });
+      expect(pedidos[pedidos.length - 1].url).toBe(`https://nuvem.exemplo.test/api/v1/integracoes/loja/publicar/canais?unidade=${us[0]}`);
+      const caiu = (async () => {
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      }) as any;
+      expect(await svc.canaisDaTela(t, us[0], caiu)).toEqual({ totem: null, tv: null, semConexao: true });
+      corpoDaNuvem = { tenantId: t, totem: 'sim' };
+      expect(await svc.canaisDaTela(t, us[0], nuvem)).toEqual({ totem: null, tv: null, semConexao: true });
+    } finally {
+      flash.ligado = true;
+      flash.resposta = 'enviado';
+      delete process.env.EDGE_MODE;
+    }
+  });
+});
+
+describe('o totem na Gestão do catálogo — a frase da célula (sem banco)', () => {
+  it('só o envio confirmado é "Publicado no totem"; o resto diz que ficou guardado e quando o totem pega', () => {
+    expect(publicacaoNoTotem({ ok: true, alterados: 0 })).toEqual({ publicado: true, frase: 'Publicado no totem.', semConexao: false });
+    expect(publicacaoNoTotem({ ok: true, alterados: 4 }).publicado).toBe(true);
+    for (const r of [{ ok: true, semConfirmacao: true }, { ok: true }, { ok: true, alterados: -1 }, { ok: true, alterados: 2.5 }] as const)
+      expect(publicacaoNoTotem(r as any)).toMatchObject({ publicado: false, frase: /não confirmou/ });
+    expect(publicacaoNoTotem({ erro: 'GoGeM fora' })).toEqual({ publicado: false, frase: FRASE_TOTEM_GUARDADO, semConexao: false });
+    expect(publicacaoNoTotem('sem_nuvem')).toMatchObject({ publicado: false, semConexao: true, frase: /Sem conexão com a nuvem/ });
+    expect(publicacaoNoTotem('nao_subiu')).toMatchObject({ publicado: false, semConexao: false, frase: /ainda está subindo/ });
+    expect(publicacaoNoTotem('sem_totem')).toMatchObject({ publicado: false, frase: /não está ligado/ });
   });
 });

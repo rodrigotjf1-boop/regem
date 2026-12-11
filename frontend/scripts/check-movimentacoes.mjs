@@ -117,6 +117,31 @@ try {
     assert.doesNotMatch(gaveta, /dados\.linhas\.map\(/);
   });
 
+  // EST-R2-25 (auditoria do Estoque, rodada 2): "Exportar planilha" tocado nos 350 ms depois de digitar a busca exportava sem o
+  // termo novo — a planilha saía com os filtros da lista ainda antiga. A planilha leva o texto do CAMPO.
+  await caso('EST-R2-25: a planilha leva a busca do campo, mesmo antes de a lista aplicá-la (antes: a busca antiga)', async () => {
+    const pedidas = [];
+    const buscar = async (url) => {
+      pedidas.push(url);
+      const p = parametros(url);
+      return { linhas: p.busca ? cento_e_um.filter((l) => l.motivo.includes(p.busca)) : cento_e_um, proximo: null };
+    };
+    // A lista ainda está com a busca vazia (o termo não foi aplicado); o campo já tem "nota procurada".
+    const daLista = { ...base, busca: '' };
+    const f = M.filtrosDaPlanilha(daLista, '  nota procurada  ');
+    assert.deepEqual(f, { ...daLista, busca: 'nota procurada' });
+    assert.equal((await M.lerParaExportar(buscar, f)).length, 1); // antes: 101 (sem o termo)
+    assert.equal(parametros(pedidas[0]).busca, 'nota procurada');
+    // O campo limpo exporta sem busca, mesmo com o termo antigo ainda na lista.
+    assert.equal(M.filtrosDaPlanilha({ ...base, busca: 'velho' }, '   ').busca, '');
+    // A gaveta exporta com os filtros da planilha (o campo), e aplica o termo à lista junto.
+    const corpo = gaveta.slice(gaveta.indexOf('async function exportar'), gaveta.indexOf('const fecharDialogo'));
+    assert.match(corpo, /filtrosDaPlanilha\(filtros, busca\)/);
+    assert.match(corpo, /lerParaExportar\(\(url\) => api\.get\(url\), daPlanilha\)/);
+    assert.match(corpo, /setBuscaEnviada\(daPlanilha\.busca\)/);
+    assert.doesNotMatch(corpo, /lerParaExportar\([^)]*\), filtros\)/);
+  });
+
   await caso('a planilha sem "Ver valores em R$" não leva custo; com, leva o custo e o custo médio depois', () => {
     const [sem] = M.linhasDaPlanilha(cento_e_um.slice(0, 1), 'un', false);
     assert.equal(Object.keys(sem).some((k) => /custo/i.test(k)), false);

@@ -24,14 +24,17 @@ import { APP, fotosDoProduto, quandoLido, situacaoDaFoto, type CanalConferido, t
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
-  agruparPorCategoria, aplicarPausaDoCanal, avisoDoTodosSemLeitura, destinosDoTodos, esgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, semPrecoNa99, semPrecoNoIfood,
-  type CanalDaGestao, type CategoriaDaGestao,
+  agruparPorCategoria, aplicarPausaDoCanal, avisoDaLeituraDoTotemETv, avisoDoTodosSemLeitura, CANAL_DA_TV, CANAL_DO_TOTEM, destinosDoTodos, esgotadoNaTv, esgotado,
+  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
+  type CanalDaGestao, type CanalDoTodos, type CategoriaDaGestao, type TotemETv,
 } from '@/lib/catalogo-gestao';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
+import { horaDaPublicacao, publicarNoTotemDaTela } from '@/lib/publicar-no-totem';
+import { CelulaTotem, CelulaTv, type EnvioAoTotem } from '@/components/catalogo/celulas-totem-tv';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'catalogo-titulo';
-type Canal = CanalDaGestao;
+type Canal = CanalDoTodos;
 
 // DELIVERY › GESTÃO DO CATÁLOGO › "Produtos e preços" (R3 F1/F2; protótipo aprovado pelo dono em 11/11/2026 —
 // `mockups/regem-conciliacao-ifood.html`): cada produto com o preço e a pausa de cada canal — o Regem (balcão e cardápio
@@ -50,6 +53,19 @@ export default function CatalogoPage() {
   const [naoLido, setNaoLido] = useState<OsTresApps>({ ifood: false, n99: false, conferir: false });
   const comIfood = ligIfood === true;
   const com99 = lig99 === true;
+  // O totem (GoGeM) e a TV (RegeMBoard), TT-1: as colunas só com a ligação viva nesta loja, pela última leitura boa (`null` =
+  // nunca lida); `lidoTotemTv` = a leitura de agora, para a faixa dizer o que não foi lido.
+  const [ligTotem, setLigTotem] = useState<boolean | null>(null);
+  const [ligTv, setLigTv] = useState<boolean | null>(null);
+  const [lidoTotemTv, setLidoTotemTv] = useState<TotemETv>({ totem: false, tv: false });
+  const comTotem = ligTotem === true;
+  const comTv = ligTv === true;
+  // O que a publicação no totem fez em cada produto nesta visita (TT-3) e a hora do aviso à TV; `totemFalhou` = a frase da
+  // última publicação que não chegou (a faixa do topo), limpa quando uma chega.
+  const [envioTotem, setEnvioTotem] = useState<Record<string, EnvioAoTotem>>({});
+  const [envioTv, setEnvioTv] = useState<Record<string, string>>({});
+  const [totemFalhou, setTotemFalhou] = useState<string | null>(null);
+  const publicacoes = useRef(0);
   const [podeMudarPreco, setPodeMudarPreco] = useState(false);
   const [erro, setErro] = useState('');
   const [busca, setBusca] = useState('');
@@ -83,7 +99,7 @@ export default function CatalogoPage() {
     setErro('');
     try {
       let escritasAntes: number;
-      let lido: [unknown, unknown, Leitura<any>, Leitura<any>, Leitura<any>, Leitura<FotosDaLoja>, Leitura<any>];
+      let lido: [unknown, unknown, Leitura<any>, Leitura<any>, Leitura<any>, Leitura<FotosDaLoja>, Leitura<any>, Leitura<any>];
       // Uma gravação confirmada (pausa, preço) no meio da leitura: ela é velha para aquele produto — lê de novo (V64).
       do {
         escritasAntes = escritas.current;
@@ -98,10 +114,12 @@ export default function CatalogoPage() {
           lerComFalha(api.conferenciaFotos()),
           // O aviso "sem a marca" (não lê o app): sem a conferência, sem leitura ou sem acesso, o aviso não aparece.
           lerComFalha(api.conferenciaSemMarca()),
+          // O totem e a TV ligados nesta loja (TT-1): a falha é "não li", como a do iFood e da 99.
+          lerComFalha(api.canaisDoCatalogo()),
         ]);
         if (minha !== leitura.current) return;
       } while (escritas.current !== escritasAntes);
-      const [ps, cs, ifood, n99, conferir, fts, sm] = lido;
+      const [ps, cs, ifood, n99, conferir, fts, sm, canais] = lido;
       setProdutos(Array.isArray(ps) ? (ps as any[]) : []);
       setCategorias(Array.isArray(cs) ? (cs as CategoriaDaGestao[]) : []);
       const li = ligadoDaLeitura(ifood, 'ligado');
@@ -111,6 +129,10 @@ export default function CatalogoPage() {
       setLig99((a) => ligadoDepois(a, l9));
       setLigConferir((a) => ligadoDepois(a, lc));
       setNaoLido({ ifood: li === null, n99: l9 === null, conferir: lc === null });
+      const tt = totemETvDaLeitura(canais);
+      setLigTotem((a) => ligadoDepois(a, tt.totem));
+      setLigTv((a) => ligadoDepois(a, tt.tv));
+      setLidoTotemTv(tt);
       setFotos((a) => valorDepois(a, fts));
       // A falha passageira mantém o aviso da última leitura; a recusa (sem acesso) o tira.
       setSemMarca((a) => (sm.ok ? (sm.valor as any)?.canais ?? null : sm.recusada ? null : a));
@@ -137,8 +159,11 @@ export default function CatalogoPage() {
 
   const situacoes = useMemo<Situacao<any>[]>(
     () => [
-      { rotulo: 'Pausados em algum canal', filtro: (p) => pausadoEmAlgumCanal(p, comIfood, com99), tom: 'aviso' },
+      { rotulo: 'Pausados em algum canal', filtro: (p) => pausadoEmAlgumCanal(p, comIfood, com99, comTotem, comTv), tom: 'aviso' },
       { rotulo: 'Esgotados pelo estoque', filtro: esgotado, tom: 'aviso' },
+      // TT-9: o que está pausado em cada um dos dois novos, só com a ligação viva.
+      ...(comTotem ? [{ rotulo: 'Pausados no totem', filtro: (p: any) => vaiAoTotem(p) && pausadoNoTotem(p), tom: 'aviso' as const }] : []),
+      ...(comTv ? [{ rotulo: 'Esgotados na TV', filtro: (p: any) => esgotadoNaTv(p), tom: 'aviso' as const }] : []),
       ...(comIfood ? [{ rotulo: 'Sem preço no iFood', filtro: semPrecoNoIfood, tom: 'critico' as const }] : []),
       ...(com99 ? [{ rotulo: 'Sem preço na 99', filtro: semPrecoNa99, tom: 'critico' as const }] : []),
       { rotulo: 'Sem código PDV', filtro: (p: any) => !(p.codigo ?? '').trim() },
@@ -148,7 +173,7 @@ export default function CatalogoPage() {
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [comIfood, com99, fotos],
+    [comIfood, com99, comTotem, comTv, fotos],
   );
   // A lista de situações muda com o iFood e a 99: a escolhida que sumiu volta para "Todos".
   useEffect(() => {
@@ -168,9 +193,26 @@ export default function CatalogoPage() {
   const ligaAoIfood = (p: any) => comIfood && p.noIfood === true && !!(p.codigo ?? '').trim();
   const ligaA99 = (p: any) => com99 && p.na99 === true && !!(p.codigo ?? '').trim();
   // O nome de cada canal nas frases.
-  const NO: Record<Canal, string> = { regem: 'no Regem', ifood: 'no iFood', '99food': 'na 99' };
+  const NO: Record<Canal, string> = { regem: 'no Regem', ifood: 'no iFood', '99food': 'na 99', gogem: 'no totem', regemboard: 'na TV' };
 
-  async function salvarPreco(p: any, canal: Canal, valor: string | null) {
+  // TT-3: publica no totem os produtos que acabaram de mudar no Regem. Só a publicação mais nova de cada produto pinta a
+  // célula (V64), e só a mais nova de todas mexe na faixa do topo.
+  async function publicarNoTotem(ids: string[]) {
+    const n = ++publicacoes.current;
+    setEnvioTotem((m) => ({ ...m, ...Object.fromEntries(ids.map((id) => [id, { estado: 'publicando' as const, frase: '', hora: '', n }])) }));
+    const r = await publicarNoTotemDaTela(ids);
+    const hora = horaDaPublicacao();
+    setEnvioTotem((m) => {
+      const novo = { ...m };
+      for (const id of ids)
+        if (novo[id]?.n === n) novo[id] = r.publicado ? { estado: 'publicado', frase: '', hora, n } : { estado: 'guardado', frase: r.frase, hora, n };
+      return novo;
+    });
+    if (n === publicacoes.current) setTotemFalhou(r.publicado ? null : r.frase);
+    return r;
+  }
+
+  async function salvarPreco(p: any, canal: CanalDaGestao, valor: string | null) {
     const r = await api.precoDoCanal(p.id, canal, valor);
     escritas.current += 1;
     trocar(p.id, canal === 'regem' ? { precoVenda: r.valor } : canal === 'ifood' ? { precoIfood: r.valor } : { preco99: r.valor });
@@ -258,13 +300,21 @@ export default function CatalogoPage() {
       setProdutos((l) => (l ?? []).map((x) => (x.id === p.id ? aplicarPausaDoCanal(x, canal, r) : x)));
       if (canal === 'ifood' && r.mudou && ligaAoIfood(p)) marcarEnviado(p.id);
       if (canal === '99food' && r.mudou && ligaA99(p)) marcarEnviado99(p.id);
+      // TT-3: a pausa do totem já está gravada; publicar é o passo seguinte (não segura o botão — a célula diz o resultado).
+      if (canal === CANAL_DO_TOTEM && r.mudou) void publicarNoTotem([p.id]);
+      // TT-4: a TV recebe o aviso pela nuvem (a 573); a célula guarda a hora.
+      if (canal === CANAL_DA_TV && r.mudou) setEnvioTv((m) => ({ ...m, [p.id]: horaDaPublicacao() }));
       if (!calado)
         toast.success(
           canal === 'regem'
             ? `"${p.nome}" ${pausado ? 'pausado no balcão e no cardápio digital' : 'de volta ao balcão e ao cardápio digital'}.`
             : canal === 'ifood'
               ? `"${p.nome}" ${pausado ? 'pausado' : 'reativado'} no iFood: vai em instantes pelo Orzuni.`
-              : `"${p.nome}" ${pausado ? 'pausado' : 'reativado'} na 99: vai em instantes à 99.`,
+              : canal === '99food'
+                ? `"${p.nome}" ${pausado ? 'pausado' : 'reativado'} na 99: vai em instantes à 99.`
+                : canal === CANAL_DO_TOTEM
+                  ? `"${p.nome}" ${pausado ? 'pausado' : 'reativado'} no totem.`
+                  : `"${p.nome}" ${pausado ? 'esgotado' : 'de volta à venda'} na TV.`,
         );
       return true;
     } catch (e) {
@@ -278,20 +328,41 @@ export default function CatalogoPage() {
   // "Pausar em todos" / "Reativar em todos": o Regem e, com eles ligados e o produto lá, o iFood e a 99. INT-R1-60: o canal
   // do produto que não se sabe se está ligado (a leitura falhou) não fica de fora calado — o "em todos" espera a leitura e
   // só vira "Reativar em todos" com o conjunto inteiro conhecido e pausado.
-  const destinos = (p: any) => destinosDoTodos(p, { ifood: ligIfood, n99: lig99 });
+  // TT-5: o totem (com código PDV) e a TV entram no "em todos" com a ligação viva; com o esgotado do estoque, os dois ficam
+  // de fora (TT-6). Sem a ligação lida, faltam — o "em todos" não age (INT-R1-60).
+  const destinos = (p: any) => destinosDoTodos(p, { ifood: ligIfood, n99: lig99, totem: ligTotem, tv: ligTv });
   const canaisDe = (p: any): Canal[] => destinos(p).canais;
-  const pausadoNo = (p: any, k: Canal) => (k === 'regem' ? pausaNoRegem(p).pausado : k === 'ifood' ? pausadoNoIfood(p) : pausadoNa99(p));
+  const pausadoNo = (p: any, k: Canal) =>
+    k === 'regem'
+      ? pausaNoRegem(p).pausado
+      : k === 'ifood'
+        ? pausadoNoIfood(p)
+        : k === '99food'
+          ? pausadoNa99(p)
+          : k === CANAL_DO_TOTEM
+            ? pausadoNoTotem(p)
+            : esgotadoNaTv(p);
   const tudoPausado = (p: any) => !destinos(p).faltam.length && canaisDe(p).every((k) => pausadoNo(p, k));
+  const listaDe = (ks: Canal[]) => {
+    const onde = ks.map((k) => NO[k]);
+    return onde.length > 1 ? `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}` : onde[0];
+  };
   async function pausarTudo(p: any) {
     const faltam = destinos(p).faltam;
     if (faltam.length) return void toast.error(avisoDoTodosSemLeitura(p.nome, faltam));
     const pausado = !tudoPausado(p);
-    const oks = await Promise.all(canaisDe(p).filter((k) => pausadoNo(p, k) !== pausado).map((k) => pausar(p, k, pausado, true)));
+    const mudar = canaisDe(p).filter((k) => pausadoNo(p, k) !== pausado);
+    const oks = await Promise.all(mudar.map((k) => pausar(p, k, pausado, true)));
     if (oks.every(Boolean)) {
-      const onde = canaisDe(p).map((k) => NO[k]);
-      const lista = onde.length > 1 ? `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}` : onde[0];
-      toast.success(`"${p.nome}" ${pausado ? 'pausado' : 'reativado'} ${lista}.`);
+      const frase = `"${p.nome}" ${pausado ? 'pausado' : 'reativado'} ${listaDe(canaisDe(p))}.`;
+      // TT-5: o "Desfazer" volta só os canais que este clique mudou.
+      if (mudar.length) toast.comAcao('success', frase, { rotulo: 'Desfazer', aoClicar: () => void desfazerTudo(p, mudar, !pausado) });
+      else toast.success(frase);
     }
+  }
+  async function desfazerTudo(p: any, canais: Canal[], pausado: boolean) {
+    const oks = await Promise.all(canais.map((k) => pausar(p, k, pausado, true)));
+    if (oks.every(Boolean)) toast.success(`"${p.nome}": desfeito ${listaDe(canais)}.`);
   }
 
   if (produtos === null)
@@ -319,11 +390,15 @@ export default function CatalogoPage() {
     setSit(-1);
   };
   const temSemCategoria = produtos.some((p) => !existeCat(p.categoriaId));
-  const nPausados = produtos.filter((p) => pausadoEmAlgumCanal(p, comIfood, com99)).length;
+  const nPausados = produtos.filter((p) => pausadoEmAlgumCanal(p, comIfood, com99, comTotem, comTv)).length;
   const jaLido: OsTresApps = { ifood: ligIfood !== null, n99: lig99 !== null, conferir: ligConferir !== null };
-  const avisoDosApps = avisoDaLeituraDosApps(naoLido, jaLido);
-  const avisoSemAnterior = (['ifood', 'n99', 'conferir'] as const).some((k) => naoLido[k] && !jaLido[k]);
-  const onde = ['no Regem', ...(comIfood ? ['no iFood'] : []), ...(com99 ? ['na 99'] : [])];
+  const jaLidoTotemTv = { totem: ligTotem !== null, tv: ligTv !== null };
+  // A faixa diz numa frase só o que não foi lido: os apps (INT-R1-54) e o totem e a TV (TT-1).
+  const avisoDosApps = [avisoDaLeituraDosApps(naoLido, jaLido), avisoDaLeituraDoTotemETv(lidoTotemTv, jaLidoTotemTv)].filter(Boolean).join(' ') || null;
+  const avisoSemAnterior =
+    (['ifood', 'n99', 'conferir'] as const).some((k) => naoLido[k] && !jaLido[k]) ||
+    (['totem', 'tv'] as const).some((k) => lidoTotemTv[k] === null && !jaLidoTotemTv[k]);
+  const onde = ['no Regem', ...(comIfood ? ['no iFood'] : []), ...(com99 ? ['na 99'] : []), ...(comTotem ? ['no totem'] : []), ...(comTv ? ['na TV'] : [])];
   const ondeTexto = onde.length > 1 ? `${onde.slice(0, -1).join(', ')} e ${onde[onde.length - 1]}` : onde[0];
 
   const colunaRegem = (p: any) => {
@@ -374,6 +449,18 @@ export default function CatalogoPage() {
       </span>
     );
   };
+  const colunaTotem = (p: any) => (
+    <CelulaTotem
+      p={p}
+      envio={envioTotem[p.id]}
+      ocupado={ocupado.has(`${p.id}|${CANAL_DO_TOTEM}`)}
+      aoPausar={(pz) => void pausar(p, CANAL_DO_TOTEM, pz)}
+      aoTentarDeNovo={() => void publicarNoTotem([p.id])}
+    />
+  );
+  const colunaTv = (p: any) => (
+    <CelulaTv p={p} hora={envioTv[p.id]} ocupado={ocupado.has(`${p.id}|${CANAL_DA_TV}`)} aoPausar={(pz) => void pausar(p, CANAL_DA_TV, pz)} />
+  );
 
   return (
     <Shell eyebrow="Delivery" title="Gestão do catálogo">
@@ -390,6 +477,17 @@ export default function CatalogoPage() {
           <p className="min-w-0 flex-1 basis-72">{avisoDosApps}</p>
           <Button type="button" variant="outline" size="sm" onClick={() => void carregar()}>
             Tentar de novo
+          </Button>
+        </div>
+      )}
+      {/* TT-3: a última publicação no totem que não chegou — o Regem guardou, o totem pega na próxima leitura. */}
+      {totemFalhou && (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 basis-72">
+            <b>Não deu para publicar no totem agora.</b> {totemFalhou}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setTotemFalhou(null)}>
+            Ciente
           </Button>
         </div>
       )}
@@ -527,6 +625,9 @@ export default function CatalogoPage() {
           {/* Só com a leitura CONFIRMANDO desligado (INT-R1-54): sem leitura, a faixa do topo diz que não leu. */}
           {ligIfood === false && ' A coluna do iFood aparece quando o iFood pelo Orzuni está ligado na sua empresa (a ligação é feita pela distribuição Regem: fale com o suporte).'}
           {lig99 === false && ' A coluna da 99 aparece quando o preço e a pausa na 99 estão ligados na sua empresa (quem liga é a distribuição Regem: fale com o suporte).'}
+          {ligTotem === false &&
+            ligTv === false &&
+            ' As colunas do totem (GoGeM) e da TV (RegeMBoard) aparecem quando a ligação de cada um está viva nesta loja (quem liga é a distribuição Regem: fale com o suporte).'}
         </p>
 
         {erro ? (
@@ -587,6 +688,8 @@ export default function CatalogoPage() {
                   { titulo: 'Regem', celula: colunaRegem },
                   ...(comIfood ? [{ titulo: 'iFood', celula: colunaIfood }] : []),
                   ...(com99 ? [{ titulo: '99', celula: coluna99 }] : []),
+                  ...(comTotem ? [{ titulo: 'Totem (GoGeM)', celula: colunaTotem }] : []),
+                  ...(comTv ? [{ titulo: 'TV (RegeMBoard)', celula: colunaTv }] : []),
                 ]}
                 acoes={(p) => [
                   { rotulo: 'Editar', icone: Pencil, aoClicar: setEditando, tom: 'primaria' as const },
@@ -618,13 +721,17 @@ export default function CatalogoPage() {
           outros={produtos}
           comIfood={comIfood}
           com99={com99}
+          comTotem={comTotem}
+          comTv={comTv}
           podeMudarPreco={podeMudarPreco}
           voltarPara={ID_TITULO}
           aoFechar={() => setEditando(null)}
           aoNovaCategoria={(c) => setCategorias((l) => [...l, c])}
-          aoSalvar={(fechar, foiAoIfood, foiA99) => {
+          aoSalvar={(fechar, foiAoIfood, foiA99, totem) => {
             if (foiAoIfood) marcarEnviado(editando.id);
             if (foiA99) marcarEnviado99(editando.id);
+            // TT-10: o que o totem segue foi gravado — publica agora; a coluna e a faixa dizem o resultado.
+            if (totem) void publicarNoTotem([editando.id]);
             if (fechar) setEditando(null);
             void carregar();
           }}

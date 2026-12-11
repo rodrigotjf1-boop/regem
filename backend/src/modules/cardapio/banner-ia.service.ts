@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { AuthUser } from '../../auth/auth-user';
 import { ehServidorLocal } from '../../common/modo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { GraphImagemService } from '../graph/graph-imagem.service';
 import { fraseDaImagem, type MotivoDaImagem } from '../graph/graph.regras';
@@ -24,6 +25,8 @@ const RECURSO_DE_MELHORAR = 'banner-melhorar-pedido';
 const MODELO_DE_MELHORAR = 'claude-haiku-5-5';
 const PRAZO_DE_MELHORAR_MS = 15_000;
 const TIPOS_DA_FOTO = ['image/jpeg', 'image/png', 'image/webp'];
+// A IA da empresa não respondeu (ou respondeu sem um pedido que sirva): aviso, não erro do Regem (achado do vigia de 10/12/2026).
+const NAO_DEU_MELHORAR = 'Não deu para melhorar o pedido agora. Você pode criar o banner com o seu texto.';
 
 export type BannerCriado =
   | { ok: true; imagemRef: string; franquia: { usados: number; total: number } | null }
@@ -73,10 +76,10 @@ export class BannerIaService {
       });
     } catch (e: any) {
       this.log.warn(`melhorar o pedido falhou (${String(e?.status ?? e?.code ?? e?.name ?? 'erro').slice(0, 40)})`);
-      throw new ServiceUnavailableException('Não deu para melhorar o pedido agora. Você pode criar o banner com o seu texto.');
+      throw new TerceiroIndisponivelException(NAO_DEU_MELHORAR, 'IA da empresa');
     }
     const novo = resposta?.recusou || resposta?.parou === 'max_tokens' ? null : pedidoMelhorado(resposta?.texto);
-    if (!novo) throw new ServiceUnavailableException('Não deu para melhorar o pedido agora. Você pode criar o banner com o seu texto.');
+    if (!novo) throw new TerceiroIndisponivelException(NAO_DEU_MELHORAR, 'IA da empresa');
     return { pedido: novo };
   }
 

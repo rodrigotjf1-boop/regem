@@ -14,6 +14,7 @@ import { toast } from '@/lib/toast';
 import {
   FILTROS,
   consultaDasMovimentacoes,
+  filtrosDaPlanilha,
   linhasDaPlanilha,
   lerParaExportar,
   numero,
@@ -127,12 +128,15 @@ export function GavetaMovimentacoes({
   const termo = termoDaBusca(buscaEnviada);
 
   // A planilha: TODAS as linhas do conjunto escolhido (período, tipo e busca da tela), lidas do servidor sem página — nunca só
-  // as páginas que a pessoa abriu (EST-R1-104). Pelo escritor comum (`lib/csv.ts`, V99).
+  // as páginas que a pessoa abriu (EST-R1-104). Pelo escritor comum (`lib/csv.ts`, V99). A busca é a do CAMPO (EST-R2-25): tocado
+  // antes de a lista aplicar o termo digitado (350 ms), o botão exportava sem ele — agora exporta com ele e a lista o aplica junto.
   async function exportar() {
     if (!dados || exportando) return;
     setExportando(true);
     try {
-      const todas = await lerParaExportar((url) => api.get(url), filtros);
+      const daPlanilha = filtrosDaPlanilha(filtros, busca);
+      if (daPlanilha.busca !== buscaEnviada) setBuscaEnviada(daPlanilha.busca);
+      const todas = await lerParaExportar((url) => api.get(url), daPlanilha);
       if (!todas.length) toast.info('Nada para exportar com estes filtros.');
       else baixarCsv(`movimentacoes-${produto.nome}`, linhasDaPlanilha(todas, produto.unidade, verValores));
     } catch (e) {

@@ -77,6 +77,8 @@ const CATALOGO_COM_CANAIS = {
   '/produtos/ifood-pelo-orzuni': { ligado: true },
   '/produtos/precos-na-99': { ligado: true },
   '/catalogo/conferencia/ligada': { ligada: true },
+  // O totem e a TV (TT-1) desligados: a foto do "como faço" segue com as colunas de antes.
+  '/integracoes/publicar/canais': { totem: false, tv: false, semConexao: false },
   '/produtos': [
     { id: 'p1', nome: 'X-Burger', codigo: '101', precoVenda: 29.9, categoriaId: 'c1', ativo: true, noIfood: true, precoIfood: 33.9, na99: true, preco99: 32.9 },
     { id: 'p2', nome: 'X-Salada', codigo: '102', precoVenda: 31.9, categoriaId: 'c1', ativo: true, noIfood: true, precoIfood: 35.9, na99: true, preco99: 34.9 },

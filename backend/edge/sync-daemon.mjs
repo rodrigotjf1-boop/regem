@@ -4409,7 +4409,11 @@ const versaoDoEnvio = (v) => (v == null ? null : v instanceof Date ? v.toISOStri
 // novo; 404 = nuvem sem a conferência — trava (não dá para provar que está tudo lá); 401 sobe com o status (sai 4).
 // `esperar429` falso (a conferência contínua da operação normal, EDGE-R1-51): o 429 não espera — sobe e a conferência continua
 // no próximo ciclo (o ciclo não pode ficar parado minutos esperando). O erro leva `httpStatus` (404 = nuvem sem a rota).
-async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null, { esperar429 = true } = {}) {
+// `cortadas` (um Set, opcional; achado do vigia de 10/12/2026): recebe os ids que a nuvem diz faltar SÓ porque a cópia dela
+// tem a versão cortada no milissegundo (enviada por um servidor da loja de antes da 1.30.19) — `cortadasNoMilissegundo` da
+// resposta. Eles seguem em `faltam` (o reenvio alinha a versão); servem para a conferência não chamar de lacuna o efeito da
+// troca de versão. A nuvem antiga não manda a lista: nenhum id entra.
+async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null, { esperar429 = true, cortadas = null } = {}) {
   // EDGE-R3-01 (rodada 4): nas exclusões, a linha alvo de cada uma (listas paralelas a `ids`).
   const corpo = alvos
     ? { tabela, coluna, ids, versoes, alvoTabelas: alvos.map((a) => a.tabela), alvoIds: alvos.map((a) => a.id) }
@@ -4440,6 +4444,10 @@ async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null, { 
     if (!Array.isArray(j?.faltam)) throw new Error(`conferência de ${tabela}: a nuvem respondeu sem a lista do que falta`);
     const daPagina = new Set(ids);
     const faltam = j.faltam.map(String).filter((id) => daPagina.has(id));
+    if (cortadas && Array.isArray(j.cortadasNoMilissegundo)) {
+      const queFaltam = new Set(faltam);
+      for (const id of j.cortadasNoMilissegundo.map(String)) if (queFaltam.has(id)) cortadas.add(id);
+    }
     if (alvos && j.porAlvo !== true) {
       // Nuvem antiga: decidiu só pelo id. A exclusão mais velha que ela diz faltar pode ter saído pela retenção dela (chegou e
       // foi aplicada) — reenviar seria aplicar duas vezes; liberar perderia a que nunca chegou. Não se prova: para aqui.
@@ -4551,6 +4559,7 @@ async function conferirEnvioPorId(fila) {
     // As exclusões vão com a linha alvo de cada uma (EDGE-R3-01, rodada 4) — todas, sem o corte de 25 dias.
     const extras = CONFERENCIA_EXTRAS[t.tabela] && locais.has('tabela') && locais.has('registro_id') ? CONFERENCIA_EXTRAS[t.tabela] : '';
     const faltam = [];
+    const cortadas = new Set();
     let depoisDe = null;
     for (;;) {
       // Pelo texto do id em ordem binária (`collate "C"`): a mesma ordem na comparação e no `order by`, qualquer que seja o
@@ -4564,7 +4573,9 @@ async function conferirEnvioPorId(fila) {
       if (!r.rows.length) break;
       const ids = r.rows.map((x) => x.id);
       const alvos = extras ? r.rows.map((x) => ({ tabela: x.alvo_tabela, id: x.alvo_id })) : null;
-      faltam.push(...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null, alvos)));
+      faltam.push(
+        ...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null, alvos, { cortadas })),
+      );
       resultado.conferidas += ids.length;
       depoisDe = ids[ids.length - 1];
       if (r.rows.length < CONFERENCIA_POR_PAGINA) break;
@@ -4574,13 +4585,28 @@ async function conferirEnvioPorId(fila) {
       resultado.presas.push({ tabela: t.tabela, linhas: faltam.length, faltamNaNuvem: true });
       continue;
     }
-    console.warn(`descarregar: ${t.tabela}: ${faltam.length} linha(s) que o cursor do envio já tinha passado NÃO estavam na nuvem — reenviando pelo id`);
+    const lacunas = faltam.length - cortadas.size;
+    console.warn(`descarregar: ${t.tabela}: ${textoDoQueFalta(lacunas, cortadas.size)} — reenviando pelo id`);
     resultado.reenviadas += await reenviarOQueFalta(t.tabela, faltam, Array.isArray(modo) ? modo : null, fila);
-    try {
-      await reportarTelemetria('sync', 'descarga_faltava_na_nuvem', `${t.tabela}: ${faltam.length} linha(s) atrás do cursor do envio reenviada(s) pela conferência final (EDGE-R3-01)`);
-    } catch { /* best-effort */ }
+    // Chegando aqui o reenvio deu certo (a falha sobe e a recusada fica na fila): o reparo funcionou — aviso, não erro. E só a
+    // lacuna de verdade: a cópia da nuvem cortada no milissegundo é o efeito da troca de versão, não linha que não chegou
+    // (achado do vigia de 10/12/2026: 11 "erros" numa descarga que não perdeu nada).
+    if (lacunas > 0) {
+      try {
+        await reportarTelemetria('sync', 'descarga_faltava_na_nuvem', `${t.tabela}: ${lacunas} linha(s) que o cursor do envio já tinha passado não estavam na nuvem (ou estavam mais velhas) — reenviada(s) pela conferência final (EDGE-R3-01)`, 'warn');
+      } catch { /* best-effort */ }
+    }
   }
   return resultado;
+}
+
+// A frase do log das duas conferências: a lacuna de verdade (a linha que não chegou ou chegou mais velha) separada da cópia da
+// nuvem cortada no milissegundo (enviada por um servidor da loja de antes da 1.30.19 — só o microssegundo as separa).
+function textoDoQueFalta(lacunas, cortadas) {
+  const partes = [];
+  if (lacunas > 0) partes.push(`${lacunas} linha(s) que o cursor do envio já tinha passado NÃO estavam na nuvem (ou estavam mais velhas)`);
+  if (cortadas > 0) partes.push(`${cortadas} linha(s) com a versão da nuvem cortada no milissegundo (enviada por um servidor de antes da 1.30.19)`);
+  return partes.join('; ');
 }
 
 // ===== CONFERÊNCIA CONTÍNUA POR ID (EDGE-R1-51, auditoria do edge, rodada 1 do prompt único, 04/12/2026) =====
@@ -4689,16 +4715,19 @@ async function conferirEnvioContinuo(fila) {
         if (r.rows.length) {
           const ids = r.rows.map((x) => x.id);
           const versoes = r.rows.map((x) => versaoDoEnvio(x.v));
-          const faltam = await perguntarOQueFalta(t.tabela, t.cursor, ids, versoes, null, { esperar429: false });
+          const cortadas = new Set();
+          const faltam = await perguntarOQueFalta(t.tabela, t.cursor, ids, versoes, null, { esperar429: false, cortadas });
           if (faltam.length) {
-            console.warn(
-              `  conferência do envio: ${t.tabela}: ${faltam.length} linha(s) que o cursor do envio já tinha passado NÃO estavam ` +
-                'na nuvem (ou estavam mais velhas) — reenviando pelo id (EDGE-R1-51)',
-            );
+            const lacunas = faltam.length - cortadas.size;
+            console.warn(`  conferência do envio: ${t.tabela}: ${textoDoQueFalta(lacunas, cortadas.size)} — reenviando pelo id (EDGE-R1-51)`);
             reenviadas += await reenviarOQueFalta(t.tabela, faltam, Array.isArray(modo) ? modo : null, fila);
-            try {
-              await reportarTelemetria('sync', 'envio_faltava_na_nuvem', `${t.tabela}: ${faltam.length} linha(s) atrás do cursor do envio reenviada(s) pela conferência contínua (EDGE-R1-51)`);
-            } catch { /* best-effort */ }
+            // O reparo funcionou (a falha do reenvio sobe para o `catch` da rodada): aviso, e só da lacuna de verdade (achado
+            // do vigia de 10/12/2026 — como na conferência final).
+            if (lacunas > 0) {
+              try {
+                await reportarTelemetria('sync', 'envio_faltava_na_nuvem', `${t.tabela}: ${lacunas} linha(s) que o cursor do envio já tinha passado não estavam na nuvem (ou estavam mais velhas) — reenviada(s) pela conferência contínua (EDGE-R1-51)`, 'warn');
+              } catch { /* best-effort */ }
+            }
           }
           const ultima = r.rows[r.rows.length - 1];
           p.pos = `${ultima.kc}|${ultima.id}`;

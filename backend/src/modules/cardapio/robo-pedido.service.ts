@@ -46,6 +46,7 @@ export const RESPOSTA_DO_PEDIDO_NO_CHAT = {
 };
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { ehServidorLocal } from '../../common/modo';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
@@ -745,8 +746,20 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * Muda o carrinho aberto (cria se não houver) numa transação curta: trava a linha, aplica a mudança e sobe a versão.
    * A mudança recebe o carrinho como está AGORA (duas mensagens ao mesmo tempo não se atropelam) e pode recusar. Mudança
    * que não muda nada (a IA repetiu a chamada) não sobe a versão: o resumo que o cliente viu continua valendo.
+   *
+   * IMPASSE (achado do vigia de 10/12/2026, ERR-481): duas mensagens do mesmo cliente ao mesmo tempo podem se cruzar nas
+   * travas (o `vencer` e o `insert … on conflict` antes do `for update`) e o Postgres derruba uma com 40P01 — a ferramenta
+   * da IA falhava ("mexer_no_pedido falhou: deadlock detected"). A transação só grava no banco, com chave e `on conflict`,
+   * e a mudança é pura (recebe o carrinho de AGORA): refeita do começo, dá o mesmo resultado que daria sem o cruzamento.
    */
   private async mudar(ctx: Contexto, mudanca: (c: Carrinho) => Mudanca | Recusa): Promise<Mudou> {
+    return repetirNoImpasse(() => this.mudarUmaVez(ctx, mudanca), {
+      aoRepetir: (tentativa, e: any) =>
+        this.logger.warn(`carrinho: ${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)} — refazendo (tentativa ${tentativa + 1})`),
+    });
+  }
+
+  private async mudarUmaVez(ctx: Contexto, mudanca: (c: Carrinho) => Mudanca | Recusa): Promise<Mudou> {
     return this.db.transaction(async (tx: any) => {
       await this.vencer(tx, ctx);
       // Um aberto por cliente (índice único parcial): a corrida de duas mensagens cai no "do nothing".

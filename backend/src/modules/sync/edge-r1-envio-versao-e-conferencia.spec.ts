@@ -139,6 +139,7 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
   const ctx = { tenantId: T, unidadeId: LOJA, equipamentoId: SERVIDOR, token: TOKEN };
   const enviadas: any[] = []; // as linhas de comanda que chegaram ao push
   const errosDaNuvem: string[] = [];
+  const telemetrias: any[] = []; // o que o daemon mandou ao /edge/telemetria
   const umaHoraAtras = new Date(Date.now() - 3600_000).toISOString();
 
   const daemon = (modo: string) =>
@@ -191,6 +192,10 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
         if (caminho === '/sync/pedidos-pendentes') {
           return json(200, req.method === 'GET' ? await svc.pedidosPendentes(T, LOJA) : await svc.pedidosPorId(T, JSON.parse(corpo || '{}').ids ?? [], LOJA));
         }
+        if (req.method === 'POST' && caminho === '/edge/telemetria') {
+          telemetrias.push(JSON.parse(corpo || '{}'));
+          return json(200, {});
+        }
         if (caminho.startsWith('/edge/')) return json(200, caminho.startsWith('/edge/comandos') ? [] : {});
         return json(404, { message: 'rota desconhecida' });
       } catch (e: any) {
@@ -215,6 +220,7 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
   beforeEach(async () => {
     await estadoLimpo();
     enviadas.length = 0;
+    telemetrias.length = 0;
   });
 
   // A mesma comanda nos dois lados: na nuvem com o texto e a versão dela; aqui com os da loja.
@@ -267,6 +273,76 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
     const d2 = await daemon('--descarregar');
     expect(d2.codigo).toBe(0);
     expect(d2.saida).toMatch(/conferência final pelo id — \d+ linha\(s\) conferida\(s\) na nuvem\n/);
+    // O reparo funcionou: aviso, não erro (ERR-1757, #1712).
+    expect(telemetrias.filter((x) => x.tipo === 'descarga_faltava_na_nuvem').map((x) => x.nivel)).toEqual(['warn']);
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  // Achado do vigia de 10/12/2026: a descarga da troca 1.30.18 → 1.30.19 acusou 243 comandas "que NÃO estavam na nuvem" e mandou
+  // 11 telemetrias de erro — e nada faltava: a 1.30.18 subia a versão cortada no milissegundo (a nuvem guardou .746000) e a loja
+  // tinha .746474. A nuvem agora diz quais "faltam" só por isso; o reenvio continua (alinha a precisão), a frase separa as duas e
+  // a telemetria (aviso) é só da lacuna de verdade.
+  it('a descarga separa a cópia da nuvem cortada no milissegundo da lacuna de verdade (só esta vai à telemetria)', async () => {
+    const cortada = await comandaNosDoisLados(
+      { obs: 'o mesmo texto', v: '2026-12-07T15:00:05.456000Z' },
+      { obs: 'o mesmo texto', v: '2026-12-07T15:00:05.456789Z' },
+    );
+    const editada = await comandaNosDoisLados(
+      { obs: 'texto da nuvem', v: '2026-12-07T15:00:05.123100Z' },
+      { obs: 'texto da loja', v: '2026-12-07T15:00:05.123900Z' },
+    );
+    const d = await daemon('--descarregar');
+    if (d.codigo !== 0) throw new Error(`--descarregar saiu ${d.codigo}:\n${d.saida.slice(-3000)}\nerros da nuvem: ${errosDaNuvem.join('\n')}`);
+    expect(d.saida).toMatch(
+      /comanda: 1 linha\(s\) que o cursor do envio já tinha passado NÃO estavam na nuvem \(ou estavam mais velhas\); 1 linha\(s\) com a versão da nuvem cortada no milissegundo/,
+    );
+    expect(d.saida).toMatch(/conferência final pelo id — \d+ linha\(s\) conferida\(s\) na nuvem, 2 reenviada\(s\)/);
+    // As duas reenviadas: a nuvem fica com a versão inteira da loja (e a edição dela).
+    expect(await naNuvem(cortada)).toEqual({ obs: 'o mesmo texto', v: '2026-12-07T15:00:05.456789Z' });
+    expect(await naNuvem(editada)).toEqual({ obs: 'texto da loja', v: '2026-12-07T15:00:05.123900Z' });
+    // Uma telemetria só, em aviso, contando só a lacuna de verdade (antes: "2 linha(s)", em erro).
+    const avisos = telemetrias.filter((x) => x.tipo === 'descarga_faltava_na_nuvem');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ origem: 'sync', nivel: 'warn' });
+    expect(avisos[0].mensagem).toMatch(/^comanda: 1 linha\(s\) que o cursor do envio já tinha passado não estavam na nuvem/);
+
+    // Só cópias cortadas (o caso inteiro da troca de versão): o reenvio acontece, a frase não diz "NÃO estavam" e nada vai à
+    // telemetria.
+    telemetrias.length = 0;
+    const outra = await comandaNosDoisLados(
+      { obs: 'outro texto', v: '2026-12-07T15:00:06.789000Z' },
+      { obs: 'outro texto', v: '2026-12-07T15:00:06.789001Z' },
+    );
+    const d2 = await daemon('--descarregar');
+    if (d2.codigo !== 0) throw new Error(`--descarregar saiu ${d2.codigo}:\n${d2.saida.slice(-3000)}`);
+    expect(d2.saida).toMatch(/comanda: 1 linha\(s\) com a versão da nuvem cortada no milissegundo/);
+    expect(d2.saida).not.toMatch(/NÃO estavam na nuvem/);
+    expect(d2.saida).toMatch(/conferência final pelo id — \d+ linha\(s\) conferida\(s\) na nuvem, 1 reenviada\(s\)/);
+    expect(await naNuvem(outra)).toEqual({ obs: 'outro texto', v: '2026-12-07T15:00:06.789001Z' });
+    expect(telemetrias.filter((x) => x.tipo === 'descarga_faltava_na_nuvem')).toEqual([]);
+    expect(errosDaNuvem).toEqual([]);
+  });
+
+  it('a conferência contínua separa as duas do mesmo jeito (EDGE-R1-51)', async () => {
+    const cortada = await comandaNosDoisLados(
+      { obs: 'contínua igual', v: '2026-12-07T15:00:07.321000Z' },
+      { obs: 'contínua igual', v: '2026-12-07T15:00:07.321654Z' },
+    );
+    const editada = await comandaNosDoisLados(
+      { obs: 'contínua nuvem', v: '2026-12-07T15:00:07.654100Z' },
+      { obs: 'contínua loja', v: '2026-12-07T15:00:07.654900Z' },
+    );
+    const r = await daemon('--um-ciclo');
+    expect(r.saida).toMatch(/sync ok/);
+    expect(r.saida).toMatch(
+      /conferência do envio: comanda: 1 linha\(s\) que o cursor do envio já tinha passado NÃO estavam na nuvem \(ou estavam mais velhas\); 1 linha\(s\) com a versão da nuvem cortada no milissegundo/,
+    );
+    expect(await naNuvem(cortada)).toEqual({ obs: 'contínua igual', v: '2026-12-07T15:00:07.321654Z' });
+    expect(await naNuvem(editada)).toEqual({ obs: 'contínua loja', v: '2026-12-07T15:00:07.654900Z' });
+    const avisos = telemetrias.filter((x) => x.tipo === 'envio_faltava_na_nuvem');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ origem: 'sync', nivel: 'warn' });
+    expect(avisos[0].mensagem).toMatch(/^comanda: 1 linha\(s\)/);
     expect(errosDaNuvem).toEqual([]);
   });
 
@@ -280,6 +356,22 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
     expect((await conferir('comanda', 'updated_at', [id], ['2026-12-07T15:00:02.123100Z'])).faltam).toEqual([]);
     // O servidor da loja antigo (a versão cortada no milissegundo) continua sem acusar a mais nova da nuvem.
     expect((await conferir('comanda', 'updated_at', [id], ['2026-12-07T15:00:02.123Z'])).faltam).toEqual([]);
+    // Achado do vigia de 10/12/2026: a edição de verdade no mesmo milissegundo (a cópia daqui com o microssegundo) NÃO vem marcada
+    // como "cortada"; a cópia daqui sem nada abaixo do milissegundo e igual à da loja cortada nele, sim; a mais velha noutro
+    // milissegundo e a que não existe aqui, não. A resposta sem nenhuma cortada fica a de sempre (`{ faltam }`).
+    expect(await conferir('comanda', 'updated_at', [id], ['2026-12-07T15:00:02.123900Z'])).toEqual({ faltam: [id] });
+    const cortada = await comandaNosDoisLados(
+      { obs: 'igual', v: '2026-12-07T15:00:02.456000Z' },
+      { obs: 'igual', v: '2026-12-07T15:00:02.456789Z' },
+    );
+    const ausente = randomUUID();
+    expect(
+      await conferir('comanda', 'updated_at', [cortada, id, ausente], [
+        '2026-12-07T15:00:02.456789Z', '2026-12-07T15:00:02.123900Z', '2026-12-07T15:00:02.999999Z',
+      ]),
+    ).toEqual({ faltam: expect.arrayContaining([cortada, id, ausente]), cortadasNoMilissegundo: [cortada] });
+    expect(await conferir('comanda', 'updated_at', [cortada], ['2026-12-07T15:00:02.457500Z'])).toEqual({ faltam: [cortada] });
+    expect(await conferir('comanda', 'updated_at', [cortada], ['2026-12-07T15:00:02.456000Z'])).toEqual({ faltam: [] });
     // A tabela que só acrescenta (`on conflict do nothing`, sem coluna de alteração — a baixa por lote): o que subiu com a versão
     // cortada no milissegundo (o servidor de antes) não falta pela versão com o microssegundo — o reenvio não mudaria a cópia
     // daqui e ela faltaria para sempre.
@@ -290,7 +382,8 @@ descrever('EDGE-R1-80: a edição mais nova no mesmo milissegundo sobe e a confe
       ]);
     });
     expect((await conferir('movimento_lote', 'created_at', [mov], ['2026-12-07T15:00:03.123900Z'])).faltam).toEqual([]);
-    expect((await conferir('movimento_lote', 'created_at', [mov], ['2026-12-07T15:00:04.000000Z'])).faltam).toEqual([mov]);
+    // Fora da coluna do desempate não há "cortada": a comparação já é no milissegundo.
+    expect(await conferir('movimento_lote', 'created_at', [mov], ['2026-12-07T15:00:04.000000Z'])).toEqual({ faltam: [mov] });
     // O comprovante do TEF (lateral C-L2) sobe pela coluna de ALTERAÇÃO dele (`atualizado_em`): é a coluna do desempate, pelo
     // valor inteiro — a cópia daqui em .123100 falta diante da loja em .123900 (o reenvio agora a atualiza).
     const tef = randomUUID();
