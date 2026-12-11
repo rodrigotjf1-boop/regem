@@ -17,6 +17,11 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **O cardápio em imagem avisa que dá para pedir a foto de um produto pelo nome (11/12; pedido do dono — "se quiser ver a foto
+  de algum produto so dizer o nome e pedir, ex 'Me envia a foto do trio 08'"; ramo `feat/cardapio-imagem-aviso-foto`; sem
+  migration) — depois do `.exe` 1.30.19. SÓ NUVEM:** a legenda da última imagem ganha a linha "📷 Quer ver a foto de algum
+  produto? É só pedir pelo nome, por exemplo: …", com o atendente ligado e um produto com foto de exemplo. Muda pelo deploy do
+  merge; o `.zip` não tem efeito na loja. Sem `.exe` nem APK.
 - **O cardápio em imagem no WhatsApp (11/12; pedido do dono — "um arquivo png… do cardápio da loja… para pessoas com
   dificuldades de acesso à internet"; PC-1 a PC-4; ramo `feat/cardapio-em-imagem`; sem migration; instruções do atendente
   `.f91`) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem efeito na loja — o "Enviar cardápio" do servidor da loja

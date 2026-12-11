@@ -1,5 +1,15 @@
 import { BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { CardapioEmImagemService, GUARDAR_AS_ANTIGAS_MS, folhasParaApagar, legendasDasFolhas, lerNomeDaFolha, nomeDaFolha } from './cardapio-em-imagem.service';
+import { escolherProduto } from '../../whatsapp/foto-do-produto';
+import {
+  CardapioEmImagemService,
+  GUARDAR_AS_ANTIGAS_MS,
+  artigoDoExemplo,
+  dicaDaFoto,
+  folhasParaApagar,
+  legendasDasFolhas,
+  lerNomeDaFolha,
+  nomeDaFolha,
+} from './cardapio-em-imagem.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -49,6 +59,79 @@ describe('cardápio em imagem — os nomes, a limpeza e as legendas', () => {
     ]);
     expect(legendasDasFolhas('', 3, '', 1)[2]).toBe('Cardápio (3 de 3)\n1 item não coube nas imagens: está no link.');
     expect(legendasDasFolhas('L', 3, 'https://x', 12)[2]).toBe('Cardápio · L (3 de 3)\n12 itens não couberam nas imagens: estão no link.\nCom as fotos: https://x');
+  });
+
+  it('o aviso da foto vai por último, só na última folha', () => {
+    expect(legendasDasFolhas('L', 2, 'https://x', 0, '📷 dica')).toEqual(['Cardápio · L (1 de 2)', 'Cardápio · L (2 de 2)\nCom as fotos: https://x\n📷 dica']);
+    expect(legendasDasFolhas('L', 1, 'https://x', 0, null)).toEqual(['Cardápio · L\nCom as fotos: https://x']);
+  });
+});
+
+// O aviso da foto do produto (pedido do dono de 11/12/2026: "se quiser ver a foto de algum produto, só dizer o nome e pedir,
+// ex. 'Me envia a foto do trio 08'"): só com o atendente ligado e um produto com foto que o pedido acha pelo nome.
+describe('cardápio em imagem — o aviso da foto do produto', () => {
+  const FOTO = 'https://s/produto.jpg';
+  const menu = (produtos: any[], robo: any = { ativo: true }) => ({
+    loja: { nome: 'Mister Burguer' },
+    categorias: [
+      { id: 'c2', nome: 'Trios' },
+      { id: 'c1', nome: 'Lanches' },
+    ],
+    produtos,
+    robo,
+  });
+  const p = (id: string, categoriaId: string, nome: string, o: any = {}) => ({ id, categoriaId, nome, precoVenda: 20, ...o });
+
+  it('"do", "da" ou "de" pela primeira palavra do nome', () => {
+    expect(artigoDoExemplo('Trio 08')).toBe('do');
+    expect(artigoDoExemplo('X-Bacon')).toBe('do');
+    expect(artigoDoExemplo('Açaí 500 ml')).toBe('do');
+    expect(artigoDoExemplo('Batata frita')).toBe('da');
+    expect(artigoDoExemplo('PORÇÃO de calabresa')).toBe('da');
+    expect(artigoDoExemplo('Guaraná lata')).toBe('de');
+    expect(artigoDoExemplo('')).toBe('de');
+  });
+
+  it('o exemplo é o 1º produto com foto e à venda, na ordem da folha; o nome comprido ou vazio fica de fora', () => {
+    const produtos = [
+      p('l1', 'c1', 'X-Bacon', { imagemRef: FOTO }),
+      p('t1', 'c2', 'Trio 07'),
+      p('t2', 'c2', 'Trio 06', { imagemRef: FOTO, esgotado: true }),
+      p('t3', 'c2', 'Trio com dois hambúrgueres e batata grande', { imagemRef: FOTO }),
+      p('t4', 'c2', '🍔', { imagemRef: FOTO }),
+      p('t5', 'c2', 'Trio 05', { imagemRef: '   ' }),
+      p('t6', 'c2', 'Trio 08', { imagemRef: FOTO }),
+    ];
+    expect(dicaDaFoto(menu(produtos))).toBe('📷 Quer ver a foto de algum produto? É só pedir pelo nome, por exemplo: "Me envia a foto do Trio 08".');
+    // Sem os trios com foto, vale o lanche (a categoria seguinte).
+    expect(dicaDaFoto(menu(produtos.slice(0, 6)))).toBe('📷 Quer ver a foto de algum produto? É só pedir pelo nome, por exemplo: "Me envia a foto do X-Bacon".');
+    // O de categoria desconhecida vem depois das categorias.
+    expect(dicaDaFoto(menu([p('s1', 'outra', 'Batata frita', { imagemRef: FOTO }), p('l1', 'c1', 'Lanche 1')]))).toContain('"Me envia a foto da Batata frita"');
+  });
+
+  it('sem o aviso: o atendente desligado, nenhum produto com foto, ou o exemplo que o pedido não acha sozinho', () => {
+    const comFoto = [p('t6', 'c2', 'Trio 08', { imagemRef: FOTO })];
+    expect(dicaDaFoto(menu(comFoto, { ativo: false }))).toBeNull();
+    expect(dicaDaFoto({ ...menu(comFoto), robo: undefined })).toBeNull();
+    expect(dicaDaFoto({ ...menu(comFoto), robo: { ligado: true } })).toBeNull();
+    expect(dicaDaFoto(menu([p('t1', 'c2', 'Trio 07'), p('l1', 'c1', 'X-Bacon')]))).toBeNull();
+    // Um produto chamado "Foto" casa com a própria frase do exemplo: o pedido acharia dois produtos — nenhum exemplo serve.
+    expect(dicaDaFoto(menu([...comFoto, p('f1', 'c1', 'Foto')]))).toBeNull();
+  });
+
+  it('o exemplo do aviso, pedido do jeito que está escrito, acha esse produto e manda a foto dele (`escolherProduto`)', () => {
+    const produtos = [p('t7', 'c2', 'Trio 07', { imagemRef: FOTO }), p('n7', 'c1', 'Número 07', { imagemRef: FOTO }), p('t8', 'c2', 'Trio 08', { imagemRef: FOTO })];
+    const dica = dicaDaFoto(menu(produtos))!;
+    const pedido = /"([^"]+)"/.exec(dica)![1];
+    expect(pedido).toBe('Me envia a foto do Trio 07');
+    const escolha = escolherProduto({
+      idDoLink: null,
+      produtos: produtos.map((x) => ({ id: x.id, nome: x.nome, imagem: x.imagemRef })),
+      pergunta: pedido,
+      resposta: 'Aqui está!',
+      linkDeProduto: false,
+    });
+    expect(escolha).toMatchObject({ ids: ['t7'], motivo: 'foto_pedida' });
   });
 });
 
@@ -131,6 +214,23 @@ describe('CardapioEmImagemService.imagens', () => {
     expect(r.legendas).toEqual(['Cardápio · Mister Burguer (1 de 2)', 'Cardápio · Mister Burguer (2 de 2)\nCom as fotos: https://app.dmsregem.com/c/tok']);
     // Pasta vazia: nada a apagar.
     expect(midia.chamadas.some((c: any[]) => c[0] === 'apagar')).toBe(false);
+  }, 30_000);
+
+  it('com o atendente ligado e um produto com foto, a última legenda avisa que dá para pedir a foto pelo nome', async () => {
+    const comRobo = (ativo: boolean) => {
+      const menu: any = menuCom(3);
+      menu.robo = { ...menu.robo, ativo };
+      menu.produtos[1] = { ...menu.produtos[1], id: 'p2', nome: 'X-Bacon', imagemRef: 'https://s/x2.jpg' };
+      return { ...cardapioFalso(), menu: async () => menu };
+    };
+    const r = await montar({ cardapio: comRobo(true) }).svc.imagens(TENANT);
+    expect(r.legendas).toEqual([
+      'Cardápio · Mister Burguer\nCom as fotos: https://app.dmsregem.com/c/tok\n📷 Quer ver a foto de algum produto? É só pedir pelo nome, por exemplo: "Me envia a foto do X-Bacon".',
+    ]);
+    // Atendente desligado: sem o aviso. O aviso não entra no desenho — as imagens são as mesmas.
+    const desligado = await montar({ cardapio: comRobo(false) }).svc.imagens(TENANT);
+    expect(desligado.legendas).toEqual(['Cardápio · Mister Burguer\nCom as fotos: https://app.dmsregem.com/c/tok']);
+    expect(r.urls).toEqual(desligado.urls);
   }, 30_000);
 
   it('o mesmo conteúdo já guardado: manda as mesmas imagens, sem desenhar de novo', async () => {
