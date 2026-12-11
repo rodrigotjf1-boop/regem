@@ -10,11 +10,11 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.19)
+## Acumulado (NÃO empacotado) — próxima release (1.30.20)
 
-> O `.exe` 1.30.18 saiu em 05/12 da `origin/main` `d3353c03` (seção abaixo) e **nenhum `.zip` foi publicado desde a 1.30.14**:
-> tudo o que está aqui falta no `.zip`. No `.exe` 1.30.18 já está o que entrou na `main` até o #1665; o que entrou DEPOIS
-> não está nele — as entradas acima do #1666, inclusive ele (em 06/12, do tempo estimado até o próprio #1666).
+> O `.exe` 1.30.19 saiu em 10/12 da `origin/main` `d0bd434d` (seção abaixo, depois do #1715) e **nenhum `.zip` foi publicado
+> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está TUDO o que está listado aqui (até o #1715,
+> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não.
 
 - **Auditoria do Estoque R2 — PDF de `5c7029a2` (os parciais EST-R1-87 e EST-R1-97 e os novos EST-R2-24 e EST-R2-25), num PR
   (10/12; PR #1715; ramo `fix/aud-est-5c7029a2`; sem migration; ERR-1759 a ERR-1762).** (1) A nota avulsa reenviada com a mesma chave
@@ -668,7 +668,34 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.19` — gerada em 10/12/2026 da `origin/main` `d0bd434d` (depois do #1715), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 224.566.999 bytes, SHA-256 `4B82B0CD175826637D751FC04E73C19CC41337991C5940CA108B0429EDD371FB`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; o único aviso = o carimbo do `.iss`; Node 24.22.1; ponte 0.8.0)
+e Inno 7 (627 s), numa worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao
+dono em `Documentos\Regem - release 1.30.19 (10-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. Pedido do
+dono de 10/12 ("ao final das tarefas criar um .exe atualizado"). **Postgres do pacote trocado para a 17.12** (era a 17.10; a
+seção 8 do preflight, do #1710, exige a linha 17 com a mínima 17.12): o `postgresql-17.12-3-windows-x64-binaries.zip`
+da EnterpriseDB (386.250.119 bytes, SHA-256 `6ae2465747d38647b156ad2465b16a3e463e88e4b22bd8e154333144c7b04ef4`), baixado com o
+sim do dono, assinatura "EnterpriseDB Corporation" válida no `postgres.exe`, `initdb`, `pg_dump` e `pg_restore`, e testado antes
+(banco criado, extensão, cópia e leitura integral pelo `pg_restore`). Na `bundle\pgsql` só o que o `.iss` leva (`bin`, `lib`,
+`share` e as licenças); a 17.10 ficou ao lado em `bundle\pgsql-17.10` para voltar, se preciso. ⚠️ Extrair com o `tar` do
+Windows (ou o pacote inteiro): o `unzip` com padrão `'pgsql/share/*'` deixou as subpastas de fora e o `initdb` falhou sem o
+`share\timezonesets`. A 17.12 não traz o `libwinpthread-1.dll` (a 17.10 trazia, só para o `libintl-9.dll`): nada da 17.12
+depende dele. **INSTALADA no servidor da loja piloto em 10/12/2026 (11:41–11:47)**, com a loja fechada, de casa, a pedido do dono
+("instalar o novo .exe no servidor acessar via i7"), como a 1.30.18: o `scp` pelo i7 (531 s; SHA-256 conferido no servidor), o
+assistente aberto na tela do servidor por uma tarefa agendada interativa (removida), o dono pela Área de Trabalho Remota pelo
+túnel do i7 (só para o 192.168.1.14, com NLA; a `LimitBlankPasswordUse` desligada só durante, com o aval do dono) — e no fim
+tudo voltou (sessão devolvida à tela física pelo `tscon`, a proteção religada, a Área Remota desligada e em Manual, a regra do
+firewall apagada, o túnel fechado). Reinstalação limpa: a cópia cifrada `pre-reinstalacao-20261210-114330`, o banco novo com as
+migrations 559, 563, 566, 569 e 570 (as outras desde a 557 puladas, só nuvem), os serviços subiram sozinhos, a carga pelo retrato
+(71.203 linhas em 11:46:27) e o primeiro "sync ok" às 11:47:52. Conferido: o `/ping` na 1.30.19 com o banco e as rotinas, o
+Postgres da loja na 17.12, os 5 serviços de pé e automáticos, o app 200 na 3001, as tarefas `RegemEdgeUpdate`,
+`RegemEdgeRollback` e `RegemEdgeBackup` (SISTEMA), o ícone do servidor e a ponte do chat abertos na sessão do console, os 9
+usuários da loja no banco local, e o `edge_status` na 1.30.19 em `sync_ok` (11:47:54). **O que leva:** tudo o que entrou na
+`main` desde a 1.30.18 até o #1715 (49 PRs; as entradas do Acumulado acima — elas ficam lá porque o `.zip` não saiu).
+
+## Release anterior: `1.30.18` — gerada em 05/12/2026 da `origin/main` `d3353c03` (depois do #1665), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 223.650.861 bytes, SHA-256 `50DAC72B1CB3D6F311970B7876116D7D0D57F7C92226F3E08AFAC17D9ADEE391`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; `VERSAO_QUE_DEVOLVE_NO_PIX` = 1.30.18) e Inno 7 (918 s), numa
