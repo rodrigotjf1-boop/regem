@@ -186,6 +186,110 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
     await ctx.close();
   }
 
+  // ── Ordens › Relatório (EST-R3-14 da rodada 3; V64): 90 dias e logo 7, a resposta de 7 chega primeiro e a de 90 depois — a de 90
+  // trocava os totais (oito ordens sob "últimos 7 dias"); falhando, o erro dela apagava a leitura boa. Agora só a mais nova pinta ──
+  {
+    const ordensDe = (n, dias) => ({
+      resumo: {
+        ordens: n,
+        totais: [{ unidade: 'kg', ordens: n, planejado: n, produzido: n, quebra: 0, aderencia: 100 }],
+        unidadeTotal: 'kg',
+        planejadoTotal: n,
+        produzidoTotal: n,
+        quebraTotal: 0,
+        aderenciaMedia: 100,
+      },
+      itens: Array.from({ length: n }, (_, i) => ({ id: `o${dias}-${i}`, fichaNome: `Ficha de ${dias} dias ${i + 1}`, dataProducao: '2026-11-14', planejada: 1, produzida: 1, quebra: 0, unidade: 'kg' })),
+    });
+    const { ctx, page, erros } = await abrir(1280, '/ordens-producao', '[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    let soltar90 = null; // a resposta de 90 dias fica segura até a de 7 pintar a tela
+    let falhar90 = false;
+    // Registrada depois da do `abrir`, esta responde primeiro; o resto segue para a de sempre (V47: casa pelas partes da URL).
+    await page.route('**/api/v1/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (!u.pathname.endsWith('/ordens-producao/relatorio')) return route.fallback();
+      const dias = u.searchParams.get('dias');
+      if (dias === '90') {
+        await new Promise((r) => (soltar90 = r));
+        return falhar90 ? responder(route, { statusCode: 500, message: 'Falha simulada da leitura de 90 dias' }, 500) : responder(route, ordensDe(8, 90));
+      }
+      if (dias === '7') return responder(route, ordensDe(7, 7));
+      return responder(route, ORDENS);
+    });
+    await page.click('[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    await page.waitForSelector('text=Pão de hambúrguer', { timeout: 10000 });
+    const secao = page.locator('section[aria-labelledby="relatorio-titulo"]');
+    const status = secao.locator('p[role="status"]');
+    const planejado = () =>
+      page.locator('dl[aria-label="Totais do período"] > div').filter({ has: page.locator('dt', { hasText: /^Planejado$/ }) }).locator('dd span').allInnerTexts();
+    for (const falha of [false, true]) {
+      const caso = falha ? 'a leitura de 90 dias falha depois' : 'a resposta de 90 dias chega depois';
+      falhar90 = falha;
+      soltar90 = null;
+      await page.selectOption('#relatorio-periodo', '30');
+      await page.waitForFunction(() => /últimos 30 dias/.test(document.querySelector('section[aria-labelledby="relatorio-titulo"] p[role="status"]')?.textContent ?? ''), null, { timeout: 10000 });
+      await page.selectOption('#relatorio-periodo', '90');
+      for (let i = 0; i < 200 && !soltar90; i++) await page.waitForTimeout(25); // o pedido de 90 dias já saiu e está seguro
+      await page.selectOption('#relatorio-periodo', '7');
+      await page.waitForSelector('text=Ficha de 7 dias 1', { timeout: 10000 });
+      const chegou90 = page.waitForResponse((r) => new URL(r.url()).searchParams.get('dias') === '90', { timeout: 10000 });
+      soltar90?.();
+      await chegou90;
+      await page.waitForTimeout(400); // o tempo de a resposta velha (se valesse) pintar a tela
+      const texto = (await status.innerText()).trim();
+      ok(texto === '7 ordens concluídas · últimos 7 dias', `ordens (${caso}): o rótulo e a contagem seguem os de 7 dias ("${texto}")`);
+      const linhas = await planejado();
+      ok(JSON.stringify(linhas) === JSON.stringify(['7 kg']), `ordens (${caso}): os totais seguem os de 7 dias (${linhas.join(' | ')})`);
+      ok((await page.locator('text=Ficha de 90 dias').count()) === 0, `ordens (${caso}): nenhuma ordem da leitura de 90 dias na tabela`);
+      ok((await secao.locator('[role="alert"]').count()) === 0, `ordens (${caso}): nenhum erro por cima da leitura boa`);
+      ok((await page.locator('#relatorio-periodo').inputValue()) === '7', `ordens (${caso}): o seletor continua em 7 dias`);
+    }
+    ok(erros.length === 0, `ordens (respostas fora de ordem): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── Ordens › Relatório (EST-R3-15 da rodada 3): 0,4 g planejados e 0,2 g feitos (somados em kg pelo servidor) apareciam "0 kg" e
+  // "0 kg" com 50%; agora em grama, e nenhum valor diferente de zero vira "0" ──
+  {
+    const MINIMO = {
+      resumo: {
+        ordens: 2,
+        totais: [
+          { unidade: 'kg', ordens: 1, planejado: 0.0004, produzido: 0.0002, quebra: 0.0002, aderencia: 50 },
+          { unidade: 'litro', ordens: 1, planejado: 0.25, produzido: 0.2, quebra: 0.05, aderencia: 80 },
+        ],
+        unidadeTotal: null,
+        planejadoTotal: null,
+        produzidoTotal: null,
+        quebraTotal: null,
+        aderenciaMedia: null,
+      },
+      itens: [
+        { id: 'm1', fichaNome: 'Açafrão moído', dataProducao: '2026-11-14', planejada: 0.0004, produzida: 0.0002, quebra: 0.0002, unidade: 'kg' },
+        { id: 'm2', fichaNome: 'Essência de baunilha', dataProducao: '2026-11-14', planejada: 250, produzida: 200, quebra: 50, unidade: 'ml' },
+      ],
+    };
+    const { ctx, page, erros } = await abrir(1280, '/ordens-producao', '[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    await page.route('**/api/v1/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (!u.pathname.endsWith('/ordens-producao/relatorio')) return route.fallback();
+      return responder(route, MINIMO);
+    });
+    await page.click('[aria-label="Partes de Ordens de produção"] button:has-text("Relatório")');
+    await page.waitForSelector('text=Açafrão moído', { timeout: 10000 });
+    const linhasDo = (rotulo) =>
+      page.locator('dl[aria-label="Totais do período"] > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${rotulo}$`) }) }).locator('dd span').allInnerTexts();
+    const plan = await linhasDo('Planejado');
+    const prod = await linhasDo('Produzido');
+    ok(JSON.stringify(plan) === JSON.stringify(['0,4 grama', '250 ml']), `ordens (massa pequena): Planejado em grama e ml (${plan.join(' | ')})`);
+    ok(JSON.stringify(prod) === JSON.stringify(['0,2 grama', '200 ml']), `ordens (massa pequena): Produzido em grama e ml (${prod.join(' | ')})`);
+    // A linha da tabela ou o cartão (a lista decide pelo espaço — V45): o texto da ordem nos dois.
+    const linha = (await page.locator('main tr, main li').filter({ hasText: 'Açafrão moído' }).first().innerText()).replace(/\s+/g, ' ');
+    ok(/0,0004 kg/.test(linha) && /0,0002 kg/.test(linha) && !/\b0 kg/.test(linha), `ordens (massa pequena): a linha da ordem não vira "0 kg" (${linha})`);
+    ok(erros.length === 0, `ordens (massa pequena): sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── nos cartões: "Editar" abre a forma; "N bairro(s)" abre os bairros ──
   {
     const { ctx, page, erros } = await abrir(375, '/formas-pagamento', 'text=Cartão de crédito na entrega');

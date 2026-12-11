@@ -22,7 +22,9 @@ import { ComprasService } from './compras.service';
 //  EST-R1-85: 10 danificadas de 10 e 12 de 10 ficavam fora de "Com divergência" (a lista contava só a falta).
 //  EST-R1-86: o detalhe da nota devolvia só a data nula para "não sei" e "sem validade". Agora os dois estados, e o lote que recebeu
 //             a data deixa de pedir.
-//  EST-R1-87: a nota 909 salva de novo depois de a resposta se perder criava o 2º rascunho. Agora a chave da intenção dá o id.
+//  EST-R1-87: a nota 909 salva de novo depois de a resposta se perder criava o 2º rascunho. Agora a chave da intenção dá o id. Na
+//             rodada 3 (nota 915), duas tentativas que consultavam a chave antes de a nota existir: agora a criação é serializada
+//             pela chave e a nota dela é lida de novo na transação, antes das conferências do rascunho novo.
 //  Lateral do EST-R1-74 (achado da frente B): o produto excluído com a nota e o pedido na fila da trava recebia os 8 kg. Agora 409.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -571,6 +573,66 @@ descrever('estoque R1 (06/12), frente A: compras e recebimento (Postgres real)',
     expect(await movimentos(farinha)).toEqual([]); // rascunho: nada entrou no estoque
     // Uma chave NOVA com o mesmo formulário segue a regra de agora: a validade obrigatória é exigida (400) e nada é gravado.
     expect(await recusa(recebimentos().create(t, { ...corpo, chave: 'nota-avulsa-87c-0002' } as any, l))).toBeInstanceOf(BadRequestException);
+    expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(1);
+  });
+
+  // EST-R1-87 na rodada 3 (PDF c2a85054): a consulta da chave ficava FORA da transação. Duas tentativas da nota 915 passavam por ela
+  // antes de a nota existir; a 1ª gravava 3 kg, o gestor passava a exigir a validade e a 2ª conferia o produto pela regra de agora
+  // (400) — a gaveta liberava a chave e o envio com "sem validade" criava o 2º rascunho. Agora a criação é serializada pela chave e a
+  // nota da chave é lida de novo dentro da transação, antes das conferências do rascunho novo.
+  it('EST-R1-87 (R3): a 2ª tentativa consultou a chave antes de a 1ª gravar e a validade virou obrigatória antes de ela conferir → devolve a nota 915 (antes: 400 e o 2º rascunho)', async () => {
+    const t = await empresa('Nota R1-87d');
+    const l = await loja(t, 'Loja');
+    const farinha = await insumo(t, 'Farinha R1-87d', 'kg', l);
+    const corpo = () => ({ chave: 'nota-avulsa-87d-0001', notaRef: '915', itens: [{ itemId: farinha, qtdEsperada: 3, qtdRecebida: 3, custoUnitario: 5, unidade: 'kg' }] });
+    // A 2ª tentativa: a consulta da chave de fora da transação roda (a nota ainda não existe) e a tentativa para logo depois dela.
+    const segundaTentativa = recebimentos();
+    const original = (segundaTentativa as any).notaDaChave.bind(segundaTentativa);
+    let soltar!: () => void;
+    const solta = new Promise<void>((r) => (soltar = r));
+    let avisar!: () => void;
+    const consultou = new Promise<void>((r) => (avisar = r));
+    let vezes = 0;
+    jest.spyOn(segundaTentativa as any, 'notaDaChave').mockImplementation(async (...args: any[]) => {
+      const achada = await original(...args);
+      if (vezes++ === 0) {
+        expect(achada).toBeNull(); // a nota ainda não existia quando a 2ª consultou
+        avisar();
+        await solta;
+      }
+      return achada;
+    });
+    const p2 = segundaTentativa.create(t, corpo() as any, l);
+    p2.catch(() => undefined);
+    await consultou;
+    // A 1ª grava inteira (a resposta dela é a que se perde na tela).
+    const primeira: any = await recebimentos().create(t, corpo() as any, l);
+    // O gestor passa a exigir a validade do produto antes de a 2ª conferir o rascunho.
+    await q(`update item_estoque set validade_obrigatoria = true where id = $1`, [farinha]);
+    soltar();
+    const segunda: any = await p2; // antes: 400 "tem validade obrigatória"
+    expect(segunda.id).toBe(primeira.id);
+    // A gaveta não recebeu recusa: a chave continua a mesma, e o envio com "sem validade" é outra intenção → 409, nunca o 2º rascunho.
+    const e = await recusa(recebimentos().create(t, { ...corpo(), itens: [{ ...corpo().itens[0], validadeIndefinida: true }] } as any, l));
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'NOTA_JA_CRIADA', nota: { id: primeira.id, notaRef: '915', itens: 1 } });
+    expect(await q(`select id, nota_ref from recebimento where tenant_id = $1`, [t])).toEqual([{ id: primeira.id, nota_ref: '915' }]);
+    expect((await q(`select count(*)::int as n from recebimento_item where tenant_id = $1`, [t]))[0].n).toBe(1);
+    expect(await movimentos(farinha)).toEqual([]); // rascunho: nada entrou no estoque
+  });
+
+  it('EST-R1-87 (R3): a recusa das conferências diz que nada existe com a chave — a mesma chave com a validade informada cria a nota, uma só', async () => {
+    const t = await empresa('Nota R1-87e');
+    const l = await loja(t, 'Loja');
+    const farinha = await insumo(t, 'Farinha R1-87e', 'kg', l);
+    await q(`update item_estoque set validade_obrigatoria = true where id = $1`, [farinha]);
+    const corpo = { chave: 'nota-avulsa-87e-0001', notaRef: '916', itens: [{ itemId: farinha, qtdEsperada: 3, qtdRecebida: 3, custoUnitario: 5, unidade: 'kg' }] };
+    // Sem a validade exigida: 400, e nada fica gravado com esta chave (nem o cabeçalho).
+    expect(await recusa(recebimentos().create(t, corpo as any, l))).toBeInstanceOf(BadRequestException);
+    expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(0);
+    // A pessoa marca "sem validade" e salva: a gaveta liberou a chave depois da recusa, mas a mesma chave também serviria.
+    const nota: any = await recebimentos().create(t, { ...corpo, itens: [{ ...corpo.itens[0], validadeIndefinida: true }] } as any, l);
+    expect((await recebimentos().create(t, { ...corpo, itens: [{ ...corpo.itens[0], validadeIndefinida: true }] } as any, l)).id).toBe(nota.id);
     expect((await q(`select count(*)::int as n from recebimento where tenant_id = $1`, [t]))[0].n).toBe(1);
   });
 
