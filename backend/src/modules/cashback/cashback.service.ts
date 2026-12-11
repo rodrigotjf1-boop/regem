@@ -890,28 +890,18 @@ export class CashbackService {
    * pontos e o vale entram juntos — antes o débito e o vale eram gravações soltas: a falha ao gravar o vale deixava o cliente sem
    * os 10 pontos e sem o prêmio. O débito tem o id tirado do vale (um só por vale). Com a `chave` (V149), a repetição do mesmo
    * produto devolve o vale da 1ª, sem gastar de novo; com outro produto, 409 com o gravado.
+   *
+   * A ordem dentro da transação (PROMO-R2-01): a trava do saldo → a intenção JÁ concluída (a mesma chave, deste cliente nesta
+   * empresa) → só então a elegibilidade de agora (o plano ativo, o produto no resgate, o preço). Antes o plano ativo era
+   * conferido primeiro, fora da transação: o plano desligado depois do 1º resgate respondia 404 "Produto não disponível" ao
+   * reenvio da mesma chave, com o vale de R$ 12 já gravado e usável — a resposta perdida não se recuperava (religar o plano
+   * devolvia o mesmo vale). A chave inédita com o plano desligado continua recusada (404); a repetição que chega enquanto a 1ª
+   * ainda grava espera a trava e acha o vale dela.
    */
   async resgatarProduto(tenantId: string, telefone: string, produtoId: string, chave?: unknown) {
     const tel = soDigitos(telefone);
     if (!tel) throw new BadRequestException('Telefone obrigatório.');
     const chaveOk = CashbackService.chaveDoResgate(chave);
-    const [pv] = await this.db
-      .select({
-        pontos: cashbackProdutoValor.pontos,
-        precoVenda: produto.precoVenda,
-        nome: produto.nome,
-      })
-      .from(cashbackProdutoValor)
-      .leftJoin(produto, eq(produto.id, cashbackProdutoValor.produtoId))
-      .innerJoin(cashbackPlano, eq(cashbackPlano.id, cashbackProdutoValor.planoId))
-      .where(
-        and(
-          eq(cashbackProdutoValor.tenantId, tenantId),
-          eq(cashbackProdutoValor.produtoId, produtoId),
-          eq(cashbackPlano.ativo, true),
-        ),
-      );
-    if (!pv) throw new NotFoundException('Produto não disponível para resgate.');
     // O id do vale: da chave da intenção (o mesmo nos dois lados do sincronismo — V42) ou novo.
     const valeId = chaveOk ? uuidDeChave('cashback-vale-resgate', tenantId, tel, chaveOk) : randomUUID();
     return this.db.transaction(async (tx: any) => {
@@ -920,7 +910,7 @@ export class CashbackService {
         const [ja] = await tx
           .select()
           .from(cashbackVale)
-          .where(and(eq(cashbackVale.id, valeId), eq(cashbackVale.tenantId, tenantId)));
+          .where(and(eq(cashbackVale.id, valeId), eq(cashbackVale.tenantId, tenantId), eq(cashbackVale.telefone, tel)));
         if (ja) {
           if (ja.produtoId !== produtoId)
             throw new ConflictException({
@@ -932,6 +922,24 @@ export class CashbackService {
           return { ok: true, valeId: ja.id };
         }
       }
+      // A elegibilidade de agora — só para o resgate NOVO (a intenção concluída já voltou acima).
+      const [pv] = await tx
+        .select({
+          pontos: cashbackProdutoValor.pontos,
+          precoVenda: produto.precoVenda,
+          nome: produto.nome,
+        })
+        .from(cashbackProdutoValor)
+        .leftJoin(produto, eq(produto.id, cashbackProdutoValor.produtoId))
+        .innerJoin(cashbackPlano, eq(cashbackPlano.id, cashbackProdutoValor.planoId))
+        .where(
+          and(
+            eq(cashbackProdutoValor.tenantId, tenantId),
+            eq(cashbackProdutoValor.produtoId, produtoId),
+            eq(cashbackPlano.ativo, true),
+          ),
+        );
+      if (!pv) throw new NotFoundException('Produto não disponível para resgate.');
       const r: any = await tx.execute(sql`
         select coalesce(sum(saldo), 0) as s from cashback_saldo where tenant_id = ${tenantId} and telefone = ${tel} and tipo = 'pontos'`);
       const saldo = Number((r.rows ?? r)[0]?.s ?? 0);
