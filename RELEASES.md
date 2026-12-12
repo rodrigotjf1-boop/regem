@@ -17,6 +17,32 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **O aviso de localização do entregador separa o envio durante as entregas das leituras de uma vez, e a `/privacidade`
+  diz o mesmo (12/12; ramo `fix/entregador-aviso-localizacao`; sem migration) — só app e a tela: nada vai no `.zip` nem no
+  `.exe`; vai no `.aab` do entregador 0.1.0+23 (no lugar do 0.1.0+22, que não chegou a subir).** Um revisor achou antes do
+  envio à Play: o aviso antes da permissão dizia "Fora das entregas, a sua localização não é enviada", e o "Entrar na fila"
+  lê a posição uma vez e manda ao servidor sem entrega nenhuma; a política "Dados do usuário" da Play pede que a divulgação
+  descreva os dados e como são usados e compartilhados, sem informação enganosa (ERR-1781, LIC-910). Agora o aviso "Como o
+  app usa a sua localização" tem duas partes, cada uma com o nome anunciado como título ao leitor de tela: "Durante as
+  entregas" (a cada 10 s, mais ou menos, inclusive com a tela apagada, com o aviso "Entrega em andamento"; a loja, o
+  cliente, o aviso de chegada e a 99 nos pedidos da 99 que a loja entrega) e "Uma vez, quando você toca" (com o app aberto:
+  a fila, a rota, mandar a posição ao cliente e o "Concluir entrega" sem código); a barra de rolagem fica à vista. A
+  `/privacidade` diz o mesmo, com os nomes dos botões da tela, a rota e a 99. `test/aviso_cobre_cada_leitura_test.dart`
+  amarra cada `LocationSender.posicaoAtual(`/`iniciar(` do código à frase do aviso e à política (uma leitura nova reprova —
+  provado com um arquivo falso); V172 ampliada. Conferido no PC (os apps não estão no CI): entregador `flutter analyze` sem
+  aviso, `flutter test` 37 de 37; frontend `npm run build` e `npm test` verdes. A captura 05 da Play foi refeita e trocada na
+  pasta e na página da loja do Play Console (salva para o próximo envio à revisão).
+- **Pacotes da Play do entregador 0.1.0+23 — GERADOS em 12/12/2026 13:12–13:23 do commit `247a0d9c` do ramo (em dia com a
+  `origin/main` `590bae94`; o código do app é o mesmo que entra no merge)**, numa worktree, pela fila (`vez`); nenhum
+  enviado (o envio à Play é do dono). **`.aab` 0.1.0+23 (PLAY):** `flutter build appbundle --release` com o
+  `key.properties` e o `upload.jks` copiados do `C:\Regen\app-entregador\android` e apagados no fim; no manifesto,
+  versionCode 23, versionName 0.1.0, alvo SDK 36; o `keytool` mostra o mesmo assinante do `.aab` 0.1.0+22 (a chave de envio); 62.363.979
+  bytes, SHA-256 `e4b3b4bea37c66c13b6f2e8fdac0d79800fab75819dfe66514495e836f048b43`. **APK TESTE 0.1.0+23** (instalação
+  direta, a chave de debug do PC): `aapt2` versionCode 23, alvo 36, sem `ACCESS_BACKGROUND_LOCATION`; 70.224.546 bytes,
+  SHA-256 `117d7d8547c3ccab9d79725dfe9ad94e5d4be43a90276122bf60f47417dc4814`. O `.aab` e o APK
+  TESTE 0.1.0+22 e o arquivo de textos da 22 nunca subiram: foram para a subpasta "Versões antigas (não enviar)", com a
+  captura 05 antiga. Os textos da Play da 23 (notas, declaração do serviço em primeiro plano, roteiro do vídeo) em
+  "Textos da Play - Regem Entregador 0.1.0+23.txt", na mesma pasta `OneDrive\Documentos\Regem - apps na Play (11-12)\`.
 - **A política de privacidade DENTRO dos dois apps e a `/privacidade` com o que a Play declara (12/12; PR #1733,
   `bd1b4a74`; sem migration) — só apps e a tela: nada vai no `.zip` nem no `.exe`; vai no `.aab` do
   entregador 0.1.0+22 (no lugar do 0.1.0+21, que não chegou a subir) e no `.aab` do atendimento 1.2.2+5 (o APK TESTE 1.2.2+5
