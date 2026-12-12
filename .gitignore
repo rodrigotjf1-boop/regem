@@ -60,3 +60,10 @@ ERROS-CONHECIDOS.md
 CLAUDE.local.md
 # Artefatos de testes de reprodução (tem .env.local de teste)
 backend/tmp-api/
+
+# Imagens da Google Play dos apps: as geradas pela arte (ícones e destaque, em app-*/arte/saida/), o perfil do Chrome
+# sem janela que as desenha e as capturas de tela dos testes de captura (play-imagens/). Saem de novo pelos roteiros e
+# pelos testes (ver o LEIAME.md de cada arte/ e o README de cada app); vão à Play, não ao git.
+app-*/arte/saida/
+app-*/arte/perfil-chrome/
+play-imagens/

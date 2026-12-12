@@ -1,0 +1,2 @@
+# Os roteiros rodam no Git Bash: fim de linha LF mesmo no Windows.
+*.sh text eol=lf

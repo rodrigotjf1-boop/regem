@@ -103,10 +103,23 @@ class _MudarONivelState extends State<MudarONivel> {
               ),
             ),
             const SizedBox(height: 8),
+            // Numa tela de 320 dp cada botão tem ~136 dp: o "Mudar o nível" quebrava com a margem do Material 3.
             Row(children: [
-              Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Voltar'))),
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(padding: kMargemDeBotaoApertado),
+                  onPressed: () => Navigator.pop(context),
+                  child: const RotuloQueCabe('Voltar'),
+                ),
+              ),
               const SizedBox(width: 8),
-              Expanded(child: FilledButton(onPressed: _mudar, child: const Text('Mudar o nível'))),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(padding: kMargemDeBotaoApertado),
+                  onPressed: _mudar,
+                  child: const RotuloQueCabe('Mudar o nível'),
+                ),
+              ),
             ]),
           ]),
         ),

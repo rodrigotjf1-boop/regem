@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- sentinela: destaque-atendimento — a imagem de destaque da Play (1024x500) -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800&family=Figtree:wght@500;600&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1024px; height: 500px; overflow: hidden; background: #0F2230; }
+  .fundo { position: absolute; inset: 0; width: 1024px; height: 500px; }
+  .peca { position: absolute; inset: 0; display: flex; align-items: center; gap: 40px; padding: 0 72px 0 76px; box-sizing: border-box; }
+  .marca { width: 230px; height: 230px; flex: none; }
+  .texto { color: #FFFFFF; min-width: 0; }
+  .nome { font-family: 'Archivo', 'Segoe UI', Arial, sans-serif; font-weight: 800; font-size: 62px; line-height: 1.02; letter-spacing: -0.5px; margin: 0; }
+  .nome span { color: #E2A340; }
+  .linha { font-family: 'Figtree', 'Segoe UI', Arial, sans-serif; font-weight: 500; font-size: 27px; line-height: 1.35; color: #D5DDE6; margin: 22px 0 0; max-width: 580px; text-wrap: balance; }
+  .selos { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .selo { font-family: 'Figtree', 'Segoe UI', Arial, sans-serif; font-weight: 600; font-size: 19px; color: #0F2230; background: #F2C277; border-radius: 999px; padding: 8px 18px; }
+</style>
+</head>
+<body>
+  <svg class="fundo" viewBox="0 0 1024 500" aria-hidden="true">
+    <circle cx="1060" cy="-40" r="260" fill="#E2A340" fill-opacity="0.05"/>
+    <!-- dois balões de conversa ao fundo, no canto de cima à direita (o do cliente e o da loja), longe do texto -->
+    <g fill="none" stroke="#E2A340" stroke-opacity="0.18" stroke-width="5" stroke-linejoin="round">
+      <path d="M820 40 H910 A20 20 0 0 1 930 60 V80 A20 20 0 0 1 910 100 H852 L818 124 L828 100 H820 A20 20 0 0 1 800 80 V60 A20 20 0 0 1 820 40 Z"/>
+      <path d="M880 120 H970 A20 20 0 0 1 990 140 V160 A20 20 0 0 1 970 180 H962 L972 204 L938 180 H880 A20 20 0 0 1 860 160 V140 A20 20 0 0 1 880 120 Z"/>
+    </g>
+  </svg>
+  <div class="peca">
+    <svg class="marca" viewBox="0 0 80 80" aria-hidden="true">
+      <circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/>
+      <path d="M33 28 V54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+      <path d="M33 28 H42 A7.5 7 0 0 1 42 42 H33" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M36 42 L49 54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="60.5" cy="19.5" r="5.5" fill="#F2C277"/>
+    </svg>
+    <div class="texto">
+      <p class="nome">Regem <span>Atendimento</span></p>
+      <p class="linha">O atendimento da loja no seu celular: a fila por urgência, o WhatsApp e o chat do iFood e da 99.</p>
+      <div class="selos"><span class="selo">Fila por urgência</span><span class="selo">Conversas</span><span class="selo">Disputas do iFood</span></div>
+    </div>
+  </div>
+</body>
+</html>

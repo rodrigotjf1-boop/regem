@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+  <!-- sentinela: icone-cheio-atendimento — o ícone da Play (quadrado inteiro, a Play arredonda) -->
+  <rect width="100" height="100" rx="0.4" ry="0.4" fill="#0F2230"/>
+  <g transform="translate(10 10)">
+    <circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/>
+    <path d="M33 28 V54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+    <path d="M33 28 H42 A7.5 7 0 0 1 42 42 H33" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M36 42 L49 54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="60.5" cy="19.5" r="5.5" fill="#F2C277"/>
+  </g>
+</svg>

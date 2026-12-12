@@ -115,6 +115,24 @@ class Selo extends StatelessWidget {
       );
 }
 
+/// A margem dos lados de um botão que divide a linha com outros. O Material 3 põe 24 dp de cada lado: com a letra 15 do
+/// tema, num botão de 78 a 107 dp (a barra do caso numa tela de 360 dp) ou de 95 dp (a tecla do PIN), sobravam de 30 a
+/// 59 dp para o rótulo, e ele quebrava ("Resolve / r", "Apaga / r") ou era cortado ("Aguarda").
+const kMargemDeBotaoApertado = EdgeInsets.symmetric(horizontal: 6);
+
+/// O rótulo de um botão que divide a linha com outros (a barra do caso, o teclado do PIN, "Voltar / Mudar o nível"):
+/// sempre numa linha só e, quando não cabe (celular estreito, letra grande), a letra encolhe — nunca quebra nem corta.
+/// Teste: `test/botoes_estreitos_test.dart` (320, 360 e 412 dp, letra normal e 130%).
+class RotuloQueCabe extends StatelessWidget {
+  final String texto;
+  final TextStyle? estilo;
+  const RotuloQueCabe(this.texto, {super.key, this.estilo});
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(texto, maxLines: 1, softWrap: false, style: estilo));
+}
+
 /// Aviso de uma linha na tela (erro, informação).
 void avisar(BuildContext context, String texto, {bool erro = false}) {
   ScaffoldMessenger.of(context)
