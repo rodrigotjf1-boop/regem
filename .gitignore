@@ -67,3 +67,8 @@ backend/tmp-api/
 app-*/arte/saida/
 app-*/arte/perfil-chrome/
 play-imagens/
+
+# Na pasta de trabalho do dono, fora do Regem: o Chrome sem janela que o Remotion baixa quando roda nela (baixa de
+# novo sozinho) e o DMS Graph, que é outro repositório (tem o próprio git).
+.remotion/
+dms-graph/
