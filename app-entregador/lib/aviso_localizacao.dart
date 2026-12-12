@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'widgets/link_da_politica.dart';
+
 /// O aviso em destaque ANTES do pedido de permissão de localização do Android (política de dados do usuário da Play:
 /// dizer o que é coletado, para quê e quando, e só então abrir o pedido do sistema). Devolve true em "Continuar".
 const tituloDoAvisoDeLocalizacao = 'Localização durante a entrega';
@@ -25,6 +27,9 @@ Future<bool> mostrarAvisoDeLocalizacao(BuildContext context) async {
             Text(textoDoAvisoDeLocalizacao),
             SizedBox(height: 12),
             Text(rodapeDoAvisoDeLocalizacao, style: TextStyle(fontWeight: FontWeight.w600)),
+            SizedBox(height: 4),
+            // A política inteira, para quem quer ler antes de decidir (o aviso em si continua aqui, como a Play pede).
+            LinkDaPolitica(),
           ],
         ),
       ),

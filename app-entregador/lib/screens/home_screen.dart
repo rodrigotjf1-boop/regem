@@ -10,6 +10,7 @@ import '../outbox.dart';
 import '../theme.dart';
 import '../widgets/regem_mark.dart';
 import '../widgets/cartao_do_acerto.dart';
+import '../widgets/link_da_politica.dart';
 import '../widgets/logo_do_canal.dart';
 import '../chat_visto.dart';
 import '../notificacoes.dart';
@@ -826,6 +827,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               );
             }),
         ],
+        // A política de privacidade dentro do app (a Play exige): no fim da lista, acima do respiro do "Escanear".
+        const SizedBox(height: 8),
+        const LinkDaPolitica(),
       ],
     );
   }

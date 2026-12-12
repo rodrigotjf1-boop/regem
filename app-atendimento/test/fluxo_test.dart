@@ -13,6 +13,7 @@ import 'package:regem_atendimento/foto_para_mandar.dart';
 import 'package:regem_atendimento/main.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
 import 'package:regem_atendimento/telas/foto_da_conversa.dart';
+import 'package:regem_atendimento/telas/link_da_politica.dart';
 import 'package:regem_atendimento/telas/mandar_foto.dart';
 import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
 
@@ -666,6 +667,66 @@ void main() {
     expect(servidor.pedidos.any((r) => r.url.path.endsWith('/atendimento/app/sair')), isTrue);
     expect(find.text('Quem vai atender?'), findsOneWidget);
     expect(Api.pareado, isTrue);
+    await fechar(t);
+  });
+
+  // ===================== A política de privacidade dentro do app (12/12/2026) =====================
+  // A Play exige o link da política no Play Console E dentro do app (política "Dados do usuário").
+
+  testWidgets('a política de privacidade: no "Primeira vez", no "Quem vai atender?" e na aba "Eu" — abre a página do site', (t) async {
+    celular(t);
+    final abertos = <Uri>[];
+    final original = Abrir.link;
+    Abrir.link = (u) async {
+      abertos.add(u);
+      return true;
+    };
+    addTearDown(() => Abrir.link = original);
+    await t.pumpWidget(const AppAtendimento());
+    await esperar(t);
+    expect(find.text('Primeira vez neste aparelho'), findsOneWidget);
+    await t.ensureVisible(find.text(kRotuloDaPolitica));
+    await t.tap(find.text(kRotuloDaPolitica));
+    await esperar(t);
+    expect(abertos.map((u) => '$u'), [kEnderecoDaPolitica]);
+    await t.enterText(find.byType(TextField), '123456');
+    await t.tap(find.text('Parear'));
+    await esperar(t);
+    expect(find.text('Quem vai atender?'), findsOneWidget);
+    await t.ensureVisible(find.text(kRotuloDaPolitica));
+    await t.tap(find.text(kRotuloDaPolitica));
+    await esperar(t);
+    expect(abertos, hasLength(2));
+    for (final d in ['2', '4', '6', '8']) {
+      await t.ensureVisible(find.text(d));
+      await t.tap(find.text(d));
+      await t.pump();
+    }
+    await t.ensureVisible(find.text('Entrar'));
+    await t.tap(find.text('Entrar'));
+    await esperar(t, 10);
+    await t.tap(find.text('Eu'));
+    await esperar(t);
+    await t.ensureVisible(find.text(kRotuloDaPolitica));
+    await t.tap(find.text(kRotuloDaPolitica));
+    await esperar(t);
+    expect(abertos.map((u) => '$u'), List.filled(3, kEnderecoDaPolitica));
+    expect(kEnderecoDaPolitica, 'https://app.dmsregem.com/privacidade'); // o mesmo endereço do campo do Play Console
+    await fechar(t);
+  });
+
+  testWidgets('a política no celular sem navegador: o aviso diz onde ler, e a tela continua', (t) async {
+    celular(t);
+    final original = Abrir.link;
+    Abrir.link = (u) async => throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
+    addTearDown(() => Abrir.link = original);
+    await t.pumpWidget(const AppAtendimento());
+    await esperar(t);
+    await t.ensureVisible(find.text(kRotuloDaPolitica));
+    await t.tap(find.text(kRotuloDaPolitica));
+    await esperar(t);
+    expect(find.text('Não deu para abrir o navegador. A política está em app.dmsregem.com/privacidade'), findsOneWidget);
+    expect(find.text('Primeira vez neste aparelho'), findsOneWidget);
     await fechar(t);
   });
 

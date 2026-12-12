@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../tema.dart';
+import 'link_da_politica.dart';
 
 /// "PRIMEIRA VEZ NESTE APARELHO" (protótipo, tela 1): o código de 6 números que o gestor gera em Configurações ›
 /// Equipamentos. Igual aos outros aparelhos da loja; o celular revogado lá volta para cá.
@@ -98,6 +99,8 @@ class _TelaParearState extends State<TelaParear> {
                     'O celular precisa de internet: o app fala com o Regem na nuvem. Depois de parear, cada pessoa entra com o PIN dela.',
                     style: TextStyle(fontSize: 13, color: kTinta2, height: 1.4),
                   ),
+                  const SizedBox(height: 8),
+                  const LinkDaPolitica(),
                 ],
               ),
             ),

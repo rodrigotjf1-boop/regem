@@ -153,7 +153,9 @@ const SECOES: Secao[] = [
                 <td>Conta e acesso</td>
                 <td>
                   Nome, e-mail, telefone, senha (armazenada com hash), PIN de operação, perfil de
-                  acesso, registros de login
+                  acesso, registros de login e a identificação de cada aparelho pareado (o código que
+                  o Regem gera ao parear o celular do app, o terminal de ponto ou o KDS, com o nome e
+                  o sistema do aparelho)
                 </td>
                 <td>Cadastro feito pela empresa</td>
               </tr>
@@ -205,8 +207,10 @@ const SECOES: Secao[] = [
               <tr>
                 <td>Atendimento</td>
                 <td>
-                  Mensagens trocadas nos canais de atendimento, incluindo WhatsApp e o Direct do
-                  Instagram (no Instagram, também o nome e o @ do perfil de quem escreveu)
+                  Mensagens trocadas nos canais de atendimento (texto, foto e áudio), incluindo o
+                  WhatsApp, o Direct do Instagram, o Messenger do Facebook e o chat dos pedidos do
+                  iFood e da 99 (no Instagram, também o nome e o @ do perfil de quem escreveu; no
+                  Messenger, o nome do perfil)
                 </td>
                 <td>Conversa iniciada pelo cliente</td>
               </tr>
@@ -462,10 +466,10 @@ const SECOES: Secao[] = [
                 <td>Proteção contra ataques e entrega do site</td>
               </tr>
               <tr>
-                <td>Meta Platforms (WhatsApp Business e Instagram)</td>
+                <td>Meta Platforms (WhatsApp Business, Instagram e Messenger)</td>
                 <td>
-                  Envio e recebimento das mensagens de atendimento por WhatsApp e pelo Direct do
-                  Instagram
+                  Envio e recebimento das mensagens de atendimento por WhatsApp, pelo Direct do
+                  Instagram e pelo Messenger do Facebook
                 </td>
               </tr>
               <tr>
@@ -476,7 +480,10 @@ const SECOES: Secao[] = [
               </tr>
               <tr>
                 <td>Plataformas de delivery integradas</td>
-                <td>Receber e atualizar pedidos originados nesses canais</td>
+                <td>
+                  Receber e atualizar pedidos originados nesses canais e trocar as mensagens do chat do
+                  pedido com o cliente
+                </td>
               </tr>
               <tr>
                 <td>Provedor de modelo de linguagem</td>

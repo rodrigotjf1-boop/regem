@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../tema.dart';
+import 'link_da_politica.dart';
 
 /// "QUEM VAI ATENDER?" (protótipo, tela 2): o PIN da pessoa (o mesmo do ponto). O PIN diz quem pegou cada caso e libera
 /// o que o perfil pode (disputa e 99: só gerente e presidente). O aparelho pode ser de uso comum.
@@ -151,6 +152,8 @@ class _TelaPinState extends State<TelaPin> {
                     const SizedBox(height: 10),
                     TextButton(onPressed: _parearDeNovo, child: const Text('Parear este celular de novo')),
                   ],
+                  const SizedBox(height: 4),
+                  const LinkDaPolitica(),
                 ],
               ),
             ),
