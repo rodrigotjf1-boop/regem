@@ -61,6 +61,9 @@ export function tipoDaFotoPelosBytes(b: Buffer): Omit<FotoConferida, 'buffer'> |
   return null;
 }
 
+/** Uma letra que não é do base64 (procura simples, sem repetição: não cresce com o tamanho da foto). */
+const LETRA_FORA_DO_BASE64 = /[^A-Za-z0-9+/=]/;
+
 /** A foto do corpo → os bytes conferidos. Recusa (400, com o motivo) antes de qualquer envio. */
 export function conferirFoto(entrada: unknown): FotoConferida {
   let s = typeof entrada === 'string' ? entrada.trim() : '';
@@ -68,7 +71,23 @@ export function conferirFoto(entrada: unknown): FotoConferida {
   if (prefixo) s = s.slice(prefixo[0].length);
   if (!s) throw new BadRequestException(NAO_E_FOTO);
   if (s.length > MAX_BASE64_DA_FOTO) throw new BadRequestException(FOTO_GRANDE_DEMAIS);
-  if (s.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) throw new BadRequestException(NAO_E_FOTO);
+  // O base64 se confere pelas letras e pelo "=" do fim — sem expressão com repetição sobre a cadeia inteira (até 7 milhões
+  // de letras). No CI (Linux, Node 24), a cadeia do teto lançou aqui um erro que NÃO era a recusa — a expressão
+  // `^[A-Za-z0-9+/]+={0,2}$` ou o Buffer de 5 MB decodificado só para ser recusado; no Windows não se reproduziu — e a foto
+  // grande demais teria virado 500 em vez de 400 (ERR-1774).
+  const igual = s.indexOf('=');
+  const preenchimento = igual === -1 ? 0 : s.length - igual;
+  if (
+    s.length % 4 !== 0 ||
+    preenchimento > 2 ||
+    (preenchimento === 2 && s[s.length - 1] !== '=') ||
+    LETRA_FORA_DO_BASE64.test(s)
+  ) {
+    throw new BadRequestException(NAO_E_FOTO);
+  }
+  // O tamanho em bytes pela conta (4 letras = 3 bytes, menos o "=" do fim), ANTES de decodificar (V127): a foto grande
+  // demais nem chega a ocupar a memória.
+  if ((s.length / 4) * 3 - preenchimento > MAX_FOTO_PARA_MANDAR) throw new BadRequestException(FOTO_GRANDE_DEMAIS);
   const buffer = Buffer.from(s, 'base64');
   if (buffer.length > MAX_FOTO_PARA_MANDAR) throw new BadRequestException(FOTO_GRANDE_DEMAIS);
   const tipo = tipoDaFotoPelosBytes(buffer);
