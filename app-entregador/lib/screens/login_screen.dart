@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../theme.dart';
+import '../widgets/link_da_politica.dart';
 import '../widgets/regem_mark.dart';
 import 'home_screen.dart';
 
@@ -109,6 +110,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 8),
+                const LinkDaPolitica(),
               ],
             ),
           ),

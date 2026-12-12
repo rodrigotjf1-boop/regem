@@ -7,6 +7,7 @@ import '../avisos.dart';
 import '../modelo.dart';
 import '../tema.dart';
 import 'caso.dart';
+import 'link_da_politica.dart';
 
 /// Os motivos do "Ocupado" (protótipo: "Ocupado: embalando"; no "Passar o caso": "ocupada: caixa").
 const motivosDeOcupado = ['embalando', 'no caixa', 'na cozinha', 'entregando', 'em outro atendimento'];
@@ -434,6 +435,8 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 16),
           OutlinedButton.icon(onPressed: _sair, icon: const Icon(Icons.logout), label: const Text('Sair (fim do turno)')),
+          const SizedBox(height: 8),
+          const LinkDaPolitica(),
         ],
       );
 

@@ -27,7 +27,9 @@ import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/modelo.dart';
 import 'package:regem_atendimento/tema.dart';
 import 'package:regem_atendimento/telas/caso.dart';
+import 'package:regem_atendimento/telas/link_da_politica.dart';
 import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
+import 'package:regem_atendimento/telas/parear.dart';
 import 'package:regem_atendimento/telas/pin.dart';
 
 /// A pasta das fontes que vêm com o Flutter (`bin/cache/artifacts/material_fonts`), achada pela raiz do Flutter ou pelo
@@ -220,6 +222,26 @@ void main() {
         _conferirRotulo(t, 'Entrando…', onde);
         resposta.complete(http.Response('{"message":"PIN não confere."}', 401, headers: {'content-type': 'application/json'}));
         await t.pump(const Duration(milliseconds: 50));
+        await _desmontar(t);
+      }
+    }
+  });
+
+  // O link da política de privacidade (a Play exige dentro do app, 12/12/2026): um botão sozinho na linha, mas na tela mais
+  // apertada (o "Primeira vez", com 24 dp de margem) e com a letra grande ele também não pode quebrar nem cortar.
+  testWidgets('"Política de privacidade" cabe numa linha no "Primeira vez" e no PIN', (t) async {
+    for (final largura in _larguras) {
+      for (final letra in _letras) {
+        final onde = 'política em ${largura.toInt()} dp, letra ${(letra * 100).round()}%';
+        await _desenhar(t, TelaParear(aoParear: () {}), largura: largura, letra: letra);
+        await t.ensureVisible(find.text(kRotuloDaPolitica));
+        await t.pump();
+        _conferirRotulo(t, kRotuloDaPolitica, 'Primeira vez · $onde');
+        await _desmontar(t);
+        await _desenhar(t, TelaPin(aoEntrar: () {}, aoEsquecer: () {}), largura: largura, letra: letra);
+        await t.ensureVisible(find.text(kRotuloDaPolitica));
+        await t.pump();
+        _conferirRotulo(t, kRotuloDaPolitica, 'PIN · $onde');
         await _desmontar(t);
       }
     }

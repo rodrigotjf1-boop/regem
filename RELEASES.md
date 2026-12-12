@@ -17,6 +17,19 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **A política de privacidade DENTRO dos dois apps e a `/privacidade` com o que a Play declara (12/12; ramo
+  `fix/apps-link-privacidade`; sem migration) — só apps e a tela: nada vai no `.zip` nem no `.exe`; vai no `.aab` do
+  entregador 0.1.0+22 (no lugar do 0.1.0+21, que não chegou a subir) e no `.aab` do atendimento 1.2.2+5 (o APK TESTE 1.2.2+5
+  de 12/12 cedo foi refeito com o link).** A política do Google ("Dados do usuário") pede a política no campo do Play Console
+  E dentro do app, e nenhum dos dois apps tinha o link (ERR-1779, LIC-909). Agora o botão "Política de privacidade" abre
+  `https://app.dmsregem.com/privacidade` (o mesmo endereço do console; sem navegador, um aviso com o endereço escrito): no
+  atendimento, no "Primeira vez neste aparelho", no "Quem vai atender?" e na aba "Eu"; no entregador, na entrada, no fim da
+  tela inicial e no aviso "Localização durante a entrega" (o aviso continua inteiro). A página `/privacidade` passa a citar
+  o Messenger do Facebook e o chat dos pedidos do iFood e da 99 no atendimento (texto, foto e áudio; no Messenger, o nome do
+  perfil), a identificação do aparelho pareado e a Meta com o Messenger — o que a "Segurança dos dados" do atendimento
+  declara. Conferido no PC (os apps não estão no CI): atendimento `flutter analyze` sem aviso, `flutter test` 59 de 59 (+1
+  pulado de propósito; o rótulo medido em 320, 360 e 412 dp com a letra normal e a 130%, com a Roboto); entregador `flutter
+  analyze` sem aviso, `flutter test` 33 de 33. A tela sobe no deploy do merge.
 - **App de atendimento 1.2.2+5 para a Google Play: os botões cabem no celular estreito, o ícone adaptável e as imagens da
   Play (12/12; ramo `fix/atendimento-botoes-estreitos`; sem migration) — só app: nada vai no `.zip` nem no `.exe`; vai no
   `.aab` 1.2.2+5 da Play (e no próximo APK).** As capturas da Play mostraram a barra do caso com "Resolve / r" em duas
