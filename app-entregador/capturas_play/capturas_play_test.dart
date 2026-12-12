@@ -739,7 +739,7 @@ void main() {
     });
   });
 
-  testWidgets('05 — aviso de localização durante a entrega', (t) async {
+  testWidgets('05 — aviso de localização (durante as entregas e uma vez no toque)', (t) async {
     await _captura(t, permissao: LocationPermission.denied, () async {
       LocationSender.avisoAntesDaPermissao = () async {
         final c = _nav.currentState?.overlay?.context;

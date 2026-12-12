@@ -174,6 +174,8 @@ void main() {
   });
 
   testWidgets('o aviso de localização: o que diz, "Continuar" e "Agora não"; tocar fora não fecha', (t) async {
+    // O leitor de tela ligado para conferir os títulos; desligado no fim do corpo (o teste confere antes do tearDown).
+    final leitor = t.ensureSemantics();
     bool? resultado;
     await t.pumpWidget(MaterialApp(
       home: Builder(
@@ -186,9 +188,20 @@ void main() {
     await t.tap(find.text('abrir'));
     await t.pumpAndSettle();
     expect(find.text(tituloDoAvisoDeLocalizacao), findsOneWidget);
+    // As duas formas separadas (ERR-1781): o envio contínuo, com a tela apagada, e as leituras de uma vez no toque.
+    expect(find.text(rotuloDuranteAsEntregas), findsOneWidget);
     expect(find.textContaining('inclusive com a tela apagada ou o app em segundo plano'), findsOneWidget);
-    expect(find.textContaining('Fora das entregas, a sua localização não é enviada.'), findsOneWidget);
+    expect(find.textContaining('"Entrega em andamento"'), findsOneWidget);
+    expect(find.text(rotuloUmaVezNoToque), findsOneWidget);
+    expect(find.textContaining('uma única vez quando você entra na fila da loja'), findsOneWidget);
+    expect(find.textContaining('conclui uma entrega sem código'), findsOneWidget);
+    expect(find.text(textoForaDessesMomentos), findsOneWidget);
+    expect(find.textContaining('Fora das entregas, a sua localização não é enviada'), findsNothing,
+        reason: 'a frase antiga negava a leitura da fila, que acontece fora de qualquer entrega');
     expect(find.text(rodapeDoAvisoDeLocalizacao), findsOneWidget);
+    // O nome de cada parte é anunciado como título pelo leitor de tela.
+    expect(t.getSemantics(find.text(rotuloDuranteAsEntregas)), isSemantics(label: rotuloDuranteAsEntregas, isHeader: true));
+    expect(t.getSemantics(find.text(rotuloUmaVezNoToque)), isSemantics(label: rotuloUmaVezNoToque, isHeader: true));
 
     await t.tapAt(const Offset(5, 5));
     await t.pumpAndSettle();
@@ -203,6 +216,7 @@ void main() {
     await t.tap(find.text('Agora não'));
     await t.pumpAndSettle();
     expect(resultado, isFalse);
+    leitor.dispose();
   });
 
   testWidgets('o fim da lista soma a barra de navegação de 3 botões (medida pela VIEW — LIC-152)', (t) async {
