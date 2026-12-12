@@ -49,7 +49,7 @@ import {
   modoEntrega,
   nomeDoCanal,
 } from './modo-entrega';
-import { consultarAoVivo } from '../delivery/entregadores-ao-vivo';
+import { centroDaLoja, consultarAoVivo, coordenadaDoCadastro } from '../delivery/entregadores-ao-vivo';
 import { consultarFila } from '../delivery/fila-entregadores';
 import { PREFIXO_DA_RESPOSTA } from '../whatsapp/resposta-ao-sem-contato';
 import { posicaoDaPlataforma } from './posicao-da-plataforma';
@@ -559,18 +559,13 @@ export class EntregadorService implements OnModuleInit {
     return (r.rows ?? r)[0]?.unidade_id ?? null;
   }
 
+  // O endereço da loja no mapa pelo leitor comum (o mesmo do mapa ao vivo): vazio, metade ou 0,0 = sem endereço, e a cerca da
+  // fila não confere o lugar. Antes, `Number(null)` virava 0 e a loja sem endereço recusava todo entregador (ERR-1782).
   private async coordsDaLoja(
     tenantId: string,
     unidadeId: string | null,
   ): Promise<{ lat: number; lng: number } | null> {
-    const r: any = await this.db.execute(sql`
-      select end_lat, end_lng from cardapio_config
-      where tenant_id = ${tenantId}
-        ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}
-      order by (unidade_id is null) asc limit 1`);
-    const l = (r.rows ?? r)[0];
-    const lat = Number(l?.end_lat), lng = Number(l?.end_lng);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    return centroDaLoja(this.db, tenantId, unidadeId);
   }
 
   async entrarFila(user: AuthUser, lat: number, lng: number) {
@@ -1788,8 +1783,9 @@ export class EntregadorService implements OnModuleInit {
       sql`select end_lat, end_lng, tempo_entrega_min from cardapio_config where tenant_id = ${tenantId} limit 1`,
     );
     const loja = (cfg.rows ?? cfg)[0];
-    const origem = { lat: Number(loja?.end_lat), lng: Number(loja?.end_lng) };
-    if (!Number.isFinite(origem.lat) || !Number.isFinite(origem.lng)) return prontos;
+    // Sem o endereço da loja no mapa (vazio, metade ou 0,0), a ordem fica a dos pedidos — nunca a rota a partir do 0,0 (ERR-1782).
+    const origem = coordenadaDoCadastro(loja?.end_lat, loja?.end_lng);
+    if (!origem) return prontos;
 
     // Coords + prazo (ms) de cada pedido.
     const tempoEntregaMin = Number(loja?.tempo_entrega_min);

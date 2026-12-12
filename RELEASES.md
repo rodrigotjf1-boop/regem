@@ -17,6 +17,16 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **A loja sem endereço no mapa não trava mais o "Entrar na fila" do app do entregador (12/12; ramo
+  `fix/fila-loja-sem-coordenadas`; sem migration) — depois do `.exe` 1.30.20; só a nuvem: o controlador do entregador é
+  `@CloudOnly()` e o app fala com `api.dmsregem.com`, então vale no deploy do merge; no servidor da loja o código vai junto
+  no próximo pacote, sem efeito lá.** Achado ao preparar o vídeo da Play (ERR-1782, LIC-564 de novo): com a linha do
+  `cardapio_config` sem `end_lat`/`end_lng`, o `Number(null)` virava 0 e a loja ia para o ponto 0,0 — a cerca de 150 m
+  respondia "Você precisa estar na loja para entrar na fila (você está a ~5.000.000m)" de qualquer lugar, e o roteiro de
+  várias paradas partia do mesmo 0,0. Agora o `coordenadaDoCadastro` (vazio, metade, fora do mapa ou 0,0 = sem endereço) é
+  o leitor comum: o `centroDaLoja` passa por ele, a fila usa o `centroDaLoja` e o roteiro mantém a ordem dos pedidos quando
+  a loja não tem endereço. A loja com endereço continua exigindo os 150 m. `fila-loja-sem-coordenadas.spec.ts` (10 casos; 4
+  reprovavam no código antigo).
 - **O aviso de localização do entregador separa o envio durante as entregas das leituras de uma vez, e a `/privacidade`
   diz o mesmo (12/12; ramo `fix/entregador-aviso-localizacao`; sem migration) — só app e a tela: nada vai no `.zip` nem no
   `.exe`; vai no `.aab` do entregador 0.1.0+23 (no lugar do 0.1.0+22, que não chegou a subir).** Um revisor achou antes do
