@@ -104,6 +104,8 @@ const DA_NUVEM = [
   // A chuva da C18 (F2b do tempo estimado, 06/12/2026): o "Está chovendo" da loja de avaliação.
   '561_tempo_estimado_ajustes_chuva.sql',
   '571_recado_da_entrega.sql',
+  // O papo fora do assunto (mig 575, 12/12/2026): o ajuste da loja e a situação 'calada' — o atendente lê e grava (ERR-273).
+  '575_atendente_fora_do_assunto.sql',
 ];
 const SENHA = 'senha-do-robo-da-avaliacao';
 const T = ID_DA_EMPRESA_DE_AVALIACAO;

@@ -320,6 +320,26 @@ export async function respostasEmAudio(db: any, tenantId: string, j: Janela): Pr
   return num(linhas(r)[0]?.n);
 }
 
+export type PapoForaDoAssunto = { despedidas: number; caladas: number; conversas: number };
+
+/**
+ * O PAPO FORA DO ASSUNTO (mig 575 — `atendente/fora-do-assunto.ts`): as despedidas (a 3ª mensagem seguida fora do assunto, por
+ * padrão), as mensagens que ficaram sem resposta depois dela e em quantas conversas — pela marca da trilha
+ * (`atendente_turno.trilha.assunto`, o motor do Regem, 30 dias; da empresa, como as respostas em áudio). Só números.
+ */
+export async function papoForaDoAssunto(db: any, tenantId: string, j: Janela): Promise<PapoForaDoAssunto> {
+  const desde = sql`greatest(${j.de}::timestamptz, now() - make_interval(days => ${DIAS_DAS_CONVERSAS}))`;
+  const r: any = await db.execute(sql`
+    select (count(*) filter (where t.trilha ->> 'assunto' = 'encerrou'))::int as despedidas,
+           (count(*) filter (where t.trilha ->> 'assunto' = 'calado'))::int as caladas,
+           (count(distinct t.conversa) filter (where t.trilha ->> 'assunto' in ('encerrou', 'calado')))::int as conversas
+      from atendente_turno t
+     where t.tenant_id = ${tenantId}::uuid and t.criado_em >= ${desde} and t.criado_em < ${j.ate}::timestamptz
+       and t.trilha ->> 'assunto' in ('encerrou', 'calado')`);
+  const l = linhas(r)[0] ?? {};
+  return { despedidas: num(l.despedidas), caladas: num(l.caladas), conversas: num(l.conversas) };
+}
+
 // ───────────────────────── carrinhos, fotos e custo: da empresa ─────────────────────────
 
 /** Os carrinhos do robô no período (da empresa — o carrinho não tem loja): começados, registrados e abandonados. */

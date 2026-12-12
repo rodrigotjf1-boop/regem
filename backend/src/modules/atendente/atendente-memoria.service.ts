@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { TETOS, VezDaConversa, horaEmBrasilia } from './atendente.regras';
+import { FORA_DO_ASSUNTO_PADRAO, lerMarca, limiteGravado } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,31 +22,89 @@ export class AtendenteMemoriaService {
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  /** As últimas vezes desta conversa (das últimas horas), da mais velha para a mais nova. */
+  /**
+   * As últimas vezes desta conversa (das últimas horas), da mais velha para a mais nova. A vez CALADA (o papo fora do assunto —
+   * a mensagem sem resposta) não volta: não ocupa o lugar das respondidas nem vira par na memória da IA.
+   */
   async ler(tenantId: string, conversa: string): Promise<VezDaConversa[]> {
     try {
       const r = linhas(
         await this.db.execute(sql`
-          select pergunta, resposta, consultas, criado_em
+          select pergunta, resposta, consultas, criado_em, trilha ->> 'assunto' as assunto
             from atendente_turno
            where tenant_id = ${tenantId}::uuid and conversa = ${conversa}
              and criado_em > clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras})
+             and coalesce(trilha ->> 'assunto', '') <> 'calado'
            order by criado_em desc
            limit ${TETOS.memoriaVezes}`),
       );
       return r.reverse().map((l) => {
         const em = l.criado_em instanceof Date ? l.criado_em : new Date(l.criado_em);
+        const assunto = lerMarca(l.assunto);
         return {
           pergunta: String(l.pergunta ?? ''),
           resposta: String(l.resposta ?? ''),
           consultas: Array.isArray(l.consultas) ? l.consultas.map(String) : [],
           hora: horaEmBrasilia(em),
           em,
+          ...(assunto ? { assunto } : {}),
         };
       });
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`a memória da conversa não foi lida (o atendente responde sem ela): ${e?.code ?? e?.message ?? e}`);
       return [];
+    }
+  }
+
+  /**
+   * O papo fora do assunto: as últimas falas do cliente nesta conversa (as caladas também), da mais velha para a mais nova — o
+   * contexto da conferência leve. Nunca lança (sem elas, a conferência lê só a mensagem nova).
+   */
+  async ultimasFalas(tenantId: string, conversa: string, quantas = 2): Promise<string[]> {
+    try {
+      const r = linhas(
+        await this.db.execute(sql`
+          select pergunta
+            from atendente_turno
+           where tenant_id = ${tenantId}::uuid and conversa = ${conversa}
+             and criado_em > clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras})
+           order by criado_em desc
+           limit ${quantas}`),
+      );
+      return r.reverse().map((l) => String(l.pergunta ?? ''));
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`as últimas falas da conversa não foram lidas: ${e?.code ?? e?.message ?? e}`);
+      return [];
+    }
+  }
+
+  /**
+   * O papo fora do assunto: guarda a mensagem que ficou SEM resposta (a trilha com `assunto: 'calado'`) — a contagem do
+   * Desempenho e o contexto da conferência seguinte. Nunca lança.
+   */
+  async guardarCalado(tenantId: string, conversa: string, pergunta: string, trilha: unknown): Promise<void> {
+    if (!pergunta.trim()) return;
+    try {
+      await this.db.execute(sql`
+        insert into atendente_turno (tenant_id, conversa, pergunta, resposta, consultas, trilha)
+        values (${tenantId}::uuid, ${conversa}, ${pergunta.slice(0, 4000)}, '', '[]'::jsonb, ${JSON.stringify(trilha ?? null)}::jsonb)`);
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`a vez calada da conversa não foi guardada: ${e?.code ?? e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * O ajuste da loja (`robo_config.fora_do_assunto`, mig 575): em que mensagem seguida fora do assunto o atendente se despede
+   * (0 = nunca). Sem a coluna (antes da migration), sem a linha ou com o banco falhando, o padrão. Nunca lança.
+   */
+  async limiteDoPapo(tenantId: string): Promise<number> {
+    try {
+      const r = linhas(await this.db.execute(sql`select fora_do_assunto from robo_config where tenant_id = ${tenantId}::uuid limit 1`));
+      return r.length ? limiteGravado(r[0]?.fora_do_assunto) : FORA_DO_ASSUNTO_PADRAO;
+    } catch (e: any) {
+      const code = e?.code ?? e?.cause?.code;
+      if (code !== '42703' && code !== '42P01') this.logger.warn(`o ajuste do papo fora do assunto não foi lido (vale o padrão): ${code ?? e?.message ?? e}`);
+      return FORA_DO_ASSUNTO_PADRAO;
     }
   }
 

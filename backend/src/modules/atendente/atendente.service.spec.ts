@@ -8,6 +8,8 @@ import { AVISO_DO_QUE_CHEGOU } from './atendente-laco';
 import { AVISO_DA_RETOMADA, AtendenteService } from './atendente.service';
 import { pisoDaResposta, trocarDormirDoPiso } from './piso-da-resposta';
 import { chaveDoTeste } from '../../common/conversa-do-robo';
+import { INSTRUCAO_DO_ASSUNTO, LINHA_DO_TESTE_CALADO, SISTEMA_DA_CONFERENCIA } from './fora-do-assunto';
+import { __testeDaConversaCalada, estaCalada, marcarCalada } from '../whatsapp/conversa-calada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -44,10 +46,22 @@ const usar = (name: string, input: any = {}) => r([{ type: 'tool_use', id: `id-$
 
 function montar(
   respostas: Array<RespostaDaIa | Error>,
-  extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string; dados?: (nome: string) => any } = {},
+  extra: {
+    contexto?: any;
+    ouvido?: any;
+    voz?: string | null;
+    memoria?: any[];
+    audio?: Buffer;
+    instrucoes?: string;
+    dados?: (nome: string) => any;
+    limite?: number;
+    ultimasFalas?: string[];
+  } = {},
 ) {
   const executadas: string[] = [];
   const encerradas: any[] = [];
+  const digitandoDeVolta: any[] = [];
+  const anotados: any[] = [];
   let i = 0;
   const perguntas: any[] = [];
   const respondidos: any[] = [];
@@ -87,11 +101,21 @@ function montar(
     },
     // Q3: a vez que termina sem mensagem (o Regem já mandou a do passo).
     encerrarSemTexto: async (corpo: any) => void encerradas.push(corpo),
+    // O papo fora do assunto: o "digitando" de volta e a linha da conversa de teste.
+    voltarODigitando: (t: string, c: any) => void digitandoDeVolta.push([t, c]),
+    anotarNoTeste: async (c: any, t: string) => void anotados.push([c, t]),
   };
+  const calados: any[] = [];
   const memoria: any = {
     ler: async () => extra.memoria ?? [],
     guardar: async (...a: any[]) => {
       guardados.push(a);
+    },
+    // O papo fora do assunto (mig 575): o ajuste da loja, as últimas falas da conferência e a vez calada.
+    limiteDoPapo: async () => extra.limite ?? 3,
+    ultimasFalas: async () => extra.ultimasFalas ?? [],
+    guardarCalado: async (...a: any[]) => {
+      calados.push(a);
     },
   };
   // O registro das respostas (mig 522) de mentira: sem nada parado, cada mensagem registra e fecha.
@@ -109,14 +133,29 @@ function montar(
     },
     pegarAsParadas: async () => registro.paradas.splice(0),
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas, encerradas };
+  return {
+    servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas),
+    perguntas,
+    respondidos,
+    gravando,
+    guardados,
+    chamados,
+    ferramentas,
+    registro,
+    executadas,
+    encerradas,
+    calados,
+    digitandoDeVolta,
+    anotados,
+  };
 }
 
 describe('o atendente dentro do Regem', () => {
   it('texto: instruções + conversa, ferramenta, UMA resposta pela porta de sempre e a vez na memória com as consultas', async () => {
     const m = montar([usar('buscar_no_cardapio', { busca: 'coca' }), texto('Temos sim! *Coca 2L* R$ 12\nOPCOES: Quero | Não')]);
     const trilha = await m.servico.responder(msg);
-    expect(m.perguntas[0].system[0]).toMatchObject({ text: 'INSTRUCOES DO REGEM', cache_control: { type: 'ephemeral' } });
+    // O trecho fixo (em cache): as instruções da loja e, no fim, a marca do papo fora do assunto (texto fixo, o mesmo sempre).
+    expect(m.perguntas[0].system[0]).toMatchObject({ text: `INSTRUCOES DO REGEM\n\n${INSTRUCAO_DO_ASSUNTO}`, cache_control: { type: 'ephemeral' } });
     expect(m.perguntas[0].system[1].text).toContain('O cliente se chama Ana.');
     expect(m.perguntas[0].system[1].text).toContain('- Cliente conhecido: Ana.');
     expect(m.respondidos).toEqual([
@@ -437,7 +476,7 @@ describe('A2: os ajustes medidos na primeira noite', () => {
     const m = montar([texto('Oi!')], { instrucoes });
     await m.servico.responder(msg);
     const [fixo, conversa] = m.perguntas[0].system;
-    expect(fixo).toEqual({ type: 'text', text: 'REGRAS DA LOJA', cache_control: { type: 'ephemeral' } });
+    expect(fixo).toEqual({ type: 'text', text: `REGRAS DA LOJA\n\n${INSTRUCAO_DO_ASSUNTO}`, cache_control: { type: 'ephemeral' } });
     expect(conversa.text.startsWith('SITUAÇÃO DA LOJA AGORA (lida do sistema nesta mensagem: domingo, 16:52).\n- Entrega: aberta.\n\nO cliente se chama Ana.')).toBe(true);
   });
 
@@ -626,5 +665,146 @@ describe('Q7: nunca instantâneo — o piso pelo tamanho, contado da mensagem do
     await semHora.servico.responder(msg);
     expect(semHora.respondidos).toHaveLength(1);
     expect(esperasSemHora).toEqual([]);
+  });
+});
+
+describe('o papo fora do assunto (o dono, 12/12/2026): responde, se despede na 3ª seguida e depois fica calado', () => {
+  afterEach(() => {
+    esquecerAndamentos();
+    __testeDaConversaCalada.limpar();
+  });
+
+  const vez = (assunto?: string, pergunta = 'kkkk') => ({ pergunta, resposta: 'Haha 😄 Por aqui eu cuido dos pedidos!', consultas: [], hora: '20:00', ...(assunto ? { assunto } : {}) });
+  const ultimaFala = (p: any) => {
+    const c = p.messages[p.messages.length - 1].content;
+    return Array.isArray(c) ? c.map((b: any) => String(b?.text ?? b?.content ?? '')).join('\n') : String(c);
+  };
+
+  it('a 1ª fora do assunto: responde como sempre, a marca nunca chega ao cliente e a vez fica "fora"', async () => {
+    const m = montar([texto('Haha, essa foi boa! 😄 Por aqui eu cuido dos pedidos e das dúvidas da loja.\nASSUNTO: fora')]);
+    const trilha = await m.servico.responder({ ...msg, texto: 'me conta uma piada' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe('Haha, essa foi boa! 😄 Por aqui eu cuido dos pedidos e das dúvidas da loja.');
+    expect(m.respondidos[0].texto).not.toContain('ASSUNTO');
+    expect(m.guardados[0][2].resposta).not.toContain('ASSUNTO');
+    expect(m.guardados[0][3]).toMatchObject({ assunto: 'fora' });
+    expect(trilha.assunto).toBe('fora');
+    // Sem a despedida ainda: nenhuma dica vai junto.
+    expect(ultimaFala(m.perguntas[0])).not.toContain('aviso do sistema');
+  });
+
+  it('a mensagem da loja depois de duas fora do assunto zera a contagem (a vez sem marca)', async () => {
+    const m = montar([texto('Temos sim! A Coca 2L sai R$ 12.')], { memoria: [vez('fora'), vez('fora')] });
+    const trilha = await m.servico.responder(msg);
+    expect(m.respondidos[0].texto).toBe('Temos sim! A Coca 2L sai R$ 12.');
+    expect(trilha.assunto).toBeNull();
+    // A dica foi (as duas anteriores eram fora do assunto), mas a mensagem era da loja: só a resposta de sempre.
+    expect(ultimaFala(m.perguntas[0])).toContain('as 2 últimas mensagens do cliente não foram sobre a loja');
+  });
+
+  it('a 3ª seguida: a dica da despedida VERDADEIRA vai junto, a vez fica "encerrou" e a conversa fica calada', async () => {
+    const m = montar([texto('Foi bom conversar! 😊 Por aqui eu cuido dos pedidos e das dúvidas da loja — quando quiser pedir, é só mandar.\nASSUNTO: fora')], {
+      memoria: [vez('fora', 'oi sumido'), vez('fora', 'kkkk')],
+    });
+    const trilha = await m.servico.responder({ ...msg, texto: 'você gosta de futebol?' });
+    const pergunta = ultimaFala(m.perguntas[0]);
+    expect(pergunta).toContain('despeça-se do papo com simpatia');
+    expect(pergunta).toContain('Não diga que está ocupado, que tem outros atendimentos');
+    expect(m.respondidos[0].texto).toBe('Foi bom conversar! 😊 Por aqui eu cuido dos pedidos e das dúvidas da loja — quando quiser pedir, é só mandar.');
+    expect(trilha.assunto).toBe('encerrou');
+    expect(m.guardados[0][3]).toMatchObject({ assunto: 'encerrou' });
+    // A memória guarda o que o cliente disse, sem a dica.
+    expect(m.guardados[0][2].pergunta).toBe('você gosta de futebol?');
+    expect(estaCalada(EMPRESA, msg.de)).toBe(true);
+  });
+
+  it('depois da despedida, a conferência leve diz FORA: nada sai, a vez calada fica guardada e a resposta registrada fecha "calada"', async () => {
+    const m = montar([texto('FORA')], { memoria: [vez('fora'), vez('fora'), vez('encerrou')], ultimasFalas: ['kkkk', 'você gosta de futebol?'] });
+    const trilha = await m.servico.atenderComRegistro({ ...msg, texto: 'e de vôlei?' });
+    // UMA chamada à IA: a conferência (uma palavra, sem as instruções, sem o cardápio, sem ferramentas).
+    expect(m.perguntas).toHaveLength(1);
+    expect(m.perguntas[0]).toMatchObject({ recurso: 'atendente', maxTokens: 8, system: SISTEMA_DA_CONFERENCIA });
+    expect(m.perguntas[0].tools).toBeUndefined();
+    expect(ultimaFala(m.perguntas[0])).toContain('- você gosta de futebol?');
+    expect(ultimaFala(m.perguntas[0])).toContain('"""e de vôlei?"""');
+    expect(m.respondidos).toEqual([]);
+    expect(m.guardados).toEqual([]);
+    expect(m.calados).toHaveLength(1);
+    expect(m.calados[0][2]).toBe('e de vôlei?');
+    expect(m.calados[0][3]).toMatchObject({ assunto: 'calado', chamadas: 1, falha: null });
+    // O "digitando" para e o que chegou no meio é solto (a vez termina sem mensagem).
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(m.registro.terminados).toEqual([['r1', 'calada']]);
+    expect(trilha).toMatchObject({ assunto: 'calado', falha: null });
+    expect(estaCalada(EMPRESA, msg.de)).toBe(true);
+  });
+
+  it('depois da despedida, a mensagem volta à loja: a conferência diz LOJA, o atendente responde e o "digitando" volta na hora', async () => {
+    marcarCalada(EMPRESA, msg.de);
+    const m = montar([texto('LOJA'), texto('Temos sim! A Coca 2L sai R$ 12.')], { memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    const trilha = await m.servico.responder(msg);
+    expect(m.perguntas).toHaveLength(2);
+    expect(m.respondidos[0].texto).toBe('Temos sim! A Coca 2L sai R$ 12.');
+    expect(m.digitandoDeVolta).toEqual([[EMPRESA, { instancia: undefined, phoneNumberId: '123', para: msg.de, mensagemId: 'w1' }]]);
+    expect(estaCalada(EMPRESA, msg.de)).toBe(false);
+    expect(trilha.assunto).toBeNull();
+    expect(m.calados).toEqual([]);
+  });
+
+  it('a conferência que falha (ou se recusa) vale LOJA: o cliente nunca fica sem resposta por um erro nosso', async () => {
+    const m = montar([new Error('a IA caiu'), texto('Oi! Quer ver o cardápio?')], { memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    await m.servico.responder({ ...msg, texto: 'oi' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.calados).toEqual([]);
+
+    const recusa = montar([{ ...texto(''), recusou: true }, texto('Oi!')], { memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    await recusa.servico.responder({ ...msg, texto: 'oi' });
+    expect(recusa.respondidos).toHaveLength(1);
+  });
+
+  it('nunca conta (nem cala) com pedido feito, pedido sendo montado, foto, contexto não lido ou no chat do iFood e da 99', async () => {
+    const depoisDaDespedida = [vez('fora'), vez('fora'), vez('encerrou')];
+    const casos: Array<{ nome: string; msg: any; contexto?: any; semContexto?: boolean }> = [
+      { nome: 'pedido feito', msg, contexto: { cliente: { conhecido: true, nome: 'Ana' }, pedidoFeito: { numero: '84', situacao: 'em produção' } } },
+      { nome: 'pedido sendo montado', msg, contexto: { cliente: { conhecido: true, nome: 'Ana' }, emCurso: true } },
+      { nome: 'foto', msg: { ...msg, tipo: 'image', texto: '' } },
+      { nome: 'contexto não lido', msg, semContexto: true },
+      { nome: 'chat do iFood', msg: { ...msg, provedor: undefined, instancia: 'chat:ifood:abc' } },
+    ];
+    for (const c of casos) {
+      // Com o pedido sendo montado, a resposta sem ferramenta é refeita (V131): a IA de mentira tem respostas para as tentativas.
+      const m = montar([texto('Haha 😄\nASSUNTO: fora'), texto('Haha 😄\nASSUNTO: fora'), texto('Haha 😄\nASSUNTO: fora')], { memoria: depoisDaDespedida, contexto: c.contexto });
+      if (c.semContexto) m.ferramentas.contexto = async () => Promise.reject(new Error('o banco caiu'));
+      const trilha = await m.servico.responder(c.msg);
+      // A primeira chamada já é a do atendente (com as ferramentas), nunca a conferência; e a vez não leva marca.
+      expect([c.nome, m.perguntas[0].system === SISTEMA_DA_CONFERENCIA]).toEqual([c.nome, false]);
+      expect([c.nome, trilha.assunto]).toEqual([c.nome, null]);
+      expect([c.nome, m.calados.length]).toEqual([c.nome, 0]);
+    }
+  });
+
+  it('com o ajuste desligado (0), nunca se despede nem cala', async () => {
+    const m = montar([texto('Haha 😄 Por aqui eu cuido dos pedidos!\nASSUNTO: fora')], { limite: 0, memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    const trilha = await m.servico.responder({ ...msg, texto: 'kkkk' });
+    expect(m.perguntas[0].system).not.toBe(SISTEMA_DA_CONFERENCIA);
+    expect(ultimaFala(m.perguntas[0])).not.toContain('aviso do sistema');
+    expect(m.respondidos[0].texto).toBe('Haha 😄 Por aqui eu cuido dos pedidos!');
+    expect(trilha.assunto).toBeNull();
+  });
+
+  it('com o ajuste em 5, a despedida espera a 5ª seguida', async () => {
+    const m = montar([texto('Haha 😄\nASSUNTO: fora')], { limite: 5, memoria: [vez('fora'), vez('fora')] });
+    const trilha = await m.servico.responder({ ...msg, texto: 'kkkk' });
+    expect(ultimaFala(m.perguntas[0])).not.toContain('aviso do sistema');
+    expect(trilha.assunto).toBe('fora');
+  });
+
+  it('na conversa de TESTE, a vez calada deixa a linha do sistema (nada sai)', async () => {
+    const instancia = chaveDoTeste('t1');
+    const m = montar([texto('FORA')], { memoria: [vez('fora'), vez('fora'), vez('encerrou')] });
+    await m.servico.responder({ ...msg, provedor: undefined, instancia, de: instancia, texto: 'kkkk' });
+    expect(m.respondidos).toEqual([]);
+    expect(m.anotados).toEqual([[{ instancia, para: instancia }, LINHA_DO_TESTE_CALADO]]);
+    expect(m.calados).toHaveLength(1);
   });
 });

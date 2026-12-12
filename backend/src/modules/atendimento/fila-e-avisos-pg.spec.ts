@@ -13,6 +13,7 @@ import { AtendimentoController } from './atendimento.controller';
 import { guardarDescricaoDaFoto, reservarLeituraDaFoto, ultimaFotoParaOCaso } from '../cardapio/foto-lida';
 import { hojeISO, somarDias } from '../../common/data';
 import { equipeDoAtendente, fotosLidas, listaDoAtendente } from './desempenho-do-atendente';
+import { AtendenteMemoriaService } from '../atendente/atendente-memoria.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -136,6 +137,7 @@ descrever('fila e avisos (Postgres)', () => {
       '529_cliente_cancela_pelo_atendente.sql', // "O cliente cancela pelo atendente" (`robo_config.cliente_cancela`, C12)
       '539_atendente_forma_e_cpf.sql', // "O cliente muda a forma de pagamento pelo atendente" e o CPF (`robo_config.muda_forma`, C14/E4)
       '469_tempo_medio_da_fila.sql', // "Tempo médio para resolver um caso" (`robo_config.tempo_medio_min`) — ERR-273
+      '575_atendente_fora_do_assunto.sql', // "Papo fora do assunto" (`robo_config.fora_do_assunto`) — o GET dos ajustes lê (ERR-273)
     ])
       await aplicar(m);
     A = await empresa('teste aviso ao gerente A');
@@ -402,6 +404,56 @@ descrever('fila e avisos (Postgres)', () => {
     expect(auditados.map((a) => a.acao)).toEqual(['robo_muda_forma_desligado', 'robo_muda_forma_ligado', 'robo_troca_nota_cpf_desligado']);
     expect((await q(`select muda_forma, troca_nota_cpf from robo_config where tenant_id = $1`, [D]))[0]).toEqual({ muda_forma: true, troca_nota_cpf: false });
     await expect(rota.salvarAjustes(user, null, { alterado: {} })).rejects.toThrow('nada para salvar');
+  });
+
+  // O PAPO FORA DO ASSUNTO (mig 575 — o dono, 12/12/2026; `atendente/fora-do-assunto.ts`): no grupo "Assuntos que não são pedido".
+  it('"Papo fora do assunto": nasce na 3ª; só um número da lista, conferido ANTES de gravar qualquer grupo (V86/V158); grava só a dele (V82); auditoria; o atendente lê o salvo', async () => {
+    const P = await empresa('teste papo fora do assunto');
+    const user = { tenantId: P, colaboradorId: null, categoria: 'gerente' } as any;
+    const memoria = new AtendenteMemoriaService(db);
+    const nada = { ajustes: async () => ({}) } as any;
+    const rota = new AtendimentoController(
+      {} as any,
+      {} as any,
+      nada,
+      nada,
+      svc,
+      { ajustes: async () => null } as any,
+      { ajustes: async () => null } as any,
+      { somDoAlterado: async () => '1min' } as any,
+      { ajustes: async () => null } as any,
+      {} as any,
+    );
+    // Sem linha: o padrão (a 3ª), na tela e no atendente.
+    expect(await svc.foraDoAssunto(P)).toBe(3);
+    expect(await memoria.limiteDoPapo(P)).toBe(3);
+    // Fora da lista, texto ou sem valor: 400 com o motivo — e a fila que veio junto não é gravada.
+    for (const ruim of [7, 2, '5', null, 3.5]) {
+      await expect(rota.salvarAjustes(user, null, { fila: { avisarGerenteMin: 5 }, foraDoAssunto: { limite: ruim } })).rejects.toThrow('Papo fora do assunto');
+    }
+    await expect(rota.salvarAjustes(user, null, { foraDoAssunto: {} })).rejects.toThrow('Papo fora do assunto');
+    expect((await svc.ajustes(P)).avisarGerenteMin).toBe(3);
+    expect(await q(`select 1 from robo_config where tenant_id = $1`, [P])).toEqual([]);
+    // Grava só a dele; volta na resposta da rota; vai à auditoria com o antes e o depois.
+    auditados.length = 0;
+    const r: any = await rota.salvarAjustes(user, null, { foraDoAssunto: { limite: 5 } });
+    expect(r.foraDoAssunto).toEqual({ limite: 5, opcoes: [0, 3, 4, 5, 6, 8, 10], padrao: 3 });
+    expect((await q(`select fora_do_assunto, muda_pedido, cliente_cancela from robo_config where tenant_id = $1`, [P]))[0]).toEqual({
+      fora_do_assunto: 5,
+      muda_pedido: true,
+      cliente_cancela: true,
+    });
+    expect(auditados).toEqual([expect.objectContaining({ acao: 'robo_fora_do_assunto', entidadeTipo: 'robo_config', detalhe: { de: 3, para: 5 } })]);
+    expect(await memoria.limiteDoPapo(P)).toBe(5);
+    await rota.salvarAjustes(user, null, { foraDoAssunto: { limite: 5 } }); // de novo: nada muda, nada na auditoria
+    expect(auditados).toHaveLength(1);
+    // O que não veio fica (V16): salvar outro grupo não mexe nele.
+    await rota.salvarAjustes(user, null, { alterado: { roboMuda: false } });
+    expect(await svc.foraDoAssunto(P)).toBe(5);
+    // 0 desliga (o atendente responde sempre).
+    await rota.salvarAjustes(user, null, { foraDoAssunto: { limite: 0 } });
+    expect(await memoria.limiteDoPapo(P)).toBe(0);
+    expect(auditados.filter((a) => a.acao === 'robo_fora_do_assunto').map((a) => a.detalhe)).toEqual([{ de: 3, para: 5 }, { de: 5, para: 0 }]);
   });
 
   // FOTOS DO CLIENTE (mig 442 — protótipo `regem-atendente-alergenos-agendado.html`, parte 3, decisões F1, F5 e F7).

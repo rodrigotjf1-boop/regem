@@ -230,6 +230,17 @@ export function DesempenhoDoAtendente({ consulta, texto, todas, largura }: { con
             ]}
           />
           <p className="px-4 text-xs text-secondary-foreground">As fotos lidas ficam guardadas por 3 dias: num período maior, contam só os últimos 3.</p>
+          <h4 className="px-4 pt-3 font-display text-sm font-bold">Papo fora do assunto</h4>
+          <Pares
+            itens={[
+              ['Despedidas (o cliente seguiu fora do assunto)', dados.papo?.despedidas],
+              ['Mensagens que ficaram sem resposta depois', dados.papo?.caladas],
+              ['Conversas', dados.papo?.conversas],
+            ]}
+          />
+          <p className="px-4 text-xs text-secondary-foreground">
+            O ajuste fica em Delivery › Configurações › Atendimento › Assuntos que não são pedido. Conta só os últimos 30 dias.
+          </p>
           <h4 className="px-4 pt-3 font-display text-sm font-bold">Custo da IA do atendente</h4>
           <p className="px-4 pb-3 text-sm">
             {custo ? (

@@ -28,7 +28,7 @@ import { EstadoPausa, estadoDaPausa } from './robo-pausa';
 import { idDoEnvio, marcarDoRobo } from './mensagens-do-robo';
 import { fimDaResposta } from './resposta-em-andamento';
 import { botoesJaEnviados } from './botoes-repetidos';
-import { pararDigitando, renovarNaEvolution } from './digitando-renovado';
+import { pararDigitando, renovarDigitando, renovarNaEvolution } from './digitando-renovado';
 import { linkDoCardapioDaLoja, separarLinkDoCardapio, soLinksDaLoja } from './links-do-robo';
 import {
   escolherProduto,
@@ -206,6 +206,51 @@ export class RoboRespostaService {
       renovarNaEvolution(tenantId, para, (ms) => this.evolution.mostrarGravando(instancia, para, ms));
     } catch {
       /* o indicador nunca derruba a resposta */
+    }
+  }
+
+  /**
+   * O "DIGITANDO…" DE VOLTA (o papo fora do assunto, 12/12/2026 — `conversa-calada.ts`): a conversa calada chega sem o
+   * indicador; quando o atendente decide responder, ele volta na hora, renovado até a resposta sair (como na chegada). Só o
+   * WhatsApp da loja (API oficial ou por QR); teste, chat do iFood/99, comentário, Messenger e Direct não têm presença.
+   * Dispara e segue: nunca lança.
+   */
+  voltarODigitando(tenantId: string, p: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown; mensagemId?: unknown }): void {
+    try {
+      const chaves = [p?.instancia, p?.para];
+      if (chaves.some((c) => ehChaveDeTeste(c) || ehChaveDoChat(c) || ehChaveDoComentario(c) || ehChaveDoMessenger(c) || ehChaveDoDirect(c))) return;
+      const para = soDigitos(p?.para);
+      if (!tenantId || !para) return;
+      const phoneNumberId = String(p?.phoneNumberId ?? '').trim();
+      if (phoneNumberId) {
+        const wamid = String(p?.mensagemId ?? '').trim();
+        if (!wamid) return;
+        const mostrar = () => this.cloud.mostrarDigitando(phoneNumberId, wamid);
+        mostrar();
+        renovarDigitando(tenantId, para, mostrar);
+        return;
+      }
+      const instancia = String(p?.instancia ?? '').trim();
+      if (!instancia) return;
+      renovarNaEvolution(tenantId, para, (ms) => this.evolution.mostrarDigitando(instancia, para, ms));
+    } catch {
+      /* o indicador nunca derruba a resposta */
+    }
+  }
+
+  /**
+   * A linha 'sistema' na conversa de TESTE do atendente (mig 382) — o que o caminho de verdade fez sem mandar mensagem (o
+   * atendente calado no papo fora do assunto). Fora do teste, nada. Nunca lança.
+   */
+  async anotarNoTeste(p: { instancia?: unknown; para?: unknown }, texto: string): Promise<void> {
+    try {
+      const ids = [p?.instancia, p?.para].filter(ehChaveDeTeste).map(idDaChaveDeTeste);
+      if (!ids.length || ids.some((id) => !id) || new Set(ids).size !== 1) return;
+      const teste = await testeDaChave(this.db, chaveDoTeste(ids[0] as string));
+      if (!teste) return;
+      await gravarMensagem(this.db, teste, { autor: 'sistema', texto });
+    } catch (e: any) {
+      this.logger.warn(`a linha da conversa de teste não foi gravada: ${e?.message ?? e}`);
     }
   }
 

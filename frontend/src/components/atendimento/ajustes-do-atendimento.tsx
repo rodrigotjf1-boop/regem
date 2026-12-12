@@ -143,6 +143,18 @@ const MODOS_DO_ASSUNTO = [
   { v: 'recado', rotulo: 'Deixa recado para o responsável' },
   { v: 'nao', rotulo: 'Responde que não é por aqui' },
 ];
+
+/**
+ * O PAPO FORA DO ASSUNTO (mig 575; o dono, 12/12/2026): em que mensagem SEGUIDA fora do assunto o atendente se despede e passa a
+ * ficar calado até o cliente voltar à loja. As opções vêm do servidor (`OPCOES_DO_FORA_DO_ASSUNTO`); 0 = nunca.
+ */
+const opcoesDoPapo = (opcoes: number[] | undefined, padrao: number) =>
+  (opcoes?.length ? opcoes : [0, 3, 4, 5, 6, 8, 10]).map((n) => ({
+    v: String(n),
+    rotulo: n === 0 ? 'Não encerrar (responde sempre)' : `Na ${n}ª mensagem seguida${n === padrao ? ' (padrão)' : ''}`,
+  }));
+const AJUDA_DO_PAPO =
+  'Quando o cliente manda mensagens seguidas sem nada da loja (conversa à toa, piada, outro assunto), o atendente responde as primeiras e, nesta, se despede com gentileza e a verdade: por aqui ele cuida dos pedidos e das dúvidas da loja. Depois, fica sem responder até o cliente voltar a falar de pedido, cardápio ou da loja. Nunca fica calado com pedido sendo montado ou em andamento, nem com foto, documento ou localização; não vale no chat do iFood e da 99. O que aconteceu aparece em Números do atendimento › Atendente virtual.';
 /** Só na vaga (F3 de Vagas): o robô explica as vagas da Página de vagas e manda o link da ficha. */
 const MODO_DO_LINK = { v: 'link', rotulo: 'Explica as vagas e manda o link' };
 const AJUDA_DO_LINK =
@@ -234,6 +246,8 @@ type Resposta = {
   perfis?: Partial<Record<CanalDoPerfil, PerfilDoCanal>> | null;
   // Os assuntos que não são pedido (mig 381): o servidor manda os três, com os padrões.
   assuntos?: Partial<Record<Assunto, AjusteDoAssunto>> | null;
+  // O papo fora do assunto (mig 575): a mensagem seguida em que o atendente se despede (0 = nunca), as opções e o padrão.
+  foraDoAssunto?: { limite: number; opcoes?: number[]; padrao?: number } | null;
   minutosDoAviso?: number[];
   conectadoIfood?: boolean;
   ajusteIfood?: { chat: boolean; avisarDisputa: boolean; avisarDeNovoMin: number; avaliacoes?: boolean } | null;
@@ -278,6 +292,7 @@ type Resposta = {
 const paraValores = (r: Resposta): Valores => ({
   ...valoresDaTriagem(r.triagem),
   ...(r.copiloto ? { copilotoLigado: r.copiloto.ligado } : {}),
+  ...(r.foraDoAssunto ? { foraDoAssunto: String(r.foraDoAssunto.limite) } : {}),
   ...(r.fotos ? { fotosLer: r.fotos.ler, fotosPrint: r.fotos.printAjuda === true } : {}),
   ...(r.instagram?.conta
     ? {
@@ -521,7 +536,20 @@ export function AjustesDoAtendimento() {
               },
             ]),
       ];
-    }),
+    }).concat(
+      resp?.foraDoAssunto
+        ? [
+            {
+              id: 'foraDoAssunto',
+              rotulo: 'Papo fora do assunto',
+              tipo: 'selecao' as const,
+              opcoes: opcoesDoPapo(resp.foraDoAssunto.opcoes, resp.foraDoAssunto.padrao ?? 3),
+              ajuda: AJUDA_DO_PAPO,
+              palavras: 'papo conversa fora do assunto bate-papo puxar conversa despedida calado sem resposta token custo',
+            },
+          ]
+        : [],
+    ),
   };
   const grupoDoPerfil: GrupoDeAjustes = {
     titulo: 'Perfil do atendente virtual',
@@ -1377,6 +1405,7 @@ export function AjustesDoAtendimento() {
     } | null = null;
     const gestorWa: Record<string, boolean | number | null> = {};
     let copiloto: { ligado: boolean } | null = null;
+    let foraDoAssunto: { limite: number } | null = null; // "Papo fora do assunto" (mig 575)
     let fotos: { ler?: boolean; printAjuda?: boolean } | null = null;
     let instagram: {
       filaLigada?: boolean;
@@ -1436,6 +1465,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'copilotoLigado') {
         copiloto = { ligado: valores[k] === true };
+        continue;
+      }
+      if (k === 'foraDoAssunto') {
+        foraDoAssunto = { limite: Number(valores[k]) };
         continue;
       }
       if (k === 'fotosLer') {
@@ -1555,6 +1588,7 @@ export function AjustesDoAtendimento() {
         ...(Object.keys(equipe).length ? { equipe } : {}),
         ...(Object.keys(perfis).length ? { perfis } : {}),
         ...(Object.keys(assuntos).length ? { assuntos } : {}),
+        ...(foraDoAssunto ? { foraDoAssunto } : {}),
         ...(Object.keys(ifood).length ? { ifood } : {}),
         ...(Object.keys(ajuste99).length ? { ajuste99 } : {}),
         ...(Object.keys(cheguei).length ? { cheguei } : {}),

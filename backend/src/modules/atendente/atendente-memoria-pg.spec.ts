@@ -5,7 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
-import { respostasEmAudio } from '../atendimento/desempenho-do-atendente';
+import { papoForaDoAssunto, respostasEmAudio } from '../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -109,6 +109,35 @@ descrever('a memória do atendente no Postgres (mig 519)', () => {
     const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
     expect(await respostasEmAudio(db, t, j)).toBe(2);
     expect(await respostasEmAudio(db, t, { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() })).toBe(0);
+  });
+
+  // O PAPO FORA DO ASSUNTO (mig 575 — a marca mora na trilha, sem coluna nova): a vez calada não volta no `ler` (não ocupa o
+  // lugar das respondidas nem vira par na memória da IA), mas entra nas últimas falas (o contexto da conferência leve); a marca
+  // das outras volta; e o Desempenho conta as despedidas, as caladas e as conversas — só da empresa e do período.
+  it('o papo fora do assunto: a calada fica fora do ler, entra nas últimas falas, a marca volta e o desempenho conta', async () => {
+    const t = await novaEmpresa('Papo A (memória)');
+    const outra = await novaEmpresa('Papo B (memória)');
+    const conversa = `${t}:5521955550000`;
+    await memoria.guardar(t, conversa, { pergunta: 'quero um x-bacon', resposta: 'Anotado!', consultas: ['buscar_no_cardapio'] }, { ms: 100 });
+    await memoria.guardar(t, conversa, { pergunta: 'kkkk', resposta: 'Haha 😄', consultas: [] }, { ms: 100, assunto: 'fora' });
+    await memoria.guardar(t, conversa, { pergunta: 'e o futebol?', resposta: 'Por aqui eu cuido dos pedidos!', consultas: [] }, { ms: 100, assunto: 'encerrou' });
+    await memoria.guardarCalado(t, conversa, 'e o vôlei?', { assunto: 'calado' });
+    await memoria.guardarCalado(t, conversa, 'e o basquete?', { assunto: 'calado' });
+    await memoria.guardarCalado(t, conversa, '   ', { assunto: 'calado' }); // vazia não é guardada
+    await memoria.guardarCalado(outra, `${outra}:1`, 'kkk', { assunto: 'calado' });
+
+    const vezes = await memoria.ler(t, conversa);
+    expect(vezes.map((v) => [v.pergunta, v.assunto ?? null])).toEqual([
+      ['quero um x-bacon', null],
+      ['kkkk', 'fora'],
+      ['e o futebol?', 'encerrou'],
+    ]);
+    expect(await memoria.ultimasFalas(t, conversa, 3)).toEqual(['e o futebol?', 'e o vôlei?', 'e o basquete?']);
+    expect(await memoria.ultimasFalas(t, `${t}:5521900000000`)).toEqual([]);
+
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    expect(await papoForaDoAssunto(db, t, j)).toEqual({ despedidas: 1, caladas: 2, conversas: 1 });
+    expect(await papoForaDoAssunto(db, t, { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() })).toEqual({ despedidas: 0, caladas: 0, conversas: 0 });
   });
 
   it('a limpeza diária tira o que passou de 30 dias e deixa o resto', async () => {

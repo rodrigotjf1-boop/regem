@@ -58,6 +58,13 @@
   `C:\Regen\app-entregador\build\app\outputs\flutter-apk\app-release.apk` (no lugar do 0.1.0+19 de 07/12). ⚠️ Alvo SDK 34: serve
   para instalação direta; a Play exige o 36 desde 31/08/2026 — muda junto da ida à Play.
 
+- **O papo fora do assunto no atendente virtual (12/12; aplicado sem protótipo, com as recomendações; ramo
+  `feat/atendente-fora-do-assunto`; mig 575, só nuvem) — depois do `.exe` 1.30.20.** O atendente se despede com a verdade na 3ª
+  mensagem seguida fora do assunto e, dali em diante, só responde quando o cliente volta à loja (conferência leve com IA).
+  **A nuvem:** vale no deploy do merge — o atendente roda só na nuvem; a migration 575 entra antes do merge. **Vai no `.zip`** —
+  a tela da loja: o ajuste "Papo fora do assunto" em Delivery › Configurações › Atendimento › "Assuntos que não são pedido" e o
+  bloco "Papo fora do assunto" no Desempenho do atendente; a loja que ainda não atualizou segue com o padrão (a 3ª mensagem),
+  mudado só pela tela nova. Nada pede `.exe` nem APK.
 - **A foto na conversa do WhatsApp — MANDAR, a tela e o app (11/12; Fase 2 do protótipo `regem-foto-na-conversa.html`, FC-1 a
   FC-7 aprovadas; ramo `feat/foto-mandar`; sem migration) — depois do `.exe` 1.30.20.** A rota nova `POST whatsapp/enviar-foto`
   (presidente, gerente e supervisão): na API oficial sobe a foto à Meta e manda com a legenda, conferindo no servidor a janela

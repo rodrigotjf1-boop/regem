@@ -10,6 +10,7 @@ import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
 import { semResposta, tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
 import { separarCardapio } from '../whatsapp/formato-da-resposta';
 import {
+  AUDIO_SEM_ENTENDER,
   INSTRUCOES_DE_RESERVA,
   RECURSO_DO_ATENDENTE,
   TETOS,
@@ -65,6 +66,20 @@ import { FimDoLaco, TrilhaDoLaco, responderNoLaco } from './atendente-laco';
 import { AtendenteRespostasService, TENTATIVAS_DA_RESPOSTA, conversaDoRegistro } from './atendente-respostas.service';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
 import { esperarOPiso } from './piso-da-resposta';
+import {
+  CONFERENCIA,
+  INSTRUCAO_DO_ASSUNTO,
+  LINHA_DO_TESTE_CALADO,
+  MarcaDoAssunto,
+  SISTEMA_DA_CONFERENCIA,
+  dicaDaDespedida,
+  leituraDaConferencia,
+  mensagensDaConferencia,
+  momentoDoPapo,
+  papoPodeContar,
+  separarOAssunto,
+} from './fora-do-assunto';
+import { desmarcarCalada, marcarCalada } from '../whatsapp/conversa-calada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -97,6 +112,11 @@ export interface TrilhaDaResposta {
   chegaramNoMeio: number;
   /** A3: a resposta retomada depois de um reinício. */
   retomada: boolean;
+  /**
+   * O papo fora do assunto (`fora-do-assunto.ts`): a mensagem fora do assunto ('fora'), a da despedida ('encerrou') ou a que
+   * ficou sem resposta ('calado'); null quando nada disso (e a contagem recomeça).
+   */
+  assunto?: MarcaDoAssunto | null;
 }
 
 /** A3: a resposta que morreu num reinício (o texto dela vai antes) e a retomada (vai com o aviso de não refazer nada). */
@@ -179,7 +199,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       return null;
     }
     const trilha = await this.responder(msg, { antes });
-    if (reg) await this.respostas.terminar(reg, trilha.falha ? 'falhou' : 'respondida');
+    if (reg) await this.respostas.terminar(reg, trilha.falha ? 'falhou' : trilha.assunto === 'calado' ? 'calada' : 'respondida');
     return trilha;
   }
 
@@ -298,10 +318,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     };
 
     // 1. As instruções, o contexto e o áudio, juntos. Falha de leitura não derruba: as instruções de reserva e sem contexto.
-    const [[instrucoes, msInstrucoes], [contexto, msContexto], audio] = await Promise.all([
+    // O ajuste do papo fora do assunto (mig 575) vai junto: nunca lança (o padrão, sem a coluna).
+    const [[instrucoes, msInstrucoes], [contexto, msContexto], audio, limiteDoPapo] = await Promise.all([
       medir(this.ferramentas.instrucoes(c, VERSAO_DO_FLUXO).catch((e: any) => (this.logger.warn(`as instruções não vieram (vão as de reserva): ${e?.message ?? e}`), ''))),
       medir(this.ferramentas.contexto(c).catch(() => null)),
       veioDeAudio ? medir(this.ouvir(msg)) : Promise.resolve(null),
+      this.memoria.limiteDoPapo(tenantId),
     ]);
     const lida = veioDeAudio ? perguntaDoAudio(audio ? audio[0] : null) : { pergunta: perguntaDoTexto(msg), tom: '' };
     const tom = lida.tom;
@@ -312,6 +334,48 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const conversa = chaveDaMemoria(msg, contexto);
     const vezes = await this.memoria.ler(tenantId, conversa);
     const memoria = mensagensDaMemoria(vezes);
+    const pedirAIa = opcoes.pedir ?? ((p: PedidoDeIa) => this.ia.pedir(tenantId, p));
+
+    // O PAPO FORA DO ASSUNTO (o dono, 12/12/2026 — `fora-do-assunto.ts`): conta só no WhatsApp, Direct e Messenger, em texto,
+    // figurinha, reação ou áudio ouvido, e sem nada da loja em aberto (pedido sendo montado, pedido feito, contexto não lido).
+    // Depois da despedida, a mensagem nova passa pela conferência leve: segue fora do assunto, o atendente fica calado.
+    const canal = canalDaMensagem(msg);
+    const contaOPapo =
+      limiteDoPapo > 0 &&
+      papoPodeContar({
+        canal,
+        tipo: msg?.tipo,
+        contextoLido: contexto != null,
+        emCurso: !!contexto?.emCurso,
+        pedidoFeito: !!contexto?.pedidoFeito,
+        audioSemEntender: veioDeAudio && lida.pergunta === AUDIO_SEM_ENTENDER,
+        retomada: !!opcoes.retomada || !!opcoes.antes?.length,
+      });
+    const momento = contaOPapo ? momentoDoPapo(vezes, limiteDoPapo) : ({ fase: 'normal' } as const);
+    if (momento.fase === 'encerrado') {
+      const conf = await this.conferirOAssunto(tenantId, conversa, pergunta, pedirAIa, modelo, fimDoPrazo);
+      if (conf.leitura === 'fora') {
+        return this.ficarCalado(msg, {
+          tenantId,
+          conversa,
+          pergunta,
+          canal,
+          modelo,
+          inicio,
+          msInstrucoes,
+          msContexto,
+          msAudio: audio ? audio[1] : null,
+          veioDeAudio,
+          conf,
+        });
+      }
+    }
+    // A conversa calada que volta a ter resposta (voltou à loja, mandou foto, pedido aberto): a chegada não mostrou o
+    // "digitando" — ele volta agora, até a resposta sair.
+    if (canal === 'whatsapp' && desmarcarCalada(tenantId, msg.de)) {
+      const ids = idsDaMensagem(msg);
+      this.ferramentas.voltarODigitando(tenantId, { instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de, mensagemId: ids[ids.length - 1] });
+    }
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // A opção que o número escolhe (a 10ª rodada, 03/12/2026): o horário vai como o Regem ofereceu (B11), o "Ver cardápio" pede o
@@ -321,7 +385,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
     // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
-    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim].filter(Boolean).join('\n');
+    // O papo fora do assunto: as anteriores seguidas chegaram a limite − 1 — se esta também for, a despedida (verdadeira).
+    const dicaDoPapo = momento.fase === 'despedir' ? dicaDaDespedida(momento.seguidas) : '';
+    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo].filter(Boolean).join('\n');
     // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
     // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
     const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
@@ -334,7 +400,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const esforco = esforcoDoAtendente(process.env, emCurso);
     // A2 (medido em 29/11): a "situação da loja agora" traz a hora com os minutos — sai do trecho em cache e vai antes do bloco
     // da conversa (o mesmo texto, na mesma ordem), senão cada mensagem regravava as instruções inteiras no cache.
-    const { fixas, agora: situacaoDeAgora } = separarAgoraDasInstrucoes(instrucoes || INSTRUCOES_DE_RESERVA);
+    const { fixas: fixasDaLoja, agora: situacaoDeAgora } = separarAgoraDasInstrucoes(instrucoes || INSTRUCOES_DE_RESERVA);
+    // O papo fora do assunto: a marca `ASSUNTO: fora` no fim da resposta (tirada antes de enviar). Texto fixo, no trecho em cache.
+    const fixas = `${fixasDaLoja}\n\n${INSTRUCAO_DO_ASSUNTO}`;
     // ERR-1707: no chat do iFood e da 99, o pedido da conversa (o campo `pedido` que a ponte montou) vai junto — sem ele a IA
     // não sabia a situação e passava à equipe o "já saiu?".
     const daConversa = [
@@ -358,7 +426,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
     let semAvisoDaVez = false;
     const portas = {
-      pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
+      pedir: pedirAIa,
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
@@ -398,7 +466,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     };
     // C7 e C10 da 20ª rodada (ERR-1402): a fala de bastidor ("Sua resposta pode ficar vazia.", "Empty response since…") sai já
     // aqui — antes do "Confere a resposta", para a resposta que era só isso contar como vazia.
-    const textoDe = (r: FimDoLaco) => (r.motivo === null ? tirarFalaDeBastidor(r.texto) : '');
+    // O papo fora do assunto: a linha `ASSUNTO: fora` sai antes de tudo (o cliente nunca a vê; sozinha, a resposta é vazia).
+    const textoDe = (r: FimDoLaco) => (r.motivo === null ? tirarFalaDeBastidor(separarOAssunto(r.texto).texto) : '');
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
     let consultas = [...r.consultas];
@@ -424,6 +493,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         falha = 'vazia';
       }
     }
+
+    // O papo fora do assunto: a marca da IA nesta vez (a da resposta que saiu). Na vez da despedida, a conversa fica encerrada.
+    const foraDaIa = !falha && r.motivo === null && separarOAssunto(r.texto).fora;
+    const assunto: MarcaDoAssunto | null = contaOPapo && foraDaIa ? (momento.fase === 'despedir' ? 'encerrou' : 'fora') : null;
 
     // 4. A resposta (UMA chamada ao `responder`). Com o que chegou no meio, a resposta cita a ÚLTIMA mensagem do cliente.
     const msgDaResposta = chegaram.ids.length ? { ...msg, mensagemIds: [...idsDaMensagem(msg), ...chegaram.ids] } : msg;
@@ -521,6 +594,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     } catch (e: any) {
       this.logger.error(`a resposta do atendente não saiu: ${e?.message ?? e}`);
     }
+    // A despedida saiu: a mensagem seguinte chega sem "digitando" (a conversa calada — `conversa-calada.ts`).
+    if (assunto === 'encerrou' && canal === 'whatsapp') marcarCalada(tenantId, msg.de);
     const msResposta = Math.max(0, Date.now() - t4 - msPiso);
 
     // 5. A memória e a trilha.
@@ -547,6 +622,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       falou,
       chegaramNoMeio: chegaram.textos.length,
       retomada: !!opcoes.retomada,
+      assunto,
     };
     // A memória guarda o que o cliente VIU da IA (a frase que repetia o passo nunca saiu). Sem texto, "👆" — a mensagem do passo,
     // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente).
@@ -559,7 +635,104 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''}` +
         `${soOPasso ? '; só a mensagem do passo' : mandados.length && semEco !== textoDe(r) ? '; eco do passo tirado' : ''}` +
         `${comOLink !== semEco ? '; link anunciado posto' : ''}${respostaDaIa !== comOLink ? '; link repetido tirado' : ''}` +
-        `${!soOPasso && paraEnviar !== respostaDaIa ? '; menu repetido tirado' : ''})`,
+        `${!soOPasso && paraEnviar !== respostaDaIa ? '; menu repetido tirado' : ''}` +
+        `${assunto === 'encerrou' ? '; papo fora do assunto: despedida' : assunto === 'fora' ? '; papo fora do assunto' : ''})`,
+    );
+    return trilha;
+  }
+
+  /**
+   * O papo fora do assunto: a CONFERÊNCIA LEVE da mensagem nova depois da despedida — uma palavra (LOJA ou FORA), sem o
+   * cardápio nem as instruções, com as duas falas anteriores de contexto. Qualquer falha (a IA, o prazo, a recusa) vale LOJA: o
+   * atendente responde como sempre — o cliente nunca fica sem resposta por um erro nosso. Nunca lança.
+   */
+  private async conferirOAssunto(
+    tenantId: string,
+    conversa: string,
+    pergunta: string,
+    pedir: (p: PedidoDeIa) => Promise<RespostaDaIa>,
+    modelo: string,
+    fimDoPrazo: number,
+  ): Promise<{ leitura: 'loja' | 'fora'; uso: RespostaDaIa['uso'] | null; ms: number }> {
+    const t = Date.now();
+    try {
+      const prazoMs = Math.min(CONFERENCIA.prazoMs, fimDoPrazo - Date.now());
+      if (prazoMs < 1_000) return { leitura: 'loja', uso: null, ms: 0 };
+      const anteriores = await this.memoria.ultimasFalas(tenantId, conversa, 2);
+      const r = await pedir({
+        recurso: RECURSO_DO_ATENDENTE,
+        modelo,
+        maxTokens: CONFERENCIA.maxTokens,
+        system: SISTEMA_DA_CONFERENCIA,
+        messages: mensagensDaConferencia([...anteriores, pergunta]),
+        prazoMs,
+      });
+      return { leitura: r.recusou ? 'loja' : leituraDaConferencia(r.texto), uso: r.uso ?? null, ms: Date.now() - t };
+    } catch (e: any) {
+      this.logger.warn(`a conferência do papo fora do assunto falhou (o atendente responde): ${e?.message ?? e}`);
+      return { leitura: 'loja', uso: null, ms: Date.now() - t };
+    }
+  }
+
+  /**
+   * O papo fora do assunto: a mensagem que fica SEM resposta (depois da despedida, e a conferência leve diz FORA). Guarda a vez
+   * calada (a contagem e o contexto da próxima conferência), para o "digitando" e solta o que chegou no meio (`encerrarSemTexto`),
+   * marca a conversa calada (a próxima chega sem o indicador) e, na conversa de teste, deixa a linha que diz por quê. Nunca lança.
+   */
+  private async ficarCalado(
+    msg: any,
+    v: {
+      tenantId: string;
+      conversa: string;
+      pergunta: string;
+      canal: string | null;
+      modelo: string;
+      inicio: number;
+      msInstrucoes: number;
+      msContexto: number;
+      msAudio: number | null;
+      veioDeAudio: boolean;
+      conf: { uso: RespostaDaIa['uso'] | null; ms: number };
+    },
+  ): Promise<TrilhaDaResposta> {
+    const uso = v.conf.uso;
+    const trilha: TrilhaDaResposta = {
+      modelo: v.modelo,
+      esforco: 'nenhum',
+      ms: Date.now() - v.inicio,
+      msInstrucoes: v.msInstrucoes,
+      msContexto: v.msContexto,
+      msAudio: v.msAudio,
+      msVoz: null,
+      msPiso: 0,
+      msResposta: 0,
+      chamadas: uso ? 1 : 0,
+      tokensEntrada: uso?.entrada ?? 0,
+      tokensCacheEscrita: uso?.cacheEscrita ?? 0,
+      tokensCacheLeitura: uso?.cacheLeitura ?? 0,
+      tokensSaida: uso?.saida ?? 0,
+      msDaIa: uso ? [v.conf.ms] : [],
+      ferramentas: [],
+      trava: null,
+      falha: null,
+      audio: v.veioDeAudio,
+      falou: false,
+      chegaramNoMeio: 0,
+      retomada: false,
+      assunto: 'calado',
+    };
+    // Primeiro a memória (a mensagem que chegou no meio, solta logo abaixo, já conta com esta vez), depois o fim da vez.
+    await this.memoria.guardarCalado(v.tenantId, v.conversa, v.pergunta, trilha);
+    if (v.canal === 'whatsapp') marcarCalada(v.tenantId, msg.de);
+    try {
+      if (v.canal === 'teste') await this.ferramentas.anotarNoTeste({ instancia: msg.instancia, para: msg.de }, LINHA_DO_TESTE_CALADO);
+      await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });
+    } catch (e: any) {
+      this.logger.warn(`a vez calada não encerrou (o "digitando" para sozinho): ${e?.message ?? e}`);
+    }
+    this.logger.log(
+      `sem resposta em ${(trilha.ms / 1000).toFixed(1)} s (empresa ${v.tenantId.slice(0, 8)}): papo fora do assunto depois da despedida` +
+        `; conferência ${uso ? `${v.conf.ms} ms, ${trilha.tokensEntrada + trilha.tokensSaida} tokens` : 'sem IA'}`,
     );
     return trilha;
   }
