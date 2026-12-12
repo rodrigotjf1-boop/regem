@@ -17,8 +17,8 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
-- **A política de privacidade DENTRO dos dois apps e a `/privacidade` com o que a Play declara (12/12; ramo
-  `fix/apps-link-privacidade`; sem migration) — só apps e a tela: nada vai no `.zip` nem no `.exe`; vai no `.aab` do
+- **A política de privacidade DENTRO dos dois apps e a `/privacidade` com o que a Play declara (12/12; PR #1733,
+  `bd1b4a74`; sem migration) — só apps e a tela: nada vai no `.zip` nem no `.exe`; vai no `.aab` do
   entregador 0.1.0+22 (no lugar do 0.1.0+21, que não chegou a subir) e no `.aab` do atendimento 1.2.2+5 (o APK TESTE 1.2.2+5
   de 12/12 cedo foi refeito com o link).** A política do Google ("Dados do usuário") pede a política no campo do Play Console
   E dentro do app, e nenhum dos dois apps tinha o link (ERR-1779, LIC-909). Agora o botão "Política de privacidade" abre
@@ -29,7 +29,24 @@
   perfil), a identificação do aparelho pareado e a Meta com o Messenger — o que a "Segurança dos dados" do atendimento
   declara. Conferido no PC (os apps não estão no CI): atendimento `flutter analyze` sem aviso, `flutter test` 59 de 59 (+1
   pulado de propósito; o rótulo medido em 320, 360 e 412 dp com a letra normal e a 130%, com a Roboto); entregador `flutter
-  analyze` sem aviso, `flutter test` 33 de 33. A tela sobe no deploy do merge.
+  analyze` sem aviso, `flutter test` 33 de 33. A tela entrou no ar no deploy do merge (12/12 08:24, conferida na página
+  publicada).
+- **Pacotes da Play — GERADOS em 12/12/2026 08:22–08:28 da `origin/main` `bd1b4a74` (depois do #1733)**, numa worktree,
+  pela fila (`vez`); nenhum enviado ainda (o envio à Play é do dono). **`.aab` do entregador 0.1.0+22 (PLAY):** `flutter
+  build appbundle --release` com o `key.properties` e o `upload.jks` copiados do `C:\Regen\app-entregador\android` e
+  apagados no fim; no manifesto, versionCode 22, versionName 0.1.0, alvo SDK 36; o `keytool` mostra o mesmo assinante do
+  `.aab` 0.1.0+21 (a chave de envio); 62.194.215 bytes, SHA-256
+  `2d5c0f79063eb65a2e3c5ff96ecca3e49cf528f1fcf2037c391b5af304fc983a`. O `.aab` 0.1.0+21 (de 12/12 05:34, 62.192.451 bytes,
+  SHA-256 `6238a3188e9a724cba2df2b3f02b4a77081f42f43fecbff4532005c125273641`) e o APK TESTE 0.1.0+21 nunca subiram: foram
+  para a subpasta "Versões antigas (não enviar)". **APK TESTE do entregador 0.1.0+22** (instalação direta, a chave de debug
+  do PC): `aapt2` versionCode 22, alvo 36, sem `ACCESS_BACKGROUND_LOCATION`; 69.913.250 bytes, SHA-256
+  `9fd0adc055a8881a3541ae51be7f9863965ca359bbb32db897098428bdd848bd`. **APK TESTE do atendimento 1.2.2+5, refeito com o
+  link** (a chave de debug do PC, instala por cima do 1.2.1+4): `aapt2` versionCode 5, alvo 36, só INTERNET,
+  POST_NOTIFICATIONS e VIBRATE; 52.716.186 bytes, SHA-256 `d40ff335c4b7679633aca8148b6e31bc4d855cda8214656ed612835a90f0bc5b`
+  (no lugar do de 12/12 07:48, sem o link: 52.716.086 bytes, SHA-256
+  `b2106b3c4d5bd9a9a31c2c1a85f9514f76cfed0d0b3136c8bafd682fb7e8d962`). Os três em
+  `OneDrive\Documentos\Regem - apps na Play (11-12)\`. O `.aab` do atendimento espera a chave de envio dele (o roteiro
+  "Criar a chave de envio do Regem Atendimento.ps1", na mesma pasta, é do dono).
 - **App de atendimento 1.2.2+5 para a Google Play: os botões cabem no celular estreito, o ícone adaptável e as imagens da
   Play (12/12; ramo `fix/atendimento-botoes-estreitos`; sem migration) — só app: nada vai no `.zip` nem no `.exe`; vai no
   `.aab` 1.2.2+5 da Play (e no próximo APK).** As capturas da Play mostraram a barra do caso com "Resolve / r" em duas
