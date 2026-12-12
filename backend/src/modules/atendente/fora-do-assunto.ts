@@ -177,8 +177,12 @@ export function leituraDaConferencia(texto: unknown): 'loja' | 'fora' {
   return /\bFORA\b/.test(t) && !/\bLOJA\b/.test(t) ? 'fora' : 'loja';
 }
 
-/** O teto de saída e o prazo da conferência (ela é pequena: uma palavra). */
-export const CONFERENCIA = { maxTokens: 8, prazoMs: 8_000 } as const;
+/**
+ * O teto de saída, o esforço e o prazo da conferência. A resposta é uma palavra, mas no Haiku 5.5 o raciocínio vem ligado e
+ * conta no `max_tokens` (ERR-593): um teto do tamanho da palavra cortava a resposta, toda conferência virava LOJA e o atendente
+ * nunca se calava. O teto é o mínimo da casa (só se cobra o que sai) e o esforço baixo deixa o raciocínio curto.
+ */
+export const CONFERENCIA = { maxTokens: 1_500, esforco: 'low', prazoMs: 8_000 } as const;
 
 /** A linha da conversa de TESTE quando o atendente fica calado (no teste nada sai; a linha 'sistema' diz por quê). */
 export const LINHA_DO_TESTE_CALADO =

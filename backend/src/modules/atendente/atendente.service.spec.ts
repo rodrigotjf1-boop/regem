@@ -723,7 +723,8 @@ describe('o papo fora do assunto (o dono, 12/12/2026): responde, se despede na 3
     const trilha = await m.servico.atenderComRegistro({ ...msg, texto: 'e de vôlei?' });
     // UMA chamada à IA: a conferência (uma palavra, sem as instruções, sem o cardápio, sem ferramentas).
     expect(m.perguntas).toHaveLength(1);
-    expect(m.perguntas[0]).toMatchObject({ recurso: 'atendente', maxTokens: 8, system: SISTEMA_DA_CONFERENCIA });
+    // O teto cabe o raciocínio do Haiku 5.5 e a palavra (ERR-593); o esforço baixo deixa o raciocínio curto.
+    expect(m.perguntas[0]).toMatchObject({ recurso: 'atendente', maxTokens: 1500, esforco: 'low', system: SISTEMA_DA_CONFERENCIA });
     expect(m.perguntas[0].tools).toBeUndefined();
     expect(ultimaFala(m.perguntas[0])).toContain('- você gosta de futebol?');
     expect(ultimaFala(m.perguntas[0])).toContain('"""e de vôlei?"""');

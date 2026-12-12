@@ -663,6 +663,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         recurso: RECURSO_DO_ATENDENTE,
         modelo,
         maxTokens: CONFERENCIA.maxTokens,
+        esforco: CONFERENCIA.esforco,
         system: SISTEMA_DA_CONFERENCIA,
         messages: mensagensDaConferencia([...anteriores, pergunta]),
         prazoMs,
