@@ -17,6 +17,14 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **Ícone do Regem Entregador com a marca e a política com a localização certa (12/12; ramo `feat/entregador-icone-play`;
+  sem migration) — vai junto do `.aab` 0.1.0+21 da Play.** O app ainda usava o ícone padrão do Flutter (o "F" azul): agora o R
+  em órbita da marca com um alfinete de mapa no lugar do nó, nos `mipmap-*` (cantos redondos, como o do atendimento), no ícone
+  adaptável do Android 8+ (`mipmap-anydpi-v26`, fundo navy) e na versão de uma cor só do Android 13+. A arte de origem (SVG,
+  a imagem de destaque da Play e o roteiro que gera os tamanhos) fica em `app-entregador/arte/`. A política de privacidade
+  (`/privacidade`) dizia "localização aproximada": o app manda o GPS na entrega em andamento, ao entrar na fila e ao finalizar,
+  e o cliente só recebe pelo "compartilhar minha posição" — o texto agora diz isso (a ficha de segurança dos dados da Play
+  declara o mesmo). A tela sobe no deploy do merge; o ícone vai no próximo APK/`.aab` do entregador.
 - **Os dois apps prontos para a Google Play (11/12; ramo `feat/apps-play-store`; sem migration) — depois do `.exe` 1.30.20.**
   **Entregador 0.1.0+21:** alvo SDK 36 (a Play exige desde 31/08/2026) e sem `ACCESS_BACKGROUND_LOCATION` — a localização vai
   pelo serviço em primeiro plano, que só começa com o app na tela (no Android 14+, começar por trás sem a permissão "o tempo

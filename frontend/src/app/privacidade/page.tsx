@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '1 de dezembro de 2026';
+const ATUALIZADO_EM = '12 de dezembro de 2026';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -213,8 +213,10 @@ const SECOES: Secao[] = [
               <tr>
                 <td>Entrega</td>
                 <td>
-                  Identificação do entregador e localização aproximada durante uma entrega em
-                  andamento
+                  Identificação do entregador e a localização do celular dele (GPS) enquanto há entrega
+                  em andamento, ao entrar na fila de entregas da loja e ao finalizar uma entrega. A loja
+                  acompanha a posição no mapa; o cliente só a recebe quando o entregador toca em
+                  “compartilhar minha posição”. Fora desses momentos, o app não envia a localização
                 </td>
                 <td>App do entregador</td>
               </tr>
