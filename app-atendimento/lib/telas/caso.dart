@@ -387,6 +387,7 @@ class _TelaCasoState extends State<TelaCaso> {
     );
   }
 
+  // Os 4 botões dividem a linha (78 dp cada numa tela de 360 dp): margem curta e o rótulo que encolhe em vez de quebrar.
   Widget _acoes(bool meu) => SafeArea(
         child: Container(
           color: Colors.white,
@@ -395,30 +396,38 @@ class _TelaCasoState extends State<TelaCaso> {
             if (!meu)
               Expanded(
                 child: FilledButton(
+                  style: FilledButton.styleFrom(padding: kMargemDeBotaoApertado),
                   onPressed: _fazendo ? null : () => _fazer(() => Api.pegar(_c.id), 'O caso é seu.'),
-                  child: const Text('Pegar'),
+                  child: const RotuloQueCabe('Pegar'),
                 ),
               ),
             if (!meu) const SizedBox(width: 8),
-            Expanded(child: OutlinedButton(onPressed: _fazendo ? null : _passar, child: const Text('Passar'))),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(padding: kMargemDeBotaoApertado),
+                onPressed: _fazendo ? null : _passar,
+                child: const RotuloQueCabe('Passar'),
+              ),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton(
+                style: OutlinedButton.styleFrom(padding: kMargemDeBotaoApertado),
                 onPressed: _fazendo
                     ? null
                     : () => _fazer(
                           () => Api.aguardar(_c.id, _c.situacao != 'aguardando'),
                           _c.situacao == 'aguardando' ? 'O caso voltou.' : 'Aguardando o cliente.',
                         ),
-                child: Text(_c.situacao == 'aguardando' ? 'Voltar' : 'Aguardar', maxLines: 1),
+                child: RotuloQueCabe(_c.situacao == 'aguardando' ? 'Voltar' : 'Aguardar'),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: kVerde, foregroundColor: Colors.white),
+                style: FilledButton.styleFrom(backgroundColor: kVerde, foregroundColor: Colors.white, padding: kMargemDeBotaoApertado),
                 onPressed: _fazendo ? null : _resolver,
-                child: const Text('Resolver'),
+                child: const RotuloQueCabe('Resolver'),
               ),
             ),
           ]),

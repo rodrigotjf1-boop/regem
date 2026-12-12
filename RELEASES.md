@@ -17,6 +17,20 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **App de atendimento 1.2.2+5 para a Google Play: os botões cabem no celular estreito, o ícone adaptável e as imagens da
+  Play (12/12; ramo `fix/atendimento-botoes-estreitos`; sem migration) — só app: nada vai no `.zip` nem no `.exe`; vai no
+  `.aab` 1.2.2+5 da Play (e no próximo APK).** As capturas da Play mostraram a barra do caso com "Resolve / r" em duas
+  linhas e "Aguarda" cortado, e o teclado do PIN com "Apaga / r", num celular de 360 dp (a 320 dp, "Pegar" em 3 linhas): a
+  margem de 24 dp de cada lado do Material 3 com a letra 15 do tema. Agora os botões que dividem a linha (Pegar · Passar ·
+  Aguardar/Voltar · Resolver, o teclado do PIN e "Voltar / Mudar o nível") têm margem curta e o rótulo encolhe em vez de
+  quebrar (`RotuloQueCabe`, `lib/tema.dart`); `test/botoes_estreitos_test.dart` mede cada rótulo em 320, 360 e 412 dp com a
+  letra normal e a 130% (falha no código antigo; ERR-1778). O ícone adaptável do Android 8+ (`mipmap-anydpi-v26`, fundo
+  navy, a frente e a versão de uma cor do Android 13+); o ícone antigo fica para os Androids anteriores. A arte de origem (o
+  ícone de 512 e a imagem de destaque da Play) em `app-atendimento/arte/`, e as capturas da Play dos dois apps saem dos
+  testes `capturas_play/` (as imagens, fora do git: `play-imagens/`, `app-*/arte/saida/`). Conferido no PC (os apps não
+  estão no CI): atendimento `flutter analyze` sem aviso, `flutter test` 56 de 56 (+1 pulado de propósito), as 6 capturas;
+  entregador `flutter analyze` sem aviso (os 4 avisos eram do arquivo das capturas), `flutter test` 29 de 29, as 6 capturas.
+  O entregador não tem botões lado a lado (conferido): não muda. Regra nova V172 na verificação rápida.
 - **Ícone do Regem Entregador com a marca e a política com a localização certa (12/12; ramo `feat/entregador-icone-play`;
   sem migration) — vai junto do `.aab` 0.1.0+21 da Play.** O app ainda usava o ícone padrão do Flutter (o "F" azul): agora o R
   em órbita da marca com um alfinete de mapa no lugar do nó, nos `mipmap-*` (cantos redondos, como o do atendimento), no ícone

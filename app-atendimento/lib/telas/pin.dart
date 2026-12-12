@@ -72,10 +72,11 @@ class _TelaPinState extends State<TelaPin> {
             padding: const EdgeInsets.all(6),
             child: SizedBox(
               height: 62,
+              // A tecla tem ~95 dp numa tela de 360 dp: margem curta e o rótulo que encolhe ("Apagar", "Entrando…").
               child: OutlinedButton(
                 onPressed: _enviando ? null : (acao ?? () => _tecla(t)),
-                style: OutlinedButton.styleFrom(backgroundColor: Colors.white),
-                child: Text(rotulo ?? t, style: TextStyle(fontSize: rotulo == null ? 24 : 15, fontWeight: FontWeight.w700)),
+                style: OutlinedButton.styleFrom(backgroundColor: Colors.white, padding: kMargemDeBotaoApertado),
+                child: RotuloQueCabe(rotulo ?? t, estilo: TextStyle(fontSize: rotulo == null ? 24 : 15, fontWeight: FontWeight.w700)),
               ),
             ),
           ),

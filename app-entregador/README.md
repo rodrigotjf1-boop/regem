@@ -34,6 +34,22 @@ flutter build apk --release
 O APK sai em `build/app/outputs/flutter-apk/app-release.apk`.
 Publicação no Google Play sob a conta de **organização** (DUNS).
 
+## Capturas da Google Play
+
+As imagens da página da Play saem das telas reais do app (o código de `lib/`), com dados de demonstração — nada vem do
+banco:
+
+```bash
+flutter test capturas_play/capturas_play_test.dart
+```
+
+Saída: `../play-imagens/entregador/NN-nome.png`, 1080×1920 em PNG de 24 bits sem alfa (o formato que a Play aceita); a
+pasta `play-imagens/` não vai ao git. O teste fica fora de `test/` para o `flutter test` padrão não desenhar as capturas.
+As fontes vêm do Flutter (`FONTES_FLUTTER`, padrão `C:/flutter/bin/cache/artifacts/material_fonts`) e os emojis, do
+Windows (`FONTES_WINDOWS`, padrão `C:/Windows/Fonts`). Abra cada imagem antes de subir: o teste confere o formato, não o
+desenho. O ícone de 512 e a imagem de destaque saem da arte de `arte/` (`bash arte/todos.sh` e `bash arte/destaque.sh`,
+em `arte/saida/`, fora do git; ver o `arte/LEIAME.md`).
+
 ## Configuração
 
 - **API:** `lib/api.dart` → `Api.base` (padrão: produção `https://api.dmsregem.com/api/v1`).
