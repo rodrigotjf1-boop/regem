@@ -132,6 +132,16 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
     await this.resposta?.encerrarSemTexto(corpo);
   }
 
+  /** O papo fora do assunto: o "digitando" de volta na conversa calada quando o atendente vai responder. Nunca lança. */
+  voltarODigitando(tenantId: string, corpo: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown; mensagemId?: unknown }): void {
+    this.resposta?.voltarODigitando(tenantId, corpo);
+  }
+
+  /** O papo fora do assunto: a linha 'sistema' na conversa de teste quando o atendente fica calado. Nunca lança. */
+  async anotarNoTeste(corpo: { instancia?: unknown; para?: unknown }, texto: string): Promise<void> {
+    await this.resposta?.anotarNoTeste(corpo, texto);
+  }
+
   /** O chamado do caminho de falha (o nó "Falha: chama a equipe"). */
   chamarAEquipe(c: ConversaDaFerramenta, corpo: Record<string, unknown>) {
     return this.cardapioPublico.atendimento(c.cardapioToken, corpo, this.segredo(), c.ficha || undefined);

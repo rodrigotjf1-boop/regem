@@ -40,6 +40,8 @@ export type Desempenho = {
   carrinhos: { comecados: number; registrados: number; abandonados: number } | null;
   fotos: number | null;
   custo: { usd: number; chamadas: number; origens: string[] } | null;
+  /** O papo fora do assunto (mig 575): as despedidas, as mensagens que ficaram sem resposta e em quantas conversas (30 dias). */
+  papo: { despedidas: number; caladas: number; conversas: number } | null;
   naoMedido: string[];
 };
 export type QualLista = 'equipe' | 'mudancas' | 'pedidos';
@@ -62,6 +64,7 @@ export function lerDesempenho(r: any): Desempenho {
     carrinhos: obj(r?.carrinhos),
     fotos: typeof r?.fotos === 'number' ? r.fotos : null,
     custo: obj(r?.custo),
+    papo: obj(r?.papo),
     naoMedido: Array.isArray(r?.naoMedido) ? r.naoMedido.map(String) : [],
   };
 }
@@ -153,6 +156,7 @@ export const NOME_DO_BLOCO: Record<string, string> = {
   carrinhos: 'os carrinhos',
   fotos: 'as fotos lidas',
   custo: 'o custo da IA',
+  papo: 'o papo fora do assunto',
 };
 
 const ENTREGA: Record<string, string> = { entrega: 'entrega', delivery: 'entrega', retirada: 'retirada', balcao: 'retirada', mesa: 'mesa' };

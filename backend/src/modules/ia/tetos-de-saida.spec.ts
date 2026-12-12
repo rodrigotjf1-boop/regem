@@ -37,7 +37,8 @@ describe('o teto de saída das chamadas de IA (ERR-593)', () => {
     const { MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA } = require('../mister/mister-midia.regras');
     const { MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA } = require('../../common/documento-por-foto');
     const { TETOS } = require('../mister/mister-agente.regras');
-    for (const t of [SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise]) {
+    const { CONFERENCIA } = require('../atendente/fora-do-assunto');
+    for (const t of [SAIDA_DO_AVISO_ESCRITO, SAIDA_DO_MENTOR, SAIDA_MAX_TOKENS, MAX_TOKENS_DA_FOTO, MAX_TOKENS_DA_LISTA_LIDA, MAX_TOKENS_DO_DOCUMENTO, MAX_TOKENS_DA_NOTA, TETOS.maxTokens, TETOS.maxTokensDaAnalise, CONFERENCIA.maxTokens]) {
       expect(t).toBeGreaterThanOrEqual(MINIMO);
     }
     expect(TETOS.maxTokensDaAnalise).toBeGreaterThan(TETOS.maxTokens);

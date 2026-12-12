@@ -10,6 +10,7 @@ import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, respond
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
 import { entregarJuntando } from './juntar-mensagens';
 import { renovarDigitando } from './digitando-renovado';
+import { estaCalada } from './conversa-calada';
 import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
 import { portaoDaRespostaAoSemContato, registrarConfirmacao } from './resposta-ao-sem-contato';
 import { portaoDaConferencia } from './conferir-entrega';
@@ -1189,10 +1190,16 @@ export class WhatsappCloudService {
   // Junta as mensagens seguidas da conversa e entrega assinada, com limite de tempo — mesma entrega da Evolution
   // (juntar-mensagens.ts, entregar-ao-robo.ts).
   private async encaminhar(msg: MsgNormalizada): Promise<void> {
-    const mostrar = () => this.mostrarDigitando(String(msg.phoneNumberId ?? ''), String(msg.mensagemId ?? ''));
-    mostrar();
-    // A Meta tira o "digitando" em 25 s e a resposta leva mais (34 s na mediana): renova até o `responder` parar (26/11).
-    renovarDigitando(msg.tenantId, msg.de, mostrar);
+    if (estaCalada(msg.tenantId, msg.de)) {
+      // O papo fora do assunto (12/12/2026): depois da despedida, o atendente decide se responde — sem "digitando" (o cliente
+      // veria o indicador e nenhuma mensagem); a mensagem fica só como lida. Se ele for responder, o indicador volta na hora.
+      this.mostrarDigitando(String(msg.phoneNumberId ?? ''), String(msg.mensagemId ?? ''), { soLida: true });
+    } else {
+      const mostrar = () => this.mostrarDigitando(String(msg.phoneNumberId ?? ''), String(msg.mensagemId ?? ''));
+      mostrar();
+      // A Meta tira o "digitando" em 25 s e a resposta leva mais (34 s na mediana): renova até o `responder` parar (26/11).
+      renovarDigitando(msg.tenantId, msg.de, mostrar);
+    }
     await entregarJuntando(msg);
   }
 
@@ -1201,8 +1208,10 @@ export class WhatsappCloudService {
    * duas coisas (doc da Meta, "Typing indicators": `status: read` + `typing_indicator`). Some quando a resposta sai ou em
    * 25 s. Só para mensagem que VAI ao robô (a Meta pede: só mostre se vai responder). Dispara e segue: nunca lança e
    * não segura a entrada — sem ele, o robô responde igual. Também entre os balões da resposta (`robo-resposta.service.ts`).
+   * `soLida`: só marca como lida, sem o indicador (a conversa calada do papo fora do assunto — doc da Meta, "Mark messages
+   * as read": o mesmo pedido sem o `typing_indicator`).
    */
-  mostrarDigitando(phoneNumberId: string, wamid: string): void {
+  mostrarDigitando(phoneNumberId: string, wamid: string, o: { soLida?: boolean } = {}): void {
     if (!/^[0-9]{5,32}$/.test(phoneNumberId) || !wamid || !(process.env.WA_CLOUD_TOKEN ?? '').trim()) return;
     void pedirAMeta(`${GRAPH}/${phoneNumberId}/messages`, {
       method: 'POST',
@@ -1211,7 +1220,7 @@ export class WhatsappCloudService {
         messaging_product: 'whatsapp',
         status: 'read',
         message_id: wamid,
-        typing_indicator: { type: 'text' },
+        ...(o.soLida ? {} : { typing_indicator: { type: 'text' } }),
       }),
       signal: AbortSignal.timeout(5000),
     })

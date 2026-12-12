@@ -47,6 +47,21 @@ describe('"digitando…" na API oficial', () => {
     });
   });
 
+  // O papo fora do assunto (mig 575): na conversa calada, a mensagem é marcada como lida, mas o "digitando…" não aparece — o
+  // cliente não fica esperando uma resposta que não vem.
+  it('na conversa calada (papo fora do assunto): só marca como lida, sem o indicador', async () => {
+    process.env.WA_CLOUD_TOKEN = 'token-falso';
+    const pedidos: any[] = [];
+    jest.spyOn(global, 'fetch' as any).mockImplementation(async (url: any, init: any) => {
+      pedidos.push({ url: String(url), init });
+      return { ok: true, status: 200, json: async () => ({ success: true }) } as any;
+    });
+    (svc() as any).mostrarDigitando(PHONE, 'wamid.ABC', { soLida: true });
+    await esperarPendencias();
+    expect(pedidos).toHaveLength(1);
+    expect(JSON.parse(pedidos[0].init.body)).toEqual({ messaging_product: 'whatsapp', status: 'read', message_id: 'wamid.ABC' });
+  });
+
   it('sem token, sem id da mensagem ou com Phone Number ID estranho: não chama a Meta', async () => {
     const espiao = jest.spyOn(global, 'fetch' as any);
     delete process.env.WA_CLOUD_TOKEN;

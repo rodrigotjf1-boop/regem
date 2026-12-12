@@ -98,7 +98,7 @@ export class AtendenteRespostasService {
   }
 
   /** Fecha a resposta — só quem tem o carimbo da pega (a retomada por outro processo troca o carimbo). Nunca lança. */
-  async terminar(r: RespostaRegistrada, situacao: 'respondida' | 'falhou'): Promise<boolean> {
+  async terminar(r: RespostaRegistrada, situacao: 'respondida' | 'falhou' | 'calada'): Promise<boolean> {
     try {
       const l = linhas(
         await this.db.execute(sql`
@@ -108,6 +108,9 @@ export class AtendenteRespostasService {
       );
       return l.length > 0;
     } catch (e: any) {
+      // O papo fora do assunto (mig 575): a situação 'calada' antes da migration esbarra na regra antiga (23514). A linha NUNCA
+      // fica 'respondendo' — a rotina das paradas a retomaria e o atendente responderia o papo —: fecha como 'respondida'.
+      if (situacao === 'calada' && (e?.code ?? e?.cause?.code) === '23514') return this.terminar(r, 'respondida');
       if (!semTabela(e)) this.logger.warn(`a resposta não foi fechada: ${e?.code ?? e?.message ?? e}`);
       return false;
     }

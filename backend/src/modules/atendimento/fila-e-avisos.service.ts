@@ -12,6 +12,7 @@ import { AJUSTE_DA_EQUIPE_PADRAO, type AjusteDaEquipe, ajusteDaLinha, inicioDoCa
 import { type PerfisDoAtendente, perfisDaEmpresa, salvarPerfisDoAtendente } from '../cardapio/perfis-do-atendente';
 import { type AssuntosDoAtendente, assuntosDaEmpresa, paraOResponsavelSql, salvarAssuntosDoAtendente } from '../cardapio/assuntos-do-atendente';
 import { ajustesGravadosDaLoja, avisoDevido, casoDaLinha, nivelAgora, nivelDoEscalado } from '../../common/triagem';
+import { FORA_DO_ASSUNTO_PADRAO, limiteGravado } from '../atendente/fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -620,6 +621,44 @@ export class FilaEAvisosService {
       detalhe: {},
     });
     return this.roboDevolvePix(user.tenantId);
+  }
+
+  /**
+   * "Papo fora do assunto" (mig 575; grupo "Assuntos que não são pedido"): em que mensagem SEGUIDA fora do assunto o atendente
+   * se despede e passa a ficar calado até o cliente voltar à loja — 3 (o padrão, ligado de fábrica) a 10; 0 = nunca. Sem linha
+   * (ou banco sem a 575), o padrão. Vale para a empresa toda. A regra está em `atendente/fora-do-assunto.ts`.
+   */
+  async foraDoAssunto(tenantId: string): Promise<number> {
+    try {
+      const r: any = await this.db.execute(sql`select fora_do_assunto from robo_config where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0];
+      return l ? limiteGravado(l.fora_do_assunto) : FORA_DO_ASSUNTO_PADRAO;
+    } catch (e: any) {
+      if (e?.code === '42703' || e?.code === '42P01') return FORA_DO_ASSUNTO_PADRAO; // banco sem a 575
+      throw e;
+    }
+  }
+
+  /** Grava SÓ a coluna dele (`fora_do_assunto` — V82), já conferida (`lerLimiteDoForaDoAssunto`); a mudança vai à auditoria. */
+  async salvarForaDoAssunto(user: AuthUser, limite: number): Promise<number> {
+    const antes = await this.foraDoAssunto(user.tenantId);
+    if (antes === limite) return antes;
+    await this.db.execute(sql`
+      insert into robo_config (tenant_id, fora_do_assunto, atualizado_por)
+      values (${user.tenantId}::uuid, ${limite}, ${user.colaboradorId}::uuid)
+      on conflict (tenant_id) do update
+         set fora_do_assunto = excluded.fora_do_assunto, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'config',
+      acao: 'robo_fora_do_assunto',
+      entidadeTipo: 'robo_config',
+      entidadeId: user.tenantId,
+      detalhe: { de: antes, para: limite },
+    });
+    return this.foraDoAssunto(user.tenantId);
   }
 
   /**

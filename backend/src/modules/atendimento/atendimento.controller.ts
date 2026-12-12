@@ -58,6 +58,7 @@ import { MessengerService } from '../messenger/messenger.service';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
 import { lerAjusteGestorWa } from './gestor-whatsapp';
 import { LIMITES_DA_TRIAGEM, TRIAGEM_PADRAO, lerAjustesDaTriagem } from '../../common/triagem';
+import { FORA_DO_ASSUNTO_PADRAO, OPCOES_DO_FORA_DO_ASSUNTO, lerLimiteDoForaDoAssunto } from '../atendente/fora-do-assunto';
 import { FRASE_FORA_PADRAO, MINUTOS_ANTES_DA_EQUIPE, MINUTOS_DEPOIS_DA_EQUIPE, TEXTO_FORA_MAX, lerAjusteDaEquipe } from './horario-da-equipe';
 import { CANAIS_DO_PERFIL, JEITO_MAX, PERFIS_DO_ATENDENTE, PERFIS_FORA_DO_HORARIO, ROTULO_DO_CANAL, lerPerfisDoAtendente } from '../cardapio/perfis-do-atendente';
 import {
@@ -436,6 +437,8 @@ export class AtendimentoController {
     const formaECpf = await this.filaEAvisos.roboFormaECpf(user.tenantId);
     // Mig 557: "O atendente devolve no Pix o item tirado de pedido pago"; da empresa; nasce desligado (EP-10).
     const roboDevolvePix = await this.filaEAvisos.roboDevolvePix(user.tenantId);
+    // "Papo fora do assunto" (mig 575): no grupo "Assuntos que não são pedido"; da empresa; nasce na 3ª mensagem seguida.
+    const foraDoAssunto = await this.filaEAvisos.foraDoAssunto(user.tenantId);
     // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais — os da loja em uso.
     // (a leitura nunca falha — sem ajuste, os padrões; o `?.` é para os testes que montam a rota sem o serviço)
     const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
@@ -466,6 +469,7 @@ export class AtendimentoController {
         textoPadrao: TEXTO_PADRAO_DO_RECADO,
         textoPadraoNao: TEXTO_PADRAO_NAO,
       },
+      foraDoAssunto: { limite: foraDoAssunto, opcoes: OPCOES_DO_FORA_DO_ASSUNTO, padrao: FORA_DO_ASSUNTO_PADRAO },
       fila: { ...fila, medido: filaMedida },
       minutosDoAviso: MINUTOS_DO_AVISO,
       tempoMedioOpcoes: { min: TEMPO_MEDIO_MIN, max: TEMPO_MEDIO_MAX },
@@ -502,6 +506,8 @@ export class AtendimentoController {
     // "Assuntos que não são pedido" (mig 381): assunto, o que o robô faz e o texto até 300 letras — conferidos antes de
     // gravar qualquer grupo (V86); o que não veio fica (V16).
     if (dto?.assuntos !== undefined) lerAssuntosDoAtendente(dto.assuntos);
+    // "Papo fora do assunto" (mig 575): só um número da lista (V158) — conferido antes de gravar qualquer grupo (V86).
+    const foraDoAssunto = dto?.foraDoAssunto !== undefined ? lerLimiteDoForaDoAssunto(dto.foraDoAssunto?.limite) : null;
     if (dto?.ifood !== undefined) lerAjusteIfood(dto.ifood);
     const cheguei = dto?.cheguei !== undefined ? lerAjusteCheguei(dto.cheguei) : null;
     const repetido = dto?.repetido !== undefined ? lerAjusteRepetido(dto.repetido) : null;
@@ -532,6 +538,7 @@ export class AtendimentoController {
     if (dto?.equipe !== undefined) await this.filaEAvisos.salvarEquipe(user, dto.equipe);
     if (dto?.perfis !== undefined) await this.filaEAvisos.salvarPerfis(user, dto.perfis);
     if (dto?.assuntos !== undefined) await this.filaEAvisos.salvarAssuntos(user, dto.assuntos);
+    if (foraDoAssunto !== null) await this.filaEAvisos.salvarForaDoAssunto(user, foraDoAssunto);
     if (dto?.ifood !== undefined) await this.chatIfood.salvarAjustes(user, dto.ifood);
     if (cheguei) await this.chegada.salvarAjustes(user, unidade, cheguei);
     if (repetido) await this.repetido.salvarAjustes(user, unidade, repetido);

@@ -26,6 +26,8 @@ const MIGRATION_544 = join(__dirname, '..', '..', '..', '..', 'database', 'migra
 const MIGRATION_415 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '415_ia_por_empresa.sql');
 // H1 do Mister (mig 574, só nuvem): o medidor ganha a parte de 1 hora da gravação no cache — quem grava o uso escreve nela.
 const MIGRATION_574 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '574_mister_cache_e_citacao.sql');
+// O papo fora do assunto (mig 575, só nuvem): a situação 'calada' — a mensagem que ficou sem resposta de propósito (ERR-273).
+const MIGRATION_575 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '575_atendente_fora_do_assunto.sql');
 
 descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => {
   jest.setTimeout(60_000);
@@ -60,6 +62,11 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_544, 'utf8'))));
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_415, 'utf8'))));
     await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_574, 'utf8'))));
+    const aplicar575 = () => repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_575, 'utf8'))));
+    const r575 = (await aplicar575()) as unknown as any[];
+    const regra = ((Array.isArray(r575) ? r575[r575.length - 1] : r575).rows as any[]).find((l) => l.nome === 'ck_atendente_resposta_situacao');
+    expect(regra?.detalhe).toContain("'calada'");
+    await aplicar575(); // reaplicar não quebra (idempotente) e não troca a regra de novo
   });
 
   afterAll(async () => {
@@ -153,6 +160,30 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     // o período antes delas: nada (e o tempo fica "sem medida", nunca zero)
     const antes = { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() };
     expect(await respostasDoAtendente(db, t, null, antes)).toEqual({ respondidas: 0, falhas: 0, segMediana: null, seg90: null, audiosRecebidos: 0 });
+  });
+
+  // O PAPO FORA DO ASSUNTO (mig 575): a mensagem que ficou sem resposta de propósito fecha como 'calada' — fora das respondidas e
+  // do tempo até responder (senão o "resolveu" e a mediana do Desempenho mentem); a conversa continua contada; e a rotina das
+  // paradas nunca a retoma.
+  it("o papo fora do assunto: a calada fecha como 'calada', fica fora das respondidas e do tempo, e a rotina não a retoma", async () => {
+    const t = await novaEmpresa('Respostas calada');
+    const de = '5521966660000';
+    const respondida = (await respostas.comecar(msgDe(t, de, 'você gosta de futebol?', 'k1'))) as any;
+    const calada = (await respostas.comecar(msgDe(t, de, 'e de vôlei?', 'k2'))) as any;
+    expect(await respostas.terminar(respondida, 'respondida')).toBe(true);
+    expect(await respostas.terminar(calada, 'calada')).toBe(true);
+    await pool.query(`update atendente_resposta set respondida_em = criado_em + interval '6 seconds' where id = $1`, [respondida.id]);
+    await pool.query(`update atendente_resposta set respondida_em = criado_em + interval '1 second' where id = $1`, [calada.id]);
+    expect((await pool.query('select situacao from atendente_resposta where id = $1', [calada.id])).rows[0].situacao).toBe('calada');
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    expect(await respostasDoAtendente(db, t, null, j)).toEqual({ respondidas: 1, falhas: 0, segMediana: 6, seg90: 6, audiosRecebidos: 0 });
+    // O contador diário: a conversa conta; a calada não é respondida nem falha (antes de envelhecer: as duas no mesmo dia).
+    await recalcularContador(db, dataNoFuso(new Date(Date.now() - 86_400_000)), { soDaEmpresa: t });
+    const dia = (await pool.query('select conversas, respondidas, falhas from atendente_dia where tenant_id = $1', [t])).rows;
+    expect(dia).toEqual([{ conversas: 1, respondidas: 1, falhas: 0 }]);
+    // Velha, ela não é "parada": a rotina só retoma a que ficou 'respondendo'.
+    await envelhecer(calada.id, 6);
+    expect((await respostas.pegarAsParadas()).filter((p) => p.msg.tenantId === t)).toHaveLength(0);
   });
 
   // O CONTADOR DIÁRIO (D2, mig 544 — DS-4): a loja pelo cardápio da conversa, o canal, a volta que recalcula sem somar em cima, as

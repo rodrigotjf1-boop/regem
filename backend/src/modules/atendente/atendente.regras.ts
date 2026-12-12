@@ -3,6 +3,7 @@ import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
 import { partirAReacao } from '../whatsapp/formato-da-resposta';
+import type { MarcaDoAssunto } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -317,6 +318,8 @@ export interface VezDaConversa {
   hora: string;
   /** Quando foi respondida (a dica do número do menu só vale para a resposta recente). */
   em?: Date;
+  /** O papo fora do assunto (`fora-do-assunto.ts`): a vez marcada fora do assunto ou a da despedida. A calada não volta na leitura. */
+  assunto?: MarcaDoAssunto;
 }
 
 /** Quanto tempo depois da resposta com menu o número sozinho ainda é a escolha dele (o aviso automático vem depois). */

@@ -24,6 +24,7 @@ import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { MisterQrService } from '../mister/mister-qr.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { renovarNaEvolution } from './digitando-renovado';
+import { estaCalada } from './conversa-calada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -386,7 +387,9 @@ export class EvolutionEntradaService {
     };
     // "Digitando…" enquanto o robô pensa, RENOVADO até a resposta sair (Q7, 30/11/2026: antes eram 10 s e nada mais, com a
     // resposta levando de 12 a 25 s) — `renovarNaEvolution`. Dispara e segue.
-    renovarNaEvolution(cfg.tenantId, de, (ms) => this.evolution.mostrarDigitando(instancia, de, ms));
+    // O papo fora do assunto (12/12/2026): a conversa calada depois da despedida chega sem "digitando" (se o atendente for
+    // responder, o indicador volta na hora — `conversa-calada.ts`).
+    if (!estaCalada(cfg.tenantId, de)) renovarNaEvolution(cfg.tenantId, de, (ms) => this.evolution.mostrarDigitando(instancia, de, ms));
     await entregarJuntando(msg);
   }
 }

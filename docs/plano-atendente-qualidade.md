@@ -1069,6 +1069,35 @@ está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da co
   (motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.
 - **Fora:** os 5 "nenhum PC enviava" são da ponte da 99 (acompanhamento da ponte); os 7 sem o robô — conferir um a um.
 
+### Q10 — O papo fora do assunto (pedido do dono, 12/12/2026) — APLICADO sem protótipo
+
+O dono: "um usuario perceber ou se impressionar com atendimento e ficar puxando conversas aleatorias com nosso atendente
+virtual, para nao ficar queimando tokem… dar uma desculpa gentil… e parar de responder ao cliente, a nao ser que ele volte a
+perguntar sobre pedido ou sobre algo do restaurante… eu nao sei o ponto certo de iniciar essa desconversa segura, se puder
+indicar um." Depois da análise: "nao precisa montar prototipo dessa vez pode aplicar" — as recomendações abaixo.
+
+- **O ponto:** a 3ª mensagem SEGUIDA fora do assunto, sem nada da loja em aberto. 1ª e 2ª: o atendente responde como sempre (a
+  regra 7 das instruções — "por aqui eu cuido dos pedidos").
+- **A despedida (na 3ª):** gentil e VERDADEIRA, uma vez — por aqui ele cuida dos pedidos e das dúvidas da loja; quando o cliente
+  quiser pedir ou tiver uma dúvida da loja, é só mandar. **Trocada:** a "pequena mentira" do pedido ("tenho outros atendimentos,
+  vou demorar") — o atendente nunca se passa por pessoa (`.f22`), e a desculpa inventada viraria reclamação ("disse que ia
+  responder e não respondeu").
+- **Da 4ª em diante:** silêncio. Cada mensagem passa por uma conferência leve com IA (o mesmo modelo, sem o cardápio, as instruções
+  ou as ferramentas; resposta LOJA ou FORA; até 8 s). Voltou à loja, na dúvida ou a conferência falhou: responde e a contagem
+  zera. Sem "digitando" na conversa calada (só lida); se ele for responder, o indicador volta.
+- **Nunca conta nem cala:** pedido sendo montado, pedido do cliente em andamento, foto, documento, vídeo, localização, contato,
+  resposta a botão da loja, áudio que não deu para entender, a mensagem retomada, o chat do iFood e da 99, os comentários. Quem
+  decide é o servidor (V131).
+- **Quem marca:** a própria resposta do atendente, com a linha `ASSUNTO: fora` no fim (tirada antes de enviar) — sem chamada a
+  mais; na dúvida, não marca. O estado na memória da conversa (`atendente_turno.trilha.assunto`); zera em 6 h.
+- **Ajuste:** Delivery › Configurações › Atendimento › "Assuntos que não são pedido" › "Papo fora do assunto" — na 3ª (padrão) a
+  10ª mensagem, ou "Não encerrar (responde sempre)".
+- **Medida:** o bloco "Papo fora do assunto" no Desempenho do atendente (despedidas, mensagens sem resposta depois, conversas); a
+  calada não entra nas respondidas nem no tempo de resposta.
+- **Mig 575 (só nuvem):** `robo_config.fora_do_assunto` e a situação `calada` em `atendente_resposta`.
+- **Custo:** a conferência leve só roda depois da despedida, com poucas centenas de palavras de entrada e uma de saída — bem
+  menos que a resposta inteira (as instruções, o cardápio e as ferramentas), que é o que o papo gastava a cada mensagem.
+
 ## Decisões (a recomendada primeiro)
 
 | Nº | Decisão | Recomendada | Por quê |

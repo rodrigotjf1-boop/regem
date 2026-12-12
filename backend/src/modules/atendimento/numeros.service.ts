@@ -47,6 +47,7 @@ import {
   naoExiste,
   negocioDoAtendente,
   respostasDoAtendente,
+  papoForaDoAssunto,
   respostasEmAudio,
   type Janela,
   type PeriodoDoAtendente,
@@ -304,7 +305,7 @@ export class NumerosDoAtendimentoService {
         return null;
       }
     };
-    const [negocio, equipe, conversas, respostas, emAudio, carrinhos, fotos, custo] = await Promise.all([
+    const [negocio, equipe, conversas, respostas, emAudio, carrinhos, fotos, custo, papo] = await Promise.all([
       medir('negocio', () => negocioDoAtendente(this.db, tenantId, unidade, j)),
       medir('equipe', () => equipeDoAtendente(this.db, tenantId, unidade, j)),
       medir('conversas', () => conversasDoAtendente(this.db, tenantId, j)),
@@ -313,6 +314,8 @@ export class NumerosDoAtendimentoService {
       medir('carrinhos', () => carrinhosDoAtendente(this.db, tenantId, j)),
       medir('fotos', () => fotosLidas(this.db, tenantId, j)),
       medir('custo', () => custoDoAtendente(this.db, tenantId, j)),
+      // O papo fora do assunto (mig 575): as despedidas e as mensagens que ficaram sem resposta (da empresa, 30 dias).
+      medir('papo', () => papoForaDoAssunto(this.db, tenantId, j)),
     ]);
     return {
       periodo: { ...periodo, de: j.de, ate: j.ate },
@@ -325,6 +328,7 @@ export class NumerosDoAtendimentoService {
       carrinhos,
       fotos,
       custo,
+      papo,
       naoMedido,
     };
   }
