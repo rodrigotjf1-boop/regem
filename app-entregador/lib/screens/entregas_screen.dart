@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../bordas.dart';
 import '../widgets/logo_do_canal.dart';
 
 /// "MINHAS ENTREGAS" (pedido do dono, 10/11/2026: "clicando em meus ganhos, abre o relatório das entregas do turno"): as
@@ -114,7 +115,7 @@ class _EntregasScreenState extends State<EntregasScreen> {
       body: RefreshIndicator(
         onRefresh: _carregar,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: respiroDaLista(context),
           children: [
             if (_carregando && _dados == null)
               const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))

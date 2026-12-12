@@ -1,18 +1,31 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/widgets.dart';
+// O geolocator 14 exporta também o AndroidSettings, o AppleSettings e o ForegroundNotificationConfig.
 import 'package:geolocator/geolocator.dart';
-// AndroidSettings/AppleSettings/ForegroundNotificationConfig não vêm do pacote principal.
-import 'package:geolocator_android/geolocator_android.dart';
-import 'package:geolocator_apple/geolocator_apple.dart';
 import 'api.dart';
 
 /// Envia a localização durante a ENTREGA ATIVA (LGPD: permissão pedida em contexto, ao
 /// iniciar entregas). No Android usa FOREGROUND SERVICE → continua enviando com a tela
 /// apagada / app em 2º plano (antes parava, com `Timer.periodic` o SO suspendia). Para
 /// quando não há mais entregas.
+///
+/// Play (alvo 36, 12/2026): o app NÃO pede mais a localização "o tempo todo" (ACCESS_BACKGROUND_LOCATION saiu do
+/// manifesto). O envio com a tela apagada vem do serviço em primeiro plano, que o Android só deixa SUBIR com o app na
+/// tela (Android 14+: subir de fundo derruba o app) — por isso o `iniciar()` com o app fora da tela espera a volta.
 class LocationSender {
   static StreamSubscription<Position>? _sub;
   static Timer? _pulso; // pulso periódico com getCurrentPosition (fallback do stream)
+  static bool _iniciando = false;
+  static AppLifecycleListener? _esperaAVolta;
+
+  /// O aviso em destaque antes do pedido de permissão do sistema (política da Play). Quem monta o app (main.dart) liga
+  /// aqui a tela do aviso; devolve true em "Continuar". Sem ele (testes), o pedido segue direto.
+  static Future<bool> Function()? avisoAntesDaPermissao;
+  // "Agora não" no aviso: a volta automática dos pedidos (a cada 30 s) não insiste nesta abertura do app; um toque do
+  // entregador que precisa da posição (fila, rota, compartilhar) mostra o aviso de novo.
+  static bool _avisoRecusado = false;
+  static Future<LocationPermission>? _pedidoEmCurso;
   // UM envio por vez e sem repetir (revisão de 17/11/2026): o stream (10 s) e o pulso (12 s) mandavam os dois — ~11
   // envios por minuto — e, no 4G ruim, os envios presos se empilhavam. Agora o pulso só manda quando o stream ficou
   // mais de 9 s calado, e um envio novo espera o anterior voltar.
@@ -33,16 +46,52 @@ class LocationSender {
   static bool get _streamRecente =>
       _ultimoEnvio != null && DateTime.now().difference(_ultimoEnvio!) < const Duration(seconds: 9);
 
-  static Future<bool> _garantirPermissao() async {
+  static Future<bool> _garantirPermissao({required bool peloToque}) async {
     if (!await Geolocator.isLocationServiceEnabled()) return false;
     var p = await Geolocator.checkPermission();
     if (p == LocationPermission.denied) {
-      p = await Geolocator.requestPermission();
+      if (_avisoRecusado && !peloToque) return false;
+      // Um aviso e um pedido por vez: a volta de 30 s e um toque ao mesmo tempo esperam a MESMA resposta (o plugin
+      // recusa um segundo pedido com o primeiro aberto).
+      p = await (_pedidoEmCurso ??= _avisarEPedir().whenComplete(() => _pedidoEmCurso = null));
     }
-    // whileInUse já permite começar; o foreground service estende pro 2º plano. Se o
-    // entregador conceder "Permitir o tempo todo" (always), o Android mantém a precisão
-    // mesmo com o app fechado. Recusou de vez → não envia.
+    // whileInUse basta: o serviço em primeiro plano (subido com o app na tela) mantém o envio
+    // com a tela apagada. Recusou de vez → não envia.
     return p == LocationPermission.always || p == LocationPermission.whileInUse;
+  }
+
+  static Future<LocationPermission> _avisarEPedir() async {
+    final aviso = avisoAntesDaPermissao;
+    if (aviso != null && !await aviso()) {
+      _avisoRecusado = true;
+      return LocationPermission.denied;
+    }
+    _avisoRecusado = false;
+    return Geolocator.requestPermission();
+  }
+
+  /// Só para os testes: volta tudo ao estado de um app recém-aberto.
+  @visibleForTesting
+  static void reiniciarParaTeste() {
+    parar();
+    avisoAntesDaPermissao = null;
+    _avisoRecusado = false;
+    _pedidoEmCurso = null;
+    _iniciando = false;
+    _ultimoEnvio = null;
+    _enviando = false;
+  }
+
+  static bool get _appNaTela => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  // O app saiu da tela no meio (o pedido de permissão do sistema também tira o app de "resumed" até voltar): começa
+  // na volta. Uma espera só; o parar() a desfaz (a entrega acabou enquanto o app estava fora).
+  static void _iniciarNaVolta() {
+    _esperaAVolta ??= AppLifecycleListener(onResume: () {
+      _esperaAVolta?.dispose();
+      _esperaAVolta = null;
+      iniciar();
+    });
   }
 
   // Envia a cada 10s (inclusive em 2º plano no Android, via foreground service).
@@ -76,7 +125,7 @@ class LocationSender {
   /// stream de envio — é só para mandar o ponto de partida da rota.
   static Future<Position?> posicaoAtual() async {
     try {
-      if (!await _garantirPermissao()) return await Geolocator.getLastKnownPosition();
+      if (!await _garantirPermissao(peloToque: true)) return await Geolocator.getLastKnownPosition();
       return await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       ).timeout(const Duration(seconds: 6));
@@ -90,10 +139,41 @@ class LocationSender {
   }
 
   /// Começa a enviar (a cada 10s, inclusive em 2º plano no Android) se houver permissão.
-  /// Idempotente.
+  /// Idempotente. Com o app fora da tela, espera a volta (o serviço em primeiro plano só sobe com o app na tela).
   static Future<void> iniciar() async {
-    if (_sub != null || _pulso != null) return;
-    if (!await _garantirPermissao()) return;
+    // O stream vivo basta; o stream que caiu (onError) é reaberto aqui — antes a guarda olhava também o pulso, e o
+    // stream que caía não voltava até o fim das entregas.
+    if (_sub != null || _iniciando) return;
+    if (!_appNaTela) return _iniciarNaVolta();
+    _iniciando = true;
+    final geracao = _geracao;
+    try {
+      final permitido = await _garantirPermissao(peloToque: false).catchError((_) => false);
+      if (!permitido || geracao != _geracao) return; // sem permissão, ou o parar() veio no meio
+      if (!_appNaTela) return _iniciarNaVolta();
+      _comecarOEnvio();
+    } finally {
+      _iniciando = false;
+    }
+  }
+
+  // Cada parar() muda a geração: o iniciar() que estava esperando o aviso não começa depois de a entrega acabar.
+  static int _geracao = 0;
+
+  // A posição para o pulso: só com a permissão já dada — o pulso nunca abre aviso nem pedido do sistema.
+  static Future<Position?> _posicaoSemPedir() async {
+    try {
+      final p = await Geolocator.checkPermission();
+      if (p != LocationPermission.always && p != LocationPermission.whileInUse) return null;
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static void _comecarOEnvio() {
     // PULSO periódico com getCurrentPosition (localização fundida — funciona mesmo onde o
     // getPositionStream de alta precisão + foreground service NÃO emite, ex.: Android 14/15).
     // Garante atualização a cada 12s COM O APP ABERTO — antes o app postava só a posição inicial
@@ -101,12 +181,14 @@ class LocationSender {
     // 2º plano quando o foreground service sobe.
     Future<void> pulsar() async {
       if (_streamRecente) return; // o stream está mandando: não gasta GPS nem dados de novo
-      final p = await posicaoAtual();
+      final p = await _posicaoSemPedir();
       if (p != null) await _enviar(p.latitude, p.longitude, p.accuracy);
     }
 
-    pulsar(); // imediata
-    _pulso = Timer.periodic(const Duration(seconds: 12), (_) => pulsar());
+    if (_pulso == null) {
+      pulsar(); // imediata
+      _pulso = Timer.periodic(const Duration(seconds: 12), (_) => pulsar());
+    }
     _sub = Geolocator.getPositionStream(locationSettings: _settings()).listen(
       (pos) {
         _enviar(pos.latitude, pos.longitude, pos.accuracy);
@@ -122,6 +204,9 @@ class LocationSender {
   }
 
   static void parar() {
+    _geracao++;
+    _esperaAVolta?.dispose();
+    _esperaAVolta = null;
     _sub?.cancel();
     _sub = null;
     _pulso?.cancel();

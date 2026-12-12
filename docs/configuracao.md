@@ -51,6 +51,7 @@
 | `EDGE_UPDATE_SHA256` | hash do pacote (integridade) | `a1b2…` | opcional |
 | `EDGE_UPDATE_NOTAS` | nota curta da versão | `corrige X` | opcional |
 | `APP_URL` | base dos links (cardápio/robô) | `https://app.dmsregem.com` | — |
+| `PLAY_REVISAO_ATENDIMENTO` | o acesso do **revisor do Google Play** ao app "Regem Atendimento" (12/2026, `equipamento/revisao-da-play.ts`): um código de pareamento FIXO, que não vence nem se gasta, preso a UM celular de atendimento cadastrado na empresa de teste da DMS (Configurações › Equipamentos). Cada pareamento devolve o mesmo segredo (derivado do `JWT_SECRET`), então vários revisores usam o mesmo cadastro; depois do código, o revisor ainda entra com o PIN de uma pessoa da empresa de teste. Só na nuvem. **Sem a variável, não existe** | `0NNNNN:<id do equipamento>` — o código começa por **0** (os gerados vão de 100000 a 999999 e nunca coincidem) | sem o 0 na frente ou id que não é uuid → ignorada (aviso no registro); id de outro tipo de equipamento ou revogado → "Código não encontrado"; trocar o código ou o `JWT_SECRET` desliga os celulares que já parearam |
 
 ## 2. `regem-web` (nuvem) — variáveis (⚠️ build-time)
 

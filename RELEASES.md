@@ -17,6 +17,23 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **Os dois apps prontos para a Google Play (11/12; ramo `feat/apps-play-store`; sem migration) — depois do `.exe` 1.30.20.**
+  **Entregador 0.1.0+21:** alvo SDK 36 (a Play exige desde 31/08/2026) e sem `ACCESS_BACKGROUND_LOCATION` — a localização vai
+  pelo serviço em primeiro plano, que só começa com o app na tela (no Android 14+, começar por trás sem a permissão "o tempo
+  todo" derruba o app); o aviso "Localização durante a entrega" antes do pedido do sistema (a divulgação em destaque que a
+  Play pede): "Agora não" não insiste na volta automática, o toque mostra de novo; o pulso de 12 s nunca pergunta; o envio que
+  caiu volta a abrir (antes ficava parado até reabrir o app); o fim das listas com o respiro da barra de gestos (alvo 35+
+  desenha de ponta a ponta, LIC-152); geolocator 14.2.0. **Atendimento:** o app não muda (já no alvo 36, com SafeArea).
+  **Assinatura (os dois):** o `.aab` da Play (`flutter build appbundle`) assina com a chave de envio de `android/key.properties`
+  + o `.jks` (fora do git; sem eles o build para com a mensagem); o APK de instalação direta continua com a chave de debug do
+  PC (instala por cima). **APK de TESTE do entregador 0.1.0+21** (para conferir no celular antes do `.aab`, não é release):
+  `flutter analyze` sem aviso, `flutter test` 29 de 29, `apksigner` com a chave de debug, `aapt2` versionCode 21, alvo 36, sem
+  `ACCESS_BACKGROUND_LOCATION`; 69.843.477 bytes, SHA-256 `45da4724907f06d378b8be7fc16f20160f9842f5fbfaf51c84e3f9621315e178`;
+  cópia em `OneDrive\Documentos\Regem - apps na Play (11-12)\`. **A nuvem (no deploy do merge):** a variável
+  `PLAY_REVISAO_ATENDIMENTO=0NNNNN:<id do aparelho>` do `regem-api` dá ao revisor do Google um código de pareamento fixo do app
+  de atendimento — começa com 0 (os gerados vão de 100000 a 999999, nunca colidem), não vence nem se gasta e devolve sempre o
+  mesmo segredo; só aparelho `atendimento` ativo e não revogado; auditado (`terminal_pareado`, `revisaoDaPlay: true`); sem a
+  variável nada muda (`docs/configuracao.md`). Vai no `.zip` sem efeito na loja (o servidor da loja ignora a variável).
 - **APK "Regem Atendimento" 1.2.1+4 — GERADO em 11/12/2026 22:11 a pedido do dono** ("vamos atualizar os dois"), da
   `origin/main` `043ec2f2` (depois do #1727) numa worktree: `flutter analyze` sem aviso, `flutter test` 51 de 51 (+1 pulado de
   propósito), `flutter build apk --release`. Leva a foto na conversa — ver (#1726) e mandar pela câmera ou galeria (#1727).
