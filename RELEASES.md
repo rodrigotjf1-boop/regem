@@ -10,29 +10,45 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.20)
+## Acumulado (NÃO empacotado) — próxima release (1.30.21)
 
-> O `.exe` 1.30.19 saiu em 10/12 da `origin/main` `d0bd434d` (seção abaixo, depois do #1715) e **nenhum `.zip` foi publicado
-> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.19 já está TUDO o que está listado aqui (até o #1715,
-> inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
-> entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
+> O `.exe` 1.30.20 saiu em 11/12 da `origin/main` `11256275` (seção abaixo, depois do #1725) e **nenhum `.zip` foi publicado
+> desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.20 já está TUDO o que está listado aqui até o #1725,
+> inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
+> 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
+
+- **APK "Regem Atendimento" 1.2.1+4 — GERADO em 11/12/2026 22:11 a pedido do dono** ("vamos atualizar os dois"), da
+  `origin/main` `043ec2f2` (depois do #1727) numa worktree: `flutter analyze` sem aviso, `flutter test` 51 de 51 (+1 pulado de
+  propósito), `flutter build apk --release`. Leva a foto na conversa — ver (#1726) e mandar pela câmera ou galeria (#1727).
+  `apksigner verify`: 1 assinante, a chave de debug do PC (`CN=Android Debug`, SHA-256 `5a88c94f…e83ee88e4`, a mesma do 1.2.0+3 —
+  instala por cima, sem parear de novo); `aapt2`: `com.dmsregem.regem_atendimento`, versionCode 4, versionName 1.2.1, alvo SDK
+  36, "Regem Atendimento". 52.668.538 bytes, SHA-256 `1534830ab7c48ff28f8f74a66f036528f5a7ad3d3d5c4b14162a208b0b92561d`. Caminho:
+  `C:\Regen\app-atendimento\build\app\outputs\flutter-apk\app-release.apk` (no lugar do 1.2.0+3 de 01/12).
+- **APK "Regem Entregador" 0.1.0+20 — GERADO em 11/12/2026 22:05 a pedido do dono** ("vamos atualizar os dois"), da
+  `origin/main` `043ec2f2` com o `pubspec` em `0.1.0+20` (este PR): `flutter analyze` só com os 5 avisos antigos (`info`),
+  `flutter test` 21 de 21, `flutter build apk --release`. Leva o cartão "A acertar com a loja" (AE-12, #1691). `apksigner
+  verify`: 1 assinante, a chave de debug do PC (a mesma do 0.1.0+19, decisão do dono de 07/12 — instala por cima sem perder a
+  fila offline); `aapt2`: `com.dmsregem.regem_entregador`, versionCode 20, versionName 0.1.0, alvo SDK 34, "Regem Entregador".
+  69.810.241 bytes, SHA-256 `c878a16d98220eea2dd45006a8a71df97f7b7f649e9d45c8e713b2fb35146851`. Caminho:
+  `C:\Regen\app-entregador\build\app\outputs\flutter-apk\app-release.apk` (no lugar do 0.1.0+19 de 07/12). ⚠️ Alvo SDK 34: serve
+  para instalação direta; a Play exige o 36 desde 31/08/2026 — muda junto da ida à Play.
 
 - **A foto na conversa do WhatsApp — MANDAR, a tela e o app (11/12; Fase 2 do protótipo `regem-foto-na-conversa.html`, FC-1 a
-  FC-7 aprovadas; ramo `feat/foto-mandar`; sem migration) — depois do `.exe` 1.30.19.** A rota nova `POST whatsapp/enviar-foto`
+  FC-7 aprovadas; ramo `feat/foto-mandar`; sem migration) — depois do `.exe` 1.30.20.** A rota nova `POST whatsapp/enviar-foto`
   (presidente, gerente e supervisão): na API oficial sobe a foto à Meta e manda com a legenda, conferindo no servidor a janela
   de 24 h; pela conexão por QR Code (Evolution), `sendMedia`; mandada, o robô fica calado na conversa como depois do texto.
   **A nuvem:** vale no deploy do merge. **Vai no `.zip`** — o 📎 na tela da loja (Delivery › WhatsApp e a conversa do caso:
   escolher, colar ou arrastar → a prévia com a legenda) e a rota no servidor da loja, que repassa a foto à nuvem (prazo de
-  60 s); a loja que ainda não atualizou não tem o 📎. **O APK "Regem Atendimento" 1.2.1+4** (o mesmo da Fase 1, ainda não
-  gerado) leva o 📷 — câmera ou galeria → a prévia; o `image_picker` entrou no app e o manifesto declara o app de câmera; sai
-  sob comando. Nada pede `.exe`.
+  60 s); a loja que ainda não atualizou não tem o 📎. **O APK "Regem Atendimento" 1.2.1+4** (o mesmo da Fase 1, GERADO em
+  11/12 — acima) leva o 📷 — câmera ou galeria → a prévia; o `image_picker` entrou no app e o manifesto declara o app de câmera.
+  Nada pede `.exe`.
 - **A foto do cliente na conversa do WhatsApp — VER, a tela e o app (11/12; Fase 1 do protótipo `regem-foto-na-conversa.html`,
-  aprovado com as recomendadas FC-1 a FC-7; ramo `feat/foto-na-conversa`; sem migration) — depois do `.exe` 1.30.19.** A leitura
+  aprovado com as recomendadas FC-1 a FC-7; ramo `feat/foto-na-conversa`; sem migration) — depois do `.exe` 1.30.20.** A leitura
   da foto pela Meta já está na nuvem desde a #1719; esta põe o motivo em português (a foto que passou dos 7 dias da Meta, a Meta
   fora do ar) — **a nuvem:** vale no deploy do merge, e nos PCs da loja a tela antiga já mostra o motivo, porque o servidor da
   loja repassa a foto à nuvem. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar, "Baixar a foto", o
   "tentar de novo" só quando adianta). **Pede o APK "Regem Atendimento" 1.2.1+4** (o mesmo APK leva o "Mandar foto" da Fase 2, acima) — o app mostra a foto (miniatura e tela cheia
-  com zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
+  com zoom) no lugar de "[mídia — veja no computador]"; GERADO em 11/12 (acima). Nada pede `.exe`.
 
 - **Mister — o valor em reais cortado no real conta como conta certa (11/12; o dono: "pode", depois da 1ª avaliação com o
   Sonnet; ramo `fix/mister-valor-truncado`; sem migration; ERR-1772) — depois do `.exe` 1.30.19. SÓ NUVEM:** vai no `.zip` sem
@@ -319,7 +335,7 @@
 
 - **Delivery — o cartão "A acertar com a loja" no app do entregador (08/12; PR #1691; AE-12 do protótipo
   `regem-acerto-entregador.html` v2; sem migration; ramo `feat/ae12-cartao-acerto`).**
-  **APK do entregador `0.1.0+20` (a gerar sob comando do dono):** o cartão na tela inicial, antes de "Meus ganhos" — o que ele tem
+  **APK do entregador `0.1.0+20` (GERADO em 11/12/2026 — a entrada no topo do Acumulado):** o cartão na tela inicial, antes de "Meus ganhos" — o que ele tem
   a apresentar por forma (com o troco que a loja deu), a soma de cada loja quando a empresa tem mais de uma, as comandas, "Nada em
   aberto ✓ · último acerto às HH:MM" e o aviso no lugar da soma com mais de 1.000 comandas. O APK 0.1.0+19 não tem o cartão; o novo
   com a API antiga (antes do deploy) o esconde. A rota `GET /entregador/acerto` só roda na NUVEM (`@CloudOnly`, como todo o app do
@@ -761,7 +777,22 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.19` — gerada em 10/12/2026 da `origin/main` `d0bd434d` (depois do #1715), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.20` — gerada em 11/12/2026 da `origin/main` `11256275` (depois do #1725), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 224.686.341 bytes, SHA-256 `0D8CB39D288F85B83F36A63CFCA89EA9736865AF548C5AFBC4CF01A1DF0C5CC3`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; o único aviso = o carimbo do `.iss`; Node 24.22.1; Postgres
+17.12; ponte 0.8.0) e Inno 7 (584 s), numa worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por
+junção (desfeita no fim, a original conferida); entregue ao dono em `Documentos\Regem - release 1.30.20 (11-12)` com o
+`LEIA-ME.txt` e copiado pela rede da loja (`scp`, 77 s) para a Área de Trabalho do servidor
+(`RegemEdgeSetup-1.30.20.exe`; tamanho e SHA-256 conferidos lá); **sem `.zip`** e nada publicado no console. Pedido do dono de
+11/12 ("criar um .exe atualizado estamos na mesma rede do servidor vou atualizar ele"). **Instalação: o dono, com a loja
+fechada — PENDENTE** (o servidor estava na 1.30.19, os 5 serviços de pé). **O que leva:** tudo o que entrou na `main` desde a
+1.30.19 até o #1725 — o painel do ícone do servidor sem piscar (#1713, só chega pelo `.exe`), a 2ª leva do vigia, o Estoque R3,
+o Cashback R2, o aviso de "não saiu" e o das 24 horas na tela WhatsApp e as mudanças só da nuvem (#1717 a #1725; as entradas do
+Acumulado acima). **Não leva** o #1726 e o #1727 (a foto na conversa nas telas da loja) — vão no próximo pacote. Nenhuma
+migration nova da loja (a 574 é só nuvem).
+
+## Release anterior: `1.30.19` — gerada em 10/12/2026 da `origin/main` `d0bd434d` (depois do #1715), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 224.566.999 bytes, SHA-256 `4B82B0CD175826637D751FC04E73C19CC41337991C5940CA108B0429EDD371FB`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub; o único aviso = o carimbo do `.iss`; Node 24.22.1; ponte 0.8.0)
