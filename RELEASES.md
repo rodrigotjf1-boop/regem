@@ -23,8 +23,8 @@
   adaptável do Android 8+ (`mipmap-anydpi-v26`, fundo navy) e na versão de uma cor só do Android 13+. A arte de origem (SVG,
   a imagem de destaque da Play e o roteiro que gera os tamanhos) fica em `app-entregador/arte/`. A política de privacidade
   (`/privacidade`) dizia "localização aproximada": o app manda o GPS na entrega em andamento, ao entrar na fila e ao finalizar,
-  e o cliente só recebe pelo "compartilhar minha posição" — o texto agora diz isso (a ficha de segurança dos dados da Play
-  declara o mesmo). A tela sobe no deploy do merge; o ícone vai no próximo APK/`.aab` do entregador.
+  o cliente vê o entregador no link de acompanhamento quando o pedido dele é a próxima entrega, e pelo WhatsApp só com o
+  "compartilhar minha posição" — o texto agora diz isso (a ficha de segurança dos dados da Play declara o mesmo). A tela sobe no deploy do merge; o ícone vai no próximo APK/`.aab` do entregador.
 - **Os dois apps prontos para a Google Play (11/12; ramo `feat/apps-play-store`; sem migration) — depois do `.exe` 1.30.20.**
   **Entregador 0.1.0+21:** alvo SDK 36 (a Play exige desde 31/08/2026) e sem `ACCESS_BACKGROUND_LOCATION` — a localização vai
   pelo serviço em primeiro plano, que só começa com o app na tela (no Android 14+, começar por trás sem a permissão "o tempo

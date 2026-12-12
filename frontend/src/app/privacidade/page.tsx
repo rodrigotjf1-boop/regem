@@ -215,8 +215,12 @@ const SECOES: Secao[] = [
                 <td>
                   Identificação do entregador e a localização do celular dele (GPS) enquanto há entrega
                   em andamento, ao entrar na fila de entregas da loja e ao finalizar uma entrega. A loja
-                  acompanha a posição no mapa; o cliente só a recebe quando o entregador toca em
-                  “compartilhar minha posição”. Fora desses momentos, o app não envia a localização
+                  acompanha a posição no mapa. O cliente vê no link de acompanhamento do pedido onde o
+                  entregador está quando o pedido já saiu e é a próxima entrega dele (sem ver as outras
+                  entregas), e recebe a posição pelo WhatsApp da loja quando o entregador toca em
+                  “compartilhar minha posição”. O nome e o telefone do entregador só vão ao cliente se ele
+                  ligar “Compartilhar meu contato no aviso” no app. Fora desses momentos, o app não envia
+                  a localização
                 </td>
                 <td>App do entregador</td>
               </tr>
