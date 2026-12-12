@@ -217,13 +217,21 @@ const SECOES: Secao[] = [
               <tr>
                 <td>Entrega</td>
                 <td>
-                  Identificação do entregador e a localização do celular dele (GPS) enquanto há entrega
-                  em andamento, ao entrar na fila de entregas da loja e ao finalizar uma entrega. A loja
-                  acompanha a posição no mapa. O cliente vê no link de acompanhamento do pedido onde o
-                  entregador está quando o pedido já saiu e é a próxima entrega dele (sem ver as outras
-                  entregas), e recebe a posição pelo WhatsApp da loja quando o entregador toca em
-                  “compartilhar minha posição”. O nome e o telefone do entregador só vão ao cliente se ele
-                  ligar “Compartilhar meu contato no aviso” no app. Fora desses momentos, o app não envia
+                  Identificação do entregador e a localização do celular dele (GPS), de duas formas.{' '}
+                  <strong>Durante as entregas:</strong> enquanto há entrega em andamento, o app envia a
+                  posição a cada 10 segundos, mais ou menos, inclusive com a tela apagada ou o app em
+                  segundo plano, com o aviso “Entrega em andamento” na barra do celular. A loja acompanha
+                  a posição no mapa. O cliente vê no link de acompanhamento do pedido onde o entregador
+                  está quando o pedido já saiu e é a próxima entrega dele (sem ver as outras entregas) e
+                  pode ser avisado quando ele está chegando. Nos pedidos da 99 que a loja entrega, a 99
+                  recebe a posição para o cliente acompanhar no app dela.{' '}
+                  <strong>Uma vez, no toque, com o app aberto:</strong> ao entrar na fila de entregas da
+                  loja (para conferir que ele está na loja), ao abrir a rota de um pedido (para traçar o
+                  caminho), ao tocar em “Não acho o endereço: mandar minha posição” (o cliente recebe a
+                  posição pelo WhatsApp da loja ou, se o entregador escolher, pelo WhatsApp dele, sem
+                  passar pelo Regem) e ao concluir uma entrega sem código (para conferir que foi no
+                  endereço). O nome e o telefone do entregador só vão ao cliente se ele ligar
+                  “Compartilhar meu contato no aviso” no app. Fora desses momentos, o app não lê nem envia
                   a localização
                 </td>
                 <td>App do entregador</td>
@@ -481,8 +489,9 @@ const SECOES: Secao[] = [
               <tr>
                 <td>Plataformas de delivery integradas</td>
                 <td>
-                  Receber e atualizar pedidos originados nesses canais e trocar as mensagens do chat do
-                  pedido com o cliente
+                  Receber e atualizar pedidos originados nesses canais, trocar as mensagens do chat do
+                  pedido com o cliente e, nos pedidos da 99 que a loja entrega, enviar à 99 a posição do
+                  entregador durante a entrega, para o cliente acompanhar no app dela
                 </td>
               </tr>
               <tr>
@@ -541,12 +550,12 @@ const SECOES: Secao[] = [
             legislação trabalhista e fiscal, ainda que a conta seja encerrada.
           </li>
           <li>
-            <strong>Localização do entregador:</strong> guardamos só a última posição de cada
-            entregador, trocada a cada novo envio do app — não há histórico do caminho. O cliente
-            só vê a posição enquanto ela tem até 10 minutos. A posição do toque em “Entregue” e da
-            entrada na fila serve só para conferir a distância e não é guardada; a que o
-            entregador manda pelo “compartilhar minha posição” vai ao cliente numa mensagem do
-            WhatsApp da loja.
+            <strong>Localização do entregador:</strong> guardamos só a última posição enviada durante
+            as entregas, trocada a cada novo envio do app — não há histórico do caminho. O cliente
+            só vê a posição enquanto ela tem até 10 minutos. A posição lida no toque em “Concluir
+            entrega”, na entrada na fila e ao abrir a rota serve só para conferir a distância ou
+            traçar o caminho e não é guardada; a que o entregador manda pelo “mandar minha posição”
+            vai ao cliente numa mensagem do WhatsApp (o da loja ou o dele).
           </li>
           <li>
             <strong>Fotos:</strong> até a data de expurgo definida pela empresa, quando são
