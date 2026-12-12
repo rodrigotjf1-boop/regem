@@ -6,6 +6,7 @@ import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
+import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components/whatsapp/mandar-foto';
 import { BotaoCopiloto } from '@/components/atendimento/botao-copiloto';
 import { CorrigirResposta } from '@/components/atendimento/corrigir-resposta';
 import { fraseDoRoboNoCaso, type CasoDaFila } from '@/lib/atendimento';
@@ -68,6 +69,9 @@ export function ConversaDoCaso({
   const atual = useRef('');
   const fim = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
+  // O 📎 (Fase 2 do protótipo `regem-foto-na-conversa.html`): colar no campo e arrastar sobre a conversa abrem a prévia dele.
+  const fotoRef = useRef<MandarFotoRef>(null);
+  const soltarFoto = colarEArrastarFoto(fotoRef);
   // O rascunho vai para o campo (nunca é enviado sozinho): só o que chegou DEPOIS de abrir esta conversa.
   const rascunhoAplicado = useRef(rascunho?.n ?? 0);
   useEffect(() => {
@@ -148,7 +152,12 @@ export function ConversaDoCaso({
   const jid = (jids ?? '').split(',')[0];
 
   return (
-    <section className="rounded-lg border border-border p-3 text-sm" aria-labelledby={`conversa-${c.id}`}>
+    <section
+      className="rounded-lg border border-border p-3 text-sm"
+      aria-labelledby={`conversa-${c.id}`}
+      onDragOver={erro ? undefined : soltarFoto.onDragOver}
+      onDrop={erro ? undefined : soltarFoto.onDrop}
+    >
       <h4 id={`conversa-${c.id}`} className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 font-display text-sm font-bold">
         Conversa no WhatsApp
         {c.situacao === 'aguardando' && (
@@ -249,10 +258,20 @@ export function ConversaDoCaso({
               void enviar();
             }}
           >
+            <MandarFoto
+              ref={fotoRef}
+              numero={numero}
+              nome={c.cliente || 'o cliente'}
+              foraDaJanela={!!msgs && foraDaJanela(janela, msgs)}
+              aoMandar={() => setTimeout(() => jids && void ler(jids), 800)}
+              medida="h-11 w-11"
+              desligado={!numero}
+            />
             <textarea
               ref={campo}
               value={texto}
               onChange={(e) => setTexto(e.target.value)}
+              onPaste={soltarFoto.onPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();

@@ -11,6 +11,7 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { RoboRespostaService } from './robo-resposta.service';
 import { WhatsappService } from './whatsapp.service';
 import { FOTO_FORA_DO_PRAZO, WhatsappCloudService } from './whatsapp-cloud.service';
+import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, FOTO_SO_NO_WHATSAPP, META_NAO_ACEITOU_A_FOTO, NAO_E_FOTO } from './foto-para-mandar';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { WhatsappCaixaController } from './whatsapp-caixa.controller';
 import { WhatsappDaLojaController } from './whatsapp-da-loja.controller';
@@ -64,6 +65,9 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
   let registrosDaEvolution: any[] = [];
   // A Meta recusa as mensagens depois de N aceitas (nulo = aceita todas).
   let metaAceitaAte: number | null = null;
+  // A foto da equipe na Meta (Fase 2): as subidas a `/media` e a falha que o teste liga.
+  const subidas: Array<{ tipo: string; auth: string | string[] | null; corpo: string }> = [];
+  let fotoNaMeta: 'aceita' | 'recusa-subida' | 'sem-resposta' = 'aceita';
   let n = 0;
   const fetchOriginal = global.fetch;
   const antes: Record<string, string | undefined> = {};
@@ -111,7 +115,18 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
         const json = /json/i.test(String(req.headers['content-type'] ?? '')) && corpo ? JSON.parse(corpo) : null;
         // A META (Graph): o upload da voz e as mensagens (o wamid volta em `messages[0].id`, como na doc da Meta).
         if (u.pathname.startsWith('/graph/')) {
-          if (u.pathname.endsWith('/media')) return j(200, { id: `midia-${++n}` });
+          if (u.pathname.endsWith('/media')) {
+            // A foto da equipe (Fase 2): o que subiu, para o teste conferir; a recusa da subida, quando o teste liga.
+            subidas.push({ tipo: String(req.headers['content-type'] ?? ''), auth: req.headers.authorization ?? null, corpo });
+            if (fotoNaMeta === 'recusa-subida') return j(400, { error: { message: '(#100) Param file must be a file with one of the following types', code: 100 } });
+            return j(200, { id: `midia-${++n}` });
+          }
+          // A foto da equipe sem resposta da Meta ao mandar: a conexão cai depois do pedido (pode ter saído).
+          if (u.pathname.endsWith('/messages') && fotoNaMeta === 'sem-resposta' && json?.type === 'image') {
+            aMeta.push({ caminho: u.pathname, corpo: json, wamid: null });
+            req.socket.destroy();
+            return;
+          }
           if (u.pathname.endsWith('/messages')) {
             const aceitas = aMeta.filter((m) => m.caminho.endsWith('/messages') && m.wamid).length;
             if (metaAceitaAte !== null && aceitas >= metaAceitaAte) {
@@ -172,6 +187,20 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
           try {
             const p = u.searchParams;
             return j(200, await daLoja.midia({ tenantId: req.headers['x-regem-empresa'] } as any, p.get('id') ?? '', p.get('jid') ?? '', p.get('fromMe') ?? ''));
+          } catch (e: any) {
+            return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
+          } finally {
+            if (edge === undefined) delete process.env.EDGE_MODE;
+            else process.env.EDGE_MODE = edge;
+          }
+        }
+        // A NUVEM, para o servidor da loja: o `whatsapp/da-loja/enviar-foto` de verdade (a foto da equipe no servidor da loja).
+        if (u.pathname === '/nuvem/whatsapp/da-loja/enviar-foto') {
+          aNuvem.push({ caminho: u.pathname, token: req.headers['x-sync-token'] as string, empresa: req.headers['x-regem-empresa'] as string });
+          const edge = process.env.EDGE_MODE;
+          delete process.env.EDGE_MODE; // este pedaço é a NUVEM respondendo
+          try {
+            return j(201, await daLoja.enviarFoto({ tenantId: req.headers['x-regem-empresa'] } as any, json, req.headers['x-regem-usuario'] as string));
           } catch (e: any) {
             return j(Number(e?.status) || 500, { message: String(e?.message ?? e) });
           } finally {
@@ -263,6 +292,8 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     aNuvem.length = 0;
     registrosDaEvolution = [];
     metaAceitaAte = null;
+    subidas.length = 0;
+    fotoNaMeta = 'aceita';
     esquecerAvisoDaMarca();
     await q(`delete from whatsapp_do_robo where tenant_id in ($1, $2, $3)`, [TC, TE, T2]);
     await q(`delete from whatsapp_mensagem where tenant_id in ($1, $2, $3)`, [TC, TE, T2]);
@@ -499,6 +530,104 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     // A recusa da Meta (gravada pelo webhook) chega à tela no `status` da mensagem — é o que a bolha mostra como "não saiu".
     const msgs: any[] = (await caixa.mensagens(usuario(TC), FECHADA)) as any;
     expect(msgs.find((m) => m.id === 'wamid.J4')?.status).toMatch(/^failed: 131047 /);
+  });
+
+  // A FOTO DA EQUIPE AO CLIENTE (Fase 2 do protótipo `regem-foto-na-conversa.html`, aprovado em 11/12/2026 com as recomendadas).
+  it('mandar foto pela API oficial: a janela de 24 h conferida no servidor (o número sem o 9 também), a foto sobe à Meta e vai pelo id, grava "imagem" e cala o robô; as recusas não mandam nada; sem resposta = "não deu para confirmar"', async () => {
+    const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const foto = `data:image/jpeg;base64,${JPG.toString('base64')}`;
+    const FECHADA = '5521977770385';
+    // O cliente escreveu há 1 hora — gravado SEM o 9, como o `wa_id` de muitos celulares; o outro, há 25 horas.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, criado_em) values
+         ($1, '552188880385', 'entrada', 'text', 'veio com cebola', 'wamid.F2A', now() - interval '1 hour'),
+         ($1, $2, 'entrada', 'text', 'oi', 'wamid.F2B', now() - interval '25 hours')`,
+      [TC, FECHADA],
+    );
+    expect(await cloud.clienteEscreveuNasUltimas24h(TC, TEL)).toBe(true);
+    expect(await cloud.clienteEscreveuNasUltimas24h(TC, FECHADA)).toBe(false);
+    expect(await cloud.clienteEscreveuNasUltimas24h(T2, TEL)).toBe(false); // a mensagem é de outra empresa
+
+    const r: any = await caixa.enviarFoto(usuario(TC), { numero: TEL, foto, legenda: '  Saindo agora, sem cebola 🍔  ' });
+    expect(r).toEqual({ ok: true, id: expect.stringMatching(/^wamid\./) });
+    // A subida: multipart com o Bearer, a foto como "foto.jpg" do tipo certo.
+    expect(subidas).toHaveLength(1);
+    expect(subidas[0].tipo).toMatch(/^multipart\/form-data; boundary=/);
+    expect(subidas[0].auth).toBe('Bearer token-da-meta-de-mentira');
+    expect(subidas[0].corpo).toMatch(/name="messaging_product"\s+whatsapp/);
+    expect(subidas[0].corpo).toMatch(/name="type"\s+image\/jpeg/);
+    expect(subidas[0].corpo).toContain('filename="foto.jpg"');
+    // A mensagem pelo id da mídia, com a legenda limpa (o corpo da doc da Meta, "Image messages").
+    const enviada = aMeta.filter((m) => m.caminho.endsWith('/messages'));
+    expect(enviada.map((m) => m.corpo)).toEqual([
+      { messaging_product: 'whatsapp', to: TEL, type: 'image', image: { id: expect.stringMatching(/^midia-\d+$/), caption: 'Saindo agora, sem cebola 🍔' } },
+    ]);
+    const idDaMidia = enviada[0].corpo.image.id;
+    // Gravada como foto da loja (o id da mídia guardado): a conversa a mostra como "imagem", com a legenda.
+    expect(await q(`select direcao, tipo, texto, midia_id, wamid from whatsapp_mensagem where tenant_id = $1 and direcao = 'saida'`, [TC])).toEqual([
+      { direcao: 'saida', tipo: 'image', texto: 'Saindo agora, sem cebola 🍔', midia_id: idDaMidia, wamid: r.id },
+    ]);
+    const lista: any[] = (await caixa.mensagens(usuario(TC), TEL)) as any;
+    expect(lista.find((m) => m.id === r.id)).toMatchObject({ fromMe: true, midia: 'imagem', texto: 'Saindo agora, sem cebola 🍔' });
+    // FC-4: o robô fica calado nesta conversa, como depois do texto da equipe.
+    expect(await q(`select motivo from robo_pausa where tenant_id = $1 and telefone = $2`, [TC, TEL])).toEqual([{ motivo: 'atendente' }]);
+
+    // FC-3: fora das 24 h (e quem nunca escreveu), recusa com o motivo — nada sobe nem sai.
+    subidas.length = 0;
+    aMeta.length = 0;
+    await expect(caixa.enviarFoto(usuario(TC), { numero: FECHADA, foto })).rejects.toMatchObject({ status: 400, message: FOTO_FORA_DA_JANELA });
+    await expect(caixa.enviarFoto(usuario(TC), { numero: '5521966660385', foto })).rejects.toMatchObject({ status: 400, message: FOTO_FORA_DA_JANELA });
+    // Não é foto (o PDF, mesmo dito "image/jpeg"), base64 quebrado e a chave do chat da ponte: recusa antes de tudo.
+    const pdf = `data:image/jpeg;base64,${Buffer.from('%PDF-1.4 cardapio').toString('base64')}`;
+    await expect(caixa.enviarFoto(usuario(TC), { numero: TEL, foto: pdf })).rejects.toMatchObject({ status: 400, message: NAO_E_FOTO });
+    await expect(caixa.enviarFoto(usuario(TC), { numero: TEL, foto: 'isto não é base64!' })).rejects.toMatchObject({ status: 400, message: NAO_E_FOTO });
+    await expect(caixa.enviarFoto(usuario(TC), { numero: 'chat:99food-123', foto })).rejects.toMatchObject({ status: 400, message: FOTO_SO_NO_WHATSAPP });
+    expect(subidas).toEqual([]);
+    expect(aMeta).toEqual([]);
+
+    // A Meta recusa a subida: nada sai (nem a mensagem é pedida), nada grava, o robô não é calado de novo.
+    await q(`delete from robo_pausa where tenant_id = $1`, [TC]);
+    fotoNaMeta = 'recusa-subida';
+    await expect(caixa.enviarFoto(usuario(TC), { numero: TEL, foto })).rejects.toMatchObject({ status: 400, message: META_NAO_ACEITOU_A_FOTO });
+    expect(aMeta).toEqual([]);
+    // A Meta recusa a mensagem (a resposta veio: nada saiu).
+    fotoNaMeta = 'aceita';
+    metaAceitaAte = 0;
+    await expect(caixa.enviarFoto(usuario(TC), { numero: TEL, foto })).rejects.toMatchObject({ status: 400, message: META_NAO_ACEITOU_A_FOTO });
+    // Pediu a mensagem e a conexão caiu: pode ter saído — 503 e "não deu para confirmar", nunca "nada foi mandado" (V142).
+    metaAceitaAte = null;
+    fotoNaMeta = 'sem-resposta';
+    await expect(caixa.enviarFoto(usuario(TC), { numero: TEL, foto })).rejects.toMatchObject({ status: 503, message: FOTO_SEM_CONFIRMACAO });
+    expect(await q(`select count(*)::int as n from whatsapp_mensagem where tenant_id = $1 and direcao = 'saida'`, [TC])).toEqual([{ n: 1 }]);
+    expect(await q(`select count(*)::int as n from robo_pausa where tenant_id = $1`, [TC])).toEqual([{ n: 0 }]);
+  });
+
+  it('mandar foto pela Evolution (sem a janela de 24 h) e pelo servidor da loja (repassa à nuvem, que confere e manda)', async () => {
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('resto-do-png')]);
+    const r: any = await caixa.enviarFoto(usuario(TE), { jid: JID, foto: PNG.toString('base64'), legenda: 'Olha o pedido' });
+    expect(r).toEqual({ ok: true, id: expect.stringMatching(/^3EB0/) });
+    expect(aEvolution).toEqual([
+      {
+        caminho: `/evo/message/sendMedia/${INST}`,
+        corpo: { number: TEL, mediatype: 'image', mimetype: 'image/png', media: PNG.toString('base64'), fileName: 'foto.png', caption: 'Olha o pedido' },
+        id: r.id,
+      },
+    ]);
+    expect(await q(`select motivo from robo_pausa where tenant_id = $1 and telefone = $2`, [TE, TEL])).toEqual([{ motivo: 'atendente' }]);
+
+    // O SERVIDOR DA LOJA: repassa à nuvem (`whatsapp/da-loja/enviar-foto`) com o token dele; a nuvem confere a janela e manda.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, criado_em) values ($1, $2, 'entrada', 'text', 'oi', 'wamid.F2C', now() - interval '5 minutes')`,
+      [TC, TEL],
+    );
+    const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43]);
+    process.env.EDGE_MODE = 'true';
+    const pelaLoja: any = await caixa.enviarFoto(usuario(TC), { numero: TEL, foto: JPG.toString('base64') });
+    delete process.env.EDGE_MODE;
+    expect(pelaLoja).toEqual({ ok: true, id: expect.stringMatching(/^wamid\./) });
+    expect(aNuvem).toEqual([{ caminho: '/nuvem/whatsapp/da-loja/enviar-foto', token: 'tok-do-servidor-da-loja-385', empresa: TC }]);
+    expect(subidas).toHaveLength(1);
+    expect(aMeta.filter((m) => m.caminho.endsWith('/messages')).map((m) => m.corpo.image)).toEqual([{ id: expect.stringMatching(/^midia-\d+$/) }]);
   });
 
   it('o que já saiu fica marcado mesmo se o envio seguinte falhar (a voz saiu, a Meta recusou o texto); a resposta falha como antes', async () => {

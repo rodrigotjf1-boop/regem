@@ -18,6 +18,7 @@ import { WhatsappService } from './whatsapp.service';
 import { WhatsappProvedorService } from './whatsapp-provedor.service';
 import { WhatsappCloudService } from './whatsapp-cloud.service';
 import { minutosDoPedido } from './whatsapp.controller';
+import { EnviarFotoDto } from './foto-para-mandar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -89,6 +90,14 @@ export class WhatsappDaLojaController {
   ) {
     const numero = dto?.numero ?? (dto?.jid ?? '').split('@')[0];
     return this.provedores.enviar(ctx.tenantId, numero ?? '', dto?.texto ?? '', usuario(quem));
+  }
+
+  // A foto da equipe ao cliente, repassada pelo servidor da loja (`whatsapp/enviar-foto` lá): o mesmo serviço da nuvem.
+  @Post('enviar-foto')
+  @HttpCode(201)
+  enviarFoto(@SyncCtx() ctx: SyncCtxData, @Body() dto: EnviarFotoDto, @Headers(CABECALHO_USUARIO_DA_LOJA) quem?: string) {
+    const numero = dto?.numero ?? (dto?.jid ?? '').split('@')[0];
+    return this.provedores.enviarFoto(ctx.tenantId, numero ?? '', dto?.foto, dto?.legenda, usuario(quem));
   }
 
   @Get('midia')

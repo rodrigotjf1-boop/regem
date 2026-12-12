@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import '../abrir.dart';
 import '../api.dart';
 import '../conversa.dart';
+import '../foto_para_mandar.dart';
 import '../modelo.dart';
 import '../tema.dart';
 import 'botao_copiloto.dart';
 import 'conversa_do_canal.dart';
 import 'foto_da_conversa.dart';
+import 'mandar_foto.dart';
 import 'mudar_o_nivel.dart';
 
 /// UM CASO (protótipo, telas 4 e 5). O resumo do robô vem primeiro; no WhatsApp, a conversa com as respostas prontas
@@ -41,6 +43,9 @@ class _TelaCasoState extends State<TelaCaso> {
   final _campo = FocusNode();
   final _rolagem = ScrollController();
   bool _enviando = false;
+  // A janela de 24 h da API oficial, como a lista de conversas do servidor diz (a foto fora dela não sai — FC-3).
+  String? _janela;
+  num? _ultimaEntrada;
 
   bool get _temConversa => _c.canal == 'whatsapp' && (_c.telefone ?? '').isNotEmpty && _eu.conversa;
 
@@ -114,7 +119,11 @@ class _TelaCasoState extends State<TelaCaso> {
           ? (achou.first['jids'] as List).join(',')
           : '$numero@s.whatsapp.net';
       if (!mounted) return;
-      setState(() => _jids = jids);
+      setState(() {
+        _jids = jids;
+        _janela = achou.isNotEmpty ? achou.first['janela'] as String? : null;
+        _ultimaEntrada = achou.isNotEmpty ? achou.first['ultimaEntrada'] as num? : null;
+      });
       await _lerMensagens();
       _tConversa = Timer.periodic(const Duration(seconds: 5), (_) => _lerMensagens());
     } on ApiErro catch (e) {
@@ -154,6 +163,21 @@ class _TelaCasoState extends State<TelaCaso> {
     } finally {
       if (mounted) setState(() => _enviando = false);
     }
+  }
+
+  /// O 📷 (Fase 2 da foto na conversa): a câmera ou a galeria → a prévia → "Mandar foto". Foi, ou a resposta não veio:
+  /// a conversa é relida (mostra a foto que saiu).
+  Future<void> _mandarFoto() async {
+    final nome = (_c.cliente ?? '').trim();
+    final r = await mandarFotoNaConversa(
+      context,
+      numero: numeroDoWhatsapp(_c.telefone),
+      nome: nome.isEmpty ? 'O cliente' : nome,
+      foraDaJanela: foraDaJanela(_janela, _ultimaEntrada, _msgs ?? const []),
+    );
+    if (!mounted || r == null) return;
+    if (r) avisar(context, 'Foto mandada.');
+    Future.delayed(const Duration(milliseconds: 800), _lerMensagens);
   }
 
   // ===================== O endereço depois que o pedido saiu (PR 3b-2) =====================
@@ -476,6 +500,12 @@ class _TelaCasoState extends State<TelaCaso> {
         ),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          IconButton.outlined(
+            tooltip: 'Mandar foto',
+            onPressed: _enviando || _jids == null ? null : _mandarFoto,
+            icon: const Icon(Icons.photo_camera_outlined),
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: TextField(
               controller: _texto,

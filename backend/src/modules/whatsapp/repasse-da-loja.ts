@@ -17,7 +17,12 @@ export type PedidoDeRepasse = {
   base?: string;
   /** O que a tela perde sem a nuvem, nas mensagens de erro (padrão: "a caixa de conversas"). */
   oQue?: string;
+  /** Quanto esperar a nuvem (padrão: 20 s). A foto da equipe espera mais: a nuvem sobe a foto à Meta e depois manda. */
+  prazoMs?: number;
 };
+
+/** O prazo do repasse da foto da equipe: a nuvem sobe a foto à Meta (até 30 s) e manda a mensagem (até 20 s). */
+export const PRAZO_DO_REPASSE_DA_FOTO_MS = 60_000;
 
 /**
  * Repassa uma chamada da caixa de conversas do WhatsApp à NUVEM (whatsapp/da-loja), com o token deste servidor. A
@@ -47,7 +52,7 @@ export async function repassarParaNuvem(p: PedidoDeRepasse, buscar: typeof fetch
       method: p.metodo,
       headers,
       ...(p.metodo === 'POST' ? { body: JSON.stringify(p.corpo ?? {}) } : {}),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(p.prazoMs ?? 20_000),
     });
   } catch (e: any) {
     const causa = causaDeRede(e);

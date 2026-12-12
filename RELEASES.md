@@ -17,12 +17,21 @@
 > inclusive) — a loja piloto, instalada com ele em 10/12, já roda tudo isto; a loja que só atualiza pelo ícone, não. O que
 > entrou DEPOIS do `.exe` 1.30.19 vem marcado "**depois do `.exe` 1.30.19**".
 
+- **A foto na conversa do WhatsApp — MANDAR, a tela e o app (11/12; Fase 2 do protótipo `regem-foto-na-conversa.html`, FC-1 a
+  FC-7 aprovadas; ramo `feat/foto-mandar`; sem migration) — depois do `.exe` 1.30.19.** A rota nova `POST whatsapp/enviar-foto`
+  (presidente, gerente e supervisão): na API oficial sobe a foto à Meta e manda com a legenda, conferindo no servidor a janela
+  de 24 h; pela conexão por QR Code (Evolution), `sendMedia`; mandada, o robô fica calado na conversa como depois do texto.
+  **A nuvem:** vale no deploy do merge. **Vai no `.zip`** — o 📎 na tela da loja (Delivery › WhatsApp e a conversa do caso:
+  escolher, colar ou arrastar → a prévia com a legenda) e a rota no servidor da loja, que repassa a foto à nuvem (prazo de
+  60 s); a loja que ainda não atualizou não tem o 📎. **O APK "Regem Atendimento" 1.2.1+4** (o mesmo da Fase 1, ainda não
+  gerado) leva o 📷 — câmera ou galeria → a prévia; o `image_picker` entrou no app e o manifesto declara o app de câmera; sai
+  sob comando. Nada pede `.exe`.
 - **A foto do cliente na conversa do WhatsApp — VER, a tela e o app (11/12; Fase 1 do protótipo `regem-foto-na-conversa.html`,
   aprovado com as recomendadas FC-1 a FC-7; ramo `feat/foto-na-conversa`; sem migration) — depois do `.exe` 1.30.19.** A leitura
   da foto pela Meta já está na nuvem desde a #1719; esta põe o motivo em português (a foto que passou dos 7 dias da Meta, a Meta
   fora do ar) — **a nuvem:** vale no deploy do merge, e nos PCs da loja a tela antiga já mostra o motivo, porque o servidor da
   loja repassa a foto à nuvem. **Vai no `.zip`** — a tela nova na loja (a miniatura com a legenda, ampliar, "Baixar a foto", o
-  "tentar de novo" só quando adianta). **Pede o APK "Regem Atendimento" 1.2.1+4** — o app mostra a foto (miniatura e tela cheia
+  "tentar de novo" só quando adianta). **Pede o APK "Regem Atendimento" 1.2.1+4** (o mesmo APK leva o "Mandar foto" da Fase 2, acima) — o app mostra a foto (miniatura e tela cheia
   com zoom) no lugar de "[mídia — veja no computador]"; sai sob comando. Nada pede `.exe`.
 
 - **Mister — o valor em reais cortado no real conta como conta certa (11/12; o dono: "pode", depois da 1ª avaliação com o

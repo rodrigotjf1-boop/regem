@@ -12,6 +12,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ArrowLeft, Send, Bot, Play, FileText, Image as ImageIcon, ImageOff, Settings } from 'lucide-react';
 import { MidiaMsg, mesmoNumero } from '@/components/whatsapp/midia-msg';
+import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components/whatsapp/mandar-foto';
 import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
 import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
 
@@ -126,6 +127,9 @@ export default function WhatsappPage() {
   const [carregou, setCarregou] = useState(false);
   const [alvo, setAlvo] = useState<string | null>(null); // ?numero= vindo do sino
   const fimRef = useRef<HTMLDivElement>(null);
+  // O 📎 da conversa aberta (Fase 2 do protótipo `regem-foto-na-conversa.html`): colar e arrastar a foto abrem a prévia dele.
+  const fotoRef = useRef<MandarFotoRef>(null);
+  const soltarFoto = colarEArrastarFoto(fotoRef);
 
   const conectado = status?.conectado;
   const selJids = useMemo(() => (sel?.jids ?? []).join(','), [sel?.jids]);
@@ -438,7 +442,11 @@ export default function WhatsappPage() {
           </div>
 
           {/* ===== Conversa ===== */}
-          <div className={`min-w-0 flex-1 flex-col ${sel ? 'flex' : 'hidden md:flex'}`}>
+          <div
+            className={`min-w-0 flex-1 flex-col ${sel ? 'flex' : 'hidden md:flex'}`}
+            onDragOver={sel ? soltarFoto.onDragOver : undefined}
+            onDrop={sel ? soltarFoto.onDrop : undefined}
+          >
             {!sel ? (
               <div className="grid flex-1 place-items-center text-sm text-muted-foreground">
                 Selecione uma conversa à esquerda.
@@ -595,7 +603,19 @@ export default function WhatsappPage() {
                   className="flex items-center gap-2 border-t border-border p-2"
                   onSubmit={(e) => { e.preventDefault(); enviar(); }}
                 >
-                  <Input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Escreva uma mensagem…" aria-label="Mensagem" className="h-10" />
+                  <MandarFoto
+                    ref={fotoRef}
+                    numero={sel.telefone}
+                    nome={nomeConversa(sel)}
+                    foraDaJanela={semJanela}
+                    desligado={!sel.telefone}
+                    aoMandar={() => {
+                      setTimeout(() => carregarMsgs(selJids), 800);
+                      // O servidor pausa o robô nesta conversa ao mandar: a lista traz o "pausado até…".
+                      setTimeout(carregarConversas, 800);
+                    }}
+                  />
+                  <Input value={texto} onChange={(e) => setTexto(e.target.value)} onPaste={soltarFoto.onPaste} placeholder="Escreva uma mensagem…" aria-label="Mensagem" className="h-10" />
                   <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={enviando || !texto.trim()} title="Enviar" aria-label="Enviar">
                     <Send className="h-4 w-4" />
                   </Button>

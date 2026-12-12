@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { ehServidorLocal } from '../../common/modo';
@@ -40,7 +40,9 @@ import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
 import { respostaDePrivacidade } from '../perfil-cliente/privacidade-pelo-whatsapp';
 import { decidirSincronizacao, papelDoModelo, STATUS_DA_META, type PapelDoNumero } from './modelos-por-conta';
-import { janelaDaConversa } from './janela-de-atendimento';
+import { JANELA_DE_ATENDIMENTO_S, janelaDaConversa } from './janela-de-atendimento';
+import { FOTO_FORA_DA_JANELA, FOTO_SEM_CONFIRMACAO, META_NAO_ACEITOU_A_FOTO, type FotoConferida } from './foto-para-mandar';
+import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chave';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // API OFICIAL do WhatsApp (Meta Cloud API) — via paralela ao Evolution.
@@ -1669,6 +1671,105 @@ export class WhatsappCloudService {
       status: r.status,
     });
     return { ok: true, id: r.wamid };
+  }
+
+  /**
+   * A JANELA DE 24 H NO SERVIDOR (FC-3 do protótipo `regem-foto-na-conversa.html`): o cliente escreveu à loja nas últimas
+   * 24 h? Pela última mensagem DELE gravada nesta empresa, em todas as formas do número (com/sem o 55 e o 9 — o `wa_id` de
+   * muitos celulares vem sem o 9), e pelo relógio do BANCO (V144). Uma busca por forma no índice (tenant_id, telefone,
+   * criado_em) — `unnest` + `lateral`, nunca `telefone = any(lista)` (V85).
+   */
+  async clienteEscreveuNasUltimas24h(tenantId: string, numero: string): Promise<boolean> {
+    const digitos = soDigitos(numero);
+    const formas = [...new Set([digitos, ...formasDaChaveTelefone(chaveTelefone(digitos))])].filter(Boolean);
+    if (!tenantId || !formas.length) return false;
+    const r: any = await this.db.execute(sql`
+      select exists (
+        select 1
+          from unnest(array[${sql.join(formas.map((f) => sql`${f}`), sql`, `)}]::text[]) as f(tel)
+          cross join lateral (
+            select 1
+              from whatsapp_mensagem m
+             where m.tenant_id = ${tenantId}
+               and m.telefone = f.tel
+               and m.direcao = 'entrada'
+               and m.criado_em > now() - make_interval(secs => ${JANELA_DE_ATENDIMENTO_S})
+             limit 1
+          ) x
+      ) as aberta`);
+    return !!(r?.rows ?? r)?.[0]?.aberta;
+  }
+
+  /**
+   * A FOTO DA EQUIPE AO CLIENTE pela API oficial (Fase 2 do protótipo `regem-foto-na-conversa.html`): a janela de 24 h
+   * conferida aqui também (FC-3 — a tela avisa antes, mas a conta é desta), a foto sobe à Meta (`/media`, guardada lá por 30
+   * dias) e vai pelo id, com a legenda. Grava `image` com o id da mídia: a foto abre na conversa como a do cliente.
+   * - subir falhou, ou a Meta recusou a mensagem: nada saiu (400, `META_NAO_ACEITOU_A_FOTO`);
+   * - pediu a mensagem e não veio resposta: pode ter saído — 503 com `FOTO_SEM_CONFIRMACAO`, nunca "nada foi mandado" (V142).
+   */
+  async enviarFoto(tenantId: string, numero: string, foto: FotoConferida, legenda: string) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    if (!(await this.clienteEscreveuNasUltimas24h(tenantId, para))) throw new BadRequestException(FOTO_FORA_DA_JANELA);
+
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', foto.mime);
+    form.append('file', new Blob([new Uint8Array(foto.buffer)], { type: foto.mime }), `foto.${foto.extensao}`);
+    let erroDaSubida = '';
+    const up = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token()}` },
+      body: form,
+      signal: AbortSignal.timeout(PRAZO_DE_ARQUIVO_MS),
+    }).catch((e: any) => {
+      erroDaSubida = String(e?.message ?? e);
+      return null;
+    });
+    if (!up || !up.ok) {
+      const texto = up ? await up.text().catch(() => '') : erroDaSubida;
+      this.logger.warn(`foto da equipe: a Meta não aceitou a subida (${up?.status ?? 'sem resposta'}) empresa ${tenantId.slice(0, 8)}: ${texto.slice(0, 200)}`);
+      throw new BadRequestException(META_NAO_ACEITOU_A_FOTO);
+    }
+    const midiaId = String(((await up.json().catch(() => ({}))) as any)?.id ?? '').trim();
+    if (!midiaId || midiaId.length > 64) {
+      this.logger.warn(`foto da equipe: a Meta não devolveu o id da mídia (empresa ${tenantId.slice(0, 8)})`);
+      throw new BadRequestException(META_NAO_ACEITOU_A_FOTO);
+    }
+
+    let erroDoEnvio = '';
+    const res = await pedirAMeta(`${GRAPH}/${cfg.waCloudPhoneId}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: para, type: 'image', image: { id: midiaId, ...(legenda ? { caption: legenda } : {}) } }),
+      signal: AbortSignal.timeout(PRAZO_DA_META_MS),
+    }).catch((e: any) => {
+      erroDoEnvio = String(e?.message ?? e);
+      return null;
+    });
+    if (!res) {
+      this.logger.warn(`foto da equipe: sem resposta da Meta ao mandar (empresa ${tenantId.slice(0, 8)}): ${erroDoEnvio.slice(0, 160)}`);
+      throw new ServiceUnavailableException(FOTO_SEM_CONFIRMACAO);
+    }
+    if (!res.ok) {
+      const texto = await res.text().catch(() => '');
+      this.logger.warn(`foto da equipe: a Meta recusou a mensagem (${res.status}) empresa ${tenantId.slice(0, 8)}: ${texto.slice(0, 200)}`);
+      throw new BadRequestException(META_NAO_ACEITOU_A_FOTO);
+    }
+    const json: any = await res.json().catch(() => ({}));
+    const wamid = json?.messages?.[0]?.id ?? null;
+    await this.gravar({
+      tenantId,
+      telefone: para,
+      direcao: 'saida',
+      tipo: 'image',
+      texto: legenda || null,
+      midiaId,
+      wamid,
+      status: json?.messages?.[0]?.message_status ?? 'accepted',
+    });
+    return { ok: true, id: wamid };
   }
 
   // Envio chamado pelo WORKFLOW DO N8N para responder o cliente. Autenticado pelo
