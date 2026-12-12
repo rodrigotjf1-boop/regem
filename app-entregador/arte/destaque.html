@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- sentinela: destaque-entregador — a imagem de destaque da Play (1024x500) -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800&family=Figtree:wght@500;600&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1024px; height: 500px; overflow: hidden; background: #0F2230; }
+  .fundo { position: absolute; inset: 0; width: 1024px; height: 500px; }
+  .peca { position: absolute; inset: 0; display: flex; align-items: center; gap: 44px; padding: 0 84px; box-sizing: border-box; }
+  .marca { width: 250px; height: 250px; flex: none; }
+  .texto { color: #FFFFFF; min-width: 0; }
+  .nome { font-family: 'Archivo', 'Segoe UI', Arial, sans-serif; font-weight: 800; font-size: 64px; line-height: 1.02; letter-spacing: -0.5px; margin: 0; }
+  .nome span { color: #E2A340; }
+  .linha { font-family: 'Figtree', 'Segoe UI', Arial, sans-serif; font-weight: 500; font-size: 27px; line-height: 1.35; color: #D5DDE6; margin: 22px 0 0; max-width: 560px; }
+  .selos { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .selo { font-family: 'Figtree', 'Segoe UI', Arial, sans-serif; font-weight: 600; font-size: 19px; color: #0F2230; background: #F2C277; border-radius: 999px; padding: 8px 18px; }
+</style>
+</head>
+<body>
+  <svg class="fundo" viewBox="0 0 1024 500" aria-hidden="true">
+    <!-- a rota ao fundo: linha tracejada que atravessa a peça, com dois alfinetes -->
+    <path d="M-20 430 C 180 380, 260 470, 430 410 S 700 300, 820 340 S 980 420, 1060 300" fill="none" stroke="#E2A340" stroke-opacity="0.18" stroke-width="5" stroke-dasharray="14 12" stroke-linecap="round"/>
+    <circle cx="1060" cy="-40" r="260" fill="#E2A340" fill-opacity="0.05"/>
+  </svg>
+  <div class="peca">
+    <svg class="marca" viewBox="0 0 80 80" aria-hidden="true">
+      <circle cx="40" cy="42" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/>
+      <g transform="translate(0 2)">
+        <path d="M33 28 V54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+        <path d="M33 28 H42 A7.5 7 0 0 1 42 42 H33" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M36 42 L49 54" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+        <path fill="#F2C277" fill-rule="evenodd" d="M60.5 19 C58.2 15.8 54.3 12.6 54.3 9.2 A6.2 6.2 0 0 1 66.7 9.2 C66.7 12.6 62.8 15.8 60.5 19 Z M62.8 9.2 A2.3 2.3 0 1 0 58.2 9.2 A2.3 2.3 0 1 0 62.8 9.2 Z"/>
+      </g>
+    </svg>
+    <div class="texto">
+      <p class="nome">Regem <span>Entregador</span></p>
+      <p class="linha">As entregas da loja no seu celular: o pedido, o caminho e o acerto no fim do dia.</p>
+      <div class="selos"><span class="selo">Pedidos</span><span class="selo">Rota</span><span class="selo">Acerto com a loja</span></div>
+    </div>
+  </div>
+</body>
+</html>

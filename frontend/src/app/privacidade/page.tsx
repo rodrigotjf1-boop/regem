@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '1 de dezembro de 2026';
+const ATUALIZADO_EM = '12 de dezembro de 2026';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -41,7 +41,7 @@ const CSS = `
 .pv section h2 .n{font-family:var(--font-mono);font-size:15px;color:#E8A845;margin-right:10px}
 .pv h3{font-family:var(--font-display);font-size:16px;font-weight:700;color:#E8A845;margin:22px 0 8px}
 .pv p{color:#C4D0DE;font-size:15.5px;line-height:1.68;margin:0 0 14px}
-.pv ul{margin:0 0 14px;padding-left:20px;display:flex;flex-direction:column;gap:8px;color:#C4D0DE;font-size:15.5px;line-height:1.6}
+.pv ul,.pv section ol{margin:0 0 14px;padding-left:20px;display:flex;flex-direction:column;gap:8px;color:#C4D0DE;font-size:15.5px;line-height:1.6}
 .pv strong{color:#F2F5F9;font-weight:700}
 .pv .tabela{overflow-x:auto;margin:0 0 16px;border:1px solid #1A3050;border-radius:12px}
 .pv table{width:100%;border-collapse:collapse;font-size:14.5px;min-width:520px}
@@ -213,8 +213,14 @@ const SECOES: Secao[] = [
               <tr>
                 <td>Entrega</td>
                 <td>
-                  Identificação do entregador e localização aproximada durante uma entrega em
-                  andamento
+                  Identificação do entregador e a localização do celular dele (GPS) enquanto há entrega
+                  em andamento, ao entrar na fila de entregas da loja e ao finalizar uma entrega. A loja
+                  acompanha a posição no mapa. O cliente vê no link de acompanhamento do pedido onde o
+                  entregador está quando o pedido já saiu e é a próxima entrega dele (sem ver as outras
+                  entregas), e recebe a posição pelo WhatsApp da loja quando o entregador toca em
+                  “compartilhar minha posição”. O nome e o telefone do entregador só vão ao cliente se ele
+                  ligar “Compartilhar meu contato no aviso” no app. Fora desses momentos, o app não envia
+                  a localização
                 </td>
                 <td>App do entregador</td>
               </tr>
@@ -528,6 +534,14 @@ const SECOES: Secao[] = [
             legislação trabalhista e fiscal, ainda que a conta seja encerrada.
           </li>
           <li>
+            <strong>Localização do entregador:</strong> guardamos só a última posição de cada
+            entregador, trocada a cada novo envio do app — não há histórico do caminho. O cliente
+            só vê a posição enquanto ela tem até 10 minutos. A posição do toque em “Entregue” e da
+            entrada na fila serve só para conferir a distância e não é guardada; a que o
+            entregador manda pelo “compartilhar minha posição” vai ao cliente numa mensagem do
+            WhatsApp da loja.
+          </li>
+          <li>
             <strong>Fotos:</strong> até a data de expurgo definida pela empresa, quando são
             eliminadas automaticamente.
           </li>
@@ -618,6 +632,25 @@ const SECOES: Secao[] = [
           seu histórico de pedidos numa loja), encaminhamos a solicitação a ela, que é a
           controladora, e acompanhamos o atendimento.
         </div>
+        <p>
+          <strong>Como pedir a exclusão dos seus dados</strong> — vale também para quem usa os apps
+          Regem Entregador e Regem Atendimento:
+        </p>
+        <ol>
+          <li>
+            Escreva para <strong>{CONTATO}</strong> pedindo a exclusão, com o seu nome, a empresa
+            em que você trabalha ou a loja em que comprou e, se tiver, o usuário do app.
+          </li>
+          <li>
+            Confirmamos que o pedido é seu e, quando o dado é da empresa, encaminhamos a ela.
+          </li>
+          <li>
+            Respondemos em até 15 dias. O que pode ser apagado é apagado ou anonimizado; ficam só os
+            registros que a lei manda guardar ou que comprovam o que foi feito — como o ponto, os
+            documentos fiscais e a trilha de auditoria —, pelos prazos de “Por quanto tempo
+            guardamos”.
+          </li>
+        </ol>
       </>
     ),
   },
