@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
+import '../bordas.dart';
 import '../widgets/logo_do_canal.dart';
 import 'chat_screen.dart';
 import 'pedido_screen.dart';
@@ -149,7 +150,7 @@ class _AvisoScreenState extends State<AvisoScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Aviso do atendimento')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: respiroDaLista(context),
         children: [
           Card(
             color: Colors.orange.withValues(alpha: 0.12),

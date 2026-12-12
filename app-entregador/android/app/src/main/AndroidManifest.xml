@@ -3,9 +3,9 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <!-- Localização em 2º plano durante a entrega (foreground service): envia com a tela
-         apagada / app minimizado. O entregador precisa conceder "Permitir o tempo todo". -->
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+    <!-- Localização durante a entrega pelo serviço em primeiro plano (o do geolocator, tipo "location"): subido com o
+         app na tela, continua com a tela apagada / app minimizado, com o aviso "Entrega em andamento" na barra. Basta
+         a permissão "durante o uso" — a de "o tempo todo" (ACCESS_BACKGROUND_LOCATION) saiu em 12/2026 para a Play. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <!-- Os avisos do atendimento no celular (mig 391): a notificação com som e vibração. -->

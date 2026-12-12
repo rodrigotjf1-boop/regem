@@ -4,6 +4,7 @@ import 'package:flutter/services.dart'; // SystemSound/HapticFeedback — alerta
 import 'package:connectivity_plus/connectivity_plus.dart';
 import '../acerto.dart';
 import '../api.dart';
+import '../bordas.dart';
 import '../location.dart';
 import '../outbox.dart';
 import '../theme.dart';
@@ -612,14 +613,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
-        title: Row(
+        title: const Row(
           children: [
-            const RegemMark(size: 34, fundo: kNavy),
-            const SizedBox(width: 10),
+            RegemMark(size: 34, fundo: kNavy),
+            SizedBox(width: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
-              children: const [
+              children: [
                 Text('Regem',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kNavy, height: 1)),
                 Text('ENTREGADOR',
@@ -649,7 +650,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return const Center(child: CircularProgressIndicator());
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      // fimExtra: o botão "Escanear" flutua sobre o fim da lista.
+      padding: respiroDaLista(context, fimExtra: 72),
       children: [
         // Os avisos do atendimento (mig 391): no topo, um cartão por aviso — o toque abre as opções.
         ..._avisos.map((x) {

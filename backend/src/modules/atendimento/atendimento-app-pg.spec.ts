@@ -308,4 +308,56 @@ descrever('app "Regem Atendimento" (Postgres)', () => {
     const novo = await equipamentos.parearPorCodigo(volta.codigo!, 'fp', 'atendimento');
     await expect(app.entrar(r.id, novo.segredo, '2468')).resolves.toMatchObject({ nome: 'Ana' });
   });
+
+  it('o código fixo do revisor do Google Play: só com a variável, só no celular de atendimento ativo, não gasta e não troca o segredo', async () => {
+    const revisor = await equipamentos.criar(T, gente.Ana, 'gerente', { tipo: 'atendimento', nome: 'Revisão Google Play', unidadeId: lojaA } as any);
+    const [{ id: caixa }] = await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token) values ($1, $2, 'pdv', 'Caixa revisão', $3) returning id`, [
+      T,
+      lojaA,
+      `tok-caixa-rev-${T}`,
+    ]);
+    const antes = { var: process.env.PLAY_REVISAO_ATENDIMENTO, jwt: process.env.JWT_SECRET };
+    const DESCONHECIDO = 'Código não encontrado. Gere um novo no Regem.';
+    try {
+      process.env.JWT_SECRET = 'segredo-do-servidor-de-teste-123';
+      // sem a variável, o código não existe
+      delete process.env.PLAY_REVISAO_ATENDIMENTO;
+      expect((await erro(equipamentos.parearPorCodigo('012345', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+      // fora do formato (o código sem o 0 na frente colidiria com os gerados): ignorada
+      process.env.PLAY_REVISAO_ATENDIMENTO = `112345:${revisor.id}`;
+      expect((await erro(equipamentos.parearPorCodigo('112345', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+
+      process.env.PLAY_REVISAO_ATENDIMENTO = `012345:${revisor.id}`;
+      const a = await equipamentos.parearPorCodigo('012345', 'Pixel do revisor 1', 'atendimento');
+      expect(a).toMatchObject({ terminalId: revisor.id, tipo: 'atendimento', unidadeId: lojaA });
+      expect(auditados.filter((x) => x.acao === 'terminal_pareado')).toEqual([
+        expect.objectContaining({ entidadeId: revisor.id, detalhe: { nome: 'Revisão Google Play', revisaoDaPlay: true } }),
+      ]);
+      // o segundo revisor recebe o MESMO segredo: o primeiro continua entrando
+      const b = await equipamentos.parearPorCodigo('012-345', 'Pixel do revisor 2', 'atendimento');
+      expect(b.segredo).toBe(a.segredo);
+      await expect(app.entrar(revisor.id, a.segredo, '1357')).resolves.toMatchObject({ nome: 'Bruno', aparelho: { id: revisor.id } });
+      // nunca vira código pendente na linha (não se gasta) e o código errado por um dígito segue desconhecido
+      expect((await q(`select pareamento_codigo from equipamento where id = $1`, [revisor.id]))[0].pareamento_codigo).toBeNull();
+      expect((await erro(equipamentos.parearPorCodigo('012346', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+      // digitado no caixa: desconhecido, sem dizer de quem é
+      expect((await erro(equipamentos.parearPorCodigo('012345', 'fp', 'pdv')))?.message).toBe(DESCONHECIDO);
+      // a variável apontando um caixa, ou o celular revogado: desconhecido
+      process.env.PLAY_REVISAO_ATENDIMENTO = `012345:${caixa}`;
+      expect((await erro(equipamentos.parearPorCodigo('012345', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+      process.env.PLAY_REVISAO_ATENDIMENTO = `012345:${revisor.id}`;
+      await equipamentos.revogar(T, revisor.id, gente.Ana, 'gerente');
+      expect((await erro(equipamentos.parearPorCodigo('012345', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+      // no servidor da loja o caminho não existe (o app só pareia pela nuvem)
+      await equipamentos.reativar(T, revisor.id, gente.Ana, 'gerente');
+      process.env.EDGE_MODE = 'true';
+      expect((await erro(equipamentos.parearPorCodigo('012345', 'fp', 'atendimento')))?.message).toBe(DESCONHECIDO);
+    } finally {
+      delete process.env.EDGE_MODE;
+      if (antes.var === undefined) delete process.env.PLAY_REVISAO_ATENDIMENTO;
+      else process.env.PLAY_REVISAO_ATENDIMENTO = antes.var;
+      if (antes.jwt === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = antes.jwt;
+    }
+  });
 });

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
+import '../bordas.dart';
 import '../location.dart';
 import '../outbox.dart';
 import '../formato.dart';
@@ -680,7 +681,7 @@ class _PedidoScreenState extends State<PedidoScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: respiroDaLista(context),
         children: [
           Text(p['cliente']?.toString() ?? 'Cliente',
               style: Theme.of(context).textTheme.titleLarge),

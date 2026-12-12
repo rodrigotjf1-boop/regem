@@ -25,6 +25,7 @@ import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../pr
 import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { intencaoDoCadastro, lerChaveDoCadastro } from './cadastro-com-chave';
+import { ehCodigoDaRevisao, lerRevisaoDaPlay, segredoDaRevisao, VARIAVEL_DA_REVISAO, type RevisaoDaPlay } from './revisao-da-play';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -303,6 +304,12 @@ export class EquipamentoService {
   async parearPorCodigo(codigo: string, fingerprint?: string, tipo?: string) {
     const c = String(codigo ?? '').replace(/\D/g, '');
     if (!/^\d{6}$/.test(c)) throw new BadRequestException('Código inválido.');
+    // O código fixo do revisor do Google Play (só na nuvem, só com a variável da distribuição — revisao-da-play.ts).
+    if (!ehServidorLocal()) {
+      const { revisao, invalida } = lerRevisaoDaPlay();
+      if (invalida) this.logger.warn(`${VARIAVEL_DA_REVISAO} fora do formato "0NNNNN:<id do equipamento>": ignorada.`);
+      if (ehCodigoDaRevisao(c, revisao)) return this.parearRevisaoDaPlay(revisao, fingerprint, tipo);
+    }
     const [row] = await this.db
       .select()
       .from(equipamento)
@@ -353,6 +360,43 @@ export class EquipamentoService {
       tipo: row.tipo,
       unidadeId: row.unidadeId,
     };
+  }
+
+  // O revisor do Google Play (revisao-da-play.ts): o equipamento da variável, só se for um celular de atendimento ativo —
+  // qualquer outra coisa (outro tipo, revogado, apagado, sem o segredo do servidor, código digitado em outro aparelho)
+  // responde como código desconhecido, sem dizer que o código existe. Não gasta o código nem troca o segredo de quem
+  // já pareou: o segredo é sempre o mesmo.
+  private async parearRevisaoDaPlay(revisao: RevisaoDaPlay, fingerprint?: string, tipo?: string) {
+    const desconhecido = () => new BadRequestException('Código não encontrado. Gere um novo no Regem.');
+    const [row] = await this.db.select().from(equipamento).where(eq(equipamento.id, revisao.equipamentoId));
+    if (!row || row.tipo !== 'atendimento' || !row.ativo || row.revogadoEm) {
+      this.logger.warn(`${VARIAVEL_DA_REVISAO}: o equipamento ${revisao.equipamentoId} não é um celular de atendimento ativo.`);
+      throw desconhecido();
+    }
+    if (tipo && !mesmoLugarDeParear(row.tipo, tipo)) throw desconhecido();
+    const segredo = segredoDaRevisao(revisao);
+    if (!segredo) {
+      this.logger.error(`${VARIAVEL_DA_REVISAO}: sem o JWT_SECRET do servidor não há segredo para o celular do revisor.`);
+      throw desconhecido();
+    }
+    await this.db
+      .update(equipamento)
+      .set({
+        segredoHash: this.hash(segredo),
+        pareadoEm: new Date(),
+        fingerprint: fingerprint ? String(fingerprint).slice(0, 200) : row.fingerprint,
+      })
+      .where(eq(equipamento.id, row.id));
+    await this.auditoria.registrar({
+      tenantId: row.tenantId,
+      tipo: 'config',
+      acao: 'terminal_pareado',
+      entidadeTipo: 'equipamento',
+      entidadeId: row.id,
+      origem: 'terminal',
+      detalhe: { nome: row.nome, revisaoDaPlay: true },
+    });
+    return { terminalId: row.id, segredo, nome: row.nome, tipo: row.tipo, unidadeId: row.unidadeId };
   }
 
   /**
