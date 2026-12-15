@@ -5,7 +5,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, sql } from 'drizzle-orm';
+import { ehServidorLocal } from '../../common/modo';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { idEscalaAlocacao } from '../../common/id-deterministico';
 import {
@@ -24,9 +25,39 @@ import {
   bloqueios,
   gerarDiasTrabalho,
   folgasSemanais,
-  avisosDsr,
+  avisosDaGeracao,
+  conferirDias,
+  tipoValeNaData,
+  motivoDoTipoQueNaoVale,
+  diasEntre,
+  MAX_DIAS_GERACAO,
+  type DiaDeTrabalho,
   type Violacao,
 } from '../../common/regras-escala';
+
+// O horário trocado só daquele dia (as colunas *_override da alocação), que vence o turno.
+type TrocaDoDia = {
+  horaInicioOverride?: string | null;
+  horaFimOverride?: string | null;
+  pausaInicioOverride?: string | null;
+  pausaFimOverride?: string | null;
+};
+
+// Os campos da alocação que nasce de novo (a linha excluída que volta pelo mesmo id): sem a exclusão, sem a
+// troca de horário e sem a presença de antes.
+const ALOCACAO_NOVA = {
+  deletedAt: null,
+  status: 'ativa',
+  observacao: null,
+  horaInicioOverride: null,
+  horaFimOverride: null,
+  pausaInicioOverride: null,
+  pausaFimOverride: null,
+  presenca: 'prevista',
+  comprovanteRef: null,
+  presencaObs: null,
+  presencaEm: null,
+};
 
 // Subtrai 2h de um horário 'HH:MM[:SS]' (aviso prévio −2h/dia). Não cruza a meia-noite.
 function menosDuasHoras(hhmmss: string): string {
@@ -41,20 +72,77 @@ function menosDuasHoras(hhmmss: string): string {
 export class EscalaService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  // Avisos/bloqueios das regras CLT para alocar `colaboradorId` no dia/turno,
-  // considerando a semana (segunda–domingo) dele. `excluirId` ignora a própria
-  // alocação (no PATCH). Bloqueio (ilegal) é lançado; avisos voltam na resposta.
+  // A pessoa tem de ser DESTA empresa e não excluída: o id vem do corpo da requisição, e a tela mostra o
+  // nome de quem está na escala. Sem a conferência, o id de alguém de outra empresa entrava na escala.
+  private async pessoaDaEmpresa(tenantId: string, colaboradorId: string): Promise<{ jornadaTipo: string | null }> {
+    const [c] = await this.db
+      .select({ jornadaTipo: colaborador.jornadaTipo })
+      .from(colaborador)
+      .where(
+        and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId), isNull(colaborador.deletedAt)),
+      );
+    if (!c) throw new BadRequestException('Colaborador inválido para esta empresa.');
+    return c;
+  }
+
+  // Os dias de trabalho da pessoa em [de, ate], com o horário EFETIVO de cada dia (a troca do dia vence o
+  // turno). Na nuvem, de todas as lojas da empresa (as 42 horas e as folgas são do contrato, não da loja); no
+  // servidor da loja, só os desta loja — o sync desce só as alocações dela (`sync-config`, LOJA_COLUNA). A
+  // geração diz isso na resposta (`conferiuSoEstaLoja`), para a tela não tratar "não li" como "não tem".
+  private async diasDaPessoa(
+    tenantId: string,
+    colaboradorId: string,
+    de: string,
+    ate: string,
+    excluir?: string | string[],
+  ): Promise<DiaDeTrabalho[]> {
+    const conds = [
+      eq(escalaAlocacao.tenantId, tenantId),
+      eq(escalaAlocacao.colaboradorId, colaboradorId),
+      isNull(escalaAlocacao.deletedAt),
+      gte(escalaAlocacao.data, de),
+      lte(escalaAlocacao.data, ate),
+    ];
+    // As alocações que a conta troca (a que se altera, os dias que a troca de horário vai mudar) saem da leitura.
+    const fora = (Array.isArray(excluir) ? excluir : excluir ? [excluir] : []).filter(Boolean);
+    if (fora.length) conds.push(notInArray(escalaAlocacao.id, fora));
+    const linhas = await this.db
+      .select({
+        data: escalaAlocacao.data,
+        horaInicio: sql<string | null>`coalesce(${escalaAlocacao.horaInicioOverride}, ${turno.horaInicio})`,
+        horaFim: sql<string | null>`coalesce(${escalaAlocacao.horaFimOverride}, ${turno.horaFim})`,
+        pausaInicio: sql<string | null>`coalesce(${escalaAlocacao.pausaInicioOverride}, ${turno.pausaInicio})`,
+        pausaFim: sql<string | null>`coalesce(${escalaAlocacao.pausaFimOverride}, ${turno.pausaFim})`,
+      })
+      .from(escalaAlocacao)
+      .leftJoin(turno, and(eq(escalaAlocacao.turnoId, turno.id), eq(turno.tenantId, escalaAlocacao.tenantId)))
+      .where(and(...conds));
+    return linhas
+      .filter((o) => o.horaInicio && o.horaFim)
+      .map((o) => ({
+        data: String(o.data),
+        turno: {
+          horaInicio: String(o.horaInicio),
+          horaFim: String(o.horaFim),
+          pausaInicio: o.pausaInicio,
+          pausaFim: o.pausaFim,
+        },
+      }));
+  }
+
+  // Avisos/bloqueios das regras da escala para alocar `colaboradorId` no dia/turno, com as OUTRAS alocações
+  // dele perto da data (a janela da conferência: os dias seguidos, os domingos e o mês da 12x36). `excluirId`
+  // ignora a própria alocação (no PATCH); `trocaDoDia` é o horário trocado só daquele dia, que vence o turno
+  // (como na lista da escala). Bloqueio (ilegal) é lançado; avisos voltam na resposta.
   private async violacoes(
     tenantId: string,
     colaboradorId: string,
     data: string,
     turnoId: string,
     excluirId?: string,
+    trocaDoDia?: TrocaDoDia,
   ): Promise<Violacao[]> {
-    const [c] = await this.db
-      .select({ jornadaTipo: colaborador.jornadaTipo })
-      .from(colaborador)
-      .where(and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId)));
+    const pessoa = await this.pessoaDaEmpresa(tenantId, colaboradorId);
     const [t] = await this.db
       .select({
         horaInicio: turno.horaInicio,
@@ -65,45 +153,16 @@ export class EscalaService {
       .from(turno)
       .where(and(eq(turno.id, turnoId), eq(turno.tenantId, tenantId)));
     if (!t) return [];
+    const efetivo = {
+      horaInicio: trocaDoDia?.horaInicioOverride ?? t.horaInicio,
+      horaFim: trocaDoDia?.horaFimOverride ?? t.horaFim,
+      pausaInicio: trocaDoDia?.pausaInicioOverride ?? t.pausaInicio,
+      pausaFim: trocaDoDia?.pausaFimOverride ?? t.pausaFim,
+    };
 
-    const seg = segundaISO(data);
-    const dom = addDays(seg, 6);
-    const conds = [
-      eq(escalaAlocacao.tenantId, tenantId),
-      eq(escalaAlocacao.colaboradorId, colaboradorId),
-      isNull(escalaAlocacao.deletedAt),
-      gte(escalaAlocacao.data, seg),
-      lte(escalaAlocacao.data, dom),
-    ];
-    if (excluirId) conds.push(ne(escalaAlocacao.id, excluirId));
-    const outras = await this.db
-      .select({
-        data: escalaAlocacao.data,
-        horaInicio: turno.horaInicio,
-        horaFim: turno.horaFim,
-        pausaInicio: turno.pausaInicio,
-        pausaFim: turno.pausaFim,
-      })
-      .from(escalaAlocacao)
-      .leftJoin(turno, eq(escalaAlocacao.turnoId, turno.id))
-      .where(and(...conds));
-
-    return validarAlocacao({
-      jornadaTipo: c?.jornadaTipo,
-      data,
-      turno: t,
-      outrasNaSemana: outras
-        .filter((o) => o.horaInicio)
-        .map((o) => ({
-          data: o.data,
-          turno: {
-            horaInicio: o.horaInicio!,
-            horaFim: o.horaFim!,
-            pausaInicio: o.pausaInicio,
-            pausaFim: o.pausaFim,
-          },
-        })),
-    });
+    const [de, ate] = janelaDaConferencia(data, data);
+    const outras = await this.diasDaPessoa(tenantId, colaboradorId, de, ate, excluirId);
+    return validarAlocacao({ jornadaTipo: pessoa.jornadaTipo, data, turno: efetivo, outras });
   }
 
   async create(tenantId: string, dto: CreateAlocacaoDto) {
@@ -160,17 +219,28 @@ export class EscalaService {
       avisos = vs;
     }
 
+    // id nasce da chave de negócio (mig 277) quando há pessoa: a nuvem e o servidor
+    // local geram o MESMO id para a mesma pessoa no mesmo turno, então o sincronismo
+    // concilia em vez de criar a segunda escala da mesma pessoa. Vaga em aberto
+    // (sem pessoa) mantém id próprio — várias vagas no turno são legítimas.
+    const id = dto.colaboradorId ? idEscalaAlocacao(et.unidadeId, dto.data, dto.turnoId, dto.colaboradorId) : undefined;
     try {
+      if (id) {
+        // O "Remover" só marca a exclusão, e o id vem da chave: pôr a pessoa de volta no mesmo dia e turno
+        // REVIVE a linha excluída (sem isso, o insert batia no id e saía o 409 da etiqueta, que não era).
+        const [revivida] = await this.db
+          .update(escalaAlocacao)
+          // A pessoa é a pedida (o id é a chave dela): a troca de pessoa muda o colaborador sem mudar o id, e a
+          // linha excluída podia estar com outra pessoa ou vazia.
+          .set({ ...ALOCACAO_NOVA, colaboradorId: dto.colaboradorId, etiquetaId: dto.etiquetaId, tipo: dto.tipo ?? 'titular', regraId: null, updatedAt: new Date() })
+          .where(and(eq(escalaAlocacao.id, id), eq(escalaAlocacao.tenantId, tenantId), isNotNull(escalaAlocacao.deletedAt)))
+          .returning();
+        if (revivida) return { ...revivida, avisos };
+      }
       const [row] = await this.db
         .insert(escalaAlocacao)
         .values({
-          // id nasce da chave de negócio (mig 277) quando há pessoa: a nuvem e o servidor
-          // local geram o MESMO id para a mesma pessoa no mesmo turno, então o sincronismo
-          // concilia em vez de criar a segunda escala da mesma pessoa. Vaga em aberto
-          // (sem pessoa) mantém id próprio — várias vagas no turno são legítimas.
-          id: dto.colaboradorId
-            ? idEscalaAlocacao(et.unidadeId, dto.data, dto.turnoId, dto.colaboradorId)
-            : undefined,
+          id,
           tenantId,
           unidadeId: et.unidadeId,
           data: dto.data,
@@ -256,6 +326,13 @@ export class EscalaService {
     if (!et) throw new BadRequestException('Etiqueta inválida para este tenant');
     if (dto.dataFim < dto.dataInicio)
       throw new BadRequestException('A data final deve ser maior ou igual à inicial.');
+    if (diasEntre(dto.dataInicio, dto.dataFim) + 1 > MAX_DIAS_GERACAO)
+      throw new BadRequestException(`O período da escala vai até ${MAX_DIAS_GERACAO} dias (cerca de 2 anos).`);
+    await this.pessoaDaEmpresa(tenantId, dto.colaboradorId);
+    // 6x1 e 5x1 não dão as 2 folgas por semana (Emenda Constitucional 141/2026): não se geram para dias a
+    // partir de 16/12/2026. A recusa diz o motivo e o que usar — a tela e o Mister mostram como veio.
+    if (!tipoValeNaData(dto.jornadaTipo, dto.dataFim))
+      throw new BadRequestException(motivoDoTipoQueNaoVale(dto.jornadaTipo));
 
     // Regra INQUEBRÁVEL do tipo de escala: nº exato de folgas semanais (5x2=2, 6x1=1,
     // 4x3=3). Não se aplica quando é um ÚNICO dia (alocação avulsa, sem semana).
@@ -326,44 +403,79 @@ export class EscalaService {
       jaAlocado = new Set(existentes.map((r) => String(r.data)));
     }
     const novas = dias.filter((d) => !jaAlocado.has(d));
-    let criadas = 0;
+    // O que a pessoa JÁ tem na escala perto do período (outras regras, dias avulsos, outras lojas), lido ANTES
+    // de gravar os dias novos — assim os avisos contam a semana de verdade sem contar o dia novo duas vezes.
+    const respeitarClt = dto.respeitarClt !== false;
+    const [deJanela, ateJanela] = janelaDaConferencia(dto.dataInicio, dto.dataFim);
+    const outras = respeitarClt
+      ? await this.diasDaPessoa(tenantId, dto.colaboradorId, deJanela, ateJanela)
+      : [];
+    // Os dias que de fato ficaram gravados: os avisos contam só eles (um dia pulado não vira hora inventada).
+    const gravadas: string[] = [];
     if (novas.length) {
-      const inseridas = await this.db
-        .insert(escalaAlocacao)
-        .values(
-          novas.map((d) => ({
-            // Mesmo id dos dois lados (mig 277) — a recorrência é gerada na nuvem e no
-            // servidor local, e sem isso o mesmo dia viraria duas escalas.
-            id: dto.colaboradorId ? idEscalaAlocacao(et.unidadeId, d, turnoId, dto.colaboradorId) : undefined,
-            tenantId,
-            unidadeId: et.unidadeId,
-            data: d,
-            turnoId,
-            etiquetaId: dto.etiquetaId,
-            colaboradorId: dto.colaboradorId,
-            tipo: 'titular',
-            regraId: regra.id,
-          })),
+      // Mesmo id dos dois lados (mig 277) — a recorrência é gerada na nuvem e no servidor local, e sem isso o
+      // mesmo dia viraria duas escalas.
+      const idDoDia = (d: string) => idEscalaAlocacao(et.unidadeId, d, turnoId, dto.colaboradorId);
+      // Dia que estava na escala e foi removido: o id é o mesmo (a chave), então a linha excluída VOLTA, em vez
+      // de o insert bater nela e pular o dia calado. Não volta se a vaga já está com outra pessoa naquele dia.
+      const revividas = await this.db
+        .update(escalaAlocacao)
+        // A pessoa é a pedida (o id é a chave dela): a troca de pessoa muda o colaborador sem mudar o id.
+        .set({ ...ALOCACAO_NOVA, colaboradorId: dto.colaboradorId, etiquetaId: dto.etiquetaId, tipo: 'titular', regraId: regra.id, updatedAt: new Date() })
+        .where(
+          and(
+            eq(escalaAlocacao.tenantId, tenantId),
+            inArray(escalaAlocacao.id, novas.map(idDoDia)),
+            isNotNull(escalaAlocacao.deletedAt),
+            sql`not exists (
+              select 1 from escala_alocacao ocupada
+               where ocupada.etiqueta_id = ${dto.etiquetaId}::uuid
+                 and ocupada.data = ${escalaAlocacao.data}
+                 and ocupada.turno_id = ${turnoId}::uuid
+                 and ocupada.deleted_at is null)`,
+          ),
         )
-        .onConflictDoNothing()
-        .returning({ id: escalaAlocacao.id });
-      criadas = inseridas.length;
+        .returning({ data: escalaAlocacao.data });
+      for (const r of revividas) gravadas.push(String(r.data));
+      const jaVoltaram = new Set(gravadas);
+      const paraInserir = novas.filter((d) => !jaVoltaram.has(d));
+      if (paraInserir.length) {
+        const inseridas = await this.db
+          .insert(escalaAlocacao)
+          .values(
+            paraInserir.map((d) => ({
+              id: idDoDia(d),
+              tenantId,
+              unidadeId: et.unidadeId,
+              data: d,
+              turnoId,
+              etiquetaId: dto.etiquetaId,
+              colaboradorId: dto.colaboradorId,
+              tipo: 'titular',
+              regraId: regra.id,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ data: escalaAlocacao.data });
+        for (const r of inseridas) gravadas.push(String(r.data));
+      }
+      gravadas.sort();
     }
+    const criadas = gravadas.length;
 
-    // Avisos CLT (intrajornada + carga horária + DSR domingo/mês) — não bloqueiam a
-    // geração. Só quando "levar em conta CLT vigente" (padrão ligado).
-    const avisos =
-      dto.respeitarClt === false
-        ? []
-        : [
-            ...validarAlocacao({
-              jornadaTipo: dto.jornadaTipo,
-              data: dto.dataInicio,
-              turno: { horaInicio: dto.horaInicio, horaFim: dto.horaFim, pausaInicio: dto.pausaInicio, pausaFim: dto.pausaFim },
-              outrasNaSemana: [],
-            }),
-            ...avisosDsr(dias, dto.dataInicio, dto.dataFim),
-          ];
+    // Avisos da lei (o tipo, o intervalo e o teto do dia, o que há entre os turnos, horas e folgas da semana, a
+    // folga de 24 horas, dias seguidos, domingos, a média do mês na 12x36) — não barram a geração. Só quando
+    // "levar em conta as regras da CLT" (padrão ligado).
+    const avisos = respeitarClt
+      ? avisosDaGeracao({
+          jornadaTipo: dto.jornadaTipo,
+          turno: { horaInicio: dto.horaInicio, horaFim: dto.horaFim, pausaInicio: dto.pausaInicio, pausaFim: dto.pausaFim },
+          dias: gravadas,
+          outras,
+          de: dto.dataInicio,
+          ate: dto.dataFim,
+        })
+      : [];
 
     return {
       regraId: regra.id,
@@ -371,6 +483,8 @@ export class EscalaService {
       criadas,
       puladas: dias.length - criadas,
       avisos,
+      // No servidor da loja a conferência só vê as escalas desta loja (o sync desce só as dela): a tela diz.
+      conferiuSoEstaLoja: respeitarClt && ehServidorLocal(),
     };
   }
 
@@ -403,23 +517,6 @@ export class EscalaService {
       .where(and(eq(escalaAlocacao.id, id), eq(escalaAlocacao.tenantId, tenantId), isNull(escalaAlocacao.deletedAt)));
     if (!aloc) throw new NotFoundException('Alocação não encontrada');
 
-    const [base] = await this.db
-      .select({ hi: turno.horaInicio, hf: turno.horaFim, pi: turno.pausaInicio, pf: turno.pausaFim })
-      .from(turno)
-      .where(eq(turno.id, aloc.turnoId));
-
-    // Valida CLT com os horários EFETIVOS (override onde informado, base no resto).
-    const efetivo = {
-      horaInicio: (dto.horaInicio ?? base?.hi) as string,
-      horaFim: (dto.horaFim ?? base?.hf) as string,
-      pausaInicio: dto.pausaInicio !== undefined ? dto.pausaInicio : base?.pi,
-      pausaFim: dto.pausaFim !== undefined ? dto.pausaFim : base?.pf,
-    };
-    const bloq = bloqueios(
-      validarAlocacao({ jornadaTipo: null, data: aloc.data, turno: efetivo, outrasNaSemana: [] }),
-    );
-    if (bloq.length) throw new BadRequestException(bloq.map((b) => b.msg).join(' '));
-
     const set: Record<string, unknown> = { updatedAt: new Date() };
     if (dto.horaInicio !== undefined) set.horaInicioOverride = dto.horaInicio;
     if (dto.horaFim !== undefined) set.horaFimOverride = dto.horaFim;
@@ -440,12 +537,62 @@ export class EscalaService {
       alvo = eq(escalaAlocacao.id, id);
     }
 
+    // Os dias que a troca vai mudar, com o horário que cada um FICA (o que veio no pedido; no resto, a troca
+    // que o dia já tinha; senão, o turno). Cada um é conferido como uma alocação: o intervalo, os turnos que a
+    // pessoa tem nos dias vizinhos (o descanso de 11 horas, que antes ficava de fora) e os avisos da semana.
+    const alvos = await this.db
+      .select({
+        id: escalaAlocacao.id,
+        data: escalaAlocacao.data,
+        colaboradorId: escalaAlocacao.colaboradorId,
+        hiTroca: escalaAlocacao.horaInicioOverride,
+        hfTroca: escalaAlocacao.horaFimOverride,
+        piTroca: escalaAlocacao.pausaInicioOverride,
+        pfTroca: escalaAlocacao.pausaFimOverride,
+        hi: turno.horaInicio,
+        hf: turno.horaFim,
+        pi: turno.pausaInicio,
+        pf: turno.pausaFim,
+      })
+      .from(escalaAlocacao)
+      .leftJoin(turno, and(eq(escalaAlocacao.turnoId, turno.id), eq(turno.tenantId, escalaAlocacao.tenantId)))
+      .where(and(eq(escalaAlocacao.tenantId, tenantId), alvo, isNull(escalaAlocacao.deletedAt)));
+    const comoFica = (a: (typeof alvos)[number]) => ({
+      horaInicio: String((dto.horaInicio !== undefined ? dto.horaInicio : a.hiTroca) ?? a.hi),
+      horaFim: String((dto.horaFim !== undefined ? dto.horaFim : a.hfTroca) ?? a.hf),
+      pausaInicio: (dto.pausaInicio !== undefined ? dto.pausaInicio : a.piTroca) ?? a.pi,
+      pausaFim: (dto.pausaFim !== undefined ? dto.pausaFim : a.pfTroca) ?? a.pf,
+    });
+    const avisos: Violacao[] = [];
+    const porPessoa = new Map<string, typeof alvos>();
+    for (const a of alvos.filter((x) => x.hi && x.hf)) {
+      if (!a.colaboradorId) {
+        // Vaga sem pessoa: só o dia sozinho (o intervalo).
+        const b = bloqueios(validarAlocacao({ jornadaTipo: null, data: String(a.data), turno: comoFica(a), outras: [] }));
+        if (b.length) throw new BadRequestException(b.map((x) => x.msg).join(' '));
+        continue;
+      }
+      porPessoa.set(a.colaboradorId, [...(porPessoa.get(a.colaboradorId) ?? []), a]);
+    }
+    // Uma conferência por pessoa, com todos os dias que mudam juntos (custo pela quantidade de dias; avisos agrupados).
+    for (const [colab, dele] of porPessoa) {
+      const pessoa = await this.pessoaDaEmpresa(tenantId, colab);
+      const datas = dele.map((a) => String(a.data)).sort();
+      const [deJanela, ateJanela] = janelaDaConferencia(datas[0], datas[datas.length - 1]);
+      const vizinhos = await this.diasDaPessoa(tenantId, colab, deJanela, ateJanela, dele.map((a) => a.id));
+      const novos = dele.map((a) => ({ data: String(a.data), turno: comoFica(a) }));
+      const vs = conferirDias({ jornadaTipo: pessoa.jornadaTipo, novos, outras: vizinhos, de: datas[0], ate: datas[datas.length - 1] });
+      const b = bloqueios(vs);
+      if (b.length) throw new BadRequestException(b.map((x) => x.msg).join(' '));
+      avisos.push(...vs);
+    }
+
     const res = await this.db
       .update(escalaAlocacao)
       .set(set)
       .where(and(eq(escalaAlocacao.tenantId, tenantId), alvo, isNull(escalaAlocacao.deletedAt)))
       .returning({ id: escalaAlocacao.id });
-    return { ok: true, atualizadas: res.length };
+    return { ok: true, atualizadas: res.length, avisos };
   }
 
   // Aviso prévio trabalhado (Art. 488 CLT) — só em dispensa SEM justa causa.
@@ -633,7 +780,11 @@ export class EscalaService {
       .leftJoin(funcao, eq(etiqueta.funcaoId, funcao.id))
       .leftJoin(setor, eq(etiqueta.setorId, setor.id))
       .leftJoin(turno, eq(escalaAlocacao.turnoId, turno.id))
-      .leftJoin(colaborador, eq(escalaAlocacao.colaboradorId, colaborador.id));
+      // A pessoa só aparece se for da MESMA empresa da alocação (a junção confere as duas pontas).
+      .leftJoin(
+        colaborador,
+        and(eq(escalaAlocacao.colaboradorId, colaborador.id), eq(colaborador.tenantId, escalaAlocacao.tenantId)),
+      );
   }
 
   // Lista enriquecida (vaga, setor, turno, responsável) para a tela de Escala.
@@ -704,13 +855,8 @@ export class EscalaService {
     // Regras CLT ao trocar de pessoa: bloqueia ilegal; avisos voltam.
     let avisos: Violacao[] = [];
     if (dto.colaboradorId) {
-      const vs = await this.violacoes(
-        tenantId,
-        dto.colaboradorId,
-        atual.data,
-        atual.turnoId,
-        id,
-      );
+      // O dia com o horário que a lista mostra (a troca do dia vence o turno), não o turno-base.
+      const vs = await this.violacoes(tenantId, dto.colaboradorId, atual.data, atual.turnoId, id, atual);
       const bloq = bloqueios(vs);
       if (bloq.length) throw new BadRequestException(bloq.map((b) => b.msg).join(' '));
       avisos = vs;
@@ -767,10 +913,13 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// Segunda-feira (YYYY-MM-DD) da semana de uma data ISO.
-function segundaISO(iso: string): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  const dow = d.getUTCDay();
-  d.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
-  return d.toISOString().slice(0, 10);
+// A janela que a conferência da escala lê em volta de [de, ate]: 20 dias antes e depois (os 7 dias seguidos
+// e os 3 domingos seguidos) e os meses inteiros das pontas (a média do mês na 12x36).
+function janelaDaConferencia(de: string, ate: string): [string, string] {
+  const vinteAntes = addDays(de, -20);
+  const inicioDoMes = `${de.slice(0, 7)}-01`;
+  const vinteDepois = addDays(ate, 20);
+  const [a, m] = ate.split('-').map(Number);
+  const fimDoMes = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  return [vinteAntes < inicioDoMes ? vinteAntes : inicioDoMes, vinteDepois > fimDoMes ? vinteDepois : fimDoMes];
 }

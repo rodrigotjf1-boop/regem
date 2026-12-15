@@ -788,14 +788,18 @@ export class MisterAcoesService implements OnModuleInit {
         const [agora] = linhas(await this.db.execute(sql`select colaborador_id::text as c from escala_alocacao where id = ${String(x.alocacaoId)}::uuid and tenant_id = ${p.tenantId}::uuid and deleted_at is null`));
         if (!agora || agora.c !== x.quemId) return { feita: false, texto: TEXTOS_DAS_ACOES.escalaMudou };
         const novo = x.acao === 'trocar_turno' ? String(x.entraId) : null;
-        await this.escala.alterar(p.tenantId, String(x.alocacaoId), { colaboradorId: novo });
+        const trocada: any = await this.escala.alterar(p.tenantId, String(x.alocacaoId), { colaboradorId: novo });
+        // Os avisos da lei da escala (horas e folgas da semana, dias seguidos, domingos) vão junto da resposta:
+        // a troca é feita, mas quem pediu fica sabendo (ERR-1783: aviso que volta do servidor aparece com o texto).
+        const avisosDaLei: string[] = Array.isArray(trocada?.avisos) ? trocada.avisos.map((a: any) => String(a?.msg ?? '')).filter(Boolean) : [];
+        const lei = avisosDaLei.length ? ` Atenção à lei: ${avisosDaLei.join(' ')}` : '';
         await this.auditoria
           ?.registrar({ tenantId: p.tenantId, atorId: quem, atorPerfil: e.nivel, tipo: 'escala', acao: 'alterou_alocacao', entidadeTipo: 'alocacao', entidadeId: String(x.alocacaoId), origem: 'whatsapp', detalhe: { colaboradorId: novo, pelo: 'mister' } } as any)
           .catch(() => undefined);
         const [depois] = linhas(await this.db.execute(sql`select colaborador_id::text as c from escala_alocacao where id = ${String(x.alocacaoId)}::uuid and tenant_id = ${p.tenantId}::uuid`));
         if ((depois?.c ?? null) !== novo) return { feita: false, texto: 'a escala não ficou como pedido. Confira em Escala.' };
         return x.acao === 'trocar_turno'
-          ? { feita: true, texto: `Troquei: ${x.entraNome} entra no lugar de ${x.quemNome} no turno ${x.turnoNome}. Já está em Escala.` }
+          ? { feita: true, texto: `Troquei: ${x.entraNome} entra no lugar de ${x.quemNome} no turno ${x.turnoNome}. Já está em Escala.${lei}` }
           : { feita: true, texto: `Feito: ${x.quemNome} está de folga no turno ${x.turnoNome}, e a vaga ficou aberta em Escala.` };
       }
       if (x.acao === 'criar_cupom' || x.acao === 'remover_cupom') {
