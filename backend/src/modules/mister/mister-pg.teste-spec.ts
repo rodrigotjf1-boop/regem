@@ -15110,7 +15110,13 @@ export function testesDoMisterComPostgres(): void {
           expect(rt.dados.oQueVouFazer).toContain('Trocar Bruna O5b por Diego O5b na escala de');
           expect(rt.dados.oQueVouFazer).toContain('turno Noite O5b (18:00–23:00)');
           expect(await naEscala()).toBe(criados.bruna);
-          expect(await autorizar(rt)).toMatchObject({ situacao: 'feita', resultado: 'Troquei: Diego O5b entra no lugar de Bruna O5b no turno Noite O5b. Já está em Escala.' });
+          // A troca é feita e os avisos da lei voltam na resposta (ERR-1783): o turno de 5h sem pausa pede 15 min de intervalo.
+          expect(await autorizar(rt)).toMatchObject({
+            situacao: 'feita',
+            resultado:
+              'Troquei: Diego O5b entra no lugar de Bruna O5b no turno Noite O5b. Já está em Escala. ' +
+              'Atenção à lei: Intervalo de 0min abaixo do mínimo (15min) para 5h de trabalho.',
+          });
           expect(await naEscala()).toBe(criados.diego);
           expect(auditados.find((a) => a.acao === 'alterou_alocacao' && a.entidadeId === criados.aloc)).toMatchObject({ tipo: 'escala', atorId: pessoa.ana, detalhe: { colaboradorId: criados.diego, pelo: 'mister' } });
 
