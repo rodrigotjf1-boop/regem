@@ -1,0 +1,1393 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App do Mister — protótipo</title>
+<meta name="claude:search" content="Protótipo navegável de um aplicativo de celular em que o dono de um restaurante conversa por voz ou texto com um assistente de gestão. Mostra em abas as telas de entrar pelo telefone, conversar, agir com PIN, avisos na tela bloqueada e as telas de gestão no computador, em molduras de celular claras e escuras. Também chamado de app do assistente, mock-up de app de IA por voz.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* REGEM · PROTÓTIPO DO APP DO MISTER (Android e iPhone), versão 2.1 do plano dos agentes (15/12/2026), A APROVAR.
+   Cabeçalho, fontes e tokens do protótipo da versão 10 do Mister. As telas do celular têm tema próprio (claro e
+   escuro), trocado pelo botão do topo; a página continua clara. Dados de exemplo. */
+:root{
+  --bg:#EDF0F4;--card:#FFFFFF;--ink:#0F2230;--ink-2:#43586C;--line:#DEE5EC;--line-2:#C8D2DC;
+  --gold:#E2A340;--on-gold:#281B06;--gold-ink:#7A5209;--gold-bg:#FFF9EC;--navy:#0F2230;
+  --ok:#0E7C66;--ok-bg:#E8F6F1;--crit:#B93232;--crit-bg:#FBE9E9;--warn:#9A4B1C;--warn-bg:#FCEDE4;--info:#2C6699;--info-bg:#E6F0F8;
+  --neutro:#43586C;--neutro-bg:#EAEFF4;--foco:#3A7FB8;
+  --proto:#0B1822;--proto-txt:#C9D5DF;--proto-txt2:#8FA3B4;--proto-linha:#2A3B4A;--d-azul:#7CC0F5;
+  --radius:12px;--display:"Archivo","Segoe UI",system-ui,sans-serif;--body:"Figtree","Segoe UI",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+  /* telas do celular, claro */
+  --t-bg:#EDF0F4;--t-sup:#FFFFFF;--t-ink:#0F2230;--t-ink2:#4A5E70;--t-linha:#D9E1E8;--t-topo:#FFFFFF;--t-eu:#0F2230;--t-eu-ink:#FFFFFF;--t-campo:#F2F5F8;
+  --t-ok:#0E7C66;--t-ok-bg:#E3F4EE;--t-warn:#8A4318;--t-warn-bg:#FCEDE4;--t-crit:#B93232;--t-gink:#7A5209;--t-gbg:#FFF6E3;
+  --t-hoje:#C08118;--t-ant:#7A8B9A;--t-barra:#2F4A60;--t-grade:#C9D3DC;--t-folha:#FFFFFF;--t-sombra:rgba(15,34,48,.10);--t-nt:rgba(255,255,255,.94);--t-nt-ink:#0F2230;
+}
+/* telas do celular, escuro */
+html[data-theme="dark"]{
+  --t-bg:#0B1822;--t-sup:#13283A;--t-ink:#E9EFF4;--t-ink2:#A8BBCB;--t-linha:#294052;--t-topo:#0F2131;--t-eu:#2B4A63;--t-eu-ink:#F2F6F9;--t-campo:#0D1E2C;
+  --t-ok:#4CCBA6;--t-ok-bg:#12352E;--t-warn:#F2B27E;--t-warn-bg:#3A2616;--t-crit:#F29393;--t-gink:#F0BE6A;--t-gbg:#2E2615;
+  --t-hoje:#E2A340;--t-ant:#6F8599;--t-barra:#8DB3D3;--t-grade:#3A5164;--t-folha:#162E42;--t-sombra:rgba(0,0,0,.35);--t-nt:rgba(19,40,58,.95);--t-nt-ink:#E9EFF4;
+}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 var(--body);background:var(--bg);color:var(--ink)}
+[hidden]{display:none!important}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance}
+h1{font-size:26px;line-height:1.15}
+p{margin:0 0 8px;overflow-wrap:anywhere} p:last-child{margin-bottom:0}
+button{font:inherit;color:inherit}
+figure{margin:0}
+ul,ol{margin:0;padding-left:20px}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pular{position:absolute;left:8px;top:-60px;background:var(--gold);color:var(--on-gold);padding:8px 12px;border-radius:8px;font-weight:700;z-index:99}
+.pular:focus{top:8px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.i.p{width:16px;height:16px}
+
+/* faixa do protótipo e abas */
+.proto{background:var(--proto);color:var(--proto-txt);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.titulo{font-family:var(--display);font-weight:700;color:#fff}
+.abas{display:flex;flex-wrap:wrap;gap:6px}
+.abas button,.tema button{background:transparent;border:1px solid var(--proto-linha);color:var(--proto-txt);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:36px}
+.abas [aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.tema{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.tema [aria-pressed="true"]{background:#fff;border-color:#fff;color:var(--proto);font-weight:700}
+.nota{font-size:12.5px;color:var(--proto-txt2);flex:1 1 240px;min-width:0}
+.proto :focus-visible{outline-color:var(--d-azul)}
+
+/* página */
+.pagina{max-width:1560px;margin:0 auto;padding:22px 20px 44px}
+.cab{margin-bottom:22px;max-width:92ch}
+.cab .sub{color:var(--ink-2);margin-top:6px}
+.fase{display:inline-block;font:700 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--gold-ink);background:var(--gold-bg);border:1px solid #F0D8A8;border-radius:4px;padding:1px 7px;margin-top:6px}
+.casos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:34px 22px;align-items:start}
+.caso{min-width:0;display:flex;flex-direction:column;gap:10px}
+.caso>h2{font-size:16px;text-align:center}
+.caso figcaption{font-size:13.5px;color:var(--ink-2);width:100%;max-width:372px;margin:0 auto}
+.caso figcaption b{color:var(--ink)}
+.caso.larg{grid-column:1/-1}
+.caso.larg>h2{text-align:left;font-size:17px}
+.caso.larg figcaption{max-width:none}
+
+/* o celular */
+.cel{width:100%;max-width:372px;margin:0 auto;background:#0F2230;border-radius:40px;padding:8px;box-shadow:0 18px 40px rgba(15,34,48,.25)}
+.vid{position:relative;overflow:hidden;border-radius:32px;background:var(--t-bg);color:var(--t-ink);min-height:640px;display:flex;flex-direction:column;font-size:14.5px;line-height:1.45}
+.sb{display:flex;justify-content:space-between;align-items:center;padding:10px 22px 4px;font:700 12.5px var(--mono)}
+.sb svg{width:52px;height:12px;flex:none}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:6px 12px 10px;background:var(--t-topo);border-bottom:1px solid var(--t-linha)}
+.av{width:34px;height:34px;flex:none}
+.top .av,.quem .av,.nt .av,.viva-c .av,.wg-c .av{border-radius:50%;box-shadow:0 0 0 1px var(--t-linha)}
+.nm{flex:1 1 90px;min-width:0;line-height:1.2}
+.nm b{display:block;font:700 15.5px var(--display)}
+.nm small{font-size:12px;color:var(--t-ink2)}
+.sel{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer;max-width:100%}
+.sel .i{width:16px;height:16px}
+.conv{flex:1;display:flex;flex-direction:column;gap:10px;padding:12px}
+.dia{align-self:center;font-size:12px;font-weight:600;color:var(--t-ink2);background:var(--t-sup);border:1px solid var(--t-linha);border-radius:999px;padding:2px 10px;text-align:center}
+.eu{align-self:flex-end;max-width:86%;background:var(--t-eu);color:var(--t-eu-ink);border-radius:18px 18px 4px 18px;padding:8px 12px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.eu small{font-size:11.5px}
+.ms{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:4px 18px 18px 18px;padding:10px 12px;box-shadow:0 1px 2px var(--t-sombra);min-width:0;display:flex;flex-direction:column;gap:8px}
+.ms>*{margin:0}
+.quem{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--t-ink2)}
+.quem .av{width:20px;height:20px}
+.curta{font-size:15.5px;line-height:1.4}
+.et{display:block;font:700 12px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--t-ink2)}
+.li{font-size:12px;color:var(--t-ink2)}
+.prox{font-weight:600}
+.rodp{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 10px}
+.dn{background:none;border:0;padding:4px 0;min-height:32px;color:var(--t-ink2);font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.dn[disabled]{text-decoration:none;cursor:default}
+.dnc{border:1px solid var(--t-linha);border-radius:12px;padding:10px;background:var(--t-campo);display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.dnc p{margin:0}
+.au{display:flex;align-items:center;gap:8px;min-width:0}
+.pl{width:30px;height:30px;border-radius:50%;background:var(--gold);color:var(--on-gold);display:grid;place-items:center;flex:none}
+.pl .i{width:14px;height:14px}
+.wv{flex:1;min-width:24px;height:18px;border-radius:2px;background:repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 5px);opacity:.5}
+.au small{font:600 11.5px var(--mono);flex:none}
+.cd{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.cd .n{font:700 11.5px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--t-gink)}
+.cd .v{font:700 23px/1.15 var(--mono);font-variant-numeric:tabular-nums}
+.cd .c{font-size:13.5px;color:var(--t-ink2)}
+.cd .bts{margin-top:6px}
+.bts{display:flex;flex-wrap:wrap;gap:6px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:6px 12px;border-radius:12px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13.5px;cursor:pointer;text-align:center}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+/* apertado: o fundo muda e um aro dourado por dentro marca o estado (no escuro, o fundo sozinho quase não se distingue) */
+.bt[aria-expanded="true"],.bt[aria-pressed="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
+.bt.lg{width:100%;min-height:48px;font-size:15px;border-radius:14px}
+.bt.perigo{color:var(--t-crit)}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips span{border:1px solid var(--t-linha);background:var(--t-sup);border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600}
+.lk{color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.bl{border-radius:10px;padding:8px 10px;background:var(--t-campo);font-size:13.5px}
+.bl b{display:block;font:700 11.5px var(--display);color:var(--t-ink2);text-transform:uppercase;letter-spacing:.05em}
+.bl.bom{background:var(--t-gbg)} .bl.bom b{color:var(--t-gink)}
+.esc{display:flex;flex-direction:column;gap:6px}
+.esc ul,.esc ol{padding-left:18px}
+.esc li{margin-bottom:2px}
+.pq{border-top:1px dashed var(--t-linha);padding-top:10px;display:flex;flex-direction:column;gap:6px}
+
+/* o gráfico: rótulos e números em HTML, no tamanho de verdade (a letra não encolhe com a largura do celular);
+   as barras são caixas com a largura em %, a ponta arredondada e a base reta; a terça passada é a barra fina */
+.gr{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:12px;padding:10px;min-width:0}
+.gr>b{display:block;font:700 14px/1.3 var(--display)}
+.gr>small{display:block;font-size:12px;color:var(--t-ink2)}
+.gx{display:flex;flex-direction:column;gap:10px;margin-top:10px;font-size:12.5px;line-height:1.3;color:var(--t-ink2);min-width:0}
+.gx-r{display:flex;flex-direction:column;gap:3px;min-width:0}
+.gx-l{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 8px}
+.gx-l b{color:var(--t-ink)}
+.gx-n{font:700 12px/1.2 var(--mono);font-variant-numeric:tabular-nums;color:var(--t-ink);white-space:nowrap}
+.gx-n.ant{font-weight:500;color:var(--t-ink2)}
+.gx-b{display:flex;align-items:center;gap:6px;min-width:0}
+.gx-b>i{display:block;flex:none;width:calc((100% - 48px) * var(--p))}
+.gx-b.cheia>i{width:calc(100% * var(--p))}
+.gx i.gh,.gx i.gb{height:10px;border-radius:0 4px 4px 0}
+.gx i.ga{height:5px;border-radius:0 2px 2px 0}
+.gx .gh{background:var(--t-hoje)} .gx .ga{background:var(--t-ant)} .gx .gb{background:var(--t-barra)}
+/* venda por dia: a barra desta semana, o traço da anterior e o número logo depois dos dois */
+.gx-s{display:grid;grid-template-columns:2.4em minmax(0,1fr);align-items:center;gap:2px 6px}
+.gx-s.dest>span:first-child{font-weight:700;color:var(--t-ink)}
+.gx-t{position:relative;height:20px;min-width:0}
+.gx-t>i.gb,.gx-t>i.gh{position:absolute;left:0;top:3px;height:14px;width:calc((100% - 48px) * var(--p))}
+.gx-t>i.gt{position:absolute;top:0;height:20px;width:2px;margin-left:-1px;left:calc((100% - 48px) * var(--a));background:var(--t-ink)}
+.gx-t>.gx-n{position:absolute;top:3px;left:calc((100% - 48px) * var(--m) + 6px)}
+.gx-d{grid-column:2;font-size:12px;color:var(--t-ink2)}
+.gx.dias{gap:4px}
+.gx-t>i.gt{box-shadow:0 0 0 1px var(--t-sup)}
+/* a faixa do normal: a faixa, o ponto e os números fora do desenho */
+.gx-f{position:relative;height:76px;margin:10px 4px 0;min-width:0}
+.gx-f>i{position:absolute;display:block}
+.gx-f .gl{left:0;right:0;top:38px;height:1px;background:var(--t-grade)}
+.gx-f .gf{top:26px;height:24px;left:var(--de);width:var(--la);border:1px solid var(--t-hoje);background:var(--t-gbg);border-radius:4px}
+.gx-f .gm{top:20px;height:36px;width:2px;margin-left:-1px;left:var(--x);background:var(--t-hoje)}
+.gx-f .gp{top:33px;width:10px;height:10px;margin-left:-5px;left:var(--x);border-radius:50%;background:var(--t-hoje);box-shadow:0 0 0 2px var(--t-sup)}
+.gx-f>span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.gx-f>.gx-n{top:0;left:var(--x)}
+.gx-f>.gx-e{bottom:0;font:500 12px/1.2 var(--mono);color:var(--t-ink2)}
+.gx-f.mini{height:60px;margin-top:8px}
+.gx-f.mini .gl{top:30px}
+.gx-f.mini .gf{top:20px;height:20px;border-color:var(--t-ink2);background:var(--t-campo)}
+.gx-f.mini .gp{top:25px;background:var(--t-ink)}
+.gx-f.mini>.gx-e{font:600 12px/1.2 var(--body)}
+div.lg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;color:var(--t-ink2)}
+.lg i{display:inline-block;width:14px;height:10px;border-radius:0 3px 3px 0;margin-right:5px;vertical-align:-1px}
+.lg i.ga{height:5px;vertical-align:1px}
+.lg .gh{background:var(--t-hoje)} .lg .ga{background:var(--t-ant)} .lg .gb{background:var(--t-barra)} .lg .gf{width:12px;border-radius:2px;background:var(--t-gbg);border:1px solid var(--t-hoje)}
+.lg .gt{width:3px;height:12px;border-radius:0;background:var(--t-ink)}
+
+/* falar */
+.comp{display:flex;align-items:center;gap:8px;padding:10px 12px 14px;background:var(--t-topo);border-top:1px solid var(--t-linha)}
+.cx{flex:1;min-width:0;min-height:46px;display:flex;align-items:center;padding:4px 14px;border-radius:23px;background:var(--t-campo);border:1px solid var(--t-linha);color:var(--t-ink2);font-size:13.5px;line-height:1.3}
+.mic{width:50px;height:50px;border-radius:50%;border:0;background:var(--gold);color:var(--on-gold);display:grid;place-items:center;flex:none;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.mic .i{width:22px;height:22px}
+.grav{display:none;flex:1;min-width:0;min-height:46px;align-items:center;gap:8px;padding:4px 12px;border-radius:23px;background:var(--t-gbg);color:var(--t-gink);font-weight:700;font-size:13px}
+.gravando .cx{display:none} .gravando .grav{display:flex}
+.gravando .mic{box-shadow:0 0 0 6px rgba(226,163,64,.35)}
+.pt{width:10px;height:10px;border-radius:50%;background:#D64545;flex:none;animation:pulsa 1.2s ease-in-out infinite}
+.grav .wv{animation:onda 1s linear infinite}
+.grav small{min-width:0;font-size:12px;line-height:1.2}
+.vivo{border:1.5px dashed var(--t-eu-ink)}
+@keyframes pulsa{50%{opacity:.3}}
+@keyframes onda{to{background-position:10px 0}}
+
+/* a folha da loja */
+.fo{position:absolute;inset:0;z-index:5}
+.veu{position:absolute;inset:0;background:rgba(5,12,18,.55)}
+.folha{position:absolute;left:0;right:0;bottom:0;background:var(--t-folha);color:var(--t-ink);border-radius:22px 22px 0 0;padding:6px 14px 18px;box-shadow:0 -10px 30px rgba(0,0,0,.25)}
+.folha::before{content:"";display:block;width:40px;height:4px;border-radius:2px;background:var(--t-linha);margin:4px auto 8px}
+.fh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.fh h3{font-size:16px}
+.fe{width:40px;height:40px;border-radius:50%;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);display:grid;place-items:center;cursor:pointer;flex:none}
+.op{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 10px;width:100%;min-height:54px;padding:8px 6px;border:0;border-top:1px solid var(--t-linha);background:transparent;color:var(--t-ink);text-align:left;cursor:pointer}
+.op b{font-size:15px} .op small{grid-column:1;font-size:12.5px;color:var(--t-ink2)}
+.op .i{grid-column:2;grid-row:1/span 2;color:var(--t-gink);visibility:hidden}
+.op[aria-checked="true"] .i{visibility:visible}
+
+/* o PIN e o "Vou fazer" */
+.vft{font:800 16px var(--display);color:var(--t-gink)}
+.vf{margin:0;border:1px solid var(--t-linha);border-radius:12px}
+.vf div{display:grid;grid-template-columns:minmax(0,6.2em) minmax(0,1fr);gap:8px;padding:7px 10px;border-top:1px solid var(--t-linha)}
+.vf div:first-child{border-top:0}
+.vf dt{font-size:12.5px;color:var(--t-ink2);font-weight:600}
+.vf dd{margin:0;font-size:13.5px;overflow-wrap:anywhere}
+.pin{border-top:1px solid var(--t-linha);padding-top:10px}
+.pin-k{display:flex;flex-direction:column;align-items:center;gap:8px}
+.pin-t{font-weight:700;text-align:center}
+.dots{display:flex;gap:14px}
+.dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--t-ink2)}
+.dots i.ch{background:var(--t-ink);border-color:var(--t-ink)}
+.pin-n{font-size:12px;color:var(--t-ink2)}
+.tec{display:grid;grid-template-columns:repeat(3,minmax(0,68px));gap:8px;justify-content:center;width:100%}
+.tec button{min-height:48px;border-radius:14px;border:1px solid var(--t-linha);background:var(--t-campo);color:var(--t-ink);font:700 19px var(--mono);cursor:pointer;display:grid;place-items:center}
+.tec .tc{font:700 12.5px var(--body)}
+.feito{display:flex;gap:10px;align-items:flex-start;background:var(--t-ok-bg);border-radius:12px;padding:10px 12px}
+.feito>.i{color:var(--t-ok);width:24px;height:24px}
+.feito .bt{margin-top:6px}
+.st{display:flex;align-items:center;gap:8px;font:800 15px var(--display)}
+.st.ok{color:var(--t-ok)} .st.nd{color:var(--t-warn)}
+.mud{list-style:none;padding:0;margin:0;border:1px solid var(--t-linha);border-radius:12px}
+.mud li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;padding:7px 10px;border-top:1px solid var(--t-linha);font-size:13.5px}
+.mud li:first-child{border-top:0}
+.mud s{color:var(--t-ink2)}
+.opc{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.opc li{display:grid;gap:3px}
+.opc small{font-size:12.5px;color:var(--t-ink2)}
+.opc .bt{justify-content:flex-start;text-align:left}
+.off{display:flex;align-items:center;gap:8px;background:var(--t-warn-bg);color:var(--t-warn);font-weight:700;font-size:13px;padding:8px 14px}
+.velho{border-style:dashed}
+.pend{display:flex;align-items:center;gap:4px}
+
+/* entrar */
+.tt{display:flex;align-items:center;gap:6px;padding:4px 10px 8px}
+.tt b{font:700 16px var(--display)}
+.vt{width:40px;height:40px;border-radius:50%;display:grid;place-items:center}
+.pd{display:flex;flex-direction:column;gap:12px;padding:8px 18px 24px;flex:1}
+.pd.ce{align-items:center;text-align:center;justify-content:center}
+.h{font-size:21px;line-height:1.2}
+.c{color:var(--t-ink2);font-size:14px}
+.mi{font-size:12.5px;color:var(--t-ink2)}
+.rot{font-weight:700;font-size:13px;margin-bottom:-6px}
+.fld{display:flex;align-items:center;gap:10px;min-height:52px;border:1.5px solid var(--t-ink2);border-radius:14px;padding:0 14px;background:var(--t-sup)}
+.fld .pre{font:700 15px var(--mono);padding-right:10px;border-right:1px solid var(--t-linha)}
+.fld .ph{color:var(--t-ink2)}
+.cod{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.cod span{min-height:50px;border:1.5px solid var(--t-linha);border-radius:12px;display:grid;place-items:center;font:700 22px var(--mono);background:var(--t-sup)}
+.cod .cur{border-color:var(--gold);box-shadow:0 0 0 3px rgba(226,163,64,.3)}
+.ntf{margin:4px 10px 6px;display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start;background:var(--t-nt);color:var(--t-nt-ink);border:1px solid var(--t-linha);border-radius:16px;padding:8px 10px;box-shadow:0 6px 18px var(--t-sombra);font-size:13px}
+.ntf b{display:block}
+.ntf-b{display:flex;margin-top:6px}
+.ntf-b .bt{min-height:34px;padding:4px 10px;font-size:12.5px}
+.cod-ok{display:flex;align-items:center;gap:6px;color:var(--t-ink);font-weight:700;font-size:13.5px}
+.cod-ok .i{width:18px;height:18px;color:var(--t-ok)}
+.ic{width:28px;height:28px;border-radius:8px;background:#1F7A4C;color:#fff;display:grid;place-items:center}
+.lst{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;width:100%;text-align:left;padding:12px;border:1px solid var(--t-linha);border-radius:14px;background:var(--t-sup);color:var(--t-ink);cursor:pointer}
+.it b{font-size:15px} .it small{grid-column:1;font-size:12.5px;color:var(--t-ink2)}
+.it>.i,.nv{grid-column:2;grid-row:1/span 2}
+.it>.i{color:var(--t-gink)}
+.it.on2{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.nv{font:700 11.5px var(--display);letter-spacing:.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:var(--t-gbg);color:var(--t-gink);white-space:nowrap}
+.bio{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:var(--t-gbg);color:var(--t-gink)}
+.bio .i{width:42px;height:42px;stroke-width:1.6}
+.bios{display:flex;gap:14px;justify-content:center}
+.tp{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.tp li{background:var(--t-sup);border:1px solid var(--t-linha);border-radius:12px;padding:8px 10px;font-size:13.5px}
+.ab{background:radial-gradient(130% 70% at 50% 0%,#24445E 0%,#0F2230 62%);color:#fff}
+.ab .pd{justify-content:space-between}
+.ab-c{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;margin-top:48px}
+.aro{display:grid;place-items:center;padding:8px;border-radius:50%;background:rgba(226,163,64,.18)}
+.aro .av{width:92px;height:92px}
+.ab-t{font:800 34px var(--display)}
+.ab-s{font:700 16px var(--display);color:#F0BE6A}
+.ab-d{color:#D3DDE6;max-width:27ch}
+.ab-p{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.ab .mi{color:#D3DDE6}
+
+/* tela bloqueada e tela inicial */
+.blq,.ini{background:linear-gradient(165deg,#24445E 0%,#0F2230 55%,#3A2A12 100%);color:#fff}
+.relo{display:flex;flex-direction:column;align-items:center;gap:2px;padding:16px 12px 8px;text-align:center}
+.hg{font:600 64px/1 var(--display);letter-spacing:-.02em}
+.dt{font-weight:600}
+.wl{margin-top:8px;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;background:rgba(255,255,255,.16);border-radius:999px;padding:4px 12px}
+.nts{display:flex;flex-direction:column;gap:8px;padding:10px}
+.nt{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;background:var(--t-nt);color:var(--t-nt-ink);border-radius:18px;padding:10px 12px}
+.nt .av{width:30px;height:30px}
+.nt span{display:block;font-size:13px}
+.nt .na{font-size:12px;color:var(--t-ink2)}
+.nt b{display:block;font-size:14px}
+.nt-b{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pe-bl{margin-top:auto;padding:10px 18px 20px;text-align:center;font-size:12.5px;color:#D3DDE6}
+.viva{margin:8px 10px;background:var(--t-nt);color:var(--t-nt-ink);border-radius:22px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.viva-c{display:flex;align-items:center;gap:8px;font-weight:700;flex-wrap:wrap}
+.viva-c .av{width:24px;height:24px}
+.viva-c span{margin-left:auto;font:600 12px var(--mono);color:var(--t-ink2)}
+.viva-n{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center}
+.viva-n div{background:var(--t-campo);border-radius:12px;padding:8px 4px;min-width:0}
+.viva-n b{display:block;font:700 24px/1.1 var(--mono)}
+.viva-n b small{font-size:12px}
+.viva-n span{display:block;font-size:12px;color:var(--t-ink2);overflow-wrap:anywhere}
+.viva-n .at b{color:var(--t-warn)}
+.viva-r{font-size:12px;color:var(--t-ink2)}
+.wg{margin:12px 12px 8px;background:var(--t-nt);color:var(--t-nt-ink);border-radius:24px;padding:14px;display:flex;flex-direction:column;gap:2px}
+.wg-c{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--t-ink2)}
+.wg-c .av{width:20px;height:20px}
+.wg-r{margin-top:6px;font-weight:600}
+.wg-v{font:700 30px/1.15 var(--mono)}
+.wg-s{font-weight:700}
+.wg-h{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--t-ink2)}
+.apps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 10px;padding:8px 18px}
+.apps span{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;min-width:0}
+.apps i{display:grid;place-items:center;width:100%;max-width:52px;aspect-ratio:1;border-radius:14px;background:rgba(255,255,255,.18)}
+.apps .av{width:100%;height:100%}
+
+/* ajustes do app */
+.aj-l{display:flex;flex-direction:column;padding:4px 16px 18px}
+.aj-l .et{margin:12px 0 2px}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:10px 0;border-top:1px solid var(--t-linha)}
+.aj b{display:block;font-size:14px}
+.aj small{display:block;font-size:12.5px;color:var(--t-ink2)}
+.aj.col{grid-template-columns:minmax(0,1fr)}
+.sw{position:relative;width:48px;height:28px;border-radius:999px;border:1px solid var(--t-linha);background:var(--t-campo);cursor:pointer;padding:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--t-ink2);transition:left .15s}
+.sw[aria-checked="true"]{background:var(--t-ok);border-color:var(--t-ok)}
+.sw[aria-checked="true"]::after{left:23px;background:var(--t-sup)}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;min-height:38px;padding:6px 10px;border-radius:10px;border:1px solid var(--t-linha);background:var(--t-sup);color:var(--t-ink);font-weight:700;font-size:13px;cursor:pointer}
+.seg [aria-pressed="true"]{background:var(--t-eu);border-color:var(--t-eu);color:var(--t-eu-ink);box-shadow:inset 0 0 0 2px var(--gold)}
+.aj-b{display:flex;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--t-linha)}
+
+/* telas de computador */
+.jan{border:1px solid var(--line-2);border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 10px 30px rgba(15,34,48,.12);min-width:0}
+.jan-b{display:flex;align-items:center;gap:6px;padding:8px 12px;background:#E3E8EE;border-bottom:1px solid var(--line-2);font-size:12.5px;color:var(--ink-2)}
+.jan-b i{width:10px;height:10px;border-radius:50%;background:#B9C4CE;flex:none}
+.jan-b span{margin-left:6px;min-width:0;overflow-wrap:anywhere}
+.app{display:grid;grid-template-columns:200px minmax(0,1fr);background:var(--bg)}
+.lado{background:var(--navy);color:#C9D5DF;padding:14px 10px}
+.marca{display:flex;align-items:center;gap:8px;font:800 16px var(--display);color:#fff;padding:2px 6px 12px}
+.marca .av{width:26px;height:26px}
+.lado ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.lado li{padding:7px 10px;border-radius:8px;font-size:14px}
+.lado .atual{background:rgba(226,163,64,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold);font-weight:600}
+.principal{min-width:0;container-type:inline-size;container-name:loja}
+.topo{background:#fff;border-bottom:1px solid var(--line);padding:10px 18px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;justify-content:space-between}
+.onde{font:600 11.5px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--gold-ink)}
+.sub2{font-size:13px;color:var(--ink-2)}
+.corpo{padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.partes{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.parte{border:1px solid var(--line-2);background:#fff;border-radius:999px;padding:5px 12px;font-weight:600;font-size:13.5px;color:var(--ink-2)}
+.parte.atual{background:var(--navy);border-color:var(--navy);color:#fff}
+.lc{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
+.lc h3{font-size:18px}
+.pes{display:grid;gap:8px}
+.pe{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.4fr) minmax(0,13em);gap:8px 16px;align-items:center}
+.pe .ac{display:flex;justify-content:flex-end}
+.pe small{display:block;font-size:12.5px;color:var(--ink-2)}
+.rt{display:block;font:600 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.pe .conf,.pe .ok2{grid-column:1/-1;margin:0}
+.conf{background:var(--warn-bg);border:1px solid #EBC7B0;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;color:#5E2C0E}
+.ok2{background:var(--ok-bg);border-radius:10px;padding:8px 12px;color:#0B4A33;font-weight:600}
+.bts2{display:flex;flex-wrap:wrap;gap:8px}
+.bt2{background:#fff;border:1px solid var(--line-2);padding:7px 12px;border-radius:10px;cursor:pointer;min-height:38px;font-weight:600;color:var(--ink)}
+.bt2.perigo{color:var(--crit);border-color:#E9B8B8}
+.bt2[disabled]{opacity:.55;cursor:not-allowed}
+@container loja (max-width:780px){.pe{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.pe .ac{grid-column:1/-1;justify-content:flex-start}.pe .ac:empty{display:none}}
+@container loja (max-width:460px){.pe{grid-template-columns:minmax(0,1fr)}}
+.kg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.kc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.kc.dest{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.kn{font:700 14px var(--display);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.kc>b{font:700 22px/1.2 var(--display)}
+.kc>b .mono{font-size:24px}
+.kd{font-size:13px;color:var(--ink-2)}
+.kc ul{font-size:13.5px;padding-left:18px;margin:4px 0}
+.selo{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.neutro{background:var(--neutro-bg);color:var(--neutro)}
+.dica{background:var(--info-bg);border:1px solid #BFD6EA;color:#1D4C77;border-radius:10px;padding:10px 12px;font-size:14px}
+.con .lado{background:#07111A}
+.so{display:flex;align-items:center;gap:8px;background:var(--crit-bg);color:var(--crit);border-bottom:1px solid #E9B8B8;font:800 13.5px var(--display);letter-spacing:.03em;padding:8px 14px}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.k{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.k span{display:block;font-size:12.5px;color:var(--ink-2)}
+.k b{display:block;font:700 21px/1.2 var(--mono)}
+.k small{display:block;font-size:12px;color:var(--ink-2)}
+.tb{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border:1px solid var(--line)}
+.tb th{font:600 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);text-align:left;padding:8px 10px;border-bottom:2px solid var(--line-2)}
+.tb td{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;vertical-align:top}
+@container loja (max-width:640px){
+  .tb thead{display:none} .tb,.tb tbody,.tb tr,.tb td{display:block;width:100%}
+  .tb{border:0;background:transparent}
+  .tb tr{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:8px}
+  .tb td{border:0;padding:2px 0}
+  .tb td[data-rot]::before{content:attr(data-rot) " · ";font-weight:600;color:var(--ink-2)}
+}
+.c2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+.cc{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;min-width:0}
+.cc>b{font:700 14px var(--display)}
+.cc ul{padding-left:18px}
+.cc .bt2{align-self:flex-start}
+.nunca{font-size:13px;color:var(--ink-2);border-top:1px dashed var(--line-2);padding-top:10px}
+
+/* notas */
+.notas{max-width:1120px;container-type:inline-size;container-name:nt}
+.sec{font-size:19px;margin:28px 0 10px}
+.decs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:12px}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;min-width:0}
+.dec h3{font-size:15.5px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.dec h3 .mono{font-size:12.5px;color:var(--gold-ink);white-space:nowrap}
+.nw{white-space:nowrap}
+.dec p{font-size:14px}
+.rec,.bb{display:inline-block;font:700 11px var(--display);padding:1px 7px;border-radius:999px;margin-right:6px;white-space:nowrap}
+.rec{background:var(--ok-bg);color:var(--ok)} .bb{background:var(--neutro-bg);color:var(--neutro)}
+.alt{color:var(--ink-2)}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;min-width:0}
+.cartao h3{font-size:16px;margin-bottom:8px}
+.cartao li{margin-bottom:6px}
+.cartao.loja{border-left:5px solid var(--gold)} .cartao.dms{border-left:5px solid var(--crit)}
+.dois{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.fases{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border:1px solid var(--line)}
+.fases th{font:600 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);text-align:left;padding:8px 10px;border-bottom:2px solid var(--line-2)}
+.fases td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.fases td:first-child{font-weight:700;white-space:nowrap}
+@container nt (max-width:700px){
+  .fases thead{display:none} .fases,.fases tbody,.fases tr,.fases td{display:block;width:100%}
+  .fases{border:0;background:transparent}
+  .fases tr{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:10px}
+  .fases td{border:0;padding:3px 0}
+  .fases td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+@media (max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)} .lado{display:none}
+  .pagina{padding:16px 12px 36px} .topo{padding:10px 12px} .corpo{padding:12px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+<symbol id="i-baixo" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-dir" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pausa" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.4"/></symbol>
+<symbol id="i-ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-voltar" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+<symbol id="i-dig" viewBox="0 0 24 24"><path d="M12 11v3a8 8 0 0 1-1.6 4.8M8 11a4 4 0 0 1 8 0v1.5M17.9 15a14 14 0 0 1-.9 4M5 9.5a7.5 7.5 0 0 1 13.4-3.6M4.3 13.5a14 14 0 0 0 .2 2.6M8.2 21a11 11 0 0 0 1.6-4.4 9 9 0 0 0 .2-2.1V11"/></symbol>
+<symbol id="i-rosto" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1M15 9v1M12 9v4h-1M9 16a4 4 0 0 0 6 0"/></symbol>
+<symbol id="i-cad" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="i-sem" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.3-1.7M12 20h.01"/></symbol>
+<symbol id="i-apaga" viewBox="0 0 24 24"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM18 9l-6 6M12 9l6 6"/></symbol>
+<symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+<symbol id="i-alerta" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
+<symbol id="i-rel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-copia" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="i-lua" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+<symbol id="i-mr" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#0F2230"/><ellipse cx="20" cy="20" rx="15.5" ry="6.5" fill="none" stroke="#E2A340" stroke-width="2.2" transform="rotate(-28 20 20)"/><circle cx="33.7" cy="12.7" r="2.8" fill="#E2A340"/><text x="20" y="25.6" text-anchor="middle" font-family="Archivo,Segoe UI,sans-serif" font-weight="800" font-size="15" fill="#fff">M</text></symbol>
+<symbol id="i-sb" viewBox="0 0 54 12"><g fill="currentColor"><rect x="0" y="8" width="2.6" height="4" rx=".6"/><rect x="4" y="6" width="2.6" height="6" rx=".6"/><rect x="8" y="3.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="1" width="2.6" height="11" rx=".6"/><path d="M24.5 11.5 21 7.8a5 5 0 0 1 7 0zM19.2 6a7.6 7.6 0 0 1 10.6 0l1.3-1.3a9.5 9.5 0 0 0-13.2 0z"/><rect x="36" y="1.5" width="15" height="9" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="37.8" y="3.3" width="9.5" height="5.4" rx="1.2"/><rect x="52" y="4.4" width="1.6" height="3.2" rx=".6"/></g></symbol>
+</svg>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+<header class="proto">
+  <span class="titulo">Protótipo · App do Mister</span>
+  <div class="abas" role="tablist" aria-label="Partes do protótipo">
+    <button type="button" role="tab" id="t-entrar" data-aba="entrar" aria-controls="p-entrar" aria-selected="true">Entrar</button>
+    <button type="button" role="tab" id="t-conversar" data-aba="conversar" aria-controls="p-conversar" aria-selected="false" tabindex="-1">Conversar</button>
+    <button type="button" role="tab" id="t-agir" data-aba="agir" aria-controls="p-agir" aria-selected="false" tabindex="-1">Agir</button>
+    <button type="button" role="tab" id="t-avisos" data-aba="avisos" aria-controls="p-avisos" aria-selected="false" tabindex="-1">Avisos</button>
+    <button type="button" role="tab" id="t-na-loja" data-aba="na-loja" aria-controls="p-na-loja" aria-selected="false" tabindex="-1">Na loja e no console</button>
+    <button type="button" role="tab" id="t-notas" data-aba="notas" aria-controls="p-notas" aria-selected="false" tabindex="-1">Notas e decisões</button>
+  </div>
+  <div class="tema" role="group" aria-label="Tema das telas do celular"><svg class="i p"><use href="#i-lua"/></svg><button type="button" id="tema-claro" data-tema="light" aria-pressed="true">Claro</button><button type="button" id="tema-escuro" data-tema="dark" aria-pressed="false">Escuro</button></div>
+  <span class="nota">Dados de exemplo: empresas, lojas, pessoas e valores são inventados. Claro e Escuro trocam o tema das telas do celular.</span>
+</header>
+<main id="conteudo" tabindex="-1">
+
+<!-- ═════════════ ENTRAR ═════════════ -->
+<section role="tabpanel" id="p-entrar" aria-labelledby="t-entrar" tabindex="0">
+<div class="pagina">
+<div class="cab"><h1>Entrar: o celular, o código e a loja</h1>
+<p class="sub">A pessoa entra com o número do celular e um código pelo WhatsApp do Mister. O Regem diz quais empresas e lojas ela vê. Depois, a digital ou o rosto abrem o app. O app é grátis nas lojas de apps e só abre para quem a empresa contratou.</p>
+<span class="fase">App F1 · App F5</span></div>
+<div class="casos">
+
+<figure class="caso"><h2>Abertura</h2>
+<div class="cel"><div class="vid ab">
+<div class="sb"><span>08:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="pd">
+<div class="ab-c"><span class="aro"><svg class="av"><use href="#i-mr"/></svg></span><b class="ab-t">Mister</b><span class="ab-s">a IA do Regem</span><p class="ab-d">Pergunte da sua loja falando ou escrevendo. A resposta vem em voz, em texto e em gráfico.</p></div>
+<div class="ab-p"><button class="bt pri lg" type="button">Entrar com o meu celular</button><span class="mi">Para quem a empresa ligou o Mister no celular.</span><span class="lk">Política de privacidade</span></div>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> o Mister se apresenta como a IA do Regem. Não há preço nem botão de compra.</figcaption></figure>
+
+<figure class="caso"><h2>O número do celular</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
+<div class="pd">
+<h3 class="h">Qual é o seu celular?</h3>
+<p class="c">Use o número que você já usa com o Mister no WhatsApp.</p>
+<span class="rot">Celular com DDD</span>
+<div class="fld"><span class="pre">+55</span><span class="ph">DDD e número</span></div>
+<button class="bt pri lg" type="button">Receber o código</button>
+<p class="mi">O código vai pelo WhatsApp do Mister. Se o número não tiver WhatsApp, vai por SMS.</p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> o número diz quem é a pessoa. Nada da loja aparece antes do código.</figcaption></figure>
+
+<figure class="caso"><h2>O código pelo WhatsApp</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:13</span><svg><use href="#i-sb"/></svg></div>
+<div class="ntf"><span class="ic"><svg class="i p"><use href="#i-msg"/></svg></span><span><b>WhatsApp · Mister</b>482917 é o seu código de verificação. Para sua segurança, não o compartilhe.<span class="ntf-b"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar código</button></span></span></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
+<div class="pd">
+<h3 class="h">Digite o código</h3>
+<p class="c">Mandei pelo WhatsApp para o celular que termina em 4310. Vale por 10 minutos.</p>
+<div class="cod" role="img" aria-label="Código preenchido: 4 8 2 9 1 7."><span>4</span><span>8</span><span>2</span><span>9</span><span>1</span><span class="cur">7</span></div>
+<p class="cod-ok"><svg class="i"><use href="#i-ok"/></svg>Preenchido pelo WhatsApp, com um toque</p>
+<p class="c">Não chegou? Mandar por SMS em <b class="mono">0:42</b></p>
+<span class="lk">Trocar o número</span>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a mensagem segue o modelo de verificação da Meta [confirmar o texto exato em português]. O botão dela copia o código; no Android, ele pode preencher o código aqui com um toque, e no iPhone o teclado sugere o código (a partir do iOS 26). O código vale uma vez e volta em celular novo, ao reinstalar o app e depois de 60 dias sem conversa.</figcaption></figure>
+
+<figure class="caso"><h2>Sem WhatsApp: o código por SMS</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:14</span><svg><use href="#i-sb"/></svg></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Entrar</b></div>
+<div class="pd">
+<span class="bio"><svg class="i"><use href="#i-msg"/></svg></span>
+<h3 class="h">Mandei por SMS</h3>
+<p class="c">Este número não tem WhatsApp. O código foi por SMS para o celular que termina em 4310.</p>
+<div class="cod" role="img" aria-label="Nenhum número digitado ainda."><span class="cur"></span><span></span><span></span><span></span><span></span><span></span></div>
+<p class="c">Não chegou? Mandar de novo em <b class="mono">0:58</b></p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> o SMS é a reserva. O caminho principal é o WhatsApp do Mister, que a pessoa já usa.</figcaption></figure>
+
+<figure class="caso"><h2>A empresa e o nível</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:15</span><svg><use href="#i-sb"/></svg></div>
+<div class="pd">
+<h3 class="h">Em qual empresa?</h3>
+<p class="c">Este número está em duas empresas.</p>
+<ul class="lst">
+<li><button class="it" type="button"><b>Lanchonete Exemplo</b><small>3 lojas</small><span class="nv">Presidente</span></button></li>
+<li><button class="it" type="button"><b>Pizzaria Exemplo</b><small>Como C&amp;O, você vê a empresa inteira: 2 lojas.</small><span class="nv">C&amp;O</span></button></li>
+</ul>
+<p class="mi">Dá para trocar de empresa depois, em Ajustes › Sua conta.</p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a lista vem do Regem: só as empresas em que a pessoa é presidente, C&amp;O ou gerente, com o Mister ligado e o app contratado.</figcaption></figure>
+
+<figure class="caso"><h2>A loja</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:15</span><svg><use href="#i-sb"/></svg></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Lanchonete Exemplo</b></div>
+<div class="pd">
+<h3 class="h">Qual loja agora?</h3>
+<p class="c">Você é presidente e vê as 3 lojas.</p>
+<ul class="lst">
+<li><button class="it" type="button"><b>Todas as lojas</b><small>A soma e a comparação entre elas</small></button></li>
+<li><button class="it on2" type="button"><b>Loja Centro</b><small>A última que você viu</small><svg class="i"><use href="#i-ok"/></svg></button></li>
+<li><button class="it" type="button"><b>Loja Shopping</b></button></li>
+<li><button class="it" type="button"><b>Loja Jardim</b></button></li>
+</ul>
+<p class="mi">O gerente não escolhe: entra direto na loja dele.</p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a troca fica no topo da conversa. Cada troca relê a loja escolhida; a tela nunca mistura duas lojas.</figcaption></figure>
+
+<figure class="caso"><h2>Para onde vai o que você fala</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:16</span><svg><use href="#i-sb"/></svg></div>
+<div class="pd">
+<h3 class="h">Antes de começar</h3>
+<p class="c">Para responder, o Mister conta com duas empresas de fora. Elas recebem só o que precisam:</p>
+<ul class="tp">
+<li><b>Anthropic</b>: a IA que entende a pergunta e escreve a resposta.</li>
+<li><b>Google</b>: passa o seu áudio para texto e lê a resposta em voz alta.</li>
+</ul>
+<div class="bl"><b>O que fica guardado</b>O texto da conversa. O áudio, não.</div>
+<div class="bl"><b>O que o Mister aprende</b>Vem desligado. Se você ligar em Ajustes, o Mister aprende com o que você abre e dispensa, para acertar os próximos avisos.</div>
+<p class="c">Dá para excluir a sua conta do app quando quiser, em Ajustes.</p>
+<button class="bt pri lg" type="button">Aceito e continuar</button>
+<span class="lk">Ler a política de privacidade</span>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> a Apple e o Google Play pedem isso antes do primeiro uso; o aceite fica gravado. Se a voz for de outra empresa, ela entra nesta lista [confirmar].</figcaption></figure>
+
+<figure class="caso"><h2>A digital ou o rosto</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:16</span><svg><use href="#i-sb"/></svg></div>
+<div class="pd ce">
+<div class="bios"><span class="bio"><svg class="i"><use href="#i-dig"/></svg></span><span class="bio"><svg class="i"><use href="#i-rosto"/></svg></span></div>
+<h3 class="h">Da próxima vez, entre com a digital ou o rosto</h3>
+<p class="c">A digital e o rosto ficam no seu celular. O Regem não recebe nenhum dos dois.</p>
+<button class="bt pri lg" type="button">Usar a digital</button>
+<button class="bt lg" type="button">Agora não</button>
+<p class="mi">A voz nunca é senha. O PIN do Mister só confirma ação: não abre o app.</p>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> na primeira entrada, o celular fica registrado. Depois, basta a digital ou o rosto.</figcaption></figure>
+
+<figure class="caso"><h2>Sem o app contratado</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="pd ce">
+<span class="bio"><svg class="i"><use href="#i-cad"/></svg></span>
+<h3 class="h">O Mister no celular não está ativo na sua empresa</h3>
+<p class="c">Você continua falando com o Mister pelo WhatsApp.</p>
+<button class="bt lg" type="button">Sair</button>
+</div></div></div>
+<figcaption><b>O que acontece aqui:</b> sem preço, sem botão e sem link de compra. O recurso se contrata fora do app.</figcaption></figure>
+
+</div></div></section>
+
+<!-- ═════════════ CONVERSAR ═════════════ -->
+<section role="tabpanel" id="p-conversar" aria-labelledby="t-conversar" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Conversar: falar, ouvir e ver na tela</h1>
+<p class="sub">O mesmo Mister do WhatsApp, com as mesmas consultas, permissões e PIN. A fala dá a conclusão num fôlego; a tela mostra o número, o gráfico e o porquê. Todo número vem do Regem, com a hora da leitura.</p>
+<span class="fase">App F1 · App F2 · App F3</span></div>
+<div class="casos">
+
+<figure class="caso"><h2>O início do dia</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:30</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><button class="sel" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="fo-c1" data-folha="fo-c1"><span data-rot>Loja Centro</span><svg class="i"><use href="#i-baixo"/></svg></button></div>
+<div class="conv">
+<div class="dia">Terça, 15 de dezembro</div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 08:30</div>
+<p>Bom dia, Roberto. Ontem a loja vendeu <b class="mono">R$&nbsp;4.420</b>, dentro do normal de uma segunda. Hoje, três coisas valem mais:</p></div>
+<div class="cd"><span class="n">1 · Contas</span><b class="v">R$&nbsp;1.240,00</b><span class="c">O boleto do gás vence hoje.</span><div class="bts"><button class="bt pri" type="button">Ver o boleto</button></div></div>
+<div class="cd"><span class="n">2 · Preço</span><b class="v">R$&nbsp;3,10</b><span class="c">É o que sobra do executivo no iFood. Em novembro, sobravam R$&nbsp;5,40: a carne subiu.</span><div class="bts"><button class="bt" type="button">Ver o preço</button></div></div>
+<div class="cd"><span class="n">3 · iFood</span><b class="v">R$&nbsp;186</b><span class="c">2 cancelamentos de sábado. Dá para contestar até amanhã.</span><div class="bts"><button class="bt" type="button">Contestar</button></div></div>
+<p class="li">Lido às 08:30 · Loja Centro</p>
+<div class="chips"><span>Como estão as vendas?</span><span>Quem faltou hoje?</span><span>O que vence na semana?</span></div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><div class="grav"><span class="pt"></span><span class="mono">0:00</span><span class="wv"></span><small>Solte para mandar</small></div><button class="mic" type="button" data-segure aria-pressed="false" aria-label="Segure para falar"><svg class="i"><use href="#i-mic"/></svg></button></div>
+<div class="fo" id="fo-c1" hidden><div class="veu"></div>
+<div class="folha" role="dialog" aria-modal="true" aria-labelledby="fo-c1-t">
+<div class="fh"><h3 id="fo-c1-t">Ver qual loja?</h3><button class="fe" type="button" data-fecha aria-label="Fechar"><svg class="i"><use href="#i-x"/></svg></button></div>
+<div role="radiogroup" aria-labelledby="fo-c1-t">
+<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Todas as lojas"><b>Todas as lojas</b><small>Você vê as 3 porque é presidente</small><svg class="i"><use href="#i-ok"/></svg></button>
+<button class="op" type="button" role="radio" aria-checked="true" tabindex="0" data-loja="Loja Centro"><b>Loja Centro</b><small>Salão, delivery e retirada</small><svg class="i"><use href="#i-ok"/></svg></button>
+<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Loja Shopping"><b>Loja Shopping</b><small>Praça de alimentação</small><svg class="i"><use href="#i-ok"/></svg></button>
+<button class="op" type="button" role="radio" aria-checked="false" tabindex="-1" data-loja="Loja Jardim"><b>Loja Jardim</b><small>Só delivery e retirada</small><svg class="i"><use href="#i-ok"/></svg></button>
+</div>
+</div></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> abre nas 3 coisas que mais valem hoje, cada uma com o valor e o que fazer. Toque na loja para trocar; segure o microfone para falar.</figcaption></figure>
+
+<figure class="caso"><h2>Falando: segure para falar</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:04</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 13:58</div><p>Pode perguntar. Segure o botão dourado enquanto fala: dá para pausar e pensar. Eu respondo quando você soltar.</p><p class="li">Respondo falando e mostro aqui na tela.</p></div>
+<div class="eu vivo"><span>Como estão as vendas hoje, comparando com a terça passada</span><small>O texto aparece enquanto você fala</small></div>
+</div>
+<div class="comp gravando"><div class="grav"><span class="pt"></span><span class="mono">0:04</span><span class="wv"></span><small>Solte para mandar · arraste para cancelar</small></div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> segurar para falar é o padrão: pausar para pensar não corta a pergunta. "Falar sem segurar" fica nos ajustes.</figcaption></figure>
+
+<figure class="caso"><h2>A resposta falada, o gráfico e o porquê</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:05</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:04</small></div><span>"Como estão as vendas hoje?"</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:05</div>
+<div id="fal-c3" class="esc"><div class="au"><span class="pl"><svg class="i"><use href="#i-pausa"/></svg></span><span class="wv"></span><small>0:09</small></div>
+<p class="curta">Até as 14h, <b class="mono">R$&nbsp;4.820</b>. São <b class="mono">R$&nbsp;516</b> a mais que na terça passada até as 14h.</p></div>
+<div id="esc-c3" class="esc" hidden>
+<b class="et">Vendas de hoje · Loja Centro · até as 14h</b>
+<ul><li>Hoje: <b class="mono">R$&nbsp;4.820</b></li><li>Terça passada, até as 14h: <b class="mono">R$&nbsp;4.304</b></li><li>Diferença: <b class="mono">R$&nbsp;516</b> a mais (12%)</li></ul>
+<b class="et">O que puxou</b>
+<ul><li>O almoço no iFood: de R$&nbsp;1.500 para R$&nbsp;1.950.</li></ul>
+<b class="et">Próximo passo</b>
+<ul><li>Acompanhar o jantar a partir das 18h.</li></ul>
+<div class="bts"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar o texto</button></div>
+</div>
+<div class="gr"><b>Até as 14h, R$&nbsp;516 acima da terça passada</b><small>Venda por hora, em reais · Loja Centro</small>
+<div class="gx" role="img" aria-label="Venda por hora. Das 11h às 12h: hoje R$&nbsp;1.020, terça passada R$&nbsp;930. Das 12h às 13h: hoje R$&nbsp;2.150, terça passada R$&nbsp;1.844. Das 13h às 14h: hoje R$&nbsp;1.650, terça passada R$&nbsp;1.530.">
+<div class="gx-r"><span class="gx-l"><b>11h às 12h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.474"></i><span class="gx-n">1.020</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.433"></i><span class="gx-n ant">930</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>12h às 13h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:1"></i><span class="gx-n">2.150</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.858"></i><span class="gx-n ant">1.844</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>13h às 14h</b></span><span class="gx-b"><i class="gh" data-peca style="--p:.767"></i><span class="gx-n">1.650</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.712"></i><span class="gx-n ant">1.530</span></span></div>
+</div>
+<div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div></div>
+<div class="rodp"><span class="li">Lido às 14:05 · Loja Centro</span><button class="dn" type="button" aria-expanded="false" aria-controls="dn-c3" data-alterna="dn-c3">Denunciar</button></div>
+<div class="dnc" id="dn-c3" hidden><p>Mandar esta resposta ao Suporte do Regem para conferir? Só esta resposta vai.</p><div class="bts"><button class="bt" type="button" data-denuncia="c3">Mandar</button><button class="bt" type="button" data-alterna="dn-c3">Cancelar</button></div></div>
+<p class="li" id="dn-ok-c3" role="status" tabindex="-1" hidden>Mandei só esta resposta ao Suporte do Regem.</p>
+<div class="bts"><button class="bt" type="button" aria-expanded="false" aria-controls="pq-c3" data-alterna="pq-c3">Por quê?</button><button class="bt" type="button" aria-pressed="false" data-troca="fal-c3 esc-c3">Escreve isso</button></div>
+<div id="pq-c3" class="pq" hidden>
+<p>O almoço no iFood subiu de <b class="mono">R$&nbsp;1.500</b> para <b class="mono">R$&nbsp;1.950</b>: R$&nbsp;450 a mais. O salão e o cardápio próprio ficaram quase iguais.</p>
+<div class="gx" role="img" aria-label="Por canal, até as 14h, terça passada e hoje: iFood de R$&nbsp;1.500 para R$&nbsp;1.950; salão e balcão de R$&nbsp;1.980 para R$&nbsp;2.010; cardápio próprio de R$&nbsp;824 para R$&nbsp;860.">
+<div class="gx-r"><span class="gx-l"><b>iFood</b><span class="gx-n">1.500 → 1.950</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.970"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.746"></i></span></div>
+<div class="gx-r"><span class="gx-l"><b>Salão e balcão</b><span class="gx-n">1.980 → 2.010</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:1"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.985"></i></span></div>
+<div class="gx-r"><span class="gx-l"><b>Cardápio próprio</b><span class="gx-n">824 → 860</span></span><span class="gx-b cheia"><i class="gh" data-peca style="--p:.428"></i></span><span class="gx-b cheia"><i class="ga" data-peca style="--p:.410"></i></span></div>
+</div>
+<div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div>
+<p class="li">De onde vem: as vendas da Loja Centro até as 14h, hoje e na terça, 08/12.</p>
+</div>
+<p class="prox">Quer que eu acompanhe o jantar e avise se cair?</p>
+</div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><div class="grav"><span class="pt"></span><span class="mono">0:00</span><span class="wv"></span><small>Solte para mandar</small></div><button class="mic" type="button" data-segure aria-pressed="false" aria-label="Segure para falar"><svg class="i"><use href="#i-mic"/></svg></button></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a fala é curta e o detalhe fica na tela. "Por quê?" abre o que puxou; "Escreve isso" troca a fala pelo texto. "Denunciar" pergunta antes e manda só aquela resposta ao Suporte do Regem; é exigência do Google Play.</figcaption></figure>
+
+<figure class="caso"><h2>"Escreve isso", no meio da conversa</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:18</div><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:16</small></div></div>
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:05</small></div><span>"Escreve isso para eu mandar ao Paulo."</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:20</div>
+<p>Pronto, por escrito:</p>
+<div class="esc">
+<b class="et">Para o Paulo · jantar de hoje</b>
+<ol><li>Até as 14h, a loja vendeu <b class="mono">R$&nbsp;4.820</b>, R$&nbsp;516 a mais que na terça passada.</li><li>Deve chover às 19h: o delivery tende a subir.</li><li>Deixe 20 kg de batata a mais prontos até as 18h.</li></ol>
+</div>
+<p class="li">Lido às 14:05 · Loja Centro</p>
+<div class="bts"><button class="bt" type="button"><svg class="i p"><use href="#i-copia"/></svg>Copiar</button><button class="bt" type="button">Ouvir de novo</button></div>
+</div>
+</div>
+<div class="comp"><div class="cx">Escreva ou segure para falar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a conversa segue por voz; o que precisa ficar escrito vira texto organizado, pronto para copiar.</figcaption></figure>
+
+<figure class="caso"><h2>O resumo da semana</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>08:40</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="dia">Segunda, 14 de dezembro</div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 08:40 · resumo da semana</div>
+<p class="curta">A semana vendeu <b class="mono">R$&nbsp;41.380</b>: R$&nbsp;1.900 a menos que a anterior (<b class="mono">R$&nbsp;43.280</b>).</p>
+<div class="gr"><b>A sexta à noite puxou a semana para baixo</b><small>Venda por dia, de 07 a 13/12, em reais · Loja Centro</small>
+<div class="gx dias" role="img" aria-label="Venda por dia, esta semana e a anterior: segunda 4.210 e 4.300; terça 4.630 e 4.700; quarta 4.980 e 5.050; quinta 5.400 e 5.500; sexta 6.020 e 7.420; sábado 9.870 e 9.610; domingo 6.270 e 6.700.">
+<div class="gx-s"><span>Seg</span><span class="gx-t" style="--p:.427;--a:.436;--m:.436"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">4.210</span></span></div>
+<div class="gx-s"><span>Ter</span><span class="gx-t" style="--p:.469;--a:.476;--m:.476"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">4.630</span></span></div>
+<div class="gx-s"><span>Qua</span><span class="gx-t" style="--p:.505;--a:.512;--m:.512"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">4.980</span></span></div>
+<div class="gx-s"><span>Qui</span><span class="gx-t" style="--p:.547;--a:.557;--m:.557"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">5.400</span></span></div>
+<div class="gx-s dest"><span>Sex</span><span class="gx-t" style="--p:.610;--a:.752;--m:.752"><i class="gh" data-peca></i><i class="gt" data-peca></i><span class="gx-n">6.020</span></span><span class="gx-d">1.400 a menos que a sexta anterior</span></div>
+<div class="gx-s"><span>Sáb</span><span class="gx-t" style="--p:1;--a:.974;--m:1"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">9.870</span></span></div>
+<div class="gx-s"><span>Dom</span><span class="gx-t" style="--p:.635;--a:.679;--m:.679"><i class="gb" data-peca></i><i class="gt" data-peca></i><span class="gx-n">6.270</span></span></div>
+</div>
+<div class="lg"><span><i class="gb"></i>Esta semana</span><span><i class="gt"></i>Semana anterior</span><span><i class="gh"></i>O que mais caiu</span></div></div>
+<div class="bl"><b>O que puxou</b>O delivery de sexta à noite caiu R$&nbsp;1.400. O gerente pausou o iFood das 19:00 às 20:30, com a cozinha cheia.</div>
+<div class="bl bom"><b>Boa notícia</b>Sábado foi o melhor do ano: R$&nbsp;9.870, com 212 pedidos e nenhum atrasado.</div>
+<p class="li">Lido às 08:40 · Loja Centro</p>
+<p class="prox">Quer ver a sexta hora a hora?</p>
+<div class="bts"><button class="bt pri" type="button">Ver a sexta</button><button class="bt" type="button">Agora não</button></div>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> toda segunda, a semana contra a anterior: o que puxou, a boa notícia e uma pergunta só.</figcaption></figure>
+
+<figure class="caso"><h2>Todas as lojas: presidente e C&amp;O</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:06</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Todas as lojas<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="eu"><span>E as outras lojas?</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:06</div>
+<p class="curta">Até as 14h, as 3 lojas venderam <b class="mono">R$&nbsp;10.340</b>, quase igual à terça passada (<b class="mono">R$&nbsp;10.394</b>). Mas a Shopping está <b class="mono">R$&nbsp;610</b> abaixo.</p>
+<div class="gr"><b>Shopping abaixo, Centro acima da terça passada</b><small>Venda até as 14h, por loja, em reais</small>
+<div class="gx" role="img" aria-label="Venda até as 14h por loja, hoje e na terça passada: Centro 4.820 e 4.304, mais 516; Shopping 3.140 e 3.750, menos 610; Jardim 2.380 e 2.340, mais 40.">
+<div class="gx-r"><span class="gx-l"><b>Centro</b><span class="gx-n">+ R$&nbsp;516</span></span><span class="gx-b"><i class="gh" data-peca style="--p:1"></i><span class="gx-n">4.820</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.893"></i><span class="gx-n ant">4.304</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>Shopping</b><span class="gx-n">− R$&nbsp;610</span></span><span class="gx-b"><i class="gh" data-peca style="--p:.651"></i><span class="gx-n">3.140</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.778"></i><span class="gx-n ant">3.750</span></span></div>
+<div class="gx-r"><span class="gx-l"><b>Jardim</b><span class="gx-n">+ R$&nbsp;40</span></span><span class="gx-b"><i class="gh" data-peca style="--p:.494"></i><span class="gx-n">2.380</span></span><span class="gx-b"><i class="ga" data-peca style="--p:.485"></i><span class="gx-n ant">2.340</span></span></div>
+</div>
+<div class="lg"><span><i class="gh"></i>Hoje</span><span><i class="ga"></i>Terça, 08/12</span></div></div>
+<p class="li">Lido às 14:05 · as 3 lojas da Lanchonete Exemplo</p>
+<p class="prox">Quer ver o almoço da Shopping por canal?</p>
+<div class="bts"><button class="bt pri" type="button">Ver a Shopping</button><button class="bt" type="button">Ver as 3</button></div>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> "Todas as lojas" só aparece para o presidente e o C&amp;O. O gerente vê só a loja dele.</figcaption></figure>
+
+</div></div></section>
+
+<!-- ═════════════ AGIR ═════════════ -->
+<section role="tabpanel" id="p-agir" aria-labelledby="t-agir" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Agir: o "Vou fazer", o PIN e o que não deu</h1>
+<p class="sub">O Regem monta o que vai ser feito; a pessoa confirma com o PIN do Mister, o mesmo do WhatsApp. Depois, o Mister confere e diz o que mudou. Quando não dá, ele diz o motivo e os caminhos.</p>
+<span class="fase">App F1 · App F3</span></div>
+<div class="casos">
+
+<figure class="caso"><h2>"Vou fazer", com o PIN</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:10</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="eu"><span>Sobe o executivo no iFood para 34,90.</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:10</div>
+<b class="vft">Vou fazer</b>
+<dl class="vf">
+<div><dt>O quê</dt><dd>Mudar o preço do executivo no iFood</dd></div>
+<div><dt>Preço</dt><dd><span class="mono">R$&nbsp;32,90</span> → <b class="mono">R$&nbsp;34,90</b></dd></div>
+<div><dt>Sobra por prato</dt><dd><span class="mono">R$&nbsp;3,10</span> → cerca de <b class="mono">R$&nbsp;4,60</b></dd></div>
+<div><dt>Onde</dt><dd>Só no iFood, Loja Centro. O cardápio próprio fica em R$&nbsp;32,90.</dd></div>
+</dl>
+<div class="pin" data-pin>
+<div class="pin-k">
+<p class="pin-t" id="pin-a1">Para confirmar, digite o seu PIN</p>
+<div class="dots"><i></i><i></i><i></i><i></i></div>
+<small class="pin-n" aria-live="polite">0 de 4</small>
+<div class="tec" role="group" aria-labelledby="pin-a1">
+<button type="button" data-d="1">1</button><button type="button" data-d="2">2</button><button type="button" data-d="3">3</button>
+<button type="button" data-d="4">4</button><button type="button" data-d="5">5</button><button type="button" data-d="6">6</button>
+<button type="button" data-d="7">7</button><button type="button" data-d="8">8</button><button type="button" data-d="9">9</button>
+<button type="button" class="tc" data-limpa>Limpar</button><button type="button" data-d="0">0</button><button type="button" data-apaga aria-label="Apagar"><svg class="i"><use href="#i-apaga"/></svg></button>
+</div></div>
+<div class="feito" role="status" tabindex="-1" hidden><svg class="i"><use href="#i-ok"/></svg><div><b>Feito.</b> O executivo está a R$&nbsp;34,90 no iFood. Conferi às 14:12.<br><button class="bt" type="button" data-volta>Ver de novo</button></div></div>
+</div>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o Regem monta o "Vou fazer"; a IA não escreve o que será feito. Digite 4 números para ver o "Feito". O PIN só confirma ação.</figcaption></figure>
+
+<figure class="caso"><h2>O feito, conferido</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:12</div>
+<span class="st ok"><svg class="i"><use href="#i-ok"/></svg>Feito e conferido</span>
+<p class="curta">Conferi no iFood às 14:12: o executivo já aparece a <b class="mono">R$&nbsp;34,90</b>.</p>
+<ul class="mud"><li><span>iFood</span><span class="mono"><s>R$&nbsp;32,90</s> → R$&nbsp;34,90</span></li><li><span>Cardápio próprio</span><span class="mono">R$&nbsp;32,90 · igual</span></li><li><span>Sobra por prato no iFood</span><span class="mono">cerca de R$&nbsp;4,60</span></li></ul>
+<p class="prox">Daqui a 7 dias, conto se a venda do executivo mudou, comparando com o salão, onde o preço ficou igual.</p>
+<div class="bts"><button class="bt" type="button">Ver no Regem</button><button class="bt" type="button">Desfazer</button></div>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> "Feito" só sai depois de conferir onde mudou. O verde aparece só no que deu certo.</figcaption></figure>
+
+<figure class="caso"><h2>"Não deu": o motivo e os caminhos</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>14:12</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:12</div>
+<span class="st nd"><svg class="i"><use href="#i-alerta"/></svg>Não deu</span>
+<p class="curta">O iFood não respondeu às 14:11 nem às 14:12. Nada mudou: o executivo continua a <b class="mono">R$&nbsp;32,90</b>.</p>
+<b class="et">O que dá para fazer</b>
+<ol class="opc">
+<li><button class="bt pri" type="button">Tentar de novo às 14:30</button><small>Recomendo. Às 14:30, eu confiro se o preço ainda está em R$&nbsp;32,90 e tento de novo; conto o resultado.</small></li>
+<li><button class="bt" type="button">Mudar só no cardápio próprio</button><small>O iFood fica em R$&nbsp;32,90.</small></li>
+<li><button class="bt" type="button">Mudar você mesmo no app do iFood</button><small>Eu mostro onde fica.</small></li>
+</ol>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o Mister diz o motivo, garante que nada ficou pela metade e oferece até 3 caminhos, o recomendado primeiro.</figcaption></figure>
+
+<figure class="caso"><h2>Sem acesso: pedir ao presidente</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>15:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel"><svg class="i"><use href="#i-cad"/></svg>Loja Centro</span></div>
+<div class="conv">
+<div class="eu"><span>Quanto a loja lucrou em novembro?</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:20</div>
+<p class="curta">Esse número fica com o presidente: o seu acesso não mostra o resultado em reais.</p>
+<p>Posso pedir ao Roberto para liberar para você. Enquanto isso, mostro os pedidos e o tempo de entrega de novembro.</p>
+<div class="bts"><button class="bt pri" type="button">Pedir ao presidente</button><button class="bt" type="button">Ver os pedidos</button></div>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> quem decide o que cada um vê é o Regem, nunca o app. O gerente vê só a loja dele, sem valores, até o presidente liberar.</figcaption></figure>
+
+<figure class="caso"><h2>O dado que o Regem não tem</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>15:31</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="eu"><div class="au"><span class="pl"><svg class="i"><use href="#i-play"/></svg></span><span class="wv"></span><small>0:03</small></div><span>"Quanto gastei de luz em dezembro?"</span></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:31</div>
+<p class="curta">Ainda não sei. A conta de luz de dezembro não foi lançada no Regem, e eu não chuto valor.</p>
+<b class="et">Dá para resolver assim</b>
+<ol class="opc">
+<li><button class="bt pri" type="button">Mandar a foto da conta</button><small>Eu leio, mostro e lanço com o seu sim.</small></li>
+<li><button class="bt" type="button">Lançar na tela</button><small>No Regem, em Financeiro › Contas a pagar.</small></li>
+</ol>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> "sem dado" nunca vira zero nem "em dia". O Mister diz o que falta e como chegar lá.</figcaption></figure>
+
+<figure class="caso"><h2>Sem internet</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>16:02</span><svg><use href="#i-sb"/></svg></div>
+<div class="off"><svg class="i p"><use href="#i-sem"/></svg>Sem internet. O que está na tela chegou às 14:05.</div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms velho"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 14:05</div><p class="curta">Até as 14h, <b class="mono">R$&nbsp;4.820</b>.</p><p class="li">Lido às 14:05 · Loja Centro</p></div>
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 15:50</div>
+<b class="vft">Vou fazer</b><p>Contestar os 2 cancelamentos de sábado no iFood: <b class="mono">R$&nbsp;186</b>.</p>
+<div class="bts"><button class="bt pri" type="button" disabled>Confirmar</button></div><p class="li">Nenhuma ação sai sem internet.</p></div>
+<div class="eu"><span>E agora, quanto já vendeu?</span><small class="pend"><svg class="i p"><use href="#i-rel"/></svg>Sai quando a internet voltar</small></div>
+</div>
+<div class="comp"><div class="cx">Sua pergunta sai quando a internet voltar</div><span class="mic"><svg class="i"><use href="#i-mic"/></svg></span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o app mostra o último dado com a hora e guarda a pergunta. Confirmação, só com internet.</figcaption></figure>
+
+</div></div></section>
+
+<!-- ═════════════ AVISOS ═════════════ -->
+<section role="tabpanel" id="p-avisos" aria-labelledby="t-avisos" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Avisos: a tela bloqueada, o placar e o bom dia</h1>
+<p class="sub">O título do aviso sai sem valor em reais; o número aparece ao abrir. A IA decide o que vira aviso; o Regem garante o que não pode faltar, a permissão e o limite, contando o WhatsApp e o app juntos.</p>
+<span class="fase">App F4</span></div>
+<div class="casos">
+
+<figure class="caso"><h2>A tela bloqueada</h2>
+<div class="cel"><div class="vid blq">
+<div class="sb"><span>15:07</span><svg><use href="#i-sb"/></svg></div>
+<div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">15:07</b><span class="dt">terça-feira, 15 de dezembro</span><span class="wl"><svg class="i p"><use href="#i-rel"/></svg>Loja Centro: venda normal · 15:05</span></div>
+<div class="nts">
+<div class="nt"><svg class="av"><use href="#i-mr"/></svg><div><span class="na">Mister · agora</span><b>Venda abaixo do normal até as 15h</b><span>Loja Shopping. Toque para ver o número e o porquê.</span></div></div>
+<div class="nt"><svg class="av"><use href="#i-mr"/></svg><div><span class="na">Mister · 14:10</span><b>O boleto do gás vence hoje</b><span>Toque para ver o valor.</span></div></div>
+</div>
+<p class="pe-bl">Nenhum valor em reais aqui. Ligue nos ajustes, se quiser.</p>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> na tela bloqueada, nada de valor em reais (regra 4.5.4 da Apple). Puxado para baixo, o aviso mostra o gráfico sem reais (em "O aviso com gráfico"); o número aparece ao abrir.</figcaption></figure>
+
+<figure class="caso"><h2>O aviso com gráfico</h2>
+<div class="cel"><div class="vid blq">
+<div class="sb"><span>15:08</span><svg><use href="#i-sb"/></svg></div>
+<div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">15:08</b><span class="dt">terça-feira, 15 de dezembro</span></div>
+<div class="nts">
+<div class="nt"><svg class="av"><use href="#i-mr"/></svg><div><span class="na">Mister · agora</span><b>Venda abaixo do normal até as 15h</b><span>Loja Shopping</span>
+<div class="gx-f mini" role="img" aria-label="Hoje, até as 15h, a venda da Loja Shopping está abaixo da faixa do normal de uma terça." style="--de:36%;--la:42%;--x:16%"><i class="gl"></i><i class="gf" data-peca></i><i class="gp" data-peca></i><span class="gx-n">hoje</span><span class="gx-e" style="left:57%">o normal até as 15h</span></div>
+<div class="nt-b"><button class="bt pri" type="button">Ver</button><button class="bt" type="button">Agora não</button></div>
+</div></div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> puxado para baixo, o aviso mostra um gráfico pequeno: hoje contra a faixa do normal, sem valor em reais. "Ver" abre o número e o porquê; "Agora não" fecha o aviso.</figcaption></figure>
+
+<figure class="caso"><h2>O placar do turno</h2>
+<div class="cel"><div class="vid blq">
+<div class="sb"><span>20:41</span><svg><use href="#i-sb"/></svg></div>
+<div class="relo"><svg class="i"><use href="#i-cad"/></svg><b class="hg">20:41</b><span class="dt">terça-feira, 15 de dezembro</span></div>
+<div class="viva">
+<div class="viva-c"><svg class="av"><use href="#i-mr"/></svg>Jantar · Loja Centro<span>até 23h</span></div>
+<div class="viva-n"><div><b>7</b><span>na fila</span></div><div class="at"><b>2</b><span>atrasados</span></div><div><b>21<small> min</small></b><span>tempo médio</span></div></div>
+<span class="viva-r">Atualizado às 20:41 · venda em reais desligada</span>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> a pessoa toca em "acompanhar o jantar" e o placar fica na tela bloqueada até o fechamento.</figcaption></figure>
+
+<figure class="caso"><h2>O widget: o número na tela do celular</h2>
+<div class="cel"><div class="vid ini">
+<div class="sb"><span>14:20</span><svg><use href="#i-sb"/></svg></div>
+<div class="wg">
+<span class="wg-c"><svg class="av"><use href="#i-mr"/></svg>Mister · Loja Centro</span>
+<span class="wg-r">Venda de hoje</span>
+<b class="wg-v">R$&nbsp;4.910</b>
+<span class="wg-s">normal para uma terça</span>
+<span class="wg-h"><svg class="i p"><use href="#i-rel"/></svg>atualizado às 14:20</span>
+</div>
+<div class="apps"><span><i></i>Agenda</span><span><i></i>Câmera</span><span><i></i>Fotos</span><span><i></i>Mapas</span><span><i></i>Banco</span><span><i></i>Notas</span><span><i></i>Música</span><span><i><svg class="av"><use href="#i-mr"/></svg></i>Mister</span></div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> o número fica à vista sem aviso nenhum, sempre com a hora. A cor só muda quando sai do normal.</figcaption></figure>
+
+<figure class="caso"><h2>O bom dia falado</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>07:30</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · 07:30 · bom dia</div>
+<div class="au"><span class="pl"><svg class="i"><use href="#i-pausa"/></svg></span><span class="wv"></span><small>0:14 / 0:38</small></div>
+<div class="esc"><p>Bom dia. Ontem a loja vendeu <b class="mono">R$&nbsp;4.420</b>, dentro do normal de uma segunda.</p>
+<p class="bl bom">Hoje, duas coisas: o boleto do gás vence, R$&nbsp;1.240; e deve chover às 19h, então o delivery tende a subir.</p>
+<p>Uma decisão: deixo pronto o pedido extra de batata?</p></div>
+<div class="bts"><button class="bt pri" type="button">Deixar pronto</button><button class="bt" type="button">Agora não</button></div>
+</div>
+<div class="gr"><b>Ontem dentro do normal de uma segunda</b><small>Venda do dia, em reais · Loja Centro</small>
+<div class="gx-f" role="img" aria-label="Ontem a loja vendeu R$&nbsp;4.420. O normal de uma segunda vai de R$&nbsp;4.000 a R$&nbsp;4.700." style="--de:33.3%;--la:46.7%;--x:61.3%">
+<i class="gl"></i><i class="gf" data-peca></i><i class="gm" data-peca></i><i class="gp" data-peca></i>
+<span class="gx-n">ontem 4.420</span><span class="gx-e" style="left:33.3%">4.000</span><span class="gx-e" style="left:80%">4.700</span>
+</div>
+<div class="lg"><span><i class="gf"></i>O normal de uma segunda</span></div></div>
+<p class="li">Lido às 07:30 · Loja Centro</p>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> até 40 segundos de áudio, com o texto junto, e uma decisão só. O áudio nunca pede PIN.</figcaption></figure>
+
+<figure class="caso"><h2>"Você esteve fora"</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>09:02</span><svg><use href="#i-sb"/></svg></div>
+<div class="top"><svg class="av"><use href="#i-mr"/></svg><div class="nm"><b>Mister</b><small>a IA do Regem</small></div><span class="sel">Loja Centro<svg class="i"><use href="#i-baixo"/></svg></span></div>
+<div class="conv">
+<div class="ms"><div class="quem"><svg class="av"><use href="#i-mr"/></svg>Mister · ao abrir</div>
+<p class="curta">Você ficou fora desde sexta. Enquanto isso:</p>
+<b class="et">Espera por você · 1</b>
+<div class="cd"><b class="v">R$&nbsp;1.240,00</b><span class="c">Boleto do gás. Vence hoje.</span><div class="bts"><button class="bt pri" type="button">Ver o boleto</button></div></div>
+<b class="et">O gerente decidiu · 3</b>
+<ul><li>Sexta, 19:00: pausou o iFood por 1 hora e meia, com a cozinha cheia.</li><li>Sábado: pediu 20 kg de batata a mais.</li><li>Domingo: trocou a folga do Lucas para quarta.</li></ul>
+<b class="et">Guardei para você · 1</b>
+<p>Sábado foi o melhor do ano: <b class="mono">R$&nbsp;9.870</b>, com 212 pedidos e nenhum atrasado.</p>
+<p class="li">Lido às 09:02 · Loja Centro</p>
+<p class="prox">Começo pelo boleto?</p>
+</div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> depois de 2 dias ou mais fora, a primeira tela é o que mudou, e não a conversa de antes.</figcaption></figure>
+
+<figure class="caso"><h2>Os ajustes do app</h2>
+<div class="cel"><div class="vid">
+<div class="sb"><span>09:10</span><svg><use href="#i-sb"/></svg></div>
+<div class="tt"><span class="vt"><svg class="i"><use href="#i-voltar"/></svg></span><b>Ajustes</b></div>
+<div class="aj-l">
+<b class="et">Avisos no celular</b>
+<div class="aj"><span><b id="aj1">Valor em reais no aviso</b><small>Desligado: o número aparece ao abrir.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj1"></button></div>
+<div class="aj"><span><b id="aj2">Valor na tela bloqueada</b><small>Vale para o placar e para o número da tela.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj2"></button></div>
+<div class="aj"><span><b id="aj3">Juntar o que não tem pressa</b><small>Chega no resumo do celular, sem tocar.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj3"></button></div>
+<div class="aj"><span><b id="aj4">Bom dia falado</b><small>Às 07:30, de segunda a sábado.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj4"></button></div>
+<div class="aj"><span><b id="aj7">Aprender com o que eu abro</b><small>Vem desligado. Ligado, o Mister guarda o que você abre e dispensa, para acertar os próximos avisos.</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-labelledby="aj7"></button></div>
+<p class="mi">O WhatsApp e o app contam juntos no limite de avisos do dia.</p>
+<b class="et">Voz</b>
+<div class="aj col"><b id="aj5">Jeito de falar</b><div class="seg" role="group" aria-labelledby="aj5"><button type="button" aria-pressed="true">Segurar para falar</button><button type="button" aria-pressed="false">Falar sem segurar</button></div></div>
+<div class="aj"><span><b id="aj6">Ouvir as respostas</b><small>A resposta toca sozinha.</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="aj6"></button></div>
+<b class="et">Sua conta</b>
+<div class="aj"><span><b>Empresa</b><small>Lanchonete Exemplo</small></span><button class="bt" type="button" aria-label="Trocar de empresa">Trocar</button></div>
+<p class="c">Fica guardado o texto da conversa. O áudio, não.</p>
+<div class="aj-b"><button class="bt" type="button">Sair deste celular</button><button class="bt perigo" type="button">Excluir minha conta do app</button></div>
+</div>
+</div></div>
+<figcaption><b>O que acontece aqui:</b> cada tipo de aviso se liga e se desliga. "Aprender com o que eu abro" vem desligado. A linha "Empresa" só aparece para quem está em mais de uma. "Excluir minha conta do app" fica aqui, como a Apple e o Google pedem.</figcaption></figure>
+
+</div></div></section>
+
+<!-- ═════════════ NA LOJA E NO CONSOLE ═════════════ -->
+<section role="tabpanel" id="p-na-loja" aria-labelledby="t-na-loja" tabindex="0" hidden>
+<div class="pagina">
+<div class="cab"><h1>Na loja e no console</h1>
+<p class="sub">No Regem, o presidente vê quem usa o app e desliga um celular. No Console da DMS, a equipe da DMS acompanha o uso, o custo e as falhas, sem o texto das conversas (só chega a resposta que a própria pessoa denunciou e mandou). Nada do console vai ao app nem à tela da loja.</p>
+<span class="fase">App F0 · App F4 · App F5</span></div>
+<div class="casos">
+
+<figure class="caso larg"><h2>No Regem: Mister › Pessoas</h2>
+<div class="jan"><div class="jan-b"><i></i><i></i><i></i><span>Regem · Mister</span></div>
+<div class="app">
+<nav class="lado" aria-label="Menu do Regem, tela de pessoas"><div class="marca">Regem</div><ul><li>Dashboard</li><li>Delivery</li><li>Atendimento</li><li>Estoque</li><li>Financeiro</li><li>Pessoas</li><li>Relatórios</li><li class="atual" aria-current="page">Mister</li><li>Visão C&amp;O</li></ul></nav>
+<div class="principal">
+<div class="topo"><span class="onde">Mister › Pessoas</span><span class="sub2">Lanchonete Exemplo · todas as lojas</span></div>
+<div class="corpo">
+<div class="partes"><span class="parte">Resumo</span><span class="parte atual">Pessoas</span><span class="parte">IA e uso</span><span class="parte">Avisos e relatórios</span><span class="parte">Regras</span></div>
+<div class="lc"><h3>Pessoas <span class="mono">4</span></h3><span class="sub2">Quem fala com o Mister no WhatsApp e no app</span></div>
+<div class="pes">
+<div class="pe"><div><b>Roberto</b><small>Presidente · todas as lojas</small></div><div><span class="rt">WhatsApp</span>Ligado</div><div><span class="rt">App do Mister</span>Galaxy A54 · Android<small>Usou hoje às 14:05</small></div><div class="ac"><button class="bt2" type="button" aria-expanded="false" aria-controls="conf-rob" data-alterna="conf-rob">Desligar este celular</button></div>
+<div class="conf" id="conf-rob" hidden><p>Desligar o app do celular do Roberto? O app fecha na hora e pede o código de novo. O WhatsApp dele continua ligado ao Mister.</p><div class="bts2"><button class="bt2 perigo" type="button" data-desliga="rob">Desligar</button><button class="bt2" type="button" data-alterna="conf-rob">Cancelar</button></div></div>
+<p class="ok2" id="ok-rob" tabindex="-1" hidden>Desligado agora. Para voltar, o Roberto entra de novo com o código.</p></div>
+<div class="pe"><div><b>Renata</b><small>C&amp;O · a empresa inteira</small></div><div><span class="rt">WhatsApp</span>Ligado</div><div><span class="rt">App do Mister</span>iPhone 13 · iPhone<small>Usou ontem às 22:10</small></div><div class="ac"><button class="bt2" type="button" aria-expanded="false" aria-controls="conf-ren" data-alterna="conf-ren">Desligar este celular</button></div>
+<div class="conf" id="conf-ren" hidden><p>Desligar o app do celular da Renata? O app fecha na hora e pede o código de novo. O WhatsApp dela continua ligado ao Mister.</p><div class="bts2"><button class="bt2 perigo" type="button" data-desliga="ren">Desligar</button><button class="bt2" type="button" data-alterna="conf-ren">Cancelar</button></div></div>
+<p class="ok2" id="ok-ren" tabindex="-1" hidden>Desligado agora. Para voltar, a Renata entra de novo com o código.</p></div>
+<div class="pe"><div><b>Paulo</b><small>Gerente · Loja Centro</small></div><div><span class="rt">WhatsApp</span>Ligado</div><div><span class="rt">App do Mister</span>Moto G84 · Android<small>Usou hoje às 11:30</small></div><div class="ac"><button class="bt2" type="button" aria-expanded="false" aria-controls="conf-pau" data-alterna="conf-pau">Desligar este celular</button></div>
+<div class="conf" id="conf-pau" hidden><p>Desligar o app do celular do Paulo? O app fecha na hora e pede o código de novo. O WhatsApp dele continua ligado ao Mister.</p><div class="bts2"><button class="bt2 perigo" type="button" data-desliga="pau">Desligar</button><button class="bt2" type="button" data-alterna="conf-pau">Cancelar</button></div></div>
+<p class="ok2" id="ok-pau" tabindex="-1" hidden>Desligado agora. Para voltar, o Paulo entra de novo com o código.</p></div>
+<div class="pe"><div><b>Júlia</b><small>Gerente · Loja Shopping</small></div><div><span class="rt">WhatsApp</span>Ligado</div><div><span class="rt">App do Mister</span>Ainda não entrou</div><div class="ac"></div></div>
+</div>
+</div></div></div></div>
+<figcaption><b>O que acontece aqui:</b> cada pessoa aparece com o WhatsApp e o celular do app. "Desligar este celular" serve para o celular perdido ou para quem saiu da empresa; o WhatsApp continua.</figcaption></figure>
+
+<figure class="caso larg"><h2>No Regem: o cartão do app no Resumo do Mister</h2>
+<div class="jan"><div class="jan-b"><i></i><i></i><i></i><span>Regem · Mister</span></div>
+<div class="app">
+<nav class="lado" aria-label="Menu do Regem, tela do resumo"><div class="marca">Regem</div><ul><li>Dashboard</li><li>Delivery</li><li>Atendimento</li><li>Estoque</li><li>Financeiro</li><li>Pessoas</li><li>Relatórios</li><li class="atual" aria-current="page">Mister</li><li>Visão C&amp;O</li></ul></nav>
+<div class="principal">
+<div class="topo"><span class="onde">Mister › Resumo</span><span class="sub2">Lanchonete Exemplo · todas as lojas</span></div>
+<div class="corpo">
+<div class="partes"><span class="parte atual">Resumo</span><span class="parte">Pessoas</span><span class="parte">IA e uso</span><span class="parte">Avisos e relatórios</span><span class="parte">Regras</span></div>
+<div class="kg">
+<div class="kc"><span class="kn">WhatsApp do Mister</span><b><span class="mono">4</span> pessoas</b><span class="kd">ligadas ao número do Mister</span></div>
+<div class="kc dest"><span class="kn">App do Mister <span class="selo ok">Ativo</span></span><b><span class="mono">3</span> de <span class="mono">4</span></b><span class="kd">pessoas usam o app no celular</span>
+<ul><li>Neste mês: <b class="mono">214</b> perguntas no app, <b class="mono">151</b> por voz.</li><li>A IA do app está incluída no plano.</li><li>Podem usar: presidente, C&amp;O e gerente.</li></ul></div>
+<div class="kc"><span class="kn">Fotos e áudios do mês</span><b><span class="mono">188</span> de <span class="mono">500</span></b><span class="kd">que o Mister ainda pode ler em dezembro</span></div>
+<div class="kc"><span class="kn">Sua conta</span><b><span class="mono">4</span> celulares</b><span class="kd">ligados ao Mister. Ninguém novo entrou nesta semana.</span></div>
+</div>
+<div class="dica">Para instalar: procure "Mister · Regem" na loja de apps do celular e entre com o número do telefone.</div>
+</div></div></div></div>
+<figcaption><b>O que acontece aqui:</b> a loja vê o uso em números e o custo em linguagem de dono: a IA do app vem incluída no plano, sem dólar nem nome de modelo.</figcaption></figure>
+
+<figure class="caso larg"><h2>No Console da DMS: App do Mister</h2>
+<div class="jan con"><div class="so"><svg class="i p"><use href="#i-cad"/></svg>Console da DMS — só a DMS vê</div>
+<div class="app">
+<nav class="lado" aria-label="Menu do Console da DMS"><div class="marca">Console da DMS</div><ul><li>Empresas</li><li>Mister</li><li class="atual" aria-current="page">App do Mister</li><li>Atendente</li><li>Avisos</li><li>Usuários</li></ul></nav>
+<div class="principal">
+<div class="topo"><span class="onde">App do Mister</span><span class="sub2">Diretoria e Técnico · dezembro</span></div>
+<div class="corpo">
+<div class="kp">
+<div class="k"><span>Empresas com o app</span><b>12</b></div>
+<div class="k"><span>Pessoas ativas no mês</span><b>31</b></div>
+<div class="k"><span>Perguntas no app</span><b>2.140</b><small>1.455 por voz</small></div>
+<div class="k"><span>Custo do mês</span><b>US$&nbsp;48,30</b><small>US$&nbsp;1,56 por pessoa ativa: IA, voz e código de entrada</small></div>
+</div>
+<table class="tb"><caption class="sr">Uso do app do Mister por empresa, só contagens</caption>
+<thead><tr><th scope="col">Empresa</th><th scope="col">Pessoas</th><th scope="col">Perguntas</th><th scope="col">Por voz</th><th scope="col">Custo</th><th scope="col">Situação</th></tr></thead>
+<tbody>
+<tr><td data-rot="Empresa">Lanchonete Exemplo</td><td data-rot="Pessoas">3</td><td data-rot="Perguntas">214</td><td data-rot="Por voz">151</td><td data-rot="Custo">US$&nbsp;5,10</td><td data-rot="Situação"><span class="selo ok">Em dia</span></td></tr>
+<tr><td data-rot="Empresa">Pizzaria Exemplo</td><td data-rot="Pessoas">2</td><td data-rot="Perguntas">96</td><td data-rot="Por voz">61</td><td data-rot="Custo">US$&nbsp;2,30</td><td data-rot="Situação"><span class="selo ok">Em dia</span></td></tr>
+<tr><td data-rot="Empresa">Loja de demonstração</td><td data-rot="Pessoas">1</td><td data-rot="Perguntas">12</td><td data-rot="Por voz">6</td><td data-rot="Custo">US$&nbsp;0,20</td><td data-rot="Situação"><span class="selo neutro">Revisão das lojas de apps</span></td></tr>
+</tbody></table>
+<div class="c2">
+<div class="cc"><b>Avisos no celular</b><ul><li>Enviados: 1.204 · não entregues: 9</li><li>Android pelo Firebase; iPhone pelo serviço da Apple</li></ul></div>
+<div class="cc"><b>Versões do app</b><ul><li>Android 1.0.0 (3): na Play</li><li>iPhone 1.0.0 (1): em revisão na Apple</li></ul></div>
+<div class="cc"><b>Respostas denunciadas</b><ul><li>3 novas. A pessoa manda só a resposta denunciada; o Google Play exige o "Denunciar".</li></ul><button class="bt2" type="button">Ver as denúncias</button></div>
+<div class="cc"><b>Desligar o app de uma pessoa</b><p>Com o motivo, confirmado por quem desliga. A pessoa vê "Este celular saiu do Mister".</p><button class="bt2" type="button">Desligar…</button></div>
+</div>
+<p class="nunca">Nunca aparece aqui: o texto das conversas (só a resposta que a própria pessoa denunciou e mandou), o telefone das pessoas e a chave de IA de uma loja.</p>
+</div></div></div></div>
+<figcaption><b>O que acontece aqui:</b> só a Diretoria e o Técnico entram. Dólar, versões e falhas ficam aqui; nada disso vai ao app nem à tela da loja.</figcaption></figure>
+
+</div></div></section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section role="tabpanel" id="p-notas" aria-labelledby="t-notas" tabindex="0" hidden>
+<div class="pagina notas">
+<div class="cab"><h1>Notas e decisões</h1>
+<p class="sub">As decisões do app do Mister na versão 2.1 do plano, com a recomendada primeiro, as fases, o corte entre a loja e a DMS e as regras das lojas de apps. Protótipo a aprovar.</p></div>
+
+<h2 class="sec">As decisões</h2>
+<div class="decs">
+<article class="dec"><h3><span class="mono">D-AG-71</span>O que é o app</h3><p><span class="rec">A · recomendada</span>Uma conversa com o Mister, por texto e voz, apresentado como "a IA do Regem", com respostas em cartões, gráficos e relatórios. O cérebro é o mesmo Mister do WhatsApp: as mesmas consultas, as mesmas permissões e o mesmo PIN. O WhatsApp continua.</p><p class="alt"><span class="bb">B</span>Um app de painéis próprios, com o Mister num canto.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-72</span>Como se vende</h3><p><span class="rec">A · recomendada</span>Recurso pago à parte, contratado com a DMS fora do app. O app é grátis na App Store e no Google Play e só abre para quem contratou. Dentro dele, nenhum preço, botão ou link de compra.</p><p class="alt"><span class="bb">B</span>Vender dentro do app, com a comissão das lojas, de 15% a 30%, e as regras de cada uma.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-73</span>Quem paga a IA do app</h3><p><span class="rec">A · recomendada</span>A DMS, dentro do preço do recurso, com uso justo por pessoa e o Mister escolhendo o modelo mais barato que resolve, como hoje.</p><p class="alt"><span class="bb">B</span>Cada empresa paga pela chave própria de IA.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-74</span>Quem entra</h3><p><span class="rec">A · recomendada</span>Presidente, C&amp;O e gerente, com o Mister ligado e o app contratado. O servidor decide quais empresas e lojas cada um vê. O C&amp;O vê a empresa inteira até existir o C&amp;O de uma loja só (<span class="nw">D-AG-61</span>), e o app diz isso.</p><p class="alt"><span class="bb">B</span>Só o presidente na primeira fase.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-75</span>Como entra</h3><p><span class="rec">A · recomendada</span>O número do telefone e um código pelo WhatsApp oficial do Mister (SMS quando não há WhatsApp). Na primeira entrada, o aparelho fica registrado e a digital ou o rosto abrem o app depois. O código volta em aparelho novo, reinstalação ou 60 dias sem conversa. O PIN do Mister só autoriza ação, nunca abre o app. A voz nunca é senha.</p><p class="alt"><span class="bb">B</span>SMS como caminho principal.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-76</span>A voz</h3><p><span class="rec">A · recomendada</span>Falar e digitar na mesma conversa. "Segurar para falar" por padrão (o corte no meio da fala é a queixa nº 1 do mercado), com "falar sem segurar" como opção. A resposta falada é curta e o detalhe fica na tela; "Escreve isso" passa a resposta para texto. Primeiro, gravar e mandar (App F2); o modo só voz, em tempo real, depois de medir a F2 (App F6). IA de voz pronta "ao vivo", não: deixa de fora as consultas e o PIN do Mister.</p><p class="alt"><span class="bb">B</span>Começar já pelo modo ao vivo.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-77</span>O aviso no celular</h3><p><span class="rec">A · recomendada</span>O título sai sem valor em reais e sem dado sensível (regra 4.5.4 da Apple). O número aparece ao abrir, e a pessoa pode ligar o valor no aviso. O piso chega igual ao WhatsApp. Quem decide o que vira aviso continua a IA (regra de 14/12).</p><p class="alt"><span class="bb">B</span>O valor no título, de fábrica.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-78</span>A ordem</h3><p><span class="rec">A · recomendada</span>Android primeiro (Flutter, a mesma base dos apps do entregador e do atendimento); iPhone logo depois (compila no executor macOS do GitHub, grátis em repositório público; conta Apple de US$&nbsp;99 por ano). Aviso pelo Firebase, sem custo por mensagem, e pelo serviço da Apple.</p><p class="alt"><span class="bb">B</span>Os dois juntos.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-79</span>A base antes do app</h3><p><span class="rec">A · recomendada</span>Fazer antes, na AG0: a base de segurança do acesso da AG0 (o detalhe fica no plano da DMS), as instruções do Mister próprias para o app e a tela "IA e uso" em linguagem de dono.</p><p class="alt"><span class="bb">B</span>Fazer junto com o app.</p></article>
+<article class="dec"><h3><span class="mono">D-AG-87</span>Os métodos que só o app permite</h3><p><span class="rec">A · recomendada</span>Entram nas fases do app: bom dia falado, aviso com gráfico, toque para ver o porquê, placar do turno, o número na tela do celular, juntar o que não tem pressa, "você esteve fora" e o que você abre ensina, com o valor em reais desligado de fábrica na tela bloqueada. O porquê vai na App F3; bom dia, aviso com gráfico, placar, número na tela e juntar vão na App F4; "você esteve fora" e o que você abre ensina, na F3 ou na F4.</p><p class="alt"><span class="bb">B</span>Ficam para depois da primeira versão do app.</p></article>
+</div>
+
+<h2 class="sec">As fases do app</h2>
+<table class="fases"><caption class="sr">Fases do app do Mister</caption>
+<thead><tr><th scope="col">Fase</th><th scope="col">O que entrega</th><th scope="col">No protótipo</th></tr></thead>
+<tbody>
+<tr><td data-rot="Fase">App F0</td><td data-rot="O que entrega">Dentro da AG0, o que a <span class="nw">D-AG-79</span> pede: a base de segurança do acesso da AG0 (o detalhe fica no plano da DMS), as instruções do Mister para o app e a "IA e uso" em linguagem de dono.</td><td data-rot="No protótipo">Na loja e no console</td></tr>
+<tr><td data-rot="Fase">App F1</td><td data-rot="O que entrega">Android: entrar pelo telefone, escolher a empresa e a loja, a conversa por texto com cartões.</td><td data-rot="No protótipo">Entrar · Conversar · Agir</td></tr>
+<tr><td data-rot="Fase">App F2</td><td data-rot="O que entrega">A voz gravada: segurar para falar, a resposta falada curta, "escreve isso".</td><td data-rot="No protótipo">Conversar</td></tr>
+<tr><td data-rot="Fase">App F3</td><td data-rot="O que entrega">Gráficos e relatórios na tela, o "toque para ver o porquê", o resumo da semana.</td><td data-rot="No protótipo">Conversar · Agir</td></tr>
+<tr><td data-rot="Fase">App F4</td><td data-rot="O que entrega">Os avisos no celular, o bom dia falado, o placar do turno e o widget (o número na tela do celular).</td><td data-rot="No protótipo">Avisos</td></tr>
+<tr><td data-rot="Fase">App F5</td><td data-rot="O que entrega">iPhone e a publicação nas duas lojas de apps; a conta de revisão é de uma loja de demonstração.</td><td data-rot="No protótipo">Entrar · Na loja e no console</td></tr>
+<tr><td data-rot="Fase">App F6</td><td data-rot="O que entrega">O modo só voz em tempo real, depois de medir a F2.</td><td data-rot="No protótipo">Fora deste protótipo</td></tr>
+</tbody></table>
+
+<h2 class="sec">O que vai à loja e o que fica com a DMS</h2>
+<div class="dois">
+<div class="cartao loja"><h3>Loja: presidente, C&amp;O e gerente</h3><ul>
+<li>O resultado e o fato do negócio, com a comparação na mesma base ("até as 14h") e o que fazer.</li>
+<li>O custo em reais e por resultado: "a IA do app está incluída no plano".</li>
+<li>A própria conta: os celulares ligados, a entrada estranha e o "Não reconheço".</li>
+<li>O efeito de um problema, só quando a loja precisa agir: "o computador do Regem na loja parou de responder, e há 3 pedidos esperando".</li>
+<li>A "Situação do Regem", as "Novidades" e o "Suporte do Regem", em linguagem de dono.</li>
+</ul></div>
+<div class="cartao dms"><h3>DMS: Diretoria e Técnico, no console e nos alertas do hub</h3><ul>
+<li>O uso por empresa, o custo em dólar e por modelo, a voz e os códigos de entrada.</li>
+<li>As versões do app, os avisos que não chegaram e a situação técnica das ligações.</li>
+<li>As respostas denunciadas e a qualidade do Mister.</li>
+<li>O vigia de código e a Sentinela: nunca no app, no Mister nem na tela da loja.</li>
+<li>A conta do revisor das lojas de apps e o desligar de uma pessoa, com o motivo.</li>
+</ul></div>
+</div>
+
+<h2 class="sec">As regras das lojas de apps</h2>
+<div class="cartao"><ul>
+<li><b>Apple 3.1.3(c).</b> O app vendido só a empresas, para quem trabalha nelas, pode liberar o que a empresa comprou fora. É o caminho do Mister: a empresa contrata o Regem, e o app libera para o presidente, o C&amp;O e o gerente. Se a Apple aceita a loja pequena em que o dono contrata e usa sozinho: [confirmar] no primeiro envio.</li>
+<li><b>Apple 4.5.4.</b> O aviso não leva informação pessoal sensível ou confidencial, e promoção só com consentimento. Por isso, o título sai sem valor em reais, e nenhum aviso oferece o app.</li>
+<li><b>Google Play, só de consumo.</b> Qualquer app pode só dar acesso ao que a pessoa pagou fora. Nada se vende no app, e nenhum botão, link ou mensagem leva a outro pagamento.</li>
+<li><b>Também valem.</b> Apple 5.1.2(i): dizer para onde vão os dados, inclusive para a IA de fora, e pedir o aceite antes. Apple 5.1.1(v) e Google: excluir a conta dentro do app. Apple 2.5.14: sinal claro enquanto grava. Google: "Denunciar" a resposta da IA sem sair do app. Android e Play: declarar o uso do microfone, com vídeo.</li>
+</ul></div>
+
+<h2 class="sec">O que fica de fora</h2>
+<div class="cartao"><ul>
+<li>Preço, botão ou link de compra dentro do app (<span class="nw">D-AG-72</span>).</li>
+<li>IA de voz pronta "ao vivo": deixaria de fora as consultas e o PIN do Mister (<span class="nw">D-AG-76</span>).</li>
+<li>A voz como senha, e o PIN para abrir o app (<span class="nw">D-AG-75</span>).</li>
+<li>Valor em reais no título do aviso e na tela bloqueada, de fábrica (<span class="nw">D-AG-77</span> e <span class="nw">D-AG-87</span>).</li>
+<li>Console, vigia de código, Sentinela, custo da DMS e relatório interno, no app e no pacote do app.</li>
+<li>Gráfico de pizza ou de velocímetro, e tela montada na hora pela IA: o app usa peças prontas, preenchidas pelo Regem.</li>
+<li>Comparar com outras empresas e aviso pela localização do celular.</li>
+<li>Começar a gravar com o app fechado: a gravação começa sempre com o app aberto.</li>
+<li>O modo só voz em tempo real, até medir a App F2 (fica para a App F6).</li>
+</ul></div>
+
+<h2 class="sec">A confirmar</h2>
+<div class="cartao"><ul>
+<li>Se a Apple aceita a 3.1.3(c) para a loja pequena em que o dono contrata e usa sozinho.</li>
+<li>Se a revisão da Apple aceita seguir gravando com a tela bloqueada (regra 2.5.4).</li>
+<li>A empresa da voz, depois do teste às cegas com respostas reais do Mister.</li>
+<li>O tamanho da franquia de fotos e áudios do mês e o que o app faz quando ela acaba: avisar antes e seguir por texto.</li>
+<li>Se a Apple aceita a conta de demonstração com um número de teste e código fixo.</li>
+<li>A base legal para aprender com o que a pessoa abre no app ("o que você abre ensina"), com o advogado. Até a resposta, "Aprender com o que eu abro" vem desligado; se a decisão for nascer ligado, o aviso de "Antes de começar" continua no primeiro uso.</li>
+<li>Na empresa que ligou "Pedir o PIN para valores e dados de pessoas" no Mister: se a digital ou o rosto valem como essa sessão, pelo mesmo prazo (6, 12 ou 24 horas), ou se o app pede o PIN antes de mostrar valores em reais e dados de pessoas.</li>
+</ul></div>
+</div></section>
+
+</main>
+<script>
+(function () {
+  const d = document, R = d.documentElement;
+  d.querySelectorAll('svg:not([role])').forEach((s) => s.setAttribute('aria-hidden', 'true'));
+
+  // abas: role="tab", setas do teclado e o endereço (#entrar, #conversar, #agir, #avisos, #na-loja, #notas)
+  const abas = [...d.querySelectorAll('[role="tab"]')];
+  const nomes = abas.map((t) => t.dataset.aba);
+  const abre = (n, foco) => abas.forEach((t) => {
+    const s = t.dataset.aba === n;
+    t.setAttribute('aria-selected', String(s));
+    t.tabIndex = s ? 0 : -1;
+    d.getElementById('p-' + t.dataset.aba).hidden = !s;
+    if (s && foco) t.focus();
+  });
+  const marca = (n) => history.replaceState(null, '', '#' + n);
+  const peloHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (nomes.includes(h)) abre(h); };
+  addEventListener('hashchange', peloHash);
+  peloHash();
+
+  // tema das telas do celular (segue o do sistema na primeira vez): dois botões, Claro e Escuro
+  const tCla = d.getElementById('tema-claro'), tEsc = d.getElementById('tema-escuro');
+  if (!R.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) R.dataset.theme = 'dark';
+  const pinta = () => {
+    const esc = R.dataset.theme === 'dark';
+    tEsc.setAttribute('aria-pressed', String(esc));
+    tCla.setAttribute('aria-pressed', String(!esc));
+  };
+  pinta();
+  new MutationObserver(pinta).observe(R, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // a folha da loja: diálogo que trava o resto (o Tab fica dentro) e as lojas como escolha única
+  let quem = null;
+  const marcaLoja = (op) => {
+    op.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]').forEach((x) => {
+      const s = x === op;
+      x.setAttribute('aria-checked', String(s));
+      x.tabIndex = s ? 0 : -1;
+    });
+    if (quem) quem.querySelector('[data-rot]').textContent = op.dataset.loja;
+  };
+  const abreFolha = (b) => {
+    const f = d.getElementById(b.dataset.folha);
+    f.hidden = false; b.setAttribute('aria-expanded', 'true'); quem = b;
+    (f.querySelector('[role="radio"][aria-checked="true"]') || f.querySelector('button')).focus();
+  };
+  const fecha = (f) => {
+    if (!f) return;
+    f.hidden = true;
+    if (quem) { quem.setAttribute('aria-expanded', 'false'); quem.focus(); quem = null; }
+  };
+
+  const alterna = (id) => {
+    const x = d.getElementById(id), abrir = x.hidden, dentro = x.contains(d.activeElement);
+    x.hidden = !abrir;
+    const donos = d.querySelectorAll('[aria-controls="' + id + '"][aria-expanded]');
+    donos.forEach((o) => o.setAttribute('aria-expanded', String(abrir)));
+    if (!abrir && dentro && donos[0]) donos[0].focus();
+  };
+  const desliga = (id) => {
+    d.getElementById('conf-' + id).hidden = true;
+    const ok = d.getElementById('ok-' + id), o = d.querySelector('[aria-controls="conf-' + id + '"][aria-expanded]');
+    ok.hidden = false;
+    if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; }
+    ok.focus();
+  };
+  // "Denunciar": depois do "Mandar", só aquela resposta vai ao Suporte do Regem
+  const denuncia = (id) => {
+    d.getElementById('dn-' + id).hidden = true;
+    const o = d.querySelector('[aria-controls="dn-' + id + '"][aria-expanded]'), ok = d.getElementById('dn-ok-' + id);
+    if (o) { o.setAttribute('aria-expanded', 'false'); o.disabled = true; o.textContent = 'Denunciada'; }
+    ok.hidden = false; ok.focus();
+  };
+
+  // o teclado do PIN: 4 números e o "Feito"
+  const pin = (p, b) => {
+    let v = p.dataset.v || '';
+    if (b.hasAttribute('data-volta')) { v = ''; p.querySelector('.feito').hidden = true; p.querySelector('.pin-k').hidden = false; }
+    else if (v.length >= 4) return;
+    else if (b.dataset.d) v += b.dataset.d;
+    else if (b.hasAttribute('data-apaga')) v = v.slice(0, -1);
+    else if (b.hasAttribute('data-limpa')) v = '';
+    p.dataset.v = v;
+    p.querySelectorAll('.dots i').forEach((i, k) => i.classList.toggle('ch', k < v.length));
+    p.querySelector('.pin-n').textContent = v.length < 4 ? v.length + ' de 4' : 'Conferindo…';
+    if (v.length === 4) setTimeout(() => {
+      p.querySelector('.pin-k').hidden = true;
+      const f = p.querySelector('.feito'); f.hidden = false; f.focus();
+    }, 700);
+    else if (b.hasAttribute('data-volta')) p.querySelector('[data-d="1"]').focus();
+  };
+
+  d.addEventListener('click', (e) => {
+    if (e.target.classList && e.target.classList.contains('veu')) { fecha(e.target.closest('.fo')); return; }
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.getAttribute('role') === 'tab') { abre(b.dataset.aba); marca(b.dataset.aba); scrollTo(0, 0); return; }
+    if (b.dataset.tema) { R.dataset.theme = b.dataset.tema; return; }
+    if (b.dataset.folha) { abreFolha(b); return; }
+    if (b.getAttribute('role') === 'radio' && b.closest('.fo')) { marcaLoja(b); fecha(b.closest('.fo')); return; }
+    if (b.hasAttribute('data-fecha')) { fecha(b.closest('.fo')); return; }
+    if (b.dataset.alterna) { alterna(b.dataset.alterna); return; }
+    if (b.dataset.troca) {
+      b.dataset.troca.split(' ').forEach((id) => { const x = d.getElementById(id); x.hidden = !x.hidden; });
+      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      return;
+    }
+    if (b.dataset.desliga) { desliga(b.dataset.desliga); return; }
+    if (b.dataset.denuncia) { denuncia(b.dataset.denuncia); return; }
+    if (b.getAttribute('role') === 'switch') { b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true')); return; }
+    if (b.closest('.seg')) { b.closest('.seg').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); return; }
+    const p = b.closest('[data-pin]');
+    if (p) pin(p, b);
+  });
+
+  // "Segure para falar": gravando enquanto o dedo, o mouse ou a tecla segura
+  const grava = (b, on) => {
+    const c = b.closest('.comp'), t = c.querySelector('.grav .mono');
+    c.classList.toggle('gravando', on);
+    b.setAttribute('aria-pressed', String(on));
+    clearInterval(b._t);
+    if (on) { let s = 0; t.textContent = '0:00'; b._t = setInterval(() => { s = Math.min(s + 1, 59); t.textContent = '0:' + String(s).padStart(2, '0'); }, 1000); }
+  };
+  d.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-segure]');
+    if (!b) return;
+    e.preventDefault();
+    try { b.setPointerCapture(e.pointerId); } catch (_) { /* sem captura */ }
+    grava(b, true);
+  });
+  const solta = () => d.querySelectorAll('[data-segure][aria-pressed="true"]').forEach((b) => grava(b, false));
+  d.addEventListener('pointerup', solta);
+  d.addEventListener('pointercancel', solta);
+
+  d.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (t.getAttribute && t.getAttribute('role') === 'tab') {
+      const i = abas.indexOf(t);
+      const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: abas.length - 1 }[e.key];
+      if (k === undefined) return;
+      e.preventDefault();
+      const n = nomes[(k + abas.length) % abas.length];
+      abre(n, true); marca(n);
+      return;
+    }
+    // a folha aberta (e à vista: a aba dela pode ter sido trocada): Esc fecha, o Tab fica dentro e as setas escolhem a loja
+    const fo = [...d.querySelectorAll('.fo:not([hidden])')].find((f) => f.getClientRects().length > 0);
+    if (fo) {
+      if (e.key === 'Escape') { e.preventDefault(); fecha(fo); return; }
+      if (e.key === 'Tab') {
+        const foc = [...fo.querySelectorAll('button')].filter((x) => x.tabIndex >= 0 && !x.disabled);
+        const i = foc.indexOf(d.activeElement);
+        e.preventDefault();
+        foc[e.shiftKey ? (i <= 0 ? foc.length - 1 : i - 1) : (i + 1) % foc.length].focus();
+        return;
+      }
+      const r = t.closest && t.closest('[role="radio"]');
+      const passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (r && (passo || e.key === 'Home' || e.key === 'End')) {
+        e.preventDefault();
+        const ops = [...r.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')];
+        const i = ops.indexOf(r);
+        const n = e.key === 'Home' ? 0 : e.key === 'End' ? ops.length - 1 : (i + passo + ops.length) % ops.length;
+        marcaLoja(ops[n]); ops[n].focus();
+        return;
+      }
+    }
+    const m = t.closest && t.closest('[data-segure]');
+    if (m && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) grava(m, true); return; }
+  });
+  d.addEventListener('keyup', (e) => {
+    const m = e.target.closest && e.target.closest('[data-segure]');
+    if (m && (e.key === ' ' || e.key === 'Enter')) grava(m, false);
+  });
+})();
+</script>
+</body>
+</html>

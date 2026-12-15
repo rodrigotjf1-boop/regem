@@ -1,0 +1,300 @@
+# Plano — ponto oficial com a Secullum
+
+Versão 1 · 15/12/2026 · A APROVAR
+
+> Versão 2.1 do plano dos agentes da DMS (decisões D-AG-80 a D-AG-85, mesma numeração). Público: a DMS. Os termos técnicos
+> (API, NSR, AFD, AEJ, REP-P) ficam aqui de propósito; o que a loja vê está na seção 8, em linguagem de dono. Fontes lidas em
+> 15/12/2026, na lista do fim. [confirmar] = sem fonte confiável; [proposta] = sugestão nossa; exemplo inventado leva
+> "(exemplo)".
+
+## 0. O pedido do dono (15/12/2026)
+
+Adiantar a Secullum (Secullum RH) e integrá-la ao controle de ponto do Regem, para a loja ter o ponto oficial. O dono
+lembrou três coisas, a conferir: tem API, custa cerca de R$ 6,50 por colaborador e é homologada pela Portaria 671.
+
+- **API:** existe, pública e documentada, do plano Pro para cima [S4, S5, S6].
+- **R$ 6,50:** por colaborador, não achei. Na tabela de uma revenda, R$ 6,50 é o atendimento presencial por relógio, acima
+  de 5 relógios [R3]. O preço por funcionário vai à Secullum (pergunta 1).
+- **"Homologada":** o REP-P não tem homologação no Ministério; ele precisa de registro no INPI [L2, Q12]. A Secullum diz ter
+  o registro no atestado técnico e no comprovante (18/10/2026); o número não é público [S9] [confirmar].
+
+**Em uma frase:** a batida nasce num coletor da Secullum; o Regem lê e mostra, e o Mister conta. A lei fica com a Secullum.
+
+## 1. O que a Portaria 671 pede
+
+| Tema | Regra | Fonte |
+| --- | --- | --- |
+| Quem é obrigado | Mais de 20 trabalhadores no estabelecimento: anotar entrada e saída, manual, mecânica ou eletronicamente | L6 (CLT, art. 74) |
+| Quem escolhe o eletrônico | Usa REP-C, REP-A ou REP-P, sempre com o programa de tratamento (PTRP); pela leitura do artigo, vale também para quem tem 20 ou menos [confirmar com advogado trabalhista] | L1, art. 75 |
+| REP-P | Programa em servidor dedicado ou em nuvem, com registro no INPI e os requisitos do Anexo IX; sem homologação no Ministério | L1, arts. 78 e 91; L2, Q12 |
+| Coletores | Equipamentos, aparelhos ou programas que recebem a marcação e a mandam ao REP-P | L1, art. 75, p.u. |
+| Princípios | Temporalidade, integridade, autenticidade, irrefutabilidade, pessoalidade e auditabilidade; não restringir horário, não marcar sozinho, não exigir autorização para hora extra, não alterar o que o empregado marcou | L7, art. 31; L1, art. 74 |
+| Comprovante | NSR, empregador, local, nome e CPF, data e hora, número do INPI e o resumo SHA-256; impresso ou PDF assinado (PAdES); o trabalhador acessa depois de cada marcação | L1, arts. 79, 80 e 88; L2, Q30 e Q40 |
+| AFD | No REP-P sai do armazenamento, com a marcação no registro tipo 7 (com o CPF) e a assinatura do desenvolvedor; o programa de tratamento não gera AFD para efeito legal | L1, arts. 81 e 88, Anexo IX; L4 |
+| AEJ e espelho | O PTRP gera os dois; o tratamento só completa omissões ou indica marcação indevida, sempre com o horário contratual | L1, arts. 82 a 84; L2, Q55 a Q57 |
+| NSR | Uma sequência por estabelecimento (CNPJ ou CPF), começando em 1 | L1, Anexo IX; L2, Q41 |
+| Relógio e identificação | Hora Legal Brasileira, até 30 s de diferença; o coletor mostra hora, minuto e segundo; identificação "de forma inequívoca" | L1, Anexo IX, itens 2, 3 e 8.1 |
+| Sem internet | Excepcional; a marcação vai ao REP-P assim que o coletor volta; não é obrigatório oferecer | L1, Anexo IX, itens 4 e 5; L2, Q52 |
+| Atestado técnico | O fabricante entrega, assinado; o empregador só usa o sistema com ele | L1, art. 89; L2, Q45 |
+| Outros sistemas | O Auditor-Fiscal pode pedir os dados de sistemas que permitam aferir a jornada | L1, art. 100 |
+| LGPD | O empregador e quem trata os dados seguem a LGPD | L1, art. 101 |
+| Vigência | Arts. 72 a 101 e Anexo IX em vigor no texto de 08/12/2026; só o parágrafo único do art. 83 foi revogado; a Portaria Consolidada MTE nº 1/2025 não revogou trecho do ponto | L1, L5 |
+
+## 2. A Secullum
+
+**A empresa.** Desde 1999, em Campo Bom (RS); mais de 800 revendas; diz que mais de 7 milhões de pessoas usam os sistemas
+[S2, S12]. Uma matéria de 16/03/2026 cita mais de 150 mil empresas e mais de 100 funcionários [S11]. Venda e suporte pelas
+revendas; quem não acha a revenda fala com a Secullum [S4, S7].
+
+**Os produtos.** Secullum RH, o antigo Ponto Web, nos planos Basic, Pro e Ultimate [S1, S3]; a Central do Funcionário, que
+ela descreve como "um REP-P para uso individual conforme a Portaria 671" [S3]; o Ponto Virtual, tablet com reconhecimento
+facial que registra sem internet [S3]; a comunicação com relógios de várias marcas (Henry, Control iD, Topdata, Dimep, ZK,
+Hikvision, Intelbras e outras), alguns "em modo REP-P" [S6]; e a Auditoria Preventiva por IA, de 2026 [S9, S11]. O antigo
+Ponto Secullum 4 foi descontinuado; a licença comprada ficou sem a Portaria 671 [S10].
+
+**O que ela cobre da Portaria** [S9]: o AFD de REP-P e o AEJ na "Geração de Arquivos Fiscais" desde 11/12/2022; o
+comprovante de REP-P nas telas de Cartão Ponto e Ponto Diário desde 06/04/2026; o registro no INPI no atestado e no
+comprovante, atualizado em 18/10/2026. A assinatura do cartão ponto é do plano Pro [S3] e não aparece na API [S5, S6].
+
+**A API.**
+
+- Swagger com 75 operações, manual de 78 páginas e programa de exemplo no GitHub [S5, S6, S8]. Só do Pro para cima, com TLS
+  1.2 ou maior [S4, S5]; liga-se em "Manutenção > Integração com Sistemas" [S8].
+- Entra com e-mail e senha de uma Conta Secullum (OAuth2 do tipo "password"). O manual e o swagger não mostram chave de
+  aplicativo, conta de serviço nem aviso de volta (webhook) [S5, S6]; as perguntas 4 e 13 confirmam. A validade do token e
+  a segunda etapa: [confirmar].
+- Lê as batidas (`GET /Batidas`) e a fonte de dados (`GET /FonteDados/APartirDoId`, até 5.000 registros por vez, a partir
+  de um id) [S5, S6].
+- Calcula o espelho em números (`POST /Calcular` e `/Calcular/SomenteTotais`): uma pessoa e até um mês por chamada, 100
+  chamadas por hora para o banco inteiro [S5, S6].
+- Grava a inclusão de ponto, a batida manual e a desconsideração (com motivo), a justificativa e os cadastros [S5, S6].
+- Não devolve o AFD nem o AEJ: eles saem da tela do sistema [S5, S9]. O manual e o swagger divergem em duas rotas (gravar
+  horário e pendências) [confirmar].
+
+## 3. Os quatro jeitos e a recomendação (D-AG-80)
+
+| | A — a Secullum registra, o Regem lê | B — o Regem coleta, a Secullum registra | C — os dois | D — o Regem vira REP-P |
+| --- | --- | --- | --- | --- |
+| Onde se bate | App, tablet ou relógio da Secullum | Terminal do Regem | Os coletores da Secullum e o terminal do Regem | Terminal do Regem |
+| REP-P e PTRP | Secullum | Secullum | Secullum | Regem |
+| Os dados | O Regem lê a fonte de dados, as batidas e os cálculos | O Regem manda a marcação (`InclusaoPonto/Incluir`) e lê a situação | Os dois | Nada vai à Secullum |
+| AFD, AEJ, comprovante, atestado | Da Secullum | Da Secullum, se ela aceitar a marcação como original [confirmar] | Da Secullum | Do Regem: INPI, ICP-Brasil, PAdES, CAdES e atestado |
+| A Portaria | Uso normal de um REP-P registrado (arts. 75 e 78) | Programa pode ser coletor (art. 75, p.u.), com hora e segundos e identificação inequívoca (Anexo IX, 3 e 8.1) | Igual a A e B | Todo o Anexo IX e os arts. 79 a 91 |
+| Risco legal (nossa leitura) | Baixo | Médio | Médio | Alto |
+
+**D-AG-80 — recomendada:** o Jeito A agora. A batida nasce num coletor da Secullum (app, tablet ou relógio), e o Regem só
+lê, mostra e o Mister conta. A lei fica inteira com a Secullum. O terminal do Regem como mais um coletor (Jeito C) só depois
+das respostas por escrito da Secullum. O Regem
+virar REP-P sozinho (Jeito D) fica fora. *A outra:* o terminal do Regem manda a batida à Secullum desde o começo (Jeito B).
+
+- Com o ponto oficial ligado numa loja, o terminal do Regem não registra um segundo ponto nela: o Auditor pode pedir os
+  dados de outros sistemas (art. 100), e dois registros diferentes viram prova contra a loja [inferência].
+- No Jeito A, o ajuste do ponto oficial (esquecimento, desconsideração, abono) se faz na Secullum, e o Mister mostra o
+  caminho. Se um dia o Regem gravar ajuste pela API, ele vai como batida manual com motivo, que é tratamento e aparece como
+  incluída no espelho, nunca como batida do empregado (arts. 74 e 84; L2, Q55 e Q56).
+
+## 4. Como o Regem lê sem aviso da Secullum
+
+- **Sem aviso de volta** na documentação [S5, S6], o Regem lê de tempos em tempos. A leitura roda na nuvem da DMS, onde
+  fica a credencial.
+- **O cursor por id.** Por banco, o Regem guarda o último id lido da fonte de dados e pede a partir dele, em páginas de até
+  5.000 [S6]. A rota devolve "id maior ou igual": o repetido sai pelo id. Até a Secullum confirmar que o id só cresce, também
+  na marcação feita sem internet e processada depois (pergunta 13), o Regem relê uma janela para trás e casa pelo id.
+- **O dia sai das marcações.** Quem bateu, os atrasos e as faltas do dia saem da leitura das marcações, e o Regem faz a
+  conta contra a escala.
+- **Os totais por pessoa e por mês** saem do cálculo da Secullum: uma pessoa e até um mês por chamada, 100 chamadas por hora
+  para o banco inteiro, que pode juntar várias lojas [S5, S6]. O cálculo entra numa fila, uma pessoa por vez, no fechamento
+  do mês; o resultado fica guardado, e o Mister lê a cópia. Pergunta do Mister nunca vira chamada à Secullum. Uma rede de 3
+  lojas com 30 pessoas em cada gasta 90 chamadas para fechar o mês (exemplo).
+- **Muitas lojas ao mesmo tempo:** as empresas em paralelo, com limite; dentro de uma empresa, uma leitura por vez.
+- **"Não li" não é "ninguém bateu".** A leitura que falha fica marcada como não lida, e a tela e o Mister dizem isso.
+- A frequência de leitura aceita e os limites das outras rotas: [confirmar] (pergunta 13).
+
+## 5. O mapa Regem → Secullum
+
+| No Regem | Na Secullum | Quando |
+| --- | --- | --- |
+| Empresa | Banco da Conta Secullum [confirmar se uma rede usa um banco só] | P1 |
+| Loja | Empresa (chave: o documento; marca o uso de REP-P) | P1 |
+| Colaborador | Funcionário (CPF, PIS ou número da folha), casado pelo CPF | P1 |
+| Entrada, saída do intervalo, volta e saída | Colunas Entrada1 a Saida5 (até 5 pares) | P1, só leitura |
+| Espelho gerencial | `Calcular` e `Calcular/SomenteTotais` | P1, só leitura |
+| Escala e turno | Horário (número) [confirmar a gravação e a escala variável] | depois das respostas |
+| Esquecimento e desconsideração, com motivo | `CartaoPonto/Manual` e `DELETE /CartaoPonto` | depois das respostas |
+| Atestado e abono | Justificativa ou Afastamento | depois das respostas |
+| Batida no terminal do Regem | `InclusaoPonto/Incluir` | P2 |
+
+## 6. O cadastro e a LGPD (D-AG-84)
+
+**D-AG-84 — recomendada:** CPF no cadastro do colaborador, com a finalidade escrita e acesso restrito; o PIS só se a folha
+ou a Secullum exigir; o CNPJ de cada loja decidido com o dono (da configuração fiscal da loja ou de um campo novo). *A
+outra:* sem CPF, o que não serve: a Secullum identifica a pessoa por CPF ou PIS [S6], e a marcação do AFD leva o CPF [L4].
+
+- **Finalidade** (LGPD, art. 6º, I): identificar a pessoa no ponto oficial da Secullum. O CPF não serve a outro fim.
+- **Acesso:** a tela mostra o CPF mascarado; inteiro, só para quem tem a permissão de pessoas. Nunca vai ao Mister, à IA, ao
+  WhatsApp nem a relatório [proposta].
+- **Mínimo** (art. 6º, III): o CPF; o PIS só se exigido.
+- **Base legal** (art. 7º): a obrigação legal do ponto ou a execução do contrato de trabalho [confirmar com o advogado].
+- **Papéis:** a loja é a controladora; a DMS e a Secullum tratam em nome dela, com contrato de tratamento com a Secullum
+  (CPF, foto, localização; L1, art. 101; pergunta 15). A Política de Privacidade do Regem descreve o envio à Secullum.
+- O CPF entra por migration (a próxima livre na `origin/main`).
+
+## 7. A credencial (D-AG-83)
+
+**D-AG-83 — recomendada:** a loja cria na Secullum um usuário só para a ligação e informa uma vez; a DMS guarda no cofre.
+Nunca a senha de uma pessoa da loja [confirmar na pergunta 4 se há chave de integração]. *A outra:* a loja informa a senha
+de alguém.
+
+- **A regra do projeto:** a loja informa, a DMS conclui. Ela não cria app nem guarda segredo: informa o mínimo, quando a DMS
+  pede. A configuração, a guarda e a leitura são da DMS.
+- **Como:** o usuário da ligação tem acesso só às empresas da loja (a Secullum tem usuário restrito por empresa [S6]). A
+  loja informa o e-mail e a senha uma vez; a DMS confere na hora (lista os bancos), guarda cifrado do lado da distribuição, e
+  o segredo nunca volta pela API nem aparece na tela. A loja vê só "ligado" ou "precisa religar".
+- **Se a senha muda,** a leitura para; a DMS vê o erro no console, e a loja recebe só a frase 5 da seção 8.
+
+## 8. O que a loja vê (D-AG-85)
+
+**D-AG-85 — recomendada:** presença do dia, atrasos, faltas e horas extras do mês, em linguagem de dono, com o Mister
+contando; e a frase honesta quando a leitura não chegou ("Ainda não recebi o ponto de hoje"). A situação técnica da ligação
+fica com a DMS, salvo quando só a loja pode agir ("a senha da Secullum mudou"). *A outra:* mostrar tudo, inclusive a
+situação técnica.
+
+1. "Hoje, até as 10h, 12 de 14 bateram o ponto; ontem, na mesma hora, 14 de 14. Faltam a Ana e o João. Quer que eu pergunte
+   a eles?" (exemplo)
+2. "Esta semana houve 3 atrasos, de 9 minutos em média; na semana passada, 1. Dois foram no almoço. Quer ver a escala do
+   almoço?" (exemplo)
+3. "Novembro fechou com 18 horas extras e 2 faltas sem justificativa; outubro teve 12 horas e nenhuma falta. Quer ver as
+   faltas?" (exemplo)
+4. "Ainda não recebi o ponto de hoje. Assim que chegar, eu aviso." (exemplo)
+5. "O ponto parou de chegar porque a senha da Secullum mudou. Peça a quem cuida da Secullum para religar." (exemplo)
+
+- O número vai com a comparação da mesma base e o que fazer. O gerente vê só a loja dele. Nunca "ninguém bateu" quando a
+  leitura não chegou. Nada de API, NSR, AFD, AEJ, REP-P ou "integração" na frase.
+- Com o ponto oficial ligado, o espelho do Regem diz: "Prévia para a gestão. O ponto oficial da loja é o da Secullum."
+  [proposta]
+- Fica só com a DMS, no console: a última leitura, o erro, o limite, as divergências entre o Regem e a Secullum e a
+  credencial.
+
+## 9. O preço e quem contrata (D-AG-82)
+
+- **A Secullum não publica valores.** Preço único até 10 funcionários; acima disso, por funcionário, mais barato quanto mais
+  gente [S7]. Funções de RH só no Ultimate, cobradas à parte desde janeiro de 2025 [S7, S13]. Teste grátis de 15 dias [S1].
+  A API exige o Pro; custo à parte da API: nenhuma fonte oficial fala nisso [confirmar].
+- **Revendas, por mês:** Impacto, até 10 funcionários, R$ 79 (Basic), R$ 89 (Pro) e R$ 105 (Ultimate) [R1]; Loja do Ponto,
+  Ultimate até 10, R$ 75 [R2]; Virtuall (tabela da RM Relógios, sem data), licença de R$ 39,90, R$ 49,90 e R$ 59,90 mais o
+  atendimento remoto opcional de R$ 35, R$ 40 e R$ 45; de 11 a 50, licença de R$ 3,00, R$ 3,50 e R$ 5,00 e atendimento de
+  R$ 2,00 por funcionário; Gestão de Arquivos, R$ 0,65 por pessoa [R3].
+- **Conta para dimensionar** (tabela sem data [R3]): Pro com 25 funcionários = R$ 49,90 + 15 × R$ 3,50 = R$ 102,40 de
+  licença, ou R$ 172,40 com o atendimento remoto (exemplo).
+- **Falta confirmar** com a Secullum, por escrito: o preço por funcionário acima de 10, se há preço de R$ 6,50 por
+  colaborador, se a API custa à parte e se a DMS pode ser parceira (perguntas 1 a 3).
+- **D-AG-82 — recomendada:** a loja contrata direto (Secullum ou revenda); a DMS só faz a ligação e não revende no começo.
+  *A outra:* a DMS vira revenda ou parceira. O preço da ligação no Regem é decisão do dono.
+
+## 10. As 17 perguntas à Secullum (D-AG-81)
+
+**D-AG-81 — recomendada:** mandar as 17 perguntas por escrito (a carta está pronta) e só ligar depois das respostas. *A
+outra:* contratar o plano Pro e testar.
+
+1. O preço por funcionário acima de 10 em cada plano, com as faixas. Há preço de R$ 6,50 por colaborador?
+2. A API custa à parte ou vem no Pro? Há franquia de chamadas? O "Mais Cálculos Int. e Ext." tem a ver com o limite do
+   cálculo?
+3. A DMS pode ser revenda ou parceira de integração? Com que margem e obrigações?
+4. Existe conta de serviço, chave de aplicativo ou acesso sem a senha de uma pessoa? Qual a validade do token? A segunda
+   etapa derruba a integração?
+5. Um usuário de revenda enxerga os bancos de vários clientes? Com que permissão?
+6. Uma rede com várias lojas (CNPJs) usa um banco só, com uma "Empresa" por CNPJ? A sequência de NSR fica por CNPJ?
+7. A marcação enviada por `InclusaoPonto/Incluir` entra como original do REP-P (registro tipo 7)? Com que identificador de
+   coletor?
+8. Essa marcação precisa de aprovação? O que a deixa pendente ou rejeitada?
+9. O atestado técnico cobre a marcação vinda de um coletor de terceiro? Ele sai para o CNPJ matriz do cliente?
+10. Como o funcionário recebe o comprovante da marcação enviada pela API?
+11. Qual o número do registro do REP-P no INPI? O Ponto Virtual é REP-P ou coletor?
+12. A rota `POST /Horarios` existe? A `/Pendencias` saiu? Como cadastrar escala variável (folgas que mudam, 12x36, 6x1)?
+13. Quais os limites das outras rotas e a frequência de leitura aceita? Há aviso de volta (webhook) para marcação nova? Há
+    cálculo de várias pessoas numa chamada? O id da fonte de dados só cresce, também na marcação processada depois?
+14. Há rota, ou previsão, para o AFD, o AEJ e o espelho em PDF? A API mostra o saldo do banco de horas e a assinatura do
+    cartão ponto?
+15. Qual o contrato de tratamento de dados? Onde ficam os dados e por quanto tempo? Como sai a foto?
+16. Se o cliente sair, como leva o histórico (AFD, AEJ, espelhos) pelo prazo legal?
+17. Qual o acordo de disponibilidade da API e o canal de suporte técnico para quem integra?
+
+## 11. As alternativas
+
+"Homologado" é palavra de venda: o REP-P não tem homologação no Ministério [L2, Q12].
+
+| Empresa | Porte declarado | Preço público | API | REP-P |
+| --- | --- | --- | --- | --- |
+| Pontotel (2014, grupo Sankhya) [A1] | +4 mil empresas | Essencial "até R$ 153,00" por mês de 1 a 10 | v4 documentada; marcações e escalas; 500 chamadas por hora; "em alguns planos" | Diz ter certificação do Laboratório Synergia (UFMG); INPI não citado [confirmar] |
+| Oitchau (2017, por terceiros) [A2] | 500 mil usuários | Standard R$ 68 por mês, até 15 | Aberta nos três planos | "Certificado pelo INPI" |
+| Ahgora (TOTVS desde 2023) [A3] | +18 mil clientes (2023) | [confirmar] | [confirmar] | [confirmar] |
+| Sólides Ponto (antigo Tangerino) [A4] | +55 mil empresas na Sólides | Grátis até 10 | Não citada [confirmar] | Não diz [confirmar] |
+| Pontomais (VR) [A5] | [confirmar] | R$ 60 por mês (terceiros) | REST com token, contratada à parte | [confirmar] |
+
+## 12. As fases
+
+Cada fase espera o "pode" do dono. Migration: a próxima livre na `origin/main`. Tela nova só com protótipo aprovado.
+
+**Ponto P0 — a base.** A carta à Secullum e as respostas por escrito; o CPF no cadastro do colaborador, com a finalidade e o
+acesso da seção 6. *Testa:* o CPF mascarado para quem não tem a permissão; o CPF fora do Mister e da IA.
+
+**Ponto P1 — o Jeito A.** Ligar a conta da Secullum (a loja informa, a DMS guarda); ler as marcações pelo cursor e os totais
+pela fila do cálculo; mostrar no Regem a presença do dia, os atrasos, as faltas e as horas extras; o Mister contar, com a
+hora da leitura; o console mostrar a situação técnica de cada ligação. As tabelas novas são só da nuvem e entram na
+classificação do sincronismo. O protótipo das telas vem antes. *Testa:* nenhuma página relida duas vezes vira marcação em
+dobro; a leitura que falha aparece como "não recebi", nunca como falta; o cálculo nunca passa de 100 chamadas por hora no
+banco; uma empresa não vê o ponto de outra; a senha trocada vira a frase 5, sem detalhe técnico.
+
+**Ponto P2 — o Jeito C, só com as respostas por escrito.** O terminal do Regem como mais
+um coletor: a marcação vai pela inclusão de ponto, com a hora do servidor e a situação de cada envio; o comprovante vem da
+Secullum. *Testa:* a marcação aceita como original; a hora sempre a do servidor; o envio que falha fica pendente até o
+desfecho, sem marcar duas vezes.
+
+## 13. Os riscos
+
+1. **Credencial por senha de usuário:** se a loja troca a senha, a leitura para. O usuário é só da ligação (D-AG-83), e a
+   frase 5 diz o que fazer.
+2. **Sem aviso de volta na documentação:** a leitura é periódica, e a frequência aceita não está escrita (pergunta 13).
+3. **O limite do cálculo:** 100 chamadas por hora para o banco inteiro; a fila do fechamento, nunca chamada por pergunta.
+4. **O manual e o swagger divergem** em duas rotas (pergunta 12).
+5. **A escala do restaurante pode não caber no "Horário" da Secullum**, e o AEJ cobra o horário contratual (L2, Q57).
+6. **Dependência de terceiro:** o ponto legal mora na Secullum, que já descontinuou um produto [S10]; a pergunta 16 cobre a
+   saída.
+7. **Suporte por revenda:** um problema pode passar por DMS, revenda e Secullum.
+8. **Marcação sem internet com hora informada:** a API aceita qualquer hora nesse caso [S6]; no Jeito C, a hora é a do
+   servidor.
+9. **Dados pessoais:** CPF, foto e localização vão à Secullum; o contrato de tratamento vem antes (pergunta 15).
+10. **Preço sem tabela pública:** sem a resposta por escrito, a loja não sabe quanto vai pagar (perguntas 1 e 2).
+
+## Fontes (lidas em 15/12/2026)
+
+- **L1** Portaria MTP nº 671/2021, compilada em 08/12/2026:
+  <https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/legislacao/portarias-1/portarias-vigentes-3/WORDPortarian671de8denovembrode2021compilada08.12.20261.pdf>
+- **L2** Perguntas e Respostas da Portaria 671:
+  <https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/fiscalizacao-do-trabalho/Perguntas%20e%20Respostas%20REP>
+- **L4** Leiaute do AFD:
+  <https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/fiscalizacao-do-trabalho/leiaute-do-arquivo-fonte-de-dados-afd.pdf>
+- **L5** Portarias consolidadas:
+  <https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/legislacao/portarias-1/portarias-vigentes-3/portarias-consolidadas>
+- **L6** Lei 13.874/2019: <https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/lei/l13874.htm> · **L7** Decreto
+  10.854/2021: <https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/decreto/D10854.htm> · **LGPD** (Lei 13.709/2018):
+  <https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm>
+- **S1** <https://www.secullum.com.br/pt/produtos/secullum-rh> · **S2** <https://www.secullum.com.br/pt/sobre> · **S3**
+  <https://www.secullum.com.br/pt/produtos/secullum-rh/ponto> · **S4** <https://www.secullum.com.br/en/canal-cliente/perguntas/833>
+- **S5** swagger: <https://pontowebintegracaoexterna.secullum.com.br/swagger/v1/swagger.json> · **S6** manual:
+  <https://github.com/Secullum/PontoWebIntegracaoExternaExemplo/blob/master/Integracao_Externa_Ponto_Web.pdf>
+- **S7** <https://www.secullum.com.br/pt/perguntas-frequentes/1115> · **S8**
+  <https://github.com/Secullum/PontoWebIntegracaoExternaExemplo> · **S9**
+  <https://www.secullum.com.br/pt/perguntas-frequentes/1082> · **S10** <https://www.secullum.com.br/pt/perguntas-frequentes/1123>
+- **S11**
+  <https://www.jornaldocomercio.com/ge2/noticias/2026/03/1240836-ha-26-anos-no-mercado-startup-gaucha-voltada-a-solucoes-de-rh-lanca-primeira-ia.html>
+  · **S12** <https://www.b2bstack.com.br/product/ponto-secullum-web> · **S13** <https://www.secullum.com.br/pt/perguntas-frequentes/1096>
+- **R1** <https://loja.impactotecnologia.com.br/softwares-de-ponto/> · **R2**
+  <https://lojadoponto.com.br/sistema-de-ponto-web-ultimate-ate-10-funcionarios-plano-mensal.html> · **R3**
+  <https://virtuallsolutions.com.br/product.asp?k=0Wsd45S4T0H12Llg5Mj7sKM14hK0hy362xXkK2115bZb>
+- **A1** <https://pontotel.com.br/sobre-nos/>, <https://www.pontotel.com.br/planos/> e
+  <https://docs-api.pontotel.com.br/en/referencia/api/> · **A2** <https://www.oitchau.com.br/pricing/> e
+  <https://www.b2bstack.com.br/product/oitchau>
+- **A3** <https://neofeed.com.br/negocios/totvs-faz-ma-de-r-380-milhoes-e-reforca-seu-curriculo-na-area-de-rh/> · **A4**
+  <https://solides.com.br/produtos/controle-de-ponto-digital/> e <https://solides.com.br/modulos-gratuitos/> · **A5** <https://documenter.gw.postman.com/view/metadata/RWMCvVxN> e
+  <https://www.b2bstack.com.br/compare/ponto-secullum-web-vs-pontomais>
