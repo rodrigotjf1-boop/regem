@@ -303,6 +303,30 @@ intervalo mínimo  = jornada > 6h exige ≥ 1h de intervalo → sem marcação =
 - Banco de horas: fora do MVP; registrar decisão quando entrar.
 - Exportação AFD/AEJ (Portaria 671): próxima entrega do módulo ponto — os dados já suportam.
 
+### 3.1 Regras da escala (montagem) — `backend/src/common/regras-escala.ts` (cópia igual em `frontend/src/lib/`)
+
+```
+horas_do_dia    = (saida − entrada) − pausa               (a pausa não conta: CLT art. 71 § 2º)
+intervalo_min   = pelas horas_do_dia: > 6 h → 1 h; > 4 h → 15 min
+regra(data)     = 44 h e 1 folga até 15/12/2026; 42 h e 2 folgas de 16/12/2026 a 15/12/2027; 40 h e 2 depois
+semana          = segunda a domingo; limite = Σ regra(dia).horas ÷ 7 (a de 14–20/12/2026 = 42h34); folgas = ⌈Σ ÷ 7⌉ (2)
+horas_semana    = Σ horas_do_dia > limite → aviso (na 12x36: Σ do mês > Σ regra(dia).horas ÷ 7 — dez/2026 = 190h17)
+folgas_semana   = 7 − dias trabalhados < folgas → aviso (1 folga só com convenção/acordo coletivo; o mês ≥ ⌈2 × dias ÷ 7⌉)
+folga_curta     = do fim do turno antes ao começo do turno depois dos dias sem turno < 24 × repousos + 11 h → aviso
+                  (repousos = mín(dias sem turno, as folgas da semana): 35 h com 1, 59 h com 2; o dia a mais não conta)
+dias_seguidos   ≥ 7 → aviso (a folga vem em até 6 dias de trabalho)
+domingos        3 seguidos trabalhados → aviso (comércio: 1 a cada 3 semanas; mulheres: a cada 2)
+mesmo dia       turnos com menos de 11 h entre si = UMA jornada: cruzar barra; sem intervalo nenhum e > 6 h barra;
+                intervalo abaixo do mínimo avisa; vão > 2 h avisa; as horas somam no teto. Com 11 h ou mais: 2 jornadas
+teto_do_dia     5x2 = regra.horas ÷ 5 (8h48 → 8h24 → 8h) · 6x1 e 5x1 = ÷ 6 (só até 15/12/2026) · 4x3 = 10 h · 12x36 = 12 h
+6x1 e 5x1       só até 15/12/2026 (o servidor recusa gerar depois; a alocação avulsa de quem está cadastrado avisa o tipo)
+bloqueia        descanso < 11 h entre dias; jornada > 6 h sem intervalo (um turno ou turnos colados); dois turnos ao
+                mesmo tempo (na alocação avulsa, na troca de pessoa e na troca de horário; na geração, aviso)
+```
+
+Fontes: Emenda Constitucional 141/2026; Portaria MTE 2.041/2026 (compilada em 11/12/2026), arts. 3º, 4º, 5º, 8º e 16;
+Lei 10.101/2000, art. 6º; CLT, arts. 59, 59-A, 66, 67 e 71. Decisão: `decisoes-design.md` §6, 14/12/2026.
+
 ---
 
 ## 4. Integrações (mapa e prioridade)

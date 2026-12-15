@@ -63,7 +63,8 @@ descrever('as faltas da escala por loja (Postgres)', () => {
   afterAll(async () => {
     if (tenant) await pool.query('delete from empresa where id = $1', [tenant]);
     await pool.end();
-  });
+    // Apagar a empresa passa por todas as tabelas dela: com outra spec limpando junto, 5 s (o padrão) não bastam.
+  }, 60000);
 
   it('com uma loja, só as faltas dela, na lista e no resumo', async () => {
     expect(await nomes(lojaA)).toEqual({ lista: ['Maria da A'], resumo: ['Maria da A'] });

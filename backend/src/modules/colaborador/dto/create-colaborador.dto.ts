@@ -10,6 +10,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { TIPOS_DE_ESCALA } from '../../../common/regras-escala';
 
 export class CreateColaboradorDto {
   @IsString()
@@ -64,8 +65,10 @@ export class CreateColaboradorDto {
   @IsIn(['clt', 'horista', 'diarista', 'pj', 'autonomo'])
   vinculo?: string;
 
+  // Os mesmos tipos da escala. 6x1 e 5x1 ficam aceitos para o cadastro antigo salvar — a escala não os
+  // gera a partir de 16/12/2026 (regras-escala, tipoValeNaData).
   @IsOptional()
-  @IsIn(['5x2', '6x1', '5x1', '12x36', '4x3', 'horista', 'outro'])
+  @IsIn(TIPOS_DE_ESCALA)
   jornadaTipo?: string;
 
   @IsOptional()

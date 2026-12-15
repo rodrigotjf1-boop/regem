@@ -17,6 +17,20 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **A Escala com a jornada de 42 horas e 2 folgas por semana (14/12; ramo `fix/escala-42h-2-folgas`; sem migration) —
+  depois do `.exe` 1.30.20; vai no `.zip` (a API e a tela do servidor da loja); a nuvem vale no deploy do merge.** A
+  Emenda Constitucional 141/2026 começa em 16/12/2026: as regras da escala (`common/regras-escala.ts`, com a cópia da tela
+  em `lib/regras-escala.ts`) passam a contar pela DATA — 44 h e 1 folga até 15/12/2026, 42 h e 2 folgas até 15/12/2027,
+  40 h depois (a semana e o mês da virada somam o limite de cada dia: 42h34 em 14–20/12/2026). O teto do dia e o intervalo
+  contam as horas trabalhadas, sem a pausa (5x2: 8h24); a 6x1 e a 5x1 saem da geração para dias a partir de 16/12/2026 (o
+  servidor recusa com o motivo); avisos novos da semana acima do limite (na 12x36, a média do mês), da semana com menos de 2
+  folgas, da folga curta (24 h + as 11 h entre jornadas), de 7 dias seguidos, do 3º domingo seguido sem folga e dos dois
+  turnos no mesmo dia (almoço e jantar não barram mais como "descanso < 11 h"); a geração conta o que a pessoa já tem na
+  escala; o dia removido volta ao gerar de novo; a troca de pessoa e a troca de horário conferem o horário de verdade e os
+  vizinhos; o "Gerar escala" mostra o texto dos avisos e o Mister diz os avisos da troca de turno. Junto: a pessoa de outra
+  empresa não entra na escala (ERR-1784); a API da escala aceita só datas de 2000 a 2099 (ERR-1785). ERR-1783 a ERR-1787.
+  Sem `.exe`: não toca o edge nem o sync. **A conferir em 16/12:** o resultado do STF (`INICIO_42H` e o teto de 8h24 nos
+  dois arquivos, se mudar).
 - **A loja sem endereço no mapa não trava mais o "Entrar na fila" do app do entregador (12/12; ramo
   `fix/fila-loja-sem-coordenadas`; sem migration) — depois do `.exe` 1.30.20; só a nuvem: o controlador do entregador é
   `@CloudOnly()` e o app fala com `api.dmsregem.com`, então vale no deploy do merge; no servidor da loja o código vai junto

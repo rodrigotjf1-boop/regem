@@ -8,7 +8,21 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Dialogo } from '@/components/ui/sobreposto';
 import { JORNADAS } from '@/components/cadastros/constants';
+import {
+  avisosDaGeracao,
+  DATA_FIM_44H,
+  ehDia,
+  folgasSemanais,
+  gerarDiasTrabalho,
+  motivoDoTipoQueNaoVale,
+  pausaSugerida,
+  precisaPerguntarFolga,
+  regraDaSemana,
+  tipoValeNaData,
+  type Violacao,
+} from '@/lib/regras-escala';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,27 +35,9 @@ const PERIODOS = [
   { v: 'dia', l: '1 dia' },
   { v: '1', l: '1 mês' }, { v: '3', l: '3 meses' }, { v: '6', l: '6 meses' }, { v: '12', l: '1 ano' },
 ];
+// Quantos avisos da prévia aparecem antes do "e mais N".
+const PREVIA_MAX = 4;
 
-// Espelha regras-escala.ts (só para PRÉ-VISUALIZAR; o servidor é a fonte da verdade).
-const toMin = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + (m || 0); };
-const fromMin = (x: number) => { const t = ((Math.round(x) % 1440) + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
-function horasEntre(ini: string, fim: string) { let d = toMin(fim) - toMin(ini); if (d <= 0) d += 1440; return d / 60; }
-function pausaSugerida(entrada: string, saida: string) {
-  const jm = Math.round(horasEntre(entrada, saida) * 60);
-  const dur = jm / 60 > 6 ? 60 : jm / 60 > 4 ? 15 : 0;
-  if (!dur) return { pausaInicio: '', pausaFim: '' };
-  const ini = toMin(entrada) + Math.round(jm / 2 - dur / 2);
-  return { pausaInicio: fromMin(ini), pausaFim: fromMin(ini + dur) };
-}
-// Ciclo automático (folga anda sozinha): 12x36 e 5x1. Os que somam 7 (5x2/6x1/4x3)
-// são por dia da semana — o usuário escolhe os dias de folga.
-const ehCiclo = (t: string) => t === '12x36' || t === '5x1';
-// Nº EXATO de folgas que o tipo exige (soma 7). null = ciclo/livre.
-const folgasExigidas = (t: string): number | null =>
-  t === '5x2' ? 2 : t === '6x1' ? 1 : t === '4x3' ? 3 : null;
-// Jornada máxima/dia por tipo (espelha o backend) — base do alerta CLT. null = sem teto.
-const jornadaMaxima = (t: string): number | null =>
-  t === '12x36' ? 12 : t === '4x3' ? 11 : t === '5x2' || t === '5x1' ? 8.8 : t === '6x1' ? 7.34 : null;
 function addMeses(iso: string, m: number) {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() + m);
@@ -49,6 +45,8 @@ function addMeses(iso: string, m: number) {
   return d.toISOString().slice(0, 10);
 }
 
+// As regras (horas, folgas, teto do dia, 6x1 até 15/12/2026) vêm de `lib/regras-escala.ts`, a cópia do
+// arquivo do servidor: aqui são só a PRÉVIA; o servidor confere de novo, com o que a pessoa já tem na escala.
 export function GerarEscalaWizard({
   dataInicial,
   colabs,
@@ -71,8 +69,11 @@ export function GerarEscalaWizard({
   const colabIni = colabs.find((c) => c.id === colaboradorInicial);
   const [colaboradorId, setColaboradorId] = useState(colaboradorInicial ?? '');
   const [etiquetaId, setEtiquetaId] = useState(etiquetaInicial ?? '');
+  // O tipo do cadastro, se ainda vale no dia: a 6x1 e a 5x1 não valem a partir de 16/12/2026 (começa na 5x2).
   const [jornadaTipo, setJornadaTipo] = useState(
-    colabIni?.jornadaTipo && colabIni.jornadaTipo !== 'outro' ? colabIni.jornadaTipo : '5x2',
+    colabIni?.jornadaTipo && colabIni.jornadaTipo !== 'outro' && tipoValeNaData(colabIni.jornadaTipo, dataInicial)
+      ? colabIni.jornadaTipo
+      : '5x2',
   );
   const [horaInicio, setHoraInicio] = useState('08:00');
   const [horaFim, setHoraFim] = useState('16:00');
@@ -85,25 +86,52 @@ export function GerarEscalaWizard({
   const [feriadosFechar, setFeriadosFechar] = useState(true);
   const [respeitarClt, setRespeitarClt] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  // Depois de gerar com avisos: o resultado fica num diálogo até "Fechar".
+  const [resultado, setResultado] = useState<{ criadas: number; avisos: Violacao[]; soEstaLoja: boolean } | null>(null);
   const recorrente = periodo !== 'dia';
 
-  // Alerta CLT ao vivo: jornada (fim − início) acima do máximo do tipo de escala.
-  const jornadaHoras = horasEntre(horaInicio, horaFim);
-  const maxJornada = jornadaMaxima(jornadaTipo);
-  const cltForaDaLei = respeitarClt && maxJornada != null && jornadaHoras > maxJornada + 0.02;
-
   // Pausa efetiva = editada pelo usuário, ou a sugerida pela CLT.
-  const pausaIni = pausaInicio || pausa.pausaInicio;
-  const pausaF = pausaFim || pausa.pausaFim;
+  const pausaIni = pausaInicio || pausa.pausaInicio || '';
+  const pausaF = pausaFim || pausa.pausaFim || '';
+  // O campo de data pode ficar vazio (apagado) ou com um ano que não serve: aí nada é calculado.
+  const diaValido = ehDia(dataInicio);
   const dataFim = useMemo(
-    () => (recorrente ? addMeses(dataInicio, Number(periodo)) : dataInicio),
-    [dataInicio, periodo, recorrente],
+    () => (!diaValido ? '' : recorrente ? addMeses(dataInicio, Number(periodo)) : dataInicio),
+    [diaValido, dataInicio, periodo, recorrente],
   );
-  // Folga editável em todo tipo por dia da semana (5x2/6x1/4x3); só 5x1 e 12x36
-  // (ciclos) não escolhem os dias. No modo "1 dia" a folga é ignorada na geração.
-  const perguntaFolga = !ehCiclo(jornadaTipo);
+  // A data que decide a regra (a final do período); sem data válida, a do dia em que a janela abriu.
+  const dataDaRegra = ehDia(dataFim) ? dataFim : dataInicial;
+  const turno = useMemo(
+    () => ({ horaInicio, horaFim, pausaInicio: pausaIni || null, pausaFim: pausaF || null }),
+    [horaInicio, horaFim, pausaIni, pausaF],
+  );
 
-  const need = folgasExigidas(jornadaTipo);
+  // O tipo escolhido ainda vale no último dia do período? (6x1 e 5x1: só até 15/12/2026.)
+  const tipoVale = tipoValeNaData(jornadaTipo, dataDaRegra);
+  const tiposDaLista = JORNADAS.filter(
+    (j) => j.value !== 'outro' && (j.value === jornadaTipo || tipoValeNaData(j.value, dataDaRegra)),
+  );
+
+  // Folga editável em todo tipo por dia da semana (5x2/4x3, e a 6x1 até 15/12/2026); 5x1 e 12x36 (ciclos)
+  // não escolhem os dias. No modo "1 dia" a folga é ignorada na geração.
+  const perguntaFolga = precisaPerguntarFolga(jornadaTipo);
+  const need = folgasSemanais(jornadaTipo);
+  // Horista e outro: a lei pede 2 folgas por semana a partir de 16/12/2026 — menos vira AVISO (como no
+  // servidor; os avisos não barram). A tela só não deixa marcar nenhuma.
+  const folgasDaLei = regraDaSemana(dataDaRegra).folgasSemana;
+
+  // A prévia dos avisos da lei pelo padrão escolhido (sem o que a pessoa já tem — isso o servidor confere):
+  // o teto do dia em cada regra do período, o intervalo, as horas e folgas da semana, os domingos.
+  const previa = useMemo(() => {
+    if (!respeitarClt || !tipoVale || !diaValido || !ehDia(dataFim)) return [] as Violacao[];
+    const dias = gerarDiasTrabalho({
+      jornadaTipo,
+      dataInicio,
+      dataFim,
+      folgasSemana: recorrente && perguntaFolga ? folgas : [],
+    });
+    return avisosDaGeracao({ jornadaTipo, turno, dias, outras: [], de: dataInicio, ate: dataFim });
+  }, [respeitarClt, tipoVale, diaValido, jornadaTipo, dataInicio, dataFim, recorrente, perguntaFolga, folgas, turno]);
 
   // Filtra colaboradores pela função da vaga (etiqueta) → não mostra gente de
   // outro setor. Vaga sem função selecionada = mostra todos.
@@ -129,16 +157,16 @@ export function GerarEscalaWizard({
     }
   }
 
-  // Troca de tipo respeita a regra: apara folgas a mais (ex.: 5x2→6x1 mantém 1).
+  // Troca de tipo respeita a regra: apara folgas a mais (ex.: 5x2→4x3 mantém as marcadas, até 3).
   function trocarTipo(t: string) {
     setJornadaTipo(t);
-    const n = folgasExigidas(t);
+    const n = folgasSemanais(t);
     if (n !== null) setFolgas((f) => f.slice(0, n));
   }
   function escolherColab(id: string) {
     setColaboradorId(id);
     const c = colabs.find((x) => x.id === id);
-    if (c?.jornadaTipo && c.jornadaTipo !== 'outro') trocarTipo(c.jornadaTipo);
+    if (c?.jornadaTipo && c.jornadaTipo !== 'outro') trocarTipo(tipoValeNaData(c.jornadaTipo, dataDaRegra) ? c.jornadaTipo : '5x2');
   }
   const toggleFolga = (d: number) =>
     setFolgas((f) => {
@@ -151,9 +179,16 @@ export function GerarEscalaWizard({
       return [...f, d];
     });
 
+  // Enquanto grava, a janela não fecha: fechada no meio, a escala saía gravada sem a grade reler nem os avisos.
+  const fechar = () => {
+    if (!salvando) onClose();
+  };
+
   async function gerar() {
     if (!colaboradorId) return toast.error('Escolha o colaborador.');
     if (!etiquetaId) return toast.error('Escolha a vaga (etiqueta).');
+    if (!diaValido || !ehDia(dataFim)) return toast.error('Escolha o dia.');
+    if (!tipoVale) return toast.error(motivoDoTipoQueNaoVale(jornadaTipo));
     // Folga só é obrigatória na escala recorrente (semana), não no dia avulso.
     if (recorrente && need !== null && folgas.length !== need) {
       return toast.error(
@@ -162,7 +197,7 @@ export function GerarEscalaWizard({
           : `A escala ${jornadaTipo} permite só ${need} folga(s) — remova ${folgas.length - need}.`,
       );
     }
-    if (perguntaFolga && need === null && folgas.length === 0)
+    if (recorrente && perguntaFolga && need === null && folgas.length === 0)
       return toast.error('Marque ao menos 1 dia de folga.');
     setSalvando(true);
     try {
@@ -180,8 +215,16 @@ export function GerarEscalaWizard({
         feriadosFechar,
         respeitarClt,
       });
-      const av = (r?.avisos ?? []).length ? ` (${r.avisos.length} aviso(s) CLT)` : '';
-      toast.success(`Escala gerada: ${r.criadas} dia(s) preenchido(s)${av}.`);
+      const avisos: Violacao[] = Array.isArray(r?.avisos) ? r.avisos : [];
+      const soEstaLoja = r?.conferiuSoEstaLoja === true;
+      if (avisos.length) {
+        // Gravou, mas a lei pede atenção: mostra o que o servidor conferiu antes de fechar.
+        setResultado({ criadas: Number(r?.criadas) || 0, avisos, soEstaLoja });
+        return;
+      }
+      toast.success(
+        `Escala gerada: ${r.criadas} dia(s) preenchido(s).${soEstaLoja ? ' A conferência viu só as escalas desta loja.' : ''}`,
+      );
       onGenerated();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao gerar escala');
@@ -191,10 +234,43 @@ export function GerarEscalaWizard({
   }
 
   const nomeColab = colabs.find((c) => c.id === colaboradorId)?.nome ?? '';
-  const fmt = (iso: string) => iso.split('-').reverse().join('/');
+  const tipoDoCadastro = colabs.find((c) => c.id === colaboradorId)?.jornadaTipo ?? '';
+  const cadastroForaDaLei = !!tipoDoCadastro && !tipoValeNaData(tipoDoCadastro, dataDaRegra);
+  const fmt = (iso: string) => (ehDia(iso) ? iso.split('-').reverse().join('/') : '—');
+
+  if (resultado) {
+    return (
+      <Dialogo
+        titulo={`Escala gerada: ${resultado.criadas} dia(s)`}
+        aoFechar={onGenerated}
+        rodape={
+          <Button type="button" onClick={onGenerated} data-foco-inicial>
+            Fechar
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">A escala foi salva. Confira o que a lei pede:</p>
+          <ul className="space-y-2">
+            {resultado.avisos.map((a, i) => (
+              <li key={`${a.regra}-${i}`} className="rounded-md bg-warn/10 px-3 py-2 text-xs text-warn break-words">
+                ⚠️ {a.msg}
+              </li>
+            ))}
+          </ul>
+          {resultado.soEstaLoja && (
+            <p className="text-xs text-muted-foreground">
+              A conferência viu só as escalas desta loja: se a pessoa também trabalha em outra loja da empresa, confira
+              pelo Regem na nuvem.
+            </p>
+          )}
+        </div>
+      </Dialogo>
+    );
+  }
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={fechar}>
       <Card className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <CalendarRange className="h-5 w-5 text-primary" />
@@ -224,8 +300,17 @@ export function GerarEscalaWizard({
         <div className="space-y-1.5">
           <Label htmlFor="gerar-escala-jornada-tipo" className="text-xs">Tipo de escala</Label>
           <select id="gerar-escala-jornada-tipo" className={selectCls} value={jornadaTipo} onChange={(e) => trocarTipo(e.target.value)}>
-            {JORNADAS.filter((j) => j.value !== 'outro').map((j) => <option key={j.value} value={j.value}>{j.label}</option>)}
+            {tiposDaLista.map((j) => <option key={j.value} value={j.value}>{j.label}</option>)}
           </select>
+          {!tipoVale && (
+            <p className="rounded-md bg-warn/10 px-3 py-2 text-xs text-warn break-words">⚠️ {motivoDoTipoQueNaoVale(jornadaTipo)}</p>
+          )}
+          {tipoVale && cadastroForaDaLei && (
+            <p className="text-xs text-muted-foreground break-words">
+              {nomeColab} está cadastrado na {tipoDoCadastro}, que só vale até {DATA_FIM_44H}. Troque em Cadastros ›
+              Colaboradores › Tipo de escala/jornada.
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -253,7 +338,7 @@ export function GerarEscalaWizard({
         {perguntaFolga ? (
           <div className="space-y-1.5" role="group" aria-labelledby="gerar-escala-folgas-rotulo">
             <Label id="gerar-escala-folgas-rotulo" className="text-xs">
-              Dias de folga na semana{need !== null ? ` (${need})` : ''}
+              Dias de folga na semana{need !== null ? ` (${need})` : ` (a lei pede ${folgasDaLei})`}
               {!recorrente && <span className="ml-1 text-muted-foreground">· usados na recorrência</span>}
             </Label>
             <div className="flex flex-wrap gap-1.5">
@@ -268,7 +353,7 @@ export function GerarEscalaWizard({
         ) : (
           <p className="rounded-md bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
             {jornadaTipo === '12x36'
-              ? '12x36: folga automática (trabalha um dia, folga o próximo).'
+              ? '12x36: folga automática (trabalha um dia, folga o próximo). O Ministério do Trabalho orienta prever em convenção ou acordo coletivo.'
               : '5x1: folga automática (revezamento de 6 dias).'}
           </p>
         )}
@@ -276,7 +361,8 @@ export function GerarEscalaWizard({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="gerar-escala-data-inicio" className="text-xs">{recorrente ? 'Início' : 'Dia'}</Label>
-            <Input id="gerar-escala-data-inicio" type="date" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)} />
+            {/* A mesma faixa que o servidor aceita (2000 a 2099). */}
+            <Input id="gerar-escala-data-inicio" type="date" min="2000-01-01" max="2099-12-31" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="gerar-escala-periodo" className="text-xs">Recorrência</Label>
@@ -297,11 +383,16 @@ export function GerarEscalaWizard({
           <input type="checkbox" className="h-4 w-4 accent-primary" checked={respeitarClt} onChange={(e) => setRespeitarClt(e.target.checked)} />
           Levar em conta regras da CLT vigente
         </label>
-        {cltForaDaLei && (
-          <p className="rounded-md bg-warn/10 px-3 py-2 text-xs text-warn">
-            ⚠️ Jornada de {jornadaHoras.toFixed(1)}h/dia acima do máximo da escala {jornadaTipo}
-            {' '}(~{maxJornada}h) — fora do praticado nas leis trabalhistas.
-          </p>
+        {previa.length > 0 && (
+          <div className="space-y-1.5 rounded-md bg-warn/10 px-3 py-2 text-xs text-warn">
+            <p className="font-medium">A lei pede atenção (prévia pelo padrão escolhido):</p>
+            <ul className="list-disc space-y-1 pl-4">
+              {previa.slice(0, PREVIA_MAX).map((a, i) => (
+                <li key={`${a.regra}-${i}`} className="break-words">{a.msg}</li>
+              ))}
+            </ul>
+            {previa.length > PREVIA_MAX && <p>E mais {previa.length - PREVIA_MAX}.</p>}
+          </div>
         )}
 
         <div className="rounded-md border border-dashed border-primary/40 bg-primary/5 p-3 text-xs">
@@ -312,8 +403,8 @@ export function GerarEscalaWizard({
         </div>
 
         <div className="flex justify-end gap-2 pt-1">
-          <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-          <Button type="button" onClick={gerar} disabled={salvando}>{salvando ? 'Gerando…' : 'Gerar escala'}</Button>
+          <Button type="button" variant="outline" onClick={fechar} disabled={salvando}>Cancelar</Button>
+          <Button type="button" onClick={gerar} disabled={salvando || !tipoVale}>{salvando ? 'Gerando…' : 'Gerar escala'}</Button>
         </div>
       </Card>
     </div>

@@ -317,7 +317,7 @@ export default function LandingPage() {
           <div className="step">
             <div className="step-n">📅</div>
             <h3>1 · Monte a escala</h3>
-            <p>6x1, 5x2, 12x36, diaristas, PJ — todos os modelos do Brasil, por setor e função.</p>
+            <p>5x2, 12x36, 4x3, horistas, diaristas, PJ — por setor e função, com as horas e as folgas que a lei pede.</p>
           </div>
           <div className="step">
             <div className="step-n">⚡</div>

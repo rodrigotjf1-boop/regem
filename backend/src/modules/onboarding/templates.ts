@@ -13,8 +13,9 @@ export type RamoTemplate = {
   itens: { nome: string; unidadeMedida: string; estoqueMinimo: number }[];
 };
 
-// Modelos de escala oferecidos no passo 4 (informativos — o usuário marca os que usa).
-export const ESCALAS = ['6x1', '5x2', '12x36', '4x3', 'Horistas', 'Diaristas', 'PJ', 'Autônomos'];
+// Modelos de escala oferecidos no passo 4 (informativos — o usuário marca os que usa). Sem a 6x1: a partir
+// de 16/12/2026 são 2 folgas por semana (Emenda Constitucional 141/2026; regras-escala, tipoValeNaData).
+export const ESCALAS = ['5x2', '12x36', '4x3', 'Horistas', 'Diaristas', 'PJ', 'Autônomos'];
 
 export const TEMPLATES: Record<string, RamoTemplate> = {
   food_service: {

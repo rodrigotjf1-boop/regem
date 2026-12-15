@@ -1,5 +1,7 @@
 // Constantes + tipos da tela de Cadastros (extraídos de app/cadastros/page.tsx).
 
+import { DATA_FIM_44H } from '@/lib/regras-escala';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export type Lists = {
@@ -29,12 +31,14 @@ export const VINCULOS = [
   { value: 'autonomo', label: 'Autônomo' },
 ];
 
-// Tipo de escala/jornada do colaborador (regras CLT na montagem da escala).
+// Tipo de escala/jornada do colaborador (regras CLT na montagem da escala). 6x1 e 5x1 ficam na lista para o
+// cadastro antigo aparecer como está, com a data em que deixam de valer: a partir de 16/12/2026 são 2 folgas
+// por semana (Emenda Constitucional 141/2026) e a escala não os gera mais (lib/regras-escala.ts).
 export const JORNADAS = [
   { value: 'outro', label: 'Outro / não definido' },
   { value: '5x2', label: '5x2 (5 dias, 2 folgas)' },
-  { value: '6x1', label: '6x1 (6 dias, 1 folga)' },
-  { value: '5x1', label: '5x1 (5 dias, 1 folga)' },
+  { value: '6x1', label: `6x1 (6 dias, 1 folga) — só até ${DATA_FIM_44H}` },
+  { value: '5x1', label: `5x1 (5 dias, 1 folga) — só até ${DATA_FIM_44H}` },
   { value: '12x36', label: '12x36 (12h, folga 36h)' },
   { value: '4x3', label: '4x3 (4 dias, 3 folgas)' },
   { value: 'horista', label: 'Horista' },
