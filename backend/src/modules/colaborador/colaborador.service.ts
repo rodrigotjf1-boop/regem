@@ -20,6 +20,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { NIVEL, podeCriarNivel, podeEditarNivel } from '../../auth/permissoes';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
 import { CreateColaboradorDto } from './dto/create-colaborador.dto';
+import { nivelDoColaborador } from './nivel-do-colaborador';
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
@@ -603,29 +604,14 @@ export class ColaboradorService {
 
   // Nível efetivo (categoria) de um colaborador: perfil_acesso.nivel manda; cai na
   // categoria da função quando não há perfil — MESMA regra do JwtAuthGuard. Usado
-  // pelos guards de hierarquia (CL-1/CL-2).
+  // pelos guards de hierarquia (CL-1/CL-2). A regra mora em `nivel-do-colaborador.ts`, a mesma
+  // dos dados pessoais (`DadosPessoaisService`, que a chama com a conexão da transação).
   private async categoriaDe(
     tenantId: string,
     perfilAcessoId?: string | null,
     funcaoId?: string | null,
   ): Promise<string> {
-    if (perfilAcessoId) {
-      const [p] = await this.db
-        .select({ nivel: perfilAcesso.nivel })
-        .from(perfilAcesso)
-        .where(
-          and(eq(perfilAcesso.id, perfilAcessoId), eq(perfilAcesso.tenantId, tenantId)),
-        );
-      if (p?.nivel) return p.nivel as string;
-    }
-    if (funcaoId) {
-      const [f] = await this.db
-        .select({ categoria: funcao.categoria })
-        .from(funcao)
-        .where(and(eq(funcao.id, funcaoId), eq(funcao.tenantId, tenantId)));
-      if (f?.categoria) return f.categoria as string;
-    }
-    return 'execucao';
+    return nivelDoColaborador(this.db, tenantId, perfilAcessoId, funcaoId);
   }
 
   // Reset de senha pelo gestor (recuperação sem e-mail): define e-mail (opcional)

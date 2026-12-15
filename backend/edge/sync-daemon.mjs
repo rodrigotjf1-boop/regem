@@ -4037,6 +4037,9 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_chegada',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
+  // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
+  // (o PUT dos dados pessoais), só desce.
+  'colaborador_regra_trabalho',
 ]);
 
 // DONA É A NUVEM (regra de distribuição): licença, telemetria, campanhas, credenciais de
@@ -4297,6 +4300,10 @@ const SO_NUVEM = new Set([
   // do clique em curso. Quem lê a foto do cliente e fala com o Graph é a nuvem — a loja não tem estas tabelas.
   'graph_ligacao',
   'graph_clique_pedido',
+  // Os dados pessoais do colaborador (mig 576, @cloud-only): CPF, sexo e nascimento — só o presidente e o gerente leem, pela
+  // rota da nuvem. Não sincroniza: o que a escala da loja precisa desce como o SINAL (`colaborador_regra_trabalho`, mig 577).
+  // A loja não tem esta tabela.
+  'colaborador_dados_pessoais',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

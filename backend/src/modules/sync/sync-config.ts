@@ -97,6 +97,11 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // o console) → só DESCE; a guarda do servidor da loja recusa ali também o token emitido antes do corte. À parte de
   // `colaborador` pelo motivo da `pedido_chegada`: a última-escrita da linha da pessoa apagaria o corte.
   { tabela: 'sessao_corte', direcao: 'desce', cursor: 'updated_at' },
+  // A regra de trabalho de cada pessoa que a escala confere (mig 577): o domingo a cada 2 semanas das empregadas (CLT, art.
+  // 386), derivado do sexo dos dados pessoais (mig 576, só nuvem). Só a NUVEM escreve (o PUT dos dados pessoais) → só DESCE;
+  // a escala do servidor da loja lê daqui sem ter o sexo. À parte de `colaborador` pelo motivo da `sessao_corte`: a
+  // última-escrita da linha da pessoa apagaria o sinal. Depois de `colaborador` (chave estrangeira; o `id` é o da pessoa).
+  { tabela: 'colaborador_regra_trabalho', direcao: 'desce', cursor: 'updated_at' },
   // Configuração e cadastro da própria loja, editáveis dos dois lados.
   { tabela: 'entitlement', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'janela_pico', direcao: 'ambos', cursor: 'updated_at' },
@@ -545,6 +550,9 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'pausa_canal',
   // Os dias especiais (mig 512): os que a nuvem gravou antes de a loja receber o `.zip` descem (poucas linhas).
   'horario_especial',
+  // O sinal da escala de cada pessoa (mig 577): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por
+  // pessoa com os dados pessoais salvos).
+  'colaborador_regra_trabalho',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter

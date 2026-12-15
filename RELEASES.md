@@ -17,6 +17,18 @@
 > inclusive (no 1.30.19, até o #1715) — a loja que só atualiza pelo ícone não tem nada disto. O que entrou DEPOIS do `.exe`
 > 1.30.20 vem marcado "**depois do `.exe` 1.30.20**"; o marcado "depois do `.exe` 1.30.19" está no 1.30.20.
 
+- **Os dados pessoais do colaborador e o domingo das empregadas na Escala (15/12; ramo `fix/escala-domingo-quinzenal`;
+  migs 576, SÓ NUVEM, e 577, LOJA E NUVEM) — depois do `.exe` 1.30.20; pede `.zip` E `.exe` (o `sync-daemon.mjs` e o
+  `sync-config.ts` mudaram: a tabela nova que desce e a só-nuvem classificadas).** A contabilidade da loja piloto mandou seguir
+  o art. 386 da CLT: para as empregadas, a folga num domingo pelo menos 1 vez a cada 2 semanas. A **576** (`colaborador_dados_pessoais`:
+  CPF, sexo e nascimento; só nuvem, não sincroniza) e a **577** (`colaborador_regra_trabalho`: o sinal `domingo_quinzenal`, gravado
+  só pela nuvem, DESCE ao servidor da loja) vão para a NUVEM ANTES do merge; a 577 chega à loja com o `.zip` (o daemon antigo
+  pula a tabela que ainda não existe e não anda o cursor; com o `.zip`, o histórico desce inteiro — `TABELAS_DESDE_ZERO`).
+  As rotas `GET`/`PUT /colaboradores/:id/dados-pessoais` são `@CloudOnly` (no servidor da loja, a tela diz que se informam pelo
+  Regem na internet); a escala da loja avisa o 2º domingo da empregada assim que o sinal desce. Cadastros › Colaboradores ganha a
+  parte "Dados pessoais" (presidente e gerente) e o "Gerar escala" mostra a prévia com o sinal. No servidor da loja: o `.zip` leva
+  a tela, a API (a escala lê o sinal) e a 577; o `.exe` leva o daemon com a classificação nova (sem ela, a reinstalação TRAVA ao
+  achar a `colaborador_regra_trabalho` com dado — por desenho).
 - **A Escala com a jornada de 42 horas e 2 folgas por semana (14/12; ramo `fix/escala-42h-2-folgas`; sem migration) —
   depois do `.exe` 1.30.20; vai no `.zip` (a API e a tela do servidor da loja); a nuvem vale no deploy do merge.** A
   Emenda Constitucional 141/2026 começa em 16/12/2026: as regras da escala (`common/regras-escala.ts`, com a cópia da tela

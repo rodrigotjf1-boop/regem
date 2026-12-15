@@ -35,6 +35,9 @@ export type Secao = {
   update?: (id: string, v: any) => Promise<any>;
   remove?: (id: string) => Promise<any>;
   editHide?: string[]; // campos ocultos no modo edição
+  // Colaboradores (mig 576): a parte "Dados pessoais" (CPF, sexo, nascimento) na edição e logo depois de cadastrar — com
+  // botão e gravação próprios (`components/cadastros/dados-pessoais.tsx`); só o presidente e o gerente a veem.
+  dadosPessoais?: boolean;
 };
 
 // Monta as seções de cadastro (ordem de dependência) a partir das listas
@@ -153,6 +156,7 @@ export function buildSecoes({
       key: 'colaborador',
       titulo: 'Colaboradores',
       itens: L.colaboradores.map((c: any) => c.nome),
+      dadosPessoais: true,
       fields: [
         {
           name: 'nome',

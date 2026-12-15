@@ -12,7 +12,8 @@ import { EscalaService } from './escala.service';
 //  - a 6x1 não se gera para dias a partir de 16/12/2026; antes, sim;
 //  - a pessoa de OUTRA empresa não entra na escala (nem pelo gerar, nem pela alocação avulsa) e não aparece na lista;
 //  - os avisos contam o que a pessoa JÁ tem na escala (outra regra, outro turno, a troca de horário do dia);
-//  - a alocação avulsa barra o descanso menor que 11 horas pelo horário trocado do dia, e avisa os 7 dias seguidos.
+//  - a alocação avulsa barra o descanso menor que 11 horas pelo horário trocado do dia, e avisa os 7 dias seguidos;
+//  - o sinal do domingo a cada 2 semanas das empregadas (mig 577), que desce da nuvem, muda o aviso dos domingos na loja.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -227,6 +228,23 @@ descrever('a escala com a jornada de 42 horas (Postgres)', () => {
     const e: any = await erroDe(service.alterar(tenant, id, { colaboradorId: bia }));
     expect(e).toBeInstanceOf(BadRequestException);
     expect(String(e.message)).toContain('Descanso de 6h30 entre turnos (dia 09/02) — mínimo 11h.');
+  }, 60000);
+
+  it('o sinal que desceu da nuvem (colaborador_regra_trabalho, mig 577) liga o aviso do 2º domingo; sem a linha, a regra do comércio', async () => {
+    // O servidor da loja não tem os dados pessoais (só nuvem): a escala lê só o SINAL, que o pull grava nesta tabela.
+    await pool.query(`insert into colaborador_regra_trabalho (id, tenant_id, domingo_quinzenal) values ($1, $2, true)`, [bia, tenant]);
+    const domingos = (r: any) => r.avisos.filter((a: any) => a.regra === 'domingo').map((a: any) => a.msg);
+    // 03/05/2027 é uma segunda-feira: com a folga na segunda e na terça, os domingos 09/05 e 16/05 são trabalhados.
+    const comSinal: any = await gerar({ colaboradorId: bia, folgasSemana: [1, 2], dataInicio: '2027-05-03', dataFim: '2027-05-16' });
+    expect(domingos(comSinal)).toEqual([
+      '2 domingos seguidos sem folga (09/05 e 16/05). Para as empregadas, a folga cai num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386; Portaria 2.041/2026, art. 5º, § 3º).',
+    ]);
+    // Joana não tem a linha (não informado): os mesmos dois domingos, em outras semanas, não avisam.
+    const semSinal: any = await gerar({ colaboradorId: joana, folgasSemana: [1, 2], dataInicio: '2027-06-07', dataFim: '2027-06-20' });
+    expect(domingos(semSinal)).toEqual([]);
+    // A rota que a tela lê (`escala/regras-das-pessoas`), na loja: o sinal de cada pessoa, sem linha = falso.
+    const sinais = new Map((await service.regrasDasPessoas(tenant, loja)).map((r) => [r.colaboradorId, r.domingoQuinzenal]));
+    expect([sinais.get(bia), sinais.get(joana), sinais.has(deFora)]).toEqual([true, false, false]);
   }, 60000);
 
   it('a troca de horário de um dia confere as 11 horas com o dia seguinte (antes, passava sem conferir)', async () => {

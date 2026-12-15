@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarRange } from 'lucide-react';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -86,6 +86,32 @@ export function GerarEscalaWizard({
   const [feriadosFechar, setFeriadosFechar] = useState(true);
   const [respeitarClt, setRespeitarClt] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  // O sinal de cada pessoa que a escala confere (mig 577): o domingo a cada 2 semanas das empregadas (CLT, art. 386). A
+  // prévia usa a MESMA regra do servidor (V74). Lido ao abrir; só a leitura mais nova vale (V64). A falha guarda a última
+  // leitura boa e a tela diz que não leu (V37) — sem ela, a prévia conta os domingos pela regra geral; o servidor confere ao gerar.
+  const [sinais, setSinais] = useState<{ estado: 'lendo' | 'lido' | 'falhou'; porPessoa: Map<string, boolean> }>({
+    estado: 'lendo',
+    porPessoa: new Map(),
+  });
+  const leituraDosSinais = useRef(0);
+  const lerSinais = useCallback(() => {
+    const n = ++leituraDosSinais.current;
+    setSinais((s) => ({ ...s, estado: 'lendo' }));
+    api
+      .escalaRegrasDasPessoas()
+      .then((lista) => {
+        if (n !== leituraDosSinais.current) return;
+        if (!Array.isArray(lista)) throw new Error('resposta fora do formato');
+        setSinais({ estado: 'lido', porPessoa: new Map(lista.map((r) => [r.colaboradorId, r.domingoQuinzenal === true])) });
+      })
+      .catch(() => {
+        if (n !== leituraDosSinais.current) return;
+        setSinais((s) => ({ ...s, estado: 'falhou' }));
+      });
+  }, []);
+  useEffect(() => {
+    lerSinais();
+  }, [lerSinais]);
   // Depois de gerar com avisos: o resultado fica num diálogo até "Fechar".
   const [resultado, setResultado] = useState<{ criadas: number; avisos: Violacao[]; soEstaLoja: boolean } | null>(null);
   const recorrente = periodo !== 'dia';
@@ -121,7 +147,8 @@ export function GerarEscalaWizard({
   const folgasDaLei = regraDaSemana(dataDaRegra).folgasSemana;
 
   // A prévia dos avisos da lei pelo padrão escolhido (sem o que a pessoa já tem — isso o servidor confere):
-  // o teto do dia em cada regra do período, o intervalo, as horas e folgas da semana, os domingos.
+  // o teto do dia em cada regra do período, o intervalo, as horas e folgas da semana, os domingos (com o sinal da pessoa).
+  const domingoQuinzenal = sinais.porPessoa.get(colaboradorId) === true;
   const previa = useMemo(() => {
     if (!respeitarClt || !tipoVale || !diaValido || !ehDia(dataFim)) return [] as Violacao[];
     const dias = gerarDiasTrabalho({
@@ -130,8 +157,8 @@ export function GerarEscalaWizard({
       dataFim,
       folgasSemana: recorrente && perguntaFolga ? folgas : [],
     });
-    return avisosDaGeracao({ jornadaTipo, turno, dias, outras: [], de: dataInicio, ate: dataFim });
-  }, [respeitarClt, tipoVale, diaValido, jornadaTipo, dataInicio, dataFim, recorrente, perguntaFolga, folgas, turno]);
+    return avisosDaGeracao({ jornadaTipo, turno, dias, outras: [], de: dataInicio, ate: dataFim, domingoQuinzenal });
+  }, [respeitarClt, tipoVale, diaValido, jornadaTipo, dataInicio, dataFim, recorrente, perguntaFolga, folgas, turno, domingoQuinzenal]);
 
   // Filtra colaboradores pela função da vaga (etiqueta) → não mostra gente de
   // outro setor. Vaga sem função selecionada = mostra todos.
@@ -392,6 +419,17 @@ export function GerarEscalaWizard({
               ))}
             </ul>
             {previa.length > PREVIA_MAX && <p>E mais {previa.length - PREVIA_MAX}.</p>}
+          </div>
+        )}
+        {respeitarClt && sinais.estado === 'falhou' && (
+          <div role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 break-words">
+              Não consegui ler a regra do domingo de cada pessoa: a prévia conta os domingos pela regra geral (a cada 3
+              semanas). O servidor confere de novo ao gerar.
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={lerSinais}>
+              Tentar de novo
+            </Button>
           </div>
         )}
 
