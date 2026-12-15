@@ -2,7 +2,8 @@
 // `backend/src/common/regras-escala.ts` (o servidor confere e grava). Este script:
 //  1. confere que os dois são o mesmo texto (mudou um, copie para o outro); no CI a comparação nunca é pulada;
 //  2. roda os casos da jornada de 42 horas na cópia da tela (as datas, o limite da semana dia a dia, o teto do dia
-//     pelas horas TRABALHADAS, a 6x1 só até 15/12/2026, as 2 folgas, a folga de 24 horas mais as 11, os domingos);
+//     pelas horas TRABALHADAS, a 6x1 só até 15/12/2026, as 2 folgas, a folga de 24 horas mais as 11, os domingos — e o das
+//     empregadas, a cada 2, com o sinal `domingoQuinzenal` que a tela lê pela rota da escala);
 //  3. confere que a tela usa a cópia (sem conta própria e sem a data escrita à mão), que a lista de tipos do cadastro
 //     é a do servidor e que a página inicial não promete a 6x1 nem um número de horas que muda com a lei.
 // Uso: npm run check:escala
@@ -100,6 +101,32 @@ try {
     const dias = r.gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: '2026-12-21', dataFim: '2027-01-31', folgasSemana: [1, 2] });
     const v = r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias, outras: [], de: '2026-12-21', ate: '2027-01-31' });
     assert.deepEqual(regras(v), ['domingo']);
+  });
+  caso('o domingo das empregadas (CLT, art. 386): com domingoQuinzenal, o 2º domingo seguido já avisa; sem, só o 3º', () => {
+    const lei =
+      'Para as empregadas, a folga cai num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386; Portaria 2.041/2026, art. 5º, § 3º).';
+    const doisDomingos = [{ data: '2026-12-13', turno: T8 }];
+    const com = r.validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: doisDomingos, domingoQuinzenal: true });
+    assert.deepEqual(
+      com.filter((x) => x.regra === 'domingo').map((x) => x.msg),
+      [`2 domingos seguidos sem folga (13/12 e 20/12). ${lei}`],
+    );
+    const sem = r.validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: doisDomingos });
+    assert.ok(!regras(sem).includes('domingo'), 'sem o sinal, 2 domingos não avisam (a regra do comércio)');
+    // Na prévia do "Gerar escala": a opção vai pelo avisosDaGeracao.
+    const dias = r.gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: '2026-12-21', dataFim: '2027-01-10', folgasSemana: [1, 2] });
+    const previa = r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias, outras: [], de: '2026-12-21', ate: '2027-01-10', domingoQuinzenal: true });
+    assert.deepEqual(
+      previa.filter((x) => x.regra === 'domingo').map((x) => x.msg),
+      [`3 domingos seguidos sem folga (27/12, 03/01 e 10/01). ${lei}`],
+    );
+    const previaSemOSinal = r.avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias, outras: [], de: '2026-12-21', ate: '2027-01-10' });
+    assert.match(previaSemOSinal.find((x) => x.regra === 'domingo')?.msg ?? '', /No comércio, a folga cai num domingo pelo menos 1 vez a cada 3 semanas/);
+  });
+  caso('o "Gerar escala" passa o sinal da pessoa à prévia (a mesma regra do servidor) e lê pela rota da escala', () => {
+    const tela = semComentarios(ler(join(raiz, 'src', 'components', 'escala', 'gerar-escala-wizard.tsx')));
+    assert.match(tela, /domingoQuinzenal/, 'gerar-escala-wizard.tsx não passa o domingoQuinzenal ao avisosDaGeracao');
+    assert.match(tela, /api\s*\.escalaRegrasDasPessoas\(/, 'gerar-escala-wizard.tsx não lê o sinal pela rota escala/regras-das-pessoas');
   });
   caso('5x2 de segunda a sexta, 8h: nenhum aviso', () => {
     const dias = r.gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: '2026-12-21', dataFim: '2027-01-31', folgasSemana: [0, 6] });

@@ -203,6 +203,75 @@ describe('regras-escala (CLT e a jornada de 42 horas)', () => {
     });
   });
 
+  // As empregadas: a folga num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386; Portaria MTE 2.041/2026, art. 5º,
+  // § 3º). O sinal `domingoQuinzenal` vem do cadastro (o sexo informado); sem ele, tudo como antes (3 domingos).
+  describe('o domingo a cada 2 semanas (domingoQuinzenal, CLT art. 386)', () => {
+    const LEI_2 =
+      'Para as empregadas, a folga cai num domingo pelo menos 1 vez a cada 2 semanas (CLT, art. 386; Portaria 2.041/2026, art. 5º, § 3º).';
+    const domingo = (vs: { regra: string; msg: string }[]) => vs.filter((x) => x.regra === 'domingo');
+
+    it('o 2º domingo seguido sem folga já avisa, com o texto da lei', () => {
+      const v = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: dias(['2026-12-13'], T8), domingoQuinzenal: true });
+      expect(domingo(v).map((x) => x.msg)).toEqual([`2 domingos seguidos sem folga (13/12 e 20/12). ${LEI_2}`]);
+    });
+    it('sem a opção (ou com ela falsa), 2 domingos não avisam: a regra do comércio, como antes', () => {
+      for (const domingoQuinzenal of [undefined, false]) {
+        const v = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: dias(['2026-12-13'], T8), domingoQuinzenal });
+        expect(regras(v)).not.toContain('domingo');
+      }
+      const tres = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: dias(['2026-12-06', '2026-12-13'], T8), domingoQuinzenal: false });
+      expect(domingo(tres)[0].msg).toBe(
+        '3 domingos seguidos sem folga (06/12, 13/12 e 20/12). No comércio, a folga cai num domingo pelo menos 1 vez a cada 3 semanas (para as mulheres, a cada 2).',
+      );
+    });
+    it('3 domingos seguidos com o sinal: a mesma frase das empregadas, com os 3 dias', () => {
+      const v = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: dias(['2026-12-06', '2026-12-13'], T8), domingoQuinzenal: true });
+      expect(domingo(v).map((x) => x.msg)).toEqual([`3 domingos seguidos sem folga (06/12, 13/12 e 20/12). ${LEI_2}`]);
+    });
+    it('1 domingo de folga no meio quebra a sequência: domingo, folga, domingo não avisa', () => {
+      const v = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-20', turno: T8, outras: dias(['2026-12-06'], T8), domingoQuinzenal: true });
+      expect(regras(v)).not.toContain('domingo');
+    });
+    it('duas sequências de 2 no período: UM aviso, com "E mais 1 vez no período."', () => {
+      const v = avisosDaPessoa({
+        jornadaTipo: '5x2',
+        dias: dias(['2026-12-06', '2026-12-13', '2026-12-27', '2027-01-03'], T8),
+        de: '2026-12-06',
+        ate: '2027-01-03',
+        domingoQuinzenal: true,
+      });
+      expect(domingo(v).map((x) => x.msg)).toEqual([`2 domingos seguidos sem folga (06/12 e 13/12). ${LEI_2} E mais 1 vez no período.`]);
+      // Sem o sinal, nenhuma das duas chega a 3.
+      expect(regras(avisosDaPessoa({ jornadaTipo: '5x2', dias: dias(['2026-12-06', '2026-12-13', '2026-12-27', '2027-01-03'], T8), de: '2026-12-06', ate: '2027-01-03' }))).not.toContain('domingo');
+    });
+    it('alocar um dia que não é domingo não repete o aviso dos 2 domingos que já estavam lá', () => {
+      const v = validarAlocacao({ jornadaTipo: '5x2', data: '2026-12-22', turno: T8, outras: dias(['2026-12-13', '2026-12-20'], T8), domingoQuinzenal: true });
+      expect(regras(v)).not.toContain('domingo');
+    });
+    it('na geração (5x2 com folga na segunda e na terça), a sequência inteira vira UM aviso pela regra das empregadas', () => {
+      const de = '2026-12-21';
+      const ate = '2027-02-28';
+      const geradas = gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: de, dataFim: ate, folgasSemana: [1, 2] });
+      const v = avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias: geradas, outras: [], de, ate, domingoQuinzenal: true });
+      expect(domingo(v).map((x) => x.msg)).toEqual([`10 domingos seguidos sem folga (de 27/12 a 28/02). ${LEI_2}`]);
+      // Com a folga fixa no domingo (sábado e domingo), nada a avisar.
+      const comDomingo = gerarDiasTrabalho({ jornadaTipo: '5x2', dataInicio: de, dataFim: ate, folgasSemana: [0, 6] });
+      expect(regras(avisosDaGeracao({ jornadaTipo: '5x2', turno: T8, dias: comDomingo, outras: [], de, ate, domingoQuinzenal: true }))).not.toContain('domingo');
+    });
+    it('na geração, o que a pessoa JÁ tem conta: 1 domingo gerado depois de 1 domingo que ela já trabalha avisa', () => {
+      const v = avisosDaGeracao({
+        jornadaTipo: 'horista',
+        turno: T8,
+        dias: ['2026-12-20'],
+        outras: dias(['2026-12-13'], T8),
+        de: '2026-12-20',
+        ate: '2026-12-20',
+        domingoQuinzenal: true,
+      });
+      expect(domingo(v).map((x) => x.msg)).toEqual([`2 domingos seguidos sem folga (13/12 e 20/12). ${LEI_2}`]);
+    });
+  });
+
   describe('avisosDaPessoa: dia fora do que se leu conta como folga (nunca inventa aviso)', () => {
     it('sem dias, nenhum aviso', () => {
       expect(avisosDaPessoa({ jornadaTipo: '5x2', dias: [], de: '2026-12-21', ate: '2026-12-27' })).toEqual([]);

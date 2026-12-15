@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/lib/toast';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { type Secao } from '@/components/cadastros/build-secoes';
+import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,6 +39,8 @@ export function SecaoDetalhe({
   const [editId, setEditId] = useState<string | null>(null);
   const [erro, setErro] = useState('');
   const [excluindo, setExcluindo] = useState<string | null>(null);
+  // Colaboradores (mig 576): a pessoa recém-cadastrada — a parte "Dados pessoais" aparece logo depois de salvar a pessoa.
+  const [recemCriado, setRecemCriado] = useState<{ id: string; nome?: string } | null>(null);
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);
   const podeEditar = !!sec.update;
@@ -88,12 +91,25 @@ export function SecaoDetalhe({
           fields={sec.fields}
           submitLabel="Adicionar"
           onSubmit={async (v) => {
-            await sec.submit(v);
+            const criado = await sec.submit(v);
             await reload();
             toast.success('Cadastro salvo.');
+            if (sec.dadosPessoais && criado?.id) setRecemCriado({ id: String(criado.id), nome: criado.nome ?? undefined });
           }}
         />
       </Card>
+
+      {sec.dadosPessoais && recemCriado && veDadosPessoais() && (
+        <Card className="space-y-2 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 break-words text-sm text-muted-foreground">Pessoa cadastrada. Agora, se quiser:</p>
+            <Button variant="ghost" size="sm" onClick={() => setRecemCriado(null)}>
+              <X className="h-4 w-4" /> Fechar
+            </Button>
+          </div>
+          <DadosPessoais colaboradorId={recemCriado.id} nome={recemCriado.nome} />
+        </Card>
+      )}
 
       {erro && (
         <p role="alert" className="text-sm text-destructive">
@@ -135,6 +151,8 @@ export function SecaoDetalhe({
                         toast.success('Alterações salvas.');
                       }}
                     />
+                    {/* Fora do formulário acima: botão e gravação próprios (só o presidente e o gerente veem). */}
+                    {sec.dadosPessoais && <DadosPessoais colaboradorId={r.id} nome={r.nome} />}
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-2">
@@ -148,6 +166,8 @@ export function SecaoDetalhe({
                           onClick={() => {
                             setErro('');
                             setEditId(r.id);
+                            // A edição já tem a parte dos dados pessoais: a do recém-cadastrado sai (nunca duas da mesma pessoa).
+                            setRecemCriado(null);
                           }}
                         >
                           <Pencil className="h-4 w-4" />

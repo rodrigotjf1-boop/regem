@@ -90,6 +90,16 @@ export class EscalaController {
     return this.service.faltas(user.tenantId, de, ate, unidadeId);
   }
 
+  // O sinal de cada pessoa que a escala confere (mig 577) — `[{ colaboradorId, domingoQuinzenal }]` das pessoas da loja em uso:
+  // o "Gerar escala" mostra a prévia com a MESMA regra do servidor (o domingo a cada 2 semanas das empregadas, CLT art. 386).
+  // Só quem GERA escala (a prévia é do "Gerar escala"): o sinal diz o sexo da pessoa, então não vai a quem só lê a escala.
+  // Responde na nuvem e no servidor da loja (a tabela desce).
+  @Get('regras-das-pessoas')
+  @RequirePerm('escalas', 'criar')
+  regrasDasPessoas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
+    return this.service.regrasDasPessoas(user.tenantId, unidadeId);
+  }
+
   // Marca a presença de uma alocação (presente / falta justificada / injustificada).
   @Patch(':id/presenca')
   @RequirePerm('escalas', 'editar')

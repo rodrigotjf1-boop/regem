@@ -315,7 +315,11 @@ folgas_semana   = 7 − dias trabalhados < folgas → aviso (1 folga só com con
 folga_curta     = do fim do turno antes ao começo do turno depois dos dias sem turno < 24 × repousos + 11 h → aviso
                   (repousos = mín(dias sem turno, as folgas da semana): 35 h com 1, 59 h com 2; o dia a mais não conta)
 dias_seguidos   ≥ 7 → aviso (a folga vem em até 6 dias de trabalho)
-domingos        3 seguidos trabalhados → aviso (comércio: 1 a cada 3 semanas; mulheres: a cada 2)
+domingos        3 seguidos trabalhados → aviso (comércio: a folga num domingo 1 vez a cada 3 semanas)
+domingo_mulher  com o sinal domingo_quinzenal da pessoa: 2 seguidos → aviso (as empregadas: 1 vez a cada 2 semanas)
+                sinal = sexo 'F' nos dados pessoais (mig 576, só nuvem) → colaborador_regra_trabalho (mig 577, desce à
+                loja); sexo não informado = sem o sinal = a regra do comércio (3); a dispensa por convenção coletiva,
+                quando a contabilidade confirmar, vira um ajuste da empresa (domingoQuinzenalDe, common/domingo-quinzenal.ts)
 mesmo dia       turnos com menos de 11 h entre si = UMA jornada: cruzar barra; sem intervalo nenhum e > 6 h barra;
                 intervalo abaixo do mínimo avisa; vão > 2 h avisa; as horas somam no teto. Com 11 h ou mais: 2 jornadas
 teto_do_dia     5x2 = regra.horas ÷ 5 (8h48 → 8h24 → 8h) · 6x1 e 5x1 = ÷ 6 (só até 15/12/2026) · 4x3 = 10 h · 12x36 = 12 h
@@ -324,8 +328,10 @@ bloqueia        descanso < 11 h entre dias; jornada > 6 h sem intervalo (um turn
                 mesmo tempo (na alocação avulsa, na troca de pessoa e na troca de horário; na geração, aviso)
 ```
 
-Fontes: Emenda Constitucional 141/2026; Portaria MTE 2.041/2026 (compilada em 11/12/2026), arts. 3º, 4º, 5º, 8º e 16;
-Lei 10.101/2000, art. 6º; CLT, arts. 59, 59-A, 66, 67 e 71. Decisão: `decisoes-design.md` §6, 14/12/2026.
+Fontes: Emenda Constitucional 141/2026; Portaria MTE 2.041/2026 (compilada em 11/12/2026), arts. 3º, 4º, 5º (§ 3º: as
+empregadas; § 4º: o comércio), 8º e 16; Lei 10.101/2000, art. 6º; CLT, arts. 59, 59-A, 66, 67, 71 e 386 ("Havendo trabalho
+aos domingos, será organizada uma escala de revezamento quinzenal, que favoreça o repouso dominical"). Decisões:
+`decisoes-design.md` §6, 14/12/2026 e 15/12/2026 (o domingo das empregadas, a pedido da contabilidade da loja piloto).
 
 ---
 
